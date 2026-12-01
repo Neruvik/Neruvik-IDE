@@ -3,6 +3,7 @@
 mod chrome;
 mod execution;
 mod language;
+mod search;
 mod ui;
 mod workspace;
 
@@ -263,6 +264,9 @@ struct App {
     themes: ThemeSet,
     confirm_close: bool,
     allow_close: bool,
+    search: search::Panel,
+    shift_tap: Option<Instant>,
+    shift_down: bool,
 }
 
 impl App {
@@ -320,6 +324,9 @@ impl App {
             themes: ThemeSet::load_defaults(),
             confirm_close: false,
             allow_close: false,
+            search: search::Panel::default(),
+            shift_tap: None,
+            shift_down: false,
         };
         if let Some(path) = initial {
             app.open_project(&path, ctx);
@@ -368,6 +375,7 @@ impl App {
         self.agent_activity = false;
         self.attachment = None;
         self.task = 0;
+        self.search = search::Panel::default();
         self.dock = Some(Dock::Process(Stream::Terminal));
         self.status.clear();
         let root = project.root().to_path_buf();
@@ -600,6 +608,7 @@ impl App {
 
 impl App {
     fn poll(&mut self, ctx: &Context) {
+        let mut indexed = false;
         if let Some(workspace) = &mut self.workspace {
             if let Some(result) = workspace
                 .indexing
@@ -612,12 +621,16 @@ impl App {
                         workspace.files = files;
                         workspace.tree = tree;
                         workspace.branch = branch;
+                        indexed = true;
                     }
                     Err(error) => {
                         self.status = format!("Indeks plików: {error}");
                     }
                 }
             }
+        }
+        if indexed && self.search.open {
+            self.restart_search(ctx);
         }
         let mut retry = None;
         let mut messages = Vec::new();
@@ -882,16 +895,16 @@ impl App {
     }
 
     fn navigate(&mut self, location: Location) {
-        let Ok(path) = location.uri.to_file_path() else {
-            return;
-        };
-        if self.load_tab(&path) {
+        if let Ok(path) = location.uri.to_file_path() {
+            self.open_at(&path, location.range.start);
+        }
+    }
+
+    fn open_at(&mut self, path: &Path, position: language::Position) {
+        if self.load_tab(path) {
             self.persist_session();
             if let Some(index) = self.active {
-                self.jump = Some(language::offset(
-                    &self.tabs[index].text,
-                    location.range.start,
-                ));
+                self.jump = Some(language::offset(&self.tabs[index].text, position));
             }
             self.focus_editor = true;
         }
@@ -1030,6 +1043,7 @@ impl eframe::App for App {
         }
         self.workbench(ctx);
         self.dialogs(ctx);
+        self.project_search(ctx);
     }
 }
 

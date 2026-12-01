@@ -476,6 +476,9 @@ impl App {
             .take(100)
             .map(|path| SearchItem::File(path.clone()))
             .collect();
+        if palette && self.workspace.is_some() && !query.is_empty() {
+            results.push(SearchItem::SearchCode(self.query.trim().to_owned()));
+        }
         if palette {
             let actions = [
                 SearchItem::OpenProject,
@@ -540,7 +543,7 @@ impl App {
                         SearchItem::File(path) => {
                             style.file(ui, path, &path.display().to_string(), selected == index)
                         }
-                        action => style.row(ui, selected == index, action.title()).1,
+                        action => style.row(ui, selected == index, &action.label()).1,
                     };
                     if !matches!(&item, SearchItem::File(_)) {
                         paint_icon(
@@ -555,7 +558,7 @@ impl App {
                             ui,
                             response.rect,
                             34.0,
-                            item.title(),
+                            &item.label(),
                             FontId::proportional(13.0),
                             chrome::INK,
                         );
@@ -583,6 +586,7 @@ impl App {
                 }
             }
             SearchItem::Save => self.save(),
+            SearchItem::SearchCode(query) => self.open_project_search(ctx, Some(query)),
         }
     }
 
@@ -1088,6 +1092,7 @@ enum SearchItem {
     NewScratch,
     Refresh,
     Save,
+    SearchCode(String),
 }
 
 impl SearchItem {
@@ -1098,13 +1103,21 @@ impl SearchItem {
             Self::NewScratch => "Nowy scratch…",
             Self::Refresh => "Odśwież pliki",
             Self::Save => "Zapisz aktywny plik",
+            Self::SearchCode(_) => "Szukaj w kodzie",
+        }
+    }
+
+    fn label(&self) -> String {
+        match self {
+            Self::SearchCode(query) => format!("Szukaj w kodzie „{query}”"),
+            item => item.title().into(),
         }
     }
 
     fn available(&self, app: &App) -> bool {
         match self {
             Self::File(_) | Self::OpenProject => true,
-            Self::NewScratch | Self::Refresh => app.workspace.is_some(),
+            Self::NewScratch | Self::Refresh | Self::SearchCode(_) => app.workspace.is_some(),
             Self::Save => app.active.is_some(),
         }
     }
@@ -1719,6 +1732,7 @@ impl App {
             (egui::Modifiers::COMMAND, Key::K),
             (egui::Modifiers::COMMAND, Key::P),
             (egui::Modifiers::COMMAND, Key::S),
+            (egui::Modifiers::COMMAND | egui::Modifiers::SHIFT, Key::F),
             (egui::Modifiers::COMMAND, Key::F),
             (egui::Modifiers::CTRL, Key::Space),
             (egui::Modifiers::SHIFT, Key::F12),
@@ -1734,6 +1748,14 @@ impl App {
                     self.palette_focus = self.palette;
                 }
                 Key::S => self.save(),
+                Key::F if modifiers.shift => {
+                    if self.search.open {
+                        self.search.open = false;
+                    } else {
+                        self.palette = false;
+                        self.open_project_search(ctx, None);
+                    }
+                }
                 Key::F => self.find_open = !self.find_open,
                 Key::Space => self.request(Operation::Complete, ctx, false),
                 Key::F12 => self.request(
@@ -1747,12 +1769,14 @@ impl App {
                 ),
                 Key::Escape => {
                     self.palette = false;
+                    self.search.open = false;
                     self.scratch_dialog = false;
                     self.reset_suggestions();
                 }
                 _ => {}
             }
         }
+        self.double_shift(ctx);
         let editor_focused = self.active.is_some_and(|index| {
             let id = editor_id(
                 self.workspace.as_ref().map(Workspace::root),
@@ -1775,6 +1799,43 @@ impl App {
                 self.insert_completion(self.completion_index);
             }
         }
+    }
+}
+
+impl App {
+    fn double_shift(&mut self, ctx: &Context) {
+        let (shift, alone, typed) = ctx.input(|input| {
+            let modifiers = input.modifiers;
+            (
+                modifiers.shift,
+                !(modifiers.ctrl || modifiers.alt || modifiers.command || modifiers.mac_cmd),
+                input.events.iter().any(|event| {
+                    matches!(
+                        event,
+                        egui::Event::Key { .. }
+                            | egui::Event::Text(_)
+                            | egui::Event::PointerButton { .. }
+                    )
+                }),
+            )
+        });
+        if typed || !alone {
+            self.shift_tap = None;
+        }
+        if shift && !self.shift_down && alone && !typed {
+            if self
+                .shift_tap
+                .is_some_and(|tap| tap.elapsed() < Duration::from_millis(400))
+            {
+                self.shift_tap = None;
+                self.search.open = false;
+                self.palette = true;
+                self.palette_focus = true;
+            } else {
+                self.shift_tap = Some(Instant::now());
+            }
+        }
+        self.shift_down = shift;
     }
 }
 
@@ -1976,7 +2037,7 @@ fn syntax_color(color: syntect::highlighting::Color) -> Color32 {
     }
 }
 
-fn paint_small_icon(ui: &mut Ui, atlas: Option<&egui::TextureHandle>, icon: usize) {
+pub(super) fn paint_small_icon(ui: &mut Ui, atlas: Option<&egui::TextureHandle>, icon: usize) {
     let (rect, _) = ui.allocate_exact_size(egui::vec2(16.0, 16.0), egui::Sense::hover());
     paint_icon(ui, atlas, icon, rect.center(), 13.0, MUTED);
 }
