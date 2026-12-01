@@ -1659,44 +1659,72 @@ impl App {
         if self.completions.is_empty() && self.hover.is_none() {
             return;
         }
-        let mut visible = true;
-        let mut choose = None;
-        egui::Window::new(if self.hover.is_some() {
-            "Dokumentacja"
-        } else {
-            "Podpowiedzi"
-        })
-        .open(&mut visible)
-        .id(egui::Id::new("language-popup"))
-        .fixed_pos(caret + egui::vec2(0.0, 4.0))
-        .constrain(true)
-        .collapsible(false)
-        .default_width(370.0)
-        .show(ctx, |ui| {
-            egui::ScrollArea::vertical()
-                .max_height(240.0)
-                .show(ui, |ui| {
-                    if let Some(text) = &self.hover {
-                        ui.add(egui::Label::new(text).selectable(true).wrap());
-                    }
-                    for (index, suggestion) in self.completions.iter().enumerate() {
-                        let label = suggestion["label"].as_str().unwrap_or_default();
-                        let detail = suggestion["detail"].as_str().unwrap_or_default();
-                        if ui
-                            .selectable_label(
-                                index == self.completion_index,
-                                format!("{label}  {detail}"),
-                            )
-                            .clicked()
-                        {
-                            choose = Some(index);
-                        }
-                    }
+        if self.completions.is_empty() {
+            let mut visible = true;
+            egui::Window::new("Dokumentacja")
+                .open(&mut visible)
+                .id(egui::Id::new("language-popup"))
+                .fixed_pos(caret + egui::vec2(0.0, 4.0))
+                .constrain(true)
+                .collapsible(false)
+                .default_width(370.0)
+                .show(ctx, |ui| {
+                    egui::ScrollArea::vertical()
+                        .max_height(240.0)
+                        .show(ui, |ui| {
+                            if let Some(text) = &self.hover {
+                                ui.add(egui::Label::new(text).selectable(true).wrap());
+                            }
+                        });
                 });
-        });
-        if !visible {
-            self.reset_suggestions();
+            if !visible {
+                self.reset_suggestions();
+            }
+            return;
         }
+
+        let mut choose = None;
+        let scroll_to_selection = std::mem::take(&mut self.completion_scroll_to_selection);
+        egui::Window::new("Podpowiedzi")
+            .id(egui::Id::new("completion-popup"))
+            .fixed_pos(caret + egui::vec2(0.0, 4.0))
+            .constrain(true)
+            .title_bar(false)
+            .movable(false)
+            .resizable(false)
+            .frame(
+                Frame::new()
+                    .fill(chrome::PANEL)
+                    .corner_radius(10.0)
+                    .stroke(Stroke::new(1.0_f32, LINE))
+                    .inner_margin(5.0)
+                    .shadow(egui::epaint::Shadow {
+                        offset: [0, 6],
+                        blur: 18,
+                        spread: 0,
+                        color: Color32::from_black_alpha(90),
+                    }),
+            )
+            .show(ctx, |ui| {
+                ui.set_width(380.0_f32.min((ctx.screen_rect().width() - 24.0).max(100.0)));
+                ui.spacing_mut().item_spacing.y = 2.0;
+                egui::ScrollArea::vertical()
+                    .id_salt("completion-list")
+                    .max_height(262.0)
+                    .auto_shrink([false, true])
+                    .show(ui, |ui| {
+                        for (index, suggestion) in self.completions.iter().enumerate() {
+                            let selected = index == self.completion_index;
+                            let response = completion_row(ui, suggestion, selected);
+                            if selected && scroll_to_selection {
+                                ui.scroll_to_rect(response.rect, None);
+                            }
+                            if response.clicked() {
+                                choose = Some(index);
+                            }
+                        }
+                    });
+            });
         if let Some(index) = choose {
             self.insert_completion(index);
         }
@@ -1829,10 +1857,12 @@ impl App {
         if editor_focused && !self.completions.is_empty() {
             if ctx.input_mut(|input| input.consume_key(egui::Modifiers::NONE, Key::ArrowDown)) {
                 self.completion_index = (self.completion_index + 1) % self.completions.len();
+                self.completion_scroll_to_selection = true;
             }
             if ctx.input_mut(|input| input.consume_key(egui::Modifiers::NONE, Key::ArrowUp)) {
                 self.completion_index =
                     (self.completion_index + self.completions.len() - 1) % self.completions.len();
+                self.completion_scroll_to_selection = true;
             }
             if ctx.input_mut(|input| {
                 input.consume_key(egui::Modifiers::NONE, Key::Tab)
@@ -1842,6 +1872,86 @@ impl App {
             }
         }
     }
+}
+
+fn completion_row(ui: &mut Ui, suggestion: &Value, selected: bool) -> egui::Response {
+    let label = suggestion["label"].as_str().unwrap_or_default();
+    let detail = suggestion["detail"]
+        .as_str()
+        .or_else(|| suggestion["labelDetails"]["description"].as_str())
+        .unwrap_or_default()
+        .lines()
+        .next()
+        .unwrap_or_default();
+    let (badge, color) = match suggestion["kind"].as_u64() {
+        Some(2..=4) => ("ƒ", ACCENT),
+        Some(7 | 8 | 22 | 25) => ("T", AMBER),
+        Some(5 | 6 | 10 | 12 | 21) => ("v", GREEN),
+        Some(9 | 17 | 19) => ("#", MUTED),
+        Some(14 | 15) => ("·", ACCENT),
+        _ => ("•", MUTED),
+    };
+    let (rect, response) =
+        ui.allocate_exact_size(egui::vec2(ui.available_width(), 42.0), egui::Sense::click());
+    response.widget_info(|| {
+        egui::WidgetInfo::selected(egui::WidgetType::SelectableLabel, true, selected, label)
+    });
+    let painter = ui.painter();
+    if selected || response.hovered() {
+        painter.rect_filled(
+            rect,
+            6.0,
+            if selected {
+                chrome::ACTIVE
+            } else {
+                chrome::HOVER
+            },
+        );
+    }
+    if selected {
+        painter.rect_filled(
+            egui::Rect::from_min_size(rect.min + egui::vec2(0.0, 9.0), egui::vec2(2.0, 24.0)),
+            1.0,
+            ACCENT,
+        );
+    }
+    let badge_rect = egui::Rect::from_center_size(
+        egui::pos2(rect.left() + 21.0, rect.center().y),
+        egui::vec2(24.0, 24.0),
+    );
+    painter.rect_filled(badge_rect, 6.0, chrome::CARD);
+    painter.text(
+        badge_rect.center(),
+        egui::Align2::CENTER_CENTER,
+        badge,
+        FontId::proportional(13.0),
+        color,
+    );
+    let text_rect = egui::Rect::from_min_max(
+        egui::pos2(rect.left() + 42.0, rect.top()),
+        egui::pos2(rect.right() - 8.0, rect.bottom()),
+    );
+    let text_painter = painter.with_clip_rect(text_rect);
+    text_painter.text(
+        egui::pos2(
+            text_rect.left(),
+            rect.center().y - if detail.is_empty() { 0.0 } else { 8.0 },
+        ),
+        egui::Align2::LEFT_CENTER,
+        label,
+        FontId::monospace(13.0),
+        chrome::INK,
+    );
+    if !detail.is_empty() {
+        text_painter.text(
+            egui::pos2(text_rect.left(), rect.center().y + 9.0),
+            egui::Align2::LEFT_CENTER,
+            detail,
+            FontId::proportional(11.0),
+            MUTED,
+        );
+    }
+    response
 }
 
 impl App {
@@ -2305,6 +2415,59 @@ impl TreeStyle<'_> {
             chrome::INK,
         );
         response
+    }
+}
+
+#[cfg(test)]
+mod completion_tests {
+    use super::*;
+
+    #[test]
+    fn keyboard_can_choose_a_completion_beyond_the_visible_rows() -> io::Result<()> {
+        let project = tempfile::tempdir()?;
+        fs::write(project.path().join("main.rs"), "sy")?;
+        let ctx = Context::default();
+        let mut app = App::new(&ctx, None);
+        app.recent_path = None;
+        app.open_project(project.path(), &ctx);
+        app.open_tab(Path::new("main.rs"));
+        app.tabs[0].cursor = 2;
+        app.completions = (0..12)
+            .map(|index| json!({"label": format!("symbol{index}"), "kind": 3}))
+            .collect();
+        let editor = editor_id(
+            app.workspace.as_ref().map(Workspace::root),
+            Path::new("main.rs"),
+        );
+
+        for key in [Key::ArrowUp, Key::Enter] {
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(900.0, 580.0),
+                )),
+                events: vec![egui::Event::Key {
+                    key,
+                    physical_key: None,
+                    pressed: true,
+                    repeat: false,
+                    modifiers: egui::Modifiers::NONE,
+                }],
+                ..Default::default()
+            };
+            let _ = ctx.run(input, |ctx| {
+                ctx.memory_mut(|memory| memory.request_focus(editor));
+                app.shortcuts(ctx);
+                app.language_popup(ctx, egui::pos2(200.0, 200.0));
+            });
+            if key == Key::ArrowUp {
+                assert_eq!(app.completion_index, 11);
+            }
+        }
+
+        assert_eq!(app.tabs[0].text, "symbol11");
+        assert!(app.completions.is_empty());
+        Ok(())
     }
 }
 

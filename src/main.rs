@@ -253,6 +253,7 @@ struct App {
     next_id: u64,
     completions: Vec<Value>,
     completion_index: usize,
+    completion_scroll_to_selection: bool,
     usages: Vec<Location>,
     diagnostics: HashMap<url::Url, Vec<Value>>,
     hover: Option<String>,
@@ -313,6 +314,7 @@ impl App {
             next_id: 1,
             completions: Vec::new(),
             completion_index: 0,
+            completion_scroll_to_selection: false,
             usages: Vec::new(),
             diagnostics: HashMap::new(),
             hover: None,
@@ -858,6 +860,7 @@ impl App {
         match request.operation {
             Operation::Complete => {
                 self.completion_index = 0;
+                self.completion_scroll_to_selection = true;
                 self.completions = result
                     .as_array()
                     .or_else(|| result["items"].as_array())
