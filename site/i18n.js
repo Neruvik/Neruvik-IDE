@@ -147,3 +147,12 @@ const STRINGS = {
 
 const LANG = document.documentElement.lang in STRINGS ? document.documentElement.lang : "en";
 const t = (key) => STRINGS[LANG][key] ?? STRINGS.en[key];
+
+if (location.protocol === "file:") {
+  document.querySelectorAll("a[href]").forEach((link) => {
+    const href = link.getAttribute("href");
+    if (!/^[a-z]+:/i.test(href) && !href.startsWith("#") && (href.endsWith("/") || href === "." || href === "..")) {
+      link.setAttribute("href", `${href.replace(/\/?$/, "/")}index.html`);
+    }
+  });
+}
