@@ -39,7 +39,7 @@
   "programmingLanguage": "Rust",
   "description": "A native IDE written in Rust with an editor, LSP language servers, Git, run configurations and an AI agent (Claude Code or Codex) whose fixes Kern verifies by running your tests.",
   "image": "og.png",
-  "featureList": ["Command palette", "Project-wide search", "LSP navigation and completions", "Run configurations and environments", "Git history graph", "Elasticsearch client", "AI run-and-fix loop", "Spec-driven tasks", "Search by meaning"]
+  "featureList": ["Command palette", "Project-wide search", "LSP navigation and completions", "Run configurations and environments", "Git history graph", "Elasticsearch client", "AI run-and-fix loop", "Spec-driven tasks", "Search by meaning", "Change proposals with diff", "Pull request review", "HTTP client", "SQL client", "Call hierarchy trace", "Shelves", "Make targets", "Themes"]
 }
 </script>
 <script type="application/ld+json">
@@ -85,6 +85,14 @@
       "acceptedAnswer": {
         "@type": "Answer",
         "text": "Syntax highlighting works for most popular languages out of the box. Completions, go to definition and find usages work with Rust, PHP, Go, JavaScript, TypeScript, HTML, CSS, JSON, Vue and Svelte, and you can add other language servers in .kern/config.json."
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "Which external tools does Kern use?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "Kern stays small by using tools you probably have: language servers for code intelligence, git, the GitHub CLI (gh) for pull requests, psql, mysql or sqlite3 for databases, and Claude Code or Codex for the agent. Each feature works as soon as its tool is in PATH."
       }
     }
   ]
@@ -259,11 +267,13 @@ staging
     </article>
 
     <article class="card reveal">
-      <h3 data-i18n="es.h">Elasticsearch client</h3>
-      <p data-i18n="es.p"><code>.es</code> files hold a request and its body. <kbd>⌘↵</kbd> sends it and the response opens in a panel. Passwords and API keys stay in the system keychain.</p>
-      <pre class="es" data-i18n="es.pre"><span class="kw">POST</span> /products/_search
-{ <span class="str">"query"</span>: { <span class="str">"match"</span>: { <span class="str">"name"</span>: <span class="str">"kern"</span> } } }
-<span class="ok">← 200 OK · 12 ms · 3 hits</span></pre>
+      <h3 data-i18n="data.h">HTTP, SQL and Elasticsearch</h3>
+      <p data-i18n="data.p"><code>.http</code>, <code>.sql</code> and <code>.es</code> files run with <kbd>⌘↵</kbd> against the selected environment. Query results land in a table, responses in a panel. Passwords stay in the system keychain.</p>
+      <div class="data-demo">
+        <div class="data-tabs"><span class="on">.sql</span><span>.http</span><span>.es</span></div>
+        <pre class="out"><span class="kw">SELECT</span> id, name <span class="kw">FROM</span> products <span class="kw">LIMIT</span> 3;</pre>
+        <table class="result"><tr><th>id</th><th>name</th></tr><tr><td>1</td><td>Kern Pro</td></tr><tr><td>2</td><td>Kern Lite</td></tr><tr><td>3</td><td>Shelf</td></tr></table>
+      </div>
     </article>
 
     <article class="card reveal">
@@ -283,13 +293,68 @@ staging
         <div><i style="background:#d68048">H</i>homelab<span>~/projects/homelab</span></div>
       </div>
     </article>
+
+    <article class="card wide reveal">
+      <div class="card-text">
+        <h3 data-i18n="pr.h">Review pull requests</h3>
+        <p data-i18n="pr.p">Open pull requests with their CI status, a diff with line comments, threads you can answer and resolve, then Approve, Request changes or Comment. All through the GitHub CLI you already use.</p>
+      </div>
+      <div class="pr-demo">
+        <div class="pr-row"><b>#42</b> Add HTTP client <span class="pass" data-i18n="pr.pass">Checks passed</span></div>
+        <div class="pr-row"><b>#41</b> Fix search on Windows <span class="fail" data-i18n="pr.fail">CI: failed</span></div>
+        <pre class="out diff-mini"><span class="dim">12 12 </span>  fn send(req: &amp;Request) {
+<span class="dim">13    </span><span class="err">-   let c = Client::new();</span>
+<span class="dim">   13 </span><span class="ok">+   let c = with_timeout(30);</span></pre>
+        <div class="bubble"><b>reviewer</b> <span data-i18n="pr.comment">Nice, maybe make the timeout configurable?</span></div>
+      </div>
+    </article>
+
+    <article class="card reveal">
+      <h3 data-i18n="trace.h">Execution trace</h3>
+      <p data-i18n="trace.p">The call tree of the function under the cursor from your language server: who calls it and what it calls, expanded lazily. <kbd>⌃⌥H</kbd></p>
+      <div class="tree-demo">
+        <div><span class="fn">run_and_fix</span> <span class="dim">runs.rs:44</span></div>
+        <div class="in1">▾ <span class="fn">fix_current_run</span> <span class="dim">agent.rs:431</span></div>
+        <div class="in2">▸ <span class="fn">titlebar</span> <span class="dim">ui.rs:204</span></div>
+        <div class="in1">▸ <span class="fn">run_finished</span> <span class="dim">agent.rs:397 · 2×</span></div>
+      </div>
+    </article>
+
+    <article class="card reveal">
+      <h3 data-i18n="shelf.h">Shelves</h3>
+      <p data-i18n="shelf.p">Put your open tabs aside with unsaved edits and cursor positions, switch tasks, bring them back later. Conflicting versions open next to yours. <kbd>⌘⇧S</kbd></p>
+      <div class="shelf-demo">
+        <div><b data-i18n="shelf.name">Before the refactor</b><span data-i18n="shelf.meta">4 files, 2 with changes</span></div>
+        <div><b data-i18n="shelf.name2">Hotfix 1.4</b><span data-i18n="shelf.meta2">1 file</span></div>
+      </div>
+    </article>
+
+    <article class="card reveal">
+      <h3 data-i18n="make.h">Make targets</h3>
+      <p data-i18n="make.p">The Make tab lists your <code>Makefile</code> targets with their descriptions. One click runs them with the environment's variables.</p>
+      <div class="make-demo">
+        <div><span class="play-dot">▶</span><code>build</code><span data-i18n="make.d1">Builds the binary</span></div>
+        <div><span class="play-dot">▶</span><code>test</code><span data-i18n="make.d2">Runs all tests</span></div>
+        <div><span class="play-dot">▶</span><code>deploy</code><span class="dim">Makefile:18</span></div>
+      </div>
+    </article>
+
+    <article class="card reveal">
+      <h3 data-i18n="theme.h">Themes and settings</h3>
+      <p data-i18n="theme.p">Material, Warm graphite or Darcula, font size, indentation, line numbers and minimap. Settings and other tools open as tabs next to your files. <kbd>⌘,</kbd></p>
+      <div class="themes">
+        <div style="--b:#171922;--a:#bdc5ff;--g:#a5d6bd;--o:#ebbd8b">Material</div>
+        <div style="--b:#1c1b1a;--a:#ecb492;--g:#accb98;--o:#e7c07a" data-i18n="theme.warm">Warm graphite</div>
+        <div style="--b:#2b2b2b;--a:#6897bb;--g:#6a8759;--o:#cc7832">Darcula</div>
+      </div>
+    </article>
   </div>
 </section>
 
 <section id="ai" class="section ai">
   <p class="kicker" data-i18n="ai.kicker">AI agent</p>
   <h2 data-i18n="ai.title">Run. Fix. <span class="grad">Repeat.</span></h2>
-  <p class="lead narrow" data-i18n="ai.lead">Kern works with Claude Code or Codex, whichever you have installed. The agent edits files but never gets a shell. Kern runs the tests itself, so green really means green.</p>
+  <p class="lead narrow" data-i18n="ai.lead">Kern works with Claude Code or Codex, whichever you have installed. Ask, plan or have it propose a change. When it fixes code, the agent edits files but never gets a shell. Kern runs the tests itself, so green really means green.</p>
 
   <div class="loop reveal">
     <div class="loop-steps">
@@ -321,6 +386,16 @@ staging
       <p data-i18n="explain.p">Select a snippet or a whole file and ask for an explanation. Chat in the Agent panel is read-only.</p>
       <div class="explain"><span class="sel-code">fn choose_with(…)</span><p data-i18n="explain.a">Picks the agent engine: the setting in <code>config.json</code> first, then the first installed program.</p></div>
     </article>
+    <article class="card reveal">
+      <h3 data-i18n="prop.h">Propose a change</h3>
+      <p data-i18n="prop.p">In Propose mode the agent only reads your code and returns the new files. You review the diff and nothing is written until you click Apply. If the code changed meanwhile, Kern asks for a fresh proposal.</p>
+      <div class="prop-demo">
+        <pre class="out"><span class="dim">--- src/http.rs</span>
+<span class="err">-    .timeout(Duration::from_secs(30))</span>
+<span class="ok">+    .timeout(settings.http_timeout())</span></pre>
+        <div class="prop-actions"><span class="apply" data-i18n="prop.apply">Apply</span><span data-i18n="prop.reject">Reject</span></div>
+      </div>
+    </article>
   </div>
 </section>
 
@@ -343,14 +418,15 @@ staging
 <section id="config" class="section">
   <p class="kicker" data-i18n="cfg.kicker">Configuration</p>
   <h2 data-i18n="cfg.title">Configuration lives in your repo.</h2>
-  <p class="lead narrow" data-i18n="cfg.lead">Environments, run configurations, language servers and the agent of your choice sit in one JSON file. Commit it and everyone on the project gets the same setup.</p>
+  <p class="lead narrow" data-i18n="cfg.lead">Environments, run configurations, databases, language servers and the agent of your choice sit in one JSON file. Commit it and everyone on the project gets the same setup.</p>
   <div class="config reveal">
     <ul class="kern-dir">
       <li><code>.kern/config.json</code><span data-i18n="cfg.config">environments, run configurations, language servers, plugins and the agent</span></li>
       <li><code>.kern/specs/</code><span data-i18n="cfg.specs">specs and task lists for the agent</span></li>
       <li><code>.kern/scratches/</code><span data-i18n="cfg.scratches">persistent scratch files</span></li>
+      <li><code>.kern/shelves/</code><span data-i18n="cfg.shelves">tabs you put aside with their unsaved edits</span></li>
       <li><code>.kern/session.json</code><span data-i18n="cfg.session">your open tabs and the selected environment</span></li>
-      <li class="secure"><span data-i18n="cfg.secrets">Elasticsearch passwords and API keys go to the system keychain, never to the repo.</span></li>
+      <li class="secure"><span data-i18n="cfg.secrets">Database and Elasticsearch passwords and API keys go to the system keychain, never to the repo.</span></li>
     </ul>
     <div class="json">
       <div class="json-tab">.kern/config.json</div>
@@ -367,6 +443,10 @@ staging
     <span class="var">"variables"</span>: <span class="str">"XDEBUG_MODE=off"</span>,
     <span class="var">"before"</span>: <span class="str">"db-reset"</span>
   }],
+  <span class="var">"databases"</span>: {
+    <span class="var">"Local"</span>: [{ <span class="var">"name"</span>: <span class="str">"app"</span>, <span class="var">"kind"</span>: <span class="str">"postgres"</span>,
+                 <span class="var">"host"</span>: <span class="str">"localhost"</span>, <span class="var">"database"</span>: <span class="str">"shop"</span> }]
+  },
   <span class="var">"language_servers"</span>: {
     <span class="var">"php"</span>: [<span class="str">"intelephense"</span>, <span class="str">"--stdio"</span>]
   }
@@ -386,7 +466,11 @@ staging
     <div><span><kbd>⇧</kbd><kbd>F12</kbd></span><em data-i18n="k5">Find usages</em></div>
     <div><span><kbd>⌃</kbd><kbd>Space</kbd></span><em data-i18n="k6">Completions</em></div>
     <div><span><kbd>⇧</kbd><kbd>F10</kbd></span><em data-i18n="k7">Run configuration</em></div>
-    <div><span><kbd>⌘</kbd><kbd>↵</kbd></span><em data-i18n="k8">Send ES request</em></div>
+    <div><span><kbd>⌘</kbd><kbd>↵</kbd></span><em data-i18n="k8">Run .sql, .http or .es</em></div>
+    <div><span><kbd>⌃</kbd><kbd>⌥</kbd><kbd>H</kbd></span><em data-i18n="k9">Execution trace</em></div>
+    <div><span><kbd>⌘</kbd><kbd>⇧</kbd><kbd>S</kbd></span><em data-i18n="k10">Shelves</em></div>
+    <div><span><kbd>⌘</kbd><kbd>J</kbd></span><em data-i18n="k11">Toggle bottom panel</em></div>
+    <div><span><kbd>⌘</kbd><kbd>,</kbd></span><em data-i18n="k12">Settings</em></div>
   </div>
   <p class="note" data-i18n="keys.note">On Windows and Linux, use <kbd>Ctrl</kbd> instead of <kbd>⌘</kbd>.</p>
 </section>
@@ -400,6 +484,7 @@ staging
     <details class="reveal"><summary data-i18n="faq.q3">Which platforms are supported?</summary><p data-i18n="faq.a3">There are builds for macOS (Apple Silicon and Intel) and Windows x64. On Linux, an install script builds Kern from source and adds it to your application menu.</p></details>
     <details class="reveal"><summary data-i18n="faq.q4">Why does my system warn me on first launch?</summary><p data-i18n="faq.a4">Kern is not signed with an Apple Developer or Windows code-signing certificate yet, so the system asks you to confirm the first time you open it.</p></details>
     <details class="reveal"><summary data-i18n="faq.q5">Which languages does Kern support?</summary><p data-i18n="faq.a5">Syntax highlighting works for most popular languages out of the box. Completions, go to definition and find usages work with Rust, PHP, Go, JavaScript, TypeScript, HTML, CSS, JSON, Vue and Svelte, and you can add other language servers in <code>.kern/config.json</code>.</p></details>
+    <details class="reveal"><summary data-i18n="faq.q6">Which external tools does Kern use?</summary><p data-i18n="faq.a6">Kern stays small by using tools you probably have: language servers for code intelligence, git, the GitHub CLI (gh) for pull requests, psql, mysql or sqlite3 for databases, and Claude Code or Codex for the agent. Each feature works as soon as its tool is in PATH.</p></details>
   </div>
 </section>
 
