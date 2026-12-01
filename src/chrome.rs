@@ -323,3 +323,129 @@ pub fn windows_controls(ui: &mut Ui, ctx: &Context) {
     }
     ui.add_space(6.0);
 }
+
+const EDGE: f32 = 5.0;
+const CORNER: f32 = 14.0;
+
+fn resize_direction(window: egui::Rect, pointer: egui::Pos2) -> Option<egui::ResizeDirection> {
+    use egui::ResizeDirection::*;
+    if !window.contains(pointer) {
+        return None;
+    }
+    let near = |distance: f32, limit: f32| distance <= limit;
+    let west = near(pointer.x - window.left(), EDGE);
+    let east = near(window.right() - pointer.x, EDGE);
+    let north = near(pointer.y - window.top(), EDGE);
+    let south = near(window.bottom() - pointer.y, EDGE);
+    let west_corner = near(pointer.x - window.left(), CORNER);
+    let east_corner = near(window.right() - pointer.x, CORNER);
+    let north_corner = near(pointer.y - window.top(), CORNER);
+    let south_corner = near(window.bottom() - pointer.y, CORNER);
+    Some(match () {
+        _ if (north && west_corner) || (west && north_corner) => NorthWest,
+        _ if (north && east_corner) || (east && north_corner) => NorthEast,
+        _ if (south && west_corner) || (west && south_corner) => SouthWest,
+        _ if (south && east_corner) || (east && south_corner) => SouthEast,
+        _ if north => North,
+        _ if south => South,
+        _ if west => West,
+        _ if east => East,
+        _ => return None,
+    })
+}
+
+fn resize_cursor(direction: egui::ResizeDirection) -> egui::CursorIcon {
+    use egui::{CursorIcon, ResizeDirection::*};
+    match direction {
+        North => CursorIcon::ResizeNorth,
+        South => CursorIcon::ResizeSouth,
+        West => CursorIcon::ResizeWest,
+        East => CursorIcon::ResizeEast,
+        NorthWest => CursorIcon::ResizeNorthWest,
+        NorthEast => CursorIcon::ResizeNorthEast,
+        SouthWest => CursorIcon::ResizeSouthWest,
+        SouthEast => CursorIcon::ResizeSouthEast,
+    }
+}
+
+// Without system decorations Windows gives the window no resize border, so the edges are handled here.
+pub fn resize_edges(ctx: &Context) {
+    let (maximized, fullscreen) = ctx.input(|input| {
+        let viewport = input.viewport();
+        (
+            viewport.maximized.unwrap_or(false),
+            viewport.fullscreen.unwrap_or(false),
+        )
+    });
+    if !cfg!(windows) || maximized || fullscreen {
+        return;
+    }
+    edge_areas(ctx);
+}
+
+fn edge_areas(ctx: &Context) {
+    let window = ctx.screen_rect();
+    let (pointer, pressed) =
+        ctx.input(|input| (input.pointer.hover_pos(), input.pointer.primary_pressed()));
+    let Some(direction) = pointer.and_then(|pointer| resize_direction(window, pointer)) else {
+        return;
+    };
+    ctx.set_cursor_icon(resize_cursor(direction));
+    if pressed {
+        ctx.send_viewport_cmd(egui::ViewportCommand::BeginResize(direction));
+    }
+}
+
+#[cfg(test)]
+mod resize_tests {
+    use super::*;
+    use egui::ResizeDirection::*;
+
+    #[test]
+    fn edges_and_corners_map_to_resize_directions() {
+        let window = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(900.0, 600.0));
+        for (x, y, expected) in [
+            (450.0, 1.0, Some(North)),
+            (450.0, 599.0, Some(South)),
+            (1.0, 300.0, Some(West)),
+            (899.0, 300.0, Some(East)),
+            (2.0, 2.0, Some(NorthWest)),
+            (10.0, 2.0, Some(NorthWest)),
+            (898.0, 12.0, Some(NorthEast)),
+            (3.0, 590.0, Some(SouthWest)),
+            (895.0, 599.0, Some(SouthEast)),
+            (450.0, 300.0, None),
+            (950.0, 300.0, None),
+        ] {
+            assert_eq!(
+                resize_direction(window, egui::pos2(x, y)),
+                expected,
+                "{x},{y}"
+            );
+        }
+    }
+
+    #[test]
+    fn resize_edges_leave_the_window_clickable() {
+        let ctx = Context::default();
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1400.0, 900.0));
+        for _ in 0..3 {
+            let input = egui::RawInput {
+                screen_rect: Some(screen),
+                events: vec![egui::Event::PointerMoved(egui::pos2(1398.0, 450.0))],
+                ..Default::default()
+            };
+            let _ = ctx.run(input, |ctx| {
+                egui::CentralPanel::default().show(ctx, |_| {});
+                edge_areas(ctx);
+            });
+        }
+        for point in [(1300.0, 450.0), (700.0, 850.0), (1397.0, 897.0), (2.0, 2.0)] {
+            let layer = ctx.layer_id_at(egui::pos2(point.0, point.1));
+            assert_eq!(
+                layer.map(|layer| layer.order),
+                Some(egui::Order::Background)
+            );
+        }
+    }
+}

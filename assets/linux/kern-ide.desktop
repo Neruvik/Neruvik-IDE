@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Kern IDE
+Comment=Natywne IDE w Rust
+Exec=@BIN@ %f
+Icon=kern-ide
+StartupWMClass=kern-ide
+Terminal=false
+Categories=Development;IDE;

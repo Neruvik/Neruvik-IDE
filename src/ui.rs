@@ -25,12 +25,16 @@ impl App {
                                 ui.close_menu();
                                 self.pick_project(ctx);
                             }
+                            if ui.button("Zamknij projekt").clicked() {
+                                ui.close_menu();
+                                self.close_project();
+                            }
                             if !self.recent.is_empty() {
                                 ui.separator();
                                 caption(ui, "OSTATNIE PROJEKTY");
                             }
                             for path in self.recent.clone() {
-                                if ui.button(path.display().to_string()).clicked() {
+                                if ui.button(welcome::display_path(&path)).clicked() {
                                     ui.close_menu();
                                     self.open_project(&path, ctx);
                                 }
@@ -477,6 +481,7 @@ impl App {
             chrome::INK,
         );
         let mut refresh = false;
+        let mut close = false;
         response.context_menu(|ui| {
             if ui.button("Odśwież pliki").clicked() {
                 refresh = true;
@@ -484,6 +489,10 @@ impl App {
             }
             if ui.button("Przejdź do scratchy").clicked() {
                 self.sidebar = Sidebar::Scratches;
+                ui.close_menu();
+            }
+            if ui.button("Zamknij projekt").clicked() {
+                close = true;
                 ui.close_menu();
             }
         });
@@ -521,6 +530,10 @@ impl App {
             if let Some(workspace) = &mut self.workspace {
                 workspace.refresh(ctx);
             }
+        }
+        if close {
+            self.close_project();
+            return;
         }
         if let Some(path) = open {
             self.open_tab(&path);
@@ -625,6 +638,7 @@ impl App {
             SearchItem::Plugins,
             SearchItem::Refresh,
             SearchItem::Save,
+            SearchItem::CloseProject,
         ];
         for action in actions {
             if action.available(self) && action.title().to_lowercase().contains(&query) {
@@ -731,6 +745,7 @@ impl App {
                 }
             }
             SearchItem::Save => self.save(),
+            SearchItem::CloseProject => self.close_project(),
             SearchItem::SearchCode(query) => self.open_project_search(ctx, Some(query)),
         }
     }
@@ -1225,6 +1240,7 @@ enum SearchItem {
     Plugins,
     Refresh,
     Save,
+    CloseProject,
     SearchCode(String),
 }
 
@@ -1238,6 +1254,7 @@ impl SearchItem {
             Self::Plugins => "Wtyczki projektu",
             Self::Refresh => "Odśwież pliki",
             Self::Save => "Zapisz aktywny plik",
+            Self::CloseProject => "Zamknij projekt",
             Self::SearchCode(_) => "Szukaj w kodzie",
         }
     }
@@ -1256,6 +1273,7 @@ impl SearchItem {
             | Self::Scratches
             | Self::Plugins
             | Self::Refresh
+            | Self::CloseProject
             | Self::SearchCode(_) => app.workspace.is_some(),
             Self::Save => app.active.is_some(),
         }

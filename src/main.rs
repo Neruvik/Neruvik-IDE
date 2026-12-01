@@ -9,6 +9,7 @@ mod language;
 mod runs;
 mod search;
 mod ui;
+mod welcome;
 mod workspace;
 
 use egui::{
@@ -281,6 +282,7 @@ struct App {
     shift_down: bool,
     elastic: elasticsearch::Panel,
     git: git::Panel,
+    welcome: welcome::Screen,
 }
 
 impl App {
@@ -346,11 +348,63 @@ impl App {
             shift_down: false,
             elastic: elasticsearch::Panel::default(),
             git: git::Panel::default(),
+            welcome: welcome::Screen::default(),
         };
         if let Some(path) = initial {
             app.open_project(&path, ctx);
         }
         app
+    }
+
+    fn reset_project(&mut self) {
+        self.tabs.clear();
+        self.active = None;
+        self.clients.clear();
+        self.failed_servers.clear();
+        self.custom_lsp = false;
+        self.requests.clear();
+        self.queued = None;
+        self.diagnostics.clear();
+        self.usages.clear();
+        self.completions.clear();
+        self.execution = Execution::default();
+        self.agent_job = None;
+        self.command_line.clear();
+        self.prompt.clear();
+        self.agent_turns.clear();
+        self.agent_activity = false;
+        self.attachment = None;
+        self.task = 0;
+        self.search = search::Panel::default();
+        self.run_editor = None;
+        self.elastic = elasticsearch::Panel::default();
+        self.git = git::Panel::default();
+    }
+
+    fn close_project(&mut self) {
+        if self.workspace.is_none() {
+            return;
+        }
+        if self.tabs.iter().any(Document::dirty) {
+            self.status = "Zapisz lub odrzuć zmiany przed zamknięciem projektu.".into();
+            return;
+        }
+        self.persist_session();
+        self.reset_project();
+        self.workspace = None;
+        self.dock = None;
+        self.palette = false;
+        self.status.clear();
+        self.welcome = welcome::Screen::default();
+    }
+
+    fn open_single_recent(&mut self, ctx: &Context) {
+        if let [only] = self.recent.as_slice() {
+            if only.is_dir() {
+                let path = only.clone();
+                self.open_project(&path, ctx);
+            }
+        }
     }
 
     fn open_project(&mut self, path: &Path, ctx: &Context) {
@@ -376,28 +430,7 @@ impl App {
                 return;
             }
         };
-        self.tabs.clear();
-        self.active = None;
-        self.clients.clear();
-        self.failed_servers.clear();
-        self.custom_lsp = false;
-        self.requests.clear();
-        self.queued = None;
-        self.diagnostics.clear();
-        self.usages.clear();
-        self.completions.clear();
-        self.execution = Execution::default();
-        self.agent_job = None;
-        self.command_line.clear();
-        self.prompt.clear();
-        self.agent_turns.clear();
-        self.agent_activity = false;
-        self.attachment = None;
-        self.task = 0;
-        self.search = search::Panel::default();
-        self.run_editor = None;
-        self.elastic = elasticsearch::Panel::default();
-        self.git = git::Panel::default();
+        self.reset_project();
         self.dock = Some(Dock::Process(Stream::Terminal));
         self.status.clear();
         let root = project.root().to_path_buf();
@@ -439,15 +472,7 @@ impl App {
         self.recent.retain(|p| p != &root);
         self.recent.insert(0, root);
         self.recent.truncate(20);
-        if let Some(path) = &self.recent_path {
-            if let Some(parent) = path.parent() {
-                if let Err(error) = fs::create_dir_all(parent)
-                    .and_then(|()| workspace::write_json(path, &self.recent))
-                {
-                    self.status = error.to_string();
-                }
-            }
-        }
+        self.save_recent();
     }
 
     fn persist_session(&mut self) {
@@ -1106,6 +1131,11 @@ impl eframe::App for App {
             self.confirm_close = true;
         }
         self.poll(ctx);
+        if self.workspace.is_none() {
+            self.welcome(ctx);
+            chrome::resize_edges(ctx);
+            return;
+        }
         self.shortcuts(ctx);
         self.titlebar(ctx);
         self.statusbar(ctx);
@@ -1122,6 +1152,7 @@ impl eframe::App for App {
         self.run_editor_window(ctx);
         self.diff_window(ctx);
         self.poll_git(ctx);
+        chrome::resize_edges(ctx);
     }
 }
 
@@ -1137,7 +1168,12 @@ fn main() -> eframe::Result {
                 .with_title_shown(!cfg!(target_os = "macos"))
                 .with_titlebar_shown(!cfg!(target_os = "macos"))
                 .with_titlebar_buttons_shown(!cfg!(target_os = "macos"))
-                .with_decorations(!cfg!(windows)),
+                .with_decorations(!cfg!(windows))
+                .with_app_id("kern-ide")
+                .with_icon(
+                    eframe::icon_data::from_png_bytes(include_bytes!("../assets/kern-icon.png"))
+                        .unwrap_or_default(),
+                ),
             ..Default::default()
         },
         Box::new(move |cc| {
@@ -1158,7 +1194,12 @@ fn main() -> eframe::Result {
             visuals.selection.stroke.color = ACCENT;
             cc.egui_ctx.set_visuals(visuals);
             chrome::install_native_fonts(&cc.egui_ctx);
-            Ok(Box::new(App::new(&cc.egui_ctx, initial)))
+            let open_last = initial.is_none();
+            let mut app = App::new(&cc.egui_ctx, initial);
+            if open_last {
+                app.open_single_recent(&cc.egui_ctx);
+            }
+            Ok(Box::new(app))
         }),
     )
 }

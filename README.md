@@ -6,7 +6,7 @@ Natywne IDE w Rust ze stanowiskiem pracy opartym na makiecie [Kern IDE w Sites](
 
 Na macOS zainstaluj Rust i Xcode Command Line Tools. Otwórz IDE poleceniem `cargo run --release` lub uruchom je od razu z katalogiem projektu przez `cargo run --release -- /ścieżka/do/projektu`.
 
-`sh scripts/package-macos.sh` buduje lokalną aplikację `target/Kern IDE.app` i podpisuje ją doraźnym certyfikatem. Z opcją `--universal` aplikacja działa na Apple Silicon i Intel. Na Windows `cargo build --release` tworzy `target\release\kern.exe`.
+`sh scripts/package-macos.sh` buduje lokalną aplikację `target/Kern IDE.app` i podpisuje ją doraźnym certyfikatem. Z opcją `--universal` aplikacja działa na Apple Silicon i Intel. Na Windows `cargo build --release` tworzy `target\release\kern.exe`. Na Linuksie `sh scripts/install-linux.sh` instaluje `~/.local/bin/kern` razem z ikoną i skrótem w menu aplikacji.
 
 ## Wydania
 
