@@ -19,6 +19,7 @@ pub struct Settings {
     pub environments: BTreeMap<String, BTreeMap<String, String>>,
     pub run_configurations: Vec<RunConfig>,
     pub elasticsearch: BTreeMap<String, crate::elasticsearch::Config>,
+    pub databases: BTreeMap<String, Vec<crate::database::Source>>,
     pub agent: String,
 }
 

@@ -351,6 +351,12 @@ impl App {
                                     sidebar(Sidebar::Elasticsearch),
                                 ),
                                 (
+                                    RailAction::Side(Sidebar::Databases),
+                                    8,
+                                    "Bazy",
+                                    sidebar(Sidebar::Databases),
+                                ),
+                                (
                                     RailAction::Side(Sidebar::Http),
                                     5,
                                     "HTTP",
@@ -451,6 +457,7 @@ impl App {
                     Sidebar::Elasticsearch => self.elastic_panel(ui, ctx),
                     Sidebar::Http => self.http_panel(ui),
                     Sidebar::Reviews => self.reviews_panel(ui, ctx),
+                    Sidebar::Databases => self.database_panel(ui, ctx),
                 }
             });
     }
@@ -1318,6 +1325,7 @@ impl App {
                             (Dock::Make,10,"Make"),
                             (Dock::Elasticsearch,3,"Wynik ES"),
                             (Dock::Http,5,"Wynik HTTP"),
+                            (Dock::Sql,8,"Wynik SQL"),
                             (Dock::Usages,5,"Użycia"),
                         ] {
                             if dock == Dock::Make && !has_make { continue; }
@@ -1357,6 +1365,7 @@ impl App {
                             Some(Dock::Elasticsearch) => {
                                 ui.add(egui::Label::new(RichText::new(&self.elastic.result).monospace()).selectable(true).wrap());
                             }
+                            Some(Dock::Sql) => self.sql_result(ui),
                             Some(Dock::Http) => {
                                 if self.http.result.is_empty() { ui.label(RichText::new("Odpowiedź pojawi się po wysłaniu żądania z pliku .http.").color(pal().muted)); }
                                 ui.add(egui::Label::new(RichText::new(&self.http.result).monospace()).selectable(true).wrap());
@@ -1677,6 +1686,14 @@ impl App {
                             self.execute_elastic_tab(ctx);
                         }
                     });
+                }
+                if self.tabs[index]
+                    .relative
+                    .extension()
+                    .and_then(|e| e.to_str())
+                    == Some("sql")
+                {
+                    self.sql_bar(ui, ctx);
                 }
                 if self.tabs[index]
                     .relative
@@ -2462,6 +2479,7 @@ impl App {
                     }) {
                         self.execute_elastic_tab(ctx);
                         self.execute_http_tab(ctx);
+                        self.execute_sql_tab(ctx);
                     }
                 }
                 Key::F if modifiers.shift => {

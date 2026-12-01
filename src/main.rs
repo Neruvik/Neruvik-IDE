@@ -2,6 +2,7 @@
 
 mod agent;
 mod chrome;
+mod database;
 mod elasticsearch;
 mod execution;
 mod git;
@@ -206,6 +207,7 @@ enum Sidebar {
     Elasticsearch,
     Http,
     Reviews,
+    Databases,
 }
 #[derive(Clone, Copy, PartialEq)]
 enum Dock {
@@ -214,6 +216,7 @@ enum Dock {
     Problems,
     Elasticsearch,
     Http,
+    Sql,
     Make,
     Process(Stream),
 }
@@ -284,6 +287,7 @@ struct App {
     trace: trace::Trace,
     http: http::Panel,
     reviews: review::Panel,
+    db: database::Panel,
     tools: Vec<tools::Tool>,
     tool: Option<tools::Tool>,
     tool_rect: Option<egui::Rect>,
@@ -379,6 +383,7 @@ impl App {
             trace: trace::Trace::default(),
             http: http::Panel::default(),
             reviews: review::Panel::default(),
+            db: database::Panel::default(),
             tools: Vec::new(),
             tool: None,
             tool_rect: None,
@@ -801,6 +806,7 @@ impl App {
     fn poll(&mut self, ctx: &Context) {
         self.poll_elasticsearch();
         self.poll_http();
+        self.poll_database();
         self.poll_reviews(ctx);
         let mut indexed = false;
         if let Some(workspace) = &mut self.workspace {

@@ -63,11 +63,15 @@ Przyciski w panelu otwierają przykładowe pliki `.es` w `.kern/elasticsearch/`.
 
 Panel **PR** na szynie pokazuje otwarte pull requesty repozytorium na GitHubie przez zainstalowany i zalogowany GitHub CLI (`gh auth login`): autora, gałąź, zbiorczy stan kontroli CI („Kontrole przeszły”, „CI: w toku”, „CI: błąd”), stan przeglądu i szkice. Kliknięcie otwiera okno przeglądu z diffem i numerami wierszy. Kliknięcie wiersza pozwala dodać do niego komentarz, a zakładka **Komentarze** pokazuje wątki z odpowiedziami (z przyciskami **Rozwiąż** i **Otwórz ponownie**) oraz komentarze rozmowy. Na dole są **Zatwierdź**, **Poproś o zmiany** i **Prześlij uwagi** z podsumowaniem przeglądu. Wszystko wysyła `gh` w imieniu zalogowanego konta. GitLab nie jest jeszcze obsługiwany.
 
+## Bazy danych
+
+Panel **Bazy** na szynie przechowuje źródła danych osobno dla każdego środowiska w polu `databases` w `.kern/config.json`: PostgreSQL, MySQL/MariaDB (host, port, login, baza) albo SQLite (ścieżka do pliku względna względem projektu). Kern wykonuje zapytania przez `psql`, `mysql` lub `sqlite3` z PATH, więc nie potrzebuje własnych sterowników. Hasło zapisuje systemowy magazyn poświadczeń macOS/Windows; na Linuksie użyj `~/.pgpass` lub `~/.my.cnf`. Kliknięcie źródła pokazuje tabele, a kliknięcie tabeli wyświetla jej pierwsze 100 wierszy. W pliku `.sql` pasek nad edytorem wybiera źródło, a **Wykonaj** lub Cmd/Ctrl+Enter wysyła zaznaczenie albo instrukcję, w której stoi kursor. Wynik trafia jako tabela do karty **Wynik SQL** (najwyżej 1000 wierszy na ekranie). Zapytanie ma limit 60 sekund.
+
 ## Klient HTTP
 
 Panel **HTTP** na szynie zbiera żądania ze wszystkich plików `.http` w projekcie i w `.kern/http/`, a **Nowy plik żądań** tworzy przykład. Format jest zgodny z plikami JetBrains i VS Code REST Client: żądania oddziela wiersz `###` (z opcjonalną nazwą), pierwszy wiersz to metoda i adres (`GET https://…`, sam adres oznacza GET), potem nagłówki, pusta linia i treść. `{{nazwa}}` podstawia zmienną z definicji `@nazwa = wartość` w pliku albo, z pierwszeństwem, ze zmiennych wybranego środowiska. **Wyślij** nad edytorem lub Cmd/Ctrl+Enter wysyła żądanie, w którym stoi kursor. Status, czas, nagłówki i sformatowany JSON trafiają do karty **Wynik HTTP**. Żądania mają limit 30 sekund, odpowiedzi 2 MiB i nie podążają za przekierowaniami.
 
-Makieta Sites zawiera także klienta SQL i widoki MR z GitLaba. Te narzędzia wykraczają poza zakres edytora opisany tutaj.
+Makieta Sites zawiera także widoki MR z GitLaba. Te narzędzia wykraczają poza zakres edytora opisany tutaj.
 
 ## Weryfikacja
 

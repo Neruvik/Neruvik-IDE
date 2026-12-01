@@ -99,7 +99,7 @@ const SHORTCUTS: [(&str, &str); 19] = [
     ("Tab, Enter", "Wstaw podpowiedź"),
     ("Shift F10", "Uruchom konfigurację"),
     ("⌘/Ctrl J", "Pokaż lub ukryj dolny panel"),
-    ("⌘/Ctrl Enter", "Wykonaj żądanie .es lub .http"),
+    ("⌘/Ctrl Enter", "Wykonaj żądanie .es, .http lub .sql"),
     ("↑ ↓ w terminalu", "Historia poleceń"),
     ("⌘/Ctrl klik", "Pokaż użycia symbolu"),
     ("Tab w edytorze", "Wcięcie spacjami lub tabulatorem"),
