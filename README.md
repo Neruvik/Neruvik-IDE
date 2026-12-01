@@ -61,7 +61,7 @@ Przyciski w panelu otwierają przykładowe pliki `.es` w `.kern/elasticsearch/`.
 
 ## Przegląd pull requestów
 
-Panel **PR** na szynie pokazuje otwarte pull requesty repozytorium na GitHubie przez zainstalowany i zalogowany GitHub CLI (`gh auth login`): autora, gałąź, zbiorczy stan kontroli CI („Kontrole przeszły”, „CI: w toku”, „CI: błąd”), stan przeglądu i szkice. Kliknięcie otwiera okno przeglądu z diffem i numerami wierszy. Kliknięcie wiersza pozwala dodać do niego komentarz, a zakładka **Komentarze** pokazuje wątki z odpowiedziami oraz komentarze rozmowy. Na dole są **Zatwierdź**, **Poproś o zmiany** i **Prześlij uwagi** z podsumowaniem przeglądu. Wszystko wysyła `gh` w imieniu zalogowanego konta. GitLab i rozwiązywanie wątków nie są jeszcze obsługiwane.
+Panel **PR** na szynie pokazuje otwarte pull requesty repozytorium na GitHubie przez zainstalowany i zalogowany GitHub CLI (`gh auth login`): autora, gałąź, zbiorczy stan kontroli CI („Kontrole przeszły”, „CI: w toku”, „CI: błąd”), stan przeglądu i szkice. Kliknięcie otwiera okno przeglądu z diffem i numerami wierszy. Kliknięcie wiersza pozwala dodać do niego komentarz, a zakładka **Komentarze** pokazuje wątki z odpowiedziami (z przyciskami **Rozwiąż** i **Otwórz ponownie**) oraz komentarze rozmowy. Na dole są **Zatwierdź**, **Poproś o zmiany** i **Prześlij uwagi** z podsumowaniem przeglądu. Wszystko wysyła `gh` w imieniu zalogowanego konta. GitLab nie jest jeszcze obsługiwany.
 
 ## Klient HTTP
 

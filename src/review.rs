@@ -209,8 +209,25 @@ fn gh(root: &Path, args: &[String]) -> Result<String, String> {
     }
 }
 
+const THREADS: &str = "query($owner:String!,$repo:String!,$n:Int!){repository(owner:$owner,name:$repo){pullRequest(number:$n){reviewThreads(first:100){nodes{id isResolved comments(first:1){nodes{databaseId}}}}}}}";
+
+pub fn thread_states(text: &str) -> HashMap<u64, (String, bool)> {
+    let value: Value = serde_json::from_str(text).unwrap_or_default();
+    value["data"]["repository"]["pullRequest"]["reviewThreads"]["nodes"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|thread| {
+            let root = thread["comments"]["nodes"][0]["databaseId"].as_u64()?;
+            let id = thread["id"].as_str()?.to_owned();
+            Some((root, (id, thread["isResolved"].as_bool().unwrap_or(false))))
+        })
+        .collect()
+}
+
 enum Kind {
     List,
+    Threads(u64),
     Diff(u64),
     Comments(u64),
     Conversation(u64),
@@ -238,6 +255,7 @@ pub struct Review {
     diff: Option<Result<Vec<DiffLine>, String>>,
     comments: Vec<LineComment>,
     conversation: Conversation,
+    resolved: HashMap<u64, (String, bool)>,
     page: Page,
     target: Option<Target>,
     draft: String,
@@ -300,6 +318,7 @@ impl App {
             diff: None,
             comments: Vec::new(),
             conversation: Conversation::default(),
+            resolved: HashMap::new(),
             page: Page::Changes,
             target: None,
             draft: String::new(),
@@ -327,6 +346,22 @@ impl App {
                 "api".into(),
                 "--paginate".into(),
                 format!("repos/{{owner}}/{{repo}}/pulls/{number}/comments"),
+            ],
+            ctx,
+        );
+        self.gh_job(
+            Kind::Threads(number),
+            vec![
+                "api".into(),
+                "graphql".into(),
+                "-f".into(),
+                format!("query={THREADS}"),
+                "-F".into(),
+                "owner={owner}".into(),
+                "-F".into(),
+                "repo={repo}".into(),
+                "-F".into(),
+                format!("n={number}"),
             ],
             ctx,
         );
@@ -374,6 +409,13 @@ impl App {
                     }
                     Err(error) => self.reviews.message = Some(error),
                 },
+                Kind::Threads(number) => {
+                    if let (Ok(text), Some(review)) =
+                        (result, review.filter(|r| r.pull.number == number))
+                    {
+                        review.resolved = thread_states(&text);
+                    }
+                }
                 Kind::Conversation(number) => match result {
                     Ok(text) => {
                         if let Some(review) = review.filter(|r| r.pull.number == number) {
@@ -529,7 +571,33 @@ impl App {
             let height = (ui.available_height() - footer).max(120.0);
             match review.page {
                 Page::Changes => changes_page(ui, review, height),
-                Page::Comments => comments_page(ui, review, height),
+                Page::Comments => {
+                    if let Some((thread, resolve)) = comments_page(ui, review, height) {
+                        let mutation = if resolve {
+                            "resolveReviewThread"
+                        } else {
+                            "unresolveReviewThread"
+                        };
+                        post = Some((
+                            Kind::Posted(
+                                number,
+                                if resolve {
+                                    "Wątek rozwiązany.".into()
+                                } else {
+                                    "Wątek otwarty ponownie.".into()
+                                },
+                            ),
+                            vec![
+                                "api".into(),
+                                "graphql".into(),
+                                "-f".into(),
+                                format!("query=mutation($id:ID!){{{mutation}(input:{{threadId:$id}}){{thread{{id}}}}}}"),
+                                "-f".into(),
+                                format!("id={thread}"),
+                            ],
+                        ));
+                    }
+                }
             }
             ui.separator();
             if let Some(target) = review.target.clone() {
@@ -744,8 +812,9 @@ fn changes_page(ui: &mut Ui, review: &mut Review, height: f32) {
     }
 }
 
-fn comments_page(ui: &mut Ui, review: &mut Review, height: f32) {
+fn comments_page(ui: &mut Ui, review: &mut Review, height: f32) -> Option<(String, bool)> {
     let mut reply = None;
+    let mut toggle = None;
     egui::ScrollArea::vertical()
         .id_salt("review-comments")
         .max_height(height)
@@ -795,9 +864,23 @@ fn comments_page(ui: &mut Ui, review: &mut Review, height: f32) {
                                     .color(pal().muted),
                             );
                         }
-                        if ui.small_button("Odpowiedz").clicked() {
-                            reply = Some(root.id);
-                        }
+                        ui.horizontal(|ui| {
+                            if ui.small_button("Odpowiedz").clicked() {
+                                reply = Some(root.id);
+                            }
+                            if let Some((thread, resolved)) = review.resolved.get(&root.id) {
+                                if *resolved {
+                                    ui.label(
+                                        RichText::new("Rozwiązany").size(11.5).color(pal().green),
+                                    );
+                                    if ui.small_button("Otwórz ponownie").clicked() {
+                                        toggle = Some((thread.clone(), false));
+                                    }
+                                } else if ui.small_button("Rozwiąż").clicked() {
+                                    toggle = Some((thread.clone(), true));
+                                }
+                            }
+                        });
                     });
                 ui.add_space(6.0);
             }
@@ -824,6 +907,7 @@ fn comments_page(ui: &mut Ui, review: &mut Review, height: f32) {
     if let Some(id) = reply {
         review.target = Some(Target::Reply(id));
     }
+    toggle
 }
 
 #[cfg(test)]
@@ -892,6 +976,17 @@ mod tests {
         assert_eq!(parsed.len(), 2);
         assert_eq!(parsed[0].body, "a ] b");
         assert_eq!(parsed[1].in_reply_to_id, Some(1));
+    }
+
+    #[test]
+    fn thread_states_map_root_comments() {
+        let text = r#"{"data":{"repository":{"pullRequest":{"reviewThreads":{"nodes":[
+            {"id":"PRRT_1","isResolved":true,"comments":{"nodes":[{"databaseId":11}]}},
+            {"id":"PRRT_2","isResolved":false,"comments":{"nodes":[{"databaseId":12}]}}]}}}}}"#;
+        let states = thread_states(text);
+        assert_eq!(states[&11], ("PRRT_1".to_owned(), true));
+        assert_eq!(states[&12], ("PRRT_2".to_owned(), false));
+        assert!(thread_states("{}").is_empty());
     }
 
     #[test]
