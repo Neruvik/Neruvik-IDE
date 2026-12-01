@@ -242,6 +242,19 @@ pub fn tasks(root: &Path, frameworks: &[(&Plugin, PathBuf)], settings: &Settings
     tasks
 }
 
+pub fn git_branch(root: &Path) -> Option<String> {
+    let result = tool("git")
+        .current_dir(root)
+        .args(["symbolic-ref", "--short", "HEAD"])
+        .output()
+        .ok()?;
+    result
+        .status
+        .success()
+        .then(|| String::from_utf8_lossy(&result.stdout).trim().to_owned())
+        .filter(|branch| !branch.is_empty())
+}
+
 pub fn git(root: &Path, diff: bool, ctx: &egui::Context) -> Job {
     let mut command = tool("git");
     command.current_dir(root).arg("--no-pager");

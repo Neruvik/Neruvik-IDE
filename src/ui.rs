@@ -101,10 +101,9 @@ impl App {
                             self.agent = !self.agent;
                         }
                         if let Some(workspace) = &self.workspace {
-                            if self.task_job.is_some() {
-                                if ui.button("■ Zatrzymaj").clicked() {
-                                    self.task_job = None;
-                                    self.task_log.push_str("\nPrzerwano.\n");
+                            if self.execution.active.is_some() {
+                                if ui.button("Zatrzymaj").clicked() {
+                                    self.execution.stop();
                                 }
                             } else if let Some(task) = workspace.tasks.get(self.task) {
                                 if chrome::icon_button(
@@ -116,9 +115,12 @@ impl App {
                                 )
                                 .clicked()
                                 {
-                                    self.task_log = format!("{}\n", task.label);
-                                    self.task_job = Some(task.run(None, ctx));
-                                    self.dock = Some(Dock::Output);
+                                    self.execution.start(
+                                        Stream::Output,
+                                        task.run(None, ctx),
+                                        &task.label,
+                                    );
+                                    self.dock = Some(Dock::Process(Stream::Output));
                                 }
                             }
                             if !workspace.tasks.is_empty() {
@@ -149,12 +151,12 @@ impl App {
             .show(ctx, |ui| {
                 ui.horizontal_centered(|ui| {
                     if let Some(workspace) = &self.workspace {
-                        paint_small_icon(ui, self.icon_atlas.as_ref(), 8);
-                        ui.label(
-                            RichText::new(name(workspace.root()))
-                                .size(12.0)
-                                .color(MUTED),
+                        let (icon, label) = workspace.branch.as_ref().map_or_else(
+                            || (8, name(workspace.root())),
+                            |branch| (2, branch.clone()),
                         );
+                        paint_small_icon(ui, self.icon_atlas.as_ref(), icon);
+                        ui.label(RichText::new(label).size(12.0).color(MUTED));
                         ui.separator();
                     }
                     let problems = self.diagnostics.values().map(Vec::len).sum::<usize>();
@@ -206,9 +208,20 @@ impl App {
                             self.sidebar = page;
                         }
                     }
+                    if self.workspace.is_some()
+                        && rail_button(
+                            ui,
+                            self.icon_atlas.as_ref(),
+                            2,
+                            "Git",
+                            self.dock == Some(Dock::Process(Stream::Git)),
+                        )
+                    {
+                        self.open_git(ctx, false);
+                    }
                     ui.separator();
                     for (dock, icon, label) in [
-                        (Dock::Output, 4, "Terminal"),
+                        (Dock::Process(Stream::Terminal), 4, "Terminal"),
                         (Dock::Usages, 5, "Użycia"),
                         (Dock::Problems, 6, "Problemy"),
                     ] {
@@ -220,15 +233,6 @@ impl App {
                             self.dock == Some(dock),
                         ) {
                             self.dock = (self.dock != Some(dock)).then_some(dock);
-                        }
-                    }
-                    if rail_button(ui, self.icon_atlas.as_ref(), 2, "Git", false) {
-                        if let Some(workspace) = &self.workspace {
-                            if self.task_job.is_none() {
-                                self.task_log.clear();
-                                self.task_job = Some(workspace::git(workspace.root(), false, ctx));
-                                self.dock = Some(Dock::Output);
-                            }
                         }
                     }
                 });
@@ -528,226 +532,419 @@ impl App {
         egui::SidePanel::right("agent")
             .default_width((ctx.screen_rect().width() * 0.234).clamp(292.0, 360.0))
             .width_range(285.0..=550.0)
-            .frame(panel(chrome::AGENT))
+            .frame(
+                Frame::new()
+                    .fill(chrome::AGENT)
+                    .stroke(Stroke::new(1.0_f32, LINE)),
+            )
             .show(ctx, |ui| {
-                ui.horizontal(|ui| {
-                    let (icon, _) =
-                        ui.allocate_exact_size(egui::vec2(26.0, 26.0), egui::Sense::hover());
-                    ui.painter()
-                        .rect_filled(icon, 13.0, Color32::from_rgb(52, 61, 105));
-                    paint_icon(ui, self.icon_atlas.as_ref(), 7, icon.center(), 15.0, ACCENT);
-                    ui.label(RichText::new("Agent").strong().size(15.0));
-                    ui.label("Codex");
-                });
-                ui.separator();
-                egui::TopBottomPanel::bottom("agent-input").show_inside(ui, |ui| {
-                    ui.add(
-                        egui::TextEdit::multiline(&mut self.prompt)
-                            .desired_rows(3)
-                            .desired_width(f32::INFINITY)
-                            .hint_text("Opisz zadanie lub zapytaj o kod…"),
-                    );
-                    ui.checkbox(&mut self.include_selection, "Dołącz zaznaczenie edytora");
-                    ui.horizontal(|ui| {
-                        if self.agent_job.is_some() {
-                            if ui.button("Przerwij").clicked() {
-                                self.agent_job = None;
-                                self.agent_log.push_str("\nPrzerwano.\n");
-                            }
-                        } else if ui
-                            .add_enabled(
-                                !self.prompt.trim().is_empty() && self.workspace.is_some(),
-                                egui::Button::new("Wyślij do Codex"),
-                            )
-                            .clicked()
-                        {
-                            if let Some(workspace) = &self.workspace {
-                                let mut prompt = std::mem::take(&mut self.prompt);
-                                if self.include_selection {
-                                    if let Some(tab) = self.active.map(|index| &self.tabs[index]) {
-                                        let state = egui::TextEdit::load_state(
-                                            ctx,
-                                            editor_id(Some(workspace.root()), &tab.relative),
-                                        );
-                                        if let Some(range) =
-                                            state.and_then(|state| state.cursor.char_range())
-                                        {
-                                            let [start, end] = range.sorted();
-                                            let text = &tab.text[byte_at(&tab.text, start.index)
-                                                ..byte_at(&tab.text, end.index)];
-                                            prompt.push_str(&format!(
-                                                "\n\nZaznaczenie z {}:\n{text}",
-                                                tab.relative.display()
-                                            ));
-                                        }
-                                    }
-                                }
-                                self.agent_log.push_str(&format!("Ty\n{prompt}\n\nCodex\n"));
-                                self.agent_job =
-                                    Some(workspace::ask(workspace.root(), prompt, ctx));
-                            }
-                        }
-                        ui.small("Tylko odczyt");
-                    });
-                });
-                egui::ScrollArea::vertical()
-                    .stick_to_bottom(true)
+                ui.spacing_mut().item_spacing.y = 0.0;
+                let header = Frame::new()
+                    .inner_margin(egui::Margin::symmetric(15, 9))
                     .show(ui, |ui| {
-                        ui.add(egui::Label::new(&self.agent_log).selectable(true).wrap());
+                        ui.horizontal(|ui| {
+                            let (icon, _) = ui
+                                .allocate_exact_size(egui::vec2(27.0, 27.0), egui::Sense::hover());
+                            ui.painter().rect_filled(icon, 11.0, chrome::ACTIVE);
+                            paint_icon(
+                                ui,
+                                self.icon_atlas.as_ref(),
+                                7,
+                                icon.center(),
+                                16.0,
+                                ACCENT,
+                            );
+                            ui.label(RichText::new("Agent").strong().size(15.0));
+                            ui.with_layout(
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| {
+                                    if chrome::icon_button(
+                                        ui,
+                                        self.icon_atlas.as_ref(),
+                                        11,
+                                        "Ukryj panel Agenta",
+                                        false,
+                                    )
+                                    .clicked()
+                                    {
+                                        self.agent = false;
+                                    }
+                                },
+                            );
+                        });
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = 0.0;
+                            if chrome::tab(ui, None, None, "Rozmowa", !self.agent_activity)
+                                .clicked()
+                            {
+                                self.agent_activity = false;
+                            }
+                            if chrome::tab(ui, None, None, "Aktywność", self.agent_activity)
+                                .clicked()
+                            {
+                                self.agent_activity = true;
+                            }
+                        });
                     });
+                chrome::bottom_border(ui, header.response.rect, LINE);
+                if !self.agent_activity {
+                    self.agent_composer(ui, ctx);
+                }
+                Frame::new().inner_margin(14.0).show(ui, |ui| {
+                    egui::ScrollArea::vertical()
+                        .id_salt(if self.agent_activity {
+                            "agent-activity"
+                        } else {
+                            "agent-chat"
+                        })
+                        .stick_to_bottom(!self.agent_activity)
+                        .show(ui, |ui| {
+                            if self.agent_activity {
+                                if self.agent_turns.is_empty() {
+                                    ui.label(RichText::new("Brak uruchomień Codex.").color(MUTED));
+                                }
+                                for turn in self.agent_turns.iter().rev() {
+                                    ui.label(RichText::new("Codex").strong());
+                                    ui.label(
+                                        RichText::new(turn.result.as_deref().map_or(
+                                            "W trakcie",
+                                            |status| {
+                                                if status.ends_with(": 0") {
+                                                    "Zakończono"
+                                                } else {
+                                                    status
+                                                }
+                                            },
+                                        ))
+                                        .color(MUTED),
+                                    );
+                                    if let Some(path) = &turn.attachment {
+                                        ui.label(
+                                            RichText::new(path.display().to_string())
+                                                .monospace()
+                                                .small(),
+                                        );
+                                    }
+                                    ui.add_space(12.0);
+                                }
+                            } else {
+                                for turn in &self.agent_turns {
+                                    ui.add_space(7.0);
+                                    Frame::new()
+                                        .fill(chrome::CARD)
+                                        .corner_radius(10.0)
+                                        .stroke(Stroke::new(1.0_f32, LINE))
+                                        .inner_margin(10.0)
+                                        .show(ui, |ui| {
+                                            ui.add(
+                                                egui::Label::new(&turn.prompt)
+                                                    .selectable(true)
+                                                    .wrap(),
+                                            );
+                                        });
+                                    ui.add_space(15.0);
+                                    ui.label(RichText::new("Codex").strong());
+                                    ui.add_space(5.0);
+                                    if !turn.answer.is_empty() {
+                                        ui.add(
+                                            egui::Label::new(turn.answer.trim())
+                                                .selectable(true)
+                                                .wrap(),
+                                        );
+                                    }
+                                    if turn.result.is_none() {
+                                        ui.spinner();
+                                    }
+                                    if let Some(status) = turn
+                                        .result
+                                        .as_deref()
+                                        .filter(|status| !status.ends_with(": 0"))
+                                    {
+                                        ui.label(RichText::new(status).color(AMBER));
+                                    }
+                                    ui.add_space(14.0);
+                                }
+                            }
+                        });
+                });
             });
+    }
+
+    fn agent_composer(&mut self, ui: &mut Ui, ctx: &Context) {
+        egui::TopBottomPanel::bottom("agent-input")
+            .frame(Frame::new().inner_margin(egui::Margin::symmetric(12, 10)))
+            .show_separator_line(false)
+            .show_inside(ui, |ui| {
+                Frame::new()
+                    .fill(chrome::CARD)
+                    .corner_radius(14.0)
+                    .stroke(Stroke::new(1.0_f32, LINE))
+                    .inner_margin(9.0)
+                    .show(ui, |ui| {
+                        ui.spacing_mut().item_spacing.y = 6.0;
+                        if let Some(attachment) = &self.attachment {
+                            let summary = format!(
+                                "{} · {}–{}",
+                                name(&attachment.path),
+                                attachment.first_line,
+                                attachment.last_line
+                            );
+                            ui.horizontal(|ui| {
+                                ui.label(RichText::new(summary).color(ACCENT).size(12.0));
+                                if ui
+                                    .small_button("×")
+                                    .on_hover_text("Odłącz fragment")
+                                    .clicked()
+                                {
+                                    self.attachment = None;
+                                }
+                            });
+                        }
+                        ui.add(
+                            egui::TextEdit::multiline(&mut self.prompt)
+                                .frame(false)
+                                .desired_rows(3)
+                                .desired_width(f32::INFINITY)
+                                .hint_text("Zapytaj o kod…"),
+                        );
+                        ui.horizontal(|ui| {
+                            if let Some(index) = self.active {
+                                if ui
+                                    .add(egui::Button::new("Dołącz fragment").frame(false))
+                                    .clicked()
+                                {
+                                    self.attach_editor(ctx, index);
+                                }
+                            }
+                            ui.with_layout(
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| {
+                                    if self.agent_job.is_some() {
+                                        if ui.button("Przerwij").clicked() {
+                                            self.agent_job = None;
+                                            if let Some(turn) = self.agent_turns.last_mut() {
+                                                turn.result = Some("Przerwano.".into());
+                                            }
+                                        }
+                                    } else if ui
+                                        .add_enabled(
+                                            !self.prompt.trim().is_empty()
+                                                && self.workspace.is_some(),
+                                            egui::Button::new(
+                                                RichText::new("↑").size(17.0).color(BASE),
+                                            )
+                                            .fill(ACCENT)
+                                            .min_size(egui::vec2(30.0, 30.0)),
+                                        )
+                                        .on_hover_text("Wyślij do Codex")
+                                        .clicked()
+                                    {
+                                        self.send_agent(ctx);
+                                    }
+                                },
+                            );
+                        });
+                    });
+                ui.add_space(6.0);
+                ui.vertical_centered(|ui| {
+                    ui.label(
+                        RichText::new("Codex · Tylko odczyt")
+                            .size(11.0)
+                            .color(MUTED),
+                    );
+                });
+            });
+    }
+
+    fn attach_editor(&mut self, ctx: &Context, index: usize) {
+        let Some(workspace) = &self.workspace else {
+            return;
+        };
+        let tab = &self.tabs[index];
+        let id = editor_id(Some(workspace.root()), &tab.relative);
+        let state = egui::TextEdit::load_state(ctx, id);
+        let selection = state
+            .and_then(|state| state.cursor.char_range())
+            .filter(|range| range.primary.index != range.secondary.index);
+        let Some(range) = selection else {
+            self.status = "Zaznacz kod, który chcesz dołączyć do Agenta.".into();
+            return;
+        };
+        let [start, end] = range.sorted();
+        let fragment = &tab.text[byte_at(&tab.text, start.index)..byte_at(&tab.text, end.index)];
+        let text: String = fragment.chars().take(12_000).collect();
+        let first_line = language::position(&tab.text, start.index).line + 1;
+        let last_line = first_line + text.bytes().filter(|byte| *byte == b'\n').count();
+        self.attachment = Some(Attachment {
+            path: tab.relative.clone(),
+            text,
+            first_line,
+            last_line,
+        });
+        self.agent = true;
+        self.agent_activity = false;
+    }
+
+    fn send_agent(&mut self, ctx: &Context) {
+        let Some(workspace) = &self.workspace else {
+            return;
+        };
+        let prompt = std::mem::take(&mut self.prompt);
+        let attachment = self.attachment.take();
+        let request = attachment.as_ref().map_or_else(
+            || prompt.clone(),
+            |attachment| {
+                format!(
+                    "{prompt}\n\nZaznaczenie z {} (wiersze {}–{}):\n{}",
+                    attachment.path.display(),
+                    attachment.first_line,
+                    attachment.last_line,
+                    attachment.text
+                )
+            },
+        );
+        if self.agent_turns.len() >= 40 {
+            self.agent_turns.remove(0);
+        }
+        self.agent_turns.push(AgentTurn {
+            prompt,
+            attachment: attachment.map(|item| item.path),
+            answer: String::new(),
+            result: None,
+        });
+        self.agent_job = Some(workspace::ask(workspace.root(), request, ctx));
+    }
+
+    fn open_git(&mut self, ctx: &Context, diff: bool) {
+        let Some(workspace) = &self.workspace else {
+            return;
+        };
+        self.dock = Some(Dock::Process(Stream::Git));
+        if self.execution.active.is_none() {
+            self.execution.start(
+                Stream::Git,
+                workspace::git(workspace.root(), diff, ctx),
+                if diff {
+                    "git diff HEAD"
+                } else {
+                    "git status --short --branch"
+                },
+            );
+        }
     }
 
     fn result_panel(&mut self, ui: &mut Ui, ctx: &Context) {
         let mut open = None;
-        egui::TopBottomPanel::bottom("dock")
-            .default_height(216.0)
-            .min_height(100.0)
-            .resizable(true)
-            .frame(Frame::new().fill(chrome::TERMINAL))
+        egui::TopBottomPanel::bottom("dock").default_height(216.0).min_height(100.0).resizable(true).frame(Frame::new().fill(chrome::TERMINAL))
             .show_inside(ui, |ui| {
                 let header = Frame::new().fill(chrome::PANEL).show(ui, |ui| {
-                    let atlas = self.icon_atlas.as_ref();
                     ui.horizontal(|ui| {
                         ui.spacing_mut().item_spacing.x = 0.0;
                         ui.add_space(7.0);
                         for (dock, icon, label) in [
-                            (Dock::Output, 4, "Terminal"),
-                            (Dock::Problems, 6, "Problemy"),
-                            (Dock::Usages, 5, "Użycia"),
+                            (Dock::Process(Stream::Terminal),4,"Terminal"),
+                            (Dock::Problems,6,"Problemy"),
+                            (Dock::Process(Stream::Git),2,"Git"),
+                            (Dock::Process(Stream::Output),3,"Wynik"),
+                            (Dock::Usages,5,"Użycia"),
                         ] {
-                            if chrome::tab(ui, atlas, Some(icon), label, self.dock == Some(dock))
-                                .clicked()
-                            {
+                            if chrome::tab(ui,self.icon_atlas.as_ref(),Some(icon),label,self.dock == Some(dock)).clicked() {
                                 self.dock = Some(dock);
+                                if dock == Dock::Process(Stream::Git) && self.execution.log(Stream::Git).is_empty() { self.open_git(ctx,false); }
                             }
                         }
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             ui.add_space(7.0);
-                            if chrome::icon_button(ui, atlas, 11, "Zamknij panel", false).clicked()
-                            {
-                                self.dock = None;
-                            }
-                            if self.dock == Some(Dock::Output)
-                                && self.task_job.is_none()
-                                && chrome::icon_button(ui, atlas, 2, "Git diff", false).clicked()
-                            {
-                                if let Some(workspace) = &self.workspace {
-                                    self.task_log.clear();
-                                    self.task_job =
-                                        Some(workspace::git(workspace.root(), true, ctx));
-                                }
-                            }
+                            if chrome::icon_button(ui,self.icon_atlas.as_ref(),11,"Zamknij panel",false).clicked() { self.dock=None; }
                         });
                     });
                 });
-                chrome::bottom_border(ui, header.response.rect, LINE);
-                Frame::new()
-                    .inner_margin(egui::Margin::symmetric(12, 6))
-                    .show(ui, |ui| {
-                        if self.dock == Some(Dock::Output) {
-                            if let Some(workspace) = &self.workspace {
-                                egui::TopBottomPanel::bottom("command-line").show_inside(
-                                    ui,
-                                    |ui| {
-                                        ui.horizontal(|ui| {
-                                            ui.label(RichText::new("›").color(ACCENT));
-                                            let input = ui.add_enabled(
-                                                self.task_job.is_none(),
-                                                egui::TextEdit::singleline(&mut self.command_line)
-                                                    .hint_text("Wpisz polecenie…")
-                                                    .desired_width(
-                                                        (ui.available_width() - 112.0).max(85.0),
-                                                    ),
-                                            );
-                                            if self.task_job.is_some() {
-                                                if ui.small_button("Zatrzymaj").clicked() {
-                                                    self.task_job = None;
-                                                    self.task_log.push_str("\nPrzerwano.\n");
-                                                }
-                                            } else {
-                                                let button = ui.small_button("Uruchom").clicked();
-                                                let enter = input.lost_focus()
-                                                    && ui.input(|input| {
-                                                        input.key_pressed(Key::Enter)
-                                                    });
-                                                if (button || enter)
-                                                    && !self.command_line.trim().is_empty()
-                                                {
-                                                    let line =
-                                                        std::mem::take(&mut self.command_line);
-                                                    self.task_log
-                                                        .push_str(&format!("\n› {line}\n"));
-                                                    self.task_job = Some(workspace::terminal(
-                                                        workspace.root(),
-                                                        &line,
-                                                        ctx,
-                                                    ));
-                                                }
-                                            }
-                                        });
-                                    },
-                                );
+                chrome::bottom_border(ui,header.response.rect,LINE);
+                Frame::new().inner_margin(egui::Margin::symmetric(12,6)).show(ui, |ui| {
+                    if self.dock == Some(Dock::Process(Stream::Terminal)) { self.terminal_input(ui,ctx); }
+                    if self.dock == Some(Dock::Process(Stream::Git)) {
+                        ui.horizontal(|ui| {
+                            let available = self.workspace.is_some() && self.execution.active.is_none();
+                            if ui.add_enabled(available,egui::Button::new("Status")).clicked() { self.open_git(ctx,false); }
+                            if ui.add_enabled(available,egui::Button::new("Diff")).clicked() { self.open_git(ctx,true); }
+                        });
+                    }
+                    egui::ScrollArea::vertical().id_salt("dock-content").stick_to_bottom(matches!(self.dock,Some(Dock::Process(Stream::Terminal | Stream::Output)))).show(ui, |ui| {
+                        match self.dock {
+                            Some(Dock::Process(stream)) => {
+                                let log = self.execution.log(stream);
+                                if log.is_empty() && stream == Stream::Output { ui.label(RichText::new("Wynik pojawi się po uruchomieniu zadania.").color(MUTED)); }
+                                if !log.is_empty() { ui.add(egui::Label::new(RichText::new(log).monospace()).selectable(true).wrap()); }
+                                if self.execution.active.as_ref().is_some_and(|(active,_)| *active == stream) { ui.spinner(); }
                             }
+                            Some(Dock::Usages) => {
+                                if self.usages.is_empty() { ui.label("Brak lokalizacji. Kliknij symbol i wybierz Pokaż użycia."); }
+                                for location in &self.usages {
+                                    if self.location_row(ui,location,"") { open = Some(location.clone()); }
+                                }
+                            }
+                            Some(Dock::Problems) => {
+                                if self.diagnostics.values().all(Vec::is_empty) { ui.label("Serwery językowe nie zgłosiły problemów."); }
+                                for (uri,diagnostics) in &self.diagnostics {
+                                    for diagnostic in diagnostics {
+                                        if let Ok(range) = serde_json::from_value(diagnostic["range"].clone()) {
+                                            let location = Location {uri:uri.clone(),range};
+                                            if self.location_row(ui,&location,diagnostic["message"].as_str().unwrap_or_default()) { open=Some(location); }
+                                        }
+                                    }
+                                }
+                            }
+                            None => {}
                         }
-                        egui::ScrollArea::vertical()
-                            .stick_to_bottom(self.dock == Some(Dock::Output))
-                            .show(ui, |ui| match self.dock {
-                                Some(Dock::Output) => {
-                                    if self.task_job.is_some() {
-                                        ui.spinner();
-                                    }
-                                    ui.add(
-                                        egui::Label::new(RichText::new(&self.task_log).monospace())
-                                            .selectable(true)
-                                            .wrap(),
-                                    );
-                                }
-                                Some(Dock::Usages) => {
-                                    if self.usages.is_empty() {
-                                        ui.label(
-                                    "Brak lokalizacji. Kliknij symbol i wybierz Pokaż użycia.",
-                                );
-                                    }
-                                    for location in &self.usages {
-                                        if self.location_row(ui, location, "") {
-                                            open = Some(location.clone());
-                                        }
-                                    }
-                                }
-                                Some(Dock::Problems) => {
-                                    if self.diagnostics.values().all(Vec::is_empty) {
-                                        ui.label("Serwery językowe nie zgłosiły problemów.");
-                                    }
-                                    for (uri, diagnostics) in &self.diagnostics {
-                                        for diagnostic in diagnostics {
-                                            if let Ok(range) =
-                                                serde_json::from_value(diagnostic["range"].clone())
-                                            {
-                                                let location = Location {
-                                                    uri: uri.clone(),
-                                                    range,
-                                                };
-                                                if self.location_row(
-                                                    ui,
-                                                    &location,
-                                                    diagnostic["message"]
-                                                        .as_str()
-                                                        .unwrap_or_default(),
-                                                ) {
-                                                    open = Some(location);
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                                None => {}
-                            });
                     });
+                });
             });
         if let Some(location) = open {
             self.navigate(location);
         }
+    }
+
+    fn terminal_input(&mut self, ui: &mut Ui, ctx: &Context) {
+        let Some(workspace) = &self.workspace else {
+            return;
+        };
+        egui::TopBottomPanel::bottom("command-line")
+            .show_separator_line(false)
+            .frame(Frame::new())
+            .show_inside(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new("›").monospace().color(ACCENT));
+                    let busy = self.execution.active.is_some();
+                    let input = ui.add_enabled(
+                        !busy,
+                        egui::TextEdit::singleline(&mut self.command_line)
+                            .frame(false)
+                            .font(egui::TextStyle::Monospace)
+                            .hint_text("Wpisz polecenie…")
+                            .desired_width((ui.available_width() - 73.0).max(85.0)),
+                    );
+                    let enter =
+                        input.lost_focus() && ui.input(|input| input.key_pressed(Key::Enter));
+                    if busy {
+                        if ui.small_button("Zatrzymaj").clicked() {
+                            self.execution.stop();
+                        }
+                    } else {
+                        let clean = self.command_line.trim().is_empty();
+                        if !clean && (ui.small_button("Uruchom").clicked() || enter) {
+                            let line = std::mem::take(&mut self.command_line);
+                            self.execution.start(
+                                Stream::Terminal,
+                                workspace::terminal(workspace.root(), &line, ctx),
+                                &line,
+                            );
+                            input.request_focus();
+                        } else if clean && ui.small_button("Wyczyść").clicked() {
+                            self.execution.clear(Stream::Terminal);
+                        }
+                    }
+                });
+            });
     }
 
     fn location_row(&self, ui: &mut Ui, location: &Location, detail: &str) -> bool {
@@ -1268,8 +1465,7 @@ impl App {
             self.revert();
         }
         if attach {
-            self.agent = true;
-            self.include_selection = true;
+            self.attach_editor(ui.ctx(), index);
         }
         if self.find_open {
             Frame::new().inner_margin(8.0).show(ui, |ui| {

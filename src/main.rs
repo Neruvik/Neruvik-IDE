@@ -1,6 +1,7 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 mod chrome;
+mod execution;
 mod language;
 mod ui;
 mod workspace;
@@ -9,6 +10,7 @@ use egui::{
     text::{CCursor, CCursorRange, LayoutJob},
     Color32, Context, FontId, Frame, Key, RichText, Stroke, TextFormat, Ui,
 };
+use execution::{AgentTurn, Attachment, Execution, Stream};
 use kern::Project;
 use language::{Client, Location, Range};
 use serde_json::{json, Value};
@@ -117,13 +119,14 @@ fn file_label(path: &Path, label: &str) -> RichText {
     RichText::new(format!("{badge}  {label}")).color(chrome::INK)
 }
 
-type Indexing = Receiver<io::Result<(Vec<PathBuf>, Tree)>>;
+type Indexing = Receiver<io::Result<(Vec<PathBuf>, Tree, Option<String>)>>;
 
 struct Workspace {
     project: Project,
     files: Vec<PathBuf>,
     tree: Tree,
     indexing: Option<Indexing>,
+    branch: Option<String>,
     settings: Settings,
     plugins: Vec<(&'static Plugin, PathBuf)>,
     tasks: Vec<Task>,
@@ -138,14 +141,14 @@ impl Workspace {
         let root = self.root().to_path_buf();
         let ctx = ctx.clone();
         std::thread::spawn(move || {
-            let result = Project::open(root)
+            let result = Project::open(&root)
                 .and_then(|project| workspace::list(&project))
                 .map(|files| {
                     let mut tree = Tree::default();
                     for file in &files {
                         tree.insert(file);
                     }
-                    (files, tree)
+                    (files, tree, workspace::git_branch(&root))
                 });
             let _ = sender.send(result);
             ctx.request_repaint();
@@ -180,7 +183,7 @@ enum Sidebar {
 enum Dock {
     Usages,
     Problems,
-    Output,
+    Process(Stream),
 }
 #[derive(Clone, Copy, PartialEq)]
 enum Operation {
@@ -218,12 +221,12 @@ struct App {
     scratch: String,
     agent: bool,
     prompt: String,
-    agent_log: String,
-    include_selection: bool,
+    agent_turns: Vec<AgentTurn>,
+    agent_activity: bool,
+    attachment: Option<Attachment>,
     agent_job: Option<Job>,
     task: usize,
-    task_job: Option<Job>,
-    task_log: String,
+    execution: Execution,
     command_line: String,
     status: String,
     clients: HashMap<String, Client>,
@@ -273,12 +276,12 @@ impl App {
             scratch: "scratch.rs".into(),
             agent: true,
             prompt: String::new(),
-            agent_log: String::new(),
-            include_selection: false,
+            agent_turns: Vec::new(),
+            agent_activity: false,
+            attachment: None,
             agent_job: None,
             task: 0,
-            task_job: None,
-            task_log: String::new(),
+            execution: Execution::default(),
             command_line: String::new(),
             status: String::new(),
             clients: HashMap::new(),
@@ -339,13 +342,15 @@ impl App {
         self.diagnostics.clear();
         self.usages.clear();
         self.completions.clear();
-        self.task_job = None;
+        self.execution = Execution::default();
         self.agent_job = None;
-        self.task_log.clear();
         self.command_line.clear();
-        self.agent_log.clear();
+        self.prompt.clear();
+        self.agent_turns.clear();
+        self.agent_activity = false;
+        self.attachment = None;
         self.task = 0;
-        self.dock = Some(Dock::Output);
+        self.dock = Some(Dock::Process(Stream::Terminal));
         self.status.clear();
         let root = project.root().to_path_buf();
         let plugins = workspace::plugins(&root);
@@ -358,6 +363,7 @@ impl App {
             files: Vec::new(),
             tree: Tree::default(),
             indexing: None,
+            branch: None,
         };
         opened.refresh(ctx);
         self.workspace = Some(opened);
@@ -582,9 +588,10 @@ impl App {
             {
                 workspace.indexing = None;
                 match result {
-                    Ok((files, tree)) => {
+                    Ok((files, tree, branch)) => {
                         workspace.files = files;
                         workspace.tree = tree;
+                        workspace.branch = branch;
                     }
                     Err(error) => {
                         self.status = format!("Indeks plików: {error}");
@@ -678,8 +685,12 @@ impl App {
                 ctx.request_repaint_after(delay.saturating_sub(self.last_edit.elapsed()));
             }
         }
-        poll_job(&mut self.task_job, &mut self.task_log);
-        poll_job(&mut self.agent_job, &mut self.agent_log);
+        self.execution.poll();
+        if let Some(turn) = self.agent_turns.last_mut() {
+            if let Some(result) = execution::poll_job(&mut self.agent_job, &mut turn.answer) {
+                turn.result = Some(result);
+            }
+        }
     }
 
     fn request(&mut self, operation: Operation, ctx: &Context, quiet: bool) {
@@ -954,30 +965,6 @@ fn byte_at(text: &str, chars: usize) -> usize {
     text.char_indices()
         .nth(chars)
         .map_or(text.len(), |(byte, _)| byte)
-}
-
-fn poll_job(job: &mut Option<Job>, log: &mut String) {
-    if let Some(running) = job {
-        for event in running.events.try_iter().take(64) {
-            match event {
-                JobEvent::Output(content) => {
-                    log.push_str(&content);
-                    if log.len() > 200_000 {
-                        let mut cut = log.len() - 150_000;
-                        while !log.is_char_boundary(cut) {
-                            cut += 1;
-                        }
-                        log.drain(..cut);
-                    }
-                }
-                JobEvent::Done(status) => {
-                    log.push_str(&format!("\n{status}\n"));
-                    *job = None;
-                    break;
-                }
-            }
-        }
-    }
 }
 
 fn texture(ctx: &Context, name: &str, png: &[u8]) -> Option<egui::TextureHandle> {
