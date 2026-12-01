@@ -1140,7 +1140,20 @@ impl App {
 
     fn result_panel(&mut self, ui: &mut Ui, ctx: &Context) {
         let mut open = None;
-        egui::TopBottomPanel::bottom("dock").default_height(216.0).min_height(100.0).resizable(true).frame(Frame::new().fill(chrome::TERMINAL))
+        if let Some(dock) = self.dock {
+            self.last_dock = dock;
+        }
+        let panel = if self.dock_max {
+            egui::TopBottomPanel::bottom("dock-max")
+                .exact_height((ui.available_height() - 48.0).max(100.0))
+                .resizable(false)
+        } else {
+            egui::TopBottomPanel::bottom("dock")
+                .default_height(216.0)
+                .min_height(100.0)
+                .resizable(true)
+        };
+        panel.frame(Frame::new().fill(chrome::TERMINAL))
             .show_inside(ui, |ui| {
                 let header = Frame::new().fill(chrome::PANEL).show(ui, |ui| {
                     ui.horizontal(|ui| {
@@ -1162,7 +1175,8 @@ impl App {
                         }
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             ui.add_space(7.0);
-                            if chrome::icon_button(ui,self.icon_atlas.as_ref(),11,"Zamknij panel",false).clicked() { self.dock=None; }
+                            if chrome::icon_button(ui,self.icon_atlas.as_ref(),11,"Ukryj panel (⌘/Ctrl+J)",false).clicked() { self.dock=None; }
+                            if chrome::maximize_button(ui,self.dock_max).clicked() { self.dock_max = !self.dock_max; }
                         });
                     });
                 });
@@ -1221,9 +1235,37 @@ impl App {
                 ui.horizontal(|ui| {
                     ui.label(RichText::new("›").monospace().color(ACCENT));
                     let busy = self.execution.active.is_some();
+                    let id = egui::Id::new("terminal-input");
+                    if ui.memory(|memory| memory.has_focus(id)) {
+                        let (up, down) = ui.input_mut(|input| {
+                            (
+                                input.consume_key(egui::Modifiers::NONE, Key::ArrowUp),
+                                input.consume_key(egui::Modifiers::NONE, Key::ArrowDown),
+                            )
+                        });
+                        let recalled = if up {
+                            self.command_history.previous(&self.command_line)
+                        } else if down {
+                            self.command_history.next()
+                        } else {
+                            None
+                        };
+                        if let Some(line) = recalled {
+                            self.command_line = line.to_owned();
+                            let mut state =
+                                egui::TextEdit::load_state(ui.ctx(), id).unwrap_or_default();
+                            state
+                                .cursor
+                                .set_char_range(Some(CCursorRange::one(CCursor::new(
+                                    self.command_line.chars().count(),
+                                ))));
+                            state.store(ui.ctx(), id);
+                        }
+                    }
                     let input = ui.add_enabled(
                         !busy,
                         egui::TextEdit::singleline(&mut self.command_line)
+                            .id(id)
                             .frame(false)
                             .font(egui::TextStyle::Monospace)
                             .hint_text("Wpisz polecenie…")
@@ -1239,6 +1281,7 @@ impl App {
                         let clean = self.command_line.trim().is_empty();
                         if !clean && (ui.small_button("Uruchom").clicked() || enter) {
                             let line = std::mem::take(&mut self.command_line);
+                            self.command_history.push(&line);
                             self.execution.start(
                                 Stream::Terminal,
                                 workspace::terminal(
@@ -1349,25 +1392,40 @@ impl App {
                     self.result_panel(ui, ctx);
                 }
                 if self.tabs.is_empty() {
-                    ui.centered_and_justified(|ui| {
-                        ui.vertical_centered(|ui| {
-                            ui.label(RichText::new("◈").size(46.0).color(ACCENT));
-                            if ui
-                                .button(if self.workspace.is_some() {
-                                    "Szukaj plików"
-                                } else {
-                                    "Otwórz projekt"
-                                })
-                                .clicked()
-                            {
-                                if self.workspace.is_some() {
-                                    self.palette = true;
-                                    self.palette_focus = true;
-                                } else {
-                                    self.pick_project(ctx);
-                                }
+                    ui.vertical_centered(|ui| {
+                        ui.add_space(((ui.available_height() - 150.0) / 2.0).max(0.0));
+                        if let Some(logo) = &self.logo {
+                            ui.image((logo.id(), egui::vec2(64.0, 64.0)));
+                        }
+                        ui.add_space(14.0);
+                        let project = self.workspace.is_some();
+                        let (hint, action) = if project {
+                            ("Otwórz plik z projektu", "Szukaj pliku")
+                        } else {
+                            ("Otwórz katalog, aby zacząć", "Otwórz projekt")
+                        };
+                        ui.label(RichText::new(hint).size(15.0).color(MUTED));
+                        ui.add_space(12.0);
+                        let shortcut = match (project, cfg!(target_os = "macos")) {
+                            (false, _) => "",
+                            (true, true) => "   ⌘ P",
+                            (true, false) => "   Ctrl P",
+                        };
+                        let button = egui::Button::new(
+                            RichText::new(format!("{action}{shortcut}")).color(chrome::INK),
+                        )
+                        .fill(chrome::CARD)
+                        .stroke(Stroke::new(1.0_f32, LINE))
+                        .corner_radius(7.0)
+                        .min_size(egui::vec2(160.0, 32.0));
+                        if ui.add(button).clicked() {
+                            if project {
+                                self.palette = true;
+                                self.palette_focus = true;
+                            } else {
+                                self.pick_project(ctx);
                             }
-                        });
+                        }
                     });
                     return;
                 }
@@ -2020,6 +2078,7 @@ impl App {
         for (modifiers, key) in [
             (egui::Modifiers::COMMAND, Key::K),
             (egui::Modifiers::COMMAND, Key::P),
+            (egui::Modifiers::COMMAND, Key::J),
             (egui::Modifiers::COMMAND, Key::S),
             (egui::Modifiers::COMMAND, Key::Enter),
             (egui::Modifiers::COMMAND | egui::Modifiers::SHIFT, Key::F),
@@ -2039,6 +2098,13 @@ impl App {
                     self.palette_focus = self.palette;
                 }
                 Key::S => self.save(),
+                Key::J => {
+                    self.dock = match self.dock {
+                        Some(_) => None,
+                        None => Some(self.last_dock),
+                    };
+                    self.git.wanted |= self.dock == Some(Dock::Git);
+                }
                 Key::Enter => {
                     if self.active.is_some_and(|index| {
                         let id = editor_id(

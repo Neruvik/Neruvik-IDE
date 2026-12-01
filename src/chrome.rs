@@ -33,6 +33,39 @@ pub fn icon_button(
     response.on_hover_text(label)
 }
 
+pub fn maximize_button(ui: &mut Ui, maximized: bool) -> egui::Response {
+    let label = if maximized {
+        "Przywróć panel"
+    } else {
+        "Powiększ panel"
+    };
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(31.0, 31.0), egui::Sense::click());
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, label));
+    if response.hovered() {
+        ui.painter().rect_filled(rect, 6.0, HOVER);
+    }
+    let stroke = Stroke::new(1.3_f32, MUTED);
+    let center = rect.center();
+    if maximized {
+        let back =
+            egui::Rect::from_center_size(center + egui::vec2(1.8, -1.8), egui::vec2(8.0, 8.0));
+        let front =
+            egui::Rect::from_center_size(center + egui::vec2(-1.8, 1.8), egui::vec2(8.0, 8.0));
+        ui.painter()
+            .rect_stroke(back, 1.0, stroke, egui::StrokeKind::Inside);
+        ui.painter().rect_filled(front, 1.0, TERMINAL);
+        ui.painter()
+            .rect_stroke(front, 1.0, stroke, egui::StrokeKind::Inside);
+    } else {
+        let frame = egui::Rect::from_center_size(center, egui::vec2(11.0, 11.0));
+        ui.painter()
+            .rect_stroke(frame, 1.5, stroke, egui::StrokeKind::Inside);
+        ui.painter()
+            .hline(frame.x_range(), frame.top() + 2.5, stroke);
+    }
+    response.on_hover_text(label)
+}
+
 pub fn tab(
     ui: &mut Ui,
     atlas: Option<&egui::TextureHandle>,

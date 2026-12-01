@@ -65,6 +65,55 @@ impl Execution {
     }
 }
 
+const HISTORY_LIMIT: usize = 200;
+
+#[derive(Default)]
+pub struct History {
+    entries: Vec<String>,
+    cursor: Option<usize>,
+    draft: String,
+}
+
+impl History {
+    pub fn push(&mut self, line: &str) {
+        let line = line.trim();
+        self.cursor = None;
+        self.draft.clear();
+        if line.is_empty() || self.entries.last().is_some_and(|last| last == line) {
+            return;
+        }
+        self.entries.push(line.to_owned());
+        if self.entries.len() > HISTORY_LIMIT {
+            self.entries.remove(0);
+        }
+    }
+
+    pub fn previous(&mut self, current: &str) -> Option<&str> {
+        let index = match self.cursor {
+            None if self.entries.is_empty() => return None,
+            None => {
+                self.draft = current.to_owned();
+                self.entries.len() - 1
+            }
+            Some(0) => 0,
+            Some(index) => index - 1,
+        };
+        self.cursor = Some(index);
+        Some(&self.entries[index])
+    }
+
+    pub fn next(&mut self) -> Option<&str> {
+        let index = self.cursor?;
+        if index + 1 < self.entries.len() {
+            self.cursor = Some(index + 1);
+            Some(&self.entries[index + 1])
+        } else {
+            self.cursor = None;
+            Some(&self.draft)
+        }
+    }
+}
+
 pub struct Attachment {
     pub path: PathBuf,
     pub text: String,
@@ -141,5 +190,33 @@ mod tests {
         }
         assert_eq!(run.log(Stream::Terminal).trim(), "shell_result");
         Ok(())
+    }
+
+    #[test]
+    fn history_walks_back_and_returns_to_the_draft() {
+        let mut history = History::default();
+        assert_eq!(history.previous("x"), None);
+        history.push("cargo test");
+        history.push("  ");
+        history.push("git status");
+        history.push("git status");
+        assert_eq!(history.previous("car"), Some("git status"));
+        assert_eq!(history.previous("ignored"), Some("cargo test"));
+        assert_eq!(history.previous("ignored"), Some("cargo test"));
+        assert_eq!(history.next(), Some("git status"));
+        assert_eq!(history.next(), Some("car"));
+        assert_eq!(history.next(), None);
+        history.push("ls");
+        assert_eq!(history.previous(""), Some("ls"));
+    }
+
+    #[test]
+    fn history_keeps_the_newest_entries() {
+        let mut history = History::default();
+        for index in 0..HISTORY_LIMIT + 5 {
+            history.push(&index.to_string());
+        }
+        assert_eq!(history.entries.len(), HISTORY_LIMIT);
+        assert_eq!(history.entries[0], "5");
     }
 }
