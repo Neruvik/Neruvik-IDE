@@ -10,7 +10,7 @@ Na macOS zainstaluj Rust i Xcode Command Line Tools. Otwórz IDE poleceniem `car
 
 ## Wydania
 
-Workflow **Release** uruchamia się tylko ręcznie (*Actions → Release → Run workflow*) z gałęzi `main`. Numer wersji pochodzi z pola `version` w `Cargo.toml`, więc przed wydaniem trzeba go podnieść. Workflow buduje uniwersalną aplikację macOS i `kern.exe` dla Windows x64. Oba pliki ZIP trafiają do wydania `v<wersja>` na GitHubie, domyślnie zapisanego jako szkic. Aplikacje nie mają podpisu Apple Developer ani podpisu kodu Windows, więc system poprosi o potwierdzenie przy pierwszym uruchomieniu.
+Workflow **Release** uruchamia się tylko ręcznie (*Actions → Release → Run workflow*) z gałęzi `main`. Numer wersji pochodzi z pola `version` w `Cargo.toml`, więc przed wydaniem trzeba go podnieść. Workflow buduje uniwersalną aplikację macOS i `kern.exe` dla Windows x64. Opcja *Platforma* pozwala zbudować tylko jedną z nich. Oba pliki ZIP trafiają do wydania `v<wersja>` na GitHubie, domyślnie zapisanego jako szkic. Aplikacje nie mają podpisu Apple Developer ani podpisu kodu Windows, więc system poprosi o potwierdzenie przy pierwszym uruchomieniu.
 
 ## Edytor i nawigacja
 
