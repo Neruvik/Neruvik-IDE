@@ -49,7 +49,13 @@ Wtyczka Symfony wykrywa Composer i `bin/console`, udostępnia listę routingu i 
 
 Panel **Agent** korzysta z zainstalowanego i zalogowanego Codex CLI. Po wybraniu **Wyślij do Codex** uruchamia jednorazowe zapytanie w katalogu projektu w trybie tylko do odczytu. Przycisk **Do agenta** dołącza zaznaczenie z edytora i pokazuje jego zakres przed wysłaniem. Zakładki **Rozmowa** i **Aktywność** pokazują odpowiedzi oraz stan rzeczywistych uruchomień Codex. Gdy na macOS Node lub Codex jest zainstalowany przez nvm, uruchom Kern z tej samej sesji terminala, by odziedziczył jej PATH.
 
-Makieta Sites zawiera także przykładowe widoki PR/MR i klientów Elasticsearch, SQL i HTTP. Te narzędzia wykraczają poza zakres edytora opisany tutaj. Kern nie pokazuje ich jako nieaktywnych przycisków.
+## Elasticsearch
+
+W panelu **Elastic** ustaw adres klastra osobno dla każdego środowiska wybranego na górnym pasku. Po zapisaniu konfiguracji **Odśwież indeksy** pobiera nazwy i liczby dokumentów. Połączenie obsługuje HTTP i HTTPS, brak uwierzytelnienia, login i hasło lub zakodowany klucz API Elasticsearch. Hasło albo klucz API zapisuje systemowy magazyn poświadczeń macOS/Windows; w `.kern/config.json` są tylko adres, rodzaj uwierzytelnienia i opcjonalny login. Puste pole hasła przy zapisie pozostawia poprzednie poświadczenie. Własne certyfikaty CA nie są obecnie obsługiwane.
+
+Przyciski w panelu otwierają przykładowe pliki `.es` w `.kern/elasticsearch/`. Można też otworzyć własny plik `.es` z projektu. Pierwszy niepusty wiersz to metoda i ścieżka, np. `GET /produkty/_mapping` albo `POST /produkty/_search`; kolejne wiersze stanowią treść żądania. Obsługiwane są metody GET, POST, PUT, DELETE i HEAD, jedno żądanie na plik. **Wykonaj** lub Cmd/Ctrl+Enter wysyła również niezapisane zmiany. Odpowiedź i kod HTTP pojawiają się w panelu **Wynik ES**. Żądania mają limit 30 sekund, odpowiedzi 2 MiB i nie podążają za przekierowaniami.
+
+Makieta Sites zawiera także przykładowe widoki PR/MR oraz klientów SQL i HTTP. Te narzędzia wykraczają poza zakres edytora opisany tutaj.
 
 ## Weryfikacja
 

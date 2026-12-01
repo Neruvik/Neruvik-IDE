@@ -290,6 +290,7 @@ impl App {
                         (Sidebar::Search, 1, "Szukaj"),
                         (Sidebar::Plugins, 3, "Wtyczki"),
                         (Sidebar::Scratches, 9, "Scratche"),
+                        (Sidebar::Elasticsearch, 3, "Elastic"),
                     ] {
                         if rail_button(
                             ui,
@@ -355,6 +356,7 @@ impl App {
                     }
                     Sidebar::Plugins => self.plugin_panel(ui),
                     Sidebar::Scratches => self.scratch_panel(ui),
+                    Sidebar::Elasticsearch => self.elastic_panel(ui, ctx),
                 }
             });
     }
@@ -446,6 +448,19 @@ impl App {
             }
         });
         ui.add_space(6.0);
+        let configured = usize::from(
+            workspace
+                .settings
+                .elasticsearch
+                .contains_key(&self.environment),
+        );
+        if ui
+            .button(format!("Narzędzia · Elasticsearch ({configured})"))
+            .clicked()
+        {
+            self.sidebar = Sidebar::Elasticsearch;
+            self.sidebar_open = true;
+        }
         let current = self.active.map(|index| self.tabs[index].relative.as_path());
         let open = egui::ScrollArea::vertical()
             .id_salt(workspace.root())
@@ -1056,6 +1071,7 @@ impl App {
                             (Dock::Problems,6,"Problemy"),
                             (Dock::Process(Stream::Git),2,"Git"),
                             (Dock::Process(Stream::Output),3,"Wynik"),
+                            (Dock::Elasticsearch,3,"Wynik ES"),
                             (Dock::Usages,5,"Użycia"),
                         ] {
                             if chrome::tab(ui,self.icon_atlas.as_ref(),Some(icon),label,self.dock == Some(dock)).clicked() {
@@ -1092,6 +1108,9 @@ impl App {
                                 for location in &self.usages {
                                     if self.location_row(ui,location,"") { open = Some(location.clone()); }
                                 }
+                            }
+                            Some(Dock::Elasticsearch) => {
+                                ui.add(egui::Label::new(RichText::new(&self.elastic.result).monospace()).selectable(true).wrap());
                             }
                             Some(Dock::Problems) => {
                                 if self.diagnostics.values().all(Vec::is_empty) { ui.label("Serwery językowe nie zgłosiły problemów."); }
@@ -1274,6 +1293,19 @@ impl App {
                     return;
                 };
                 let mut request = self.editor_toolbar(ui, index);
+                if self.tabs[index]
+                    .relative
+                    .extension()
+                    .and_then(|e| e.to_str())
+                    == Some("es")
+                {
+                    ui.horizontal(|ui| {
+                        ui.label(format!("Elasticsearch · {}", self.environment));
+                        if ui.button("Wykonaj ⌘/Ctrl+Enter").clicked() {
+                            self.execute_elastic_tab(ctx);
+                        }
+                    });
+                }
                 let tab = &mut self.tabs[index];
                 let line_count = tab.text.bytes().filter(|b| *b == b'\n').count() + 1;
                 let syntax =
@@ -1858,6 +1890,7 @@ impl App {
             (egui::Modifiers::COMMAND, Key::K),
             (egui::Modifiers::COMMAND, Key::P),
             (egui::Modifiers::COMMAND, Key::S),
+            (egui::Modifiers::COMMAND, Key::Enter),
             (egui::Modifiers::COMMAND | egui::Modifiers::SHIFT, Key::F),
             (egui::Modifiers::COMMAND, Key::F),
             (egui::Modifiers::CTRL, Key::Space),
@@ -1875,6 +1908,17 @@ impl App {
                     self.palette_focus = self.palette;
                 }
                 Key::S => self.save(),
+                Key::Enter => {
+                    if self.active.is_some_and(|index| {
+                        let id = editor_id(
+                            self.workspace.as_ref().map(Workspace::root),
+                            &self.tabs[index].relative,
+                        );
+                        ctx.memory(|memory| memory.has_focus(id))
+                    }) {
+                        self.execute_elastic_tab(ctx);
+                    }
+                }
                 Key::F if modifiers.shift => {
                     if self.search.open {
                         self.search.open = false;

@@ -1,6 +1,7 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 mod chrome;
+mod elasticsearch;
 mod execution;
 mod language;
 mod runs;
@@ -195,11 +196,13 @@ enum Sidebar {
     Search,
     Plugins,
     Scratches,
+    Elasticsearch,
 }
 #[derive(Clone, Copy, PartialEq)]
 enum Dock {
     Usages,
     Problems,
+    Elasticsearch,
     Process(Stream),
 }
 #[derive(Clone, Copy, PartialEq)]
@@ -272,6 +275,7 @@ struct App {
     run_editor: Option<runs::Editor>,
     shift_tap: Option<Instant>,
     shift_down: bool,
+    elastic: elasticsearch::Panel,
 }
 
 impl App {
@@ -335,6 +339,7 @@ impl App {
             run_editor: None,
             shift_tap: None,
             shift_down: false,
+            elastic: elasticsearch::Panel::default(),
         };
         if let Some(path) = initial {
             app.open_project(&path, ctx);
@@ -385,6 +390,7 @@ impl App {
         self.task = 0;
         self.search = search::Panel::default();
         self.run_editor = None;
+        self.elastic = elasticsearch::Panel::default();
         self.dock = Some(Dock::Process(Stream::Terminal));
         self.status.clear();
         let root = project.root().to_path_buf();
@@ -662,6 +668,7 @@ impl App {
 
 impl App {
     fn poll(&mut self, ctx: &Context) {
+        self.poll_elasticsearch();
         let mut indexed = false;
         if let Some(workspace) = &mut self.workspace {
             if let Some(result) = workspace

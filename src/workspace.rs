@@ -11,13 +11,14 @@ use std::{
     sync::mpsc::{self, Receiver},
 };
 
-#[derive(Default, Deserialize, Serialize)]
+#[derive(Clone, Default, Deserialize, Serialize)]
 #[serde(default)]
 pub struct Settings {
     pub disabled_plugins: Vec<String>,
     pub language_servers: BTreeMap<String, Vec<String>>,
     pub environments: BTreeMap<String, BTreeMap<String, String>>,
     pub run_configurations: Vec<RunConfig>,
+    pub elasticsearch: BTreeMap<String, crate::elasticsearch::Config>,
 }
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
