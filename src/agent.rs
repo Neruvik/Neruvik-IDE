@@ -20,13 +20,26 @@ impl Engine {
         }
     }
 
-    fn program(self) -> &'static str {
+    pub fn program(self) -> &'static str {
         match self {
             Self::Claude => "claude",
             Self::Codex => "codex",
         }
     }
+
+    pub fn install_hint(self) -> &'static str {
+        match self {
+            Self::Claude => "Instalacja: claude.ai/install (natywny instalator), potem „claude” i /login w terminalu",
+            Self::Codex => "Instalacja: npm install -g @openai/codex, potem „codex login” w terminalu",
+        }
+    }
+
+    pub fn installed(self) -> bool {
+        workspace::locate(self.program()).is_some()
+    }
 }
+
+pub const ENGINES: [Engine; 2] = [Engine::Claude, Engine::Codex];
 
 #[derive(Clone, Copy, PartialEq)]
 pub enum Access {
@@ -35,9 +48,71 @@ pub enum Access {
 }
 
 pub fn choose(preference: &str) -> Result<Engine, String> {
-    choose_with(preference, |engine| {
-        workspace::locate(engine.program()).is_some()
-    })
+    choose_with(preference, Engine::installed)
+}
+
+impl App {
+    pub(super) fn agent_picker(&mut self, ui: &mut Ui) {
+        let Some(preference) = self.workspace.as_ref().map(|w| w.settings.agent.clone()) else {
+            return;
+        };
+        let current = match preference.trim() {
+            "" => format!("Auto · {}", self.engine_label),
+            other => ENGINES
+                .iter()
+                .find(|engine| engine.program() == other)
+                .map_or(other.to_owned(), |engine| engine.name().to_owned()),
+        };
+        let mut chosen = None;
+        chrome::picker(ui, "agent-engine", 150.0, &current, None, |ui| {
+            if ui
+                .selectable_label(preference.trim().is_empty(), "Automatycznie")
+                .on_hover_text("Pierwszy zainstalowany: Claude Code, potem Codex")
+                .clicked()
+            {
+                chosen = Some(String::new());
+            }
+            ui.separator();
+            for engine in ENGINES {
+                let installed = engine.installed();
+                let label = if installed {
+                    engine.name().to_owned()
+                } else {
+                    format!("{} · nie zainstalowano", engine.name())
+                };
+                let response = ui
+                    .add_enabled(
+                        installed,
+                        egui::SelectableLabel::new(preference.trim() == engine.program(), label),
+                    )
+                    .on_disabled_hover_text(engine.install_hint());
+                if response.clicked() {
+                    chosen = Some(engine.program().to_owned());
+                }
+            }
+        })
+        .on_hover_text("Agent AI używany przez Kern");
+        if let Some(value) = chosen {
+            self.set_agent(value);
+        }
+    }
+
+    fn set_agent(&mut self, value: String) {
+        let Some(workspace) = self.workspace.as_mut() else {
+            return;
+        };
+        let mut settings = workspace.settings.clone();
+        settings.agent = value;
+        match workspace::write_json(&workspace.root().join(".kern/config.json"), &settings) {
+            Ok(()) => {
+                self.engine_label = choose(&settings.agent)
+                    .map_or_else(|_| "Brak agenta".into(), |engine| engine.name().into());
+                workspace.settings = settings;
+                self.status = format!("Agent: {}", self.engine_label);
+            }
+            Err(error) => self.status = format!("Zapis konfiguracji: {error}"),
+        }
+    }
 }
 
 fn choose_with(preference: &str, installed: impl Fn(Engine) -> bool) -> Result<Engine, String> {

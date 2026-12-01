@@ -881,6 +881,8 @@ impl App {
                                 pal().accent,
                             );
                             ui.label(RichText::new("Agent").strong().size(15.0));
+                            ui.add_space(6.0);
+                            self.agent_picker(ui);
                             ui.with_layout(
                                 egui::Layout::right_to_left(egui::Align::Center),
                                 |ui| {
