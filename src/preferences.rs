@@ -12,6 +12,18 @@ pub struct Preferences {
     pub indent: usize,
     pub line_numbers: bool,
     pub minimap: bool,
+    pub window: Option<Window>,
+}
+
+pub const DEFAULT_WINDOW: [f32; 2] = [1600.0, 960.0];
+pub const MIN_WINDOW: [f32; 2] = [900.0, 580.0];
+const WINDOW_SAVE_DELAY: Duration = Duration::from_secs(1);
+
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq)]
+pub struct Window {
+    pub width: f32,
+    pub height: f32,
+    pub maximized: bool,
 }
 
 impl Default for Preferences {
@@ -22,6 +34,7 @@ impl Default for Preferences {
             indent: 4,
             line_numbers: true,
             minimap: true,
+            window: None,
         }
     }
 }
@@ -38,7 +51,20 @@ impl Preferences {
         if !INDENTS.contains(&preferences.indent) {
             preferences.indent = 4;
         }
+        if let Some(window) = &mut preferences.window {
+            if !(window.width.is_finite() && window.height.is_finite()) {
+                preferences.window = None;
+            } else {
+                window.width = window.width.clamp(MIN_WINDOW[0], 8000.0);
+                window.height = window.height.clamp(MIN_WINDOW[1], 8000.0);
+            }
+        }
         preferences
+    }
+
+    pub fn window_size(&self) -> [f32; 2] {
+        self.window
+            .map_or(DEFAULT_WINDOW, |window| [window.width, window.height])
     }
 
     pub fn row_height(&self) -> f32 {
@@ -108,6 +134,57 @@ const SHORTCUTS: [(&str, &str); 19] = [
 ];
 
 impl App {
+    pub(super) fn save_preferences(&mut self) {
+        self.window_changed = None;
+        if let Some(path) = &self.preferences_path {
+            if let Some(error) = path
+                .parent()
+                .map_or(Ok(()), fs::create_dir_all)
+                .and_then(|()| workspace::write_json(path, &self.preferences))
+                .err()
+            {
+                self.status = format!("Ustawienia: {error}");
+            }
+        }
+    }
+
+    pub(super) fn track_window(&mut self, ctx: &Context) {
+        let (rect, maximized, minimized) = ctx.input(|input| {
+            let viewport = input.viewport();
+            (
+                viewport.inner_rect,
+                viewport.maximized.unwrap_or(false),
+                viewport.minimized.unwrap_or(false),
+            )
+        });
+        if !minimized {
+            let size = self.preferences.window_size();
+            let mut next = Window {
+                width: size[0],
+                height: size[1],
+                maximized,
+            };
+            if let Some(rect) =
+                rect.filter(|rect| !maximized && rect.width() >= MIN_WINDOW[0] - 1.0)
+            {
+                next.width = rect.width().round();
+                next.height = rect.height().round();
+            }
+            if self.preferences.window != Some(next) {
+                self.preferences.window = Some(next);
+                self.window_changed = Some(Instant::now());
+            }
+        }
+        if let Some(changed) = self.window_changed {
+            let waited = changed.elapsed();
+            if waited >= WINDOW_SAVE_DELAY {
+                self.save_preferences();
+            } else {
+                ctx.request_repaint_after(WINDOW_SAVE_DELAY - waited);
+            }
+        }
+    }
+
     pub(super) fn open_preferences(&mut self, page: Page) {
         self.preferences_open = true;
         self.preferences_page = page;
@@ -166,16 +243,7 @@ impl App {
             for tab in &mut self.tabs {
                 tab.highlight = None;
             }
-            if let Some(path) = &self.preferences_path {
-                if let Some(error) = path
-                    .parent()
-                    .map_or(Ok(()), fs::create_dir_all)
-                    .and_then(|()| workspace::write_json(path, &self.preferences))
-                    .err()
-                {
-                    self.status = format!("Ustawienia: {error}");
-                }
-            }
+            self.save_preferences();
         }
         if session {
             self.persist_session();
@@ -422,5 +490,16 @@ mod tests {
         assert!(!preferences.minimap);
         assert!(preferences.line_numbers);
         assert_eq!(Preferences::load(None), Preferences::default());
+        assert_eq!(Preferences::default().window_size(), DEFAULT_WINDOW);
+        fs::write(
+            &path,
+            r#"{"window": {"width": 300, "height": 2000, "maximized": true}}"#,
+        )
+        .unwrap();
+        let window = Preferences::load(Some(&path)).window.unwrap();
+        assert_eq!(
+            (window.width, window.height, window.maximized),
+            (900.0, 2000.0, true)
+        );
     }
 }

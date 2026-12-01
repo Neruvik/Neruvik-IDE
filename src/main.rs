@@ -279,6 +279,7 @@ struct App {
     shelves_open: bool,
     shelves: Vec<shelves::Stored>,
     shelf_name: String,
+    window_changed: Option<Instant>,
     agent_mode: agent::Mode,
     agent_session: u32,
     agent_chips: Vec<agent::Chip>,
@@ -379,6 +380,7 @@ impl App {
             shelves_open: false,
             shelves: Vec::new(),
             shelf_name: String::new(),
+            window_changed: None,
             agent_mode: agent::Mode::default(),
             agent_session: 0,
             agent_chips: Vec::new(),
@@ -1263,7 +1265,14 @@ fn caption(ui: &mut Ui, title: &str) {
 }
 
 impl eframe::App for App {
+    fn on_exit(&mut self, _: Option<&eframe::glow::Context>) {
+        if self.window_changed.is_some() {
+            self.save_preferences();
+        }
+    }
+
     fn update(&mut self, ctx: &Context, _: &mut eframe::Frame) {
+        self.track_window(ctx);
         if !self.allow_close
             && ctx.input(|input| input.viewport().close_requested())
             && self.tabs.iter().any(Document::dirty)
@@ -1311,12 +1320,14 @@ impl eframe::App for App {
 
 fn main() -> eframe::Result {
     let initial = std::env::args_os().nth(1).map(PathBuf::from);
+    let saved = preferences::Preferences::load(preferences::path().as_deref());
     eframe::run_native(
         "Kern IDE",
         eframe::NativeOptions {
             viewport: egui::ViewportBuilder::default()
-                .with_inner_size([1440.0, 900.0])
-                .with_min_inner_size([900.0, 580.0])
+                .with_inner_size(saved.window_size())
+                .with_maximized(saved.window.is_some_and(|window| window.maximized))
+                .with_min_inner_size(preferences::MIN_WINDOW)
                 .with_fullsize_content_view(cfg!(target_os = "macos"))
                 .with_title_shown(!cfg!(target_os = "macos"))
                 .with_titlebar_shown(!cfg!(target_os = "macos"))
@@ -1327,6 +1338,7 @@ fn main() -> eframe::Result {
                     eframe::icon_data::from_png_bytes(include_bytes!("../assets/kern-icon.png"))
                         .unwrap_or_default(),
                 ),
+            centered: true,
             ..Default::default()
         },
         Box::new(move |cc| {
