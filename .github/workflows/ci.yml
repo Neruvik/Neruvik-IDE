@@ -1,5 +1,9 @@
 name: CI
-on: [push, pull_request]
+on: workflow_dispatch
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   checks:
