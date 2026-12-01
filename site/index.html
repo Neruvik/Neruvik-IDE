@@ -1,10 +1,10 @@
 <!DOCTYPE html>
-<html lang="pl">
+<html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Kern IDE – natywne IDE od pierwszej linii do zielonych testów</title>
-<meta name="description" content="Kern to natywne IDE napisane w Rust. Szybki edytor, LSP, Git, konfiguracje uruchamiania i agent AI, który sam naprawia testy.">
+<title>Kern IDE – a native IDE, from the first line to green tests</title>
+<meta name="description" content="Kern is a native IDE written in Rust. A fast editor, LSP, Git, run configurations and an AI agent that fixes failing tests.">
 <link rel="icon" href="kern.svg" type="image/svg+xml">
 <link rel="stylesheet" href="style.css">
 </head>
@@ -13,29 +13,32 @@
 <header class="nav">
   <a class="brand" href="#top"><img src="kern.svg" alt="" width="28" height="28"><span>Kern</span></a>
   <nav>
-    <a href="#funkcje">Funkcje</a>
+    <a href="#features" data-i18n="nav.features">Features</a>
     <a href="#ai">AI</a>
-    <a href="#jezyki">Języki</a>
-    <a href="#skroty">Skróty</a>
+    <a href="#languages" data-i18n="nav.languages">Languages</a>
+    <a href="#shortcuts" data-i18n="nav.shortcuts">Shortcuts</a>
   </nav>
-  <a class="btn btn-small" href="#pobierz">Pobierz</a>
+  <div class="lang-switch" role="group" aria-label="Language">
+    <button data-lang="en">EN</button><button data-lang="pl">PL</button>
+  </div>
+  <a class="btn btn-small" href="#download" data-i18n="nav.download">Download</a>
 </header>
 
 <main id="top">
 
 <section class="hero">
   <div class="glow"></div>
-  <p class="eyebrow"><span class="dot"></span> Wersja 0.1 · macOS · Windows · Linux</p>
+  <p class="eyebrow"><span class="dot"></span> <span data-i18n="hero.version">Version 0.1</span> · macOS · Windows · Linux</p>
   <h1 class="name"><span class="grad">Kern</span></h1>
-  <p class="tagline">Natywne IDE.<br>Od pierwszej linii do zielonych testów.</p>
-  <p class="lead">Edytor, serwery językowe, Git i agent AI w jednym oknie napisanym w Rust.
-    Piszesz sam albo zlecasz agentowi, a testy i tak uruchamia Kern.</p>
+  <p class="tagline" data-i18n="hero.tagline">A native IDE.<br>From the first line to green tests.</p>
+  <p class="lead" data-i18n="hero.lead">Editor, language servers, Git and an AI agent in one window, written in Rust.
+    Write it yourself or hand it to the agent. Kern runs the tests either way.</p>
   <div class="cta">
-    <a class="btn" id="download-main" href="#pobierz"><span>Pobierz dla <span data-os>Twojego systemu</span></span></a>
-    <a class="btn btn-ghost" href="#funkcje">Zobacz funkcje →</a>
+    <a class="btn" id="download-main" href="#download"><span data-i18n="hero.download">Download for <span data-os>your system</span></span></a>
+    <a class="btn btn-ghost" href="#features" data-i18n="hero.see">See features →</a>
   </div>
 
-  <div class="window" aria-label="Zrzut interfejsu Kern">
+  <div class="window" aria-label="Kern interface">
     <div class="titlebar">
       <span class="lights"><i></i><i></i><i></i></span>
       <span class="proj">kern <b>/</b> src <b>/</b> runs.rs</span>
@@ -50,7 +53,7 @@
         <span class="on">▤</span><span>⌕</span><span>⎇</span><span>▣</span><span>›_</span><span>✦</span>
       </aside>
       <aside class="tree">
-        <div class="tree-h">PROJEKT</div>
+        <div class="tree-h" data-i18n="ui.project">PROJECT</div>
         <div>▾ src</div>
         <div class="in">agent.rs</div>
         <div class="in">git.rs</div>
@@ -70,26 +73,26 @@
         <div class="msgs" id="agent-msgs"></div>
       </aside>
     </div>
-    <div class="statusbar"><span>⎇ main</span><span id="status-run">gotowe</span><span>Rust · UTF-8 · LF</span></div>
+    <div class="statusbar"><span>⎇ main</span><span id="status-run">ready</span><span>Rust · UTF-8 · LF</span></div>
   </div>
 </section>
 
 <section class="strip">
-  <div><b>Rust + egui</b><span>natywne okno, GPU</span></div>
-  <div><b>10+</b><span>języków przez LSP</span></div>
-  <div><b>0</b><span>Electrona i Chromium</span></div>
-  <div><b>3</b><span>systemy: macOS, Windows, Linux</span></div>
+  <div><b>Rust + egui</b><span data-i18n="strip.native">native window, GPU</span></div>
+  <div><b>10+</b><span data-i18n="strip.lsp">languages via LSP</span></div>
+  <div><b>0</b><span data-i18n="strip.electron">Electron or Chromium</span></div>
+  <div><b>3</b><span data-i18n="strip.os">platforms: macOS, Windows, Linux</span></div>
 </section>
 
-<section id="funkcje" class="section">
-  <p class="kicker">Funkcje</p>
-  <h2>Wszystko, czego potrzebujesz.<br><span class="muted">Nic, co spowalnia.</span></h2>
+<section id="features" class="section">
+  <p class="kicker" data-i18n="feat.kicker">Features</p>
+  <h2 data-i18n="feat.title">Everything you need.<br><span class="muted">Nothing that slows you down.</span></h2>
 
   <div class="bento">
     <article class="card wide reveal">
       <div class="card-text">
-        <h3>Paleta poleceń</h3>
-        <p><kbd>⌘K</kbd> otwiera pliki i akcje w jednym miejscu. Podwójny <kbd>Shift</kbd> szuka wszędzie. Strzałki i Enter, bez myszy.</p>
+        <h3 data-i18n="pal.h">Command palette</h3>
+        <p data-i18n="pal.p"><kbd>⌘K</kbd> opens files and actions in one place. Double <kbd>Shift</kbd> searches everywhere. Arrows and Enter, no mouse needed.</p>
       </div>
       <div class="palette">
         <div class="pal-input"><span class="pal-icon">⌕</span><span id="pal-typed"></span><span class="caret"></span></div>
@@ -98,8 +101,8 @@
     </article>
 
     <article class="card reveal">
-      <h3>Wyszukiwanie w projekcie</h3>
-      <p>Treść plików przeszukiwana w tle, łącznie z niezapisanymi zmianami w kartach. Maski, całe słowa, regex.</p>
+      <h3 data-i18n="search.h">Search in project</h3>
+      <p data-i18n="search.p">File contents are searched in the background, unsaved changes in open tabs included. File masks, whole words, regex.</p>
       <div class="search-demo">
         <div class="search-row"><span class="q">fn run_.*</span><span class="tog on">.*</span><span class="tog">Aa</span><span class="tog">W</span></div>
         <div class="hit"><span class="file">runs.rs</span><span>:42</span> pub <mark>fn run_and_fix</mark>(…)</div>
@@ -109,12 +112,12 @@
     </article>
 
     <article class="card reveal">
-      <h3>Nawigacja po symbolach</h3>
-      <p>Definicja pod <kbd>F12</kbd>, użycia pod <kbd>⇧F12</kbd> lub <kbd>⌘</kbd>+klik. Podpowiedzi w trakcie pisania, diagnostyka w panelu Problemy.</p>
+      <h3 data-i18n="lsp.h">Symbol navigation</h3>
+      <p data-i18n="lsp.p">Definition on <kbd>F12</kbd>, usages on <kbd>⇧F12</kbd> or <kbd>⌘</kbd>+click. Completions as you type, diagnostics in the Problems panel.</p>
       <div class="lsp-demo">
         <div><span class="kw">let</span> out = <span class="fn">execution</span>::<span class="fn ul">run</span>(&amp;cfg);</div>
         <div class="popup">
-          <div class="pop-h">Użycia <b>run</b> · 4</div>
+          <div class="pop-h" data-i18n="lsp.usages">Usages of <b>run</b> · 4</div>
           <div class="pop-i on">runs.rs:44</div>
           <div class="pop-i">agent.rs:318</div>
           <div class="pop-i">specs.rs:201</div>
@@ -123,8 +126,8 @@
     </article>
 
     <article class="card reveal">
-      <h3>Uruchamianie i środowiska</h3>
-      <p>Konfiguracje z szablonów: Cargo, PHPUnit, Pytest, npm, Go, Make, Symfony. Zmienne środowiska Local / Staging jednym kliknięciem. <kbd>⇧F10</kbd> i gotowe.</p>
+      <h3 data-i18n="run.h">Run configurations and environments</h3>
+      <p data-i18n="run.p">Start from templates: Cargo, PHPUnit, Pytest, npm, Go, Make, Symfony. Switch between Local and Staging variables in one click. Press <kbd>⇧F10</kbd> and you're running.</p>
       <div class="run-demo">
         <div class="run-top"><span class="pill"><i class="env"></i>Staging</span><span class="pill">PHPUnit</span><span class="play">▶</span></div>
         <pre class="out"><span class="dim">$ vendor/bin/phpunit</span>
@@ -133,10 +136,19 @@
       </div>
     </article>
 
+    <article class="card reveal">
+      <h3 data-i18n="term.h">Terminal in context</h3>
+      <p data-i18n="term.p">The bottom panel keeps task output, the terminal and Git side by side. Commands run in the project directory with the variables of the selected environment.</p>
+      <pre class="out term-demo"><span class="env-tag">Staging</span> <span class="dim">$</span> echo $APP_ENV
+staging
+<span class="env-tag">Staging</span> <span class="dim">$</span> php bin/console cache:clear
+<span class="ok">[OK] Cache for the "staging" environment was cleared.</span></pre>
+    </article>
+
     <article class="card wide reveal">
       <div class="card-text">
-        <h3>Git z grafem historii</h3>
-        <p>Boczny panel ze stanem i diffem, a na dole graf wszystkich gałęzi z kolorowymi torami, tagami i autorami. Kliknięcie commita otwiera jego patch.</p>
+        <h3 data-i18n="git.h">Git with a history graph</h3>
+        <p data-i18n="git.p">A side panel with status and diff, and a graph of every branch below, with colored lanes, tags and authors. Click a commit to open its patch.</p>
       </div>
       <svg class="graph" viewBox="0 0 420 200" aria-hidden="true">
         <g fill="none" stroke-width="2.4" stroke-linecap="round">
@@ -163,23 +175,23 @@
     </article>
 
     <article class="card reveal">
-      <h3>Klient Elasticsearch</h3>
-      <p>Pliki <code>.es</code> z żądaniem i treścią. <kbd>⌘↵</kbd> wysyła, odpowiedź trafia do panelu. Hasła i klucze API w systemowym pęku kluczy.</p>
-      <pre class="es"><span class="kw">POST</span> /produkty/_search
+      <h3 data-i18n="es.h">Elasticsearch client</h3>
+      <p data-i18n="es.p"><code>.es</code> files hold a request and its body. <kbd>⌘↵</kbd> sends it and the response opens in a panel. Passwords and API keys stay in the system keychain.</p>
+      <pre class="es" data-i18n="es.pre"><span class="kw">POST</span> /products/_search
 { <span class="str">"query"</span>: { <span class="str">"match"</span>: { <span class="str">"name"</span>: <span class="str">"kern"</span> } } }
-<span class="ok">← 200 OK · 12 ms · 3 trafienia</span></pre>
+<span class="ok">← 200 OK · 12 ms · 3 hits</span></pre>
     </article>
 
     <article class="card reveal">
-      <h3>Scratche i wtyczki</h3>
-      <p>Trwałe brudnopisy w <code>.kern/scratches</code>. Wtyczki wykrywają Symfony (routing, kontener DI) i Vercube. Własne serwery językowe w <code>config.json</code>.</p>
+      <h3 data-i18n="plug.h">Scratches and plugins</h3>
+      <p data-i18n="plug.p">Persistent scratch files in <code>.kern/scratches</code>. Plugins detect Symfony (routes, DI container) and Vercube. Add your own language servers in <code>config.json</code>.</p>
       <div class="chips"><span>Symfony</span><span>Vercube</span><span>Cargo</span><span>Composer</span><span>Make</span><span>Go</span></div>
     </article>
 
     <article class="card wide reveal">
       <div class="card-text">
-        <h3>Pamięta, gdzie skończyłeś</h3>
-        <p>Ekran startowy z ostatnimi projektami. Zakładki i aktywny plik odtwarzane osobno dla każdego projektu. Konfiguracja leży w repo, w <code>.kern/</code>.</p>
+        <h3 data-i18n="recent.h">Picks up where you left off</h3>
+        <p data-i18n="recent.p">A welcome screen with your recent projects. Tabs and the active file are restored for each project. Configuration lives in the repo, in <code>.kern/</code>.</p>
       </div>
       <div class="recent">
         <div><i style="background:#5e81e8">K</i>kern<span>~/projects/kern</span></div>
@@ -191,47 +203,47 @@
 </section>
 
 <section id="ai" class="section ai">
-  <p class="kicker">Agent AI</p>
-  <h2>Uruchom. Napraw. <span class="grad">Powtórz.</span></h2>
-  <p class="lead narrow">Kern pracuje z Claude Code albo Codex, w zależności od tego, który masz zainstalowany. Agent edytuje pliki, ale nie dostaje powłoki. Testy uruchamia sam Kern, więc wiesz, że zielone naprawdę jest zielone.</p>
+  <p class="kicker" data-i18n="ai.kicker">AI agent</p>
+  <h2 data-i18n="ai.title">Run. Fix. <span class="grad">Repeat.</span></h2>
+  <p class="lead narrow" data-i18n="ai.lead">Kern works with Claude Code or Codex, whichever you have installed. The agent edits files but never gets a shell. Kern runs the tests itself, so green really means green.</p>
 
   <div class="loop reveal">
     <div class="loop-steps">
-      <div class="step" data-step="0"><span class="n">1</span><div><b>Uruchom</b><p>Kern odpala wybraną konfigurację, np. <code>cargo test</code>.</p></div></div>
-      <div class="step" data-step="1"><span class="n">2</span><div><b>Błąd</b><p>Wynik i diagnostyka trafiają do agenta razem z kontekstem projektu.</p></div></div>
-      <div class="step" data-step="2"><span class="n">3</span><div><b>Poprawka</b><p>Agent zmienia tylko pliki. Bez dostępu do powłoki.</p></div></div>
-      <div class="step" data-step="3"><span class="n">4</span><div><b>Weryfikacja</b><p>Kern uruchamia testy jeszcze raz. Do trzech prób.</p></div></div>
+      <div class="step" data-step="0"><span class="n">1</span><div><b data-i18n="s1.h">Run</b><p data-i18n="s1.p">Kern starts the selected configuration, e.g. <code>cargo test</code>.</p></div></div>
+      <div class="step" data-step="1"><span class="n">2</span><div><b data-i18n="s2.h">Failure</b><p data-i18n="s2.p">Output and diagnostics go to the agent along with project context.</p></div></div>
+      <div class="step" data-step="2"><span class="n">3</span><div><b data-i18n="s3.h">Fix</b><p data-i18n="s3.p">The agent only changes files. No shell access.</p></div></div>
+      <div class="step" data-step="3"><span class="n">4</span><div><b data-i18n="s4.h">Verify</b><p data-i18n="s4.p">Kern runs the tests again. Up to three attempts.</p></div></div>
     </div>
     <pre class="term" id="loop-term"></pre>
   </div>
 
   <div class="ai-grid">
     <article class="card reveal">
-      <h3>Specyfikacje i zadania</h3>
-      <p>Opisz zmianę w <code>.kern/specs/*.md</code>. Agent rozpisze listę zadań, wykona je po kolei, a Kern zweryfikuje każde i odhaczy.</p>
+      <h3 data-i18n="specs.h">Specs and tasks</h3>
+      <p data-i18n="specs.p">Describe a change in <code>.kern/specs/*.md</code>. The agent plans a task list and works through it, and Kern verifies each task before ticking it off.</p>
       <ul class="tasks" id="tasks">
-        <li>Dodać endpoint <code>/health</code></li>
-        <li>Test integracyjny dla <code>/health</code></li>
-        <li>Opis w README</li>
+        <li data-i18n="t1">Add a <code>/health</code> endpoint</li>
+        <li data-i18n="t2">Integration test for <code>/health</code></li>
+        <li data-i18n="t3">Document it in the README</li>
       </ul>
     </article>
     <article class="card reveal">
-      <h3>Szukanie po znaczeniu</h3>
-      <p>Zapytaj paletę „gdzie zapisujemy sesję?” zamiast zgadywać nazwę funkcji. Kern buduje mapę projektu w <code>.kern/map.json</code>.</p>
-      <div class="meaning"><span class="q">gdzie zapisujemy sesję?</span><div class="hit"><span class="file">workspace.rs</span> save_session()</div><div class="hit"><span class="file">welcome.rs</span> save_recent()</div></div>
+      <h3 data-i18n="mean.h">Search by meaning</h3>
+      <p data-i18n="mean.p">Ask the palette “where do we save the session?” instead of guessing function names. Kern builds a project map in <code>.kern/map.json</code>.</p>
+      <div class="meaning"><span class="q" data-i18n="mean.q">where do we save the session?</span><div class="hit"><span class="file">workspace.rs</span> save_session()</div><div class="hit"><span class="file">welcome.rs</span> save_recent()</div></div>
     </article>
     <article class="card reveal">
-      <h3>Wyjaśnij</h3>
-      <p>Zaznacz fragment albo cały plik i poproś o wyjaśnienie. Rozmowa w panelu Agent działa w trybie tylko do odczytu.</p>
-      <div class="explain"><span class="sel-code">fn choose_with(…)</span><p>Wybiera silnik agenta: najpierw ustawienie z <code>config.json</code>, potem pierwszy zainstalowany program.</p></div>
+      <h3 data-i18n="explain.h">Explain</h3>
+      <p data-i18n="explain.p">Select a snippet or a whole file and ask for an explanation. Chat in the Agent panel is read-only.</p>
+      <div class="explain"><span class="sel-code">fn choose_with(…)</span><p data-i18n="explain.a">Picks the agent engine: the setting in <code>config.json</code> first, then the first installed program.</p></div>
     </article>
   </div>
 </section>
 
-<section id="jezyki" class="section">
-  <p class="kicker">Języki</p>
-  <h2>Twoje języki, prawdziwe serwery.</h2>
-  <p class="lead narrow">Kolorowanie składni działa od razu. Podpowiedzi, definicje i użycia dostarczają te same serwery LSP, z których korzystają inne edytory.</p>
+<section id="languages" class="section">
+  <p class="kicker" data-i18n="lang.kicker">Languages</p>
+  <h2 data-i18n="lang.title">Your languages, real servers.</h2>
+  <p class="lead narrow" data-i18n="lang.lead">Syntax highlighting works out of the box. Completions, definitions and usages come from the same LSP servers other editors use.</p>
   <div class="langs">
     <div class="lang reveal"><b style="color:#ebbd8b">Rust</b><code>rust-analyzer</code></div>
     <div class="lang reveal"><b style="color:#c4b5ef">PHP</b><code>intelephense</code></div>
@@ -244,57 +256,58 @@
   </div>
 </section>
 
-<section id="skroty" class="section">
-  <p class="kicker">Klawiatura</p>
-  <h2>Ręce zostają na klawiaturze.</h2>
+<section id="shortcuts" class="section">
+  <p class="kicker" data-i18n="keys.kicker">Keyboard</p>
+  <h2 data-i18n="keys.title">Keep your hands on the keyboard.</h2>
   <div class="keys reveal">
-    <div><span><kbd>⌘</kbd><kbd>K</kbd></span>Paleta poleceń</div>
-    <div><span><kbd>⇧</kbd><kbd>⇧</kbd></span>Szukaj wszędzie</div>
-    <div><span><kbd>⌘</kbd><kbd>⇧</kbd><kbd>F</kbd></span>Szukaj w projekcie</div>
-    <div><span><kbd>F12</kbd></span>Przejdź do definicji</div>
-    <div><span><kbd>⇧</kbd><kbd>F12</kbd></span>Znajdź użycia</div>
-    <div><span><kbd>⌃</kbd><kbd>Space</kbd></span>Podpowiedzi</div>
-    <div><span><kbd>⇧</kbd><kbd>F10</kbd></span>Uruchom konfigurację</div>
-    <div><span><kbd>⌘</kbd><kbd>↵</kbd></span>Wyślij żądanie ES</div>
+    <div><span><kbd>⌘</kbd><kbd>K</kbd></span><em data-i18n="k1">Command palette</em></div>
+    <div><span><kbd>⇧</kbd><kbd>⇧</kbd></span><em data-i18n="k2">Search everywhere</em></div>
+    <div><span><kbd>⌘</kbd><kbd>⇧</kbd><kbd>F</kbd></span><em data-i18n="k3">Search in project</em></div>
+    <div><span><kbd>F12</kbd></span><em data-i18n="k4">Go to definition</em></div>
+    <div><span><kbd>⇧</kbd><kbd>F12</kbd></span><em data-i18n="k5">Find usages</em></div>
+    <div><span><kbd>⌃</kbd><kbd>Space</kbd></span><em data-i18n="k6">Completions</em></div>
+    <div><span><kbd>⇧</kbd><kbd>F10</kbd></span><em data-i18n="k7">Run configuration</em></div>
+    <div><span><kbd>⌘</kbd><kbd>↵</kbd></span><em data-i18n="k8">Send ES request</em></div>
   </div>
-  <p class="note">Na Windows i Linuksie zamiast <kbd>⌘</kbd> używasz <kbd>Ctrl</kbd>.</p>
+  <p class="note" data-i18n="keys.note">On Windows and Linux, use <kbd>Ctrl</kbd> instead of <kbd>⌘</kbd>.</p>
 </section>
 
-<section id="pobierz" class="section download">
+<section id="download" class="section download">
   <div class="glow small"></div>
   <img src="kern.svg" alt="" width="72" height="72" class="big-logo">
-  <h2>Gotowy, żeby spróbować?</h2>
-  <p class="lead narrow">Paczki dla macOS (Apple Silicon i Intel) oraz Windows x64 są w wydaniach na GitHubie. Na Linuksie budujesz ze źródeł.</p>
+  <h2 data-i18n="dl.title">Ready to give it a try?</h2>
+  <p class="lead narrow" data-i18n="dl.lead">Builds for macOS (Apple Silicon and Intel) and Windows x64 are on GitHub Releases. On Linux, build from source.</p>
   <div class="os-tabs" role="tablist">
     <button data-os-tab="mac" class="on">macOS</button>
     <button data-os-tab="win">Windows</button>
     <button data-os-tab="linux">Linux</button>
   </div>
   <div class="os-panel" data-os-panel="mac">
-    <a class="btn" href="https://github.com/ferdyrurka/kern/releases">Pobierz Kern.app (ZIP)</a>
-    <pre class="cmd"><span class="dim"># albo ze źródeł</span>
+    <a class="btn" href="https://github.com/ferdyrurka/kern/releases" data-i18n="dl.mac">Download Kern.app (ZIP)</a>
+    <pre class="cmd"><span class="dim" data-i18n="dl.src"># or build from source</span>
 sh scripts/package-macos.sh --universal</pre>
   </div>
   <div class="os-panel" data-os-panel="win" hidden>
-    <a class="btn" href="https://github.com/ferdyrurka/kern/releases">Pobierz kern.exe (ZIP)</a>
-    <pre class="cmd"><span class="dim"># albo ze źródeł</span>
+    <a class="btn" href="https://github.com/ferdyrurka/kern/releases" data-i18n="dl.win">Download kern.exe (ZIP)</a>
+    <pre class="cmd"><span class="dim" data-i18n="dl.src"># or build from source</span>
 cargo build --release</pre>
   </div>
   <div class="os-panel" data-os-panel="linux" hidden>
     <pre class="cmd">git clone https://github.com/ferdyrurka/kern
 cd kern && sh scripts/install-linux.sh</pre>
   </div>
-  <p class="note">Aplikacje nie są jeszcze podpisane, więc system poprosi o potwierdzenie przy pierwszym uruchomieniu.</p>
+  <p class="note" data-i18n="dl.note">The apps aren't signed yet, so your system will ask you to confirm on first launch.</p>
 </section>
 
 </main>
 
 <footer class="footer">
   <a class="brand" href="#top"><img src="kern.svg" alt="" width="22" height="22"><span>Kern</span></a>
-  <span>Natywne IDE w Rust.</span>
+  <span data-i18n="footer">A native IDE written in Rust.</span>
   <a href="https://github.com/ferdyrurka/kern">GitHub</a>
 </footer>
 
+<script src="i18n.js"></script>
 <script src="main.js"></script>
 </body>
 </html>

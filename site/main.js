@@ -27,10 +27,10 @@ const CODE = [
   BUGGY,
   `        ${kw("let")} out = execution::${fn("run")}(cfg, &amp;app.env)?;`,
   `        ${kw("if")} out.${fn("success")}() {`,
-  `            app.status = ${v("format!")}(${str('"zielono po {attempt} próbach"')});`,
+  `            app.status = ${v("format!")}(${str(t("code.status"))});`,
   `            ${kw("return")} ${ty("Ok")}(());`,
   `        }`,
-  `        ${com("// agent edytuje pliki, testy uruchamia Kern")}`,
+  `        ${com(t("code.comment"))}`,
   `        agent::${fn("fix")}(app.engine, &amp;out, ${ty("Access")}::${ty("Edit")})?;`,
   `    }`,
   `    ${ty("Err")}(${ty("Error")}::${ty("GaveUp")}(${v("MAX_ATTEMPTS")}))`,
@@ -57,22 +57,22 @@ async function heroLoop() {
     msgs.innerHTML = "";
     lines[5].innerHTML = BUGGY;
     lines.forEach((l) => l.classList.remove("cur"));
-    setStatus("gotowe");
+    setStatus(t("ui.ready"));
     await sleep(900);
-    say("Uruchom i napraw", "me");
-    setStatus("cargo test…", "busy");
+    say(t("hero.ask"), "me");
+    setStatus(t("hero.running"), "busy");
     await sleep(1600);
-    say("✗ <code>attempts_limit</code>: wykonano 4 próby, oczekiwano 3", "err");
-    setStatus("1 test nie przeszedł", "err");
+    say(t("hero.fail"), "err");
+    setStatus(t("hero.failStatus"), "err");
     await sleep(1400);
     lines[5].classList.add("cur");
-    say("Pętla zaczyna od 0, więc robi o jedną próbę za dużo. Zmieniam zakres na <code>1..=MAX_ATTEMPTS</code>.");
+    say(t("hero.explain"));
     await sleep(1300);
     lines[5].innerHTML = FIXED;
-    setStatus("cargo test (próba 2/3)…", "busy");
+    setStatus(t("hero.retry"), "busy");
     await sleep(1700);
-    say("✓ 24 testy zaliczone. Zielono po 2 próbach.", "ok");
-    setStatus("✓ 24 testy", "ok");
+    say(t("hero.ok"), "ok");
+    setStatus(t("hero.okStatus"), "ok");
     if (reduced) return;
     await sleep(4500);
   }
@@ -84,11 +84,7 @@ const flatten = () => win.classList.toggle("flat", scrollY > 40);
 addEventListener("scroll", flatten, { passive: true });
 flatten();
 
-const PALETTE = [
-  { q: "runs", items: [["runs.rs", "src/"], ["Uruchom konfigurację", "⇧F10"], ["Edytuj konfiguracje…", "akcja"]] },
-  { q: ">git", items: [["Git: graf historii", "akcja"], ["Git: status", "akcja"], ["Git: diff bieżącego pliku", "akcja"]] },
-  { q: "gdzie zapis sesji", items: [["workspace.rs · save_session", "znaczenie"], ["welcome.rs · save_recent", "znaczenie"], ["Szukaj w kodzie", "⌘⇧F"]] },
-];
+const PALETTE = t("pal");
 async function paletteLoop() {
   const typed = $("#pal-typed");
   const list = $("#pal-list");
@@ -121,14 +117,14 @@ const TERM = [
   [1, '<span class="err">test runs::attempts_limit ... FAILED</span>'],
   [1, '<span class="err">  left: 4, right: 3</span>'],
   [1, ""],
-  [2, '<span class="busy">● Claude Code: edytuje src/runs.rs</span>'],
+  [2, `<span class="busy">${t("term.edit")}</span>`],
   [2, '<span class="dim">  - for attempt in 0..=MAX_ATTEMPTS {</span>'],
   [2, '<span class="ok">  + for attempt in 1..=MAX_ATTEMPTS {</span>'],
   [2, ""],
-  [3, '<span class="dim">$ cargo test  (próba 2/3)</span>'],
+  [3, `<span class="dim">${t("term.retry")}</span>`],
   [3, "running 24 tests"],
   [3, '<span class="ok">test result: ok. 24 passed; 0 failed</span>'],
-  [3, '<span class="ok">✓ Zielono po 2 próbach</span>'],
+  [3, `<span class="ok">${t("term.ok")}</span>`],
 ];
 async function aiLoop() {
   const term = $("#loop-term");
@@ -186,7 +182,6 @@ document.querySelectorAll(".card").forEach((card) => {
 
 const platform = (navigator.userAgentData?.platform || navigator.platform || "").toLowerCase();
 const os = platform.includes("mac") ? "mac" : platform.includes("win") ? "win" : platform.includes("linux") ? "linux" : null;
-const OS_NAMES = { mac: "macOS", win: "Windows", linux: "Linuksa" };
 
 function showOs(name) {
   document.querySelectorAll("[data-os-tab]").forEach((b) => b.classList.toggle("on", b.dataset.osTab === name));
@@ -194,6 +189,6 @@ function showOs(name) {
 }
 document.querySelectorAll("[data-os-tab]").forEach((b) => b.addEventListener("click", () => showOs(b.dataset.osTab)));
 if (os) {
-  $("[data-os]").textContent = OS_NAMES[os];
+  $("[data-os]").textContent = t(`os.${os}`);
   showOs(os);
 }
