@@ -111,6 +111,7 @@ impl App {
     pub(super) fn open_preferences(&mut self, page: Page) {
         self.preferences_open = true;
         self.preferences_page = page;
+        self.show_tool(tools::Tool::Settings);
     }
 
     pub(super) fn preferences_window(&mut self, ctx: &Context) {
@@ -122,57 +123,42 @@ impl App {
         let mut edit_runs = false;
         let mut open_config = false;
         let mut session = false;
-        egui::Window::new("Ustawienia")
-            .open(&mut open)
-            .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
-            .fixed_size([620.0, 380.0])
-            .collapsible(false)
-            .resizable(false)
-            .frame(
-                Frame::new()
-                    .fill(pal().panel)
-                    .corner_radius(12.0)
-                    .stroke(Stroke::new(1.0_f32, pal().line))
-                    .inner_margin(14.0),
-            )
-            .show(ctx, |ui| {
-                ui.horizontal_top(|ui| {
-                    ui.vertical(|ui| {
-                        ui.set_width(140.0);
-                        for (page, title) in [
-                            (Page::Appearance, "Wygląd"),
-                            (Page::Editor, "Edytor"),
-                            (Page::Project, "Projekt"),
-                            (Page::Shortcuts, "Skróty"),
-                        ] {
-                            if ui
-                                .add_sized(
-                                    [140.0, 30.0],
-                                    egui::SelectableLabel::new(
-                                        self.preferences_page == page,
-                                        title,
-                                    ),
-                                )
-                                .clicked()
-                            {
-                                self.preferences_page = page;
-                            }
+        let Some(window) = self.tool_window(tools::Tool::Settings) else {
+            return;
+        };
+        window.show(ctx, |ui| {
+            ui.horizontal_top(|ui| {
+                ui.vertical(|ui| {
+                    ui.set_width(140.0);
+                    for (page, title) in [
+                        (Page::Appearance, "Wygląd"),
+                        (Page::Editor, "Edytor"),
+                        (Page::Project, "Projekt"),
+                        (Page::Shortcuts, "Skróty"),
+                    ] {
+                        if ui
+                            .add_sized(
+                                [140.0, 30.0],
+                                egui::SelectableLabel::new(self.preferences_page == page, title),
+                            )
+                            .clicked()
+                        {
+                            self.preferences_page = page;
                         }
-                    });
-                    ui.separator();
-                    ui.vertical(|ui| {
-                        ui.set_min_height(360.0);
-                        match self.preferences_page {
-                            Page::Appearance => self.appearance_page(ui),
-                            Page::Editor => self.editor_page(ui),
-                            Page::Project => {
-                                (edit_runs, open_config, session) = self.project_page(ui)
-                            }
-                            Page::Shortcuts => shortcuts_page(ui),
-                        }
-                    });
+                    }
+                });
+                ui.separator();
+                ui.vertical(|ui| {
+                    ui.set_min_height(360.0);
+                    match self.preferences_page {
+                        Page::Appearance => self.appearance_page(ui),
+                        Page::Editor => self.editor_page(ui),
+                        Page::Project => (edit_runs, open_config, session) = self.project_page(ui),
+                        Page::Shortcuts => shortcuts_page(ui),
+                    }
                 });
             });
+        });
         if self.preferences.theme != before.theme {
             theme::apply(ctx, &self.preferences.theme);
         }

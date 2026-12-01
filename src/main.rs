@@ -17,6 +17,7 @@ mod search;
 mod shelves;
 mod specs;
 mod theme;
+mod tools;
 mod trace;
 mod ui;
 mod welcome;
@@ -283,6 +284,9 @@ struct App {
     trace: trace::Trace,
     http: http::Panel,
     reviews: review::Panel,
+    tools: Vec<tools::Tool>,
+    tool: Option<tools::Tool>,
+    tool_rect: Option<egui::Rect>,
     status: String,
     clients: HashMap<String, Client>,
     failed_servers: HashSet<String>,
@@ -375,6 +379,9 @@ impl App {
             trace: trace::Trace::default(),
             http: http::Panel::default(),
             reviews: review::Panel::default(),
+            tools: Vec::new(),
+            tool: None,
+            tool_rect: None,
             status: String::new(),
             clients: HashMap::new(),
             failed_servers: HashSet::new(),
@@ -659,6 +666,7 @@ impl App {
     }
 
     fn select(&mut self, index: usize) {
+        self.tool = None;
         if self.active != Some(index) {
             self.active = Some(index);
             self.reset_suggestions();
@@ -1091,6 +1099,7 @@ impl App {
             Operation::CallHierarchy => {
                 let server = self.trace.server.clone();
                 self.trace.start(server, result);
+                self.show_tool(tools::Tool::Trace);
             }
             Operation::Hover => {
                 let content = &result["contents"];
@@ -1269,6 +1278,10 @@ impl eframe::App for App {
         self.proposal_window(ctx);
         self.trace_window(ctx);
         self.review_window(ctx);
+        self.prune_tools();
+        if self.tool.is_some() && self.tool_rect.is_none() {
+            ctx.request_repaint();
+        }
         self.diff_window(ctx);
         self.agent_windows(ctx);
         self.poll_git(ctx);

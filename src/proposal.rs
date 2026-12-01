@@ -249,6 +249,7 @@ impl App {
         self.proposal_stale.clear();
         self.proposal_checked = Some(Instant::now());
         self.proposal_open = true;
+        self.show_tool(tools::Tool::Proposal);
     }
 
     fn check_proposal(&mut self) {
@@ -338,7 +339,10 @@ impl App {
                 });
             });
         match action {
-            Some(Card::Show) => self.proposal_open = true,
+            Some(Card::Show) => {
+                self.proposal_open = true;
+                self.show_tool(tools::Tool::Proposal);
+            }
             Some(Card::Apply) => self.apply_proposal(),
             Some(Card::Again) => self.prepare_again(ctx),
             Some(Card::Reject) => {
@@ -424,14 +428,12 @@ impl App {
             return;
         };
         let lines = proposal.diff();
-        let mut open = true;
         let mut apply = false;
         let stale = !self.proposal_stale.is_empty();
-        egui::Window::new("Propozycja zmiany")
-            .open(&mut open)
-            .collapsible(false)
-            .default_size([760.0, 500.0])
-            .show(ctx, |ui| {
+        let Some(window) = self.tool_window(tools::Tool::Proposal) else {
+            return;
+        };
+        window.show(ctx, |ui| {
                 if !proposal.summary.is_empty() {
                     ui.add(egui::Label::new(&proposal.summary).wrap());
                     ui.separator();
@@ -472,8 +474,6 @@ impl App {
             });
         if apply {
             self.apply_proposal();
-        } else {
-            self.proposal_open = open && self.proposal.is_some();
         }
     }
 }

@@ -1,0 +1,112 @@
+use super::*;
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Tool {
+    Settings,
+    Runs,
+    Review,
+    Trace,
+    Proposal,
+}
+
+impl Tool {
+    pub fn title(self) -> &'static str {
+        match self {
+            Self::Settings => "Ustawienia",
+            Self::Runs => "Konfiguracje Run",
+            Self::Review => "Przegląd",
+            Self::Trace => "Ślad",
+            Self::Proposal => "Propozycja",
+        }
+    }
+}
+
+impl App {
+    pub(super) fn show_tool(&mut self, tool: Tool) {
+        if !self.tools.contains(&tool) {
+            self.tools.push(tool);
+        }
+        self.tool = Some(tool);
+    }
+
+    fn tool_alive(&self, tool: Tool) -> bool {
+        match tool {
+            Tool::Settings => self.preferences_open,
+            Tool::Runs => self.run_editor.is_some(),
+            Tool::Review => self.reviews.review.is_some(),
+            Tool::Trace => self.trace.open,
+            Tool::Proposal => self.proposal_open && self.proposal.is_some(),
+        }
+    }
+
+    pub(super) fn prune_tools(&mut self) {
+        let alive: Vec<Tool> = self
+            .tools
+            .iter()
+            .copied()
+            .filter(|tool| self.tool_alive(*tool))
+            .collect();
+        self.tools = alive;
+        if self.tool.is_some_and(|tool| !self.tools.contains(&tool)) {
+            self.tool = self.tools.last().copied().filter(|_| self.active.is_none());
+        }
+    }
+
+    pub(super) fn close_tool(&mut self, tool: Tool) {
+        match tool {
+            Tool::Settings => self.preferences_open = false,
+            Tool::Runs => self.run_editor = None,
+            Tool::Review => self.reviews.review = None,
+            Tool::Trace => self.trace.open = false,
+            Tool::Proposal => self.proposal_open = false,
+        }
+        self.prune_tools();
+    }
+
+    pub(super) fn tool_window(&self, tool: Tool) -> Option<egui::Window<'static>> {
+        if self.tool != Some(tool) {
+            return None;
+        }
+        let rect = self.tool_rect?;
+        Some(
+            egui::Window::new(tool.title())
+                .id(egui::Id::new(("tool", tool.title())))
+                .title_bar(false)
+                .fixed_rect(rect)
+                .collapsible(false)
+                .resizable(false)
+                .frame(Frame::new().fill(pal().base).inner_margin(16.0)),
+        )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tool_tabs_open_switch_and_close() {
+        let temp = tempfile::tempdir().unwrap();
+        fs::write(temp.path().join("main.rs"), "fn main() {}\n").unwrap();
+        let ctx = Context::default();
+        let mut app = App::new(&ctx, None);
+        app.recent_path = None;
+        app.preferences_path = None;
+        app.open_project(temp.path(), &ctx);
+        app.open_tab(Path::new("main.rs"));
+        app.open_preferences(preferences::Page::Editor);
+        app.open_run_editor();
+        assert_eq!(app.tools, [Tool::Settings, Tool::Runs]);
+        assert_eq!(app.tool, Some(Tool::Runs));
+        app.open_tab(Path::new("main.rs"));
+        assert_eq!(app.tool, None);
+        app.tool = Some(Tool::Settings);
+        app.close_tool(Tool::Settings);
+        assert_eq!(app.tools, [Tool::Runs]);
+        assert!(!app.preferences_open);
+        assert_eq!(app.tool, None);
+        app.run_editor = None;
+        app.prune_tools();
+        assert!(app.tools.is_empty());
+    }
+}

@@ -165,7 +165,6 @@ impl App {
         if !self.trace.open {
             return;
         }
-        let mut open = true;
         let mut clicks = Vec::new();
         let mut direction = self.trace.direction;
         let title = self
@@ -175,32 +174,30 @@ impl App {
             .map_or("Ślad wykonania".to_owned(), |&root| {
                 format!("Ślad wykonania · {}", self.trace.nodes[root].name)
             });
-        egui::Window::new(title)
-            .id(egui::Id::new("trace"))
-            .open(&mut open)
-            .collapsible(false)
-            .default_size([560.0, 460.0])
-            .show(ctx, |ui| {
-                ui.horizontal(|ui| {
-                    ui.selectable_value(&mut direction, Direction::Incoming, "Kto wywołuje");
-                    ui.selectable_value(&mut direction, Direction::Outgoing, "Co wywołuje");
-                    ui.label(RichText::new(format!("· {}", self.trace.server)).color(pal().muted));
-                });
-                ui.separator();
-                if let Some(error) = &self.trace.error {
-                    ui.label(RichText::new(error).color(pal().amber));
-                }
-                egui::ScrollArea::vertical()
-                    .auto_shrink([false, false])
-                    .show(ui, |ui| {
-                        let root = self.workspace.as_ref().map(|w| w.root().to_path_buf());
-                        for &index in &self.trace.roots {
-                            self.trace_node(ui, index, 0, root.as_deref(), &mut clicks);
-                        }
-                    });
+        let Some(window) = self.tool_window(tools::Tool::Trace) else {
+            return;
+        };
+        window.show(ctx, |ui| {
+            ui.heading(title);
+            ui.horizontal(|ui| {
+                ui.selectable_value(&mut direction, Direction::Incoming, "Kto wywołuje");
+                ui.selectable_value(&mut direction, Direction::Outgoing, "Co wywołuje");
+                ui.label(RichText::new(format!("· {}", self.trace.server)).color(pal().muted));
             });
+            ui.separator();
+            if let Some(error) = &self.trace.error {
+                ui.label(RichText::new(error).color(pal().amber));
+            }
+            egui::ScrollArea::vertical()
+                .auto_shrink([false, false])
+                .show(ui, |ui| {
+                    let root = self.workspace.as_ref().map(|w| w.root().to_path_buf());
+                    for &index in &self.trace.roots {
+                        self.trace_node(ui, index, 0, root.as_deref(), &mut clicks);
+                    }
+                });
+        });
         self.trace.set_direction(direction);
-        self.trace.open = open;
         for click in clicks {
             match click {
                 Click::Open(location) => self.navigate(location),

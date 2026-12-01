@@ -1587,7 +1587,8 @@ impl App {
                 if self.dock.is_some() {
                     self.result_panel(ui, ctx);
                 }
-                if self.tabs.is_empty() {
+                if self.tabs.is_empty() && self.tools.is_empty() {
+                    self.tool_rect = None;
                     ui.vertical_centered(|ui| {
                         ui.add_space(((ui.available_height() - 150.0) / 2.0).max(0.0));
                         if let Some(logo) = &self.logo {
@@ -1626,18 +1627,40 @@ impl App {
                     return;
                 }
 
-                let (select, close, search) = self.editor_tabs(ui);
+                let TabActions {
+                    select,
+                    close,
+                    search,
+                    tool_select,
+                    tool_close,
+                } = self.editor_tabs(ui);
                 if search {
-                    self.palette = true;
-                    self.palette_focus = true;
+                    self.palette = false;
+                    self.search.files = true;
+                    self.open_project_search(ctx, None);
+                }
+                if let Some(tool) = tool_select {
+                    self.tool = Some(tool);
+                }
+                if let Some(tool) = tool_close {
+                    self.close_tool(tool);
                 }
                 if let Some(index) = select {
+                    self.tool = None;
                     self.select(index);
                     self.persist_session();
                 }
                 if let Some(index) = close {
                     self.close_tab(index);
                 }
+                if self.tool.is_some() || self.active.is_none() {
+                    self.tool_rect = Some(ui.available_rect_before_wrap());
+                    if self.tool.is_none() {
+                        self.tool = self.tools.last().copied();
+                    }
+                    return;
+                }
+                self.tool_rect = None;
                 let Some(index) = self.active else {
                     return;
                 };
@@ -1927,11 +1950,13 @@ impl App {
             });
     }
 
-    fn editor_tabs(&self, ui: &mut Ui) -> (Option<usize>, Option<usize>, bool) {
+    fn editor_tabs(&self, ui: &mut Ui) -> TabActions {
         let atlas = self.icon_atlas.as_ref();
         let mut select = None;
         let mut close = None;
         let mut search = false;
+        let mut tool_select = None;
+        let mut tool_close = None;
         let bar = Frame::new().fill(pal().side).show(ui, |ui| {
             ui.set_min_width(ui.available_width());
             egui::ScrollArea::horizontal()
@@ -1978,7 +2003,7 @@ impl App {
                                     egui::Sense::click(),
                                 )
                                 .on_hover_text("Zamknij kartę");
-                            let active = self.active == Some(index);
+                            let active = self.active == Some(index) && self.tool.is_none();
                             if active || open.hovered() || dismiss.hovered() {
                                 ui.painter().rect_filled(rect, 0.0, pal().card);
                             }
@@ -2038,13 +2063,46 @@ impl App {
                                 close = Some(index);
                             }
                         }
+                        for &tool in &self.tools {
+                            ui.add_space(4.0);
+                            let tab = chrome::tab(
+                                ui,
+                                None,
+                                None,
+                                tool.title(),
+                                self.tool == Some(tool),
+                                None,
+                            );
+                            if tab.clicked() {
+                                tool_select = Some(tool);
+                            }
+                            if tab.middle_clicked()
+                                || chrome::icon_button(ui, atlas, 11, "Zamknij kartę", false)
+                                    .clicked()
+                            {
+                                tool_close = Some(tool);
+                            }
+                        }
                         ui.add_space(5.0);
-                        search = chrome::icon_button(ui, atlas, 9, "Otwórz plik", false).clicked();
+                        search = chrome::icon_button(
+                            ui,
+                            atlas,
+                            9,
+                            "Otwórz plik (szukaj po nazwie)",
+                            false,
+                        )
+                        .clicked();
                     });
                 });
         });
         chrome::bottom_border(ui, bar.response.rect, pal().line);
-        (select, close, search)
+        TabActions {
+            select,
+            close,
+            search,
+            tool_select,
+            tool_close,
+        }
     }
 
     fn editor_toolbar(&mut self, ui: &mut Ui, index: usize) -> Option<Operation> {
@@ -3166,4 +3224,12 @@ mod tests {
 enum MakeAction {
     Run(String),
     Open(usize),
+}
+
+struct TabActions {
+    select: Option<usize>,
+    close: Option<usize>,
+    search: bool,
+    tool_select: Option<tools::Tool>,
+    tool_close: Option<tools::Tool>,
 }

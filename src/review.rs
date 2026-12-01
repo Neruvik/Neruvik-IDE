@@ -247,7 +247,7 @@ pub struct Review {
 #[derive(Default)]
 pub struct Panel {
     pulls: Option<Result<Vec<PullRequest>, String>>,
-    review: Option<Review>,
+    pub review: Option<Review>,
     jobs: Vec<Receiver<(Kind, Result<String, String>)>>,
     message: Option<String>,
 }
@@ -305,6 +305,7 @@ impl App {
             draft: String::new(),
             body: String::new(),
         });
+        self.show_tool(tools::Tool::Review);
         self.gh_job(
             Kind::Diff(number),
             vec![
@@ -478,137 +479,173 @@ impl App {
     }
 
     pub(super) fn review_window(&mut self, ctx: &Context) {
+        let Some(window) = self.tool_window(tools::Tool::Review) else {
+            return;
+        };
         let Some(review) = &mut self.reviews.review else {
             return;
         };
-        let mut open = true;
         let mut post: Option<(Kind, Vec<String>)> = None;
         let mut open_url = false;
         let number = review.pull.number;
-        egui::Window::new(format!("#{} {}", number, review.pull.title))
-            .id(egui::Id::new("review"))
-            .open(&mut open)
-            .collapsible(false)
-            .default_size([900.0, 620.0])
-            .show(ctx, |ui| {
-                ui.horizontal(|ui| {
-                    ui.label(
-                        RichText::new(format!("{} · {}", review.pull.author.login, review.pull.head_ref_name))
-                            .color(pal().muted),
-                    );
-                    let (text, color) = ci(&review.pull.status_check_rollup).label();
-                    ui.label(RichText::new(text).color(color));
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        open_url = ui.small_button("Otwórz na GitHubie").clicked();
-                    });
-                });
-                ui.horizontal(|ui| {
-                    ui.selectable_value(&mut review.page, Page::Changes, "Zmiany");
-                    let count = review.comments.len()
-                        + review.conversation.comments.len()
-                        + review.conversation.reviews.iter().filter(|r| !r.body.is_empty()).count();
-                    ui.selectable_value(&mut review.page, Page::Comments, format!("Komentarze · {count}"));
-                });
-                ui.separator();
-                let footer = if review.target.is_some() { 230.0 } else { 150.0 };
-                let height = (ui.available_height() - footer).max(120.0);
-                match review.page {
-                    Page::Changes => changes_page(ui, review, height),
-                    Page::Comments => comments_page(ui, review, height),
-                }
-                ui.separator();
-                if let Some(target) = review.target.clone() {
-                    let title = match &target {
-                        Target::Line { path, line, .. } => format!("Komentarz do {path}:{line}"),
-                        Target::Reply(_) => "Odpowiedź w wątku".into(),
-                    };
-                    ui.label(RichText::new(title).color(pal().accent));
-                    ui.add(
-                        egui::TextEdit::multiline(&mut review.draft)
-                            .desired_rows(2)
-                            .desired_width(f32::INFINITY),
-                    );
-                    ui.horizontal(|ui| {
-                        if ui
-                            .add_enabled(!review.draft.trim().is_empty(), egui::Button::new("Wyślij komentarz"))
-                            .clicked()
-                        {
-                            let body = std::mem::take(&mut review.draft);
-                            let args = match &target {
-                                Target::Line { path, line, side } => vec![
-                                    "api".into(),
-                                    "-X".into(),
-                                    "POST".into(),
-                                    format!("repos/{{owner}}/{{repo}}/pulls/{number}/comments"),
-                                    "-f".into(),
-                                    format!("body={body}"),
-                                    "-f".into(),
-                                    format!("commit_id={}", review.pull.head_ref_oid),
-                                    "-f".into(),
-                                    format!("path={path}"),
-                                    "-F".into(),
-                                    format!("line={line}"),
-                                    "-f".into(),
-                                    format!("side={side}"),
-                                ],
-                                Target::Reply(id) => vec![
-                                    "api".into(),
-                                    "-X".into(),
-                                    "POST".into(),
-                                    format!("repos/{{owner}}/{{repo}}/pulls/{number}/comments/{id}/replies"),
-                                    "-f".into(),
-                                    format!("body={body}"),
-                                ],
-                            };
-                            post = Some((Kind::Posted(number, "Komentarz dodany.".into()), args));
-                            review.target = None;
-                        }
-                        if ui.button("Anuluj").clicked() {
-                            review.target = None;
-                        }
-                    });
-                    ui.separator();
-                }
-                ui.label(RichText::new("Podsumowanie przeglądu").color(pal().muted).size(12.0));
-                ui.add(
-                    egui::TextEdit::multiline(&mut review.body)
-                        .desired_rows(2)
-                        .desired_width(f32::INFINITY)
-                        .hint_text("Wymagane przy prośbie o zmiany i uwagach"),
+        window.show(ctx, |ui| {
+            ui.heading(format!("#{} {}", number, review.pull.title));
+            ui.horizontal(|ui| {
+                ui.label(
+                    RichText::new(format!(
+                        "{} · {}",
+                        review.pull.author.login, review.pull.head_ref_name
+                    ))
+                    .color(pal().muted),
                 );
-                ui.horizontal(|ui| {
-                    let has_body = !review.body.trim().is_empty();
-                    let mut verdict = None;
-                    if ui.button(RichText::new("Zatwierdź").color(pal().green)).clicked() {
-                        verdict = Some(Verdict::Approve);
-                    }
-                    if ui.add_enabled(has_body, egui::Button::new("Poproś o zmiany")).clicked() {
-                        verdict = Some(Verdict::RequestChanges);
-                    }
-                    if ui.add_enabled(has_body, egui::Button::new("Prześlij uwagi")).clicked() {
-                        verdict = Some(Verdict::Comment);
-                    }
-                    if let Some(verdict) = verdict {
-                        let (flag, done) = match verdict {
-                            Verdict::Approve => ("--approve", "PR zatwierdzony."),
-                            Verdict::RequestChanges => ("--request-changes", "Wysłano prośbę o zmiany."),
-                            Verdict::Comment => ("--comment", "Uwagi przesłane."),
-                        };
-                        let mut args = vec!["pr".into(), "review".into(), number.to_string(), flag.into()];
-                        let body = std::mem::take(&mut review.body);
-                        if !body.trim().is_empty() {
-                            args.extend(["--body".into(), body]);
-                        }
-                        post = Some((Kind::Posted(number, done.into()), args));
-                    }
+                let (text, color) = ci(&review.pull.status_check_rollup).label();
+                ui.label(RichText::new(text).color(color));
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    open_url = ui.small_button("Otwórz na GitHubie").clicked();
                 });
             });
+            ui.horizontal(|ui| {
+                ui.selectable_value(&mut review.page, Page::Changes, "Zmiany");
+                let count = review.comments.len()
+                    + review.conversation.comments.len()
+                    + review
+                        .conversation
+                        .reviews
+                        .iter()
+                        .filter(|r| !r.body.is_empty())
+                        .count();
+                ui.selectable_value(
+                    &mut review.page,
+                    Page::Comments,
+                    format!("Komentarze · {count}"),
+                );
+            });
+            ui.separator();
+            let footer = if review.target.is_some() {
+                230.0
+            } else {
+                150.0
+            };
+            let height = (ui.available_height() - footer).max(120.0);
+            match review.page {
+                Page::Changes => changes_page(ui, review, height),
+                Page::Comments => comments_page(ui, review, height),
+            }
+            ui.separator();
+            if let Some(target) = review.target.clone() {
+                let title = match &target {
+                    Target::Line { path, line, .. } => format!("Komentarz do {path}:{line}"),
+                    Target::Reply(_) => "Odpowiedź w wątku".into(),
+                };
+                ui.label(RichText::new(title).color(pal().accent));
+                ui.add(
+                    egui::TextEdit::multiline(&mut review.draft)
+                        .desired_rows(2)
+                        .desired_width(f32::INFINITY),
+                );
+                ui.horizontal(|ui| {
+                    if ui
+                        .add_enabled(
+                            !review.draft.trim().is_empty(),
+                            egui::Button::new("Wyślij komentarz"),
+                        )
+                        .clicked()
+                    {
+                        let body = std::mem::take(&mut review.draft);
+                        let args = match &target {
+                            Target::Line { path, line, side } => vec![
+                                "api".into(),
+                                "-X".into(),
+                                "POST".into(),
+                                format!("repos/{{owner}}/{{repo}}/pulls/{number}/comments"),
+                                "-f".into(),
+                                format!("body={body}"),
+                                "-f".into(),
+                                format!("commit_id={}", review.pull.head_ref_oid),
+                                "-f".into(),
+                                format!("path={path}"),
+                                "-F".into(),
+                                format!("line={line}"),
+                                "-f".into(),
+                                format!("side={side}"),
+                            ],
+                            Target::Reply(id) => vec![
+                                "api".into(),
+                                "-X".into(),
+                                "POST".into(),
+                                format!(
+                                    "repos/{{owner}}/{{repo}}/pulls/{number}/comments/{id}/replies"
+                                ),
+                                "-f".into(),
+                                format!("body={body}"),
+                            ],
+                        };
+                        post = Some((Kind::Posted(number, "Komentarz dodany.".into()), args));
+                        review.target = None;
+                    }
+                    if ui.button("Anuluj").clicked() {
+                        review.target = None;
+                    }
+                });
+                ui.separator();
+            }
+            ui.label(
+                RichText::new("Podsumowanie przeglądu")
+                    .color(pal().muted)
+                    .size(12.0),
+            );
+            ui.add(
+                egui::TextEdit::multiline(&mut review.body)
+                    .desired_rows(2)
+                    .desired_width(f32::INFINITY)
+                    .hint_text("Wymagane przy prośbie o zmiany i uwagach"),
+            );
+            ui.horizontal(|ui| {
+                let has_body = !review.body.trim().is_empty();
+                let mut verdict = None;
+                if ui
+                    .button(RichText::new("Zatwierdź").color(pal().green))
+                    .clicked()
+                {
+                    verdict = Some(Verdict::Approve);
+                }
+                if ui
+                    .add_enabled(has_body, egui::Button::new("Poproś o zmiany"))
+                    .clicked()
+                {
+                    verdict = Some(Verdict::RequestChanges);
+                }
+                if ui
+                    .add_enabled(has_body, egui::Button::new("Prześlij uwagi"))
+                    .clicked()
+                {
+                    verdict = Some(Verdict::Comment);
+                }
+                if let Some(verdict) = verdict {
+                    let (flag, done) = match verdict {
+                        Verdict::Approve => ("--approve", "PR zatwierdzony."),
+                        Verdict::RequestChanges => {
+                            ("--request-changes", "Wysłano prośbę o zmiany.")
+                        }
+                        Verdict::Comment => ("--comment", "Uwagi przesłane."),
+                    };
+                    let mut args = vec![
+                        "pr".into(),
+                        "review".into(),
+                        number.to_string(),
+                        flag.into(),
+                    ];
+                    let body = std::mem::take(&mut review.body);
+                    if !body.trim().is_empty() {
+                        args.extend(["--body".into(), body]);
+                    }
+                    post = Some((Kind::Posted(number, done.into()), args));
+                }
+            });
+        });
         if open_url {
             let url = review.pull.url.clone();
             ctx.open_url(egui::OpenUrl::new_tab(url));
-        }
-        if !open {
-            self.reviews.review = None;
         }
         if let Some((kind, args)) = post {
             self.gh_job(kind, args, ctx);

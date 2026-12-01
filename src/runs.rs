@@ -233,6 +233,7 @@ impl App {
             error: None,
             targets: make_targets(workspace.root()),
         });
+        self.show_tool(tools::Tool::Runs);
     }
 
     pub(super) fn save_run_configurations(&mut self) -> Result<(), String> {
@@ -267,230 +268,209 @@ impl App {
         if self.run_editor.is_none() {
             return;
         }
-        let mut open = true;
         let mut save = false;
         let mut close = false;
-        egui::Window::new("Konfiguracje uruchamiania")
-            .open(&mut open)
-            .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
-            .fixed_size([736.0, 360.0])
-            .collapsible(false)
-            .resizable(false)
-            .frame(
-                Frame::new()
-                    .fill(pal().panel)
-                    .corner_radius(12.0)
-                    .stroke(Stroke::new(1.0_f32, pal().line))
-                    .inner_margin(12.0),
-            )
-            .show(ctx, |ui| {
-                let Some(editor) = &mut self.run_editor else {
-                    return;
-                };
-                let body = egui::vec2(736.0, 300.0);
-                ui.allocate_ui_with_layout(
-                    body,
-                    egui::Layout::left_to_right(egui::Align::TOP),
-                    |ui| {
-                        ui.set_min_size(body);
-                        ui.vertical(|ui| {
-                            ui.set_width(210.0);
-                            caption(ui, "LISTA KONFIGURACJI");
-                            egui::ScrollArea::vertical()
-                                .id_salt("run-list")
-                                .max_height(230.0)
-                                .show(ui, |ui| {
-                                    for (index, config) in editor.drafts.iter().enumerate() {
-                                        let label = if config.name.trim().is_empty() {
-                                            "(bez nazwy)"
-                                        } else {
-                                            config.name.as_str()
-                                        };
-                                        if ui
-                                            .add_sized(
-                                                [ui.available_width(), 24.0],
-                                                egui::SelectableLabel::new(
-                                                    editor.selected == index,
-                                                    label,
-                                                ),
-                                            )
-                                            .clicked()
-                                        {
-                                            editor.selected = index;
-                                        }
-                                    }
-                                    if editor.drafts.is_empty() {
-                                        ui.label(
-                                            RichText::new("Brak konfiguracji").color(pal().muted),
-                                        );
-                                    }
-                                });
-                            ui.add_space(6.0);
-                            ui.horizontal(|ui| {
-                                ui.menu_button("Nowa…", |ui| {
-                                    for (name, program, args, directory) in TEMPLATES {
-                                        if ui.button(*name).clicked() {
-                                            let config = RunConfig {
-                                                name: unique_name(&editor.drafts, name),
-                                                program: (*program).into(),
-                                                args: (*args).into(),
-                                                directory: (*directory).into(),
-                                                ..RunConfig::default()
-                                            };
-                                            editor.drafts.push(config);
-                                            editor.selected = editor.drafts.len() - 1;
-                                            ui.close_menu();
-                                        }
-                                    }
-                                });
-                                let selected = editor.drafts.get(editor.selected).cloned();
+        let Some(window) = self.tool_window(tools::Tool::Runs) else {
+            return;
+        };
+        window.show(ctx, |ui| {
+            let Some(editor) = &mut self.run_editor else {
+                return;
+            };
+            let body = egui::vec2(736.0, 300.0);
+            ui.allocate_ui_with_layout(body, egui::Layout::left_to_right(egui::Align::TOP), |ui| {
+                ui.set_min_size(body);
+                ui.vertical(|ui| {
+                    ui.set_width(210.0);
+                    caption(ui, "LISTA KONFIGURACJI");
+                    egui::ScrollArea::vertical()
+                        .id_salt("run-list")
+                        .max_height(230.0)
+                        .show(ui, |ui| {
+                            for (index, config) in editor.drafts.iter().enumerate() {
+                                let label = if config.name.trim().is_empty() {
+                                    "(bez nazwy)"
+                                } else {
+                                    config.name.as_str()
+                                };
                                 if ui
-                                    .add_enabled(selected.is_some(), egui::Button::new("Duplikuj"))
-                                    .clicked()
-                                {
-                                    if let Some(mut copy) = selected.clone() {
-                                        copy.name = unique_name(&editor.drafts, &copy.name);
-                                        editor.drafts.insert(editor.selected + 1, copy);
-                                        editor.selected += 1;
-                                    }
-                                }
-                                if ui
-                                    .add_enabled(selected.is_some(), egui::Button::new("Usuń"))
-                                    .clicked()
-                                {
-                                    editor.drafts.remove(editor.selected);
-                                    editor.selected =
-                                        editor.selected.min(editor.drafts.len().saturating_sub(1));
-                                }
-                            });
-                        });
-                        ui.separator();
-                        ui.vertical(|ui| {
-                            let targets = editor.targets.clone();
-                            let Some(config) = editor.drafts.get_mut(editor.selected) else {
-                                ui.label(
-                                    RichText::new("Dodaj konfigurację przyciskiem Nowa…")
-                                        .color(pal().muted),
-                                );
-                                return;
-                            };
-                            egui::Grid::new("run-form")
-                                .num_columns(2)
-                                .spacing([12.0, 8.0])
-                                .show(ui, |ui| {
-                                    let width = 390.0;
-                                    ui.label("Nazwa");
-                                    ui.add(
-                                        egui::TextEdit::singleline(&mut config.name)
-                                            .desired_width(width),
-                                    );
-                                    ui.end_row();
-                                    ui.label("Program lub interpreter");
-                                    ui.add(
-                                        egui::TextEdit::singleline(&mut config.program)
-                                            .font(egui::TextStyle::Monospace)
-                                            .hint_text("php")
-                                            .desired_width(width),
-                                    );
-                                    ui.end_row();
-                                    ui.label("Argumenty");
-                                    ui.add(
-                                        egui::TextEdit::singleline(&mut config.args)
-                                            .font(egui::TextStyle::Monospace)
-                                            .hint_text("bin/phpunit --filter Search")
-                                            .desired_width(width),
-                                    );
-                                    ui.end_row();
-                                    ui.label("Katalog roboczy");
-                                    ui.add(
-                                        egui::TextEdit::singleline(&mut config.directory)
-                                            .font(egui::TextStyle::Monospace)
-                                            .hint_text(".")
-                                            .desired_width(width),
-                                    );
-                                    ui.end_row();
-                                    ui.label("Zmienne środowiskowe");
-                                    ui.add(
-                                        egui::TextEdit::multiline(&mut config.variables)
-                                            .font(egui::TextStyle::Monospace)
-                                            .hint_text("NAZWA=wartość")
-                                            .desired_rows(3)
-                                            .desired_width(width),
+                                    .add_sized(
+                                        [ui.available_width(), 24.0],
+                                        egui::SelectableLabel::new(editor.selected == index, label),
                                     )
-                                    .on_hover_text("Wpisz każdą zmienną w formacie NAZWA=wartość");
-                                    ui.end_row();
-                                    ui.label("Przed uruchomieniem");
-                                    egui::ComboBox::from_id_salt("run-before")
-                                        .width(width)
-                                        .selected_text(if config.before.is_empty() {
-                                            "Brak celu Make".to_owned()
-                                        } else {
-                                            format!("make {}", config.before)
-                                        })
-                                        .show_ui(ui, |ui| {
-                                            ui.selectable_value(
-                                                &mut config.before,
-                                                String::new(),
-                                                "Brak celu Make",
-                                            );
-                                            for target in &targets {
-                                                ui.selectable_value(
-                                                    &mut config.before,
-                                                    target.clone(),
-                                                    format!("make {target}"),
-                                                );
-                                            }
-                                            if !config.before.is_empty()
-                                                && !targets.contains(&config.before)
-                                            {
-                                                let missing = config.before.clone();
-                                                ui.selectable_value(
-                                                    &mut config.before,
-                                                    missing.clone(),
-                                                    format!("Brak celu {missing} w Makefile"),
-                                                );
-                                            }
-                                        });
-                                    ui.end_row();
-                                });
+                                    .clicked()
+                                {
+                                    editor.selected = index;
+                                }
+                            }
+                            if editor.drafts.is_empty() {
+                                ui.label(RichText::new("Brak konfiguracji").color(pal().muted));
+                            }
                         });
-                    },
-                );
-                ui.add_space(8.0);
-                ui.separator();
-                ui.horizontal(|ui| {
-                    let dirty = editor.drafts != editor.saved;
-                    if let Some(error) = &editor.error {
-                        ui.label(RichText::new(error).color(pal().error));
-                    } else if dirty {
-                        ui.label(RichText::new("Niezapisane zmiany").color(pal().amber));
-                    } else {
-                        ui.label(
-                            RichText::new("Zapis w .kern/config.json")
-                                .size(11.0)
-                                .color(pal().muted),
-                        );
-                    }
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if ui.add_enabled(dirty, egui::Button::new("Zapisz")).clicked() {
-                            save = true;
-                        }
+                    ui.add_space(6.0);
+                    ui.horizontal(|ui| {
+                        ui.menu_button("Nowa…", |ui| {
+                            for (name, program, args, directory) in TEMPLATES {
+                                if ui.button(*name).clicked() {
+                                    let config = RunConfig {
+                                        name: unique_name(&editor.drafts, name),
+                                        program: (*program).into(),
+                                        args: (*args).into(),
+                                        directory: (*directory).into(),
+                                        ..RunConfig::default()
+                                    };
+                                    editor.drafts.push(config);
+                                    editor.selected = editor.drafts.len() - 1;
+                                    ui.close_menu();
+                                }
+                            }
+                        });
+                        let selected = editor.drafts.get(editor.selected).cloned();
                         if ui
-                            .button(if dirty { "Odrzuć zmiany" } else { "Zamknij" })
+                            .add_enabled(selected.is_some(), egui::Button::new("Duplikuj"))
                             .clicked()
                         {
-                            close = true;
+                            if let Some(mut copy) = selected.clone() {
+                                copy.name = unique_name(&editor.drafts, &copy.name);
+                                editor.drafts.insert(editor.selected + 1, copy);
+                                editor.selected += 1;
+                            }
+                        }
+                        if ui
+                            .add_enabled(selected.is_some(), egui::Button::new("Usuń"))
+                            .clicked()
+                        {
+                            editor.drafts.remove(editor.selected);
+                            editor.selected =
+                                editor.selected.min(editor.drafts.len().saturating_sub(1));
                         }
                     });
                 });
+                ui.separator();
+                ui.vertical(|ui| {
+                    let targets = editor.targets.clone();
+                    let Some(config) = editor.drafts.get_mut(editor.selected) else {
+                        ui.label(
+                            RichText::new("Dodaj konfigurację przyciskiem Nowa…")
+                                .color(pal().muted),
+                        );
+                        return;
+                    };
+                    egui::Grid::new("run-form")
+                        .num_columns(2)
+                        .spacing([12.0, 8.0])
+                        .show(ui, |ui| {
+                            let width = 390.0;
+                            ui.label("Nazwa");
+                            ui.add(
+                                egui::TextEdit::singleline(&mut config.name).desired_width(width),
+                            );
+                            ui.end_row();
+                            ui.label("Program lub interpreter");
+                            ui.add(
+                                egui::TextEdit::singleline(&mut config.program)
+                                    .font(egui::TextStyle::Monospace)
+                                    .hint_text("php")
+                                    .desired_width(width),
+                            );
+                            ui.end_row();
+                            ui.label("Argumenty");
+                            ui.add(
+                                egui::TextEdit::singleline(&mut config.args)
+                                    .font(egui::TextStyle::Monospace)
+                                    .hint_text("bin/phpunit --filter Search")
+                                    .desired_width(width),
+                            );
+                            ui.end_row();
+                            ui.label("Katalog roboczy");
+                            ui.add(
+                                egui::TextEdit::singleline(&mut config.directory)
+                                    .font(egui::TextStyle::Monospace)
+                                    .hint_text(".")
+                                    .desired_width(width),
+                            );
+                            ui.end_row();
+                            ui.label("Zmienne środowiskowe");
+                            ui.add(
+                                egui::TextEdit::multiline(&mut config.variables)
+                                    .font(egui::TextStyle::Monospace)
+                                    .hint_text("NAZWA=wartość")
+                                    .desired_rows(3)
+                                    .desired_width(width),
+                            )
+                            .on_hover_text("Wpisz każdą zmienną w formacie NAZWA=wartość");
+                            ui.end_row();
+                            ui.label("Przed uruchomieniem");
+                            egui::ComboBox::from_id_salt("run-before")
+                                .width(width)
+                                .selected_text(if config.before.is_empty() {
+                                    "Brak celu Make".to_owned()
+                                } else {
+                                    format!("make {}", config.before)
+                                })
+                                .show_ui(ui, |ui| {
+                                    ui.selectable_value(
+                                        &mut config.before,
+                                        String::new(),
+                                        "Brak celu Make",
+                                    );
+                                    for target in &targets {
+                                        ui.selectable_value(
+                                            &mut config.before,
+                                            target.clone(),
+                                            format!("make {target}"),
+                                        );
+                                    }
+                                    if !config.before.is_empty()
+                                        && !targets.contains(&config.before)
+                                    {
+                                        let missing = config.before.clone();
+                                        ui.selectable_value(
+                                            &mut config.before,
+                                            missing.clone(),
+                                            format!("Brak celu {missing} w Makefile"),
+                                        );
+                                    }
+                                });
+                            ui.end_row();
+                        });
+                });
             });
+            ui.add_space(8.0);
+            ui.separator();
+            ui.horizontal(|ui| {
+                let dirty = editor.drafts != editor.saved;
+                if let Some(error) = &editor.error {
+                    ui.label(RichText::new(error).color(pal().error));
+                } else if dirty {
+                    ui.label(RichText::new("Niezapisane zmiany").color(pal().amber));
+                } else {
+                    ui.label(
+                        RichText::new("Zapis w .kern/config.json")
+                            .size(11.0)
+                            .color(pal().muted),
+                    );
+                }
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if ui.add_enabled(dirty, egui::Button::new("Zapisz")).clicked() {
+                        save = true;
+                    }
+                    if ui
+                        .button(if dirty { "Odrzuć zmiany" } else { "Zamknij" })
+                        .clicked()
+                    {
+                        close = true;
+                    }
+                });
+            });
+        });
         if save {
             let result = self.save_run_configurations();
             if let Some(editor) = &mut self.run_editor {
                 editor.error = result.err();
             }
         }
-        if close || !open {
+        if close {
             self.run_editor = None;
         }
     }
