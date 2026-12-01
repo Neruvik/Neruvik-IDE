@@ -8,6 +8,7 @@ mod git;
 mod history;
 mod language;
 mod make;
+mod preferences;
 mod runs;
 mod search;
 mod specs;
@@ -264,6 +265,10 @@ struct App {
     command_line: String,
     command_history: execution::History,
     make: Option<Vec<make::Target>>,
+    preferences: preferences::Preferences,
+    preferences_path: Option<PathBuf>,
+    preferences_open: bool,
+    preferences_page: preferences::Page,
     status: String,
     clients: HashMap<String, Client>,
     failed_servers: HashSet<String>,
@@ -301,6 +306,7 @@ struct App {
 impl App {
     fn new(ctx: &Context, initial: Option<PathBuf>) -> Self {
         let recent_path = workspace::recent_path();
+        let preferences_path = preferences::path();
         let recent = recent_path
             .as_deref()
             .and_then(|path| workspace::read_json(path).ok())
@@ -338,6 +344,10 @@ impl App {
             command_line: String::new(),
             command_history: execution::History::default(),
             make: None,
+            preferences: preferences::Preferences::load(preferences_path.as_deref()),
+            preferences_path,
+            preferences_open: false,
+            preferences_page: preferences::Page::default(),
             status: String::new(),
             clients: HashMap::new(),
             failed_servers: HashSet::new(),
@@ -1212,6 +1222,7 @@ impl eframe::App for App {
         self.dialogs(ctx);
         self.project_search(ctx);
         self.run_editor_window(ctx);
+        self.preferences_window(ctx);
         self.diff_window(ctx);
         self.agent_windows(ctx);
         self.poll_git(ctx);

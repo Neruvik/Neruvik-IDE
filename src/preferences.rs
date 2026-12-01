@@ -1,0 +1,379 @@
+use super::*;
+use serde::{Deserialize, Serialize};
+
+const FONT_SIZES: std::ops::RangeInclusive<f32> = 12.0..=18.0;
+const INDENTS: [usize; 3] = [2, 4, 8];
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+#[serde(default)]
+pub struct Preferences {
+    pub font_size: f32,
+    pub indent: usize,
+    pub line_numbers: bool,
+    pub minimap: bool,
+}
+
+impl Default for Preferences {
+    fn default() -> Self {
+        Self {
+            font_size: 14.0,
+            indent: 4,
+            line_numbers: true,
+            minimap: true,
+        }
+    }
+}
+
+impl Preferences {
+    pub fn load(path: Option<&Path>) -> Self {
+        let mut preferences: Self = path
+            .and_then(|path| workspace::read_json(path).ok())
+            .unwrap_or_default();
+        preferences.font_size = preferences
+            .font_size
+            .round()
+            .clamp(*FONT_SIZES.start(), *FONT_SIZES.end());
+        if !INDENTS.contains(&preferences.indent) {
+            preferences.indent = 4;
+        }
+        preferences
+    }
+
+    pub fn row_height(&self) -> f32 {
+        (self.font_size * 11.0 / 7.0).round()
+    }
+}
+
+pub fn path() -> Option<PathBuf> {
+    workspace::recent_path().map(|recent| recent.with_file_name("preferences.json"))
+}
+
+pub fn uses_tabs(text: &str) -> bool {
+    let (tabs, spaces) = text.lines().fold((0, 0), |(tabs, spaces), line| {
+        match line.as_bytes().first() {
+            Some(b'\t') => (tabs + 1, spaces),
+            Some(b' ') => (tabs, spaces + 1),
+            _ => (tabs, spaces),
+        }
+    });
+    tabs > spaces
+}
+
+pub fn indentation(text: &str, cursor: usize, width: usize, tabs: bool) -> String {
+    if tabs {
+        return "\t".into();
+    }
+    let column = text
+        .chars()
+        .take(cursor)
+        .collect::<Vec<_>>()
+        .iter()
+        .rev()
+        .take_while(|c| **c != '\n')
+        .count();
+    " ".repeat(width - column % width)
+}
+
+#[derive(Clone, Copy, Default, PartialEq)]
+pub enum Page {
+    #[default]
+    Editor,
+    Project,
+    Shortcuts,
+}
+
+const SHORTCUTS: [(&str, &str); 18] = [
+    ("⌘/Ctrl K, ⌘/Ctrl P", "Paleta plików i akcji"),
+    ("Shift Shift", "Szukaj wszędzie"),
+    ("⌘/Ctrl Shift F", "Szukaj w projekcie"),
+    ("⌘/Ctrl F", "Szukaj w pliku"),
+    ("⌘/Ctrl S", "Zapisz"),
+    ("⌘/Ctrl ,", "Ustawienia"),
+    ("F12", "Przejdź do definicji"),
+    ("Shift F12", "Pokaż użycia"),
+    ("Ctrl Spacja", "Podpowiedzi"),
+    ("Tab, Enter", "Wstaw podpowiedź"),
+    ("Shift F10", "Uruchom konfigurację"),
+    ("⌘/Ctrl J", "Pokaż lub ukryj dolny panel"),
+    ("⌘/Ctrl Enter", "Wykonaj żądanie .es"),
+    ("↑ ↓ w terminalu", "Historia poleceń"),
+    ("⌘/Ctrl klik", "Pokaż użycia symbolu"),
+    ("Tab w edytorze", "Wcięcie spacjami lub tabulatorem"),
+    ("Escape", "Zamknij paletę i wyszukiwanie"),
+    ("⌘/Ctrl Z, ⌘/Ctrl Shift Z", "Cofnij, ponów"),
+];
+
+impl App {
+    pub(super) fn open_preferences(&mut self, page: Page) {
+        self.preferences_open = true;
+        self.preferences_page = page;
+    }
+
+    pub(super) fn preferences_window(&mut self, ctx: &Context) {
+        if !self.preferences_open {
+            return;
+        }
+        let mut open = true;
+        let before = self.preferences.clone();
+        let mut edit_runs = false;
+        let mut open_config = false;
+        let mut session = false;
+        egui::Window::new("Ustawienia")
+            .open(&mut open)
+            .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+            .fixed_size([620.0, 380.0])
+            .collapsible(false)
+            .resizable(false)
+            .frame(
+                Frame::new()
+                    .fill(chrome::PANEL)
+                    .corner_radius(12.0)
+                    .stroke(Stroke::new(1.0_f32, LINE))
+                    .inner_margin(14.0),
+            )
+            .show(ctx, |ui| {
+                ui.horizontal_top(|ui| {
+                    ui.vertical(|ui| {
+                        ui.set_width(140.0);
+                        for (page, title) in [
+                            (Page::Editor, "Edytor"),
+                            (Page::Project, "Projekt"),
+                            (Page::Shortcuts, "Skróty"),
+                        ] {
+                            if ui
+                                .add_sized(
+                                    [140.0, 30.0],
+                                    egui::SelectableLabel::new(
+                                        self.preferences_page == page,
+                                        title,
+                                    ),
+                                )
+                                .clicked()
+                            {
+                                self.preferences_page = page;
+                            }
+                        }
+                    });
+                    ui.separator();
+                    ui.vertical(|ui| {
+                        ui.set_min_height(360.0);
+                        match self.preferences_page {
+                            Page::Editor => self.editor_page(ui),
+                            Page::Project => {
+                                (edit_runs, open_config, session) = self.project_page(ui)
+                            }
+                            Page::Shortcuts => shortcuts_page(ui),
+                        }
+                    });
+                });
+            });
+        if self.preferences != before {
+            for tab in &mut self.tabs {
+                tab.highlight = None;
+            }
+            if let Some(path) = &self.preferences_path {
+                if let Some(error) = path
+                    .parent()
+                    .map_or(Ok(()), fs::create_dir_all)
+                    .and_then(|()| workspace::write_json(path, &self.preferences))
+                    .err()
+                {
+                    self.status = format!("Ustawienia: {error}");
+                }
+            }
+        }
+        if session {
+            self.persist_session();
+        }
+        if edit_runs {
+            open = false;
+            self.open_run_editor();
+        }
+        if open_config {
+            open = false;
+            self.open_tab(Path::new(".kern/config.json"));
+        }
+        self.preferences_open = open;
+    }
+
+    fn editor_page(&mut self, ui: &mut Ui) {
+        caption(ui, "EDYTOR");
+        egui::Grid::new("editor-preferences")
+            .num_columns(2)
+            .spacing([18.0, 12.0])
+            .show(ui, |ui| {
+                ui.label("Rozmiar czcionki");
+                ui.add(
+                    egui::Slider::new(&mut self.preferences.font_size, FONT_SIZES)
+                        .step_by(1.0)
+                        .suffix(" px"),
+                );
+                ui.end_row();
+                ui.label("Wcięcie klawiszem Tab");
+                ui.horizontal(|ui| {
+                    for width in INDENTS {
+                        ui.selectable_value(&mut self.preferences.indent, width, width.to_string());
+                    }
+                    ui.label(RichText::new("spacje").color(MUTED));
+                });
+                ui.end_row();
+                ui.label("Numery wierszy");
+                ui.checkbox(&mut self.preferences.line_numbers, "");
+                ui.end_row();
+                ui.label("Minimapa");
+                ui.checkbox(&mut self.preferences.minimap, "");
+                ui.end_row();
+            });
+        ui.add_space(10.0);
+        ui.label(
+            RichText::new(
+                "W plikach wcinanych tabulatorami, np. Makefile i Go, Tab dalej wstawia tabulator.",
+            )
+            .small()
+            .color(MUTED),
+        );
+        ui.add_space(14.0);
+        caption(ui, "PODGLĄD");
+        let font = FontId::monospace(self.preferences.font_size);
+        let row = self.preferences.row_height();
+        let indent = " ".repeat(self.preferences.indent);
+        Frame::new()
+            .fill(BASE)
+            .corner_radius(8.0)
+            .inner_margin(10.0)
+            .show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                for (number, line, color) in [
+                    (1, "fn main() {".to_owned(), AMBER),
+                    (2, format!("{indent}println!(\"Kern\");"), GREEN),
+                    (3, "}".to_owned(), chrome::INK),
+                ] {
+                    ui.horizontal(|ui| {
+                        ui.set_height(row);
+                        if self.preferences.line_numbers {
+                            ui.label(
+                                RichText::new(format!("{number:>2}"))
+                                    .font(font.clone())
+                                    .color(MUTED),
+                            );
+                        }
+                        ui.label(RichText::new(line).font(font.clone()).color(color));
+                    });
+                }
+            });
+        ui.add_space(8.0);
+        if ui.button("Przywróć domyślne").clicked() {
+            self.preferences = Preferences::default();
+        }
+    }
+
+    fn project_page(&mut self, ui: &mut Ui) -> (bool, bool, bool) {
+        let Some(workspace) = &self.workspace else {
+            ui.label("Otwórz projekt, aby zmienić jego ustawienia.");
+            return (false, false, false);
+        };
+        let mut session = false;
+        caption(ui, "PROJEKT");
+        ui.label(
+            RichText::new(welcome::display_path(workspace.root()))
+                .monospace()
+                .color(MUTED),
+        );
+        ui.add_space(10.0);
+        egui::Grid::new("project-preferences")
+            .num_columns(2)
+            .spacing([18.0, 12.0])
+            .show(ui, |ui| {
+                ui.label("Środowisko");
+                egui::ComboBox::from_id_salt("preferences-environment")
+                    .selected_text(&self.environment)
+                    .width(220.0)
+                    .show_ui(ui, |ui| {
+                        for name in workspace.settings.environment_names() {
+                            session |= ui
+                                .selectable_value(&mut self.environment, name.clone(), name)
+                                .changed();
+                        }
+                    });
+                ui.end_row();
+                ui.label("Konfiguracja uruchamiania");
+                let current = workspace
+                    .runs
+                    .get(self.task)
+                    .map_or("Brak konfiguracji", |config| config.name.as_str());
+                egui::ComboBox::from_id_salt("preferences-run")
+                    .selected_text(current)
+                    .width(220.0)
+                    .show_ui(ui, |ui| {
+                        for (index, config) in workspace.runs.iter().enumerate() {
+                            session |= ui
+                                .selectable_value(&mut self.task, index, &config.name)
+                                .changed();
+                        }
+                    });
+                ui.end_row();
+            });
+        ui.add_space(14.0);
+        let edit = ui.button("Edytuj konfiguracje…").clicked();
+        ui.add_space(6.0);
+        let config = ui
+            .button("Otwórz .kern/config.json")
+            .on_hover_text("Środowiska, serwery językowe, Elasticsearch i agent")
+            .clicked();
+        (edit, config, session)
+    }
+}
+
+fn shortcuts_page(ui: &mut Ui) {
+    caption(ui, "SKRÓTY KLAWISZOWE");
+    egui::ScrollArea::vertical()
+        .id_salt("shortcuts")
+        .max_height(330.0)
+        .show(ui, |ui| {
+            egui::Grid::new("shortcuts-grid")
+                .num_columns(2)
+                .striped(true)
+                .spacing([24.0, 8.0])
+                .show(ui, |ui| {
+                    for (keys, action) in SHORTCUTS {
+                        ui.label(RichText::new(keys).monospace().color(ACCENT));
+                        ui.label(action);
+                        ui.end_row();
+                    }
+                });
+        });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn indentation_reaches_the_next_stop_or_keeps_tabs() {
+        assert_eq!(indentation("ab", 2, 4, false), "  ");
+        assert_eq!(indentation("x\n", 2, 4, false), "    ");
+        assert_eq!(indentation("x\nabcd", 6, 2, false), "  ");
+        assert_eq!(indentation("zażółć", 6, 8, false), "  ");
+        assert_eq!(indentation("a", 1, 4, true), "\t");
+    }
+
+    #[test]
+    fn tab_indented_files_are_detected() {
+        assert!(uses_tabs("all:\n\tcc\n\tld\n"));
+        assert!(!uses_tabs("fn x() {\n    a();\n\tb();\n    c();\n}"));
+        assert!(!uses_tabs("plain"));
+    }
+
+    #[test]
+    fn stored_values_are_clamped() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("preferences.json");
+        fs::write(&path, r#"{"font_size": 40, "indent": 3, "minimap": false}"#).unwrap();
+        let preferences = Preferences::load(Some(&path));
+        assert_eq!(preferences.font_size, 18.0);
+        assert_eq!(preferences.indent, 4);
+        assert!(!preferences.minimap);
+        assert!(preferences.line_numbers);
+        assert_eq!(Preferences::load(None), Preferences::default());
+    }
+}

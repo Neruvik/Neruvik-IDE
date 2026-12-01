@@ -245,7 +245,7 @@ impl App {
                         let platform = platform_name();
                         if self.workspace.is_some() {
                             if status_item(ui, atlas, None, platform)
-                                .on_hover_text("Ustawienia projektu (.kern/config.json)")
+                                .on_hover_text("Ustawienia projektu")
                                 .clicked()
                             {
                                 action = Some(StatusAction::Settings);
@@ -278,7 +278,7 @@ impl App {
                 self.sidebar_open = true;
             }
             Some(StatusAction::Problems) => self.dock = Some(Dock::Problems),
-            Some(StatusAction::Settings) => self.open_settings(),
+            Some(StatusAction::Settings) => self.open_preferences(preferences::Page::Project),
             None => {}
         }
     }
@@ -378,16 +378,8 @@ impl App {
                 let terminal = Dock::Process(Stream::Terminal);
                 self.dock = (self.dock != Some(terminal)).then_some(terminal);
             }
-            Some(RailAction::Settings) => self.open_settings(),
+            Some(RailAction::Settings) => self.open_preferences(preferences::Page::Editor),
             None => {}
-        }
-    }
-
-    fn open_settings(&mut self) {
-        if self.workspace.is_some() {
-            self.open_tab(Path::new(".kern/config.json"));
-        } else {
-            self.status = "Otwórz projekt, aby zmienić jego ustawienia.".into();
         }
     }
 
@@ -1541,9 +1533,47 @@ impl App {
                     ctx.memory_mut(|mem| mem.request_focus(id));
                 }
                 let mut changed = false;
+                let mut indented = false;
                 let mut caret = None;
                 let previous_cursor = tab.cursor;
-                let show_map = ui.available_width() > 425.0;
+                let show_map = self.preferences.minimap && ui.available_width() > 425.0;
+                let font_size = self.preferences.font_size;
+                let row_height = self.preferences.row_height();
+                let line_numbers = self.preferences.line_numbers;
+                let gutter_width = if line_numbers {
+                    (font_size * 3.8).round()
+                } else {
+                    18.0
+                };
+                if ctx.memory(|memory| memory.has_focus(id)) {
+                    let mut state = egui::TextEdit::load_state(ctx, id).unwrap_or_default();
+                    let single = state
+                        .cursor
+                        .char_range()
+                        .is_none_or(|range| range.primary == range.secondary);
+                    if single
+                        && ctx.input_mut(|input| input.consume_key(egui::Modifiers::NONE, Key::Tab))
+                    {
+                        let insert = preferences::indentation(
+                            &tab.text,
+                            tab.cursor,
+                            self.preferences.indent,
+                            preferences::uses_tabs(&tab.text),
+                        );
+                        let byte = tab
+                            .text
+                            .char_indices()
+                            .nth(tab.cursor)
+                            .map_or(tab.text.len(), |(byte, _)| byte);
+                        tab.text.insert_str(byte, &insert);
+                        tab.cursor += insert.chars().count();
+                        state
+                            .cursor
+                            .set_char_range(Some(CCursorRange::one(CCursor::new(tab.cursor))));
+                        state.store(ctx, id);
+                        indented = true;
+                    }
+                }
                 let minimap = show_map.then(|| {
                     let rect = ui.available_rect_before_wrap();
                     egui::Rect::from_min_max(
@@ -1560,12 +1590,11 @@ impl App {
                         .show(ui, |ui| {
                             ui.add_space(12.0);
                             ui.horizontal_top(|ui| {
-                                let font = FontId::monospace(14.0);
-                                let row_height = 22.0;
+                                let font = FontId::monospace(font_size);
                                 let width = ui.available_width();
                                 let viewport = ui.clip_rect();
                                 let (gutter, _) = ui.allocate_exact_size(
-                                    egui::vec2(53.0, row_height * line_count as f32 + 8.0),
+                                    egui::vec2(gutter_width, row_height * line_count as f32 + 8.0),
                                     egui::Sense::hover(),
                                 );
                                 ui.painter().vline(
@@ -1589,7 +1618,7 @@ impl App {
                                     .id(id)
                                     .code_editor()
                                     .desired_rows(1)
-                                    .desired_width((width - 56.0).max(100.0))
+                                    .desired_width((width - gutter_width - 3.0).max(100.0))
                                     .font(font.clone())
                                     .frame(false)
                                     .layouter(&mut layout)
@@ -1629,7 +1658,7 @@ impl App {
                                         Some(egui::Align::Center),
                                     );
                                 }
-                                for line in start..end {
+                                for line in (start..end).filter(|_| line_numbers) {
                                     ui.painter().text(
                                         egui::pos2(
                                             gutter.right() - 9.0,
@@ -1651,7 +1680,7 @@ impl App {
                                         caret = Some(scene.left_bottom());
                                     }
                                 }
-                                changed = output.response.changed();
+                                changed = output.response.changed() || indented;
                                 if !changed
                                     && output.response.clicked()
                                     && (ui.input(|input| input.modifiers.command)
@@ -2124,6 +2153,7 @@ impl App {
             (egui::Modifiers::COMMAND, Key::K),
             (egui::Modifiers::COMMAND, Key::P),
             (egui::Modifiers::COMMAND, Key::J),
+            (egui::Modifiers::COMMAND, Key::Comma),
             (egui::Modifiers::COMMAND, Key::S),
             (egui::Modifiers::COMMAND, Key::Enter),
             (egui::Modifiers::COMMAND | egui::Modifiers::SHIFT, Key::F),
@@ -2143,6 +2173,7 @@ impl App {
                     self.palette_focus = self.palette;
                 }
                 Key::S => self.save(),
+                Key::Comma => self.open_preferences(preferences::Page::Editor),
                 Key::J => {
                     self.dock = match self.dock {
                         Some(_) => None,
