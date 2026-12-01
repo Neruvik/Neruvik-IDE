@@ -133,50 +133,46 @@ impl App {
                             .runs
                             .get(self.task)
                             .map_or("Brak konfiguracji", |config| config.name.as_str());
-                        ui.spacing_mut().button_padding = egui::vec2(10.0, 6.5);
-                        egui::ComboBox::from_id_salt("run-configuration")
-                            .width(160.0)
-                            .selected_text(RichText::new(selected).size(12.5))
-                            .show_ui(ui, |ui| {
-                                for (index, config) in workspace.runs.iter().enumerate() {
-                                    if ui
-                                        .selectable_label(self.task == index, &config.name)
-                                        .clicked()
-                                    {
-                                        action = Some(TopAction::Select(index));
-                                    }
+                        chrome::picker(ui, "run-configuration", 160.0, selected, None, |ui| {
+                            for (index, config) in workspace.runs.iter().enumerate() {
+                                if ui
+                                    .selectable_label(self.task == index, &config.name)
+                                    .clicked()
+                                {
+                                    action = Some(TopAction::Select(index));
                                 }
-                                if !workspace.runs.is_empty() {
-                                    ui.separator();
-                                }
-                                if !workspace.runs.is_empty()
-                                    && ui
-                                        .selectable_label(false, "Uruchom i napraw (agent)")
-                                        .on_hover_text("Przy błędzie agent poprawia kod i Kern uruchamia ponownie, do 3 prób")
-                                        .clicked()
+                            }
+                            if !workspace.runs.is_empty() {
+                                ui.separator();
+                                if ui
+                                    .selectable_label(false, "Uruchom i napraw (agent)")
+                                    .on_hover_text("Przy błędzie agent poprawia kod i Kern uruchamia ponownie, do 3 prób")
+                                    .clicked()
                                 {
                                     action = Some(TopAction::RunAndFix);
                                 }
-                                if ui.selectable_label(false, "Edytuj konfiguracje…").clicked() {
-                                    action = Some(TopAction::EditRuns);
-                                }
-                            })
-                            .response
-                            .on_hover_text("Konfiguracja uruchomienia");
+                            }
+                            if ui.selectable_label(false, "Edytuj konfiguracje…").clicked() {
+                                action = Some(TopAction::EditRuns);
+                            }
+                        })
+                        .on_hover_text("Konfiguracja uruchomienia");
+                        ui.add_space(4.0);
                         let names = workspace.settings.environment_names();
-                        let picker = egui::ComboBox::from_id_salt("environment")
-                            .width(104.0)
-                            .selected_text(
-                                RichText::new(format!("    {}", self.environment)).size(12.5),
-                            )
-                            .show_ui(ui, |ui| {
+                        chrome::picker(
+                            ui,
+                            "environment",
+                            104.0,
+                            &self.environment,
+                            Some(environment_color(&self.environment, &names)),
+                            |ui| {
                                 for name in &names {
                                     let row = ui.selectable_label(
                                         &self.environment == name,
-                                        format!("    {name}"),
+                                        format!("     {name}"),
                                     );
                                     ui.painter().circle_filled(
-                                        egui::pos2(row.rect.left() + 14.0, row.rect.center().y),
+                                        egui::pos2(row.rect.left() + 9.0, row.rect.center().y),
                                         3.5,
                                         environment_color(name, &names),
                                     );
@@ -184,14 +180,9 @@ impl App {
                                         action = Some(TopAction::Environment(name.clone()));
                                     }
                                 }
-                            })
-                            .response
-                            .on_hover_text("Środowisko projektu (zmienne dla zadań i terminala)");
-                        ui.painter().circle_filled(
-                            egui::pos2(picker.rect.left() + 14.0, picker.rect.center().y),
-                            3.5,
-                            environment_color(&self.environment, &names),
-                        );
+                            },
+                        )
+                        .on_hover_text("Środowisko projektu (zmienne dla zadań i terminala)");
                     });
                     match action {
                         Some(TopAction::Run) => self.run_task(ctx),
@@ -217,7 +208,7 @@ impl App {
         let mut action = None;
         egui::TopBottomPanel::bottom("status")
             .exact_height(31.0)
-            .frame(panel(pal().chrome))
+            .frame(panel(pal().chrome).inner_margin(egui::Margin::symmetric(8, 0)))
             .show(ctx, |ui| {
                 ui.horizontal_centered(|ui| {
                     ui.spacing_mut().item_spacing.x = 2.0;

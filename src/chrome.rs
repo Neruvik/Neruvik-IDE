@@ -57,6 +57,74 @@ pub fn maximize_button(ui: &mut Ui, maximized: bool) -> egui::Response {
     response.on_hover_text(label)
 }
 
+pub fn picker(
+    ui: &mut Ui,
+    id: &str,
+    width: f32,
+    text: &str,
+    dot: Option<Color32>,
+    add_contents: impl FnOnce(&mut Ui),
+) -> egui::Response {
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(width, 26.0), egui::Sense::click());
+    let popup = ui.make_persistent_id(("picker", id));
+    let open = ui.memory(|memory| memory.is_popup_open(popup));
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::ComboBox, true, text));
+    let fill = if response.hovered() || open {
+        pal().hover
+    } else {
+        pal().card
+    };
+    ui.painter().rect(
+        rect,
+        7.0,
+        fill,
+        Stroke::new(1.0_f32, pal().line),
+        egui::StrokeKind::Inside,
+    );
+    let mut left = rect.left() + 10.0;
+    if let Some(color) = dot {
+        ui.painter()
+            .circle_filled(egui::pos2(left + 3.5, rect.center().y), 3.5, color);
+        left += 13.0;
+    }
+    let arrow = egui::pos2(rect.right() - 13.0, rect.center().y);
+    let galley =
+        ui.painter()
+            .layout_no_wrap(text.to_owned(), FontId::proportional(12.5), pal().ink);
+    let clip = egui::Rect::from_min_max(
+        egui::pos2(left, rect.top()),
+        egui::pos2(arrow.x - 8.0, rect.bottom()),
+    );
+    ui.painter().with_clip_rect(clip).galley(
+        egui::pos2(left, rect.center().y - galley.size().y / 2.0),
+        galley,
+        pal().ink,
+    );
+    ui.painter().add(egui::Shape::convex_polygon(
+        vec![
+            arrow + egui::vec2(-4.0, -2.0),
+            arrow + egui::vec2(4.0, -2.0),
+            arrow + egui::vec2(0.0, 2.5),
+        ],
+        pal().muted,
+        Stroke::NONE,
+    ));
+    if response.clicked() {
+        ui.memory_mut(|memory| memory.toggle_popup(popup));
+    }
+    egui::popup_below_widget(
+        ui,
+        popup,
+        &response,
+        egui::PopupCloseBehavior::CloseOnClick,
+        |ui| {
+            ui.set_min_width(width - 12.0);
+            add_contents(ui);
+        },
+    );
+    response
+}
+
 pub fn tab(
     ui: &mut Ui,
     atlas: Option<&egui::TextureHandle>,
