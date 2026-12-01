@@ -243,6 +243,7 @@ struct App {
     attachment: Option<Attachment>,
     agent_job: Option<Job>,
     task: usize,
+    environment: String,
     execution: Execution,
     command_line: String,
     status: String,
@@ -304,6 +305,7 @@ impl App {
             attachment: None,
             agent_job: None,
             task: 0,
+            environment: String::new(),
             execution: Execution::default(),
             command_line: String::new(),
             status: String::new(),
@@ -395,6 +397,17 @@ impl App {
             branch: None,
         };
         opened.refresh(ctx);
+        let environments = opened.settings.environment_names();
+        self.environment = session
+            .environment
+            .clone()
+            .filter(|name| environments.contains(name))
+            .unwrap_or_else(|| environments[0].clone());
+        self.task = session
+            .run
+            .as_ref()
+            .and_then(|label| opened.tasks.iter().position(|task| &task.label == label))
+            .unwrap_or(0);
         self.workspace = Some(opened);
         for path in session.tabs {
             self.load_tab(&path);
@@ -425,6 +438,11 @@ impl App {
             let session = Session {
                 tabs: self.tabs.iter().map(|tab| tab.relative.clone()).collect(),
                 active: self.active.map(|index| self.tabs[index].relative.clone()),
+                environment: Some(self.environment.clone()),
+                run: workspace
+                    .tasks
+                    .get(self.task)
+                    .map(|task| task.label.clone()),
             };
             if let Err(error) =
                 workspace::write_json(&workspace.root().join(".kern/session.json"), &session)
@@ -432,6 +450,31 @@ impl App {
                 self.status = format!("Zapis sesji: {error}");
             }
         }
+    }
+
+    fn variables(&self) -> BTreeMap<String, String> {
+        self.workspace
+            .as_ref()
+            .map(|workspace| workspace.settings.variables(&self.environment))
+            .unwrap_or_default()
+    }
+
+    fn run_task(&mut self, ctx: &Context) {
+        if self.execution.active.is_some() {
+            return;
+        }
+        let variables = self.variables();
+        let Some(task) = self
+            .workspace
+            .as_ref()
+            .and_then(|workspace| workspace.tasks.get(self.task))
+        else {
+            return;
+        };
+        let job = task.run(&variables, ctx);
+        let label = task.label.clone();
+        self.execution.start(Stream::Output, job, &label);
+        self.dock = Some(Dock::Process(Stream::Output));
     }
 
     fn load_tab(&mut self, path: &Path) -> bool {
@@ -1062,7 +1105,8 @@ fn main() -> eframe::Result {
                 .with_fullsize_content_view(cfg!(target_os = "macos"))
                 .with_title_shown(!cfg!(target_os = "macos"))
                 .with_titlebar_shown(!cfg!(target_os = "macos"))
-                .with_titlebar_buttons_shown(!cfg!(target_os = "macos")),
+                .with_titlebar_buttons_shown(!cfg!(target_os = "macos"))
+                .with_decorations(!cfg!(windows)),
             ..Default::default()
         },
         Box::new(move |cc| {

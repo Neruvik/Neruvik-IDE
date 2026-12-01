@@ -94,52 +94,105 @@ impl App {
                         self.palette = true;
                         self.palette_focus = true;
                     }
+                    let mut action = None;
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        chrome::windows_controls(ui, ctx);
                         if chrome::icon_button(ui, self.icon_atlas.as_ref(), 7, "Agent", self.agent)
                             .clicked()
                         {
                             self.agent = !self.agent;
                         }
-                        if let Some(workspace) = &self.workspace {
-                            if self.execution.active.is_some() {
-                                if ui.button("Zatrzymaj").clicked() {
-                                    self.execution.stop();
-                                }
-                            } else if let Some(task) = workspace.tasks.get(self.task) {
-                                if chrome::icon_button(
-                                    ui,
-                                    self.icon_atlas.as_ref(),
-                                    10,
-                                    "Uruchom zadanie w projekcie",
-                                    false,
-                                )
-                                .clicked()
-                                {
-                                    self.execution.start(
-                                        Stream::Output,
-                                        task.run(None, ctx),
-                                        &task.label,
-                                    );
-                                    self.dock = Some(Dock::Process(Stream::Output));
-                                }
-                            }
-                            if !workspace.tasks.is_empty() {
-                                egui::ComboBox::from_id_salt("tasks")
-                                    .width(120.0)
-                                    .selected_text(
-                                        workspace
-                                            .tasks
-                                            .get(self.task)
-                                            .map_or("Uruchom", |task| task.label.as_str()),
-                                    )
-                                    .show_ui(ui, |ui| {
-                                        for (index, task) in workspace.tasks.iter().enumerate() {
-                                            ui.selectable_value(&mut self.task, index, &task.label);
-                                        }
-                                    });
-                            }
+                        let Some(workspace) = &self.workspace else {
+                            return;
+                        };
+                        if chrome::settings_button(ui, "Edytuj konfiguracje uruchamiania").clicked()
+                        {
+                            action = Some(TopAction::EditRuns);
                         }
+                        if self.execution.active.is_some() {
+                            if chrome::stop_button(ui, "Zatrzymaj").clicked() {
+                                action = Some(TopAction::Stop);
+                            }
+                        } else if chrome::run_button(
+                            ui,
+                            "Uruchom konfigurację (Shift+F10)",
+                            workspace.tasks.get(self.task).is_some(),
+                        )
+                        .clicked()
+                        {
+                            action = Some(TopAction::Run);
+                        }
+                        let selected = workspace
+                            .tasks
+                            .get(self.task)
+                            .map_or("Brak konfiguracji", |task| task.label.as_str());
+                        egui::ComboBox::from_id_salt("run-configuration")
+                            .width(150.0)
+                            .selected_text(RichText::new(selected).size(12.5))
+                            .show_ui(ui, |ui| {
+                                for (index, task) in workspace.tasks.iter().enumerate() {
+                                    if ui
+                                        .selectable_label(self.task == index, &task.label)
+                                        .clicked()
+                                    {
+                                        action = Some(TopAction::Select(index));
+                                    }
+                                }
+                                if !workspace.tasks.is_empty() {
+                                    ui.separator();
+                                }
+                                if ui.selectable_label(false, "Edytuj konfiguracje…").clicked() {
+                                    action = Some(TopAction::EditRuns);
+                                }
+                            })
+                            .response
+                            .on_hover_text("Konfiguracja uruchomienia");
+                        let names = workspace.settings.environment_names();
+                        let picker = egui::ComboBox::from_id_salt("environment")
+                            .width(96.0)
+                            .selected_text(
+                                RichText::new(format!("    {}", self.environment)).size(12.5),
+                            )
+                            .show_ui(ui, |ui| {
+                                for name in &names {
+                                    let row = ui.selectable_label(
+                                        &self.environment == name,
+                                        format!("    {name}"),
+                                    );
+                                    ui.painter().circle_filled(
+                                        egui::pos2(row.rect.left() + 8.0, row.rect.center().y),
+                                        3.5,
+                                        environment_color(name, &names),
+                                    );
+                                    if row.clicked() {
+                                        action = Some(TopAction::Environment(name.clone()));
+                                    }
+                                }
+                            })
+                            .response
+                            .on_hover_text("Środowisko projektu (zmienne dla zadań i terminala)");
+                        ui.painter().circle_filled(
+                            egui::pos2(picker.rect.left() + 9.0, picker.rect.center().y),
+                            3.5,
+                            environment_color(&self.environment, &names),
+                        );
                     });
+                    match action {
+                        Some(TopAction::Run) => self.run_task(ctx),
+                        Some(TopAction::Stop) => self.execution.stop(),
+                        Some(TopAction::Select(index)) => {
+                            self.task = index;
+                            self.persist_session();
+                        }
+                        Some(TopAction::Environment(name)) => {
+                            self.environment = name;
+                            self.persist_session();
+                        }
+                        Some(TopAction::EditRuns) => {
+                            self.open_tab(Path::new(".kern/config.json"));
+                        }
+                        None => {}
+                    }
                 });
             });
     }
@@ -1094,7 +1147,12 @@ impl App {
                             let line = std::mem::take(&mut self.command_line);
                             self.execution.start(
                                 Stream::Terminal,
-                                workspace::terminal(workspace.root(), &line, ctx),
+                                workspace::terminal(
+                                    workspace.root(),
+                                    &line,
+                                    &workspace.settings.variables(&self.environment),
+                                    ctx,
+                                ),
                                 &line,
                             );
                             input.request_focus();
@@ -1805,6 +1863,7 @@ impl App {
             (egui::Modifiers::COMMAND | egui::Modifiers::SHIFT, Key::F),
             (egui::Modifiers::COMMAND, Key::F),
             (egui::Modifiers::CTRL, Key::Space),
+            (egui::Modifiers::SHIFT, Key::F10),
             (egui::Modifiers::SHIFT, Key::F12),
             (egui::Modifiers::NONE, Key::F12),
             (egui::Modifiers::NONE, Key::Escape),
@@ -1828,6 +1887,7 @@ impl App {
                 }
                 Key::F => self.find_open = !self.find_open,
                 Key::Space => self.request(Operation::Complete, ctx, false),
+                Key::F10 => self.run_task(ctx),
                 Key::F12 => self.request(
                     if modifiers.shift {
                         Operation::References
@@ -2186,6 +2246,22 @@ fn syntax_color(color: syntect::highlighting::Color) -> Color32 {
         (143, 161, 179) | (235, 203, 139) => Color32::from_rgb(168, 201, 243),
         (101, 115, 126) => Color32::from_rgb(145, 155, 174),
         _ => Color32::from_rgb(color.r, color.g, color.b),
+    }
+}
+
+enum TopAction {
+    Run,
+    Stop,
+    Select(usize),
+    Environment(String),
+    EditRuns,
+}
+
+fn environment_color(name: &str, names: &[String]) -> Color32 {
+    if names.first().is_some_and(|first| first == name) {
+        GREEN
+    } else {
+        AMBER
     }
 }
 

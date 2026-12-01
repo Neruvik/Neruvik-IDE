@@ -172,3 +172,136 @@ pub fn install_native_fonts(ctx: &Context) {
     }
     ctx.set_fonts(fonts);
 }
+
+fn toolbar_button(ui: &mut Ui, label: &str, enabled: bool) -> egui::Response {
+    let sense = if enabled {
+        egui::Sense::click()
+    } else {
+        egui::Sense::hover()
+    };
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(28.0, 28.0), sense);
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, enabled, label));
+    if enabled && response.hovered() {
+        ui.painter().rect_filled(rect, 6.0, HOVER);
+    }
+    response.on_hover_text(label)
+}
+
+pub fn run_button(ui: &mut Ui, label: &str, enabled: bool) -> egui::Response {
+    let response = toolbar_button(ui, label, enabled);
+    let c = response.rect.center();
+    let color = if enabled {
+        GREEN
+    } else {
+        MUTED.gamma_multiply(0.5)
+    };
+    ui.painter().add(egui::Shape::convex_polygon(
+        vec![
+            egui::pos2(c.x - 3.5, c.y - 5.5),
+            egui::pos2(c.x + 5.5, c.y),
+            egui::pos2(c.x - 3.5, c.y + 5.5),
+        ],
+        color,
+        Stroke::NONE,
+    ));
+    response
+}
+
+pub fn stop_button(ui: &mut Ui, label: &str) -> egui::Response {
+    let response = toolbar_button(ui, label, true);
+    ui.painter().rect_filled(
+        egui::Rect::from_center_size(response.rect.center(), egui::vec2(9.0, 9.0)),
+        2.0,
+        Color32::from_rgb(224, 121, 116),
+    );
+    response
+}
+
+pub fn settings_button(ui: &mut Ui, label: &str) -> egui::Response {
+    let response = toolbar_button(ui, label, true);
+    let c = response.rect.center();
+    let stroke = Stroke::new(1.4_f32, MUTED);
+    for step in 0..8 {
+        let angle = step as f32 * std::f32::consts::FRAC_PI_4;
+        let (sin, cos) = angle.sin_cos();
+        ui.painter().line_segment(
+            [
+                egui::pos2(c.x + cos * 4.5, c.y + sin * 4.5),
+                egui::pos2(c.x + cos * 7.0, c.y + sin * 7.0),
+            ],
+            stroke,
+        );
+    }
+    ui.painter().circle_stroke(c, 4.5, stroke);
+    ui.painter().circle_stroke(c, 1.8, stroke);
+    response
+}
+
+pub fn windows_controls(ui: &mut Ui, ctx: &Context) {
+    if !cfg!(windows) {
+        return;
+    }
+    let maximized = ctx.input(|input| input.viewport().maximized.unwrap_or(false));
+    let stroke = Stroke::new(1.0_f32, INK);
+    for (label, command) in [
+        ("Zamknij okno", egui::ViewportCommand::Close),
+        (
+            if maximized {
+                "Przywróć"
+            } else {
+                "Maksymalizuj"
+            },
+            egui::ViewportCommand::Maximized(!maximized),
+        ),
+        ("Minimalizuj", egui::ViewportCommand::Minimized(true)),
+    ] {
+        let close = matches!(command, egui::ViewportCommand::Close);
+        let (rect, response) = ui.allocate_exact_size(egui::vec2(44.0, 30.0), egui::Sense::click());
+        response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, label));
+        if response.hovered() {
+            ui.painter().rect_filled(
+                rect,
+                4.0,
+                if close {
+                    Color32::from_rgb(196, 43, 28)
+                } else {
+                    HOVER
+                },
+            );
+        }
+        let c = rect.center();
+        match command {
+            egui::ViewportCommand::Close => {
+                ui.painter().line_segment(
+                    [
+                        egui::pos2(c.x - 5.0, c.y - 5.0),
+                        egui::pos2(c.x + 5.0, c.y + 5.0),
+                    ],
+                    stroke,
+                );
+                ui.painter().line_segment(
+                    [
+                        egui::pos2(c.x + 5.0, c.y - 5.0),
+                        egui::pos2(c.x - 5.0, c.y + 5.0),
+                    ],
+                    stroke,
+                );
+            }
+            egui::ViewportCommand::Minimized(_) => {
+                ui.painter().hline(c.x - 5.0..=c.x + 5.0, c.y, stroke);
+            }
+            _ => {
+                ui.painter().rect_stroke(
+                    egui::Rect::from_center_size(c, egui::vec2(10.0, 10.0)),
+                    1.0,
+                    stroke,
+                    egui::StrokeKind::Inside,
+                );
+            }
+        }
+        if response.on_hover_text(label).clicked() {
+            ctx.send_viewport_cmd(command);
+        }
+    }
+    ui.add_space(6.0);
+}

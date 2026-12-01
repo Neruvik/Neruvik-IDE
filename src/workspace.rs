@@ -16,6 +16,24 @@ use std::{
 pub struct Settings {
     pub disabled_plugins: Vec<String>,
     pub language_servers: BTreeMap<String, Vec<String>>,
+    pub environments: BTreeMap<String, BTreeMap<String, String>>,
+}
+
+impl Settings {
+    pub fn environment_names(&self) -> Vec<String> {
+        if self.environments.is_empty() {
+            vec!["Local".into(), "Staging".into()]
+        } else {
+            self.environments.keys().cloned().collect()
+        }
+    }
+
+    pub fn variables(&self, environment: &str) -> BTreeMap<String, String> {
+        self.environments
+            .get(environment)
+            .cloned()
+            .unwrap_or_default()
+    }
 }
 
 #[derive(Default, Deserialize, Serialize)]
@@ -23,6 +41,8 @@ pub struct Settings {
 pub struct Session {
     pub tabs: Vec<PathBuf>,
     pub active: Option<PathBuf>,
+    pub environment: Option<String>,
+    pub run: Option<String>,
 }
 
 pub fn read_json<T: Default + DeserializeOwned>(path: &Path) -> io::Result<T> {
@@ -117,10 +137,13 @@ impl Task {
         }
     }
 
-    pub fn run(&self, input: Option<String>, ctx: &egui::Context) -> Job {
+    pub fn run(&self, variables: &BTreeMap<String, String>, ctx: &egui::Context) -> Job {
         let mut command = tool(&self.args[0].to_string_lossy());
-        command.args(&self.args[1..]).current_dir(&self.directory);
-        run_command(command, input, ctx)
+        command
+            .args(&self.args[1..])
+            .current_dir(&self.directory)
+            .envs(variables);
+        run_command(command, None, ctx)
     }
 }
 
@@ -266,14 +289,23 @@ pub fn git(root: &Path, diff: bool, ctx: &egui::Context) -> Job {
     run_command(command, None, ctx)
 }
 
-pub fn terminal(root: &Path, line: &str, ctx: &egui::Context) -> Job {
+pub fn terminal(
+    root: &Path,
+    line: &str,
+    variables: &BTreeMap<String, String>,
+    ctx: &egui::Context,
+) -> Job {
     let (shell, flag) = if cfg!(windows) {
         ("cmd.exe", "/C")
     } else {
         ("/bin/sh", "-c")
     };
     let mut command = tool(shell);
-    command.arg(flag).arg(line).current_dir(root);
+    command
+        .arg(flag)
+        .arg(line)
+        .current_dir(root)
+        .envs(variables);
     run_command(command, None, ctx)
 }
 
@@ -472,6 +504,41 @@ mod tests {
         Ok(())
     }
     #[test]
+    fn environments_default_and_pass_variables_to_commands() {
+        let mut settings = Settings::default();
+        assert_eq!(settings.environment_names(), ["Local", "Staging"]);
+        settings.environments.insert(
+            "Staging".into(),
+            BTreeMap::from([("KERN_STAGE".to_owned(), "staging-es".to_owned())]),
+        );
+        settings
+            .environments
+            .insert("Local".into(), BTreeMap::new());
+        assert_eq!(settings.environment_names(), ["Local", "Staging"]);
+        let temp = tempfile::tempdir().unwrap();
+        let line = if cfg!(windows) {
+            "echo %KERN_STAGE%"
+        } else {
+            "echo $KERN_STAGE"
+        };
+        let job = terminal(
+            temp.path(),
+            line,
+            &settings.variables("Staging"),
+            &egui::Context::default(),
+        );
+        let mut output = String::new();
+        while let JobEvent::Output(text) = job
+            .events
+            .recv_timeout(std::time::Duration::from_secs(10))
+            .unwrap()
+        {
+            output.push_str(&text);
+        }
+        assert_eq!(output.trim(), "staging-es");
+    }
+
+    #[test]
     #[ignore = "requires installed Symfony and Vercube fixtures"]
     fn runs_framework_tasks_in_real_projects() {
         let cases = [
@@ -483,7 +550,7 @@ mod tests {
             let path = PathBuf::from(std::env::var_os(variable).expect(variable));
             let tasks = tasks(&path, &plugins(&path), &Settings::default());
             let task = tasks.iter().find(|task| task.label == name).expect(name);
-            let job = task.run(None, &egui::Context::default());
+            let job = task.run(&BTreeMap::new(), &egui::Context::default());
             let mut output = String::new();
             loop {
                 match job

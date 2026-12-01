@@ -123,7 +123,12 @@ mod tests {
             (Stream::Terminal, "shell_result"),
             (Stream::Output, "task_result"),
         ] {
-            let job = workspace::terminal(root.path(), &format!("echo {token}"), &ctx);
+            let job = workspace::terminal(
+                root.path(),
+                &format!("echo {token}"),
+                &BTreeMap::new(),
+                &ctx,
+            );
             run.start(stream, job, "");
             let deadline = Instant::now() + Duration::from_secs(5);
             while run.active.is_some() && Instant::now() < deadline {
