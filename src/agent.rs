@@ -126,6 +126,91 @@ pub fn extract_json<T: DeserializeOwned>(text: &str) -> Result<T, String> {
     Err(last)
 }
 
+#[derive(Clone, Copy, Default, PartialEq)]
+pub enum Mode {
+    #[default]
+    Ask,
+    Plan,
+    Propose,
+}
+
+impl Mode {
+    pub fn title(self) -> &'static str {
+        match self {
+            Self::Ask => "Zapytaj",
+            Self::Plan => "Zaplanuj",
+            Self::Propose => "Zaproponuj zmianę",
+        }
+    }
+
+    pub fn hint(self) -> &'static str {
+        match self {
+            Self::Ask => "Zapytaj o kod…",
+            Self::Plan => "Opisz, co chcesz zrobić, a agent rozpisze kroki…",
+            Self::Propose => "Opisz zmianę; zobaczysz diff przed zapisem…",
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Chip {
+    File(PathBuf),
+    Output,
+}
+
+const HISTORY_TURNS: usize = 6;
+const HISTORY_ANSWER: usize = 1500;
+const OUTPUT_TAIL: usize = 4000;
+
+pub fn conversation(turns: &[AgentTurn], session: u32) -> String {
+    let past: Vec<_> = turns
+        .iter()
+        .filter(|turn| {
+            turn.session == session
+                && matches!(
+                    turn.purpose,
+                    Purpose::Chat | Purpose::Steps | Purpose::Propose(_)
+                )
+                && turn
+                    .result
+                    .as_deref()
+                    .is_some_and(|status| status.ends_with(": 0"))
+        })
+        .collect();
+    let past = &past[past.len().saturating_sub(HISTORY_TURNS)..];
+    if past.is_empty() {
+        return String::new();
+    }
+    let mut text = String::from("Wcześniejsza rozmowa w tej sesji:\n");
+    for turn in past {
+        text.push_str(&format!(
+            "\nUżytkownik: {}\nAgent: {}\n",
+            turn.prompt.trim(),
+            tail(turn.answer.trim(), HISTORY_ANSWER)
+        ));
+    }
+    text.push_str("\nNowa wiadomość:\n");
+    text
+}
+
+pub fn context(chips: &[Chip], output: &str) -> String {
+    let mut text = String::new();
+    for chip in chips {
+        match chip {
+            Chip::File(path) => text.push_str(&format!(
+                "\n\nPlik w kontekście: {} (przeczytaj go, jeśli trzeba).",
+                path.display()
+            )),
+            Chip::Output if !output.trim().is_empty() => text.push_str(&format!(
+                "\n\nOstatni wynik uruchomienia:\n```\n{}\n```",
+                tail(output, OUTPUT_TAIL)
+            )),
+            Chip::Output => {}
+        }
+    }
+    text
+}
+
 fn tail(text: &str, limit: usize) -> &str {
     let mut start = text.len().saturating_sub(limit);
     while !text.is_char_boundary(start) {
@@ -137,6 +222,8 @@ fn tail(text: &str, limit: usize) -> &str {
 #[derive(Clone, PartialEq)]
 pub enum Purpose {
     Chat,
+    Steps,
+    Propose(String),
     Explain,
     Map,
     Meaning(String),
@@ -254,6 +341,7 @@ impl App {
             self.agent_activity = false;
         }
         self.agent_turns.push(AgentTurn {
+            session: self.agent_session,
             prompt: label,
             attachment: None,
             answer: String::new(),
@@ -278,7 +366,22 @@ impl App {
         let purpose = turn.purpose.clone();
         let answer = turn.answer.clone();
         match purpose {
-            Purpose::Chat | Purpose::Explain => {}
+            Purpose::Chat | Purpose::Explain | Purpose::Steps => {}
+            Purpose::Propose(request) if success => {
+                let parsed = self
+                    .workspace
+                    .as_ref()
+                    .map(|workspace| proposal::parse(workspace.root(), &request, &answer));
+                match parsed {
+                    Some(Ok(proposal)) => self.show_proposal(proposal),
+                    Some(Err(error)) => {
+                        if let Some(turn) = self.agent_turns.last_mut() {
+                            turn.result = Some(error);
+                        }
+                    }
+                    None => {}
+                }
+            }
             Purpose::Map if success => match extract_json::<ProjectMap>(&answer) {
                 Ok(map) => {
                     if let Some(workspace) = &self.workspace {
@@ -323,7 +426,10 @@ impl App {
             }
             _ => {
                 self.fix = None;
-                if !matches!(purpose, Purpose::Chat | Purpose::Explain) {
+                if !matches!(
+                    purpose,
+                    Purpose::Chat | Purpose::Explain | Purpose::Steps | Purpose::Propose(_)
+                ) {
                     self.status = "Agent zakończył się błędem. Szczegóły w panelu Agenta.".into();
                 }
             }
@@ -829,6 +935,53 @@ potem najważniejsze szczegóły i ewentualne pułapki. Możesz zajrzeć do inny
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn turn(session: u32, prompt: &str, answer: &str, ok: bool) -> AgentTurn {
+        AgentTurn {
+            session,
+            prompt: prompt.into(),
+            attachment: None,
+            purpose: Purpose::Chat,
+            engine: "Claude Code",
+            access: Access::Read,
+            answer: answer.into(),
+            result: Some(
+                if ok {
+                    "Zakończono: 0"
+                } else {
+                    "Zakończono: 1"
+                }
+                .into(),
+            ),
+        }
+    }
+
+    #[test]
+    fn conversation_keeps_successful_turns_of_the_session() {
+        let turns = [
+            turn(0, "old", "a0", true),
+            turn(1, "first", "a1", true),
+            turn(1, "failed", "x", false),
+            turn(1, "second", "a2", true),
+        ];
+        let text = conversation(&turns, 1);
+        assert!(text.contains("Użytkownik: first\nAgent: a1"), "{text}");
+        assert!(text.contains("Użytkownik: second"), "{text}");
+        assert!(!text.contains("old") && !text.contains("failed"), "{text}");
+        assert!(text.ends_with("Nowa wiadomość:\n"));
+        assert_eq!(conversation(&turns, 2), "");
+    }
+
+    #[test]
+    fn context_lists_files_and_the_output_tail() {
+        let chips = [Chip::File("src/a.rs".into()), Chip::Output];
+        let text = context(&chips, "error[E0425]");
+        assert!(
+            text.contains("src/a.rs") && text.contains("error[E0425]"),
+            "{text}"
+        );
+        assert!(!context(&[Chip::Output], "  ").contains("wynik"));
+    }
 
     #[test]
     fn the_installed_engine_is_the_default() {

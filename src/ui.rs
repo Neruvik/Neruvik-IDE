@@ -876,6 +876,20 @@ impl App {
                                     {
                                         self.agent = false;
                                     }
+                                    if chrome::icon_button(
+                                        ui,
+                                        self.icon_atlas.as_ref(),
+                                        9,
+                                        "Nowa rozmowa",
+                                        false,
+                                    )
+                                    .clicked()
+                                    {
+                                        self.agent_session += 1;
+                                        self.agent_chips.clear();
+                                        self.attachment = None;
+                                        self.agent_activity = false;
+                                    }
                                 },
                             );
                         });
@@ -948,7 +962,24 @@ impl App {
                                     ui.add_space(12.0);
                                 }
                             } else {
-                                for turn in &self.agent_turns {
+                                let session = self.agent_session;
+                                if self.agent_turns.iter().all(|turn| turn.session != session)
+                                    && self.proposal.is_none()
+                                {
+                                    ui.add_space(7.0);
+                                    ui.label(
+                                        RichText::new(
+                                            "Zapytaj o kod, rozpisz plan albo poproś o propozycję zmiany. Kolejne pytania w tej rozmowie pamiętają poprzednie.",
+                                        )
+                                        .color(MUTED),
+                                    );
+                                }
+                                for turn in self
+                                    .agent_turns
+                                    .iter()
+                                    .filter(|turn| turn.session == session)
+                                {
+                                    let proposal = matches!(turn.purpose, agent::Purpose::Propose(_));
                                     ui.add_space(7.0);
                                     Frame::new()
                                         .fill(chrome::CARD)
@@ -965,7 +996,13 @@ impl App {
                                     ui.add_space(15.0);
                                     ui.label(RichText::new(turn.engine).strong());
                                     ui.add_space(5.0);
-                                    if !turn.answer.is_empty() {
+                                    if proposal && turn.result.is_none() {
+                                        ui.label(
+                                            RichText::new("Przygotowuje propozycję zmiany…")
+                                                .color(MUTED),
+                                        );
+                                    } else if proposal {
+                                    } else if !turn.answer.is_empty() {
                                         ui.add(
                                             egui::Label::new(turn.answer.trim())
                                                 .selectable(true)
@@ -984,6 +1021,7 @@ impl App {
                                     }
                                     ui.add_space(14.0);
                                 }
+                                self.proposal_card(ui, ctx);
                             }
                         });
                 });
@@ -1020,21 +1058,92 @@ impl App {
                                 }
                             });
                         }
+                        let mut remove = None;
+                        if !self.agent_chips.is_empty() {
+                            ui.horizontal_wrapped(|ui| {
+                                for (index, chip) in self.agent_chips.iter().enumerate() {
+                                    let label = match chip {
+                                        agent::Chip::File(path) => name(path),
+                                        agent::Chip::Output => "Ostatni wynik".into(),
+                                    };
+                                    Frame::new()
+                                        .fill(chrome::ACTIVE)
+                                        .corner_radius(8.0)
+                                        .inner_margin(egui::Margin::symmetric(7, 2))
+                                        .show(ui, |ui| {
+                                            ui.label(
+                                                RichText::new(label).size(12.0).color(chrome::INK),
+                                            );
+                                            if ui
+                                                .add(
+                                                    egui::Button::new(
+                                                        RichText::new("×").size(12.0),
+                                                    )
+                                                    .frame(false),
+                                                )
+                                                .on_hover_text("Usuń z kontekstu")
+                                                .clicked()
+                                            {
+                                                remove = Some(index);
+                                            }
+                                        });
+                                }
+                            });
+                        }
+                        if let Some(index) = remove {
+                            self.agent_chips.remove(index);
+                        }
+                        let prompt_id = egui::Id::new("agent-prompt");
                         ui.add(
                             egui::TextEdit::multiline(&mut self.prompt)
+                                .id(prompt_id)
                                 .frame(false)
                                 .desired_rows(3)
                                 .desired_width(f32::INFINITY)
-                                .hint_text("Zapytaj o kod…"),
+                                .hint_text(self.agent_mode.hint()),
                         );
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = 2.0;
+                            for mode in [agent::Mode::Ask, agent::Mode::Plan, agent::Mode::Propose]
+                            {
+                                if ui
+                                    .selectable_label(
+                                        self.agent_mode == mode,
+                                        RichText::new(mode.title()).size(12.0),
+                                    )
+                                    .clicked()
+                                {
+                                    self.agent_mode = mode;
+                                }
+                            }
+                        });
                         ui.horizontal(|ui| {
                             if let Some(index) = self.active {
                                 if ui
-                                    .add(egui::Button::new("Dołącz fragment").frame(false))
+                                    .add(egui::Button::new("Fragment").frame(false))
+                                    .on_hover_text("Dołącz zaznaczenie z edytora")
                                     .clicked()
                                 {
                                     self.attach_editor(ctx, index);
                                 }
+                                let file = agent::Chip::File(self.tabs[index].relative.clone());
+                                if !self.agent_chips.contains(&file)
+                                    && ui
+                                        .add(egui::Button::new("Plik").frame(false))
+                                        .on_hover_text("Dodaj aktywny plik do kontekstu")
+                                        .clicked()
+                                {
+                                    self.agent_chips.push(file);
+                                }
+                            }
+                            if !self.execution.log(Stream::Output).trim().is_empty()
+                                && !self.agent_chips.contains(&agent::Chip::Output)
+                                && ui
+                                    .add(egui::Button::new("Wynik").frame(false))
+                                    .on_hover_text("Dodaj ostatni wynik uruchomienia do kontekstu")
+                                    .clicked()
+                            {
+                                self.agent_chips.push(agent::Chip::Output);
                             }
                             ui.with_layout(
                                 egui::Layout::right_to_left(egui::Align::Center),
@@ -1057,7 +1166,7 @@ impl App {
                                             .fill(ACCENT)
                                             .min_size(egui::vec2(30.0, 30.0)),
                                         )
-                                        .on_hover_text("Wyślij do agenta")
+                                        .on_hover_text("Wyślij do agenta (⌘/Ctrl+Enter)")
                                         .clicked()
                                     {
                                         self.send_agent(ctx);
@@ -1069,9 +1178,17 @@ impl App {
                 ui.add_space(6.0);
                 ui.vertical_centered(|ui| {
                     ui.label(
-                        RichText::new(format!("{} · rozmowa tylko do odczytu", self.engine_label))
-                            .size(11.0)
-                            .color(MUTED),
+                        RichText::new(format!(
+                            "{} · {}",
+                            self.engine_label,
+                            if self.agent_mode == agent::Mode::Propose {
+                                "pliki zmienią się po akceptacji"
+                            } else {
+                                "tylko do odczytu"
+                            }
+                        ))
+                        .size(11.0)
+                        .color(MUTED),
                     );
                 });
             });
@@ -1112,6 +1229,8 @@ impl App {
         }
         let prompt = std::mem::take(&mut self.prompt);
         let attachment = self.attachment.take();
+        let context = agent::context(&self.agent_chips, self.execution.log(Stream::Output));
+        let history = agent::conversation(&self.agent_turns, self.agent_session);
         let request = attachment.as_ref().map_or_else(
             || prompt.clone(),
             |attachment| {
@@ -1125,13 +1244,18 @@ impl App {
             },
         );
         let path = attachment.map(|item| item.path);
-        if self.start_agent(
-            prompt,
-            request,
-            agent::Access::Read,
-            agent::Purpose::Chat,
-            ctx,
-        ) {
+        let request = format!("{history}{request}{context}");
+        let (request, purpose) = match self.agent_mode {
+            agent::Mode::Ask => (request, agent::Purpose::Chat),
+            agent::Mode::Plan => (
+                format!(
+                    "{request}\n\nRozpisz plan pracy jako listę numerowanych kroków: co i w których plikach trzeba zmienić oraz jak to sprawdzić. Nie zmieniaj plików."
+                ),
+                agent::Purpose::Steps,
+            ),
+            agent::Mode::Propose => (proposal::prompt(&request), agent::Purpose::Propose(request)),
+        };
+        if self.start_agent(prompt, request, agent::Access::Read, purpose, ctx) {
             if let Some(turn) = self.agent_turns.last_mut() {
                 turn.attachment = path;
             }
@@ -2195,6 +2319,13 @@ impl App {
                         None => Some(self.last_dock),
                     };
                     self.git.wanted |= self.dock == Some(Dock::Git);
+                }
+                Key::Enter
+                    if ctx.memory(|memory| memory.has_focus(egui::Id::new("agent-prompt"))) =>
+                {
+                    if !self.prompt.trim().is_empty() && self.agent_job.is_none() {
+                        self.send_agent(ctx);
+                    }
                 }
                 Key::Enter => {
                     if self.active.is_some_and(|index| {

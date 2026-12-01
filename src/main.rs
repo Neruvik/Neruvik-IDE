@@ -9,6 +9,7 @@ mod history;
 mod language;
 mod make;
 mod preferences;
+mod proposal;
 mod runs;
 mod search;
 mod shelves;
@@ -273,6 +274,13 @@ struct App {
     shelves_open: bool,
     shelves: Vec<shelves::Stored>,
     shelf_name: String,
+    agent_mode: agent::Mode,
+    agent_session: u32,
+    agent_chips: Vec<agent::Chip>,
+    proposal: Option<proposal::Proposal>,
+    proposal_open: bool,
+    proposal_stale: Vec<PathBuf>,
+    proposal_checked: Option<Instant>,
     status: String,
     clients: HashMap<String, Client>,
     failed_servers: HashSet<String>,
@@ -355,6 +363,13 @@ impl App {
             shelves_open: false,
             shelves: Vec::new(),
             shelf_name: String::new(),
+            agent_mode: agent::Mode::default(),
+            agent_session: 0,
+            agent_chips: Vec::new(),
+            proposal: None,
+            proposal_open: false,
+            proposal_stale: Vec::new(),
+            proposal_checked: None,
             status: String::new(),
             clients: HashMap::new(),
             failed_servers: HashSet::new(),
@@ -1231,6 +1246,7 @@ impl eframe::App for App {
         self.run_editor_window(ctx);
         self.preferences_window(ctx);
         self.shelves_window(ctx);
+        self.proposal_window(ctx);
         self.diff_window(ctx);
         self.agent_windows(ctx);
         self.poll_git(ctx);

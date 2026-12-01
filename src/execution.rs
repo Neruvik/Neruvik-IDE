@@ -121,6 +121,7 @@ pub struct Attachment {
     pub last_line: usize,
 }
 pub struct AgentTurn {
+    pub session: u32,
     pub prompt: String,
     pub attachment: Option<PathBuf>,
     pub purpose: crate::agent::Purpose,
