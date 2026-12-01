@@ -82,7 +82,8 @@ pub enum Page {
     Shortcuts,
 }
 
-const SHORTCUTS: [(&str, &str); 18] = [
+const SHORTCUTS: [(&str, &str); 19] = [
+    ("Ctrl Alt H", "Ślad wykonania (drzewo wywołań)"),
     ("⌘/Ctrl K, ⌘/Ctrl P", "Paleta plików i akcji"),
     ("Shift Shift", "Szukaj wszędzie"),
     ("⌘/Ctrl Shift F", "Szukaj w projekcie"),

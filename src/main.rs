@@ -14,6 +14,7 @@ mod runs;
 mod search;
 mod shelves;
 mod specs;
+mod trace;
 mod ui;
 mod welcome;
 mod workspace;
@@ -224,6 +225,7 @@ enum Operation {
     References,
     Definition,
     Hover,
+    CallHierarchy,
 }
 
 struct Request {
@@ -281,6 +283,7 @@ struct App {
     proposal_open: bool,
     proposal_stale: Vec<PathBuf>,
     proposal_checked: Option<Instant>,
+    trace: trace::Trace,
     status: String,
     clients: HashMap<String, Client>,
     failed_servers: HashSet<String>,
@@ -370,6 +373,7 @@ impl App {
             proposal_open: false,
             proposal_stale: Vec::new(),
             proposal_checked: None,
+            trace: trace::Trace::default(),
             status: String::new(),
             clients: HashMap::new(),
             failed_servers: HashSet::new(),
@@ -873,6 +877,8 @@ impl App {
                             retry = self.queued.take();
                         }
                     }
+                } else if let Some(pending) = self.trace.pending.remove(&id) {
+                    self.trace.receive(pending, &message);
                 } else if let Some(index) =
                     self.requests.iter().position(|request| request.id == id)
                 {
@@ -1006,11 +1012,15 @@ impl App {
                 }
                 Operation::Definition => "definition",
                 Operation::Hover => "hover",
+                Operation::CallHierarchy => "prepareCallHierarchy",
             };
             client.send(json!({"id":id,"method":format!("textDocument/{method}"),"params":params}))
         })();
         match result {
             Ok(()) => {
+                if operation == Operation::CallHierarchy {
+                    self.trace.server.clone_from(&key);
+                }
                 self.requests
                     .retain(|request| request.operation != operation);
                 self.requests.push(Request {
@@ -1071,6 +1081,10 @@ impl App {
                 } else {
                     self.dock = Some(Dock::Usages);
                 }
+            }
+            Operation::CallHierarchy => {
+                let server = self.trace.server.clone();
+                self.trace.start(server, result);
             }
             Operation::Hover => {
                 let content = &result["contents"];
@@ -1247,6 +1261,7 @@ impl eframe::App for App {
         self.preferences_window(ctx);
         self.shelves_window(ctx);
         self.proposal_window(ctx);
+        self.trace_window(ctx);
         self.diff_window(ctx);
         self.agent_windows(ctx);
         self.poll_git(ctx);

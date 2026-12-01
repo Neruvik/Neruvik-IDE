@@ -1836,6 +1836,7 @@ impl App {
                                         (Operation::References, "Pokaż użycia"),
                                         (Operation::Definition, "Przejdź do definicji"),
                                         (Operation::Hover, "Typ i dokumentacja"),
+                                        (Operation::CallHierarchy, "Ślad wykonania"),
                                     ] {
                                         if ui.button(title).clicked() {
                                             request = Some(operation);
@@ -2048,6 +2049,18 @@ impl App {
                                 )
                                 .on_hover_text("Agent wyjaśnia zaznaczenie (albo cały plik)")
                                 .clicked();
+                            if ui
+                                .add(
+                                    egui::Button::new(
+                                        RichText::new("Ślad").size(12.5).strong().color(MUTED),
+                                    )
+                                    .frame(false),
+                                )
+                                .on_hover_text("Drzewo wywołań funkcji pod kursorem (Ctrl+Alt+H)")
+                                .clicked()
+                            {
+                                request = Some(Operation::CallHierarchy);
+                            }
                             if changed {
                                 compare = chrome::icon_button(
                                     ui,
@@ -2076,6 +2089,7 @@ impl App {
                                     (Operation::References, "Pokaż użycia"),
                                     (Operation::Definition, "Przejdź do definicji"),
                                     (Operation::Hover, "Typ i dokumentacja"),
+                                    (Operation::CallHierarchy, "Ślad wykonania (Ctrl+Alt+H)"),
                                 ] {
                                     if ui.button(title).clicked() {
                                         request = Some(operation);
@@ -2299,6 +2313,7 @@ impl App {
             (egui::Modifiers::CTRL, Key::Space),
             (egui::Modifiers::SHIFT, Key::F10),
             (egui::Modifiers::SHIFT, Key::F12),
+            (egui::Modifiers::CTRL | egui::Modifiers::ALT, Key::H),
             (egui::Modifiers::NONE, Key::F12),
             (egui::Modifiers::NONE, Key::Escape),
         ] {
@@ -2349,6 +2364,7 @@ impl App {
                 Key::F => self.find_open = !self.find_open,
                 Key::Space => self.request(Operation::Complete, ctx, false),
                 Key::F10 => self.run_task(ctx),
+                Key::H => self.request(Operation::CallHierarchy, ctx, false),
                 Key::F12 => self.request(
                     if modifiers.shift {
                         Operation::References

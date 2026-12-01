@@ -167,7 +167,7 @@ impl Client {
         client.send(json!({"id":0,"method":"initialize","params":{
             "processId":std::process::id(),"rootUri":root_uri,
             "workspaceFolders":[{"uri":root_uri,"name":root.file_name().unwrap_or_default().to_string_lossy()}],
-            "capabilities":{"general":{"positionEncodings":["utf-16"]},"textDocument":{"completion":{"completionItem":{"snippetSupport":false}}}}
+            "capabilities":{"general":{"positionEncodings":["utf-16"]},"textDocument":{"completion":{"completionItem":{"snippetSupport":false}},"callHierarchy":{"dynamicRegistration":false}}}
         }}))?;
         Ok(client)
     }
@@ -364,6 +364,33 @@ mod live_tests {
                 "{lang}: references={references}, completions={completions}"
             );
             eprintln!("{lang}: references and completions passed");
+            let pos = position(text, declaration + 3);
+            let mut callers = Vec::new();
+            for attempt in 0..10 {
+                let prepare = 100 + attempt * 2;
+                client.send(json!({"id":prepare,"method":"textDocument/prepareCallHierarchy","params":{"textDocument":{"uri":uri},"position":{"line":pos.line,"character":pos.character}}})).unwrap();
+                let items = receive(&mut client, prepare)["result"].clone();
+                if let Some(item) = items.as_array().and_then(|items| items.first()) {
+                    client.send(json!({"id":prepare + 1,"method":"callHierarchy/incomingCalls","params":{"item":item}})).unwrap();
+                    callers = receive(&mut client, prepare + 1)["result"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .filter_map(|call| call["from"]["name"].as_str().map(str::to_owned))
+                        .collect();
+                    if !callers.is_empty() {
+                        break;
+                    }
+                }
+                std::thread::sleep(Duration::from_millis(450));
+            }
+            if matches!(lang, "rust" | "go") {
+                assert!(
+                    callers.iter().any(|name| name.starts_with("call")),
+                    "{lang}: callers={callers:?}"
+                );
+            }
+            eprintln!("{lang}: call hierarchy callers {callers:?}");
         }
     }
 
