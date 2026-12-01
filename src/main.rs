@@ -2,6 +2,7 @@
 
 mod agent;
 mod chrome;
+mod commit;
 mod database;
 mod elasticsearch;
 mod execution;
@@ -294,6 +295,7 @@ struct App {
     tools: Vec<tools::Tool>,
     tool: Option<tools::Tool>,
     tool_rect: Option<egui::Rect>,
+    commit_view: Option<commit::View>,
     status: String,
     clients: HashMap<String, Client>,
     failed_servers: HashSet<String>,
@@ -393,6 +395,7 @@ impl App {
             tools: Vec::new(),
             tool: None,
             tool_rect: None,
+            commit_view: None,
             status: String::new(),
             clients: HashMap::new(),
             failed_servers: HashSet::new(),
@@ -1293,6 +1296,7 @@ impl eframe::App for App {
         self.proposal_window(ctx);
         self.trace_window(ctx);
         self.review_window(ctx);
+        self.commit_window(ctx);
         self.prune_tools();
         if self.tool.is_some() && self.tool_rect.is_none() {
             ctx.request_repaint();

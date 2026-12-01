@@ -217,21 +217,33 @@ pub fn log(root: &Path, limit: usize) -> Result<String, String> {
     run(command, &[]).map(|out| String::from_utf8_lossy(&out).into_owned())
 }
 
-pub fn show(root: &Path, hash: &str) -> Result<String, String> {
-    let mut command = git(root);
-    command
+pub fn show(root: &Path, hash: &str) -> Result<(String, String), String> {
+    let mut meta = git(root);
+    meta.args([
+        "show",
+        "-s",
+        "--no-color",
+        "--format=%H%x1f%P%x1f%an%x1f%ae%x1f%at%x1f%D%x1f%s%x1f%b",
+        "--end-of-options",
+    ])
+    .arg(hash);
+    let meta = run(meta, &[]).map(|out| String::from_utf8_lossy(&out).into_owned())?;
+    let mut patch = git(root);
+    patch
         .args([
             "show",
-            "--stat",
+            "--format=",
             "--patch",
+            "-M",
+            "--diff-merges=first-parent",
             "--no-color",
             "--no-ext-diff",
             "--no-textconv",
-            "--format=fuller",
             "--end-of-options",
         ])
         .arg(hash);
-    run(command, &[]).map(|out| String::from_utf8_lossy(&out).into_owned())
+    let patch = run(patch, &[]).map(|out| String::from_utf8_lossy(&out).into_owned())?;
+    Ok((meta, patch))
 }
 
 pub fn diff(root: &Path, change: &Change, place: Place) -> Result<String, String> {
@@ -270,11 +282,6 @@ impl Diff {
             .lines()
             .skip_while(|line| !line.starts_with("@@") && !line.starts_with("Binary"));
         Self::from_lines(Some(path), title, body)
-    }
-
-    fn commit(hash: &str, text: &str) -> Self {
-        let short = &hash[..hash.len().min(7)];
-        Self::from_lines(None, &format!("Commit {short}"), text.lines())
     }
 
     fn from_lines<'a>(
@@ -407,21 +414,6 @@ impl App {
             let result = diff(&root, &change, place)
                 .map(|text| Diff::new(change.path.clone(), title, &text));
             let _ = sender.send(result);
-            ctx.request_repaint();
-        });
-        self.git.diff_job = Some(receiver);
-    }
-
-    pub(super) fn show_commit(&mut self, hash: &str, ctx: &Context) {
-        let Some(workspace) = &self.workspace else {
-            return;
-        };
-        let root = workspace.root().to_path_buf();
-        let hash = hash.to_owned();
-        let (sender, receiver) = mpsc::channel();
-        let ctx = ctx.clone();
-        std::thread::spawn(move || {
-            let _ = sender.send(show(&root, &hash).map(|text| Diff::commit(&hash, &text)));
             ctx.request_repaint();
         });
         self.git.diff_job = Some(receiver);
@@ -946,9 +938,15 @@ mod tests {
         let commits = history::parse(&log(root, 10).unwrap());
         assert_eq!(commits.len(), 1);
         assert_eq!(commits[0].subject, "init");
-        let shown_commit = Diff::commit(&commits[0].hash, &show(root, &commits[0].hash).unwrap());
-        assert_eq!((shown_commit.added, shown_commit.removed), (1, 0));
-        assert!(shown_commit.title.starts_with("Commit "));
+        let (meta, patch) = show(root, &commits[0].hash).unwrap();
+        let shown_commit = crate::commit::Commit::parse(&meta, &patch).unwrap();
+        assert_eq!(shown_commit.subject, "init");
+        assert_eq!(shown_commit.files.len(), 1);
+        assert_eq!(shown_commit.files[0].status, 'A');
+        assert_eq!(
+            (shown_commit.files[0].added, shown_commit.files[0].removed),
+            (1, 0)
+        );
         assert_eq!((shown.added, shown.removed), (1, 1));
         assert!(shown.lines[0].starts_with("@@"));
 

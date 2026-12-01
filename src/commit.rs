@@ -1,0 +1,793 @@
+use super::*;
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Kind {
+    Hunk,
+    Context,
+    Added,
+    Removed,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Line {
+    pub kind: Kind,
+    pub old: Option<u32>,
+    pub new: Option<u32>,
+    pub text: String,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct FileDiff {
+    pub path: String,
+    pub old_path: Option<String>,
+    pub status: char,
+    pub binary: bool,
+    pub added: usize,
+    pub removed: usize,
+    pub lines: Vec<Line>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Commit {
+    pub hash: String,
+    pub parents: Vec<String>,
+    pub author: String,
+    pub email: String,
+    pub time: i64,
+    pub refs: Vec<String>,
+    pub subject: String,
+    pub body: String,
+    pub files: Vec<FileDiff>,
+}
+
+impl Commit {
+    pub fn parse(meta: &str, patch: &str) -> Result<Self, String> {
+        let fields: Vec<&str> = meta.trim_end_matches('\n').splitn(8, '\u{1f}').collect();
+        if fields.len() < 7 {
+            return Err("Nie udało się odczytać commita".into());
+        }
+        Ok(Self {
+            hash: fields[0].trim().to_owned(),
+            parents: fields[1].split_whitespace().map(str::to_owned).collect(),
+            author: fields[2].to_owned(),
+            email: fields[3].to_owned(),
+            time: fields[4].trim().parse().unwrap_or_default(),
+            refs: fields[5]
+                .split(", ")
+                .filter(|name| !name.trim().is_empty())
+                .map(|name| name.trim().to_owned())
+                .collect(),
+            subject: fields[6].to_owned(),
+            body: fields.get(7).map_or("", |body| body.trim()).to_owned(),
+            files: parse_patch(patch),
+        })
+    }
+
+    pub fn short(&self) -> &str {
+        &self.hash[..self.hash.len().min(7)]
+    }
+}
+
+fn strip(path: &str) -> Option<String> {
+    (path != "/dev/null").then(|| {
+        path.strip_prefix("a/")
+            .or_else(|| path.strip_prefix("b/"))
+            .unwrap_or(path)
+            .to_owned()
+    })
+}
+
+fn start(part: Option<&str>) -> u32 {
+    part.and_then(|part| part.get(1..)?.split(',').next()?.parse().ok())
+        .unwrap_or(1)
+}
+
+pub fn parse_patch(text: &str) -> Vec<FileDiff> {
+    let mut files: Vec<FileDiff> = Vec::new();
+    let (mut old, mut new) = (0u32, 0u32);
+    for line in text.lines() {
+        if let Some(rest) = line.strip_prefix("diff --git ") {
+            let path = rest
+                .rsplit_once(" b/")
+                .map_or(rest, |(_, path)| path)
+                .to_owned();
+            files.push(FileDiff {
+                path,
+                status: 'M',
+                ..FileDiff::default()
+            });
+            continue;
+        }
+        let Some(file) = files.last_mut() else {
+            continue;
+        };
+        if file.lines.is_empty() {
+            if line.starts_with("new file mode") {
+                file.status = 'A';
+            } else if line.starts_with("deleted file mode") {
+                file.status = 'D';
+            } else if let Some(from) = line.strip_prefix("rename from ") {
+                file.status = 'R';
+                file.old_path = Some(from.to_owned());
+            } else if let Some(to) = line.strip_prefix("rename to ") {
+                file.path = to.to_owned();
+            } else if line.starts_with("Binary files ") || line == "GIT binary patch" {
+                file.binary = true;
+            } else if let Some(path) = line.strip_prefix("+++ ") {
+                if let Some(path) = strip(path) {
+                    file.path = path;
+                }
+                continue;
+            } else if line.starts_with("--- ") || line.starts_with("index ") {
+                continue;
+            }
+        }
+        if let Some(header) = line.strip_prefix("@@ ") {
+            let mut parts = header.split_whitespace();
+            old = start(parts.next());
+            new = start(parts.next());
+            let context = header.split_once("@@").map_or("", |(_, rest)| rest).trim();
+            file.lines.push(Line {
+                kind: Kind::Hunk,
+                old: None,
+                new: None,
+                text: context.to_owned(),
+            });
+            continue;
+        }
+        if file.lines.is_empty() {
+            continue;
+        }
+        let (kind, rest) = match line.chars().next() {
+            Some('+') => (Kind::Added, &line[1..]),
+            Some('-') => (Kind::Removed, &line[1..]),
+            Some(' ') => (Kind::Context, &line[1..]),
+            Some('\\') => continue,
+            _ => (Kind::Context, line),
+        };
+        let (old_number, new_number) = match kind {
+            Kind::Added => {
+                file.added += 1;
+                new += 1;
+                (None, Some(new - 1))
+            }
+            Kind::Removed => {
+                file.removed += 1;
+                old += 1;
+                (Some(old - 1), None)
+            }
+            _ => {
+                old += 1;
+                new += 1;
+                (Some(old - 1), Some(new - 1))
+            }
+        };
+        file.lines.push(Line {
+            kind,
+            old: old_number,
+            new: new_number,
+            text: rest.replace('\t', "    "),
+        });
+    }
+    files
+}
+
+pub fn side_by_side(lines: &[Line]) -> Vec<(Option<&Line>, Option<&Line>)> {
+    let mut rows = Vec::new();
+    let mut index = 0;
+    while index < lines.len() {
+        let line = &lines[index];
+        match line.kind {
+            Kind::Hunk | Kind::Context => {
+                rows.push((Some(line), Some(line)));
+                index += 1;
+            }
+            Kind::Added => {
+                rows.push((None, Some(line)));
+                index += 1;
+            }
+            Kind::Removed => {
+                let removed: Vec<&Line> = lines[index..]
+                    .iter()
+                    .take_while(|line| line.kind == Kind::Removed)
+                    .collect();
+                index += removed.len();
+                let added: Vec<&Line> = lines[index..]
+                    .iter()
+                    .take_while(|line| line.kind == Kind::Added)
+                    .collect();
+                index += added.len();
+                for row in 0..removed.len().max(added.len()) {
+                    rows.push((removed.get(row).copied(), added.get(row).copied()));
+                }
+            }
+        }
+    }
+    rows
+}
+
+pub struct View {
+    pub commit: Option<Result<Commit, String>>,
+    selected: usize,
+    split: bool,
+    job: Option<Receiver<Result<Commit, String>>>,
+}
+
+fn initials(name: &str) -> String {
+    name.split_whitespace()
+        .filter_map(|word| word.chars().next())
+        .take(2)
+        .collect::<String>()
+        .to_uppercase()
+}
+
+fn status_label(status: char) -> (&'static str, Color32) {
+    match status {
+        'A' => ("Dodany", pal().green),
+        'D' => ("Usunięty", pal().error),
+        'R' => ("Przemianowany", pal().blue),
+        _ => ("Zmieniony", pal().amber),
+    }
+}
+
+fn tint(color: Color32, alpha: u8) -> Color32 {
+    Color32::from_rgba_unmultiplied(color.r(), color.g(), color.b(), alpha)
+}
+
+fn date(seconds: i64) -> String {
+    let days = seconds.div_euclid(86_400);
+    let (hour, minute) = (
+        seconds.rem_euclid(86_400) / 3600,
+        seconds.rem_euclid(3600) / 60,
+    );
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = yoe + era * 400 + i64::from(month <= 2);
+    format!("{day:02}.{month:02}.{year} {hour:02}:{minute:02} UTC")
+}
+
+enum Click {
+    Copy(String),
+    Parent(String),
+    Select(usize),
+    Split(bool),
+    Open(String, u32),
+}
+
+impl App {
+    pub(super) fn show_commit(&mut self, hash: &str, ctx: &Context) {
+        let Some(root) = self.workspace.as_ref().map(|w| w.root().to_path_buf()) else {
+            return;
+        };
+        let (tx, rx) = mpsc::channel();
+        let ctx_clone = ctx.clone();
+        let owned = hash.to_owned();
+        std::thread::spawn(move || {
+            let result =
+                git::show(&root, &owned).and_then(|(meta, patch)| Commit::parse(&meta, &patch));
+            let _ = tx.send(result);
+            ctx_clone.request_repaint();
+        });
+        let split = self.commit_view.as_ref().is_some_and(|view| view.split);
+        self.commit_view = Some(View {
+            commit: None,
+            selected: 0,
+            split,
+            job: Some(rx),
+        });
+        self.show_tool(tools::Tool::Commit);
+    }
+
+    pub(super) fn commit_window(&mut self, ctx: &Context) {
+        if let Some(view) = &mut self.commit_view {
+            if let Some(result) = view.job.as_ref().and_then(|rx| rx.try_recv().ok()) {
+                view.job = None;
+                view.commit = Some(result);
+            }
+        }
+        let Some(window) = self.tool_window(tools::Tool::Commit) else {
+            return;
+        };
+        let Some(view) = &self.commit_view else {
+            return;
+        };
+        let mut clicks = Vec::new();
+        window.show(ctx, |ui| match &view.commit {
+            None => {
+                ui.spinner();
+            }
+            Some(Err(error)) => {
+                ui.label(RichText::new(error).color(pal().error));
+            }
+            Some(Ok(commit)) => {
+                commit_header(ui, commit, &mut clicks);
+                ui.add_space(10.0);
+                let height = ui.available_height();
+                ui.horizontal_top(|ui| {
+                    ui.allocate_ui_with_layout(
+                        egui::vec2(270.0, height),
+                        egui::Layout::top_down(egui::Align::Min),
+                        |ui| file_list(ui, commit, view.selected, &mut clicks),
+                    );
+                    ui.separator();
+                    ui.vertical(|ui| {
+                        if let Some(file) = commit.files.get(view.selected) {
+                            file_diff(ui, file, view.split, &mut clicks);
+                        } else {
+                            ui.label(
+                                RichText::new("Commit nie zmienia plików.").color(pal().muted),
+                            );
+                        }
+                    });
+                });
+            }
+        });
+        for click in clicks {
+            match click {
+                Click::Copy(hash) => {
+                    ctx.copy_text(hash);
+                    self.status = "Skopiowano hash commita".into();
+                }
+                Click::Parent(hash) => self.show_commit(&hash, ctx),
+                Click::Select(index) => {
+                    if let Some(view) = &mut self.commit_view {
+                        view.selected = index;
+                    }
+                }
+                Click::Split(split) => {
+                    if let Some(view) = &mut self.commit_view {
+                        view.split = split;
+                    }
+                }
+                Click::Open(path, line) => self.open_at(
+                    Path::new(&path),
+                    language::Position {
+                        line: line.saturating_sub(1) as usize,
+                        character: 0,
+                    },
+                ),
+            }
+        }
+    }
+}
+
+fn commit_header(ui: &mut Ui, commit: &Commit, clicks: &mut Vec<Click>) {
+    ui.label(
+        RichText::new(&commit.subject)
+            .size(19.0)
+            .strong()
+            .color(pal().ink),
+    );
+    if !commit.body.is_empty() {
+        ui.add_space(4.0);
+        ui.add(egui::Label::new(RichText::new(&commit.body).color(pal().muted)).wrap());
+    }
+    ui.add_space(10.0);
+    ui.horizontal(|ui| {
+        let (rect, _) = ui.allocate_exact_size(egui::vec2(28.0, 28.0), egui::Sense::hover());
+        ui.painter()
+            .circle_filled(rect.center(), 14.0, pal().active);
+        ui.painter().text(
+            rect.center(),
+            egui::Align2::CENTER_CENTER,
+            initials(&commit.author),
+            FontId::proportional(11.5),
+            pal().accent,
+        );
+        ui.vertical(|ui| {
+            ui.spacing_mut().item_spacing.y = 0.0;
+            ui.label(RichText::new(&commit.author).strong().color(pal().ink));
+            ui.label(
+                RichText::new(format!(
+                    "{} · {}",
+                    history::ago(commit.time, shelves::now() as i64),
+                    date(commit.time)
+                ))
+                .size(11.5)
+                .color(pal().muted),
+            )
+            .on_hover_text(&commit.email);
+        });
+        ui.add_space(16.0);
+        if ui
+            .add(egui::Button::new(
+                RichText::new(commit.short())
+                    .monospace()
+                    .color(pal().accent),
+            ))
+            .on_hover_text("Kopiuj pełny hash")
+            .clicked()
+        {
+            clicks.push(Click::Copy(commit.hash.clone()));
+        }
+        for parent in &commit.parents {
+            if ui
+                .add(egui::Button::new(
+                    RichText::new(format!("← {}", &parent[..parent.len().min(7)])).monospace(),
+                ))
+                .on_hover_text("Pokaż commit nadrzędny")
+                .clicked()
+            {
+                clicks.push(Click::Parent(parent.clone()));
+            }
+        }
+        for name in &commit.refs {
+            ui.label(RichText::new(name).size(11.5).color(pal().green));
+        }
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            let (added, removed) = commit
+                .files
+                .iter()
+                .fold((0, 0), |(a, r), file| (a + file.added, r + file.removed));
+            ui.label(RichText::new(format!("−{removed}")).color(pal().error));
+            ui.label(RichText::new(format!("+{added}")).color(pal().green));
+            ui.label(RichText::new(format!("{} plików ·", commit.files.len())).color(pal().muted));
+        });
+    });
+}
+
+fn change_bar(ui: &mut Ui, added: usize, removed: usize) {
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(40.0, 6.0), egui::Sense::hover());
+    let total = (added + removed).max(1) as f32;
+    let split = rect.left() + rect.width() * added as f32 / total;
+    ui.painter().rect_filled(rect, 3.0, pal().soft_line);
+    if added + removed > 0 {
+        ui.painter().rect_filled(
+            egui::Rect::from_min_max(rect.min, egui::pos2(split, rect.bottom())),
+            3.0,
+            pal().green,
+        );
+        ui.painter().rect_filled(
+            egui::Rect::from_min_max(egui::pos2(split, rect.top()), rect.max),
+            3.0,
+            pal().error,
+        );
+    }
+}
+
+fn file_list(ui: &mut Ui, commit: &Commit, selected: usize, clicks: &mut Vec<Click>) {
+    egui::ScrollArea::vertical()
+        .id_salt("commit-files")
+        .auto_shrink([false, false])
+        .show(ui, |ui| {
+            for (index, file) in commit.files.iter().enumerate() {
+                let (label, color) = status_label(file.status);
+                let (name, dir) = file
+                    .path
+                    .rsplit_once('/')
+                    .map_or((file.path.as_str(), ""), |(dir, name)| (name, dir));
+                let response = Frame::new()
+                    .fill(if index == selected {
+                        pal().active
+                    } else {
+                        Color32::TRANSPARENT
+                    })
+                    .corner_radius(7.0)
+                    .inner_margin(egui::Margin::symmetric(8, 6))
+                    .show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        ui.horizontal(|ui| {
+                            ui.label(RichText::new(&label[..1]).monospace().strong().color(color))
+                                .on_hover_text(label);
+                            ui.label(RichText::new(name).color(pal().ink));
+                            ui.with_layout(
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| {
+                                    change_bar(ui, file.added, file.removed);
+                                },
+                            );
+                        });
+                        ui.horizontal(|ui| {
+                            ui.add_space(16.0);
+                            if !dir.is_empty() {
+                                ui.label(RichText::new(dir).size(11.0).color(pal().muted));
+                            }
+                            ui.with_layout(
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| {
+                                    ui.label(
+                                        RichText::new(format!("−{}", file.removed))
+                                            .size(11.0)
+                                            .color(pal().error),
+                                    );
+                                    ui.label(
+                                        RichText::new(format!("+{}", file.added))
+                                            .size(11.0)
+                                            .color(pal().green),
+                                    );
+                                },
+                            );
+                        });
+                    })
+                    .response
+                    .interact(egui::Sense::click());
+                if response.clicked() {
+                    clicks.push(Click::Select(index));
+                }
+            }
+        });
+}
+
+fn file_diff(ui: &mut Ui, file: &FileDiff, split: bool, clicks: &mut Vec<Click>) {
+    ui.horizontal(|ui| {
+        let title = match &file.old_path {
+            Some(old) => format!("{old} → {}", file.path),
+            None => file.path.clone(),
+        };
+        ui.label(RichText::new(title).monospace().strong().color(pal().ink));
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            if file.status != 'D' {
+                let first = file
+                    .lines
+                    .iter()
+                    .find(|line| line.kind == Kind::Added)
+                    .or_else(|| file.lines.iter().find(|line| line.new.is_some()))
+                    .and_then(|line| line.new)
+                    .unwrap_or(1);
+                if ui.button("Otwórz plik").clicked() {
+                    clicks.push(Click::Open(file.path.clone(), first));
+                }
+            }
+            if ui.selectable_label(split, "Obok siebie").clicked() {
+                clicks.push(Click::Split(true));
+            }
+            if ui.selectable_label(!split, "Jednolity").clicked() {
+                clicks.push(Click::Split(false));
+            }
+        });
+    });
+    ui.add_space(6.0);
+    if file.binary {
+        ui.label(RichText::new("Plik binarny").color(pal().muted));
+        return;
+    }
+    if file.lines.is_empty() {
+        ui.label(
+            RichText::new("Bez zmian w treści (np. tylko zmiana nazwy lub uprawnień)")
+                .color(pal().muted),
+        );
+        return;
+    }
+    let font = FontId::monospace(12.5);
+    let row = ui.fonts(|fonts| fonts.row_height(&font)) + 5.0;
+    let char_width = ui.fonts(|fonts| fonts.glyph_width(&font, 'M'));
+    let longest = file
+        .lines
+        .iter()
+        .map(|line| line.text.chars().count())
+        .max()
+        .unwrap_or(0) as f32;
+    Frame::new()
+        .fill(pal().terminal)
+        .corner_radius(8.0)
+        .stroke(Stroke::new(1.0_f32, pal().soft_line))
+        .show(ui, |ui| {
+            if split {
+                let pairs = side_by_side(&file.lines);
+                let half = (ui.available_width() / 2.0).max(300.0);
+                egui::ScrollArea::vertical()
+                    .id_salt(("commit-split", &file.path))
+                    .auto_shrink([false, false])
+                    .show_rows(ui, row, pairs.len(), |ui, range| {
+                        ui.spacing_mut().item_spacing = egui::vec2(0.0, 0.0);
+                        for (left, right) in &pairs[range] {
+                            ui.horizontal(|ui| {
+                                if let Some(hunk) = left.filter(|line| line.kind == Kind::Hunk) {
+                                    hunk_row(ui, hunk, half * 2.0, row, &font);
+                                    return;
+                                }
+                                half_row(ui, *left, true, half, row, &font);
+                                half_row(ui, *right, false, half, row, &font);
+                            });
+                        }
+                    });
+            } else {
+                let width = (88.0 + 18.0 + longest * char_width + 24.0).max(ui.available_width());
+                egui::ScrollArea::both()
+                    .id_salt(("commit-unified", &file.path))
+                    .auto_shrink([false, false])
+                    .show_rows(ui, row, file.lines.len(), |ui, range| {
+                        ui.spacing_mut().item_spacing = egui::vec2(0.0, 0.0);
+                        for line in &file.lines[range] {
+                            if line.kind == Kind::Hunk {
+                                hunk_row(ui, line, width, row, &font);
+                            } else {
+                                unified_row(ui, line, width, row, &font);
+                            }
+                        }
+                    });
+            }
+        });
+}
+
+fn colors(kind: Kind) -> (Color32, Color32, &'static str) {
+    match kind {
+        Kind::Added => (tint(pal().green, 34), pal().green, "+"),
+        Kind::Removed => (tint(pal().error, 34), pal().error, "−"),
+        _ => (Color32::TRANSPARENT, pal().muted, " "),
+    }
+}
+
+fn hunk_row(ui: &mut Ui, line: &Line, width: f32, row: f32, font: &FontId) {
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(width, row), egui::Sense::hover());
+    ui.painter().rect_filled(rect, 0.0, tint(pal().accent, 22));
+    let text = if line.text.is_empty() {
+        "⋯".to_owned()
+    } else {
+        format!("⋯  {}", line.text)
+    };
+    ui.painter().text(
+        egui::pos2(rect.left() + 14.0, rect.center().y),
+        egui::Align2::LEFT_CENTER,
+        text,
+        font.clone(),
+        pal().accent,
+    );
+}
+
+fn number(ui: &Ui, x: f32, y: f32, value: Option<u32>, font: &FontId) {
+    if let Some(value) = value {
+        ui.painter().text(
+            egui::pos2(x, y),
+            egui::Align2::RIGHT_CENTER,
+            value,
+            font.clone(),
+            pal().comment,
+        );
+    }
+}
+
+fn unified_row(ui: &mut Ui, line: &Line, width: f32, row: f32, font: &FontId) {
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(width, row), egui::Sense::hover());
+    let (background, sign_color, sign) = colors(line.kind);
+    ui.painter().rect_filled(rect, 0.0, background);
+    let y = rect.center().y;
+    number(ui, rect.left() + 40.0, y, line.old, font);
+    number(ui, rect.left() + 84.0, y, line.new, font);
+    ui.painter().text(
+        egui::pos2(rect.left() + 96.0, y),
+        egui::Align2::LEFT_CENTER,
+        sign,
+        font.clone(),
+        sign_color,
+    );
+    ui.painter().text(
+        egui::pos2(rect.left() + 112.0, y),
+        egui::Align2::LEFT_CENTER,
+        &line.text,
+        font.clone(),
+        pal().ink,
+    );
+}
+
+fn half_row(ui: &mut Ui, line: Option<&Line>, left: bool, width: f32, row: f32, font: &FontId) {
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(width, row), egui::Sense::hover());
+    let Some(line) = line else {
+        ui.painter()
+            .rect_filled(rect, 0.0, tint(pal().soft_line, 90));
+        return;
+    };
+    let (background, _, _) = colors(line.kind);
+    ui.painter().rect_filled(rect, 0.0, background);
+    let y = rect.center().y;
+    number(
+        ui,
+        rect.left() + 40.0,
+        y,
+        if left { line.old } else { line.new },
+        font,
+    );
+    let clip = egui::Rect::from_min_max(egui::pos2(rect.left() + 50.0, rect.top()), rect.max);
+    ui.painter().with_clip_rect(clip).text(
+        egui::pos2(rect.left() + 54.0, y),
+        egui::Align2::LEFT_CENTER,
+        &line.text,
+        font.clone(),
+        pal().ink,
+    );
+    if left {
+        ui.painter().vline(
+            rect.right(),
+            rect.y_range(),
+            Stroke::new(1.0_f32, pal().soft_line),
+        );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const PATCH: &str = "diff --git a/src/a.rs b/src/a.rs
+index 1..2 100644
+--- a/src/a.rs
++++ b/src/a.rs
+@@ -10,4 +10,5 @@ fn run() {
+ keep
+-old
+-gone
++new
++more
++extra
+\\ No newline at end of file
+diff --git a/new.txt b/new.txt
+new file mode 100644
+--- /dev/null
++++ b/new.txt
+@@ -0,0 +1 @@
++hello
+diff --git a/old name.rs b/new name.rs
+similarity index 100%
+rename from old name.rs
+rename to new name.rs
+diff --git a/logo.png b/logo.png
+deleted file mode 100644
+Binary files a/logo.png and /dev/null differ
+";
+
+    #[test]
+    fn patch_splits_into_files_with_numbers() {
+        let files = parse_patch(PATCH);
+        assert_eq!(files.len(), 4);
+        let a = &files[0];
+        assert_eq!(
+            (a.path.as_str(), a.status, a.added, a.removed),
+            ("src/a.rs", 'M', 3, 2)
+        );
+        assert_eq!(a.lines[0].kind, Kind::Hunk);
+        assert_eq!(a.lines[0].text, "fn run() {");
+        assert_eq!((a.lines[1].old, a.lines[1].new), (Some(10), Some(10)));
+        assert_eq!(a.lines[2].old, Some(11));
+        assert_eq!(a.lines[4].new, Some(11));
+        assert_eq!(a.lines[6].new, Some(13));
+        assert_eq!(a.lines.len(), 7);
+        assert_eq!(
+            (files[1].status, files[1].path.as_str(), files[1].added),
+            ('A', "new.txt", 1)
+        );
+        assert_eq!(files[2].status, 'R');
+        assert_eq!(files[2].path, "new name.rs");
+        assert_eq!(files[2].old_path.as_deref(), Some("old name.rs"));
+        assert!(files[3].binary);
+        assert_eq!(files[3].status, 'D');
+    }
+
+    #[test]
+    fn side_by_side_pairs_removed_with_added() {
+        let files = parse_patch(PATCH);
+        let rows = side_by_side(&files[0].lines);
+        let texts: Vec<_> = rows
+            .iter()
+            .map(|(l, r)| (l.map(|l| l.text.as_str()), r.map(|r| r.text.as_str())))
+            .collect();
+        assert_eq!(
+            texts,
+            [
+                (Some("fn run() {"), Some("fn run() {")),
+                (Some("keep"), Some("keep")),
+                (Some("old"), Some("new")),
+                (Some("gone"), Some("more")),
+                (None, Some("extra")),
+            ]
+        );
+    }
+
+    #[test]
+    fn metadata_parses_refs_parents_and_body() {
+        let meta = "abcdef1234\u{1f}p1 p2\u{1f}Ada Lovelace\u{1f}ada@example.com\u{1f}1796168400\u{1f}HEAD -> main, tag: v1\u{1f}Subject\u{1f}Body line\n\n";
+        let commit = Commit::parse(meta, "").unwrap();
+        assert_eq!(commit.short(), "abcdef1");
+        assert_eq!(commit.parents, ["p1", "p2"]);
+        assert_eq!(commit.refs, ["HEAD -> main", "tag: v1"]);
+        assert_eq!(commit.body, "Body line");
+        assert_eq!(initials(&commit.author), "AL");
+        assert_eq!(date(commit.time), "01.12.2026 23:40 UTC");
+        assert!(Commit::parse("broken", "").is_err());
+    }
+}

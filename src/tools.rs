@@ -7,6 +7,7 @@ pub enum Tool {
     Review,
     Trace,
     Proposal,
+    Commit,
 }
 
 impl Tool {
@@ -17,6 +18,7 @@ impl Tool {
             Self::Review => "Przegląd",
             Self::Trace => "Ślad",
             Self::Proposal => "Propozycja",
+            Self::Commit => "Commit",
         }
     }
 }
@@ -36,6 +38,7 @@ impl App {
             Tool::Review => self.reviews.review.is_some(),
             Tool::Trace => self.trace.open,
             Tool::Proposal => self.proposal_open && self.proposal.is_some(),
+            Tool::Commit => self.commit_view.is_some(),
         }
     }
 
@@ -59,6 +62,7 @@ impl App {
             Tool::Review => self.reviews.review = None,
             Tool::Trace => self.trace.open = false,
             Tool::Proposal => self.proposal_open = false,
+            Tool::Commit => self.commit_view = None,
         }
         self.prune_tools();
     }
