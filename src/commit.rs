@@ -207,10 +207,20 @@ pub fn side_by_side(lines: &[Line]) -> Vec<(Option<&Line>, Option<&Line>)> {
 }
 
 pub struct View {
+    pub hash: String,
     pub commit: Option<Result<Commit, String>>,
     selected: usize,
     split: bool,
     job: Option<Receiver<Result<Commit, String>>>,
+}
+
+fn files_label(count: usize) -> String {
+    let word = match (count % 10, count % 100) {
+        _ if count == 1 => "plik",
+        (2..=4, tens) if !(12..=14).contains(&tens) => "pliki",
+        _ => "plików",
+    };
+    format!("{count} {word}")
 }
 
 fn initials(name: &str) -> String {
@@ -276,6 +286,7 @@ impl App {
         });
         let split = self.commit_view.as_ref().is_some_and(|view| view.split);
         self.commit_view = Some(View {
+            hash: hash.to_owned(),
             commit: None,
             selected: 0,
             split,
@@ -427,7 +438,9 @@ fn commit_header(ui: &mut Ui, commit: &Commit, clicks: &mut Vec<Click>) {
                 .fold((0, 0), |(a, r), file| (a + file.added, r + file.removed));
             ui.label(RichText::new(format!("−{removed}")).color(pal().error));
             ui.label(RichText::new(format!("+{added}")).color(pal().green));
-            ui.label(RichText::new(format!("{} plików ·", commit.files.len())).color(pal().muted));
+            ui.label(
+                RichText::new(format!("{} ·", files_label(commit.files.len()))).color(pal().muted),
+            );
         });
     });
 }
@@ -473,8 +486,13 @@ fn file_list(ui: &mut Ui, commit: &Commit, selected: usize, clicks: &mut Vec<Cli
                     .show(ui, |ui| {
                         ui.set_width(ui.available_width());
                         ui.horizontal(|ui| {
-                            ui.label(RichText::new(&label[..1]).monospace().strong().color(color))
-                                .on_hover_text(label);
+                            ui.label(
+                                RichText::new(file.status.to_string())
+                                    .monospace()
+                                    .strong()
+                                    .color(color),
+                            )
+                            .on_hover_text(label);
                             ui.label(RichText::new(name).color(pal().ink));
                             ui.with_layout(
                                 egui::Layout::right_to_left(egui::Align::Center),
@@ -787,6 +805,11 @@ Binary files a/logo.png and /dev/null differ
         assert_eq!(commit.refs, ["HEAD -> main", "tag: v1"]);
         assert_eq!(commit.body, "Body line");
         assert_eq!(initials(&commit.author), "AL");
+        assert_eq!(files_label(1), "1 plik");
+        assert_eq!(files_label(3), "3 pliki");
+        assert_eq!(files_label(12), "12 plików");
+        assert_eq!(files_label(22), "22 pliki");
+        assert_eq!(files_label(5), "5 plików");
         assert_eq!(date(commit.time), "01.12.2026 23:40 UTC");
         assert!(Commit::parse("broken", "").is_err());
     }

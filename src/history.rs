@@ -232,6 +232,11 @@ fn reference_label(name: &str) -> (String, Color32) {
 
 impl App {
     pub(super) fn history_view(&mut self, ui: &mut Ui, ctx: &Context) {
+        let selected = self
+            .commit_view
+            .as_ref()
+            .filter(|_| self.tools.contains(&tools::Tool::Commit))
+            .map(|view| view.hash.clone());
         let mut refresh = false;
         ui.horizontal(|ui| {
             let count = self.git.history.len();
@@ -289,7 +294,15 @@ impl App {
                         egui::vec2(ui.available_width(), ROW),
                         egui::Sense::click(),
                     );
-                    if response.hovered() {
+                    let shown = selected.as_deref() == Some(row.commit.hash.as_str());
+                    if shown {
+                        ui.painter().rect_filled(rect, 4.0, pal().active);
+                        ui.painter().rect_filled(
+                            egui::Rect::from_min_size(rect.min, egui::vec2(3.0, rect.height())),
+                            1.5,
+                            pal().accent,
+                        );
+                    } else if response.hovered() {
                         ui.painter().rect_filled(rect, 4.0, pal().card);
                     }
                     paint_graph(ui, rect, row);
