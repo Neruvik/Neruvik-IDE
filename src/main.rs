@@ -159,7 +159,6 @@ struct Document {
     changes: u64,
     cursor: usize,
     highlight: Option<ui::Highlight>,
-    /// The file on disk uses CRLF; the editor keeps `\n` and converts back on save.
     crlf: bool,
 }
 
@@ -168,10 +167,8 @@ impl Document {
         self.text != self.saved
     }
 
-    /// The bytes this text would have on disk, with the file's own line endings.
     fn on_disk(&self, text: &str) -> String {
         if self.crlf {
-            // Pasted text may already contain CRLF; normalize first to avoid `\r\r\n`.
             text.replace("\r\n", "\n").replace('\n', "\r\n")
         } else {
             text.to_owned()
@@ -179,8 +176,6 @@ impl Document {
     }
 }
 
-/// Read a text file for editing. A file that uses CRLF throughout is normalized to `\n`;
-/// files with mixed line endings are kept as they are, so saving never rewrites untouched lines.
 fn read_text(path: &Path) -> io::Result<(String, bool)> {
     let text = fs::read_to_string(path)?;
     let crlf = text.contains("\r\n") && text.matches('\n').count() == text.matches("\r\n").count();
