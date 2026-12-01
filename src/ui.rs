@@ -2978,14 +2978,21 @@ fn status_text(ui: &mut Ui, text: &str) {
         egui::vec2(galley.size().x + 12.0, 22.0),
         egui::Sense::hover(),
     );
-    let y = rect.center().y - galley.size().y / 2.0;
+    let y = rect.center().y - galley.size().y / 2.0 - STATUS_TEXT_LIFT;
     ui.painter()
         .galley(egui::pos2(rect.left() + 6.0, y), galley, pal().muted);
 }
 
 fn status_separator(ui: &mut Ui) {
-    ui.add(egui::Separator::default().vertical().spacing(10.0));
+    ui.add(
+        egui::Separator::default()
+            .vertical()
+            .spacing(10.0)
+            .shrink(8.0),
+    );
 }
+
+const STATUS_TEXT_LIFT: f32 = 1.0;
 
 fn status_item(
     ui: &mut Ui,
@@ -3016,7 +3023,7 @@ fn status_item(
             pal().muted,
         );
     }
-    let y = rect.center().y - galley.size().y / 2.0;
+    let y = rect.center().y - galley.size().y / 2.0 - STATUS_TEXT_LIFT;
     ui.painter()
         .galley(egui::pos2(rect.left() + inset, y), galley, pal().muted);
     response
@@ -3051,7 +3058,7 @@ fn problem_counts(
     let mut x = rect.left() + 6.0;
     paint_icon(ui, atlas, 6, egui::pos2(x + 6.5, y), 13.0, error_color);
     x += 16.0;
-    let text_y = y - errors.size().y / 2.0;
+    let text_y = y - errors.size().y / 2.0 - STATUS_TEXT_LIFT;
     let error_width = errors.size().x;
     ui.painter()
         .galley(egui::pos2(x, text_y), errors, error_color);
