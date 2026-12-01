@@ -1291,6 +1291,7 @@ impl eframe::App for App {
             ctx.request_repaint();
         }
         self.diff_window(ctx);
+        self.discard_window(ctx);
         self.agent_windows(ctx);
         self.poll_git(ctx);
         chrome::resize_edges(ctx);

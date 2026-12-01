@@ -167,6 +167,21 @@ pub fn stage(root: &Path, change: &Change) -> Result<(), String> {
     run(command, &[]).map(drop)
 }
 
+pub fn stage_all(root: &Path) -> Result<(), String> {
+    let mut command = git(root);
+    command.args(["add", "-A", "--", "."]);
+    run(command, &[]).map(drop)
+}
+
+pub fn discard(root: &Path, change: &Change) -> Result<(), String> {
+    if matches!(change.mark, 'U' | '!') {
+        return Err("Nieśledzonych plików i konfliktów Kern nie odrzuca. Zrób to ręcznie.".into());
+    }
+    let mut command = git(root);
+    command.args(["checkout", "-q", "--"]).arg(&change.path);
+    run(command, &[]).map(drop)
+}
+
 pub fn unstage(root: &Path, change: &Change) -> Result<(), String> {
     let mut command = git(root);
     if has_head(root) {
@@ -286,6 +301,8 @@ impl Diff {
 
 enum Action {
     Refresh,
+    StageAll,
+    Discard(Change),
     Stage(Change),
     Unstage(Change),
     Commit(String),
@@ -311,6 +328,8 @@ pub struct Panel {
     diff_job: Option<Receiver<Result<Diff, String>>>,
     pub wanted: bool,
     focused: bool,
+    confirm: Option<Change>,
+    reload: Vec<PathBuf>,
 }
 
 impl Panel {
@@ -350,6 +369,8 @@ impl App {
         std::thread::spawn(move || {
             let (outcome, committed) = match &action {
                 Action::Refresh => (Ok(()), false),
+                Action::StageAll => (stage_all(&root), false),
+                Action::Discard(change) => (discard(&root, change), false),
                 Action::Stage(change) => (stage(&root, change), false),
                 Action::Unstage(change) => (unstage(&root, change), false),
                 Action::Commit(message) => {
@@ -453,6 +474,23 @@ impl App {
                 self.git.message.clear();
                 self.status = "Zapisano commit".into();
             }
+            if let Some(root) = self.workspace.as_ref().map(|w| w.root().to_path_buf()) {
+                for path in std::mem::take(&mut self.git.reload) {
+                    if let Some(tab) = self
+                        .tabs
+                        .iter_mut()
+                        .find(|tab| tab.relative == path && !tab.dirty())
+                    {
+                        if let Ok((text, crlf)) = read_text(&root.join(&path)) {
+                            tab.text.clone_from(&text);
+                            tab.saved = text;
+                            tab.crlf = crlf;
+                            tab.changes += 1;
+                            tab.highlight = None;
+                        }
+                    }
+                }
+            }
         }
         if self.git.job.is_none() && std::mem::take(&mut self.git.wanted) {
             self.run_git(Action::Refresh, ctx);
@@ -512,6 +550,7 @@ impl App {
         });
         let busy = self.git.busy();
         let mut action = None;
+        let mut confirm = None;
         let mut open = None;
         egui::ScrollArea::vertical()
             .id_salt("git-changes")
@@ -533,7 +572,21 @@ impl App {
                     ),
                 ] {
                     ui.add_space(10.0);
-                    caption(ui, &format!("{title} · {}", changes.len()));
+                    ui.horizontal(|ui| {
+                        caption(ui, &format!("{title} · {}", changes.len()));
+                        if place == Place::Work
+                            && !changes.is_empty()
+                            && ui
+                                .add_enabled(
+                                    !busy,
+                                    egui::Button::new(RichText::new("Dodaj wszystko").size(11.5))
+                                        .frame(false),
+                                )
+                                .clicked()
+                        {
+                            action = Some(Action::StageAll);
+                        }
+                    });
                     if changes.is_empty() {
                         ui.label(RichText::new(empty).color(pal().muted).size(12.0));
                     }
@@ -541,6 +594,14 @@ impl App {
                         let (row, toggle) = change_row(ui, self.icon_atlas.as_ref(), change, place);
                         if row.clicked() {
                             open = Some((change.clone(), place));
+                        }
+                        if place == Place::Work && !matches!(change.mark, 'U' | '!') {
+                            row.context_menu(|ui| {
+                                if ui.button("Odrzuć zmiany…").clicked() {
+                                    confirm = Some(change.clone());
+                                    ui.close_menu();
+                                }
+                            });
                         }
                         if toggle.clicked() && !busy {
                             action = Some(if place == Place::Work {
@@ -552,6 +613,9 @@ impl App {
                     }
                 }
             });
+        if confirm.is_some() {
+            self.git.confirm = confirm;
+        }
         ui.add_space(10.0);
         let can_commit = !status.staged.is_empty() && !busy;
         let input = ui.add(
@@ -600,6 +664,40 @@ impl App {
         }
         if let Some((change, place)) = open {
             self.open_diff(&change, place, ctx);
+        }
+    }
+
+    pub(super) fn discard_window(&mut self, ctx: &Context) {
+        let Some(change) = self.git.confirm.clone() else {
+            return;
+        };
+        let mut decision = None;
+        egui::Window::new("Odrzucić zmiany?")
+            .collapsible(false)
+            .resizable(false)
+            .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+            .show(ctx, |ui| {
+                ui.label(format!(
+                    "Zmiany w {} wrócą do stanu z indeksu (ostatnio dodanego lub z commita). Tej operacji nie można cofnąć.",
+                    change.path.display()
+                ));
+                ui.horizontal(|ui| {
+                    if ui.button(RichText::new("Odrzuć zmiany").color(pal().error)).clicked() {
+                        decision = Some(true);
+                    }
+                    if ui.button("Anuluj").clicked() {
+                        decision = Some(false);
+                    }
+                });
+            });
+        match decision {
+            Some(true) => {
+                self.git.confirm = None;
+                self.git.reload.push(change.path.clone());
+                self.run_git(Action::Discard(change), ctx);
+            }
+            Some(false) => self.git.confirm = None,
+            None => {}
         }
     }
 
@@ -783,6 +881,40 @@ mod tests {
             ])
             .args(args);
         run(command, &[]).unwrap();
+    }
+
+    #[test]
+    fn stage_all_and_discard_use_the_real_repository() -> io::Result<()> {
+        let temp = tempfile::tempdir()?;
+        let root = temp.path();
+        git_in(root, &["init", "-q"]);
+        git_in(root, &["config", "user.email", "kern@example.com"]);
+        git_in(root, &["config", "user.name", "Kern"]);
+        fs::write(root.join("a.rs"), "one\n")?;
+        git_in(root, &["add", "a.rs"]);
+        git_in(root, &["commit", "-q", "-m", "init"]);
+        fs::write(root.join("a.rs"), "two\n")?;
+        fs::write(root.join("new.rs"), "x\n")?;
+        let status = status(root).unwrap().unwrap();
+        let untracked = status
+            .work
+            .iter()
+            .find(|c| c.path == Path::new("new.rs"))
+            .unwrap();
+        assert!(discard(root, untracked).is_err());
+        let modified = status
+            .work
+            .iter()
+            .find(|c| c.path == Path::new("a.rs"))
+            .unwrap();
+        discard(root, modified).unwrap();
+        assert_eq!(fs::read_to_string(root.join("a.rs"))?, "one\n");
+        stage_all(root).unwrap();
+        let status = super::status(root).unwrap().unwrap();
+        assert!(status.work.is_empty());
+        assert_eq!(status.staged.len(), 1);
+        assert!(root.join("new.rs").exists());
+        Ok(())
     }
 
     #[test]
