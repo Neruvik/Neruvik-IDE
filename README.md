@@ -58,7 +58,11 @@ W panelu **Elastic** ustaw adres klastra osobno dla każdego środowiska wybrane
 
 Przyciski w panelu otwierają przykładowe pliki `.es` w `.kern/elasticsearch/`. Można też otworzyć własny plik `.es` z projektu. Pierwszy niepusty wiersz to metoda i ścieżka, np. `GET /produkty/_mapping` albo `POST /produkty/_search`; kolejne wiersze stanowią treść żądania. Obsługiwane są metody GET, POST, PUT, DELETE i HEAD, jedno żądanie na plik. **Wykonaj** lub Cmd/Ctrl+Enter wysyła również niezapisane zmiany. Odpowiedź i kod HTTP pojawiają się w panelu **Wynik ES**. Żądania mają limit 30 sekund, odpowiedzi 2 MiB i nie podążają za przekierowaniami.
 
-Makieta Sites zawiera także przykładowe widoki PR/MR oraz klientów SQL i HTTP. Te narzędzia wykraczają poza zakres edytora opisany tutaj.
+## Klient HTTP
+
+Panel **HTTP** na szynie zbiera żądania ze wszystkich plików `.http` w projekcie i w `.kern/http/`, a **Nowy plik żądań** tworzy przykład. Format jest zgodny z plikami JetBrains i VS Code REST Client: żądania oddziela wiersz `###` (z opcjonalną nazwą), pierwszy wiersz to metoda i adres (`GET https://…`, sam adres oznacza GET), potem nagłówki, pusta linia i treść. `{{nazwa}}` podstawia zmienną z definicji `@nazwa = wartość` w pliku albo, z pierwszeństwem, ze zmiennych wybranego środowiska. **Wyślij** nad edytorem lub Cmd/Ctrl+Enter wysyła żądanie, w którym stoi kursor. Status, czas, nagłówki i sformatowany JSON trafiają do karty **Wynik HTTP**. Żądania mają limit 30 sekund, odpowiedzi 2 MiB i nie podążają za przekierowaniami.
+
+Makieta Sites zawiera także przykładowe widoki PR/MR oraz klienta SQL. Te narzędzia wykraczają poza zakres edytora opisany tutaj.
 
 ## Weryfikacja
 

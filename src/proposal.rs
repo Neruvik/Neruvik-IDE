@@ -399,6 +399,7 @@ impl App {
         self.proposal_open = false;
         self.git.wanted = true;
         self.make = None;
+        self.http.collection = None;
         self.status = format!("Zastosowano propozycję agenta ({count} plików)");
     }
 

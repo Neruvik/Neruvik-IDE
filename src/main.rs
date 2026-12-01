@@ -6,6 +6,7 @@ mod elasticsearch;
 mod execution;
 mod git;
 mod history;
+mod http;
 mod language;
 mod make;
 mod preferences;
@@ -209,6 +210,7 @@ enum Sidebar {
     Plugins,
     Scratches,
     Elasticsearch,
+    Http,
 }
 #[derive(Clone, Copy, PartialEq)]
 enum Dock {
@@ -216,6 +218,7 @@ enum Dock {
     Usages,
     Problems,
     Elasticsearch,
+    Http,
     Make,
     Process(Stream),
 }
@@ -284,6 +287,7 @@ struct App {
     proposal_stale: Vec<PathBuf>,
     proposal_checked: Option<Instant>,
     trace: trace::Trace,
+    http: http::Panel,
     status: String,
     clients: HashMap<String, Client>,
     failed_servers: HashSet<String>,
@@ -374,6 +378,7 @@ impl App {
             proposal_stale: Vec::new(),
             proposal_checked: None,
             trace: trace::Trace::default(),
+            http: http::Panel::default(),
             status: String::new(),
             clients: HashMap::new(),
             failed_servers: HashSet::new(),
@@ -473,6 +478,7 @@ impl App {
             return;
         }
         self.make = None;
+        self.http.collection = None;
         let result = (|| -> io::Result<_> {
             let project = Project::open(path)?;
             let settings_path = project.root().join(".kern/config.json");
@@ -734,6 +740,7 @@ impl App {
                 self.status = format!("Zapisano {}", name(&tab.relative));
                 self.git.wanted = true;
                 self.make = None;
+                self.http.collection = None;
             }
             Err(error) => self.status = error.to_string(),
         }
@@ -789,6 +796,7 @@ impl App {
 impl App {
     fn poll(&mut self, ctx: &Context) {
         self.poll_elasticsearch();
+        self.poll_http();
         let mut indexed = false;
         if let Some(workspace) = &mut self.workspace {
             if let Some(result) = workspace
@@ -813,6 +821,7 @@ impl App {
         if indexed {
             self.git.wanted = true;
             self.make = None;
+            self.http.collection = None;
             if self.search.open {
                 self.restart_search(ctx);
             }

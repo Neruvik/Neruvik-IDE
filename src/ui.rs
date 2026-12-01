@@ -337,12 +337,20 @@ impl App {
                                     sidebar(Sidebar::Specs),
                                 ),
                             ],
-                            &[(
-                                RailAction::Side(Sidebar::Elasticsearch),
-                                3,
-                                "Elastic",
-                                sidebar(Sidebar::Elasticsearch),
-                            )],
+                            &[
+                                (
+                                    RailAction::Side(Sidebar::Elasticsearch),
+                                    3,
+                                    "Elastic",
+                                    sidebar(Sidebar::Elasticsearch),
+                                ),
+                                (
+                                    RailAction::Side(Sidebar::Http),
+                                    5,
+                                    "HTTP",
+                                    sidebar(Sidebar::Http),
+                                ),
+                            ],
                             &[(
                                 RailAction::Terminal,
                                 4,
@@ -435,6 +443,7 @@ impl App {
                     Sidebar::Plugins => self.plugin_panel(ui),
                     Sidebar::Scratches => self.scratch_panel(ui),
                     Sidebar::Elasticsearch => self.elastic_panel(ui, ctx),
+                    Sidebar::Http => self.http_panel(ui),
                 }
             });
     }
@@ -1301,6 +1310,7 @@ impl App {
                             (Dock::Process(Stream::Output),3,"Wynik"),
                             (Dock::Make,10,"Make"),
                             (Dock::Elasticsearch,3,"Wynik ES"),
+                            (Dock::Http,5,"Wynik HTTP"),
                             (Dock::Usages,5,"Użycia"),
                         ] {
                             if dock == Dock::Make && !has_make { continue; }
@@ -1339,6 +1349,11 @@ impl App {
                             }
                             Some(Dock::Elasticsearch) => {
                                 ui.add(egui::Label::new(RichText::new(&self.elastic.result).monospace()).selectable(true).wrap());
+                            }
+                            Some(Dock::Http) => {
+                                if self.http.result.is_empty() { ui.label(RichText::new("Odpowiedź pojawi się po wysłaniu żądania z pliku .http.").color(MUTED)); }
+                                ui.add(egui::Label::new(RichText::new(&self.http.result).monospace()).selectable(true).wrap());
+                                if self.http.job.is_some() { ui.spinner(); }
                             }
                             Some(Dock::Problems) => {
                                 if self.diagnostics.values().all(Vec::is_empty) { ui.label("Serwery językowe nie zgłosiły problemów."); }
@@ -1630,6 +1645,26 @@ impl App {
                         ui.label(format!("Elasticsearch · {}", self.environment));
                         if ui.button("Wykonaj ⌘/Ctrl+Enter").clicked() {
                             self.execute_elastic_tab(ctx);
+                        }
+                    });
+                }
+                if self.tabs[index]
+                    .relative
+                    .extension()
+                    .and_then(|e| e.to_str())
+                    == Some("http")
+                {
+                    ui.horizontal(|ui| {
+                        ui.label(format!("HTTP · zmienne środowiska {}", self.environment));
+                        if ui
+                            .add_enabled(
+                                self.http.job.is_none(),
+                                egui::Button::new("Wyślij ⌘/Ctrl+Enter"),
+                            )
+                            .on_hover_text("Wysyła żądanie, w którym stoi kursor")
+                            .clicked()
+                        {
+                            self.execute_http_tab(ctx);
                         }
                     });
                 }
@@ -2351,6 +2386,7 @@ impl App {
                         ctx.memory(|memory| memory.has_focus(id))
                     }) {
                         self.execute_elastic_tab(ctx);
+                        self.execute_http_tab(ctx);
                     }
                 }
                 Key::F if modifiers.shift => {
