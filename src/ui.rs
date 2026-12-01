@@ -1037,6 +1037,17 @@ impl App {
                                         .filter(|status| !status.ends_with(": 0"))
                                     {
                                         ui.label(RichText::new(status).color(pal().amber));
+                                        if turn.answer.contains("Not logged in") {
+                                            ui.label(
+                                                RichText::new(if turn.engine == "Codex" {
+                                                    "Codex nie jest zalogowany. Otwórz terminal, uruchom „codex login”, potem wyślij pytanie jeszcze raz.".to_owned()
+                                                } else {
+                                                    format!("{} nie jest zalogowany. Otwórz terminal, uruchom „claude” i wpisz /login, potem wyślij pytanie jeszcze raz.", turn.engine)
+                                                })
+                                                .size(12.0)
+                                                .color(pal().muted),
+                                            );
+                                        }
                                     }
                                     ui.add_space(14.0);
                                 }
@@ -1113,6 +1124,17 @@ impl App {
                             self.agent_chips.remove(index);
                         }
                         let prompt_id = egui::Id::new("agent-prompt");
+                        let submit = ui.memory(|memory| memory.has_focus(prompt_id))
+                            && ui.input_mut(|input| {
+                                input.consume_key(egui::Modifiers::NONE, Key::Enter)
+                            });
+                        if submit
+                            && !self.prompt.trim().is_empty()
+                            && self.agent_job.is_none()
+                            && self.workspace.is_some()
+                        {
+                            self.send_agent(ctx);
+                        }
                         ui.add(
                             egui::TextEdit::multiline(&mut self.prompt)
                                 .id(prompt_id)
@@ -1185,7 +1207,9 @@ impl App {
                                             .fill(pal().accent)
                                             .min_size(egui::vec2(30.0, 30.0)),
                                         )
-                                        .on_hover_text("Wyślij do agenta (⌘/Ctrl+Enter)")
+                                        .on_hover_text(
+                                            "Wyślij do agenta (Enter, nowa linia: Shift+Enter)",
+                                        )
                                         .clicked()
                                     {
                                         self.send_agent(ctx);

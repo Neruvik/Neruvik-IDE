@@ -111,7 +111,11 @@ pub enum Page {
     Shortcuts,
 }
 
-const SHORTCUTS: [(&str, &str); 19] = [
+const SHORTCUTS: [(&str, &str); 20] = [
+    (
+        "Enter w polu Agenta",
+        "Wyślij wiadomość (Shift+Enter: nowa linia)",
+    ),
     ("Ctrl Alt H", "Ślad wykonania (drzewo wywołań)"),
     ("⌘/Ctrl K, ⌘/Ctrl P", "Paleta plików i akcji"),
     ("Shift Shift", "Szukaj wszędzie"),
