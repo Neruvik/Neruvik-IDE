@@ -159,12 +159,31 @@ struct Document {
     changes: u64,
     cursor: usize,
     highlight: Option<ui::Highlight>,
+    crlf: bool,
 }
 
 impl Document {
     fn dirty(&self) -> bool {
         self.text != self.saved
     }
+
+    fn on_disk(&self, text: &str) -> String {
+        if self.crlf {
+            text.replace("\r\n", "\n").replace('\n', "\r\n")
+        } else {
+            text.to_owned()
+        }
+    }
+}
+
+fn read_text(path: &Path) -> io::Result<(String, bool)> {
+    let text = fs::read_to_string(path)?;
+    let crlf = text.contains("\r\n") && text.matches('\n').count() == text.matches("\r\n").count();
+    Ok(if crlf {
+        (text.replace("\r\n", "\n"), true)
+    } else {
+        (text, false)
+    })
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -423,7 +442,7 @@ impl App {
                     "Edytor obsługuje pliki tekstowe do 512 KiB",
                 ));
             }
-            let text = fs::read_to_string(full)?;
+            let (text, crlf) = read_text(&full)?;
             if text.contains('\0') {
                 return Err(io::Error::other("Plik binarny"));
             }
@@ -435,6 +454,7 @@ impl App {
                 changes: 0,
                 cursor: 0,
                 highlight: None,
+                crlf,
             });
             Ok(index)
         })();
@@ -501,12 +521,12 @@ impl App {
         let full = workspace.root().join(&tab.relative);
         let result = (|| -> io::Result<()> {
             let physical = full.canonicalize()?;
-            if physical != full || fs::read_to_string(&full)? != tab.saved {
+            if physical != full || fs::read_to_string(&full)? != tab.on_disk(&tab.saved) {
                 return Err(io::Error::other(
                     "Plik zmienił się na dysku. Użyj Odrzuć zmiany, aby wczytać aktualną wersję.",
                 ));
             }
-            workspace::write_atomic(&full, tab.text.as_bytes())
+            workspace::write_atomic(&full, tab.on_disk(&tab.text).as_bytes())
         })();
         match result {
             Ok(()) => {
@@ -534,8 +554,9 @@ impl App {
     fn revert(&mut self) {
         if let (Some(workspace), Some(index)) = (&self.workspace, self.active) {
             let tab = &mut self.tabs[index];
-            match fs::read_to_string(workspace.root().join(&tab.relative)) {
-                Ok(text) => {
+            match read_text(&workspace.root().join(&tab.relative)) {
+                Ok((text, crlf)) => {
+                    tab.crlf = crlf;
                     tab.saved = text.clone();
                     tab.text = text;
                     tab.changes += 1;
@@ -1085,6 +1106,36 @@ mod tests {
             "// change outside Kern\n"
         );
         assert!(editor.tabs[0].dirty());
+        Ok(())
+    }
+
+    #[test]
+    fn saving_keeps_the_file_line_endings() -> io::Result<()> {
+        let temp = tempfile::tempdir()?;
+        let root = temp.path();
+        fs::write(root.join("windows.php"), "<?php\r\necho 1;\r\n")?;
+        fs::write(root.join("mixed.txt"), "a\r\nb\n")?;
+        let ctx = Context::default();
+        let mut editor = App::new(&ctx, None);
+        editor.recent_path = None;
+        editor.open_project(root, &ctx);
+
+        editor.open_tab(Path::new("windows.php"));
+        assert!(editor.tabs[0].crlf);
+        assert_eq!(editor.tabs[0].text, "<?php\necho 1;\n");
+        editor.tabs[0].text = "<?php\necho 1;\r\necho 2;\n".into();
+        editor.save();
+        assert_eq!(
+            fs::read_to_string(root.join("windows.php"))?,
+            "<?php\r\necho 1;\r\necho 2;\r\n"
+        );
+        assert!(!editor.tabs[0].dirty());
+
+        editor.open_tab(Path::new("mixed.txt"));
+        assert!(!editor.tabs[1].crlf);
+        editor.tabs[1].text.push_str("c\n");
+        editor.save();
+        assert_eq!(fs::read_to_string(root.join("mixed.txt"))?, "a\r\nb\nc\n");
         Ok(())
     }
     #[test]

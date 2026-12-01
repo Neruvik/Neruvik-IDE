@@ -167,6 +167,7 @@ impl App {
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if let Some(tab) = self.active.map(|index| &self.tabs[index]) {
                             let position = language::position(&tab.text, tab.cursor);
+                            ui.small(if tab.crlf { "CRLF" } else { "LF" });
                             ui.small("UTF-8");
                             ui.small(format!("{}:{}", position.line + 1, position.character + 1));
                             ui.small(language::server(&tab.relative).map_or_else(
