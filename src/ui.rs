@@ -260,7 +260,7 @@ impl App {
                         if let Some(tab) = self.active.map(|index| &self.tabs[index]) {
                             ui.separator();
                             let position = language::position(&tab.text, tab.cursor);
-                            status_text(ui, &language_name(&tab.relative));
+                            status_text(ui, &self.language_label(&tab.relative));
                             status_text(ui, if tab.crlf { "CRLF" } else { "LF" });
                             status_text(ui, "UTF-8");
                             status_text(

@@ -14,6 +14,7 @@ mod preferences;
 mod proposal;
 mod review;
 mod runs;
+mod runtime;
 mod search;
 mod shelves;
 mod specs;
@@ -288,6 +289,8 @@ struct App {
     http: http::Panel,
     reviews: review::Panel,
     db: database::Panel,
+    runtimes: HashMap<&'static str, Option<String>>,
+    runtime_jobs: Vec<Receiver<(&'static str, Option<String>)>>,
     tools: Vec<tools::Tool>,
     tool: Option<tools::Tool>,
     tool_rect: Option<egui::Rect>,
@@ -385,6 +388,8 @@ impl App {
             http: http::Panel::default(),
             reviews: review::Panel::default(),
             db: database::Panel::default(),
+            runtimes: HashMap::new(),
+            runtime_jobs: Vec::new(),
             tools: Vec::new(),
             tool: None,
             tool_rect: None,
@@ -489,6 +494,7 @@ impl App {
         }
         self.make = None;
         self.http.collection = None;
+        self.runtimes.clear();
         let result = (|| -> io::Result<_> {
             let project = Project::open(path)?;
             let settings_path = project.root().join(".kern/config.json");
@@ -809,6 +815,7 @@ impl App {
         self.poll_elasticsearch();
         self.poll_http();
         self.poll_database();
+        self.poll_runtimes(ctx);
         self.poll_reviews(ctx);
         let mut indexed = false;
         if let Some(workspace) = &mut self.workspace {
