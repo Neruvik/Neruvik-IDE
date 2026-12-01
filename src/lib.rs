@@ -19,7 +19,27 @@ impl Project {
                 "project is not a directory",
             ));
         }
-        fs::create_dir_all(root.join(".kern").join("scratches"))?;
+        let config = root.join(".kern");
+        for directory in [config.clone(), config.join("scratches")] {
+            match fs::symlink_metadata(&directory) {
+                Ok(metadata) if metadata.is_dir() => {}
+                Ok(_) => {
+                    return Err(io::Error::other(
+                        "Kern requires a real configuration directory",
+                    ))
+                }
+                Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                    match fs::create_dir(&directory) {
+                        Ok(()) => {}
+                        Err(error)
+                            if error.kind() == io::ErrorKind::AlreadyExists
+                                && fs::symlink_metadata(&directory)?.is_dir() => {}
+                        Err(error) => return Err(error),
+                    }
+                }
+                Err(error) => return Err(error),
+            }
+        }
         Ok(Self { root })
     }
 
@@ -58,21 +78,22 @@ impl Project {
 
     /// Write a named scratch without allowing path traversal.
     pub fn save_scratch(&self, name: &str, content: &str) -> io::Result<()> {
-        if name.is_empty() || name == "." || name == ".." || name.contains(['/', '\\']) {
+        if name.is_empty() || name == "." || name == ".." || name.contains(['/', '\\', ':']) {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
                 "invalid scratch name",
             ));
         }
-        fs::write(
-            self.root.join(".kern").join("scratches").join(name),
-            content,
-        )
+        let path = self.root.join(".kern").join("scratches").join(name);
+        if fs::symlink_metadata(&path).is_ok_and(|metadata| !metadata.is_file()) {
+            return Err(io::Error::other("Scratch must be a regular file"));
+        }
+        fs::write(path, content)
     }
 
     /// Create a scratch without replacing an existing file.
     pub fn create_scratch(&self, name: &str) -> io::Result<PathBuf> {
-        if name.is_empty() || name == "." || name == ".." || name.contains(['/', '\\']) {
+        if name.is_empty() || name == "." || name == ".." || name.contains(['/', '\\', ':']) {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
                 "invalid scratch name",

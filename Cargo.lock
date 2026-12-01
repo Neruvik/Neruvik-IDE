@@ -1724,10 +1724,14 @@ version = "0.1.0"
 dependencies = [
  "directories",
  "eframe",
+ "egui",
+ "image",
  "rfd",
  "serde",
  "serde_json",
  "syntect",
+ "tempfile",
+ "url",
 ]
 
 [[package]]

@@ -1,384 +1,1133 @@
-use eframe::egui::{self, text::LayoutJob, Color32, FontId, TextFormat};
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+
+mod language;
+mod ui;
+mod workspace;
+
+use egui::{
+    text::{CCursor, CCursorRange, LayoutJob},
+    Color32, Context, FontId, Frame, Key, RichText, Stroke, TextFormat, Ui,
+};
 use kern::Project;
+use language::{Client, Location, Range};
+use serde_json::{json, Value};
 use std::{
-    fs,
+    collections::{BTreeMap, HashMap, HashSet},
+    fs, io,
     path::{Path, PathBuf},
+    sync::mpsc::{self, Receiver, TryRecvError},
+    time::{Duration, Instant},
 };
 use syntect::{
     easy::HighlightLines, highlighting::ThemeSet, parsing::SyntaxSet, util::LinesWithEndings,
 };
+use workspace::{Job, JobEvent, Plugin, Session, Settings, Task};
 
 const BASE: Color32 = Color32::from_rgb(23, 25, 34);
 const CHROME: Color32 = Color32::from_rgb(39, 43, 56);
 const SIDE: Color32 = Color32::from_rgb(33, 37, 48);
+const RAIL: Color32 = Color32::from_rgb(29, 32, 42);
+const LINE: Color32 = Color32::from_rgb(58, 64, 80);
 const ACCENT: Color32 = Color32::from_rgb(189, 197, 255);
+const MUTED: Color32 = Color32::from_rgb(167, 173, 191);
+const AMBER: Color32 = Color32::from_rgb(235, 189, 139);
+const GREEN: Color32 = Color32::from_rgb(165, 214, 189);
+const MAX_FILE: u64 = 512 * 1024;
 
-fn file_tree(
-    ui: &mut egui::Ui,
-    root: &Path,
-    entries: &[PathBuf],
-    prefix: &Path,
-) -> Option<PathBuf> {
-    let mut groups = std::collections::BTreeMap::<std::ffi::OsString, Vec<PathBuf>>::new();
-    for path in entries {
-        if let Ok(rest) = path.strip_prefix(prefix) {
-            if let Some(first) = rest.components().next() {
-                groups
-                    .entry(first.as_os_str().to_os_string())
-                    .or_default()
-                    .push(path.clone());
+#[derive(Default)]
+struct Tree {
+    folders: BTreeMap<String, Tree>,
+    files: BTreeMap<String, PathBuf>,
+}
+impl Tree {
+    fn insert(&mut self, path: &Path) {
+        let mut node = self;
+        if let Some(parent) = path.parent() {
+            for part in parent.components() {
+                node = node
+                    .folders
+                    .entry(part.as_os_str().to_string_lossy().to_string())
+                    .or_default();
             }
         }
+        node.files.insert(name(path), path.into());
     }
-    let mut selected = None;
-    for (name, paths) in groups {
-        let next = prefix.join(&name);
-        if paths.len() == 1 && paths[0] == next {
-            if ui.selectable_label(false, name.to_string_lossy()).clicked() {
-                selected = Some(root.join(&next));
-            }
-        } else {
-            egui::CollapsingHeader::new(name.to_string_lossy())
-                .id_salt(&next)
-                .show(ui, |ui| {
-                    if let Some(path) = file_tree(ui, root, &paths, &next) {
-                        selected = Some(path);
-                    }
+
+    fn show(
+        &self,
+        ui: &mut Ui,
+        current: Option<&Path>,
+        prefix: &Path,
+        atlas: Option<&egui::TextureHandle>,
+    ) -> Option<PathBuf> {
+        use egui::collapsing_header::CollapsingState;
+        let mut open = None;
+        for (folder, children) in &self.folders {
+            let path = prefix.join(folder);
+            let default_open = prefix.as_os_str().is_empty()
+                || current.is_some_and(|active| active.starts_with(&path));
+            let folder_id = ui.make_persistent_id(&path);
+            CollapsingState::load_with_default_open(ui.ctx(), folder_id, default_open)
+                .show_header(ui, |ui| {
+                    let (rect, _) =
+                        ui.allocate_exact_size(egui::vec2(17.0, 25.0), egui::Sense::hover());
+                    ui::paint_icon(ui, atlas, 8, rect.center(), 13.0, MUTED);
+                    ui.label(folder);
+                })
+                .body(|ui| {
+                    open = children.show(ui, current, &path, atlas).or(open.take());
                 });
         }
+        for (label, path) in &self.files {
+            if ui
+                .add_sized(
+                    [ui.available_width(), 25.0],
+                    egui::Button::new(file_label(path, label))
+                        .frame(false)
+                        .selected(current == Some(path)),
+                )
+                .clicked()
+            {
+                open = Some(path.clone());
+            }
+        }
+        open
     }
-    selected
 }
 
-struct Editor {
-    project: Option<Project>,
+fn name(path: &Path) -> String {
+    path.file_name()
+        .unwrap_or(path.as_os_str())
+        .to_string_lossy()
+        .into_owned()
+}
+
+fn file_label(path: &Path, label: &str) -> RichText {
+    let (badge, color) = match path.extension().and_then(|ext| ext.to_str()) {
+        Some("rs") => ("RS", AMBER),
+        Some("php") => ("PHP", ACCENT),
+        Some("go") => ("GO", Color32::LIGHT_BLUE),
+        Some("ts" | "tsx") => ("TS", Color32::LIGHT_BLUE),
+        Some("js" | "jsx") => ("JS", AMBER),
+        Some("vue" | "css" | "html") => ("WEB", GREEN),
+        _ => ("·", MUTED),
+    };
+    RichText::new(format!("{badge}  {label}")).color(color)
+}
+
+type Indexing = Receiver<io::Result<(Vec<PathBuf>, Tree)>>;
+
+struct Workspace {
+    project: Project,
     files: Vec<PathBuf>,
-    recent: Vec<PathBuf>,
-    query: String,
-    file: Option<PathBuf>,
+    tree: Tree,
+    indexing: Option<Indexing>,
+    settings: Settings,
+    plugins: Vec<(&'static Plugin, PathBuf)>,
+    tasks: Vec<Task>,
+}
+impl Workspace {
+    fn root(&self) -> &Path {
+        self.project.root()
+    }
+
+    fn refresh(&mut self, ctx: &Context) {
+        let (sender, receiver) = mpsc::channel();
+        let root = self.root().to_path_buf();
+        let ctx = ctx.clone();
+        std::thread::spawn(move || {
+            let result = Project::open(root)
+                .and_then(|project| workspace::list(&project))
+                .map(|files| {
+                    let mut tree = Tree::default();
+                    for file in &files {
+                        tree.insert(file);
+                    }
+                    (files, tree)
+                });
+            let _ = sender.send(result);
+            ctx.request_repaint();
+        });
+        self.indexing = Some(receiver);
+    }
+}
+
+struct Document {
+    relative: PathBuf,
     text: String,
     saved: String,
-    error: String,
-    scratch_name: String,
-    syntaxes: SyntaxSet,
+    changes: u64,
+    cursor: usize,
+    highlight: Option<(u64, LayoutJob)>,
+}
+
+impl Document {
+    fn dirty(&self) -> bool {
+        self.text != self.saved
+    }
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Sidebar {
+    Project,
+    Search,
+    Plugins,
+}
+#[derive(Clone, Copy, PartialEq)]
+enum Dock {
+    Usages,
+    Problems,
+    Output,
+}
+#[derive(Clone, Copy, PartialEq)]
+enum Operation {
+    Complete,
+    References,
+    Definition,
+    Hover,
+}
+
+struct Request {
+    id: u64,
+    operation: Operation,
+    path: PathBuf,
+    changes: u64,
+    cursor: usize,
+}
+
+struct App {
+    workspace: Option<Workspace>,
+    tabs: Vec<Document>,
+    active: Option<usize>,
+    recent: Vec<PathBuf>,
+    recent_path: Option<PathBuf>,
+    logo: Option<egui::TextureHandle>,
+    icon_atlas: Option<egui::TextureHandle>,
+    sidebar: Sidebar,
+    dock: Option<Dock>,
+    palette: bool,
+    palette_focus: bool,
+    query: String,
+    find_open: bool,
+    find: String,
+    scratch_dialog: bool,
+    scratch: String,
+    agent: bool,
+    prompt: String,
+    agent_log: String,
+    include_selection: bool,
+    agent_job: Option<Job>,
+    task: usize,
+    task_job: Option<Job>,
+    task_log: String,
+    command_line: String,
+    status: String,
+    clients: HashMap<String, Client>,
+    failed_servers: HashSet<String>,
+    requests: Vec<Request>,
+    queued: Option<Operation>,
+    next_id: u64,
+    completions: Vec<Value>,
+    usages: Vec<Location>,
+    diagnostics: HashMap<url::Url, Vec<Value>>,
+    hover: Option<String>,
+    last_edit: Instant,
+    auto_complete: bool,
+    jump: Option<usize>,
+    focus_editor: bool,
+    custom_lsp: bool,
+    syntax: SyntaxSet,
     themes: ThemeSet,
+    confirm_close: bool,
+    allow_close: bool,
 }
 
-impl Editor {
-    fn new() -> Self {
-        let recent = Self::recent_path()
-            .and_then(|p| fs::read(p).ok())
-            .and_then(|v| serde_json::from_slice(&v).ok())
+impl App {
+    fn new(ctx: &Context, initial: Option<PathBuf>) -> Self {
+        let recent_path = workspace::recent_path();
+        let recent = recent_path
+            .as_deref()
+            .and_then(|path| workspace::read_json(path).ok())
             .unwrap_or_default();
-        Self {
-            project: None,
-            files: vec![],
+        let mut app = Self {
+            workspace: None,
+            tabs: Vec::new(),
+            active: None,
             recent,
+            recent_path,
+            logo: texture(ctx, "kern-logo", include_bytes!("../assets/kern.png")),
+            icon_atlas: texture(ctx, "kern-icons", include_bytes!("../assets/icons.png")),
+            sidebar: Sidebar::Project,
+            dock: None,
+            palette: false,
+            palette_focus: false,
             query: String::new(),
-            file: None,
-            text: String::new(),
-            saved: String::new(),
-            error: String::new(),
-            scratch_name: "scratch.rs".into(),
-            syntaxes: SyntaxSet::load_defaults_newlines(),
+            find_open: false,
+            find: String::new(),
+            scratch_dialog: false,
+            scratch: "scratch.rs".into(),
+            agent: true,
+            prompt: String::new(),
+            agent_log: String::new(),
+            include_selection: false,
+            agent_job: None,
+            task: 0,
+            task_job: None,
+            task_log: String::new(),
+            command_line: String::new(),
+            status: String::new(),
+            clients: HashMap::new(),
+            failed_servers: HashSet::new(),
+            requests: Vec::new(),
+            queued: None,
+            next_id: 1,
+            completions: Vec::new(),
+            usages: Vec::new(),
+            diagnostics: HashMap::new(),
+            hover: None,
+            last_edit: Instant::now(),
+            auto_complete: false,
+            jump: None,
+            focus_editor: false,
+            custom_lsp: false,
+            syntax: SyntaxSet::load_defaults_newlines(),
             themes: ThemeSet::load_defaults(),
+            confirm_close: false,
+            allow_close: false,
+        };
+        if let Some(path) = initial {
+            app.open_project(&path, ctx);
         }
+        app
     }
-    fn recent_path() -> Option<PathBuf> {
-        directories::ProjectDirs::from("", "Kern", "Kern")
-            .map(|d| d.config_dir().join("recent.json"))
-    }
-    fn open_project(&mut self, path: &Path) {
-        if self.text != self.saved {
-            self.error = "Zapisz bieżący plik przed zmianą projektu.".into();
+
+    fn open_project(&mut self, path: &Path, ctx: &Context) {
+        if self.tabs.iter().any(Document::dirty) {
+            self.status = "Zapisz lub odrzuć zmiany przed przełączeniem projektu.".into();
             return;
         }
-        match Project::open(path) {
-            Ok(project) => {
-                self.recent.retain(|p| p != project.root());
-                self.recent.insert(0, project.root().to_path_buf());
-                self.recent.truncate(20);
-                if let Some(path) = Self::recent_path() {
-                    if let Some(parent) = path.parent() {
-                        let _ = fs::create_dir_all(parent);
-                    }
-                    if let Ok(data) = serde_json::to_vec(&self.recent) {
-                        let _ = fs::write(path, data);
-                    }
+        let result = (|| -> io::Result<_> {
+            let project = Project::open(path)?;
+            let settings_path = project.root().join(".kern/config.json");
+            let settings: Settings = workspace::read_json(&settings_path)?;
+            if !settings_path.exists() {
+                workspace::write_json(&settings_path, &settings)?;
+            }
+            let session: Session =
+                workspace::read_json(&project.root().join(".kern/session.json"))?;
+            Ok((project, settings, session))
+        })();
+        let (project, settings, session) = match result {
+            Ok(project) => project,
+            Err(error) => {
+                self.status = format!("Nie można otworzyć projektu: {error}");
+                return;
+            }
+        };
+        self.tabs.clear();
+        self.active = None;
+        self.clients.clear();
+        self.failed_servers.clear();
+        self.custom_lsp = false;
+        self.requests.clear();
+        self.queued = None;
+        self.diagnostics.clear();
+        self.usages.clear();
+        self.completions.clear();
+        self.task_job = None;
+        self.agent_job = None;
+        self.task_log.clear();
+        self.command_line.clear();
+        self.agent_log.clear();
+        self.task = 0;
+        self.dock = Some(Dock::Output);
+        self.status.clear();
+        let root = project.root().to_path_buf();
+        let plugins = workspace::plugins(&root);
+        let tasks = workspace::tasks(&root, &plugins, &settings);
+        let mut opened = Workspace {
+            project,
+            settings,
+            plugins,
+            tasks,
+            files: Vec::new(),
+            tree: Tree::default(),
+            indexing: None,
+        };
+        opened.refresh(ctx);
+        self.workspace = Some(opened);
+        for path in session.tabs {
+            self.load_tab(&path);
+        }
+        if let Some(path) = session.active {
+            self.active = self
+                .tabs
+                .iter()
+                .position(|tab| tab.relative == path)
+                .or(self.active);
+        }
+        self.recent.retain(|p| p != &root);
+        self.recent.insert(0, root);
+        self.recent.truncate(20);
+        if let Some(path) = &self.recent_path {
+            if let Some(parent) = path.parent() {
+                if let Err(error) = fs::create_dir_all(parent)
+                    .and_then(|()| workspace::write_json(path, &self.recent))
+                {
+                    self.status = error.to_string();
                 }
-                self.files = project.find_files("").unwrap_or_default();
-                self.project = Some(project);
-                self.file = None;
-                self.text.clear();
-                self.saved.clear();
-                self.error.clear();
             }
-            Err(e) => self.error = e.to_string(),
         }
     }
-    fn open_file(&mut self, path: PathBuf) {
-        if self.text != self.saved {
-            self.error = "Zapisz bieżący plik przed otwarciem kolejnego.".into();
+
+    fn persist_session(&mut self) {
+        if let Some(workspace) = &self.workspace {
+            let session = Session {
+                tabs: self.tabs.iter().map(|tab| tab.relative.clone()).collect(),
+                active: self.active.map(|index| self.tabs[index].relative.clone()),
+            };
+            if let Err(error) =
+                workspace::write_json(&workspace.root().join(".kern/session.json"), &session)
+            {
+                self.status = format!("Zapis sesji: {error}");
+            }
+        }
+    }
+
+    fn load_tab(&mut self, path: &Path) -> bool {
+        let Some(workspace) = &self.workspace else {
+            return false;
+        };
+        let result = (|| -> io::Result<_> {
+            let full = workspace.root().join(path).canonicalize()?;
+            let relative = full
+                .strip_prefix(workspace.root())
+                .map_err(|_| io::Error::other("Plik jest poza projektem"))?
+                .to_path_buf();
+            if let Some(index) = self.tabs.iter().position(|tab| tab.relative == relative) {
+                return Ok(index);
+            }
+            let metadata = full.metadata()?;
+            if !metadata.is_file() || metadata.len() > MAX_FILE {
+                return Err(io::Error::other(
+                    "Edytor obsługuje pliki tekstowe do 512 KiB",
+                ));
+            }
+            let text = fs::read_to_string(full)?;
+            if text.contains('\0') {
+                return Err(io::Error::other("Plik binarny"));
+            }
+            let index = self.tabs.len();
+            self.tabs.push(Document {
+                relative,
+                text: text.clone(),
+                saved: text,
+                changes: 0,
+                cursor: 0,
+                highlight: None,
+            });
+            Ok(index)
+        })();
+        match result {
+            Ok(index) => {
+                self.select(index);
+                true
+            }
+            Err(error) => {
+                self.status = format!("{} · {error}", path.display());
+                false
+            }
+        }
+    }
+
+    fn select(&mut self, index: usize) {
+        if self.active != Some(index) {
+            self.active = Some(index);
+            self.reset_suggestions();
+            self.focus_editor = true;
+        }
+    }
+
+    fn open_tab(&mut self, path: &Path) {
+        if self.load_tab(path) {
+            self.persist_session();
+        }
+    }
+
+    fn close_tab(&mut self, index: usize) {
+        if self.tabs[index].dirty() {
+            self.select(index);
+            self.status = "Plaik ma zmiany. Zapisz go albo użyj opcji Odrzuć zmiany."
+                .replace("Plaik", "Plik");
             return;
         }
-        match fs::read_to_string(&path) {
-            Ok(text) => {
-                self.saved = text.clone();
-                self.text = text;
-                self.file = Some(path);
-                self.error.clear();
+        let tab = self.tabs.remove(index);
+        if let Some(workspace) = &self.workspace {
+            if let Some((_, cmd)) = language::server(&tab.relative) {
+                let key = self.server_key(&tab.relative, cmd[0]);
+                if let Some(client) = self.clients.get_mut(&key) {
+                    let _ = client.close(&workspace.root().join(tab.relative));
+                }
             }
-            Err(e) => self.error = e.to_string(),
         }
+        self.active = self.active.and_then(|active| {
+            if self.tabs.is_empty() {
+                None
+            } else if active > index {
+                Some(active - 1)
+            } else {
+                Some(active.min(self.tabs.len() - 1))
+            }
+        });
+        self.reset_suggestions();
+        self.persist_session();
     }
+
     fn save(&mut self) {
-        if let Some(path) = &self.file {
-            match fs::write(path, &self.text) {
-                Ok(()) => {
-                    self.saved = self.text.clone();
-                    self.error.clear();
+        let (Some(workspace), Some(index)) = (&self.workspace, self.active) else {
+            return;
+        };
+        let tab = &mut self.tabs[index];
+        let full = workspace.root().join(&tab.relative);
+        let result = (|| -> io::Result<()> {
+            let physical = full.canonicalize()?;
+            if physical != full || fs::read_to_string(&full)? != tab.saved {
+                return Err(io::Error::other(
+                    "Plik zmienił się na dysku. Użyj Odrzuć zmiany, aby wczytać aktualną wersję.",
+                ));
+            }
+            workspace::write_atomic(&full, tab.text.as_bytes())
+        })();
+        match result {
+            Ok(()) => {
+                tab.saved.clone_from(&tab.text);
+                if let Some((lang, command)) = language::server(&tab.relative) {
+                    let key = if self.custom_lsp
+                        && workspace.settings.language_servers.contains_key(lang)
+                    {
+                        lang
+                    } else {
+                        command[0]
+                    };
+                    if let Some(client) = self.clients.get_mut(key).filter(|client| client.ready) {
+                        if let Ok(uri) = client.sync(&full, lang, &tab.text) {
+                            let _ = client.send(json!({"method":"textDocument/didSave","params":{"textDocument":{"uri":uri},"text":tab.text}}));
+                        }
+                    }
                 }
-                Err(e) => self.error = e.to_string(),
+                self.status = format!("Zapisano {}", name(&tab.relative));
+            }
+            Err(error) => self.status = error.to_string(),
+        }
+    }
+
+    fn revert(&mut self) {
+        if let (Some(workspace), Some(index)) = (&self.workspace, self.active) {
+            let tab = &mut self.tabs[index];
+            match fs::read_to_string(workspace.root().join(&tab.relative)) {
+                Ok(text) => {
+                    tab.saved = text.clone();
+                    tab.text = text;
+                    tab.changes += 1;
+                    tab.highlight = None;
+                }
+                Err(error) => self.status = error.to_string(),
+            }
+        }
+        self.reset_suggestions();
+    }
+
+    fn pick_project(&mut self, ctx: &Context) {
+        if let Some(path) = rfd::FileDialog::new().pick_folder() {
+            self.open_project(&path, ctx);
+        }
+    }
+
+    fn reset_suggestions(&mut self) {
+        self.completions.clear();
+        self.hover = None;
+        self.auto_complete = false;
+        self.queued = None;
+    }
+
+    fn server_key(&self, path: &Path, default: &str) -> String {
+        if !self.custom_lsp {
+            return default.into();
+        }
+        language::server(path)
+            .and_then(|(lang, _)| {
+                self.workspace
+                    .as_ref()?
+                    .settings
+                    .language_servers
+                    .get(lang)
+                    .map(|_| lang.to_owned())
+            })
+            .unwrap_or_else(|| default.to_owned())
+    }
+}
+
+impl App {
+    fn poll(&mut self, ctx: &Context) {
+        if let Some(workspace) = &mut self.workspace {
+            if let Some(result) = workspace
+                .indexing
+                .as_ref()
+                .and_then(|job| job.try_recv().ok())
+            {
+                workspace.indexing = None;
+                match result {
+                    Ok((files, tree)) => {
+                        workspace.files = files;
+                        workspace.tree = tree;
+                    }
+                    Err(error) => {
+                        self.status = format!("Indeks plików: {error}");
+                    }
+                }
+            }
+        }
+        let mut retry = None;
+        let mut messages = Vec::new();
+        let mut dead = Vec::new();
+        for (key, client) in &mut self.clients {
+            loop {
+                match client.messages.try_recv() {
+                    Ok(message) => messages.push((key.clone(), message)),
+                    Err(TryRecvError::Disconnected) => {
+                        dead.push(key.clone());
+                        break;
+                    }
+                    Err(TryRecvError::Empty) => break,
+                }
+            }
+        }
+        for (key, message) in messages {
+            if let Some(method) = message["method"].as_str() {
+                if method == "textDocument/publishDiagnostics" {
+                    if let (Ok(uri), Some(diagnostics)) = (
+                        serde_json::from_value(message["params"]["uri"].clone()),
+                        message["params"]["diagnostics"].as_array(),
+                    ) {
+                        self.diagnostics.insert(uri, diagnostics.clone());
+                    }
+                } else if let Some(id) = message.get("id") {
+                    let result = match method {
+                        "workspace/configuration" => json!(vec![
+                            Value::Null;
+                            message["params"]["items"]
+                                .as_array()
+                                .map_or(0, Vec::len)
+                        ]),
+                        "workspace/workspaceFolders" => Value::Null,
+                        _ => Value::Null,
+                    };
+                    if let Some(client) = self.clients.get_mut(&key) {
+                        let _ = client.send(json!({"id":id,"result":result}));
+                    }
+                }
+            } else if let Some(id) = message["id"].as_u64() {
+                if id == 0 {
+                    if let Some(client) = self.clients.get_mut(&key) {
+                        if message.get("error").is_some() {
+                            self.status = format!("{key}: {}", message["error"]["message"]);
+                            self.queued = None;
+                            dead.push(key);
+                            continue;
+                        }
+                        let sync = &message["result"]["capabilities"]["textDocumentSync"];
+                        client.sync_kind = sync
+                            .as_u64()
+                            .or_else(|| sync["change"].as_u64())
+                            .unwrap_or(0);
+                        client.ready = client
+                            .send(json!({"method":"initialized","params":{}}))
+                            .is_ok();
+                        if client.ready {
+                            retry = self.queued.take();
+                        }
+                    }
+                } else if let Some(index) =
+                    self.requests.iter().position(|request| request.id == id)
+                {
+                    let request = self.requests.remove(index);
+                    self.response(request, &message);
+                }
+            }
+        }
+        for key in dead {
+            self.clients.remove(&key);
+            self.failed_servers.insert(key.clone());
+            self.status =
+                format!("Serwer {key} zakończył pracę. Sprawdź instalację i konfigurację LSP.");
+        }
+        if let Some(operation) = retry {
+            self.request(operation, ctx, false);
+        }
+        if self.auto_complete {
+            let delay = Duration::from_millis(300);
+            if self.last_edit.elapsed() >= delay {
+                self.auto_complete = false;
+                self.request(Operation::Complete, ctx, true);
+            } else {
+                ctx.request_repaint_after(delay.saturating_sub(self.last_edit.elapsed()));
+            }
+        }
+        poll_job(&mut self.task_job, &mut self.task_log);
+        poll_job(&mut self.agent_job, &mut self.agent_log);
+    }
+
+    fn request(&mut self, operation: Operation, ctx: &Context, quiet: bool) {
+        let (Some(workspace), Some(index)) = (&self.workspace, self.active) else {
+            return;
+        };
+        let tab = &self.tabs[index];
+        let Some((lang, default)) = language::server(&tab.relative) else {
+            if !quiet {
+                self.status = "Dla tego pliku nie skonfigurowano LSP.".into();
+            }
+            return;
+        };
+        let key = self.server_key(&tab.relative, default[0]);
+        if !self.clients.contains_key(&key) {
+            if quiet && self.failed_servers.contains(&key) {
+                return;
+            }
+            let command = self
+                .custom_lsp
+                .then(|| workspace.settings.language_servers.get(lang))
+                .flatten()
+                .cloned()
+                .unwrap_or_else(|| default.iter().map(|arg| (*arg).into()).collect());
+            match Client::start(workspace.root(), &command, ctx.clone()) {
+                Ok(client) => {
+                    self.failed_servers.remove(&key);
+                    self.clients.insert(key.clone(), client);
+                }
+                Err(error) => {
+                    self.failed_servers.insert(key.clone());
+                    self.status = format!("{key}: {error}. Zainstaluj serwer lub ustaw polecenie w .kern/config.json.");
+                    return;
+                }
+            }
+        }
+        let Some(client) = self.clients.get_mut(&key) else {
+            return;
+        };
+        if !client.ready {
+            self.queued = Some(operation);
+            if !quiet {
+                self.status = format!("Uruchamianie {key}…");
+            }
+            return;
+        }
+        let path = workspace.root().join(&tab.relative);
+        let id = self.next_id;
+        self.next_id += 1;
+        let result = (|| -> io::Result<()> {
+            if operation == Operation::References || operation == Operation::Definition {
+                for other in self
+                    .tabs
+                    .iter()
+                    .filter(|other| other.dirty() && other.relative != tab.relative)
+                {
+                    if let Some((other_language, other_command)) = language::server(&other.relative)
+                    {
+                        let same = if self.custom_lsp
+                            && workspace
+                                .settings
+                                .language_servers
+                                .contains_key(other_language)
+                        {
+                            other_language == key
+                        } else {
+                            other_command[0] == key
+                        };
+                        if same {
+                            client.sync(
+                                &workspace.root().join(&other.relative),
+                                other_language,
+                                &other.text,
+                            )?;
+                        }
+                    }
+                }
+            }
+            let uri = client.sync(&path, lang, &tab.text)?;
+            let pos = language::position(&tab.text, tab.cursor);
+            let mut params = json!({"textDocument":{"uri":uri},"position":{"line":pos.line,"character":pos.character}});
+            let method = match operation {
+                Operation::Complete => "completion",
+                Operation::References => {
+                    params["context"] = json!({"includeDeclaration":false});
+                    "references"
+                }
+                Operation::Definition => "definition",
+                Operation::Hover => "hover",
+            };
+            client.send(json!({"id":id,"method":format!("textDocument/{method}"),"params":params}))
+        })();
+        match result {
+            Ok(()) => {
+                self.requests
+                    .retain(|request| request.operation != operation);
+                self.requests.push(Request {
+                    id,
+                    operation,
+                    path: tab.relative.clone(),
+                    changes: tab.changes,
+                    cursor: tab.cursor,
+                });
+                if !quiet {
+                    self.status = format!("Zapytanie do {key}…");
+                }
+            }
+            Err(error) => self.status = error.to_string(),
+        }
+    }
+
+    fn response(&mut self, request: Request, message: &Value) {
+        let Some(tab) = self.active.map(|index| &self.tabs[index]) else {
+            return;
+        };
+        if request.path != tab.relative
+            || request.changes != tab.changes
+            || request.cursor != tab.cursor
+        {
+            return;
+        }
+        if let Some(error) = message.get("error") {
+            self.status = error["message"]
+                .as_str()
+                .unwrap_or("Błąd serwera językowego")
+                .into();
+            return;
+        }
+        let result = &message["result"];
+        self.status.clear();
+        match request.operation {
+            Operation::Complete => {
+                self.completions = result
+                    .as_array()
+                    .or_else(|| result["items"].as_array())
+                    .map_or_else(Vec::new, |items| items.iter().take(50).cloned().collect());
+            }
+            Operation::References | Operation::Definition => {
+                let locations = if let Some(items) = result.as_array() {
+                    items.clone()
+                } else {
+                    vec![result.clone()]
+                };
+                self.usages = locations.into_iter().filter_map(|location| {
+                    let location = if location.get("targetUri").is_some() { json!({"uri":location["targetUri"],"range":location["targetSelectionRange"]}) } else { location };
+                    serde_json::from_value(location).ok()
+                }).collect();
+                if request.operation == Operation::Definition && self.usages.len() == 1 {
+                    self.navigate(self.usages[0].clone());
+                } else {
+                    self.dock = Some(Dock::Usages);
+                }
+            }
+            Operation::Hover => {
+                let content = &result["contents"];
+                let items = content
+                    .as_array()
+                    .cloned()
+                    .unwrap_or_else(|| vec![content.clone()]);
+                let text = items
+                    .iter()
+                    .filter_map(|item| item.as_str().or_else(|| item["value"].as_str()))
+                    .collect::<Vec<_>>()
+                    .join("\n\n");
+                self.hover = (!text.is_empty()).then_some(text);
+            }
+        }
+    }
+
+    fn navigate(&mut self, location: Location) {
+        let Ok(path) = location.uri.to_file_path() else {
+            return;
+        };
+        if self.load_tab(&path) {
+            self.persist_session();
+            if let Some(index) = self.active {
+                self.jump = Some(language::offset(
+                    &self.tabs[index].text,
+                    location.range.start,
+                ));
+            }
+            self.focus_editor = true;
+        }
+    }
+
+    fn insert_completion(&mut self, index: usize) {
+        let (Some(item), Some(active)) = (self.completions.get(index), self.active) else {
+            return;
+        };
+        let tab = &mut self.tabs[active];
+        let prefix = tab
+            .text
+            .chars()
+            .take(tab.cursor)
+            .collect::<Vec<_>>()
+            .iter()
+            .rev()
+            .take_while(|c| c.is_alphanumeric() || **c == '_' || **c == '$')
+            .count();
+        let fallback = (tab.cursor - prefix, tab.cursor);
+        let edit = &item["textEdit"];
+        let range = |value: &Value| {
+            serde_json::from_value::<Range>(value.clone())
+                .ok()
+                .map(|r| {
+                    (
+                        language::offset(&tab.text, r.start),
+                        language::offset(&tab.text, r.end),
+                    )
+                })
+        };
+        let replacement = edit["newText"]
+            .as_str()
+            .or_else(|| item["insertText"].as_str())
+            .or_else(|| item["label"].as_str())
+            .unwrap_or_default();
+        let primary = range(&edit["range"])
+            .or_else(|| range(&edit["replace"]))
+            .unwrap_or(fallback);
+        let mut edits = vec![(primary, replacement)];
+        if let Some(extra) = item["additionalTextEdits"].as_array() {
+            edits.extend(
+                extra
+                    .iter()
+                    .filter_map(|edit| Some((range(&edit["range"])?, edit["newText"].as_str()?))),
+            );
+        }
+        edits.sort_by_key(|(range, _)| std::cmp::Reverse(range.0));
+        let mut cursor = primary.0 + replacement.chars().count();
+        for ((start, end), text) in edits {
+            if start > end {
+                continue;
+            }
+            if end <= primary.0 && (start, end) != primary {
+                cursor = cursor.saturating_sub(end - start) + text.chars().count();
+            }
+            let a = byte_at(&tab.text, start);
+            let b = byte_at(&tab.text, end);
+            tab.text.replace_range(a..b, text);
+        }
+        tab.changes += 1;
+        self.jump = Some(cursor);
+        self.focus_editor = true;
+        self.reset_suggestions();
+    }
+
+    fn find_next(&mut self) {
+        if self.find.is_empty() {
+            return;
+        }
+        if let Some(tab) = self.active.map(|index| &self.tabs[index]) {
+            let after = byte_at(&tab.text, tab.cursor)
+                .saturating_add(1)
+                .min(tab.text.len());
+            let next = tab
+                .text
+                .match_indices(&self.find)
+                .map(|(i, _)| i)
+                .find(|i| *i >= after)
+                .or_else(|| tab.text.find(&self.find));
+            if let Some(next) = next {
+                self.jump = Some(tab.text[..next].chars().count());
+                self.focus_editor = true;
+            } else {
+                self.status = "Brak dopasowań w pliku.".into();
             }
         }
     }
 }
 
-impl eframe::App for Editor {
-    fn update(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
-        if ctx.input(|i| i.viewport().close_requested()) && self.text != self.saved {
-            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
-            self.error = "Zapisz bieżący plik przed zamknięciem okna.".into();
-        }
-        if ctx.input(|i| i.modifiers.command && i.key_pressed(egui::Key::S)) {
-            self.save();
-        }
-        egui::TopBottomPanel::top("title").show(ctx, |ui| {
-            ui.set_min_height(42.0);
-            ui.horizontal(|ui| {
-                ui.add_space(8.0);
-                ui.colored_label(ACCENT, egui::RichText::new("◆  Kern").strong().size(17.0));
-                ui.label(egui::RichText::new("IDE").weak());
-                ui.separator();
-                if ui.button("Otwórz projekt").clicked() {
-                    if let Some(path) = rfd::FileDialog::new().pick_folder() {
-                        self.open_project(&path);
+fn byte_at(text: &str, chars: usize) -> usize {
+    text.char_indices()
+        .nth(chars)
+        .map_or(text.len(), |(byte, _)| byte)
+}
+
+fn poll_job(job: &mut Option<Job>, log: &mut String) {
+    if let Some(running) = job {
+        for event in running.events.try_iter().take(64) {
+            match event {
+                JobEvent::Output(content) => {
+                    log.push_str(&content);
+                    if log.len() > 200_000 {
+                        let mut cut = log.len() - 150_000;
+                        while !log.is_char_boundary(cut) {
+                            cut += 1;
+                        }
+                        log.drain(..cut);
                     }
                 }
-                if let Some(p) = &self.project {
-                    ui.label(p.root().file_name().unwrap_or_default().to_string_lossy());
+                JobEvent::Done(status) => {
+                    log.push_str(&format!("\n{status}\n"));
+                    *job = None;
+                    break;
                 }
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui.button("Zapisz ⌘S").clicked() {
-                        self.save();
-                    }
-                });
-            });
-        });
-        egui::SidePanel::left("rail")
-            .resizable(false)
-            .exact_width(77.0)
-            .frame(
-                egui::Frame::new()
-                    .fill(Color32::from_rgb(29, 32, 42))
-                    .inner_margin(6.0),
-            )
-            .show(ctx, |ui| {
-                ui.vertical_centered(|ui| {
-                    ui.add_space(10.0);
-                    ui.colored_label(ACCENT, "▣");
-                    ui.small("Projekt");
-                });
-            });
-        egui::SidePanel::left("project")
-            .default_width(250.0)
-            .frame(egui::Frame::new().fill(SIDE).inner_margin(10.0))
-            .show(ctx, |ui| {
-                ui.label(
-                    egui::RichText::new("PROJEKT")
-                        .size(12.0)
-                        .strong()
-                        .color(Color32::GRAY),
-                );
-                ui.add_space(10.0);
-                if self.project.is_none() {
-                    ui.label("Ostatnie projekty");
-                    for path in self.recent.clone() {
-                        if ui.button(path.display().to_string()).clicked() {
-                            self.open_project(&path);
-                        }
-                    }
-                } else {
-                    ui.add(egui::TextEdit::singleline(&mut self.query).hint_text("Szukaj plików"));
-                    if ui.button("Odśwież pliki").clicked() {
-                        if let Some(p) = &self.project {
-                            match p.find_files("") {
-                                Ok(f) => self.files = f,
-                                Err(e) => self.error = e.to_string(),
-                            }
-                        }
-                    }
-                    ui.separator();
-                    ui.label("SCRATCHES");
-                    ui.horizontal(|ui| {
-                        ui.text_edit_singleline(&mut self.scratch_name);
-                        if ui.button("+").clicked() {
-                            if self.text != self.saved {
-                                self.error =
-                                    "Zapisz bieżący plik przed utworzeniem scratcha.".into();
-                                return;
-                            }
-                            if let Some(p) = &self.project {
-                                match p.create_scratch(&self.scratch_name) {
-                                    Ok(path) => {
-                                        self.open_file(path);
-                                    }
-                                    Err(e) => self.error = e.to_string(),
-                                }
-                            }
-                        }
-                    });
-                    if let Some(p) = &self.project {
-                        let scratch_dir = p.root().join(".kern/scratches");
-                        if let Ok(entries) = fs::read_dir(scratch_dir) {
-                            let paths: Vec<_> = entries
-                                .flatten()
-                                .map(|e| e.path())
-                                .filter(|p| p.is_file())
-                                .collect();
-                            for path in paths {
-                                if ui
-                                    .button(path.file_name().unwrap_or_default().to_string_lossy())
-                                    .clicked()
-                                {
-                                    self.open_file(path);
-                                }
-                            }
-                        }
-                    }
-                    ui.separator();
-                    ui.label("PLIKI");
-                    let query = self.query.to_lowercase();
-                    let root = self
-                        .project
-                        .as_ref()
-                        .map(|p| p.root().to_path_buf())
-                        .unwrap_or_default();
-                    egui::ScrollArea::vertical().show(ui, |ui| {
-                        let files: Vec<_> = self
-                            .files
-                            .iter()
-                            .filter(|p| p.to_string_lossy().to_lowercase().contains(&query))
-                            .cloned()
-                            .collect();
-                        if let Some(path) = file_tree(ui, &root, &files, Path::new("")) {
-                            self.open_file(path);
-                        }
-                    });
-                }
-            });
-        egui::TopBottomPanel::bottom("status").show(ctx, |ui| {
-            ui.horizontal(|ui| {
-                if !self.error.is_empty() {
-                    ui.colored_label(Color32::LIGHT_RED, &self.error);
-                } else {
-                    ui.label(if self.text != self.saved {
-                        "Niezapisane zmiany"
-                    } else {
-                        "Gotowe"
-                    });
-                }
-            });
-        });
-        egui::CentralPanel::default().show(ctx, |ui| {
-            if let Some(path) = &self.file {
-                egui::Frame::new()
-                    .fill(SIDE)
-                    .inner_margin(10.0)
-                    .show(ui, |ui| {
-                        ui.colored_label(
-                            ACCENT,
-                            format!(
-                                "{}{}",
-                                path.file_name().unwrap_or_default().to_string_lossy(),
-                                if self.text != self.saved { "  ●" } else { "" }
-                            ),
-                        );
-                    });
-                ui.add_space(5.0);
-                ui.label(
-                    egui::RichText::new(path.display().to_string())
-                        .small()
-                        .weak(),
-                );
-                ui.separator();
-                let ext = path.extension().and_then(|s| s.to_str()).unwrap_or("");
-                let syntax = self
-                    .syntaxes
-                    .find_syntax_by_extension(ext)
-                    .unwrap_or_else(|| self.syntaxes.find_syntax_plain_text());
-                let theme = &self.themes.themes["base16-ocean.dark"];
-                let mut layouter = |ui: &egui::Ui, text: &str, wrap_width: f32| {
-                    let mut highlighter = HighlightLines::new(syntax, theme);
-                    let mut job = LayoutJob::default();
-                    for line in LinesWithEndings::from(text) {
-                        if let Ok(regions) = highlighter.highlight_line(line, &self.syntaxes) {
-                            for (style, part) in regions {
-                                job.append(
-                                    part,
-                                    0.0,
-                                    TextFormat {
-                                        font_id: FontId::monospace(14.0),
-                                        color: Color32::from_rgb(
-                                            style.foreground.r,
-                                            style.foreground.g,
-                                            style.foreground.b,
-                                        ),
-                                        ..Default::default()
-                                    },
-                                );
-                            }
-                        }
-                    }
-                    job.wrap.max_width = wrap_width;
-                    ui.fonts(|f| f.layout_job(job))
-                };
-                egui::ScrollArea::both().show(ui, |ui| {
-                    ui.add(
-                        egui::TextEdit::multiline(&mut self.text)
-                            .font(FontId::monospace(14.0))
-                            .desired_width(f32::INFINITY)
-                            .desired_rows(40)
-                            .layouter(&mut layouter),
-                    );
-                });
-            } else {
-                ui.heading("Kern IDE");
-                ui.label("Otwórz projekt i wybierz plik z panelu po lewej.");
             }
-        });
+        }
+    }
+}
+
+fn texture(ctx: &Context, name: &str, png: &[u8]) -> Option<egui::TextureHandle> {
+    let rgba = image::load_from_memory(png).ok()?.to_rgba8();
+    let data = egui::ColorImage::from_rgba_unmultiplied(
+        [rgba.width() as usize, rgba.height() as usize],
+        rgba.as_raw(),
+    );
+    Some(ctx.load_texture(name, data, egui::TextureOptions::LINEAR))
+}
+
+fn panel(fill: Color32) -> Frame {
+    Frame::new()
+        .fill(fill)
+        .inner_margin(8.0)
+        .stroke(Stroke::new(1.0_f32, LINE))
+}
+
+fn caption(ui: &mut Ui, title: &str) {
+    ui.label(RichText::new(title).color(MUTED).size(11.0).strong());
+}
+
+impl eframe::App for App {
+    fn update(&mut self, ctx: &Context, _: &mut eframe::Frame) {
+        if !self.allow_close
+            && ctx.input(|input| input.viewport().close_requested())
+            && self.tabs.iter().any(Document::dirty)
+        {
+            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            self.confirm_close = true;
+        }
+        self.poll(ctx);
+        self.shortcuts(ctx);
+        self.titlebar(ctx);
+        self.statusbar(ctx);
+        self.rail(ctx);
+        self.project_sidebar(ctx);
+        if self.agent {
+            self.agent_panel(ctx);
+        }
+        self.workbench(ctx);
+        self.dialogs(ctx);
     }
 }
 
 fn main() -> eframe::Result {
-    let options = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default()
-            .with_inner_size([1440.0, 900.0])
-            .with_min_inner_size([800.0, 600.0]),
-        ..Default::default()
-    };
+    let initial = std::env::args_os().nth(1).map(PathBuf::from);
     eframe::run_native(
         "Kern IDE",
-        options,
-        Box::new(|cc| {
+        eframe::NativeOptions {
+            viewport: egui::ViewportBuilder::default()
+                .with_inner_size([1440.0, 900.0])
+                .with_min_inner_size([900.0, 580.0])
+                .with_fullsize_content_view(cfg!(target_os = "macos"))
+                .with_title_shown(!cfg!(target_os = "macos"))
+                .with_titlebar_shown(!cfg!(target_os = "macos")),
+            ..Default::default()
+        },
+        Box::new(move |cc| {
             let mut visuals = egui::Visuals::dark();
             visuals.panel_fill = BASE;
             visuals.window_fill = CHROME;
             visuals.extreme_bg_color = BASE;
-            visuals.widgets.noninteractive.bg_fill = CHROME;
-            visuals.selection.bg_fill = Color32::from_rgb(83, 95, 148);
+            visuals.override_text_color = Some(Color32::from_rgb(232, 234, 244));
+            visuals.widgets.inactive.bg_fill = SIDE;
+            visuals.widgets.inactive.weak_bg_fill = CHROME;
+            visuals.widgets.inactive.bg_stroke = Stroke::new(1.0_f32, LINE);
+            visuals.widgets.hovered.weak_bg_fill = Color32::from_rgb(51, 56, 73);
+            visuals.widgets.hovered.bg_stroke = Stroke::new(1.0_f32, LINE);
+            visuals.widgets.active.weak_bg_fill = Color32::from_rgb(52, 61, 105);
+            visuals.widgets.noninteractive.fg_stroke.color = MUTED;
+            visuals.widgets.hovered.bg_fill = Color32::from_rgb(51, 56, 73);
+            visuals.selection.bg_fill = Color32::from_rgb(52, 61, 105);
+            visuals.selection.stroke.color = ACCENT;
             cc.egui_ctx.set_visuals(visuals);
-            Ok(Box::new(Editor::new()))
+            Ok(Box::new(App::new(&cc.egui_ctx, initial)))
         }),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn scratch_and_open_tabs_survive_reopening_the_project() -> io::Result<()> {
+        let temp = tempfile::tempdir()?;
+        let root = temp.path();
+        fs::write(root.join("main.rs"), "fn main() {}\n")?;
+        let ctx = Context::default();
+        let mut editor = App::new(&ctx, None);
+        editor.recent_path = None;
+        editor.open_project(root, &ctx);
+        editor.open_tab(Path::new("main.rs"));
+        let project = &editor.workspace.as_ref().unwrap().project;
+        let scratch = project.create_scratch("pomysł.php")?;
+        editor.open_tab(&scratch);
+        editor.tabs[1].text = "<?php echo 'test';\n".into();
+        editor.save();
+        assert_eq!(fs::read_to_string(scratch)?, "<?php echo 'test';\n");
+        editor.open_project(root, &ctx);
+        assert_eq!(editor.active, Some(1));
+        assert_eq!(editor.tabs.len(), 2);
+        assert_eq!(
+            editor.tabs[1].relative,
+            PathBuf::from(".kern/scratches/pomysł.php")
+        );
+        fs::write(root.join("main.rs"), "// change outside Kern\n")?;
+        editor.select(0);
+        editor.tabs[0].text = "fn changed() {}\n".into();
+        editor.save();
+        assert_eq!(
+            fs::read_to_string(root.join("main.rs"))?,
+            "// change outside Kern\n"
+        );
+        assert!(editor.tabs[0].dirty());
+        Ok(())
+    }
+    #[test]
+    #[ignore = "requires Intelephense on PATH"]
+    fn php_method_usages_reach_the_editor_and_navigate_to_the_call() -> io::Result<()> {
+        let temp = tempfile::tempdir()?;
+        let root = temp.path();
+        let declaration =
+            "<?php\nnamespace Demo;\nclass Search { public function find(): int { return 1; } }\n";
+        fs::write(root.join("Search.php"), declaration)?;
+        fs::write(root.join("Action.php"), "<?php\nnamespace Demo;\nfunction run(Search $search): int { return $search->find(); }\n")?;
+        let ctx = Context::default();
+        let mut editor = App::new(&ctx, None);
+        editor.recent_path = None;
+        editor.open_project(root, &ctx);
+        editor.open_tab(Path::new("Search.php"));
+        editor.tabs[0].cursor = declaration.find("find").unwrap() + 2;
+        let deadline = Instant::now() + Duration::from_secs(12);
+        while editor.usages.is_empty() && Instant::now() < deadline {
+            editor.request(Operation::References, &ctx, false);
+            let until = Instant::now() + Duration::from_millis(650);
+            while Instant::now() < until && editor.usages.is_empty() {
+                editor.poll(&ctx);
+                std::thread::sleep(Duration::from_millis(20));
+            }
+        }
+        let location = editor
+            .usages
+            .iter()
+            .find(|location| location.uri.as_str().ends_with("/Action.php"))
+            .cloned()
+            .unwrap_or_else(|| panic!("{}; {:?}", editor.status, editor.usages));
+        assert!(editor.dock == Some(Dock::Usages));
+        editor.navigate(location);
+        assert_eq!(
+            editor.active.map(|index| &editor.tabs[index].relative),
+            Some(&PathBuf::from("Action.php"))
+        );
+        assert!(editor.jump.is_some());
+        Ok(())
+    }
 }

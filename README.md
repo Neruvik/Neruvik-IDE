@@ -1,15 +1,52 @@
 # Kern IDE
 
-Wczesna wersja natywnego edytora w Rust. Pierwszą platformą jest macOS; Windows nie został jeszcze zweryfikowany.
+Natywne IDE w Rust ze stanowiskiem pracy opartym na makiecie [Kern IDE w Sites](https://kern-ide.ferdyrurka.chatgpt.site). Pierwsza platforma to macOS. Kompilację i testy dla Windows obejmuje też macierz CI.
 
 ## Uruchomienie
 
-Zainstaluj Rust oraz narzędzia Xcode Command Line Tools, a następnie uruchom `cargo run --release`.
+Na macOS zainstaluj Rust i Xcode Command Line Tools. Otwórz IDE poleceniem `cargo run --release` lub uruchom je od razu z katalogiem projektu przez `cargo run --release -- /ścieżka/do/projektu`.
 
-Można otworzyć katalog projektu, filtrować listę plików, edytować i zapisywać pliki tekstowe, tworzyć scratchy w `.kern/scratches` oraz wracać do ostatnich projektów. Podświetlanie składni korzysta z wbudowanych definicji Syntect, więc dostępność języka zależy od tych definicji. Skrót zapisu to Cmd+S na macOS i Ctrl+S na Windows.
+`sh scripts/package-macos.sh` buduje lokalną aplikację `target/Kern IDE.app` i podpisuje ją doraźnym certyfikatem. Na Windows `cargo build --release` tworzy `target\release\kern.exe`.
 
-Niezapisany plik trzeba zapisać przed otwarciem kolejnego, zmianą projektu lub zamknięciem okna. Przechowywane są ścieżki ostatnich projektów w systemowym katalogu konfiguracji użytkownika.
+## Edytor i nawigacja
 
-## Stan projektu
+- Otwórz katalog z menu projektu. Kern pamięta ostatnie projekty i odtwarza zakładki oraz aktywny plik osobno dla każdego z nich.
+- Otwórz plik z drzewa lub wyszukaj go przez Cmd/Ctrl+K albo Cmd/Ctrl+P. Cmd/Ctrl+F wyszukuje tekst w bieżącym pliku. Zapis to Cmd/Ctrl+S. Cofanie, ponawianie, zaznaczenie i schowek działają w edytorze.
+- Kliknięcie nazwy klasy, funkcji lub metody wywołuje wyszukiwanie użyć przez LSP. Można je też otworzyć przez menu kontekstowe, Shift+F12, Cmd/Ctrl+klik albo podwójne kliknięcie. F12 prowadzi do definicji, a **Kod → Typ i dokumentacja** pokazuje opis symbolu.
+- Podpowiedzi pojawiają się podczas pisania. Opcja **Kod → Podpowiedzi** lub Ctrl+Spacja wywołuje je na żądanie. Tab wybiera pierwszy wynik. Panel **Problemy** pokazuje diagnostykę zwracaną przez dany serwer.
+- **Scratches → ＋** tworzy trwały plik o wybranym rozszerzeniu w `.kern/scratches/`. Scratchy można edytować i zapisywać jak pozostałe pliki.
 
-To nie jest jeszcze kompletne IDE. Nie zaimplementowano LSP, podpowiedzi semantycznych, wyszukiwania użyć symboli, systemu pluginów ani integracji AI. Wykaz plików jest obecnie ładowany w wątku interfejsu i może spowolnić duże projekty. Nie testowano jeszcze aplikacji na Windows.
+Kolorowanie działa lokalnie. Podpowiedzi i nawigacja po symbolach wymagają odpowiedniego serwera w PATH. Na macOS polecenie `sh scripts/install-language-tools.sh` instaluje serwery do prywatnego katalogu Kern oraz przez Rustup. Skrypt wymaga Node.js, npm, Go i Rustup, a zainstalowany Codex CLI udostępnia także aplikacji uruchamianej z Findera.
+
+| Język | Polecenie lub pakiet |
+| --- | --- |
+| Rust | `rustup component add rust-analyzer rust-src` |
+| PHP | `npm install -g intelephense` |
+| Go | `go install golang.org/x/tools/gopls@latest` |
+| JavaScript, JSX, TypeScript, TSX | `npm install -g typescript@5.9 typescript-language-server` |
+| HTML, CSS, SCSS, JSON | `npm install -g vscode-langservers-extracted` |
+| Vue | `npm install -g @vue/language-server` |
+| Svelte | `npm install -g svelte-language-server` |
+
+Wyniki są zależne od możliwości danego serwera. Przykładowo użycia symboli w HTML i CSS nie muszą być dostępne. W projekcie Vue może być wymagana dodatkowa konfiguracja TypeScript. Edytor obsługuje pliki tekstowe UTF-8 do 512 KiB.
+
+## Projekt i wtyczki
+
+Kern zapisuje konfigurację projektu w `.kern/config.json`, stan kart w `.kern/session.json` i pliki scratch w `.kern/scratches/`. Wtyczkę można wyłączyć z panelu **Wtyczki**. Pole `language_servers` przyjmuje identyfikator języka (np. `php`) i tablicę z binarką oraz argumentami. Użycie tych poleceń wymaga włączenia ich w panelu **Wtyczki** po otwarciu projektu.
+
+Wtyczka Symfony wykrywa Composer i `bin/console`, udostępnia listę routingu i raport kontenera DI. Wtyczka Vercube wykrywa zależność `@vercube/core`, również w `apps/api` szablonu workspace, oraz udostępnia istniejące skrypty `dev`, `build` i `test`. Górny pasek uruchamia też wykryte zadania Cargo, Go, PHPUnit i Make. Wynik pojawia się na dole. Terminal przyjmuje pojedyncze polecenia w katalogu projektu. W widoku Git można odczytać status i diff.
+
+Panel **Agent** korzysta z zainstalowanego i zalogowanego Codex CLI. Po wybraniu **Wyślij do Codex** uruchamia jednorazowe zapytanie w katalogu projektu w trybie tylko do odczytu. Do promptu można jawnie dołączyć zaznaczenie z edytora. Gdy na macOS Node lub Codex jest zainstalowany przez nvm, uruchom Kern z tej samej sesji terminala, by odziedziczył jej PATH.
+
+Makieta Sites zawiera także przykładowe widoki PR/MR i klientów Elasticsearch, SQL i HTTP. Te narzędzia wykraczają poza zakres edytora opisany tutaj. Kern nie pokazuje ich jako nieaktywnych przycisków.
+
+## Weryfikacja
+
+```sh
+cargo fmt --all -- --check
+cargo clippy --locked --all-targets -- -D warnings
+cargo test --locked
+KERN_TEST_LSP=rust,php,go,typescript cargo test real_servers -- --ignored --nocapture
+```
+
+Ostatni test wymaga umieszczenia czterech serwerów językowych w PATH.

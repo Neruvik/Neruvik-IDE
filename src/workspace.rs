@@ -1,0 +1,492 @@
+use kern::Project;
+use serde::{de::DeserializeOwned, Deserialize, Serialize};
+use serde_json::Value;
+use std::{
+    collections::BTreeMap,
+    ffi::OsString,
+    fs,
+    io::{self, Read, Seek, Write},
+    path::{Path, PathBuf},
+    process::{Command, Stdio},
+    sync::mpsc::{self, Receiver},
+};
+
+#[derive(Default, Deserialize, Serialize)]
+#[serde(default)]
+pub struct Settings {
+    pub disabled_plugins: Vec<String>,
+    pub language_servers: BTreeMap<String, Vec<String>>,
+}
+
+#[derive(Default, Deserialize, Serialize)]
+#[serde(default)]
+pub struct Session {
+    pub tabs: Vec<PathBuf>,
+    pub active: Option<PathBuf>,
+}
+
+pub fn read_json<T: Default + DeserializeOwned>(path: &Path) -> io::Result<T> {
+    match fs::read(path) {
+        Ok(data) => Ok(serde_json::from_slice(&data)?),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(T::default()),
+        Err(e) => Err(e),
+    }
+}
+
+pub fn write_json(path: &Path, data: &impl Serialize) -> io::Result<()> {
+    write_atomic(path, &serde_json::to_vec_pretty(data)?)
+}
+
+pub fn write_atomic(path: &Path, data: &[u8]) -> io::Result<()> {
+    let parent = path
+        .parent()
+        .ok_or_else(|| io::Error::other("Brak katalogu nadrzędnego"))?;
+    let mut temporary = tempfile::NamedTempFile::new_in(parent)?;
+    if let Ok(metadata) = path.metadata() {
+        temporary
+            .as_file()
+            .set_permissions(metadata.permissions())?;
+    }
+    temporary.write_all(data)?;
+    temporary.persist(path).map_err(|e| e.error)?;
+    Ok(())
+}
+
+pub fn recent_path() -> Option<PathBuf> {
+    directories::ProjectDirs::from("", "Kern", "Kern")
+        .map(|dirs| dirs.config_dir().join("recent.json"))
+}
+
+pub fn tool(name: &str) -> Command {
+    let mut command = Command::new(name);
+    let mut dirs: Vec<_> =
+        std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()).collect();
+    for dir in ["/opt/homebrew/bin", "/usr/local/bin"] {
+        if cfg!(unix) {
+            dirs.push(dir.into());
+        }
+    }
+    if let Some(user) = directories::UserDirs::new() {
+        for dir in [
+            ".cargo/bin",
+            "go/bin",
+            ".local/bin",
+            ".local/share/kern/tools/bin",
+            ".local/share/kern/tools/node_modules/.bin",
+        ] {
+            dirs.push(user.home_dir().join(dir));
+        }
+    }
+    if let Ok(path) = std::env::join_paths(&dirs) {
+        // Resolve here too, since Windows can search the parent's PATH when spawning.
+        if Path::new(name).components().count() == 1 {
+            let extensions: &[&str] = if cfg!(windows) {
+                &["", ".exe", ".cmd"]
+            } else {
+                &[""]
+            };
+            if let Some(executable) = dirs
+                .iter()
+                .flat_map(|dir| {
+                    extensions
+                        .iter()
+                        .map(move |ext| dir.join(format!("{name}{ext}")))
+                })
+                .find(|path| path.is_file())
+            {
+                command = Command::new(executable);
+            }
+        }
+        command.env("PATH", path);
+    }
+    command
+}
+
+pub struct Task {
+    pub label: String,
+    pub directory: PathBuf,
+    pub args: Vec<OsString>,
+}
+
+impl Task {
+    fn new(label: impl Into<String>, root: &Path, args: &[&str]) -> Self {
+        Self {
+            label: label.into(),
+            directory: root.into(),
+            args: args.iter().map(OsString::from).collect(),
+        }
+    }
+
+    pub fn run(&self, input: Option<String>, ctx: &egui::Context) -> Job {
+        let mut command = tool(&self.args[0].to_string_lossy());
+        command.args(&self.args[1..]).current_dir(&self.directory);
+        run_command(command, input, ctx)
+    }
+}
+
+pub struct Plugin {
+    pub id: &'static str,
+    pub name: &'static str,
+    pub detect: fn(&Path) -> bool,
+    pub tasks: fn(&Path) -> Vec<Task>,
+}
+const PLUGINS: &[Plugin] = &[
+    Plugin {
+        id: "symfony",
+        name: "Symfony",
+        detect: |root| {
+            let composer = manifest(root, "composer.json");
+            root.join("bin/console").is_file()
+                && ["require", "require-dev"].iter().any(|section| {
+                    composer[section]
+                        .as_object()
+                        .is_some_and(|deps| deps.keys().any(|key| key.starts_with("symfony/")))
+                })
+        },
+        tasks: |root| {
+            vec![
+                Task::new(
+                    "Symfony · Routing",
+                    root,
+                    &["php", "bin/console", "debug:router", "--no-ansi"],
+                ),
+                Task::new(
+                    "Symfony · Kontener DI",
+                    root,
+                    &["php", "bin/console", "debug:container", "--no-ansi"],
+                ),
+            ]
+        },
+    },
+    Plugin {
+        id: "vercube",
+        name: "Vercube",
+        detect: |root| {
+            let package = manifest(root, "package.json");
+            ["dependencies", "devDependencies"]
+                .iter()
+                .any(|section| package[section]["@vercube/core"].is_string())
+        },
+        tasks: |root| {
+            let mut tasks = Vec::new();
+            let package = manifest(root, "package.json");
+            let manager = ["pnpm", "yarn", "bun", "npm"]
+                .into_iter()
+                .find(|name| {
+                    package["packageManager"]
+                        .as_str()
+                        .is_some_and(|value| value.starts_with(&format!("{name}@")))
+                })
+                .unwrap_or_else(|| {
+                    if root.join("pnpm-lock.yaml").is_file() {
+                        "pnpm"
+                    } else {
+                        "npm"
+                    }
+                });
+            for script in ["dev", "build", "test"] {
+                if package["scripts"][script].is_string() {
+                    tasks.push(Task::new(
+                        format!("Vercube · {script}"),
+                        root,
+                        &[manager, "run", script],
+                    ));
+                }
+            }
+            tasks
+        },
+    },
+];
+
+fn manifest(root: &Path, name: &str) -> Value {
+    fs::read(root.join(name))
+        .ok()
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+        .unwrap_or_default()
+}
+
+pub fn plugins(root: &Path) -> Vec<(&'static Plugin, PathBuf)> {
+    let mut matches = Vec::new();
+    for plugin in PLUGINS {
+        if (plugin.detect)(root) {
+            matches.push((plugin, root.to_path_buf()));
+        } else if plugin.id == "vercube" {
+            let api = root.join("apps/api");
+            if (plugin.detect)(&api) {
+                matches.push((plugin, api));
+            }
+        }
+    }
+    matches
+}
+
+pub fn tasks(root: &Path, frameworks: &[(&Plugin, PathBuf)], settings: &Settings) -> Vec<Task> {
+    let mut tasks = Vec::new();
+    if root.join("Cargo.toml").is_file() {
+        tasks.push(Task::new("Cargo · Testy", root, &["cargo", "test"]));
+    }
+    if root.join("go.mod").is_file() {
+        tasks.push(Task::new("Go · Testy", root, &["go", "test", "./..."]));
+    }
+    if root.join("vendor/bin/phpunit").is_file() {
+        tasks.push(Task::new("PHPUnit", root, &["php", "vendor/bin/phpunit"]));
+    }
+    if root.join("Makefile").is_file() {
+        tasks.push(Task::new("Make · Domyślny cel", root, &["make"]));
+    }
+    for (plugin, dir) in frameworks {
+        if !settings.disabled_plugins.iter().any(|id| id == plugin.id) {
+            tasks.extend((plugin.tasks)(dir));
+        }
+    }
+    tasks
+}
+
+pub fn git(root: &Path, diff: bool, ctx: &egui::Context) -> Job {
+    let mut command = tool("git");
+    command.current_dir(root).arg("--no-pager");
+    if diff {
+        command.args(["diff", "--no-ext-diff", "--no-textconv", "HEAD"]);
+    } else {
+        command.args(["status", "--short", "--branch"]);
+    }
+    run_command(command, None, ctx)
+}
+
+pub fn terminal(root: &Path, line: &str, ctx: &egui::Context) -> Job {
+    let (shell, flag) = if cfg!(windows) {
+        ("cmd.exe", "/C")
+    } else {
+        ("/bin/sh", "-c")
+    };
+    let mut command = tool(shell);
+    command.arg(flag).arg(line).current_dir(root);
+    run_command(command, None, ctx)
+}
+
+pub fn ask(root: &Path, prompt: String, ctx: &egui::Context) -> Job {
+    let mut command = tool("codex");
+    command
+        .args([
+            "--ask-for-approval",
+            "never",
+            "exec",
+            "--ephemeral",
+            "--color",
+            "never",
+            "--sandbox",
+            "read-only",
+            "--skip-git-repo-check",
+            "-",
+        ])
+        .current_dir(root);
+    run_command(command, Some(prompt), ctx)
+}
+
+pub enum JobEvent {
+    Output(String),
+    Done(String),
+}
+
+pub struct Job {
+    pub events: Receiver<JobEvent>,
+    cancel: mpsc::Sender<()>,
+}
+impl Drop for Job {
+    fn drop(&mut self) {
+        let _ = self.cancel.send(());
+    }
+}
+
+fn run_command(mut command: Command, input: Option<String>, ctx: &egui::Context) -> Job {
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        command.process_group(0);
+    }
+
+    command.env("NO_COLOR", "1");
+    let (tx, events) = mpsc::sync_channel(64);
+    let (cancel, stopped) = mpsc::channel();
+    let ctx = ctx.clone();
+    std::thread::spawn(move || {
+        let execute = || -> io::Result<String> {
+            let mut agent_stderr = input.is_some().then(tempfile::tempfile).transpose()?;
+            let stderr = if let Some(log) = &agent_stderr {
+                Stdio::from(log.try_clone()?)
+            } else {
+                Stdio::piped()
+            };
+            let mut child = command
+                .stdout(Stdio::piped())
+                .stderr(stderr)
+                .stdin(if input.is_some() {
+                    Stdio::piped()
+                } else {
+                    Stdio::null()
+                })
+                .spawn()?;
+            if let (Some(mut pipe), Some(input)) = (child.stdin.take(), input) {
+                std::thread::spawn(move || {
+                    let _ = pipe.write_all(input.as_bytes());
+                });
+            }
+            let streams = [
+                child
+                    .stdout
+                    .take()
+                    .map(|s| Box::new(s) as Box<dyn Read + Send>),
+                child
+                    .stderr
+                    .take()
+                    .map(|s| Box::new(s) as Box<dyn Read + Send>),
+            ];
+            let readers: Vec<_> = streams
+                .into_iter()
+                .flatten()
+                .map(|mut stream| {
+                    let tx = tx.clone();
+                    let ctx = ctx.clone();
+                    std::thread::spawn(move || {
+                        let mut buf = [0; 4096];
+                        while let Ok(count @ 1..) = stream.read(&mut buf) {
+                            if tx
+                                .send(JobEvent::Output(
+                                    String::from_utf8_lossy(&buf[..count]).into_owned(),
+                                ))
+                                .is_err()
+                            {
+                                break;
+                            }
+                            ctx.request_repaint();
+                        }
+                    })
+                })
+                .collect();
+            let status = loop {
+                if stopped
+                    .recv_timeout(std::time::Duration::from_millis(60))
+                    .is_ok()
+                {
+                    stop_process_tree(&mut child);
+                    return Ok("Przerwano".into());
+                }
+                if let Some(status) = child.try_wait()? {
+                    break status;
+                }
+            };
+            for reader in readers {
+                let _ = reader.join();
+            }
+            if !status.success() {
+                if let Some(log) = &mut agent_stderr {
+                    log.rewind()?;
+                    let mut details = Vec::new();
+                    log.take(8000).read_to_end(&mut details)?;
+                    let _ = tx.send(JobEvent::Output(
+                        String::from_utf8_lossy(&details).into_owned(),
+                    ));
+                }
+            }
+            Ok(status.to_string())
+        };
+        let status = execute().unwrap_or_else(|e| e.to_string());
+        let _ = tx.send(JobEvent::Done(status));
+        ctx.request_repaint();
+    });
+    Job { events, cancel }
+}
+
+pub fn list(project: &Project) -> io::Result<Vec<PathBuf>> {
+    project.find_files("")
+}
+
+fn stop_process_tree(child: &mut std::process::Child) {
+    #[cfg(unix)]
+    let _ = Command::new("/bin/kill")
+        .args(["-TERM", "--", &format!("-{}", child.id())])
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status();
+    #[cfg(windows)]
+    let _ = Command::new("taskkill")
+        .args(["/F", "/T", "/PID", &child.id().to_string()])
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status();
+    let _ = child.kill();
+    let _ = child.wait();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn finds_frameworks_and_uses_actual_scripts() -> io::Result<()> {
+        let temp = tempfile::tempdir()?;
+        let root = temp.path();
+        fs::create_dir(root.join("bin"))?;
+        fs::write(root.join("bin/console"), "<?php")?;
+        fs::write(
+            root.join("composer.json"),
+            r#"{"require":{"symfony/framework-bundle":"^7.0"}}"#,
+        )?;
+        let api = root.join("apps/api");
+        fs::create_dir_all(&api)?;
+        fs::write(
+            api.join("package.json"),
+            r#"{"packageManager":"pnpm@10","dependencies":{"@vercube/core":"^1"},"scripts":{"build":"vercube build"}}"#,
+        )?;
+        let loaded = plugins(root);
+        assert_eq!(loaded.len(), 2);
+        let discovered = tasks(root, &loaded, &Settings::default());
+        assert_eq!(discovered.len(), 3);
+        assert_eq!(
+            discovered[0].args,
+            ["php", "bin/console", "debug:router", "--no-ansi"].map(OsString::from)
+        );
+        assert_eq!(discovered[2].directory, api);
+        assert_eq!(
+            discovered[2].args,
+            ["pnpm", "run", "build"].map(OsString::from)
+        );
+        let settings = Settings {
+            disabled_plugins: vec!["symfony".into()],
+            ..Default::default()
+        };
+        assert_eq!(tasks(root, &loaded, &settings).len(), 1);
+        Ok(())
+    }
+    #[test]
+    #[ignore = "requires installed Symfony and Vercube fixtures"]
+    fn runs_framework_tasks_in_real_projects() {
+        let cases = [
+            ("KERN_TEST_SYMFONY", "Symfony · Routing", "_preview_error"),
+            ("KERN_TEST_SYMFONY", "Symfony · Kontener DI", "Symfony"),
+            ("KERN_TEST_VERCUBE", "Vercube · test", "Vercube CLI"),
+        ];
+        for (variable, name, expected) in cases {
+            let path = PathBuf::from(std::env::var_os(variable).expect(variable));
+            let tasks = tasks(&path, &plugins(&path), &Settings::default());
+            let task = tasks.iter().find(|task| task.label == name).expect(name);
+            let job = task.run(None, &egui::Context::default());
+            let mut output = String::new();
+            loop {
+                match job
+                    .events
+                    .recv_timeout(std::time::Duration::from_secs(30))
+                    .unwrap()
+                {
+                    JobEvent::Output(text) => output.push_str(&text),
+                    JobEvent::Done(status) => {
+                        assert!(status.ends_with(": 0"), "{name}: {status} {output}");
+                        break;
+                    }
+                }
+            }
+            assert!(output.contains(expected), "{name}: {output}");
+            eprintln!("{name}: OK");
+        }
+    }
+}
