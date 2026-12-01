@@ -7,6 +7,7 @@ mod execution;
 mod git;
 mod history;
 mod language;
+mod make;
 mod runs;
 mod search;
 mod specs;
@@ -211,6 +212,7 @@ enum Dock {
     Usages,
     Problems,
     Elasticsearch,
+    Make,
     Process(Stream),
 }
 #[derive(Clone, Copy, PartialEq)]
@@ -261,6 +263,7 @@ struct App {
     execution: Execution,
     command_line: String,
     command_history: execution::History,
+    make: Option<Vec<make::Target>>,
     status: String,
     clients: HashMap<String, Client>,
     failed_servers: HashSet<String>,
@@ -334,6 +337,7 @@ impl App {
             execution: Execution::default(),
             command_line: String::new(),
             command_history: execution::History::default(),
+            make: None,
             status: String::new(),
             clients: HashMap::new(),
             failed_servers: HashSet::new(),
@@ -432,6 +436,7 @@ impl App {
             self.status = "Zapisz lub odrzuć zmiany przed przełączeniem projektu.".into();
             return;
         }
+        self.make = None;
         let result = (|| -> io::Result<_> {
             let project = Project::open(path)?;
             let settings_path = project.root().join(".kern/config.json");
@@ -542,6 +547,29 @@ impl App {
                 self.dock = Some(Dock::Process(Stream::Output));
             }
             Err(error) => self.status = format!("{}: {error}", config.name),
+        }
+    }
+
+    fn run_make(&mut self, target: &str, ctx: &Context) {
+        if self.execution.active.is_some() {
+            return;
+        }
+        let Some(root) = self.workspace.as_ref().map(|w| w.root().to_path_buf()) else {
+            return;
+        };
+        let config = RunConfig {
+            name: format!("make {target}"),
+            program: "make".into(),
+            args: runs::quote(target),
+            directory: ".".into(),
+            ..RunConfig::default()
+        };
+        match runs::launch(&root, &config, &self.variables(), ctx) {
+            Ok(job) => {
+                self.execution.start(Stream::Output, job, "");
+                self.dock = Some(Dock::Process(Stream::Output));
+            }
+            Err(error) => self.status = format!("make {target}: {error}"),
         }
     }
 
@@ -669,6 +697,7 @@ impl App {
                 }
                 self.status = format!("Zapisano {}", name(&tab.relative));
                 self.git.wanted = true;
+                self.make = None;
             }
             Err(error) => self.status = error.to_string(),
         }
@@ -747,6 +776,7 @@ impl App {
         }
         if indexed {
             self.git.wanted = true;
+            self.make = None;
             if self.search.open {
                 self.restart_search(ctx);
             }

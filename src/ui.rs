@@ -1140,9 +1140,20 @@ impl App {
 
     fn result_panel(&mut self, ui: &mut Ui, ctx: &Context) {
         let mut open = None;
+        let mut make_action = None;
         if let Some(dock) = self.dock {
             self.last_dock = dock;
         }
+        if self.make.is_none() {
+            self.make = self
+                .workspace
+                .as_ref()
+                .map(|workspace| make::targets(workspace.root()));
+        }
+        let has_make = self
+            .make
+            .as_ref()
+            .is_some_and(|targets| !targets.is_empty());
         let panel = if self.dock_max {
             egui::TopBottomPanel::bottom("dock-max")
                 .exact_height((ui.available_height() - 48.0).max(100.0))
@@ -1164,9 +1175,11 @@ impl App {
                             (Dock::Problems,6,"Problemy"),
                             (Dock::Git,2,"Git"),
                             (Dock::Process(Stream::Output),3,"Wynik"),
+                            (Dock::Make,10,"Make"),
                             (Dock::Elasticsearch,3,"Wynik ES"),
                             (Dock::Usages,5,"Użycia"),
                         ] {
+                            if dock == Dock::Make && !has_make { continue; }
                             let count = self.git.status.as_ref().filter(|_| dock == Dock::Git).map(git::Status::count);
                             if chrome::tab(ui,self.icon_atlas.as_ref(),Some(icon),label,self.dock == Some(dock),count).clicked() {
                                 self.dock = Some(dock);
@@ -1214,6 +1227,28 @@ impl App {
                                     }
                                 }
                             }
+                            Some(Dock::Make) => {
+                                let busy = self.execution.active.is_some();
+                                for target in self.make.iter().flatten() {
+                                    ui.horizontal(|ui| {
+                                        let (rect, run) = ui.allocate_exact_size(egui::vec2(24.0, 24.0), egui::Sense::click());
+                                        if run.hovered() && !busy { ui.painter().rect_filled(rect, 5.0, chrome::HOVER); }
+                                        paint_icon(ui, self.icon_atlas.as_ref(), 10, rect.center(), 12.0, if busy { MUTED } else { GREEN });
+                                        if run.on_hover_text(format!("make {}", target.name)).clicked() && !busy {
+                                            make_action = Some(MakeAction::Run(target.name.clone()));
+                                        }
+                                        ui.label(RichText::new(&target.name).monospace().color(chrome::INK));
+                                        if !target.description.is_empty() {
+                                            ui.label(RichText::new(&target.description).color(MUTED));
+                                        }
+                                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                            if ui.link(RichText::new(format!("Makefile:{}", target.line + 1)).monospace().size(11.5)).clicked() {
+                                                make_action = Some(MakeAction::Open(target.line));
+                                            }
+                                        });
+                                    });
+                                }
+                            }
                             Some(Dock::Git) | None => {}
                         }
                     });
@@ -1221,6 +1256,16 @@ impl App {
             });
         if let Some(location) = open {
             self.navigate(location);
+        }
+        match make_action {
+            Some(MakeAction::Run(target)) => self.run_make(&target, ctx),
+            Some(MakeAction::Open(line)) => {
+                self.open_at(
+                    Path::new("Makefile"),
+                    language::Position { line, character: 0 },
+                );
+            }
+            None => {}
         }
     }
 
@@ -2875,4 +2920,9 @@ mod tests {
         );
         assert_eq!(editor.problem_counts(), (2, 1));
     }
+}
+
+enum MakeAction {
+    Run(String),
+    Open(usize),
 }

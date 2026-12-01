@@ -44,7 +44,7 @@ pub fn configurations(
     }
 }
 
-fn quote(arg: &str) -> String {
+pub fn quote(arg: &str) -> String {
     if !arg.is_empty() && !arg.contains([' ', '\t', '"', '\'', '\\']) {
         return arg.into();
     }
@@ -130,27 +130,10 @@ pub fn parse_variables(text: &str) -> Result<BTreeMap<String, String>, String> {
 }
 
 pub fn make_targets(root: &Path) -> Vec<String> {
-    let Ok(text) = fs::read_to_string(root.join("Makefile")) else {
-        return Vec::new();
-    };
-    let mut targets = Vec::new();
-    for line in text.lines() {
-        if line.starts_with(['\t', ' ', '#', '.']) {
-            continue;
-        }
-        let Some((head, rest)) = line.split_once(':') else {
-            continue;
-        };
-        if rest.starts_with('=') || head.contains(['=', '$', '%']) {
-            continue;
-        }
-        for name in head.split_whitespace() {
-            if !targets.iter().any(|target| target == name) {
-                targets.push(name.to_owned());
-            }
-        }
-    }
-    targets
+    crate::make::targets(root)
+        .into_iter()
+        .map(|target| target.name)
+        .collect()
 }
 
 pub fn validate(configs: &[RunConfig]) -> Result<(), (usize, String)> {
