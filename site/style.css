@@ -350,8 +350,9 @@ mark { background: rgba(235,189,139,.2); color: var(--amber); border-radius: 3px
 .env-tag { color: var(--amber); }
 .keys em { font-style: normal; }
 .lang-switch { display: flex; gap: 2px; padding: 3px; border-radius: 9px; background: var(--side); border: 1px solid var(--soft); }
-.lang-switch button { font: 600 12px var(--mono); color: var(--dim); background: none; border: 0; padding: 5px 9px; border-radius: 6px; cursor: pointer; }
-.lang-switch button.on { background: var(--active); color: var(--ink); }
+.lang-switch a { font: 600 12px var(--mono); color: var(--dim); padding: 5px 9px; border-radius: 6px; }
+.lang-switch a:hover { color: var(--ink); }
+.lang-switch a[aria-current="page"] { background: var(--active); color: var(--ink); }
 @media (max-width: 640px) { .nav { gap: 12px; } }
 
 .config { display: grid; grid-template-columns: 1fr 1.1fr; gap: var(--gap); margin-top: var(--block); text-align: left; align-items: start; }
