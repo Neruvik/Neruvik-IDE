@@ -4,6 +4,7 @@ mod chrome;
 mod elasticsearch;
 mod execution;
 mod git;
+mod history;
 mod language;
 mod runs;
 mod search;
@@ -202,6 +203,7 @@ enum Sidebar {
 }
 #[derive(Clone, Copy, PartialEq)]
 enum Dock {
+    Git,
     Usages,
     Problems,
     Elasticsearch,

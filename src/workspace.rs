@@ -132,7 +132,20 @@ pub fn tool(name: &str) -> Command {
         }
         command.env("PATH", path);
     }
+    hide_console(&mut command);
     command
+}
+
+// A GUI-subsystem app on Windows would otherwise open a console window for every child.
+fn hide_console(command: &mut Command) {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        command.creation_flags(CREATE_NO_WINDOW);
+    }
+    #[cfg(not(windows))]
+    let _ = command;
 }
 
 pub struct Task {
@@ -280,17 +293,6 @@ pub fn git_branch(root: &Path) -> Option<String> {
         .success()
         .then(|| String::from_utf8_lossy(&result.stdout).trim().to_owned())
         .filter(|branch| !branch.is_empty())
-}
-
-pub fn git(root: &Path, diff: bool, ctx: &egui::Context) -> Job {
-    let mut command = tool("git");
-    command.current_dir(root).arg("--no-pager");
-    if diff {
-        command.args(["diff", "--no-ext-diff", "--no-textconv", "HEAD"]);
-    } else {
-        command.args(["status", "--short", "--branch"]);
-    }
-    run_command(command, None, ctx)
 }
 
 pub fn terminal(
@@ -483,11 +485,15 @@ fn stop_process_tree(child: &mut std::process::Child) {
         .stderr(Stdio::null())
         .status();
     #[cfg(windows)]
-    let _ = Command::new("taskkill")
-        .args(["/F", "/T", "/PID", &child.id().to_string()])
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status();
+    {
+        let mut taskkill = Command::new("taskkill");
+        hide_console(&mut taskkill);
+        let _ = taskkill
+            .args(["/F", "/T", "/PID", &child.id().to_string()])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
+    }
     let _ = child.kill();
     let _ = child.wait();
 }

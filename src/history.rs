@@ -1,0 +1,419 @@
+use super::*;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+pub const LIMIT: usize = 300;
+const LANE: f32 = 14.0;
+const ROW: f32 = 26.0;
+const MAX_LANES: usize = 16;
+const COLORS: [Color32; 6] = [
+    Color32::from_rgb(130, 170, 255),
+    Color32::from_rgb(195, 150, 235),
+    Color32::from_rgb(125, 207, 190),
+    Color32::from_rgb(240, 160, 110),
+    Color32::from_rgb(236, 130, 170),
+    Color32::from_rgb(170, 210, 120),
+];
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Commit {
+    pub hash: String,
+    pub parents: Vec<String>,
+    pub refs: Vec<String>,
+    pub author: String,
+    pub time: i64,
+    pub subject: String,
+}
+
+#[derive(Debug, PartialEq)]
+pub struct Row {
+    pub commit: Commit,
+    pub column: usize,
+    pub top: Vec<(usize, usize)>,
+    pub bottom: Vec<(usize, usize)>,
+    pub width: usize,
+}
+
+pub fn parse(output: &str) -> Vec<Commit> {
+    output
+        .split('\x1e')
+        .filter_map(|record| {
+            let mut fields = record.trim_start_matches('\n').split('\x1f');
+            let hash = fields.next().filter(|hash| !hash.is_empty())?.to_owned();
+            let parents = fields
+                .next()?
+                .split_whitespace()
+                .map(str::to_owned)
+                .collect();
+            let refs = fields
+                .next()?
+                .split(", ")
+                .filter(|name| !name.is_empty())
+                .map(str::to_owned)
+                .collect();
+            let author = fields.next()?.to_owned();
+            let time = fields.next()?.parse().unwrap_or_default();
+            let subject = fields.next().unwrap_or_default().trim_end().to_owned();
+            Some(Commit {
+                hash,
+                parents,
+                refs,
+                author,
+                time,
+                subject,
+            })
+        })
+        .collect()
+}
+
+pub fn layout(commits: Vec<Commit>) -> Vec<Row> {
+    let mut lanes: Vec<Option<String>> = Vec::new();
+    let mut rows = Vec::with_capacity(commits.len());
+    for commit in commits {
+        let hash = Some(commit.hash.as_str());
+        let column = lanes
+            .iter()
+            .position(|lane| lane.as_deref() == hash)
+            .or_else(|| lanes.iter().position(Option::is_none))
+            .unwrap_or(lanes.len());
+        if column == lanes.len() {
+            lanes.push(None);
+        }
+        let mut top = Vec::new();
+        for (index, lane) in lanes.iter().enumerate() {
+            match lane.as_deref() {
+                Some(expected) if Some(expected) == hash => top.push((index, column)),
+                Some(_) => top.push((index, index)),
+                None => {}
+            }
+        }
+        let before = lanes.len();
+        for lane in &mut lanes {
+            if lane.as_deref() == hash {
+                *lane = None;
+            }
+        }
+        let mut bottom: Vec<_> = (0..lanes.len())
+            .filter(|&index| lanes[index].is_some())
+            .map(|index| (index, index))
+            .collect();
+        for (number, parent) in commit.parents.iter().enumerate() {
+            let existing = lanes.iter().position(|lane| lane.as_ref() == Some(parent));
+            let target = match existing {
+                Some(existing) if number > 0 || lanes[column].is_some() => existing,
+                _ => {
+                    let free = if number == 0 && lanes[column].is_none() {
+                        column
+                    } else {
+                        lanes
+                            .iter()
+                            .position(Option::is_none)
+                            .unwrap_or(lanes.len())
+                    };
+                    if free == lanes.len() {
+                        lanes.push(None);
+                    }
+                    lanes[free] = Some(parent.clone());
+                    free
+                }
+            };
+            bottom.push((column, target));
+        }
+        while lanes.last().is_some_and(Option::is_none) {
+            lanes.pop();
+        }
+        rows.push(Row {
+            width: before.max(lanes.len()).max(column + 1),
+            commit,
+            column,
+            top,
+            bottom,
+        });
+    }
+    rows
+}
+
+pub fn load(root: &Path) -> Result<Vec<Row>, String> {
+    let output = git::log(root, LIMIT)?;
+    Ok(layout(parse(&output)))
+}
+
+pub fn ago(time: i64, now: i64) -> String {
+    let seconds = (now - time).max(0);
+    match seconds {
+        0..60 => "przed chwilą".into(),
+        60..3600 => format!("{} min temu", seconds / 60),
+        3600..86_400 => format!("{} godz. temu", seconds / 3600),
+        86_400..172_800 => "wczoraj".into(),
+        172_800..604_800 => format!("{} dni temu", seconds / 86_400),
+        _ => date(time),
+    }
+}
+
+fn date(time: i64) -> String {
+    let days = time.div_euclid(86_400);
+    let shifted = days + 719_468;
+    let era = shifted.div_euclid(146_097);
+    let day_of_era = shifted.rem_euclid(146_097);
+    let year_of_era =
+        (day_of_era - day_of_era / 1460 + day_of_era / 36_524 - day_of_era / 146_096) / 365;
+    let day_of_year = day_of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
+    let month_index = (5 * day_of_year + 2) / 153;
+    let day = day_of_year - (153 * month_index + 2) / 5 + 1;
+    let month = if month_index < 10 {
+        month_index + 3
+    } else {
+        month_index - 9
+    };
+    let year = year_of_era + era * 400 + i64::from(month <= 2);
+    format!("{year:04}-{month:02}-{day:02}")
+}
+
+fn now() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |elapsed| elapsed.as_secs() as i64)
+}
+
+fn lane_x(rect: egui::Rect, lane: usize) -> f32 {
+    rect.left() + 12.0 + lane.min(MAX_LANES) as f32 * LANE
+}
+
+fn color(lane: usize) -> Color32 {
+    COLORS[lane % COLORS.len()]
+}
+
+fn paint_graph(ui: &Ui, rect: egui::Rect, row: &Row) {
+    let painter = ui.painter_at(rect.expand2(egui::vec2(0.0, 1.0)));
+    let middle = rect.center().y;
+    let segment = |from: (f32, f32), to: (f32, f32), lane: usize| {
+        painter.line_segment(
+            [egui::pos2(from.0, from.1), egui::pos2(to.0, to.1)],
+            Stroke::new(1.6_f32, color(lane)),
+        );
+    };
+    for &(from, to) in &row.top {
+        segment(
+            (lane_x(rect, from), rect.top()),
+            (lane_x(rect, to), middle),
+            from,
+        );
+    }
+    for &(from, to) in &row.bottom {
+        segment(
+            (lane_x(rect, from), middle),
+            (lane_x(rect, to), rect.bottom()),
+            to,
+        );
+    }
+    let node = egui::pos2(lane_x(rect, row.column), middle);
+    painter.circle(
+        node,
+        4.5,
+        if row.commit.parents.len() > 1 {
+            chrome::TERMINAL
+        } else {
+            color(row.column)
+        },
+        Stroke::new(1.6_f32, color(row.column)),
+    );
+}
+
+fn reference_label(name: &str) -> (String, Color32) {
+    if let Some(branch) = name.strip_prefix("HEAD -> ") {
+        (branch.to_owned(), GREEN)
+    } else if let Some(tag) = name.strip_prefix("tag: ") {
+        (tag.to_owned(), AMBER)
+    } else if name == "HEAD" {
+        ("HEAD".into(), GREEN)
+    } else {
+        (name.to_owned(), ACCENT)
+    }
+}
+
+impl App {
+    pub(super) fn history_view(&mut self, ui: &mut Ui, ctx: &Context) {
+        let mut refresh = false;
+        ui.horizontal(|ui| {
+            let count = self.git.history.len();
+            let summary = if count >= LIMIT {
+                format!("Ostatnie {LIMIT} commitów, wszystkie gałęzie")
+            } else {
+                format!("Commity: {count}, wszystkie gałęzie")
+            };
+            ui.label(RichText::new(summary).color(MUTED).size(12.0));
+            refresh = ui
+                .add_enabled(!self.git.busy(), egui::Button::new("Odśwież"))
+                .clicked();
+            if self.git.busy() {
+                ui.spinner();
+            }
+        });
+        if refresh {
+            self.git.wanted = true;
+        }
+        ui.add_space(4.0);
+        if let Some(error) = &self.git.history_error {
+            ui.add(
+                egui::Label::new(RichText::new(error).color(ERROR).monospace())
+                    .selectable(true)
+                    .wrap(),
+            );
+            return;
+        }
+        let rows = &self.git.history;
+        if rows.is_empty() {
+            let message = if self.git.loaded {
+                "Brak commitów."
+            } else {
+                "Wczytywanie historii…"
+            };
+            ui.label(RichText::new(message).color(MUTED));
+            return;
+        }
+        let lanes = rows
+            .iter()
+            .map(|row| row.width)
+            .max()
+            .unwrap_or(1)
+            .min(MAX_LANES + 1);
+        let graph = 12.0 + lanes as f32 * LANE;
+        let now = now();
+        let mut open = None;
+        egui::ScrollArea::vertical()
+            .id_salt("git-history")
+            .auto_shrink([false, false])
+            .show_rows(ui, ROW, rows.len(), |ui, range| {
+                ui.spacing_mut().item_spacing.y = 0.0;
+                for row in &rows[range] {
+                    let (rect, response) = ui.allocate_exact_size(
+                        egui::vec2(ui.available_width(), ROW),
+                        egui::Sense::click(),
+                    );
+                    if response.hovered() {
+                        ui.painter().rect_filled(rect, 4.0, chrome::CARD);
+                    }
+                    paint_graph(ui, rect, row);
+                    let painter = ui.painter_at(rect);
+                    let y = rect.center().y;
+                    let mut x = rect.left() + graph + 6.0;
+                    let short = &row.commit.hash[..row.commit.hash.len().min(7)];
+                    x += painter
+                        .text(
+                            egui::pos2(x, y),
+                            egui::Align2::LEFT_CENTER,
+                            short,
+                            FontId::monospace(11.5),
+                            MUTED,
+                        )
+                        .width()
+                        + 10.0;
+                    for name in &row.commit.refs {
+                        let (label, ink) = reference_label(name);
+                        let galley = painter.layout_no_wrap(label, FontId::proportional(11.0), ink);
+                        let pill = egui::Rect::from_min_size(
+                            egui::pos2(x, y - 9.0),
+                            egui::vec2(galley.size().x + 12.0, 18.0),
+                        );
+                        painter.rect_stroke(
+                            pill,
+                            9.0,
+                            Stroke::new(1.0_f32, ink.gamma_multiply(0.6)),
+                            egui::StrokeKind::Inside,
+                        );
+                        painter.galley(
+                            egui::pos2(pill.left() + 6.0, y - galley.size().y / 2.0),
+                            galley,
+                            ink,
+                        );
+                        x = pill.right() + 6.0;
+                    }
+                    let meta = format!("{}  ·  {}", row.commit.author, ago(row.commit.time, now));
+                    let meta_width = painter
+                        .text(
+                            egui::pos2(rect.right() - 10.0, y),
+                            egui::Align2::RIGHT_CENTER,
+                            meta,
+                            FontId::proportional(12.0),
+                            MUTED,
+                        )
+                        .width();
+                    let subject = ui.painter().with_clip_rect(egui::Rect::from_min_max(
+                        egui::pos2(x, rect.top()),
+                        egui::pos2(rect.right() - meta_width - 24.0, rect.bottom()),
+                    ));
+                    subject.text(
+                        egui::pos2(x + 4.0, y),
+                        egui::Align2::LEFT_CENTER,
+                        &row.commit.subject,
+                        FontId::proportional(13.0),
+                        chrome::INK,
+                    );
+                    let response = response
+                        .on_hover_text(format!("{}\n{}", row.commit.hash, row.commit.subject));
+                    if response.clicked() {
+                        open = Some(row.commit.hash.clone());
+                    }
+                }
+            });
+        if let Some(hash) = open {
+            self.show_commit(&hash, ctx);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn commit(hash: &str, parents: &[&str]) -> Commit {
+        Commit {
+            hash: hash.into(),
+            parents: parents.iter().map(|&parent| parent.into()).collect(),
+            refs: Vec::new(),
+            author: String::new(),
+            time: 0,
+            subject: String::new(),
+        }
+    }
+
+    #[test]
+    fn log_records_are_parsed() {
+        let output = "a1\x1fb2 c3\x1fHEAD -> main, origin/main, tag: v1\x1fAla\x1f1700000000\x1fMerge branch\n\x1e\nb2\x1f\x1f\x1fOla\x1f1600000000\x1fFirst\x1e\n";
+        let commits = parse(output);
+        assert_eq!(commits.len(), 2);
+        assert_eq!(commits[0].parents, ["b2", "c3"]);
+        assert_eq!(commits[0].refs, ["HEAD -> main", "origin/main", "tag: v1"]);
+        assert_eq!(commits[0].subject, "Merge branch");
+        assert!(commits[1].parents.is_empty() && commits[1].refs.is_empty());
+    }
+
+    #[test]
+    fn a_branch_and_its_merge_use_a_second_lane() {
+        // m merges f into b; f branches from a, like `git log --topo-order`.
+        let rows = layout(vec![
+            commit("m", &["b", "f"]),
+            commit("f", &["a"]),
+            commit("b", &["a"]),
+            commit("a", &[]),
+        ]);
+        let columns: Vec<_> = rows.iter().map(|row| row.column).collect();
+        assert_eq!(columns, [0, 1, 0, 0]);
+        assert_eq!(rows[0].bottom, [(0, 0), (0, 1)]);
+        assert_eq!(rows[1].top, [(0, 0), (1, 1)]);
+        assert_eq!(rows[1].bottom, [(0, 0), (1, 1)]);
+        assert_eq!(rows[2].bottom, [(1, 1), (0, 0)]);
+        assert_eq!(rows[3].top, [(0, 0), (1, 0)]);
+        assert!(rows[3].bottom.is_empty());
+        assert_eq!(rows.iter().map(|row| row.width).max(), Some(2));
+    }
+
+    #[test]
+    fn relative_times_and_dates() {
+        assert_eq!(ago(1000, 1030), "przed chwilą");
+        assert_eq!(ago(0, 7200), "2 godz. temu");
+        assert_eq!(ago(0, 90_000), "wczoraj");
+        assert_eq!(ago(1_700_000_000, 1_800_000_000), "2023-11-14");
+        assert_eq!(date(0), "1970-01-01");
+        assert_eq!(date(951_782_400), "2000-02-29");
+    }
+}

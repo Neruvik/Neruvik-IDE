@@ -3,7 +3,6 @@ use super::*;
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Stream {
     Terminal,
-    Git,
     Output,
 }
 
@@ -11,7 +10,6 @@ pub enum Stream {
 pub struct Execution {
     pub active: Option<(Stream, Job)>,
     terminal: String,
-    git: String,
     output: String,
 }
 
@@ -19,7 +17,6 @@ impl Execution {
     pub fn log(&self, stream: Stream) -> &str {
         match stream {
             Stream::Terminal => &self.terminal,
-            Stream::Git => &self.git,
             Stream::Output => &self.output,
         }
     }
@@ -27,7 +24,6 @@ impl Execution {
     fn log_mut(&mut self, stream: Stream) -> &mut String {
         match stream {
             Stream::Terminal => &mut self.terminal,
-            Stream::Git => &mut self.git,
             Stream::Output => &mut self.output,
         }
     }
@@ -139,7 +135,6 @@ mod tests {
             assert_eq!(run.log(stream).trim(), token);
         }
         assert_eq!(run.log(Stream::Terminal).trim(), "shell_result");
-        assert!(run.log(Stream::Git).is_empty());
         Ok(())
     }
 }

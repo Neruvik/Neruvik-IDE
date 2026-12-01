@@ -1077,24 +1077,6 @@ impl App {
         self.agent_job = Some(workspace::ask(workspace.root(), request, ctx));
     }
 
-    fn open_git(&mut self, ctx: &Context, diff: bool) {
-        let Some(workspace) = &self.workspace else {
-            return;
-        };
-        self.dock = Some(Dock::Process(Stream::Git));
-        if self.execution.active.is_none() {
-            self.execution.start(
-                Stream::Git,
-                workspace::git(workspace.root(), diff, ctx),
-                if diff {
-                    "git diff HEAD"
-                } else {
-                    "git status --short --branch"
-                },
-            );
-        }
-    }
-
     fn result_panel(&mut self, ui: &mut Ui, ctx: &Context) {
         let mut open = None;
         egui::TopBottomPanel::bottom("dock").default_height(216.0).min_height(100.0).resizable(true).frame(Frame::new().fill(chrome::TERMINAL))
@@ -1106,15 +1088,15 @@ impl App {
                         for (dock, icon, label) in [
                             (Dock::Process(Stream::Terminal),4,"Terminal"),
                             (Dock::Problems,6,"Problemy"),
-                            (Dock::Process(Stream::Git),2,"Git"),
+                            (Dock::Git,2,"Git"),
                             (Dock::Process(Stream::Output),3,"Wynik"),
                             (Dock::Elasticsearch,3,"Wynik ES"),
                             (Dock::Usages,5,"Użycia"),
                         ] {
-                            let count = self.git.status.as_ref().filter(|_| dock == Dock::Process(Stream::Git)).map(git::Status::count);
+                            let count = self.git.status.as_ref().filter(|_| dock == Dock::Git).map(git::Status::count);
                             if chrome::tab(ui,self.icon_atlas.as_ref(),Some(icon),label,self.dock == Some(dock),count).clicked() {
                                 self.dock = Some(dock);
-                                if dock == Dock::Process(Stream::Git) && self.execution.log(Stream::Git).is_empty() { self.open_git(ctx,false); }
+                                self.git.wanted |= dock == Dock::Git;
                             }
                         }
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -1126,13 +1108,7 @@ impl App {
                 chrome::bottom_border(ui,header.response.rect,LINE);
                 Frame::new().inner_margin(egui::Margin::symmetric(12,6)).show(ui, |ui| {
                     if self.dock == Some(Dock::Process(Stream::Terminal)) { self.terminal_input(ui,ctx); }
-                    if self.dock == Some(Dock::Process(Stream::Git)) {
-                        ui.horizontal(|ui| {
-                            let available = self.workspace.is_some() && self.execution.active.is_none();
-                            if ui.add_enabled(available,egui::Button::new("Status")).clicked() { self.open_git(ctx,false); }
-                            if ui.add_enabled(available,egui::Button::new("Diff")).clicked() { self.open_git(ctx,true); }
-                        });
-                    }
+                    if self.dock == Some(Dock::Git) { self.history_view(ui,ctx); return; }
                     egui::ScrollArea::vertical().id_salt("dock-content").stick_to_bottom(matches!(self.dock,Some(Dock::Process(Stream::Terminal | Stream::Output)))).show(ui, |ui| {
                         match self.dock {
                             Some(Dock::Process(stream)) => {
@@ -1161,7 +1137,7 @@ impl App {
                                     }
                                 }
                             }
-                            None => {}
+                            Some(Dock::Git) | None => {}
                         }
                     });
                 });

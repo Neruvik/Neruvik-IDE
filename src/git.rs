@@ -133,9 +133,7 @@ fn run(mut command: Command, accepted: &[i32]) -> Result<Vec<u8>, String> {
 pub fn status(root: &Path) -> Result<Option<Status>, String> {
     let mut probe = git(root);
     probe.args(["rev-parse", "--show-prefix"]);
-    let Ok(prefix) = run(probe, &[]) else {
-        return Ok(None);
-    };
+    let prefix = run(probe, &[])?;
     let prefix = String::from_utf8_lossy(&prefix).trim().to_owned();
     let mut command = git(root);
     command.args([
@@ -186,6 +184,41 @@ pub fn commit(root: &Path, message: &str) -> Result<(), String> {
     run(command, &[]).map(drop)
 }
 
+pub fn log(root: &Path, limit: usize) -> Result<String, String> {
+    if !has_head(root) {
+        return Ok(String::new());
+    }
+    let mut command = git(root);
+    command.args([
+        "log",
+        "--exclude=refs/stash",
+        "--all",
+        "--topo-order",
+        "--no-color",
+        "--decorate=short",
+        &format!("--max-count={limit}"),
+        "--format=%H%x1f%P%x1f%D%x1f%an%x1f%at%x1f%s%x1e",
+    ]);
+    run(command, &[]).map(|out| String::from_utf8_lossy(&out).into_owned())
+}
+
+pub fn show(root: &Path, hash: &str) -> Result<String, String> {
+    let mut command = git(root);
+    command
+        .args([
+            "show",
+            "--stat",
+            "--patch",
+            "--no-color",
+            "--no-ext-diff",
+            "--no-textconv",
+            "--format=fuller",
+            "--end-of-options",
+        ])
+        .arg(hash);
+    run(command, &[]).map(|out| String::from_utf8_lossy(&out).into_owned())
+}
+
 pub fn diff(root: &Path, change: &Change, place: Place) -> Result<String, String> {
     let mut command = git(root);
     command.args(["diff", "--no-color", "--no-ext-diff", "--no-textconv"]);
@@ -209,26 +242,43 @@ pub fn diff(root: &Path, change: &Change, place: Place) -> Result<String, String
 }
 
 pub struct Diff {
-    pub path: PathBuf,
-    pub title: &'static str,
+    pub path: Option<PathBuf>,
+    pub title: String,
     pub lines: Vec<String>,
     pub added: usize,
     pub removed: usize,
 }
 
 impl Diff {
-    fn new(path: PathBuf, title: &'static str, text: &str) -> Self {
-        let lines: Vec<String> = text
+    fn new(path: PathBuf, title: &str, text: &str) -> Self {
+        let body = text
             .lines()
-            .skip_while(|line| !line.starts_with("@@") && !line.starts_with("Binary"))
-            .map(str::to_owned)
-            .collect();
-        let count = |sign: char| lines.iter().filter(|line| line.starts_with(sign)).count();
+            .skip_while(|line| !line.starts_with("@@") && !line.starts_with("Binary"));
+        Self::from_lines(Some(path), title, body)
+    }
+
+    fn commit(hash: &str, text: &str) -> Self {
+        let short = &hash[..hash.len().min(7)];
+        Self::from_lines(None, &format!("Commit {short}"), text.lines())
+    }
+
+    fn from_lines<'a>(
+        path: Option<PathBuf>,
+        title: &str,
+        lines: impl Iterator<Item = &'a str>,
+    ) -> Self {
+        let lines: Vec<String> = lines.map(str::to_owned).collect();
+        let count = |sign: &str, header: &str| {
+            lines
+                .iter()
+                .filter(|line| line.starts_with(sign) && !line.starts_with(header))
+                .count()
+        };
         Self {
-            added: count('+'),
-            removed: count('-'),
+            added: count("+", "+++"),
+            removed: count("-", "---"),
             path,
-            title,
+            title: title.to_owned(),
             lines,
         }
     }
@@ -241,7 +291,12 @@ enum Action {
     Commit(String),
 }
 
-type Reply = (Result<Option<Status>, String>, Option<String>, bool);
+type Reply = (
+    Result<Option<Status>, String>,
+    Option<String>,
+    bool,
+    Result<Vec<history::Row>, String>,
+);
 
 #[derive(Default)]
 pub struct Panel {
@@ -250,6 +305,8 @@ pub struct Panel {
     pub error: Option<String>,
     pub message: String,
     pub diff: Option<Diff>,
+    pub history: Vec<history::Row>,
+    pub history_error: Option<String>,
     job: Option<Receiver<Reply>>,
     diff_job: Option<Receiver<Result<Diff, String>>>,
     pub wanted: bool,
@@ -301,7 +358,12 @@ impl App {
                     (result, committed)
                 }
             };
-            let _ = sender.send((status(&root), outcome.err(), committed));
+            let _ = sender.send((
+                status(&root),
+                outcome.err(),
+                committed,
+                history::load(&root),
+            ));
             ctx.request_repaint();
         });
         self.git.job = Some(receiver);
@@ -329,6 +391,21 @@ impl App {
         self.git.diff_job = Some(receiver);
     }
 
+    pub(super) fn show_commit(&mut self, hash: &str, ctx: &Context) {
+        let Some(workspace) = &self.workspace else {
+            return;
+        };
+        let root = workspace.root().to_path_buf();
+        let hash = hash.to_owned();
+        let (sender, receiver) = mpsc::channel();
+        let ctx = ctx.clone();
+        std::thread::spawn(move || {
+            let _ = sender.send(show(&root, &hash).map(|text| Diff::commit(&hash, &text)));
+            ctx.request_repaint();
+        });
+        self.git.diff_job = Some(receiver);
+    }
+
     pub(super) fn compare_with_head(&mut self, path: &Path, ctx: &Context) {
         if let Some(change) = self
             .git
@@ -349,12 +426,19 @@ impl App {
         self.git.focused = focused;
         if let Some(reply) = self.git.job.as_ref().and_then(|job| match job.try_recv() {
             Ok(reply) => Some(reply),
-            Err(TryRecvError::Disconnected) => Some((Ok(None), None, false)),
+            Err(TryRecvError::Disconnected) => Some((Ok(None), None, false, Ok(Vec::new()))),
             Err(TryRecvError::Empty) => None,
         }) {
             self.git.job = None;
             self.git.loaded = true;
-            let (result, error, committed) = reply;
+            let (result, error, committed, history) = reply;
+            match history {
+                Ok(rows) => {
+                    self.git.history = rows;
+                    self.git.history_error = None;
+                }
+                Err(error) => self.git.history_error = Some(error),
+            }
             match result {
                 Ok(status) => {
                     if let (Some(workspace), Some(status)) = (&mut self.workspace, &status) {
@@ -394,10 +478,18 @@ impl App {
             return;
         }
         let Some(status) = &self.git.status else {
-            if self.git.loaded {
-                ui.label(RichText::new("Projekt nie jest repozytorium Git.").color(MUTED));
-            } else {
+            if !self.git.loaded {
                 ui.spinner();
+                return;
+            }
+            ui.label(RichText::new("Git nie odczytał repozytorium tego projektu.").color(MUTED));
+            if let Some(error) = &self.git.error {
+                ui.add_space(6.0);
+                ui.add(
+                    egui::Label::new(RichText::new(error).monospace().size(11.0).color(ERROR))
+                        .selectable(true)
+                        .wrap(),
+                );
             }
             return;
         };
@@ -497,14 +589,16 @@ impl App {
         };
         let mut open = true;
         let mut show_file = false;
-        egui::Window::new(diff.title)
+        egui::Window::new(diff.title.as_str())
             .id(egui::Id::new("git-diff"))
             .open(&mut open)
             .collapsible(false)
             .default_size([720.0, 480.0])
             .show(ctx, |ui| {
                 ui.horizontal(|ui| {
-                    ui.label(RichText::new(diff.path.display().to_string()).monospace());
+                    if let Some(path) = &diff.path {
+                        ui.label(RichText::new(path.display().to_string()).monospace());
+                    }
                     ui.label(RichText::new(format!("+{}", diff.added)).color(GREEN));
                     ui.label(RichText::new(format!("−{}", diff.removed)).color(ERROR));
                 });
@@ -532,12 +626,13 @@ impl App {
                         }
                     });
                 ui.separator();
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    show_file = ui.button("Otwórz plik").clicked();
-                });
+                if diff.path.is_some() {
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        show_file = ui.button("Otwórz plik").clicked();
+                    });
+                }
             });
-        if show_file {
-            let path = diff.path.clone();
+        if let Some(path) = diff.path.clone().filter(|_| show_file) {
             self.git.diff = None;
             self.open_tab(&path);
         } else if !open {
@@ -674,7 +769,7 @@ mod tests {
     fn stage_unstage_commit_and_diff_use_the_real_repository() -> io::Result<()> {
         let dir = tempfile::tempdir()?;
         let root = dir.path();
-        assert_eq!(status(root), Ok(None));
+        assert!(status(root).is_err());
         git_in(root, &["init", "-q"]);
         fs::write(root.join("a.txt"), "one\n")?;
         let first = status(root).unwrap().unwrap();
@@ -696,6 +791,12 @@ mod tests {
         assert_eq!(modified.work, vec![change("a.txt", 'M')]);
         let text = diff(root, &modified.work[0], Place::Head).unwrap();
         let shown = Diff::new("a.txt".into(), "", &text);
+        let commits = history::parse(&log(root, 10).unwrap());
+        assert_eq!(commits.len(), 1);
+        assert_eq!(commits[0].subject, "init");
+        let shown_commit = Diff::commit(&commits[0].hash, &show(root, &commits[0].hash).unwrap());
+        assert_eq!((shown_commit.added, shown_commit.removed), (1, 0));
+        assert!(shown_commit.title.starts_with("Commit "));
         assert_eq!((shown.added, shown.removed), (1, 1));
         assert!(shown.lines[0].starts_with("@@"));
 
