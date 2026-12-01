@@ -54,7 +54,7 @@ const STRINGS = {
 
     "nav.features": "Funkcje",
     "nav.languages": "Języki",
-    "nav.shortcuts": "Skróty",
+    "nav.config": "Konfiguracja",
     "nav.download": "Pobierz",
     "hero.version": "Wersja 0.1",
     "hero.tagline": "Natywne IDE.<br>Od pierwszej linii do zielonych testów.",
@@ -112,6 +112,25 @@ const STRINGS = {
     "lang.kicker": "Języki",
     "lang.title": "Twoje języki, prawdziwe serwery.",
     "lang.lead": "Kolorowanie składni działa od razu. Podpowiedzi, definicje i użycia dostarczają te same serwery LSP, z których korzystają inne edytory.",
+    "cfg.kicker": "Konfiguracja",
+    "cfg.title": "Konfiguracja mieszka w repo.",
+    "cfg.lead": "Środowiska, konfiguracje uruchamiania, serwery językowe i wybrany agent są w jednym pliku JSON. Zakommituj go, a każdy w projekcie dostanie te same ustawienia.",
+    "cfg.config": "środowiska, konfiguracje uruchamiania, serwery językowe, wtyczki i agent",
+    "cfg.specs": "specyfikacje i listy zadań dla agenta",
+    "cfg.scratches": "trwałe brudnopisy",
+    "cfg.session": "Twoje otwarte karty i wybrane środowisko",
+    "cfg.secrets": "Hasła i klucze API do Elasticsearch trafiają do systemowego pęku kluczy, nigdy do repo.",
+    "faq.title": "Pytania i odpowiedzi.",
+    "faq.q1": "Czy do korzystania z Kerna potrzebuję subskrypcji AI?",
+    "faq.a1": "Nie. Edytor, serwery językowe, Git, wyszukiwanie i konfiguracje uruchamiania działają bez agenta. Funkcje AI korzystają z narzędzia Claude Code albo Codex w wierszu poleceń, jeśli masz je zainstalowane i zalogowane.",
+    "faq.q2": "Dokąd trafia mój kod?",
+    "faq.a2": "Kern działa na Twoim komputerze i nie wysyła projektu. Funkcje agenta uruchamiają lokalnie Claude Code albo Codex, a to narzędzie łączy się ze swoim dostawcą tak samo jak w terminalu. Żądania Elasticsearch trafiają tylko do klastrów, które sam skonfigurujesz.",
+    "faq.q3": "Jakie systemy są obsługiwane?",
+    "faq.a3": "Są paczki dla macOS (Apple Silicon i Intel) oraz Windows x64. Na Linuksie skrypt instalacyjny buduje Kern ze źródeł i dodaje go do menu aplikacji.",
+    "faq.q4": "Dlaczego system ostrzega przy pierwszym uruchomieniu?",
+    "faq.a4": "Kern nie ma jeszcze podpisu Apple Developer ani certyfikatu podpisywania kodu Windows, więc system prosi o potwierdzenie przy pierwszym otwarciu.",
+    "faq.q5": "Jakie języki obsługuje Kern?",
+    "faq.a5": "Kolorowanie składni działa od razu dla większości popularnych języków. Podpowiedzi, przejście do definicji i wyszukiwanie użyć działają z Rust, PHP, Go, JavaScript, TypeScript, HTML, CSS, JSON, Vue i Svelte, a inne serwery językowe dodasz w <code>.kern/config.json</code>.",
     "keys.kicker": "Klawiatura",
     "keys.title": "Ręce zostają na klawiaturze.",
     "k1": "Paleta poleceń",
@@ -158,6 +177,7 @@ if (LANG !== "en") {
 
 document.querySelectorAll("[data-lang]").forEach((button) => {
   button.classList.toggle("on", button.dataset.lang === LANG);
+  button.setAttribute("aria-pressed", String(button.dataset.lang === LANG));
   button.addEventListener("click", () => {
     if (button.dataset.lang === LANG) return;
     localStorage.setItem("kern-lang", button.dataset.lang);

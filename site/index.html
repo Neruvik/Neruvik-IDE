@@ -5,21 +5,100 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Kern IDE – a native IDE, from the first line to green tests</title>
 <meta name="description" content="Kern is a native IDE written in Rust. A fast editor, LSP, Git, run configurations and an AI agent that fixes failing tests.">
+<meta name="theme-color" content="#171922">
+<meta name="color-scheme" content="dark">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Kern IDE">
+<meta property="og:title" content="Kern IDE – a native IDE, from the first line to green tests">
+<meta property="og:description" content="A native IDE written in Rust: editor, language servers, Git and an AI agent whose fixes Kern verifies by running your tests.">
+<meta property="og:image" content="og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Kern IDE – a native IDE, from the first line to green tests">
+<meta property="og:locale" content="en_US">
+<meta property="og:locale:alternate" content="pl_PL">
+<meta name="twitter:card" content="summary_large_image">
 <link rel="icon" href="kern.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
 <link rel="stylesheet" href="style.css">
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "SoftwareApplication",
+  "name": "Kern IDE",
+  "alternateName": "Kern",
+  "applicationCategory": "DeveloperApplication",
+  "applicationSubCategory": "Integrated development environment",
+  "operatingSystem": "macOS, Windows, Linux",
+  "softwareVersion": "0.1.0",
+  "programmingLanguage": "Rust",
+  "description": "A native IDE written in Rust with an editor, LSP language servers, Git, run configurations and an AI agent (Claude Code or Codex) whose fixes Kern verifies by running your tests.",
+  "image": "og.png",
+  "featureList": ["Command palette", "Project-wide search", "LSP navigation and completions", "Run configurations and environments", "Git history graph", "Elasticsearch client", "AI run-and-fix loop", "Spec-driven tasks", "Search by meaning"]
+}
+</script>
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "FAQPage",
+  "mainEntity": [
+    {
+      "@type": "Question",
+      "name": "Do I need an AI subscription to use Kern?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "No. The editor, language servers, Git, search and run configurations work without any agent. AI features use the Claude Code or Codex command-line tool, if you have one installed and signed in."
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "Where does my code go?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "Kern runs on your machine and does not upload your project. Agent features start Claude Code or Codex locally, and that tool talks to its provider just as it does in your terminal. Elasticsearch requests go only to the clusters you configure."
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "Which platforms are supported?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "There are builds for macOS (Apple Silicon and Intel) and Windows x64. On Linux, an install script builds Kern from source and adds it to your application menu."
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "Why does my system warn me on first launch?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "Kern is not signed with an Apple Developer or Windows code-signing certificate yet, so the system asks you to confirm the first time you open it."
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "Which languages does Kern support?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "Syntax highlighting works for most popular languages out of the box. Completions, go to definition and find usages work with Rust, PHP, Go, JavaScript, TypeScript, HTML, CSS, JSON, Vue and Svelte, and you can add other language servers in .kern/config.json."
+      }
+    }
+  ]
+}
+</script>
 </head>
 <body>
 
 <header class="nav">
   <a class="brand" href="#top"><img src="kern.svg" alt="" width="28" height="28"><span>Kern</span></a>
-  <nav>
+  <nav aria-label="Main">
     <a href="#features" data-i18n="nav.features">Features</a>
     <a href="#ai">AI</a>
     <a href="#languages" data-i18n="nav.languages">Languages</a>
-    <a href="#shortcuts" data-i18n="nav.shortcuts">Shortcuts</a>
+    <a href="#config" data-i18n="nav.config">Config</a>
+    <a href="#faq">FAQ</a>
   </nav>
   <div class="lang-switch" role="group" aria-label="Language">
-    <button data-lang="en">EN</button><button data-lang="pl">PL</button>
+    <button data-lang="en" lang="en" aria-label="English">EN</button><button data-lang="pl" lang="pl" aria-label="Polski">PL</button>
   </div>
   <a class="btn btn-small" href="#download" data-i18n="nav.download">Download</a>
 </header>
@@ -29,8 +108,8 @@
 <section class="hero">
   <div class="glow"></div>
   <p class="eyebrow"><span class="dot"></span> <span data-i18n="hero.version">Version 0.1</span> · macOS · Windows · Linux</p>
-  <h1 class="name"><span class="grad">Kern</span></h1>
-  <p class="tagline" data-i18n="hero.tagline">A native IDE.<br>From the first line to green tests.</p>
+  <h1><span class="name grad">Kern</span>
+    <span class="tagline" data-i18n="hero.tagline">A native IDE.<br>From the first line to green tests.</span></h1>
   <p class="lead" data-i18n="hero.lead">Editor, language servers, Git and an AI agent in one window, written in Rust.
     Write it yourself or hand it to the agent. Kern runs the tests either way.</p>
   <div class="cta">
@@ -38,7 +117,7 @@
     <a class="btn btn-ghost" href="#features" data-i18n="hero.see">See features →</a>
   </div>
 
-  <div class="window" aria-label="Kern interface">
+  <div class="window" role="img" aria-label="Kern IDE window: the agent fixes a failing test in runs.rs and the tests pass">
     <div class="titlebar">
       <span class="lights"><i></i><i></i><i></i></span>
       <span class="proj">kern <b>/</b> src <b>/</b> runs.rs</span>
@@ -77,7 +156,7 @@
   </div>
 </section>
 
-<section class="strip">
+<section class="strip" aria-label="Kern at a glance">
   <div><b>Rust + egui</b><span data-i18n="strip.native">native window, GPU</span></div>
   <div><b>10+</b><span data-i18n="strip.lsp">languages via LSP</span></div>
   <div><b>0</b><span data-i18n="strip.electron">Electron or Chromium</span></div>
@@ -256,6 +335,41 @@ staging
   </div>
 </section>
 
+<section id="config" class="section">
+  <p class="kicker" data-i18n="cfg.kicker">Configuration</p>
+  <h2 data-i18n="cfg.title">Configuration lives in your repo.</h2>
+  <p class="lead narrow" data-i18n="cfg.lead">Environments, run configurations, language servers and the agent of your choice sit in one JSON file. Commit it and everyone on the project gets the same setup.</p>
+  <div class="config reveal">
+    <ul class="kern-dir">
+      <li><code>.kern/config.json</code><span data-i18n="cfg.config">environments, run configurations, language servers, plugins and the agent</span></li>
+      <li><code>.kern/specs/</code><span data-i18n="cfg.specs">specs and task lists for the agent</span></li>
+      <li><code>.kern/scratches/</code><span data-i18n="cfg.scratches">persistent scratch files</span></li>
+      <li><code>.kern/session.json</code><span data-i18n="cfg.session">your open tabs and the selected environment</span></li>
+      <li class="secure"><span data-i18n="cfg.secrets">Elasticsearch passwords and API keys go to the system keychain, never to the repo.</span></li>
+    </ul>
+    <div class="json">
+      <div class="json-tab">.kern/config.json</div>
+<pre>{
+  <span class="var">"agent"</span>: <span class="str">"claude"</span>,
+  <span class="var">"environments"</span>: {
+    <span class="var">"Local"</span>:   { <span class="var">"APP_ENV"</span>: <span class="str">"dev"</span> },
+    <span class="var">"Staging"</span>: { <span class="var">"APP_ENV"</span>: <span class="str">"staging"</span> }
+  },
+  <span class="var">"run_configurations"</span>: [{
+    <span class="var">"name"</span>: <span class="str">"PHPUnit"</span>,
+    <span class="var">"program"</span>: <span class="str">"vendor/bin/phpunit"</span>,
+    <span class="var">"args"</span>: <span class="str">"--testdox"</span>,
+    <span class="var">"variables"</span>: <span class="str">"XDEBUG_MODE=off"</span>,
+    <span class="var">"before"</span>: <span class="str">"db-reset"</span>
+  }],
+  <span class="var">"language_servers"</span>: {
+    <span class="var">"php"</span>: [<span class="str">"intelephense"</span>, <span class="str">"--stdio"</span>]
+  }
+}</pre>
+    </div>
+  </div>
+</section>
+
 <section id="shortcuts" class="section">
   <p class="kicker" data-i18n="keys.kicker">Keyboard</p>
   <h2 data-i18n="keys.title">Keep your hands on the keyboard.</h2>
@@ -272,27 +386,39 @@ staging
   <p class="note" data-i18n="keys.note">On Windows and Linux, use <kbd>Ctrl</kbd> instead of <kbd>⌘</kbd>.</p>
 </section>
 
+<section id="faq" class="section">
+  <p class="kicker">FAQ</p>
+  <h2 data-i18n="faq.title">Questions, answered.</h2>
+  <div class="faq">
+    <details class="reveal"><summary data-i18n="faq.q1">Do I need an AI subscription to use Kern?</summary><p data-i18n="faq.a1">No. The editor, language servers, Git, search and run configurations work without any agent. AI features use the Claude Code or Codex command-line tool, if you have one installed and signed in.</p></details>
+    <details class="reveal"><summary data-i18n="faq.q2">Where does my code go?</summary><p data-i18n="faq.a2">Kern runs on your machine and does not upload your project. Agent features start Claude Code or Codex locally, and that tool talks to its provider just as it does in your terminal. Elasticsearch requests go only to the clusters you configure.</p></details>
+    <details class="reveal"><summary data-i18n="faq.q3">Which platforms are supported?</summary><p data-i18n="faq.a3">There are builds for macOS (Apple Silicon and Intel) and Windows x64. On Linux, an install script builds Kern from source and adds it to your application menu.</p></details>
+    <details class="reveal"><summary data-i18n="faq.q4">Why does my system warn me on first launch?</summary><p data-i18n="faq.a4">Kern is not signed with an Apple Developer or Windows code-signing certificate yet, so the system asks you to confirm the first time you open it.</p></details>
+    <details class="reveal"><summary data-i18n="faq.q5">Which languages does Kern support?</summary><p data-i18n="faq.a5">Syntax highlighting works for most popular languages out of the box. Completions, go to definition and find usages work with Rust, PHP, Go, JavaScript, TypeScript, HTML, CSS, JSON, Vue and Svelte, and you can add other language servers in <code>.kern/config.json</code>.</p></details>
+  </div>
+</section>
+
 <section id="download" class="section download">
   <div class="glow small"></div>
   <img src="kern.svg" alt="" width="72" height="72" class="big-logo">
   <h2 data-i18n="dl.title">Ready to give it a try?</h2>
   <p class="lead narrow" data-i18n="dl.lead">Builds for macOS (Apple Silicon and Intel) and Windows x64 are on GitHub Releases. On Linux, build from source.</p>
-  <div class="os-tabs" role="tablist">
-    <button data-os-tab="mac" class="on">macOS</button>
-    <button data-os-tab="win">Windows</button>
-    <button data-os-tab="linux">Linux</button>
+  <div class="os-tabs" role="tablist" aria-label="Operating system">
+    <button role="tab" aria-controls="os-mac" id="tab-mac" data-os-tab="mac" class="on">macOS</button>
+    <button role="tab" aria-controls="os-win" id="tab-win" data-os-tab="win">Windows</button>
+    <button role="tab" aria-controls="os-linux" id="tab-linux" data-os-tab="linux">Linux</button>
   </div>
-  <div class="os-panel" data-os-panel="mac">
+  <div class="os-panel" role="tabpanel" id="os-mac" aria-labelledby="tab-mac" data-os-panel="mac">
     <a class="btn" href="https://github.com/ferdyrurka/kern/releases" data-i18n="dl.mac">Download Kern.app (ZIP)</a>
     <pre class="cmd"><span class="dim" data-i18n="dl.src"># or build from source</span>
 sh scripts/package-macos.sh --universal</pre>
   </div>
-  <div class="os-panel" data-os-panel="win" hidden>
+  <div class="os-panel" role="tabpanel" id="os-win" aria-labelledby="tab-win" data-os-panel="win" hidden>
     <a class="btn" href="https://github.com/ferdyrurka/kern/releases" data-i18n="dl.win">Download kern.exe (ZIP)</a>
     <pre class="cmd"><span class="dim" data-i18n="dl.src"># or build from source</span>
 cargo build --release</pre>
   </div>
-  <div class="os-panel" data-os-panel="linux" hidden>
+  <div class="os-panel" role="tabpanel" id="os-linux" aria-labelledby="tab-linux" data-os-panel="linux" hidden>
     <pre class="cmd">git clone https://github.com/ferdyrurka/kern
 cd kern && sh scripts/install-linux.sh</pre>
   </div>

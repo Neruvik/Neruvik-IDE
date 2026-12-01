@@ -184,11 +184,12 @@ const platform = (navigator.userAgentData?.platform || navigator.platform || "")
 const os = platform.includes("mac") ? "mac" : platform.includes("win") ? "win" : platform.includes("linux") ? "linux" : null;
 
 function showOs(name) {
-  document.querySelectorAll("[data-os-tab]").forEach((b) => b.classList.toggle("on", b.dataset.osTab === name));
+  document.querySelectorAll("[data-os-tab]").forEach((b) => {
+    b.classList.toggle("on", b.dataset.osTab === name);
+    b.setAttribute("aria-selected", String(b.dataset.osTab === name));
+  });
   document.querySelectorAll("[data-os-panel]").forEach((p) => (p.hidden = p.dataset.osPanel !== name));
 }
 document.querySelectorAll("[data-os-tab]").forEach((b) => b.addEventListener("click", () => showOs(b.dataset.osTab)));
-if (os) {
-  $("[data-os]").textContent = t(`os.${os}`);
-  showOs(os);
-}
+if (os) $("[data-os]").textContent = t(`os.${os}`);
+showOs(os || "mac");
