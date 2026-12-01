@@ -39,14 +39,22 @@ pub fn tab(
     icon: Option<usize>,
     title: &str,
     active: bool,
+    count: Option<usize>,
 ) -> egui::Response {
     let font = FontId::proportional(12.5);
     let galley = ui
         .painter()
         .layout_no_wrap(title.into(), font, if active { INK } else { MUTED });
+    let badge = count.map(|count| {
+        ui.painter()
+            .layout_no_wrap(count.to_string(), FontId::proportional(10.5), INK)
+    });
+    let badge_width = badge
+        .as_ref()
+        .map_or(0.0, |badge| badge.size().x.max(8.0) + 14.0);
     let inset = if icon.is_some() { 30.0 } else { 12.0 };
     let (rect, response) = ui.allocate_exact_size(
-        egui::vec2(galley.size().x + inset + 12.0, 38.0),
+        egui::vec2(galley.size().x + inset + 12.0 + badge_width, 38.0),
         egui::Sense::click(),
     );
     response.widget_info(|| {
@@ -66,8 +74,18 @@ pub fn tab(
         );
     }
     let y = rect.center().y - galley.size().y / 2.0;
+    let text_end = rect.left() + inset + galley.size().x;
     ui.painter()
         .galley(egui::pos2(rect.left() + inset, y), galley, INK);
+    if let Some(badge) = badge {
+        let pill = egui::Rect::from_min_size(
+            egui::pos2(text_end + 6.0, rect.center().y - 8.0),
+            egui::vec2(badge_width - 6.0, 16.0),
+        );
+        ui.painter().rect_filled(pill, 8.0, ACTIVE);
+        ui.painter()
+            .galley(pill.center() - badge.size() / 2.0, badge, INK);
+    }
     if active {
         underline(ui, rect, 9.0);
     }

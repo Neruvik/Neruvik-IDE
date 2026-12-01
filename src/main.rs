@@ -3,6 +3,7 @@
 mod chrome;
 mod elasticsearch;
 mod execution;
+mod git;
 mod language;
 mod runs;
 mod search;
@@ -66,6 +67,7 @@ impl Tree {
         current: Option<&Path>,
         prefix: &Path,
         atlas: Option<&egui::TextureHandle>,
+        git: &git::Panel,
     ) -> Option<PathBuf> {
         let mut selected = None;
         let depth = prefix.components().count();
@@ -83,12 +85,12 @@ impl Tree {
                 ui.ctx().data_mut(|data| data.insert_temp(id, expanded));
             }
             if expanded {
-                selected = children.show(ui, current, &path, atlas).or(selected);
+                selected = children.show(ui, current, &path, atlas, git).or(selected);
             }
         }
         for (label, path) in &self.files {
             if visual
-                .file(ui, path, label, current == Some(path))
+                .file(ui, path, label, current == Some(path), git.mark(path))
                 .clicked()
             {
                 selected = Some(path.clone());
@@ -193,7 +195,7 @@ fn read_text(path: &Path) -> io::Result<(String, bool)> {
 #[derive(Clone, Copy, PartialEq)]
 enum Sidebar {
     Project,
-    Search,
+    Git,
     Plugins,
     Scratches,
     Elasticsearch,
@@ -276,6 +278,7 @@ struct App {
     shift_tap: Option<Instant>,
     shift_down: bool,
     elastic: elasticsearch::Panel,
+    git: git::Panel,
 }
 
 impl App {
@@ -340,6 +343,7 @@ impl App {
             shift_tap: None,
             shift_down: false,
             elastic: elasticsearch::Panel::default(),
+            git: git::Panel::default(),
         };
         if let Some(path) = initial {
             app.open_project(&path, ctx);
@@ -391,6 +395,7 @@ impl App {
         self.search = search::Panel::default();
         self.run_editor = None;
         self.elastic = elasticsearch::Panel::default();
+        self.git = git::Panel::default();
         self.dock = Some(Dock::Process(Stream::Terminal));
         self.status.clear();
         let root = project.root().to_path_buf();
@@ -614,6 +619,7 @@ impl App {
                     }
                 }
                 self.status = format!("Zapisano {}", name(&tab.relative));
+                self.git.wanted = true;
             }
             Err(error) => self.status = error.to_string(),
         }
@@ -690,8 +696,11 @@ impl App {
                 }
             }
         }
-        if indexed && self.search.open {
-            self.restart_search(ctx);
+        if indexed {
+            self.git.wanted = true;
+            if self.search.open {
+                self.restart_search(ctx);
+            }
         }
         let mut retry = None;
         let mut messages = Vec::new();
@@ -779,7 +788,9 @@ impl App {
                 ctx.request_repaint_after(delay.saturating_sub(self.last_edit.elapsed()));
             }
         }
+        let running = self.execution.active.is_some();
         self.execution.poll();
+        self.git.wanted |= running && self.execution.active.is_none();
         if let Some(turn) = self.agent_turns.last_mut() {
             if let Some(result) = execution::poll_job(&mut self.agent_job, &mut turn.answer) {
                 turn.result = Some(result);
@@ -1107,6 +1118,8 @@ impl eframe::App for App {
         self.dialogs(ctx);
         self.project_search(ctx);
         self.run_editor_window(ctx);
+        self.diff_window(ctx);
+        self.poll_git(ctx);
     }
 }
 

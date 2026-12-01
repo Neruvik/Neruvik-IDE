@@ -503,6 +503,7 @@ impl App {
                             path,
                             &path.display().to_string(),
                             selected,
+                            None,
                         )
                     } else {
                         hit_row(ui, &panel.hits[index], selected)

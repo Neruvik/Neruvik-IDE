@@ -255,13 +255,17 @@ impl App {
                 });
             });
         match action {
-            Some(StatusAction::Git) => self.open_git(ctx, false),
+            Some(StatusAction::Git) => {
+                self.sidebar = Sidebar::Git;
+                self.sidebar_open = true;
+                self.git.wanted = true;
+            }
             Some(StatusAction::Project) => {
                 self.sidebar = Sidebar::Project;
                 self.sidebar_open = true;
             }
             Some(StatusAction::Problems) => self.dock = Some(Dock::Problems),
-            Some(StatusAction::Settings) => self.open_tab(Path::new(".kern/config.json")),
+            Some(StatusAction::Settings) => self.open_settings(),
             None => {}
         }
     }
@@ -279,59 +283,122 @@ impl App {
     }
 
     pub(super) fn rail(&mut self, ctx: &Context) {
+        let mut clicked = None;
+        let changes = self.git.count() > 0;
         egui::SidePanel::left("rail")
             .exact_width(77.0)
             .resizable(false)
             .frame(panel(RAIL))
             .show(ctx, |ui| {
-                ui.vertical_centered(|ui| {
-                    for (page, icon, label) in [
-                        (Sidebar::Project, 0, "Projekt"),
-                        (Sidebar::Search, 1, "Szukaj"),
-                        (Sidebar::Plugins, 3, "Wtyczki"),
-                        (Sidebar::Scratches, 9, "Scratche"),
-                        (Sidebar::Elasticsearch, 3, "Elastic"),
-                    ] {
-                        if rail_button(
-                            ui,
-                            self.icon_atlas.as_ref(),
-                            icon,
-                            label,
-                            self.sidebar_open && self.sidebar == page,
-                        ) {
-                            self.sidebar_open = !self.sidebar_open || self.sidebar != page;
-                            self.sidebar = page;
+                let atlas = self.icon_atlas.as_ref();
+                ui.with_layout(egui::Layout::bottom_up(egui::Align::Center), |ui| {
+                    ui.add_space(4.0);
+                    if rail_button(ui, atlas, None, "Ustawienia", false, false) {
+                        clicked = Some(RailAction::Settings);
+                    }
+                    ui.with_layout(egui::Layout::top_down(egui::Align::Center), |ui| {
+                        let sidebar = |page| self.sidebar_open && self.sidebar == page;
+                        let groups: [&[(RailAction, usize, &str, bool)]; 3] = [
+                            &[
+                                (
+                                    RailAction::Side(Sidebar::Project),
+                                    0,
+                                    "Projekt",
+                                    sidebar(Sidebar::Project),
+                                ),
+                                (RailAction::Search, 1, "Szukaj", self.search.open),
+                                (
+                                    RailAction::Side(Sidebar::Git),
+                                    2,
+                                    "Git",
+                                    sidebar(Sidebar::Git),
+                                ),
+                            ],
+                            &[(
+                                RailAction::Side(Sidebar::Elasticsearch),
+                                3,
+                                "Elastic",
+                                sidebar(Sidebar::Elasticsearch),
+                            )],
+                            &[(
+                                RailAction::Terminal,
+                                4,
+                                "Terminal",
+                                self.dock == Some(Dock::Process(Stream::Terminal)),
+                            )],
+                        ];
+                        for (group, buttons) in groups.into_iter().enumerate() {
+                            if group > 0 {
+                                rail_separator(ui);
+                            }
+                            for &(action, icon, label, selected) in buttons {
+                                let dot = action == RailAction::Side(Sidebar::Git) && changes;
+                                if rail_button(ui, atlas, Some(icon), label, selected, dot) {
+                                    clicked = Some(action);
+                                }
+                            }
                         }
-                    }
-                    if self.workspace.is_some()
-                        && rail_button(
-                            ui,
-                            self.icon_atlas.as_ref(),
-                            2,
-                            "Git",
-                            self.dock == Some(Dock::Process(Stream::Git)),
-                        )
-                    {
-                        self.open_git(ctx, false);
-                    }
-                    ui.separator();
-                    for (dock, icon, label) in [
-                        (Dock::Process(Stream::Terminal), 4, "Terminal"),
-                        (Dock::Usages, 5, "Użycia"),
-                        (Dock::Problems, 6, "Problemy"),
-                    ] {
-                        if rail_button(
-                            ui,
-                            self.icon_atlas.as_ref(),
-                            icon,
-                            label,
-                            self.dock == Some(dock),
-                        ) {
-                            self.dock = (self.dock != Some(dock)).then_some(dock);
-                        }
-                    }
+                    });
                 });
             });
+        match clicked {
+            Some(RailAction::Side(page)) => {
+                self.sidebar_open = !self.sidebar_open || self.sidebar != page;
+                self.sidebar = page;
+                self.git.wanted |= page == Sidebar::Git;
+            }
+            Some(RailAction::Search) => {
+                if self.search.open {
+                    self.search.open = false;
+                } else {
+                    self.search.files = false;
+                    self.open_project_search(ctx, None);
+                }
+            }
+            Some(RailAction::Terminal) => {
+                let terminal = Dock::Process(Stream::Terminal);
+                self.dock = (self.dock != Some(terminal)).then_some(terminal);
+            }
+            Some(RailAction::Settings) => self.open_settings(),
+            None => {}
+        }
+    }
+
+    fn open_settings(&mut self) {
+        if self.workspace.is_some() {
+            self.open_tab(Path::new(".kern/config.json"));
+        } else {
+            self.status = "Otwórz projekt, aby zmienić jego ustawienia.".into();
+        }
+    }
+
+    pub(super) fn sidebar_header(&mut self, ui: &mut Ui, title: &str) {
+        let mut search = false;
+        ui.horizontal(|ui| {
+            ui.add_space(6.0);
+            ui.label(RichText::new(title).strong().size(14.0));
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if chrome::icon_button(ui, self.icon_atlas.as_ref(), 0, "Ukryj boczny panel", false)
+                    .clicked()
+                {
+                    self.sidebar_open = false;
+                }
+                if self.sidebar == Sidebar::Project {
+                    search = chrome::icon_button(
+                        ui,
+                        self.icon_atlas.as_ref(),
+                        1,
+                        "Szukaj w projekcie",
+                        false,
+                    )
+                    .clicked();
+                }
+            });
+        });
+        if search {
+            self.search.files = false;
+            self.open_project_search(ui.ctx(), None);
+        }
     }
 
     pub(super) fn project_sidebar(&mut self, ctx: &Context) {
@@ -348,12 +415,7 @@ impl App {
                 ui.spacing_mut().item_spacing.y = 2.0;
                 match self.sidebar {
                     Sidebar::Project => self.project_tree(ui, ctx),
-                    Sidebar::Search => {
-                        caption(ui, "SZUKAJ PLIKÓW");
-                        if let Some(item) = self.file_search(ui, false) {
-                            self.perform_search(item, ctx);
-                        }
-                    }
+                    Sidebar::Git => self.git_panel(ui, ctx),
                     Sidebar::Plugins => self.plugin_panel(ui),
                     Sidebar::Scratches => self.scratch_panel(ui),
                     Sidebar::Elasticsearch => self.elastic_panel(ui, ctx),
@@ -362,29 +424,7 @@ impl App {
     }
 
     fn project_tree(&mut self, ui: &mut Ui, ctx: &Context) {
-        ui.horizontal(|ui| {
-            ui.add_space(6.0);
-            ui.label(RichText::new("Projekt").strong().size(14.0));
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if chrome::icon_button(
-                    ui,
-                    self.icon_atlas.as_ref(),
-                    0,
-                    "Ukryj panel projektu",
-                    false,
-                )
-                .clicked()
-                {
-                    self.sidebar_open = false;
-                }
-                if chrome::icon_button(ui, self.icon_atlas.as_ref(), 1, "Wyszukaj plik", false)
-                    .clicked()
-                {
-                    self.palette = true;
-                    self.palette_focus = true;
-                }
-            });
-        });
+        self.sidebar_header(ui, "Projekt");
         let Some(workspace) = &self.workspace else {
             ui.add_space(8.0);
             if ui.button("Otwórz projekt…").clicked() {
@@ -468,9 +508,13 @@ impl App {
                 if workspace.indexing.is_some() {
                     ui.spinner();
                 }
-                workspace
-                    .tree
-                    .show(ui, current, Path::new(""), self.icon_atlas.as_ref())
+                workspace.tree.show(
+                    ui,
+                    current,
+                    Path::new(""),
+                    self.icon_atlas.as_ref(),
+                    &self.git,
+                )
             })
             .inner;
         if refresh {
@@ -484,19 +528,10 @@ impl App {
     }
 
     fn scratch_panel(&mut self, ui: &mut Ui) {
-        ui.horizontal(|ui| {
-            ui.add_space(6.0);
-            ui.label(RichText::new("Scratche").strong().size(14.0));
-            if self.workspace.is_some() {
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if chrome::icon_button(ui, self.icon_atlas.as_ref(), 9, "Nowy scratch", false)
-                        .clicked()
-                    {
-                        self.scratch_dialog = true;
-                    }
-                });
-            }
-        });
+        self.sidebar_header(ui, "Scratche");
+        if self.workspace.is_some() && ui.button("Nowy scratch…").clicked() {
+            self.scratch_dialog = true;
+        }
         let Some(workspace) = &self.workspace else {
             ui.label("Otwórz projekt, aby utworzyć scratch.");
             return;
@@ -526,7 +561,7 @@ impl App {
             .show(ui, |ui| {
                 paths.into_iter().find_map(|(path, label)| {
                     style
-                        .file(ui, &path, &label, current == Some(&path))
+                        .file(ui, &path, &label, current == Some(&path), None)
                         .clicked()
                         .then_some(path)
                 })
@@ -537,18 +572,14 @@ impl App {
         }
     }
 
-    fn file_search(&mut self, ui: &mut Ui, palette: bool) -> Option<SearchItem> {
+    fn file_search(&mut self, ui: &mut Ui) -> Option<SearchItem> {
         let atlas = self.icon_atlas.as_ref();
         let input = ui
             .horizontal(|ui| {
                 paint_small_icon(ui, atlas, 1);
                 ui.add(
                     egui::TextEdit::singleline(&mut self.query)
-                        .hint_text(if palette {
-                            "Szukaj pliku lub akcji…"
-                        } else {
-                            "Nazwa pliku lub ścieżka"
-                        })
+                        .hint_text("Szukaj pliku lub akcji…")
                         .frame(false)
                         .desired_width(f32::INFINITY)
                         .font(FontId::proportional(14.0)),
@@ -584,20 +615,20 @@ impl App {
             .take(100)
             .map(|path| SearchItem::File(path.clone()))
             .collect();
-        if palette && self.workspace.is_some() && !query.is_empty() {
+        if self.workspace.is_some() && !query.is_empty() {
             results.push(SearchItem::SearchCode(self.query.trim().to_owned()));
         }
-        if palette {
-            let actions = [
-                SearchItem::OpenProject,
-                SearchItem::NewScratch,
-                SearchItem::Refresh,
-                SearchItem::Save,
-            ];
-            for action in actions {
-                if action.available(self) && action.title().to_lowercase().contains(&query) {
-                    results.push(action);
-                }
+        let actions = [
+            SearchItem::OpenProject,
+            SearchItem::NewScratch,
+            SearchItem::Scratches,
+            SearchItem::Plugins,
+            SearchItem::Refresh,
+            SearchItem::Save,
+        ];
+        for action in actions {
+            if action.available(self) && action.title().to_lowercase().contains(&query) {
+                results.push(action);
             }
         }
         let enabled = input.has_focus() || input.lost_focus();
@@ -624,11 +655,7 @@ impl App {
         let selected = self.search_index;
         let mut open = None;
         egui::ScrollArea::vertical()
-            .id_salt(if palette {
-                "palette-results"
-            } else {
-                "search-results"
-            })
+            .id_salt("palette-results")
             .max_height(380.0)
             .show(ui, |ui| {
                 if results.is_empty() {
@@ -638,8 +665,6 @@ impl App {
                         .is_some_and(|workspace| workspace.indexing.is_some())
                     {
                         "Indeksowanie plików…"
-                    } else if self.workspace.is_none() && !palette {
-                        "Otwórz projekt, aby wyszukać pliki."
                     } else {
                         "Brak wyników"
                     };
@@ -648,9 +673,13 @@ impl App {
                 let style = TreeStyle { atlas, depth: 0 };
                 for (index, item) in results.into_iter().enumerate() {
                     let response = match &item {
-                        SearchItem::File(path) => {
-                            style.file(ui, path, &path.display().to_string(), selected == index)
-                        }
+                        SearchItem::File(path) => style.file(
+                            ui,
+                            path,
+                            &path.display().to_string(),
+                            selected == index,
+                            None,
+                        ),
                         action => style.row(ui, selected == index, &action.label()).1,
                     };
                     if !matches!(&item, SearchItem::File(_)) {
@@ -688,6 +717,14 @@ impl App {
             SearchItem::File(path) => self.open_tab(&path),
             SearchItem::OpenProject => self.pick_project(ctx),
             SearchItem::NewScratch => self.scratch_dialog = true,
+            SearchItem::Scratches | SearchItem::Plugins => {
+                self.sidebar = if matches!(item, SearchItem::Plugins) {
+                    Sidebar::Plugins
+                } else {
+                    Sidebar::Scratches
+                };
+                self.sidebar_open = true;
+            }
             SearchItem::Refresh => {
                 if let Some(workspace) = &mut self.workspace {
                     workspace.refresh(ctx);
@@ -699,7 +736,7 @@ impl App {
     }
 
     fn plugin_panel(&mut self, ui: &mut Ui) {
-        caption(ui, "WTYCZKI PROJEKTU");
+        self.sidebar_header(ui, "Wtyczki");
         let Some(workspace) = &mut self.workspace else {
             ui.label("Otwórz katalog projektu.");
             return;
@@ -799,12 +836,12 @@ impl App {
                         });
                         ui.horizontal(|ui| {
                             ui.spacing_mut().item_spacing.x = 0.0;
-                            if chrome::tab(ui, None, None, "Rozmowa", !self.agent_activity)
+                            if chrome::tab(ui, None, None, "Rozmowa", !self.agent_activity, None)
                                 .clicked()
                             {
                                 self.agent_activity = false;
                             }
-                            if chrome::tab(ui, None, None, "Aktywność", self.agent_activity)
+                            if chrome::tab(ui, None, None, "Aktywność", self.agent_activity, None)
                                 .clicked()
                             {
                                 self.agent_activity = true;
@@ -1074,7 +1111,8 @@ impl App {
                             (Dock::Elasticsearch,3,"Wynik ES"),
                             (Dock::Usages,5,"Użycia"),
                         ] {
-                            if chrome::tab(ui,self.icon_atlas.as_ref(),Some(icon),label,self.dock == Some(dock)).clicked() {
+                            let count = self.git.status.as_ref().filter(|_| dock == Dock::Process(Stream::Git)).map(git::Status::count);
+                            if chrome::tab(ui,self.icon_atlas.as_ref(),Some(icon),label,self.dock == Some(dock),count).clicked() {
                                 self.dock = Some(dock);
                                 if dock == Dock::Process(Stream::Git) && self.execution.log(Stream::Git).is_empty() { self.open_git(ctx,false); }
                             }
@@ -1207,6 +1245,8 @@ enum SearchItem {
     File(PathBuf),
     OpenProject,
     NewScratch,
+    Scratches,
+    Plugins,
     Refresh,
     Save,
     SearchCode(String),
@@ -1218,6 +1258,8 @@ impl SearchItem {
             Self::File(_) => "Otwórz plik",
             Self::OpenProject => "Otwórz projekt…",
             Self::NewScratch => "Nowy scratch…",
+            Self::Scratches => "Scratche",
+            Self::Plugins => "Wtyczki projektu",
             Self::Refresh => "Odśwież pliki",
             Self::Save => "Zapisz aktywny plik",
             Self::SearchCode(_) => "Szukaj w kodzie",
@@ -1234,7 +1276,11 @@ impl SearchItem {
     fn available(&self, app: &App) -> bool {
         match self {
             Self::File(_) | Self::OpenProject => true,
-            Self::NewScratch | Self::Refresh | Self::SearchCode(_) => app.workspace.is_some(),
+            Self::NewScratch
+            | Self::Scratches
+            | Self::Plugins
+            | Self::Refresh
+            | Self::SearchCode(_) => app.workspace.is_some(),
             Self::Save => app.active.is_some(),
         }
     }
@@ -1644,7 +1690,9 @@ impl App {
         let mut save = false;
         let mut revert = false;
         let mut attach = false;
+        let mut compare = false;
         let tab = &self.tabs[index];
+        let changed = self.git.mark(&tab.relative).is_some_and(|mark| mark != 'U');
         let path = tab
             .relative
             .components()
@@ -1672,8 +1720,25 @@ impl App {
                                 )
                                 .on_hover_text("Dołącz zaznaczenie do zapytania Codex")
                                 .clicked();
-                            if chrome::tab(ui, self.icon_atlas.as_ref(), Some(5), "Użycia", false)
-                                .clicked()
+                            if changed {
+                                compare = chrome::icon_button(
+                                    ui,
+                                    self.icon_atlas.as_ref(),
+                                    2,
+                                    "Porównaj z HEAD",
+                                    false,
+                                )
+                                .clicked();
+                            }
+                            if chrome::tab(
+                                ui,
+                                self.icon_atlas.as_ref(),
+                                Some(5),
+                                "Użycia",
+                                false,
+                                None,
+                            )
+                            .clicked()
                             {
                                 request = Some(Operation::References);
                             }
@@ -1724,6 +1789,10 @@ impl App {
         }
         if attach {
             self.attach_editor(ui.ctx(), index);
+        }
+        if compare {
+            let path = self.tabs[index].relative.clone();
+            self.compare_with_head(&path, ui.ctx());
         }
         if self.find_open {
             Frame::new().inner_margin(8.0).show(ui, |ui| {
@@ -1835,7 +1904,7 @@ impl App {
                         .inner_margin(10.0),
                 )
                 .show(ctx, |ui| {
-                    if let Some(item) = self.file_search(ui, true) {
+                    if let Some(item) = self.file_search(ui) {
                         self.perform_search(item, ctx);
                     }
                 });
@@ -2246,12 +2315,30 @@ pub(super) fn paint_icon(
     }
 }
 
+#[derive(Clone, Copy, PartialEq)]
+enum RailAction {
+    Side(Sidebar),
+    Search,
+    Terminal,
+    Settings,
+}
+
+fn rail_separator(ui: &mut Ui) {
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(60.0, 9.0), egui::Sense::hover());
+    ui.painter().hline(
+        rect.center().x - 16.0..=rect.center().x + 16.0,
+        rect.center().y,
+        Stroke::new(1.0_f32, LINE),
+    );
+}
+
 fn rail_button(
     ui: &mut Ui,
     atlas: Option<&egui::TextureHandle>,
-    index: usize,
+    icon: Option<usize>,
     label: &str,
     selected: bool,
+    dot: bool,
 ) -> bool {
     let (rect, response) = ui.allocate_exact_size(egui::vec2(60.0, 44.0), egui::Sense::click());
     response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, label));
@@ -2269,7 +2356,14 @@ fn rail_button(
         );
     }
     let ink = if selected { ACCENT } else { MUTED };
-    paint_icon(ui, atlas, index, center, 16.0, ink);
+    match icon {
+        Some(index) => paint_icon(ui, atlas, index, center, 16.0, ink),
+        None => paint_gear(ui, center, ink),
+    }
+    if dot {
+        ui.painter()
+            .circle_filled(center + egui::vec2(11.0, -7.0), 2.5, AMBER);
+    }
     ui.painter().text(
         egui::pos2(center.x, rect.top() + 35.0),
         egui::Align2::CENTER_CENTER,
@@ -2278,6 +2372,17 @@ fn rail_button(
         ink,
     );
     response.clicked()
+}
+
+fn paint_gear(ui: &Ui, center: egui::Pos2, ink: Color32) {
+    let stroke = Stroke::new(1.4_f32, ink);
+    ui.painter().circle_stroke(center, 2.4, stroke);
+    ui.painter().circle_stroke(center, 5.2, stroke);
+    for step in 0..8 {
+        let direction = egui::Vec2::angled(step as f32 * std::f32::consts::FRAC_PI_4);
+        ui.painter()
+            .line_segment([center + direction * 5.2, center + direction * 7.6], stroke);
+    }
 }
 
 fn syntax_color(color: syntect::highlighting::Color) -> Color32 {
@@ -2519,8 +2624,24 @@ impl TreeStyle<'_> {
         response
     }
 
-    pub fn file(&self, ui: &mut Ui, path: &Path, label: &str, selected: bool) -> egui::Response {
+    pub fn file(
+        &self,
+        ui: &mut Ui,
+        path: &Path,
+        label: &str,
+        selected: bool,
+        mark: Option<char>,
+    ) -> egui::Response {
         let (rect, response) = self.row(ui, selected, label);
+        if let Some(mark) = mark {
+            ui.painter().text(
+                egui::pos2(rect.right() - 12.0, rect.center().y),
+                egui::Align2::CENTER_CENTER,
+                mark,
+                FontId::monospace(11.0),
+                git::mark_color(mark),
+            );
+        }
         let x = 14.0 + self.depth.min(12) as f32 * 15.0;
         let (badge, color) = file_badge(path);
         paint_clipped(ui, rect, x, badge, FontId::monospace(10.0), color);

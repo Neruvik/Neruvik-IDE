@@ -1,0 +1,738 @@
+use super::*;
+use std::process::{Command, Stdio};
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Change {
+    pub path: PathBuf,
+    pub original: Option<PathBuf>,
+    pub mark: char,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+pub enum Place {
+    Work,
+    Staged,
+    Head,
+}
+
+#[derive(Debug, Default, PartialEq)]
+pub struct Status {
+    pub branch: Option<String>,
+    pub work: Vec<Change>,
+    pub staged: Vec<Change>,
+}
+
+impl Status {
+    pub fn count(&self) -> usize {
+        let mut paths: Vec<_> = self
+            .work
+            .iter()
+            .chain(&self.staged)
+            .map(|change| &change.path)
+            .collect();
+        paths.sort();
+        paths.dedup();
+        paths.len()
+    }
+
+    pub fn mark(&self, path: &Path) -> Option<char> {
+        self.work
+            .iter()
+            .chain(&self.staged)
+            .find(|change| change.path == path)
+            .map(|change| change.mark)
+    }
+
+    fn change(&self, path: &Path) -> Option<&Change> {
+        self.work
+            .iter()
+            .chain(&self.staged)
+            .find(|change| change.path == path)
+    }
+}
+
+pub fn parse(output: &[u8], prefix: &str) -> Status {
+    let mut status = Status::default();
+    let mut entries = output
+        .split(|byte| *byte == 0)
+        .map(|entry| String::from_utf8_lossy(entry).into_owned());
+    while let Some(entry) = entries.next() {
+        let mut chars = entry.chars();
+        let (Some(index), Some(tree), Some(' ')) = (chars.next(), chars.next(), chars.next())
+        else {
+            continue;
+        };
+        let original = matches!(index, 'R' | 'C')
+            .then(|| entries.next())
+            .flatten()
+            .and_then(|path| relative(&path, prefix));
+        let Some(path) = relative(&entry[3..], prefix) else {
+            continue;
+        };
+        let change = |mark| Change {
+            path: path.clone(),
+            original: original.clone(),
+            mark,
+        };
+        match (index, tree) {
+            ('?', '?') => status.work.push(change('U')),
+            ('!', '!') => {}
+            ('U', _) | (_, 'U') | ('A', 'A') | ('D', 'D') => status.work.push(change('!')),
+            _ => {
+                if index != ' ' {
+                    status.staged.push(change(index));
+                }
+                if tree != ' ' {
+                    status.work.push(Change {
+                        original: None,
+                        ..change(tree)
+                    });
+                }
+            }
+        }
+    }
+    status
+}
+
+fn relative(path: &str, prefix: &str) -> Option<PathBuf> {
+    path.strip_prefix(prefix)
+        .filter(|path| !path.is_empty())
+        .map(PathBuf::from)
+}
+
+fn git(root: &Path) -> Command {
+    let mut command = workspace::tool("git");
+    command
+        .current_dir(root)
+        .args(["--no-pager", "--literal-pathspecs"])
+        .env("GIT_OPTIONAL_LOCKS", "0")
+        .stdin(Stdio::null());
+    command
+}
+
+fn run(mut command: Command, accepted: &[i32]) -> Result<Vec<u8>, String> {
+    let output = command
+        .output()
+        .map_err(|error| format!("Nie można uruchomić git: {error}"))?;
+    if output.status.success()
+        || output
+            .status
+            .code()
+            .is_some_and(|code| accepted.contains(&code))
+    {
+        return Ok(output.stdout);
+    }
+    let message = String::from_utf8_lossy(&output.stderr).trim().to_owned();
+    Err(if message.is_empty() {
+        format!("git zakończył się błędem ({})", output.status)
+    } else {
+        message
+    })
+}
+
+pub fn status(root: &Path) -> Result<Option<Status>, String> {
+    let mut probe = git(root);
+    probe.args(["rev-parse", "--show-prefix"]);
+    let Ok(prefix) = run(probe, &[]) else {
+        return Ok(None);
+    };
+    let prefix = String::from_utf8_lossy(&prefix).trim().to_owned();
+    let mut command = git(root);
+    command.args([
+        "status",
+        "--porcelain=v1",
+        "-z",
+        "--untracked-files=all",
+        "--",
+        ".",
+    ]);
+    let mut status = parse(&run(command, &[])?, &prefix);
+    status.branch = workspace::git_branch(root);
+    Ok(Some(status))
+}
+
+fn has_head(root: &Path) -> bool {
+    let mut command = git(root);
+    command.args(["rev-parse", "--verify", "--quiet", "HEAD"]);
+    run(command, &[]).is_ok()
+}
+
+fn paths(change: &Change) -> Vec<&Path> {
+    std::iter::once(change.path.as_path())
+        .chain(change.original.as_deref())
+        .collect()
+}
+
+pub fn stage(root: &Path, change: &Change) -> Result<(), String> {
+    let mut command = git(root);
+    command.args(["add", "-A", "--"]).args(paths(change));
+    run(command, &[]).map(drop)
+}
+
+pub fn unstage(root: &Path, change: &Change) -> Result<(), String> {
+    let mut command = git(root);
+    if has_head(root) {
+        command.args(["reset", "-q", "HEAD", "--"]);
+    } else {
+        command.args(["rm", "--cached", "-q", "-r", "--"]);
+    }
+    command.args(paths(change));
+    run(command, &[]).map(drop)
+}
+
+pub fn commit(root: &Path, message: &str) -> Result<(), String> {
+    let mut command = git(root);
+    command.args(["commit", "-q", "-m", message]);
+    run(command, &[]).map(drop)
+}
+
+pub fn diff(root: &Path, change: &Change, place: Place) -> Result<String, String> {
+    let mut command = git(root);
+    command.args(["diff", "--no-color", "--no-ext-diff", "--no-textconv"]);
+    if change.mark == 'U' {
+        command
+            .args(["--no-index", "--", "/dev/null"])
+            .arg(&change.path);
+        return run(command, &[1]).map(|out| String::from_utf8_lossy(&out).into_owned());
+    }
+    match place {
+        Place::Work => {}
+        Place::Staged => {
+            command.args(["--cached", "-M"]);
+        }
+        Place::Head => {
+            command.args(["-M", "HEAD"]);
+        }
+    }
+    command.arg("--").args(paths(change));
+    run(command, &[]).map(|out| String::from_utf8_lossy(&out).into_owned())
+}
+
+pub struct Diff {
+    pub path: PathBuf,
+    pub title: &'static str,
+    pub lines: Vec<String>,
+    pub added: usize,
+    pub removed: usize,
+}
+
+impl Diff {
+    fn new(path: PathBuf, title: &'static str, text: &str) -> Self {
+        let lines: Vec<String> = text
+            .lines()
+            .skip_while(|line| !line.starts_with("@@") && !line.starts_with("Binary"))
+            .map(str::to_owned)
+            .collect();
+        let count = |sign: char| lines.iter().filter(|line| line.starts_with(sign)).count();
+        Self {
+            added: count('+'),
+            removed: count('-'),
+            path,
+            title,
+            lines,
+        }
+    }
+}
+
+enum Action {
+    Refresh,
+    Stage(Change),
+    Unstage(Change),
+    Commit(String),
+}
+
+type Reply = (Result<Option<Status>, String>, Option<String>, bool);
+
+#[derive(Default)]
+pub struct Panel {
+    pub status: Option<Status>,
+    pub loaded: bool,
+    pub error: Option<String>,
+    pub message: String,
+    pub diff: Option<Diff>,
+    job: Option<Receiver<Reply>>,
+    diff_job: Option<Receiver<Result<Diff, String>>>,
+    pub wanted: bool,
+    focused: bool,
+}
+
+impl Panel {
+    pub fn count(&self) -> usize {
+        self.status.as_ref().map_or(0, Status::count)
+    }
+
+    pub fn mark(&self, path: &Path) -> Option<char> {
+        self.status.as_ref()?.mark(path)
+    }
+
+    pub fn busy(&self) -> bool {
+        self.job.is_some()
+    }
+}
+
+pub fn mark_color(mark: char) -> Color32 {
+    match mark {
+        'M' | 'R' | 'C' | 'T' => AMBER,
+        'D' | '!' => ERROR,
+        _ => GREEN,
+    }
+}
+
+impl App {
+    fn run_git(&mut self, action: Action, ctx: &Context) {
+        let Some(workspace) = &self.workspace else {
+            return;
+        };
+        if self.git.job.is_some() {
+            self.git.wanted |= matches!(action, Action::Refresh);
+            return;
+        }
+        let root = workspace.root().to_path_buf();
+        let (sender, receiver) = mpsc::channel();
+        let ctx = ctx.clone();
+        std::thread::spawn(move || {
+            let (outcome, committed) = match &action {
+                Action::Refresh => (Ok(()), false),
+                Action::Stage(change) => (stage(&root, change), false),
+                Action::Unstage(change) => (unstage(&root, change), false),
+                Action::Commit(message) => {
+                    let result = commit(&root, message);
+                    let committed = result.is_ok();
+                    (result, committed)
+                }
+            };
+            let _ = sender.send((status(&root), outcome.err(), committed));
+            ctx.request_repaint();
+        });
+        self.git.job = Some(receiver);
+    }
+
+    fn open_diff(&mut self, change: &Change, place: Place, ctx: &Context) {
+        let Some(workspace) = &self.workspace else {
+            return;
+        };
+        let root = workspace.root().to_path_buf();
+        let change = change.clone();
+        let (sender, receiver) = mpsc::channel();
+        let ctx = ctx.clone();
+        std::thread::spawn(move || {
+            let title = if place == Place::Head {
+                "Porównanie z HEAD"
+            } else {
+                "Zmiany w pliku"
+            };
+            let result = diff(&root, &change, place)
+                .map(|text| Diff::new(change.path.clone(), title, &text));
+            let _ = sender.send(result);
+            ctx.request_repaint();
+        });
+        self.git.diff_job = Some(receiver);
+    }
+
+    pub(super) fn compare_with_head(&mut self, path: &Path, ctx: &Context) {
+        if let Some(change) = self
+            .git
+            .status
+            .as_ref()
+            .and_then(|status| status.change(path))
+            .cloned()
+        {
+            self.open_diff(&change, Place::Head, ctx);
+        }
+    }
+
+    pub(super) fn poll_git(&mut self, ctx: &Context) {
+        let focused = ctx.input(|input| input.focused);
+        if focused && !self.git.focused && self.git.loaded {
+            self.git.wanted = true;
+        }
+        self.git.focused = focused;
+        if let Some(reply) = self.git.job.as_ref().and_then(|job| match job.try_recv() {
+            Ok(reply) => Some(reply),
+            Err(TryRecvError::Disconnected) => Some((Ok(None), None, false)),
+            Err(TryRecvError::Empty) => None,
+        }) {
+            self.git.job = None;
+            self.git.loaded = true;
+            let (result, error, committed) = reply;
+            match result {
+                Ok(status) => {
+                    if let (Some(workspace), Some(status)) = (&mut self.workspace, &status) {
+                        workspace.branch.clone_from(&status.branch);
+                    }
+                    self.git.status = status;
+                    self.git.error = error;
+                }
+                Err(error) => self.git.error = Some(error),
+            }
+            if committed {
+                self.git.message.clear();
+                self.status = "Zapisano commit".into();
+            }
+        }
+        if self.git.job.is_none() && std::mem::take(&mut self.git.wanted) {
+            self.run_git(Action::Refresh, ctx);
+        }
+        if let Some(result) = self
+            .git
+            .diff_job
+            .as_ref()
+            .and_then(|job| job.try_recv().ok())
+        {
+            self.git.diff_job = None;
+            match result {
+                Ok(diff) => self.git.diff = Some(diff),
+                Err(error) => self.status = format!("Git: {error}"),
+            }
+        }
+    }
+
+    pub(super) fn git_panel(&mut self, ui: &mut Ui, ctx: &Context) {
+        self.sidebar_header(ui, "Git");
+        if self.workspace.is_none() {
+            ui.label("Otwórz projekt.");
+            return;
+        }
+        let Some(status) = &self.git.status else {
+            if self.git.loaded {
+                ui.label(RichText::new("Projekt nie jest repozytorium Git.").color(MUTED));
+            } else {
+                ui.spinner();
+            }
+            return;
+        };
+        ui.horizontal(|ui| {
+            ui.add_space(4.0);
+            ui::paint_small_icon(ui, self.icon_atlas.as_ref(), 2);
+            ui.label(
+                RichText::new(status.branch.as_deref().unwrap_or("odłączony HEAD"))
+                    .monospace()
+                    .size(12.0)
+                    .color(chrome::INK),
+            );
+        });
+        let busy = self.git.busy();
+        let mut action = None;
+        let mut open = None;
+        egui::ScrollArea::vertical()
+            .id_salt("git-changes")
+            .auto_shrink([false, true])
+            .max_height((ui.available_height() - 110.0).max(80.0))
+            .show(ui, |ui| {
+                for (title, changes, place, empty) in [
+                    (
+                        "ZMIANY",
+                        &status.work,
+                        Place::Work,
+                        "Brak zmian w katalogu roboczym",
+                    ),
+                    (
+                        "DO COMMITA",
+                        &status.staged,
+                        Place::Staged,
+                        "Dodaj pliki przyciskiem +",
+                    ),
+                ] {
+                    ui.add_space(10.0);
+                    caption(ui, &format!("{title} · {}", changes.len()));
+                    if changes.is_empty() {
+                        ui.label(RichText::new(empty).color(MUTED).size(12.0));
+                    }
+                    for change in changes {
+                        let (row, toggle) = change_row(ui, self.icon_atlas.as_ref(), change, place);
+                        if row.clicked() {
+                            open = Some((change.clone(), place));
+                        }
+                        if toggle.clicked() && !busy {
+                            action = Some(if place == Place::Work {
+                                Action::Stage(change.clone())
+                            } else {
+                                Action::Unstage(change.clone())
+                            });
+                        }
+                    }
+                }
+            });
+        ui.add_space(10.0);
+        let can_commit = !status.staged.is_empty() && !busy;
+        let input = ui.add(
+            egui::TextEdit::singleline(&mut self.git.message)
+                .hint_text("Wiadomość commita")
+                .desired_width(f32::INFINITY),
+        );
+        let message = self.git.message.trim().to_owned();
+        let submit = input.lost_focus() && ui.input(|input| input.key_pressed(Key::Enter));
+        ui.add_space(6.0);
+        let clicked = ui
+            .add_enabled(
+                can_commit && !message.is_empty(),
+                egui::Button::new("Commit").min_size(egui::vec2(ui.available_width(), 28.0)),
+            )
+            .clicked();
+        if (clicked || submit) && can_commit && !message.is_empty() {
+            action = Some(Action::Commit(message));
+        }
+        if busy {
+            ui.spinner();
+        }
+        if let Some(error) = &self.git.error {
+            ui.add(
+                egui::Label::new(RichText::new(error).color(ERROR).size(12.0))
+                    .selectable(true)
+                    .wrap(),
+            );
+        }
+        if let Some(action) = action {
+            self.git.error = None;
+            self.run_git(action, ctx);
+        }
+        if let Some((change, place)) = open {
+            self.open_diff(&change, place, ctx);
+        }
+    }
+
+    pub(super) fn diff_window(&mut self, ctx: &Context) {
+        let Some(diff) = &self.git.diff else {
+            return;
+        };
+        let mut open = true;
+        let mut show_file = false;
+        egui::Window::new(diff.title)
+            .id(egui::Id::new("git-diff"))
+            .open(&mut open)
+            .collapsible(false)
+            .default_size([720.0, 480.0])
+            .show(ctx, |ui| {
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new(diff.path.display().to_string()).monospace());
+                    ui.label(RichText::new(format!("+{}", diff.added)).color(GREEN));
+                    ui.label(RichText::new(format!("−{}", diff.removed)).color(ERROR));
+                });
+                ui.separator();
+                let height = ui.text_style_height(&egui::TextStyle::Monospace);
+                let footer = 40.0;
+                egui::ScrollArea::both()
+                    .max_height(ui.available_height() - footer)
+                    .auto_shrink([false, false])
+                    .show_rows(ui, height, diff.lines.len(), |ui, rows| {
+                        if diff.lines.is_empty() {
+                            ui.label(RichText::new("Brak różnic").color(MUTED));
+                        }
+                        for line in &diff.lines[rows] {
+                            let color = match line.chars().next() {
+                                Some('+') => GREEN,
+                                Some('-') => ERROR,
+                                Some('@') => ACCENT,
+                                _ => chrome::INK,
+                            };
+                            ui.add(
+                                egui::Label::new(RichText::new(line).monospace().color(color))
+                                    .extend(),
+                            );
+                        }
+                    });
+                ui.separator();
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    show_file = ui.button("Otwórz plik").clicked();
+                });
+            });
+        if show_file {
+            let path = diff.path.clone();
+            self.git.diff = None;
+            self.open_tab(&path);
+        } else if !open {
+            self.git.diff = None;
+        }
+    }
+}
+
+fn change_row(
+    ui: &mut Ui,
+    atlas: Option<&egui::TextureHandle>,
+    change: &Change,
+    place: Place,
+) -> (egui::Response, egui::Response) {
+    let style = ui::TreeStyle { atlas, depth: 0 };
+    let row = style.file(ui, &change.path, &name(&change.path), false, None);
+    let rect = row.rect;
+    ui.painter().text(
+        egui::pos2(rect.right() - 36.0, rect.center().y),
+        egui::Align2::CENTER_CENTER,
+        change.mark,
+        FontId::monospace(11.0),
+        mark_color(change.mark),
+    );
+    let button = egui::Rect::from_center_size(
+        egui::pos2(rect.right() - 14.0, rect.center().y),
+        egui::vec2(22.0, 22.0),
+    );
+    let label = format!(
+        "{} · {}",
+        if place == Place::Work {
+            "Dodaj do commita"
+        } else {
+            "Cofnij dodanie"
+        },
+        name(&change.path)
+    );
+    let toggle = ui.interact(
+        button,
+        ui.id()
+            .with(("git-toggle", &change.path, place == Place::Work)),
+        egui::Sense::click(),
+    );
+    toggle.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, &label));
+    let ink = if toggle.hovered() {
+        ui.painter().rect_filled(button, 5.0, chrome::ACTIVE);
+        ACCENT
+    } else {
+        MUTED
+    };
+    let center = button.center();
+    let stroke = Stroke::new(1.5_f32, ink);
+    ui.painter().line_segment(
+        [center - egui::vec2(5.0, 0.0), center + egui::vec2(5.0, 0.0)],
+        stroke,
+    );
+    if place == Place::Work {
+        ui.painter().line_segment(
+            [center - egui::vec2(0.0, 5.0), center + egui::vec2(0.0, 5.0)],
+            stroke,
+        );
+    }
+    (
+        row.on_hover_text(change.path.display().to_string()),
+        toggle.on_hover_text(label),
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn change(path: &str, mark: char) -> Change {
+        Change {
+            path: path.into(),
+            original: None,
+            mark,
+        }
+    }
+
+    #[test]
+    fn porcelain_entries_split_into_work_and_staged() {
+        let output = b"M  src/a.rs\0 M src/b.rs\0MM src/c.rs\0A  new.rs\0?? notes.txt\0R  moved.rs\0old.rs\0 D gone.rs\0UU clash.rs\0";
+        let status = parse(output, "");
+        assert_eq!(
+            status.staged,
+            vec![
+                change("src/a.rs", 'M'),
+                change("src/c.rs", 'M'),
+                change("new.rs", 'A'),
+                Change {
+                    original: Some("old.rs".into()),
+                    ..change("moved.rs", 'R')
+                },
+            ]
+        );
+        assert_eq!(
+            status.work,
+            vec![
+                change("src/b.rs", 'M'),
+                change("src/c.rs", 'M'),
+                change("notes.txt", 'U'),
+                change("gone.rs", 'D'),
+                change("clash.rs", '!'),
+            ]
+        );
+        assert_eq!(status.count(), 8);
+        assert_eq!(status.mark(Path::new("notes.txt")), Some('U'));
+    }
+
+    #[test]
+    fn paths_are_relative_to_the_project_inside_a_larger_repository() {
+        let status = parse(b" M app/src/a.rs\0?? app/b.rs\0", "app/");
+        assert_eq!(
+            status.work,
+            vec![change("src/a.rs", 'M'), change("b.rs", 'U')]
+        );
+    }
+
+    fn git_in(root: &Path, args: &[&str]) {
+        let mut command = git(root);
+        command
+            .args([
+                "-c",
+                "user.name=Kern",
+                "-c",
+                "user.email=kern@example.invalid",
+            ])
+            .args(args);
+        run(command, &[]).unwrap();
+    }
+
+    #[test]
+    fn stage_unstage_commit_and_diff_use_the_real_repository() -> io::Result<()> {
+        let dir = tempfile::tempdir()?;
+        let root = dir.path();
+        assert_eq!(status(root), Ok(None));
+        git_in(root, &["init", "-q"]);
+        fs::write(root.join("a.txt"), "one\n")?;
+        let first = status(root).unwrap().unwrap();
+        assert_eq!(first.work, vec![change("a.txt", 'U')]);
+        assert!(diff(root, &first.work[0], Place::Work)
+            .unwrap()
+            .contains("+one"));
+
+        stage(root, &first.work[0]).unwrap();
+        let staged = status(root).unwrap().unwrap();
+        assert_eq!(staged.staged, vec![change("a.txt", 'A')]);
+        unstage(root, &staged.staged[0]).unwrap();
+        assert_eq!(status(root).unwrap().unwrap().work, first.work);
+
+        stage(root, &first.work[0]).unwrap();
+        git_in(root, &["commit", "-q", "-m", "init"]);
+        fs::write(root.join("a.txt"), "two\n")?;
+        let modified = status(root).unwrap().unwrap();
+        assert_eq!(modified.work, vec![change("a.txt", 'M')]);
+        let text = diff(root, &modified.work[0], Place::Head).unwrap();
+        let shown = Diff::new("a.txt".into(), "", &text);
+        assert_eq!((shown.added, shown.removed), (1, 1));
+        assert!(shown.lines[0].starts_with("@@"));
+
+        stage(root, &modified.work[0]).unwrap();
+        unstage(root, &modified.work[0]).unwrap();
+        assert_eq!(status(root).unwrap().unwrap().staged, vec![]);
+        assert!(commit(root, "empty").is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn opened_project_shows_changes_in_the_tree_and_counter() -> io::Result<()> {
+        let dir = tempfile::tempdir()?;
+        let root = dir.path();
+        git_in(root, &["init", "-q"]);
+        fs::write(root.join("kept.rs"), "fn main() {}\n")?;
+        git_in(root, &["add", "kept.rs"]);
+        git_in(root, &["commit", "-q", "-m", "init"]);
+        fs::write(root.join("kept.rs"), "fn main() { }\n")?;
+        fs::write(root.join("new.rs"), "")?;
+
+        let ctx = Context::default();
+        let mut app = App::new(&ctx, None);
+        app.recent_path = None;
+        app.open_project(root, &ctx);
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !app.git.loaded && Instant::now() < deadline {
+            app.poll(&ctx);
+            app.poll_git(&ctx);
+            std::thread::sleep(Duration::from_millis(10));
+        }
+
+        assert_eq!(app.git.count(), 3);
+        assert_eq!(app.git.mark(Path::new("kept.rs")), Some('M'));
+        assert_eq!(app.git.mark(Path::new("new.rs")), Some('U'));
+        assert_eq!(app.git.mark(Path::new(".kern/config.json")), Some('U'));
+        assert!(app.workspace.as_ref().unwrap().branch.is_some());
+        Ok(())
+    }
+}
