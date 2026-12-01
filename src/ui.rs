@@ -219,6 +219,7 @@ impl App {
             .frame(panel(pal().chrome))
             .show(ctx, |ui| {
                 ui.horizontal_centered(|ui| {
+                    ui.spacing_mut().item_spacing.x = 2.0;
                     let atlas = self.icon_atlas.as_ref();
                     if let Some(workspace) = &self.workspace {
                         let (icon, label, hint) = workspace.branch.as_ref().map_or_else(
@@ -235,7 +236,7 @@ impl App {
                                 StatusAction::Project
                             });
                         }
-                        ui.separator();
+                        status_separator(ui);
                     }
                     let (errors, warnings) = self.problem_counts();
                     if problem_counts(ui, atlas, errors, warnings)
@@ -244,7 +245,10 @@ impl App {
                     {
                         action = Some(StatusAction::Problems);
                     }
-                    ui.label(RichText::new(&self.status).small().color(pal().muted));
+                    if !self.status.is_empty() {
+                        status_separator(ui);
+                        status_text(ui, &self.status);
+                    }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         let platform = platform_name();
                         if self.workspace.is_some() {
@@ -258,7 +262,7 @@ impl App {
                             status_text(ui, platform);
                         }
                         if let Some(tab) = self.active.map(|index| &self.tabs[index]) {
-                            ui.separator();
+                            status_separator(ui);
                             let position = language::position(&tab.text, tab.cursor);
                             status_text(ui, &self.language_label(&tab.relative));
                             status_text(ui, if tab.crlf { "CRLF" } else { "LF" });
@@ -2975,7 +2979,20 @@ pub(super) fn language_name(path: &Path) -> String {
 }
 
 fn status_text(ui: &mut Ui, text: &str) {
-    ui.label(RichText::new(text).size(12.0).color(pal().muted));
+    let galley =
+        ui.painter()
+            .layout_no_wrap(text.to_owned(), FontId::proportional(12.0), pal().muted);
+    let (rect, _) = ui.allocate_exact_size(
+        egui::vec2(galley.size().x + 12.0, 22.0),
+        egui::Sense::hover(),
+    );
+    let y = rect.center().y - galley.size().y / 2.0;
+    ui.painter()
+        .galley(egui::pos2(rect.left() + 6.0, y), galley, pal().muted);
+}
+
+fn status_separator(ui: &mut Ui) {
+    ui.add(egui::Separator::default().vertical().spacing(10.0));
 }
 
 fn status_item(
