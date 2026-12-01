@@ -1,5 +1,6 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
+mod chrome;
 mod language;
 mod ui;
 mod workspace;
@@ -60,38 +61,34 @@ impl Tree {
         prefix: &Path,
         atlas: Option<&egui::TextureHandle>,
     ) -> Option<PathBuf> {
-        use egui::collapsing_header::CollapsingState;
-        let mut open = None;
+        let mut selected = None;
+        let depth = prefix.components().count();
+        let visual = ui::TreeStyle { atlas, depth };
         for (folder, children) in &self.folders {
             let path = prefix.join(folder);
-            let default_open = prefix.as_os_str().is_empty()
-                || current.is_some_and(|active| active.starts_with(&path));
-            let folder_id = ui.make_persistent_id(&path);
-            CollapsingState::load_with_default_open(ui.ctx(), folder_id, default_open)
-                .show_header(ui, |ui| {
-                    let (rect, _) =
-                        ui.allocate_exact_size(egui::vec2(17.0, 25.0), egui::Sense::hover());
-                    ui::paint_icon(ui, atlas, 8, rect.center(), 13.0, MUTED);
-                    ui.label(folder);
-                })
-                .body(|ui| {
-                    open = children.show(ui, current, &path, atlas).or(open.take());
-                });
-        }
-        for (label, path) in &self.files {
-            if ui
-                .add_sized(
-                    [ui.available_width(), 25.0],
-                    egui::Button::new(file_label(path, label))
-                        .frame(false)
-                        .selected(current == Some(path)),
-                )
-                .clicked()
-            {
-                open = Some(path.clone());
+            let default = current.is_some_and(|active| active.starts_with(&path));
+            let id = ui.make_persistent_id(("folder", &path));
+            let mut expanded = ui
+                .ctx()
+                .data(|data| data.get_temp::<bool>(id))
+                .unwrap_or(default);
+            if visual.folder(ui, folder, expanded).clicked() {
+                expanded = !expanded;
+                ui.ctx().data_mut(|data| data.insert_temp(id, expanded));
+            }
+            if expanded {
+                selected = children.show(ui, current, &path, atlas).or(selected);
             }
         }
-        open
+        for (label, path) in &self.files {
+            if visual
+                .file(ui, path, label, current == Some(path))
+                .clicked()
+            {
+                selected = Some(path.clone());
+            }
+        }
+        selected
     }
 }
 
@@ -102,17 +99,22 @@ fn name(path: &Path) -> String {
         .into_owned()
 }
 
-fn file_label(path: &Path, label: &str) -> RichText {
-    let (badge, color) = match path.extension().and_then(|ext| ext.to_str()) {
-        Some("rs") => ("RS", AMBER),
-        Some("php") => ("PHP", ACCENT),
-        Some("go") => ("GO", Color32::LIGHT_BLUE),
-        Some("ts" | "tsx") => ("TS", Color32::LIGHT_BLUE),
-        Some("js" | "jsx") => ("JS", AMBER),
-        Some("vue" | "css" | "html") => ("WEB", GREEN),
+fn file_badge(path: &Path) -> (&'static str, Color32) {
+    match path.extension().and_then(|ext| ext.to_str()) {
+        Some("rs") => ("rs", AMBER),
+        Some("php") => ("php", Color32::from_rgb(196, 181, 239)),
+        Some("go") => ("go", Color32::LIGHT_BLUE),
+        Some("ts" | "tsx") => ("ts", Color32::LIGHT_BLUE),
+        Some("js" | "jsx") => ("js", AMBER),
+        Some("vue" | "css" | "html") => ("web", GREEN),
+        Some("json" | "toml" | "yaml" | "yml") => ("{}", AMBER),
         _ => ("·", MUTED),
-    };
-    RichText::new(format!("{badge}  {label}")).color(color)
+    }
+}
+
+fn file_label(path: &Path, label: &str) -> RichText {
+    let (badge, _) = file_badge(path);
+    RichText::new(format!("{badge}  {label}")).color(chrome::INK)
 }
 
 type Indexing = Receiver<io::Result<(Vec<PathBuf>, Tree)>>;
@@ -172,6 +174,7 @@ enum Sidebar {
     Project,
     Search,
     Plugins,
+    Scratches,
 }
 #[derive(Clone, Copy, PartialEq)]
 enum Dock {
@@ -204,6 +207,7 @@ struct App {
     logo: Option<egui::TextureHandle>,
     icon_atlas: Option<egui::TextureHandle>,
     sidebar: Sidebar,
+    sidebar_open: bool,
     dock: Option<Dock>,
     palette: bool,
     palette_focus: bool,
@@ -258,6 +262,7 @@ impl App {
             logo: texture(ctx, "kern-logo", include_bytes!("../assets/kern.png")),
             icon_atlas: texture(ctx, "kern-icons", include_bytes!("../assets/icons.png")),
             sidebar: Sidebar::Project,
+            sidebar_open: true,
             dock: None,
             palette: false,
             palette_focus: false,
@@ -1009,7 +1014,9 @@ impl eframe::App for App {
         self.titlebar(ctx);
         self.statusbar(ctx);
         self.rail(ctx);
-        self.project_sidebar(ctx);
+        if self.sidebar_open {
+            self.project_sidebar(ctx);
+        }
         if self.agent {
             self.agent_panel(ctx);
         }
@@ -1028,7 +1035,8 @@ fn main() -> eframe::Result {
                 .with_min_inner_size([900.0, 580.0])
                 .with_fullsize_content_view(cfg!(target_os = "macos"))
                 .with_title_shown(!cfg!(target_os = "macos"))
-                .with_titlebar_shown(!cfg!(target_os = "macos")),
+                .with_titlebar_shown(!cfg!(target_os = "macos"))
+                .with_titlebar_buttons_shown(!cfg!(target_os = "macos")),
             ..Default::default()
         },
         Box::new(move |cc| {

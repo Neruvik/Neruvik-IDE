@@ -7,9 +7,9 @@ impl App {
             .frame(panel(CHROME))
             .show(ctx, |ui| {
                 ui.horizontal_centered(|ui| {
-                    if cfg!(target_os = "macos") {
-                        ui.add_space(68.0);
-                    }
+                    ui.spacing_mut().item_spacing.x = 4.0;
+                    ui.add_space(6.0);
+                    chrome::window_buttons(ui, ctx);
                     if let Some(logo) = &self.logo {
                         ui.image((logo.id(), egui::vec2(23.0, 23.0)));
                     }
@@ -40,7 +40,20 @@ impl App {
                     let width = 358.0_f32.min((ctx.screen_rect().width() * 0.30).max(170.0));
                     let gap =
                         ((ctx.screen_rect().width() - width) / 2.0 - ui.cursor().left()).max(0.0);
-                    ui.add_space(gap);
+                    if gap > 0.0 {
+                        let (_, drag) = ui.allocate_exact_size(
+                            egui::vec2(gap, 33.0),
+                            egui::Sense::click_and_drag(),
+                        );
+                        if drag.drag_started() {
+                            ctx.send_viewport_cmd(egui::ViewportCommand::StartDrag);
+                        }
+                        if drag.double_clicked() {
+                            let maximized =
+                                ctx.input(|input| input.viewport().maximized.unwrap_or(false));
+                            ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(!maximized));
+                        }
+                    }
                     let (rect, response) =
                         ui.allocate_exact_size(egui::vec2(width, 33.0), egui::Sense::click());
                     let hover = if response.hovered() { SIDE } else { BASE };
@@ -82,7 +95,9 @@ impl App {
                         self.palette_focus = true;
                     }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if ui.selectable_label(self.agent, "Agent").clicked() {
+                        if chrome::icon_button(ui, self.icon_atlas.as_ref(), 7, "Agent", self.agent)
+                            .clicked()
+                        {
                             self.agent = !self.agent;
                         }
                         if let Some(workspace) = &self.workspace {
@@ -92,10 +107,14 @@ impl App {
                                     self.task_log.push_str("\nPrzerwano.\n");
                                 }
                             } else if let Some(task) = workspace.tasks.get(self.task) {
-                                if ui
-                                    .button("▶")
-                                    .on_hover_text("Uruchom zadanie w projekcie")
-                                    .clicked()
+                                if chrome::icon_button(
+                                    ui,
+                                    self.icon_atlas.as_ref(),
+                                    10,
+                                    "Uruchom zadanie w projekcie",
+                                    false,
+                                )
+                                .clicked()
                                 {
                                     self.task_log = format!("{}\n", task.label);
                                     self.task_job = Some(task.run(None, ctx));
@@ -129,8 +148,15 @@ impl App {
             .frame(panel(CHROME))
             .show(ctx, |ui| {
                 ui.horizontal_centered(|ui| {
-                    ui.label(RichText::new("●  Local").small().color(GREEN));
-                    ui.separator();
+                    if let Some(workspace) = &self.workspace {
+                        paint_small_icon(ui, self.icon_atlas.as_ref(), 8);
+                        ui.label(
+                            RichText::new(name(workspace.root()))
+                                .size(12.0)
+                                .color(MUTED),
+                        );
+                        ui.separator();
+                    }
                     let problems = self.diagnostics.values().map(Vec::len).sum::<usize>();
                     if ui.small_button(format!("Problemy {problems}")).clicked() {
                         self.dock = Some(Dock::Problems);
@@ -167,14 +193,16 @@ impl App {
                         (Sidebar::Project, 0, "Projekt"),
                         (Sidebar::Search, 1, "Szukaj"),
                         (Sidebar::Plugins, 3, "Wtyczki"),
+                        (Sidebar::Scratches, 9, "Scratche"),
                     ] {
                         if rail_button(
                             ui,
                             self.icon_atlas.as_ref(),
                             icon,
                             label,
-                            self.sidebar == page,
+                            self.sidebar_open && self.sidebar == page,
                         ) {
+                            self.sidebar_open = !self.sidebar_open || self.sidebar != page;
                             self.sidebar = page;
                         }
                     }
@@ -209,102 +237,188 @@ impl App {
 
     pub(super) fn project_sidebar(&mut self, ctx: &Context) {
         egui::SidePanel::left("project")
-            .default_width(250.0)
-            .width_range(220.0..=420.0)
-            .frame(panel(SIDE))
-            .show(ctx, |ui| match self.sidebar {
-                Sidebar::Project => self.project_tree(ui, ctx),
-                Sidebar::Search => {
-                    caption(ui, "SZUKAJ PLIKÓW");
-                    if let Some(path) = self.file_search(ui) {
-                        self.open_tab(&path);
+            .default_width((ctx.screen_rect().width() * 0.174).clamp(224.0, 260.0))
+            .width_range(212.0..=420.0)
+            .frame(
+                Frame::new()
+                    .fill(SIDE)
+                    .inner_margin(9.0)
+                    .stroke(Stroke::new(1.0_f32, LINE)),
+            )
+            .show(ctx, |ui| {
+                ui.spacing_mut().item_spacing.y = 2.0;
+                match self.sidebar {
+                    Sidebar::Project => self.project_tree(ui, ctx),
+                    Sidebar::Search => {
+                        caption(ui, "SZUKAJ PLIKÓW");
+                        if let Some(path) = self.file_search(ui) {
+                            self.open_tab(&path);
+                        }
                     }
+                    Sidebar::Plugins => self.plugin_panel(ui),
+                    Sidebar::Scratches => self.scratch_panel(ui),
                 }
-                Sidebar::Plugins => self.plugin_panel(ui),
             });
     }
 
     fn project_tree(&mut self, ui: &mut Ui, ctx: &Context) {
         ui.horizontal(|ui| {
+            ui.add_space(6.0);
             ui.label(RichText::new("Projekt").strong().size(14.0));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui
-                    .small_button("↻")
-                    .on_hover_text("Odśwież pliki")
-                    .clicked()
+                if chrome::icon_button(
+                    ui,
+                    self.icon_atlas.as_ref(),
+                    0,
+                    "Ukryj panel projektu",
+                    false,
+                )
+                .clicked()
                 {
-                    if let Some(workspace) = &mut self.workspace {
-                        workspace.refresh(ctx);
-                    }
+                    self.sidebar_open = false;
                 }
-                if ui
-                    .small_button("＋")
-                    .on_hover_text("Otwórz projekt")
+                if chrome::icon_button(ui, self.icon_atlas.as_ref(), 1, "Wyszukaj plik", false)
                     .clicked()
                 {
-                    self.pick_project(ctx);
+                    self.palette = true;
+                    self.palette_focus = true;
                 }
             });
         });
         let Some(workspace) = &self.workspace else {
-            ui.separator();
-            caption(ui, "OSTATNIE PROJEKTY");
-            for path in self.recent.clone() {
-                if ui
-                    .button(name(&path))
-                    .on_hover_text(path.display().to_string())
-                    .clicked()
-                {
-                    self.open_project(&path, ctx);
+            ui.add_space(8.0);
+            if ui.button("Otwórz projekt…").clicked() {
+                self.pick_project(ctx);
+            }
+            if !self.recent.is_empty() {
+                ui.add_space(9.0);
+                caption(ui, "OSTATNIE PROJEKTY");
+                for path in self.recent.clone() {
+                    if ui
+                        .button(name(&path))
+                        .on_hover_text(path.display().to_string())
+                        .clicked()
+                    {
+                        self.open_project(&path, ctx);
+                    }
                 }
             }
             return;
         };
-        ui.add_space(8.0);
-        ui.label(
-            RichText::new(format!("▣  {}", name(workspace.root())))
-                .color(ACCENT)
-                .strong(),
+        ui.add_space(4.0);
+        let (card, response) =
+            ui.allocate_exact_size(egui::vec2(ui.available_width(), 36.0), egui::Sense::click());
+        ui.painter().rect_filled(card, 8.0, chrome::CARD);
+        let label = name(workspace.root());
+        let badge = label
+            .chars()
+            .next()
+            .unwrap_or('K')
+            .to_uppercase()
+            .collect::<String>();
+        let token = egui::Rect::from_center_size(
+            egui::pos2(card.left() + 19.0, card.center().y),
+            egui::vec2(20.0, 20.0),
         );
-        ui.separator();
-        let current = self.active.map(|index| self.tabs[index].relative.as_path());
-        let mut open = None;
-        egui::ScrollArea::vertical().id_salt("tree").show(ui, |ui| {
-            if workspace.indexing.is_some() {
-                ui.spinner();
+        ui.painter().rect_filled(token, 6.0, chrome::ACTIVE);
+        ui.painter().text(
+            token.center(),
+            egui::Align2::CENTER_CENTER,
+            badge,
+            FontId::monospace(11.0),
+            ACCENT,
+        );
+        paint_clipped(
+            ui,
+            card,
+            37.0,
+            &label,
+            FontId::proportional(14.0),
+            chrome::INK,
+        );
+        let mut refresh = false;
+        response.context_menu(|ui| {
+            if ui.button("Odśwież pliki").clicked() {
+                refresh = true;
+                ui.close_menu();
             }
-            open = workspace
-                .tree
-                .show(ui, current, Path::new(""), self.icon_atlas.as_ref());
-            ui.add_space(14.0);
-            ui.separator();
-            ui.horizontal(|ui| {
-                caption(ui, "SCRATCHES");
-                if ui
-                    .small_button("＋")
-                    .on_hover_text("Nowy scratch")
-                    .clicked()
-                {
-                    self.scratch_dialog = true;
-                }
-            });
-            if let Ok(entries) = fs::read_dir(workspace.root().join(".kern/scratches")) {
-                let mut paths: Vec<_> = entries
-                    .flatten()
-                    .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_file()))
-                    .map(|entry| PathBuf::from(".kern/scratches").join(entry.file_name()))
-                    .collect();
-                paths.sort();
-                for path in paths {
-                    if ui
-                        .selectable_label(current == Some(&path), file_label(&path, &name(&path)))
-                        .clicked()
-                    {
-                        open = Some(path);
-                    }
-                }
+            if ui.button("Przejdź do scratchy").clicked() {
+                self.sidebar = Sidebar::Scratches;
+                ui.close_menu();
             }
         });
+        ui.add_space(6.0);
+        let current = self.active.map(|index| self.tabs[index].relative.as_path());
+        let open = egui::ScrollArea::vertical()
+            .id_salt(workspace.root())
+            .show(ui, |ui| {
+                if workspace.indexing.is_some() {
+                    ui.spinner();
+                }
+                workspace
+                    .tree
+                    .show(ui, current, Path::new(""), self.icon_atlas.as_ref())
+            })
+            .inner;
+        if refresh {
+            if let Some(workspace) = &mut self.workspace {
+                workspace.refresh(ctx);
+            }
+        }
+        if let Some(path) = open {
+            self.open_tab(&path);
+        }
+    }
+
+    fn scratch_panel(&mut self, ui: &mut Ui) {
+        ui.horizontal(|ui| {
+            ui.add_space(6.0);
+            ui.label(RichText::new("Scratche").strong().size(14.0));
+            if self.workspace.is_some() {
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if chrome::icon_button(ui, self.icon_atlas.as_ref(), 9, "Nowy scratch", false)
+                        .clicked()
+                    {
+                        self.scratch_dialog = true;
+                    }
+                });
+            }
+        });
+        let Some(workspace) = &self.workspace else {
+            ui.label("Otwórz projekt, aby utworzyć scratch.");
+            return;
+        };
+        let current = self.active.map(|index| self.tabs[index].relative.as_path());
+        let style = TreeStyle {
+            atlas: self.icon_atlas.as_ref(),
+            depth: 0,
+        };
+        let paths = match fs::read_dir(workspace.root().join(".kern/scratches")) {
+            Ok(entries) => entries
+                .flatten()
+                .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_file()))
+                .map(|entry| {
+                    (
+                        PathBuf::from(".kern/scratches").join(entry.file_name()),
+                        entry.file_name().to_string_lossy().into_owned(),
+                    )
+                })
+                .collect::<BTreeMap<_, _>>(),
+            Err(error) => {
+                ui.label(error.to_string());
+                return;
+            }
+        };
+        let open = egui::ScrollArea::vertical()
+            .show(ui, |ui| {
+                paths.into_iter().find_map(|(path, label)| {
+                    style
+                        .file(ui, &path, &label, current == Some(&path))
+                        .clicked()
+                        .then_some(path)
+                })
+            })
+            .inner;
         if let Some(path) = open {
             self.open_tab(&path);
         }
@@ -412,9 +526,9 @@ impl App {
 
     pub(super) fn agent_panel(&mut self, ctx: &Context) {
         egui::SidePanel::right("agent")
-            .default_width(340.0)
+            .default_width((ctx.screen_rect().width() * 0.234).clamp(292.0, 360.0))
             .width_range(285.0..=550.0)
-            .frame(panel(SIDE))
+            .frame(panel(chrome::AGENT))
             .show(ctx, |ui| {
                 ui.horizontal(|ui| {
                     let (icon, _) =
@@ -490,120 +604,145 @@ impl App {
             .default_height(216.0)
             .min_height(100.0)
             .resizable(true)
-            .frame(panel(RAIL))
+            .frame(Frame::new().fill(chrome::TERMINAL))
             .show_inside(ui, |ui| {
-                ui.horizontal(|ui| {
-                    for (dock, label) in [
-                        (Dock::Usages, "Użycia"),
-                        (Dock::Problems, "Problemy"),
-                        (Dock::Output, "Terminal"),
-                    ] {
-                        if ui
-                            .selectable_label(self.dock == Some(dock), label)
-                            .clicked()
-                        {
-                            self.dock = Some(dock);
-                        }
-                    }
-                    if ui
-                        .small_button("×")
-                        .on_hover_text("Zamknij panel")
-                        .clicked()
-                    {
-                        self.dock = None;
-                    }
-                    if self.dock == Some(Dock::Output)
-                        && self.task_job.is_none()
-                        && ui.small_button("Git diff").clicked()
-                    {
-                        if let Some(workspace) = &self.workspace {
-                            self.task_log.clear();
-                            self.task_job = Some(workspace::git(workspace.root(), true, ctx));
-                        }
-                    }
-                });
-                ui.separator();
-                if self.dock == Some(Dock::Output) {
-                    if let Some(workspace) = &self.workspace {
-                        egui::TopBottomPanel::bottom("command-line").show_inside(ui, |ui| {
-                            ui.horizontal(|ui| {
-                                ui.label(RichText::new("›").color(ACCENT));
-                                let input = ui.add_enabled(
-                                    self.task_job.is_none(),
-                                    egui::TextEdit::singleline(&mut self.command_line)
-                                        .hint_text("Wpisz polecenie…")
-                                        .desired_width((ui.available_width() - 112.0).max(85.0)),
-                                );
-                                if self.task_job.is_some() {
-                                    if ui.small_button("Zatrzymaj").clicked() {
-                                        self.task_job = None;
-                                        self.task_log.push_str("\nPrzerwano.\n");
-                                    }
-                                } else {
-                                    let button = ui.small_button("Uruchom").clicked();
-                                    let enter = input.lost_focus()
-                                        && ui.input(|input| input.key_pressed(Key::Enter));
-                                    if (button || enter) && !self.command_line.trim().is_empty() {
-                                        let line = std::mem::take(&mut self.command_line);
-                                        self.task_log.push_str(&format!("\n› {line}\n"));
-                                        self.task_job =
-                                            Some(workspace::terminal(workspace.root(), &line, ctx));
-                                    }
-                                }
-                            });
-                        });
-                    }
-                }
-                egui::ScrollArea::vertical()
-                    .stick_to_bottom(self.dock == Some(Dock::Output))
-                    .show(ui, |ui| match self.dock {
-                        Some(Dock::Output) => {
-                            if self.task_job.is_some() {
-                                ui.spinner();
+                let header = Frame::new().fill(chrome::PANEL).show(ui, |ui| {
+                    let atlas = self.icon_atlas.as_ref();
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 0.0;
+                        ui.add_space(7.0);
+                        for (dock, icon, label) in [
+                            (Dock::Output, 4, "Terminal"),
+                            (Dock::Problems, 6, "Problemy"),
+                            (Dock::Usages, 5, "Użycia"),
+                        ] {
+                            if chrome::tab(ui, atlas, Some(icon), label, self.dock == Some(dock))
+                                .clicked()
+                            {
+                                self.dock = Some(dock);
                             }
-                            ui.add(
-                                egui::Label::new(RichText::new(&self.task_log).monospace())
-                                    .selectable(true)
-                                    .wrap(),
-                            );
                         }
-                        Some(Dock::Usages) => {
-                            if self.usages.is_empty() {
-                                ui.label(
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            ui.add_space(7.0);
+                            if chrome::icon_button(ui, atlas, 11, "Zamknij panel", false).clicked()
+                            {
+                                self.dock = None;
+                            }
+                            if self.dock == Some(Dock::Output)
+                                && self.task_job.is_none()
+                                && chrome::icon_button(ui, atlas, 2, "Git diff", false).clicked()
+                            {
+                                if let Some(workspace) = &self.workspace {
+                                    self.task_log.clear();
+                                    self.task_job =
+                                        Some(workspace::git(workspace.root(), true, ctx));
+                                }
+                            }
+                        });
+                    });
+                });
+                chrome::bottom_border(ui, header.response.rect, LINE);
+                Frame::new()
+                    .inner_margin(egui::Margin::symmetric(12, 6))
+                    .show(ui, |ui| {
+                        if self.dock == Some(Dock::Output) {
+                            if let Some(workspace) = &self.workspace {
+                                egui::TopBottomPanel::bottom("command-line").show_inside(
+                                    ui,
+                                    |ui| {
+                                        ui.horizontal(|ui| {
+                                            ui.label(RichText::new("›").color(ACCENT));
+                                            let input = ui.add_enabled(
+                                                self.task_job.is_none(),
+                                                egui::TextEdit::singleline(&mut self.command_line)
+                                                    .hint_text("Wpisz polecenie…")
+                                                    .desired_width(
+                                                        (ui.available_width() - 112.0).max(85.0),
+                                                    ),
+                                            );
+                                            if self.task_job.is_some() {
+                                                if ui.small_button("Zatrzymaj").clicked() {
+                                                    self.task_job = None;
+                                                    self.task_log.push_str("\nPrzerwano.\n");
+                                                }
+                                            } else {
+                                                let button = ui.small_button("Uruchom").clicked();
+                                                let enter = input.lost_focus()
+                                                    && ui.input(|input| {
+                                                        input.key_pressed(Key::Enter)
+                                                    });
+                                                if (button || enter)
+                                                    && !self.command_line.trim().is_empty()
+                                                {
+                                                    let line =
+                                                        std::mem::take(&mut self.command_line);
+                                                    self.task_log
+                                                        .push_str(&format!("\n› {line}\n"));
+                                                    self.task_job = Some(workspace::terminal(
+                                                        workspace.root(),
+                                                        &line,
+                                                        ctx,
+                                                    ));
+                                                }
+                                            }
+                                        });
+                                    },
+                                );
+                            }
+                        }
+                        egui::ScrollArea::vertical()
+                            .stick_to_bottom(self.dock == Some(Dock::Output))
+                            .show(ui, |ui| match self.dock {
+                                Some(Dock::Output) => {
+                                    if self.task_job.is_some() {
+                                        ui.spinner();
+                                    }
+                                    ui.add(
+                                        egui::Label::new(RichText::new(&self.task_log).monospace())
+                                            .selectable(true)
+                                            .wrap(),
+                                    );
+                                }
+                                Some(Dock::Usages) => {
+                                    if self.usages.is_empty() {
+                                        ui.label(
                                     "Brak lokalizacji. Kliknij symbol i wybierz Pokaż użycia.",
                                 );
-                            }
-                            for location in &self.usages {
-                                if self.location_row(ui, location, "") {
-                                    open = Some(location.clone());
-                                }
-                            }
-                        }
-                        Some(Dock::Problems) => {
-                            if self.diagnostics.values().all(Vec::is_empty) {
-                                ui.label("Serwery językowe nie zgłosiły problemów.");
-                            }
-                            for (uri, diagnostics) in &self.diagnostics {
-                                for diagnostic in diagnostics {
-                                    if let Ok(range) =
-                                        serde_json::from_value(diagnostic["range"].clone())
-                                    {
-                                        let location = Location {
-                                            uri: uri.clone(),
-                                            range,
-                                        };
-                                        if self.location_row(
-                                            ui,
-                                            &location,
-                                            diagnostic["message"].as_str().unwrap_or_default(),
-                                        ) {
-                                            open = Some(location);
+                                    }
+                                    for location in &self.usages {
+                                        if self.location_row(ui, location, "") {
+                                            open = Some(location.clone());
                                         }
                                     }
                                 }
-                            }
-                        }
-                        None => {}
+                                Some(Dock::Problems) => {
+                                    if self.diagnostics.values().all(Vec::is_empty) {
+                                        ui.label("Serwery językowe nie zgłosiły problemów.");
+                                    }
+                                    for (uri, diagnostics) in &self.diagnostics {
+                                        for diagnostic in diagnostics {
+                                            if let Ok(range) =
+                                                serde_json::from_value(diagnostic["range"].clone())
+                                            {
+                                                let location = Location {
+                                                    uri: uri.clone(),
+                                                    range,
+                                                };
+                                                if self.location_row(
+                                                    ui,
+                                                    &location,
+                                                    diagnostic["message"]
+                                                        .as_str()
+                                                        .unwrap_or_default(),
+                                                ) {
+                                                    open = Some(location);
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                                None => {}
+                            });
                     });
             });
         if let Some(location) = open {
@@ -642,6 +781,7 @@ impl App {
         egui::CentralPanel::default()
             .frame(Frame::new().fill(BASE))
             .show(ctx, |ui| {
+                ui.spacing_mut().item_spacing.y = 0.0;
                 if self.dock.is_some() {
                     self.result_panel(ui, ctx);
                 }
@@ -669,56 +809,11 @@ impl App {
                     return;
                 }
 
-                let mut select = None;
-                let mut close = None;
-                Frame::new()
-                    .fill(SIDE)
-                    .stroke(Stroke::new(1.0_f32, LINE))
-                    .show(ui, |ui| {
-                        ui.set_min_width(ui.available_width());
-                        egui::ScrollArea::horizontal()
-                            .id_salt("tabs")
-                            .show(ui, |ui| {
-                                ui.horizontal(|ui| {
-                                    for (index, tab) in self.tabs.iter().enumerate() {
-                                        let active = self.active == Some(index);
-                                        Frame::new()
-                                            .fill(if active { BASE } else { SIDE })
-                                            .inner_margin(5.0)
-                                            .show(ui, |ui| {
-                                                ui.horizontal(|ui| {
-                                                    if ui
-                                                        .selectable_label(
-                                                            active,
-                                                            file_label(
-                                                                &tab.relative,
-                                                                &name(&tab.relative),
-                                                            ),
-                                                        )
-                                                        .on_hover_text(
-                                                            tab.relative.display().to_string(),
-                                                        )
-                                                        .clicked()
-                                                    {
-                                                        select = Some(index);
-                                                    }
-                                                    if ui
-                                                        .small_button(if tab.dirty() {
-                                                            "●"
-                                                        } else {
-                                                            "×"
-                                                        })
-                                                        .on_hover_text("Zamknij kartę")
-                                                        .clicked()
-                                                    {
-                                                        close = Some(index);
-                                                    }
-                                                });
-                                            });
-                                    }
-                                });
-                            });
-                    });
+                let (select, close, search) = self.editor_tabs(ui);
+                if search {
+                    self.palette = true;
+                    self.palette_focus = true;
+                }
                 if let Some(index) = select {
                     self.select(index);
                     self.persist_session();
@@ -729,59 +824,7 @@ impl App {
                 let Some(index) = self.active else {
                     return;
                 };
-                let mut request = None;
-                Frame::new().inner_margin(8.0).show(ui, |ui| {
-                    ui.horizontal(|ui| {
-                        ui.label(
-                            RichText::new(
-                                self.tabs[index]
-                                    .relative
-                                    .display()
-                                    .to_string()
-                                    .replace('/', "  ›  "),
-                            )
-                            .small()
-                            .color(MUTED),
-                        );
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            if ui.small_button("Zapisz").clicked() {
-                                self.save();
-                            }
-                            ui.menu_button("Kod", |ui| {
-                                for (operation, title) in [
-                                    (Operation::Complete, "Podpowiedzi"),
-                                    (Operation::References, "Pokaż użycia"),
-                                    (Operation::Definition, "Przejdź do definicji"),
-                                    (Operation::Hover, "Typ i dokumentacja"),
-                                ] {
-                                    if ui.button(title).clicked() {
-                                        request = Some(operation);
-                                        ui.close_menu();
-                                    }
-                                }
-                                if ui.button("Odrzuć zmiany / wczytaj ponownie").clicked() {
-                                    self.revert();
-                                    ui.close_menu();
-                                }
-                            });
-                        });
-                    });
-                    if self.find_open {
-                        ui.horizontal(|ui| {
-                            let input = ui.text_edit_singleline(&mut self.find);
-                            if ui.button("Następne").clicked()
-                                || (input.lost_focus()
-                                    && ui.input(|input| input.key_pressed(Key::Enter)))
-                            {
-                                self.find_next();
-                            }
-                            if ui.small_button("×").clicked() {
-                                self.find_open = false;
-                            }
-                        });
-                    }
-                });
-                ui.separator();
+                let mut request = self.editor_toolbar(ui, index);
                 let tab = &mut self.tabs[index];
                 let line_count = tab.text.bytes().filter(|b| *b == b'\n').count() + 1;
                 let syntax =
@@ -835,16 +878,23 @@ impl App {
                         .id_salt(id)
                         .auto_shrink([false, false])
                         .show(ui, |ui| {
+                            ui.add_space(12.0);
                             ui.horizontal_top(|ui| {
                                 let font = FontId::monospace(14.0);
                                 let row_height = 22.0;
                                 let width = ui.available_width();
                                 let viewport = ui.clip_rect();
                                 let (gutter, _) = ui.allocate_exact_size(
-                                    egui::vec2(48.0, row_height * line_count as f32 + 8.0),
+                                    egui::vec2(53.0, row_height * line_count as f32 + 8.0),
                                     egui::Sense::hover(),
                                 );
+                                ui.painter().vline(
+                                    gutter.right(),
+                                    viewport.y_range(),
+                                    Stroke::new(1.0_f32, chrome::SOFT_LINE),
+                                );
                                 let active_row = ui.painter().add(egui::Shape::Noop);
+                                ui.add_space(2.0);
                                 let mut layout = |ui: &Ui, text: &str, _: f32| {
                                     if tab.highlight.as_ref().is_none_or(|(version, job)| {
                                         *version != tab.changes || job.text != text
@@ -922,6 +972,11 @@ impl App {
                                         0.0,
                                         Color32::from_rgb(33, 38, 58),
                                     ),
+                                );
+                                ui.painter().vline(
+                                    gutter.left() + 9.0,
+                                    (top + 4.0)..=(top + row_height - 4.0),
+                                    Stroke::new(2.0_f32, ACCENT),
                                 );
                                 if jump.is_some() {
                                     ui.scroll_to_rect(
@@ -1008,6 +1063,230 @@ impl App {
                 }
                 self.language_popup(ctx);
             });
+    }
+
+    fn editor_tabs(&self, ui: &mut Ui) -> (Option<usize>, Option<usize>, bool) {
+        let atlas = self.icon_atlas.as_ref();
+        let mut select = None;
+        let mut close = None;
+        let mut search = false;
+        let bar = Frame::new().fill(SIDE).show(ui, |ui| {
+            ui.set_min_width(ui.available_width());
+            egui::ScrollArea::horizontal()
+                .id_salt("tabs")
+                .auto_shrink([false, true])
+                .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
+                .show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 0.0;
+                        for (index, tab) in self.tabs.iter().enumerate() {
+                            let label = name(&tab.relative);
+                            let (badge, color) = file_badge(&tab.relative);
+                            let text_width = ui
+                                .painter()
+                                .layout_no_wrap(
+                                    label.clone(),
+                                    FontId::proportional(13.0),
+                                    chrome::INK,
+                                )
+                                .size()
+                                .x;
+                            let width = (text_width + 72.0).clamp(112.0, 230.0);
+                            let (rect, _) = ui
+                                .allocate_exact_size(egui::vec2(width, 42.0), egui::Sense::hover());
+                            let close_rect = egui::Rect::from_center_size(
+                                egui::pos2(rect.right() - 15.0, rect.center().y),
+                                egui::vec2(23.0, 23.0),
+                            );
+                            let open_rect = egui::Rect::from_min_max(
+                                rect.min,
+                                egui::pos2(close_rect.left(), rect.bottom()),
+                            );
+                            let open = ui
+                                .interact(
+                                    open_rect,
+                                    ui.id().with(("select", index)),
+                                    egui::Sense::click(),
+                                )
+                                .on_hover_text(tab.relative.display().to_string());
+                            let dismiss = ui
+                                .interact(
+                                    close_rect,
+                                    ui.id().with(("close", index)),
+                                    egui::Sense::click(),
+                                )
+                                .on_hover_text("Zamknij kartę");
+                            let active = self.active == Some(index);
+                            if active || open.hovered() || dismiss.hovered() {
+                                ui.painter().rect_filled(rect, 0.0, chrome::CARD);
+                            }
+                            open.widget_info(|| {
+                                egui::WidgetInfo::selected(
+                                    egui::WidgetType::SelectableLabel,
+                                    true,
+                                    active,
+                                    &label,
+                                )
+                            });
+                            dismiss.widget_info(|| {
+                                egui::WidgetInfo::labeled(
+                                    egui::WidgetType::Button,
+                                    true,
+                                    "Zamknij kartę",
+                                )
+                            });
+                            if dismiss.hovered() {
+                                ui.painter().rect_filled(close_rect, 5.0, chrome::HOVER);
+                            }
+                            let ink = if active { chrome::INK } else { MUTED };
+                            paint_clipped(
+                                ui,
+                                open_rect,
+                                12.0,
+                                badge,
+                                FontId::monospace(10.0),
+                                color,
+                            );
+                            paint_clipped(
+                                ui,
+                                open_rect,
+                                34.0,
+                                &label,
+                                FontId::proportional(13.0),
+                                ink,
+                            );
+                            if tab.dirty() && !dismiss.hovered() {
+                                ui.painter().circle_filled(close_rect.center(), 3.0, AMBER);
+                            } else {
+                                paint_icon(ui, atlas, 11, close_rect.center(), 11.0, MUTED);
+                            }
+                            ui.painter().vline(
+                                rect.right(),
+                                rect.y_range(),
+                                Stroke::new(1.0_f32, chrome::SOFT_LINE),
+                            );
+                            if active {
+                                chrome::underline(ui, rect, 9.0);
+                            }
+                            if open.clicked() {
+                                select = Some(index);
+                            }
+                            if dismiss.clicked() || open.middle_clicked() {
+                                close = Some(index);
+                            }
+                        }
+                        ui.add_space(5.0);
+                        search = chrome::icon_button(ui, atlas, 9, "Otwórz plik", false).clicked();
+                    });
+                });
+        });
+        chrome::bottom_border(ui, bar.response.rect, LINE);
+        (select, close, search)
+    }
+
+    fn editor_toolbar(&mut self, ui: &mut Ui, index: usize) -> Option<Operation> {
+        let mut request = None;
+        let mut save = false;
+        let mut revert = false;
+        let mut attach = false;
+        let tab = &self.tabs[index];
+        let path = tab
+            .relative
+            .components()
+            .map(|component| component.as_os_str().to_string_lossy())
+            .collect::<Vec<_>>()
+            .join("   ›   ");
+        let crumbs = self.workspace.as_ref().map_or_else(
+            || path.clone(),
+            |workspace| format!("{}   ›   {path}", name(workspace.root())),
+        );
+        let toolbar = Frame::new()
+            .inner_margin(egui::Margin::symmetric(14, 0))
+            .show(ui, |ui| {
+                ui.allocate_ui_with_layout(
+                    egui::vec2(ui.available_width(), 39.0),
+                    egui::Layout::right_to_left(egui::Align::Center),
+                    |ui| {
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            attach = ui
+                                .add(
+                                    egui::Button::new(
+                                        RichText::new("Do agenta").size(12.5).strong().color(MUTED),
+                                    )
+                                    .frame(false),
+                                )
+                                .on_hover_text("Dołącz zaznaczenie do zapytania Codex")
+                                .clicked();
+                            if chrome::tab(ui, self.icon_atlas.as_ref(), Some(5), "Użycia", false)
+                                .clicked()
+                            {
+                                request = Some(Operation::References);
+                            }
+                            ui.menu_button("Kod", |ui| {
+                                for (operation, title) in [
+                                    (Operation::Complete, "Podpowiedzi"),
+                                    (Operation::References, "Pokaż użycia"),
+                                    (Operation::Definition, "Przejdź do definicji"),
+                                    (Operation::Hover, "Typ i dokumentacja"),
+                                ] {
+                                    if ui.button(title).clicked() {
+                                        request = Some(operation);
+                                        ui.close_menu();
+                                    }
+                                }
+                                if ui.button("Zapisz plik").clicked() {
+                                    save = true;
+                                    ui.close_menu();
+                                }
+                                if ui.button("Wczytaj plik ponownie").clicked() {
+                                    revert = true;
+                                    ui.close_menu();
+                                }
+                            });
+                            let (rect, response) = ui.allocate_exact_size(
+                                egui::vec2(ui.available_width(), 39.0),
+                                egui::Sense::hover(),
+                            );
+                            paint_clipped(
+                                ui,
+                                rect,
+                                0.0,
+                                &crumbs,
+                                FontId::proportional(12.0),
+                                MUTED,
+                            );
+                            response.on_hover_text(&crumbs);
+                        });
+                    },
+                );
+            });
+        chrome::bottom_border(ui, toolbar.response.rect, chrome::SOFT_LINE);
+        if save {
+            self.save();
+        }
+        if revert {
+            self.revert();
+        }
+        if attach {
+            self.agent = true;
+            self.include_selection = true;
+        }
+        if self.find_open {
+            Frame::new().inner_margin(8.0).show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    let input = ui.text_edit_singleline(&mut self.find);
+                    if ui.button("Następne").clicked()
+                        || (input.lost_focus() && ui.input(|input| input.key_pressed(Key::Enter)))
+                    {
+                        self.find_next();
+                    }
+                    if ui.small_button("×").clicked() {
+                        self.find_open = false;
+                    }
+                });
+            });
+        }
+        request
     }
 
     fn language_popup(&mut self, ctx: &Context) {
@@ -1300,5 +1579,92 @@ fn syntax_color(color: syntect::highlighting::Color) -> Color32 {
         (143, 161, 179) | (235, 203, 139) => Color32::from_rgb(168, 201, 243),
         (101, 115, 126) => Color32::from_rgb(145, 155, 174),
         _ => Color32::from_rgb(color.r, color.g, color.b),
+    }
+}
+
+fn paint_small_icon(ui: &mut Ui, atlas: Option<&egui::TextureHandle>, icon: usize) {
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(16.0, 16.0), egui::Sense::hover());
+    paint_icon(ui, atlas, icon, rect.center(), 13.0, MUTED);
+}
+
+fn paint_clipped(ui: &Ui, rect: egui::Rect, inset: f32, text: &str, font: FontId, color: Color32) {
+    let clip = rect.shrink2(egui::vec2(4.0, 0.0)).intersect(ui.clip_rect());
+    ui.painter().with_clip_rect(clip).text(
+        egui::pos2(rect.left() + inset, rect.center().y),
+        egui::Align2::LEFT_CENTER,
+        text,
+        font,
+        color,
+    );
+}
+
+pub(super) struct TreeStyle<'a> {
+    pub atlas: Option<&'a egui::TextureHandle>,
+    pub depth: usize,
+}
+
+impl TreeStyle<'_> {
+    fn row(&self, ui: &mut Ui, selected: bool, label: &str) -> (egui::Rect, egui::Response) {
+        let (rect, response) =
+            ui.allocate_exact_size(egui::vec2(ui.available_width(), 29.0), egui::Sense::click());
+        response.widget_info(|| {
+            egui::WidgetInfo::selected(egui::WidgetType::SelectableLabel, true, selected, label)
+        });
+        if selected || response.hovered() {
+            ui.painter().rect_filled(
+                rect,
+                7.0,
+                if selected {
+                    chrome::ACTIVE
+                } else {
+                    chrome::CARD
+                },
+            );
+        }
+        (rect, response.on_hover_text(label))
+    }
+
+    pub fn folder(&self, ui: &mut Ui, label: &str, expanded: bool) -> egui::Response {
+        let (rect, response) = self.row(ui, false, label);
+        let x = rect.left() + 12.0 + self.depth.min(12) as f32 * 15.0;
+        let y = rect.center().y;
+        let points = if expanded {
+            [[-2.5, -1.0], [0.0, 1.5], [2.5, -1.0]]
+        } else {
+            [[-1.0, -2.5], [1.5, 0.0], [-1.0, 2.5]]
+        };
+        ui.painter().add(egui::Shape::line(
+            points
+                .into_iter()
+                .map(|point| egui::pos2(x + point[0], y + point[1]))
+                .collect(),
+            Stroke::new(1.0_f32, MUTED),
+        ));
+        paint_icon(ui, self.atlas, 8, egui::pos2(x + 19.0, y), 14.0, MUTED);
+        paint_clipped(
+            ui,
+            rect,
+            x + 33.0 - rect.left(),
+            label,
+            FontId::proportional(13.0),
+            chrome::INK,
+        );
+        response
+    }
+
+    pub fn file(&self, ui: &mut Ui, path: &Path, label: &str, selected: bool) -> egui::Response {
+        let (rect, response) = self.row(ui, selected, label);
+        let x = 14.0 + self.depth.min(12) as f32 * 15.0;
+        let (badge, color) = file_badge(path);
+        paint_clipped(ui, rect, x, badge, FontId::monospace(10.0), color);
+        paint_clipped(
+            ui,
+            rect,
+            x + 26.0,
+            label,
+            FontId::proportional(13.0),
+            chrome::INK,
+        );
+        response
     }
 }
