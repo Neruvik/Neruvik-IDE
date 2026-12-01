@@ -271,12 +271,16 @@ impl App {
         };
         let mut action = None;
         Frame::new()
-            .fill(chrome::CARD)
+            .fill(pal().card)
             .corner_radius(10.0)
-            .stroke(Stroke::new(1.0_f32, chrome::ACTIVE))
+            .stroke(Stroke::new(1.0_f32, pal().active))
             .inner_margin(10.0)
             .show(ui, |ui| {
-                ui.label(RichText::new("Propozycja zmiany").strong().color(ACCENT));
+                ui.label(
+                    RichText::new("Propozycja zmiany")
+                        .strong()
+                        .color(pal().accent),
+                );
                 if !proposal.summary.is_empty() {
                     ui.add(egui::Label::new(&proposal.summary).wrap());
                 }
@@ -291,14 +295,22 @@ impl App {
                                 .monospace()
                                 .size(12.0),
                         );
-                        ui.label(RichText::new(format!("+{added}")).color(GREEN).size(12.0));
-                        ui.label(RichText::new(format!("−{removed}")).color(ERROR).size(12.0));
+                        ui.label(
+                            RichText::new(format!("+{added}"))
+                                .color(pal().green)
+                                .size(12.0),
+                        );
+                        ui.label(
+                            RichText::new(format!("−{removed}"))
+                                .color(pal().error)
+                                .size(12.0),
+                        );
                     });
                 }
                 if !self.proposal_stale.is_empty() {
                     ui.label(
                         RichText::new("Kod zmienił się od przygotowania propozycji.")
-                            .color(AMBER)
+                            .color(pal().amber)
                             .size(12.0),
                     );
                 }
@@ -431,11 +443,11 @@ impl App {
                     .show_rows(ui, height, lines.len(), |ui, rows| {
                         for line in &lines[rows] {
                             let color = match line.chars().next() {
-                                Some('+') => GREEN,
-                                Some('-') if line.starts_with("--- ") => ACCENT,
-                                Some('-') => ERROR,
-                                Some('@') => MUTED,
-                                _ => chrome::INK,
+                                Some('+') => pal().green,
+                                Some('-') if line.starts_with("--- ") => pal().accent,
+                                Some('-') => pal().error,
+                                Some('@') => pal().muted,
+                                _ => pal().ink,
                             };
                             ui.add(
                                 egui::Label::new(RichText::new(line).monospace().color(color))
@@ -448,10 +460,10 @@ impl App {
                     if stale {
                         ui.label(
                             RichText::new("Kod zmienił się od przygotowania propozycji. Przygotuj ją ponownie z panelu Agenta.")
-                                .color(AMBER),
+                                .color(pal().amber),
                         );
                     } else {
-                        ui.label(RichText::new("Pliki zmienią się dopiero po akceptacji.").color(MUTED));
+                        ui.label(RichText::new("Pliki zmienią się dopiero po akceptacji.").color(pal().muted));
                     }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         apply = ui.add_enabled(!stale, egui::Button::new("Zastosuj")).clicked();

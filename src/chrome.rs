@@ -1,14 +1,5 @@
 use super::*;
 
-pub const INK: Color32 = Color32::from_rgb(232, 234, 244);
-pub const CARD: Color32 = Color32::from_rgb(42, 46, 59);
-pub const HOVER: Color32 = Color32::from_rgb(51, 56, 73);
-pub const ACTIVE: Color32 = Color32::from_rgb(52, 61, 105);
-pub const AGENT: Color32 = Color32::from_rgb(31, 34, 45);
-pub const PANEL: Color32 = Color32::from_rgb(32, 35, 46);
-pub const TERMINAL: Color32 = Color32::from_rgb(24, 27, 36);
-pub const SOFT_LINE: Color32 = Color32::from_rgb(43, 48, 61);
-
 pub fn icon_button(
     ui: &mut Ui,
     atlas: Option<&egui::TextureHandle>,
@@ -20,7 +11,7 @@ pub fn icon_button(
     response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, label));
     if active || response.hovered() {
         ui.painter()
-            .rect_filled(rect, 6.0, if active { ACTIVE } else { HOVER });
+            .rect_filled(rect, 6.0, if active { pal().active } else { pal().hover });
     }
     super::ui::paint_icon(
         ui,
@@ -28,7 +19,7 @@ pub fn icon_button(
         icon,
         rect.center(),
         15.0,
-        if active { ACCENT } else { MUTED },
+        if active { pal().accent } else { pal().muted },
     );
     response.on_hover_text(label)
 }
@@ -42,9 +33,9 @@ pub fn maximize_button(ui: &mut Ui, maximized: bool) -> egui::Response {
     let (rect, response) = ui.allocate_exact_size(egui::vec2(31.0, 31.0), egui::Sense::click());
     response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, label));
     if response.hovered() {
-        ui.painter().rect_filled(rect, 6.0, HOVER);
+        ui.painter().rect_filled(rect, 6.0, pal().hover);
     }
-    let stroke = Stroke::new(1.3_f32, MUTED);
+    let stroke = Stroke::new(1.3_f32, pal().muted);
     let center = rect.center();
     if maximized {
         let back =
@@ -53,7 +44,7 @@ pub fn maximize_button(ui: &mut Ui, maximized: bool) -> egui::Response {
             egui::Rect::from_center_size(center + egui::vec2(-1.8, 1.8), egui::vec2(8.0, 8.0));
         ui.painter()
             .rect_stroke(back, 1.0, stroke, egui::StrokeKind::Inside);
-        ui.painter().rect_filled(front, 1.0, TERMINAL);
+        ui.painter().rect_filled(front, 1.0, pal().terminal);
         ui.painter()
             .rect_stroke(front, 1.0, stroke, egui::StrokeKind::Inside);
     } else {
@@ -75,12 +66,14 @@ pub fn tab(
     count: Option<usize>,
 ) -> egui::Response {
     let font = FontId::proportional(12.5);
-    let galley = ui
-        .painter()
-        .layout_no_wrap(title.into(), font, if active { INK } else { MUTED });
+    let galley = ui.painter().layout_no_wrap(
+        title.into(),
+        font,
+        if active { pal().ink } else { pal().muted },
+    );
     let badge = count.map(|count| {
         ui.painter()
-            .layout_no_wrap(count.to_string(), FontId::proportional(10.5), INK)
+            .layout_no_wrap(count.to_string(), FontId::proportional(10.5), pal().ink)
     });
     let badge_width = badge
         .as_ref()
@@ -94,7 +87,7 @@ pub fn tab(
         egui::WidgetInfo::selected(egui::WidgetType::SelectableLabel, true, active, title)
     });
     if response.hovered() {
-        ui.painter().rect_filled(rect, 0.0, CARD);
+        ui.painter().rect_filled(rect, 0.0, pal().card);
     }
     if let Some(icon) = icon {
         super::ui::paint_icon(
@@ -103,21 +96,21 @@ pub fn tab(
             icon,
             egui::pos2(rect.left() + 16.0, rect.center().y),
             13.0,
-            MUTED,
+            pal().muted,
         );
     }
     let y = rect.center().y - galley.size().y / 2.0;
     let text_end = rect.left() + inset + galley.size().x;
     ui.painter()
-        .galley(egui::pos2(rect.left() + inset, y), galley, INK);
+        .galley(egui::pos2(rect.left() + inset, y), galley, pal().ink);
     if let Some(badge) = badge {
         let pill = egui::Rect::from_min_size(
             egui::pos2(text_end + 6.0, rect.center().y - 8.0),
             egui::vec2(badge_width - 6.0, 16.0),
         );
-        ui.painter().rect_filled(pill, 8.0, ACTIVE);
+        ui.painter().rect_filled(pill, 8.0, pal().active);
         ui.painter()
-            .galley(pill.center() - badge.size() / 2.0, badge, INK);
+            .galley(pill.center() - badge.size() / 2.0, badge, pal().ink);
     }
     if active {
         underline(ui, rect, 9.0);
@@ -132,7 +125,7 @@ pub fn underline(ui: &Ui, rect: egui::Rect, inset: f32) {
             egui::pos2(rect.right() - inset, rect.bottom()),
         ),
         2.0,
-        ACCENT,
+        pal().accent,
     );
 }
 
@@ -233,7 +226,7 @@ fn toolbar_button(ui: &mut Ui, label: &str, enabled: bool) -> egui::Response {
     let (rect, response) = ui.allocate_exact_size(egui::vec2(28.0, 28.0), sense);
     response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, enabled, label));
     if enabled && response.hovered() {
-        ui.painter().rect_filled(rect, 6.0, HOVER);
+        ui.painter().rect_filled(rect, 6.0, pal().hover);
     }
     response.on_hover_text(label)
 }
@@ -242,9 +235,9 @@ pub fn run_button(ui: &mut Ui, label: &str, enabled: bool) -> egui::Response {
     let response = toolbar_button(ui, label, enabled);
     let c = response.rect.center();
     let color = if enabled {
-        GREEN
+        pal().green
     } else {
-        MUTED.gamma_multiply(0.5)
+        pal().muted.gamma_multiply(0.5)
     };
     ui.painter().add(egui::Shape::convex_polygon(
         vec![
@@ -271,7 +264,7 @@ pub fn stop_button(ui: &mut Ui, label: &str) -> egui::Response {
 pub fn shelf_button(ui: &mut Ui, label: &str) -> egui::Response {
     let response = toolbar_button(ui, label, true);
     let c = response.rect.center();
-    let stroke = Stroke::new(1.4_f32, MUTED);
+    let stroke = Stroke::new(1.4_f32, pal().muted);
     let painter = ui.painter();
     painter.line_segment(
         [c + egui::vec2(-7.0, 5.0), c + egui::vec2(7.0, 5.0)],
@@ -303,7 +296,7 @@ pub fn shelf_button(ui: &mut Ui, label: &str) -> egui::Response {
 pub fn settings_button(ui: &mut Ui, label: &str) -> egui::Response {
     let response = toolbar_button(ui, label, true);
     let c = response.rect.center();
-    let stroke = Stroke::new(1.4_f32, MUTED);
+    let stroke = Stroke::new(1.4_f32, pal().muted);
     for step in 0..8 {
         let angle = step as f32 * std::f32::consts::FRAC_PI_4;
         let (sin, cos) = angle.sin_cos();
@@ -325,7 +318,7 @@ pub fn windows_controls(ui: &mut Ui, ctx: &Context) {
         return;
     }
     let maximized = ctx.input(|input| input.viewport().maximized.unwrap_or(false));
-    let stroke = Stroke::new(1.0_f32, INK);
+    let stroke = Stroke::new(1.0_f32, pal().ink);
     for (label, command) in [
         ("Zamknij okno", egui::ViewportCommand::Close),
         (
@@ -348,7 +341,7 @@ pub fn windows_controls(ui: &mut Ui, ctx: &Context) {
                 if close {
                     Color32::from_rgb(196, 43, 28)
                 } else {
-                    HOVER
+                    pal().hover
                 },
             );
         }

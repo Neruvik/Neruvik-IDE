@@ -387,12 +387,12 @@ impl App {
                     self.environment
                 ))
                 .size(12.0)
-                .color(MUTED),
+                .color(pal().muted),
             );
             ui.add_space(8.0);
             let collection = self.http.collection.as_deref().unwrap_or_default();
             if collection.is_empty() {
-                ui.label(RichText::new("Brak plików .http w projekcie.").color(MUTED));
+                ui.label(RichText::new("Brak plików .http w projekcie.").color(pal().muted));
             }
             egui::ScrollArea::vertical()
                 .id_salt("http-collection")
@@ -403,7 +403,7 @@ impl App {
                             RichText::new(path.display().to_string())
                                 .monospace()
                                 .size(11.5)
-                                .color(MUTED),
+                                .color(pal().muted),
                         );
                         for summary in requests {
                             ui.horizontal(|ui| {
@@ -414,7 +414,7 @@ impl App {
                                         .color(method_color(&summary.method)),
                                 );
                                 if ui
-                                    .link(RichText::new(&summary.name).color(chrome::INK))
+                                    .link(RichText::new(&summary.name).color(pal().ink))
                                     .on_hover_text(&summary.target)
                                     .clicked()
                                 {
@@ -431,7 +431,7 @@ impl App {
                     "Otwórz żądanie i wyślij je przyciskiem nad edytorem albo ⌘/Ctrl+Enter.",
                 )
                 .size(11.5)
-                .color(MUTED),
+                .color(pal().muted),
             );
         });
         if let Some((path, line)) = open {
@@ -467,10 +467,10 @@ impl App {
 
 fn method_color(method: &str) -> Color32 {
     match method {
-        "GET" => GREEN,
-        "POST" => AMBER,
-        "DELETE" => ERROR,
-        _ => ACCENT,
+        "GET" => pal().green,
+        "POST" => pal().amber,
+        "DELETE" => pal().error,
+        _ => pal().accent,
     }
 }
 

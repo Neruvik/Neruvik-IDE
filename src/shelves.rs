@@ -302,9 +302,9 @@ impl App {
             .resizable(false)
             .frame(
                 Frame::new()
-                    .fill(chrome::PANEL)
+                    .fill(pal().panel)
                     .corner_radius(12.0)
-                    .stroke(Stroke::new(1.0_f32, LINE))
+                    .stroke(Stroke::new(1.0_f32, pal().line))
                     .inner_margin(14.0),
             )
             .show(ctx, |ui| {
@@ -326,7 +326,7 @@ impl App {
                 ui.add_space(12.0);
                 caption(ui, "ZAPISANE PÓŁKI");
                 if self.shelves.is_empty() {
-                    ui.label(RichText::new("Brak półek w .kern/shelves.").color(MUTED));
+                    ui.label(RichText::new("Brak półek w .kern/shelves.").color(pal().muted));
                 }
                 egui::ScrollArea::vertical()
                     .id_salt("shelves")
@@ -336,7 +336,7 @@ impl App {
                             let shelf = &stored.shelf;
                             ui.horizontal(|ui| {
                                 ui.vertical(|ui| {
-                                    ui.label(RichText::new(&shelf.name).color(chrome::INK));
+                                    ui.label(RichText::new(&shelf.name).color(pal().ink));
                                     let edited = shelf
                                         .files
                                         .iter()
@@ -350,7 +350,7 @@ impl App {
                                             edited
                                         ))
                                         .small()
-                                        .color(MUTED),
+                                        .color(pal().muted),
                                     );
                                 });
                                 ui.with_layout(

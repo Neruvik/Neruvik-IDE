@@ -280,7 +280,7 @@ impl App {
             RichText::new(
                 "Opisz, co ma powstać, a agent rozpisze to na zadania i wykona je po kolei.",
             )
-            .color(MUTED)
+            .color(pal().muted)
             .size(12.0),
         );
         ui.add_space(6.0);
@@ -304,7 +304,7 @@ impl App {
         ui.add_space(8.0);
         let files = self.spec_files();
         if files.is_empty() {
-            ui.label(RichText::new("Brak specyfikacji w .kern/specs.").color(MUTED));
+            ui.label(RichText::new("Brak specyfikacji w .kern/specs.").color(pal().muted));
             return;
         }
         if self
@@ -367,7 +367,7 @@ impl App {
             None => {
                 ui.label(
                     RichText::new("Bez konfiguracji Run zadania nie są sprawdzane testami.")
-                        .color(MUTED)
+                        .color(pal().muted)
                         .size(11.5),
                 );
             }
@@ -386,7 +386,7 @@ impl App {
                 RichText::new(
                     "Brak zadań. Użyj „Zaplanuj” albo dopisz „- [ ] zadanie” w sekcji Zadania.",
                 )
-                .color(MUTED)
+                .color(pal().muted)
                 .size(12.0),
             );
         }
@@ -429,7 +429,7 @@ impl App {
                             ui.with_layout(egui::Layout::left_to_right(egui::Align::Min), |ui| {
                                 let mut label = RichText::new(&task.text).size(12.5);
                                 if task.done {
-                                    label = label.color(MUTED).strikethrough();
+                                    label = label.color(pal().muted).strikethrough();
                                 }
                                 ui.add(egui::Label::new(label).wrap());
                             });

@@ -66,9 +66,9 @@ impl App {
             .resizable(false)
             .frame(
                 Frame::new()
-                    .fill(SIDE)
+                    .fill(pal().side)
                     .inner_margin(egui::Margin::symmetric(20, 24))
-                    .stroke(Stroke::new(1.0_f32, LINE)),
+                    .stroke(Stroke::new(1.0_f32, pal().line)),
             )
             .show(ctx, |ui| {
                 ui.horizontal(|ui| {
@@ -80,7 +80,7 @@ impl App {
                         ui.label(
                             RichText::new(env!("CARGO_PKG_VERSION"))
                                 .size(12.0)
-                                .color(MUTED),
+                                .color(pal().muted),
                         );
                     });
                 });
@@ -89,20 +89,20 @@ impl App {
                     egui::vec2(ui.available_width(), 32.0),
                     egui::Sense::hover(),
                 );
-                ui.painter().rect_filled(rect, 7.0, chrome::ACTIVE);
+                ui.painter().rect_filled(rect, 7.0, pal().active);
                 ui.painter().text(
                     egui::pos2(rect.left() + 12.0, rect.center().y),
                     egui::Align2::LEFT_CENTER,
                     "Projekty",
                     FontId::proportional(13.5),
-                    ACCENT,
+                    pal().accent,
                 );
             });
         let mut choice = None;
         egui::CentralPanel::default()
             .frame(
                 Frame::new()
-                    .fill(BASE)
+                    .fill(pal().base)
                     .inner_margin(egui::Margin::symmetric(32, 24)),
             )
             .show(ctx, |ui| {
@@ -113,7 +113,7 @@ impl App {
                 }
                 if !self.status.is_empty() {
                     ui.add_space(10.0);
-                    ui.label(RichText::new(&self.status).color(ERROR));
+                    ui.label(RichText::new(&self.status).color(pal().error));
                 }
             });
         match choice {
@@ -133,7 +133,7 @@ impl App {
     fn welcome_titlebar(&mut self, ctx: &Context) {
         egui::TopBottomPanel::top("welcome-title")
             .exact_height(38.0)
-            .frame(panel(CHROME))
+            .frame(panel(pal().chrome))
             .show(ctx, |ui| {
                 ui.horizontal_centered(|ui| {
                     ui.add_space(6.0);
@@ -167,7 +167,7 @@ impl App {
             ui.add_space(14.0);
             ui.label(RichText::new("Witaj w Kern IDE").strong().size(20.0));
             ui.add_space(6.0);
-            ui.label(RichText::new("Otwórz katalog projektu, aby zacząć.").color(MUTED));
+            ui.label(RichText::new("Otwórz katalog projektu, aby zacząć.").color(pal().muted));
             ui.add_space(18.0);
             if ui
                 .add(egui::Button::new("Otwórz projekt…").min_size(egui::vec2(160.0, 32.0)))
@@ -210,7 +210,7 @@ impl App {
             .cloned()
             .collect();
         if visible.is_empty() {
-            ui.label(RichText::new("Brak pasujących projektów.").color(MUTED));
+            ui.label(RichText::new("Brak pasujących projektów.").color(pal().muted));
             return choice;
         }
         let count = visible.len();
@@ -253,22 +253,22 @@ fn project_row(ui: &mut Ui, path: &Path, selected: bool) -> Option<Choice> {
     let shown = display_path(path);
     let exists = path.is_dir();
     if selected || response.hovered() {
-        ui.painter().rect_filled(
-            rect,
-            8.0,
-            if selected {
-                chrome::ACTIVE
-            } else {
-                chrome::CARD
-            },
-        );
+        ui.painter()
+            .rect_filled(rect, 8.0, if selected { pal().active } else { pal().card });
     }
     let badge = egui::Rect::from_center_size(
         egui::pos2(rect.left() + 30.0, rect.center().y),
         egui::vec2(34.0, 34.0),
     );
-    ui.painter()
-        .rect_filled(badge, 8.0, if exists { badge_color(&label) } else { LINE });
+    ui.painter().rect_filled(
+        badge,
+        8.0,
+        if exists {
+            badge_color(&label)
+        } else {
+            pal().line
+        },
+    );
     ui.painter().text(
         badge.center(),
         egui::Align2::CENTER_CENTER,
@@ -279,7 +279,7 @@ fn project_row(ui: &mut Ui, path: &Path, selected: bool) -> Option<Choice> {
             .to_uppercase()
             .collect::<String>(),
         FontId::proportional(16.0),
-        chrome::INK,
+        pal().ink,
     );
     let text = ui
         .painter()
@@ -289,7 +289,7 @@ fn project_row(ui: &mut Ui, path: &Path, selected: bool) -> Option<Choice> {
         egui::Align2::LEFT_CENTER,
         &label,
         FontId::proportional(14.5),
-        if exists { chrome::INK } else { MUTED },
+        if exists { pal().ink } else { pal().muted },
     );
     text.text(
         egui::pos2(rect.left() + 60.0, rect.top() + 38.0),
@@ -300,7 +300,7 @@ fn project_row(ui: &mut Ui, path: &Path, selected: bool) -> Option<Choice> {
             format!("Katalog nie istnieje · {shown}")
         },
         FontId::proportional(12.0),
-        if exists { MUTED } else { ERROR },
+        if exists { pal().muted } else { pal().error },
     );
     let remove = egui::Rect::from_center_size(
         egui::pos2(rect.right() - 22.0, rect.center().y),
@@ -313,10 +313,10 @@ fn project_row(ui: &mut Ui, path: &Path, selected: bool) -> Option<Choice> {
             egui::WidgetInfo::labeled(egui::WidgetType::Button, true, "Usuń z listy")
         });
         let ink = if close.hovered() {
-            ui.painter().rect_filled(remove, 6.0, chrome::HOVER);
-            chrome::INK
+            ui.painter().rect_filled(remove, 6.0, pal().hover);
+            pal().ink
         } else {
-            MUTED
+            pal().muted
         };
         let stroke = Stroke::new(1.4_f32, ink);
         let c = remove.center();

@@ -278,9 +278,9 @@ impl App {
             .resizable(false)
             .frame(
                 Frame::new()
-                    .fill(chrome::PANEL)
+                    .fill(pal().panel)
                     .corner_radius(12.0)
-                    .stroke(Stroke::new(1.0_f32, LINE))
+                    .stroke(Stroke::new(1.0_f32, pal().line))
                     .inner_margin(12.0),
             )
             .show(ctx, |ui| {
@@ -320,7 +320,9 @@ impl App {
                                         }
                                     }
                                     if editor.drafts.is_empty() {
-                                        ui.label(RichText::new("Brak konfiguracji").color(MUTED));
+                                        ui.label(
+                                            RichText::new("Brak konfiguracji").color(pal().muted),
+                                        );
                                     }
                                 });
                             ui.add_space(6.0);
@@ -368,7 +370,7 @@ impl App {
                             let Some(config) = editor.drafts.get_mut(editor.selected) else {
                                 ui.label(
                                     RichText::new("Dodaj konfigurację przyciskiem Nowa…")
-                                        .color(MUTED),
+                                        .color(pal().muted),
                                 );
                                 return;
                             };
@@ -459,14 +461,14 @@ impl App {
                 ui.horizontal(|ui| {
                     let dirty = editor.drafts != editor.saved;
                     if let Some(error) = &editor.error {
-                        ui.label(RichText::new(error).color(ERROR));
+                        ui.label(RichText::new(error).color(pal().error));
                     } else if dirty {
-                        ui.label(RichText::new("Niezapisane zmiany").color(AMBER));
+                        ui.label(RichText::new("Niezapisane zmiany").color(pal().amber));
                     } else {
                         ui.label(
                             RichText::new("Zapis w .kern/config.json")
                                 .size(11.0)
-                                .color(MUTED),
+                                .color(pal().muted),
                         );
                     }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {

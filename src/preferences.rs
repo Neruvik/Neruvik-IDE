@@ -7,6 +7,7 @@ const INDENTS: [usize; 3] = [2, 4, 8];
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
 #[serde(default)]
 pub struct Preferences {
+    pub theme: String,
     pub font_size: f32,
     pub indent: usize,
     pub line_numbers: bool,
@@ -16,6 +17,7 @@ pub struct Preferences {
 impl Default for Preferences {
     fn default() -> Self {
         Self {
+            theme: "material".into(),
             font_size: 14.0,
             indent: 4,
             line_numbers: true,
@@ -76,6 +78,7 @@ pub fn indentation(text: &str, cursor: usize, width: usize, tabs: bool) -> Strin
 
 #[derive(Clone, Copy, Default, PartialEq)]
 pub enum Page {
+    Appearance,
     #[default]
     Editor,
     Project,
@@ -127,9 +130,9 @@ impl App {
             .resizable(false)
             .frame(
                 Frame::new()
-                    .fill(chrome::PANEL)
+                    .fill(pal().panel)
                     .corner_radius(12.0)
-                    .stroke(Stroke::new(1.0_f32, LINE))
+                    .stroke(Stroke::new(1.0_f32, pal().line))
                     .inner_margin(14.0),
             )
             .show(ctx, |ui| {
@@ -137,6 +140,7 @@ impl App {
                     ui.vertical(|ui| {
                         ui.set_width(140.0);
                         for (page, title) in [
+                            (Page::Appearance, "Wygląd"),
                             (Page::Editor, "Edytor"),
                             (Page::Project, "Projekt"),
                             (Page::Shortcuts, "Skróty"),
@@ -159,6 +163,7 @@ impl App {
                     ui.vertical(|ui| {
                         ui.set_min_height(360.0);
                         match self.preferences_page {
+                            Page::Appearance => self.appearance_page(ui),
                             Page::Editor => self.editor_page(ui),
                             Page::Project => {
                                 (edit_runs, open_config, session) = self.project_page(ui)
@@ -168,6 +173,9 @@ impl App {
                     });
                 });
             });
+        if self.preferences.theme != before.theme {
+            theme::apply(ctx, &self.preferences.theme);
+        }
         if self.preferences != before {
             for tab in &mut self.tabs {
                 tab.highlight = None;
@@ -197,6 +205,58 @@ impl App {
         self.preferences_open = open;
     }
 
+    fn appearance_page(&mut self, ui: &mut Ui) {
+        caption(ui, "MOTYW");
+        for palette in &theme::PALETTES {
+            let selected = self.preferences.theme == palette.id;
+            let response = Frame::new()
+                .fill(palette.base)
+                .corner_radius(8.0)
+                .stroke(Stroke::new(
+                    if selected { 2.0_f32 } else { 1.0_f32 },
+                    if selected {
+                        palette.accent
+                    } else {
+                        palette.line
+                    },
+                ))
+                .inner_margin(10.0)
+                .show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new(palette.name).strong().color(palette.ink));
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            for color in [
+                                palette.comment,
+                                palette.blue,
+                                palette.purple,
+                                palette.green,
+                                palette.amber,
+                                palette.accent,
+                            ] {
+                                let (rect, _) = ui.allocate_exact_size(
+                                    egui::vec2(14.0, 14.0),
+                                    egui::Sense::hover(),
+                                );
+                                ui.painter().circle_filled(rect.center(), 6.0, color);
+                            }
+                        });
+                    });
+                    ui.label(
+                        RichText::new("fn main() { println!(\"Kern\"); }")
+                            .monospace()
+                            .color(palette.muted),
+                    );
+                })
+                .response
+                .interact(egui::Sense::click());
+            if response.clicked() {
+                self.preferences.theme = palette.id.into();
+            }
+            ui.add_space(8.0);
+        }
+    }
+
     fn editor_page(&mut self, ui: &mut Ui) {
         caption(ui, "EDYTOR");
         egui::Grid::new("editor-preferences")
@@ -215,7 +275,7 @@ impl App {
                     for width in INDENTS {
                         ui.selectable_value(&mut self.preferences.indent, width, width.to_string());
                     }
-                    ui.label(RichText::new("spacje").color(MUTED));
+                    ui.label(RichText::new("spacje").color(pal().muted));
                 });
                 ui.end_row();
                 ui.label("Numery wierszy");
@@ -231,7 +291,7 @@ impl App {
                 "W plikach wcinanych tabulatorami, np. Makefile i Go, Tab dalej wstawia tabulator.",
             )
             .small()
-            .color(MUTED),
+            .color(pal().muted),
         );
         ui.add_space(14.0);
         caption(ui, "PODGLĄD");
@@ -239,15 +299,15 @@ impl App {
         let row = self.preferences.row_height();
         let indent = " ".repeat(self.preferences.indent);
         Frame::new()
-            .fill(BASE)
+            .fill(pal().base)
             .corner_radius(8.0)
             .inner_margin(10.0)
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 for (number, line, color) in [
-                    (1, "fn main() {".to_owned(), AMBER),
-                    (2, format!("{indent}println!(\"Kern\");"), GREEN),
-                    (3, "}".to_owned(), chrome::INK),
+                    (1, "fn main() {".to_owned(), pal().amber),
+                    (2, format!("{indent}println!(\"Kern\");"), pal().green),
+                    (3, "}".to_owned(), pal().ink),
                 ] {
                     ui.horizontal(|ui| {
                         ui.set_height(row);
@@ -255,7 +315,7 @@ impl App {
                             ui.label(
                                 RichText::new(format!("{number:>2}"))
                                     .font(font.clone())
-                                    .color(MUTED),
+                                    .color(pal().muted),
                             );
                         }
                         ui.label(RichText::new(line).font(font.clone()).color(color));
@@ -278,7 +338,7 @@ impl App {
         ui.label(
             RichText::new(welcome::display_path(workspace.root()))
                 .monospace()
-                .color(MUTED),
+                .color(pal().muted),
         );
         ui.add_space(10.0);
         egui::Grid::new("project-preferences")
@@ -337,7 +397,7 @@ fn shortcuts_page(ui: &mut Ui) {
                 .spacing([24.0, 8.0])
                 .show(ui, |ui| {
                     for (keys, action) in SHORTCUTS {
-                        ui.label(RichText::new(keys).monospace().color(ACCENT));
+                        ui.label(RichText::new(keys).monospace().color(pal().accent));
                         ui.label(action);
                         ui.end_row();
                     }

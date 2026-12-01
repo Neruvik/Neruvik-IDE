@@ -349,9 +349,9 @@ impl App {
             .resizable(false)
             .frame(
                 Frame::new()
-                    .fill(chrome::PANEL)
+                    .fill(pal().panel)
                     .corner_radius(12.0)
-                    .stroke(Stroke::new(1.0_f32, LINE))
+                    .stroke(Stroke::new(1.0_f32, pal().line))
                     .inner_margin(10.0),
             )
             .show(ctx, |ui| chosen = self.search_body(ui, ctx));
@@ -387,7 +387,7 @@ impl App {
                         "Ctrl Shift F"
                     })
                     .size(11.0)
-                    .color(MUTED),
+                    .color(pal().muted),
                 );
             });
         });
@@ -521,10 +521,14 @@ impl App {
             ui.label(
                 RichText::new(panel.status(indexing))
                     .size(11.0)
-                    .color(MUTED),
+                    .color(pal().muted),
             );
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                ui.label(RichText::new("Enter otwiera wynik").size(11.0).color(MUTED));
+                ui.label(
+                    RichText::new("Enter otwiera wynik")
+                        .size(11.0)
+                        .color(pal().muted),
+                );
             });
         });
         chosen
@@ -539,15 +543,8 @@ fn hit_row(ui: &mut Ui, hit: &Hit, selected: bool) -> egui::Response {
         egui::WidgetInfo::selected(egui::WidgetType::SelectableLabel, true, selected, &file)
     });
     if selected || response.hovered() {
-        ui.painter().rect_filled(
-            rect,
-            7.0,
-            if selected {
-                chrome::ACTIVE
-            } else {
-                chrome::CARD
-            },
-        );
+        ui.painter()
+            .rect_filled(rect, 7.0, if selected { pal().active } else { pal().card });
     }
     let painter = ui
         .painter()
@@ -566,7 +563,7 @@ fn hit_row(ui: &mut Ui, hit: &Hit, selected: bool) -> egui::Response {
         egui::Align2::LEFT_CENTER,
         &file,
         FontId::proportional(13.0),
-        chrome::INK,
+        pal().ink,
     );
     if let Some(folder) = hit.path.parent().filter(|p| !p.as_os_str().is_empty()) {
         painter.text(
@@ -574,7 +571,7 @@ fn hit_row(ui: &mut Ui, hit: &Hit, selected: bool) -> egui::Response {
             egui::Align2::LEFT_CENTER,
             folder.display().to_string(),
             FontId::proportional(11.0),
-            MUTED,
+            pal().muted,
         );
     }
     painter.text(
@@ -582,18 +579,18 @@ fn hit_row(ui: &mut Ui, hit: &Hit, selected: bool) -> egui::Response {
         egui::Align2::RIGHT_CENTER,
         format!("{}:{}", hit.position.line + 1, hit.position.character + 1),
         FontId::proportional(11.0),
-        MUTED,
+        pal().muted,
     );
     let mut job = LayoutJob::default();
     let font = FontId::monospace(12.0);
-    let plain = TextFormat::simple(font.clone(), MUTED);
+    let plain = TextFormat::simple(font.clone(), pal().muted);
     job.append(&hit.before, 0.0, plain.clone());
     job.append(
         &hit.found,
         0.0,
         TextFormat {
-            background: chrome::HOVER,
-            ..TextFormat::simple(font, chrome::INK)
+            background: pal().hover,
+            ..TextFormat::simple(font, pal().ink)
         },
     );
     job.append(&hit.after, 0.0, plain);
@@ -601,7 +598,7 @@ fn hit_row(ui: &mut Ui, hit: &Hit, selected: bool) -> egui::Response {
     painter.galley(
         egui::pos2(rect.left() + 36.0, rect.bottom() - 21.0),
         galley,
-        chrome::INK,
+        pal().ink,
     );
     response.on_hover_text(hit.path.display().to_string())
 }

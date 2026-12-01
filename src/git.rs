@@ -329,9 +329,9 @@ impl Panel {
 
 pub fn mark_color(mark: char) -> Color32 {
     match mark {
-        'M' | 'R' | 'C' | 'T' => AMBER,
-        'D' | '!' => ERROR,
-        _ => GREEN,
+        'M' | 'R' | 'C' | 'T' => pal().amber,
+        'D' | '!' => pal().error,
+        _ => pal().green,
     }
 }
 
@@ -482,13 +482,20 @@ impl App {
                 ui.spinner();
                 return;
             }
-            ui.label(RichText::new("Git nie odczytał repozytorium tego projektu.").color(MUTED));
+            ui.label(
+                RichText::new("Git nie odczytał repozytorium tego projektu.").color(pal().muted),
+            );
             if let Some(error) = &self.git.error {
                 ui.add_space(6.0);
                 ui.add(
-                    egui::Label::new(RichText::new(error).monospace().size(11.0).color(ERROR))
-                        .selectable(true)
-                        .wrap(),
+                    egui::Label::new(
+                        RichText::new(error)
+                            .monospace()
+                            .size(11.0)
+                            .color(pal().error),
+                    )
+                    .selectable(true)
+                    .wrap(),
                 );
             }
             return;
@@ -500,7 +507,7 @@ impl App {
                 RichText::new(status.branch.as_deref().unwrap_or("odłączony HEAD"))
                     .monospace()
                     .size(12.0)
-                    .color(chrome::INK),
+                    .color(pal().ink),
             );
         });
         let busy = self.git.busy();
@@ -528,7 +535,7 @@ impl App {
                     ui.add_space(10.0);
                     caption(ui, &format!("{title} · {}", changes.len()));
                     if changes.is_empty() {
-                        ui.label(RichText::new(empty).color(MUTED).size(12.0));
+                        ui.label(RichText::new(empty).color(pal().muted).size(12.0));
                     }
                     for change in changes {
                         let (row, toggle) = change_row(ui, self.icon_atlas.as_ref(), change, place);
@@ -582,7 +589,7 @@ impl App {
         }
         if let Some(error) = &self.git.error {
             ui.add(
-                egui::Label::new(RichText::new(error).color(ERROR).size(12.0))
+                egui::Label::new(RichText::new(error).color(pal().error).size(12.0))
                     .selectable(true)
                     .wrap(),
             );
@@ -612,8 +619,8 @@ impl App {
                     if let Some(path) = &diff.path {
                         ui.label(RichText::new(path.display().to_string()).monospace());
                     }
-                    ui.label(RichText::new(format!("+{}", diff.added)).color(GREEN));
-                    ui.label(RichText::new(format!("−{}", diff.removed)).color(ERROR));
+                    ui.label(RichText::new(format!("+{}", diff.added)).color(pal().green));
+                    ui.label(RichText::new(format!("−{}", diff.removed)).color(pal().error));
                 });
                 ui.separator();
                 let height = ui.text_style_height(&egui::TextStyle::Monospace);
@@ -623,14 +630,14 @@ impl App {
                     .auto_shrink([false, false])
                     .show_rows(ui, height, diff.lines.len(), |ui, rows| {
                         if diff.lines.is_empty() {
-                            ui.label(RichText::new("Brak różnic").color(MUTED));
+                            ui.label(RichText::new("Brak różnic").color(pal().muted));
                         }
                         for line in &diff.lines[rows] {
                             let color = match line.chars().next() {
-                                Some('+') => GREEN,
-                                Some('-') => ERROR,
-                                Some('@') => ACCENT,
-                                _ => chrome::INK,
+                                Some('+') => pal().green,
+                                Some('-') => pal().error,
+                                Some('@') => pal().accent,
+                                _ => pal().ink,
                             };
                             ui.add(
                                 egui::Label::new(RichText::new(line).monospace().color(color))
@@ -691,10 +698,10 @@ fn change_row(
     );
     toggle.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, &label));
     let ink = if toggle.hovered() {
-        ui.painter().rect_filled(button, 5.0, chrome::ACTIVE);
-        ACCENT
+        ui.painter().rect_filled(button, 5.0, pal().active);
+        pal().accent
     } else {
-        MUTED
+        pal().muted
     };
     let center = button.center();
     let stroke = Stroke::new(1.5_f32, ink);

@@ -184,11 +184,11 @@ impl App {
                 ui.horizontal(|ui| {
                     ui.selectable_value(&mut direction, Direction::Incoming, "Kto wywołuje");
                     ui.selectable_value(&mut direction, Direction::Outgoing, "Co wywołuje");
-                    ui.label(RichText::new(format!("· {}", self.trace.server)).color(MUTED));
+                    ui.label(RichText::new(format!("· {}", self.trace.server)).color(pal().muted));
                 });
                 ui.separator();
                 if let Some(error) = &self.trace.error {
-                    ui.label(RichText::new(error).color(AMBER));
+                    ui.label(RichText::new(error).color(pal().amber));
                 }
                 egui::ScrollArea::vertical()
                     .auto_shrink([false, false])
@@ -237,7 +237,7 @@ impl App {
         state
             .show_header(ui, |ui| {
                 if ui
-                    .link(RichText::new(&node.name).monospace().color(chrome::INK))
+                    .link(RichText::new(&node.name).monospace().color(pal().ink))
                     .on_hover_text("Przejdź do definicji")
                     .clicked()
                 {
@@ -257,17 +257,17 @@ impl App {
                     ui.label(
                         RichText::new(format!("{shown}:{}", location.range.start.line + 1))
                             .size(11.5)
-                            .color(MUTED),
+                            .color(pal().muted),
                     );
                 }
                 if !node.detail.is_empty() {
-                    ui.label(RichText::new(&node.detail).size(11.5).color(MUTED));
+                    ui.label(RichText::new(&node.detail).size(11.5).color(pal().muted));
                 }
                 if node.calls.len() > 1 {
                     ui.label(
                         RichText::new(format!("{}×", node.calls.len()))
                             .size(11.5)
-                            .color(ACCENT),
+                            .color(pal().accent),
                     );
                 }
                 if let Some(call) = node.calls.first() {
@@ -285,10 +285,10 @@ impl App {
                     ui.spinner();
                 }
                 Some(children) if children.is_empty() => {
-                    ui.label(RichText::new("Brak").color(MUTED));
+                    ui.label(RichText::new("Brak").color(pal().muted));
                 }
                 Some(_) if depth >= MAX_DEPTH => {
-                    ui.label(RichText::new("Za głęboko").color(MUTED));
+                    ui.label(RichText::new("Za głęboko").color(pal().muted));
                 }
                 Some(children) => {
                     for &child in children {

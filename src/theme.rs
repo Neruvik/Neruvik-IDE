@@ -1,0 +1,163 @@
+use super::*;
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+#[derive(Clone, Copy)]
+pub struct Palette {
+    pub name: &'static str,
+    pub id: &'static str,
+    pub base: Color32,
+    pub chrome: Color32,
+    pub side: Color32,
+    pub rail: Color32,
+    pub line: Color32,
+    pub accent: Color32,
+    pub muted: Color32,
+    pub amber: Color32,
+    pub green: Color32,
+    pub error: Color32,
+    pub ink: Color32,
+    pub card: Color32,
+    pub hover: Color32,
+    pub active: Color32,
+    pub agent: Color32,
+    pub panel: Color32,
+    pub terminal: Color32,
+    pub soft_line: Color32,
+    pub purple: Color32,
+    pub blue: Color32,
+    pub comment: Color32,
+    pub current_line: Color32,
+}
+
+const fn rgb(r: u8, g: u8, b: u8) -> Color32 {
+    Color32::from_rgb(r, g, b)
+}
+
+pub const PALETTES: [Palette; 3] = [
+    Palette {
+        name: "Material",
+        id: "material",
+        base: rgb(23, 25, 34),
+        chrome: rgb(39, 43, 56),
+        side: rgb(33, 37, 48),
+        rail: rgb(29, 32, 42),
+        line: rgb(58, 64, 80),
+        accent: rgb(189, 197, 255),
+        muted: rgb(167, 173, 191),
+        amber: rgb(235, 189, 139),
+        green: rgb(165, 214, 189),
+        error: rgb(224, 121, 116),
+        ink: rgb(232, 234, 244),
+        card: rgb(42, 46, 59),
+        hover: rgb(51, 56, 73),
+        active: rgb(52, 61, 105),
+        agent: rgb(31, 34, 45),
+        panel: rgb(32, 35, 46),
+        terminal: rgb(24, 27, 36),
+        soft_line: rgb(43, 48, 61),
+        purple: rgb(196, 181, 239),
+        blue: rgb(168, 201, 243),
+        comment: rgb(145, 155, 174),
+        current_line: rgb(33, 38, 58),
+    },
+    Palette {
+        name: "Ciepły grafit",
+        id: "warm-graphite",
+        base: rgb(28, 27, 26),
+        chrome: rgb(43, 41, 39),
+        side: rgb(36, 34, 32),
+        rail: rgb(32, 30, 29),
+        line: rgb(66, 62, 58),
+        accent: rgb(236, 180, 146),
+        muted: rgb(178, 170, 160),
+        amber: rgb(231, 192, 122),
+        green: rgb(172, 203, 152),
+        error: rgb(224, 122, 106),
+        ink: rgb(239, 234, 227),
+        card: rgb(46, 44, 41),
+        hover: rgb(57, 54, 50),
+        active: rgb(86, 66, 54),
+        agent: rgb(33, 31, 30),
+        panel: rgb(37, 35, 33),
+        terminal: rgb(25, 24, 23),
+        soft_line: rgb(49, 47, 44),
+        purple: rgb(206, 172, 214),
+        blue: rgb(163, 196, 214),
+        comment: rgb(150, 142, 132),
+        current_line: rgb(44, 40, 36),
+    },
+    Palette {
+        name: "Darcula",
+        id: "darcula",
+        base: rgb(43, 43, 43),
+        chrome: rgb(60, 63, 65),
+        side: rgb(56, 58, 60),
+        rail: rgb(49, 51, 53),
+        line: rgb(81, 81, 81),
+        accent: rgb(104, 151, 187),
+        muted: rgb(150, 150, 150),
+        amber: rgb(204, 120, 50),
+        green: rgb(106, 135, 89),
+        error: rgb(255, 107, 104),
+        ink: rgb(187, 187, 187),
+        card: rgb(60, 63, 65),
+        hover: rgb(75, 80, 82),
+        active: rgb(33, 66, 131),
+        agent: rgb(49, 51, 53),
+        panel: rgb(55, 57, 59),
+        terminal: rgb(43, 43, 43),
+        soft_line: rgb(55, 55, 55),
+        purple: rgb(152, 118, 170),
+        blue: rgb(255, 198, 109),
+        comment: rgb(128, 128, 128),
+        current_line: rgb(50, 50, 50),
+    },
+];
+
+static CURRENT: AtomicUsize = AtomicUsize::new(0);
+
+pub fn pal() -> &'static Palette {
+    &PALETTES[CURRENT.load(Ordering::Relaxed).min(PALETTES.len() - 1)]
+}
+
+pub fn index(id: &str) -> usize {
+    PALETTES
+        .iter()
+        .position(|palette| palette.id == id)
+        .unwrap_or(0)
+}
+
+pub fn apply(ctx: &Context, id: &str) {
+    CURRENT.store(index(id), Ordering::Relaxed);
+    let p = pal();
+    let mut visuals = egui::Visuals::dark();
+    visuals.panel_fill = p.base;
+    visuals.window_fill = p.chrome;
+    visuals.extreme_bg_color = p.base;
+    visuals.override_text_color = Some(p.ink);
+    visuals.widgets.inactive.bg_fill = p.side;
+    visuals.widgets.inactive.weak_bg_fill = p.chrome;
+    visuals.widgets.inactive.bg_stroke = Stroke::new(1.0_f32, p.line);
+    visuals.widgets.hovered.weak_bg_fill = p.hover;
+    visuals.widgets.hovered.bg_stroke = Stroke::new(1.0_f32, p.line);
+    visuals.widgets.active.weak_bg_fill = p.active;
+    visuals.widgets.noninteractive.fg_stroke.color = p.muted;
+    visuals.widgets.hovered.bg_fill = p.hover;
+    visuals.selection.bg_fill = p.active;
+    visuals.selection.stroke.color = p.accent;
+    ctx.set_visuals(visuals);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn unknown_theme_falls_back_to_material() {
+        assert_eq!(index("darcula"), 2);
+        assert_eq!(PALETTES[index("nope")].name, "Material");
+        assert_eq!(index("nope"), 0);
+        let ids: std::collections::HashSet<_> = PALETTES.iter().map(|p| p.id).collect();
+        assert_eq!(ids.len(), PALETTES.len());
+    }
+}

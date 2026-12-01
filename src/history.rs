@@ -210,7 +210,7 @@ fn paint_graph(ui: &Ui, rect: egui::Rect, row: &Row) {
         node,
         4.5,
         if row.commit.parents.len() > 1 {
-            chrome::TERMINAL
+            pal().terminal
         } else {
             color(row.column)
         },
@@ -220,13 +220,13 @@ fn paint_graph(ui: &Ui, rect: egui::Rect, row: &Row) {
 
 fn reference_label(name: &str) -> (String, Color32) {
     if let Some(branch) = name.strip_prefix("HEAD -> ") {
-        (branch.to_owned(), GREEN)
+        (branch.to_owned(), pal().green)
     } else if let Some(tag) = name.strip_prefix("tag: ") {
-        (tag.to_owned(), AMBER)
+        (tag.to_owned(), pal().amber)
     } else if name == "HEAD" {
-        ("HEAD".into(), GREEN)
+        ("HEAD".into(), pal().green)
     } else {
-        (name.to_owned(), ACCENT)
+        (name.to_owned(), pal().accent)
     }
 }
 
@@ -240,7 +240,7 @@ impl App {
             } else {
                 format!("Commity: {count}, wszystkie gałęzie")
             };
-            ui.label(RichText::new(summary).color(MUTED).size(12.0));
+            ui.label(RichText::new(summary).color(pal().muted).size(12.0));
             refresh = ui
                 .add_enabled(!self.git.busy(), egui::Button::new("Odśwież"))
                 .clicked();
@@ -254,7 +254,7 @@ impl App {
         ui.add_space(4.0);
         if let Some(error) = &self.git.history_error {
             ui.add(
-                egui::Label::new(RichText::new(error).color(ERROR).monospace())
+                egui::Label::new(RichText::new(error).color(pal().error).monospace())
                     .selectable(true)
                     .wrap(),
             );
@@ -267,7 +267,7 @@ impl App {
             } else {
                 "Wczytywanie historii…"
             };
-            ui.label(RichText::new(message).color(MUTED));
+            ui.label(RichText::new(message).color(pal().muted));
             return;
         }
         let lanes = rows
@@ -290,7 +290,7 @@ impl App {
                         egui::Sense::click(),
                     );
                     if response.hovered() {
-                        ui.painter().rect_filled(rect, 4.0, chrome::CARD);
+                        ui.painter().rect_filled(rect, 4.0, pal().card);
                     }
                     paint_graph(ui, rect, row);
                     let painter = ui.painter_at(rect);
@@ -303,7 +303,7 @@ impl App {
                             egui::Align2::LEFT_CENTER,
                             short,
                             FontId::monospace(11.5),
-                            MUTED,
+                            pal().muted,
                         )
                         .width()
                         + 10.0;
@@ -334,7 +334,7 @@ impl App {
                             egui::Align2::RIGHT_CENTER,
                             meta,
                             FontId::proportional(12.0),
-                            MUTED,
+                            pal().muted,
                         )
                         .width();
                     let subject = ui.painter().with_clip_rect(egui::Rect::from_min_max(
@@ -346,7 +346,7 @@ impl App {
                         egui::Align2::LEFT_CENTER,
                         &row.commit.subject,
                         FontId::proportional(13.0),
-                        chrome::INK,
+                        pal().ink,
                     );
                     let response = response
                         .on_hover_text(format!("{}\n{}", row.commit.hash, row.commit.subject));

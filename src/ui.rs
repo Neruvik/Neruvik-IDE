@@ -4,7 +4,7 @@ impl App {
     pub(super) fn titlebar(&mut self, ctx: &Context) {
         egui::TopBottomPanel::top("title")
             .exact_height(53.0)
-            .frame(panel(CHROME))
+            .frame(panel(pal().chrome))
             .show(ctx, |ui| {
                 ui.horizontal_centered(|ui| {
                     ui.spacing_mut().item_spacing.x = 4.0;
@@ -14,7 +14,7 @@ impl App {
                         ui.image((logo.id(), egui::vec2(23.0, 23.0)));
                     }
                     ui.label(RichText::new("Kern").strong().size(17.0));
-                    ui.label(RichText::new("IDE").size(11.0).color(MUTED));
+                    ui.label(RichText::new("IDE").size(11.0).color(pal().muted));
                     ui.separator();
                     ui.menu_button(
                         self.workspace
@@ -60,12 +60,12 @@ impl App {
                     }
                     let (rect, response) =
                         ui.allocate_exact_size(egui::vec2(width, 33.0), egui::Sense::click());
-                    let hover = if response.hovered() { SIDE } else { BASE };
+                    let hover = if response.hovered() { pal().side } else { pal().base };
                     ui.painter().rect(
                         rect,
                         11.0,
                         hover,
-                        Stroke::new(1.0_f32, LINE),
+                        Stroke::new(1.0_f32, pal().line),
                         egui::StrokeKind::Inside,
                     );
                     paint_icon(
@@ -74,14 +74,14 @@ impl App {
                         1,
                         egui::pos2(rect.left() + 19.0, rect.center().y),
                         14.0,
-                        MUTED,
+                        pal().muted,
                     );
                     ui.painter().text(
                         egui::pos2(rect.left() + 36.0, rect.center().y),
                         egui::Align2::LEFT_CENTER,
                         "Szukaj wszędzie",
                         FontId::proportional(13.0),
-                        MUTED,
+                        pal().muted,
                     );
                     ui.painter().text(
                         egui::pos2(rect.right() - 12.0, rect.center().y),
@@ -92,7 +92,7 @@ impl App {
                             "Ctrl K"
                         },
                         FontId::proportional(11.0),
-                        MUTED,
+                        pal().muted,
                     );
                     if response.clicked() {
                         self.palette = true;
@@ -216,7 +216,7 @@ impl App {
         let mut action = None;
         egui::TopBottomPanel::bottom("status")
             .exact_height(31.0)
-            .frame(panel(CHROME))
+            .frame(panel(pal().chrome))
             .show(ctx, |ui| {
                 ui.horizontal_centered(|ui| {
                     let atlas = self.icon_atlas.as_ref();
@@ -244,7 +244,7 @@ impl App {
                     {
                         action = Some(StatusAction::Problems);
                     }
-                    ui.label(RichText::new(&self.status).small().color(MUTED));
+                    ui.label(RichText::new(&self.status).small().color(pal().muted));
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         let platform = platform_name();
                         if self.workspace.is_some() {
@@ -305,7 +305,7 @@ impl App {
         egui::SidePanel::left("rail")
             .exact_width(77.0)
             .resizable(false)
-            .frame(panel(RAIL))
+            .frame(panel(pal().rail))
             .show(ctx, |ui| {
                 let atlas = self.icon_atlas.as_ref();
                 ui.with_layout(egui::Layout::bottom_up(egui::Align::Center), |ui| {
@@ -436,9 +436,9 @@ impl App {
             .width_range(212.0..=420.0)
             .frame(
                 Frame::new()
-                    .fill(SIDE)
+                    .fill(pal().side)
                     .inner_margin(9.0)
-                    .stroke(Stroke::new(1.0_f32, LINE)),
+                    .stroke(Stroke::new(1.0_f32, pal().line)),
             )
             .show(ctx, |ui| {
                 ui.spacing_mut().item_spacing.y = 2.0;
@@ -480,7 +480,7 @@ impl App {
         ui.add_space(4.0);
         let (card, response) =
             ui.allocate_exact_size(egui::vec2(ui.available_width(), 36.0), egui::Sense::click());
-        ui.painter().rect_filled(card, 8.0, chrome::CARD);
+        ui.painter().rect_filled(card, 8.0, pal().card);
         let label = name(workspace.root());
         let badge = label
             .chars()
@@ -492,13 +492,13 @@ impl App {
             egui::pos2(card.left() + 19.0, card.center().y),
             egui::vec2(20.0, 20.0),
         );
-        ui.painter().rect_filled(token, 6.0, chrome::ACTIVE);
+        ui.painter().rect_filled(token, 6.0, pal().active);
         ui.painter().text(
             token.center(),
             egui::Align2::CENTER_CENTER,
             badge,
             FontId::monospace(11.0),
-            ACCENT,
+            pal().accent,
         );
         paint_clipped(
             ui,
@@ -506,7 +506,7 @@ impl App {
             37.0,
             &label,
             FontId::proportional(14.0),
-            chrome::INK,
+            pal().ink,
         );
         let mut refresh = false;
         let mut close = false;
@@ -724,7 +724,7 @@ impl App {
                     } else {
                         "Brak wyników"
                     };
-                    ui.label(RichText::new(message).color(MUTED));
+                    ui.label(RichText::new(message).color(pal().muted));
                 }
                 let style = TreeStyle { atlas, depth: 0 };
                 for (index, item) in results.into_iter().enumerate() {
@@ -745,7 +745,7 @@ impl App {
                             9,
                             egui::pos2(response.rect.left() + 17.0, response.rect.center().y),
                             13.0,
-                            MUTED,
+                            pal().muted,
                         );
                         paint_clipped(
                             ui,
@@ -753,7 +753,7 @@ impl App {
                             34.0,
                             &item.label(),
                             FontId::proportional(13.0),
-                            chrome::INK,
+                            pal().ink,
                         );
                     }
                     if selected == index && scroll {
@@ -857,8 +857,8 @@ impl App {
             .width_range(285.0..=550.0)
             .frame(
                 Frame::new()
-                    .fill(chrome::AGENT)
-                    .stroke(Stroke::new(1.0_f32, LINE)),
+                    .fill(pal().agent)
+                    .stroke(Stroke::new(1.0_f32, pal().line)),
             )
             .show(ctx, |ui| {
                 ui.spacing_mut().item_spacing.y = 0.0;
@@ -868,14 +868,14 @@ impl App {
                         ui.horizontal(|ui| {
                             let (icon, _) = ui
                                 .allocate_exact_size(egui::vec2(27.0, 27.0), egui::Sense::hover());
-                            ui.painter().rect_filled(icon, 11.0, chrome::ACTIVE);
+                            ui.painter().rect_filled(icon, 11.0, pal().active);
                             paint_icon(
                                 ui,
                                 self.icon_atlas.as_ref(),
                                 7,
                                 icon.center(),
                                 16.0,
-                                ACCENT,
+                                pal().accent,
                             );
                             ui.label(RichText::new("Agent").strong().size(15.0));
                             ui.with_layout(
@@ -923,7 +923,7 @@ impl App {
                             }
                         });
                     });
-                chrome::bottom_border(ui, header.response.rect, LINE);
+                chrome::bottom_border(ui, header.response.rect, pal().line);
                 if !self.agent_activity {
                     self.agent_composer(ui, ctx);
                 }
@@ -938,7 +938,7 @@ impl App {
                         .show(ui, |ui| {
                             if self.agent_activity {
                                 if self.agent_turns.is_empty() {
-                                    ui.label(RichText::new("Brak uruchomień agenta.").color(MUTED));
+                                    ui.label(RichText::new("Brak uruchomień agenta.").color(pal().muted));
                                 }
                                 for turn in self.agent_turns.iter().rev() {
                                     ui.label(RichText::new(&turn.prompt).strong());
@@ -953,7 +953,7 @@ impl App {
                                             }
                                         ))
                                         .size(11.5)
-                                        .color(MUTED),
+                                        .color(pal().muted),
                                     );
                                     ui.label(
                                         RichText::new(turn.result.as_deref().map_or(
@@ -966,7 +966,7 @@ impl App {
                                                 }
                                             },
                                         ))
-                                        .color(MUTED),
+                                        .color(pal().muted),
                                     );
                                     if let Some(path) = &turn.attachment {
                                         ui.label(
@@ -987,7 +987,7 @@ impl App {
                                         RichText::new(
                                             "Zapytaj o kod, rozpisz plan albo poproś o propozycję zmiany. Kolejne pytania w tej rozmowie pamiętają poprzednie.",
                                         )
-                                        .color(MUTED),
+                                        .color(pal().muted),
                                     );
                                 }
                                 for turn in self
@@ -998,9 +998,9 @@ impl App {
                                     let proposal = matches!(turn.purpose, agent::Purpose::Propose(_));
                                     ui.add_space(7.0);
                                     Frame::new()
-                                        .fill(chrome::CARD)
+                                        .fill(pal().card)
                                         .corner_radius(10.0)
-                                        .stroke(Stroke::new(1.0_f32, LINE))
+                                        .stroke(Stroke::new(1.0_f32, pal().line))
                                         .inner_margin(10.0)
                                         .show(ui, |ui| {
                                             ui.add(
@@ -1015,7 +1015,7 @@ impl App {
                                     if proposal && turn.result.is_none() {
                                         ui.label(
                                             RichText::new("Przygotowuje propozycję zmiany…")
-                                                .color(MUTED),
+                                                .color(pal().muted),
                                         );
                                     } else if proposal {
                                     } else if !turn.answer.is_empty() {
@@ -1033,7 +1033,7 @@ impl App {
                                         .as_deref()
                                         .filter(|status| !status.ends_with(": 0"))
                                     {
-                                        ui.label(RichText::new(status).color(AMBER));
+                                        ui.label(RichText::new(status).color(pal().amber));
                                     }
                                     ui.add_space(14.0);
                                 }
@@ -1050,9 +1050,9 @@ impl App {
             .show_separator_line(false)
             .show_inside(ui, |ui| {
                 Frame::new()
-                    .fill(chrome::CARD)
+                    .fill(pal().card)
                     .corner_radius(14.0)
-                    .stroke(Stroke::new(1.0_f32, LINE))
+                    .stroke(Stroke::new(1.0_f32, pal().line))
                     .inner_margin(9.0)
                     .show(ui, |ui| {
                         ui.spacing_mut().item_spacing.y = 6.0;
@@ -1064,7 +1064,7 @@ impl App {
                                 attachment.last_line
                             );
                             ui.horizontal(|ui| {
-                                ui.label(RichText::new(summary).color(ACCENT).size(12.0));
+                                ui.label(RichText::new(summary).color(pal().accent).size(12.0));
                                 if ui
                                     .small_button("×")
                                     .on_hover_text("Odłącz fragment")
@@ -1083,12 +1083,12 @@ impl App {
                                         agent::Chip::Output => "Ostatni wynik".into(),
                                     };
                                     Frame::new()
-                                        .fill(chrome::ACTIVE)
+                                        .fill(pal().active)
                                         .corner_radius(8.0)
                                         .inner_margin(egui::Margin::symmetric(7, 2))
                                         .show(ui, |ui| {
                                             ui.label(
-                                                RichText::new(label).size(12.0).color(chrome::INK),
+                                                RichText::new(label).size(12.0).color(pal().ink),
                                             );
                                             if ui
                                                 .add(
@@ -1177,9 +1177,9 @@ impl App {
                                             !self.prompt.trim().is_empty()
                                                 && self.workspace.is_some(),
                                             egui::Button::new(
-                                                RichText::new("↑").size(17.0).color(BASE),
+                                                RichText::new("↑").size(17.0).color(pal().base),
                                             )
-                                            .fill(ACCENT)
+                                            .fill(pal().accent)
                                             .min_size(egui::vec2(30.0, 30.0)),
                                         )
                                         .on_hover_text("Wyślij do agenta (⌘/Ctrl+Enter)")
@@ -1204,7 +1204,7 @@ impl App {
                             }
                         ))
                         .size(11.0)
-                        .color(MUTED),
+                        .color(pal().muted),
                     );
                 });
             });
@@ -1304,9 +1304,9 @@ impl App {
                 .min_height(100.0)
                 .resizable(true)
         };
-        panel.frame(Frame::new().fill(chrome::TERMINAL))
+        panel.frame(Frame::new().fill(pal().terminal))
             .show_inside(ui, |ui| {
-                let header = Frame::new().fill(chrome::PANEL).show(ui, |ui| {
+                let header = Frame::new().fill(pal().panel).show(ui, |ui| {
                     ui.horizontal(|ui| {
                         ui.spacing_mut().item_spacing.x = 0.0;
                         ui.add_space(7.0);
@@ -1334,7 +1334,7 @@ impl App {
                         });
                     });
                 });
-                chrome::bottom_border(ui,header.response.rect,LINE);
+                chrome::bottom_border(ui,header.response.rect,pal().line);
                 Frame::new().inner_margin(egui::Margin::symmetric(12,6)).show(ui, |ui| {
                     if self.dock == Some(Dock::Process(Stream::Terminal)) { self.terminal_input(ui,ctx); }
                     if self.dock == Some(Dock::Process(Stream::Output)) { self.fix_bar(ui,ctx); }
@@ -1344,7 +1344,7 @@ impl App {
                         match self.dock {
                             Some(Dock::Process(stream)) => {
                                 let log = self.execution.log(stream);
-                                if log.is_empty() && stream == Stream::Output { ui.label(RichText::new("Wynik pojawi się po uruchomieniu zadania.").color(MUTED)); }
+                                if log.is_empty() && stream == Stream::Output { ui.label(RichText::new("Wynik pojawi się po uruchomieniu zadania.").color(pal().muted)); }
                                 if !log.is_empty() { ui.add(egui::Label::new(RichText::new(log).monospace()).selectable(true).wrap()); }
                                 if self.execution.active.as_ref().is_some_and(|(active,_)| *active == stream) { ui.spinner(); }
                             }
@@ -1358,7 +1358,7 @@ impl App {
                                 ui.add(egui::Label::new(RichText::new(&self.elastic.result).monospace()).selectable(true).wrap());
                             }
                             Some(Dock::Http) => {
-                                if self.http.result.is_empty() { ui.label(RichText::new("Odpowiedź pojawi się po wysłaniu żądania z pliku .http.").color(MUTED)); }
+                                if self.http.result.is_empty() { ui.label(RichText::new("Odpowiedź pojawi się po wysłaniu żądania z pliku .http.").color(pal().muted)); }
                                 ui.add(egui::Label::new(RichText::new(&self.http.result).monospace()).selectable(true).wrap());
                                 if self.http.job.is_some() { ui.spinner(); }
                             }
@@ -1378,14 +1378,14 @@ impl App {
                                 for target in self.make.iter().flatten() {
                                     ui.horizontal(|ui| {
                                         let (rect, run) = ui.allocate_exact_size(egui::vec2(24.0, 24.0), egui::Sense::click());
-                                        if run.hovered() && !busy { ui.painter().rect_filled(rect, 5.0, chrome::HOVER); }
-                                        paint_icon(ui, self.icon_atlas.as_ref(), 10, rect.center(), 12.0, if busy { MUTED } else { GREEN });
+                                        if run.hovered() && !busy { ui.painter().rect_filled(rect, 5.0, pal().hover); }
+                                        paint_icon(ui, self.icon_atlas.as_ref(), 10, rect.center(), 12.0, if busy { pal().muted } else { pal().green });
                                         if run.on_hover_text(format!("make {}", target.name)).clicked() && !busy {
                                             make_action = Some(MakeAction::Run(target.name.clone()));
                                         }
-                                        ui.label(RichText::new(&target.name).monospace().color(chrome::INK));
+                                        ui.label(RichText::new(&target.name).monospace().color(pal().ink));
                                         if !target.description.is_empty() {
-                                            ui.label(RichText::new(&target.description).color(MUTED));
+                                            ui.label(RichText::new(&target.description).color(pal().muted));
                                         }
                                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                                             if ui.link(RichText::new(format!("Makefile:{}", target.line + 1)).monospace().size(11.5)).clicked() {
@@ -1424,7 +1424,7 @@ impl App {
             .frame(Frame::new())
             .show_inside(ui, |ui| {
                 ui.horizontal(|ui| {
-                    ui.label(RichText::new("›").monospace().color(ACCENT));
+                    ui.label(RichText::new("›").monospace().color(pal().accent));
                     let busy = self.execution.active.is_some();
                     let id = egui::Id::new("terminal-input");
                     if ui.memory(|memory| memory.has_focus(id)) {
@@ -1581,7 +1581,7 @@ pub(super) fn editor_id(root: Option<&Path>, path: &Path) -> egui::Id {
 impl App {
     pub(super) fn workbench(&mut self, ctx: &Context) {
         egui::CentralPanel::default()
-            .frame(Frame::new().fill(BASE))
+            .frame(Frame::new().fill(pal().base))
             .show(ctx, |ui| {
                 ui.spacing_mut().item_spacing.y = 0.0;
                 if self.dock.is_some() {
@@ -1600,7 +1600,7 @@ impl App {
                         } else {
                             ("Otwórz katalog, aby zacząć", "Otwórz projekt")
                         };
-                        ui.label(RichText::new(hint).size(15.0).color(MUTED));
+                        ui.label(RichText::new(hint).size(15.0).color(pal().muted));
                         ui.add_space(12.0);
                         let shortcut = match (project, cfg!(target_os = "macos")) {
                             (false, _) => "",
@@ -1608,10 +1608,10 @@ impl App {
                             (true, false) => "   Ctrl P",
                         };
                         let button = egui::Button::new(
-                            RichText::new(format!("{action}{shortcut}")).color(chrome::INK),
+                            RichText::new(format!("{action}{shortcut}")).color(pal().ink),
                         )
-                        .fill(chrome::CARD)
-                        .stroke(Stroke::new(1.0_f32, LINE))
+                        .fill(pal().card)
+                        .stroke(Stroke::new(1.0_f32, pal().line))
                         .corner_radius(7.0)
                         .min_size(egui::vec2(160.0, 32.0));
                         if ui.add(button).clicked() {
@@ -1779,7 +1779,7 @@ impl App {
                                 ui.painter().vline(
                                     gutter.right(),
                                     viewport.y_range(),
-                                    Stroke::new(1.0_f32, chrome::SOFT_LINE),
+                                    Stroke::new(1.0_f32, pal().soft_line),
                                 );
                                 let active_row = ui.painter().add(egui::Shape::Noop);
                                 ui.add_space(2.0);
@@ -1817,16 +1817,12 @@ impl App {
                                 );
                                 ui.painter().set(
                                     active_row,
-                                    egui::Shape::rect_filled(
-                                        row,
-                                        0.0,
-                                        Color32::from_rgb(33, 38, 58),
-                                    ),
+                                    egui::Shape::rect_filled(row, 0.0, pal().current_line),
                                 );
                                 ui.painter().vline(
                                     gutter.left() + 9.0,
                                     (top + 4.0)..=(top + row_height - 4.0),
-                                    Stroke::new(2.0_f32, ACCENT),
+                                    Stroke::new(2.0_f32, pal().accent),
                                 );
                                 if jump.is_some() {
                                     ui.scroll_to_rect(
@@ -1846,7 +1842,11 @@ impl App {
                                         egui::Align2::RIGHT_CENTER,
                                         line + 1,
                                         font.clone(),
-                                        if line == active_line { ACCENT } else { MUTED },
+                                        if line == active_line {
+                                            pal().accent
+                                        } else {
+                                            pal().muted
+                                        },
                                     );
                                 }
                                 if let Some(cursor) = output.cursor_range {
@@ -1932,7 +1932,7 @@ impl App {
         let mut select = None;
         let mut close = None;
         let mut search = false;
-        let bar = Frame::new().fill(SIDE).show(ui, |ui| {
+        let bar = Frame::new().fill(pal().side).show(ui, |ui| {
             ui.set_min_width(ui.available_width());
             egui::ScrollArea::horizontal()
                 .id_salt("tabs")
@@ -1949,7 +1949,7 @@ impl App {
                                 .layout_no_wrap(
                                     label.clone(),
                                     FontId::proportional(13.0),
-                                    chrome::INK,
+                                    pal().ink,
                                 )
                                 .size()
                                 .x;
@@ -1980,7 +1980,7 @@ impl App {
                                 .on_hover_text("Zamknij kartę");
                             let active = self.active == Some(index);
                             if active || open.hovered() || dismiss.hovered() {
-                                ui.painter().rect_filled(rect, 0.0, chrome::CARD);
+                                ui.painter().rect_filled(rect, 0.0, pal().card);
                             }
                             open.widget_info(|| {
                                 egui::WidgetInfo::selected(
@@ -1998,9 +1998,9 @@ impl App {
                                 )
                             });
                             if dismiss.hovered() {
-                                ui.painter().rect_filled(close_rect, 5.0, chrome::HOVER);
+                                ui.painter().rect_filled(close_rect, 5.0, pal().hover);
                             }
-                            let ink = if active { chrome::INK } else { MUTED };
+                            let ink = if active { pal().ink } else { pal().muted };
                             paint_clipped(
                                 ui,
                                 open_rect,
@@ -2018,14 +2018,15 @@ impl App {
                                 ink,
                             );
                             if tab.dirty() && !dismiss.hovered() {
-                                ui.painter().circle_filled(close_rect.center(), 3.0, AMBER);
+                                ui.painter()
+                                    .circle_filled(close_rect.center(), 3.0, pal().amber);
                             } else {
-                                paint_icon(ui, atlas, 11, close_rect.center(), 11.0, MUTED);
+                                paint_icon(ui, atlas, 11, close_rect.center(), 11.0, pal().muted);
                             }
                             ui.painter().vline(
                                 rect.right(),
                                 rect.y_range(),
-                                Stroke::new(1.0_f32, chrome::SOFT_LINE),
+                                Stroke::new(1.0_f32, pal().soft_line),
                             );
                             if active {
                                 chrome::underline(ui, rect, 9.0);
@@ -2042,7 +2043,7 @@ impl App {
                     });
                 });
         });
-        chrome::bottom_border(ui, bar.response.rect, LINE);
+        chrome::bottom_border(ui, bar.response.rect, pal().line);
         (select, close, search)
     }
 
@@ -2076,7 +2077,10 @@ impl App {
                             attach = ui
                                 .add(
                                     egui::Button::new(
-                                        RichText::new("Do agenta").size(12.5).strong().color(MUTED),
+                                        RichText::new("Do agenta")
+                                            .size(12.5)
+                                            .strong()
+                                            .color(pal().muted),
                                     )
                                     .frame(false),
                                 )
@@ -2085,7 +2089,10 @@ impl App {
                             explain = ui
                                 .add(
                                     egui::Button::new(
-                                        RichText::new("Wyjaśnij").size(12.5).strong().color(MUTED),
+                                        RichText::new("Wyjaśnij")
+                                            .size(12.5)
+                                            .strong()
+                                            .color(pal().muted),
                                     )
                                     .frame(false),
                                 )
@@ -2094,7 +2101,10 @@ impl App {
                             if ui
                                 .add(
                                     egui::Button::new(
-                                        RichText::new("Ślad").size(12.5).strong().color(MUTED),
+                                        RichText::new("Ślad")
+                                            .size(12.5)
+                                            .strong()
+                                            .color(pal().muted),
                                     )
                                     .frame(false),
                                 )
@@ -2157,14 +2167,14 @@ impl App {
                                 0.0,
                                 &crumbs,
                                 FontId::proportional(12.0),
-                                MUTED,
+                                pal().muted,
                             );
                             response.on_hover_text(&crumbs);
                         });
                     },
                 );
             });
-        chrome::bottom_border(ui, toolbar.response.rect, chrome::SOFT_LINE);
+        chrome::bottom_border(ui, toolbar.response.rect, pal().soft_line);
         if save {
             self.save();
         }
@@ -2238,9 +2248,9 @@ impl App {
             .resizable(false)
             .frame(
                 Frame::new()
-                    .fill(chrome::PANEL)
+                    .fill(pal().panel)
                     .corner_radius(10.0)
-                    .stroke(Stroke::new(1.0_f32, LINE))
+                    .stroke(Stroke::new(1.0_f32, pal().line))
                     .inner_margin(5.0)
                     .shadow(egui::epaint::Shadow {
                         offset: [0, 6],
@@ -2285,9 +2295,9 @@ impl App {
                 .resizable(false)
                 .frame(
                     Frame::new()
-                        .fill(chrome::PANEL)
+                        .fill(pal().panel)
                         .corner_radius(12.0)
-                        .stroke(Stroke::new(1.0_f32, LINE))
+                        .stroke(Stroke::new(1.0_f32, pal().line))
                         .inner_margin(10.0),
                 )
                 .show(ctx, |ui| {
@@ -2464,12 +2474,12 @@ fn completion_row(ui: &mut Ui, suggestion: &Value, selected: bool) -> egui::Resp
         .next()
         .unwrap_or_default();
     let (badge, color) = match suggestion["kind"].as_u64() {
-        Some(2..=4) => ("ƒ", ACCENT),
-        Some(7 | 8 | 22 | 25) => ("T", AMBER),
-        Some(5 | 6 | 10 | 12 | 21) => ("v", GREEN),
-        Some(9 | 17 | 19) => ("#", MUTED),
-        Some(14 | 15) => ("·", ACCENT),
-        _ => ("•", MUTED),
+        Some(2..=4) => ("ƒ", pal().accent),
+        Some(7 | 8 | 22 | 25) => ("T", pal().amber),
+        Some(5 | 6 | 10 | 12 | 21) => ("v", pal().green),
+        Some(9 | 17 | 19) => ("#", pal().muted),
+        Some(14 | 15) => ("·", pal().accent),
+        _ => ("•", pal().muted),
     };
     let (rect, response) =
         ui.allocate_exact_size(egui::vec2(ui.available_width(), 42.0), egui::Sense::click());
@@ -2478,28 +2488,20 @@ fn completion_row(ui: &mut Ui, suggestion: &Value, selected: bool) -> egui::Resp
     });
     let painter = ui.painter();
     if selected || response.hovered() {
-        painter.rect_filled(
-            rect,
-            6.0,
-            if selected {
-                chrome::ACTIVE
-            } else {
-                chrome::HOVER
-            },
-        );
+        painter.rect_filled(rect, 6.0, if selected { pal().active } else { pal().hover });
     }
     if selected {
         painter.rect_filled(
             egui::Rect::from_min_size(rect.min + egui::vec2(0.0, 9.0), egui::vec2(2.0, 24.0)),
             1.0,
-            ACCENT,
+            pal().accent,
         );
     }
     let badge_rect = egui::Rect::from_center_size(
         egui::pos2(rect.left() + 21.0, rect.center().y),
         egui::vec2(24.0, 24.0),
     );
-    painter.rect_filled(badge_rect, 6.0, chrome::CARD);
+    painter.rect_filled(badge_rect, 6.0, pal().card);
     painter.text(
         badge_rect.center(),
         egui::Align2::CENTER_CENTER,
@@ -2520,7 +2522,7 @@ fn completion_row(ui: &mut Ui, suggestion: &Value, selected: bool) -> egui::Resp
         egui::Align2::LEFT_CENTER,
         label,
         FontId::monospace(13.0),
-        chrome::INK,
+        pal().ink,
     );
     if !detail.is_empty() {
         text_painter.text(
@@ -2528,7 +2530,7 @@ fn completion_row(ui: &mut Ui, suggestion: &Value, selected: bool) -> egui::Resp
             egui::Align2::LEFT_CENTER,
             detail,
             FontId::proportional(11.0),
-            MUTED,
+            pal().muted,
         );
     }
     response
@@ -2652,7 +2654,7 @@ impl Highlight {
                     add_part(part, syntax_color(style.foreground));
                 }
             } else {
-                add_part(line, MUTED);
+                add_part(line, pal().muted);
             }
             self.rows.push(row);
         }
@@ -2668,11 +2670,11 @@ fn minimap_view(
 ) -> Option<usize> {
     let painter = ui.painter().with_clip_rect(rect);
     let response = ui.interact(rect, ui.id().with("minimap"), egui::Sense::click());
-    painter.rect_filled(rect, 0.0, BASE);
+    painter.rect_filled(rect, 0.0, pal().base);
     painter.vline(
         rect.left(),
         rect.y_range(),
-        Stroke::new(1.0_f32, chrome::SOFT_LINE),
+        Stroke::new(1.0_f32, pal().soft_line),
     );
     let spacing = ((rect.height() - 20.0).max(1.0) / lines.max(1) as f32).min(3.0);
     let stride = ((1.0 / spacing).ceil() as usize).max(1);
@@ -2696,7 +2698,7 @@ fn minimap_view(
     painter.hline(
         rect.left() + 2.0..=rect.right() - 2.0,
         y,
-        Stroke::new(1.0_f32, ACCENT),
+        Stroke::new(1.0_f32, pal().accent),
     );
     response
         .interact_pointer_pos()
@@ -2737,7 +2739,7 @@ fn rail_separator(ui: &mut Ui) {
     ui.painter().hline(
         rect.center().x - 16.0..=rect.center().x + 16.0,
         rect.center().y,
-        Stroke::new(1.0_f32, LINE),
+        Stroke::new(1.0_f32, pal().line),
     );
 }
 
@@ -2753,25 +2755,21 @@ fn rail_button(
     response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, label));
     let center = egui::pos2(rect.center().x, rect.top() + 13.0);
     if selected || response.hovered() {
-        let color = if selected {
-            Color32::from_rgb(52, 61, 105)
-        } else {
-            SIDE
-        };
+        let color = if selected { pal().active } else { pal().side };
         ui.painter().rect_filled(
             egui::Rect::from_center_size(center, egui::vec2(43.0, 26.0)),
             13.0,
             color,
         );
     }
-    let ink = if selected { ACCENT } else { MUTED };
+    let ink = if selected { pal().accent } else { pal().muted };
     match icon {
         Some(index) => paint_icon(ui, atlas, index, center, 16.0, ink),
         None => paint_gear(ui, center, ink),
     }
     if dot {
         ui.painter()
-            .circle_filled(center + egui::vec2(11.0, -7.0), 2.5, AMBER);
+            .circle_filled(center + egui::vec2(11.0, -7.0), 2.5, pal().amber);
     }
     ui.painter().text(
         egui::pos2(center.x, rect.top() + 35.0),
@@ -2796,11 +2794,11 @@ fn paint_gear(ui: &Ui, center: egui::Pos2, ink: Color32) {
 
 fn syntax_color(color: syntect::highlighting::Color) -> Color32 {
     match (color.r, color.g, color.b) {
-        (180, 142, 173) | (208, 135, 112) => AMBER,
-        (191, 97, 106) => Color32::from_rgb(196, 181, 239),
-        (163, 190, 140) => GREEN,
-        (143, 161, 179) | (235, 203, 139) => Color32::from_rgb(168, 201, 243),
-        (101, 115, 126) => Color32::from_rgb(145, 155, 174),
+        (180, 142, 173) | (208, 135, 112) => pal().amber,
+        (191, 97, 106) => pal().purple,
+        (163, 190, 140) => pal().green,
+        (143, 161, 179) | (235, 203, 139) => pal().blue,
+        (101, 115, 126) => pal().comment,
         _ => Color32::from_rgb(color.r, color.g, color.b),
     }
 }
@@ -2817,9 +2815,9 @@ enum TopAction {
 
 fn environment_color(name: &str, names: &[String]) -> Color32 {
     if names.first().is_some_and(|first| first == name) {
-        GREEN
+        pal().green
     } else {
-        AMBER
+        pal().amber
     }
 }
 
@@ -2880,7 +2878,7 @@ pub(super) fn language_name(path: &Path) -> String {
 }
 
 fn status_text(ui: &mut Ui, text: &str) {
-    ui.label(RichText::new(text).size(12.0).color(MUTED));
+    ui.label(RichText::new(text).size(12.0).color(pal().muted));
 }
 
 fn status_item(
@@ -2890,7 +2888,9 @@ fn status_item(
     label: &str,
 ) -> egui::Response {
     let font = FontId::proportional(12.0);
-    let galley = ui.painter().layout_no_wrap(label.to_owned(), font, MUTED);
+    let galley = ui
+        .painter()
+        .layout_no_wrap(label.to_owned(), font, pal().muted);
     let inset = if icon.is_some() { 22.0 } else { 6.0 };
     let (rect, response) = ui.allocate_exact_size(
         egui::vec2(galley.size().x + inset + 6.0, 22.0),
@@ -2898,7 +2898,7 @@ fn status_item(
     );
     response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, label));
     if response.hovered() {
-        ui.painter().rect_filled(rect, 5.0, chrome::HOVER);
+        ui.painter().rect_filled(rect, 5.0, pal().hover);
     }
     if let Some(icon) = icon {
         paint_icon(
@@ -2907,12 +2907,12 @@ fn status_item(
             icon,
             egui::pos2(rect.left() + 12.0, rect.center().y),
             13.0,
-            MUTED,
+            pal().muted,
         );
     }
     let y = rect.center().y - galley.size().y / 2.0;
     ui.painter()
-        .galley(egui::pos2(rect.left() + inset, y), galley, MUTED);
+        .galley(egui::pos2(rect.left() + inset, y), galley, pal().muted);
     response
 }
 
@@ -2922,8 +2922,12 @@ fn problem_counts(
     errors: usize,
     warnings: usize,
 ) -> egui::Response {
-    let error_color = if errors > 0 { ERROR } else { MUTED };
-    let warning_color = if warnings > 0 { AMBER } else { MUTED };
+    let error_color = if errors > 0 { pal().error } else { pal().muted };
+    let warning_color = if warnings > 0 {
+        pal().amber
+    } else {
+        pal().muted
+    };
     let font = FontId::proportional(12.0);
     let errors = ui
         .painter()
@@ -2935,7 +2939,7 @@ fn problem_counts(
     let (rect, response) = ui.allocate_exact_size(egui::vec2(width, 22.0), egui::Sense::click());
     response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, "Problemy"));
     if response.hovered() {
-        ui.painter().rect_filled(rect, 5.0, chrome::HOVER);
+        ui.painter().rect_filled(rect, 5.0, pal().hover);
     }
     let y = rect.center().y;
     let mut x = rect.left() + 6.0;
@@ -2966,7 +2970,7 @@ fn problem_counts(
 
 pub(super) fn paint_small_icon(ui: &mut Ui, atlas: Option<&egui::TextureHandle>, icon: usize) {
     let (rect, _) = ui.allocate_exact_size(egui::vec2(16.0, 16.0), egui::Sense::hover());
-    paint_icon(ui, atlas, icon, rect.center(), 13.0, MUTED);
+    paint_icon(ui, atlas, icon, rect.center(), 13.0, pal().muted);
 }
 
 fn paint_clipped(ui: &Ui, rect: egui::Rect, inset: f32, text: &str, font: FontId, color: Color32) {
@@ -2994,15 +2998,8 @@ impl TreeStyle<'_> {
             egui::WidgetInfo::selected(egui::WidgetType::SelectableLabel, true, selected, label)
         });
         if selected || response.hovered() {
-            ui.painter().rect_filled(
-                rect,
-                7.0,
-                if selected {
-                    chrome::ACTIVE
-                } else {
-                    chrome::CARD
-                },
-            );
+            ui.painter()
+                .rect_filled(rect, 7.0, if selected { pal().active } else { pal().card });
         }
         (rect, response.on_hover_text(label))
     }
@@ -3021,16 +3018,23 @@ impl TreeStyle<'_> {
                 .into_iter()
                 .map(|point| egui::pos2(x + point[0], y + point[1]))
                 .collect(),
-            Stroke::new(1.0_f32, MUTED),
+            Stroke::new(1.0_f32, pal().muted),
         ));
-        paint_icon(ui, self.atlas, 8, egui::pos2(x + 19.0, y), 14.0, MUTED);
+        paint_icon(
+            ui,
+            self.atlas,
+            8,
+            egui::pos2(x + 19.0, y),
+            14.0,
+            pal().muted,
+        );
         paint_clipped(
             ui,
             rect,
             x + 33.0 - rect.left(),
             label,
             FontId::proportional(13.0),
-            chrome::INK,
+            pal().ink,
         );
         response
     }
@@ -3062,7 +3066,7 @@ impl TreeStyle<'_> {
             x + 26.0,
             label,
             FontId::proportional(13.0),
-            chrome::INK,
+            pal().ink,
         );
         response
     }

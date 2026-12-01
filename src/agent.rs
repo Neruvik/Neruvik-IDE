@@ -557,12 +557,14 @@ impl App {
                 } else {
                     format!("Agent poprawia kod · próba {}/{ATTEMPTS}", fix.attempt)
                 };
-                ui.label(RichText::new(text).color(ACCENT));
+                ui.label(RichText::new(text).color(pal().accent));
                 stop = ui.button("Przerwij naprawę").clicked();
             });
         } else if let Some(name) = &self.views.failed_run {
             ui.horizontal(|ui| {
-                ui.label(RichText::new(format!("„{name}” zakończyło się błędem.")).color(AMBER));
+                ui.label(
+                    RichText::new(format!("„{name}” zakończyło się błędem.")).color(pal().amber),
+                );
                 start = ui
                     .add_enabled(
                         self.agent_job.is_none(),
@@ -759,11 +761,11 @@ potem najważniejsze szczegóły i ewentualne pułapki. Możesz zajrzeć do inny
                         .clicked();
                     if busy {
                         ui.spinner();
-                        ui.label(RichText::new("Agent przegląda projekt…").color(MUTED));
+                        ui.label(RichText::new("Agent przegląda projekt…").color(pal().muted));
                     }
                 });
                 if let Some(error) = &self.views.map_error {
-                    ui.label(RichText::new(error).color(ERROR));
+                    ui.label(RichText::new(error).color(pal().error));
                 }
                 ui.separator();
                 let Some(map) = &self.views.map else {
@@ -771,7 +773,7 @@ potem najważniejsze szczegóły i ewentualne pułapki. Możesz zajrzeć do inny
                         RichText::new(
                             "Mapy jeszcze nie ma. Agent opisze moduły projektu i zależności między nimi; wynik trafi do .kern/map.json.",
                         )
-                        .color(MUTED),
+                        .color(pal().muted),
                     );
                     return;
                 };
@@ -780,7 +782,7 @@ potem najważniejsze szczegóły i ewentualne pułapki. Możesz zajrzeć do inny
                     ui.add_space(10.0);
                     for module in &map.modules {
                         Frame::new()
-                            .fill(chrome::CARD)
+                            .fill(pal().card)
                             .corner_radius(8.0)
                             .inner_margin(10.0)
                             .show(ui, |ui| {
@@ -800,7 +802,7 @@ potem najważniejsze szczegóły i ewentualne pułapki. Możesz zajrzeć do inny
                                             module.depends.join(", ")
                                         ))
                                         .size(11.5)
-                                        .color(MUTED),
+                                        .color(pal().muted),
                                     );
                                 }
                             });
@@ -847,17 +849,17 @@ potem najważniejsze szczegóły i ewentualne pułapki. Możesz zajrzeć do inny
                 if busy {
                     ui.horizontal(|ui| {
                         ui.spinner();
-                        ui.label(RichText::new("Agent szuka w projekcie…").color(MUTED));
+                        ui.label(RichText::new("Agent szuka w projekcie…").color(pal().muted));
                     });
                 } else if let Some(error) = &self.views.meaning_error {
-                    ui.label(RichText::new(error).color(ERROR));
+                    ui.label(RichText::new(error).color(pal().error));
                 } else if places.is_empty() {
-                    ui.label(RichText::new("Nic nie pasuje.").color(MUTED));
+                    ui.label(RichText::new("Nic nie pasuje.").color(pal().muted));
                 }
                 egui::ScrollArea::vertical().show(ui, |ui| {
                     for place in places {
                         let response = Frame::new()
-                            .fill(chrome::CARD)
+                            .fill(pal().card)
                             .corner_radius(8.0)
                             .inner_margin(9.0)
                             .show(ui, |ui| {
@@ -865,7 +867,7 @@ potem najważniejsze szczegóły i ewentualne pułapki. Możesz zajrzeć do inny
                                 ui.label(
                                     RichText::new(format!("{}:{}", place.path, place.line))
                                         .monospace()
-                                        .color(ACCENT),
+                                        .color(pal().accent),
                                 );
                                 ui.add(egui::Label::new(&place.reason).wrap());
                             })
@@ -908,7 +910,7 @@ potem najważniejsze szczegóły i ewentualne pułapki. Możesz zajrzeć do inny
             .default_size([480.0, 360.0])
             .collapsible(false)
             .show(ctx, |ui| {
-                ui.label(RichText::new(&turn.prompt).color(MUTED).size(12.0));
+                ui.label(RichText::new(&turn.prompt).color(pal().muted).size(12.0));
                 ui.separator();
                 egui::ScrollArea::vertical().show(ui, |ui| {
                     if !turn.answer.trim().is_empty() {
@@ -918,11 +920,11 @@ potem najważniejsze szczegóły i ewentualne pułapki. Możesz zajrzeć do inny
                         None => {
                             ui.horizontal(|ui| {
                                 ui.spinner();
-                                ui.label(RichText::new(turn.engine).color(MUTED));
+                                ui.label(RichText::new(turn.engine).color(pal().muted));
                             });
                         }
                         Some(status) if !status.ends_with(": 0") => {
-                            ui.label(RichText::new(status).color(AMBER));
+                            ui.label(RichText::new(status).color(pal().amber));
                         }
                         Some(_) => {}
                     }

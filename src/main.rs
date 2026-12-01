@@ -16,6 +16,7 @@ mod runs;
 mod search;
 mod shelves;
 mod specs;
+mod theme;
 mod trace;
 mod ui;
 mod welcome;
@@ -39,18 +40,9 @@ use std::{
 use syntect::{
     easy::HighlightLines, highlighting::ThemeSet, parsing::SyntaxSet, util::LinesWithEndings,
 };
+use theme::pal;
 use workspace::{Job, JobEvent, Plugin, RunConfig, Session, Settings};
 
-const BASE: Color32 = Color32::from_rgb(23, 25, 34);
-const CHROME: Color32 = Color32::from_rgb(39, 43, 56);
-const SIDE: Color32 = Color32::from_rgb(33, 37, 48);
-const RAIL: Color32 = Color32::from_rgb(29, 32, 42);
-const LINE: Color32 = Color32::from_rgb(58, 64, 80);
-const ACCENT: Color32 = Color32::from_rgb(189, 197, 255);
-const MUTED: Color32 = Color32::from_rgb(167, 173, 191);
-const AMBER: Color32 = Color32::from_rgb(235, 189, 139);
-const GREEN: Color32 = Color32::from_rgb(165, 214, 189);
-const ERROR: Color32 = Color32::from_rgb(224, 121, 116);
 const MAX_FILE: u64 = 512 * 1024;
 
 #[derive(Default)]
@@ -120,14 +112,14 @@ fn name(path: &Path) -> String {
 
 fn file_badge(path: &Path) -> (&'static str, Color32) {
     match path.extension().and_then(|ext| ext.to_str()) {
-        Some("rs") => ("rs", AMBER),
-        Some("php") => ("php", Color32::from_rgb(196, 181, 239)),
+        Some("rs") => ("rs", pal().amber),
+        Some("php") => ("php", pal().purple),
         Some("go") => ("go", Color32::LIGHT_BLUE),
         Some("ts" | "tsx") => ("ts", Color32::LIGHT_BLUE),
-        Some("js" | "jsx") => ("js", AMBER),
-        Some("vue" | "css" | "html") => ("web", GREEN),
-        Some("json" | "toml" | "yaml" | "yml") => ("{}", AMBER),
-        _ => ("·", MUTED),
+        Some("js" | "jsx") => ("js", pal().amber),
+        Some("vue" | "css" | "html") => ("web", pal().green),
+        Some("json" | "toml" | "yaml" | "yml") => ("{}", pal().amber),
+        _ => ("·", pal().muted),
     }
 }
 
@@ -1236,11 +1228,11 @@ fn panel(fill: Color32) -> Frame {
     Frame::new()
         .fill(fill)
         .inner_margin(8.0)
-        .stroke(Stroke::new(1.0_f32, LINE))
+        .stroke(Stroke::new(1.0_f32, pal().line))
 }
 
 fn caption(ui: &mut Ui, title: &str) {
-    ui.label(RichText::new(title).color(MUTED).size(11.0).strong());
+    ui.label(RichText::new(title).color(pal().muted).size(11.0).strong());
 }
 
 impl eframe::App for App {
@@ -1305,25 +1297,10 @@ fn main() -> eframe::Result {
             ..Default::default()
         },
         Box::new(move |cc| {
-            let mut visuals = egui::Visuals::dark();
-            visuals.panel_fill = BASE;
-            visuals.window_fill = CHROME;
-            visuals.extreme_bg_color = BASE;
-            visuals.override_text_color = Some(Color32::from_rgb(232, 234, 244));
-            visuals.widgets.inactive.bg_fill = SIDE;
-            visuals.widgets.inactive.weak_bg_fill = CHROME;
-            visuals.widgets.inactive.bg_stroke = Stroke::new(1.0_f32, LINE);
-            visuals.widgets.hovered.weak_bg_fill = Color32::from_rgb(51, 56, 73);
-            visuals.widgets.hovered.bg_stroke = Stroke::new(1.0_f32, LINE);
-            visuals.widgets.active.weak_bg_fill = Color32::from_rgb(52, 61, 105);
-            visuals.widgets.noninteractive.fg_stroke.color = MUTED;
-            visuals.widgets.hovered.bg_fill = Color32::from_rgb(51, 56, 73);
-            visuals.selection.bg_fill = Color32::from_rgb(52, 61, 105);
-            visuals.selection.stroke.color = ACCENT;
-            cc.egui_ctx.set_visuals(visuals);
             chrome::install_native_fonts(&cc.egui_ctx);
             let open_last = initial.is_none();
             let mut app = App::new(&cc.egui_ctx, initial);
+            theme::apply(&cc.egui_ctx, &app.preferences.theme);
             if open_last {
                 app.open_single_recent(&cc.egui_ctx);
             }

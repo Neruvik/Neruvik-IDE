@@ -97,19 +97,19 @@ pub fn ci(checks: &[Check]) -> Ci {
 impl Ci {
     fn label(self) -> (&'static str, Color32) {
         match self {
-            Self::Passed => ("Kontrole przeszły", GREEN),
-            Self::Failed => ("CI: błąd", ERROR),
-            Self::Running => ("CI: w toku", AMBER),
-            Self::None => ("Bez kontroli", MUTED),
+            Self::Passed => ("Kontrole przeszły", pal().green),
+            Self::Failed => ("CI: błąd", pal().error),
+            Self::Running => ("CI: w toku", pal().amber),
+            Self::None => ("Bez kontroli", pal().muted),
         }
     }
 }
 
 fn decision(value: &str) -> Option<(&'static str, Color32)> {
     match value {
-        "APPROVED" => Some(("Zatwierdzony", GREEN)),
-        "CHANGES_REQUESTED" => Some(("Prośba o zmiany", ERROR)),
-        "REVIEW_REQUIRED" => Some(("Czeka na przegląd", AMBER)),
+        "APPROVED" => Some(("Zatwierdzony", pal().green)),
+        "CHANGES_REQUESTED" => Some(("Prośba o zmiany", pal().error)),
+        "REVIEW_REQUIRED" => Some(("Czeka na przegląd", pal().amber)),
         _ => None,
     }
 }
@@ -402,7 +402,11 @@ impl App {
         let mut refresh = false;
         Frame::new().inner_margin(12.0).show(ui, |ui| {
             ui.horizontal(|ui| {
-                ui.label(RichText::new("GitHub · otwarte").size(12.0).color(MUTED));
+                ui.label(
+                    RichText::new("GitHub · otwarte")
+                        .size(12.0)
+                        .color(pal().muted),
+                );
                 refresh = ui.small_button("Odśwież").clicked();
                 if !self.reviews.jobs.is_empty() {
                     ui.spinner();
@@ -412,10 +416,12 @@ impl App {
             match &self.reviews.pulls {
                 None => {}
                 Some(Err(error)) => {
-                    ui.add(egui::Label::new(RichText::new(error).color(ERROR).size(12.0)).wrap());
+                    ui.add(
+                        egui::Label::new(RichText::new(error).color(pal().error).size(12.0)).wrap(),
+                    );
                 }
                 Some(Ok(pulls)) if pulls.is_empty() => {
-                    ui.label(RichText::new("Brak otwartych PR.").color(MUTED));
+                    ui.label(RichText::new("Brak otwartych PR.").color(pal().muted));
                 }
                 Some(Ok(pulls)) => {
                     egui::ScrollArea::vertical()
@@ -426,7 +432,7 @@ impl App {
                                 if ui
                                     .link(
                                         RichText::new(format!("#{} {}", pull.number, pull.title))
-                                            .color(chrome::INK),
+                                            .color(pal().ink),
                                     )
                                     .clicked()
                                 {
@@ -438,7 +444,7 @@ impl App {
                                         pull.author.login, pull.head_ref_name
                                     ))
                                     .size(11.5)
-                                    .color(MUTED),
+                                    .color(pal().muted),
                                 );
                                 ui.horizontal_wrapped(|ui| {
                                     let (text, color) = ci(&pull.status_check_rollup).label();
@@ -447,7 +453,9 @@ impl App {
                                         ui.label(RichText::new(text).size(11.5).color(color));
                                     }
                                     if pull.is_draft {
-                                        ui.label(RichText::new("Szkic").size(11.5).color(MUTED));
+                                        ui.label(
+                                            RichText::new("Szkic").size(11.5).color(pal().muted),
+                                        );
                                     }
                                 });
                                 ui.separator();
@@ -456,7 +464,9 @@ impl App {
                 }
             }
             if let Some(message) = &self.reviews.message {
-                ui.add(egui::Label::new(RichText::new(message).size(12.0).color(AMBER)).wrap());
+                ui.add(
+                    egui::Label::new(RichText::new(message).size(12.0).color(pal().amber)).wrap(),
+                );
             }
         });
         if refresh {
@@ -484,7 +494,7 @@ impl App {
                 ui.horizontal(|ui| {
                     ui.label(
                         RichText::new(format!("{} · {}", review.pull.author.login, review.pull.head_ref_name))
-                            .color(MUTED),
+                            .color(pal().muted),
                     );
                     let (text, color) = ci(&review.pull.status_check_rollup).label();
                     ui.label(RichText::new(text).color(color));
@@ -512,7 +522,7 @@ impl App {
                         Target::Line { path, line, .. } => format!("Komentarz do {path}:{line}"),
                         Target::Reply(_) => "Odpowiedź w wątku".into(),
                     };
-                    ui.label(RichText::new(title).color(ACCENT));
+                    ui.label(RichText::new(title).color(pal().accent));
                     ui.add(
                         egui::TextEdit::multiline(&mut review.draft)
                             .desired_rows(2)
@@ -559,7 +569,7 @@ impl App {
                     });
                     ui.separator();
                 }
-                ui.label(RichText::new("Podsumowanie przeglądu").color(MUTED).size(12.0));
+                ui.label(RichText::new("Podsumowanie przeglądu").color(pal().muted).size(12.0));
                 ui.add(
                     egui::TextEdit::multiline(&mut review.body)
                         .desired_rows(2)
@@ -569,7 +579,7 @@ impl App {
                 ui.horizontal(|ui| {
                     let has_body = !review.body.trim().is_empty();
                     let mut verdict = None;
-                    if ui.button(RichText::new("Zatwierdź").color(GREEN)).clicked() {
+                    if ui.button(RichText::new("Zatwierdź").color(pal().green)).clicked() {
                         verdict = Some(Verdict::Approve);
                     }
                     if ui.add_enabled(has_body, egui::Button::new("Poproś o zmiany")).clicked() {
@@ -613,7 +623,7 @@ fn changes_page(ui: &mut Ui, review: &mut Review, height: f32) {
             return;
         }
         Some(Err(error)) => {
-            ui.label(RichText::new(error).color(ERROR));
+            ui.label(RichText::new(error).color(pal().error));
             return;
         }
         Some(Ok(lines)) => lines,
@@ -627,12 +637,12 @@ fn changes_page(ui: &mut Ui, review: &mut Review, height: f32) {
         .show_rows(ui, row, lines.len(), |ui, rows| {
             for line in &lines[rows] {
                 let color = match line.text.chars().next() {
-                    _ if line.path.is_none() && line.text.starts_with("diff --git") => ACCENT,
-                    Some('+') if line.path.is_some() => GREEN,
-                    Some('-') if line.path.is_some() => ERROR,
-                    Some('@') => MUTED,
-                    _ if line.path.is_none() => MUTED,
-                    _ => chrome::INK,
+                    _ if line.path.is_none() && line.text.starts_with("diff --git") => pal().accent,
+                    Some('+') if line.path.is_some() => pal().green,
+                    Some('-') if line.path.is_some() => pal().error,
+                    Some('@') => pal().muted,
+                    _ if line.path.is_none() => pal().muted,
+                    _ => pal().ink,
                 };
                 let numbers = format!(
                     "{:>5} {:>5} ",
@@ -652,7 +662,7 @@ fn changes_page(ui: &mut Ui, review: &mut Review, height: f32) {
                         .count()
                 });
                 ui.horizontal(|ui| {
-                    ui.label(RichText::new(numbers).monospace().color(MUTED));
+                    ui.label(RichText::new(numbers).monospace().color(pal().muted));
                     let response = ui.add(
                         egui::Label::new(RichText::new(&line.text).monospace().color(color))
                             .extend()
@@ -662,7 +672,7 @@ fn changes_page(ui: &mut Ui, review: &mut Review, height: f32) {
                         ui.label(
                             RichText::new(format!("{comments} kom."))
                                 .size(11.5)
-                                .color(ACCENT),
+                                .color(pal().accent),
                         );
                     }
                     let here = line
@@ -717,12 +727,12 @@ fn comments_page(ui: &mut Ui, review: &mut Review, height: f32) {
                     RichText::new(
                         "Brak komentarzy. Kliknij wiersz w zakładce Zmiany, aby dodać komentarz.",
                     )
-                    .color(MUTED),
+                    .color(pal().muted),
                 );
             }
             for (root, replies) in threads {
                 Frame::new()
-                    .fill(chrome::CARD)
+                    .fill(pal().card)
                     .corner_radius(8.0)
                     .inner_margin(8.0)
                     .show(ui, |ui| {
@@ -735,7 +745,7 @@ fn comments_page(ui: &mut Ui, review: &mut Review, height: f32) {
                             RichText::new(format!("{}{line}", root.path))
                                 .monospace()
                                 .size(12.0)
-                                .color(ACCENT),
+                                .color(pal().accent),
                         );
                         for comment in std::iter::once(root).chain(replies) {
                             ui.label(RichText::new(&comment.user.login).strong());
@@ -745,7 +755,7 @@ fn comments_page(ui: &mut Ui, review: &mut Review, height: f32) {
                             ui.label(
                                 RichText::new("Nieaktualny: kod zmienił się od komentarza")
                                     .size(11.5)
-                                    .color(MUTED),
+                                    .color(pal().muted),
                             );
                         }
                         if ui.small_button("Odpowiedz").clicked() {
