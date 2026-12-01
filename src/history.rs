@@ -295,18 +295,17 @@ impl App {
                     paint_graph(ui, rect, row);
                     let painter = ui.painter_at(rect);
                     let y = rect.center().y;
+                    let baseline = y + 4.5;
                     let mut x = rect.left() + graph + 6.0;
                     let short = &row.commit.hash[..row.commit.hash.len().min(7)];
-                    x += painter
-                        .text(
-                            egui::pos2(x, y),
-                            egui::Align2::LEFT_CENTER,
-                            short,
-                            FontId::monospace(11.5),
-                            pal().muted,
-                        )
-                        .width()
-                        + 10.0;
+                    x += on_baseline(
+                        &painter,
+                        x,
+                        baseline,
+                        short,
+                        FontId::monospace(11.5),
+                        pal().muted,
+                    ) + 10.0;
                     for name in &row.commit.refs {
                         let (label, ink) = reference_label(name);
                         let galley = painter.layout_no_wrap(label, FontId::proportional(11.0), ink);
@@ -320,30 +319,28 @@ impl App {
                             Stroke::new(1.0_f32, ink.gamma_multiply(0.6)),
                             egui::StrokeKind::Inside,
                         );
-                        painter.galley(
-                            egui::pos2(pill.left() + 6.0, y - galley.size().y / 2.0),
-                            galley,
-                            ink,
-                        );
+                        let top = baseline - ascent(&galley);
+                        painter.galley(egui::pos2(pill.left() + 6.0, top), galley, ink);
                         x = pill.right() + 6.0;
                     }
                     let meta = format!("{}  ·  {}", row.commit.author, ago(row.commit.time, now));
-                    let meta_width = painter
-                        .text(
-                            egui::pos2(rect.right() - 10.0, y),
-                            egui::Align2::RIGHT_CENTER,
-                            meta,
-                            FontId::proportional(12.0),
-                            pal().muted,
-                        )
-                        .width();
+                    let meta =
+                        painter.layout_no_wrap(meta, FontId::proportional(12.0), pal().muted);
+                    let meta_width = meta.size().x;
+                    let top = baseline - ascent(&meta);
+                    painter.galley(
+                        egui::pos2(rect.right() - 10.0 - meta_width, top),
+                        meta,
+                        pal().muted,
+                    );
                     let subject = ui.painter().with_clip_rect(egui::Rect::from_min_max(
                         egui::pos2(x, rect.top()),
                         egui::pos2(rect.right() - meta_width - 24.0, rect.bottom()),
                     ));
-                    subject.text(
-                        egui::pos2(x + 4.0, y),
-                        egui::Align2::LEFT_CENTER,
+                    on_baseline(
+                        &subject,
+                        x + 4.0,
+                        baseline,
                         &row.commit.subject,
                         FontId::proportional(13.0),
                         pal().ink,
@@ -359,6 +356,29 @@ impl App {
             self.show_commit(&hash, ctx);
         }
     }
+}
+
+fn ascent(galley: &egui::Galley) -> f32 {
+    galley
+        .rows
+        .first()
+        .and_then(|row| row.glyphs.first())
+        .map_or(galley.size().y * 0.8, |glyph| glyph.pos.y)
+}
+
+fn on_baseline(
+    painter: &egui::Painter,
+    x: f32,
+    baseline: f32,
+    text: &str,
+    font: FontId,
+    color: Color32,
+) -> f32 {
+    let galley = painter.layout_no_wrap(text.to_owned(), font, color);
+    let width = galley.size().x;
+    let top = baseline - ascent(&galley);
+    painter.galley(egui::pos2(x, top), galley, color);
+    width
 }
 
 #[cfg(test)]
