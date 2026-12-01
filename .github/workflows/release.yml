@@ -1,0 +1,101 @@
+name: Release
+on:
+  workflow_dispatch:
+    inputs:
+      draft:
+        description: Utwórz wydanie jako szkic
+        type: boolean
+        default: true
+      prerelease:
+        description: Oznacz jako wersję przedpremierową
+        type: boolean
+        default: false
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  version:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.read.outputs.version }}
+    steps:
+      - if: github.ref != 'refs/heads/main'
+        run: |
+          echo "::error::Wydanie można zbudować tylko z gałęzi main."
+          exit 1
+      - uses: actions/checkout@v4
+      - id: read
+        run: |
+          version="$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n 1)"
+          if git ls-remote --exit-code --tags origin "refs/tags/v$version" > /dev/null; then
+            echo "::error::Tag v$version już istnieje. Podnieś wersję w Cargo.toml."
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+  macos:
+    needs: version
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install stable --profile minimal
+      - run: sh scripts/package-macos.sh --universal
+      - run: ditto -c -k --keepParent "target/Kern IDE.app" "Kern-IDE-${{ needs.version.outputs.version }}-macos-universal.zip"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos
+          path: Kern-IDE-*.zip
+          if-no-files-found: error
+
+  windows:
+    needs: version
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install stable --profile minimal
+      - run: cargo build --release --locked
+      - shell: pwsh
+        run: Compress-Archive -Path target/release/kern.exe -DestinationPath "Kern-IDE-${{ needs.version.outputs.version }}-windows-x64.zip"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows
+          path: Kern-IDE-*.zip
+          if-no-files-found: error
+
+  publish:
+    needs: [version, macos, windows]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.version.outputs.version }}
+          DRAFT: ${{ inputs.draft }}
+          PRERELEASE: ${{ inputs.prerelease }}
+          NOTES: |
+            **macOS** (Apple Silicon i Intel): rozpakuj `Kern-IDE-*-macos-universal.zip` i przenieś `Kern IDE.app` do Aplikacji. Aplikacja ma tylko podpis doraźny, więc przy pierwszym uruchomieniu wybierz *Otwórz* z menu kontekstowego albo wykonaj `xattr -dr com.apple.quarantine "/Applications/Kern IDE.app"`.
+
+            **Windows** (x64): rozpakuj `Kern-IDE-*-windows-x64.zip` i uruchom `kern.exe`. Plik nie ma podpisu cyfrowego, więc SmartScreen może poprosić o potwierdzenie.
+
+            Podpowiedzi i nawigacja wymagają serwerów językowych w PATH (szczegóły w README).
+        run: |
+          flags=""
+          if [ "$DRAFT" = "true" ]; then flags="$flags --draft"; fi
+          if [ "$PRERELEASE" = "true" ]; then flags="$flags --prerelease"; fi
+          gh release create "v$VERSION" dist/*.zip \
+            --repo "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" \
+            --title "Kern IDE $VERSION" \
+            --notes "$NOTES" \
+            --generate-notes \
+            $flags
