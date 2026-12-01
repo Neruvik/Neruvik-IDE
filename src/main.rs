@@ -8,6 +8,48 @@ use syntect::{
     easy::HighlightLines, highlighting::ThemeSet, parsing::SyntaxSet, util::LinesWithEndings,
 };
 
+const BASE: Color32 = Color32::from_rgb(23, 25, 34);
+const CHROME: Color32 = Color32::from_rgb(39, 43, 56);
+const SIDE: Color32 = Color32::from_rgb(33, 37, 48);
+const ACCENT: Color32 = Color32::from_rgb(189, 197, 255);
+
+fn file_tree(
+    ui: &mut egui::Ui,
+    root: &Path,
+    entries: &[PathBuf],
+    prefix: &Path,
+) -> Option<PathBuf> {
+    let mut groups = std::collections::BTreeMap::<std::ffi::OsString, Vec<PathBuf>>::new();
+    for path in entries {
+        if let Ok(rest) = path.strip_prefix(prefix) {
+            if let Some(first) = rest.components().next() {
+                groups
+                    .entry(first.as_os_str().to_os_string())
+                    .or_default()
+                    .push(path.clone());
+            }
+        }
+    }
+    let mut selected = None;
+    for (name, paths) in groups {
+        let next = prefix.join(&name);
+        if paths.len() == 1 && paths[0] == next {
+            if ui.selectable_label(false, name.to_string_lossy()).clicked() {
+                selected = Some(root.join(&next));
+            }
+        } else {
+            egui::CollapsingHeader::new(name.to_string_lossy())
+                .id_salt(&next)
+                .show(ui, |ui| {
+                    if let Some(path) = file_tree(ui, root, &paths, &next) {
+                        selected = Some(path);
+                    }
+                });
+        }
+    }
+    selected
+}
+
 struct Editor {
     project: Option<Project>,
     files: Vec<PathBuf>,
@@ -112,8 +154,11 @@ impl eframe::App for Editor {
             self.save();
         }
         egui::TopBottomPanel::top("title").show(ctx, |ui| {
+            ui.set_min_height(42.0);
             ui.horizontal(|ui| {
-                ui.heading("◆ Kern IDE");
+                ui.add_space(8.0);
+                ui.colored_label(ACCENT, egui::RichText::new("◆  Kern").strong().size(17.0));
+                ui.label(egui::RichText::new("IDE").weak());
                 ui.separator();
                 if ui.button("Otwórz projekt").clicked() {
                     if let Some(path) = rfd::FileDialog::new().pick_folder() {
@@ -121,7 +166,7 @@ impl eframe::App for Editor {
                     }
                 }
                 if let Some(p) = &self.project {
-                    ui.label(p.root().display().to_string());
+                    ui.label(p.root().file_name().unwrap_or_default().to_string_lossy());
                 }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if ui.button("Zapisz ⌘S").clicked() {
@@ -130,10 +175,32 @@ impl eframe::App for Editor {
                 });
             });
         });
-        egui::SidePanel::left("project")
-            .default_width(260.0)
+        egui::SidePanel::left("rail")
+            .resizable(false)
+            .exact_width(77.0)
+            .frame(
+                egui::Frame::new()
+                    .fill(Color32::from_rgb(29, 32, 42))
+                    .inner_margin(6.0),
+            )
             .show(ctx, |ui| {
-                ui.heading("Projekt");
+                ui.vertical_centered(|ui| {
+                    ui.add_space(10.0);
+                    ui.colored_label(ACCENT, "▣");
+                    ui.small("Projekt");
+                });
+            });
+        egui::SidePanel::left("project")
+            .default_width(250.0)
+            .frame(egui::Frame::new().fill(SIDE).inner_margin(10.0))
+            .show(ctx, |ui| {
+                ui.label(
+                    egui::RichText::new("PROJEKT")
+                        .size(12.0)
+                        .strong()
+                        .color(Color32::GRAY),
+                );
+                ui.add_space(10.0);
                 if self.project.is_none() {
                     ui.label("Ostatnie projekty");
                     for path in self.recent.clone() {
@@ -156,6 +223,11 @@ impl eframe::App for Editor {
                     ui.horizontal(|ui| {
                         ui.text_edit_singleline(&mut self.scratch_name);
                         if ui.button("+").clicked() {
+                            if self.text != self.saved {
+                                self.error =
+                                    "Zapisz bieżący plik przed utworzeniem scratcha.".into();
+                                return;
+                            }
                             if let Some(p) = &self.project {
                                 match p.create_scratch(&self.scratch_name) {
                                     Ok(path) => {
@@ -193,21 +265,14 @@ impl eframe::App for Editor {
                         .map(|p| p.root().to_path_buf())
                         .unwrap_or_default();
                     egui::ScrollArea::vertical().show(ui, |ui| {
-                        for path in self
+                        let files: Vec<_> = self
                             .files
-                            .clone()
-                            .into_iter()
+                            .iter()
                             .filter(|p| p.to_string_lossy().to_lowercase().contains(&query))
-                        {
-                            if ui
-                                .selectable_label(
-                                    self.file.as_ref() == Some(&root.join(&path)),
-                                    path.display().to_string(),
-                                )
-                                .clicked()
-                            {
-                                self.open_file(root.join(path));
-                            }
+                            .cloned()
+                            .collect();
+                        if let Some(path) = file_tree(ui, &root, &files, Path::new("")) {
+                            self.open_file(path);
                         }
                     });
                 }
@@ -227,7 +292,25 @@ impl eframe::App for Editor {
         });
         egui::CentralPanel::default().show(ctx, |ui| {
             if let Some(path) = &self.file {
-                ui.label(path.display().to_string());
+                egui::Frame::new()
+                    .fill(SIDE)
+                    .inner_margin(10.0)
+                    .show(ui, |ui| {
+                        ui.colored_label(
+                            ACCENT,
+                            format!(
+                                "{}{}",
+                                path.file_name().unwrap_or_default().to_string_lossy(),
+                                if self.text != self.saved { "  ●" } else { "" }
+                            ),
+                        );
+                    });
+                ui.add_space(5.0);
+                ui.label(
+                    egui::RichText::new(path.display().to_string())
+                        .small()
+                        .weak(),
+                );
                 ui.separator();
                 let ext = path.extension().and_then(|s| s.to_str()).unwrap_or("");
                 let syntax = self
@@ -288,7 +371,13 @@ fn main() -> eframe::Result {
         "Kern IDE",
         options,
         Box::new(|cc| {
-            cc.egui_ctx.set_visuals(egui::Visuals::dark());
+            let mut visuals = egui::Visuals::dark();
+            visuals.panel_fill = BASE;
+            visuals.window_fill = CHROME;
+            visuals.extreme_bg_color = BASE;
+            visuals.widgets.noninteractive.bg_fill = CHROME;
+            visuals.selection.bg_fill = Color32::from_rgb(83, 95, 148);
+            cc.egui_ctx.set_visuals(visuals);
             Ok(Box::new(Editor::new()))
         }),
     )
