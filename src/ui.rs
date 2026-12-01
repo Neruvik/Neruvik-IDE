@@ -133,8 +133,9 @@ impl App {
                             .runs
                             .get(self.task)
                             .map_or("Brak konfiguracji", |config| config.name.as_str());
+                        ui.spacing_mut().button_padding = egui::vec2(10.0, 6.5);
                         egui::ComboBox::from_id_salt("run-configuration")
-                            .width(150.0)
+                            .width(160.0)
                             .selected_text(RichText::new(selected).size(12.5))
                             .show_ui(ui, |ui| {
                                 for (index, config) in workspace.runs.iter().enumerate() {
@@ -164,7 +165,7 @@ impl App {
                             .on_hover_text("Konfiguracja uruchomienia");
                         let names = workspace.settings.environment_names();
                         let picker = egui::ComboBox::from_id_salt("environment")
-                            .width(96.0)
+                            .width(104.0)
                             .selected_text(
                                 RichText::new(format!("    {}", self.environment)).size(12.5),
                             )
@@ -175,7 +176,7 @@ impl App {
                                         format!("    {name}"),
                                     );
                                     ui.painter().circle_filled(
-                                        egui::pos2(row.rect.left() + 8.0, row.rect.center().y),
+                                        egui::pos2(row.rect.left() + 14.0, row.rect.center().y),
                                         3.5,
                                         environment_color(name, &names),
                                     );
@@ -187,7 +188,7 @@ impl App {
                             .response
                             .on_hover_text("Środowisko projektu (zmienne dla zadań i terminala)");
                         ui.painter().circle_filled(
-                            egui::pos2(picker.rect.left() + 9.0, picker.rect.center().y),
+                            egui::pos2(picker.rect.left() + 14.0, picker.rect.center().y),
                             3.5,
                             environment_color(&self.environment, &names),
                         );
