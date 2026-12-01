@@ -11,6 +11,7 @@ mod language;
 mod make;
 mod preferences;
 mod proposal;
+mod review;
 mod runs;
 mod search;
 mod shelves;
@@ -211,6 +212,7 @@ enum Sidebar {
     Scratches,
     Elasticsearch,
     Http,
+    Reviews,
 }
 #[derive(Clone, Copy, PartialEq)]
 enum Dock {
@@ -288,6 +290,7 @@ struct App {
     proposal_checked: Option<Instant>,
     trace: trace::Trace,
     http: http::Panel,
+    reviews: review::Panel,
     status: String,
     clients: HashMap<String, Client>,
     failed_servers: HashSet<String>,
@@ -379,6 +382,7 @@ impl App {
             proposal_checked: None,
             trace: trace::Trace::default(),
             http: http::Panel::default(),
+            reviews: review::Panel::default(),
             status: String::new(),
             clients: HashMap::new(),
             failed_servers: HashSet::new(),
@@ -797,6 +801,7 @@ impl App {
     fn poll(&mut self, ctx: &Context) {
         self.poll_elasticsearch();
         self.poll_http();
+        self.poll_reviews(ctx);
         let mut indexed = false;
         if let Some(workspace) = &mut self.workspace {
             if let Some(result) = workspace
@@ -1271,6 +1276,7 @@ impl eframe::App for App {
         self.shelves_window(ctx);
         self.proposal_window(ctx);
         self.trace_window(ctx);
+        self.review_window(ctx);
         self.diff_window(ctx);
         self.agent_windows(ctx);
         self.poll_git(ctx);

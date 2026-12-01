@@ -331,6 +331,12 @@ impl App {
                                     sidebar(Sidebar::Git),
                                 ),
                                 (
+                                    RailAction::Side(Sidebar::Reviews),
+                                    6,
+                                    "PR",
+                                    sidebar(Sidebar::Reviews),
+                                ),
+                                (
                                     RailAction::Side(Sidebar::Specs),
                                     7,
                                     "Zadania",
@@ -444,6 +450,7 @@ impl App {
                     Sidebar::Scratches => self.scratch_panel(ui),
                     Sidebar::Elasticsearch => self.elastic_panel(ui, ctx),
                     Sidebar::Http => self.http_panel(ui),
+                    Sidebar::Reviews => self.reviews_panel(ui, ctx),
                 }
             });
     }
