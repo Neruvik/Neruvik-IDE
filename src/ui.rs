@@ -1583,6 +1583,19 @@ impl SearchItem {
     }
 }
 
+impl App {
+    pub(super) fn selected_text(&self, ctx: &Context) -> Option<String> {
+        let tab = self.active.and_then(|index| self.tabs.get(index))?;
+        let id = editor_id(self.workspace.as_ref().map(Workspace::root), &tab.relative);
+        let range = egui::TextEdit::load_state(ctx, id)?.cursor.char_range()?;
+        let (a, b) = (
+            range.primary.index.min(range.secondary.index),
+            range.primary.index.max(range.secondary.index),
+        );
+        (a != b).then(|| tab.text.chars().skip(a).take(b - a).collect())
+    }
+}
+
 pub(super) fn editor_id(root: Option<&Path>, path: &Path) -> egui::Id {
     egui::Id::new(("document", root, path))
 }
@@ -1740,13 +1753,16 @@ impl App {
                 let syntax_set = &self.syntax;
                 let id = editor_id(self.workspace.as_ref().map(Workspace::root), &tab.relative);
                 let jump = self.jump.take();
+                let jump_end = self.jump_end.take();
                 if let Some(jump) = jump {
                     let mut state = egui::TextEdit::load_state(ctx, id).unwrap_or_default();
-                    state
-                        .cursor
-                        .set_char_range(Some(CCursorRange::one(CCursor::new(jump))));
+                    let end = jump_end.filter(|end| *end > jump).unwrap_or(jump);
+                    state.cursor.set_char_range(Some(CCursorRange::two(
+                        CCursor::new(jump),
+                        CCursor::new(end),
+                    )));
                     state.store(ctx, id);
-                    tab.cursor = jump;
+                    tab.cursor = end;
                 }
                 if std::mem::take(&mut self.focus_editor) {
                     ctx.memory_mut(|mem| mem.request_focus(id));
@@ -2487,7 +2503,10 @@ impl App {
                         self.search.open = false;
                     } else {
                         self.palette = false;
-                        self.open_project_search(ctx, None);
+                        let selection = self
+                            .selected_text(ctx)
+                            .filter(|text| !text.contains('\n') && text.trim().len() > 1);
+                        self.open_project_search(ctx, selection);
                     }
                 }
                 Key::F => self.find_open = !self.find_open,

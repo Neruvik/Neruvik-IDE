@@ -328,9 +328,11 @@ impl App {
                 self.open_tab(&path);
             }
         } else if let Some(hit) = self.search.hits.get(index) {
-            let (path, position) = (hit.path.clone(), hit.position);
+            let (path, position, length) =
+                (hit.path.clone(), hit.position, hit.found.chars().count());
             self.search.open = false;
             self.open_at(&path, position);
+            self.jump_end = self.jump.map(|start| start + length);
         }
     }
 

@@ -345,18 +345,7 @@ impl App {
         if tab.relative.extension().and_then(|ext| ext.to_str()) != Some("sql") {
             return;
         }
-        let id = ui::editor_id(self.workspace.as_ref().map(Workspace::root), &tab.relative);
-        let selection = egui::TextEdit::load_state(ctx, id)
-            .and_then(|state| state.cursor.char_range())
-            .filter(|range| range.primary.index != range.secondary.index)
-            .map(|range| {
-                let (a, b) = if range.primary.index < range.secondary.index {
-                    (range.primary.index, range.secondary.index)
-                } else {
-                    (range.secondary.index, range.primary.index)
-                };
-                tab.text.chars().skip(a).take(b - a).collect::<String>()
-            });
+        let selection = self.selected_text(ctx);
         let sql = selection.unwrap_or_else(|| statement_at(&tab.text, tab.cursor));
         self.dock = Some(Dock::Sql);
         if sql.trim().is_empty() {
