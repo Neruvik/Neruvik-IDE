@@ -9,6 +9,7 @@ pub enum Stream {
 #[derive(Default)]
 pub struct Execution {
     pub active: Option<(Stream, Job)>,
+    pub finished: Option<(Stream, String)>,
     terminal: String,
     output: String,
 }
@@ -57,6 +58,7 @@ impl Execution {
                 if !result.ends_with(": 0") {
                     append_log(log, &format!("\n{result}\n"));
                 }
+                self.finished = Some((stream, result));
             }
             self.active = active.map(|job| (stream, job));
         }
@@ -72,6 +74,9 @@ pub struct Attachment {
 pub struct AgentTurn {
     pub prompt: String,
     pub attachment: Option<PathBuf>,
+    pub purpose: crate::agent::Purpose,
+    pub engine: &'static str,
+    pub access: crate::agent::Access,
     pub answer: String,
     pub result: Option<String>,
 }

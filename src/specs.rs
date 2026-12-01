@@ -1,0 +1,512 @@
+use super::*;
+use std::time::SystemTime;
+
+const DIR: &str = ".kern/specs";
+const HEADING: &str = "## Zadania";
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Task {
+    pub line: usize,
+    pub done: bool,
+    pub text: String,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct TaskRef {
+    pub spec: PathBuf,
+    pub line: usize,
+    pub text: String,
+}
+
+pub fn tasks(text: &str) -> Vec<Task> {
+    text.lines()
+        .enumerate()
+        .filter_map(|(line, content)| {
+            let rest = content.trim_start().strip_prefix("- [")?;
+            let (mark, text) = rest.split_at_checked(1)?;
+            let text = text.strip_prefix("] ")?;
+            let done = match mark {
+                " " => false,
+                "x" | "X" => true,
+                _ => return None,
+            };
+            Some(Task {
+                line,
+                done,
+                text: text.trim().to_owned(),
+            })
+        })
+        .collect()
+}
+
+pub fn mark(text: &str, line: usize, done: bool) -> String {
+    text.split_inclusive('\n')
+        .enumerate()
+        .map(|(index, content)| {
+            let indent = content.len() - content.trim_start().len();
+            let rest = &content[indent..];
+            if index != line || !rest.starts_with("- [") || !rest.is_char_boundary(5) {
+                return content.to_owned();
+            }
+            let mark = if done { 'x' } else { ' ' };
+            format!("{}- [{mark}]{}", &content[..indent], &rest[5..])
+        })
+        .collect()
+}
+
+pub fn add_tasks(text: &str, new: &[String]) -> String {
+    let items: String = new
+        .iter()
+        .map(|task| format!("- [ ] {}\n", task.trim()))
+        .collect();
+    let lines: Vec<&str> = text.split_inclusive('\n').collect();
+    let Some(heading) = lines
+        .iter()
+        .position(|line| line.trim().eq_ignore_ascii_case(HEADING))
+    else {
+        let mut result = text.trim_end().to_owned();
+        if !result.is_empty() {
+            result.push_str("\n\n");
+        }
+        return format!("{result}{HEADING}\n\n{items}");
+    };
+    let mut end = lines[heading + 1..]
+        .iter()
+        .position(|line| line.starts_with("## "))
+        .map_or(lines.len(), |offset| heading + 1 + offset);
+    while end > heading + 1 && lines[end - 1].trim().is_empty() {
+        end -= 1;
+    }
+    let mut result: String = lines[..end].concat();
+    if !result.ends_with('\n') {
+        result.push('\n');
+    }
+    if end == heading + 1 {
+        result.push('\n');
+    }
+    result.push_str(&items);
+    let rest = lines[end..]
+        .iter()
+        .position(|line| !line.trim().is_empty())
+        .map(|offset| end + offset);
+    if let Some(rest) = rest {
+        result.push('\n');
+        result.push_str(&lines[rest..].concat());
+    }
+    result
+}
+
+pub fn template(title: &str) -> String {
+    format!(
+        "# {title}\n\n## Cel\n\nOpisz, co ma powstać i dlaczego.\n\n## Wymagania\n\n- \n\n{HEADING}\n\n"
+    )
+}
+
+fn file_name(title: &str) -> String {
+    let slug: String = title
+        .trim()
+        .to_lowercase()
+        .chars()
+        .map(|c| if c.is_alphanumeric() { c } else { '-' })
+        .collect();
+    let slug = slug
+        .split('-')
+        .filter(|part| !part.is_empty())
+        .collect::<Vec<_>>()
+        .join("-");
+    format!(
+        "{}.md",
+        if slug.is_empty() {
+            "specyfikacja"
+        } else {
+            &slug
+        }
+    )
+}
+
+pub fn plan_prompt(spec: &str) -> String {
+    format!(
+        "Na podstawie specyfikacji poniżej przygotuj plan implementacji w tym projekcie. Przejrzyj kod, żeby kroki pasowały do istniejącej struktury. \
+Odpowiedz wyłącznie tablicą JSON z 3–10 krótkimi zadaniami po polsku, w kolejności wykonania. Każde zadanie ma dać się wykonać i sprawdzić osobno, \
+np. [\"Dodaj model Rabat w src/rabat.rs\", \"Uwzględnij rabat w sumie koszyka\"]. Pomiń zadania, które są już na liście.\n\nSpecyfikacja:\n{spec}"
+    )
+}
+
+pub fn task_prompt(spec: &str, task: &str) -> String {
+    format!(
+        "Wykonaj w projekcie jedno zadanie ze specyfikacji: {task}\n\n\
+Zmieniaj tylko to, czego wymaga to zadanie, i nie zaczynaj kolejnych. Nie uruchamiaj poleceń: Kern sam uruchomi testy. \
+Na końcu w 1–3 zdaniach podsumuj zmiany.\n\nSpecyfikacja (odhaczone zadania są już zrobione):\n{spec}"
+    )
+}
+
+#[derive(Default)]
+pub struct Panel {
+    pub selected: Option<PathBuf>,
+    pub verify: bool,
+    title: String,
+    cache: Option<(PathBuf, Option<SystemTime>, String)>,
+}
+
+impl Panel {
+    pub fn new() -> Self {
+        Self {
+            verify: true,
+            ..Self::default()
+        }
+    }
+}
+
+impl App {
+    fn spec_text(&mut self, spec: &Path) -> Option<String> {
+        let root = self.workspace.as_ref()?.root().to_path_buf();
+        let full = root.join(spec);
+        let stamp = fs::metadata(&full).and_then(|meta| meta.modified()).ok();
+        if let Some((path, cached, text)) = &self.specs.cache {
+            if path == spec && *cached == stamp && stamp.is_some() {
+                return Some(text.clone());
+            }
+        }
+        let text = fs::read_to_string(&full).ok()?;
+        self.specs.cache = Some((spec.to_path_buf(), stamp, text.clone()));
+        Some(text)
+    }
+
+    fn write_spec(&mut self, spec: &Path, text: &str) -> bool {
+        let Some(root) = self.workspace.as_ref().map(|w| w.root().to_path_buf()) else {
+            return false;
+        };
+        if let Some(tab) = self.tabs.iter().find(|tab| tab.relative == spec) {
+            if tab.dirty() {
+                self.status = format!("Zapisz najpierw zmiany w {}.", name(spec));
+                return false;
+            }
+        }
+        if let Err(error) = workspace::write_atomic(&root.join(spec), text.as_bytes()) {
+            self.status = format!("{}: {error}", name(spec));
+            return false;
+        }
+        self.specs.cache = None;
+        if let Some(tab) = self.tabs.iter_mut().find(|tab| tab.relative == spec) {
+            text.clone_into(&mut tab.text);
+            text.clone_into(&mut tab.saved);
+            tab.changes += 1;
+            tab.highlight = None;
+        }
+        true
+    }
+
+    pub(super) fn add_spec_tasks(&mut self, spec: &Path, tasks: &[String]) {
+        if let Some(text) = self.spec_text(spec) {
+            if self.write_spec(spec, &add_tasks(&text, tasks)) {
+                self.status = format!("Dodano zadania: {}", tasks.len());
+            }
+        }
+    }
+
+    pub(super) fn mark_spec_task(&mut self, task: &TaskRef, done: bool) {
+        let Some(text) = self.spec_text(&task.spec) else {
+            return;
+        };
+        let list = self::tasks(&text);
+        let line = list
+            .iter()
+            .find(|item| item.line == task.line && item.text == task.text)
+            .or_else(|| list.iter().find(|item| item.text == task.text))
+            .map(|item| item.line);
+        match line {
+            Some(line) => {
+                if self.write_spec(&task.spec, &mark(&text, line, done)) && done {
+                    self.status = format!("Zrobione: {}", task.text);
+                }
+            }
+            None => self.status = format!("Nie znaleziono zadania „{}” w specyfikacji.", task.text),
+        }
+    }
+
+    pub(super) fn verification(&self, _task: &TaskRef) -> Option<RunConfig> {
+        if !self.specs.verify {
+            return None;
+        }
+        self.workspace.as_ref()?.runs.get(self.task).cloned()
+    }
+
+    fn spec_files(&self) -> Vec<PathBuf> {
+        let Some(workspace) = &self.workspace else {
+            return Vec::new();
+        };
+        let mut files: Vec<_> = fs::read_dir(workspace.root().join(DIR))
+            .into_iter()
+            .flatten()
+            .flatten()
+            .map(|entry| entry.path())
+            .filter(|path| path.extension().is_some_and(|ext| ext == "md"))
+            .filter_map(|path| Some(Path::new(DIR).join(path.file_name()?)))
+            .collect();
+        files.sort();
+        files
+    }
+
+    fn create_spec(&mut self) {
+        let title = self.specs.title.trim().to_owned();
+        let Some(root) = self.workspace.as_ref().map(|w| w.root().to_path_buf()) else {
+            return;
+        };
+        if title.is_empty() {
+            return;
+        }
+        let relative = Path::new(DIR).join(file_name(&title));
+        let full = root.join(&relative);
+        if full.exists() {
+            self.status = format!("{} już istnieje.", relative.display());
+        } else if let Err(error) = fs::create_dir_all(root.join(DIR))
+            .and_then(|()| workspace::write_atomic(&full, template(&title).as_bytes()))
+        {
+            self.status = error.to_string();
+            return;
+        }
+        self.specs.title.clear();
+        self.specs.selected = Some(relative.clone());
+        self.open_tab(&relative);
+    }
+
+    pub(super) fn specs_panel(&mut self, ui: &mut Ui, ctx: &Context) {
+        self.sidebar_header(ui, "Zadania");
+        if self.workspace.is_none() {
+            ui.label("Otwórz projekt.");
+            return;
+        }
+        ui.label(
+            RichText::new(
+                "Opisz, co ma powstać, a agent rozpisze to na zadania i wykona je po kolei.",
+            )
+            .color(MUTED)
+            .size(12.0),
+        );
+        ui.add_space(6.0);
+        let input = ui.add(
+            egui::TextEdit::singleline(&mut self.specs.title)
+                .hint_text("Nazwa nowej specyfikacji")
+                .desired_width(f32::INFINITY),
+        );
+        let submit = input.lost_focus() && ui.input(|input| input.key_pressed(Key::Enter));
+        if (ui
+            .add_enabled(
+                !self.specs.title.trim().is_empty(),
+                egui::Button::new("Nowa specyfikacja"),
+            )
+            .clicked()
+            || submit)
+            && !self.specs.title.trim().is_empty()
+        {
+            self.create_spec();
+        }
+        ui.add_space(8.0);
+        let files = self.spec_files();
+        if files.is_empty() {
+            ui.label(RichText::new("Brak specyfikacji w .kern/specs.").color(MUTED));
+            return;
+        }
+        if self
+            .specs
+            .selected
+            .as_ref()
+            .is_none_or(|selected| !files.contains(selected))
+        {
+            self.specs.selected = files.first().cloned();
+        }
+        let atlas = self.icon_atlas.as_ref();
+        let style = ui::TreeStyle { atlas, depth: 0 };
+        let mut pick = None;
+        for file in &files {
+            let selected = self.specs.selected.as_ref() == Some(file);
+            if style.file(ui, file, &name(file), selected, None).clicked() {
+                pick = Some(file.clone());
+            }
+        }
+        if let Some(file) = pick {
+            self.specs.selected = Some(file);
+        }
+        let Some(spec) = self.specs.selected.clone() else {
+            return;
+        };
+        let Some(text) = self.spec_text(&spec) else {
+            return;
+        };
+        let list = tasks(&text);
+        let idle = self.agent_job.is_none() && self.fix.is_none();
+        ui.add_space(8.0);
+        ui.horizontal(|ui| {
+            if ui.button("Edytuj").clicked() {
+                self.open_tab(&spec);
+            }
+            if ui
+                .add_enabled(idle, egui::Button::new("Zaplanuj"))
+                .on_hover_text("Agent czyta specyfikację i kod, a potem dopisuje listę zadań")
+                .clicked()
+            {
+                self.start_agent(
+                    format!("Zaplanuj: {}", name(&spec)),
+                    plan_prompt(&text),
+                    agent::Access::Read,
+                    agent::Purpose::Plan(spec.clone()),
+                    ctx,
+                );
+            }
+        });
+        let run = self
+            .workspace
+            .as_ref()
+            .and_then(|workspace| workspace.runs.get(self.task))
+            .map(|config| config.name.clone());
+        match &run {
+            Some(run) => {
+                ui.checkbox(&mut self.specs.verify, format!("Sprawdzaj przez „{run}”"))
+                    .on_hover_text("Po zadaniu Kern uruchamia konfigurację, a przy błędzie agent poprawia kod (do 3 prób)");
+            }
+            None => {
+                ui.label(
+                    RichText::new("Bez konfiguracji Run zadania nie są sprawdzane testami.")
+                        .color(MUTED)
+                        .size(11.5),
+                );
+            }
+        }
+        ui.add_space(6.0);
+        caption(
+            ui,
+            &format!(
+                "ZADANIA · {}/{}",
+                list.iter().filter(|task| task.done).count(),
+                list.len()
+            ),
+        );
+        if list.is_empty() {
+            ui.label(
+                RichText::new(
+                    "Brak zadań. Użyj „Zaplanuj” albo dopisz „- [ ] zadanie” w sekcji Zadania.",
+                )
+                .color(MUTED)
+                .size(12.0),
+            );
+        }
+        let running = self
+            .agent_turns
+            .last()
+            .and_then(|turn| match &turn.purpose {
+                agent::Purpose::Task(task) if self.agent_job.is_some() => Some(task.text.clone()),
+                _ => None,
+            });
+        let verifying = self
+            .fix
+            .as_ref()
+            .and_then(|fix| fix.task.as_ref())
+            .map(|task| task.text.clone());
+        let mut toggle = None;
+        let mut execute = None;
+        egui::ScrollArea::vertical()
+            .id_salt("spec-tasks")
+            .show(ui, |ui| {
+                for task in &list {
+                    ui.horizontal_top(|ui| {
+                        let mut done = task.done;
+                        if ui.checkbox(&mut done, "").changed() {
+                            toggle = Some((task.clone(), done));
+                        }
+                        let busy = running.as_deref() == Some(task.text.as_str())
+                            || verifying.as_deref() == Some(task.text.as_str());
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
+                            if busy {
+                                ui.spinner();
+                            } else if !task.done
+                                && ui
+                                    .add_enabled(idle, egui::Button::new("▶").small())
+                                    .on_hover_text("Wykonaj to zadanie (agent zmienia pliki)")
+                                    .clicked()
+                            {
+                                execute = Some(task.clone());
+                            }
+                            ui.with_layout(egui::Layout::left_to_right(egui::Align::Min), |ui| {
+                                let mut label = RichText::new(&task.text).size(12.5);
+                                if task.done {
+                                    label = label.color(MUTED).strikethrough();
+                                }
+                                ui.add(egui::Label::new(label).wrap());
+                            });
+                        });
+                    });
+                    ui.add_space(3.0);
+                }
+            });
+        if let Some((task, done)) = toggle {
+            let reference = TaskRef {
+                spec: spec.clone(),
+                line: task.line,
+                text: task.text,
+            };
+            self.mark_spec_task(&reference, done);
+        }
+        if let Some(task) = execute {
+            let reference = TaskRef {
+                spec: spec.clone(),
+                line: task.line,
+                text: task.text.clone(),
+            };
+            self.start_agent(
+                format!("Zadanie: {}", task.text),
+                task_prompt(&text, &task.text),
+                agent::Access::Edit,
+                agent::Purpose::Task(reference),
+                ctx,
+            );
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const SPEC: &str = "# Rabaty\n\n## Cel\n\nRabat w koszyku.\n\n## Zadania\n\n- [x] Model rabatu\n- [ ] Suma koszyka\n  - [ ] Wcięte zadanie\n- [?] nie zadanie\n\n## Notatki\n\nkoniec\n";
+
+    #[test]
+    fn checklist_items_are_tasks() {
+        let list = tasks(SPEC);
+        assert_eq!(list.len(), 3);
+        assert_eq!(
+            list[0],
+            Task {
+                line: 8,
+                done: true,
+                text: "Model rabatu".into()
+            }
+        );
+        assert!(!list[1].done && list[2].text == "Wcięte zadanie");
+    }
+
+    #[test]
+    fn marking_changes_only_that_line() {
+        let done = mark(SPEC, 9, true);
+        assert!(done.contains("- [x] Suma koszyka"));
+        assert!(done.contains("- [ ] Wcięte zadanie"));
+        let undone = mark(&done, 8, false);
+        assert!(undone.contains("- [ ] Model rabatu"));
+        assert_eq!(mark("- [X] A\n", 0, false), "- [ ] A\n");
+    }
+
+    #[test]
+    fn new_tasks_go_to_the_end_of_the_tasks_section() {
+        let result = add_tasks(SPEC, &["Testy rabatu".into()]);
+        assert!(result.contains("- [?] nie zadanie\n- [ ] Testy rabatu\n\n## Notatki"));
+        let empty = add_tasks(&template("Nowa"), &["Pierwsze".into()]);
+        assert!(empty.ends_with("## Zadania\n\n- [ ] Pierwsze\n"));
+        let missing = add_tasks("# Bez sekcji\n", &["A".into()]);
+        assert_eq!(missing, "# Bez sekcji\n\n## Zadania\n\n- [ ] A\n");
+    }
+
+    #[test]
+    fn spec_names_become_file_names() {
+        assert_eq!(file_name("Rabaty w koszyku!"), "rabaty-w-koszyku.md");
+        assert_eq!(file_name("  "), "specyfikacja.md");
+    }
+}

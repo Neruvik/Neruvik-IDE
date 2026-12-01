@@ -1,5 +1,6 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
+mod agent;
 mod chrome;
 mod elasticsearch;
 mod execution;
@@ -8,6 +9,7 @@ mod history;
 mod language;
 mod runs;
 mod search;
+mod specs;
 mod ui;
 mod welcome;
 mod workspace;
@@ -198,6 +200,7 @@ fn read_text(path: &Path) -> io::Result<(String, bool)> {
 enum Sidebar {
     Project,
     Git,
+    Specs,
     Plugins,
     Scratches,
     Elasticsearch,
@@ -283,6 +286,10 @@ struct App {
     elastic: elasticsearch::Panel,
     git: git::Panel,
     welcome: welcome::Screen,
+    fix: Option<agent::FixLoop>,
+    views: agent::Views,
+    specs: specs::Panel,
+    engine_label: String,
 }
 
 impl App {
@@ -349,6 +356,10 @@ impl App {
             elastic: elasticsearch::Panel::default(),
             git: git::Panel::default(),
             welcome: welcome::Screen::default(),
+            fix: None,
+            views: agent::Views::default(),
+            specs: specs::Panel::new(),
+            engine_label: String::new(),
         };
         if let Some(path) = initial {
             app.open_project(&path, ctx);
@@ -379,6 +390,9 @@ impl App {
         self.run_editor = None;
         self.elastic = elasticsearch::Panel::default();
         self.git = git::Panel::default();
+        self.fix = None;
+        self.views = agent::Views::default();
+        self.specs = specs::Panel::new();
     }
 
     fn close_project(&mut self) {
@@ -447,6 +461,8 @@ impl App {
             branch: None,
         };
         opened.refresh(ctx);
+        self.engine_label = agent::choose(&opened.settings.agent)
+            .map_or_else(|_| "Brak agenta".into(), |engine| engine.name().into());
         let environments = opened.settings.environment_names();
         self.environment = session
             .environment
@@ -818,10 +834,20 @@ impl App {
         let running = self.execution.active.is_some();
         self.execution.poll();
         self.git.wanted |= running && self.execution.active.is_none();
+        if let Some((stream, result)) = self.execution.finished.take() {
+            if stream == Stream::Output {
+                self.run_finished(&result, ctx);
+            }
+        }
+        let mut agent_done = false;
         if let Some(turn) = self.agent_turns.last_mut() {
             if let Some(result) = execution::poll_job(&mut self.agent_job, &mut turn.answer) {
                 turn.result = Some(result);
+                agent_done = true;
             }
+        }
+        if agent_done {
+            self.agent_finished(ctx);
         }
     }
 
@@ -1151,6 +1177,7 @@ impl eframe::App for App {
         self.project_search(ctx);
         self.run_editor_window(ctx);
         self.diff_window(ctx);
+        self.agent_windows(ctx);
         self.poll_git(ctx);
         chrome::resize_edges(ctx);
     }

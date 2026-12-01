@@ -145,6 +145,14 @@ impl App {
                                 if !workspace.runs.is_empty() {
                                     ui.separator();
                                 }
+                                if !workspace.runs.is_empty()
+                                    && ui
+                                        .selectable_label(false, "Uruchom i napraw (agent)")
+                                        .on_hover_text("Przy błędzie agent poprawia kod i Kern uruchamia ponownie, do 3 prób")
+                                        .clicked()
+                                {
+                                    action = Some(TopAction::RunAndFix);
+                                }
                                 if ui.selectable_label(false, "Edytuj konfiguracje…").clicked() {
                                     action = Some(TopAction::EditRuns);
                                 }
@@ -193,6 +201,7 @@ impl App {
                             self.persist_session();
                         }
                         Some(TopAction::EditRuns) => self.open_run_editor(),
+                        Some(TopAction::RunAndFix) => self.fix_current_run(true, ctx),
                         None => {}
                     }
                 });
@@ -317,6 +326,12 @@ impl App {
                                     "Git",
                                     sidebar(Sidebar::Git),
                                 ),
+                                (
+                                    RailAction::Side(Sidebar::Specs),
+                                    7,
+                                    "Zadania",
+                                    sidebar(Sidebar::Specs),
+                                ),
                             ],
                             &[(
                                 RailAction::Side(Sidebar::Elasticsearch),
@@ -420,6 +435,7 @@ impl App {
                 match self.sidebar {
                     Sidebar::Project => self.project_tree(ui, ctx),
                     Sidebar::Git => self.git_panel(ui, ctx),
+                    Sidebar::Specs => self.specs_panel(ui, ctx),
                     Sidebar::Plugins => self.plugin_panel(ui),
                     Sidebar::Scratches => self.scratch_panel(ui),
                     Sidebar::Elasticsearch => self.elastic_panel(ui, ctx),
@@ -503,13 +519,20 @@ impl App {
                 .elasticsearch
                 .contains_key(&self.environment),
         );
-        if ui
-            .button(format!("Narzędzia · Elasticsearch ({configured})"))
-            .clicked()
-        {
-            self.sidebar = Sidebar::Elasticsearch;
-            self.sidebar_open = true;
-        }
+        let mut map = false;
+        ui.horizontal(|ui| {
+            if ui
+                .button(format!("Narzędzia · Elasticsearch ({configured})"))
+                .clicked()
+            {
+                self.sidebar = Sidebar::Elasticsearch;
+                self.sidebar_open = true;
+            }
+            map = ui
+                .button("Mapa projektu")
+                .on_hover_text("Opis modułów projektu przygotowany przez agenta")
+                .clicked();
+        });
         let current = self.active.map(|index| self.tabs[index].relative.as_path());
         let open = egui::ScrollArea::vertical()
             .id_salt(workspace.root())
@@ -534,6 +557,9 @@ impl App {
         if close {
             self.close_project();
             return;
+        }
+        if map {
+            self.open_map();
         }
         if let Some(path) = open {
             self.open_tab(&path);
@@ -630,6 +656,7 @@ impl App {
             .collect();
         if self.workspace.is_some() && !query.is_empty() {
             results.push(SearchItem::SearchCode(self.query.trim().to_owned()));
+            results.push(SearchItem::SearchMeaning(self.query.trim().to_owned()));
         }
         let actions = [
             SearchItem::OpenProject,
@@ -638,6 +665,7 @@ impl App {
             SearchItem::Plugins,
             SearchItem::Refresh,
             SearchItem::Save,
+            SearchItem::ProjectMap,
             SearchItem::CloseProject,
         ];
         for action in actions {
@@ -746,6 +774,8 @@ impl App {
             }
             SearchItem::Save => self.save(),
             SearchItem::CloseProject => self.close_project(),
+            SearchItem::ProjectMap => self.open_map(),
+            SearchItem::SearchMeaning(query) => self.search_meaning(query, ctx),
             SearchItem::SearchCode(query) => self.open_project_search(ctx, Some(query)),
         }
     }
@@ -878,10 +908,23 @@ impl App {
                         .show(ui, |ui| {
                             if self.agent_activity {
                                 if self.agent_turns.is_empty() {
-                                    ui.label(RichText::new("Brak uruchomień Codex.").color(MUTED));
+                                    ui.label(RichText::new("Brak uruchomień agenta.").color(MUTED));
                                 }
                                 for turn in self.agent_turns.iter().rev() {
-                                    ui.label(RichText::new("Codex").strong());
+                                    ui.label(RichText::new(&turn.prompt).strong());
+                                    ui.label(
+                                        RichText::new(format!(
+                                            "{} · {}",
+                                            turn.engine,
+                                            if turn.access == agent::Access::Edit {
+                                                "zmienia pliki"
+                                            } else {
+                                                "tylko odczyt"
+                                            }
+                                        ))
+                                        .size(11.5)
+                                        .color(MUTED),
+                                    );
                                     ui.label(
                                         RichText::new(turn.result.as_deref().map_or(
                                             "W trakcie",
@@ -920,7 +963,7 @@ impl App {
                                             );
                                         });
                                     ui.add_space(15.0);
-                                    ui.label(RichText::new("Codex").strong());
+                                    ui.label(RichText::new(turn.engine).strong());
                                     ui.add_space(5.0);
                                     if !turn.answer.is_empty() {
                                         ui.add(
@@ -999,6 +1042,7 @@ impl App {
                                     if self.agent_job.is_some() {
                                         if ui.button("Przerwij").clicked() {
                                             self.agent_job = None;
+                                            self.fix = None;
                                             if let Some(turn) = self.agent_turns.last_mut() {
                                                 turn.result = Some("Przerwano.".into());
                                             }
@@ -1013,7 +1057,7 @@ impl App {
                                             .fill(ACCENT)
                                             .min_size(egui::vec2(30.0, 30.0)),
                                         )
-                                        .on_hover_text("Wyślij do Codex")
+                                        .on_hover_text("Wyślij do agenta")
                                         .clicked()
                                     {
                                         self.send_agent(ctx);
@@ -1025,7 +1069,7 @@ impl App {
                 ui.add_space(6.0);
                 ui.vertical_centered(|ui| {
                     ui.label(
-                        RichText::new("Codex · Tylko odczyt")
+                        RichText::new(format!("{} · rozmowa tylko do odczytu", self.engine_label))
                             .size(11.0)
                             .color(MUTED),
                     );
@@ -1063,9 +1107,9 @@ impl App {
     }
 
     fn send_agent(&mut self, ctx: &Context) {
-        let Some(workspace) = &self.workspace else {
+        if self.workspace.is_none() {
             return;
-        };
+        }
         let prompt = std::mem::take(&mut self.prompt);
         let attachment = self.attachment.take();
         let request = attachment.as_ref().map_or_else(
@@ -1080,16 +1124,18 @@ impl App {
                 )
             },
         );
-        if self.agent_turns.len() >= 40 {
-            self.agent_turns.remove(0);
-        }
-        self.agent_turns.push(AgentTurn {
+        let path = attachment.map(|item| item.path);
+        if self.start_agent(
             prompt,
-            attachment: attachment.map(|item| item.path),
-            answer: String::new(),
-            result: None,
-        });
-        self.agent_job = Some(workspace::ask(workspace.root(), request, ctx));
+            request,
+            agent::Access::Read,
+            agent::Purpose::Chat,
+            ctx,
+        ) {
+            if let Some(turn) = self.agent_turns.last_mut() {
+                turn.attachment = path;
+            }
+        }
     }
 
     fn result_panel(&mut self, ui: &mut Ui, ctx: &Context) {
@@ -1123,6 +1169,8 @@ impl App {
                 chrome::bottom_border(ui,header.response.rect,LINE);
                 Frame::new().inner_margin(egui::Margin::symmetric(12,6)).show(ui, |ui| {
                     if self.dock == Some(Dock::Process(Stream::Terminal)) { self.terminal_input(ui,ctx); }
+                    if self.dock == Some(Dock::Process(Stream::Output)) { self.fix_bar(ui,ctx); }
+                    if self.dock == Some(Dock::Problems) && self.problem_counts().0 > 0 && ui.add_enabled(self.agent_job.is_none(), egui::Button::new("Napraw błędy z agentem")).on_hover_text("Agent poprawia kod na podstawie błędów z serwerów językowych").clicked() { self.fix_problems(ctx); }
                     if self.dock == Some(Dock::Git) { self.history_view(ui,ctx); return; }
                     egui::ScrollArea::vertical().id_salt("dock-content").stick_to_bottom(matches!(self.dock,Some(Dock::Process(Stream::Terminal | Stream::Output)))).show(ui, |ui| {
                         match self.dock {
@@ -1241,7 +1289,9 @@ enum SearchItem {
     Refresh,
     Save,
     CloseProject,
+    ProjectMap,
     SearchCode(String),
+    SearchMeaning(String),
 }
 
 impl SearchItem {
@@ -1255,6 +1305,8 @@ impl SearchItem {
             Self::Refresh => "Odśwież pliki",
             Self::Save => "Zapisz aktywny plik",
             Self::CloseProject => "Zamknij projekt",
+            Self::ProjectMap => "Mapa projektu",
+            Self::SearchMeaning(_) => "Szukaj po znaczeniu",
             Self::SearchCode(_) => "Szukaj w kodzie",
         }
     }
@@ -1262,6 +1314,7 @@ impl SearchItem {
     fn label(&self) -> String {
         match self {
             Self::SearchCode(query) => format!("Szukaj w kodzie „{query}”"),
+            Self::SearchMeaning(query) => format!("Szukaj po znaczeniu „{query}” (agent)"),
             item => item.title().into(),
         }
     }
@@ -1274,13 +1327,15 @@ impl SearchItem {
             | Self::Plugins
             | Self::Refresh
             | Self::CloseProject
+            | Self::ProjectMap
+            | Self::SearchMeaning(_)
             | Self::SearchCode(_) => app.workspace.is_some(),
             Self::Save => app.active.is_some(),
         }
     }
 }
 
-fn editor_id(root: Option<&Path>, path: &Path) -> egui::Id {
+pub(super) fn editor_id(root: Option<&Path>, path: &Path) -> egui::Id {
     egui::Id::new(("document", root, path))
 }
 
@@ -1684,6 +1739,7 @@ impl App {
         let mut save = false;
         let mut revert = false;
         let mut attach = false;
+        let mut explain = false;
         let mut compare = false;
         let tab = &self.tabs[index];
         let changed = self.git.mark(&tab.relative).is_some_and(|mark| mark != 'U');
@@ -1712,7 +1768,16 @@ impl App {
                                     )
                                     .frame(false),
                                 )
-                                .on_hover_text("Dołącz zaznaczenie do zapytania Codex")
+                                .on_hover_text("Dołącz zaznaczenie do rozmowy z agentem")
+                                .clicked();
+                            explain = ui
+                                .add(
+                                    egui::Button::new(
+                                        RichText::new("Wyjaśnij").size(12.5).strong().color(MUTED),
+                                    )
+                                    .frame(false),
+                                )
+                                .on_hover_text("Agent wyjaśnia zaznaczenie (albo cały plik)")
                                 .clicked();
                             if changed {
                                 compare = chrome::icon_button(
@@ -1783,6 +1848,9 @@ impl App {
         }
         if attach {
             self.attach_editor(ui.ctx(), index);
+        }
+        if explain {
+            self.explain_selection(index, ui.ctx());
         }
         if compare {
             let path = self.tabs[index].relative.clone();
@@ -2392,6 +2460,7 @@ fn syntax_color(color: syntect::highlighting::Color) -> Color32 {
 
 enum TopAction {
     Run,
+    RunAndFix,
     Stop,
     Select(usize),
     Environment(String),

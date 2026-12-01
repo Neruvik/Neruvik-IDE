@@ -19,6 +19,7 @@ pub struct Settings {
     pub environments: BTreeMap<String, BTreeMap<String, String>>,
     pub run_configurations: Vec<RunConfig>,
     pub elasticsearch: BTreeMap<String, crate::elasticsearch::Config>,
+    pub agent: String,
 }
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
@@ -90,8 +91,7 @@ pub fn recent_path() -> Option<PathBuf> {
         .map(|dirs| dirs.config_dir().join("recent.json"))
 }
 
-pub fn tool(name: &str) -> Command {
-    let mut command = Command::new(name);
+fn search_dirs() -> Vec<PathBuf> {
     let mut dirs: Vec<_> =
         std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()).collect();
     for dir in ["/opt/homebrew/bin", "/usr/local/bin"] {
@@ -100,36 +100,59 @@ pub fn tool(name: &str) -> Command {
         }
     }
     if let Some(user) = directories::UserDirs::new() {
+        let home = user.home_dir();
         for dir in [
             ".cargo/bin",
             "go/bin",
             ".local/bin",
             ".local/share/kern/tools/bin",
             ".local/share/kern/tools/node_modules/.bin",
+            ".npm-global/bin",
+            ".claude/local",
+            "AppData/Roaming/npm",
         ] {
-            dirs.push(user.home_dir().join(dir));
+            dirs.push(home.join(dir));
+        }
+        // Apps started from a desktop launcher do not inherit the PATH that nvm sets up in the shell.
+        if let Ok(versions) = fs::read_dir(home.join(".nvm/versions/node")) {
+            let mut found: Vec<_> = versions
+                .flatten()
+                .map(|entry| entry.path().join("bin"))
+                .collect();
+            found.sort();
+            dirs.extend(found.into_iter().rev());
         }
     }
-    if let Ok(path) = std::env::join_paths(&dirs) {
-        // Resolve here too, since Windows can search the parent's PATH when spawning.
-        if Path::new(name).components().count() == 1 {
-            let extensions: &[&str] = if cfg!(windows) {
-                &["", ".exe", ".cmd"]
-            } else {
-                &[""]
-            };
-            if let Some(executable) = dirs
+    dirs
+}
+
+fn find_in(dirs: &[PathBuf], name: &str) -> Option<PathBuf> {
+    if Path::new(name).components().count() != 1 {
+        return None;
+    }
+    let extensions: &[&str] = if cfg!(windows) {
+        &["", ".exe", ".cmd"]
+    } else {
+        &[""]
+    };
+    dirs.iter()
+        .flat_map(|dir| {
+            extensions
                 .iter()
-                .flat_map(|dir| {
-                    extensions
-                        .iter()
-                        .map(move |ext| dir.join(format!("{name}{ext}")))
-                })
-                .find(|path| path.is_file())
-            {
-                command = Command::new(executable);
-            }
-        }
+                .map(move |ext| dir.join(format!("{name}{ext}")))
+        })
+        .find(|path| path.is_file())
+}
+
+pub fn locate(name: &str) -> Option<PathBuf> {
+    find_in(&search_dirs(), name)
+}
+
+pub fn tool(name: &str) -> Command {
+    let dirs = search_dirs();
+    // Resolve here too, since Windows can search the parent's PATH when spawning.
+    let mut command = Command::new(find_in(&dirs, name).unwrap_or_else(|| name.into()));
+    if let Ok(path) = std::env::join_paths(&dirs) {
         command.env("PATH", path);
     }
     hide_console(&mut command);
@@ -315,22 +338,7 @@ pub fn terminal(
     run_command(command, None, ctx)
 }
 
-pub fn ask(root: &Path, prompt: String, ctx: &egui::Context) -> Job {
-    let mut command = tool("codex");
-    command
-        .args([
-            "--ask-for-approval",
-            "never",
-            "exec",
-            "--ephemeral",
-            "--color",
-            "never",
-            "--sandbox",
-            "read-only",
-            "--skip-git-repo-check",
-            "-",
-        ])
-        .current_dir(root);
+pub fn ask(command: Command, prompt: String, ctx: &egui::Context) -> Job {
     run_command(command, Some(prompt), ctx)
 }
 
