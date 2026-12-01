@@ -36,6 +36,7 @@ const ACCENT: Color32 = Color32::from_rgb(189, 197, 255);
 const MUTED: Color32 = Color32::from_rgb(167, 173, 191);
 const AMBER: Color32 = Color32::from_rgb(235, 189, 139);
 const GREEN: Color32 = Color32::from_rgb(165, 214, 189);
+const ERROR: Color32 = Color32::from_rgb(224, 121, 116);
 const MAX_FILE: u64 = 512 * 1024;
 
 #[derive(Default)]

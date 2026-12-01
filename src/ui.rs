@@ -145,44 +145,86 @@ impl App {
     }
 
     pub(super) fn statusbar(&mut self, ctx: &Context) {
+        let mut action = None;
         egui::TopBottomPanel::bottom("status")
             .exact_height(31.0)
             .frame(panel(CHROME))
             .show(ctx, |ui| {
                 ui.horizontal_centered(|ui| {
+                    let atlas = self.icon_atlas.as_ref();
                     if let Some(workspace) = &self.workspace {
-                        let (icon, label) = workspace.branch.as_ref().map_or_else(
-                            || (8, name(workspace.root())),
-                            |branch| (2, branch.clone()),
+                        let (icon, label, hint) = workspace.branch.as_ref().map_or_else(
+                            || (8, name(workspace.root()), "Pokaż projekt"),
+                            |branch| (2, branch.clone(), "Otwórz Git"),
                         );
-                        paint_small_icon(ui, self.icon_atlas.as_ref(), icon);
-                        ui.label(RichText::new(label).size(12.0).color(MUTED));
+                        if status_item(ui, atlas, Some(icon), &label)
+                            .on_hover_text(hint)
+                            .clicked()
+                        {
+                            action = Some(if workspace.branch.is_some() {
+                                StatusAction::Git
+                            } else {
+                                StatusAction::Project
+                            });
+                        }
                         ui.separator();
                     }
-                    let problems = self.diagnostics.values().map(Vec::len).sum::<usize>();
-                    if ui.small_button(format!("Problemy {problems}")).clicked() {
-                        self.dock = Some(Dock::Problems);
+                    let (errors, warnings) = self.problem_counts();
+                    if problem_counts(ui, atlas, errors, warnings)
+                        .on_hover_text("Pokaż problemy")
+                        .clicked()
+                    {
+                        action = Some(StatusAction::Problems);
                     }
                     ui.label(RichText::new(&self.status).small().color(MUTED));
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        let platform = platform_name();
+                        if self.workspace.is_some() {
+                            if status_item(ui, atlas, None, platform)
+                                .on_hover_text("Ustawienia projektu (.kern/config.json)")
+                                .clicked()
+                            {
+                                action = Some(StatusAction::Settings);
+                            }
+                        } else {
+                            status_text(ui, platform);
+                        }
                         if let Some(tab) = self.active.map(|index| &self.tabs[index]) {
+                            ui.separator();
                             let position = language::position(&tab.text, tab.cursor);
-                            ui.small(if tab.crlf { "CRLF" } else { "LF" });
-                            ui.small("UTF-8");
-                            ui.small(format!("{}:{}", position.line + 1, position.character + 1));
-                            ui.small(language::server(&tab.relative).map_or_else(
-                                || {
-                                    tab.relative
-                                        .extension()
-                                        .and_then(|ext| ext.to_str())
-                                        .unwrap_or("Tekst")
-                                },
-                                |(lang, _)| lang,
-                            ));
+                            status_text(ui, &language_name(&tab.relative));
+                            status_text(ui, if tab.crlf { "CRLF" } else { "LF" });
+                            status_text(ui, "UTF-8");
+                            status_text(
+                                ui,
+                                &format!("{}:{}", position.line + 1, position.character + 1),
+                            );
                         }
                     });
                 });
             });
+        match action {
+            Some(StatusAction::Git) => self.open_git(ctx, false),
+            Some(StatusAction::Project) => {
+                self.sidebar = Sidebar::Project;
+                self.sidebar_open = true;
+            }
+            Some(StatusAction::Problems) => self.dock = Some(Dock::Problems),
+            Some(StatusAction::Settings) => self.open_tab(Path::new(".kern/config.json")),
+            None => {}
+        }
+    }
+
+    fn problem_counts(&self) -> (usize, usize) {
+        let mut counts = (0, 0);
+        for diagnostic in self.diagnostics.values().flatten() {
+            match diagnostic["severity"].as_u64() {
+                Some(1) | None => counts.0 += 1,
+                Some(2) => counts.1 += 1,
+                _ => {}
+            }
+        }
+        counts
     }
 
     pub(super) fn rail(&mut self, ctx: &Context) {
@@ -2147,6 +2189,147 @@ fn syntax_color(color: syntect::highlighting::Color) -> Color32 {
     }
 }
 
+enum StatusAction {
+    Git,
+    Project,
+    Problems,
+    Settings,
+}
+
+fn platform_name() -> &'static str {
+    if cfg!(target_os = "macos") {
+        "macOS"
+    } else if cfg!(windows) {
+        "Windows"
+    } else {
+        "Linux"
+    }
+}
+
+pub(super) fn language_name(path: &Path) -> String {
+    if name(path) == "Makefile" {
+        return "Makefile".into();
+    }
+    let extension = path
+        .extension()
+        .and_then(|ext| ext.to_str())
+        .unwrap_or_default()
+        .to_lowercase();
+    match extension.as_str() {
+        "php" => "PHP",
+        "rs" => "Rust",
+        "go" => "Go",
+        "py" => "Python",
+        "ts" | "mts" | "cts" => "TypeScript",
+        "tsx" => "TypeScript JSX",
+        "js" | "mjs" | "cjs" => "JavaScript",
+        "jsx" => "JavaScript JSX",
+        "vue" => "Vue",
+        "svelte" => "Svelte",
+        "html" | "htm" => "HTML",
+        "css" => "CSS",
+        "scss" => "SCSS",
+        "json" => "JSON",
+        "toml" => "TOML",
+        "yaml" | "yml" => "YAML",
+        "xml" => "XML",
+        "md" => "Markdown",
+        "sql" => "SQL",
+        "http" => "HTTP",
+        "es" => "Elasticsearch DSL",
+        "sh" | "bash" | "zsh" => "Shell",
+        "mk" => "Makefile",
+        "" | "txt" => "Tekst",
+        other => return other.to_uppercase(),
+    }
+    .into()
+}
+
+fn status_text(ui: &mut Ui, text: &str) {
+    ui.label(RichText::new(text).size(12.0).color(MUTED));
+}
+
+fn status_item(
+    ui: &mut Ui,
+    atlas: Option<&egui::TextureHandle>,
+    icon: Option<usize>,
+    label: &str,
+) -> egui::Response {
+    let font = FontId::proportional(12.0);
+    let galley = ui.painter().layout_no_wrap(label.to_owned(), font, MUTED);
+    let inset = if icon.is_some() { 22.0 } else { 6.0 };
+    let (rect, response) = ui.allocate_exact_size(
+        egui::vec2(galley.size().x + inset + 6.0, 22.0),
+        egui::Sense::click(),
+    );
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, label));
+    if response.hovered() {
+        ui.painter().rect_filled(rect, 5.0, chrome::HOVER);
+    }
+    if let Some(icon) = icon {
+        paint_icon(
+            ui,
+            atlas,
+            icon,
+            egui::pos2(rect.left() + 12.0, rect.center().y),
+            13.0,
+            MUTED,
+        );
+    }
+    let y = rect.center().y - galley.size().y / 2.0;
+    ui.painter()
+        .galley(egui::pos2(rect.left() + inset, y), galley, MUTED);
+    response
+}
+
+fn problem_counts(
+    ui: &mut Ui,
+    atlas: Option<&egui::TextureHandle>,
+    errors: usize,
+    warnings: usize,
+) -> egui::Response {
+    let error_color = if errors > 0 { ERROR } else { MUTED };
+    let warning_color = if warnings > 0 { AMBER } else { MUTED };
+    let font = FontId::proportional(12.0);
+    let errors = ui
+        .painter()
+        .layout_no_wrap(errors.to_string(), font.clone(), error_color);
+    let warnings = ui
+        .painter()
+        .layout_no_wrap(warnings.to_string(), font, warning_color);
+    let width = 6.0 + 16.0 + errors.size().x + 10.0 + 16.0 + warnings.size().x + 6.0;
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(width, 22.0), egui::Sense::click());
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, "Problemy"));
+    if response.hovered() {
+        ui.painter().rect_filled(rect, 5.0, chrome::HOVER);
+    }
+    let y = rect.center().y;
+    let mut x = rect.left() + 6.0;
+    paint_icon(ui, atlas, 6, egui::pos2(x + 6.5, y), 13.0, error_color);
+    x += 16.0;
+    let text_y = y - errors.size().y / 2.0;
+    let error_width = errors.size().x;
+    ui.painter()
+        .galley(egui::pos2(x, text_y), errors, error_color);
+    x += error_width + 10.0;
+    let top = egui::pos2(x + 6.5, y - 5.5);
+    let left = egui::pos2(x + 0.5, y + 5.0);
+    let right = egui::pos2(x + 12.5, y + 5.0);
+    let stroke = Stroke::new(1.3_f32, warning_color);
+    ui.painter()
+        .add(egui::Shape::closed_line(vec![top, right, left], stroke));
+    ui.painter().line_segment(
+        [egui::pos2(x + 6.5, y - 1.5), egui::pos2(x + 6.5, y + 1.5)],
+        stroke,
+    );
+    ui.painter()
+        .circle_filled(egui::pos2(x + 6.5, y + 3.3), 0.7, warning_color);
+    x += 16.0;
+    ui.painter()
+        .galley(egui::pos2(x, text_y), warnings, warning_color);
+    response
+}
+
 pub(super) fn paint_small_icon(ui: &mut Ui, atlas: Option<&egui::TextureHandle>, icon: usize) {
     let (rect, _) = ui.allocate_exact_size(egui::vec2(16.0, 16.0), egui::Sense::hover());
     paint_icon(ui, atlas, icon, rect.center(), 13.0, MUTED);
@@ -2285,5 +2468,43 @@ mod completion_tests {
         assert_eq!(app.tabs[0].text, "symbol11");
         assert!(app.completions.is_empty());
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn language_names_follow_the_mockup() {
+        for (path, expected) in [
+            ("src/Search.php", "PHP"),
+            ("src/main.rs", "Rust"),
+            ("web/App.tsx", "TypeScript JSX"),
+            ("queries/products.es", "Elasticsearch DSL"),
+            ("Makefile", "Makefile"),
+            ("notes", "Tekst"),
+            ("data.csv", "CSV"),
+        ] {
+            assert_eq!(language_name(Path::new(path)), expected, "{path}");
+        }
+    }
+
+    #[test]
+    fn problems_are_split_into_errors_and_warnings() {
+        let ctx = Context::default();
+        let mut editor = App::new(&ctx, None);
+        let uri = url::Url::parse("file:///tmp/a.php").unwrap();
+        editor.diagnostics.insert(
+            uri,
+            vec![
+                json!({"severity": 1}),
+                json!({}),
+                json!({"severity": 2}),
+                json!({"severity": 3}),
+                json!({"severity": 4}),
+            ],
+        );
+        assert_eq!(editor.problem_counts(), (2, 1));
     }
 }
