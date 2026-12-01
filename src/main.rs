@@ -3,6 +3,7 @@
 mod chrome;
 mod execution;
 mod language;
+mod runs;
 mod search;
 mod ui;
 mod workspace;
@@ -25,7 +26,7 @@ use std::{
 use syntect::{
     easy::HighlightLines, highlighting::ThemeSet, parsing::SyntaxSet, util::LinesWithEndings,
 };
-use workspace::{Job, JobEvent, Plugin, Session, Settings, Task};
+use workspace::{Job, JobEvent, Plugin, RunConfig, Session, Settings};
 
 const BASE: Color32 = Color32::from_rgb(23, 25, 34);
 const CHROME: Color32 = Color32::from_rgb(39, 43, 56);
@@ -126,7 +127,7 @@ struct Workspace {
     branch: Option<String>,
     settings: Settings,
     plugins: Vec<(&'static Plugin, PathBuf)>,
-    tasks: Vec<Task>,
+    runs: Vec<RunConfig>,
 }
 impl Workspace {
     fn root(&self) -> &Path {
@@ -268,6 +269,7 @@ struct App {
     confirm_close: bool,
     allow_close: bool,
     search: search::Panel,
+    run_editor: Option<runs::Editor>,
     shift_tap: Option<Instant>,
     shift_down: bool,
 }
@@ -330,6 +332,7 @@ impl App {
             confirm_close: false,
             allow_close: false,
             search: search::Panel::default(),
+            run_editor: None,
             shift_tap: None,
             shift_down: false,
         };
@@ -381,16 +384,17 @@ impl App {
         self.attachment = None;
         self.task = 0;
         self.search = search::Panel::default();
+        self.run_editor = None;
         self.dock = Some(Dock::Process(Stream::Terminal));
         self.status.clear();
         let root = project.root().to_path_buf();
         let plugins = workspace::plugins(&root);
-        let tasks = workspace::tasks(&root, &plugins, &settings);
+        let runs = runs::configurations(&root, &plugins, &settings);
         let mut opened = Workspace {
             project,
             settings,
             plugins,
-            tasks,
+            runs,
             files: Vec::new(),
             tree: Tree::default(),
             indexing: None,
@@ -406,7 +410,7 @@ impl App {
         self.task = session
             .run
             .as_ref()
-            .and_then(|label| opened.tasks.iter().position(|task| &task.label == label))
+            .and_then(|name| opened.runs.iter().position(|config| &config.name == name))
             .unwrap_or(0);
         self.workspace = Some(opened);
         for path in session.tabs {
@@ -440,9 +444,9 @@ impl App {
                 active: self.active.map(|index| self.tabs[index].relative.clone()),
                 environment: Some(self.environment.clone()),
                 run: workspace
-                    .tasks
+                    .runs
                     .get(self.task)
-                    .map(|task| task.label.clone()),
+                    .map(|config| config.name.clone()),
             };
             if let Err(error) =
                 workspace::write_json(&workspace.root().join(".kern/session.json"), &session)
@@ -464,17 +468,21 @@ impl App {
             return;
         }
         let variables = self.variables();
-        let Some(task) = self
-            .workspace
-            .as_ref()
-            .and_then(|workspace| workspace.tasks.get(self.task))
-        else {
+        let Some((root, config)) = self.workspace.as_ref().and_then(|workspace| {
+            Some((
+                workspace.root().to_path_buf(),
+                workspace.runs.get(self.task)?.clone(),
+            ))
+        }) else {
             return;
         };
-        let job = task.run(&variables, ctx);
-        let label = task.label.clone();
-        self.execution.start(Stream::Output, job, &label);
-        self.dock = Some(Dock::Process(Stream::Output));
+        match runs::launch(&root, &config, &variables, ctx) {
+            Ok(job) => {
+                self.execution.start(Stream::Output, job, &config.name);
+                self.dock = Some(Dock::Process(Stream::Output));
+            }
+            Err(error) => self.status = format!("{}: {error}", config.name),
+        }
     }
 
     fn load_tab(&mut self, path: &Path) -> bool {
@@ -1091,6 +1099,7 @@ impl eframe::App for App {
         self.workbench(ctx);
         self.dialogs(ctx);
         self.project_search(ctx);
+        self.run_editor_window(ctx);
     }
 }
 

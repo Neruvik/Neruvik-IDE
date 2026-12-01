@@ -116,29 +116,29 @@ impl App {
                         } else if chrome::run_button(
                             ui,
                             "Uruchom konfigurację (Shift+F10)",
-                            workspace.tasks.get(self.task).is_some(),
+                            workspace.runs.get(self.task).is_some(),
                         )
                         .clicked()
                         {
                             action = Some(TopAction::Run);
                         }
                         let selected = workspace
-                            .tasks
+                            .runs
                             .get(self.task)
-                            .map_or("Brak konfiguracji", |task| task.label.as_str());
+                            .map_or("Brak konfiguracji", |config| config.name.as_str());
                         egui::ComboBox::from_id_salt("run-configuration")
                             .width(150.0)
                             .selected_text(RichText::new(selected).size(12.5))
                             .show_ui(ui, |ui| {
-                                for (index, task) in workspace.tasks.iter().enumerate() {
+                                for (index, config) in workspace.runs.iter().enumerate() {
                                     if ui
-                                        .selectable_label(self.task == index, &task.label)
+                                        .selectable_label(self.task == index, &config.name)
                                         .clicked()
                                     {
                                         action = Some(TopAction::Select(index));
                                     }
                                 }
-                                if !workspace.tasks.is_empty() {
+                                if !workspace.runs.is_empty() {
                                     ui.separator();
                                 }
                                 if ui.selectable_label(false, "Edytuj konfiguracje…").clicked() {
@@ -188,9 +188,7 @@ impl App {
                             self.environment = name;
                             self.persist_session();
                         }
-                        Some(TopAction::EditRuns) => {
-                            self.open_tab(Path::new(".kern/config.json"));
-                        }
+                        Some(TopAction::EditRuns) => self.open_run_editor(),
                         None => {}
                     }
                 });
@@ -734,8 +732,8 @@ impl App {
             ) {
                 self.status = error.to_string();
             }
-            workspace.tasks =
-                workspace::tasks(workspace.root(), &workspace.plugins, &workspace.settings);
+            workspace.runs =
+                runs::configurations(workspace.root(), &workspace.plugins, &workspace.settings);
             self.task = 0;
         }
     }

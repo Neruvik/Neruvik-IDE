@@ -17,6 +17,18 @@ pub struct Settings {
     pub disabled_plugins: Vec<String>,
     pub language_servers: BTreeMap<String, Vec<String>>,
     pub environments: BTreeMap<String, BTreeMap<String, String>>,
+    pub run_configurations: Vec<RunConfig>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
+#[serde(default)]
+pub struct RunConfig {
+    pub name: String,
+    pub program: String,
+    pub args: String,
+    pub directory: String,
+    pub variables: String,
+    pub before: String,
 }
 
 impl Settings {
@@ -135,15 +147,6 @@ impl Task {
             directory: root.into(),
             args: args.iter().map(OsString::from).collect(),
         }
-    }
-
-    pub fn run(&self, variables: &BTreeMap<String, String>, ctx: &egui::Context) -> Job {
-        let mut command = tool(&self.args[0].to_string_lossy());
-        command
-            .args(&self.args[1..])
-            .current_dir(&self.directory)
-            .envs(variables);
-        run_command(command, None, ctx)
     }
 }
 
@@ -343,103 +346,128 @@ impl Drop for Job {
     }
 }
 
-fn run_command(mut command: Command, input: Option<String>, ctx: &egui::Context) -> Job {
+fn run_command(command: Command, input: Option<String>, ctx: &egui::Context) -> Job {
+    run_steps(vec![(None, command)], input, ctx)
+}
+
+pub fn run_steps(
+    steps: Vec<(Option<String>, Command)>,
+    input: Option<String>,
+    ctx: &egui::Context,
+) -> Job {
+    let (tx, events) = mpsc::sync_channel(64);
+    let (cancel, stopped) = mpsc::channel();
+    let ctx = ctx.clone();
+    std::thread::spawn(move || {
+        let mut status = String::new();
+        for (label, command) in steps {
+            if let Some(label) = label {
+                let _ = tx.send(JobEvent::Output(format!("› {label}\n")));
+            }
+            let finished = execute(command, input.clone(), &tx, &stopped, &ctx);
+            let succeeded = matches!(&finished, Ok((_, true)));
+            status = finished.map_or_else(|e| e.to_string(), |(status, _)| status);
+            if !succeeded {
+                break;
+            }
+        }
+        let _ = tx.send(JobEvent::Done(status));
+        ctx.request_repaint();
+    });
+    Job { events, cancel }
+}
+
+fn execute(
+    mut command: Command,
+    input: Option<String>,
+    tx: &mpsc::SyncSender<JobEvent>,
+    stopped: &Receiver<()>,
+    ctx: &egui::Context,
+) -> io::Result<(String, bool)> {
     #[cfg(unix)]
     {
         use std::os::unix::process::CommandExt;
         command.process_group(0);
     }
-
     command.env("NO_COLOR", "1");
-    let (tx, events) = mpsc::sync_channel(64);
-    let (cancel, stopped) = mpsc::channel();
-    let ctx = ctx.clone();
-    std::thread::spawn(move || {
-        let execute = || -> io::Result<String> {
-            let mut agent_stderr = input.is_some().then(tempfile::tempfile).transpose()?;
-            let stderr = if let Some(log) = &agent_stderr {
-                Stdio::from(log.try_clone()?)
-            } else {
-                Stdio::piped()
-            };
-            let mut child = command
-                .stdout(Stdio::piped())
-                .stderr(stderr)
-                .stdin(if input.is_some() {
-                    Stdio::piped()
-                } else {
-                    Stdio::null()
-                })
-                .spawn()?;
-            if let (Some(mut pipe), Some(input)) = (child.stdin.take(), input) {
-                std::thread::spawn(move || {
-                    let _ = pipe.write_all(input.as_bytes());
-                });
-            }
-            let streams = [
-                child
-                    .stdout
-                    .take()
-                    .map(|s| Box::new(s) as Box<dyn Read + Send>),
-                child
-                    .stderr
-                    .take()
-                    .map(|s| Box::new(s) as Box<dyn Read + Send>),
-            ];
-            let readers: Vec<_> = streams
-                .into_iter()
-                .flatten()
-                .map(|mut stream| {
-                    let tx = tx.clone();
-                    let ctx = ctx.clone();
-                    std::thread::spawn(move || {
-                        let mut buf = [0; 4096];
-                        while let Ok(count @ 1..) = stream.read(&mut buf) {
-                            if tx
-                                .send(JobEvent::Output(
-                                    String::from_utf8_lossy(&buf[..count]).into_owned(),
-                                ))
-                                .is_err()
-                            {
-                                break;
-                            }
-                            ctx.request_repaint();
-                        }
-                    })
-                })
-                .collect();
-            let status = loop {
-                if stopped
-                    .recv_timeout(std::time::Duration::from_millis(60))
-                    .is_ok()
-                {
-                    stop_process_tree(&mut child);
-                    return Ok("Przerwano".into());
+    let mut agent_stderr = input.is_some().then(tempfile::tempfile).transpose()?;
+    let stderr = if let Some(log) = &agent_stderr {
+        Stdio::from(log.try_clone()?)
+    } else {
+        Stdio::piped()
+    };
+    let mut child = command
+        .stdout(Stdio::piped())
+        .stderr(stderr)
+        .stdin(if input.is_some() {
+            Stdio::piped()
+        } else {
+            Stdio::null()
+        })
+        .spawn()?;
+    if let (Some(mut pipe), Some(input)) = (child.stdin.take(), input) {
+        std::thread::spawn(move || {
+            let _ = pipe.write_all(input.as_bytes());
+        });
+    }
+    let streams = [
+        child
+            .stdout
+            .take()
+            .map(|s| Box::new(s) as Box<dyn Read + Send>),
+        child
+            .stderr
+            .take()
+            .map(|s| Box::new(s) as Box<dyn Read + Send>),
+    ];
+    let readers: Vec<_> = streams
+        .into_iter()
+        .flatten()
+        .map(|mut stream| {
+            let tx = tx.clone();
+            let ctx = ctx.clone();
+            std::thread::spawn(move || {
+                let mut buf = [0; 4096];
+                while let Ok(count @ 1..) = stream.read(&mut buf) {
+                    if tx
+                        .send(JobEvent::Output(
+                            String::from_utf8_lossy(&buf[..count]).into_owned(),
+                        ))
+                        .is_err()
+                    {
+                        break;
+                    }
+                    ctx.request_repaint();
                 }
-                if let Some(status) = child.try_wait()? {
-                    break status;
-                }
-            };
-            for reader in readers {
-                let _ = reader.join();
-            }
-            if !status.success() {
-                if let Some(log) = &mut agent_stderr {
-                    log.rewind()?;
-                    let mut details = Vec::new();
-                    log.take(8000).read_to_end(&mut details)?;
-                    let _ = tx.send(JobEvent::Output(
-                        String::from_utf8_lossy(&details).into_owned(),
-                    ));
-                }
-            }
-            Ok(status.to_string())
-        };
-        let status = execute().unwrap_or_else(|e| e.to_string());
-        let _ = tx.send(JobEvent::Done(status));
-        ctx.request_repaint();
-    });
-    Job { events, cancel }
+            })
+        })
+        .collect();
+    let status = loop {
+        if stopped
+            .recv_timeout(std::time::Duration::from_millis(60))
+            .is_ok()
+        {
+            stop_process_tree(&mut child);
+            return Ok(("Przerwano".into(), false));
+        }
+        if let Some(status) = child.try_wait()? {
+            break status;
+        }
+    };
+    for reader in readers {
+        let _ = reader.join();
+    }
+    if !status.success() {
+        if let Some(log) = &mut agent_stderr {
+            log.rewind()?;
+            let mut details = Vec::new();
+            log.take(8000).read_to_end(&mut details)?;
+            let _ = tx.send(JobEvent::Output(
+                String::from_utf8_lossy(&details).into_owned(),
+            ));
+        }
+    }
+    Ok((status.to_string(), status.success()))
 }
 
 pub fn list(project: &Project) -> io::Result<Vec<PathBuf>> {
@@ -550,7 +578,13 @@ mod tests {
             let path = PathBuf::from(std::env::var_os(variable).expect(variable));
             let tasks = tasks(&path, &plugins(&path), &Settings::default());
             let task = tasks.iter().find(|task| task.label == name).expect(name);
-            let job = task.run(&BTreeMap::new(), &egui::Context::default());
+            let job = crate::runs::launch(
+                &path,
+                &crate::runs::from_task(&path, task),
+                &BTreeMap::new(),
+                &egui::Context::default(),
+            )
+            .unwrap();
             let mut output = String::new();
             loop {
                 match job
