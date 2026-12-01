@@ -114,11 +114,6 @@ fn file_badge(path: &Path) -> (&'static str, Color32) {
     }
 }
 
-fn file_label(path: &Path, label: &str) -> RichText {
-    let (badge, _) = file_badge(path);
-    RichText::new(format!("{badge}  {label}")).color(chrome::INK)
-}
-
 type Indexing = Receiver<io::Result<(Vec<PathBuf>, Tree, Option<String>)>>;
 
 struct Workspace {
@@ -163,7 +158,7 @@ struct Document {
     saved: String,
     changes: u64,
     cursor: usize,
-    highlight: Option<(u64, LayoutJob)>,
+    highlight: Option<ui::Highlight>,
 }
 
 impl Document {
@@ -215,6 +210,7 @@ struct App {
     palette: bool,
     palette_focus: bool,
     query: String,
+    search_index: usize,
     find_open: bool,
     find: String,
     scratch_dialog: bool,
@@ -235,6 +231,7 @@ struct App {
     queued: Option<Operation>,
     next_id: u64,
     completions: Vec<Value>,
+    completion_index: usize,
     usages: Vec<Location>,
     diagnostics: HashMap<url::Url, Vec<Value>>,
     hover: Option<String>,
@@ -270,6 +267,7 @@ impl App {
             palette: false,
             palette_focus: false,
             query: String::new(),
+            search_index: 0,
             find_open: false,
             find: String::new(),
             scratch_dialog: false,
@@ -290,6 +288,7 @@ impl App {
             queued: None,
             next_id: 1,
             completions: Vec::new(),
+            completion_index: 0,
             usages: Vec::new(),
             diagnostics: HashMap::new(),
             hover: None,
@@ -823,6 +822,7 @@ impl App {
         self.status.clear();
         match request.operation {
             Operation::Complete => {
+                self.completion_index = 0;
                 self.completions = result
                     .as_array()
                     .or_else(|| result["items"].as_array())
@@ -1043,6 +1043,7 @@ fn main() -> eframe::Result {
             visuals.selection.bg_fill = Color32::from_rgb(52, 61, 105);
             visuals.selection.stroke.color = ACCENT;
             cc.egui_ctx.set_visuals(visuals);
+            chrome::install_native_fonts(&cc.egui_ctx);
             Ok(Box::new(App::new(&cc.egui_ctx, initial)))
         }),
     )

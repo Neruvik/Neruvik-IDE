@@ -129,3 +129,46 @@ pub fn window_buttons(ui: &mut Ui, ctx: &Context) {
     }
     ui.add_space(13.0);
 }
+
+pub fn install_native_fonts(ctx: &Context) {
+    let mut fonts = egui::FontDefinitions::default();
+    let mut insert = |name: &str, path: &Path, family| {
+        if let Ok(bytes) = fs::read(path) {
+            fonts
+                .font_data
+                .insert(name.into(), egui::FontData::from_owned(bytes).into());
+            fonts
+                .families
+                .entry(family)
+                .or_default()
+                .insert(0, name.into());
+        }
+    };
+    if cfg!(target_os = "macos") {
+        insert(
+            "mac-interface",
+            Path::new("/System/Library/Fonts/SFNS.ttf"),
+            egui::FontFamily::Proportional,
+        );
+        insert(
+            "mac-code",
+            Path::new("/System/Library/Fonts/SFNSMono.ttf"),
+            egui::FontFamily::Monospace,
+        );
+    } else if cfg!(windows) {
+        if let Some(directory) = std::env::var_os("WINDIR") {
+            let folder = PathBuf::from(directory).join("Fonts");
+            insert(
+                "win-interface",
+                &folder.join("segoeui.ttf"),
+                egui::FontFamily::Proportional,
+            );
+            insert(
+                "win-code",
+                &folder.join("consola.ttf"),
+                egui::FontFamily::Monospace,
+            );
+        }
+    }
+    ctx.set_fonts(fonts);
+}

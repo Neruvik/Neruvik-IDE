@@ -11,9 +11,9 @@ Na macOS zainstaluj Rust i Xcode Command Line Tools. Otwórz IDE poleceniem `car
 ## Edytor i nawigacja
 
 - Otwórz katalog z menu projektu. Kern pamięta ostatnie projekty i odtwarza zakładki oraz aktywny plik osobno dla każdego z nich.
-- Otwórz plik z drzewa lub wyszukaj go przez Cmd/Ctrl+K albo Cmd/Ctrl+P. Cmd/Ctrl+F wyszukuje tekst w bieżącym pliku. Zapis to Cmd/Ctrl+S. Cofanie, ponawianie, zaznaczenie i schowek działają w edytorze.
+- Otwórz plik z drzewa lub palety Cmd/Ctrl+K albo Cmd/Ctrl+P. Paleta filtruje pliki i dostępne akcje oraz pozwala wybierać wyniki strzałkami i Enterem. Cmd/Ctrl+F wyszukuje tekst w bieżącym pliku. Zapis to Cmd/Ctrl+S. Cofanie, ponawianie, zaznaczenie i schowek działają w edytorze.
 - Kliknięcie nazwy klasy, funkcji lub metody wywołuje wyszukiwanie użyć przez LSP. Można je też otworzyć przez menu kontekstowe, Shift+F12, Cmd/Ctrl+klik albo podwójne kliknięcie. F12 prowadzi do definicji, a **Kod → Typ i dokumentacja** pokazuje opis symbolu.
-- Podpowiedzi pojawiają się podczas pisania. Opcja **Kod → Podpowiedzi** lub Ctrl+Spacja wywołuje je na żądanie. Tab wybiera pierwszy wynik. Panel **Problemy** pokazuje diagnostykę zwracaną przez dany serwer.
+- Podpowiedzi pojawiają się podczas pisania. Opcja **Kod → Podpowiedzi** lub Ctrl+Spacja wywołuje je na żądanie. Strzałki wybierają podpowiedź przy kursorze, a Tab lub Enter ją wstawiają. Panel **Problemy** pokazuje diagnostykę zwracaną przez dany serwer.
 - **Scratches → ＋** tworzy trwały plik o wybranym rozszerzeniu w `.kern/scratches/`. Scratchy można edytować i zapisywać jak pozostałe pliki.
 
 Kolorowanie działa lokalnie. Podpowiedzi i nawigacja po symbolach wymagają odpowiedniego serwera w PATH. Na macOS polecenie `sh scripts/install-language-tools.sh` instaluje serwery do prywatnego katalogu Kern oraz przez Rustup. Skrypt wymaga Node.js, npm, Go i Rustup, a zainstalowany Codex CLI udostępnia także aplikacji uruchamianej z Findera.
@@ -34,9 +34,9 @@ Wyniki są zależne od możliwości danego serwera. Przykładowo użycia symboli
 
 Kern zapisuje konfigurację projektu w `.kern/config.json`, stan kart w `.kern/session.json` i pliki scratch w `.kern/scratches/`. Wtyczkę można wyłączyć z panelu **Wtyczki**. Pole `language_servers` przyjmuje identyfikator języka (np. `php`) i tablicę z binarką oraz argumentami. Użycie tych poleceń wymaga włączenia ich w panelu **Wtyczki** po otwarciu projektu.
 
-Wtyczka Symfony wykrywa Composer i `bin/console`, udostępnia listę routingu i raport kontenera DI. Wtyczka Vercube wykrywa zależność `@vercube/core`, również w `apps/api` szablonu workspace, oraz udostępnia istniejące skrypty `dev`, `build` i `test`. Górny pasek uruchamia też wykryte zadania Cargo, Go, PHPUnit i Make. Wynik pojawia się na dole. Terminal przyjmuje pojedyncze polecenia w katalogu projektu. W widoku Git można odczytać status i diff.
+Wtyczka Symfony wykrywa Composer i `bin/console`, udostępnia listę routingu i raport kontenera DI. Wtyczka Vercube wykrywa zależność `@vercube/core`, również w `apps/api` szablonu workspace, oraz udostępnia istniejące skrypty `dev`, `build` i `test`. Górny pasek uruchamia też wykryte zadania Cargo, Go, PHPUnit i Make. Dolny panel rozdziela wynik zadania, terminal oraz Git. Terminal przyjmuje pojedyncze polecenia w katalogu projektu. Widok Git pokazuje status i diff, a pasek stanu pokazuje bieżącą gałąź, gdy jest dostępna.
 
-Panel **Agent** korzysta z zainstalowanego i zalogowanego Codex CLI. Po wybraniu **Wyślij do Codex** uruchamia jednorazowe zapytanie w katalogu projektu w trybie tylko do odczytu. Do promptu można jawnie dołączyć zaznaczenie z edytora. Gdy na macOS Node lub Codex jest zainstalowany przez nvm, uruchom Kern z tej samej sesji terminala, by odziedziczył jej PATH.
+Panel **Agent** korzysta z zainstalowanego i zalogowanego Codex CLI. Po wybraniu **Wyślij do Codex** uruchamia jednorazowe zapytanie w katalogu projektu w trybie tylko do odczytu. Przycisk **Do agenta** dołącza zaznaczenie z edytora i pokazuje jego zakres przed wysłaniem. Zakładki **Rozmowa** i **Aktywność** pokazują odpowiedzi oraz stan rzeczywistych uruchomień Codex. Gdy na macOS Node lub Codex jest zainstalowany przez nvm, uruchom Kern z tej samej sesji terminala, by odziedziczył jej PATH.
 
 Makieta Sites zawiera także przykładowe widoki PR/MR i klientów Elasticsearch, SQL i HTTP. Te narzędzia wykraczają poza zakres edytora opisany tutaj. Kern nie pokazuje ich jako nieaktywnych przycisków.
 

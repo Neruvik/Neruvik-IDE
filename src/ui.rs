@@ -255,8 +255,8 @@ impl App {
                     Sidebar::Project => self.project_tree(ui, ctx),
                     Sidebar::Search => {
                         caption(ui, "SZUKAJ PLIKÓW");
-                        if let Some(path) = self.file_search(ui) {
-                            self.open_tab(&path);
+                        if let Some(item) = self.file_search(ui, false) {
+                            self.perform_search(item, ctx);
                         }
                     }
                     Sidebar::Plugins => self.plugin_panel(ui),
@@ -428,49 +428,161 @@ impl App {
         }
     }
 
-    fn file_search(&mut self, ui: &mut Ui) -> Option<PathBuf> {
-        let input = ui.add(
-            egui::TextEdit::singleline(&mut self.query)
-                .hint_text("Nazwa pliku lub ścieżka")
-                .desired_width(f32::INFINITY),
-        );
+    fn file_search(&mut self, ui: &mut Ui, palette: bool) -> Option<SearchItem> {
+        let atlas = self.icon_atlas.as_ref();
+        let input = ui
+            .horizontal(|ui| {
+                paint_small_icon(ui, atlas, 1);
+                ui.add(
+                    egui::TextEdit::singleline(&mut self.query)
+                        .hint_text(if palette {
+                            "Szukaj pliku lub akcji…"
+                        } else {
+                            "Nazwa pliku lub ścieżka"
+                        })
+                        .frame(false)
+                        .desired_width(f32::INFINITY)
+                        .font(FontId::proportional(14.0)),
+                )
+            })
+            .inner;
         if std::mem::take(&mut self.palette_focus) {
             input.request_focus();
         }
-        let enter = input.lost_focus() && ui.input(|input| input.key_pressed(Key::Enter));
-        let query = self.query.to_lowercase();
-        let workspace = self.workspace.as_ref()?;
-        let mut matches: Vec<_> = workspace
-            .files
-            .iter()
-            .filter(|path| path.to_string_lossy().to_lowercase().contains(&query))
-            .collect();
-        matches.sort_by_cached_key(|path| {
+        if input.changed() {
+            self.search_index = 0;
+        }
+        let query = self.query.trim().to_lowercase();
+        let mut files: Vec<_> = self
+            .workspace
+            .as_ref()
+            .map(|workspace| {
+                workspace
+                    .files
+                    .iter()
+                    .filter(|path| path.to_string_lossy().to_lowercase().contains(&query))
+                    .collect()
+            })
+            .unwrap_or_default();
+        files.sort_by_cached_key(|path| {
             (
                 !name(path).to_lowercase().starts_with(&query),
                 path.components().count(),
             )
         });
-        if enter {
-            return matches.first().map(|path| (*path).clone());
+        let mut results: Vec<_> = files
+            .into_iter()
+            .take(100)
+            .map(|path| SearchItem::File(path.clone()))
+            .collect();
+        if palette {
+            let actions = [
+                SearchItem::OpenProject,
+                SearchItem::NewScratch,
+                SearchItem::Refresh,
+                SearchItem::Save,
+            ];
+            for action in actions {
+                if action.available(self) && action.title().to_lowercase().contains(&query) {
+                    results.push(action);
+                }
+            }
         }
+        let enabled = input.has_focus() || input.lost_focus();
+        let count = results.len();
+        self.search_index = self.search_index.min(count.saturating_sub(1));
+        let mut scroll = false;
+        if enabled && count > 0 {
+            scroll = ui.input_mut(|input| {
+                if input.consume_key(egui::Modifiers::NONE, Key::ArrowDown) {
+                    self.search_index = (self.search_index + 1) % count;
+                    true
+                } else if input.consume_key(egui::Modifiers::NONE, Key::ArrowUp) {
+                    self.search_index = (self.search_index + count - 1) % count;
+                    true
+                } else {
+                    false
+                }
+            });
+            if ui.input(|input| input.key_pressed(Key::Enter)) {
+                return results.into_iter().nth(self.search_index);
+            }
+        }
+        ui.separator();
+        let selected = self.search_index;
         let mut open = None;
         egui::ScrollArea::vertical()
+            .id_salt(if palette {
+                "palette-results"
+            } else {
+                "search-results"
+            })
             .max_height(380.0)
             .show(ui, |ui| {
-                if matches.is_empty() && workspace.indexing.is_none() {
-                    ui.label("Brak wyników");
-                }
-                for path in matches.into_iter().take(100) {
-                    if ui
-                        .selectable_label(false, file_label(path, &path.display().to_string()))
-                        .clicked()
+                if results.is_empty() {
+                    let message = if self
+                        .workspace
+                        .as_ref()
+                        .is_some_and(|workspace| workspace.indexing.is_some())
                     {
-                        open = Some(path.clone());
+                        "Indeksowanie plików…"
+                    } else if self.workspace.is_none() && !palette {
+                        "Otwórz projekt, aby wyszukać pliki."
+                    } else {
+                        "Brak wyników"
+                    };
+                    ui.label(RichText::new(message).color(MUTED));
+                }
+                let style = TreeStyle { atlas, depth: 0 };
+                for (index, item) in results.into_iter().enumerate() {
+                    let response = match &item {
+                        SearchItem::File(path) => {
+                            style.file(ui, path, &path.display().to_string(), selected == index)
+                        }
+                        action => style.row(ui, selected == index, action.title()).1,
+                    };
+                    if !matches!(&item, SearchItem::File(_)) {
+                        paint_icon(
+                            ui,
+                            atlas,
+                            9,
+                            egui::pos2(response.rect.left() + 17.0, response.rect.center().y),
+                            13.0,
+                            MUTED,
+                        );
+                        paint_clipped(
+                            ui,
+                            response.rect,
+                            34.0,
+                            item.title(),
+                            FontId::proportional(13.0),
+                            chrome::INK,
+                        );
+                    }
+                    if selected == index && scroll {
+                        response.scroll_to_me(Some(egui::Align::Center));
+                    }
+                    if response.clicked() {
+                        open = Some(item);
                     }
                 }
             });
         open
+    }
+
+    fn perform_search(&mut self, item: SearchItem, ctx: &Context) {
+        self.palette = false;
+        match item {
+            SearchItem::File(path) => self.open_tab(&path),
+            SearchItem::OpenProject => self.pick_project(ctx),
+            SearchItem::NewScratch => self.scratch_dialog = true,
+            SearchItem::Refresh => {
+                if let Some(workspace) = &mut self.workspace {
+                    workspace.refresh(ctx);
+                }
+            }
+            SearchItem::Save => self.save(),
+        }
     }
 
     fn plugin_panel(&mut self, ui: &mut Ui) {
@@ -969,6 +1081,34 @@ impl App {
     }
 }
 
+enum SearchItem {
+    File(PathBuf),
+    OpenProject,
+    NewScratch,
+    Refresh,
+    Save,
+}
+
+impl SearchItem {
+    fn title(&self) -> &'static str {
+        match self {
+            Self::File(_) => "Otwórz plik",
+            Self::OpenProject => "Otwórz projekt…",
+            Self::NewScratch => "Nowy scratch…",
+            Self::Refresh => "Odśwież pliki",
+            Self::Save => "Zapisz aktywny plik",
+        }
+    }
+
+    fn available(&self, app: &App) -> bool {
+        match self {
+            Self::File(_) | Self::OpenProject => true,
+            Self::NewScratch | Self::Refresh => app.workspace.is_some(),
+            Self::Save => app.active.is_some(),
+        }
+    }
+}
+
 fn editor_id(root: Option<&Path>, path: &Path) -> egui::Id {
     egui::Id::new(("document", root, path))
 }
@@ -1059,6 +1199,7 @@ impl App {
                     ctx.memory_mut(|mem| mem.request_focus(id));
                 }
                 let mut changed = false;
+                let mut caret = None;
                 let previous_cursor = tab.cursor;
                 let show_map = ui.available_width() > 425.0;
                 let minimap = show_map.then(|| {
@@ -1093,52 +1234,14 @@ impl App {
                                 let active_row = ui.painter().add(egui::Shape::Noop);
                                 ui.add_space(2.0);
                                 let mut layout = |ui: &Ui, text: &str, _: f32| {
-                                    if tab.highlight.as_ref().is_none_or(|(version, job)| {
-                                        *version != tab.changes || job.text != text
-                                    }) {
-                                        let mut job = LayoutJob {
-                                            first_row_min_height: row_height,
-                                            ..Default::default()
-                                        };
-                                        let mut highlighter = HighlightLines::new(syntax, theme);
-                                        for line in LinesWithEndings::from(text) {
-                                            if let Ok(parts) =
-                                                highlighter.highlight_line(line, syntax_set)
-                                            {
-                                                for (style, part) in parts {
-                                                    job.append(
-                                                        part,
-                                                        0.0,
-                                                        TextFormat {
-                                                            font_id: font.clone(),
-                                                            line_height: Some(row_height),
-                                                            color: syntax_color(style.foreground),
-                                                            ..Default::default()
-                                                        },
-                                                    );
-                                                }
-                                            } else {
-                                                job.append(
-                                                    line,
-                                                    0.0,
-                                                    TextFormat {
-                                                        font_id: font.clone(),
-                                                        color: MUTED,
-                                                        ..Default::default()
-                                                    },
-                                                );
-                                            }
-                                        }
-                                        tab.highlight = Some((tab.changes, job));
+                                    let highlight =
+                                        tab.highlight.get_or_insert_with(Highlight::default);
+                                    if highlight.job.text != text {
+                                        highlight.update(
+                                            text, syntax, syntax_set, theme, &font, row_height,
+                                        );
                                     }
-                                    ui.fonts(|fonts| {
-                                        fonts.layout_job(
-                                            tab.highlight
-                                                .as_ref()
-                                                .map(|(_, job)| job.clone())
-                                                .unwrap_or_default(),
-                                        )
-                                    })
+                                    ui.fonts(|fonts| fonts.layout_job(highlight.job.clone()))
                                 };
                                 let output = egui::TextEdit::multiline(&mut tab.text)
                                     .id(id)
@@ -1198,6 +1301,13 @@ impl App {
                                 }
                                 if let Some(cursor) = output.cursor_range {
                                     tab.cursor = cursor.primary.ccursor.index;
+                                    let scene = output
+                                        .galley
+                                        .pos_from_cursor(&cursor.primary)
+                                        .translate(output.galley_pos.to_vec2());
+                                    if viewport.intersects(scene.expand(1.0)) {
+                                        caret = Some(scene.left_bottom());
+                                    }
                                 }
                                 changed = output.response.changed();
                                 if !changed
@@ -1232,7 +1342,9 @@ impl App {
                     if let Some(line) = minimap_view(
                         ui,
                         rect,
-                        &tab.text,
+                        tab.highlight
+                            .as_ref()
+                            .map_or(&[], |highlight| highlight.rows.as_slice()),
                         line_count,
                         language::position(&tab.text, tab.cursor).line,
                     ) {
@@ -1258,7 +1370,9 @@ impl App {
                 if let Some(operation) = request {
                     self.request(operation, ctx, false);
                 }
-                self.language_popup(ctx);
+                if let Some(caret) = caret {
+                    self.language_popup(ctx, caret);
+                }
             });
     }
 
@@ -1485,7 +1599,7 @@ impl App {
         request
     }
 
-    fn language_popup(&mut self, ctx: &Context) {
+    fn language_popup(&mut self, ctx: &Context, caret: egui::Pos2) {
         if self.completions.is_empty() && self.hover.is_none() {
             return;
         }
@@ -1498,9 +1612,10 @@ impl App {
         })
         .open(&mut visible)
         .id(egui::Id::new("language-popup"))
-        .anchor(egui::Align2::CENTER_CENTER, egui::vec2(40.0, 40.0))
+        .fixed_pos(caret + egui::vec2(0.0, 4.0))
+        .constrain(true)
         .collapsible(false)
-        .default_width(420.0)
+        .default_width(370.0)
         .show(ctx, |ui| {
             egui::ScrollArea::vertical()
                 .max_height(240.0)
@@ -1512,7 +1627,10 @@ impl App {
                         let label = suggestion["label"].as_str().unwrap_or_default();
                         let detail = suggestion["detail"].as_str().unwrap_or_default();
                         if ui
-                            .selectable_label(index == 0, format!("{label}  {detail}"))
+                            .selectable_label(
+                                index == self.completion_index,
+                                format!("{label}  {detail}"),
+                            )
                             .clicked()
                         {
                             choose = Some(index);
@@ -1533,25 +1651,21 @@ impl App {
             let mut visible = true;
             egui::Window::new("Szukaj wszędzie")
                 .open(&mut visible)
-                .anchor(egui::Align2::CENTER_TOP, [0.0, 69.0])
+                .anchor(egui::Align2::CENTER_TOP, [0.0, 98.0])
                 .default_width(550.0)
                 .collapsible(false)
+                .resizable(false)
+                .frame(
+                    Frame::new()
+                        .fill(chrome::PANEL)
+                        .corner_radius(12.0)
+                        .stroke(Stroke::new(1.0_f32, LINE))
+                        .inner_margin(10.0),
+                )
                 .show(ctx, |ui| {
-                    if let Some(path) = self.file_search(ui) {
-                        self.open_tab(&path);
-                        self.palette = false;
+                    if let Some(item) = self.file_search(ui, true) {
+                        self.perform_search(item, ctx);
                     }
-                    ui.separator();
-                    ui.horizontal(|ui| {
-                        if ui.button("Otwórz projekt").clicked() {
-                            self.palette = false;
-                            self.pick_project(ctx);
-                        }
-                        if self.workspace.is_some() && ui.button("Nowy scratch").clicked() {
-                            self.palette = false;
-                            self.scratch_dialog = true;
-                        }
-                    });
                 });
             self.palette &= visible;
         }
@@ -1638,10 +1752,27 @@ impl App {
                 _ => {}
             }
         }
-        if !self.completions.is_empty()
-            && ctx.input_mut(|input| input.consume_key(egui::Modifiers::NONE, Key::Tab))
-        {
-            self.insert_completion(0);
+        let editor_focused = self.active.is_some_and(|index| {
+            let id = editor_id(
+                self.workspace.as_ref().map(Workspace::root),
+                &self.tabs[index].relative,
+            );
+            ctx.memory(|memory| memory.has_focus(id))
+        });
+        if editor_focused && !self.completions.is_empty() {
+            if ctx.input_mut(|input| input.consume_key(egui::Modifiers::NONE, Key::ArrowDown)) {
+                self.completion_index = (self.completion_index + 1) % self.completions.len();
+            }
+            if ctx.input_mut(|input| input.consume_key(egui::Modifiers::NONE, Key::ArrowUp)) {
+                self.completion_index =
+                    (self.completion_index + self.completions.len() - 1) % self.completions.len();
+            }
+            if ctx.input_mut(|input| {
+                input.consume_key(egui::Modifiers::NONE, Key::Tab)
+                    || input.consume_key(egui::Modifiers::NONE, Key::Enter)
+            }) {
+                self.insert_completion(self.completion_index);
+            }
         }
     }
 }
@@ -1665,39 +1796,106 @@ fn looks_like_symbol(text: &str, cursor: usize) -> bool {
             .is_some_and(char::is_uppercase)
 }
 
+#[derive(Default)]
+pub(super) struct Highlight {
+    job: LayoutJob,
+    rows: Vec<Vec<MapRun>>,
+}
+
+struct MapRun {
+    start: usize,
+    end: usize,
+    color: Color32,
+}
+
+impl Highlight {
+    fn update(
+        &mut self,
+        text: &str,
+        syntax: &syntect::parsing::SyntaxReference,
+        syntax_set: &SyntaxSet,
+        theme: &syntect::highlighting::Theme,
+        font: &FontId,
+        row_height: f32,
+    ) {
+        self.job = LayoutJob {
+            first_row_min_height: row_height,
+            ..Default::default()
+        };
+        self.rows.clear();
+        let mut highlighter = HighlightLines::new(syntax, theme);
+        for line in LinesWithEndings::from(text) {
+            let mut row = Vec::new();
+            let parts = highlighter.highlight_line(line, syntax_set);
+            let mut column = 0;
+            let mut add_part = |part: &str, color| {
+                self.job.append(
+                    part,
+                    0.0,
+                    TextFormat {
+                        font_id: font.clone(),
+                        line_height: Some(row_height),
+                        color,
+                        ..Default::default()
+                    },
+                );
+                if column < 112 && !part.trim().is_empty() {
+                    let lead = part
+                        .chars()
+                        .take_while(|character| character.is_whitespace())
+                        .count();
+                    let end = column + part.trim_end().chars().count();
+                    row.push(MapRun {
+                        start: column + lead,
+                        end,
+                        color,
+                    });
+                }
+                column += part.chars().count();
+            };
+            if let Ok(parts) = parts {
+                for (style, part) in parts {
+                    add_part(part, syntax_color(style.foreground));
+                }
+            } else {
+                add_part(line, MUTED);
+            }
+            self.rows.push(row);
+        }
+    }
+}
+
 fn minimap_view(
     ui: &mut Ui,
     rect: egui::Rect,
-    text: &str,
+    rows: &[Vec<MapRun>],
     lines: usize,
     active: usize,
 ) -> Option<usize> {
     let painter = ui.painter().with_clip_rect(rect);
     let response = ui.interact(rect, ui.id().with("minimap"), egui::Sense::click());
     painter.rect_filled(rect, 0.0, BASE);
-    painter.vline(rect.left(), rect.y_range(), Stroke::new(1.0_f32, LINE));
-    let spacing = ((rect.height() - 20.0) / lines as f32).clamp(0.1, 3.0);
+    painter.vline(
+        rect.left(),
+        rect.y_range(),
+        Stroke::new(1.0_f32, chrome::SOFT_LINE),
+    );
+    let spacing = ((rect.height() - 20.0).max(1.0) / lines.max(1) as f32).min(3.0);
     let stride = ((1.0 / spacing).ceil() as usize).max(1);
     let top = rect.top() + 10.0;
-    for (line, content) in text.lines().enumerate().step_by(stride) {
+    for (line, runs) in rows.iter().enumerate().step_by(stride) {
         let y = top + line as f32 * spacing;
-        if y >= rect.bottom() {
-            break;
-        }
-        let indent = (content.len() - content.trim_start().len()).min(30) as f32 * 0.5;
-        let width = (content.trim().len() as f32 * 0.55).min(48.0 - indent);
-        if width > 0.0 {
-            let color = match content.trim_start().chars().next() {
-                Some('/' | '#') => MUTED,
-                Some('p' | 'f' | 'c') => AMBER,
-                _ => ACCENT,
-            };
-            let x = rect.left() + 6.0 + indent;
-            painter.hline(
-                x..=x + width,
-                y,
-                Stroke::new(1.0_f32, color.gamma_multiply(0.47)),
-            );
+        let x = rect.left() + 6.0;
+        for run in runs {
+            let start = x + run.start as f32 * 0.46;
+            let end = (x + run.end as f32 * 0.46).min(rect.right() - 5.0);
+            if end > start {
+                painter.hline(
+                    start..=end,
+                    y,
+                    Stroke::new(1.0_f32, run.color.gamma_multiply(0.52)),
+                );
+            }
         }
     }
     let y = top + active as f32 * spacing;
@@ -1707,10 +1905,9 @@ fn minimap_view(
         Stroke::new(1.0_f32, ACCENT),
     );
     response
-        .clicked()
-        .then(|| response.interact_pointer_pos())
-        .flatten()
-        .map(|pos| (((pos.y - top) / spacing).max(0.0) as usize).min(lines - 1))
+        .interact_pointer_pos()
+        .filter(|_| response.clicked())
+        .map(|pos| (((pos.y - top) / spacing).max(0.0) as usize).min(lines.saturating_sub(1)))
 }
 
 pub(super) fn paint_icon(
@@ -1784,7 +1981,8 @@ fn paint_small_icon(ui: &mut Ui, atlas: Option<&egui::TextureHandle>, icon: usiz
 }
 
 fn paint_clipped(ui: &Ui, rect: egui::Rect, inset: f32, text: &str, font: FontId, color: Color32) {
-    let clip = rect.shrink2(egui::vec2(4.0, 0.0)).intersect(ui.clip_rect());
+    let clip = egui::Rect::from_min_max(rect.min, rect.max - egui::vec2(4.0, 0.0))
+        .intersect(ui.clip_rect());
     ui.painter().with_clip_rect(clip).text(
         egui::pos2(rect.left() + inset, rect.center().y),
         egui::Align2::LEFT_CENTER,
