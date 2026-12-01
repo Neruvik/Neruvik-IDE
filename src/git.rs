@@ -564,6 +564,19 @@ impl App {
         if (clicked || submit) && can_commit && !message.is_empty() {
             action = Some(Action::Commit(message));
         }
+        ui.add_space(4.0);
+        if ui
+            .add(
+                egui::Button::new("Odłóż otwarte pliki…")
+                    .min_size(egui::vec2(ui.available_width(), 26.0)),
+            )
+            .on_hover_text(
+                "Półki: zapisz karty z niezapisanymi zmianami na później (⌘/Ctrl+Shift+S)",
+            )
+            .clicked()
+        {
+            self.open_shelves();
+        }
         if busy {
             ui.spinner();
         }

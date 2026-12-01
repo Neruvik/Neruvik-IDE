@@ -109,6 +109,9 @@ impl App {
                         let Some(workspace) = &self.workspace else {
                             return;
                         };
+                        if chrome::shelf_button(ui, "Półki (⌘/Ctrl+Shift+S)").clicked() {
+                            action = Some(TopAction::Shelves);
+                        }
                         if chrome::settings_button(ui, "Edytuj konfiguracje uruchamiania").clicked()
                         {
                             action = Some(TopAction::EditRuns);
@@ -201,6 +204,7 @@ impl App {
                             self.persist_session();
                         }
                         Some(TopAction::EditRuns) => self.open_run_editor(),
+                        Some(TopAction::Shelves) => self.open_shelves(),
                         Some(TopAction::RunAndFix) => self.fix_current_run(true, ctx),
                         None => {}
                     }
@@ -659,6 +663,8 @@ impl App {
             SearchItem::Save,
             SearchItem::ProjectMap,
             SearchItem::CloseProject,
+            SearchItem::Shelves,
+            SearchItem::Settings,
         ];
         for action in actions {
             if action.available(self) && action.title().to_lowercase().contains(&query) {
@@ -767,6 +773,8 @@ impl App {
             SearchItem::Save => self.save(),
             SearchItem::CloseProject => self.close_project(),
             SearchItem::ProjectMap => self.open_map(),
+            SearchItem::Shelves => self.open_shelves(),
+            SearchItem::Settings => self.open_preferences(preferences::Page::Editor),
             SearchItem::SearchMeaning(query) => self.search_meaning(query, ctx),
             SearchItem::SearchCode(query) => self.open_project_search(ctx, Some(query)),
         }
@@ -1370,6 +1378,8 @@ enum SearchItem {
     Save,
     CloseProject,
     ProjectMap,
+    Shelves,
+    Settings,
     SearchCode(String),
     SearchMeaning(String),
 }
@@ -1386,6 +1396,8 @@ impl SearchItem {
             Self::Save => "Zapisz aktywny plik",
             Self::CloseProject => "Zamknij projekt",
             Self::ProjectMap => "Mapa projektu",
+            Self::Shelves => "Półki: odłóż lub przywróć otwarte pliki",
+            Self::Settings => "Ustawienia",
             Self::SearchMeaning(_) => "Szukaj po znaczeniu",
             Self::SearchCode(_) => "Szukaj w kodzie",
         }
@@ -1401,13 +1413,14 @@ impl SearchItem {
 
     fn available(&self, app: &App) -> bool {
         match self {
-            Self::File(_) | Self::OpenProject => true,
+            Self::File(_) | Self::OpenProject | Self::Settings => true,
             Self::NewScratch
             | Self::Scratches
             | Self::Plugins
             | Self::Refresh
             | Self::CloseProject
             | Self::ProjectMap
+            | Self::Shelves
             | Self::SearchMeaning(_)
             | Self::SearchCode(_) => app.workspace.is_some(),
             Self::Save => app.active.is_some(),
@@ -2157,6 +2170,7 @@ impl App {
             (egui::Modifiers::COMMAND, Key::S),
             (egui::Modifiers::COMMAND, Key::Enter),
             (egui::Modifiers::COMMAND | egui::Modifiers::SHIFT, Key::F),
+            (egui::Modifiers::COMMAND | egui::Modifiers::SHIFT, Key::S),
             (egui::Modifiers::COMMAND, Key::F),
             (egui::Modifiers::CTRL, Key::Space),
             (egui::Modifiers::SHIFT, Key::F10),
@@ -2172,6 +2186,7 @@ impl App {
                     self.palette = !self.palette;
                     self.palette_focus = self.palette;
                 }
+                Key::S if modifiers.shift => self.open_shelves(),
                 Key::S => self.save(),
                 Key::Comma => self.open_preferences(preferences::Page::Editor),
                 Key::J => {
@@ -2601,6 +2616,7 @@ fn syntax_color(color: syntect::highlighting::Color) -> Color32 {
 }
 
 enum TopAction {
+    Shelves,
     Run,
     RunAndFix,
     Stop,

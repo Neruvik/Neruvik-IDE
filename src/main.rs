@@ -11,6 +11,7 @@ mod make;
 mod preferences;
 mod runs;
 mod search;
+mod shelves;
 mod specs;
 mod ui;
 mod welcome;
@@ -269,6 +270,9 @@ struct App {
     preferences_path: Option<PathBuf>,
     preferences_open: bool,
     preferences_page: preferences::Page,
+    shelves_open: bool,
+    shelves: Vec<shelves::Stored>,
+    shelf_name: String,
     status: String,
     clients: HashMap<String, Client>,
     failed_servers: HashSet<String>,
@@ -348,6 +352,9 @@ impl App {
             preferences_path,
             preferences_open: false,
             preferences_page: preferences::Page::default(),
+            shelves_open: false,
+            shelves: Vec::new(),
+            shelf_name: String::new(),
             status: String::new(),
             clients: HashMap::new(),
             failed_servers: HashSet::new(),
@@ -1223,6 +1230,7 @@ impl eframe::App for App {
         self.project_search(ctx);
         self.run_editor_window(ctx);
         self.preferences_window(ctx);
+        self.shelves_window(ctx);
         self.diff_window(ctx);
         self.agent_windows(ctx);
         self.poll_git(ctx);

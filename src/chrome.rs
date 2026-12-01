@@ -268,6 +268,38 @@ pub fn stop_button(ui: &mut Ui, label: &str) -> egui::Response {
     response
 }
 
+pub fn shelf_button(ui: &mut Ui, label: &str) -> egui::Response {
+    let response = toolbar_button(ui, label, true);
+    let c = response.rect.center();
+    let stroke = Stroke::new(1.4_f32, MUTED);
+    let painter = ui.painter();
+    painter.line_segment(
+        [c + egui::vec2(-7.0, 5.0), c + egui::vec2(7.0, 5.0)],
+        stroke,
+    );
+    painter.line_segment(
+        [c + egui::vec2(-7.0, 5.0), c + egui::vec2(-7.0, -1.0)],
+        stroke,
+    );
+    painter.line_segment(
+        [c + egui::vec2(7.0, 5.0), c + egui::vec2(7.0, -1.0)],
+        stroke,
+    );
+    painter.rect_stroke(
+        egui::Rect::from_center_size(c + egui::vec2(-2.0, -1.0), egui::vec2(5.0, 6.0)),
+        1.0,
+        stroke,
+        egui::StrokeKind::Inside,
+    );
+    painter.rect_stroke(
+        egui::Rect::from_center_size(c + egui::vec2(3.5, 0.0), egui::vec2(4.0, 4.0)),
+        1.0,
+        stroke,
+        egui::StrokeKind::Inside,
+    );
+    response
+}
+
 pub fn settings_button(ui: &mut Ui, label: &str) -> egui::Response {
     let response = toolbar_button(ui, label, true);
     let c = response.rect.center();

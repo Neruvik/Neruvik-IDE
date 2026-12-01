@@ -1,0 +1,493 @@
+use super::*;
+use serde::{Deserialize, Serialize};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+const DIR: &str = ".kern/shelves";
+
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
+#[serde(default)]
+pub struct Shelf {
+    pub name: String,
+    pub created: u64,
+    pub active: Option<PathBuf>,
+    pub files: Vec<Entry>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
+#[serde(default)]
+pub struct Entry {
+    pub path: PathBuf,
+    pub text: String,
+    pub base: String,
+    pub cursor: usize,
+}
+
+pub struct Stored {
+    pub file: PathBuf,
+    pub shelf: Shelf,
+}
+
+#[derive(Debug, PartialEq)]
+pub enum Restore {
+    Open {
+        path: PathBuf,
+        text: Option<String>,
+        cursor: usize,
+    },
+    Conflict {
+        path: PathBuf,
+        copy: PathBuf,
+        cursor: usize,
+    },
+}
+
+pub fn now() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |time| time.as_secs())
+}
+
+pub fn list(root: &Path) -> Vec<Stored> {
+    let mut shelves: Vec<Stored> = fs::read_dir(root.join(DIR))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|entry| entry.path())
+        .filter(|path| path.extension().is_some_and(|ext| ext == "json"))
+        .filter_map(|file| {
+            let shelf = workspace::read_json(&file).ok()?;
+            Some(Stored { file, shelf })
+        })
+        .collect();
+    shelves.sort_by_key(|stored| std::cmp::Reverse(stored.shelf.created));
+    shelves
+}
+
+fn slug(name: &str) -> String {
+    let slug: String = name
+        .chars()
+        .map(|c| {
+            if c.is_alphanumeric() {
+                c.to_ascii_lowercase()
+            } else {
+                '-'
+            }
+        })
+        .collect();
+    let slug = slug.trim_matches('-');
+    if slug.is_empty() {
+        "polka".into()
+    } else {
+        slug.chars().take(40).collect()
+    }
+}
+
+pub fn save(root: &Path, shelf: &Shelf) -> io::Result<PathBuf> {
+    let dir = root.join(DIR);
+    fs::create_dir_all(&dir)?;
+    let stem = format!("{}-{}", shelf.created, slug(&shelf.name));
+    let mut file = dir.join(format!("{stem}.json"));
+    let mut index = 2;
+    while file.exists() {
+        file = dir.join(format!("{stem}-{index}.json"));
+        index += 1;
+    }
+    workspace::write_json(&file, shelf)?;
+    Ok(file)
+}
+
+pub fn delete(stored: &Stored) -> io::Result<()> {
+    fs::remove_file(&stored.file)?;
+    let copies = stored.file.with_extension("");
+    if copies.is_dir() {
+        fs::remove_dir_all(copies)?;
+    }
+    Ok(())
+}
+
+pub fn plan(
+    root: &Path,
+    stored: &Stored,
+    open: impl Fn(&Path) -> Option<String>,
+) -> io::Result<Vec<Restore>> {
+    let mut steps = Vec::new();
+    for entry in &stored.shelf.files {
+        if entry.path.is_absolute()
+            || entry
+                .path
+                .components()
+                .any(|part| matches!(part, std::path::Component::ParentDir))
+        {
+            continue;
+        }
+        let disk = read_text(&root.join(&entry.path))
+            .ok()
+            .map(|(text, _)| text);
+        let edited = entry.text != entry.base;
+        let open_differs = open(&entry.path).is_some_and(|current| current != entry.text);
+        let disk_moved = disk.as_ref().is_none_or(|disk| *disk != entry.base);
+        if open_differs || (edited && disk_moved) || disk.is_none() {
+            let copy = stored.file.with_extension("").join(&entry.path);
+            if let Some(parent) = copy.parent() {
+                fs::create_dir_all(parent)?;
+            }
+            fs::write(&copy, &entry.text)?;
+            let copy = copy
+                .strip_prefix(root)
+                .map_or(copy.clone(), Path::to_path_buf);
+            steps.push(Restore::Conflict {
+                path: entry.path.clone(),
+                copy,
+                cursor: entry.cursor,
+            });
+        } else {
+            steps.push(Restore::Open {
+                path: entry.path.clone(),
+                text: disk
+                    .is_some_and(|disk| disk != entry.text)
+                    .then(|| entry.text.clone()),
+                cursor: entry.cursor,
+            });
+        }
+    }
+    Ok(steps)
+}
+
+fn date(seconds: u64) -> String {
+    let days = (seconds / 86_400) as i64;
+    let (hour, minute) = (seconds % 86_400 / 3600, seconds % 3600 / 60);
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = yoe + era * 400 + i64::from(month <= 2);
+    format!("{year}-{month:02}-{day:02} {hour:02}:{minute:02} UTC")
+}
+
+impl App {
+    pub(super) fn open_shelves(&mut self) {
+        let Some(workspace) = &self.workspace else {
+            return;
+        };
+        self.shelves = list(workspace.root());
+        self.shelves_open = true;
+    }
+
+    fn shelve(&mut self) {
+        let Some(root) = self.workspace.as_ref().map(|w| w.root().to_path_buf()) else {
+            return;
+        };
+        if self.tabs.is_empty() {
+            return;
+        }
+        let created = now();
+        let name = match self.shelf_name.trim() {
+            "" => format!("Półka {}", date(created)),
+            name => name.to_owned(),
+        };
+        let shelf = Shelf {
+            name,
+            created,
+            active: self.active.map(|index| self.tabs[index].relative.clone()),
+            files: self
+                .tabs
+                .iter()
+                .map(|tab| Entry {
+                    path: tab.relative.clone(),
+                    text: tab.text.clone(),
+                    base: tab.saved.clone(),
+                    cursor: tab.cursor,
+                })
+                .collect(),
+        };
+        match save(&root, &shelf) {
+            Ok(_) => {
+                for tab in &mut self.tabs {
+                    tab.text.clone_from(&tab.saved);
+                }
+                while !self.tabs.is_empty() {
+                    self.close_tab(self.tabs.len() - 1);
+                }
+                self.persist_session();
+                self.shelf_name.clear();
+                self.status = format!("Odłożono {} plików na półkę", shelf.files.len());
+                self.shelves = list(&root);
+            }
+            Err(error) => self.status = format!("Półka: {error}"),
+        }
+    }
+
+    fn unshelve(&mut self, index: usize) {
+        let Some(root) = self.workspace.as_ref().map(|w| w.root().to_path_buf()) else {
+            return;
+        };
+        let Some(stored) = self.shelves.get(index) else {
+            return;
+        };
+        let tabs = &self.tabs;
+        let steps = match plan(&root, stored, |path| {
+            tabs.iter()
+                .find(|tab| tab.relative == path && tab.dirty())
+                .map(|tab| tab.text.clone())
+        }) {
+            Ok(steps) => steps,
+            Err(error) => {
+                self.status = format!("Półka: {error}");
+                return;
+            }
+        };
+        let active = stored.shelf.active.clone();
+        let mut conflicts = 0;
+        let mut focus = None;
+        for step in steps {
+            let (path, opened, cursor) = match step {
+                Restore::Open { path, text, cursor } => {
+                    let opened = self.load_tab(&path);
+                    if opened {
+                        if let (Some(text), Some(tab)) =
+                            (text, self.active.map(|index| &mut self.tabs[index]))
+                        {
+                            tab.text = text;
+                            tab.changes += 1;
+                            tab.highlight = None;
+                        }
+                    }
+                    (path, opened, cursor)
+                }
+                Restore::Conflict { path, copy, cursor } => {
+                    conflicts += 1;
+                    (path, self.load_tab(&copy), cursor)
+                }
+            };
+            if let Some(index) = self.active.filter(|_| opened) {
+                let tab = &mut self.tabs[index];
+                tab.cursor = cursor.min(tab.text.chars().count());
+                if active.as_ref() == Some(&path) {
+                    focus = Some(index);
+                }
+            }
+        }
+        if let Some(index) = focus {
+            self.select(index);
+            self.jump = Some(self.tabs[index].cursor);
+            self.focus_editor = true;
+        }
+        self.persist_session();
+        self.status = if conflicts == 0 {
+            "Przywrócono półkę".into()
+        } else {
+            format!(
+                "Przywrócono półkę; {conflicts} plików koliduje z bieżącymi i otwarto je osobno z {DIR}"
+            )
+        };
+    }
+
+    pub(super) fn shelves_window(&mut self, ctx: &Context) {
+        if !self.shelves_open {
+            return;
+        }
+        let mut open = true;
+        let mut shelve = false;
+        let mut restore = None;
+        let mut remove = None;
+        egui::Window::new("Półki")
+            .open(&mut open)
+            .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+            .fixed_size([560.0, 340.0])
+            .collapsible(false)
+            .resizable(false)
+            .frame(
+                Frame::new()
+                    .fill(chrome::PANEL)
+                    .corner_radius(12.0)
+                    .stroke(Stroke::new(1.0_f32, LINE))
+                    .inner_margin(14.0),
+            )
+            .show(ctx, |ui| {
+                caption(ui, "ODŁÓŻ OTWARTE PLIKI");
+                ui.horizontal(|ui| {
+                    ui.add(
+                        egui::TextEdit::singleline(&mut self.shelf_name)
+                            .hint_text("Nazwa (opcjonalnie)")
+                            .desired_width(300.0),
+                    );
+                    let files = self.tabs.len();
+                    shelve = ui
+                        .add_enabled(files > 0, egui::Button::new(format!("Odłóż {files} plików")))
+                        .on_hover_text(
+                            "Zapisuje karty z niezapisanymi zmianami i pozycją kursora, potem je zamyka",
+                        )
+                        .clicked();
+                });
+                ui.add_space(12.0);
+                caption(ui, "ZAPISANE PÓŁKI");
+                if self.shelves.is_empty() {
+                    ui.label(RichText::new("Brak półek w .kern/shelves.").color(MUTED));
+                }
+                egui::ScrollArea::vertical()
+                    .id_salt("shelves")
+                    .max_height(230.0)
+                    .show(ui, |ui| {
+                        for (index, stored) in self.shelves.iter().enumerate() {
+                            let shelf = &stored.shelf;
+                            ui.horizontal(|ui| {
+                                ui.vertical(|ui| {
+                                    ui.label(RichText::new(&shelf.name).color(chrome::INK));
+                                    let edited = shelf
+                                        .files
+                                        .iter()
+                                        .filter(|entry| entry.text != entry.base)
+                                        .count();
+                                    ui.label(
+                                        RichText::new(format!(
+                                            "{} · {} plików, {} ze zmianami",
+                                            date(shelf.created),
+                                            shelf.files.len(),
+                                            edited
+                                        ))
+                                        .small()
+                                        .color(MUTED),
+                                    );
+                                });
+                                ui.with_layout(
+                                    egui::Layout::right_to_left(egui::Align::Center),
+                                    |ui| {
+                                        if ui.button("Usuń").clicked() {
+                                            remove = Some(index);
+                                        }
+                                        if ui.button("Przywróć").clicked() {
+                                            restore = Some(index);
+                                        }
+                                    },
+                                );
+                            });
+                            ui.separator();
+                        }
+                    });
+            });
+        if shelve {
+            self.shelve();
+        }
+        if let Some(index) = restore {
+            self.unshelve(index);
+            open = false;
+        }
+        if let Some(index) = remove {
+            if let Err(error) = delete(&self.shelves[index]) {
+                self.status = format!("Półka: {error}");
+            }
+            if let Some(workspace) = &self.workspace {
+                self.shelves = list(workspace.root());
+            }
+        }
+        self.shelves_open = open;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn entry(path: &str, text: &str, base: &str) -> Entry {
+        Entry {
+            path: path.into(),
+            text: text.into(),
+            base: base.into(),
+            cursor: 1,
+        }
+    }
+
+    #[test]
+    fn shelves_round_trip_newest_first() {
+        let temp = tempfile::tempdir().unwrap();
+        for (created, name) in [(10, "Stara"), (20, "Nowa półka!")] {
+            let shelf = Shelf {
+                name: name.into(),
+                created,
+                ..Shelf::default()
+            };
+            save(temp.path(), &shelf).unwrap();
+        }
+        let shelves = list(temp.path());
+        assert_eq!(shelves.len(), 2);
+        assert_eq!(shelves[0].shelf.name, "Nowa półka!");
+        assert!(shelves[0].file.ends_with("20-nowa-półka.json"));
+        delete(&shelves[1]).unwrap();
+        assert_eq!(list(temp.path()).len(), 1);
+    }
+
+    #[test]
+    fn restore_opens_clean_files_and_separates_conflicts() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        fs::write(root.join("same.rs"), "a").unwrap();
+        fs::write(root.join("edited.rs"), "base").unwrap();
+        fs::write(root.join("moved.rs"), "changed on disk").unwrap();
+        fs::write(root.join("open.rs"), "x").unwrap();
+        let shelf = Shelf {
+            name: "test".into(),
+            created: 1,
+            active: None,
+            files: vec![
+                entry("same.rs", "a", "a"),
+                entry("edited.rs", "base + edit", "base"),
+                entry("moved.rs", "my edit", "base"),
+                entry("open.rs", "x", "x"),
+                entry("gone.rs", "lost", "lost"),
+                entry("../outside.rs", "no", "no"),
+            ],
+        };
+        let file = save(root, &shelf).unwrap();
+        let stored = Stored { file, shelf };
+        let steps = plan(root, &stored, |path| {
+            (path == Path::new("open.rs")).then(|| "other unsaved".to_owned())
+        })
+        .unwrap();
+        assert_eq!(
+            steps[0],
+            Restore::Open {
+                path: "same.rs".into(),
+                text: None,
+                cursor: 1
+            }
+        );
+        assert_eq!(
+            steps[1],
+            Restore::Open {
+                path: "edited.rs".into(),
+                text: Some("base + edit".into()),
+                cursor: 1
+            }
+        );
+        let conflicts: Vec<_> = steps[2..]
+            .iter()
+            .map(|step| match step {
+                Restore::Conflict { path, copy, .. } => {
+                    assert_eq!(
+                        fs::read_to_string(root.join(copy)).unwrap(),
+                        stored
+                            .shelf
+                            .files
+                            .iter()
+                            .find(|e| &e.path == path)
+                            .unwrap()
+                            .text
+                    );
+                    path.to_str().unwrap()
+                }
+                Restore::Open { .. } => panic!("expected a conflict: {step:?}"),
+            })
+            .collect();
+        assert_eq!(conflicts, ["moved.rs", "open.rs", "gone.rs"]);
+    }
+
+    #[test]
+    fn dates_are_readable() {
+        assert_eq!(date(0), "1970-01-01 00:00 UTC");
+        assert_eq!(date(1_796_168_400), "2026-12-01 23:40 UTC");
+    }
+}
