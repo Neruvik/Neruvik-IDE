@@ -1313,6 +1313,8 @@ impl App {
         };
         panel.frame(Frame::new().fill(pal().terminal))
             .show_inside(ui, |ui| {
+                // egui stores the panel height from its content, so short content would undo a resize.
+                ui.set_min_height(ui.max_rect().height());
                 let header = Frame::new().fill(pal().panel).show(ui, |ui| {
                     ui.horizontal(|ui| {
                         ui.spacing_mut().item_spacing.x = 0.0;
