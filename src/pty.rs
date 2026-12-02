@@ -1,6 +1,6 @@
 //! Interactive shell in a pseudo-terminal, with a vt100 screen drawn by egui.
 use super::{
-    io, pal, ui, workspace, App, BTreeMap, Color32, Context, FontId, Key, LayoutJob, Path,
+    chrome, io, pal, workspace, App, BTreeMap, Color32, Context, FontId, Key, LayoutJob, Path,
     RichText, Stroke, TextFormat, Ui,
 };
 use portable_pty::{native_pty_system, Child, CommandBuilder, MasterPty, PtySize};
@@ -302,7 +302,7 @@ impl App {
             ui.fonts(|fonts| (fonts.glyph_width(&font, 'M'), fonts.row_height(&font)));
         let area = ui.available_rect_before_wrap();
         let fit = |space: f32, cell: f32, least: usize| {
-            u16::try_from(ui::whole(space / cell).max(least)).unwrap_or(u16::MAX)
+            u16::try_from(chrome::whole(space / cell).max(least)).unwrap_or(u16::MAX)
         };
         let rows = fit(area.height() - 4.0, row_height, 2);
         let cols = fit(area.width() - 8.0, char_width, 10);
@@ -386,9 +386,9 @@ impl App {
             if scroll != 0.0 {
                 let lines = (scroll / row_height).round();
                 terminal.scroll = if lines >= 0.0 {
-                    (terminal.scroll + ui::whole(lines)).min(SCROLLBACK)
+                    (terminal.scroll + chrome::whole(lines)).min(SCROLLBACK)
                 } else {
-                    terminal.scroll.saturating_sub(ui::whole(-lines))
+                    terminal.scroll.saturating_sub(chrome::whole(-lines))
                 };
             }
         }

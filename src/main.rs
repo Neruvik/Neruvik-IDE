@@ -83,7 +83,7 @@ impl Tree {
     ) -> Option<PathBuf> {
         let mut selected = None;
         let depth = prefix.components().count();
-        let visual = ui::TreeStyle { atlas, depth };
+        let visual = chrome::TreeStyle { atlas, depth };
         for (folder, children) in &self.folders {
             let path = prefix.join(folder);
             let default = current.is_some_and(|active| active.starts_with(&path));
@@ -176,7 +176,7 @@ struct Document {
     saved: String,
     changes: u64,
     cursor: usize,
-    highlight: Option<ui::Highlight>,
+    highlight: Option<ui::editor::Highlight>,
     crlf: bool,
 }
 

@@ -1165,7 +1165,7 @@ Nie uruchamiaj poleceń. Na końcu w 1–3 zdaniach napisz, co poprawiłeś.\n\n
             return;
         };
         let tab = &self.tabs[index];
-        let id = ui::editor_id(Some(workspace.root()), &tab.relative);
+        let id = ui::editor::editor_id(Some(workspace.root()), &tab.relative);
         let range = egui::TextEdit::load_state(ctx, id)
             .and_then(|state| state.cursor.char_range())
             .filter(|range| range.primary.index != range.secondary.index)

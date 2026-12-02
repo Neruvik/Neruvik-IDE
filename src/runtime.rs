@@ -27,7 +27,7 @@ pub fn parse(output: &str) -> Option<String> {
 
 impl App {
     pub(super) fn language_label(&self, path: &Path) -> String {
-        let language = ui::language_name(path);
+        let language = ui::statusbar::language_name(path);
         let Some((program, _)) = probe(&language) else {
             return language;
         };
@@ -52,7 +52,7 @@ impl App {
         else {
             return;
         };
-        let Some((program, args)) = probe(&ui::language_name(&tab.relative)) else {
+        let Some((program, args)) = probe(&ui::statusbar::language_name(&tab.relative)) else {
             return;
         };
         if self.runtimes.contains_key(program) {

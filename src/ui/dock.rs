@@ -1,0 +1,281 @@
+use crate::chrome::paint_icon;
+use crate::{
+    chrome, git, language, make, pal, workspace, App, CCursor, CCursorRange, Context, Dock, Frame,
+    Key, Location, Path, RichText, Stream, Ui,
+};
+
+impl App {
+    pub(super) fn result_panel(&mut self, ui: &mut Ui, ctx: &Context) {
+        let mut open = None;
+        let mut make_action = None;
+        if let Some(dock) = self.dock {
+            self.last_dock = dock;
+        }
+        if self.make.is_none() {
+            self.make = self
+                .workspace
+                .as_ref()
+                .map(|workspace| make::targets(workspace.root()));
+        }
+        let has_make = self
+            .make
+            .as_ref()
+            .is_some_and(|targets| !targets.is_empty());
+        let panel = if self.dock_max {
+            egui::TopBottomPanel::bottom("dock-max")
+                .exact_height((ui.available_height() - 48.0).max(100.0))
+                .resizable(false)
+        } else {
+            egui::TopBottomPanel::bottom("dock")
+                .default_height(216.0)
+                .min_height(100.0)
+                .resizable(true)
+        };
+        panel.frame(Frame::new().fill(pal().terminal))
+            .show_inside(ui, |ui| {
+                // egui stores the panel height from its content, so short content would undo a resize.
+                ui.set_min_height(ui.max_rect().height());
+                let header = Frame::new().fill(pal().panel).show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 0.0;
+                        ui.add_space(7.0);
+                        for (dock, icon, label) in [
+                            (Dock::Process(Stream::Terminal),4,"Terminal"),
+                            (Dock::Problems,6,"Problemy"),
+                            (Dock::Git,2,"Git"),
+                            (Dock::Process(Stream::Output),3,"Wynik"),
+                            (Dock::Make,10,"Make"),
+                            (Dock::Elasticsearch,3,"Wynik ES"),
+                            (Dock::Http,5,"Wynik HTTP"),
+                            (Dock::Sql,8,"Wynik SQL"),
+                            (Dock::Usages,5,"Użycia"),
+                        ] {
+                            if dock == Dock::Make && !has_make { continue; }
+                            let count = self.git.status.as_ref().filter(|_| dock == Dock::Git).map(git::Status::count);
+                            if chrome::tab(ui,self.icon_atlas.as_ref(),Some(icon),label,self.dock == Some(dock),count).clicked() {
+                                self.dock = Some(dock);
+                                self.git.wanted |= dock == Dock::Git;
+                            }
+                        }
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            ui.add_space(7.0);
+                            if chrome::icon_button(ui,self.icon_atlas.as_ref(),11,"Ukryj panel (⌘/Ctrl+J)",false).clicked() { self.dock=None; }
+                            if chrome::maximize_button(ui,self.dock_max).clicked() { self.dock_max = !self.dock_max; }
+                        });
+                    });
+                });
+                chrome::bottom_border(ui,header.response.rect,pal().line);
+                Frame::new().inner_margin(egui::Margin::symmetric(12,6)).show(ui, |ui| {
+                    if self.dock == Some(Dock::Process(Stream::Terminal)) {
+                        ui.horizontal(|ui| {
+                            if ui.selectable_label(self.shell_mode, "Powłoka").on_hover_text("Interaktywna powłoka w pseudoterminalu").clicked() {
+                                self.shell_mode = true;
+                                self.shell_focus = true;
+                            }
+                            if ui.selectable_label(!self.shell_mode, "Polecenia").on_hover_text("Pojedyncze polecenia z historią (sh -c)").clicked() {
+                                self.shell_mode = false;
+                            }
+                            if let Some(shell) = self.shell.as_ref().filter(|_| self.shell_mode) {
+                                if ui.small_button("Kopiuj ekran").on_hover_text("Ctrl+C w powłoce przerywa polecenie").clicked() {
+                                    ui.ctx().copy_text(shell.contents());
+                                }
+                            }
+                            if self.shell_mode && self.shell.is_some() && ui.small_button("Nowa powłoka").clicked() {
+                                self.shell = None;
+                                self.shell_error = None;
+                                self.shell_focus = true;
+                            }
+                        });
+                        if self.shell_mode {
+                            self.shell_view(ui, ctx);
+                            return;
+                        }
+                        self.terminal_input(ui,ctx);
+                    }
+                    if self.dock == Some(Dock::Process(Stream::Output)) { self.fix_bar(ui,ctx); }
+                    if self.dock == Some(Dock::Problems) && self.problem_counts().0 > 0 && ui.add_enabled(self.agent_job.is_none(), egui::Button::new("Napraw błędy z agentem")).on_hover_text("Agent poprawia kod na podstawie błędów z serwerów językowych").clicked() { self.fix_problems(ctx); }
+                    if self.dock == Some(Dock::Git) { self.history_view(ui,ctx); return; }
+                    egui::ScrollArea::vertical().id_salt("dock-content").stick_to_bottom(matches!(self.dock,Some(Dock::Process(Stream::Terminal | Stream::Output)))).show(ui, |ui| {
+                        match self.dock {
+                            Some(Dock::Process(stream)) => {
+                                let log = self.execution.log(stream);
+                                if log.is_empty() && stream == Stream::Output { ui.label(RichText::new("Wynik pojawi się po uruchomieniu zadania.").color(pal().muted)); }
+                                if !log.is_empty() { ui.add(egui::Label::new(RichText::new(log).monospace()).selectable(true).wrap()); }
+                                if self.execution.active.as_ref().is_some_and(|(active,_)| *active == stream) { ui.spinner(); }
+                            }
+                            Some(Dock::Usages) => {
+                                if self.usages.is_empty() { ui.label("Brak lokalizacji. Kliknij symbol i wybierz Pokaż użycia."); }
+                                for location in &self.usages {
+                                    if self.location_row(ui,location,"") { open = Some(location.clone()); }
+                                }
+                            }
+                            Some(Dock::Elasticsearch) => {
+                                ui.add(egui::Label::new(RichText::new(&self.elastic.result).monospace()).selectable(true).wrap());
+                            }
+                            Some(Dock::Sql) => self.sql_result(ui),
+                            Some(Dock::Http) => {
+                                if self.http.result.is_empty() { ui.label(RichText::new("Odpowiedź pojawi się po wysłaniu żądania z pliku .http.").color(pal().muted)); }
+                                ui.add(egui::Label::new(RichText::new(&self.http.result).monospace()).selectable(true).wrap());
+                                if self.http.job.is_some() { ui.spinner(); }
+                            }
+                            Some(Dock::Problems) => {
+                                if self.diagnostics.values().all(Vec::is_empty) { ui.label("Serwery językowe nie zgłosiły problemów."); }
+                                for (uri,diagnostics) in &self.diagnostics {
+                                    for diagnostic in diagnostics {
+                                        if let Ok(range) = serde_json::from_value(diagnostic["range"].clone()) {
+                                            let location = Location {uri:uri.clone(),range};
+                                            if self.location_row(ui,&location,diagnostic["message"].as_str().unwrap_or_default()) { open=Some(location); }
+                                        }
+                                    }
+                                }
+                            }
+                            Some(Dock::Make) => {
+                                let busy = self.execution.active.is_some();
+                                for target in self.make.iter().flatten() {
+                                    ui.horizontal(|ui| {
+                                        let (rect, run) = ui.allocate_exact_size(egui::vec2(24.0, 24.0), egui::Sense::click());
+                                        if run.hovered() && !busy { ui.painter().rect_filled(rect, 5.0, pal().hover); }
+                                        paint_icon(ui, self.icon_atlas.as_ref(), 10, rect.center(), 12.0, if busy { pal().muted } else { pal().green });
+                                        if run.on_hover_text(format!("make {}", target.name)).clicked() && !busy {
+                                            make_action = Some(MakeAction::Run(target.name.clone()));
+                                        }
+                                        ui.label(RichText::new(&target.name).monospace().color(pal().ink));
+                                        if !target.description.is_empty() {
+                                            ui.label(RichText::new(&target.description).color(pal().muted));
+                                        }
+                                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                            if ui.link(RichText::new(format!("Makefile:{}", target.line + 1)).monospace().size(11.5)).clicked() {
+                                                make_action = Some(MakeAction::Open(target.line));
+                                            }
+                                        });
+                                    });
+                                }
+                            }
+                            Some(Dock::Git) | None => {}
+                        }
+                    });
+                });
+            });
+        if let Some(location) = open {
+            self.navigate(&location);
+        }
+        match make_action {
+            Some(MakeAction::Run(target)) => self.run_make(&target, ctx),
+            Some(MakeAction::Open(line)) => {
+                self.open_at(
+                    Path::new("Makefile"),
+                    language::Position { line, character: 0 },
+                );
+            }
+            None => {}
+        }
+    }
+
+    fn terminal_input(&mut self, ui: &mut Ui, ctx: &Context) {
+        let Some(workspace) = &self.workspace else {
+            return;
+        };
+        let mut remember = false;
+        egui::TopBottomPanel::bottom("command-line")
+            .show_separator_line(false)
+            .frame(Frame::new())
+            .show_inside(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new("›").monospace().color(pal().accent));
+                    let busy = self.execution.active.is_some();
+                    let id = egui::Id::new("terminal-input");
+                    if ui.memory(|memory| memory.has_focus(id)) {
+                        let (up, down) = ui.input_mut(|input| {
+                            (
+                                input.consume_key(egui::Modifiers::NONE, Key::ArrowUp),
+                                input.consume_key(egui::Modifiers::NONE, Key::ArrowDown),
+                            )
+                        });
+                        let recalled = if up {
+                            self.command_history.previous(&self.command_line)
+                        } else if down {
+                            self.command_history.next()
+                        } else {
+                            None
+                        };
+                        if let Some(line) = recalled {
+                            self.command_line = line.to_owned();
+                            let mut state =
+                                egui::TextEdit::load_state(ui.ctx(), id).unwrap_or_default();
+                            state
+                                .cursor
+                                .set_char_range(Some(CCursorRange::one(CCursor::new(
+                                    self.command_line.chars().count(),
+                                ))));
+                            state.store(ui.ctx(), id);
+                        }
+                    }
+                    let input = ui.add_enabled(
+                        !busy,
+                        egui::TextEdit::singleline(&mut self.command_line)
+                            .id(id)
+                            .frame(false)
+                            .font(egui::TextStyle::Monospace)
+                            .hint_text("Wpisz polecenie…")
+                            .desired_width((ui.available_width() - 73.0).max(85.0)),
+                    );
+                    let enter =
+                        input.lost_focus() && ui.input(|input| input.key_pressed(Key::Enter));
+                    if busy {
+                        if ui.small_button("Zatrzymaj").clicked() {
+                            self.execution.stop();
+                        }
+                    } else {
+                        let clean = self.command_line.trim().is_empty();
+                        if !clean && (ui.small_button("Uruchom").clicked() || enter) {
+                            let line = std::mem::take(&mut self.command_line);
+                            self.command_history.push(&line);
+                            remember = true;
+                            self.execution.start(
+                                Stream::Terminal,
+                                workspace::terminal(
+                                    workspace.root(),
+                                    &line,
+                                    &workspace.settings.variables(&self.environment),
+                                    ctx,
+                                ),
+                                &line,
+                            );
+                            input.request_focus();
+                        } else if clean && ui.small_button("Wyczyść").clicked() {
+                            self.execution.clear(Stream::Terminal);
+                        }
+                    }
+                });
+            });
+        if remember {
+            self.persist_session();
+        }
+    }
+
+    fn location_row(&self, ui: &mut Ui, location: &Location, detail: &str) -> bool {
+        let Ok(path) = location.uri.to_file_path() else {
+            return false;
+        };
+        let display = self
+            .workspace
+            .as_ref()
+            .and_then(|workspace| path.strip_prefix(workspace.root()).ok())
+            .unwrap_or(&path);
+        ui.selectable_label(
+            false,
+            format!(
+                "{}:{}:{}  {detail}",
+                display.display(),
+                location.range.start.line + 1,
+                location.range.start.character + 1
+            ),
+        )
+        .clicked()
+    }
+}
+
+enum MakeAction {
+    Run(String),
+    Open(usize),
+}

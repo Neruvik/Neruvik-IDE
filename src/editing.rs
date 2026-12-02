@@ -398,7 +398,7 @@ impl App {
 
     /// Line edits on ⌘/Ctrl+/, ⌘/Ctrl+D, ⌘/Ctrl+Shift+K and Alt+↑/↓ in the focused editor.
     pub(super) fn line_shortcuts(&mut self, ctx: &Context, index: usize) -> bool {
-        let id = ui::editor_id(
+        let id = ui::editor::editor_id(
             self.workspace.as_ref().map(Workspace::root),
             &self.tabs[index].relative,
         );

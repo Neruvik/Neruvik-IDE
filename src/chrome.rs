@@ -1,4 +1,4 @@
-use super::{fs, pal, Color32, Context, FontId, Path, PathBuf, Stroke, Ui};
+use super::{file_badge, fs, git, pal, Color32, Context, FontId, Path, PathBuf, Stroke, Ui};
 
 pub fn icon_button(
     ui: &mut Ui,
@@ -13,7 +13,7 @@ pub fn icon_button(
         ui.painter()
             .rect_filled(rect, 6.0, if active { pal().active } else { pal().hover });
     }
-    super::ui::paint_icon(
+    super::chrome::paint_icon(
         ui,
         atlas,
         icon,
@@ -158,7 +158,7 @@ pub fn tab(
         ui.painter().rect_filled(rect, 0.0, pal().card);
     }
     if let Some(icon) = icon {
-        super::ui::paint_icon(
+        super::chrome::paint_icon(
             ui,
             atlas,
             icon,
@@ -520,6 +520,148 @@ fn edge_areas(ctx: &Context) {
     if pressed {
         ctx.send_viewport_cmd(egui::ViewportCommand::BeginResize(direction));
     }
+}
+
+pub fn paint_clipped(
+    ui: &Ui,
+    rect: egui::Rect,
+    inset: f32,
+    text: &str,
+    font: FontId,
+    color: Color32,
+) {
+    let clip = egui::Rect::from_min_max(rect.min, rect.max - egui::vec2(4.0, 0.0))
+        .intersect(ui.clip_rect());
+    ui.painter().with_clip_rect(clip).text(
+        egui::pos2(rect.left() + inset, rect.center().y),
+        egui::Align2::LEFT_CENTER,
+        text,
+        font,
+        color,
+    );
+}
+
+pub struct TreeStyle<'a> {
+    pub atlas: Option<&'a egui::TextureHandle>,
+    pub depth: usize,
+}
+
+impl TreeStyle<'_> {
+    pub fn row(ui: &mut Ui, selected: bool, label: &str) -> (egui::Rect, egui::Response) {
+        let (rect, response) =
+            ui.allocate_exact_size(egui::vec2(ui.available_width(), 29.0), egui::Sense::click());
+        response.widget_info(|| {
+            egui::WidgetInfo::selected(egui::WidgetType::SelectableLabel, true, selected, label)
+        });
+        if selected || response.hovered() {
+            ui.painter()
+                .rect_filled(rect, 7.0, if selected { pal().active } else { pal().card });
+        }
+        (rect, response.on_hover_text(label))
+    }
+
+    pub fn folder(&self, ui: &mut Ui, label: &str, expanded: bool) -> egui::Response {
+        let (rect, response) = Self::row(ui, false, label);
+        let x = rect.left() + 12.0 + self.depth.min(12) as f32 * 15.0;
+        let y = rect.center().y;
+        let points = if expanded {
+            [[-2.5, -1.0], [0.0, 1.5], [2.5, -1.0]]
+        } else {
+            [[-1.0, -2.5], [1.5, 0.0], [-1.0, 2.5]]
+        };
+        ui.painter().add(egui::Shape::line(
+            points
+                .into_iter()
+                .map(|point| egui::pos2(x + point[0], y + point[1]))
+                .collect(),
+            Stroke::new(1.0_f32, pal().muted),
+        ));
+        paint_icon(
+            ui,
+            self.atlas,
+            8,
+            egui::pos2(x + 19.0, y),
+            14.0,
+            pal().muted,
+        );
+        paint_clipped(
+            ui,
+            rect,
+            x + 33.0 - rect.left(),
+            label,
+            FontId::proportional(13.0),
+            pal().ink,
+        );
+        response
+    }
+
+    pub fn file(
+        &self,
+        ui: &mut Ui,
+        path: &Path,
+        label: &str,
+        selected: bool,
+        mark: Option<char>,
+    ) -> egui::Response {
+        let (rect, response) = Self::row(ui, selected, label);
+        if let Some(mark) = mark {
+            ui.painter().text(
+                egui::pos2(rect.right() - 12.0, rect.center().y),
+                egui::Align2::CENTER_CENTER,
+                mark,
+                FontId::monospace(11.0),
+                git::mark_color(mark),
+            );
+        }
+        let x = 14.0 + self.depth.min(12) as f32 * 15.0;
+        let (badge, color) = file_badge(path);
+        paint_clipped(ui, rect, x, badge, FontId::monospace(10.0), color);
+        paint_clipped(
+            ui,
+            rect,
+            x + 26.0,
+            label,
+            FontId::proportional(13.0),
+            pal().ink,
+        );
+        response
+    }
+}
+
+pub fn paint_icon(
+    ui: &Ui,
+    atlas: Option<&egui::TextureHandle>,
+    index: usize,
+    center: egui::Pos2,
+    size: f32,
+    tint: Color32,
+) {
+    if let Some(atlas) = atlas {
+        let start = index as f32 / 12.0;
+        let end = (index + 1) as f32 / 12.0;
+        ui.painter().image(
+            atlas.id(),
+            egui::Rect::from_center_size(center, egui::vec2(size, size)),
+            egui::Rect::from_min_max(egui::pos2(start, 0.0), egui::pos2(end, 1.0)),
+            tint,
+        );
+    }
+}
+
+pub fn paint_small_icon(ui: &mut Ui, atlas: Option<&egui::TextureHandle>, icon: usize) {
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(16.0, 16.0), egui::Sense::hover());
+    paint_icon(ui, atlas, icon, rect.center(), 13.0, pal().muted);
+}
+
+/// A non-negative screen measure, such as rows that fit, as a whole count.
+/// Negative values and NaN become 0; fractions are dropped.
+#[expect(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    reason = "clamped to zero or more; screen measures stay far below usize::MAX"
+)]
+pub fn whole(value: f32) -> usize {
+    value.max(0.0) as usize
 }
 
 #[cfg(test)]

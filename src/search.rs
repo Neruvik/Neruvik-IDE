@@ -1,7 +1,7 @@
 use super::{
-    file_badge, fs, language, mpsc, name, pal, read_text, ui, workspace, App, Context, Duration,
-    FontId, Frame, HashMap, Instant, Key, LayoutJob, Path, PathBuf, Receiver, RichText, Stroke,
-    TextFormat, TryRecvError, Ui, MAX_FILE,
+    chrome, file_badge, fs, language, mpsc, name, pal, read_text, workspace, App, Context,
+    Duration, FontId, Frame, HashMap, Instant, Key, LayoutJob, Path, PathBuf, Receiver, RichText,
+    Stroke, TextFormat, TryRecvError, Ui, MAX_FILE,
 };
 use regex::{Regex, RegexBuilder};
 use std::sync::{
@@ -529,7 +529,7 @@ impl App {
         ui.add_space(6.0);
         let input = ui
             .horizontal(|ui| {
-                ui::paint_small_icon(ui, atlas, 1);
+                chrome::paint_small_icon(ui, atlas, 1);
                 ui.add(
                     egui::TextEdit::singleline(&mut panel.query)
                         .hint_text(if panel.files {
@@ -679,7 +679,7 @@ impl App {
                     let selected = panel.selected == index;
                     let response = if panel.files {
                         let path = &panel.paths[index];
-                        ui::TreeStyle { atlas, depth: 0 }.file(
+                        chrome::TreeStyle { atlas, depth: 0 }.file(
                             ui,
                             path,
                             &path.display().to_string(),
