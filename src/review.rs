@@ -770,47 +770,14 @@ impl App {
         };
         let forge = self.reviews.forge.unwrap_or_default();
         let lab = forge == gitlab::Forge::GitLab;
-        let mut post: Option<(Kind, Vec<String>)> = None;
+        let number = review.pull.number;
+        let mut post: Option<Post> = None;
         let mut follow_up: Option<Vec<String>> = None;
         let mut line_action = None;
         let mut problem = None;
         let mut open_url = false;
-        let number = review.pull.number;
         window.show(ctx, |ui| {
-            let sign = if lab { "!" } else { "#" };
-            ui.heading(format!("{sign}{} {}", number, review.pull.title));
-            ui.horizontal(|ui| {
-                ui.label(
-                    RichText::new(format!(
-                        "{} · {}",
-                        review.pull.author.login, review.pull.head_ref_name
-                    ))
-                    .color(pal().muted),
-                );
-                let (text, color) = ci(&review.pull.status_check_rollup).label();
-                ui.label(RichText::new(text).color(color));
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    open_url = ui
-                        .small_button(format!("Otwórz w {}", forge.name()))
-                        .clicked();
-                });
-            });
-            ui.horizontal(|ui| {
-                ui.selectable_value(&mut review.page, Page::Changes, "Zmiany");
-                let count = review.comments.len()
-                    + review.conversation.comments.len()
-                    + review
-                        .conversation
-                        .reviews
-                        .iter()
-                        .filter(|r| !r.body.is_empty())
-                        .count();
-                ui.selectable_value(
-                    &mut review.page,
-                    Page::Comments,
-                    format!("Komentarze · {count}"),
-                );
-            });
+            open_url = review_header(ui, review, forge);
             ui.separator();
             let footer = if review.target.is_some() {
                 230.0
@@ -824,191 +791,23 @@ impl App {
                     if let Some((thread, resolve)) =
                         comments_page(ui, review, height, &mut line_action)
                     {
-                        let done = if resolve {
-                            "Wątek rozwiązany."
-                        } else {
-                            "Wątek otwarty ponownie."
-                        };
-                        let args = if lab {
-                            gitlab::resolve(number, &thread, resolve)
-                        } else {
-                            let mutation = if resolve {
-                                "resolveReviewThread"
-                            } else {
-                                "unresolveReviewThread"
-                            };
-                            vec![
-                                "api".into(),
-                                "graphql".into(),
-                                "-f".into(),
-                                format!("query=mutation($id:ID!){{{mutation}(input:{{threadId:$id}}){{thread{{id}}}}}}"),
-                                "-f".into(),
-                                format!("id={thread}"),
-                            ]
-                        };
-                        post = Some((Kind::Posted(number, done.into()), args));
+                        post = Some(resolve_post(lab, number, &thread, resolve));
                     }
                 }
             }
             ui.separator();
-            if let Some(target) = review.target.clone() {
-                let title = match &target {
-                    Target::Line { path, line, .. } => format!("Komentarz do {path}:{line}"),
-                    Target::Reply(_) => "Odpowiedź w wątku".into(),
-                };
-                ui.label(RichText::new(title).color(pal().accent));
-                ui.add(
-                    egui::TextEdit::multiline(&mut review.draft)
-                        .desired_rows(2)
-                        .desired_width(f32::INFINITY),
-                );
-                ui.horizontal(|ui| {
-                    if ui
-                        .add_enabled(
-                            !review.draft.trim().is_empty(),
-                            egui::Button::new("Wyślij komentarz"),
-                        )
-                        .clicked()
-                    {
-                        let body = std::mem::take(&mut review.draft);
-                        let args = match &target {
-                            Target::Line { path, line, side } if lab => {
-                                if let Some(refs) = &review.pull.diff_refs { Some(gitlab::line_comment(
-                                    number, refs, path, *line, side, &body,
-                                )) } else {
-                                    problem = Some(
-                                        "GitLab nie zwrócił jeszcze wersji diffu (diff_refs). Spróbuj ponownie za chwilę.",
-                                    );
-                                    review.draft = body;
-                                    None
-                                }
-                            }
-                            Target::Reply(id) if lab => {
-                                review.discussions.get(id).map(|discussion| {
-                                    gitlab::reply(number, discussion, &body)
-                                })
-                            }
-                            _ => Some(match &target {
-                            Target::Line { path, line, side } => vec![
-                                "api".into(),
-                                "-X".into(),
-                                "POST".into(),
-                                format!("repos/{{owner}}/{{repo}}/pulls/{number}/comments"),
-                                "-f".into(),
-                                format!("body={body}"),
-                                "-f".into(),
-                                format!("commit_id={}", review.pull.head_ref_oid),
-                                "-f".into(),
-                                format!("path={path}"),
-                                "-F".into(),
-                                format!("line={line}"),
-                                "-f".into(),
-                                format!("side={side}"),
-                            ],
-                            Target::Reply(id) => vec![
-                                "api".into(),
-                                "-X".into(),
-                                "POST".into(),
-                                format!(
-                                    "repos/{{owner}}/{{repo}}/pulls/{number}/comments/{id}/replies"
-                                ),
-                                "-f".into(),
-                                format!("body={body}"),
-                            ],
-                        }),
-                        };
-                        if let Some(args) = args {
-                            post = Some((Kind::Posted(number, "Komentarz dodany.".into()), args));
-                            review.target = None;
-                        }
-                    }
-                    if ui.button("Anuluj").clicked() {
-                        review.target = None;
-                    }
-                });
+            if review.target.is_some() {
+                match comment_box(ui, review, lab) {
+                    Ok(Some(comment)) => post = Some(comment),
+                    Ok(None) => {}
+                    Err(message) => problem = Some(message),
+                }
                 ui.separator();
             }
-            ui.label(
-                RichText::new("Podsumowanie przeglądu")
-                    .color(pal().muted)
-                    .size(12.0),
-            );
-            ui.add(
-                egui::TextEdit::multiline(&mut review.body)
-                    .desired_rows(2)
-                    .desired_width(f32::INFINITY)
-                    .hint_text("Wymagane przy prośbie o zmiany i uwagach"),
-            );
-            ui.horizontal(|ui| {
-                let has_body = !review.body.trim().is_empty();
-                let mut verdict = None;
-                if ui
-                    .button(RichText::new("Zatwierdź").color(pal().green))
-                    .clicked()
-                {
-                    verdict = Some(Verdict::Approve);
-                }
-                if ui
-                    .add_enabled(has_body, egui::Button::new("Poproś o zmiany"))
-                    .clicked()
-                {
-                    verdict = Some(Verdict::RequestChanges);
-                }
-                if ui
-                    .add_enabled(has_body, egui::Button::new("Prześlij uwagi"))
-                    .clicked()
-                {
-                    verdict = Some(Verdict::Comment);
-                }
-                if let (Some(verdict), true) = (verdict, lab) {
-                    let body = std::mem::take(&mut review.body);
-                    let note = (!body.trim().is_empty()).then(|| gitlab::note(number, &body));
-                    match verdict {
-                        Verdict::Approve => {
-                            post = Some((
-                                Kind::Posted(number, "MR zatwierdzony.".into()),
-                                gitlab::approval(number, true),
-                            ));
-                            follow_up = note;
-                        }
-                        Verdict::RequestChanges => {
-                            post = note.map(|note| {
-                                (
-                                    Kind::Posted(
-                                        number,
-                                        "Uwagi przesłane, zatwierdzenie wycofane.".into(),
-                                    ),
-                                    note,
-                                )
-                            });
-                            follow_up = Some(gitlab::approval(number, false));
-                        }
-                        Verdict::Comment => {
-                            post = note
-                                .map(|note| (Kind::Posted(number, "Uwagi przesłane.".into()), note));
-                        }
-                    }
-                } else if let Some(verdict) = verdict {
-                    let (flag, done) = match verdict {
-                        Verdict::Approve => ("--approve", "PR zatwierdzony."),
-                        Verdict::RequestChanges => {
-                            ("--request-changes", "Wysłano prośbę o zmiany.")
-                        }
-                        Verdict::Comment => ("--comment", "Uwagi przesłane."),
-                    };
-                    let mut args = vec![
-                        "pr".into(),
-                        "review".into(),
-                        number.to_string(),
-                        flag.into(),
-                    ];
-                    let body = std::mem::take(&mut review.body);
-                    if !body.trim().is_empty() {
-                        args.extend(["--body".into(), body]);
-                    }
-                    post = Some((Kind::Posted(number, done.into()), args));
-                }
-            });
+            if let Some((verdict, next)) = summary_box(ui, review, lab) {
+                post = verdict;
+                follow_up = next;
+            }
         });
         if open_url {
             let url = review.pull.url.clone();
@@ -1035,6 +834,271 @@ impl App {
             _ => {}
         }
     }
+}
+
+/// A request to the forge CLI and what to report when it succeeds.
+type Post = (Kind, Vec<String>);
+
+/// Title, author, branch and CI, then the Changes and Comments pages; true to open the
+/// pull request in the browser.
+fn review_header(ui: &mut Ui, review: &mut Review, forge: gitlab::Forge) -> bool {
+    let sign = if forge == gitlab::Forge::GitLab {
+        "!"
+    } else {
+        "#"
+    };
+    ui.heading(format!(
+        "{sign}{} {}",
+        review.pull.number, review.pull.title
+    ));
+    let mut open_url = false;
+    ui.horizontal(|ui| {
+        ui.label(
+            RichText::new(format!(
+                "{} · {}",
+                review.pull.author.login, review.pull.head_ref_name
+            ))
+            .color(pal().muted),
+        );
+        let (text, color) = ci(&review.pull.status_check_rollup).label();
+        ui.label(RichText::new(text).color(color));
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            open_url = ui
+                .small_button(format!("Otwórz w {}", forge.name()))
+                .clicked();
+        });
+    });
+    ui.horizontal(|ui| {
+        ui.selectable_value(&mut review.page, Page::Changes, "Zmiany");
+        let count = review.comments.len()
+            + review.conversation.comments.len()
+            + review
+                .conversation
+                .reviews
+                .iter()
+                .filter(|r| !r.body.is_empty())
+                .count();
+        ui.selectable_value(
+            &mut review.page,
+            Page::Comments,
+            format!("Komentarze · {count}"),
+        );
+    });
+    open_url
+}
+
+fn resolve_post(lab: bool, number: u64, thread: &str, resolve: bool) -> Post {
+    let done = if resolve {
+        "Wątek rozwiązany."
+    } else {
+        "Wątek otwarty ponownie."
+    };
+    let args = if lab {
+        gitlab::resolve(number, thread, resolve)
+    } else {
+        let mutation = if resolve {
+            "resolveReviewThread"
+        } else {
+            "unresolveReviewThread"
+        };
+        vec![
+            "api".into(),
+            "graphql".into(),
+            "-f".into(),
+            format!(
+                "query=mutation($id:ID!){{{mutation}(input:{{threadId:$id}}){{thread{{id}}}}}}"
+            ),
+            "-f".into(),
+            format!("id={thread}"),
+        ]
+    };
+    (Kind::Posted(number, done.into()), args)
+}
+
+/// The draft of a line comment or a reply; the post once sent, or why it cannot be.
+fn comment_box(ui: &mut Ui, review: &mut Review, lab: bool) -> Result<Option<Post>, &'static str> {
+    let Some(target) = review.target.clone() else {
+        return Ok(None);
+    };
+    let title = match &target {
+        Target::Line { path, line, .. } => format!("Komentarz do {path}:{line}"),
+        Target::Reply(_) => "Odpowiedź w wątku".into(),
+    };
+    ui.label(RichText::new(title).color(pal().accent));
+    ui.add(
+        egui::TextEdit::multiline(&mut review.draft)
+            .desired_rows(2)
+            .desired_width(f32::INFINITY),
+    );
+    let mut result = Ok(None);
+    ui.horizontal(|ui| {
+        if ui
+            .add_enabled(
+                !review.draft.trim().is_empty(),
+                egui::Button::new("Wyślij komentarz"),
+            )
+            .clicked()
+        {
+            result = comment_args(review, &target, lab).map(|args| {
+                review.draft.clear();
+                review.target = None;
+                Some((
+                    Kind::Posted(review.pull.number, "Komentarz dodany.".into()),
+                    args,
+                ))
+            });
+        }
+        if ui.button("Anuluj").clicked() {
+            review.target = None;
+        }
+    });
+    result
+}
+
+/// The forge CLI arguments that post the draft at the target.
+fn comment_args(review: &Review, target: &Target, lab: bool) -> Result<Vec<String>, &'static str> {
+    let number = review.pull.number;
+    let body = review.draft.as_str();
+    if lab {
+        return match target {
+            Target::Line { path, line, side } => review
+                .pull
+                .diff_refs
+                .as_ref()
+                .map(|refs| gitlab::line_comment(number, refs, path, *line, side, body))
+                .ok_or("GitLab nie zwrócił jeszcze wersji diffu (diff_refs). Spróbuj ponownie za chwilę."),
+            Target::Reply(id) => review
+                .discussions
+                .get(id)
+                .map(|discussion| gitlab::reply(number, discussion, body))
+                .ok_or("Nie znaleziono wątku tej odpowiedzi. Odśwież przegląd i spróbuj ponownie."),
+        };
+    }
+    Ok(match target {
+        Target::Line { path, line, side } => vec![
+            "api".into(),
+            "-X".into(),
+            "POST".into(),
+            format!("repos/{{owner}}/{{repo}}/pulls/{number}/comments"),
+            "-f".into(),
+            format!("body={body}"),
+            "-f".into(),
+            format!("commit_id={}", review.pull.head_ref_oid),
+            "-f".into(),
+            format!("path={path}"),
+            "-F".into(),
+            format!("line={line}"),
+            "-f".into(),
+            format!("side={side}"),
+        ],
+        Target::Reply(id) => vec![
+            "api".into(),
+            "-X".into(),
+            "POST".into(),
+            format!("repos/{{owner}}/{{repo}}/pulls/{number}/comments/{id}/replies"),
+            "-f".into(),
+            format!("body={body}"),
+        ],
+    })
+}
+
+/// The review summary and its verdict buttons; once one is clicked, the post and, on
+/// GitLab, a second request to run after it.
+fn summary_box(
+    ui: &mut Ui,
+    review: &mut Review,
+    lab: bool,
+) -> Option<(Option<Post>, Option<Vec<String>>)> {
+    ui.label(
+        RichText::new("Podsumowanie przeglądu")
+            .color(pal().muted)
+            .size(12.0),
+    );
+    ui.add(
+        egui::TextEdit::multiline(&mut review.body)
+            .desired_rows(2)
+            .desired_width(f32::INFINITY)
+            .hint_text("Wymagane przy prośbie o zmiany i uwagach"),
+    );
+    let has_body = !review.body.trim().is_empty();
+    let mut verdict = None;
+    ui.horizontal(|ui| {
+        if ui
+            .button(RichText::new("Zatwierdź").color(pal().green))
+            .clicked()
+        {
+            verdict = Some(Verdict::Approve);
+        }
+        if ui
+            .add_enabled(has_body, egui::Button::new("Poproś o zmiany"))
+            .clicked()
+        {
+            verdict = Some(Verdict::RequestChanges);
+        }
+        if ui
+            .add_enabled(has_body, egui::Button::new("Prześlij uwagi"))
+            .clicked()
+        {
+            verdict = Some(Verdict::Comment);
+        }
+    });
+    let verdict = verdict?;
+    let body = std::mem::take(&mut review.body);
+    let number = review.pull.number;
+    Some(if lab {
+        gitlab_verdict(number, verdict, &body)
+    } else {
+        (Some(github_verdict(number, verdict, body)), None)
+    })
+}
+
+/// GitLab has no review verdicts: approval is separate from the note with the summary.
+fn gitlab_verdict(
+    number: u64,
+    verdict: Verdict,
+    body: &str,
+) -> (Option<Post>, Option<Vec<String>>) {
+    let note = (!body.trim().is_empty()).then(|| gitlab::note(number, body));
+    match verdict {
+        Verdict::Approve => (
+            Some((
+                Kind::Posted(number, "MR zatwierdzony.".into()),
+                gitlab::approval(number, true),
+            )),
+            note,
+        ),
+        Verdict::RequestChanges => (
+            note.map(|note| {
+                (
+                    Kind::Posted(number, "Uwagi przesłane, zatwierdzenie wycofane.".into()),
+                    note,
+                )
+            }),
+            Some(gitlab::approval(number, false)),
+        ),
+        Verdict::Comment => (
+            note.map(|note| (Kind::Posted(number, "Uwagi przesłane.".into()), note)),
+            None,
+        ),
+    }
+}
+
+fn github_verdict(number: u64, verdict: Verdict, body: String) -> Post {
+    let (flag, done) = match verdict {
+        Verdict::Approve => ("--approve", "PR zatwierdzony."),
+        Verdict::RequestChanges => ("--request-changes", "Wysłano prośbę o zmiany."),
+        Verdict::Comment => ("--comment", "Uwagi przesłane."),
+    };
+    let mut args = vec![
+        "pr".into(),
+        "review".into(),
+        number.to_string(),
+        flag.into(),
+    ];
+    if !body.trim().is_empty() {
+        args.extend(["--body".into(), body]);
+    }
+    (Kind::Posted(number, done.into()), args)
 }
 
 /// What a line of the review diff asks for besides a comment.

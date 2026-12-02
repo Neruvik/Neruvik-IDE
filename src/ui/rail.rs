@@ -1,7 +1,7 @@
 use crate::chrome::paint_icon;
 use crate::{
-    pal, panel, preferences, tools, App, Color32, Context, Dock, FontId, Sidebar, Stream, Stroke,
-    Ui,
+    pal, panel, preferences, search, tools, App, Color32, Context, Dock, FontId, Sidebar, Stream,
+    Stroke, Ui,
 };
 
 impl App {
@@ -101,7 +101,7 @@ impl App {
                 if self.search.open {
                     self.search.open = false;
                 } else {
-                    self.search.files = false;
+                    self.search.kind = search::Kind::Code;
                     self.open_project_search(ctx, None);
                 }
             }

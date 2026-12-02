@@ -220,15 +220,33 @@ enum Choice {
     Replace,
 }
 
+/// What the project search looks for.
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub enum Kind {
+    /// Text inside files.
+    #[default]
+    Code,
+    /// File names and paths.
+    Files,
+}
+
+/// Which files the project search looks in.
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub enum Scope {
+    #[default]
+    Project,
+    OpenTabs,
+}
+
 #[derive(Default)]
 pub struct Panel {
     pub open: bool,
     pub focus: bool,
-    pub files: bool,
+    pub kind: Kind,
     pub query: String,
     pub replace: Option<String>,
     pub masks: String,
-    pub open_tabs: bool,
+    pub scope: Scope,
     pub options: Options,
     pub hits: Vec<Hit>,
     pub paths: Vec<PathBuf>,
@@ -240,7 +258,7 @@ pub struct Panel {
 
 impl Panel {
     fn count(&self) -> usize {
-        if self.files {
+        if self.kind == Kind::Files {
             self.paths.len()
         } else {
             self.hits.len().min(LIMIT)
@@ -252,7 +270,7 @@ impl Panel {
             return error.clone();
         }
         if self.query.trim().is_empty() {
-            return if self.files {
+            return if self.kind == Kind::Files {
                 "Wpisz część nazwy lub ścieżki".into()
             } else {
                 "Wpisz fragment kodu".into()
@@ -283,7 +301,7 @@ impl App {
         self.search.focus = true;
         if let Some(query) = query {
             self.search.query = query;
-            self.search.files = false;
+            self.search.kind = Kind::Code;
         }
         self.restart_search(ctx);
     }
@@ -303,12 +321,12 @@ impl App {
             return;
         }
         let masks = masks(&panel.masks);
-        let candidates: Vec<PathBuf> = if panel.open_tabs {
+        let candidates: Vec<PathBuf> = if panel.scope == Scope::OpenTabs {
             self.tabs.iter().map(|tab| tab.relative.clone()).collect()
         } else {
             workspace.files.clone()
         };
-        if panel.files {
+        if panel.kind == Kind::Files {
             let started = Instant::now();
             let query = panel.query.trim().to_lowercase();
             let mut paths: Vec<_> = candidates
@@ -374,7 +392,7 @@ impl App {
     }
 
     fn open_search_result(&mut self, index: usize) {
-        if self.search.files {
+        if self.search.kind == Kind::Files {
             if let Some(path) = self.search.paths.get(index).cloned() {
                 self.search.open = false;
                 self.open_tab(&path);
@@ -397,7 +415,7 @@ impl App {
         let Some(replacement) = panel.replace.clone() else {
             return;
         };
-        if panel.files || panel.query.trim().is_empty() {
+        if panel.kind == Kind::Files || panel.query.trim().is_empty() {
             return;
         }
         let Ok(regex) = pattern(&panel.query, panel.options) else {
@@ -406,7 +424,7 @@ impl App {
         };
         let masks = masks(&panel.masks);
         let root = workspace.root().to_path_buf();
-        let candidates: Vec<PathBuf> = if panel.open_tabs {
+        let candidates: Vec<PathBuf> = if panel.scope == Scope::OpenTabs {
             self.tabs.iter().map(|tab| tab.relative.clone()).collect()
         } else {
             workspace.files.clone()
@@ -503,145 +521,12 @@ impl App {
         let icons = self.icon_atlas.clone();
         let atlas = icons.as_ref();
         let panel = &mut self.search;
-        let mut changed = false;
-        ui.horizontal(|ui| {
-            for (files, label) in [(false, "Kod"), (true, "Pliki")] {
-                if ui.selectable_label(panel.files == files, label).clicked()
-                    && panel.files != files
-                {
-                    panel.files = files;
-                    panel.focus = true;
-                    changed = true;
-                }
-            }
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                ui.label(
-                    RichText::new(if cfg!(target_os = "macos") {
-                        "⌘ Shift F"
-                    } else {
-                        "Ctrl Shift F"
-                    })
-                    .size(11.0)
-                    .color(pal().muted),
-                );
-            });
-        });
+        let mut changed = panel.kind_row(ui);
         ui.add_space(6.0);
-        let input = ui
-            .horizontal(|ui| {
-                chrome::paint_small_icon(ui, atlas, 1);
-                ui.add(
-                    egui::TextEdit::singleline(&mut panel.query)
-                        .hint_text(if panel.files {
-                            "Nazwa pliku lub ścieżka"
-                        } else {
-                            "Szukany fragment kodu"
-                        })
-                        .frame(false)
-                        .desired_width(f32::INFINITY)
-                        .font(if panel.files {
-                            FontId::proportional(14.0)
-                        } else {
-                            FontId::monospace(14.0)
-                        }),
-                )
-            })
-            .inner;
-        if std::mem::take(&mut panel.focus) {
-            input.request_focus();
-        }
-        changed |= input.changed();
-        let mut replace_now = false;
-        if !panel.files {
-            if let Some(replacement) = &mut panel.replace {
-                ui.horizontal(|ui| {
-                    ui.label(RichText::new("→").monospace().color(pal().muted));
-                    let field = ui.add(
-                        egui::TextEdit::singleline(replacement)
-                            .hint_text(if panel.options.regex {
-                                "Zamień na ($1 wstawia grupę)"
-                            } else {
-                                "Zamień na"
-                            })
-                            .desired_width(ui.available_width() - 150.0)
-                            .font(FontId::monospace(13.0)),
-                    );
-                    let count = panel.hits.len().min(LIMIT);
-                    let enabled = count > 0 && panel.running.is_none();
-                    let label = match panel.finished {
-                        Some((true, _)) => format!("Zamień wszystko ({count}+)"),
-                        _ => format!("Zamień wszystko ({count})"),
-                    };
-                    if ui
-                        .add_enabled(enabled, egui::Button::new(label))
-                        .on_hover_text(
-                            "Zmienia pliki na dysku; karty z niezapisanymi zmianami zmieniają się tylko w edytorze",
-                        )
-                        .clicked()
-                    {
-                        replace_now = true;
-                    }
-                    if field.lost_focus() && ui.input(|input| input.key_pressed(Key::Enter)) && enabled {
-                        replace_now = true;
-                    }
-                });
-            }
-        }
+        changed |= panel.query_row(ui, atlas);
+        let replace_now = panel.kind == Kind::Code && panel.replace_row(ui);
         ui.add_space(4.0);
-        ui.horizontal(|ui| {
-            let scope = panel.open_tabs;
-            egui::ComboBox::from_id_salt("search-scope")
-                .width(130.0)
-                .selected_text(if panel.open_tabs {
-                    "Otwarte karty"
-                } else {
-                    "Cały projekt"
-                })
-                .show_ui(ui, |ui| {
-                    ui.selectable_value(&mut panel.open_tabs, false, "Cały projekt");
-                    ui.selectable_value(&mut panel.open_tabs, true, "Otwarte karty");
-                });
-            changed |= scope != panel.open_tabs;
-            changed |= ui
-                .add(
-                    egui::TextEdit::singleline(&mut panel.masks)
-                        .hint_text("np. *.php")
-                        .desired_width(150.0),
-                )
-                .on_hover_text("Maski plików po przecinku, np. *.php,*.rs")
-                .changed();
-            if !panel.files {
-                let options = &mut panel.options;
-                for (flag, label, hint) in [
-                    (
-                        &mut options.case_sensitive,
-                        "Aa",
-                        "Uwzględnij wielkość liter",
-                    ),
-                    (&mut options.whole_word, "W", "Całe słowo"),
-                    (&mut options.regex, ".*", "Wyrażenie regularne"),
-                ] {
-                    if ui
-                        .selectable_label(*flag, RichText::new(label).monospace())
-                        .on_hover_text(hint)
-                        .clicked()
-                    {
-                        *flag = !*flag;
-                        changed = true;
-                    }
-                }
-                if ui
-                    .selectable_label(panel.replace.is_some(), RichText::new("⇄").monospace())
-                    .on_hover_text("Zamień w plikach")
-                    .clicked()
-                {
-                    panel.replace = match panel.replace {
-                        Some(_) => None,
-                        None => Some(String::new()),
-                    };
-                }
-            }
-        });
+        changed |= panel.filter_row(ui);
         ui.separator();
         if changed {
             self.restart_search(ctx);
@@ -651,52 +536,13 @@ impl App {
             .as_ref()
             .is_some_and(|workspace| workspace.indexing.is_some());
         let panel = &mut self.search;
-        let count = panel.count();
-        panel.selected = panel.selected.min(count.saturating_sub(1));
-        let mut scroll = false;
-        let mut chosen = replace_now.then_some(Choice::Replace);
-        if count > 0 && !replace_now {
-            ui.input_mut(|input| {
-                if input.consume_key(egui::Modifiers::NONE, Key::ArrowDown) {
-                    panel.selected = (panel.selected + 1) % count;
-                    scroll = true;
-                } else if input.consume_key(egui::Modifiers::NONE, Key::ArrowUp) {
-                    panel.selected = (panel.selected + count - 1) % count;
-                    scroll = true;
-                }
-                if input.key_pressed(Key::Enter) {
-                    chosen = Some(Choice::Open(panel.selected));
-                }
-            });
-        }
-        egui::ScrollArea::vertical()
-            .id_salt("project-search-results")
-            .max_height(420.0)
-            .auto_shrink([false, true])
-            .show(ui, |ui| {
-                ui.spacing_mut().item_spacing.y = 2.0;
-                for index in 0..count {
-                    let selected = panel.selected == index;
-                    let response = if panel.files {
-                        let path = &panel.paths[index];
-                        chrome::TreeStyle { atlas, depth: 0 }.file(
-                            ui,
-                            path,
-                            &path.display().to_string(),
-                            selected,
-                            None,
-                        )
-                    } else {
-                        hit_row(ui, &panel.hits[index], selected)
-                    };
-                    if selected && scroll {
-                        response.scroll_to_me(Some(egui::Align::Center));
-                    }
-                    if response.clicked() {
-                        chosen = Some(Choice::Open(index));
-                    }
-                }
-            });
+        // While replacing, Enter and the arrows belong to the replacement field.
+        let clicked = panel.results(ui, atlas, !replace_now);
+        let chosen = if replace_now {
+            Some(Choice::Replace)
+        } else {
+            clicked
+        };
         ui.add_space(4.0);
         ui.horizontal(|ui| {
             ui.label(
@@ -712,6 +558,220 @@ impl App {
                 );
             });
         });
+        chosen
+    }
+}
+
+impl Panel {
+    /// Code or Files, with the shortcut on the right; true when the kind changed.
+    fn kind_row(&mut self, ui: &mut Ui) -> bool {
+        let mut changed = false;
+        ui.horizontal(|ui| {
+            for (kind, label) in [(Kind::Code, "Kod"), (Kind::Files, "Pliki")] {
+                if ui.selectable_label(self.kind == kind, label).clicked() && self.kind != kind {
+                    self.kind = kind;
+                    self.focus = true;
+                    changed = true;
+                }
+            }
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.label(
+                    RichText::new(if cfg!(target_os = "macos") {
+                        "⌘ Shift F"
+                    } else {
+                        "Ctrl Shift F"
+                    })
+                    .size(11.0)
+                    .color(pal().muted),
+                );
+            });
+        });
+        changed
+    }
+
+    fn query_row(&mut self, ui: &mut Ui, atlas: Option<&egui::TextureHandle>) -> bool {
+        let files = self.kind == Kind::Files;
+        let input = ui
+            .horizontal(|ui| {
+                chrome::paint_small_icon(ui, atlas, 1);
+                ui.add(
+                    egui::TextEdit::singleline(&mut self.query)
+                        .hint_text(if files {
+                            "Nazwa pliku lub ścieżka"
+                        } else {
+                            "Szukany fragment kodu"
+                        })
+                        .frame(false)
+                        .desired_width(f32::INFINITY)
+                        .font(if files {
+                            FontId::proportional(14.0)
+                        } else {
+                            FontId::monospace(14.0)
+                        }),
+                )
+            })
+            .inner;
+        if std::mem::take(&mut self.focus) {
+            input.request_focus();
+        }
+        input.changed()
+    }
+
+    /// The replacement field when replacing is on; true to replace every hit now.
+    fn replace_row(&mut self, ui: &mut Ui) -> bool {
+        let regex = self.options.regex;
+        let count = self.hits.len().min(LIMIT);
+        let enabled = count > 0 && self.running.is_none();
+        let label = match self.finished {
+            Some((true, _)) => format!("Zamień wszystko ({count}+)"),
+            _ => format!("Zamień wszystko ({count})"),
+        };
+        let Some(replacement) = &mut self.replace else {
+            return false;
+        };
+        let mut replace_now = false;
+        ui.horizontal(|ui| {
+            ui.label(RichText::new("→").monospace().color(pal().muted));
+            let field = ui.add(
+                egui::TextEdit::singleline(replacement)
+                    .hint_text(if regex {
+                        "Zamień na ($1 wstawia grupę)"
+                    } else {
+                        "Zamień na"
+                    })
+                    .desired_width(ui.available_width() - 150.0)
+                    .font(FontId::monospace(13.0)),
+            );
+            let button = ui
+                .add_enabled(enabled, egui::Button::new(label))
+                .on_hover_text(
+                    "Zmienia pliki na dysku; karty z niezapisanymi zmianami zmieniają się tylko w edytorze",
+                );
+            let entered = field.lost_focus() && ui.input(|input| input.key_pressed(Key::Enter));
+            replace_now = button.clicked() || (entered && enabled);
+        });
+        replace_now
+    }
+
+    /// Scope, file masks and, for code, the match options and the replace toggle.
+    fn filter_row(&mut self, ui: &mut Ui) -> bool {
+        let mut changed = false;
+        ui.horizontal(|ui| {
+            let scope = self.scope;
+            egui::ComboBox::from_id_salt("search-scope")
+                .width(130.0)
+                .selected_text(match self.scope {
+                    Scope::Project => "Cały projekt",
+                    Scope::OpenTabs => "Otwarte karty",
+                })
+                .show_ui(ui, |ui| {
+                    ui.selectable_value(&mut self.scope, Scope::Project, "Cały projekt");
+                    ui.selectable_value(&mut self.scope, Scope::OpenTabs, "Otwarte karty");
+                });
+            changed |= scope != self.scope;
+            changed |= ui
+                .add(
+                    egui::TextEdit::singleline(&mut self.masks)
+                        .hint_text("np. *.php")
+                        .desired_width(150.0),
+                )
+                .on_hover_text("Maski plików po przecinku, np. *.php,*.rs")
+                .changed();
+            if self.kind == Kind::Code {
+                changed |= self.match_options(ui);
+            }
+        });
+        changed
+    }
+
+    fn match_options(&mut self, ui: &mut Ui) -> bool {
+        let mut changed = false;
+        let options = &mut self.options;
+        for (flag, label, hint) in [
+            (
+                &mut options.case_sensitive,
+                "Aa",
+                "Uwzględnij wielkość liter",
+            ),
+            (&mut options.whole_word, "W", "Całe słowo"),
+            (&mut options.regex, ".*", "Wyrażenie regularne"),
+        ] {
+            if ui
+                .selectable_label(*flag, RichText::new(label).monospace())
+                .on_hover_text(hint)
+                .clicked()
+            {
+                *flag = !*flag;
+                changed = true;
+            }
+        }
+        if ui
+            .selectable_label(self.replace.is_some(), RichText::new("⇄").monospace())
+            .on_hover_text("Zamień w plikach")
+            .clicked()
+        {
+            self.replace = match self.replace {
+                Some(_) => None,
+                None => Some(String::new()),
+            };
+        }
+        changed
+    }
+
+    /// The hits or files, moved through with the arrows; the one clicked or entered.
+    fn results(
+        &mut self,
+        ui: &mut Ui,
+        atlas: Option<&egui::TextureHandle>,
+        keys: bool,
+    ) -> Option<Choice> {
+        let count = self.count();
+        self.selected = self.selected.min(count.saturating_sub(1));
+        let mut scroll = false;
+        let mut chosen = None;
+        if count > 0 && keys {
+            ui.input_mut(|input| {
+                if input.consume_key(egui::Modifiers::NONE, Key::ArrowDown) {
+                    self.selected = (self.selected + 1) % count;
+                    scroll = true;
+                } else if input.consume_key(egui::Modifiers::NONE, Key::ArrowUp) {
+                    self.selected = (self.selected + count - 1) % count;
+                    scroll = true;
+                }
+                if input.key_pressed(Key::Enter) {
+                    chosen = Some(Choice::Open(self.selected));
+                }
+            });
+        }
+        egui::ScrollArea::vertical()
+            .id_salt("project-search-results")
+            .max_height(420.0)
+            .auto_shrink([false, true])
+            .show(ui, |ui| {
+                ui.spacing_mut().item_spacing.y = 2.0;
+                for index in 0..count {
+                    let selected = self.selected == index;
+                    let response = match self.kind {
+                        Kind::Files => {
+                            let path = &self.paths[index];
+                            chrome::TreeStyle { atlas, depth: 0 }.file(
+                                ui,
+                                path,
+                                &path.display().to_string(),
+                                selected,
+                                None,
+                            )
+                        }
+                        Kind::Code => hit_row(ui, &self.hits[index], selected),
+                    };
+                    if selected && scroll {
+                        response.scroll_to_me(Some(egui::Align::Center));
+                    }
+                    if response.clicked() {
+                        chosen = Some(Choice::Open(index));
+                    }
+                }
+            });
         chosen
     }
 }
@@ -918,11 +978,11 @@ mod tests {
         );
         assert_eq!(editor.jump, Some("<?php\n\n$index = '".chars().count()));
 
-        editor.search.files = true;
+        editor.search.kind = Kind::Files;
         editor.search.query = "other".into();
         editor.restart_search(&ctx);
         assert_eq!(editor.search.paths, [PathBuf::from("src/Other.php")]);
-        editor.search.open_tabs = true;
+        editor.search.scope = Scope::OpenTabs;
         editor.restart_search(&ctx);
         assert!(editor.search.paths.is_empty(), "{:?}", editor.search.paths);
         Ok(())
