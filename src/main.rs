@@ -7,6 +7,7 @@ mod database;
 mod elasticsearch;
 mod execution;
 mod git;
+mod gitlab;
 mod history;
 mod http;
 mod language;
@@ -464,6 +465,14 @@ impl App {
         self.fix = None;
         self.views = agent::Views::default();
         self.specs = specs::Panel::new();
+        self.reviews = review::Panel::default();
+        self.http = http::Panel::default();
+        self.db = database::Panel::default();
+        self.trace = trace::Trace::default();
+        self.proposal = None;
+        self.proposal_open = false;
+        self.commit_view = None;
+        self.prune_tools();
     }
 
     fn close_project(&mut self) {
