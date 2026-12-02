@@ -1,5 +1,5 @@
 use super::{
-    agent, caption, fs, name, pal, ui, workspace, App, Context, Key, Path, PathBuf, RichText,
+    agent, caption, chrome, fs, name, pal, workspace, App, Context, Key, Path, PathBuf, RichText,
     RunConfig, Ui,
 };
 use std::time::SystemTime;
@@ -319,7 +319,7 @@ impl App {
             self.specs.selected = files.first().cloned();
         }
         let atlas = self.icon_atlas.as_ref();
-        let style = ui::TreeStyle { atlas, depth: 0 };
+        let style = chrome::TreeStyle { atlas, depth: 0 };
         let mut pick = None;
         for file in &files {
             let selected = self.specs.selected.as_ref() == Some(file);

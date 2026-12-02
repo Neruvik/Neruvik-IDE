@@ -1,5 +1,5 @@
 use super::{
-    caption, fs, history, io, mpsc, name, pal, proposal, read_text, tools, ui, workspace, App,
+    caption, chrome, fs, history, io, mpsc, name, pal, proposal, read_text, tools, workspace, App,
     Color32, Context, FontId, Key, Path, PathBuf, Receiver, RichText, Stroke, TryRecvError, Ui,
 };
 use std::process::{Command, Stdio};
@@ -781,7 +781,7 @@ impl App {
         let mut action = None;
         ui.horizontal(|ui| {
             ui.add_space(4.0);
-            ui::paint_small_icon(ui, self.icon_atlas.as_ref(), 2);
+            chrome::paint_small_icon(ui, self.icon_atlas.as_ref(), 2);
             ui.label(
                 RichText::new(status.branch.as_deref().unwrap_or("odłączony HEAD"))
                     .monospace()
@@ -1022,7 +1022,7 @@ fn change_row(
     change: &Change,
     place: Place,
 ) -> (egui::Response, egui::Response) {
-    let style = ui::TreeStyle { atlas, depth: 0 };
+    let style = chrome::TreeStyle { atlas, depth: 0 };
     let row = style.file(ui, &change.path, &name(&change.path), false, None);
     let rect = row.rect;
     ui.painter().text(
