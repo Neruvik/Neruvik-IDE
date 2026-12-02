@@ -1,9 +1,9 @@
 use super::{
-    byte_at, chrome, fixes, fs, git, guard, hunks, language, name, pal, proposal, read_text, runs,
+    byte_at, chrome, fixes, git, guard, hunks, language, map, name, pal, proposal, read_text, runs,
     specs, tools, ui, usage, workspace, AgentTurn, App, Context, Dock, Frame, Location, Path,
-    PathBuf, Range, RichText, RunConfig, Sidebar, Stream, Stroke, Ui, Value,
+    PathBuf, Range, RichText, RunConfig, Stream, Stroke, Ui, Value,
 };
-use serde::{de::DeserializeOwned, Deserialize, Serialize};
+use serde::{de::DeserializeOwned, Deserialize};
 use std::process::Command;
 
 pub const ATTEMPTS: usize = 3;
@@ -575,22 +575,6 @@ pub struct FixLoop {
     pub task: Option<specs::TaskRef>,
 }
 
-#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
-#[serde(default)]
-pub struct ProjectMap {
-    pub summary: String,
-    pub modules: Vec<Module>,
-}
-
-#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
-#[serde(default)]
-pub struct Module {
-    pub name: String,
-    pub path: String,
-    pub summary: String,
-    pub depends: Vec<String>,
-}
-
 #[derive(Clone, Debug, Deserialize, PartialEq)]
 pub struct Place {
     pub path: String,
@@ -603,8 +587,13 @@ pub struct Place {
 #[derive(Default)]
 pub struct Views {
     pub map_open: bool,
-    pub map: Option<ProjectMap>,
+    pub map: Option<map::ProjectMap>,
     pub map_error: Option<String>,
+    /// List or diagram, and the question typed in the map window.
+    pub map_diagram: bool,
+    pub map_question: String,
+    /// Commits since the map was made, when git can tell.
+    pub map_behind: Option<usize>,
     pub meaning: Option<(String, Vec<Place>)>,
     pub meaning_error: Option<String>,
     pub explain_open: bool,
@@ -612,17 +601,6 @@ pub struct Views {
     /// The last command from the Commands tab, when it failed.
     pub failed_command: Option<String>,
 }
-
-fn map_path(root: &Path) -> PathBuf {
-    root.join(".kern/map.json")
-}
-
-const MAP_PROMPT: &str = "Przejrzyj ten projekt i opisz jego architekturę dla osoby, która widzi go pierwszy raz. \
-Odpowiedz wyłącznie obiektem JSON w tej postaci: \
-{\"summary\": \"2–4 zdania: co robi projekt i jak jest zbudowany\", \
-\"modules\": [{\"name\": \"nazwa modułu\", \"path\": \"ścieżka względna do pliku lub katalogu\", \
-\"summary\": \"1–2 zdania, za co odpowiada\", \"depends\": [\"nazwy innych modułów z tej listy, z których korzysta\"]}]}. \
-Podaj 4–15 najważniejszych modułów, w kolejności od punktu wejścia. Pomiń katalog .kern (to dane edytora). Pisz po polsku.";
 
 fn meaning_prompt(query: &str) -> String {
     format!(
@@ -742,20 +720,7 @@ impl App {
                     None => {}
                 }
             }
-            Purpose::Map if success => match extract_json::<ProjectMap>(&answer) {
-                Ok(map) => {
-                    if let Some(workspace) = &self.workspace {
-                        if let Err(error) = workspace::write_json(&map_path(workspace.root()), &map)
-                        {
-                            self.status = format!("Zapis mapy: {error}");
-                        }
-                    }
-                    self.views.map = Some(map);
-                    self.views.map_error = None;
-                    self.views.map_open = true;
-                }
-                Err(error) => self.views.map_error = Some(error),
-            },
+            Purpose::Map if success => self.map_arrived(&answer),
             Purpose::Meaning(query) if success => match extract_json::<Vec<Place>>(&answer) {
                 Ok(places) => {
                     self.views.meaning = Some((query, places));
@@ -1176,28 +1141,6 @@ potem najważniejsze szczegóły i ewentualne pułapki. Możesz zajrzeć do inny
         }
     }
 
-    pub(super) fn open_map(&mut self) {
-        if self.views.map.is_none() {
-            if let Some(workspace) = &self.workspace {
-                self.views.map = fs::read(map_path(workspace.root()))
-                    .ok()
-                    .and_then(|data| serde_json::from_slice(&data).ok());
-            }
-        }
-        self.views.map_open = true;
-    }
-
-    pub(super) fn generate_map(&mut self, ctx: &Context) {
-        self.views.map_error = None;
-        self.start_agent(
-            "Mapa projektu".into(),
-            MAP_PROMPT.into(),
-            Access::Read,
-            Purpose::Map,
-            ctx,
-        );
-    }
-
     pub(super) fn search_meaning(&mut self, query: String, ctx: &Context) {
         self.views.meaning = Some((query.clone(), Vec::new()));
         self.views.meaning_error = None;
@@ -1210,7 +1153,7 @@ potem najważniejsze szczegóły i ewentualne pułapki. Możesz zajrzeć do inny
         );
     }
 
-    fn agent_running(&self, purpose: &Purpose) -> bool {
+    pub(super) fn agent_running(&self, purpose: &Purpose) -> bool {
         self.agent_job.is_some()
             && self
                 .agent_turns
@@ -1218,7 +1161,7 @@ potem najważniejsze szczegóły i ewentualne pułapki. Możesz zajrzeć do inny
                 .is_some_and(|turn| &turn.purpose == purpose)
     }
 
-    fn open_place(&mut self, path: &str, line: u32) {
+    pub(super) fn open_place(&mut self, path: &str, line: u32) {
         let Some(root) = self.workspace.as_ref().map(|w| w.root().to_path_buf()) else {
             return;
         };
@@ -1242,104 +1185,6 @@ potem najważniejsze szczegóły i ewentualne pułapki. Możesz zajrzeć do inny
         self.map_window(ctx);
         self.meaning_window(ctx);
         self.explain_window(ctx);
-    }
-
-    fn map_window(&mut self, ctx: &Context) {
-        if !self.views.map_open {
-            return;
-        }
-        let mut open = true;
-        let mut generate = false;
-        let mut target = None;
-        let busy = self.agent_running(&Purpose::Map);
-        egui::Window::new("Mapa projektu")
-            .id(egui::Id::new("project-map"))
-            .open(&mut open)
-            .default_size([620.0, 560.0])
-            .collapsible(false)
-            .show(ctx, |ui| {
-                ui.horizontal(|ui| {
-                    let label = if self.views.map.is_some() {
-                        "Odśwież mapę"
-                    } else {
-                        "Wygeneruj mapę"
-                    };
-                    generate = ui
-                        .add_enabled(self.agent_job.is_none(), egui::Button::new(label))
-                        .on_hover_text("Agent przegląda projekt (tylko odczyt)")
-                        .clicked();
-                    if busy {
-                        ui.spinner();
-                        ui.label(RichText::new("Agent przegląda projekt…").color(pal().muted));
-                    }
-                });
-                if let Some(error) = &self.views.map_error {
-                    ui.label(RichText::new(error).color(pal().error));
-                }
-                ui.separator();
-                let Some(map) = &self.views.map else {
-                    ui.label(
-                        RichText::new(
-                            "Mapy jeszcze nie ma. Agent opisze moduły projektu i zależności między nimi; wynik trafi do .kern/map.json.",
-                        )
-                        .color(pal().muted),
-                    );
-                    return;
-                };
-                egui::ScrollArea::vertical().show(ui, |ui| {
-                    ui.add(egui::Label::new(RichText::new(&map.summary).size(13.5)).wrap());
-                    ui.add_space(10.0);
-                    for module in &map.modules {
-                        Frame::new()
-                            .fill(pal().card)
-                            .corner_radius(8.0)
-                            .inner_margin(10.0)
-                            .show(ui, |ui| {
-                                ui.set_width(ui.available_width());
-                                ui.horizontal(|ui| {
-                                    ui.label(RichText::new(&module.name).strong());
-                                    let link = ui.link(RichText::new(&module.path).monospace().size(11.5));
-                                    if link.on_hover_text("Otwórz").clicked() {
-                                        target = Some(module.path.clone());
-                                    }
-                                });
-                                ui.add(egui::Label::new(&module.summary).wrap());
-                                if !module.depends.is_empty() {
-                                    ui.label(
-                                        RichText::new(format!(
-                                            "korzysta z: {}",
-                                            module.depends.join(", ")
-                                        ))
-                                        .size(11.5)
-                                        .color(pal().muted),
-                                    );
-                                }
-                            });
-                        ui.add_space(6.0);
-                    }
-                });
-            });
-        self.views.map_open = open;
-        if generate {
-            self.generate_map(ctx);
-        }
-        if let Some(path) = target {
-            self.open_map_target(&path);
-        }
-    }
-
-    fn open_map_target(&mut self, path: &str) {
-        let Some(workspace) = &self.workspace else {
-            return;
-        };
-        let full = workspace.root().join(path.trim_matches('/'));
-        if full.is_file() {
-            self.open_tab(Path::new(path.trim_matches('/')));
-        } else {
-            self.status = format!("{path} to katalog. Znajdziesz go w drzewie projektu.");
-            self.sidebar = Sidebar::Project;
-            self.sidebar_open = true;
-        }
     }
 
     fn meaning_window(&mut self, ctx: &Context) {
@@ -1520,6 +1365,7 @@ fn work_summary(ui: &mut Ui, work: &Work) -> Option<WorkAction> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fs;
     use std::io;
     use std::time::{Duration, Instant};
 
@@ -1660,7 +1506,7 @@ mod tests {
             ["Dodaj model", "Dodaj test"]
         );
         let map = "Mapa {nie json} {\"summary\": \"Sklep\", \"modules\": [{\"name\": \"api\", \"path\": \"src/api\"}]}";
-        let parsed: ProjectMap = extract_json(map).unwrap();
+        let parsed: map::ProjectMap = extract_json(map).unwrap();
         assert_eq!(parsed.modules[0].path, "src/api");
         assert!(extract_json::<Vec<Place>>("brak danych").is_err());
     }

@@ -54,6 +54,28 @@ Wtyczka Symfony wykrywa Composer i `bin/console`, udostępnia listę routingu i 
 
 Panel **Agent** korzysta z zainstalowanego i zalogowanego Claude Code albo Codex CLI. Selektor w nagłówku panelu przełącza między trybem automatycznym (pierwszy znaleziony), Claude Code i Codex; niezainstalowane są wyszarzone z podpowiedzią instalacji, a wybór trafia do pola `agent` w `.kern/config.json`. Pole wiadomości ma cztery tryby: **Zapytaj** i **Zaplanuj** działają tylko do odczytu, **Zaproponuj zmianę** prosi agenta o pełną nową treść plików bez ich zapisywania, a **Wykonaj** pozwala agentowi zmieniać pliki i uruchamiać polecenia budowania i testów (`cargo`, `make`, `npm`, `go`, `composer`, `phpunit`, `pytest` oraz `git status/diff/log/show`; inne polecenia, commit i push są zablokowane). Przed **Wykonaj** Kern zapisuje migawkę projektu w Gicie (bez ruszania indeksu i HEAD, wymaga repozytorium i zapisanych kart). Po zakończeniu lub przerwaniu pokazuje zmienione pliki z przyciskami **Pokaż diff**, **Zachowaj** i **Cofnij wszystko**. Claude Code uruchomiony w trybie Wykonaj korzysta tylko z ustawień projektu, bo globalne hooki użytkownika mogłyby przepisać polecenia i zablokować build. Kern pokazuje wtedy diff, a pliki zmieniają się dopiero po **Zastosuj**. Jeśli kod zmienił się od przygotowania propozycji, Kern jej nie zapisze i pozwala przygotować ją ponownie. Kontekst dodają przyciski **Fragment** (zaznaczenie), **Plik** (aktywny plik) i **Wynik** (koniec ostatniego uruchomienia), a każdy chip można usunąć. Podczas pracy panel pokazuje na żywo kroki agenta: czytane i zmieniane pliki oraz uruchamiane polecenia. Kolejne wiadomości w rozmowie wznawiają tę samą sesję Claude Code lub Codex, więc agent pamięta wcześniejszą pracę; przycisk ＋ zaczyna nową rozmowę. Enter wysyła wiadomość, a Shift+Enter wstawia nową linię. Jeśli agent nie jest zalogowany, panel podpowiada, jak to zrobić w terminalu (w Kernie `/login` nie działa). Zakładka **Aktywność** pokazuje wszystkie uruchomienia agenta. Gdy na macOS Node, Claude Code lub Codex jest zainstalowany przez nvm, uruchom Kern z tej samej sesji terminala, by odziedziczył jej PATH.
 
+## Agent: przegląd, naprawy, przepisy i koszty
+
+- **Przegląd fragmentów.** Po trybie **Wykonaj** agent w tej samej sesji opisuje każdy fragment swoich zmian. Karta **Przegląd zmian** pokazuje fragmenty z tymi opisami, a każdy można osobno zostawić albo cofnąć (`git apply -R`, działa też w projekcie w podkatalogu repozytorium).
+- **Strażnik.** Przed commitem, przed pushem (commity, których nie ma jeszcze na żadnej gałęzi zdalnej) i w karcie zmian agenta Kern sprawdza dodane wiersze:
+  - sekrety: klucze AWS, GitHub, GitLab, Anthropic, OpenAI, Slack, Google i Stripe, klucze prywatne, hasła w adresach i wpisane na stałe;
+  - pliki z poświadczeniami, np. `.env`, `*.pem`, `id_rsa`;
+  - ryzykowne zmiany: `rm -rf` katalogu domowego lub głównego, `DROP`/`TRUNCATE`, `DELETE` bez `WHERE`, wyłączone testy, `--no-verify`, force push, `curl | sh`, `chmod 777` i wyłączona weryfikacja TLS.
+
+  Znalezione sekrety są zamaskowane. Wiersz z komentarzem `kern:allow` strażnik pomija.
+- **Napraw z agentem.** Ten przycisk jest:
+  - przy nieudanym poleceniu w zakładce **Polecenia**;
+  - w interaktywnej powłoce, gdzie agent dostaje ekran terminala;
+  - w menu kontekstowym każdego problemu i jako „Napraw błędy” dla wszystkich problemów.
+
+  Naprawa działa w trybie **Wykonaj**, więc agent może sam uruchomić build lub testy, a zmiany wracają do przeglądu i można je cofnąć.
+- **Przepisy.** Pliki Markdown w `.kern/prompts` (nagłówek z `title` i `mode`: zapytaj, zaplanuj, zaproponuj albo wykonaj) wywołuje się w polu Agenta jako `/nazwa`.
+  - Wbudowane: `/testy`, `/review`, `/commit`, `/wyjasnij`, `/uporzadkuj` i `/docs`; plik o tej samej nazwie je zastępuje.
+  - W treści działają `{input}`, `{file}`, `{selection}` i `{diff}` (niezacommitowane zmiany).
+  - Wpisanie `/` pokazuje listę przepisów. Wywołasz je też z menu **Przepisy** i z palety; **Nowy przepis** tworzy szablon.
+- **Koszty i limit.** Kern zapisuje tokeny i koszt każdego uruchomienia, tak jak podaje je CLI (Codex podaje tylko tokeny), oraz sumę dnia w `.kern/usage.json`. Pasek stanu pokazuje dzisiejszy koszt, a zakładka **Aktywność** koszt każdego uruchomienia. Dzienny limit w ustawieniach projektu (`agent_budget` w `.kern/config.json`) blokuje kolejne uruchomienia, także ponowienia pętli naprawy.
+- **Mapa projektu.** Mapa ma listę modułów i diagram zależności, w którym moduł stoi nad tymi, których używa. Pytanie w rodzaju „gdzie jest logowanie?” znajduje miejsca w kodzie albo trafia do agenta. Mapa pamięta commit, który opisuje, więc widać, ile commitów przybyło od tego czasu. Pusta rozmowa w projekcie bez mapy proponuje jej wygenerowanie.
+
 ## Elasticsearch
 
 Przycisk **Elastic** otwiera kartę Elasticsearch obok plików w edytorze. Przegląd pokazuje kondycję klastra, wykorzystanie CPU, RAM i JVM węzłów oraz rozkład stanów shardów z filtrowaną tabelą. Zakładka **Indeksy** umożliwia przegląd mappingu i ustawień, tworzenie, otwieranie, zamykanie, odświeżanie i usuwanie indeksów oraz zarządzanie aliasami. Zakładka **Dokumenty** wyszukuje dokumenty tekstowo lub przez obiekt `query` w JSON DSL, pozwala przeglądać strony po 50 wyników i tworzyć, edytować oraz usuwać dokumenty. Edycja wybranego dokumentu używa numeru sekwencji do wykrycia konfliktu zmian. Zakładka **REST** wykonuje żądanie i pozwala zapisać nowe zapytanie w `.kern/elasticsearch/`. Karta wybiera początkowo środowisko IDE i pozwala niezależnie przełączać klastry.
