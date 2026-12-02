@@ -6,7 +6,7 @@ pub const ATTEMPTS: usize = 3;
 const LOG_TAIL: usize = 6000;
 const CODE_LIMIT: usize = 12_000;
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Engine {
     Claude,
     Codex,
@@ -45,6 +45,8 @@ pub const ENGINES: [Engine; 2] = [Engine::Claude, Engine::Codex];
 pub enum Access {
     Read,
     Edit,
+    /// Edit files and run the build and test commands in `COMMANDS`.
+    Execute,
 }
 
 pub fn choose(preference: &str) -> Result<Engine, String> {
@@ -138,52 +140,240 @@ fn choose_with(preference: &str, installed: impl Fn(Engine) -> bool) -> Result<E
     }
 }
 
-fn command(engine: Engine, access: Access, root: &Path) -> Command {
+/// Build commands the agent may run in the Execute mode.
+pub const COMMANDS: &[&str] = &[
+    "cargo",
+    "make",
+    "npm",
+    "npx",
+    "pnpm",
+    "yarn",
+    "bun",
+    "go",
+    "composer",
+    "php",
+    "vendor/bin/phpunit",
+    "bin/console",
+    "pytest",
+    "python -m pytest",
+    "python3 -m pytest",
+    "git status",
+    "git diff",
+    "git log",
+    "git show",
+];
+
+fn command(engine: Engine, access: Access, root: &Path, resume: Option<&str>) -> Command {
     let mut command = workspace::tool(engine.program());
     match engine {
         Engine::Claude => {
             let tools = match access {
-                Access::Read => "Read,Grep,Glob",
-                Access::Edit => "Read,Grep,Glob,Edit,Write",
+                Access::Read => "Read,Grep,Glob".to_owned(),
+                Access::Edit => "Read,Grep,Glob,Edit,Write".to_owned(),
+                Access::Execute => "Read,Grep,Glob,Edit,Write,Bash".to_owned(),
             };
-            let mode = match access {
-                Access::Read => "dontAsk",
-                Access::Edit => "acceptEdits",
+            let allowed = match access {
+                Access::Execute => {
+                    let commands: Vec<String> = COMMANDS
+                        .iter()
+                        .map(|program| format!("Bash({program}:*)"))
+                        .collect();
+                    format!("Read,Grep,Glob,Edit,Write,{}", commands.join(","))
+                }
+                _ => tools.clone(),
             };
             command.args([
                 "-p",
                 "--output-format",
-                "text",
-                "--no-session-persistence",
+                "stream-json",
+                "--verbose",
+                "--strict-mcp-config",
                 "--permission-mode",
-                mode,
+                "dontAsk",
                 "--tools",
-                tools,
+                &tools,
                 "--allowedTools",
-                tools,
+                &allowed,
             ]);
+            if access == Access::Execute {
+                // User-level hooks may rewrite commands (e.g. prefix them with a wrapper),
+                // so they would no longer match the allowed build commands above.
+                command.args(["--setting-sources", "project,local"]);
+            }
+            if let Some(id) = resume {
+                command.args(["--resume", id]);
+            }
         }
         Engine::Codex => {
             let sandbox = match access {
                 Access::Read => "read-only",
-                Access::Edit => "workspace-write",
+                Access::Edit | Access::Execute => "workspace-write",
             };
             command.args([
                 "--ask-for-approval",
                 "never",
                 "exec",
-                "--ephemeral",
+                "--json",
                 "--color",
                 "never",
                 "--sandbox",
                 sandbox,
                 "--skip-git-repo-check",
-                "-",
             ]);
+            if let Some(id) = resume {
+                command.args(["resume", id]);
+            }
+            command.arg("-");
         }
     }
     command.current_dir(root);
     command
+}
+
+/// Conversation turns continue the CLI session; one-off jobs start fresh.
+pub fn resumable(purpose: &Purpose) -> bool {
+    matches!(
+        purpose,
+        Purpose::Chat | Purpose::Steps | Purpose::Propose(_) | Purpose::Execute
+    )
+}
+
+fn short_path(root: &Path, path: &str) -> String {
+    Path::new(path).strip_prefix(root).map_or_else(
+        |_| path.to_owned(),
+        |relative| relative.display().to_string(),
+    )
+}
+
+fn describe_tool(root: &Path, name: &str, input: &Value) -> String {
+    let text = |key: &str| input[key].as_str().unwrap_or_default();
+    let path = || short_path(root, text("file_path"));
+    match name {
+        "Read" => format!("Czyta {}", path()),
+        "Edit" | "MultiEdit" => format!("Zmienia {}", path()),
+        "Write" => format!("Zapisuje {}", path()),
+        "Grep" => format!("Szuka „{}”", text("pattern")),
+        "Glob" => format!("Szuka plików {}", text("pattern")),
+        "Bash" => format!("Uruchamia: {}", text("command")),
+        "TodoWrite" => "Aktualizuje listę kroków".into(),
+        other => other.to_owned(),
+    }
+}
+
+/// Take one JSON event from Claude Code (`stream-json`) or Codex (`exec --json`).
+fn event(turn: &mut AgentTurn, root: &Path, value: &Value) {
+    let kind = value["type"].as_str().unwrap_or_default();
+    match kind {
+        // Claude Code
+        "system" => {
+            if let Some(id) = value["session_id"].as_str() {
+                turn.thread = Some(id.to_owned());
+            }
+        }
+        "assistant" => {
+            for item in value["message"]["content"].as_array().into_iter().flatten() {
+                match item["type"].as_str() {
+                    Some("text") => {
+                        let text = item["text"].as_str().unwrap_or_default();
+                        if !turn.answer.is_empty() {
+                            turn.answer.push_str("\n\n");
+                        }
+                        turn.answer.push_str(text);
+                    }
+                    Some("tool_use") => turn.steps.push(describe_tool(
+                        root,
+                        item["name"].as_str().unwrap_or("?"),
+                        &item["input"],
+                    )),
+                    _ => {}
+                }
+            }
+        }
+        "result" => {
+            if let Some(id) = value["session_id"].as_str() {
+                turn.thread = Some(id.to_owned());
+            }
+            if let Some(result) = value["result"].as_str() {
+                turn.answer = result.to_owned();
+            }
+            if value["is_error"].as_bool() == Some(true) && turn.answer.is_empty() {
+                turn.answer = value["subtype"].as_str().unwrap_or("error").to_owned();
+            }
+        }
+        // Codex
+        "thread.started" => {
+            if let Some(id) = value["thread_id"].as_str() {
+                turn.thread = Some(id.to_owned());
+            }
+        }
+        "item.started" | "item.completed" => {
+            let item = &value["item"];
+            let done = kind == "item.completed";
+            match item["type"].as_str() {
+                Some("agent_message") if done => {
+                    turn.answer = item["text"].as_str().unwrap_or_default().to_owned();
+                }
+                Some("command_execution") if !done => turn.steps.push(format!(
+                    "Uruchamia: {}",
+                    item["command"].as_str().unwrap_or_default()
+                )),
+                Some("command_execution") => {
+                    if let Some(code) = item["exit_code"].as_i64().filter(|code| *code != 0) {
+                        turn.steps.push(format!("  kod wyjścia {code}"));
+                    }
+                }
+                Some("file_change") if done => {
+                    for change in item["changes"].as_array().into_iter().flatten() {
+                        turn.steps.push(format!(
+                            "Zmienia {}",
+                            short_path(root, change["path"].as_str().unwrap_or_default())
+                        ));
+                    }
+                }
+                _ => {}
+            }
+        }
+        "turn.failed" | "error" => {
+            let message = value["error"]["message"]
+                .as_str()
+                .or_else(|| value["message"].as_str())
+                .unwrap_or("Błąd agenta");
+            if !turn.answer.is_empty() {
+                turn.answer.push('\n');
+            }
+            turn.answer.push_str(message);
+        }
+        _ => {}
+    }
+}
+
+/// Feed raw output: JSON lines become events, anything else (errors) goes to the answer.
+pub fn feed(turn: &mut AgentTurn, root: &Path, chunk: &str) {
+    turn.pending.push_str(chunk);
+    while let Some(end) = turn.pending.find('\n') {
+        let line: String = turn.pending.drain(..=end).collect();
+        take_line(turn, root, line.trim());
+    }
+}
+
+pub fn finish_feed(turn: &mut AgentTurn, root: &Path) {
+    let rest = std::mem::take(&mut turn.pending);
+    take_line(turn, root, rest.trim());
+}
+
+fn take_line(turn: &mut AgentTurn, root: &Path, line: &str) {
+    if line.is_empty() {
+        return;
+    }
+    match serde_json::from_str::<Value>(line) {
+        Ok(value) if value["type"].is_string() => event(turn, root, &value),
+        _ => {
+            if !turn.answer.is_empty() {
+                turn.answer.push('\n');
+            }
+            turn.answer.push_str(line);
+        }
+    }
 }
 
 pub fn extract_json<T: DeserializeOwned>(text: &str) -> Result<T, String> {
@@ -207,14 +397,18 @@ pub enum Mode {
     Ask,
     Plan,
     Propose,
+    Execute,
 }
 
 impl Mode {
+    pub const ALL: [Self; 4] = [Self::Ask, Self::Plan, Self::Propose, Self::Execute];
+
     pub fn title(self) -> &'static str {
         match self {
             Self::Ask => "Zapytaj",
             Self::Plan => "Zaplanuj",
             Self::Propose => "Zaproponuj zmianę",
+            Self::Execute => "Wykonaj",
         }
     }
 
@@ -223,8 +417,33 @@ impl Mode {
             Self::Ask => "Zapytaj o kod…",
             Self::Plan => "Opisz, co chcesz zrobić, a agent rozpisze kroki…",
             Self::Propose => "Opisz zmianę; zobaczysz diff przed zapisem…",
+            Self::Execute => "Opisz zadanie; agent zmieni pliki i uruchomi build i testy…",
         }
     }
+
+    pub fn footer(self) -> &'static str {
+        match self {
+            Self::Ask | Self::Plan => "tylko do odczytu",
+            Self::Propose => "pliki zmienią się po akceptacji",
+            Self::Execute => "zmienia pliki i uruchamia build; zmiany można cofnąć",
+        }
+    }
+}
+
+pub fn execute_prompt(request: &str) -> String {
+    format!(
+        "{request}\n\nWprowadź zmiany bezpośrednio w plikach projektu. Możesz uruchamiać polecenia budowania i testów \
+(np. cargo build, cargo test, cargo clippy, make, npm test), żeby sprawdzić swoją pracę; inne polecenia są zablokowane. \
+Nie twórz commitów, nie wypychaj zmian i nie ruszaj katalogu .kern. Na końcu w kilku zdaniach po polsku napisz, \
+co zmieniłeś i jak to sprawdziłeś."
+    )
+}
+
+/// The agent's work in the Execute mode, between the snapshots before and after it.
+pub struct Work {
+    pub before: String,
+    pub changes: Vec<git::Change>,
+    pub error: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -237,7 +456,15 @@ const HISTORY_TURNS: usize = 6;
 const HISTORY_ANSWER: usize = 1500;
 const OUTPUT_TAIL: usize = 4000;
 
-pub fn conversation(turns: &[AgentTurn], session: u32) -> String {
+/// Earlier turns of the conversation for an engine that cannot resume them itself:
+/// turns already in the engine's CLI session are left out.
+pub fn conversation(turns: &[AgentTurn], session: u32, engine: &str) -> String {
+    let resumed = turns
+        .iter()
+        .any(|turn| turn.session == session && turn.engine == engine && turn.thread.is_some());
+    if resumed {
+        return String::new();
+    }
     let past: Vec<_> = turns
         .iter()
         .filter(|turn| {
@@ -305,6 +532,8 @@ pub enum Purpose {
     Plan(PathBuf),
     Task(specs::TaskRef),
     Fix,
+    /// Work done directly in the project, with a snapshot to review or undo.
+    Execute,
 }
 
 pub struct FixLoop {
@@ -415,6 +644,13 @@ impl App {
             self.agent = true;
             self.agent_activity = false;
         }
+        let resume = resumable(&purpose)
+            .then(|| {
+                self.agent_threads
+                    .get(&(self.agent_session, engine))
+                    .cloned()
+            })
+            .flatten();
         self.agent_turns.push(AgentTurn {
             session: self.agent_session,
             prompt: label,
@@ -424,8 +660,11 @@ impl App {
             purpose,
             engine: engine.name(),
             access,
+            pending: String::new(),
+            steps: Vec::new(),
+            thread: None,
         });
-        let command = command(engine, access, workspace.root());
+        let command = command(engine, access, workspace.root(), resume.as_deref());
         self.agent_job = Some(workspace::ask(command, request, ctx));
         true
     }
@@ -441,6 +680,7 @@ impl App {
         let purpose = turn.purpose.clone();
         let answer = turn.answer.clone();
         match purpose {
+            Purpose::Execute => self.review_work(),
             Purpose::Chat | Purpose::Explain | Purpose::Steps => {}
             Purpose::Propose(request) if success => {
                 let parsed = self
@@ -508,6 +748,212 @@ impl App {
                     self.status = "Agent zakończył się błędem. Szczegóły w panelu Agenta.".into();
                 }
             }
+        }
+    }
+
+    /// Start the Execute mode: snapshot the project, then let the agent edit and build.
+    pub(super) fn start_work(&mut self, label: String, request: String, ctx: &Context) -> bool {
+        let Some(root) = self.workspace.as_ref().map(|w| w.root().to_path_buf()) else {
+            return false;
+        };
+        if let Some(tab) = self.tabs.iter().find(|tab| tab.dirty()) {
+            self.status = format!(
+                "Zapisz {} przed trybem Wykonaj, żeby agent pracował na aktualnych plikach.",
+                tab.relative.display()
+            );
+            return false;
+        }
+        if self
+            .work
+            .as_ref()
+            .is_some_and(|work| !work.changes.is_empty())
+        {
+            self.status = "Najpierw zachowaj albo cofnij poprzednie zmiany agenta.".into();
+            return false;
+        }
+        let before = match git::snapshot(&root) {
+            Ok(tree) => tree,
+            Err(error) => {
+                self.status = format!(
+                    "Tryb Wykonaj wymaga repozytorium Git, żeby pokazać i cofnąć zmiany: {error}"
+                );
+                return false;
+            }
+        };
+        self.work = None;
+        self.work_before = Some(before);
+        if self.start_agent(
+            label,
+            execute_prompt(&request),
+            Access::Execute,
+            Purpose::Execute,
+            ctx,
+        ) {
+            true
+        } else {
+            self.work_before = None;
+            false
+        }
+    }
+
+    /// Compare the project with the snapshot taken before the agent started.
+    pub(super) fn review_work(&mut self) {
+        let (Some(before), Some(root)) = (
+            self.work_before.take(),
+            self.workspace.as_ref().map(|w| w.root().to_path_buf()),
+        ) else {
+            return;
+        };
+        let result =
+            git::snapshot(&root).and_then(|after| git::snapshot_changes(&root, &before, &after));
+        let (changes, error) = match result {
+            Ok(changes) => (changes, None),
+            Err(error) => (Vec::new(), Some(error)),
+        };
+        self.reload_clean_tabs(&root, &changes);
+        self.git.wanted = true;
+        self.make = None;
+        self.http.collection = None;
+        self.work = Some(Work {
+            before,
+            changes,
+            error,
+        });
+    }
+
+    fn reload_clean_tabs(&mut self, root: &Path, changes: &[git::Change]) {
+        for tab in &mut self.tabs {
+            if tab.dirty() || !changes.iter().any(|change| change.path == tab.relative) {
+                continue;
+            }
+            if let Ok((text, crlf)) = read_text(&root.join(&tab.relative)) {
+                tab.text.clone_from(&text);
+                tab.saved = text;
+                tab.crlf = crlf;
+                tab.changes += 1;
+                tab.highlight = None;
+            }
+        }
+    }
+
+    pub(super) fn show_work_diff(&mut self) {
+        let (Some(work), Some(root)) = (
+            &self.work,
+            self.workspace.as_ref().map(|w| w.root().to_path_buf()),
+        ) else {
+            return;
+        };
+        let diff =
+            git::snapshot(&root).and_then(|after| git::snapshot_diff(&root, &work.before, &after));
+        match diff {
+            Ok(diff) => {
+                self.git.diff = Some(diff);
+                self.show_tool(tools::Tool::Diff);
+            }
+            Err(error) => self.status = error,
+        }
+    }
+
+    pub(super) fn undo_work(&mut self) {
+        let (Some(work), Some(root)) = (
+            self.work.take(),
+            self.workspace.as_ref().map(|w| w.root().to_path_buf()),
+        ) else {
+            return;
+        };
+        if let Some(tab) = self
+            .tabs
+            .iter()
+            .find(|tab| tab.dirty() && work.changes.iter().any(|c| c.path == tab.relative))
+        {
+            self.status = format!(
+                "{} ma niezapisane zmiany. Zapisz albo odrzuć je przed cofnięciem.",
+                tab.relative.display()
+            );
+            self.work = Some(work);
+            return;
+        }
+        match git::restore_snapshot(&root, &work.before, &work.changes) {
+            Ok(()) => {
+                self.status = format!("Cofnięto zmiany agenta ({} plików).", work.changes.len());
+                self.reload_clean_tabs(&root, &work.changes);
+                self.git.wanted = true;
+            }
+            Err(error) => {
+                self.status = format!("Cofanie: {error}");
+                self.work = Some(work);
+            }
+        }
+    }
+
+    pub(super) fn work_card(&mut self, ui: &mut Ui) {
+        let Some(work) = &self.work else {
+            return;
+        };
+        let mut action = None;
+        Frame::new()
+            .fill(pal().card)
+            .corner_radius(10.0)
+            .stroke(Stroke::new(1.0_f32, pal().accent))
+            .inner_margin(10.0)
+            .show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                if let Some(error) = &work.error {
+                    ui.label(RichText::new(error).color(pal().error));
+                }
+                if work.changes.is_empty() {
+                    ui.label(RichText::new("Agent nie zmienił plików.").color(pal().muted));
+                    if ui.small_button("OK").clicked() {
+                        action = Some(0);
+                    }
+                    return;
+                }
+                ui.label(
+                    RichText::new(format!("Zmiany agenta · {} plików", work.changes.len()))
+                        .strong(),
+                );
+                for change in work.changes.iter().take(12) {
+                    ui.horizontal(|ui| {
+                        ui.label(
+                            RichText::new(change.mark.to_string())
+                                .monospace()
+                                .color(git::mark_color(change.mark)),
+                        );
+                        ui.label(RichText::new(change.path.display().to_string()).monospace());
+                    });
+                }
+                if work.changes.len() > 12 {
+                    ui.label(
+                        RichText::new(format!("i {} więcej", work.changes.len() - 12))
+                            .color(pal().muted),
+                    );
+                }
+                ui.horizontal(|ui| {
+                    if ui.button("Pokaż diff").clicked() {
+                        action = Some(1);
+                    }
+                    if ui
+                        .button(RichText::new("Zachowaj").color(pal().green))
+                        .on_hover_text("Zmiany zostają w plikach; commit zrobisz w panelu Git")
+                        .clicked()
+                    {
+                        action = Some(0);
+                    }
+                    if ui
+                        .button(RichText::new("Cofnij wszystko").color(pal().error))
+                        .on_hover_text("Przywraca pliki sprzed pracy agenta")
+                        .clicked()
+                    {
+                        action = Some(2);
+                    }
+                });
+            });
+        ui.add_space(10.0);
+        match action {
+            Some(0) => self.work = None,
+            Some(1) => self.show_work_diff(),
+            Some(2) => self.undo_work(),
+            _ => {}
         }
     }
 
@@ -1021,6 +1467,9 @@ mod tests {
             purpose: Purpose::Chat,
             engine: "Claude Code",
             access: Access::Read,
+            pending: String::new(),
+            steps: Vec::new(),
+            thread: None,
             answer: answer.into(),
             result: Some(
                 if ok {
@@ -1041,12 +1490,78 @@ mod tests {
             turn(1, "failed", "x", false),
             turn(1, "second", "a2", true),
         ];
-        let text = conversation(&turns, 1);
+        let text = conversation(&turns, 1, "Codex");
         assert!(text.contains("Użytkownik: first\nAgent: a1"), "{text}");
         assert!(text.contains("Użytkownik: second"), "{text}");
         assert!(!text.contains("old") && !text.contains("failed"), "{text}");
         assert!(text.ends_with("Nowa wiadomość:\n"));
-        assert_eq!(conversation(&turns, 2), "");
+        assert_eq!(conversation(&turns, 2, "Codex"), "");
+    }
+
+    #[test]
+    fn resumed_sessions_skip_the_pasted_history() {
+        let mut first = turn(1, "first", "a1", true);
+        first.thread = Some("s-1".into());
+        let turns = [first];
+        assert_eq!(conversation(&turns, 1, "Claude Code"), "");
+        assert!(conversation(&turns, 1, "Codex").contains("first"));
+    }
+
+    #[test]
+    fn claude_stream_becomes_steps_answer_and_session() {
+        let root = Path::new("/p");
+        let mut answer = turn(0, "q", "", true);
+        let stream = concat!(
+            r#"{"type":"system","subtype":"init","session_id":"abc"}"#,
+            "\n",
+            r#"{"type":"assistant","message":{"content":[{"type":"text","text":"Czytam."},{"type":"tool_use","name":"Read","input":{"file_path":"/p/src/a.rs"}}]}}"#,
+            "\n",
+            r#"{"type":"assistant","message":{"content":[{"type":"tool_use","name":"Bash","input":{"command":"cargo test"}}]}}"#,
+            "\n",
+            r#"{"type":"result","subtype":"success","is_error":false,"result":"Gotowe.","session_id":"abc"}"#,
+        );
+        // Split mid-line, the way pipes deliver output.
+        let (a, b) = stream.split_at(60);
+        feed(&mut answer, root, a);
+        assert!(answer.steps.is_empty());
+        feed(&mut answer, root, b);
+        assert_eq!(answer.answer, "Czytam.");
+        finish_feed(&mut answer, root);
+        assert_eq!(answer.steps, ["Czyta src/a.rs", "Uruchamia: cargo test"]);
+        assert_eq!(answer.answer, "Gotowe.");
+        assert_eq!(answer.thread.as_deref(), Some("abc"));
+    }
+
+    #[test]
+    fn codex_events_and_plain_errors() {
+        let root = Path::new("/p");
+        let mut answer = turn(0, "q", "", true);
+        feed(
+            &mut answer,
+            root,
+            concat!(
+                r#"{"type":"thread.started","thread_id":"t-9"}"#,
+                "\n",
+                r#"{"type":"item.started","item":{"type":"command_execution","command":"cargo build"}}"#,
+                "\n",
+                r#"{"type":"item.completed","item":{"type":"command_execution","command":"cargo build","exit_code":101}}"#,
+                "\n",
+                r#"{"type":"item.completed","item":{"type":"file_change","changes":[{"path":"/p/src/b.rs","kind":"update"}]}}"#,
+                "\n",
+                r#"{"type":"item.completed","item":{"type":"agent_message","text":"Poprawione."}}"#,
+                "\nNot logged in\n",
+            ),
+        );
+        assert_eq!(answer.thread.as_deref(), Some("t-9"));
+        assert_eq!(
+            answer.steps,
+            [
+                "Uruchamia: cargo build",
+                "  kod wyjścia 101",
+                "Zmienia src/b.rs"
+            ]
+        );
+        assert_eq!(answer.answer, "Poprawione.\nNot logged in");
     }
 
     #[test]
@@ -1083,6 +1598,81 @@ mod tests {
         let parsed: ProjectMap = extract_json(map).unwrap();
         assert_eq!(parsed.modules[0].path, "src/api");
         assert!(extract_json::<Vec<Place>>("brak danych").is_err());
+    }
+
+    #[test]
+    #[ignore = "uruchamia zainstalowanego agenta (claude lub codex)"]
+    fn execute_mode_edits_builds_resumes_and_undoes_with_the_installed_agent() -> io::Result<()> {
+        let dir = tempfile::tempdir()?;
+        let root = dir.path();
+        fs::write(
+            root.join("calc.py"),
+            "def discount(total, percent):\n    return total - percent\n",
+        )?;
+        fs::write(
+            root.join("test_calc.py"),
+            "import unittest\nfrom calc import discount\n\nclass T(unittest.TestCase):\n    def test_ten_percent(self):\n        self.assertEqual(discount(200, 10), 180)\n",
+        )?;
+        fs::write(root.join("Makefile"), "test:\n\tpython3 -m unittest -q\n")?;
+        fs::write(root.join(".gitignore"), "__pycache__/\n")?;
+        let git = |args: &[&str]| {
+            std::process::Command::new("git")
+                .args(["-c", "user.name=K", "-c", "user.email=k@example.invalid"])
+                .args(args)
+                .current_dir(root)
+                .output()
+                .map(drop)
+        };
+        git(&["init", "-q"])?;
+        git(&["add", "."])?;
+        git(&["commit", "-q", "-m", "init"])?;
+        let ctx = Context::default();
+        let mut app = App::new(&ctx, None);
+        app.recent_path = None;
+        app.open_project(root, &ctx);
+        let wait = |app: &mut App| {
+            let deadline = Instant::now() + Duration::from_secs(300);
+            while app.agent_job.is_some() && Instant::now() < deadline {
+                app.poll(&ctx);
+                std::thread::sleep(Duration::from_millis(50));
+            }
+        };
+        app.agent_mode = Mode::Execute;
+        app.prompt =
+            "Test w test_calc.py nie przechodzi. Popraw calc.py i sprawdź poleceniem make test."
+                .into();
+        app.send_agent(&ctx);
+        wait(&mut app);
+        let turn = app.agent_turns.last().unwrap();
+        println!("{:?}\n{}\n{:?}", turn.steps, turn.answer, turn.result);
+        assert!(turn.thread.is_some());
+        assert!(turn.steps.iter().any(|step| step.contains("calc.py")));
+        assert!(turn.steps.iter().any(|step| step.contains("make test")));
+        assert!(!turn.answer.contains("odrzu"), "{}", turn.answer);
+        let work = app.work.as_ref().expect("work to review");
+        assert_eq!(
+            work.changes
+                .iter()
+                .map(|c| c.path.clone())
+                .collect::<Vec<_>>(),
+            [PathBuf::from("calc.py")]
+        );
+        assert!(fs::read_to_string(root.join("calc.py"))?.contains("100"));
+
+        app.agent_mode = Mode::Ask;
+        app.prompt = "Który plik przed chwilą zmieniłeś? Odpowiedz samą nazwą pliku.".into();
+        app.send_agent(&ctx);
+        wait(&mut app);
+        let first = app.agent_turns[0].thread.clone();
+        let turn = app.agent_turns.last().unwrap();
+        println!("{}\n{:?}", turn.answer, turn.result);
+        assert!(turn.answer.contains("calc.py"), "{}", turn.answer);
+        assert_eq!(turn.thread, first);
+
+        app.undo_work();
+        assert!(app.work.is_none());
+        assert!(fs::read_to_string(root.join("calc.py"))?.contains("total - percent"));
+        Ok(())
     }
 
     #[test]

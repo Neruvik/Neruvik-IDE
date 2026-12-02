@@ -944,10 +944,10 @@ impl App {
                                         RichText::new(format!(
                                             "{} · {}",
                                             turn.engine,
-                                            if turn.access == agent::Access::Edit {
-                                                "zmienia pliki"
-                                            } else {
-                                                "tylko odczyt"
+                                            match turn.access {
+                                                agent::Access::Edit => "zmienia pliki",
+                                                agent::Access::Execute => "zmienia pliki i uruchamia build",
+                                                agent::Access::Read => "tylko odczyt",
                                             }
                                         ))
                                         .size(11.5)
@@ -1010,6 +1010,25 @@ impl App {
                                     ui.add_space(15.0);
                                     ui.label(RichText::new(turn.engine).strong());
                                     ui.add_space(5.0);
+                                    if !turn.steps.is_empty() {
+                                        let running = turn.result.is_none();
+                                        let shown = if running {
+                                            &turn.steps[turn.steps.len().saturating_sub(6)..]
+                                        } else {
+                                            &turn.steps[..]
+                                        };
+                                        let id = ui.make_persistent_id(("agent-steps", turn.prompt.as_str(), turn.steps.len().min(1)));
+                                        egui::collapsing_header::CollapsingState::load_with_default_open(ui.ctx(), id, running)
+                                            .show_header(ui, |ui| {
+                                                ui.label(RichText::new(format!("Kroki · {}", turn.steps.len())).size(12.0).color(pal().muted));
+                                            })
+                                            .body(|ui| {
+                                                for step in shown {
+                                                    ui.add(egui::Label::new(RichText::new(step).monospace().size(11.5).color(pal().muted)).truncate());
+                                                }
+                                            });
+                                        ui.add_space(5.0);
+                                    }
                                     if proposal && turn.result.is_none() {
                                         ui.label(
                                             RichText::new("Przygotowuje propozycję zmiany…")
@@ -1046,6 +1065,7 @@ impl App {
                                     }
                                     ui.add_space(14.0);
                                 }
+                                self.work_card(ui);
                                 self.proposal_card(ui, ctx);
                             }
                         });
@@ -1140,8 +1160,7 @@ impl App {
                         );
                         ui.horizontal(|ui| {
                             ui.spacing_mut().item_spacing.x = 2.0;
-                            for mode in [agent::Mode::Ask, agent::Mode::Plan, agent::Mode::Propose]
-                            {
+                            for mode in agent::Mode::ALL {
                                 if ui
                                     .selectable_label(
                                         self.agent_mode == mode,
@@ -1191,6 +1210,7 @@ impl App {
                                             if let Some(turn) = self.agent_turns.last_mut() {
                                                 turn.result = Some("Przerwano.".into());
                                             }
+                                            self.review_work();
                                         }
                                     } else if ui
                                         .add_enabled(
@@ -1219,11 +1239,7 @@ impl App {
                         RichText::new(format!(
                             "{} · {}",
                             self.engine_label,
-                            if self.agent_mode == agent::Mode::Propose {
-                                "pliki zmienią się po akceptacji"
-                            } else {
-                                "tylko do odczytu"
-                            }
+                            self.agent_mode.footer()
                         ))
                         .size(11.0)
                         .color(pal().muted),
@@ -1268,7 +1284,12 @@ impl App {
         let prompt = std::mem::take(&mut self.prompt);
         let attachment = self.attachment.take();
         let context = agent::context(&self.agent_chips, self.execution.log(Stream::Output));
-        let history = agent::conversation(&self.agent_turns, self.agent_session);
+        let engine = self
+            .workspace
+            .as_ref()
+            .and_then(|workspace| agent::choose(&workspace.settings.agent).ok())
+            .map_or("", agent::Engine::name);
+        let history = agent::conversation(&self.agent_turns, self.agent_session, engine);
         let request = attachment.as_ref().map_or_else(
             || prompt.clone(),
             |attachment| {
@@ -1292,6 +1313,16 @@ impl App {
                 agent::Purpose::Steps,
             ),
             agent::Mode::Propose => (proposal::prompt(&request), agent::Purpose::Propose(request)),
+            agent::Mode::Execute => {
+                if self.start_work(prompt.clone(), request, ctx) {
+                    if let Some(turn) = self.agent_turns.last_mut() {
+                        turn.attachment = path;
+                    }
+                } else {
+                    self.prompt = prompt;
+                }
+                return;
+            }
         };
         if self.start_agent(prompt, request, agent::Access::Read, purpose, ctx) {
             if let Some(turn) = self.agent_turns.last_mut() {

@@ -18,6 +18,10 @@ pub enum Place {
 #[derive(Debug, Default, PartialEq)]
 pub struct Status {
     pub branch: Option<String>,
+    /// Tracked remote branch and how many commits HEAD is ahead of and behind it.
+    pub upstream: Option<String>,
+    pub ahead: usize,
+    pub behind: usize,
     pub work: Vec<Change>,
     pub staged: Vec<Change>,
 }
@@ -130,6 +134,101 @@ fn run(mut command: Command, accepted: &[i32]) -> Result<Vec<u8>, String> {
     })
 }
 
+/// Record the project's working tree as a git tree object, without touching HEAD,
+/// the index or the files. `.kern` and ignored files are left out.
+pub fn snapshot(root: &Path) -> Result<String, String> {
+    let temp = tempfile::tempdir().map_err(|error| error.to_string())?;
+    let index = temp.path().join("index");
+    let mut locate = git(root);
+    locate.args(["rev-parse", "--git-path", "index"]);
+    let real = String::from_utf8_lossy(&run(locate, &[])?)
+        .trim()
+        .to_owned();
+    // Starting from the real index lets git reuse its cached file stats.
+    let _ = fs::copy(root.join(real), &index);
+    let with_index = |args: &[&str]| {
+        let mut command = git(root);
+        command.env("GIT_INDEX_FILE", &index).args(args);
+        run(command, &[])
+    };
+    with_index(&["add", "-A", "--", "."])?;
+    with_index(&[
+        "rm",
+        "-r",
+        "-q",
+        "--cached",
+        "--ignore-unmatch",
+        "--",
+        ".kern",
+    ])?;
+    let tree = with_index(&["write-tree"])?;
+    Ok(String::from_utf8_lossy(&tree).trim().to_owned())
+}
+
+/// Files that differ between two snapshots, relative to the project, with git's status letter.
+pub fn snapshot_changes(root: &Path, before: &str, after: &str) -> Result<Vec<Change>, String> {
+    let mut command = git(root);
+    command.args([
+        "diff",
+        "--relative",
+        "--name-status",
+        "--no-renames",
+        "-z",
+        before,
+        after,
+        "--",
+    ]);
+    let output = run(command, &[])?;
+    let text = String::from_utf8_lossy(&output);
+    let mut parts = text.split('\0').filter(|part| !part.is_empty());
+    let mut changes = Vec::new();
+    while let (Some(mark), Some(path)) = (parts.next(), parts.next()) {
+        changes.push(Change {
+            path: PathBuf::from(path),
+            original: None,
+            mark: mark.chars().next().unwrap_or('M'),
+        });
+    }
+    Ok(changes)
+}
+
+pub fn snapshot_diff(root: &Path, before: &str, after: &str) -> Result<Diff, String> {
+    let mut command = git(root);
+    command.args([
+        "diff",
+        "--relative",
+        "--no-color",
+        "--no-ext-diff",
+        "--no-textconv",
+        before,
+        after,
+        "--",
+    ]);
+    let output = run(command, &[])?;
+    let text = String::from_utf8_lossy(&output);
+    Ok(Diff::from_lines(None, "Zmiany agenta", text.lines()))
+}
+
+/// Put the listed files back as they were in the `before` snapshot.
+pub fn restore_snapshot(root: &Path, before: &str, changes: &[Change]) -> Result<(), String> {
+    for change in changes {
+        if change.mark == 'A' {
+            match fs::remove_file(root.join(&change.path)) {
+                Ok(()) => {}
+                Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+                Err(error) => return Err(format!("{}: {error}", change.path.display())),
+            }
+        } else {
+            let mut command = git(root);
+            command
+                .args(["restore", "--worktree", "--source", before, "--"])
+                .arg(&change.path);
+            run(command, &[])?;
+        }
+    }
+    Ok(())
+}
+
 pub fn status(root: &Path) -> Result<Option<Status>, String> {
     let mut probe = git(root);
     probe.args(["rev-parse", "--show-prefix"]);
@@ -146,7 +245,48 @@ pub fn status(root: &Path) -> Result<Option<Status>, String> {
     ]);
     let mut status = parse(&run(command, &[])?, &prefix);
     status.branch = workspace::git_branch(root);
+    let mut upstream = git(root);
+    upstream.args([
+        "rev-parse",
+        "--abbrev-ref",
+        "--symbolic-full-name",
+        "@{upstream}",
+    ]);
+    if let Ok(name) = run(upstream, &[]) {
+        status.upstream = Some(String::from_utf8_lossy(&name).trim().to_owned());
+        let mut counts = git(root);
+        counts.args(["rev-list", "--left-right", "--count", "@{upstream}...HEAD"]);
+        if let Ok(output) = run(counts, &[]) {
+            let text = String::from_utf8_lossy(&output);
+            let mut numbers = text.split_whitespace().map(|n| n.parse().unwrap_or(0));
+            status.behind = numbers.next().unwrap_or(0);
+            status.ahead = numbers.next().unwrap_or(0);
+        }
+    }
     Ok(Some(status))
+}
+
+fn remote(root: &Path, args: &[&str]) -> Result<(), String> {
+    let mut command = git(root);
+    command
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .env("GIT_SSH_COMMAND", "ssh -o BatchMode=yes")
+        .args(args);
+    run(command, &[]).map(drop)
+}
+
+/// Push the current branch, setting `origin` as its upstream the first time.
+pub fn push(root: &Path, upstream: bool) -> Result<(), String> {
+    if upstream {
+        remote(root, &["push"])
+    } else {
+        remote(root, &["push", "-u", "origin", "HEAD"])
+    }
+}
+
+/// Fast-forward the current branch from its upstream; never creates a merge commit.
+pub fn pull(root: &Path) -> Result<(), String> {
+    remote(root, &["pull", "--ff-only"])
 }
 
 fn has_head(root: &Path) -> bool {
@@ -372,12 +512,21 @@ enum Action {
     Stage(Change),
     Unstage(Change),
     Commit(String),
+    Push(bool),
+    Pull,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Done {
+    Commit,
+    Push,
+    Pull,
 }
 
 type Reply = (
     Result<Option<Status>, String>,
     Option<String>,
-    bool,
+    Option<Done>,
     Result<(Vec<history::Row>, Vec<String>), String>,
 );
 
@@ -441,22 +590,21 @@ impl App {
         let limit = self.git.history_limit.max(history::LIMIT);
         let branch = self.git.history_branch.clone();
         std::thread::spawn(move || {
-            let (outcome, committed) = match &action {
-                Action::Refresh => (Ok(()), false),
-                Action::StageAll => (stage_all(&root), false),
-                Action::Discard(change) => (discard(&root, change), false),
-                Action::Stage(change) => (stage(&root, change), false),
-                Action::Unstage(change) => (unstage(&root, change), false),
-                Action::Commit(message) => {
-                    let result = commit(&root, message);
-                    let committed = result.is_ok();
-                    (result, committed)
-                }
+            let (outcome, done) = match &action {
+                Action::Refresh => (Ok(()), None),
+                Action::StageAll => (stage_all(&root), None),
+                Action::Discard(change) => (discard(&root, change), None),
+                Action::Stage(change) => (stage(&root, change), None),
+                Action::Unstage(change) => (unstage(&root, change), None),
+                Action::Commit(message) => (commit(&root, message), Some(Done::Commit)),
+                Action::Push(upstream) => (push(&root, *upstream), Some(Done::Push)),
+                Action::Pull => (pull(&root), Some(Done::Pull)),
             };
+            let done = done.filter(|_| outcome.is_ok());
             let _ = sender.send((
                 status(&root),
                 outcome.err(),
-                committed,
+                done,
                 history::load(&root, limit, branch.as_deref()),
             ));
             ctx.request_repaint();
@@ -520,13 +668,13 @@ impl App {
         if let Some(reply) = self.git.job.as_ref().and_then(|job| match job.try_recv() {
             Ok(reply) => Some(reply),
             Err(TryRecvError::Disconnected) => {
-                Some((Ok(None), None, false, Ok((Vec::new(), Vec::new()))))
+                Some((Ok(None), None, None, Ok((Vec::new(), Vec::new()))))
             }
             Err(TryRecvError::Empty) => None,
         }) {
             self.git.job = None;
             self.git.loaded = true;
-            let (result, error, committed, history) = reply;
+            let (result, error, done, history) = reply;
             match history {
                 Ok((rows, branches)) => {
                     self.git.history = rows;
@@ -545,9 +693,19 @@ impl App {
                 }
                 Err(error) => self.git.error = Some(error),
             }
-            if committed {
-                self.git.message.clear();
-                self.status = "Zapisano commit".into();
+            match done {
+                Some(Done::Commit) => {
+                    self.git.message.clear();
+                    self.status = "Zapisano commit".into();
+                }
+                Some(Done::Push) => self.status = "Wypchnięto zmiany".into(),
+                Some(Done::Pull) => {
+                    self.status = "Pobrano zmiany".into();
+                    let open: Vec<PathBuf> =
+                        self.tabs.iter().map(|tab| tab.relative.clone()).collect();
+                    self.git.reload.extend(open);
+                }
+                None => {}
             }
             if let Some(root) = self.workspace.as_ref().map(|w| w.root().to_path_buf()) {
                 for path in std::mem::take(&mut self.git.reload) {
@@ -616,6 +774,8 @@ impl App {
             }
             return;
         };
+        let busy = self.git.busy();
+        let mut action = None;
         ui.horizontal(|ui| {
             ui.add_space(4.0);
             ui::paint_small_icon(ui, self.icon_atlas.as_ref(), 2);
@@ -625,9 +785,34 @@ impl App {
                     .size(12.0)
                     .color(pal().ink),
             );
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let push_hint = match &status.upstream {
+                    Some(upstream) => format!("git push do {upstream}"),
+                    None => "git push -u origin HEAD (pierwsze wypchnięcie gałęzi)".into(),
+                };
+                if ui
+                    .add_enabled(
+                        !busy && status.branch.is_some(),
+                        egui::Button::new(RichText::new(format!("↑ {}", status.ahead)).size(11.5)),
+                    )
+                    .on_hover_text(format!("Wypchnij · {push_hint}"))
+                    .clicked()
+                {
+                    action = Some(Action::Push(status.upstream.is_some()));
+                }
+                if ui
+                    .add_enabled(
+                        !busy && status.upstream.is_some(),
+                        egui::Button::new(RichText::new(format!("↓ {}", status.behind)).size(11.5)),
+                    )
+                    .on_hover_text("Pobierz · git pull --ff-only (bez commita scalającego)")
+                    .on_disabled_hover_text("Gałąź nie śledzi gałęzi zdalnej")
+                    .clicked()
+                {
+                    action = Some(Action::Pull);
+                }
+            });
         });
-        let busy = self.git.busy();
-        let mut action = None;
         let mut confirm = None;
         let mut open = None;
         egui::ScrollArea::vertical()
@@ -983,6 +1168,99 @@ mod tests {
         assert!(status.work.is_empty());
         assert_eq!(status.staged.len(), 1);
         assert!(root.join("new.rs").exists());
+        Ok(())
+    }
+
+    #[test]
+    fn push_sets_upstream_and_pull_fast_forwards() -> io::Result<()> {
+        let temp = tempfile::tempdir()?;
+        let (origin, one, two) = (
+            temp.path().join("origin.git"),
+            temp.path().join("one"),
+            temp.path().join("two"),
+        );
+        for dir in [&origin, &one] {
+            fs::create_dir(dir)?;
+        }
+        git_in(&origin, &["init", "-q", "--bare", "-b", "main"]);
+        git_in(&one, &["init", "-q", "-b", "main"]);
+        git_in(&one, &["remote", "add", "origin", origin.to_str().unwrap()]);
+        fs::write(one.join("a.txt"), "1\n")?;
+        git_in(&one, &["add", "."]);
+        git_in(&one, &["commit", "-q", "-m", "first"]);
+        let before = status(&one).unwrap().unwrap();
+        assert_eq!(before.upstream, None);
+        push(&one, false).unwrap();
+        let pushed = status(&one).unwrap().unwrap();
+        assert_eq!(pushed.upstream.as_deref(), Some("origin/main"));
+        assert_eq!((pushed.ahead, pushed.behind), (0, 0));
+
+        git_in(
+            temp.path(),
+            &["clone", "-q", origin.to_str().unwrap(), "two"],
+        );
+        fs::write(one.join("a.txt"), "2\n")?;
+        git_in(&one, &["commit", "-q", "-am", "second"]);
+        assert_eq!(status(&one).unwrap().unwrap().ahead, 1);
+        push(&one, true).unwrap();
+        pull(&two).unwrap();
+        assert_eq!(fs::read_to_string(two.join("a.txt"))?, "2\n");
+
+        fs::write(two.join("a.txt"), "3\n")?;
+        git_in(&two, &["commit", "-q", "-am", "theirs"]);
+        fs::write(one.join("a.txt"), "4\n")?;
+        git_in(&one, &["commit", "-q", "-am", "mine"]);
+        push(&two, true).unwrap();
+        assert!(pull(&one).is_err(), "diverged branches must not merge");
+        assert!(push(&one, true).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn snapshots_show_and_undo_the_agents_work() -> io::Result<()> {
+        let temp = tempfile::tempdir()?;
+        let root = temp.path();
+        git_in(root, &["init", "-q"]);
+        fs::write(root.join(".gitignore"), "target/\n")?;
+        fs::write(root.join("a.rs"), "one\n")?;
+        fs::write(root.join("gone.rs"), "bye\n")?;
+        git_in(root, &["add", "."]);
+        git_in(root, &["commit", "-q", "-m", "init"]);
+        fs::write(root.join("draft.rs"), "user's untracked work\n")?;
+        fs::create_dir_all(root.join(".kern"))?;
+        let before = snapshot(root).unwrap();
+
+        fs::write(root.join("a.rs"), "two\n")?;
+        fs::remove_file(root.join("gone.rs"))?;
+        fs::write(root.join("new.rs"), "x\n")?;
+        fs::create_dir(root.join("target"))?;
+        fs::write(root.join("target/out"), "build\n")?;
+        fs::write(root.join(".kern/session.json"), "{}")?;
+        let after = snapshot(root).unwrap();
+        let changes = snapshot_changes(root, &before, &after).unwrap();
+        let marks: Vec<_> = changes
+            .iter()
+            .map(|c| (c.mark, c.path.display().to_string()))
+            .collect();
+        assert_eq!(
+            marks,
+            [
+                ('M', "a.rs".to_owned()),
+                ('D', "gone.rs".to_owned()),
+                ('A', "new.rs".to_owned())
+            ]
+        );
+        let diff = snapshot_diff(root, &before, &after).unwrap();
+        assert_eq!((diff.added, diff.removed), (2, 2));
+        // Nothing reached the real index or HEAD.
+        assert_eq!(status(root).unwrap().unwrap().staged, vec![]);
+
+        restore_snapshot(root, &before, &changes).unwrap();
+        assert_eq!(fs::read_to_string(root.join("a.rs"))?, "one\n");
+        assert_eq!(fs::read_to_string(root.join("gone.rs"))?, "bye\n");
+        assert!(!root.join("new.rs").exists());
+        assert!(root.join("draft.rs").exists());
+        assert!(root.join("target/out").exists());
         Ok(())
     }
 
