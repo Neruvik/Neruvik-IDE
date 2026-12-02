@@ -8,6 +8,7 @@ pub enum Tool {
     Trace,
     Proposal,
     Commit,
+    Diff,
 }
 
 impl Tool {
@@ -19,6 +20,7 @@ impl Tool {
             Self::Trace => "Ślad",
             Self::Proposal => "Propozycja",
             Self::Commit => "Commit",
+            Self::Diff => "Zmiany",
         }
     }
 }
@@ -39,6 +41,7 @@ impl App {
             Tool::Trace => self.trace.open,
             Tool::Proposal => self.proposal_open && self.proposal.is_some(),
             Tool::Commit => self.commit_view.is_some(),
+            Tool::Diff => self.git.diff.is_some(),
         }
     }
 
@@ -63,6 +66,7 @@ impl App {
             Tool::Trace => self.trace.open = false,
             Tool::Proposal => self.proposal_open = false,
             Tool::Commit => self.commit_view = None,
+            Tool::Diff => self.git.diff = None,
         }
         self.prune_tools();
     }

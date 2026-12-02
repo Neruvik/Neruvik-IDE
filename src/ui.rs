@@ -2170,7 +2170,8 @@ impl App {
         let mut explain = false;
         let mut compare = false;
         let tab = &self.tabs[index];
-        let changed = self.git.mark(&tab.relative).is_some_and(|mark| mark != 'U');
+        let changed = self.git.mark(&tab.relative).is_some_and(|mark| mark != 'U')
+            || (tab.dirty() && self.git.status.is_some());
         let path = tab
             .relative
             .components()

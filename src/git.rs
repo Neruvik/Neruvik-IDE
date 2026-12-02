@@ -199,21 +199,47 @@ pub fn commit(root: &Path, message: &str) -> Result<(), String> {
     run(command, &[]).map(drop)
 }
 
-pub fn log(root: &Path, limit: usize) -> Result<String, String> {
+/// Local and remote branch names, without the symbolic `origin/HEAD`.
+pub fn branches(root: &Path) -> Result<Vec<String>, String> {
+    let mut command = git(root);
+    command.args([
+        "for-each-ref",
+        "--format=%(refname)",
+        "refs/heads",
+        "refs/remotes",
+    ]);
+    let output = run(command, &[])?;
+    Ok(String::from_utf8_lossy(&output)
+        .lines()
+        .filter(|name| !name.ends_with("/HEAD"))
+        .filter_map(|name| {
+            name.strip_prefix("refs/heads/")
+                .or_else(|| name.strip_prefix("refs/remotes/"))
+        })
+        .map(str::to_owned)
+        .collect())
+}
+
+/// Commits of one branch, or of all branches when `branch` is `None`.
+pub fn log(root: &Path, limit: usize, branch: Option<&str>) -> Result<String, String> {
     if !has_head(root) {
         return Ok(String::new());
     }
     let mut command = git(root);
+    command.arg("log");
+    if branch.is_none() {
+        command.args(["--exclude=refs/stash", "--all"]);
+    }
     command.args([
-        "log",
-        "--exclude=refs/stash",
-        "--all",
         "--topo-order",
         "--no-color",
         "--decorate=short",
         &format!("--max-count={limit}"),
         "--format=%H%x1f%P%x1f%D%x1f%an%x1f%at%x1f%s%x1e",
     ]);
+    if let Some(branch) = branch {
+        command.args(["--end-of-options", branch, "--"]);
+    }
     run(command, &[]).map(|out| String::from_utf8_lossy(&out).into_owned())
 }
 
@@ -268,6 +294,39 @@ pub fn diff(root: &Path, change: &Change, place: Place) -> Result<String, String
     run(command, &[]).map(|out| String::from_utf8_lossy(&out).into_owned())
 }
 
+/// File contents in the index (`Place::Work`) or in HEAD (`Place::Head`), empty when the file is new there.
+pub fn base_text(root: &Path, path: &Path, place: Place) -> Result<String, String> {
+    let relative = path.to_string_lossy().replace('\\', "/");
+    let spec = match place {
+        Place::Head => format!("HEAD:./{relative}"),
+        Place::Work | Place::Staged => format!(":./{relative}"),
+    };
+    let mut exists = git(root);
+    exists.args(["cat-file", "-e", "--end-of-options", &spec]);
+    if run(exists, &[]).is_err() {
+        return Ok(String::new());
+    }
+    let mut command = git(root);
+    command.args(["cat-file", "blob", "--end-of-options", &spec]);
+    run(command, &[]).map(|out| String::from_utf8_lossy(&out).replace("\r\n", "\n"))
+}
+
+/// A diff between the committed or staged version and the unsaved text of an open tab.
+pub fn unsaved_diff(root: &Path, path: &Path, place: Place, text: &str) -> Result<Diff, String> {
+    let base = base_text(root, path, place)?;
+    let title = if place == Place::Head {
+        "Porównanie z HEAD (z niezapisanymi zmianami)"
+    } else {
+        "Zmiany w pliku (z niezapisanymi zmianami)"
+    };
+    let lines = proposal::unified(&base, text);
+    Ok(Diff::from_lines(
+        Some(path.to_path_buf()),
+        title,
+        lines.iter().map(String::as_str),
+    ))
+}
+
 pub struct Diff {
     pub path: Option<PathBuf>,
     pub title: String,
@@ -319,7 +378,7 @@ type Reply = (
     Result<Option<Status>, String>,
     Option<String>,
     bool,
-    Result<Vec<history::Row>, String>,
+    Result<(Vec<history::Row>, Vec<String>), String>,
 );
 
 #[derive(Default)]
@@ -331,6 +390,12 @@ pub struct Panel {
     pub diff: Option<Diff>,
     pub history: Vec<history::Row>,
     pub history_error: Option<String>,
+    /// How many commits the graph loads; "Wczytaj starsze" raises it.
+    pub history_limit: usize,
+    /// Branch shown in the graph, all branches when `None`.
+    pub history_branch: Option<String>,
+    pub history_search: String,
+    pub branches: Vec<String>,
     job: Option<Receiver<Reply>>,
     diff_job: Option<Receiver<Result<Diff, String>>>,
     pub wanted: bool,
@@ -373,6 +438,8 @@ impl App {
         let root = workspace.root().to_path_buf();
         let (sender, receiver) = mpsc::channel();
         let ctx = ctx.clone();
+        let limit = self.git.history_limit.max(history::LIMIT);
+        let branch = self.git.history_branch.clone();
         std::thread::spawn(move || {
             let (outcome, committed) = match &action {
                 Action::Refresh => (Ok(()), false),
@@ -390,7 +457,7 @@ impl App {
                 status(&root),
                 outcome.err(),
                 committed,
-                history::load(&root),
+                history::load(&root, limit, branch.as_deref()),
             ));
             ctx.request_repaint();
         });
@@ -403,9 +470,22 @@ impl App {
         };
         let root = workspace.root().to_path_buf();
         let change = change.clone();
+        let unsaved = (place != Place::Staged && change.mark != 'D')
+            .then(|| {
+                self.tabs
+                    .iter()
+                    .find(|tab| tab.relative == change.path && tab.dirty())
+                    .map(|tab| tab.text.clone())
+            })
+            .flatten();
         let (sender, receiver) = mpsc::channel();
         let ctx = ctx.clone();
         std::thread::spawn(move || {
+            if let Some(text) = unsaved {
+                let _ = sender.send(unsaved_diff(&root, &change.path, place, &text));
+                ctx.request_repaint();
+                return;
+            }
             let title = if place == Place::Head {
                 "Porównanie z HEAD"
             } else {
@@ -420,15 +500,15 @@ impl App {
     }
 
     pub(super) fn compare_with_head(&mut self, path: &Path, ctx: &Context) {
-        if let Some(change) = self
-            .git
-            .status
-            .as_ref()
-            .and_then(|status| status.change(path))
-            .cloned()
-        {
-            self.open_diff(&change, Place::Head, ctx);
-        }
+        let Some(status) = &self.git.status else {
+            return;
+        };
+        let change = status.change(path).cloned().unwrap_or_else(|| Change {
+            path: path.to_path_buf(),
+            original: None,
+            mark: 'M',
+        });
+        self.open_diff(&change, Place::Head, ctx);
     }
 
     pub(super) fn poll_git(&mut self, ctx: &Context) {
@@ -439,15 +519,18 @@ impl App {
         self.git.focused = focused;
         if let Some(reply) = self.git.job.as_ref().and_then(|job| match job.try_recv() {
             Ok(reply) => Some(reply),
-            Err(TryRecvError::Disconnected) => Some((Ok(None), None, false, Ok(Vec::new()))),
+            Err(TryRecvError::Disconnected) => {
+                Some((Ok(None), None, false, Ok((Vec::new(), Vec::new()))))
+            }
             Err(TryRecvError::Empty) => None,
         }) {
             self.git.job = None;
             self.git.loaded = true;
             let (result, error, committed, history) = reply;
             match history {
-                Ok(rows) => {
+                Ok((rows, branches)) => {
                     self.git.history = rows;
+                    self.git.branches = branches;
                     self.git.history_error = None;
                 }
                 Err(error) => self.git.history_error = Some(error),
@@ -495,7 +578,10 @@ impl App {
         {
             self.git.diff_job = None;
             match result {
-                Ok(diff) => self.git.diff = Some(diff),
+                Ok(diff) => {
+                    self.git.diff = Some(diff);
+                    self.show_tool(tools::Tool::Diff);
+                }
                 Err(error) => self.status = format!("Git: {error}"),
             }
         }
@@ -694,59 +780,50 @@ impl App {
     }
 
     pub(super) fn diff_window(&mut self, ctx: &Context) {
+        let Some(window) = self.tool_window(tools::Tool::Diff) else {
+            return;
+        };
         let Some(diff) = &self.git.diff else {
             return;
         };
-        let mut open = true;
         let mut show_file = false;
-        egui::Window::new(diff.title.as_str())
-            .id(egui::Id::new("git-diff"))
-            .open(&mut open)
-            .collapsible(false)
-            .default_size([720.0, 480.0])
-            .show(ctx, |ui| {
-                ui.horizontal(|ui| {
-                    if let Some(path) = &diff.path {
-                        ui.label(RichText::new(path.display().to_string()).monospace());
-                    }
-                    ui.label(RichText::new(format!("+{}", diff.added)).color(pal().green));
-                    ui.label(RichText::new(format!("−{}", diff.removed)).color(pal().error));
-                });
-                ui.separator();
-                let height = ui.text_style_height(&egui::TextStyle::Monospace);
-                let footer = 40.0;
-                egui::ScrollArea::both()
-                    .max_height(ui.available_height() - footer)
-                    .auto_shrink([false, false])
-                    .show_rows(ui, height, diff.lines.len(), |ui, rows| {
-                        if diff.lines.is_empty() {
-                            ui.label(RichText::new("Brak różnic").color(pal().muted));
-                        }
-                        for line in &diff.lines[rows] {
-                            let color = match line.chars().next() {
-                                Some('+') => pal().green,
-                                Some('-') => pal().error,
-                                Some('@') => pal().accent,
-                                _ => pal().ink,
-                            };
-                            ui.add(
-                                egui::Label::new(RichText::new(line).monospace().color(color))
-                                    .extend(),
-                            );
-                        }
-                    });
-                ui.separator();
+        window.show(ctx, |ui| {
+            ui.horizontal(|ui| {
+                ui.label(RichText::new(diff.title.as_str()).strong());
+                if let Some(path) = &diff.path {
+                    ui.label(RichText::new(path.display().to_string()).monospace());
+                }
+                ui.label(RichText::new(format!("+{}", diff.added)).color(pal().green));
+                ui.label(RichText::new(format!("−{}", diff.removed)).color(pal().error));
                 if diff.path.is_some() {
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         show_file = ui.button("Otwórz plik").clicked();
                     });
                 }
             });
+            ui.separator();
+            let height = ui.text_style_height(&egui::TextStyle::Monospace);
+            egui::ScrollArea::both()
+                .auto_shrink([false, false])
+                .show_rows(ui, height, diff.lines.len(), |ui, rows| {
+                    if diff.lines.is_empty() {
+                        ui.label(RichText::new("Brak różnic").color(pal().muted));
+                    }
+                    for line in &diff.lines[rows] {
+                        let color = match line.chars().next() {
+                            Some('+') => pal().green,
+                            Some('-') => pal().error,
+                            Some('@') => pal().accent,
+                            _ => pal().ink,
+                        };
+                        ui.add(
+                            egui::Label::new(RichText::new(line).monospace().color(color)).extend(),
+                        );
+                    }
+                });
+        });
         if let Some(path) = diff.path.clone().filter(|_| show_file) {
-            self.git.diff = None;
             self.open_tab(&path);
-        } else if !open {
-            self.git.diff = None;
         }
     }
 }
@@ -910,6 +987,42 @@ mod tests {
     }
 
     #[test]
+    fn unsaved_text_diffs_against_the_index_and_head() -> io::Result<()> {
+        let temp = tempfile::tempdir()?;
+        let root = temp.path();
+        git_in(root, &["init", "-q", "-b", "main"]);
+        fs::create_dir(root.join("src"))?;
+        fs::write(root.join("src/a.rs"), "one\r\ntwo\r\n")?;
+        git_in(root, &["add", "."]);
+        git_in(root, &["commit", "-q", "-m", "first"]);
+        fs::write(root.join("src/a.rs"), "one\nTWO\n")?;
+        git_in(root, &["add", "."]);
+        let path = Path::new("src/a.rs");
+        assert_eq!(base_text(root, path, Place::Head).unwrap(), "one\ntwo\n");
+        assert_eq!(base_text(root, path, Place::Work).unwrap(), "one\nTWO\n");
+        assert_eq!(
+            base_text(root, Path::new("new.rs"), Place::Head).unwrap(),
+            ""
+        );
+        let diff = unsaved_diff(root, path, Place::Head, "one\ntwo\nthree\n").unwrap();
+        assert_eq!((diff.added, diff.removed), (1, 0));
+        let diff = unsaved_diff(root, path, Place::Work, "one\ntwo\nthree\n").unwrap();
+        assert_eq!((diff.added, diff.removed), (2, 1));
+
+        git_in(root, &["commit", "-q", "-m", "second"]);
+        git_in(root, &["branch", "side", "HEAD~1"]);
+        assert_eq!(branches(root).unwrap(), ["main", "side"]);
+        let side = history::parse(&log(root, 10, Some("side")).unwrap());
+        assert_eq!(side.len(), 1);
+        assert_eq!(side[0].subject, "first");
+        let all = history::parse(&log(root, 1, None).unwrap());
+        assert_eq!(all.len(), 1);
+        let (rows, _) = history::load(root, 10, Some("gone")).unwrap();
+        assert_eq!(rows.len(), 2);
+        Ok(())
+    }
+
+    #[test]
     fn stage_unstage_commit_and_diff_use_the_real_repository() -> io::Result<()> {
         let dir = tempfile::tempdir()?;
         let root = dir.path();
@@ -935,7 +1048,7 @@ mod tests {
         assert_eq!(modified.work, vec![change("a.txt", 'M')]);
         let text = diff(root, &modified.work[0], Place::Head).unwrap();
         let shown = Diff::new("a.txt".into(), "", &text);
-        let commits = history::parse(&log(root, 10).unwrap());
+        let commits = history::parse(&log(root, 10, None).unwrap());
         assert_eq!(commits.len(), 1);
         assert_eq!(commits[0].subject, "init");
         let (meta, patch) = show(root, &commits[0].hash).unwrap();
