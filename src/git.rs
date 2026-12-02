@@ -384,6 +384,16 @@ pub fn commit(root: &Path, message: &str) -> Result<(), String> {
     run(command, &[]).map(drop)
 }
 
+/// Changes not yet committed, staged or not, as a patch against HEAD.
+pub fn head_patch(root: &Path) -> Result<String, String> {
+    let mut command = git(root);
+    command.args(["diff", "--no-color", "--no-ext-diff", "--no-textconv"]);
+    if has_head(root) {
+        command.arg("HEAD");
+    }
+    run(command, &[]).map(|out| String::from_utf8_lossy(&out).into_owned())
+}
+
 /// What the next commit would record, as a patch.
 pub fn staged_patch(root: &Path) -> Result<String, String> {
     let mut command = git(root);

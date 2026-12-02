@@ -21,6 +21,7 @@ mod make;
 mod preferences;
 mod proposal;
 mod pty;
+mod recipes;
 mod review;
 mod runs;
 mod runtime;
@@ -297,6 +298,7 @@ struct App {
     shell: pty::Shell,
     /// The agent's tokens and cost today in the open project.
     usage_today: usage::Usage,
+    recipe_library: recipes::Library,
     workspace: Option<Workspace>,
     tabs: Vec<Document>,
     active: Option<usize>,
@@ -405,6 +407,7 @@ impl App {
             completion: Completion::default(),
             shell: pty::Shell::default(),
             usage_today: usage::Usage::default(),
+            recipe_library: recipes::Library::default(),
             workspace: None,
             tabs: Vec::new(),
             active: None,
@@ -497,6 +500,7 @@ impl App {
     }
 
     fn reset_project(&mut self) {
+        self.recipe_library = recipes::Library::default();
         self.tabs.clear();
         self.active = None;
         self.clients.clear();

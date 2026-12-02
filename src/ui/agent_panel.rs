@@ -132,6 +132,7 @@ impl App {
                         {
                             self.send_agent(ctx);
                         }
+                        self.recipe_suggestions(ui, prompt_id);
                         ui.add(
                             egui::TextEdit::multiline(&mut self.prompt)
                                 .id(prompt_id)
@@ -206,8 +207,96 @@ impl App {
         }
     }
 
+    /// While the prompt is `/` and part of a name, the recipes that match; a click
+    /// puts the call in the prompt.
+    fn recipe_suggestions(&mut self, ui: &mut Ui, prompt_id: egui::Id) {
+        let typed = match self.prompt.strip_prefix('/') {
+            Some(name) if !name.contains(char::is_whitespace) => name.to_lowercase(),
+            _ => return,
+        };
+        let matches: Vec<(String, String, agent::Mode)> = self
+            .recipes()
+            .iter()
+            .filter(|recipe| {
+                recipe.name.starts_with(&typed) || recipe.title.to_lowercase().contains(&typed)
+            })
+            .take(8)
+            .map(|recipe| (recipe.name.clone(), recipe.title.clone(), recipe.mode))
+            .collect();
+        if matches.is_empty() {
+            ui.label(
+                RichText::new("Brak takiego przepisu.")
+                    .size(12.0)
+                    .color(pal().muted),
+            );
+            return;
+        }
+        let mut chosen = None;
+        for (name, title, mode) in &matches {
+            let response = ui.add(
+                egui::Button::new(
+                    RichText::new(format!("/{name}  {title}  · {}", mode.title())).size(12.0),
+                )
+                .frame(false),
+            );
+            if response.clicked() {
+                chosen = Some(name.clone());
+            }
+        }
+        if let Some(name) = chosen {
+            self.prompt = format!("/{name} ");
+            let mut state = egui::TextEdit::load_state(ui.ctx(), prompt_id).unwrap_or_default();
+            let end = egui::text::CCursor::new(self.prompt.chars().count());
+            state
+                .cursor
+                .set_char_range(Some(egui::text::CCursorRange::one(end)));
+            state.store(ui.ctx(), prompt_id);
+            ui.memory_mut(|memory| memory.request_focus(prompt_id));
+        }
+    }
+
+    /// The recipes menu: call one, or write a new one.
+    fn recipe_menu(&mut self, ui: &mut Ui) {
+        let recipes: Vec<(String, String)> = self
+            .recipes()
+            .iter()
+            .map(|recipe| (recipe.name.clone(), recipe.title.clone()))
+            .collect();
+        let mut chosen = None;
+        let mut create = false;
+        ui.menu_button("Przepisy", |ui| {
+            for (name, title) in &recipes {
+                if ui.button(format!("/{name} · {title}")).clicked() {
+                    chosen = Some(name.clone());
+                    ui.close_menu();
+                }
+            }
+            ui.separator();
+            if ui
+                .button("Nowy przepis…")
+                .on_hover_text("Plik w .kern/prompts; zespół dostanie go z repozytorium")
+                .clicked()
+            {
+                create = true;
+                ui.close_menu();
+            }
+        })
+        .response
+        .on_hover_text("Zapisane prompty: wpisz / w polu, żeby je wywołać");
+        if let Some(name) = chosen {
+            self.prompt = format!("/{name} ");
+            ui.memory_mut(|memory| memory.request_focus(egui::Id::new("agent-prompt")));
+        }
+        if create {
+            self.new_recipe();
+        }
+    }
+
     /// Context buttons on the left; send, or stop while the agent works, on the right.
     fn composer_actions(&mut self, ui: &mut Ui, ctx: &Context) {
+        if self.workspace.is_some() {
+            self.recipe_menu(ui);
+        }
         if let Some(index) = self.active {
             if ui
                 .add(egui::Button::new("Fragment").frame(false))
@@ -298,6 +387,15 @@ impl App {
             return;
         }
         let prompt = std::mem::take(&mut self.prompt);
+        let (body, mode) = match self.expand_recipe(&prompt, ctx) {
+            None => (prompt.clone(), self.agent_mode),
+            Some(Ok(expanded)) => expanded,
+            Some(Err(error)) => {
+                self.status = error;
+                self.prompt = prompt;
+                return;
+            }
+        };
         let attachment = self.attachment.take();
         let context = agent::context(&self.agent_chips, self.execution.log(Stream::Output));
         let engine = self
@@ -307,10 +405,10 @@ impl App {
             .map_or("", agent::Engine::name);
         let history = agent::conversation(&self.agent_turns, self.agent_session, engine);
         let request = attachment.as_ref().map_or_else(
-            || prompt.clone(),
+            || body.clone(),
             |attachment| {
                 format!(
-                    "{prompt}\n\nZaznaczenie z {} (wiersze {}–{}):\n{}",
+                    "{body}\n\nZaznaczenie z {} (wiersze {}–{}):\n{}",
                     attachment.path.display(),
                     attachment.first_line,
                     attachment.last_line,
@@ -320,7 +418,7 @@ impl App {
         );
         let path = attachment.map(|item| item.path);
         let request = format!("{history}{request}{context}");
-        let (request, purpose) = match self.agent_mode {
+        let (request, purpose) = match mode {
             agent::Mode::Ask => (request, agent::Purpose::Chat),
             agent::Mode::Plan => (
                 format!(

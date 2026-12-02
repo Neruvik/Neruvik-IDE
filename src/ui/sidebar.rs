@@ -220,6 +220,10 @@ impl App {
     }
 
     pub(super) fn file_search(&mut self, ui: &mut Ui) -> Option<SearchItem> {
+        if self.palette.query.starts_with('/') {
+            // Reads .kern/prompts when the cached list is old.
+            self.recipes();
+        }
         let atlas = self.icon_atlas.as_ref();
         let input = ui
             .horizontal(|ui| {
@@ -341,6 +345,20 @@ impl App {
             .take(100)
             .map(|path| SearchItem::File(path.clone()))
             .collect();
+        if self.workspace.is_some() {
+            let typed = query.trim_start_matches('/');
+            results.extend(
+                self.recipe_library
+                    .listed()
+                    .iter()
+                    .filter(|recipe| {
+                        query.starts_with('/')
+                            && (recipe.name.starts_with(typed)
+                                || recipe.title.to_lowercase().contains(typed))
+                    })
+                    .map(|recipe| SearchItem::Recipe(recipe.name.clone(), recipe.title.clone())),
+            );
+        }
         if self.workspace.is_some() && !query.is_empty() {
             results.push(SearchItem::SearchCode(self.palette.query.trim().to_owned()));
             results.push(SearchItem::SearchMeaning(
@@ -355,6 +373,7 @@ impl App {
             SearchItem::Refresh,
             SearchItem::Save,
             SearchItem::ProjectMap,
+            SearchItem::NewRecipe,
             SearchItem::CloseProject,
             SearchItem::Shelves,
             SearchItem::Settings,
@@ -387,6 +406,13 @@ impl App {
             SearchItem::Save => self.save(),
             SearchItem::CloseProject => self.close_project(),
             SearchItem::ProjectMap => self.open_map(),
+            SearchItem::NewRecipe => self.new_recipe(),
+            SearchItem::Recipe(name, _) => {
+                self.prompt = format!("/{name} ");
+                self.agent = true;
+                self.agent_activity = false;
+                ctx.memory_mut(|memory| memory.request_focus(egui::Id::new("agent-prompt")));
+            }
             SearchItem::Shelves => self.open_shelves(),
             SearchItem::Settings => self.open_preferences(preferences::Page::Editor),
             SearchItem::SearchMeaning(query) => self.search_meaning(query, ctx),
@@ -460,6 +486,9 @@ pub(super) enum SearchItem {
     Save,
     CloseProject,
     ProjectMap,
+    NewRecipe,
+    /// A recipe by name and title, to call from the agent's prompt.
+    Recipe(String, String),
     Shelves,
     Settings,
     SearchCode(String),
@@ -478,6 +507,8 @@ impl SearchItem {
             Self::Save => "Zapisz aktywny plik",
             Self::CloseProject => "Zamknij projekt",
             Self::ProjectMap => "Mapa projektu",
+            Self::NewRecipe => "Nowy przepis agenta…",
+            Self::Recipe(..) => "Przepis agenta",
             Self::Shelves => "Półki: odłóż lub przywróć otwarte pliki",
             Self::Settings => "Ustawienia",
             Self::SearchMeaning(_) => "Szukaj po znaczeniu",
@@ -489,6 +520,7 @@ impl SearchItem {
         match self {
             Self::SearchCode(query) => format!("Szukaj w kodzie „{query}”"),
             Self::SearchMeaning(query) => format!("Szukaj po znaczeniu „{query}” (agent)"),
+            Self::Recipe(name, title) => format!("/{name} · {title} (przepis agenta)"),
             item => item.title().into(),
         }
     }
@@ -502,6 +534,8 @@ impl SearchItem {
             | Self::Refresh
             | Self::CloseProject
             | Self::ProjectMap
+            | Self::NewRecipe
+            | Self::Recipe(..)
             | Self::Shelves
             | Self::SearchMeaning(_)
             | Self::SearchCode(_) => app.workspace.is_some(),
