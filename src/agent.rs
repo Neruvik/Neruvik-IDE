@@ -417,7 +417,7 @@ pub fn extract_json<T: DeserializeOwned>(text: &str) -> Result<T, String> {
     Err(last)
 }
 
-#[derive(Clone, Copy, Default, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub enum Mode {
     #[default]
     Ask,
