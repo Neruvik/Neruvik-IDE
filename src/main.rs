@@ -30,6 +30,7 @@ mod theme;
 mod tools;
 mod trace;
 mod ui;
+mod usage;
 mod welcome;
 mod workspace;
 
@@ -293,6 +294,8 @@ struct App {
     scratch: ui::LineDialog,
     completion: Completion,
     shell: pty::Shell,
+    /// The agent's tokens and cost today in the open project.
+    usage_today: usage::Usage,
     workspace: Option<Workspace>,
     tabs: Vec<Document>,
     active: Option<usize>,
@@ -400,6 +403,7 @@ impl App {
             scratch: ui::LineDialog::with_text("scratch.rs"),
             completion: Completion::default(),
             shell: pty::Shell::default(),
+            usage_today: usage::Usage::default(),
             workspace: None,
             tabs: Vec::new(),
             active: None,
@@ -590,6 +594,7 @@ impl App {
         self.dock = Some(Dock::Process(Stream::Terminal));
         self.status.clear();
         let root = project.root().to_path_buf();
+        self.usage_today = usage::load_today(&root);
         let plugins = workspace::plugins(&root);
         let runs = runs::configurations(&root, &plugins, &settings);
         let mut opened = Workspace {
@@ -1058,6 +1063,12 @@ impl App {
         };
         agent::finish_feed(turn, &root);
         turn.result = Some(result);
+        if let Some(run) = turn.usage {
+            match usage::record(&root, &run) {
+                Ok(total) => self.usage_today = total,
+                Err(error) => self.status = format!("Zapis zużycia agenta: {error}"),
+            }
+        }
         if let (Some(thread), true) = (&turn.thread, agent::resumable(&turn.purpose)) {
             if let Some(engine) = agent::ENGINES.iter().find(|e| e.name() == turn.engine) {
                 self.agent_threads

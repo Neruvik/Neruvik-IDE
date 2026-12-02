@@ -21,6 +21,8 @@ pub struct Settings {
     pub elasticsearch: BTreeMap<String, crate::elasticsearch::Config>,
     pub databases: BTreeMap<String, Vec<crate::database::Source>>,
     pub agent: String,
+    /// Dollars the agent may spend in this project per day; 0 means no limit.
+    pub agent_budget: f64,
 }
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
