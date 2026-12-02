@@ -21,10 +21,20 @@ impl App {
                     ui.label(RichText::new("IDE").size(11.0).color(pal().muted));
                     ui.separator();
                     self.project_menu(ui, ctx);
-                    let width = 358.0_f32.min((ctx.screen_rect().width() * 0.30).max(170.0));
-                    let gap =
-                        ((ctx.screen_rect().width() - width) / 2.0 - ui.cursor().left()).max(0.0);
-                    drag_area(ui, ctx, gap);
+                    let screen = ctx.screen_rect();
+                    let actions_width = if self.workspace.is_some() {
+                        414.0
+                    } else {
+                        35.0
+                    };
+                    let window_controls = if cfg!(windows) { 150.0 } else { 0.0 };
+                    let search_end = screen.right() - actions_width - window_controls;
+                    let left = ui.cursor().left();
+                    let width = (screen.width() * 0.30)
+                        .clamp(170.0, 358.0)
+                        .min((search_end - left - 12.0).max(34.0));
+                    let start = (screen.center().x - width / 2.0).min(search_end - width - 12.0);
+                    drag_area(ui, ctx, start - left);
                     if search_box(ui, self.icon_atlas.as_ref(), width) {
                         self.palette.open = true;
                         self.palette.focus = true;
@@ -164,16 +174,22 @@ fn drag_area(ui: &mut Ui, ctx: &Context, width: f32) {
 /// The "search everywhere" field that opens the palette; true when clicked.
 fn search_box(ui: &mut Ui, atlas: Option<&egui::TextureHandle>, width: f32) -> bool {
     let (rect, response) = ui.allocate_exact_size(egui::vec2(width, 33.0), egui::Sense::click());
-    let fill = if response.hovered() {
-        pal().side
+    response.widget_info(|| {
+        egui::WidgetInfo::labeled(egui::WidgetType::Button, true, "Szukaj wszędzie")
+    });
+    let hovered = response.hovered();
+    let border = if response.has_focus() {
+        pal().accent
+    } else if hovered {
+        pal().accent_line
     } else {
-        pal().base
+        pal().line
     };
     ui.painter().rect(
         rect,
-        11.0,
-        fill,
-        Stroke::new(1.0_f32, pal().line),
+        12,
+        if hovered { pal().side } else { pal().base },
+        Stroke::new(1.0_f32, border),
         egui::StrokeKind::Inside,
     );
     paint_icon(
@@ -184,25 +200,27 @@ fn search_box(ui: &mut Ui, atlas: Option<&egui::TextureHandle>, width: f32) -> b
         14.0,
         pal().muted,
     );
-    ui.painter().text(
-        egui::pos2(rect.left() + 36.0, rect.center().y),
-        egui::Align2::LEFT_CENTER,
-        "Szukaj wszędzie",
-        FontId::proportional(13.0),
-        pal().muted,
-    );
-    ui.painter().text(
-        egui::pos2(rect.right() - 12.0, rect.center().y),
-        egui::Align2::RIGHT_CENTER,
-        if cfg!(target_os = "macos") {
-            "⌘ K"
-        } else {
-            "Ctrl K"
-        },
-        FontId::proportional(11.0),
-        pal().muted,
-    );
-    response.clicked()
+    if width >= 176.0 {
+        ui.painter().text(
+            egui::pos2(rect.left() + 36.0, rect.center().y),
+            egui::Align2::LEFT_CENTER,
+            "Szukaj wszędzie",
+            FontId::proportional(13.0),
+            pal().muted,
+        );
+        ui.painter().text(
+            egui::pos2(rect.right() - 12.0, rect.center().y),
+            egui::Align2::RIGHT_CENTER,
+            if cfg!(target_os = "macos") {
+                "⌘ K"
+            } else {
+                "Ctrl K"
+            },
+            FontId::proportional(11.0),
+            pal().muted,
+        );
+    }
+    response.on_hover_text("Szukaj wszędzie").clicked()
 }
 
 fn run_picker(ui: &mut Ui, workspace: &Workspace, task: usize) -> Option<TopAction> {

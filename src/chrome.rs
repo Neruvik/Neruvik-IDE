@@ -9,9 +9,21 @@ pub fn icon_button(
 ) -> egui::Response {
     let (rect, response) = ui.allocate_exact_size(egui::vec2(31.0, 31.0), egui::Sense::click());
     response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, label));
-    if active || response.hovered() {
-        ui.painter()
-            .rect_filled(rect, 6.0, if active { pal().active } else { pal().hover });
+    if active || response.hovered() || response.has_focus() {
+        let border = if response.has_focus() {
+            Stroke::new(1.0_f32, pal().accent)
+        } else if active {
+            Stroke::new(1.0_f32, pal().accent_line)
+        } else {
+            Stroke::NONE
+        };
+        ui.painter().rect(
+            rect,
+            7,
+            if active { pal().active } else { pal().hover },
+            border,
+            egui::StrokeKind::Inside,
+        );
     }
     super::chrome::paint_icon(
         ui,
@@ -65,20 +77,30 @@ pub fn picker(
     dot: Option<Color32>,
     add_contents: impl FnOnce(&mut Ui),
 ) -> egui::Response {
-    let (rect, response) = ui.allocate_exact_size(egui::vec2(width, 26.0), egui::Sense::click());
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(width, 30.0), egui::Sense::click());
     let popup = ui.make_persistent_id(("picker", id));
     let open = ui.memory(|memory| memory.is_popup_open(popup));
     response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::ComboBox, true, text));
-    let fill = if response.hovered() || open {
+    let hovered = response.hovered();
+    let fill = if open {
+        pal().active
+    } else if hovered {
         pal().hover
     } else {
-        pal().card
+        pal().side
+    };
+    let border = if response.has_focus() {
+        pal().accent
+    } else if hovered || open {
+        pal().accent_line
+    } else {
+        pal().line
     };
     ui.painter().rect(
         rect,
-        7.0,
+        9,
         fill,
-        Stroke::new(1.0_f32, pal().line),
+        Stroke::new(1.0_f32, border),
         egui::StrokeKind::Inside,
     );
     let mut left = rect.left() + 10.0;
@@ -100,14 +122,13 @@ pub fn picker(
         galley,
         pal().ink,
     );
-    ui.painter().add(egui::Shape::convex_polygon(
+    ui.painter().add(egui::Shape::line(
         vec![
-            arrow + egui::vec2(-4.0, -2.0),
-            arrow + egui::vec2(4.0, -2.0),
+            arrow + egui::vec2(-3.5, -1.5),
             arrow + egui::vec2(0.0, 2.5),
+            arrow + egui::vec2(3.5, -1.5),
         ],
-        pal().muted,
-        Stroke::NONE,
+        Stroke::new(1.0_f32, pal().muted),
     ));
     if response.clicked() {
         ui.memory_mut(|memory| memory.toggle_popup(popup));
@@ -123,49 +144,6 @@ pub fn picker(
         },
     );
     response
-}
-
-/// A one-line search field that matches `picker`: the same height, corners and frame,
-/// with a magnifier in front of the text.
-pub fn search_field(
-    ui: &mut Ui,
-    atlas: Option<&egui::TextureHandle>,
-    text: &mut String,
-    hint: &str,
-    width: f32,
-) -> egui::Response {
-    let (rect, _) = ui.allocate_exact_size(egui::vec2(width, 26.0), egui::Sense::hover());
-    let id = ui.make_persistent_id(("search-field", hint));
-    let focused = ui.memory(|memory| memory.has_focus(id));
-    ui.painter().rect(
-        rect,
-        7.0,
-        pal().card,
-        Stroke::new(1.0_f32, if focused { pal().accent } else { pal().line }),
-        egui::StrokeKind::Inside,
-    );
-    paint_icon(
-        ui,
-        atlas,
-        1,
-        egui::pos2(rect.left() + 14.0, rect.center().y),
-        12.0,
-        pal().muted,
-    );
-    let inner = egui::Rect::from_min_max(
-        egui::pos2(rect.left() + 26.0, rect.top()),
-        egui::pos2(rect.right() - 8.0, rect.bottom()),
-    );
-    ui.put(
-        inner,
-        egui::TextEdit::singleline(text)
-            .id(id)
-            .hint_text(hint)
-            .frame(false)
-            .vertical_align(egui::Align::Center)
-            .font(FontId::proportional(12.5))
-            .desired_width(inner.width()),
-    )
 }
 
 pub fn tab(
@@ -336,8 +314,18 @@ fn toolbar_button(ui: &mut Ui, label: &str, enabled: bool) -> egui::Response {
     };
     let (rect, response) = ui.allocate_exact_size(egui::vec2(28.0, 28.0), sense);
     response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, enabled, label));
-    if enabled && response.hovered() {
-        ui.painter().rect_filled(rect, 6.0, pal().hover);
+    if enabled && (response.hovered() || response.has_focus()) {
+        ui.painter().rect(
+            rect,
+            7,
+            pal().hover,
+            if response.has_focus() {
+                Stroke::new(1.0_f32, pal().accent)
+            } else {
+                Stroke::NONE
+            },
+            egui::StrokeKind::Inside,
+        );
     }
     response.on_hover_text(label)
 }
@@ -374,6 +362,21 @@ pub fn stop_button(ui: &mut Ui, label: &str) -> egui::Response {
 
 pub fn shelf_button(ui: &mut Ui, label: &str) -> egui::Response {
     let response = toolbar_button(ui, label, true);
+    if !response.has_focus() {
+        ui.painter().rect_stroke(
+            response.rect,
+            7,
+            Stroke::new(
+                1.0_f32,
+                if response.hovered() {
+                    pal().accent_line
+                } else {
+                    pal().line
+                },
+            ),
+            egui::StrokeKind::Inside,
+        );
+    }
     let c = response.rect.center();
     let stroke = Stroke::new(1.4_f32, pal().muted);
     let painter = ui.painter();
@@ -694,6 +697,45 @@ pub fn paint_icon(
 pub fn paint_small_icon(ui: &mut Ui, atlas: Option<&egui::TextureHandle>, icon: usize) {
     let (rect, _) = ui.allocate_exact_size(egui::vec2(16.0, 16.0), egui::Sense::hover());
     paint_icon(ui, atlas, icon, rect.center(), 13.0, pal().muted);
+}
+
+pub fn search_field(
+    ui: &mut Ui,
+    atlas: Option<&egui::TextureHandle>,
+    field: egui::TextEdit<'_>,
+    size: egui::Vec2,
+) -> egui::Response {
+    let width = size.x.min(ui.available_width());
+    let mut frame = egui::Frame::new()
+        .fill(pal().base)
+        .stroke(Stroke::new(1.0_f32, pal().line))
+        .corner_radius(10)
+        .inner_margin(egui::Margin::symmetric(10, 4))
+        .begin(ui);
+    let margin = frame.frame.total_margin().sum();
+    frame.content_ui.set_width((width - margin.x).max(0.0));
+    let response = frame
+        .content_ui
+        .horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 9.0;
+            paint_small_icon(ui, atlas, 1);
+            ui.add(
+                field
+                    .frame(false)
+                    .margin(egui::Margin::ZERO)
+                    .min_size(egui::vec2(0.0, size.y - margin.y))
+                    .vertical_align(egui::Align::Center)
+                    .desired_width(f32::INFINITY),
+            )
+        })
+        .inner;
+    if response.has_focus() {
+        frame.frame.stroke.color = pal().accent;
+    } else if response.hovered() {
+        frame.frame.stroke.color = pal().accent_line;
+    }
+    frame.end(ui);
+    response
 }
 
 /// A non-negative screen measure, such as rows that fit, as a whole count.

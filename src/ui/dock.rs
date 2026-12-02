@@ -63,24 +63,41 @@ impl App {
         let header = Frame::new().fill(pal().panel).show(ui, |ui| {
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 0.0;
-                ui.add_space(7.0);
-                for (dock, icon, label) in DOCK_TABS {
-                    if dock == Dock::Make && !has_make {
-                        continue;
-                    }
-                    let count = self
-                        .git
-                        .status
-                        .as_ref()
-                        .filter(|_| dock == Dock::Git)
-                        .map(git::Status::count);
-                    if chrome::tab(ui, atlas, Some(icon), label, self.dock == Some(dock), count)
-                        .clicked()
-                    {
-                        self.dock = Some(dock);
-                        self.git.wanted |= dock == Dock::Git;
-                    }
-                }
+                let tab_width = (ui.available_width() - 69.0).max(0.0);
+                ui.allocate_ui(egui::vec2(tab_width, 38.0), |ui| {
+                    egui::ScrollArea::horizontal()
+                        .id_salt("dock-tabs")
+                        .auto_shrink([false, true])
+                        .show(ui, |ui| {
+                            ui.horizontal(|ui| {
+                                ui.add_space(7.0);
+                                for (dock, icon, label) in DOCK_TABS {
+                                    if dock == Dock::Make && !has_make {
+                                        continue;
+                                    }
+                                    let count = self
+                                        .git
+                                        .status
+                                        .as_ref()
+                                        .filter(|_| dock == Dock::Git)
+                                        .map(git::Status::count);
+                                    if chrome::tab(
+                                        ui,
+                                        atlas,
+                                        Some(icon),
+                                        label,
+                                        self.dock == Some(dock),
+                                        count,
+                                    )
+                                    .clicked()
+                                    {
+                                        self.dock = Some(dock);
+                                        self.git.wanted |= dock == Dock::Git;
+                                    }
+                                }
+                            });
+                        });
+                });
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     ui.add_space(7.0);
                     if chrome::icon_button(ui, atlas, 11, "Ukryj panel (⌘/Ctrl+J)", false).clicked()
@@ -162,7 +179,7 @@ impl App {
             }
             if let Some(shell) = &self.shell.terminal {
                 if ui
-                    .small_button("Kopiuj ekran")
+                    .add(crate::theme::compact("Kopiuj ekran"))
                     .on_hover_text("Ctrl+C w powłoce przerywa polecenie")
                     .clicked()
                 {
@@ -175,7 +192,7 @@ impl App {
                 {
                     fix = Some(shell.contents());
                 }
-                if ui.small_button("Nowa powłoka").clicked() {
+                if ui.add(crate::theme::compact("Nowa powłoka")).clicked() {
                     self.shell.terminal = None;
                     self.shell.error = None;
                     self.shell.focus = true;
@@ -374,19 +391,20 @@ impl App {
                         egui::TextEdit::singleline(&mut self.command_line)
                             .id(id)
                             .frame(false)
+                            .margin(egui::Margin::symmetric(3, 0))
                             .font(egui::TextStyle::Monospace)
                             .hint_text("Wpisz polecenie…")
-                            .desired_width((ui.available_width() - 73.0).max(85.0)),
+                            .desired_width((ui.available_width() - 90.0).max(24.0)),
                     );
                     let enter =
                         input.lost_focus() && ui.input(|input| input.key_pressed(Key::Enter));
                     if busy {
-                        if ui.small_button("Zatrzymaj").clicked() {
+                        if ui.add(crate::theme::compact("Zatrzymaj")).clicked() {
                             self.execution.stop();
                         }
                     } else {
                         let clean = self.command_line.trim().is_empty();
-                        if !clean && (ui.small_button("Uruchom").clicked() || enter) {
+                        if !clean && (ui.add(crate::theme::compact("Uruchom")).clicked() || enter) {
                             let line = std::mem::take(&mut self.command_line);
                             self.command_history.push(&line);
                             remember = true;
@@ -401,7 +419,7 @@ impl App {
                                 &line,
                             );
                             input.request_focus();
-                        } else if clean && ui.small_button("Wyczyść").clicked() {
+                        } else if clean && ui.add(crate::theme::compact("Wyczyść")).clicked() {
                             self.execution.clear(Stream::Terminal);
                         }
                     }

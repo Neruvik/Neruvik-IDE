@@ -279,27 +279,7 @@ impl App {
             let Some(editor) = &mut self.run_editor else {
                 return;
             };
-            let body = egui::vec2(736.0, 300.0);
-            ui.allocate_ui_with_layout(body, egui::Layout::left_to_right(egui::Align::TOP), |ui| {
-                ui.set_min_size(body);
-                ui.vertical(|ui| {
-                    ui.set_width(210.0);
-                    editor.list(ui);
-                });
-                ui.separator();
-                ui.vertical(|ui| {
-                    let targets = editor.targets.clone();
-                    match editor.drafts.get_mut(editor.selected) {
-                        Some(config) => config_form(ui, config, &targets),
-                        None => {
-                            ui.label(
-                                RichText::new("Dodaj konfigurację przyciskiem Nowa…")
-                                    .color(pal().muted),
-                            );
-                        }
-                    }
-                });
-            });
+            editor.body(ui);
             ui.add_space(8.0);
             ui.separator();
             action = editor.footer(ui);
@@ -323,12 +303,47 @@ enum Footer {
 }
 
 impl Editor {
+    fn body(&mut self, ui: &mut Ui) {
+        let width = ui.available_width();
+        let narrow = width < 620.0;
+        let layout = if narrow {
+            egui::Layout::top_down(egui::Align::Min)
+        } else {
+            egui::Layout::left_to_right(egui::Align::TOP)
+        };
+        egui::ScrollArea::vertical()
+            .id_salt("run-form-scroll")
+            .max_height((ui.available_height() - 55.0).max(100.0))
+            .show(ui, |ui| {
+                ui.allocate_ui_with_layout(egui::vec2(width, 300.0), layout, |ui| {
+                    ui.vertical(|ui| {
+                        ui.set_width(if narrow { width } else { 210.0 });
+                        self.list(ui, if narrow { 100.0 } else { 230.0 });
+                    });
+                    ui.separator();
+                    ui.vertical(|ui| match self.drafts.get_mut(self.selected) {
+                        Some(config) => {
+                            let reserved = if narrow { 16.0 } else { 390.0 };
+                            let field_width = (width - reserved).clamp(100.0, 390.0);
+                            config_form(ui, config, &self.targets, field_width, narrow);
+                        }
+                        None => {
+                            ui.label(
+                                RichText::new("Dodaj konfigurację przyciskiem Nowa…")
+                                    .color(pal().muted),
+                            );
+                        }
+                    });
+                });
+            });
+    }
+
     /// The configurations to pick from, and New, Duplicate and Delete below them.
-    fn list(&mut self, ui: &mut Ui) {
+    fn list(&mut self, ui: &mut Ui, max_height: f32) {
         caption(ui, "LISTA KONFIGURACJI");
         egui::ScrollArea::vertical()
             .id_salt("run-list")
-            .max_height(230.0)
+            .max_height(max_height)
             .show(ui, |ui| {
                 for (index, config) in self.drafts.iter().enumerate() {
                     let label = if config.name.trim().is_empty() {
@@ -351,7 +366,7 @@ impl Editor {
                 }
             });
         ui.add_space(6.0);
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             ui.menu_button("Nowa…", |ui| {
                 for (name, program, args, directory) in TEMPLATES {
                     if ui.button(*name).clicked() {
@@ -406,7 +421,10 @@ impl Editor {
                 );
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui.add_enabled(dirty, egui::Button::new("Zapisz")).clicked() {
+                if ui
+                    .add_enabled(dirty, crate::theme::primary(egui::Button::new("Zapisz")))
+                    .clicked()
+                {
                     action = Some(Footer::Save);
                 }
                 if ui
@@ -421,40 +439,47 @@ impl Editor {
     }
 }
 
-fn config_form(ui: &mut Ui, config: &mut RunConfig, targets: &[String]) {
+fn config_form(ui: &mut Ui, config: &mut RunConfig, targets: &[String], width: f32, narrow: bool) {
     egui::Grid::new("run-form")
-        .num_columns(2)
+        .num_columns(if narrow { 1 } else { 2 })
         .spacing([12.0, 8.0])
         .show(ui, |ui| {
-            let width = 390.0;
-            ui.label("Nazwa");
-            ui.add(egui::TextEdit::singleline(&mut config.name).desired_width(width));
+            // TextEdit's desired width excludes its horizontal padding.
+            let text_width = width - 18.0;
+            let label_row = |ui: &mut Ui, text: &str| {
+                ui.label(text);
+                if narrow {
+                    ui.end_row();
+                }
+            };
+            label_row(ui, "Nazwa");
+            ui.add(crate::theme::input(&mut config.name).desired_width(text_width));
             ui.end_row();
             for (label, field, hint) in [
                 ("Program lub interpreter", &mut config.program, "php"),
                 ("Argumenty", &mut config.args, "bin/phpunit --filter Search"),
                 ("Katalog roboczy", &mut config.directory, "."),
             ] {
-                ui.label(label);
+                label_row(ui, label);
                 ui.add(
-                    egui::TextEdit::singleline(field)
+                    crate::theme::input(field)
                         .font(egui::TextStyle::Monospace)
                         .hint_text(hint)
-                        .desired_width(width),
+                        .desired_width(text_width),
                 );
                 ui.end_row();
             }
-            ui.label("Zmienne środowiskowe");
+            label_row(ui, "Zmienne środowiskowe");
             ui.add(
-                egui::TextEdit::multiline(&mut config.variables)
+                crate::theme::textarea(&mut config.variables)
                     .font(egui::TextStyle::Monospace)
                     .hint_text("NAZWA=wartość")
                     .desired_rows(3)
-                    .desired_width(width),
+                    .desired_width(text_width),
             )
             .on_hover_text("Wpisz każdą zmienną w formacie NAZWA=wartość");
             ui.end_row();
-            ui.label("Przed uruchomieniem");
+            label_row(ui, "Przed uruchomieniem");
             before_picker(ui, &mut config.before, targets, width);
             ui.end_row();
         });

@@ -173,7 +173,9 @@ impl App {
             ui.label(RichText::new("Otwórz katalog projektu, aby zacząć.").color(pal().muted));
             ui.add_space(18.0);
             if ui
-                .add(egui::Button::new("Otwórz projekt…").min_size(egui::vec2(160.0, 32.0)))
+                .add(crate::theme::primary(
+                    egui::Button::new("Otwórz projekt…").min_size(egui::vec2(160.0, 32.0)),
+                ))
                 .clicked()
             {
                 choice = Some(Choice::Pick);
@@ -185,11 +187,12 @@ impl App {
     fn welcome_projects(&mut self, ui: &mut Ui) -> Option<Choice> {
         let mut choice = None;
         ui.horizontal(|ui| {
+            let open_width = 96.0;
+            let input_width = ui.available_width() - open_width - ui.spacing().item_spacing.x;
             let input = ui.add(
-                egui::TextEdit::singleline(&mut self.welcome.query)
+                crate::theme::input(&mut self.welcome.query)
                     .hint_text("Szukaj ostatnich projektów")
-                    .desired_width((ui.available_width() - 110.0).max(120.0))
-                    .margin(egui::Margin::symmetric(10, 7)),
+                    .desired_width(input_width - 18.0),
             );
             if !std::mem::replace(&mut self.welcome.focused, true) {
                 input.request_focus();
@@ -198,7 +201,9 @@ impl App {
                 self.welcome.selected = 0;
             }
             if ui
-                .add(egui::Button::new("Otwórz…").min_size(egui::vec2(96.0, 30.0)))
+                .add(crate::theme::primary(
+                    egui::Button::new("Otwórz…").min_size(egui::vec2(open_width, 31.0)),
+                ))
                 .clicked()
             {
                 choice = Some(Choice::Pick);
@@ -376,7 +381,7 @@ mod tests {
         let ctx = Context::default();
         let mut app = App::new(&ctx, None);
         app.recent_path = None;
-        app.recent = vec![project.path().to_path_buf()];
+        app.recent = vec![std::fs::canonicalize(project.path())?];
         app.open_single_recent(&ctx);
         assert!(app.workspace.is_some());
 

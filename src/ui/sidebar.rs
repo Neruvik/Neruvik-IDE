@@ -1,4 +1,4 @@
-use crate::chrome::{paint_clipped, paint_icon, paint_small_icon, TreeStyle};
+use crate::chrome::{paint_clipped, paint_icon, search_field, TreeStyle};
 use crate::{
     caption, chrome, fs, name, pal, preferences, runs, search, workspace, App, BTreeMap, Context,
     FontId, Frame, Key, Path, PathBuf, RichText, Sidebar, Stroke, Ui,
@@ -225,18 +225,14 @@ impl App {
             self.recipes();
         }
         let atlas = self.icon_atlas.as_ref();
-        let input = ui
-            .horizontal(|ui| {
-                paint_small_icon(ui, atlas, 1);
-                ui.add(
-                    egui::TextEdit::singleline(&mut self.palette.query)
-                        .hint_text("Szukaj pliku lub akcji…")
-                        .frame(false)
-                        .desired_width(f32::INFINITY)
-                        .font(FontId::proportional(14.0)),
-                )
-            })
-            .inner;
+        let input = search_field(
+            ui,
+            atlas,
+            egui::TextEdit::singleline(&mut self.palette.query)
+                .hint_text("Szukaj pliku lub akcji…")
+                .font(FontId::proportional(14.0)),
+            egui::vec2(f32::INFINITY, 38.0),
+        );
         if std::mem::take(&mut self.palette.focus) {
             input.request_focus();
         }

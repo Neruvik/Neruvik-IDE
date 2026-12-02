@@ -233,19 +233,6 @@ impl App {
         let environments = workspace.settings.environment_names();
         let mut selected = self.elastic_workspace.environment.clone();
         ui.spacing_mut().item_spacing.y = 8.0;
-        ui.spacing_mut().button_padding = egui::vec2(11.0, 5.0);
-        ui.spacing_mut().interact_size.y = 28.0;
-        let visuals = ui.visuals_mut();
-        visuals.extreme_bg_color = pal().terminal;
-        visuals.widgets.inactive.weak_bg_fill = pal().card;
-        for widget in [
-            &mut visuals.widgets.inactive,
-            &mut visuals.widgets.hovered,
-            &mut visuals.widgets.active,
-        ] {
-            widget.corner_radius = 6.0.into();
-            widget.expansion = 0.0;
-        }
 
         let header = Frame::new()
             .fill(pal().side)
@@ -411,7 +398,7 @@ impl App {
                 if ui
                     .add_enabled(
                         self.elastic_workspace.job.is_none(),
-                        egui::Button::new(label).selected(active).corner_radius(6.0),
+                        crate::theme::toggle(RichText::new(label), active, 8),
                     )
                     .clicked()
                     && !active
@@ -506,7 +493,7 @@ impl App {
     fn elastic_rest_ui(&mut self, ui: &mut Ui, ctx: &Context) {
         ui.label("Żądanie w formacie METODA /ścieżka i opcjonalne JSON w kolejnych wierszach");
         ui.add(
-            egui::TextEdit::multiline(&mut self.elastic_workspace.query)
+            crate::theme::textarea(&mut self.elastic_workspace.query)
                 .font(egui::TextStyle::Monospace)
                 .desired_rows(8)
                 .desired_width(f32::INFINITY),
@@ -599,19 +586,13 @@ impl App {
 }
 
 fn field<'a>(text: &'a mut String, hint: &str, width: f32) -> egui::TextEdit<'a> {
-    egui::TextEdit::singleline(text)
-        .hint_text(RichText::new(hint).color(pal().muted))
+    crate::theme::input(text)
+        .hint_text(hint)
         .desired_width(width)
-        .margin(egui::Margin::symmetric(10, 6))
 }
 
 fn primary(ui: &mut Ui, label: &str) -> egui::Response {
-    ui.add(
-        egui::Button::new(RichText::new(label).strong().color(pal().ink))
-            .corner_radius(6.0)
-            .fill(pal().active)
-            .stroke(Stroke::new(1.0_f32, pal().accent)),
-    )
+    ui.add(crate::theme::primary(egui::Button::new(label)))
 }
 
 fn metric(ui: &mut Ui, title: &str, value: &str, color: Color32) {
@@ -1205,7 +1186,7 @@ impl Panel {
     fn document_editor(&mut self, ui: &mut Ui) -> Option<Call> {
         ui.label("Dokument JSON");
         ui.add(
-            egui::TextEdit::multiline(&mut self.document)
+            crate::theme::textarea(&mut self.document)
                 .font(egui::TextStyle::Monospace)
                 .desired_rows(10)
                 .desired_width(f32::INFINITY),

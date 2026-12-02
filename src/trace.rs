@@ -197,7 +197,10 @@ fn line_link(ui: &mut Ui, path: &Path, clicks: &mut Vec<Click>, label: &str, lin
     ui.horizontal_wrapped(|ui| {
         ui.label(RichText::new(label).size(11.5).color(pal().muted));
         for &line in lines {
-            if ui.small_button((line + 1).to_string()).clicked() {
+            if ui
+                .add(crate::theme::compact((line + 1).to_string()))
+                .clicked()
+            {
                 clicks.push(Click::Line(path.to_path_buf(), line));
             }
         }
@@ -246,7 +249,7 @@ impl App {
                             "Bieżąca → propozycja agenta",
                         )
                     });
-                    if ui.small_button("Odśwież").clicked() {
+                    if ui.add(crate::theme::compact("Odśwież")).clicked() {
                         clicks.push(Click::Refresh);
                     }
                 });
@@ -381,7 +384,7 @@ impl App {
     }
 
     fn data_page(&self, ui: &mut Ui, clicks: &mut Vec<Click>) {
-        if ui.small_button("Odśwież").clicked() {
+        if ui.add(crate::theme::compact("Odśwież")).clicked() {
             clicks.push(Click::Refresh);
         }
         let (path, flow) = match &self.trace.data {
@@ -638,7 +641,7 @@ impl App {
                 }
                 if let Some(call) = node.calls.first() {
                     if ui
-                        .small_button("miejsce wywołania")
+                        .add(crate::theme::compact("miejsce wywołania"))
                         .on_hover_text("Otwórz miejsce, w którym następuje wywołanie")
                         .clicked()
                     {

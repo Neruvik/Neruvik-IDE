@@ -314,13 +314,13 @@ impl App {
                 caption(ui, "ODŁÓŻ OTWARTE PLIKI");
                 ui.horizontal(|ui| {
                     ui.add(
-                        egui::TextEdit::singleline(&mut self.shelf_name)
+                        crate::theme::input(&mut self.shelf_name)
                             .hint_text("Nazwa (opcjonalnie)")
                             .desired_width(300.0),
                     );
                     let files = self.tabs.len();
                     shelve = ui
-                        .add_enabled(files > 0, egui::Button::new(format!("Odłóż {files} plików")))
+                        .add_enabled(files > 0, crate::theme::primary(egui::Button::new(format!("Odłóż {files} plików"))))
                         .on_hover_text(
                             "Zapisuje karty z niezapisanymi zmianami i pozycją kursora, potem je zamyka",
                         )

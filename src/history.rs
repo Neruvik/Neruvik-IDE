@@ -298,9 +298,10 @@ impl App {
             chrome::search_field(
                 ui,
                 self.icon_atlas.as_ref(),
-                &mut self.git.history_search,
-                "Szukaj: opis, autor, hash",
-                230.0,
+                egui::TextEdit::singleline(&mut self.git.history_search)
+                    .hint_text("Szukaj: opis, autor, hash")
+                    .font(FontId::proportional(12.5)),
+                egui::vec2(230.0, 30.0),
             );
             ui.add_space(4.0);
             let count = self.git.history.len();

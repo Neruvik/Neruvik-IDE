@@ -994,7 +994,7 @@ impl App {
             .is_some_and(|status| !status.staged.is_empty());
         let can_commit = staged && !busy;
         let input = ui.add(
-            egui::TextEdit::singleline(&mut self.git.message)
+            crate::theme::input(&mut self.git.message)
                 .hint_text("Wiadomość commita")
                 .desired_width(f32::INFINITY),
         );
@@ -1004,7 +1004,9 @@ impl App {
         let clicked = ui
             .add_enabled(
                 can_commit && !message.is_empty(),
-                egui::Button::new("Commit").min_size(egui::vec2(ui.available_width(), 28.0)),
+                crate::theme::primary(
+                    egui::Button::new("Commit").min_size(egui::vec2(ui.available_width(), 31.0)),
+                ),
             )
             .clicked();
         ((clicked || submit) && can_commit && !message.is_empty())

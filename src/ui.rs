@@ -73,8 +73,10 @@ impl App {
                 .collapsible(false)
                 .show(ctx, |ui| {
                     ui.label("Nazwa z rozszerzeniem języka");
-                    let input = ui.text_edit_singleline(&mut self.scratch.text);
-                    if ui.button("Utwórz").clicked()
+                    let input = ui.add(crate::theme::input(&mut self.scratch.text));
+                    if ui
+                        .add(crate::theme::primary(egui::Button::new("Utwórz")))
+                        .clicked()
                         || (input.lost_focus() && ui.input(|input| input.key_pressed(Key::Enter)))
                     {
                         if let Some(workspace) = &self.workspace {
