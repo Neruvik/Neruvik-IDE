@@ -27,6 +27,9 @@ pub struct PullRequest {
     pub review_decision: String,
     pub status_check_rollup: Vec<Check>,
     pub url: String,
+    /// GitLab base, start and head commits, needed to comment on a line.
+    #[serde(skip)]
+    pub diff_refs: Option<(String, String, String)>,
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]
@@ -188,12 +191,26 @@ pub fn threads(comments: &[LineComment]) -> Vec<(&LineComment, Vec<&LineComment>
 }
 
 fn gh(root: &Path, args: &[String]) -> Result<String, String> {
-    let output = workspace::tool("gh")
+    cli(root, "gh", args)
+}
+
+fn glab(root: &Path, args: &[String]) -> Result<String, String> {
+    cli(root, "glab", args)
+}
+
+fn cli(root: &Path, program: &str, args: &[String]) -> Result<String, String> {
+    let output = workspace::tool(program)
         .args(args)
         .current_dir(root)
         .stdin(std::process::Stdio::null())
         .output()
-        .map_err(|error| format!("Nie można uruchomić gh: {error}. Zainstaluj GitHub CLI i zaloguj się (gh auth login)."))?;
+        .map_err(|error| {
+            if program == "glab" {
+                format!("Nie można uruchomić glab: {error}. Zainstaluj GitLab CLI i zaloguj się (glab auth login).")
+            } else {
+                format!("Nie można uruchomić gh: {error}. Zainstaluj GitHub CLI i zaloguj się (gh auth login).")
+            }
+        })?;
     if output.status.success() {
         Ok(String::from_utf8_lossy(&output.stdout).into_owned())
     } else {
@@ -225,8 +242,23 @@ pub fn thread_states(text: &str) -> HashMap<u64, (String, bool)> {
         .collect()
 }
 
+fn remote_forge(root: &Path) -> gitlab::Forge {
+    workspace::tool("git")
+        .args(["remote", "get-url", "origin"])
+        .current_dir(root)
+        .stdin(std::process::Stdio::null())
+        .output()
+        .ok()
+        .filter(|output| output.status.success())
+        .map_or(gitlab::Forge::GitHub, |output| {
+            gitlab::Forge::from_remote(String::from_utf8_lossy(&output.stdout).trim())
+        })
+}
+
 enum Kind {
     List,
+    Details(u64),
+    Discussions(u64),
     Threads(u64),
     Diff(u64),
     Comments(u64),
@@ -260,10 +292,13 @@ pub struct Review {
     target: Option<Target>,
     draft: String,
     body: String,
+    /// GitLab discussion ids by the id of their first note.
+    discussions: HashMap<u64, String>,
 }
 
 #[derive(Default)]
 pub struct Panel {
+    forge: Option<gitlab::Forge>,
     pulls: Option<Result<Vec<PullRequest>, String>>,
     pub review: Option<Review>,
     jobs: Vec<Receiver<(Kind, Result<String, String>)>>,
@@ -278,21 +313,70 @@ enum Verdict {
 }
 
 impl App {
-    fn gh_job(&mut self, kind: Kind, args: Vec<String>, ctx: &Context) {
+    fn forge(&self) -> gitlab::Forge {
+        self.reviews.forge.unwrap_or_default()
+    }
+
+    fn forge_job(
+        &mut self,
+        kind: Kind,
+        run: impl FnOnce(&Path) -> Result<String, String> + Send + 'static,
+        ctx: &Context,
+    ) {
         let Some(root) = self.workspace.as_ref().map(|w| w.root().to_path_buf()) else {
             return;
         };
         let (tx, rx) = mpsc::channel();
         let ctx = ctx.clone();
         std::thread::spawn(move || {
-            let _ = tx.send((kind, gh(&root, &args)));
+            let _ = tx.send((kind, run(&root)));
             ctx.request_repaint();
         });
         self.reviews.jobs.push(rx);
     }
 
+    fn gh_job(&mut self, kind: Kind, args: Vec<String>, ctx: &Context) {
+        self.forge_job(kind, move |root| gh(root, &args), ctx);
+    }
+
+    fn glab_job(&mut self, kind: Kind, args: Vec<String>, ctx: &Context) {
+        self.forge_job(kind, move |root| glab(root, &args), ctx);
+    }
+
+    /// Run a review action on whichever forge the project uses.
+    fn post(&mut self, kind: Kind, args: Vec<String>, ctx: &Context) {
+        match self.forge() {
+            gitlab::Forge::GitHub => self.gh_job(kind, args, ctx),
+            gitlab::Forge::GitLab => self.glab_job(kind, args, ctx),
+        }
+    }
+
     fn load_pulls(&mut self, ctx: &Context) {
         self.reviews.pulls = None;
+        let forge = match self.reviews.forge {
+            Some(forge) => forge,
+            None => {
+                let Some(root) = self.workspace.as_ref().map(|w| w.root().to_path_buf()) else {
+                    return;
+                };
+                let forge = remote_forge(&root);
+                self.reviews.forge = Some(forge);
+                forge
+            }
+        };
+        if forge == gitlab::Forge::GitLab {
+            self.forge_job(
+                Kind::List,
+                |root| {
+                    let list = glab(root, &["api".into(), gitlab::LIST.into()])?;
+                    let pipelines =
+                        glab(root, &["api".into(), gitlab::PIPELINES.into()]).unwrap_or_default();
+                    Ok(format!("{list}\0{pipelines}"))
+                },
+                ctx,
+            );
+            return;
+        }
         self.gh_job(
             Kind::List,
             [
@@ -323,8 +407,29 @@ impl App {
             target: None,
             draft: String::new(),
             body: String::new(),
+            discussions: HashMap::new(),
         });
         self.show_tool(tools::Tool::Review);
+        if self.forge() == gitlab::Forge::GitLab {
+            self.glab_job(
+                Kind::Details(number),
+                vec!["api".into(), gitlab::mr(number)],
+                ctx,
+            );
+            self.forge_job(
+                Kind::Diff(number),
+                move |root| {
+                    glab(
+                        root,
+                        &["api".into(), "--paginate".into(), gitlab::diffs(number)],
+                    )
+                    .and_then(|text| gitlab::unified(&text))
+                },
+                ctx,
+            );
+            self.load_comments(number, ctx);
+            return;
+        }
         self.gh_job(
             Kind::Diff(number),
             vec![
@@ -340,6 +445,18 @@ impl App {
     }
 
     fn load_comments(&mut self, number: u64, ctx: &Context) {
+        if self.forge() == gitlab::Forge::GitLab {
+            self.glab_job(
+                Kind::Discussions(number),
+                vec![
+                    "api".into(),
+                    "--paginate".into(),
+                    gitlab::discussions(number),
+                ],
+                ctx,
+            );
+            return;
+        }
         self.gh_job(
             Kind::Comments(number),
             vec![
@@ -392,10 +509,42 @@ impl App {
             let review = self.reviews.review.as_mut();
             match kind {
                 Kind::List => {
+                    let gitlab = self.reviews.forge == Some(gitlab::Forge::GitLab);
                     self.reviews.pulls = Some(result.and_then(|text| {
-                        serde_json::from_str(&text).map_err(|error| format!("Lista PR: {error}"))
+                        if gitlab {
+                            let (list, pipelines) = text.split_once('\0').unwrap_or((&text, ""));
+                            gitlab::merge_requests(list, pipelines)
+                        } else {
+                            serde_json::from_str(&text)
+                                .map_err(|error| format!("Lista PR: {error}"))
+                        }
                     }));
                 }
+                Kind::Details(number) => {
+                    if let (Ok(text), Some(review)) =
+                        (result, review.filter(|r| r.pull.number == number))
+                    {
+                        if let Ok(value) = serde_json::from_str::<Value>(&text) {
+                            let detail = gitlab::merge_request(&value, None);
+                            review.pull.diff_refs = detail.diff_refs;
+                            if !detail.status_check_rollup.is_empty() {
+                                review.pull.status_check_rollup = detail.status_check_rollup;
+                            }
+                        }
+                    }
+                }
+                Kind::Discussions(number) => match result {
+                    Ok(text) => {
+                        if let Some(review) = review.filter(|r| r.pull.number == number) {
+                            let parsed = gitlab::parse_discussions(&text);
+                            review.comments = parsed.comments;
+                            review.resolved = parsed.resolved;
+                            review.discussions = parsed.ids;
+                            review.conversation = parsed.conversation;
+                        }
+                    }
+                    Err(error) => self.reviews.message = Some(error),
+                },
                 Kind::Diff(number) => {
                     if let Some(review) = review.filter(|r| r.pull.number == number) {
                         review.diff = Some(result.map(|text| parse_diff(&text)));
@@ -437,7 +586,7 @@ impl App {
     }
 
     pub(super) fn reviews_panel(&mut self, ui: &mut Ui, ctx: &Context) {
-        self.sidebar_header(ui, "Pull requesty");
+        self.sidebar_header(ui, "PR / MR");
         if self.reviews.pulls.is_none() && self.reviews.jobs.is_empty() {
             self.load_pulls(ctx);
         }
@@ -445,8 +594,9 @@ impl App {
         let mut refresh = false;
         Frame::new().inner_margin(12.0).show(ui, |ui| {
             ui.horizontal(|ui| {
+                let forge = self.reviews.forge.unwrap_or_default().name();
                 ui.label(
-                    RichText::new("GitHub · otwarte")
+                    RichText::new(format!("{forge} · otwarte"))
                         .size(12.0)
                         .color(pal().muted),
                 );
@@ -464,7 +614,7 @@ impl App {
                     );
                 }
                 Some(Ok(pulls)) if pulls.is_empty() => {
-                    ui.label(RichText::new("Brak otwartych PR.").color(pal().muted));
+                    ui.label(RichText::new("Brak otwartych PR / MR.").color(pal().muted));
                 }
                 Some(Ok(pulls)) => {
                     egui::ScrollArea::vertical()
@@ -472,10 +622,18 @@ impl App {
                         .show(ui, |ui| {
                             for pull in pulls {
                                 ui.add_space(4.0);
+                                let sign = if self.reviews.forge == Some(gitlab::Forge::GitLab) {
+                                    "!"
+                                } else {
+                                    "#"
+                                };
                                 if ui
                                     .link(
-                                        RichText::new(format!("#{} {}", pull.number, pull.title))
-                                            .color(pal().ink),
+                                        RichText::new(format!(
+                                            "{sign}{} {}",
+                                            pull.number, pull.title
+                                        ))
+                                        .color(pal().ink),
                                     )
                                     .clicked()
                                 {
@@ -527,11 +685,16 @@ impl App {
         let Some(review) = &mut self.reviews.review else {
             return;
         };
+        let forge = self.reviews.forge.unwrap_or_default();
+        let lab = forge == gitlab::Forge::GitLab;
         let mut post: Option<(Kind, Vec<String>)> = None;
+        let mut follow_up: Option<Vec<String>> = None;
+        let mut problem = None;
         let mut open_url = false;
         let number = review.pull.number;
         window.show(ctx, |ui| {
-            ui.heading(format!("#{} {}", number, review.pull.title));
+            let sign = if lab { "!" } else { "#" };
+            ui.heading(format!("{sign}{} {}", number, review.pull.title));
             ui.horizontal(|ui| {
                 ui.label(
                     RichText::new(format!(
@@ -543,7 +706,9 @@ impl App {
                 let (text, color) = ci(&review.pull.status_check_rollup).label();
                 ui.label(RichText::new(text).color(color));
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    open_url = ui.small_button("Otwórz na GitHubie").clicked();
+                    open_url = ui
+                        .small_button(format!("Otwórz w {}", forge.name()))
+                        .clicked();
                 });
             });
             ui.horizontal(|ui| {
@@ -573,20 +738,19 @@ impl App {
                 Page::Changes => changes_page(ui, review, height),
                 Page::Comments => {
                     if let Some((thread, resolve)) = comments_page(ui, review, height) {
-                        let mutation = if resolve {
-                            "resolveReviewThread"
+                        let done = if resolve {
+                            "Wątek rozwiązany."
                         } else {
-                            "unresolveReviewThread"
+                            "Wątek otwarty ponownie."
                         };
-                        post = Some((
-                            Kind::Posted(
-                                number,
-                                if resolve {
-                                    "Wątek rozwiązany.".into()
-                                } else {
-                                    "Wątek otwarty ponownie.".into()
-                                },
-                            ),
+                        let args = if lab {
+                            gitlab::resolve(number, &thread, resolve)
+                        } else {
+                            let mutation = if resolve {
+                                "resolveReviewThread"
+                            } else {
+                                "unresolveReviewThread"
+                            };
                             vec![
                                 "api".into(),
                                 "graphql".into(),
@@ -594,8 +758,9 @@ impl App {
                                 format!("query=mutation($id:ID!){{{mutation}(input:{{threadId:$id}}){{thread{{id}}}}}}"),
                                 "-f".into(),
                                 format!("id={thread}"),
-                            ],
-                        ));
+                            ]
+                        };
+                        post = Some((Kind::Posted(number, done.into()), args));
                     }
                 }
             }
@@ -621,6 +786,26 @@ impl App {
                     {
                         let body = std::mem::take(&mut review.draft);
                         let args = match &target {
+                            Target::Line { path, line, side } if lab => {
+                                match &review.pull.diff_refs {
+                                    Some(refs) => Some(gitlab::line_comment(
+                                        number, refs, path, *line, side, &body,
+                                    )),
+                                    None => {
+                                        problem = Some(
+                                            "GitLab nie zwrócił jeszcze wersji diffu (diff_refs). Spróbuj ponownie za chwilę.",
+                                        );
+                                        review.draft = body.clone();
+                                        None
+                                    }
+                                }
+                            }
+                            Target::Reply(id) if lab => {
+                                review.discussions.get(id).map(|discussion| {
+                                    gitlab::reply(number, discussion, &body)
+                                })
+                            }
+                            _ => Some(match &target {
                             Target::Line { path, line, side } => vec![
                                 "api".into(),
                                 "-X".into(),
@@ -647,9 +832,12 @@ impl App {
                                 "-f".into(),
                                 format!("body={body}"),
                             ],
+                        }),
                         };
-                        post = Some((Kind::Posted(number, "Komentarz dodany.".into()), args));
-                        review.target = None;
+                        if let Some(args) = args {
+                            post = Some((Kind::Posted(number, "Komentarz dodany.".into()), args));
+                            review.target = None;
+                        }
                     }
                     if ui.button("Anuluj").clicked() {
                         review.target = None;
@@ -689,7 +877,35 @@ impl App {
                 {
                     verdict = Some(Verdict::Comment);
                 }
-                if let Some(verdict) = verdict {
+                if let (Some(verdict), true) = (verdict, lab) {
+                    let body = std::mem::take(&mut review.body);
+                    let note = (!body.trim().is_empty()).then(|| gitlab::note(number, &body));
+                    match verdict {
+                        Verdict::Approve => {
+                            post = Some((
+                                Kind::Posted(number, "MR zatwierdzony.".into()),
+                                gitlab::approval(number, true),
+                            ));
+                            follow_up = note;
+                        }
+                        Verdict::RequestChanges => {
+                            post = note.map(|note| {
+                                (
+                                    Kind::Posted(
+                                        number,
+                                        "Uwagi przesłane, zatwierdzenie wycofane.".into(),
+                                    ),
+                                    note,
+                                )
+                            });
+                            follow_up = Some(gitlab::approval(number, false));
+                        }
+                        Verdict::Comment => {
+                            post = note
+                                .map(|note| (Kind::Posted(number, "Uwagi przesłane.".into()), note));
+                        }
+                    }
+                } else if let Some(verdict) = verdict {
                     let (flag, done) = match verdict {
                         Verdict::Approve => ("--approve", "PR zatwierdzony."),
                         Verdict::RequestChanges => {
@@ -715,8 +931,22 @@ impl App {
             let url = review.pull.url.clone();
             ctx.open_url(egui::OpenUrl::new_tab(url));
         }
-        if let Some((kind, args)) = post {
-            self.gh_job(kind, args, ctx);
+        if let Some(problem) = problem {
+            self.reviews.message = Some(problem.into());
+        }
+        match (post, follow_up) {
+            (Some((kind, args)), Some(next)) => self.forge_job(
+                kind,
+                move |root| {
+                    let first = glab(root, &args)?;
+                    // Best effort: unapproving fails when there was no approval.
+                    let _ = glab(root, &next);
+                    Ok(first)
+                },
+                ctx,
+            ),
+            (Some((kind, args)), None) => self.post(kind, args, ctx),
+            _ => {}
         }
     }
 }
