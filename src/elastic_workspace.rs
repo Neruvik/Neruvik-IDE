@@ -455,135 +455,21 @@ impl App {
             if ui.button("Odśwież listę").clicked() {
                 self.load_elastic_indices(ctx);
             }
-            ui.add(field(
-                &mut self.elastic_workspace.index_filter,
-                "Filtruj indeksy",
-                170.0,
-            ));
-            ui.add(field(
-                &mut self.elastic_workspace.index,
-                "Nazwa indeksu",
-                170.0,
-            ));
-            if primary(ui, "Utwórz").clicked() && safe_index(&self.elastic_workspace.index) {
-                action = Some((
-                    reqwest::Method::PUT,
-                    format!("/{}", self.elastic_workspace.index),
-                    "{}".into(),
-                    "action",
-                ));
-            }
+            action = self.elastic_workspace.index_fields(ui);
         });
-        ui.horizontal_wrapped(|ui| {
-            for (label, suffix) in [
-                ("Mapping", "_mapping"),
-                ("Ustawienia", "_settings"),
-                ("Aliasy", "_alias"),
-                ("Odśwież indeks", "_refresh"),
-                ("Otwórz", "_open"),
-            ] {
-                if ui.button(label).clicked() && safe_index(&self.elastic_workspace.index) {
-                    let method = if suffix == "_refresh" || suffix == "_open" {
-                        reqwest::Method::POST
-                    } else {
-                        reqwest::Method::GET
-                    };
-                    action = Some((
-                        method,
-                        format!("/{}/{}", self.elastic_workspace.index, suffix),
-                        String::new(),
-                        "detail",
-                    ));
-                }
-            }
-            for (label, operation) in [("Zamknij", "close"), ("Usuń", "delete")] {
-                if ui.button(label).clicked() && safe_index(&self.elastic_workspace.index) {
-                    self.elastic_workspace.pending_target = self.elastic_workspace.index.clone();
-                    self.elastic_workspace.pending = Some(operation.into());
-                }
-            }
-        });
-        ui.horizontal_wrapped(|ui| {
-            ui.add(field(&mut self.elastic_workspace.alias, "Alias", 170.0));
-            for (label, verb) in [("Dodaj alias", "add"), ("Usuń alias", "remove")] {
-                if ui.button(label).clicked() && safe_index(&self.elastic_workspace.index) && safe_index(&self.elastic_workspace.alias) {
-                    let resource = json!({"index":self.elastic_workspace.index,"alias":self.elastic_workspace.alias});
-                    let item = if verb == "add" { json!({"add": resource}) } else { json!({"remove": resource}) };
-                    let body = json!({"actions":[item]}).to_string();
-                    action = Some((reqwest::Method::POST, "/_aliases".into(), body, "action"));
-                }
-            }
-        });
-        if let Some(operation) = self.elastic_workspace.pending.clone() {
-            ui.group(|ui| {
-                ui.label(format!(
-                    "{} indeks {} w klastrze {}?",
-                    if operation == "delete" {
-                        "Usunąć"
-                    } else {
-                        "Zamknąć"
-                    },
-                    self.elastic_workspace.pending_target,
-                    self.elastic_workspace.environment
-                ));
-                if ui.button("Potwierdź").clicked() {
-                    let (method, suffix) = if operation == "delete" {
-                        (reqwest::Method::DELETE, "")
-                    } else {
-                        (reqwest::Method::POST, "/_close")
-                    };
-                    action = Some((
-                        method,
-                        format!("/{}{suffix}", self.elastic_workspace.pending_target),
-                        String::new(),
-                        "action",
-                    ));
-                    self.elastic_workspace.pending = None;
-                }
-                if ui.button("Anuluj").clicked() {
-                    self.elastic_workspace.pending = None;
-                }
-            });
+        let panel = &mut self.elastic_workspace;
+        for call in [
+            panel.index_buttons(ui),
+            panel.alias_row(ui),
+            panel.index_confirmation(ui),
+        ] {
+            action = call.or(action);
         }
         if let Some((method, path, body, mode)) = action {
             self.elastic_workspace_request(ctx, method, path, body, mode);
         }
         let panel = &mut self.elastic_workspace;
-        if let Some(items) = panel.data.as_array() {
-            let mut rows: Vec<_> = items
-                .iter()
-                .filter(|item| {
-                    item["index"]
-                        .as_str()
-                        .is_some_and(|name| name.contains(&panel.index_filter))
-                })
-                .collect();
-            rows.sort_by(|a, b| a["index"].as_str().cmp(&b["index"].as_str()));
-            if rows.is_empty() {
-                ui.label("Brak indeksów pasujących do filtra.");
-            } else {
-                table(
-                    ui,
-                    "elastic-indices",
-                    &["Indeks", "Kondycja", "Stan", "Dokumenty", "Rozmiar"],
-                    |ui| {
-                        for row in rows {
-                            let name = row["index"].as_str().unwrap_or_default();
-                            if ui.selectable_label(panel.index == name, name).clicked() {
-                                panel.index = name.into();
-                                panel.index_detail = Value::Null;
-                            }
-                            let health = row["health"].as_str().unwrap_or("—");
-                            ui.label(RichText::new(health).color(health_color(health)));
-                            for key in ["status", "docs.count", "store.size"] {
-                                text_cell(ui, row, key);
-                            }
-                            ui.end_row();
-                        }
-                    },
-                );
-            }
-        }
+        panel.index_table(ui);
         if !panel.index_detail.is_null() {
             egui::CollapsingHeader::new("Szczegóły indeksu")
                 .default_open(true)
@@ -594,218 +480,23 @@ impl App {
     }
 
     fn elastic_documents_ui(&mut self, ui: &mut Ui, ctx: &Context) {
+        let panel = &mut self.elastic_workspace;
         let mut action = None;
-        let mut search = false;
-        ui.horizontal_wrapped(|ui| {
-            ui.add(field(
-                &mut self.elastic_workspace.index,
-                "Indeks lub alias",
-                170.0,
-            ));
-            ui.checkbox(&mut self.elastic_workspace.search_json, "JSON DSL");
-            ui.add(field(
-                &mut self.elastic_workspace.filter,
-                "Szukaj lub JSON query",
-                170.0,
-            ));
-            if primary(ui, "Szukaj").clicked() {
-                self.elastic_workspace.search_page = 0;
-                search = true;
-            }
-            if ui
-                .add_enabled(
-                    self.elastic_workspace.search_page > 0,
-                    egui::Button::new("←"),
-                )
-                .clicked()
-            {
-                self.elastic_workspace.search_page -= 1;
-                search = true;
-            }
-            ui.label(format!("Strona {}", self.elastic_workspace.search_page + 1));
-            if ui.button("→").clicked() && self.elastic_workspace.search_page < 199 {
-                self.elastic_workspace.search_page += 1;
-                search = true;
-            }
-        });
-        ui.horizontal_wrapped(|ui| {
-            ui.add(field(
-                &mut self.elastic_workspace.field_filter,
-                "Pole filtra",
-                170.0,
-            ));
-            ui.add(field(
-                &mut self.elastic_workspace.field_value,
-                "Wartość",
-                170.0,
-            ));
-        });
-        if search && safe_index(&self.elastic_workspace.index) {
-            let query = if self.elastic_workspace.search_json {
-                serde_json::from_str::<Value>(&self.elastic_workspace.filter)
-                    .map_err(|e| e.to_string())
-            } else if self.elastic_workspace.filter.is_empty() {
-                Ok(json!({"match_all": {}}))
-            } else {
-                Ok(json!({"query_string": {"query": self.elastic_workspace.filter}}))
-            };
-            match query {
-                Ok(mut query) => {
-                    let field = self.elastic_workspace.field_filter.trim();
-                    if !field.is_empty() {
-                        query = json!({"bool": {
-                            "must": [query],
-                            "filter": [{"match": {(field): self.elastic_workspace.field_value}}],
-                        }});
-                    }
-                    let body = json!({
-                        "query": query,
-                        "size": 50,
-                        "from": self.elastic_workspace.search_page * 50,
-                        "seq_no_primary_term": true,
-                    });
-                    action = Some((
-                        reqwest::Method::POST,
-                        format!("/{}/_search", self.elastic_workspace.index),
-                        body.to_string(),
-                        "documents",
-                    ));
-                }
-                Err(error) => self.elastic_workspace.status = format!("Błędny JSON: {error}"),
+        if panel.search_bar(ui) && safe_index(&panel.index) {
+            match panel.search_call() {
+                Ok(call) => action = Some(call),
+                Err(error) => panel.status = format!("Błędny JSON: {error}"),
             }
         }
-        let hits = self.elastic_workspace.data["hits"]["hits"]
+        let hits = panel.data["hits"]["hits"]
             .as_array()
             .cloned()
             .unwrap_or_default();
-        if let Some(fields) = hits.first().and_then(|hit| hit["_source"].as_object()) {
-            egui::CollapsingHeader::new("Kolumny wyników").show(ui, |ui| {
-                ui.horizontal_wrapped(|ui| {
-                    for field in fields.keys() {
-                        let mut checked = self.elastic_workspace.columns.contains(field);
-                        if ui.checkbox(&mut checked, field).changed() {
-                            if checked {
-                                self.elastic_workspace.columns.push(field.clone());
-                            } else {
-                                self.elastic_workspace.columns.retain(|name| name != field);
-                            }
-                        }
-                    }
-                });
-            });
-        }
-        egui::ScrollArea::vertical()
-            .max_height(220.0)
-            .show(ui, |ui| {
-                for hit in hits {
-                    let id = hit["_id"].as_str().unwrap_or("");
-                    let index = hit["_index"].as_str().unwrap_or("");
-                    let values = self
-                        .elastic_workspace
-                        .columns
-                        .iter()
-                        .map(|name| format!("{name}: {}", hit["_source"][name]))
-                        .collect::<Vec<_>>()
-                        .join("  ·  ");
-                    if ui
-                        .selectable_label(
-                            self.elastic_workspace.document_id == id
-                                && self.elastic_workspace.selected_index == index,
-                            format!("{index} / {id}  {values}"),
-                        )
-                        .clicked()
-                    {
-                        self.elastic_workspace.pending = None;
-                        self.elastic_workspace.document_id = id.into();
-                        self.elastic_workspace.selected_index = index.into();
-                        self.elastic_workspace.document =
-                            serde_json::to_string_pretty(&hit["_source"]).unwrap_or_default();
-                        self.elastic_workspace.seq = hit["_seq_no"]
-                            .as_i64()
-                            .zip(hit["_primary_term"].as_i64())
-                            .filter(|(s, p)| *s >= 0 && *p > 0);
-                    }
-                }
-            });
+        panel.column_picker(ui, &hits);
+        panel.hit_list(ui, &hits);
         ui.separator();
-        ui.label("Dokument JSON");
-        ui.add(
-            egui::TextEdit::multiline(&mut self.elastic_workspace.document)
-                .font(egui::TextStyle::Monospace)
-                .desired_rows(10)
-                .desired_width(f32::INFINITY),
-        );
-        ui.horizontal_wrapped(|ui| {
-            if ui
-                .add(field(
-                    &mut self.elastic_workspace.document_id,
-                    "ID dokumentu",
-                    170.0,
-                ))
-                .changed()
-            {
-                self.elastic_workspace.seq = None;
-                self.elastic_workspace.pending = None;
-            }
-            if ui.button("Dodaj").clicked()
-                && safe_index(&self.elastic_workspace.index)
-                && !self.elastic_workspace.document_id.is_empty()
-            {
-                action = Some((
-                    reqwest::Method::PUT,
-                    format!(
-                        "/{}/_create/{}",
-                        self.elastic_workspace.index,
-                        encode_segment(&self.elastic_workspace.document_id)
-                    ),
-                    self.elastic_workspace.document.clone(),
-                    "action",
-                ));
-            }
-            if primary(ui, "Zapisz wybrany").clicked() {
-                if let Some((seq, term)) = self.elastic_workspace.seq {
-                    action = Some((
-                        reqwest::Method::PUT,
-                        format!(
-                            "/{}/_doc/{}?if_seq_no={seq}&if_primary_term={term}",
-                            self.elastic_workspace.selected_index,
-                            encode_segment(&self.elastic_workspace.document_id)
-                        ),
-                        self.elastic_workspace.document.clone(),
-                        "action",
-                    ));
-                } else {
-                    self.elastic_workspace.status =
-                        "Wybierz dokument z wersją umożliwiającą bezpieczny zapis.".into();
-                }
-            }
-            if ui.button("Usuń wybrany").clicked() && self.elastic_workspace.seq.is_some() {
-                self.elastic_workspace.pending = Some("document".into());
-            }
-        });
-        if self.elastic_workspace.pending.as_deref() == Some("document") {
-            ui.label(format!(
-                "Usunąć dokument {} z {}?",
-                self.elastic_workspace.document_id, self.elastic_workspace.selected_index
-            ));
-            if ui.button("Potwierdź usunięcie dokumentu").clicked() {
-                if let Some((seq, term)) = self.elastic_workspace.seq {
-                    action = Some((
-                        reqwest::Method::DELETE,
-                        format!(
-                            "/{}/_doc/{}?if_seq_no={seq}&if_primary_term={term}",
-                            self.elastic_workspace.selected_index,
-                            encode_segment(&self.elastic_workspace.document_id)
-                        ),
-                        String::new(),
-                        "action",
-                    ));
-                }
-                self.elastic_workspace.pending = None;
-            }
-            if ui.button("Anuluj").clicked() {
-                self.elastic_workspace.pending = None;
-            }
+        for call in [panel.document_editor(ui), panel.document_confirmation(ui)] {
+            action = call.or(action);
         }
         if let Some((method, path, body, mode)) = action {
             self.elastic_workspace_request(ctx, method, path, body, mode);
@@ -1240,6 +931,358 @@ fn encode_segment(value: &str) -> String {
     url::form_urlencoded::byte_serialize(value.as_bytes())
         .collect::<String>()
         .replace('+', "%20")
+}
+
+/// A request to the cluster: method, path, body, and what to do with the response.
+type Call = (reqwest::Method, String, String, &'static str);
+
+impl Panel {
+    /// Filter and name fields; Create makes the named index.
+    fn index_fields(&mut self, ui: &mut Ui) -> Option<Call> {
+        ui.add(field(&mut self.index_filter, "Filtruj indeksy", 170.0));
+        ui.add(field(&mut self.index, "Nazwa indeksu", 170.0));
+        (primary(ui, "Utwórz").clicked() && safe_index(&self.index)).then(|| {
+            (
+                reqwest::Method::PUT,
+                format!("/{}", self.index),
+                "{}".into(),
+                "action",
+            )
+        })
+    }
+
+    /// Details of the named index, and Close and Delete, which ask first.
+    fn index_buttons(&mut self, ui: &mut Ui) -> Option<Call> {
+        let mut action = None;
+        ui.horizontal_wrapped(|ui| {
+            for (label, suffix) in [
+                ("Mapping", "_mapping"),
+                ("Ustawienia", "_settings"),
+                ("Aliasy", "_alias"),
+                ("Odśwież indeks", "_refresh"),
+                ("Otwórz", "_open"),
+            ] {
+                if ui.button(label).clicked() && safe_index(&self.index) {
+                    let method = if suffix == "_refresh" || suffix == "_open" {
+                        reqwest::Method::POST
+                    } else {
+                        reqwest::Method::GET
+                    };
+                    action = Some((
+                        method,
+                        format!("/{}/{}", self.index, suffix),
+                        String::new(),
+                        "detail",
+                    ));
+                }
+            }
+            for (label, operation) in [("Zamknij", "close"), ("Usuń", "delete")] {
+                if ui.button(label).clicked() && safe_index(&self.index) {
+                    self.pending_target = self.index.clone();
+                    self.pending = Some(operation.into());
+                }
+            }
+        });
+        action
+    }
+
+    fn alias_row(&mut self, ui: &mut Ui) -> Option<Call> {
+        let mut action = None;
+        ui.horizontal_wrapped(|ui| {
+            ui.add(field(&mut self.alias, "Alias", 170.0));
+            for (label, verb) in [("Dodaj alias", "add"), ("Usuń alias", "remove")] {
+                if ui.button(label).clicked() && safe_index(&self.index) && safe_index(&self.alias)
+                {
+                    let resource = json!({"index": self.index, "alias": self.alias});
+                    let body = json!({"actions": [{ (verb): resource }]}).to_string();
+                    action = Some((reqwest::Method::POST, "/_aliases".into(), body, "action"));
+                }
+            }
+        });
+        action
+    }
+
+    /// Confirmation before closing or deleting an index.
+    fn index_confirmation(&mut self, ui: &mut Ui) -> Option<Call> {
+        let operation = self.pending.clone()?;
+        if operation == "document" {
+            return None;
+        }
+        let mut action = None;
+        ui.group(|ui| {
+            let verb = if operation == "delete" {
+                "Usunąć"
+            } else {
+                "Zamknąć"
+            };
+            ui.label(format!(
+                "{verb} indeks {} w klastrze {}?",
+                self.pending_target, self.environment
+            ));
+            if ui.button("Potwierdź").clicked() {
+                let (method, suffix) = if operation == "delete" {
+                    (reqwest::Method::DELETE, "")
+                } else {
+                    (reqwest::Method::POST, "/_close")
+                };
+                action = Some((
+                    method,
+                    format!("/{}{suffix}", self.pending_target),
+                    String::new(),
+                    "action",
+                ));
+                self.pending = None;
+            }
+            if ui.button("Anuluj").clicked() {
+                self.pending = None;
+            }
+        });
+        action
+    }
+
+    /// The indices that match the filter, by name; a click selects one.
+    fn index_table(&mut self, ui: &mut Ui) {
+        let Some(items) = self.data.as_array() else {
+            return;
+        };
+        let mut rows: Vec<_> = items
+            .iter()
+            .filter(|item| {
+                item["index"]
+                    .as_str()
+                    .is_some_and(|name| name.contains(&self.index_filter))
+            })
+            .collect();
+        rows.sort_by(|a, b| a["index"].as_str().cmp(&b["index"].as_str()));
+        if rows.is_empty() {
+            ui.label("Brak indeksów pasujących do filtra.");
+            return;
+        }
+        let mut picked = None;
+        table(
+            ui,
+            "elastic-indices",
+            &["Indeks", "Kondycja", "Stan", "Dokumenty", "Rozmiar"],
+            |ui| {
+                for row in rows {
+                    let name = row["index"].as_str().unwrap_or_default();
+                    if ui.selectable_label(self.index == name, name).clicked() {
+                        picked = Some(name.to_owned());
+                    }
+                    let health = row["health"].as_str().unwrap_or("—");
+                    ui.label(RichText::new(health).color(health_color(health)));
+                    for key in ["status", "docs.count", "store.size"] {
+                        text_cell(ui, row, key);
+                    }
+                    ui.end_row();
+                }
+            },
+        );
+        if let Some(name) = picked {
+            self.index = name;
+            self.index_detail = Value::Null;
+        }
+    }
+
+    /// Index, query, a field filter and paging; true when a search should run.
+    fn search_bar(&mut self, ui: &mut Ui) -> bool {
+        let mut search = false;
+        ui.horizontal_wrapped(|ui| {
+            ui.add(field(&mut self.index, "Indeks lub alias", 170.0));
+            ui.checkbox(&mut self.search_json, "JSON DSL");
+            ui.add(field(&mut self.filter, "Szukaj lub JSON query", 170.0));
+            if primary(ui, "Szukaj").clicked() {
+                self.search_page = 0;
+                search = true;
+            }
+            if ui
+                .add_enabled(self.search_page > 0, egui::Button::new("←"))
+                .clicked()
+            {
+                self.search_page -= 1;
+                search = true;
+            }
+            ui.label(format!("Strona {}", self.search_page + 1));
+            if ui.button("→").clicked() && self.search_page < 199 {
+                self.search_page += 1;
+                search = true;
+            }
+        });
+        ui.horizontal_wrapped(|ui| {
+            ui.add(field(&mut self.field_filter, "Pole filtra", 170.0));
+            ui.add(field(&mut self.field_value, "Wartość", 170.0));
+        });
+        search
+    }
+
+    /// The search for the current page: JSON DSL as written, or a query string, narrowed
+    /// by the field filter.
+    fn search_call(&self) -> Result<Call, String> {
+        let mut query = if self.search_json {
+            serde_json::from_str::<Value>(&self.filter).map_err(|e| e.to_string())?
+        } else if self.filter.is_empty() {
+            json!({"match_all": {}})
+        } else {
+            json!({"query_string": {"query": self.filter}})
+        };
+        let field = self.field_filter.trim();
+        if !field.is_empty() {
+            query = json!({"bool": {
+                "must": [query],
+                "filter": [{"match": {(field): self.field_value}}],
+            }});
+        }
+        let body = json!({
+            "query": query,
+            "size": 50,
+            "from": self.search_page * 50,
+            "seq_no_primary_term": true,
+        });
+        Ok((
+            reqwest::Method::POST,
+            format!("/{}/_search", self.index),
+            body.to_string(),
+            "documents",
+        ))
+    }
+
+    /// Which source fields the hit list shows.
+    fn column_picker(&mut self, ui: &mut Ui, hits: &[Value]) {
+        let Some(fields) = hits.first().and_then(|hit| hit["_source"].as_object()) else {
+            return;
+        };
+        egui::CollapsingHeader::new("Kolumny wyników").show(ui, |ui| {
+            ui.horizontal_wrapped(|ui| {
+                for field in fields.keys() {
+                    let mut checked = self.columns.contains(field);
+                    if ui.checkbox(&mut checked, field).changed() {
+                        if checked {
+                            self.columns.push(field.clone());
+                        } else {
+                            self.columns.retain(|name| name != field);
+                        }
+                    }
+                }
+            });
+        });
+    }
+
+    /// The hits with the chosen columns; a click loads the document for editing.
+    fn hit_list(&mut self, ui: &mut Ui, hits: &[Value]) {
+        egui::ScrollArea::vertical()
+            .max_height(220.0)
+            .show(ui, |ui| {
+                for hit in hits {
+                    let id = hit["_id"].as_str().unwrap_or("");
+                    let index = hit["_index"].as_str().unwrap_or("");
+                    let values = self
+                        .columns
+                        .iter()
+                        .map(|name| format!("{name}: {}", hit["_source"][name]))
+                        .collect::<Vec<_>>()
+                        .join("  ·  ");
+                    let selected = self.document_id == id && self.selected_index == index;
+                    if ui
+                        .selectable_label(selected, format!("{index} / {id}  {values}"))
+                        .clicked()
+                    {
+                        self.pending = None;
+                        self.document_id = id.into();
+                        self.selected_index = index.into();
+                        self.document =
+                            serde_json::to_string_pretty(&hit["_source"]).unwrap_or_default();
+                        self.seq = hit["_seq_no"]
+                            .as_i64()
+                            .zip(hit["_primary_term"].as_i64())
+                            .filter(|(s, p)| *s >= 0 && *p > 0);
+                    }
+                }
+            });
+    }
+
+    /// The document's JSON and id, with Add, Save (only at the version that was read)
+    /// and Delete, which asks first.
+    fn document_editor(&mut self, ui: &mut Ui) -> Option<Call> {
+        ui.label("Dokument JSON");
+        ui.add(
+            egui::TextEdit::multiline(&mut self.document)
+                .font(egui::TextStyle::Monospace)
+                .desired_rows(10)
+                .desired_width(f32::INFINITY),
+        );
+        let mut action = None;
+        ui.horizontal_wrapped(|ui| {
+            if ui
+                .add(field(&mut self.document_id, "ID dokumentu", 170.0))
+                .changed()
+            {
+                self.seq = None;
+                self.pending = None;
+            }
+            if ui.button("Dodaj").clicked()
+                && safe_index(&self.index)
+                && !self.document_id.is_empty()
+            {
+                action = Some((
+                    reqwest::Method::PUT,
+                    format!(
+                        "/{}/_create/{}",
+                        self.index,
+                        encode_segment(&self.document_id)
+                    ),
+                    self.document.clone(),
+                    "action",
+                ));
+            }
+            if primary(ui, "Zapisz wybrany").clicked() {
+                match self.versioned_path() {
+                    Some(path) => {
+                        action =
+                            Some((reqwest::Method::PUT, path, self.document.clone(), "action"));
+                    }
+                    None => {
+                        self.status =
+                            "Wybierz dokument z wersją umożliwiającą bezpieczny zapis.".into();
+                    }
+                }
+            }
+            if ui.button("Usuń wybrany").clicked() && self.seq.is_some() {
+                self.pending = Some("document".into());
+            }
+        });
+        action
+    }
+
+    fn document_confirmation(&mut self, ui: &mut Ui) -> Option<Call> {
+        if self.pending.as_deref() != Some("document") {
+            return None;
+        }
+        let mut action = None;
+        ui.label(format!(
+            "Usunąć dokument {} z {}?",
+            self.document_id, self.selected_index
+        ));
+        if ui.button("Potwierdź usunięcie dokumentu").clicked() {
+            action = self
+                .versioned_path()
+                .map(|path| (reqwest::Method::DELETE, path, String::new(), "action"));
+            self.pending = None;
+        }
+        if ui.button("Anuluj").clicked() {
+            self.pending = None;
+        }
+        action
+    }
+
+    /// The selected document's path, conditional on the version it was read at.
+    fn versioned_path(&self) -> Option<String> {
+        let (seq, term) = self.seq?;
+        Some(format!(
+            "/{}/_doc/{}?if_seq_no={seq}&if_primary_term={term}",
+            self.selected_index,
+            encode_segment(&self.document_id)
+        ))
+    }
 }
 
 #[cfg(test)]

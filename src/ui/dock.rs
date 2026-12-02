@@ -98,7 +98,7 @@ impl App {
         match self.dock? {
             Dock::Process(Stream::Terminal) => {
                 self.terminal_modes(ui);
-                if self.shell_mode {
+                if self.shell.interactive {
                     self.shell_view(ui, ctx);
                     return None;
                 }
@@ -138,24 +138,24 @@ impl App {
     fn terminal_modes(&mut self, ui: &mut Ui) {
         ui.horizontal(|ui| {
             if ui
-                .selectable_label(self.shell_mode, "Powłoka")
+                .selectable_label(self.shell.interactive, "Powłoka")
                 .on_hover_text("Interaktywna powłoka w pseudoterminalu")
                 .clicked()
             {
-                self.shell_mode = true;
-                self.shell_focus = true;
+                self.shell.interactive = true;
+                self.shell.focus = true;
             }
             if ui
-                .selectable_label(!self.shell_mode, "Polecenia")
+                .selectable_label(!self.shell.interactive, "Polecenia")
                 .on_hover_text("Pojedyncze polecenia z historią (sh -c)")
                 .clicked()
             {
-                self.shell_mode = false;
+                self.shell.interactive = false;
             }
-            if !self.shell_mode {
+            if !self.shell.interactive {
                 return;
             }
-            if let Some(shell) = &self.shell {
+            if let Some(shell) = &self.shell.terminal {
                 if ui
                     .small_button("Kopiuj ekran")
                     .on_hover_text("Ctrl+C w powłoce przerywa polecenie")
@@ -164,9 +164,9 @@ impl App {
                     ui.ctx().copy_text(shell.contents());
                 }
                 if ui.small_button("Nowa powłoka").clicked() {
-                    self.shell = None;
-                    self.shell_error = None;
-                    self.shell_focus = true;
+                    self.shell.terminal = None;
+                    self.shell.error = None;
+                    self.shell.focus = true;
                 }
             }
         });

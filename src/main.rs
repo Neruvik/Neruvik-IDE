@@ -244,7 +244,53 @@ struct Request {
     cursor: usize,
 }
 
+/// Closing the window while tabs have unsaved changes.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Closing {
+    No,
+    /// The window asks whether to close without saving.
+    Asking,
+    /// The user chose to close without saving.
+    Allowed,
+}
+
+/// Code completion: the suggestions shown, the selected one, and typing that asks for
+/// them after a pause.
+struct Completion {
+    items: Vec<Value>,
+    index: usize,
+    /// Scroll the list to the selected item on the next frame.
+    scroll_to_selection: bool,
+    /// Ask for suggestions once typing pauses.
+    auto: bool,
+    last_edit: Instant,
+}
+
+impl Default for Completion {
+    fn default() -> Self {
+        Self {
+            items: Vec::new(),
+            index: 0,
+            scroll_to_selection: false,
+            auto: false,
+            last_edit: Instant::now(),
+        }
+    }
+}
+
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "the root of the UI state: each flag is a panel's visibility or a one-frame request"
+)]
 struct App {
+    palette: ui::Palette,
+    /// Find in file, Go to line (Ctrl+G), Rename (F2) and New scratch.
+    find: ui::LineDialog,
+    goto: ui::LineDialog,
+    rename: ui::LineDialog,
+    scratch: ui::LineDialog,
+    completion: Completion,
+    shell: pty::Shell,
     workspace: Option<Workspace>,
     tabs: Vec<Document>,
     active: Option<usize>,
@@ -257,26 +303,13 @@ struct App {
     dock: Option<Dock>,
     last_dock: Dock,
     dock_max: bool,
-    palette: bool,
-    palette_focus: bool,
-    query: String,
-    search_index: usize,
-    find_open: bool,
-    /// Go to line dialog (Ctrl+G) and its input.
-    goto_open: bool,
-    goto: String,
-    /// Rename dialog (F2), its input, and the name sent with the pending request.
-    rename_open: bool,
-    rename: String,
+    /// The name sent with the pending rename request.
     rename_to: String,
     /// Places left by jumps, for ⌘/Ctrl+[ and ⌘/Ctrl+].
     back: Vec<(PathBuf, usize)>,
     forward: Vec<(PathBuf, usize)>,
     /// A line shortcut changed the active tab this frame.
     line_edited: bool,
-    find: String,
-    scratch_dialog: bool,
-    scratch: String,
     agent: bool,
     prompt: String,
     agent_turns: Vec<AgentTurn>,
@@ -288,11 +321,6 @@ struct App {
     execution: Execution,
     command_line: String,
     command_history: execution::History,
-    /// The Terminal tab runs an interactive shell; otherwise it takes single commands.
-    shell_mode: bool,
-    shell: Option<pty::Terminal>,
-    shell_error: Option<String>,
-    shell_focus: bool,
     make: Option<Vec<make::Target>>,
     preferences: preferences::Preferences,
     preferences_path: Option<PathBuf>,
@@ -330,22 +358,16 @@ struct App {
     requests: Vec<Request>,
     queued: Option<Operation>,
     next_id: u64,
-    completions: Vec<Value>,
-    completion_index: usize,
-    completion_scroll_to_selection: bool,
     usages: Vec<Location>,
     diagnostics: HashMap<url::Url, Vec<Value>>,
     hover: Option<String>,
-    last_edit: Instant,
-    auto_complete: bool,
     jump: Option<usize>,
     jump_end: Option<usize>,
     focus_editor: bool,
     custom_lsp: bool,
     syntax: SyntaxSet,
     themes: ThemeSet,
-    confirm_close: bool,
-    allow_close: bool,
+    closing: Closing,
     search: search::Panel,
     run_editor: Option<runs::Editor>,
     shift_tap: Option<Instant>,
@@ -369,6 +391,13 @@ impl App {
             .and_then(|path| workspace::read_json(path).ok())
             .unwrap_or_default();
         let mut app = Self {
+            palette: ui::Palette::default(),
+            find: ui::LineDialog::default(),
+            goto: ui::LineDialog::default(),
+            rename: ui::LineDialog::default(),
+            scratch: ui::LineDialog::with_text("scratch.rs"),
+            completion: Completion::default(),
+            shell: pty::Shell::default(),
             workspace: None,
             tabs: Vec::new(),
             active: None,
@@ -381,22 +410,10 @@ impl App {
             dock: None,
             last_dock: Dock::Process(Stream::Terminal),
             dock_max: false,
-            palette: false,
-            palette_focus: false,
-            query: String::new(),
-            search_index: 0,
-            find_open: false,
-            goto_open: false,
-            goto: String::new(),
-            rename_open: false,
-            rename: String::new(),
             rename_to: String::new(),
             back: Vec::new(),
             forward: Vec::new(),
             line_edited: false,
-            find: String::new(),
-            scratch_dialog: false,
-            scratch: "scratch.rs".into(),
             agent: true,
             prompt: String::new(),
             agent_turns: Vec::new(),
@@ -408,10 +425,6 @@ impl App {
             execution: Execution::default(),
             command_line: String::new(),
             command_history: execution::History::default(),
-            shell_mode: true,
-            shell: None,
-            shell_error: None,
-            shell_focus: false,
             make: None,
             preferences: preferences::Preferences::load(preferences_path.as_deref()),
             preferences_path,
@@ -447,22 +460,16 @@ impl App {
             requests: Vec::new(),
             queued: None,
             next_id: 1,
-            completions: Vec::new(),
-            completion_index: 0,
-            completion_scroll_to_selection: false,
             usages: Vec::new(),
             diagnostics: HashMap::new(),
             hover: None,
-            last_edit: Instant::now(),
-            auto_complete: false,
             jump: None,
             jump_end: None,
             focus_editor: false,
             custom_lsp: false,
             syntax: SyntaxSet::load_defaults_newlines(),
             themes: ThemeSet::load_defaults(),
-            confirm_close: false,
-            allow_close: false,
+            closing: Closing::No,
             search: search::Panel::default(),
             run_editor: None,
             shift_tap: None,
@@ -492,13 +499,13 @@ impl App {
         self.queued = None;
         self.diagnostics.clear();
         self.usages.clear();
-        self.completions.clear();
+        self.completion.items.clear();
         self.execution = Execution::default();
         self.agent_job = None;
         self.command_line.clear();
         self.command_history = execution::History::default();
-        self.shell = None;
-        self.shell_error = None;
+        self.shell.terminal = None;
+        self.shell.error = None;
         self.prompt.clear();
         self.agent_turns.clear();
         self.agent_threads.clear();
@@ -537,7 +544,7 @@ impl App {
         self.reset_project();
         self.workspace = None;
         self.dock = None;
-        self.palette = false;
+        self.palette.open = false;
         self.status.clear();
         self.welcome = welcome::Screen::default();
     }
@@ -852,9 +859,9 @@ impl App {
     }
 
     fn reset_suggestions(&mut self) {
-        self.completions.clear();
+        self.completion.items.clear();
         self.hover = None;
-        self.auto_complete = false;
+        self.completion.auto = false;
         self.queued = None;
     }
 
@@ -885,13 +892,15 @@ impl App {
         self.poll_reviews(ctx);
         self.poll_indexing(ctx);
         self.poll_language_servers(ctx);
-        if self.auto_complete {
+        if self.completion.auto {
             let delay = Duration::from_millis(300);
-            if self.last_edit.elapsed() >= delay {
-                self.auto_complete = false;
+            if self.completion.last_edit.elapsed() >= delay {
+                self.completion.auto = false;
                 self.request(Operation::Complete, ctx, true);
             } else {
-                ctx.request_repaint_after(delay.saturating_sub(self.last_edit.elapsed()));
+                ctx.request_repaint_after(
+                    delay.saturating_sub(self.completion.last_edit.elapsed()),
+                );
             }
         }
         let running = self.execution.active.is_some();
@@ -1197,9 +1206,9 @@ impl App {
         self.status.clear();
         match request.operation {
             Operation::Complete => {
-                self.completion_index = 0;
-                self.completion_scroll_to_selection = true;
-                self.completions = result
+                self.completion.index = 0;
+                self.completion.scroll_to_selection = true;
+                self.completion.items = result
                     .as_array()
                     .or_else(|| result["items"].as_array())
                     .map_or_else(Vec::new, |items| items.iter().take(50).cloned().collect());
@@ -1270,7 +1279,7 @@ impl App {
     }
 
     fn insert_completion(&mut self, index: usize) {
-        let (Some(item), Some(active)) = (self.completions.get(index), self.active) else {
+        let (Some(item), Some(active)) = (self.completion.items.get(index), self.active) else {
             return;
         };
         let tab = &mut self.tabs[active];
@@ -1331,7 +1340,7 @@ impl App {
     }
 
     fn find_next(&mut self) {
-        if self.find.is_empty() {
+        if self.find.text.is_empty() {
             return;
         }
         if let Some(tab) = self.active.map(|index| &self.tabs[index]) {
@@ -1340,10 +1349,10 @@ impl App {
                 .min(tab.text.len());
             let next = tab
                 .text
-                .match_indices(&self.find)
+                .match_indices(&self.find.text)
                 .map(|(i, _)| i)
                 .find(|i| *i >= after)
-                .or_else(|| tab.text.find(&self.find));
+                .or_else(|| tab.text.find(&self.find.text));
             if let Some(next) = next {
                 self.jump = Some(tab.text[..next].chars().count());
                 self.focus_editor = true;
@@ -1389,12 +1398,12 @@ impl eframe::App for App {
 
     fn update(&mut self, ctx: &Context, _: &mut eframe::Frame) {
         self.track_window(ctx);
-        if !self.allow_close
+        if self.closing != Closing::Allowed
             && ctx.input(|input| input.viewport().close_requested())
             && self.tabs.iter().any(Document::dirty)
         {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
-            self.confirm_close = true;
+            self.closing = Closing::Asking;
         }
         self.poll(ctx);
         if self.workspace.is_none() {

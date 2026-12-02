@@ -177,7 +177,7 @@ impl App {
     fn scratch_panel(&mut self, ui: &mut Ui) {
         self.sidebar_header(ui, "Scratche");
         if self.workspace.is_some() && ui.button("Nowy scratch…").clicked() {
-            self.scratch_dialog = true;
+            self.scratch.open = true;
         }
         let Some(workspace) = &self.workspace else {
             ui.label("Otwórz projekt, aby utworzyć scratch.");
@@ -225,7 +225,7 @@ impl App {
             .horizontal(|ui| {
                 paint_small_icon(ui, atlas, 1);
                 ui.add(
-                    egui::TextEdit::singleline(&mut self.query)
+                    egui::TextEdit::singleline(&mut self.palette.query)
                         .hint_text("Szukaj pliku lub akcji…")
                         .frame(false)
                         .desired_width(f32::INFINITY)
@@ -233,35 +233,35 @@ impl App {
                 )
             })
             .inner;
-        if std::mem::take(&mut self.palette_focus) {
+        if std::mem::take(&mut self.palette.focus) {
             input.request_focus();
         }
         if input.changed() {
-            self.search_index = 0;
+            self.palette.index = 0;
         }
         let results = self.search_results();
         let enabled = input.has_focus() || input.lost_focus();
         let count = results.len();
-        self.search_index = self.search_index.min(count.saturating_sub(1));
+        self.palette.index = self.palette.index.min(count.saturating_sub(1));
         let mut scroll = false;
         if enabled && count > 0 {
             scroll = ui.input_mut(|input| {
                 if input.consume_key(egui::Modifiers::NONE, Key::ArrowDown) {
-                    self.search_index = (self.search_index + 1) % count;
+                    self.palette.index = (self.palette.index + 1) % count;
                     true
                 } else if input.consume_key(egui::Modifiers::NONE, Key::ArrowUp) {
-                    self.search_index = (self.search_index + count - 1) % count;
+                    self.palette.index = (self.palette.index + count - 1) % count;
                     true
                 } else {
                     false
                 }
             });
             if ui.input(|input| input.key_pressed(Key::Enter)) {
-                return results.into_iter().nth(self.search_index);
+                return results.into_iter().nth(self.palette.index);
             }
         }
         ui.separator();
-        let selected = self.search_index;
+        let selected = self.palette.index;
         let mut open = None;
         egui::ScrollArea::vertical()
             .id_salt("palette-results")
@@ -322,7 +322,7 @@ impl App {
 
     /// Files whose path contains the query, name matches first, then search and actions.
     fn search_results(&self) -> Vec<SearchItem> {
-        let query = self.query.trim().to_lowercase();
+        let query = self.palette.query.trim().to_lowercase();
         let mut files: Vec<_> = self.workspace.as_ref().map_or_default(|workspace| {
             workspace
                 .files
@@ -342,8 +342,10 @@ impl App {
             .map(|path| SearchItem::File(path.clone()))
             .collect();
         if self.workspace.is_some() && !query.is_empty() {
-            results.push(SearchItem::SearchCode(self.query.trim().to_owned()));
-            results.push(SearchItem::SearchMeaning(self.query.trim().to_owned()));
+            results.push(SearchItem::SearchCode(self.palette.query.trim().to_owned()));
+            results.push(SearchItem::SearchMeaning(
+                self.palette.query.trim().to_owned(),
+            ));
         }
         let actions = [
             SearchItem::OpenProject,
@@ -364,11 +366,11 @@ impl App {
     }
 
     pub(super) fn perform_search(&mut self, item: SearchItem, ctx: &Context) {
-        self.palette = false;
+        self.palette.open = false;
         match item {
             SearchItem::File(path) => self.open_tab(&path),
             SearchItem::OpenProject => self.pick_project(ctx),
-            SearchItem::NewScratch => self.scratch_dialog = true,
+            SearchItem::NewScratch => self.scratch.open = true,
             SearchItem::Scratches | SearchItem::Plugins => {
                 self.sidebar = if matches!(item, SearchItem::Plugins) {
                     Sidebar::Plugins

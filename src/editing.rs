@@ -465,8 +465,8 @@ impl App {
         if self.active.is_none() || self.tool.is_some() {
             return;
         }
-        self.goto_open = true;
-        self.goto.clear();
+        self.goto.open = true;
+        self.goto.text.clear();
         ctx.memory_mut(|memory| memory.request_focus(egui::Id::new("kern-goto")));
     }
 
@@ -482,18 +482,18 @@ impl App {
             self.status = "Zmiana nazwy wymaga serwera językowego, a ten plik go nie ma.".into();
             return;
         }
-        self.rename = word_at(&tab.text, tab.cursor);
-        if self.rename.is_empty() {
+        self.rename.text = word_at(&tab.text, tab.cursor);
+        if self.rename.text.is_empty() {
             self.status = "Ustaw kursor na nazwie symbolu, aby ją zmienić.".into();
             return;
         }
-        self.rename_open = true;
+        self.rename.open = true;
         ctx.memory_mut(|memory| memory.request_focus(egui::Id::new("kern-rename")));
     }
 
     /// The Go to line and Rename dialogs.
     pub(super) fn editing_dialogs(&mut self, ctx: &Context) {
-        if self.goto_open {
+        if self.goto.open {
             let lines = self
                 .active
                 .map_or(0, |index| self.tabs[index].text.matches('\n').count() + 1);
@@ -505,12 +505,12 @@ impl App {
                 .show(ctx, |ui| {
                     ui.label(format!("Wiersz albo wiersz:kolumna (1–{lines})"));
                     let input = ui.add(
-                        egui::TextEdit::singleline(&mut self.goto)
+                        egui::TextEdit::singleline(&mut self.goto.text)
                             .id(egui::Id::new("kern-goto"))
                             .desired_width(220.0),
                     );
-                    let target = parse_line(&self.goto);
-                    if !self.goto.trim().is_empty() && target.is_none() {
+                    let target = parse_line(&self.goto.text);
+                    if !self.goto.text.trim().is_empty() && target.is_none() {
                         ui.label(RichText::new("Podaj numer, np. 42 albo 42:7").color(pal().error));
                     }
                     if input.lost_focus() && ui.input(|input| input.key_pressed(Key::Enter)) {
@@ -519,7 +519,7 @@ impl App {
                 });
             match go {
                 Some(Some(position)) => {
-                    self.goto_open = false;
+                    self.goto.open = false;
                     if let Some(index) = self.active {
                         let here = self.here();
                         if let Some(here) = here {
@@ -541,7 +541,7 @@ impl App {
                 None => {}
             }
         }
-        if self.rename_open {
+        if self.rename.open {
             let mut send = false;
             egui::Window::new("Zmień nazwę symbolu")
                 .anchor(egui::Align2::CENTER_TOP, [0.0, 98.0])
@@ -550,7 +550,7 @@ impl App {
                 .show(ctx, |ui| {
                     ui.label("Nowa nazwa we wszystkich plikach projektu (przez LSP)");
                     let input = ui.add(
-                        egui::TextEdit::singleline(&mut self.rename)
+                        egui::TextEdit::singleline(&mut self.rename.text)
                             .id(egui::Id::new("kern-rename"))
                             .desired_width(280.0),
                     );
@@ -558,15 +558,15 @@ impl App {
                         input.lost_focus() && ui.input(|input| input.key_pressed(Key::Enter));
                     ui.horizontal(|ui| {
                         send = (ui.button("Zmień nazwę").clicked() || enter)
-                            && !self.rename.trim().is_empty();
+                            && !self.rename.text.trim().is_empty();
                         if ui.button("Anuluj").clicked() {
-                            self.rename_open = false;
+                            self.rename.open = false;
                         }
                     });
                 });
             if send {
-                self.rename_open = false;
-                self.rename_to = self.rename.trim().to_owned();
+                self.rename.open = false;
+                self.rename_to = self.rename.text.trim().to_owned();
                 self.focus_editor = true;
                 self.request(Operation::Rename, ctx, false);
             }
