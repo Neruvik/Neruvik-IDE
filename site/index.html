@@ -240,7 +240,7 @@ staging
     <article class="card wide reveal">
       <div class="card-text">
         <h3 data-i18n="git.h">Git with a history graph</h3>
-        <p data-i18n="git.p">A side panel with status and diff, and a graph of every branch below, with colored lanes, tags and authors. Click a commit to open its patch.</p>
+        <p data-i18n="git.p">A side panel with status and diff, push and pull with ahead and behind counts, and a graph of every branch below, with colored lanes, tags and authors. Click a commit to open its patch.</p>
       </div>
       <svg class="graph" viewBox="0 0 420 200" aria-hidden="true">
         <g fill="none" stroke-width="2.4" stroke-linecap="round">
@@ -354,13 +354,13 @@ staging
 <section id="ai" class="section ai">
   <p class="kicker" data-i18n="ai.kicker">AI agent</p>
   <h2 data-i18n="ai.title">Run. Fix. <span class="grad">Repeat.</span></h2>
-  <p class="lead narrow" data-i18n="ai.lead">Kern works with Claude Code or Codex, whichever you have installed. Ask, plan or have it propose a change. When it fixes code, the agent edits files but never gets a shell. Kern runs the tests itself, so green really means green.</p>
+  <p class="lead narrow" data-i18n="ai.lead">Kern works with Claude Code or Codex, whichever you have installed. Ask, plan, have it propose a change, or let it do the work and review every hunk afterwards. In the run-and-fix loop the agent only edits files and Kern runs the tests itself, so green really means green.</p>
 
   <div class="loop reveal">
     <div class="loop-steps">
       <div class="step" data-step="0"><span class="n">1</span><div><b data-i18n="s1.h">Run</b><p data-i18n="s1.p">Kern starts the selected configuration, e.g. <code>cargo test</code>.</p></div></div>
       <div class="step" data-step="1"><span class="n">2</span><div><b data-i18n="s2.h">Failure</b><p data-i18n="s2.p">Output and diagnostics go to the agent along with project context.</p></div></div>
-      <div class="step" data-step="2"><span class="n">3</span><div><b data-i18n="s3.h">Fix</b><p data-i18n="s3.p">The agent only changes files. No shell access.</p></div></div>
+      <div class="step" data-step="2"><span class="n">3</span><div><b data-i18n="s3.h">Fix</b><p data-i18n="s3.p">In this loop the agent only changes files. Kern runs every command.</p></div></div>
       <div class="step" data-step="3"><span class="n">4</span><div><b data-i18n="s4.h">Verify</b><p data-i18n="s4.p">Kern runs the tests again. Up to three attempts.</p></div></div>
     </div>
     <pre class="term" id="loop-term"></pre>
@@ -377,8 +377,8 @@ staging
       </ul>
     </article>
     <article class="card reveal">
-      <h3 data-i18n="mean.h">Search by meaning</h3>
-      <p data-i18n="mean.p">Ask the palette “where do we save the session?” instead of guessing function names. Kern builds a project map in <code>.kern/map.json</code>.</p>
+      <h3 data-i18n="mean.h">Project map and search by meaning</h3>
+      <p data-i18n="mean.p">The agent describes the modules and draws how they depend on each other, and the map knows how many commits it is behind. Ask “where do we save the session?” instead of guessing function names.</p>
       <div class="meaning"><span class="q" data-i18n="mean.q">where do we save the session?</span><div class="hit"><span class="file">workspace.rs</span> save_session()</div><div class="hit"><span class="file">welcome.rs</span> save_recent()</div></div>
     </article>
     <article class="card reveal">
@@ -394,6 +394,47 @@ staging
 <span class="err">-    .timeout(Duration::from_secs(30))</span>
 <span class="ok">+    .timeout(settings.http_timeout())</span></pre>
         <div class="prop-actions"><span class="apply" data-i18n="prop.apply">Apply</span><span data-i18n="prop.reject">Reject</span></div>
+      </div>
+    </article>
+    <article class="card reveal">
+      <h3 data-i18n="exec.h">Execute, then review</h3>
+      <p data-i18n="exec.p">In Execute mode the agent edits files and runs your build and tests while you watch its steps. Kern snapshots the project first; then the agent explains every hunk, and you keep or revert each one, or undo it all.</p>
+      <div class="prop-demo">
+        <pre class="out"><span class="dim">@@ src/retry.rs</span>
+<span class="err">-    for attempt in 0..=MAX_ATTEMPTS {</span>
+<span class="ok">+    for attempt in 1..=MAX_ATTEMPTS {</span></pre>
+        <p class="bubble" data-i18n="exec.note"><b>Agent</b>The loop started at 0 and made one attempt too many.</p>
+        <div class="prop-actions"><span class="apply" data-i18n="exec.keep">Keep</span><span data-i18n="exec.revert">Revert</span></div>
+      </div>
+    </article>
+    <article class="card reveal">
+      <h3 data-i18n="fixany.h">Fix it from anywhere</h3>
+      <p data-i18n="fixany.p">A failed command, an error on the shell’s screen, a problem from the language server: one click hands it to the agent, which fixes the cause, reruns the build and gives you the change to review.</p>
+      <div class="prop-demo">
+        <pre class="out"><span class="dim">› npm test</span>
+<span class="err">✗ TypeError: cart.total is not a function</span></pre>
+        <div class="prop-actions"><span class="apply" data-i18n="fixany.button">Fix with the agent</span></div>
+      </div>
+    </article>
+    <article class="card reveal">
+      <h3 data-i18n="guard.h">Guard</h3>
+      <p data-i18n="guard.p">Before a commit, a push or keeping the agent’s work, Kern checks the added lines for keys, tokens, passwords and <code>.env</code> files, and for risky changes like <code>DROP TABLE</code>, <code>rm -rf ~</code> or skipped tests. Secrets show masked.</p>
+      <div class="prop-demo">
+        <pre class="out"><span class="err" data-i18n="guard.secret">SECRET</span> config.rs:12 <span class="dim">sk-a••••</span>
+<span class="busy" data-i18n="guard.risk">RISK</span>   001_init.sql:40 <span class="dim">DROP TABLE users;</span></pre>
+      </div>
+    </article>
+    <article class="card reveal">
+      <h3 data-i18n="recipes.h">Recipes</h3>
+      <p data-i18n="recipes.p">Save prompts as Markdown in <code>.kern/prompts</code> and call them with <code>/name</code>. The current file, the selection and your uncommitted diff are filled in, and the team gets them with the repository.</p>
+      <div class="meaning"><span class="q">/</span><div class="hit"><span class="file">/review</span> <span data-i18n="recipes.review">Review the changes</span></div><div class="hit"><span class="file">/testy</span> <span data-i18n="recipes.tests">Write tests</span></div><div class="hit"><span class="file">/commit</span> <span data-i18n="recipes.commit">Commit message</span></div></div>
+    </article>
+    <article class="card reveal">
+      <h3 data-i18n="cost.h">Cost under control</h3>
+      <p data-i18n="cost.p">Tokens and cost of every run and of the whole day, right in the status bar. A daily limit per project stops the agent, fix-loop retries included.</p>
+      <div class="prop-demo">
+        <pre class="out" data-i18n="cost.demo">Agent today: <span class="busy">4,10 $</span> of 5,00 $
+<span class="dim">12 runs · 840k tokens</span></pre>
       </div>
     </article>
   </div>

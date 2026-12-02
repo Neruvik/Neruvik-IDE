@@ -240,7 +240,7 @@ staging
     <article class="card wide reveal">
       <div class="card-text">
         <h3 data-i18n="git.h">Git z grafem historii</h3>
-        <p data-i18n="git.p">Boczny panel ze stanem i diffem, a na dole graf wszystkich gałęzi z kolorowymi torami, tagami i autorami. Kliknięcie commita otwiera jego patch.</p>
+        <p data-i18n="git.p">Boczny panel ze stanem i diffem, push i pull z licznikami commitów do wypchnięcia i pobrania, a na dole graf wszystkich gałęzi z kolorowymi torami, tagami i autorami. Kliknięcie commita otwiera jego patch.</p>
       </div>
       <svg class="graph" viewBox="0 0 420 200" aria-hidden="true">
         <g fill="none" stroke-width="2.4" stroke-linecap="round">
@@ -354,13 +354,13 @@ staging
 <section id="ai" class="section ai">
   <p class="kicker" data-i18n="ai.kicker">Agent AI</p>
   <h2 data-i18n="ai.title">Uruchom. Napraw. <span class="grad">Powtórz.</span></h2>
-  <p class="lead narrow" data-i18n="ai.lead">Kern pracuje z Claude Code albo Codex, w zależności od tego, który masz zainstalowany. Pytaj, planuj albo poproś o propozycję zmiany. Gdy agent naprawia kod, edytuje pliki, ale nie dostaje powłoki. Testy uruchamia sam Kern, więc wiesz, że zielone naprawdę jest zielone.</p>
+  <p class="lead narrow" data-i18n="ai.lead">Kern pracuje z Claude Code albo Codex, w zależności od tego, który masz zainstalowany. Pytaj, planuj, poproś o propozycję zmiany albo zleć agentowi pracę i przejrzyj potem każdy fragment. W pętli „uruchom i napraw” agent tylko edytuje pliki, a testy uruchamia sam Kern, więc wiesz, że zielone naprawdę jest zielone.</p>
 
   <div class="loop reveal">
     <div class="loop-steps">
       <div class="step" data-step="0"><span class="n">1</span><div><b data-i18n="s1.h">Uruchom</b><p data-i18n="s1.p">Kern odpala wybraną konfigurację, np. <code>cargo test</code>.</p></div></div>
       <div class="step" data-step="1"><span class="n">2</span><div><b data-i18n="s2.h">Błąd</b><p data-i18n="s2.p">Wynik i diagnostyka trafiają do agenta razem z kontekstem projektu.</p></div></div>
-      <div class="step" data-step="2"><span class="n">3</span><div><b data-i18n="s3.h">Poprawka</b><p data-i18n="s3.p">Agent zmienia tylko pliki. Bez dostępu do powłoki.</p></div></div>
+      <div class="step" data-step="2"><span class="n">3</span><div><b data-i18n="s3.h">Poprawka</b><p data-i18n="s3.p">W tej pętli agent zmienia tylko pliki. Każde polecenie uruchamia Kern.</p></div></div>
       <div class="step" data-step="3"><span class="n">4</span><div><b data-i18n="s4.h">Weryfikacja</b><p data-i18n="s4.p">Kern uruchamia testy jeszcze raz. Do trzech prób.</p></div></div>
     </div>
     <pre class="term" id="loop-term"></pre>
@@ -377,8 +377,8 @@ staging
       </ul>
     </article>
     <article class="card reveal">
-      <h3 data-i18n="mean.h">Szukanie po znaczeniu</h3>
-      <p data-i18n="mean.p">Zapytaj paletę „gdzie zapisujemy sesję?” zamiast zgadywać nazwę funkcji. Kern buduje mapę projektu w <code>.kern/map.json</code>.</p>
+      <h3 data-i18n="mean.h">Mapa projektu i szukanie po znaczeniu</h3>
+      <p data-i18n="mean.p">Agent opisuje moduły i rysuje, jak od siebie zależą, a mapa wie, ile commitów przybyło od jej powstania. Zapytaj „gdzie zapisujemy sesję?” zamiast zgadywać nazwę funkcji.</p>
       <div class="meaning"><span class="q" data-i18n="mean.q">gdzie zapisujemy sesję?</span><div class="hit"><span class="file">workspace.rs</span> save_session()</div><div class="hit"><span class="file">welcome.rs</span> save_recent()</div></div>
     </article>
     <article class="card reveal">
@@ -394,6 +394,47 @@ staging
 <span class="err">-    .timeout(Duration::from_secs(30))</span>
 <span class="ok">+    .timeout(settings.http_timeout())</span></pre>
         <div class="prop-actions"><span class="apply" data-i18n="prop.apply">Zastosuj</span><span data-i18n="prop.reject">Odrzuć</span></div>
+      </div>
+    </article>
+    <article class="card reveal">
+      <h3 data-i18n="exec.h">Wykonaj, potem przejrzyj</h3>
+      <p data-i18n="exec.p">W trybie Wykonaj agent edytuje pliki i uruchamia build i testy, a Ty widzisz jego kroki na żywo. Kern najpierw robi migawkę projektu, potem agent opisuje każdy fragment zmian, a Ty zostawiasz albo cofasz każdy z osobna lub wszystko naraz.</p>
+      <div class="prop-demo">
+        <pre class="out"><span class="dim">@@ src/retry.rs</span>
+<span class="err">-    for attempt in 0..=MAX_ATTEMPTS {</span>
+<span class="ok">+    for attempt in 1..=MAX_ATTEMPTS {</span></pre>
+        <p class="bubble" data-i18n="exec.note"><b>Agent</b>Pętla zaczynała się od 0 i robiła o jedną próbę za dużo.</p>
+        <div class="prop-actions"><span class="apply" data-i18n="exec.keep">Zostaw</span><span data-i18n="exec.revert">Cofnij</span></div>
+      </div>
+    </article>
+    <article class="card reveal">
+      <h3 data-i18n="fixany.h">Napraw z dowolnego miejsca</h3>
+      <p data-i18n="fixany.p">Nieudane polecenie, błąd na ekranie powłoki, problem zgłoszony przez serwer języka: jedno kliknięcie przekazuje go agentowi, który poprawia przyczynę, ponownie uruchamia build i oddaje zmianę do przeglądu.</p>
+      <div class="prop-demo">
+        <pre class="out"><span class="dim">› npm test</span>
+<span class="err">✗ TypeError: cart.total is not a function</span></pre>
+        <div class="prop-actions"><span class="apply" data-i18n="fixany.button">Napraw z agentem</span></div>
+      </div>
+    </article>
+    <article class="card reveal">
+      <h3 data-i18n="guard.h">Strażnik</h3>
+      <p data-i18n="guard.p">Przed commitem, pushem albo zachowaniem pracy agenta Kern sprawdza dodane wiersze: klucze, tokeny, hasła i pliki <code>.env</code> oraz ryzykowne zmiany, takie jak <code>DROP TABLE</code>, <code>rm -rf ~</code> czy wyłączone testy. Sekrety są zamaskowane.</p>
+      <div class="prop-demo">
+        <pre class="out"><span class="err" data-i18n="guard.secret">SEKRET</span> config.rs:12 <span class="dim">sk-a••••</span>
+<span class="busy" data-i18n="guard.risk">RYZYKO</span>   001_init.sql:40 <span class="dim">DROP TABLE users;</span></pre>
+      </div>
+    </article>
+    <article class="card reveal">
+      <h3 data-i18n="recipes.h">Przepisy</h3>
+      <p data-i18n="recipes.p">Zapisz prompty jako pliki Markdown w <code>.kern/prompts</code> i wywołuj je przez <code>/nazwa</code>. Kern wstawia aktywny plik, zaznaczenie i niezacommitowane zmiany, a zespół dostaje przepisy razem z repozytorium.</p>
+      <div class="meaning"><span class="q">/</span><div class="hit"><span class="file">/review</span> <span data-i18n="recipes.review">Przegląd zmian</span></div><div class="hit"><span class="file">/testy</span> <span data-i18n="recipes.tests">Napisz testy</span></div><div class="hit"><span class="file">/commit</span> <span data-i18n="recipes.commit">Wiadomość commita</span></div></div>
+    </article>
+    <article class="card reveal">
+      <h3 data-i18n="cost.h">Koszty pod kontrolą</h3>
+      <p data-i18n="cost.p">Tokeny i koszt każdego uruchomienia i całego dnia, prosto na pasku stanu. Dzienny limit w projekcie zatrzymuje agenta, także kolejne próby pętli naprawy.</p>
+      <div class="prop-demo">
+        <pre class="out" data-i18n="cost.demo">Agent dziś: <span class="busy">4,10 $</span> z 5,00 $
+<span class="dim">12 uruchomień · 840 tys. tokenów</span></pre>
       </div>
     </article>
   </div>
