@@ -9,6 +9,7 @@ pub enum Tool {
     Proposal,
     Commit,
     Diff,
+    Elasticsearch,
 }
 
 impl Tool {
@@ -21,6 +22,7 @@ impl Tool {
             Self::Proposal => "Propozycja",
             Self::Commit => "Commit",
             Self::Diff => "Zmiany",
+            Self::Elasticsearch => "Elasticsearch",
         }
     }
 }
@@ -42,6 +44,7 @@ impl App {
             Tool::Proposal => self.proposal_open && self.proposal.is_some(),
             Tool::Commit => self.commit_view.is_some(),
             Tool::Diff => self.git.diff.is_some(),
+            Tool::Elasticsearch => self.elastic_workspace.is_open(),
         }
     }
 
@@ -67,6 +70,7 @@ impl App {
             Tool::Proposal => self.proposal_open = false,
             Tool::Commit => self.commit_view = None,
             Tool::Diff => self.git.diff = None,
+            Tool::Elasticsearch => self.elastic_workspace = elastic_workspace::Panel::default(),
         }
         self.prune_tools();
     }
