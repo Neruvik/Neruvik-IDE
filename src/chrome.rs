@@ -125,6 +125,49 @@ pub fn picker(
     response
 }
 
+/// A one-line search field that matches `picker`: the same height, corners and frame,
+/// with a magnifier in front of the text.
+pub fn search_field(
+    ui: &mut Ui,
+    atlas: Option<&egui::TextureHandle>,
+    text: &mut String,
+    hint: &str,
+    width: f32,
+) -> egui::Response {
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(width, 26.0), egui::Sense::hover());
+    let id = ui.make_persistent_id(("search-field", hint));
+    let focused = ui.memory(|memory| memory.has_focus(id));
+    ui.painter().rect(
+        rect,
+        7.0,
+        pal().card,
+        Stroke::new(1.0_f32, if focused { pal().accent } else { pal().line }),
+        egui::StrokeKind::Inside,
+    );
+    paint_icon(
+        ui,
+        atlas,
+        1,
+        egui::pos2(rect.left() + 14.0, rect.center().y),
+        12.0,
+        pal().muted,
+    );
+    let inner = egui::Rect::from_min_max(
+        egui::pos2(rect.left() + 26.0, rect.top()),
+        egui::pos2(rect.right() - 8.0, rect.bottom()),
+    );
+    ui.put(
+        inner,
+        egui::TextEdit::singleline(text)
+            .id(id)
+            .hint_text(hint)
+            .frame(false)
+            .vertical_align(egui::Align::Center)
+            .font(FontId::proportional(12.5))
+            .desired_width(inner.width()),
+    )
+}
+
 pub fn tab(
     ui: &mut Ui,
     atlas: Option<&egui::TextureHandle>,
