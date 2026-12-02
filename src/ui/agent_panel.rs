@@ -55,7 +55,8 @@ impl App {
                     paint_icon(ui, atlas, 7, icon.center(), 16.0, pal().accent);
                     ui.label(RichText::new("Agent").strong().size(15.0));
                     ui.add_space(6.0);
-                    self.agent_picker(ui);
+                    let picker_width = (ui.available_width() - 75.0).clamp(75.0, 150.0);
+                    self.agent_picker(ui, picker_width);
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if chrome::icon_button(ui, atlas, 11, "Ukryj panel Agenta", false).clicked()
                         {
@@ -112,51 +113,43 @@ impl App {
             .frame(Frame::new().inner_margin(egui::Margin::symmetric(12, 10)))
             .show_separator_line(false)
             .show_inside(ui, |ui| {
-                Frame::new()
+                let prompt_id = egui::Id::new("agent-prompt");
+                let mut composer = Frame::new()
                     .fill(pal().card)
-                    .corner_radius(14.0)
+                    .corner_radius(14)
                     .stroke(Stroke::new(1.0_f32, pal().line))
-                    .inner_margin(9.0)
-                    .show(ui, |ui| {
-                        ui.spacing_mut().item_spacing.y = 6.0;
-                        self.composer_context(ui);
-                        let prompt_id = egui::Id::new("agent-prompt");
-                        let submit = ui.memory(|memory| memory.has_focus(prompt_id))
-                            && ui.input_mut(|input| {
-                                input.consume_key(egui::Modifiers::NONE, Key::Enter)
-                            });
-                        if submit
-                            && !self.prompt.trim().is_empty()
-                            && self.agent_job.is_none()
-                            && self.workspace.is_some()
-                        {
-                            self.send_agent(ctx);
-                        }
-                        self.recipe_suggestions(ui, prompt_id);
-                        ui.add(
-                            egui::TextEdit::multiline(&mut self.prompt)
-                                .id(prompt_id)
-                                .frame(false)
-                                .desired_rows(3)
-                                .desired_width(f32::INFINITY)
-                                .hint_text(self.agent_mode.hint()),
-                        );
-                        ui.horizontal(|ui| {
-                            ui.spacing_mut().item_spacing.x = 2.0;
-                            for mode in agent::Mode::ALL {
-                                if ui
-                                    .selectable_label(
-                                        self.agent_mode == mode,
-                                        RichText::new(mode.title()).size(12.0),
-                                    )
-                                    .clicked()
-                                {
-                                    self.agent_mode = mode;
-                                }
-                            }
+                    .inner_margin(8)
+                    .begin(ui);
+                composer.content_ui.vertical(|ui| {
+                    ui.spacing_mut().item_spacing.y = 6.0;
+                    self.composer_context(ui);
+                    let submit = ui.memory(|memory| memory.has_focus(prompt_id))
+                        && ui.input_mut(|input| {
+                            input.consume_key(egui::Modifiers::NONE, Key::Enter)
                         });
-                        ui.horizontal(|ui| self.composer_actions(ui, ctx));
-                    });
+                    if submit
+                        && !self.prompt.trim().is_empty()
+                        && self.agent_job.is_none()
+                        && self.workspace.is_some()
+                    {
+                        self.send_agent(ctx);
+                    }
+                    self.recipe_suggestions(ui, prompt_id);
+                    ui.add(
+                        egui::TextEdit::multiline(&mut self.prompt)
+                            .id(prompt_id)
+                            .frame(false)
+                            .desired_rows(2)
+                            .min_size(egui::vec2(0.0, 46.0))
+                            .desired_width(f32::INFINITY)
+                            .hint_text(self.agent_mode.hint()),
+                    );
+                    self.composer_actions(ui, ctx);
+                });
+                if ui.memory(|memory| memory.has_focus(prompt_id)) {
+                    composer.frame.stroke.color = pal().accent_line;
+                }
+                composer.end(ui);
                 ui.add_space(6.0);
                 ui.vertical_centered(|ui| {
                     ui.label(
@@ -184,7 +177,7 @@ impl App {
             ui.horizontal(|ui| {
                 ui.label(RichText::new(summary).color(pal().accent).size(12.0));
                 if ui
-                    .small_button("×")
+                    .add(crate::theme::compact("×"))
                     .on_hover_text("Odłącz fragment")
                     .clicked()
                 {
@@ -292,56 +285,74 @@ impl App {
         }
     }
 
-    /// Context buttons on the left; send, or stop while the agent works, on the right.
     fn composer_actions(&mut self, ui: &mut Ui, ctx: &Context) {
-        if self.workspace.is_some() {
-            self.recipe_menu(ui);
-        }
-        if let Some(index) = self.active {
-            if ui
-                .add(egui::Button::new("Fragment").frame(false))
-                .on_hover_text("Dołącz zaznaczenie z edytora")
-                .clicked()
-            {
-                self.attach_editor(ctx, index);
-            }
-            let file = agent::Chip::File(self.tabs[index].relative.clone());
-            if !self.agent_chips.contains(&file)
-                && ui
-                    .add(egui::Button::new("Plik").frame(false))
-                    .on_hover_text("Dodaj aktywny plik do kontekstu")
-                    .clicked()
-            {
-                self.agent_chips.push(file);
-            }
-        }
-        if !self.execution.log(Stream::Output).trim().is_empty()
-            && !self.agent_chips.contains(&agent::Chip::Output)
-            && ui
-                .add(egui::Button::new("Wynik").frame(false))
-                .on_hover_text("Dodaj ostatni wynik uruchomienia do kontekstu")
-                .clicked()
-        {
-            self.agent_chips.push(agent::Chip::Output);
-        }
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if self.agent_job.is_some() {
-                if ui.button("Przerwij").clicked() {
-                    self.stop_agent();
+        ui.spacing_mut().item_spacing.x = 4.0;
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::TOP), |ui| {
+            self.composer_submit(ui, ctx);
+            ui.horizontal_wrapped(|ui| {
+                self.composer_context_menu(ui, ctx);
+                egui::ComboBox::from_id_salt("agent-mode")
+                    .width(100.0)
+                    .truncate()
+                    .selected_text(self.agent_mode.title())
+                    .show_ui(ui, |ui| {
+                        for mode in agent::Mode::ALL {
+                            ui.selectable_value(&mut self.agent_mode, mode, mode.title());
+                        }
+                    });
+                if self.workspace.is_some() {
+                    self.recipe_menu(ui);
                 }
-            } else if ui
-                .add_enabled(
-                    !self.prompt.trim().is_empty() && self.workspace.is_some(),
-                    egui::Button::new(RichText::new("↑").size(17.0).color(pal().base))
-                        .fill(pal().accent)
-                        .min_size(egui::vec2(30.0, 30.0)),
-                )
-                .on_hover_text("Wyślij do agenta (Enter, nowa linia: Shift+Enter)")
-                .clicked()
-            {
-                self.send_agent(ctx);
-            }
+            });
         });
+    }
+
+    fn composer_context_menu(&mut self, ui: &mut Ui, ctx: &Context) {
+        let output = !self.execution.log(Stream::Output).trim().is_empty()
+            && !self.agent_chips.contains(&agent::Chip::Output);
+        ui.add_enabled_ui(self.active.is_some() || output, |ui| {
+            ui.menu_button("+ Kontekst", |ui| {
+                if let Some(index) = self.active {
+                    if ui.button("Dołącz zaznaczenie").clicked() {
+                        self.attach_editor(ctx, index);
+                        ui.close_menu();
+                    }
+                    let file = agent::Chip::File(self.tabs[index].relative.clone());
+                    if !self.agent_chips.contains(&file)
+                        && ui.button("Dołącz aktywny plik").clicked()
+                    {
+                        self.agent_chips.push(file);
+                        ui.close_menu();
+                    }
+                }
+                if output && ui.button("Dołącz ostatni wynik").clicked() {
+                    self.agent_chips.push(agent::Chip::Output);
+                    ui.close_menu();
+                }
+            });
+        });
+    }
+
+    fn composer_submit(&mut self, ui: &mut Ui, ctx: &Context) {
+        if self.agent_job.is_some() {
+            if ui.button("Przerwij").clicked() {
+                self.stop_agent();
+            }
+        } else if ui
+            .add_enabled(
+                !self.prompt.trim().is_empty() && self.workspace.is_some(),
+                crate::theme::primary(
+                    egui::Button::new(RichText::new("↑").size(17.0))
+                        .small()
+                        .corner_radius(7)
+                        .min_size(egui::vec2(29.0, 29.0)),
+                ),
+            )
+            .on_hover_text("Wyślij do agenta (Enter, nowa linia: Shift+Enter)")
+            .clicked()
+        {
+            self.send_agent(ctx);
+        }
     }
 
     fn stop_agent(&mut self) {
@@ -595,13 +606,18 @@ fn context_chip(ui: &mut Ui, chip: &agent::Chip) -> bool {
     };
     let mut remove = false;
     Frame::new()
-        .fill(pal().active)
-        .corner_radius(8.0)
+        .fill(pal().side)
+        .stroke(Stroke::new(1.0_f32, pal().line))
+        .corner_radius(5)
         .inner_margin(egui::Margin::symmetric(7, 2))
         .show(ui, |ui| {
             ui.label(RichText::new(label).size(12.0).color(pal().ink));
             remove = ui
-                .add(egui::Button::new(RichText::new("×").size(12.0)).frame(false))
+                .add(
+                    egui::Button::new(RichText::new("×").size(12.0))
+                        .small()
+                        .frame(false),
+                )
                 .on_hover_text("Usuń z kontekstu")
                 .clicked();
         });

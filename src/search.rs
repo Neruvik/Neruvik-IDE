@@ -568,7 +568,15 @@ impl Panel {
         let mut changed = false;
         ui.horizontal(|ui| {
             for (kind, label) in [(Kind::Code, "Kod"), (Kind::Files, "Pliki")] {
-                if ui.selectable_label(self.kind == kind, label).clicked() && self.kind != kind {
+                if ui
+                    .add(crate::theme::toggle(
+                        RichText::new(label),
+                        self.kind == kind,
+                        14,
+                    ))
+                    .clicked()
+                    && self.kind != kind
+                {
                     self.kind = kind;
                     self.focus = true;
                     changed = true;
@@ -591,26 +599,22 @@ impl Panel {
 
     fn query_row(&mut self, ui: &mut Ui, atlas: Option<&egui::TextureHandle>) -> bool {
         let files = self.kind == Kind::Files;
-        let input = ui
-            .horizontal(|ui| {
-                chrome::paint_small_icon(ui, atlas, 1);
-                ui.add(
-                    egui::TextEdit::singleline(&mut self.query)
-                        .hint_text(if files {
-                            "Nazwa pliku lub ścieżka"
-                        } else {
-                            "Szukany fragment kodu"
-                        })
-                        .frame(false)
-                        .desired_width(f32::INFINITY)
-                        .font(if files {
-                            FontId::proportional(14.0)
-                        } else {
-                            FontId::monospace(14.0)
-                        }),
-                )
-            })
-            .inner;
+        let input = chrome::search_field(
+            ui,
+            atlas,
+            egui::TextEdit::singleline(&mut self.query)
+                .hint_text(if files {
+                    "Nazwa pliku lub ścieżka"
+                } else {
+                    "Szukany fragment kodu"
+                })
+                .font(if files {
+                    FontId::proportional(14.0)
+                } else {
+                    FontId::monospace(14.0)
+                }),
+            44.0,
+        );
         if std::mem::take(&mut self.focus) {
             input.request_focus();
         }
@@ -633,13 +637,13 @@ impl Panel {
         ui.horizontal(|ui| {
             ui.label(RichText::new("→").monospace().color(pal().muted));
             let field = ui.add(
-                egui::TextEdit::singleline(replacement)
+                crate::theme::input(replacement)
                     .hint_text(if regex {
                         "Zamień na ($1 wstawia grupę)"
                     } else {
                         "Zamień na"
                     })
-                    .desired_width(ui.available_width() - 150.0)
+                    .desired_width(ui.available_width() - 192.0)
                     .font(FontId::monospace(13.0)),
             );
             let button = ui
@@ -656,7 +660,7 @@ impl Panel {
     /// Scope, file masks and, for code, the match options and the replace toggle.
     fn filter_row(&mut self, ui: &mut Ui) -> bool {
         let mut changed = false;
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             let scope = self.scope;
             egui::ComboBox::from_id_salt("search-scope")
                 .width(130.0)
@@ -671,7 +675,7 @@ impl Panel {
             changed |= scope != self.scope;
             changed |= ui
                 .add(
-                    egui::TextEdit::singleline(&mut self.masks)
+                    crate::theme::input(&mut self.masks)
                         .hint_text("np. *.php")
                         .desired_width(150.0),
                 )
@@ -697,7 +701,11 @@ impl Panel {
             (&mut options.regex, ".*", "Wyrażenie regularne"),
         ] {
             if ui
-                .selectable_label(*flag, RichText::new(label).monospace())
+                .add(crate::theme::toggle(
+                    RichText::new(label).monospace(),
+                    *flag,
+                    8,
+                ))
                 .on_hover_text(hint)
                 .clicked()
             {
@@ -706,7 +714,11 @@ impl Panel {
             }
         }
         if ui
-            .selectable_label(self.replace.is_some(), RichText::new("⇄").monospace())
+            .add(crate::theme::toggle(
+                RichText::new("⇄").monospace(),
+                self.replace.is_some(),
+                8,
+            ))
             .on_hover_text("Zamień w plikach")
             .clicked()
         {

@@ -1,4 +1,5 @@
 use super::{Color32, Context, Stroke};
+use egui::{Button, FontId, Margin, RichText, TextEdit, TextStyle, Ui, Widget};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 #[derive(Clone, Copy)]
@@ -11,6 +12,8 @@ pub struct Palette {
     pub rail: Color32,
     pub line: Color32,
     pub accent: Color32,
+    pub accent_line: Color32,
+    pub on_accent: Color32,
     pub muted: Color32,
     pub amber: Color32,
     pub green: Color32,
@@ -43,6 +46,8 @@ pub const PALETTES: [Palette; 3] = [
         rail: rgb(29, 32, 42),
         line: rgb(58, 64, 80),
         accent: rgb(189, 197, 255),
+        accent_line: rgb(83, 95, 148),
+        on_accent: rgb(30, 40, 86),
         muted: rgb(167, 173, 191),
         amber: rgb(235, 189, 139),
         green: rgb(165, 214, 189),
@@ -69,6 +74,8 @@ pub const PALETTES: [Palette; 3] = [
         rail: rgb(32, 30, 29),
         line: rgb(66, 62, 58),
         accent: rgb(236, 180, 146),
+        accent_line: rgb(138, 104, 85),
+        on_accent: rgb(41, 26, 21),
         muted: rgb(178, 170, 160),
         amber: rgb(231, 192, 122),
         green: rgb(172, 203, 152),
@@ -95,6 +102,8 @@ pub const PALETTES: [Palette; 3] = [
         rail: rgb(49, 51, 53),
         line: rgb(81, 81, 81),
         accent: rgb(104, 151, 187),
+        accent_line: rgb(80, 110, 142),
+        on_accent: rgb(21, 28, 36),
         muted: rgb(150, 150, 150),
         amber: rgb(204, 120, 50),
         green: rgb(106, 135, 89),
@@ -128,24 +137,101 @@ pub fn index(id: &str) -> usize {
 }
 
 pub fn apply(ctx: &Context, id: &str) {
-    CURRENT.store(index(id), Ordering::Relaxed);
-    let p = pal();
+    let index = index(id);
+    CURRENT.store(index, Ordering::Relaxed);
+    let p = &PALETTES[index];
     let mut visuals = egui::Visuals::dark();
     visuals.panel_fill = p.base;
     visuals.window_fill = p.chrome;
     visuals.extreme_bg_color = p.base;
-    visuals.override_text_color = Some(p.ink);
-    visuals.widgets.inactive.bg_fill = p.side;
-    visuals.widgets.inactive.weak_bg_fill = p.chrome;
-    visuals.widgets.inactive.bg_stroke = Stroke::new(1.0_f32, p.line);
-    visuals.widgets.hovered.weak_bg_fill = p.hover;
-    visuals.widgets.hovered.bg_stroke = Stroke::new(1.0_f32, p.line);
-    visuals.widgets.active.weak_bg_fill = p.active;
-    visuals.widgets.noninteractive.fg_stroke.color = p.muted;
-    visuals.widgets.hovered.bg_fill = p.hover;
+    let widgets = &mut visuals.widgets;
+    for (widget, fill, border, ink) in [
+        (&mut widgets.noninteractive, p.side, p.line, p.ink),
+        (&mut widgets.inactive, p.card, p.line, p.ink),
+        (&mut widgets.hovered, p.hover, p.accent_line, p.ink),
+        (&mut widgets.active, p.active, p.accent, p.ink),
+        (&mut widgets.open, p.active, p.accent_line, p.ink),
+    ] {
+        widget.bg_fill = fill;
+        widget.weak_bg_fill = fill;
+        widget.bg_stroke = Stroke::new(1.0_f32, border);
+        widget.fg_stroke.color = ink;
+        widget.corner_radius = 8.into();
+        widget.expansion = 0.0;
+    }
     visuals.selection.bg_fill = p.active;
-    visuals.selection.stroke.color = p.accent;
-    ctx.set_visuals(visuals);
+    visuals.selection.stroke = Stroke::new(1.0_f32, p.accent);
+    visuals.text_cursor.stroke.color = p.accent;
+    ctx.set_theme(egui::Theme::Dark);
+    ctx.style_mut(|style| {
+        style.visuals = visuals;
+        style.spacing.button_padding = egui::vec2(9.0, 4.0);
+        style.spacing.interact_size.y = 31.0;
+        style
+            .text_styles
+            .insert(TextStyle::Button, FontId::proportional(13.0));
+    });
+}
+
+pub fn input(text: &mut String) -> TextEdit<'_> {
+    TextEdit::singleline(text)
+        .font(FontId::proportional(13.0))
+        .margin(Margin::symmetric(9, 6))
+        .min_size(egui::vec2(0.0, 31.0))
+        .vertical_align(egui::Align::Center)
+}
+
+pub fn textarea(text: &mut String) -> TextEdit<'_> {
+    TextEdit::multiline(text)
+        .font(FontId::proportional(13.0))
+        .margin(Margin::symmetric(9, 6))
+}
+
+pub fn compact(text: impl Into<egui::WidgetText>) -> Button<'static> {
+    Button::new(text)
+        .small()
+        .corner_radius(6)
+        .min_size(egui::vec2(0.0, 23.0))
+}
+
+pub fn primary(button: Button<'_>) -> impl Widget + '_ {
+    move |ui: &mut Ui| {
+        ui.scope(|ui| {
+            let p = pal();
+            let widgets = &mut ui.visuals_mut().widgets;
+            widgets.inactive.weak_bg_fill = p.accent;
+            widgets.inactive.bg_stroke = Stroke::NONE;
+            widgets.hovered.weak_bg_fill = p.accent.lerp_to_gamma(Color32::WHITE, 0.16);
+            widgets.hovered.bg_stroke = Stroke::NONE;
+            widgets.active.weak_bg_fill = p.accent.lerp_to_gamma(p.on_accent, 0.12);
+            widgets.active.bg_stroke = Stroke::new(1.0_f32, Color32::WHITE);
+            widgets.noninteractive.weak_bg_fill = p.accent;
+            widgets.noninteractive.bg_stroke = Stroke::NONE;
+            for widget in [
+                &mut widgets.inactive,
+                &mut widgets.hovered,
+                &mut widgets.active,
+                &mut widgets.noninteractive,
+            ] {
+                widget.corner_radius = 14.into();
+                widget.fg_stroke.color = p.on_accent;
+            }
+            ui.add(button)
+        })
+        .inner
+    }
+}
+
+pub fn toggle(text: RichText, selected: bool, radius: u8) -> Button<'static> {
+    let p = pal();
+    let button = Button::new(text.color(if selected { p.accent } else { p.muted }))
+        .corner_radius(radius)
+        .selected(selected);
+    if selected {
+        button.stroke(Stroke::new(1.0_f32, p.accent_line))
+    } else {
+        button
+    }
 }
 
 #[cfg(test)]

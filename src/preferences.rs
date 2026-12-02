@@ -534,12 +534,15 @@ mod tests {
         let path = temp.path().join("preferences.json");
         fs::write(&path, r#"{"font_size": 40, "indent": 3, "minimap": false}"#).unwrap();
         let preferences = Preferences::load(Some(&path));
-        assert_eq!(preferences.font_size, 18.0);
+        assert_eq!(preferences.font_size.to_bits(), 18.0_f32.to_bits());
         assert_eq!(preferences.indent, 4);
         assert!(!preferences.minimap);
         assert!(preferences.line_numbers);
         assert_eq!(Preferences::load(None), Preferences::default());
-        assert_eq!(Preferences::default().window_size(), DEFAULT_WINDOW);
+        assert_eq!(
+            Preferences::default().window_size().map(f32::to_bits),
+            DEFAULT_WINDOW.map(f32::to_bits)
+        );
         fs::write(
             &path,
             r#"{"window": {"width": 300, "height": 2000, "maximized": true}}"#,

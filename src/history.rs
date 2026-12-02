@@ -277,7 +277,7 @@ impl App {
                 refresh = true;
             }
             ui.add(
-                egui::TextEdit::singleline(&mut self.git.history_search)
+                crate::theme::input(&mut self.git.history_search)
                     .hint_text("Szukaj: opis, autor, hash")
                     .desired_width(200.0),
             );

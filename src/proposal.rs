@@ -324,7 +324,10 @@ impl App {
                         action = Some(Card::Show);
                     }
                     if self.proposal_stale.is_empty() {
-                        if ui.button("Zastosuj").clicked() {
+                        if ui
+                            .add(crate::theme::primary(egui::Button::new("Zastosuj")))
+                            .clicked()
+                        {
                             action = Some(Card::Apply);
                         }
                     } else if ui
@@ -471,7 +474,7 @@ impl App {
                         ui.label(RichText::new("Pliki zmienią się dopiero po akceptacji.").color(pal().muted));
                     }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        apply = ui.add_enabled(!stale, egui::Button::new("Zastosuj")).clicked();
+                        apply = ui.add_enabled(!stale, crate::theme::primary(egui::Button::new("Zastosuj"))).clicked();
                     });
                 });
             });

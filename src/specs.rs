@@ -371,14 +371,17 @@ impl App {
         );
         ui.add_space(6.0);
         let input = ui.add(
-            egui::TextEdit::singleline(&mut self.specs.title)
+            crate::theme::input(&mut self.specs.title)
                 .hint_text("Nazwa nowej specyfikacji")
                 .desired_width(f32::INFINITY),
         );
         let submit = input.lost_focus() && ui.input(|input| input.key_pressed(Key::Enter));
         let named = !self.specs.title.trim().is_empty();
         if (ui
-            .add_enabled(named, egui::Button::new("Nowa specyfikacja"))
+            .add_enabled(
+                named,
+                crate::theme::primary(egui::Button::new("Nowa specyfikacja")),
+            )
             .clicked()
             || submit)
             && named

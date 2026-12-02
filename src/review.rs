@@ -602,7 +602,7 @@ impl App {
                         .size(12.0)
                         .color(pal().muted),
                 );
-                refresh = ui.small_button("Odśwież").clicked();
+                refresh = ui.add(crate::theme::compact("Odśwież")).clicked();
                 if !self.reviews.jobs.is_empty() {
                     ui.spinner();
                 }
@@ -864,7 +864,7 @@ fn review_header(ui: &mut Ui, review: &mut Review, forge: gitlab::Forge) -> bool
         ui.label(RichText::new(text).color(color));
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             open_url = ui
-                .small_button(format!("Otwórz w {}", forge.name()))
+                .add(crate::theme::compact(format!("Otwórz w {}", forge.name())))
                 .clicked();
         });
     });
@@ -926,7 +926,7 @@ fn comment_box(ui: &mut Ui, review: &mut Review, lab: bool) -> Result<Option<Pos
     };
     ui.label(RichText::new(title).color(pal().accent));
     ui.add(
-        egui::TextEdit::multiline(&mut review.draft)
+        crate::theme::textarea(&mut review.draft)
             .desired_rows(2)
             .desired_width(f32::INFINITY),
     );
@@ -935,7 +935,7 @@ fn comment_box(ui: &mut Ui, review: &mut Review, lab: bool) -> Result<Option<Pos
         if ui
             .add_enabled(
                 !review.draft.trim().is_empty(),
-                egui::Button::new("Wyślij komentarz"),
+                crate::theme::primary(egui::Button::new("Wyślij komentarz")),
             )
             .clicked()
         {
@@ -1015,7 +1015,7 @@ fn summary_box(
             .size(12.0),
     );
     ui.add(
-        egui::TextEdit::multiline(&mut review.body)
+        crate::theme::textarea(&mut review.body)
             .desired_rows(2)
             .desired_width(f32::INFINITY)
             .hint_text("Wymagane przy prośbie o zmiany i uwagach"),
@@ -1288,12 +1288,12 @@ fn comments_page(
                             );
                         }
                         ui.horizontal(|ui| {
-                            if ui.small_button("Odpowiedz").clicked() {
+                            if ui.add(crate::theme::compact("Odpowiedz")).clicked() {
                                 reply = Some(root.id);
                             }
                             if let Some(line) = root.line {
                                 if ui
-                                    .small_button("Popraw z agentem")
+                                    .add(crate::theme::compact("Popraw z agentem"))
                                     .on_hover_text(
                                         "Agent przygotuje propozycję zmiany, która uwzględnia ten wątek",
                                     )
@@ -1308,7 +1308,7 @@ fn comments_page(
                                             .collect(),
                                     });
                                 }
-                                if ui.small_button("Ślad").clicked() {
+                                if ui.add(crate::theme::compact("Ślad")).clicked() {
                                     *action = Some(LineAction::Trace(root.path.clone(), line));
                                 }
                             }
@@ -1317,10 +1317,10 @@ fn comments_page(
                                     ui.label(
                                         RichText::new("Rozwiązany").size(11.5).color(pal().green),
                                     );
-                                    if ui.small_button("Otwórz ponownie").clicked() {
+                                    if ui.add(crate::theme::compact("Otwórz ponownie")).clicked() {
                                         toggle = Some((thread.clone(), false));
                                     }
-                                } else if ui.small_button("Rozwiąż").clicked() {
+                                } else if ui.add(crate::theme::compact("Rozwiąż")).clicked() {
                                     toggle = Some((thread.clone(), true));
                                 }
                             }
