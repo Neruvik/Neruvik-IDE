@@ -18,6 +18,7 @@ mod http;
 mod hunks;
 mod language;
 mod make;
+mod map;
 mod preferences;
 mod proposal;
 mod pty;
@@ -627,6 +628,7 @@ impl App {
             .and_then(|name| opened.runs.iter().position(|config| &config.name == name))
             .unwrap_or(0);
         self.workspace = Some(opened);
+        self.load_map();
         self.command_history = execution::History::from_entries(session.terminal_history);
         for path in session.tabs {
             self.load_tab(&path);
