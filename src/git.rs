@@ -130,6 +130,101 @@ fn run(mut command: Command, accepted: &[i32]) -> Result<Vec<u8>, String> {
     })
 }
 
+/// Record the project's working tree as a git tree object, without touching HEAD,
+/// the index or the files. `.kern` and ignored files are left out.
+pub fn snapshot(root: &Path) -> Result<String, String> {
+    let temp = tempfile::tempdir().map_err(|error| error.to_string())?;
+    let index = temp.path().join("index");
+    let mut locate = git(root);
+    locate.args(["rev-parse", "--git-path", "index"]);
+    let real = String::from_utf8_lossy(&run(locate, &[])?)
+        .trim()
+        .to_owned();
+    // Starting from the real index lets git reuse its cached file stats.
+    let _ = fs::copy(root.join(real), &index);
+    let with_index = |args: &[&str]| {
+        let mut command = git(root);
+        command.env("GIT_INDEX_FILE", &index).args(args);
+        run(command, &[])
+    };
+    with_index(&["add", "-A", "--", "."])?;
+    with_index(&[
+        "rm",
+        "-r",
+        "-q",
+        "--cached",
+        "--ignore-unmatch",
+        "--",
+        ".kern",
+    ])?;
+    let tree = with_index(&["write-tree"])?;
+    Ok(String::from_utf8_lossy(&tree).trim().to_owned())
+}
+
+/// Files that differ between two snapshots, relative to the project, with git's status letter.
+pub fn snapshot_changes(root: &Path, before: &str, after: &str) -> Result<Vec<Change>, String> {
+    let mut command = git(root);
+    command.args([
+        "diff",
+        "--relative",
+        "--name-status",
+        "--no-renames",
+        "-z",
+        before,
+        after,
+        "--",
+    ]);
+    let output = run(command, &[])?;
+    let text = String::from_utf8_lossy(&output);
+    let mut parts = text.split('\0').filter(|part| !part.is_empty());
+    let mut changes = Vec::new();
+    while let (Some(mark), Some(path)) = (parts.next(), parts.next()) {
+        changes.push(Change {
+            path: PathBuf::from(path),
+            original: None,
+            mark: mark.chars().next().unwrap_or('M'),
+        });
+    }
+    Ok(changes)
+}
+
+pub fn snapshot_diff(root: &Path, before: &str, after: &str) -> Result<Diff, String> {
+    let mut command = git(root);
+    command.args([
+        "diff",
+        "--relative",
+        "--no-color",
+        "--no-ext-diff",
+        "--no-textconv",
+        before,
+        after,
+        "--",
+    ]);
+    let output = run(command, &[])?;
+    let text = String::from_utf8_lossy(&output);
+    Ok(Diff::from_lines(None, "Zmiany agenta", text.lines()))
+}
+
+/// Put the listed files back as they were in the `before` snapshot.
+pub fn restore_snapshot(root: &Path, before: &str, changes: &[Change]) -> Result<(), String> {
+    for change in changes {
+        if change.mark == 'A' {
+            match fs::remove_file(root.join(&change.path)) {
+                Ok(()) => {}
+                Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+                Err(error) => return Err(format!("{}: {error}", change.path.display())),
+            }
+        } else {
+            let mut command = git(root);
+            command
+                .args(["restore", "--worktree", "--source", before, "--"])
+                .arg(&change.path);
+            run(command, &[])?;
+        }
+    }
+    Ok(())
+}
+
 pub fn status(root: &Path) -> Result<Option<Status>, String> {
     let mut probe = git(root);
     probe.args(["rev-parse", "--show-prefix"]);
@@ -983,6 +1078,54 @@ mod tests {
         assert!(status.work.is_empty());
         assert_eq!(status.staged.len(), 1);
         assert!(root.join("new.rs").exists());
+        Ok(())
+    }
+
+    #[test]
+    fn snapshots_show_and_undo_the_agents_work() -> io::Result<()> {
+        let temp = tempfile::tempdir()?;
+        let root = temp.path();
+        git_in(root, &["init", "-q"]);
+        fs::write(root.join(".gitignore"), "target/\n")?;
+        fs::write(root.join("a.rs"), "one\n")?;
+        fs::write(root.join("gone.rs"), "bye\n")?;
+        git_in(root, &["add", "."]);
+        git_in(root, &["commit", "-q", "-m", "init"]);
+        fs::write(root.join("draft.rs"), "user's untracked work\n")?;
+        fs::create_dir_all(root.join(".kern"))?;
+        let before = snapshot(root).unwrap();
+
+        fs::write(root.join("a.rs"), "two\n")?;
+        fs::remove_file(root.join("gone.rs"))?;
+        fs::write(root.join("new.rs"), "x\n")?;
+        fs::create_dir(root.join("target"))?;
+        fs::write(root.join("target/out"), "build\n")?;
+        fs::write(root.join(".kern/session.json"), "{}")?;
+        let after = snapshot(root).unwrap();
+        let changes = snapshot_changes(root, &before, &after).unwrap();
+        let marks: Vec<_> = changes
+            .iter()
+            .map(|c| (c.mark, c.path.display().to_string()))
+            .collect();
+        assert_eq!(
+            marks,
+            [
+                ('M', "a.rs".to_owned()),
+                ('D', "gone.rs".to_owned()),
+                ('A', "new.rs".to_owned())
+            ]
+        );
+        let diff = snapshot_diff(root, &before, &after).unwrap();
+        assert_eq!((diff.added, diff.removed), (2, 2));
+        // Nothing reached the real index or HEAD.
+        assert_eq!(status(root).unwrap().unwrap().staged, vec![]);
+
+        restore_snapshot(root, &before, &changes).unwrap();
+        assert_eq!(fs::read_to_string(root.join("a.rs"))?, "one\n");
+        assert_eq!(fs::read_to_string(root.join("gone.rs"))?, "bye\n");
+        assert!(!root.join("new.rs").exists());
+        assert!(root.join("draft.rs").exists());
+        assert!(root.join("target/out").exists());
         Ok(())
     }
 

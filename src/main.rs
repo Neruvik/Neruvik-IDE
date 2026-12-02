@@ -290,6 +290,11 @@ struct App {
     window_changed: Option<Instant>,
     agent_mode: agent::Mode,
     agent_session: u32,
+    /// CLI session per conversation and engine, resumed by the next message.
+    agent_threads: HashMap<(u32, agent::Engine), String>,
+    /// Snapshot taken before an Execute run, and the result to review after it.
+    work_before: Option<String>,
+    work: Option<agent::Work>,
     agent_chips: Vec<agent::Chip>,
     proposal: Option<proposal::Proposal>,
     proposal_open: bool,
@@ -395,6 +400,9 @@ impl App {
             window_changed: None,
             agent_mode: agent::Mode::default(),
             agent_session: 0,
+            agent_threads: HashMap::new(),
+            work_before: None,
+            work: None,
             agent_chips: Vec::new(),
             proposal: None,
             proposal_open: false,
@@ -469,6 +477,9 @@ impl App {
         self.shell_error = None;
         self.prompt.clear();
         self.agent_turns.clear();
+        self.agent_threads.clear();
+        self.work_before = None;
+        self.work = None;
         self.agent_activity = false;
         self.attachment = None;
         self.task = 0;
@@ -973,9 +984,20 @@ impl App {
             }
         }
         let mut agent_done = false;
-        if let Some(turn) = self.agent_turns.last_mut() {
-            if let Some(result) = execution::poll_job(&mut self.agent_job, &mut turn.answer) {
+        let root = self.workspace.as_ref().map(|w| w.root().to_path_buf());
+        if let (Some(turn), Some(root)) = (self.agent_turns.last_mut(), root) {
+            let mut chunk = String::new();
+            let result = execution::poll_job(&mut self.agent_job, &mut chunk);
+            agent::feed(turn, &root, &chunk);
+            if let Some(result) = result {
+                agent::finish_feed(turn, &root);
                 turn.result = Some(result);
+                if let (Some(thread), true) = (&turn.thread, agent::resumable(&turn.purpose)) {
+                    if let Some(engine) = agent::ENGINES.iter().find(|e| e.name() == turn.engine) {
+                        self.agent_threads
+                            .insert((turn.session, *engine), thread.clone());
+                    }
+                }
                 agent_done = true;
             }
         }
