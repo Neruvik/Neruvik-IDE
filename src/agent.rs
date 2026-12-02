@@ -1,7 +1,7 @@
 use super::{
     byte_at, chrome, fs, git, guard, hunks, language, name, pal, proposal, read_text, runs, specs,
-    tools, ui, workspace, AgentTurn, App, Context, Dock, Frame, Location, Path, PathBuf, Range,
-    RichText, RunConfig, Sidebar, Stream, Stroke, Ui, Value,
+    tools, ui, usage, workspace, AgentTurn, App, Context, Dock, Frame, Location, Path, PathBuf,
+    Range, RichText, RunConfig, Sidebar, Stream, Stroke, Ui, Value,
 };
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use std::process::Command;
@@ -100,6 +100,25 @@ impl App {
         .on_hover_text("Agent AI używany przez Kern");
         if let Some(value) = chosen {
             self.set_agent(value);
+        }
+    }
+
+    pub(super) fn set_agent_budget(&mut self, budget: f64) {
+        let Some(workspace) = self.workspace.as_mut() else {
+            return;
+        };
+        let mut settings = workspace.settings.clone();
+        settings.agent_budget = budget;
+        match workspace::write_json(&workspace.root().join(".kern/config.json"), &settings) {
+            Ok(()) => {
+                workspace.settings = settings;
+                self.status = if budget > 0.0 {
+                    format!("Dzienny limit agenta: {}", usage::dollars(budget))
+                } else {
+                    "Agent bez dziennego limitu".into()
+                };
+            }
+            Err(error) => self.status = format!("Zapis konfiguracji: {error}"),
         }
     }
 
@@ -266,6 +285,9 @@ fn describe_tool(root: &Path, name: &str, input: &Value) -> String {
 
 /// Take one JSON event from Claude Code (`stream-json`) or Codex (`exec --json`).
 fn event(turn: &mut AgentTurn, root: &Path, value: &Value) {
+    if let Some(run) = usage::from_event(value) {
+        turn.usage.get_or_insert_with(Default::default).add(&run);
+    }
     let kind = value["type"].as_str().unwrap_or_default();
     match kind {
         // Claude Code
@@ -647,6 +669,12 @@ impl App {
                 return false;
             }
         };
+        if let Some(message) =
+            usage::over_budget(&self.usage_today, workspace.settings.agent_budget)
+        {
+            self.status = message;
+            return false;
+        }
         if self.agent_turns.len() >= 40 {
             self.agent_turns.remove(0);
         }
@@ -673,6 +701,7 @@ impl App {
             pending: String::new(),
             steps: Vec::new(),
             thread: None,
+            usage: None,
         });
         let command = command(engine, access, workspace.root(), resume.as_deref());
         self.agent_job = Some(workspace::ask(command, request, ctx));
@@ -1520,6 +1549,7 @@ mod tests {
             pending: String::new(),
             steps: Vec::new(),
             thread: None,
+            usage: None,
             answer: answer.into(),
             result: Some(
                 if ok {

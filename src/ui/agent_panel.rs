@@ -1,8 +1,8 @@
 use super::editor::editor_id;
 use crate::chrome::paint_icon;
 use crate::{
-    agent, byte_at, chrome, language, name, pal, proposal, AgentTurn, App, Attachment, Context,
-    Frame, Key, RichText, Stream, Stroke, Ui,
+    agent, byte_at, chrome, language, name, pal, proposal, usage, AgentTurn, App, Attachment,
+    Context, Frame, Key, RichText, Stream, Stroke, Ui,
 };
 
 impl App {
@@ -31,7 +31,7 @@ impl App {
                         .stick_to_bottom(!self.agent_activity)
                         .show(ui, |ui| {
                             if self.agent_activity {
-                                activity(ui, &self.agent_turns);
+                                activity(ui, &self.agent_turns, &self.usage_today);
                             } else {
                                 self.chat(ui, ctx);
                             }
@@ -349,7 +349,15 @@ impl App {
 }
 
 /// Every agent run, newest first: prompt, engine, access and outcome.
-fn activity(ui: &mut Ui, turns: &[AgentTurn]) {
+fn activity(ui: &mut Ui, turns: &[AgentTurn], today: &usage::Usage) {
+    if today.runs > 0 {
+        ui.label(
+            RichText::new(format!("Dziś w tym projekcie: {}", today.label()))
+                .strong()
+                .color(pal().accent),
+        );
+        ui.add_space(10.0);
+    }
     if turns.is_empty() {
         ui.label(RichText::new("Brak uruchomień agenta.").color(pal().muted));
     }
@@ -360,8 +368,11 @@ fn activity(ui: &mut Ui, turns: &[AgentTurn]) {
             agent::Access::Execute => "zmienia pliki i uruchamia build",
             agent::Access::Read => "tylko odczyt",
         };
+        let cost = turn
+            .usage
+            .map_or_else(String::new, |usage| format!(" · {}", usage.label()));
         ui.label(
-            RichText::new(format!("{} · {access}", turn.engine))
+            RichText::new(format!("{} · {access}{cost}", turn.engine))
                 .size(11.5)
                 .color(pal().muted),
         );

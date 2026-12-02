@@ -1,6 +1,7 @@
 use crate::chrome::paint_icon;
 use crate::{
-    language, name, pal, panel, preferences, App, Context, Dock, FontId, Path, Sidebar, Stroke, Ui,
+    language, name, pal, panel, preferences, usage, App, Context, Dock, FontId, Path, RichText,
+    Sidebar, Stroke, Ui,
 };
 
 impl App {
@@ -53,6 +54,9 @@ impl App {
                         } else {
                             status_text(ui, platform);
                         }
+                        if self.agent_usage_item(ui) {
+                            action = Some(StatusAction::Agent);
+                        }
                         if let Some(tab) = self.active.map(|index| &self.tabs[index]) {
                             status_separator(ui);
                             let position = language::position(&tab.text, tab.cursor);
@@ -78,9 +82,49 @@ impl App {
                 self.sidebar_open = true;
             }
             Some(StatusAction::Problems) => self.dock = Some(Dock::Problems),
+            Some(StatusAction::Agent) => {
+                self.agent = true;
+                self.agent_activity = true;
+            }
             Some(StatusAction::Settings) => self.open_preferences(preferences::Page::Project),
             None => {}
         }
+    }
+
+    /// Today's agent cost, amber near the daily limit; true when clicked.
+    fn agent_usage_item(&self, ui: &mut Ui) -> bool {
+        let Some(workspace) = &self.workspace else {
+            return false;
+        };
+        let today = &self.usage_today;
+        let budget = workspace.settings.agent_budget;
+        if today.runs == 0 && budget <= 0.0 {
+            return false;
+        }
+        status_separator(ui);
+        let mut text = format!("Agent dziś: {}", today.label());
+        if budget > 0.0 {
+            text = format!(
+                "Agent dziś: {} z {}",
+                usage::dollars(today.cost),
+                usage::dollars(budget)
+            );
+        }
+        let color = if budget > 0.0 && today.cost >= budget * 0.8 {
+            pal().amber
+        } else {
+            pal().muted
+        };
+        let response = ui.add(
+            egui::Label::new(RichText::new(text).size(12.0).color(color))
+                .sense(egui::Sense::click()),
+        );
+        response
+            .on_hover_text(format!(
+                "Dzisiaj w tym projekcie: {} uruchomień, {} tokenów wejścia, {} wyjścia. Koszt podaje Claude Code; Codex podaje tylko tokeny.",
+                today.runs, today.input, today.output
+            ))
+            .clicked()
     }
 
     pub(super) fn problem_counts(&self) -> (usize, usize) {
@@ -97,6 +141,7 @@ impl App {
 }
 
 enum StatusAction {
+    Agent,
     Git,
     Project,
     Problems,

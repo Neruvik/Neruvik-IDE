@@ -148,6 +148,8 @@ pub struct AgentTurn {
     pub steps: Vec<String>,
     /// Session or thread id reported by the CLI, for resuming the conversation.
     pub thread: Option<String>,
+    /// Tokens and cost the CLI reported when the run ended.
+    pub usage: Option<crate::usage::Usage>,
 }
 
 pub fn poll_job(job: &mut Option<Job>, log: &mut String) -> Option<String> {

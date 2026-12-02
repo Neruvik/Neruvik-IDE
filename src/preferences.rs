@@ -410,6 +410,8 @@ impl App {
             return (false, false, false);
         };
         let mut session = false;
+        let mut budget = workspace.settings.agent_budget;
+        let mut budget_changed = false;
         caption(ui, "PROJEKT");
         ui.label(
             RichText::new(welcome::display_path(workspace.root()))
@@ -449,6 +451,24 @@ impl App {
                         }
                     });
                 ui.end_row();
+                ui.label("Dzienny limit agenta");
+                ui.horizontal(|ui| {
+                    let response = ui
+                        .add(
+                            egui::DragValue::new(&mut budget)
+                                .range(0.0..=1000.0)
+                                .speed(0.1)
+                                .fixed_decimals(2)
+                                .suffix(" $"),
+                        )
+                        .on_hover_text("0 to brak limitu. Po jego przekroczeniu Kern nie uruchomi agenta do końca dnia (UTC).");
+                    budget_changed = response.drag_stopped() || response.lost_focus();
+                    ui.label(
+                        RichText::new(format!("dziś: {}", self.usage_today.label()))
+                            .color(pal().muted),
+                    );
+                });
+                ui.end_row();
             });
         ui.add_space(14.0);
         let edit = ui.button("Edytuj konfiguracje…").clicked();
@@ -457,6 +477,13 @@ impl App {
             .button("Otwórz .kern/config.json")
             .on_hover_text("Środowiska, serwery językowe, Elasticsearch i agent")
             .clicked();
+        let current = self
+            .workspace
+            .as_ref()
+            .map_or(0.0, |w| w.settings.agent_budget);
+        if budget_changed && (budget - current).abs() > f64::EPSILON {
+            self.set_agent_budget(budget);
+        }
         (edit, config, session)
     }
 }
