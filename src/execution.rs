@@ -142,6 +142,12 @@ pub struct AgentTurn {
     pub access: crate::agent::Access,
     pub answer: String,
     pub result: Option<String>,
+    /// Unfinished line of the agent's JSON event stream.
+    pub pending: String,
+    /// What the agent did so far: files read and changed, commands run.
+    pub steps: Vec<String>,
+    /// Session or thread id reported by the CLI, for resuming the conversation.
+    pub thread: Option<String>,
 }
 
 pub fn poll_job(job: &mut Option<Job>, log: &mut String) -> Option<String> {
