@@ -91,10 +91,25 @@ impl App {
             ui.add_space(7.0);
             ui.label(
                 RichText::new(
-                    "Zapytaj o kod, rozpisz plan albo poproś o propozycję zmiany. Kolejne pytania w tej rozmowie pamiętają poprzednie.",
+                    "Zapytaj o kod, rozpisz plan albo poproś o propozycję zmiany. Kolejne pytania w tej rozmowie pamiętają poprzednie. Wpisz /, żeby użyć przepisu.",
                 )
                 .color(pal().muted),
             );
+            if self.workspace.is_some() && self.views.map.is_none() {
+                ui.add_space(10.0);
+                ui.label(RichText::new("Pierwszy raz w tym projekcie?").strong());
+                if ui
+                    .add_enabled(
+                        self.agent_job.is_none(),
+                        egui::Button::new("Wygeneruj mapę projektu"),
+                    )
+                    .on_hover_text("Agent opisze moduły i zależności między nimi (tylko odczyt)")
+                    .clicked()
+                {
+                    self.views.map_open = true;
+                    self.generate_map(ctx);
+                }
+            }
         }
         for turn in self
             .agent_turns
