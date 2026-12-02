@@ -24,20 +24,11 @@ pub enum Auth {
 #[derive(Default)]
 pub struct Panel {
     environment: String,
-    draft: Config,
-    secret: String,
-    indices: Vec<(String, String)>,
-    message: String,
     pub(super) result: String,
-    job: Option<Receiver<(String, Result<Outcome, String>)>>,
+    job: Option<Receiver<Result<String, String>>>,
 }
 
-enum Outcome {
-    Indices(Vec<(String, String)>),
-    Response(String),
-}
-
-fn endpoint(base: &str, path: &str) -> Result<url::Url, String> {
+pub(super) fn endpoint(base: &str, path: &str) -> Result<url::Url, String> {
     let mut url =
         url::Url::parse(base.trim()).map_err(|_| "Nieprawidłowy adres klastra".to_owned())?;
     if !matches!(url.scheme(), "http" | "https")
@@ -68,7 +59,7 @@ fn endpoint(base: &str, path: &str) -> Result<url::Url, String> {
     Ok(url)
 }
 
-fn parse_query(text: &str) -> Result<(reqwest::Method, String, String), String> {
+pub(super) fn parse_query(text: &str) -> Result<(reqwest::Method, String, String), String> {
     let mut lines = text.lines();
     let header = lines
         .by_ref()
@@ -98,7 +89,7 @@ fn parse_query(text: &str) -> Result<(reqwest::Method, String, String), String> 
     Ok((method, path.to_owned(), body))
 }
 
-fn entry(root: &Path, environment: &str) -> Result<keyring::Entry, String> {
+pub(super) fn entry(root: &Path, environment: &str) -> Result<keyring::Entry, String> {
     if !cfg!(any(target_os = "macos", target_os = "windows")) {
         return Err("Systemowy magazyn poświadczeń jest obsługiwany na macOS i Windows".into());
     }
@@ -109,7 +100,7 @@ fn entry(root: &Path, environment: &str) -> Result<keyring::Entry, String> {
     .map_err(|e| format!("Magazyn poświadczeń: {e}"))
 }
 
-fn request(
+pub(super) fn request(
     config: &Config,
     secret: Option<&str>,
     method: reqwest::Method,
@@ -160,48 +151,25 @@ fn request(
     Ok((status, formatted))
 }
 
-fn fetch(
+pub(super) fn read_secret(
     config: &Config,
     root: &Path,
     environment: &str,
-    query: Option<&str>,
-) -> Result<Outcome, String> {
-    let secret = if config.auth == Auth::None {
-        None
-    } else {
-        Some(entry(root, environment)?.get_password().map_err(|_| {
-            "Brak dostępu do poświadczeń. Zapisz je w panelu Elasticsearch.".to_owned()
-        })?)
-    };
-    if let Some(query) = query {
-        let (method, path, body) = parse_query(query)?;
-        let (status, response) = request(config, secret.as_deref(), method, &path, &body)?;
-        Ok(Outcome::Response(format!("HTTP {status}\n\n{response}")))
-    } else {
-        let (status, response) = request(
-            config,
-            secret.as_deref(),
-            reqwest::Method::GET,
-            "/_cat/indices?format=json&h=index,docs.count",
-            "",
-        )?;
-        if !(200..300).contains(&status) {
-            return Err(format!("HTTP {status}: {response}"));
-        }
-        let values: Vec<Value> =
-            serde_json::from_str(&response).map_err(|e| format!("Lista indeksów: {e}"))?;
-        Ok(Outcome::Indices(
-            values
-                .into_iter()
-                .filter_map(|v| {
-                    Some((
-                        v["index"].as_str()?.to_owned(),
-                        v["docs.count"].as_str().unwrap_or("?").to_owned(),
-                    ))
-                })
-                .collect(),
-        ))
+) -> Result<Option<String>, String> {
+    if config.auth == Auth::None {
+        return Ok(None);
     }
+    entry(root, environment)?
+        .get_password()
+        .map(Some)
+        .map_err(|_| "Brak dostępu do poświadczeń. Zapisz je w karcie Elasticsearch.".into())
+}
+
+fn fetch(config: &Config, root: &Path, environment: &str, query: &str) -> Result<String, String> {
+    let (method, path, body) = parse_query(query)?;
+    let secret = read_secret(config, root, environment)?;
+    let (status, response) = request(config, secret.as_deref(), method, &path, &body)?;
+    Ok(format!("HTTP {status}\n\n{response}"))
 }
 
 impl App {
@@ -209,18 +177,12 @@ impl App {
         if self.elastic.environment != self.environment {
             self.elastic = Panel {
                 environment: self.environment.clone(),
-                draft: self
-                    .workspace
-                    .as_ref()
-                    .and_then(|w| w.settings.elasticsearch.get(&self.environment))
-                    .cloned()
-                    .unwrap_or_default(),
                 ..Panel::default()
             };
         }
     }
 
-    fn start_elastic(&mut self, ctx: &Context, query: Option<String>) {
+    fn start_elastic(&mut self, ctx: &Context, query: String) {
         self.sync_elastic_environment();
         if self.elastic.job.is_some() {
             return;
@@ -234,9 +196,7 @@ impl App {
             .get(&self.environment)
             .cloned()
         else {
-            self.elastic.message = "Zapisz konfigurację klastra dla środowiska.".into();
-            self.sidebar = Sidebar::Elasticsearch;
-            self.sidebar_open = true;
+            self.configure_elastic_environment(ctx);
             return;
         };
         let root = workspace.root().to_path_buf();
@@ -244,12 +204,11 @@ impl App {
         let (tx, rx) = mpsc::channel();
         let ctx = ctx.clone();
         std::thread::spawn(move || {
-            let result = fetch(&config, &root, &environment, query.as_deref());
-            let _ = tx.send((environment, result));
+            let result = fetch(&config, &root, &environment, &query);
+            let _ = tx.send(result);
             ctx.request_repaint();
         });
         self.elastic.job = Some(rx);
-        self.elastic.message = "Łączenie…".into();
     }
 
     pub(super) fn poll_elasticsearch(&mut self) {
@@ -260,35 +219,17 @@ impl App {
             .as_ref()
             .and_then(|rx| match rx.try_recv() {
                 Ok(value) => Some(value),
-                Err(TryRecvError::Disconnected) => Some((
-                    self.environment.clone(),
-                    Err("Zadanie Elasticsearch zakończyło się bez wyniku".into()),
-                )),
+                Err(TryRecvError::Disconnected) => {
+                    Some(Err("Zadanie Elasticsearch zakończyło się bez wyniku".into()))
+                }
                 Err(TryRecvError::Empty) => None,
             })
         else {
             return;
         };
         self.elastic.job = None;
-        if result.0 != self.environment {
-            return;
-        }
-        match result.1 {
-            Ok(Outcome::Indices(indices)) => {
-                self.elastic.message = format!("Indeksy: {}", indices.len());
-                self.elastic.indices = indices;
-            }
-            Ok(Outcome::Response(response)) => {
-                self.elastic.message = "Zapytanie zakończone.".into();
-                self.elastic.result = response;
-                self.dock = Some(Dock::Elasticsearch);
-            }
-            Err(error) => {
-                self.elastic.message = error.clone();
-                self.elastic.result = format!("Elasticsearch: {error}");
-                self.dock = Some(Dock::Elasticsearch);
-            }
-        }
+        self.elastic.result = result.unwrap_or_else(|error| format!("Elasticsearch: {error}"));
+        self.dock = Some(Dock::Elasticsearch);
     }
 
     pub(super) fn execute_elastic_tab(&mut self, ctx: &Context) {
@@ -298,160 +239,7 @@ impl App {
         if tab.relative.extension().and_then(|e| e.to_str()) != Some("es") {
             return;
         }
-        self.start_elastic(ctx, Some(tab.text.clone()));
-    }
-
-    pub(super) fn elastic_panel(&mut self, ui: &mut Ui, ctx: &Context) {
-        self.sync_elastic_environment();
-        ui.heading("Elasticsearch");
-        if self.workspace.is_none() {
-            ui.label("Otwórz projekt.");
-            return;
-        }
-        ui.label(format!("Środowisko: {}", self.environment));
-        ui.label("Adres klastra");
-        ui.add(
-            egui::TextEdit::singleline(&mut self.elastic.draft.url)
-                .hint_text("http://localhost:9200"),
-        );
-        egui::ComboBox::from_id_salt("elastic-auth")
-            .selected_text(match self.elastic.draft.auth {
-                Auth::None => "Bez uwierzytelnienia",
-                Auth::Basic => "Login i hasło",
-                Auth::ApiKey => "Klucz API",
-            })
-            .show_ui(ui, |ui| {
-                ui.selectable_value(
-                    &mut self.elastic.draft.auth,
-                    Auth::None,
-                    "Bez uwierzytelnienia",
-                );
-                ui.selectable_value(&mut self.elastic.draft.auth, Auth::Basic, "Login i hasło");
-                ui.selectable_value(&mut self.elastic.draft.auth, Auth::ApiKey, "Klucz API");
-            });
-        if self.elastic.draft.auth == Auth::Basic {
-            ui.add(egui::TextEdit::singleline(&mut self.elastic.draft.username).hint_text("Login"));
-        }
-        if self.elastic.draft.auth != Auth::None {
-            ui.add(
-                egui::TextEdit::singleline(&mut self.elastic.secret)
-                    .password(true)
-                    .hint_text("Nowe hasło lub klucz API"),
-            );
-        }
-        if ui
-            .add_enabled(
-                self.elastic.job.is_none(),
-                egui::Button::new("Zapisz konfigurację"),
-            )
-            .clicked()
-        {
-            let result = (|| -> Result<(), String> {
-                endpoint(&self.elastic.draft.url, "/")?;
-                if self.elastic.draft.auth == Auth::Basic
-                    && self.elastic.draft.username.trim().is_empty()
-                {
-                    return Err("Podaj login".into());
-                }
-                let workspace = self.workspace.as_mut().ok_or("Otwórz projekt")?;
-                if self.elastic.draft.auth != Auth::None && !self.elastic.secret.is_empty() {
-                    entry(workspace.root(), &self.environment)?
-                        .set_password(&self.elastic.secret)
-                        .map_err(|e| format!("Magazyn poświadczeń: {e}"))?;
-                    self.elastic.secret.clear();
-                }
-                let mut settings = workspace.settings.clone();
-                settings
-                    .elasticsearch
-                    .insert(self.environment.clone(), self.elastic.draft.clone());
-                workspace::write_json(&workspace.root().join(".kern/config.json"), &settings)
-                    .map_err(|e| format!("Zapis konfiguracji: {e}"))?;
-                workspace.settings = settings;
-                Ok(())
-            })();
-            self.elastic.message = result
-                .err()
-                .unwrap_or_else(|| "Zapisano konfigurację.".into());
-            self.elastic.indices.clear();
-        }
-        ui.horizontal(|ui| {
-            if ui
-                .add_enabled(
-                    self.elastic.job.is_none(),
-                    egui::Button::new("Odśwież indeksy"),
-                )
-                .clicked()
-            {
-                self.start_elastic(ctx, None);
-            }
-            if self.elastic.job.is_some() {
-                ui.spinner();
-            }
-        });
-        if !self.elastic.message.is_empty() {
-            ui.label(&self.elastic.message);
-        }
-        ui.separator();
-        ui.label(RichText::new("Zapytania").strong());
-        for (label, file, content) in [
-            (
-                "Lista indeksów",
-                "indices.es",
-                "GET /_cat/indices?format=json\n",
-            ),
-            ("Mapping", "mapping.es", "GET /_mapping\n"),
-            ("Stan klastra", "health.es", "GET /_cluster/health\n"),
-        ] {
-            if ui.button(label).clicked() {
-                self.open_elastic_example(file, content);
-            }
-        }
-        ui.separator();
-        ui.label(RichText::new(format!("Indeksy · {}", self.elastic.indices.len())).strong());
-        egui::ScrollArea::vertical()
-            .id_salt("elastic-indices")
-            .show(ui, |ui| {
-                for (index, count) in &self.elastic.indices {
-                    ui.label(format!("{index}  ·  {count} dokumentów"));
-                }
-            });
-    }
-
-    fn open_elastic_example(&mut self, file: &str, content: &str) {
-        let Some(workspace) = &self.workspace else {
-            return;
-        };
-        let relative = Path::new(".kern/elasticsearch").join(file);
-        let path = workspace.root().join(&relative);
-        let result = (|| -> io::Result<()> {
-            use std::io::Write;
-            let directory = path
-                .parent()
-                .ok_or_else(|| io::Error::other("Brak katalogu zapytań"))?;
-            match fs::symlink_metadata(directory) {
-                Ok(metadata) if metadata.is_dir() => {}
-                Ok(_) => {
-                    return Err(io::Error::other(
-                        "Katalog zapytań musi być zwykłym katalogiem",
-                    ))
-                }
-                Err(error) if error.kind() == io::ErrorKind::NotFound => fs::create_dir(directory)?,
-                Err(error) => return Err(error),
-            }
-            match fs::OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .open(path)
-            {
-                Ok(mut file) => file.write_all(content.as_bytes()),
-                Err(error) if error.kind() == io::ErrorKind::AlreadyExists => Ok(()),
-                Err(error) => Err(error),
-            }
-        })();
-        match result {
-            Ok(()) => self.open_tab(&relative),
-            Err(error) => self.elastic.message = format!("Nie można utworzyć zapytania: {error}"),
-        }
+        self.start_elastic(ctx, tab.text.clone());
     }
 }
 
@@ -529,28 +317,64 @@ mod tests {
             url: format!("http://{address}"),
             ..Config::default()
         };
-        match fetch(&config, Path::new("."), "Local", None).unwrap() {
-            Outcome::Indices(indices) => {
-                assert_eq!(indices, vec![("products".into(), "42".into())])
-            }
-            _ => panic!("expected indices"),
-        }
-        match fetch(
+        let indices = fetch(
             &config,
             Path::new("."),
             "Local",
-            Some("GET /products/_mapping"),
+            "GET /_cat/indices?format=json&h=index,docs.count",
         )
-        .unwrap()
-        {
-            Outcome::Response(result) => {
-                assert!(result.contains("HTTP 403"));
-                assert!(result.contains("forbidden"));
-            }
-            _ => panic!("expected response"),
-        }
+        .unwrap();
+        assert!(indices.starts_with("HTTP 200"));
+        assert!(indices.contains("products"));
+        assert!(indices.contains("42"));
+
+        let response = fetch(&config, Path::new("."), "Local", "GET /products/_mapping").unwrap();
+        assert!(response.starts_with("HTTP 403"));
+        assert!(response.contains("forbidden"));
+
         server.join().unwrap();
         Ok(())
+    }
+
+    #[test]
+    #[ignore = "requires an isolated unauthenticated Elasticsearch cluster"]
+    fn real_cluster_document_lifecycle() {
+        let config = Config {
+            url: std::env::var("KERN_TEST_ELASTICSEARCH_URL")
+                .expect("set KERN_TEST_ELASTICSEARCH_URL"),
+            ..Config::default()
+        };
+        let index = format!("kern-test-{}", std::process::id());
+        let send = |method, path: &str, body| request(&config, None, method, path, body).unwrap();
+        let (status, _) = send(reqwest::Method::PUT, &format!("/{index}"), "{}");
+        assert_eq!(status, 200);
+        let (status, _) = send(
+            reqwest::Method::PUT,
+            &format!("/{index}/_create/hello%20world?refresh=true"),
+            r#"{"title":"first"}"#,
+        );
+        assert_eq!(status, 201);
+        let (status, body) = send(
+            reqwest::Method::POST,
+            &format!("/{index}/_search"),
+            r#"{"query":{"match_all":{}},"seq_no_primary_term":true}"#,
+        );
+        assert_eq!(status, 200);
+        let data: Value = serde_json::from_str(&body).unwrap();
+        let hit = &data["hits"]["hits"][0];
+        assert_eq!(hit["_id"], "hello world");
+        let seq = hit["_seq_no"].as_i64().unwrap();
+        let term = hit["_primary_term"].as_i64().unwrap();
+        let path = format!("/{index}/_doc/hello%20world?if_seq_no={seq}&if_primary_term={term}");
+        assert_eq!(
+            send(reqwest::Method::PUT, &path, r#"{"title":"second"}"#).0,
+            200
+        );
+        assert_eq!(send(reqwest::Method::DELETE, &path, "").0, 409);
+        assert_eq!(
+            send(reqwest::Method::DELETE, &format!("/{index}"), "").0,
+            200
+        );
     }
 
     #[test]
@@ -561,23 +385,16 @@ mod tests {
                 .expect("set KERN_TEST_ELASTICSEARCH_URL"),
             ..Config::default()
         };
-        assert!(matches!(
-            fetch(&config, Path::new("."), "Local", None),
-            Ok(Outcome::Indices(_))
-        ));
-        match fetch(
+        let indices = fetch(
             &config,
             Path::new("."),
             "Local",
-            Some("GET /_cluster/health"),
+            "GET /_cat/indices?format=json",
         )
-        .unwrap()
-        {
-            Outcome::Response(result) => {
-                assert!(result.starts_with("HTTP 200"), "{result}");
-                assert!(result.contains("cluster_name"), "{result}");
-            }
-            _ => panic!("expected response"),
-        }
+        .unwrap();
+        assert!(indices.starts_with("HTTP 200"));
+        let response = fetch(&config, Path::new("."), "Local", "GET /_cluster/health").unwrap();
+        assert!(response.starts_with("HTTP 200"), "{response}");
+        assert!(response.contains("cluster_name"), "{response}");
     }
 }
