@@ -24,6 +24,14 @@ impl Kind {
         }
     }
 
+    fn version(self) -> &'static str {
+        match self {
+            Self::Postgres => "SHOW server_version",
+            Self::Mysql => "SELECT VERSION() AS version",
+            Self::Sqlite => "SELECT sqlite_version() AS version",
+        }
+    }
+
     fn tables(self) -> &'static str {
         match self {
             Self::Postgres => "SELECT table_schema || '.' || table_name AS name FROM information_schema.tables WHERE table_schema NOT IN ('pg_catalog', 'information_schema') ORDER BY 1",
@@ -286,7 +294,19 @@ enum Purpose {
     Tables(String),
 }
 
-type Finished = (Purpose, Result<Table, String>, Duration);
+/// What a query job returns, with the server version when it listed tables.
+type Finished = (Purpose, Result<Table, String>, Duration, Option<String>);
+
+/// The first cell of a one-value result, shortened to the version number.
+pub fn version_text(table: &Table) -> Option<String> {
+    let value = table.rows.first()?.first()?.trim();
+    let short = value
+        .split_whitespace()
+        .find(|word| word.chars().next().is_some_and(|c| c.is_ascii_digit()))
+        .unwrap_or(value)
+        .trim_end_matches(',');
+    (!short.is_empty()).then(|| short.to_owned())
+}
 
 #[derive(Default)]
 pub struct Panel {
@@ -295,6 +315,7 @@ pub struct Panel {
     pub summary: String,
     selected: Option<String>,
     tables: BTreeMap<String, Vec<String>>,
+    versions: BTreeMap<String, String>,
     draft: Source,
     secret: String,
     message: String,
@@ -330,9 +351,13 @@ impl App {
         let ctx = ctx.clone();
         std::thread::spawn(move || {
             let secret = password(&root, &environment, &source.name);
+            let version = matches!(purpose, Purpose::Tables(_))
+                .then(|| run(&root, &source, source.kind.version(), secret.as_deref()).ok())
+                .flatten()
+                .and_then(|table| version_text(&table));
             let started = Instant::now();
             let result = run(&root, &source, &sql, secret.as_deref());
-            let _ = tx.send((purpose, result, started.elapsed()));
+            let _ = tx.send((purpose, result, started.elapsed(), version));
             ctx.request_repaint();
         });
         self.db.job = Some(rx);
@@ -373,19 +398,23 @@ impl App {
         let Some(received) = self.db.job.as_ref().map(Receiver::try_recv) else {
             return;
         };
-        let (purpose, result, elapsed) = match received {
+        let (purpose, result, elapsed, version) = match received {
             Ok(value) => value,
             Err(TryRecvError::Empty) => return,
             Err(TryRecvError::Disconnected) => (
                 Purpose::Query,
                 Err("Zapytanie zakończyło się bez wyniku".into()),
                 Duration::ZERO,
+                None,
             ),
         };
         self.db.job = None;
         match purpose {
             Purpose::Tables(source) => match result {
                 Ok(table) => {
+                    if let Some(version) = version {
+                        self.db.versions.insert(source.clone(), version);
+                    }
                     self.db.tables.insert(
                         source,
                         table
@@ -519,7 +548,11 @@ impl App {
                     {
                         action = Some(Action::Tables(source.clone()));
                     }
-                    ui.label(RichText::new(source.kind.title()).size(11.5).color(pal().muted));
+                    let kind = match self.db.versions.get(&source.name) {
+                        Some(version) => format!("{} {version}", source.kind.title()),
+                        None => source.kind.title().to_owned(),
+                    };
+                    ui.label(RichText::new(kind).size(11.5).color(pal().muted));
                     if ui.small_button("Edytuj").clicked() {
                         action = Some(Action::Edit(source.clone()));
                     }
@@ -595,7 +628,7 @@ impl App {
                 }
             });
             ui.label(
-                RichText::new("Kern używa psql, mysql albo sqlite3 z PATH. Hasła trafiają do pęku kluczy macOS/Windows; na Linuksie użyj ~/.pgpass lub ~/.my.cnf.")
+                RichText::new("Kern używa psql, mysql albo sqlite3 z PATH. Hasła trafiają do pęku kluczy systemu (Pęk kluczy macOS, Menedżer poświadczeń Windows, Secret Service na Linuksie).")
                     .size(11.0)
                     .color(pal().muted),
             );
@@ -804,6 +837,24 @@ mod tests {
     }
 
     #[test]
+    fn versions_are_shortened() {
+        let table = |value: &str| Table {
+            columns: vec!["version".into()],
+            rows: vec![vec![value.into()]],
+        };
+        assert_eq!(
+            version_text(&table("16.2 (Debian 16.2-1.pgdg120+2)")).as_deref(),
+            Some("16.2")
+        );
+        assert_eq!(
+            version_text(&table("PostgreSQL 15.4, compiled by gcc")).as_deref(),
+            Some("15.4")
+        );
+        assert_eq!(version_text(&table("8.0.36")).as_deref(), Some("8.0.36"));
+        assert_eq!(version_text(&table("")), None);
+    }
+
+    #[test]
     fn sqlite_runs_for_real_when_installed() {
         if workspace::tool("sqlite3").arg("-version").output().is_err() {
             eprintln!("sqlite3 not installed, skipping");
@@ -828,6 +879,8 @@ mod tests {
         assert_eq!(table.rows, [vec!["1", "a, \"b\""], vec!["2", "zażółć"]]);
         let tables = run(temp.path(), &source, Kind::Sqlite.tables(), None).unwrap();
         assert_eq!(tables.rows, [vec!["items"]]);
+        let version = run(temp.path(), &source, Kind::Sqlite.version(), None).unwrap();
+        assert!(version_text(&version).is_some_and(|v| v.starts_with('3')));
         let error = run(temp.path(), &source, "SELECT * FROM missing", None).unwrap_err();
         assert!(error.contains("missing"), "{error}");
     }
