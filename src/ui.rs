@@ -1478,6 +1478,7 @@ impl App {
         let Some(workspace) = &self.workspace else {
             return;
         };
+        let mut remember = false;
         egui::TopBottomPanel::bottom("command-line")
             .show_separator_line(false)
             .frame(Frame::new())
@@ -1532,6 +1533,7 @@ impl App {
                         if !clean && (ui.small_button("Uruchom").clicked() || enter) {
                             let line = std::mem::take(&mut self.command_line);
                             self.command_history.push(&line);
+                            remember = true;
                             self.execution.start(
                                 Stream::Terminal,
                                 workspace::terminal(
@@ -1549,6 +1551,9 @@ impl App {
                     }
                 });
             });
+        if remember {
+            self.persist_session();
+        }
     }
 
     fn location_row(&self, ui: &mut Ui, location: &Location, detail: &str) -> bool {
