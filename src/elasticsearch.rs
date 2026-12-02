@@ -37,7 +37,7 @@ enum Outcome {
     Response(String),
 }
 
-fn endpoint(base: &str, path: &str) -> Result<url::Url, String> {
+pub(super) fn endpoint(base: &str, path: &str) -> Result<url::Url, String> {
     let mut url =
         url::Url::parse(base.trim()).map_err(|_| "Nieprawidłowy adres klastra".to_owned())?;
     if !matches!(url.scheme(), "http" | "https")
@@ -68,7 +68,7 @@ fn endpoint(base: &str, path: &str) -> Result<url::Url, String> {
     Ok(url)
 }
 
-fn parse_query(text: &str) -> Result<(reqwest::Method, String, String), String> {
+pub(super) fn parse_query(text: &str) -> Result<(reqwest::Method, String, String), String> {
     let mut lines = text.lines();
     let header = lines
         .by_ref()
@@ -98,7 +98,7 @@ fn parse_query(text: &str) -> Result<(reqwest::Method, String, String), String> 
     Ok((method, path.to_owned(), body))
 }
 
-fn entry(root: &Path, environment: &str) -> Result<keyring::Entry, String> {
+pub(super) fn entry(root: &Path, environment: &str) -> Result<keyring::Entry, String> {
     if !cfg!(any(target_os = "macos", target_os = "windows")) {
         return Err("Systemowy magazyn poświadczeń jest obsługiwany na macOS i Windows".into());
     }
@@ -109,7 +109,7 @@ fn entry(root: &Path, environment: &str) -> Result<keyring::Entry, String> {
     .map_err(|e| format!("Magazyn poświadczeń: {e}"))
 }
 
-fn request(
+pub(super) fn request(
     config: &Config,
     secret: Option<&str>,
     method: reqwest::Method,
@@ -551,6 +551,47 @@ mod tests {
         }
         server.join().unwrap();
         Ok(())
+    }
+
+    #[test]
+    #[ignore = "requires an isolated unauthenticated Elasticsearch cluster"]
+    fn real_cluster_document_lifecycle() {
+        let config = Config {
+            url: std::env::var("KERN_TEST_ELASTICSEARCH_URL")
+                .expect("set KERN_TEST_ELASTICSEARCH_URL"),
+            ..Config::default()
+        };
+        let index = format!("kern-test-{}", std::process::id());
+        let send = |method, path: &str, body| request(&config, None, method, path, body).unwrap();
+        let (status, _) = send(reqwest::Method::PUT, &format!("/{index}"), "{}");
+        assert_eq!(status, 200);
+        let (status, _) = send(
+            reqwest::Method::PUT,
+            &format!("/{index}/_create/hello%20world?refresh=true"),
+            r#"{"title":"first"}"#,
+        );
+        assert_eq!(status, 201);
+        let (status, body) = send(
+            reqwest::Method::POST,
+            &format!("/{index}/_search"),
+            r#"{"query":{"match_all":{}},"seq_no_primary_term":true}"#,
+        );
+        assert_eq!(status, 200);
+        let data: Value = serde_json::from_str(&body).unwrap();
+        let hit = &data["hits"]["hits"][0];
+        assert_eq!(hit["_id"], "hello world");
+        let seq = hit["_seq_no"].as_i64().unwrap();
+        let term = hit["_primary_term"].as_i64().unwrap();
+        let path = format!("/{index}/_doc/hello%20world?if_seq_no={seq}&if_primary_term={term}");
+        assert_eq!(
+            send(reqwest::Method::PUT, &path, r#"{"title":"second"}"#).0,
+            200
+        );
+        assert_eq!(send(reqwest::Method::DELETE, &path, "").0, 409);
+        assert_eq!(
+            send(reqwest::Method::DELETE, &format!("/{index}"), "").0,
+            200
+        );
     }
 
     #[test]

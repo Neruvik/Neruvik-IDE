@@ -5,6 +5,7 @@ mod chrome;
 mod commit;
 mod database;
 mod dataflow;
+mod elastic_window;
 mod elasticsearch;
 mod execution;
 mod git;
@@ -332,6 +333,7 @@ struct App {
     shift_tap: Option<Instant>,
     shift_down: bool,
     elastic: elasticsearch::Panel,
+    elastic_window: elastic_window::Window,
     git: git::Panel,
     welcome: welcome::Screen,
     fix: Option<agent::FixLoop>,
@@ -437,6 +439,7 @@ impl App {
             shift_tap: None,
             shift_down: false,
             elastic: elasticsearch::Panel::default(),
+            elastic_window: elastic_window::Window::default(),
             git: git::Panel::default(),
             welcome: welcome::Screen::default(),
             fix: None,
@@ -475,6 +478,7 @@ impl App {
         self.search = search::Panel::default();
         self.run_editor = None;
         self.elastic = elasticsearch::Panel::default();
+        self.elastic_window = elastic_window::Window::default();
         self.git = git::Panel::default();
         self.fix = None;
         self.views = agent::Views::default();
@@ -1338,6 +1342,7 @@ impl eframe::App for App {
         self.diff_window(ctx);
         self.discard_window(ctx);
         self.agent_windows(ctx);
+        self.show_elastic_window(ctx);
         self.poll_git(ctx);
         chrome::resize_edges(ctx);
     }

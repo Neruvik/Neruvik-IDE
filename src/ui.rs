@@ -382,6 +382,10 @@ impl App {
             });
         match clicked {
             Some(RailAction::Side(page)) => {
+                if page == Sidebar::Elasticsearch {
+                    self.open_elastic_window(ctx);
+                    return;
+                }
                 self.sidebar_open = !self.sidebar_open || self.sidebar != page;
                 self.sidebar = page;
                 self.git.wanted |= page == Sidebar::Git;
