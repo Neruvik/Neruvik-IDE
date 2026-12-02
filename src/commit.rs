@@ -1,3 +1,5 @@
+use std::sync::Arc;
+
 use super::{
     git, history, language, mpsc, pal, tools, App, Color32, Context, FontId, Frame, Path, Receiver,
     RichText, Stroke, Ui,
@@ -576,55 +578,56 @@ fn file_diff(ui: &mut Ui, file: &FileDiff, split: bool, clicks: &mut Vec<Click>)
         return;
     }
     let font = FontId::monospace(12.5);
-    let row = ui.fonts(|fonts| fonts.row_height(&font)) + 5.0;
-    let char_width = ui.fonts(|fonts| fonts.glyph_width(&font, 'M'));
-    let longest = file
-        .lines
-        .iter()
-        .map(|line| line.text.chars().count())
-        .max()
-        .unwrap_or(0) as f32;
+    let row = ui.fonts(|fonts| fonts.row_height(&font)) + 2.0 * PAD;
     Frame::new()
         .fill(pal().terminal)
         .corner_radius(8.0)
         .stroke(Stroke::new(1.0_f32, pal().soft_line))
         .show(ui, |ui| {
-            if split {
-                let pairs = side_by_side(&file.lines);
-                let half = (ui.available_width() / 2.0).max(300.0);
-                egui::ScrollArea::vertical()
-                    .id_salt(("commit-split", &file.path))
-                    .auto_shrink([false, false])
-                    .show_rows(ui, row, pairs.len(), |ui, range| {
-                        ui.spacing_mut().item_spacing = egui::vec2(0.0, 0.0);
-                        for (left, right) in &pairs[range] {
-                            ui.horizontal(|ui| {
-                                if let Some(hunk) = left.filter(|line| line.kind == Kind::Hunk) {
-                                    hunk_row(ui, hunk, half * 2.0, row, &font);
-                                    return;
-                                }
-                                half_row(ui, *left, true, half, row, &font);
-                                half_row(ui, *right, false, half, row, &font);
-                            });
+            egui::ScrollArea::vertical()
+                .id_salt(("commit-diff", &file.path, split))
+                .auto_shrink([false, false])
+                .show(ui, |ui| {
+                    ui.spacing_mut().item_spacing = egui::vec2(0.0, 0.0);
+                    let width = ui.available_width();
+                    if split {
+                        for (left, right) in side_by_side(&file.lines) {
+                            match left.filter(|line| line.kind == Kind::Hunk) {
+                                Some(hunk) => hunk_row(ui, hunk, width, row, &font),
+                                None => split_row(ui, (left, right), width, row, &font),
+                            }
                         }
-                    });
-            } else {
-                let width = (88.0 + 18.0 + longest * char_width + 24.0).max(ui.available_width());
-                egui::ScrollArea::both()
-                    .id_salt(("commit-unified", &file.path))
-                    .auto_shrink([false, false])
-                    .show_rows(ui, row, file.lines.len(), |ui, range| {
-                        ui.spacing_mut().item_spacing = egui::vec2(0.0, 0.0);
-                        for line in &file.lines[range] {
+                    } else {
+                        for line in &file.lines {
                             if line.kind == Kind::Hunk {
                                 hunk_row(ui, line, width, row, &font);
                             } else {
                                 unified_row(ui, line, width, row, &font);
                             }
                         }
-                    });
-            }
+                    }
+                });
         });
+}
+
+/// Space above and below a line of diff text.
+const PAD: f32 = 2.5;
+/// Where the text starts in a unified row, after both line numbers and the sign.
+const UNIFIED_TEXT: f32 = 112.0;
+/// Where the text starts in each half of a side-by-side row, after the line number.
+const SPLIT_TEXT: f32 = 54.0;
+
+/// Diff text broken into lines that fit `width`, so nothing is cut off on a small screen.
+fn wrapped(ui: &Ui, text: &str, font: &FontId, color: Color32, width: f32) -> Arc<egui::Galley> {
+    ui.painter()
+        .layout(text.to_owned(), font.clone(), color, width.max(40.0))
+}
+
+/// A row as tall as its wrapped text, at least one line.
+fn allocate_row(ui: &mut Ui, width: f32, row: f32, text_height: f32) -> egui::Rect {
+    let height = (text_height + 2.0 * PAD).max(row);
+    ui.allocate_exact_size(egui::vec2(width, height), egui::Sense::hover())
+        .0
 }
 
 fn colors(kind: Kind) -> (Color32, Color32, &'static str) {
@@ -636,18 +639,20 @@ fn colors(kind: Kind) -> (Color32, Color32, &'static str) {
 }
 
 fn hunk_row(ui: &mut Ui, line: &Line, width: f32, row: f32, font: &FontId) {
-    let (rect, _) = ui.allocate_exact_size(egui::vec2(width, row), egui::Sense::hover());
-    ui.painter().rect_filled(rect, 0.0, tint(pal().accent, 22));
     let text = if line.text.is_empty() {
         "⋯".to_owned()
     } else {
         format!("⋯  {}", line.text)
     };
-    ui.painter().text(
-        egui::pos2(rect.left() + 14.0, rect.center().y),
-        egui::Align2::LEFT_CENTER,
-        text,
-        font.clone(),
+    let galley = wrapped(ui, &text, font, pal().accent, width - 22.0);
+    let rect = allocate_row(ui, width, row, galley.size().y);
+    if !ui.is_rect_visible(rect) {
+        return;
+    }
+    ui.painter().rect_filled(rect, 0.0, tint(pal().accent, 22));
+    ui.painter().galley(
+        egui::pos2(rect.left() + 14.0, rect.top() + PAD),
+        galley,
         pal().accent,
     );
 }
@@ -665,10 +670,14 @@ fn number(ui: &Ui, x: f32, y: f32, value: Option<u32>, font: &FontId) {
 }
 
 fn unified_row(ui: &mut Ui, line: &Line, width: f32, row: f32, font: &FontId) {
-    let (rect, _) = ui.allocate_exact_size(egui::vec2(width, row), egui::Sense::hover());
+    let galley = wrapped(ui, &line.text, font, pal().ink, width - UNIFIED_TEXT - 8.0);
+    let rect = allocate_row(ui, width, row, galley.size().y);
+    if !ui.is_rect_visible(rect) {
+        return;
+    }
     let (background, sign_color, sign) = colors(line.kind);
     ui.painter().rect_filled(rect, 0.0, background);
-    let y = rect.center().y;
+    let y = rect.top() + row / 2.0;
     number(ui, rect.left() + 40.0, y, line.old, font);
     number(ui, rect.left() + 84.0, y, line.new, font);
     ui.painter().text(
@@ -678,47 +687,72 @@ fn unified_row(ui: &mut Ui, line: &Line, width: f32, row: f32, font: &FontId) {
         font.clone(),
         sign_color,
     );
-    ui.painter().text(
-        egui::pos2(rect.left() + 112.0, y),
-        egui::Align2::LEFT_CENTER,
-        &line.text,
-        font.clone(),
+    ui.painter().galley(
+        egui::pos2(rect.left() + UNIFIED_TEXT, rect.top() + PAD),
+        galley,
         pal().ink,
     );
 }
 
-fn half_row(ui: &mut Ui, line: Option<&Line>, left: bool, width: f32, row: f32, font: &FontId) {
-    let (rect, _) = ui.allocate_exact_size(egui::vec2(width, row), egui::Sense::hover());
-    let Some(line) = line else {
+/// The old line on the left and the new one on the right, as tall as the longer of them.
+fn split_row(
+    ui: &mut Ui,
+    (left, right): (Option<&Line>, Option<&Line>),
+    width: f32,
+    row: f32,
+    font: &FontId,
+) {
+    let half = width / 2.0;
+    let layout = |ui: &Ui, line: Option<&Line>| {
+        line.map(|line| wrapped(ui, &line.text, font, pal().ink, half - SPLIT_TEXT - 6.0))
+    };
+    let (old, new) = (layout(ui, left), layout(ui, right));
+    let text_height = [&old, &new]
+        .into_iter()
+        .flatten()
+        .map(|galley| galley.size().y)
+        .fold(0.0, f32::max);
+    let rect = allocate_row(ui, width, row, text_height);
+    if !ui.is_rect_visible(rect) {
+        return;
+    }
+    let (left_rect, right_rect) = rect.split_left_right_at_x(rect.left() + half);
+    half_row(ui, left_rect, left.zip(old), true, row, font);
+    half_row(ui, right_rect, right.zip(new), false, row, font);
+    ui.painter().vline(
+        left_rect.right(),
+        rect.y_range(),
+        Stroke::new(1.0_f32, pal().soft_line),
+    );
+}
+
+fn half_row(
+    ui: &Ui,
+    rect: egui::Rect,
+    line: Option<(&Line, Arc<egui::Galley>)>,
+    left: bool,
+    row: f32,
+    font: &FontId,
+) {
+    let Some((line, galley)) = line else {
         ui.painter()
             .rect_filled(rect, 0.0, tint(pal().soft_line, 90));
         return;
     };
     let (background, _, _) = colors(line.kind);
     ui.painter().rect_filled(rect, 0.0, background);
-    let y = rect.center().y;
     number(
         ui,
         rect.left() + 40.0,
-        y,
+        rect.top() + row / 2.0,
         if left { line.old } else { line.new },
         font,
     );
-    let clip = egui::Rect::from_min_max(egui::pos2(rect.left() + 50.0, rect.top()), rect.max);
-    ui.painter().with_clip_rect(clip).text(
-        egui::pos2(rect.left() + 54.0, y),
-        egui::Align2::LEFT_CENTER,
-        &line.text,
-        font.clone(),
+    ui.painter().galley(
+        egui::pos2(rect.left() + SPLIT_TEXT, rect.top() + PAD),
+        galley,
         pal().ink,
     );
-    if left {
-        ui.painter().vline(
-            rect.right(),
-            rect.y_range(),
-            Stroke::new(1.0_f32, pal().soft_line),
-        );
-    }
 }
 
 #[cfg(test)]
