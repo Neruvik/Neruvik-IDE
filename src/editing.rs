@@ -505,7 +505,7 @@ impl App {
                 .show(ctx, |ui| {
                     ui.label(format!("Wiersz albo wiersz:kolumna (1–{lines})"));
                     let input = ui.add(
-                        egui::TextEdit::singleline(&mut self.goto.text)
+                        crate::theme::input(&mut self.goto.text)
                             .id(egui::Id::new("kern-goto"))
                             .desired_width(220.0),
                     );
@@ -550,14 +550,17 @@ impl App {
                 .show(ctx, |ui| {
                     ui.label("Nowa nazwa we wszystkich plikach projektu (przez LSP)");
                     let input = ui.add(
-                        egui::TextEdit::singleline(&mut self.rename.text)
+                        crate::theme::input(&mut self.rename.text)
                             .id(egui::Id::new("kern-rename"))
                             .desired_width(280.0),
                     );
                     let enter =
                         input.lost_focus() && ui.input(|input| input.key_pressed(Key::Enter));
                     ui.horizontal(|ui| {
-                        send = (ui.button("Zmień nazwę").clicked() || enter)
+                        send = (ui
+                            .add(crate::theme::primary(egui::Button::new("Zmień nazwę")))
+                            .clicked()
+                            || enter)
                             && !self.rename.text.trim().is_empty();
                         if ui.button("Anuluj").clicked() {
                             self.rename.open = false;

@@ -58,7 +58,7 @@ pub fn choose(preference: &str) -> Result<Engine, String> {
 }
 
 impl App {
-    pub(super) fn agent_picker(&mut self, ui: &mut Ui) {
+    pub(super) fn agent_picker(&mut self, ui: &mut Ui, width: f32) {
         let Some(preference) = self.workspace.as_ref().map(|w| w.settings.agent.clone()) else {
             return;
         };
@@ -70,7 +70,7 @@ impl App {
                 .map_or(other.to_owned(), |engine| engine.name().to_owned()),
         };
         let mut chosen = None;
-        chrome::picker(ui, "agent-engine", 150.0, &current, None, |ui| {
+        chrome::picker(ui, "agent-engine", width, &current, None, |ui| {
             if ui
                 .selectable_label(preference.trim().is_empty(), "Automatycznie")
                 .on_hover_text("Pierwszy zainstalowany: Claude Code, potem Codex")
@@ -1457,7 +1457,10 @@ fn work_summary(ui: &mut Ui, work: &Work) -> Option<WorkAction> {
     }
     if work.changes.is_empty() {
         ui.label(RichText::new("Agent nie zmienił plików.").color(pal().muted));
-        return ui.small_button("OK").clicked().then_some(WorkAction::Keep);
+        return ui
+            .add(crate::theme::compact("OK"))
+            .clicked()
+            .then_some(WorkAction::Keep);
     }
     ui.label(RichText::new(format!("Zmiany agenta · {} plików", work.changes.len())).strong());
     for change in work.changes.iter().take(12) {

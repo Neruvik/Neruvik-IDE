@@ -470,7 +470,7 @@ impl App {
             run = ui
                 .add_enabled(
                     self.db.job.is_none(),
-                    egui::Button::new("Wykonaj ⌘/Ctrl+Enter"),
+                    crate::theme::primary(egui::Button::new("Wykonaj ⌘/Ctrl+Enter")),
                 )
                 .on_hover_text("Wykonuje zaznaczenie albo instrukcję, w której stoi kursor")
                 .clicked();
@@ -557,7 +557,7 @@ impl App {
             caption(ui, "ŹRÓDŁO DANYCH");
             self.db.source_form(ui);
             ui.horizontal(|ui| {
-                if ui.button("Zapisz źródło").clicked() {
+                if ui.add(crate::theme::primary(egui::Button::new("Zapisz źródło"))).clicked() {
                     action = Some(Action::Save);
                 }
                 if sources.iter().any(|s| s.name == self.db.draft.name) && ui.button("Usuń").clicked() {
@@ -692,7 +692,7 @@ impl Panel {
                 None => source.kind.title().to_owned(),
             };
             ui.label(RichText::new(kind).size(11.5).color(pal().muted));
-            if ui.small_button("Edytuj").clicked() {
+            if ui.add(crate::theme::compact("Edytuj")).clicked() {
                 action = Some(Action::Edit(source.clone()));
             }
         });
@@ -719,7 +719,7 @@ impl Panel {
             .spacing([8.0, 6.0])
             .show(ui, |ui| {
                 ui.label("Nazwa");
-                ui.text_edit_singleline(&mut draft.name);
+                ui.add(crate::theme::input(&mut draft.name));
                 ui.end_row();
                 ui.label("Rodzaj");
                 egui::ComboBox::from_id_salt("db-kind")
@@ -732,7 +732,7 @@ impl Panel {
                 ui.end_row();
                 if draft.kind == Kind::Sqlite {
                     ui.label("Plik");
-                    ui.add(egui::TextEdit::singleline(&mut draft.path).hint_text("data/app.db"));
+                    ui.add(crate::theme::input(&mut draft.path).hint_text("data/app.db"));
                     ui.end_row();
                     return;
                 }
@@ -743,12 +743,12 @@ impl Panel {
                     ("Baza", &mut draft.database, ""),
                 ] {
                     ui.label(label);
-                    ui.add(egui::TextEdit::singleline(value).hint_text(hint));
+                    ui.add(crate::theme::input(value).hint_text(hint));
                     ui.end_row();
                 }
                 ui.label("Hasło");
                 ui.add(
-                    egui::TextEdit::singleline(&mut self.secret)
+                    crate::theme::input(&mut self.secret)
                         .password(true)
                         .hint_text("puste: bez zmian"),
                 );

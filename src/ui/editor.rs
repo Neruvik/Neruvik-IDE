@@ -138,7 +138,12 @@ impl App {
             "es" => {
                 ui.horizontal(|ui| {
                     ui.label(format!("Elasticsearch · {}", self.environment));
-                    if ui.button("Wykonaj ⌘/Ctrl+Enter").clicked() {
+                    if ui
+                        .add(crate::theme::primary(egui::Button::new(
+                            "Wykonaj ⌘/Ctrl+Enter",
+                        )))
+                        .clicked()
+                    {
                         self.execute_elastic_tab(ctx);
                     }
                 });
@@ -150,7 +155,7 @@ impl App {
                     if ui
                         .add_enabled(
                             self.http.job.is_none(),
-                            egui::Button::new("Wyślij ⌘/Ctrl+Enter"),
+                            crate::theme::primary(egui::Button::new("Wyślij ⌘/Ctrl+Enter")),
                         )
                         .on_hover_text("Wysyła żądanie, w którym stoi kursor")
                         .clicked()
@@ -403,13 +408,13 @@ impl App {
     fn find_bar(&mut self, ui: &mut Ui) {
         Frame::new().inner_margin(8.0).show(ui, |ui| {
             ui.horizontal(|ui| {
-                let input = ui.text_edit_singleline(&mut self.find.text);
+                let input = ui.add(crate::theme::input(&mut self.find.text));
                 if ui.button("Następne").clicked()
                     || (input.lost_focus() && ui.input(|input| input.key_pressed(Key::Enter)))
                 {
                     self.find_next();
                 }
-                if ui.small_button("×").clicked() {
+                if ui.add(crate::theme::compact("×")).clicked() {
                     self.find.open = false;
                 }
             });
