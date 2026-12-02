@@ -1,4 +1,4 @@
-use super::*;
+use super::{elastic_workspace, pal, App, Frame};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Tool {
@@ -95,6 +95,10 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::preferences;
+    use egui::Context;
+    use std::fs;
+    use std::path::Path;
 
     #[test]
     fn tool_tabs_open_switch_and_close() {
@@ -119,6 +123,6 @@ mod tests {
         assert_eq!(app.tool, None);
         app.run_editor = None;
         app.prune_tools();
-        assert!(app.tools.is_empty());
+        assert!(app.tools.is_empty(), "{:?}", app.tools);
     }
 }

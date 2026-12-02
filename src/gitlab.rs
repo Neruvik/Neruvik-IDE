@@ -122,15 +122,13 @@ pub fn merge_request(mr: &Value, pipeline: Option<&str>) -> PullRequest {
         is_draft: mr["draft"].as_bool().unwrap_or(false)
             || mr["work_in_progress"].as_bool().unwrap_or(false),
         review_decision: decision(mr["detailed_merge_status"].as_str().unwrap_or_default()).into(),
-        status_check_rollup: pipeline
-            .map(|state| {
-                vec![Check {
-                    status: None,
-                    conclusion: None,
-                    state: Some(check_state(state).into()),
-                }]
-            })
-            .unwrap_or_default(),
+        status_check_rollup: pipeline.map_or_default(|state| {
+            vec![Check {
+                status: None,
+                conclusion: None,
+                state: Some(check_state(state).into()),
+            }]
+        }),
         url: text(&mr["web_url"]),
         diff_refs: ["base_sha", "start_sha", "head_sha"]
             .iter()
@@ -206,7 +204,7 @@ pub fn parse_discussions(text: &str) -> Discussions {
             let line = position["new_line"]
                 .as_u64()
                 .or_else(|| position["old_line"].as_u64())
-                .map(|line| line as u32);
+                .and_then(|line| u32::try_from(line).ok());
             for (index, note) in notes.iter().enumerate() {
                 parsed.comments.push(LineComment {
                     id: note["id"].as_u64().unwrap_or_default(),

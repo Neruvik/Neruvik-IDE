@@ -1,4 +1,4 @@
-use super::*;
+use super::{fs, Path};
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Target {
@@ -8,9 +8,7 @@ pub struct Target {
 }
 
 pub fn targets(root: &Path) -> Vec<Target> {
-    fs::read_to_string(root.join("Makefile"))
-        .map(|text| parse(&text))
-        .unwrap_or_default()
+    fs::read_to_string(root.join("Makefile")).map_or_default(|text| parse(&text))
 }
 
 pub fn parse(text: &str) -> Vec<Target> {
@@ -33,8 +31,7 @@ pub fn parse(text: &str) -> Vec<Target> {
         }
         let inline = rest
             .split_once("##")
-            .map(|(_, text)| text.trim())
-            .unwrap_or_default();
+            .map_or_default(|(_, text)| text.trim());
         let description = if inline.is_empty() { &above } else { inline };
         for name in head.split_whitespace() {
             if !targets.iter().any(|target| target.name == name) {

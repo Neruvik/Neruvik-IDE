@@ -1,4 +1,4 @@
-use super::*;
+use super::{mpsc, App, Context, Dock, Duration, Path, Receiver, TryRecvError, Value};
 use serde::{Deserialize, Serialize};
 use std::io::Read;
 
@@ -123,7 +123,7 @@ pub(super) fn request(
             request = request.header(
                 reqwest::header::AUTHORIZATION,
                 format!("ApiKey {}", secret.unwrap_or_default()),
-            )
+            );
         }
     }
     if !body.trim().is_empty() {
@@ -246,6 +246,7 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::io;
     use std::{
         io::{Read, Write},
         net::TcpListener,

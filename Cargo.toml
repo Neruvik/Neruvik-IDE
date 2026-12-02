@@ -22,3 +22,43 @@ vt100 = "0.16"
 
 [build-dependencies]
 embed-resource = "3.0.12"
+
+# Lints from BeautifulRust (https://github.com/morganlinton/BeautifulRust, MIT),
+# without the library-only ones: Kern is an application.
+[lints.rust]
+unsafe_op_in_unsafe_fn = "warn"
+rust_2018_idioms = { level = "warn", priority = -1 }
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }
+pedantic = { level = "warn", priority = -1 }
+unwrap_used = "warn"
+allow_attributes = "warn"
+allow_attributes_without_reason = "warn"
+undocumented_unsafe_blocks = "warn"
+multiple_unsafe_ops_per_block = "warn"
+clone_on_ref_ptr = "warn"
+redundant_clone = "warn"
+rc_buffer = "warn"
+string_add = "warn"
+wildcard_imports = "warn"
+dbg_macro = "warn"
+todo = "warn"
+cast_possible_truncation = "warn"
+cast_sign_loss = "warn"
+module_name_repetitions = "allow"
+must_use_candidate = "allow"
+module_inception = "allow"
+enum_glob_use = "allow"
+# GUI geometry: counts and pixel sizes move between usize and f32 all the time,
+# far below the range where f32 loses precision.
+cast_precision_loss = "allow"
+# Micro-optimizations that read worse than the plain assignment or push_str(&format!()).
+assigning_clones = "allow"
+format_push_string = "allow"
+format_collect = "allow"
+# Flags `self` next to `shelf` and similar; rarely a real mix-up.
+similar_names = "allow"
+# Being refactored: long UI functions and the bool fields of App and the search panel.
+too_many_lines = "allow"
+struct_excessive_bools = "allow"

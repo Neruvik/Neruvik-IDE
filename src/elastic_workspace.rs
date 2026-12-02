@@ -1,5 +1,9 @@
-use super::*;
+use super::{
+    chrome, fs, io, json, mpsc, pal, tools, workspace, App, Color32, Context, Frame, Instant,
+    Receiver, RichText, Stroke, TryRecvError, Ui, Value, MAX_FILE,
+};
 use crate::elasticsearch::{self, Auth};
+use std::io::Write as _;
 
 type RequestResult = Result<(u16, String, u128), String>;
 
@@ -297,7 +301,7 @@ impl App {
                         self.elastic_workspace.data = Value::Null;
                         match page {
                             Page::Overview => {
-                                self.load_overview(ctx, self.elastic_workspace.overview)
+                                self.load_overview(ctx, self.elastic_workspace.overview);
                             }
                             Page::Indices => self.load_elastic_indices(ctx),
                             _ => {}
@@ -838,11 +842,10 @@ impl App {
                         Ok(meta) if meta.is_dir() => {}
                         Ok(_) => return Err("Katalog zapytań musi być zwykłym katalogiem".into()),
                         Err(e) if e.kind() == io::ErrorKind::NotFound => {
-                            fs::create_dir(&directory).map_err(|e| e.to_string())?
+                            fs::create_dir(&directory).map_err(|e| e.to_string())?;
                         }
                         Err(e) => return Err(e.to_string()),
                     }
-                    use std::io::Write;
                     let mut file = fs::OpenOptions::new()
                         .write(true)
                         .create_new(true)
@@ -878,7 +881,7 @@ impl App {
                                     Ok(query) => self.elastic_workspace.query = query,
                                     Err(error) => {
                                         self.elastic_workspace.status =
-                                            format!("Odczyt zapytania: {error}")
+                                            format!("Odczyt zapytania: {error}");
                                     }
                                 }
                             }
@@ -890,7 +893,7 @@ impl App {
         if primary(ui, "Wykonaj").clicked() {
             match elasticsearch::parse_query(&self.elastic_workspace.query) {
                 Ok((method, path, body)) => {
-                    self.elastic_workspace_request(ctx, method, path, body, "rest")
+                    self.elastic_workspace_request(ctx, method, path, body, "rest");
                 }
                 Err(error) => self.elastic_workspace.status = error,
             }
@@ -965,8 +968,13 @@ fn cluster_health(ui: &mut Ui, data: &Value) {
         }
     });
     if let Some(percent) = data["active_shards_percent_as_number"].as_f64() {
+        #[expect(
+            clippy::cast_possible_truncation,
+            reason = "a fraction between 0 and 1"
+        )]
+        let fraction = (percent / 100.0) as f32;
         ui.add(
-            egui::ProgressBar::new((percent / 100.0) as f32)
+            egui::ProgressBar::new(fraction)
                 .fill(palette.green)
                 .desired_height(19.0)
                 .text(format!("{percent:.0}% aktywnych shardów")),
@@ -1205,7 +1213,7 @@ fn show_data(ui: &mut Ui, data: &Value) {
                     });
             }
             _ => {
-                ui.label(format!("{name}  {}", value));
+                ui.label(format!("{name}  {value}"));
             }
         }
     }
@@ -1237,6 +1245,7 @@ fn encode_segment(value: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::path::Path;
 
     #[test]
     fn elastic_workspace_uses_the_editor_tab_and_keeps_the_file_open() -> io::Result<()> {
@@ -1262,7 +1271,7 @@ mod tests {
         assert_eq!(app.tool, None);
         assert!(app.tools.contains(&tools::Tool::Elasticsearch));
         app.close_tool(tools::Tool::Elasticsearch);
-        assert!(app.tools.is_empty());
+        assert_eq!(app.tools, [] as [tools::Tool; 0]);
         assert_eq!(app.active, active_file);
         Ok(())
     }

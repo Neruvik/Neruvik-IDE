@@ -1,4 +1,4 @@
-use super::*;
+use super::{fs, pal, Color32, Context, FontId, Path, PathBuf, Stroke, Ui};
 
 pub fn icon_button(
     ui: &mut Ui,
@@ -468,15 +468,15 @@ fn resize_direction(window: egui::Rect, pointer: egui::Pos2) -> Option<egui::Res
     let north_corner = near(pointer.y - window.top(), CORNER);
     let south_corner = near(window.bottom() - pointer.y, CORNER);
     Some(match () {
-        _ if (north && west_corner) || (west && north_corner) => NorthWest,
-        _ if (north && east_corner) || (east && north_corner) => NorthEast,
-        _ if (south && west_corner) || (west && south_corner) => SouthWest,
-        _ if (south && east_corner) || (east && south_corner) => SouthEast,
-        _ if north => North,
-        _ if south => South,
-        _ if west => West,
-        _ if east => East,
-        _ => return None,
+        () if (north && west_corner) || (west && north_corner) => NorthWest,
+        () if (north && east_corner) || (east && north_corner) => NorthEast,
+        () if (south && west_corner) || (west && south_corner) => SouthWest,
+        () if (south && east_corner) || (east && south_corner) => SouthEast,
+        () if north => North,
+        () if south => South,
+        () if west => West,
+        () if east => East,
+        () => return None,
     })
 }
 

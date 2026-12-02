@@ -2,7 +2,10 @@
 //! going to a line, and applying text edits from a language server.
 //!
 //! Offsets are char indices, as in the editor; a selection is an anchor and a head.
-use super::*;
+use super::{
+    language, name, pal, read_text, tools, ui, workspace, App, CCursor, CCursorRange, Context, Key,
+    Operation, Path, PathBuf, RichText, Value, Workspace,
+};
 use crate::language::Range;
 
 /// The text after an edit and the selection to restore.
@@ -361,8 +364,14 @@ impl App {
         let current = self
             .current_slot()
             .and_then(|slot| slots.iter().position(|other| *other == slot))
-            .map_or(0, |index| index as isize);
-        let next = (current + step).rem_euclid(slots.len() as isize) as usize;
+            .unwrap_or(0);
+        let len = slots.len();
+        let shift = step.unsigned_abs() % len;
+        let next = if step >= 0 {
+            (current + shift) % len
+        } else {
+            (current + len - shift) % len
+        };
         self.show_slot(slots[next]);
     }
 
@@ -424,16 +433,17 @@ impl App {
                 (range.secondary.index, range.primary.index)
             });
         let edit = match action {
-            LineAction::Comment => match comment_prefix(&tab.relative) {
-                Some(prefix) => Some(toggle_comment(&tab.text, anchor, head, prefix)),
-                None => {
+            LineAction::Comment => {
+                if let Some(prefix) = comment_prefix(&tab.relative) {
+                    Some(toggle_comment(&tab.text, anchor, head, prefix))
+                } else {
                     self.status = format!(
                         "{}: ten typ pliku nie ma komentarza wierszowego",
                         name(&tab.relative)
                     );
                     return false;
                 }
-            },
+            }
             LineAction::Duplicate => Some(duplicate_lines(&tab.text, anchor, head)),
             LineAction::Delete => Some(delete_lines(&tab.text, anchor, head)),
             LineAction::Move(up) => move_lines(&tab.text, anchor, head, up),
@@ -526,7 +536,7 @@ impl App {
                     }
                 }
                 Some(None) => {
-                    ctx.memory_mut(|memory| memory.request_focus(egui::Id::new("kern-goto")))
+                    ctx.memory_mut(|memory| memory.request_focus(egui::Id::new("kern-goto")));
                 }
                 None => {}
             }

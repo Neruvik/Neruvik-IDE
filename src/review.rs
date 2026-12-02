@@ -1,4 +1,7 @@
-use super::*;
+use super::{
+    agent, gitlab, language, mpsc, pal, tools, workspace, App, Color32, Context, Frame, HashMap,
+    Operation, Path, PathBuf, Receiver, RichText, TryRecvError, Ui, Value,
+};
 use serde::Deserialize;
 
 #[derive(Clone, Debug, Default, Deserialize)]
@@ -353,16 +356,15 @@ impl App {
 
     fn load_pulls(&mut self, ctx: &Context) {
         self.reviews.pulls = None;
-        let forge = match self.reviews.forge {
-            Some(forge) => forge,
-            None => {
-                let Some(root) = self.workspace.as_ref().map(|w| w.root().to_path_buf()) else {
-                    return;
-                };
-                let forge = remote_forge(&root);
-                self.reviews.forge = Some(forge);
-                forge
-            }
+        let forge = if let Some(forge) = self.reviews.forge {
+            forge
+        } else {
+            let Some(root) = self.workspace.as_ref().map(|w| w.root().to_path_buf()) else {
+                return;
+            };
+            let forge = remote_forge(&root);
+            self.reviews.forge = Some(forge);
+            forge
         };
         if forge == gitlab::Forge::GitLab {
             self.forge_job(
@@ -871,17 +873,14 @@ impl App {
                         let body = std::mem::take(&mut review.draft);
                         let args = match &target {
                             Target::Line { path, line, side } if lab => {
-                                match &review.pull.diff_refs {
-                                    Some(refs) => Some(gitlab::line_comment(
-                                        number, refs, path, *line, side, &body,
-                                    )),
-                                    None => {
-                                        problem = Some(
-                                            "GitLab nie zwrócił jeszcze wersji diffu (diff_refs). Spróbuj ponownie za chwilę.",
-                                        );
-                                        review.draft = body.clone();
-                                        None
-                                    }
+                                if let Some(refs) = &review.pull.diff_refs { Some(gitlab::line_comment(
+                                    number, refs, path, *line, side, &body,
+                                )) } else {
+                                    problem = Some(
+                                        "GitLab nie zwrócił jeszcze wersji diffu (diff_refs). Spróbuj ponownie za chwilę.",
+                                    );
+                                    review.draft = body;
+                                    None
                                 }
                             }
                             Target::Reply(id) if lab => {
@@ -1081,8 +1080,8 @@ fn changes_page(ui: &mut Ui, review: &mut Review, height: f32) -> Option<LineAct
                 };
                 let numbers = format!(
                     "{:>5} {:>5} ",
-                    line.old.map(|n| n.to_string()).unwrap_or_default(),
-                    line.new.map(|n| n.to_string()).unwrap_or_default()
+                    line.old.map_or_default(|n| n.to_string()),
+                    line.new.map_or_default(|n| n.to_string())
                 );
                 let comments = line.path.as_ref().map_or(0, |path| {
                     review

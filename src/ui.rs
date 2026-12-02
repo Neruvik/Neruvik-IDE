@@ -1,4 +1,10 @@
-use super::*;
+use super::{
+    agent, byte_at, caption, chrome, file_badge, fs, git, language, make, name, pal, panel,
+    preferences, proposal, runs, tools, welcome, workspace, App, Attachment, BTreeMap, CCursor,
+    CCursorRange, Color32, Context, Dock, Duration, FontId, Frame, HighlightLines, Instant, Key,
+    LayoutJob, LinesWithEndings, Location, Operation, Path, PathBuf, RichText, Sidebar, Stream,
+    Stroke, SyntaxSet, TextFormat, Ui, Value, Workspace,
+};
 
 impl App {
     pub(super) fn titlebar(&mut self, ctx: &Context) {
@@ -640,17 +646,13 @@ impl App {
             self.search_index = 0;
         }
         let query = self.query.trim().to_lowercase();
-        let mut files: Vec<_> = self
-            .workspace
-            .as_ref()
-            .map(|workspace| {
-                workspace
-                    .files
-                    .iter()
-                    .filter(|path| path.to_string_lossy().to_lowercase().contains(&query))
-                    .collect()
-            })
-            .unwrap_or_default();
+        let mut files: Vec<_> = self.workspace.as_ref().map_or_default(|workspace| {
+            workspace
+                .files
+                .iter()
+                .filter(|path| path.to_string_lossy().to_lowercase().contains(&query))
+                .collect()
+        });
         files.sort_by_cached_key(|path| {
             (
                 !name(path).to_lowercase().starts_with(&query),
@@ -732,7 +734,7 @@ impl App {
                             selected == index,
                             None,
                         ),
-                        action => style.row(ui, selected == index, &action.label()).1,
+                        action => TreeStyle::row(ui, selected == index, &action.label()).1,
                     };
                     if !matches!(&item, SearchItem::File(_)) {
                         paint_icon(
@@ -1314,7 +1316,7 @@ impl App {
             ),
             agent::Mode::Propose => (proposal::prompt(&request), agent::Purpose::Propose(request)),
             agent::Mode::Execute => {
-                if self.start_work(prompt.clone(), request, ctx) {
+                if self.start_work(prompt.clone(), &request, ctx) {
                     if let Some(turn) = self.agent_turns.last_mut() {
                         turn.attachment = path;
                     }
@@ -1483,7 +1485,7 @@ impl App {
                 });
             });
         if let Some(location) = open {
-            self.navigate(location);
+            self.navigate(&location);
         }
         match make_action {
             Some(MakeAction::Run(target)) => self.run_make(&target, ctx),
@@ -1942,13 +1944,12 @@ impl App {
                                     .frame(false)
                                     .layouter(&mut layout)
                                     .show(ui);
-                                let start = ((viewport.top() - output.galley_pos.y) / row_height)
-                                    .floor()
-                                    .max(0.0) as usize;
-                                let end = (((viewport.bottom() - output.galley_pos.y) / row_height)
-                                    .ceil()
-                                    .max(0.0) as usize)
-                                    .min(line_count);
+                                let start =
+                                    whole((viewport.top() - output.galley_pos.y) / row_height);
+                                let end = whole(
+                                    ((viewport.bottom() - output.galley_pos.y) / row_height).ceil(),
+                                )
+                                .min(line_count);
                                 let active_line = language::position(&tab.text, tab.cursor).line;
                                 let top = output.galley_pos.y + row_height * active_line as f32;
                                 let row = egui::Rect::from_min_max(
@@ -2920,7 +2921,7 @@ fn minimap_view(
         Stroke::new(1.0_f32, pal().soft_line),
     );
     let spacing = ((rect.height() - 20.0).max(1.0) / lines.max(1) as f32).min(3.0);
-    let stride = ((1.0 / spacing).ceil() as usize).max(1);
+    let stride = whole((1.0 / spacing).ceil()).max(1);
     let top = rect.top() + 10.0;
     for (line, runs) in rows.iter().enumerate().step_by(stride) {
         let y = top + line as f32 * spacing;
@@ -2946,7 +2947,7 @@ fn minimap_view(
     response
         .interact_pointer_pos()
         .filter(|_| response.clicked())
-        .map(|pos| (((pos.y - top) / spacing).max(0.0) as usize).min(lines.saturating_sub(1)))
+        .map(|pos| whole((pos.y - top) / spacing).min(lines.saturating_sub(1)))
 }
 
 pub(super) fn paint_icon(
@@ -3255,7 +3256,7 @@ pub(super) struct TreeStyle<'a> {
 }
 
 impl TreeStyle<'_> {
-    fn row(&self, ui: &mut Ui, selected: bool, label: &str) -> (egui::Rect, egui::Response) {
+    fn row(ui: &mut Ui, selected: bool, label: &str) -> (egui::Rect, egui::Response) {
         let (rect, response) =
             ui.allocate_exact_size(egui::vec2(ui.available_width(), 29.0), egui::Sense::click());
         response.widget_info(|| {
@@ -3269,7 +3270,7 @@ impl TreeStyle<'_> {
     }
 
     pub fn folder(&self, ui: &mut Ui, label: &str, expanded: bool) -> egui::Response {
-        let (rect, response) = self.row(ui, false, label);
+        let (rect, response) = Self::row(ui, false, label);
         let x = rect.left() + 12.0 + self.depth.min(12) as f32 * 15.0;
         let y = rect.center().y;
         let points = if expanded {
@@ -3311,7 +3312,7 @@ impl TreeStyle<'_> {
         selected: bool,
         mark: Option<char>,
     ) -> egui::Response {
-        let (rect, response) = self.row(ui, selected, label);
+        let (rect, response) = Self::row(ui, selected, label);
         if let Some(mark) = mark {
             ui.painter().text(
                 egui::pos2(rect.right() - 12.0, rect.center().y),
@@ -3339,6 +3340,8 @@ impl TreeStyle<'_> {
 #[cfg(test)]
 mod completion_tests {
     use super::*;
+    use serde_json::json;
+    use std::io;
 
     #[test]
     fn keyboard_can_choose_a_completion_beyond_the_visible_rows() -> io::Result<()> {
@@ -3384,7 +3387,7 @@ mod completion_tests {
         }
 
         assert_eq!(app.tabs[0].text, "symbol11");
-        assert!(app.completions.is_empty());
+        assert!(app.completions.is_empty(), "{:?}", app.completions);
         Ok(())
     }
 }
@@ -3392,6 +3395,7 @@ mod completion_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
 
     #[test]
     fn language_names_follow_the_mockup() {
@@ -3438,4 +3442,15 @@ struct TabActions {
     search: bool,
     tool_select: Option<tools::Tool>,
     tool_close: Option<tools::Tool>,
+}
+
+/// A non-negative screen measure, such as rows that fit, as a whole count.
+/// Negative values and NaN become 0; fractions are dropped.
+#[expect(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    reason = "clamped to zero or more; screen measures stay far below usize::MAX"
+)]
+pub fn whole(value: f32) -> usize {
+    value.max(0.0) as usize
 }

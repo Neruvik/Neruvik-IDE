@@ -1,4 +1,4 @@
-use super::*;
+use super::{caption, pal, tools, workspace, App, BTreeMap, Context, Job, Path, PathBuf, RichText};
 use workspace::RunConfig;
 
 pub const TEMPLATES: &[(&str, &str, &str, &str)] = &[
@@ -209,7 +209,8 @@ fn unique_name(configs: &[RunConfig], base: &str) -> String {
     } else {
         base.trim()
     };
-    (1..)
+    // Among len + 1 candidates at least one is free.
+    (1..=configs.len() + 1)
         .map(|n| {
             if n == 1 {
                 base.to_owned()
@@ -479,6 +480,8 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::time::Duration;
+    use std::{fs, io};
 
     fn config(name: &str, program: &str, args: &str) -> RunConfig {
         RunConfig {
@@ -534,7 +537,11 @@ mod tests {
         assert!(editor.save_run_configurations().is_err());
         assert_eq!(editor.run_editor.as_ref().unwrap().selected, 1);
         let settings: workspace::Settings = workspace::read_json(&root.join(".kern/config.json"))?;
-        assert!(settings.run_configurations.is_empty());
+        assert!(
+            settings.run_configurations.is_empty(),
+            "{:?}",
+            settings.run_configurations
+        );
 
         editor.run_editor.as_mut().unwrap().drafts[1].name = "Make test".into();
         editor.save_run_configurations().unwrap();

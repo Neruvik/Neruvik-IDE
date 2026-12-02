@@ -1,4 +1,7 @@
-use super::*;
+use super::{
+    chrome, fs, name, pal, panel, workspace, App, Color32, Context, FontId, Frame, Key, Path,
+    PathBuf, RichText, Stroke, Ui,
+};
 
 const ROW: f32 = 56.0;
 const BADGES: [Color32; 6] = [
@@ -60,7 +63,7 @@ impl App {
     }
 
     pub(super) fn welcome(&mut self, ctx: &Context) {
-        self.welcome_titlebar(ctx);
+        Self::welcome_titlebar(ctx);
         egui::SidePanel::left("welcome-side")
             .exact_width(236.0)
             .resizable(false)
@@ -130,7 +133,7 @@ impl App {
         }
     }
 
-    fn welcome_titlebar(&mut self, ctx: &Context) {
+    fn welcome_titlebar(ctx: &Context) {
         egui::TopBottomPanel::top("welcome-title")
             .exact_height(38.0)
             .frame(panel(pal().chrome))
@@ -352,6 +355,7 @@ fn project_row(ui: &mut Ui, path: &Path, selected: bool) -> Option<Choice> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::io;
 
     #[test]
     fn windows_verbatim_prefixes_are_hidden() {

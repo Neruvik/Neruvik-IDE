@@ -1,5 +1,8 @@
 //! Interactive shell in a pseudo-terminal, with a vt100 screen drawn by egui.
-use super::*;
+use super::{
+    io, pal, ui, workspace, App, BTreeMap, Color32, Context, FontId, Key, LayoutJob, Path,
+    RichText, Stroke, TextFormat, Ui,
+};
 use portable_pty::{native_pty_system, Child, CommandBuilder, MasterPty, PtySize};
 use std::io::{Read, Write};
 use std::sync::{
@@ -87,7 +90,7 @@ impl Terminal {
         let writer = pair.master.take_writer().map_err(io::Error::other)?;
         let parser = Arc::new(Mutex::new(vt100::Parser::new(size.0, size.1, SCROLLBACK)));
         let exited = Arc::new(AtomicBool::new(false));
-        let (screen, done, ctx) = (parser.clone(), exited.clone(), ctx.clone());
+        let (screen, done, ctx) = (Arc::clone(&parser), Arc::clone(&exited), ctx.clone());
         std::thread::spawn(move || {
             let mut buffer = [0u8; 8192];
             loop {
@@ -146,8 +149,7 @@ impl Terminal {
     pub fn contents(&self) -> String {
         self.parser
             .lock()
-            .map(|parser| parser.screen().contents())
-            .unwrap_or_default()
+            .map_or_default(|parser| parser.screen().contents())
     }
 
     fn application_cursor(&self) -> bool {
@@ -299,8 +301,11 @@ impl App {
         let (char_width, row_height) =
             ui.fonts(|fonts| (fonts.glyph_width(&font, 'M'), fonts.row_height(&font)));
         let area = ui.available_rect_before_wrap();
-        let rows = ((area.height() - 4.0) / row_height).floor().max(2.0) as u16;
-        let cols = ((area.width() - 8.0) / char_width).floor().max(10.0) as u16;
+        let fit = |space: f32, cell: f32, least: usize| {
+            u16::try_from(ui::whole(space / cell).max(least)).unwrap_or(u16::MAX)
+        };
+        let rows = fit(area.height() - 4.0, row_height, 2);
+        let cols = fit(area.width() - 8.0, char_width, 10);
         if self.shell.is_none() && self.shell_error.is_none() {
             self.start_shell((rows, cols), ctx);
         }
@@ -379,9 +384,12 @@ impl App {
         if response.hovered() {
             let scroll = ui.input(|input| input.raw_scroll_delta.y);
             if scroll != 0.0 {
-                let lines = (scroll / row_height).round() as isize;
-                terminal.scroll =
-                    (terminal.scroll as isize + lines).clamp(0, SCROLLBACK as isize) as usize;
+                let lines = (scroll / row_height).round();
+                terminal.scroll = if lines >= 0.0 {
+                    (terminal.scroll + ui::whole(lines)).min(SCROLLBACK)
+                } else {
+                    terminal.scroll.saturating_sub(ui::whole(-lines))
+                };
             }
         }
         terminal.resize(rows, cols);
@@ -495,6 +503,7 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::time::{Duration, Instant};
 
     #[test]
     fn keys_map_to_terminal_sequences() {

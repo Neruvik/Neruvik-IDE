@@ -1,4 +1,7 @@
-use super::*;
+use super::{
+    caption, fs, pal, theme, tools, welcome, workspace, App, Context, Duration, FontId, Frame,
+    Instant, Path, PathBuf, RichText, Stroke, Ui,
+};
 use serde::{Deserialize, Serialize};
 
 const FONT_SIZES: std::ops::RangeInclusive<f32> = 12.0..=18.0;
@@ -52,11 +55,11 @@ impl Preferences {
             preferences.indent = 4;
         }
         if let Some(window) = &mut preferences.window {
-            if !(window.width.is_finite() && window.height.is_finite()) {
-                preferences.window = None;
-            } else {
+            if window.width.is_finite() && window.height.is_finite() {
                 window.width = window.width.clamp(MIN_WINDOW[0], 8000.0);
                 window.height = window.height.clamp(MIN_WINDOW[1], 8000.0);
+            } else {
+                preferences.window = None;
             }
         }
         preferences
@@ -199,7 +202,7 @@ impl App {
             if waited >= WINDOW_SAVE_DELAY {
                 self.save_preferences();
             } else {
-                ctx.request_repaint_after(WINDOW_SAVE_DELAY - waited);
+                ctx.request_repaint_after(WINDOW_SAVE_DELAY.saturating_sub(waited));
             }
         }
     }

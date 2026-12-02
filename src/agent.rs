@@ -1,4 +1,8 @@
-use super::*;
+use super::{
+    byte_at, chrome, fs, git, language, name, pal, proposal, read_text, runs, specs, tools, ui,
+    workspace, AgentTurn, App, Context, Dock, Frame, Location, Path, PathBuf, Range, RichText,
+    RunConfig, Sidebar, Stream, Stroke, Ui, Value,
+};
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use std::process::Command;
 
@@ -727,7 +731,7 @@ impl App {
                 self.git.wanted = true;
                 let config = self.verification(&task);
                 match config {
-                    Some(config) => self.start_fix_loop(config, Some(task), true, ctx),
+                    Some(config) => self.start_fix_loop(&config, Some(task), true, ctx),
                     None => self.mark_spec_task(&task, true),
                 }
             }
@@ -752,7 +756,7 @@ impl App {
     }
 
     /// Start the Execute mode: snapshot the project, then let the agent edit and build.
-    pub(super) fn start_work(&mut self, label: String, request: String, ctx: &Context) -> bool {
+    pub(super) fn start_work(&mut self, label: String, request: &str, ctx: &Context) -> bool {
         let Some(root) = self.workspace.as_ref().map(|w| w.root().to_path_buf()) else {
             return false;
         };
@@ -784,7 +788,7 @@ impl App {
         self.work_before = Some(before);
         if self.start_agent(
             label,
-            execute_prompt(&request),
+            execute_prompt(request),
             Access::Execute,
             Purpose::Execute,
             ctx,
@@ -981,7 +985,7 @@ impl App {
 
     pub(super) fn start_fix_loop(
         &mut self,
-        config: RunConfig,
+        config: &RunConfig,
         task: Option<specs::TaskRef>,
         run_first: bool,
         ctx: &Context,
@@ -994,7 +998,7 @@ impl App {
             task,
         });
         if run_first {
-            self.launch_for_fix(&config, ctx);
+            self.launch_for_fix(config, ctx);
         } else {
             self.request_fix(ctx);
         }
@@ -1064,7 +1068,7 @@ impl App {
             self.status = "Brak konfiguracji uruchomienia do naprawy.".into();
             return;
         };
-        self.start_fix_loop(config, None, run_first, ctx);
+        self.start_fix_loop(&config, None, run_first, ctx);
     }
 
     pub(super) fn fix_bar(&mut self, ui: &mut Ui, ctx: &Context) {
@@ -1241,7 +1245,7 @@ potem najważniejsze szczegóły i ewentualne pułapki. Możesz zajrzeć do inny
             line: line.saturating_sub(1) as usize,
             character: 0,
         };
-        self.navigate(Location {
+        self.navigate(&Location {
             uri,
             range: Range {
                 start: position,
@@ -1458,6 +1462,8 @@ potem najważniejsze szczegóły i ewentualne pułapki. Możesz zajrzeć do inny
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::io;
+    use std::time::{Duration, Instant};
 
     fn turn(session: u32, prompt: &str, answer: &str, ok: bool) -> AgentTurn {
         AgentTurn {
@@ -1523,7 +1529,7 @@ mod tests {
         // Split mid-line, the way pipes deliver output.
         let (a, b) = stream.split_at(60);
         feed(&mut answer, root, a);
-        assert!(answer.steps.is_empty());
+        assert!(answer.steps.is_empty(), "{:?}", answer.steps);
         feed(&mut answer, root, b);
         assert_eq!(answer.answer, "Czytam.");
         finish_feed(&mut answer, root);

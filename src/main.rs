@@ -648,8 +648,7 @@ impl App {
     fn variables(&self) -> BTreeMap<String, String> {
         self.workspace
             .as_ref()
-            .map(|workspace| workspace.settings.variables(&self.environment))
-            .unwrap_or_default()
+            .map_or_default(|workspace| workspace.settings.variables(&self.environment))
     }
 
     fn run_task(&mut self, ctx: &Context) {
@@ -945,7 +944,7 @@ impl App {
                                 .as_array()
                                 .map_or(0, Vec::len)
                         ]),
-                        "workspace/workspaceFolders" => Value::Null,
+                        // Including workspace/workspaceFolders: one root, sent at initialize.
                         _ => Value::Null,
                     };
                     if let Some(client) = self.clients.get_mut(&key) {
@@ -974,12 +973,12 @@ impl App {
                         }
                     }
                 } else if let Some(pending) = self.trace.pending.remove(&id) {
-                    self.trace.receive(pending, &message);
+                    self.trace.receive(&pending, &message);
                 } else if let Some(index) =
                     self.requests.iter().position(|request| request.id == id)
                 {
                     let request = self.requests.remove(index);
-                    self.response(request, &message);
+                    self.response(&request, &message);
                 }
             }
         }
@@ -1152,7 +1151,7 @@ impl App {
         }
     }
 
-    fn response(&mut self, request: Request, message: &Value) {
+    fn response(&mut self, request: &Request, message: &Value) {
         let Some(tab) = self.active.map(|index| &self.tabs[index]) else {
             return;
         };
@@ -1191,7 +1190,8 @@ impl App {
                     serde_json::from_value(location).ok()
                 }).collect();
                 if request.operation == Operation::Definition && self.usages.len() == 1 {
-                    self.navigate(self.usages[0].clone());
+                    let first = self.usages[0].clone();
+                    self.navigate(&first);
                 } else {
                     self.dock = Some(Dock::Usages);
                 }
@@ -1218,7 +1218,7 @@ impl App {
         }
     }
 
-    fn navigate(&mut self, location: Location) {
+    fn navigate(&mut self, location: &Location) {
         if let Ok(path) = location.uri.to_file_path() {
             self.open_at(&path, location.range.start);
         }
@@ -1549,7 +1549,7 @@ mod tests {
             .cloned()
             .unwrap_or_else(|| panic!("{}; {:?}", editor.status, editor.usages));
         assert!(editor.dock == Some(Dock::Usages));
-        editor.navigate(location);
+        editor.navigate(&location);
         assert_eq!(
             editor.active.map(|index| &editor.tabs[index].relative),
             Some(&PathBuf::from("Action.php"))

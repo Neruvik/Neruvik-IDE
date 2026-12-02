@@ -437,7 +437,6 @@ pub fn analyze(function: &str, first_line: usize, python: bool) -> Flow {
                     _ => {}
                 }
                 at += 1;
-                continue;
             }
             Token::Ident(name) => {
                 if name == "return" {
@@ -466,7 +465,7 @@ pub fn analyze(function: &str, first_line: usize, python: bool) -> Flow {
                         let callee = if member_access || field {
                             shown.rsplit('.').next().unwrap_or(&shown).to_owned()
                         } else {
-                            shown.clone()
+                            shown
                         };
                         flow.calls.push((callee.clone(), first_line + line));
                         calls.push(Some(callee));

@@ -1,4 +1,7 @@
-use super::*;
+use super::{
+    caption, fs, io, mpsc, pal, workspace, App, BTreeMap, Context, Dock, Duration, Frame, Instant,
+    Path, Receiver, RichText, Sidebar, TryRecvError, Ui,
+};
 use serde::{Deserialize, Serialize};
 use std::process::{Command, Stdio};
 
@@ -118,7 +121,6 @@ pub fn parse_csv(text: &str) -> Vec<Vec<String>> {
                 chars.next();
             }
             (true, '"') => quoted = false,
-            (true, c) => field.push(c),
             (false, '"') => quoted = true,
             (false, ',') => row.push(std::mem::take(&mut field)),
             (false, '\r') => {}
@@ -126,7 +128,7 @@ pub fn parse_csv(text: &str) -> Vec<Vec<String>> {
                 row.push(std::mem::take(&mut field));
                 rows.push(std::mem::take(&mut row));
             }
-            (false, c) => field.push(c),
+            (_, c) => field.push(c),
         }
     }
     if !field.is_empty() || !row.is_empty() {
@@ -170,12 +172,12 @@ pub fn statement_at(text: &str, cursor: usize) -> String {
     for (index, c) in text.chars().enumerate() {
         match (quote, c) {
             (Some(q), c) if c == q => quote = None,
-            (Some(_), _) => {}
             (None, '\'' | '"' | '`') => quote = Some(c),
             (None, ';') => {
                 statements.push((start, index + 1));
                 start = index + 1;
             }
+            // Inside a quote, or an ordinary character.
             _ => {}
         }
     }

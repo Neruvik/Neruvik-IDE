@@ -1,4 +1,7 @@
-use super::*;
+use super::{
+    dataflow, git, json, language, pal, read_text, tools, App, Context, Frame, HashMap, Location,
+    Path, PathBuf, RichText, Ui, Value,
+};
 
 const MAX_DEPTH: usize = 16;
 
@@ -152,8 +155,8 @@ impl Trace {
         }
     }
 
-    pub fn receive(&mut self, pending: Pending, message: &Value) {
-        let Pending::Children(parent) = pending;
+    pub fn receive(&mut self, pending: &Pending, message: &Value) {
+        let &Pending::Children(parent) = pending;
         if let Some(error) = message.get("error") {
             self.error = Some(error["message"].as_str().unwrap_or("Błąd serwera").into());
             self.nodes[parent].children = Some(Vec::new());
@@ -283,10 +286,10 @@ impl App {
         }
         for click in clicks {
             match click {
-                Click::Open(location) => self.navigate(location),
+                Click::Open(location) => self.navigate(&location),
                 Click::Load(index) => self.load_trace(index),
                 Click::Line(path, line) => {
-                    self.open_at(&path, language::Position { line, character: 0 })
+                    self.open_at(&path, language::Position { line, character: 0 });
                 }
                 Click::Refresh => {
                     self.trace.data = None;
@@ -683,6 +686,7 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fs;
 
     fn item(name: &str, uri: &str, line: u32) -> Value {
         let range =
@@ -702,7 +706,7 @@ mod tests {
         let range =
             json!({"start": {"line": 9, "character": 1}, "end": {"line": 9, "character": 4}});
         trace.receive(
-            Pending::Children(0),
+            &Pending::Children(0),
             &json!({"result": [{"from": item("main", "file:///p/main.rs", 2), "fromRanges": [range, range]}]}),
         );
         let child = &trace.nodes[trace.nodes[0].children.as_ref().unwrap()[0]];
@@ -715,7 +719,7 @@ mod tests {
         assert_eq!(trace.nodes.len(), 1);
         assert!(trace.nodes[0].children.is_none());
         trace.receive(
-            Pending::Children(0),
+            &Pending::Children(0),
             &json!({"result": [{"to": item("launch", "file:///p/runs.rs", 30), "fromRanges": [range]}]}),
         );
         let child = &trace.nodes[1];
@@ -778,7 +782,7 @@ mod tests {
         assert!(trace.error.is_some());
         trace.start("gopls".into(), &json!([item("x", "file:///x.go", 0)]));
         trace.receive(
-            Pending::Children(0),
+            &Pending::Children(0),
             &json!({"error": {"message": "unsupported"}}),
         );
         assert_eq!(trace.error.as_deref(), Some("unsupported"));

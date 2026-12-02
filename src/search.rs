@@ -1,4 +1,8 @@
-use super::*;
+use super::{
+    file_badge, fs, language, mpsc, name, pal, read_text, ui, workspace, App, Context, Duration,
+    FontId, Frame, HashMap, Instant, Key, LayoutJob, Path, PathBuf, Receiver, RichText, Stroke,
+    TextFormat, TryRecvError, Ui, MAX_FILE,
+};
 use regex::{Regex, RegexBuilder};
 use std::sync::{
     atomic::{AtomicBool, Ordering},
@@ -177,7 +181,7 @@ pub fn start(
 ) -> Search {
     let (sender, events) = mpsc::channel();
     let cancel = Arc::new(AtomicBool::new(false));
-    let stop = cancel.clone();
+    let stop = Arc::clone(&cancel);
     std::thread::spawn(move || {
         let started = Instant::now();
         let mut total = 0;
@@ -783,8 +787,9 @@ fn hit_row(ui: &mut Ui, hit: &Hit, selected: bool) -> egui::Response {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::io;
 
-    fn run(search: Search) -> (Vec<Hit>, bool) {
+    fn run(search: &Search) -> (Vec<Hit>, bool) {
         let mut hits = Vec::new();
         loop {
             match search.events.recv_timeout(Duration::from_secs(10)).unwrap() {
@@ -860,7 +865,7 @@ mod tests {
             masks("*.php"),
             ctx,
         );
-        let (hits, truncated) = run(search);
+        let (hits, truncated) = run(&search);
         assert!(!truncated);
         let found: Vec<_> = hits.iter().map(|hit| hit.path.clone()).collect();
         assert_eq!(found, ["src/a.php", "src/c.php"].map(PathBuf::from));
@@ -919,7 +924,7 @@ mod tests {
         assert_eq!(editor.search.paths, [PathBuf::from("src/Other.php")]);
         editor.search.open_tabs = true;
         editor.restart_search(&ctx);
-        assert!(editor.search.paths.is_empty());
+        assert!(editor.search.paths.is_empty(), "{:?}", editor.search.paths);
         Ok(())
     }
 
@@ -1025,7 +1030,7 @@ mod tests {
             Vec::new(),
             Context::default(),
         );
-        let (hits, truncated) = run(search);
+        let (hits, truncated) = run(&search);
         assert!(truncated);
         assert_eq!(hits.len(), LIMIT + 1);
         Ok(())
