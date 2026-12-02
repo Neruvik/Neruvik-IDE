@@ -26,8 +26,8 @@ impl App {
                         ((ctx.screen_rect().width() - width) / 2.0 - ui.cursor().left()).max(0.0);
                     drag_area(ui, ctx, gap);
                     if search_box(ui, self.icon_atlas.as_ref(), width) {
-                        self.palette = true;
-                        self.palette_focus = true;
+                        self.palette.open = true;
+                        self.palette.focus = true;
                     }
                     let mut action = None;
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {

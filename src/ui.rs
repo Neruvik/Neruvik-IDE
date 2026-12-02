@@ -8,13 +8,42 @@ mod sidebar;
 pub(crate) mod statusbar;
 mod titlebar;
 
-use super::{pal, preferences, App, Context, Dock, Frame, Key, Operation, Stroke, Workspace};
+use super::{
+    pal, preferences, App, Closing, Context, Dock, Frame, Key, Operation, Stroke, Workspace,
+};
 
 use editor::editor_id;
 
+/// The palette that searches files and actions (⌘/Ctrl+K or P).
+#[derive(Default)]
+pub(crate) struct Palette {
+    pub open: bool,
+    /// Focus the input on the next frame.
+    pub focus: bool,
+    pub query: String,
+    /// The highlighted result.
+    pub index: usize,
+}
+
+/// A small dialog with one text field.
+#[derive(Default)]
+pub(crate) struct LineDialog {
+    pub open: bool,
+    pub text: String,
+}
+
+impl LineDialog {
+    pub fn with_text(text: &str) -> Self {
+        Self {
+            open: false,
+            text: text.to_owned(),
+        }
+    }
+}
+
 impl App {
     pub(super) fn dialogs(&mut self, ctx: &Context) {
-        if self.palette {
+        if self.palette.open {
             let mut visible = true;
             egui::Window::new("Szukaj wszędzie")
                 .open(&mut visible)
@@ -34,9 +63,9 @@ impl App {
                         self.perform_search(item, ctx);
                     }
                 });
-            self.palette &= visible;
+            self.palette.open &= visible;
         }
-        if self.scratch_dialog {
+        if self.scratch.open {
             let mut visible = true;
             egui::Window::new("Nowy scratch")
                 .open(&mut visible)
@@ -44,15 +73,15 @@ impl App {
                 .collapsible(false)
                 .show(ctx, |ui| {
                     ui.label("Nazwa z rozszerzeniem języka");
-                    let input = ui.text_edit_singleline(&mut self.scratch);
+                    let input = ui.text_edit_singleline(&mut self.scratch.text);
                     if ui.button("Utwórz").clicked()
                         || (input.lost_focus() && ui.input(|input| input.key_pressed(Key::Enter)))
                     {
                         if let Some(workspace) = &self.workspace {
-                            match workspace.project.create_scratch(self.scratch.trim()) {
+                            match workspace.project.create_scratch(self.scratch.text.trim()) {
                                 Ok(path) => {
                                     self.open_tab(&path);
-                                    self.scratch_dialog = false;
+                                    self.scratch.open = false;
                                 }
                                 Err(error) => {
                                     self.status = format!("Scratch: {error}");
@@ -61,19 +90,19 @@ impl App {
                         }
                     }
                 });
-            self.scratch_dialog &= visible;
+            self.scratch.open &= visible;
         }
-        if self.confirm_close {
+        if self.closing == Closing::Asking {
             egui::Window::new("Niezapisane zmiany")
                 .collapsible(false)
                 .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
                 .show(ctx, |ui| {
                     ui.label("Otwarte pliki zawierają niezapisane zmiany.");
                     if ui.button("Wróć do edytora").clicked() {
-                        self.confirm_close = false;
+                        self.closing = Closing::No;
                     }
                     if ui.button("Zamknij bez zapisu").clicked() {
-                        self.allow_close = true;
+                        self.closing = Closing::Allowed;
                         ctx.send_viewport_cmd(egui::ViewportCommand::Close);
                     }
                 });
@@ -97,7 +126,7 @@ impl App {
             }
         }
         self.double_shift(ctx);
-        if self.editor_focused(ctx) && !self.completions.is_empty() {
+        if self.editor_focused(ctx) && !self.completion.items.is_empty() {
             self.completion_keys(ctx);
         }
     }
@@ -109,8 +138,8 @@ impl App {
         }
         match key {
             Key::K | Key::P => {
-                self.palette = !self.palette;
-                self.palette_focus = self.palette;
+                self.palette.open = !self.palette.open;
+                self.palette.focus = self.palette.open;
             }
             Key::S if modifiers.shift => self.open_shelves(),
             Key::S => self.save(),
@@ -138,14 +167,14 @@ impl App {
                 if self.search.open {
                     self.search.open = false;
                 } else {
-                    self.palette = false;
+                    self.palette.open = false;
                     let selection = self
                         .selected_text(ctx)
                         .filter(|text| !text.contains('\n') && text.trim().len() > 1);
                     self.open_project_search(ctx, selection);
                 }
             }
-            Key::F => self.find_open = !self.find_open,
+            Key::F => self.find.open = !self.find.open,
             Key::W => self.close_current(),
             Key::Tab => self.cycle_tab(if modifiers.shift { -1 } else { 1 }),
             Key::OpenBracket | Key::OpenCurlyBracket if modifiers.shift => self.cycle_tab(-1),
@@ -160,11 +189,11 @@ impl App {
             Key::F12 if modifiers.shift => self.request(Operation::References, ctx, false),
             Key::F12 => self.request(Operation::Definition, ctx, false),
             Key::Escape => {
-                self.palette = false;
+                self.palette.open = false;
                 self.search.open = false;
-                self.scratch_dialog = false;
-                self.goto_open = false;
-                self.rename_open = false;
+                self.scratch.open = false;
+                self.goto.open = false;
+                self.rename.open = false;
                 self.reset_suggestions();
             }
             _ => {}
@@ -183,20 +212,20 @@ impl App {
 
     /// Arrows move through the completion list; Tab or Enter inserts the selected one.
     fn completion_keys(&mut self, ctx: &Context) {
-        let count = self.completions.len();
+        let count = self.completion.items.len();
         if ctx.input_mut(|input| input.consume_key(egui::Modifiers::NONE, Key::ArrowDown)) {
-            self.completion_index = (self.completion_index + 1) % count;
-            self.completion_scroll_to_selection = true;
+            self.completion.index = (self.completion.index + 1) % count;
+            self.completion.scroll_to_selection = true;
         }
         if ctx.input_mut(|input| input.consume_key(egui::Modifiers::NONE, Key::ArrowUp)) {
-            self.completion_index = (self.completion_index + count - 1) % count;
-            self.completion_scroll_to_selection = true;
+            self.completion.index = (self.completion.index + count - 1) % count;
+            self.completion.scroll_to_selection = true;
         }
         if ctx.input_mut(|input| {
             input.consume_key(egui::Modifiers::NONE, Key::Tab)
                 || input.consume_key(egui::Modifiers::NONE, Key::Enter)
         }) {
-            self.insert_completion(self.completion_index);
+            self.insert_completion(self.completion.index);
         }
     }
 }

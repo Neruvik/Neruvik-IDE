@@ -108,7 +108,7 @@ impl App {
             Some(RailAction::Terminal) => {
                 let terminal = Dock::Process(Stream::Terminal);
                 self.dock = (self.dock != Some(terminal)).then_some(terminal);
-                self.shell_focus = self.dock.is_some();
+                self.shell.focus = self.dock.is_some();
             }
             Some(RailAction::Settings) => self.open_preferences(preferences::Page::Editor),
             None => {}

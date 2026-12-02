@@ -13,6 +13,27 @@ use std::sync::{
 const SCROLLBACK: usize = 5000;
 const FONT: f32 = 12.5;
 
+/// The Terminal tab: an interactive shell, or single commands with history.
+pub struct Shell {
+    pub interactive: bool,
+    pub terminal: Option<Terminal>,
+    /// Why the shell could not start.
+    pub error: Option<String>,
+    /// Focus the shell on the next frame.
+    pub focus: bool,
+}
+
+impl Default for Shell {
+    fn default() -> Self {
+        Self {
+            interactive: true,
+            terminal: None,
+            error: None,
+            focus: false,
+        }
+    }
+}
+
 pub struct Terminal {
     parser: Arc<Mutex<vt100::Parser>>,
     writer: Box<dyn Write + Send>,
@@ -289,10 +310,10 @@ impl App {
             ctx,
         ) {
             Ok(terminal) => {
-                self.shell = Some(terminal);
-                self.shell_error = None;
+                self.shell.terminal = Some(terminal);
+                self.shell.error = None;
             }
-            Err(error) => self.shell_error = Some(format!("{shell}: {error}")),
+            Err(error) => self.shell.error = Some(format!("{shell}: {error}")),
         }
     }
 
@@ -306,19 +327,19 @@ impl App {
         };
         let rows = fit(area.height() - 4.0, row_height, 2);
         let cols = fit(area.width() - 8.0, char_width, 10);
-        if self.shell.is_none() && self.shell_error.is_none() {
+        if self.shell.terminal.is_none() && self.shell.error.is_none() {
             self.start_shell((rows, cols), ctx);
         }
-        if let Some(error) = &self.shell_error {
+        if let Some(error) = &self.shell.error {
             ui.label(RichText::new(error).color(pal().error));
             if ui.button("Spróbuj ponownie").clicked() {
-                self.shell_error = None;
+                self.shell.error = None;
             }
             return;
         }
         let id = egui::Id::new("kern-shell");
         let response = ui.interact(area, id, egui::Sense::click());
-        if response.clicked() || std::mem::take(&mut self.shell_focus) {
+        if response.clicked() || std::mem::take(&mut self.shell.focus) {
             response.request_focus();
         }
         let focused = response.has_focus();
@@ -335,14 +356,14 @@ impl App {
                 );
             });
         }
-        let Some(terminal) = &mut self.shell else {
+        let Some(terminal) = &mut self.shell.terminal else {
             return;
         };
         let alive = terminal.alive();
         if focused {
             let (out, restart) = keyboard_bytes(ui, terminal, alive);
             if restart {
-                self.shell = None;
+                self.shell.terminal = None;
                 self.start_shell((rows, cols), ctx);
                 return;
             }

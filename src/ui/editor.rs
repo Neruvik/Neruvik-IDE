@@ -83,8 +83,8 @@ impl App {
                     .min_size(egui::vec2(160.0, 32.0));
             if ui.add(button).clicked() {
                 if project {
-                    self.palette = true;
-                    self.palette_focus = true;
+                    self.palette.open = true;
+                    self.palette.focus = true;
                 } else {
                     self.pick_project(ctx);
                 }
@@ -101,7 +101,7 @@ impl App {
             tool_close,
         } = actions;
         if search {
-            self.palette = false;
+            self.palette.open = false;
             self.search.kind = search::Kind::Files;
             self.open_project_search(ctx, None);
         }
@@ -237,8 +237,8 @@ impl App {
             self.reset_suggestions();
         }
         if edit.changed {
-            self.last_edit = Instant::now();
-            self.auto_complete = true;
+            self.completion.last_edit = Instant::now();
+            self.completion.auto = true;
             ctx.request_repaint_after(Duration::from_millis(300));
         }
         if let Some(operation) = request {
@@ -388,7 +388,7 @@ impl App {
             }
             None => {}
         }
-        if self.find_open {
+        if self.find.open {
             self.find_bar(ui);
         }
         request
@@ -397,24 +397,24 @@ impl App {
     fn find_bar(&mut self, ui: &mut Ui) {
         Frame::new().inner_margin(8.0).show(ui, |ui| {
             ui.horizontal(|ui| {
-                let input = ui.text_edit_singleline(&mut self.find);
+                let input = ui.text_edit_singleline(&mut self.find.text);
                 if ui.button("Następne").clicked()
                     || (input.lost_focus() && ui.input(|input| input.key_pressed(Key::Enter)))
                 {
                     self.find_next();
                 }
                 if ui.small_button("×").clicked() {
-                    self.find_open = false;
+                    self.find.open = false;
                 }
             });
         });
     }
 
     fn language_popup(&mut self, ctx: &Context, caret: egui::Pos2) {
-        if self.completions.is_empty() && self.hover.is_none() {
+        if self.completion.items.is_empty() && self.hover.is_none() {
             return;
         }
-        if self.completions.is_empty() {
+        if self.completion.items.is_empty() {
             let mut visible = true;
             egui::Window::new("Dokumentacja")
                 .open(&mut visible)
@@ -439,7 +439,7 @@ impl App {
         }
 
         let mut choose = None;
-        let scroll_to_selection = std::mem::take(&mut self.completion_scroll_to_selection);
+        let scroll_to_selection = std::mem::take(&mut self.completion.scroll_to_selection);
         egui::Window::new("Podpowiedzi")
             .id(egui::Id::new("completion-popup"))
             .fixed_pos(caret + egui::vec2(0.0, 4.0))
@@ -468,8 +468,8 @@ impl App {
                     .max_height(262.0)
                     .auto_shrink([false, true])
                     .show(ui, |ui| {
-                        for (index, suggestion) in self.completions.iter().enumerate() {
-                            let selected = index == self.completion_index;
+                        for (index, suggestion) in self.completion.items.iter().enumerate() {
+                            let selected = index == self.completion.index;
                             let response = completion_row(ui, suggestion, selected);
                             if selected && scroll_to_selection {
                                 ui.scroll_to_rect(response.rect, None);
@@ -511,8 +511,8 @@ impl App {
             {
                 self.shift_tap = None;
                 self.search.open = false;
-                self.palette = true;
-                self.palette_focus = true;
+                self.palette.open = true;
+                self.palette.focus = true;
             } else {
                 self.shift_tap = Some(Instant::now());
             }
@@ -1134,7 +1134,7 @@ mod completion_tests {
         app.open_project(project.path(), &ctx);
         app.open_tab(Path::new("main.rs"));
         app.tabs[0].cursor = 2;
-        app.completions = (0..12)
+        app.completion.items = (0..12)
             .map(|index| json!({"label": format!("symbol{index}"), "kind": 3}))
             .collect();
         let editor = editor_id(
@@ -1163,12 +1163,16 @@ mod completion_tests {
                 app.language_popup(ctx, egui::pos2(200.0, 200.0));
             });
             if key == Key::ArrowUp {
-                assert_eq!(app.completion_index, 11);
+                assert_eq!(app.completion.index, 11);
             }
         }
 
         assert_eq!(app.tabs[0].text, "symbol11");
-        assert!(app.completions.is_empty(), "{:?}", app.completions);
+        assert!(
+            app.completion.items.is_empty(),
+            "{:?}",
+            app.completion.items
+        );
         Ok(())
     }
 }

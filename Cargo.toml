@@ -59,6 +59,3 @@ format_push_string = "allow"
 format_collect = "allow"
 # Flags `self` next to `shelf` and similar; rarely a real mix-up.
 similar_names = "allow"
-# Being refactored: long UI functions and the bool fields of App and the search panel.
-too_many_lines = "allow"
-struct_excessive_bools = "allow"
