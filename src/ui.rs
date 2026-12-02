@@ -1814,6 +1814,7 @@ impl App {
                         }
                     });
                 }
+                let line_edit = std::mem::take(&mut self.line_edited);
                 let tab = &mut self.tabs[index];
                 let line_count = tab.text.bytes().filter(|b| *b == b'\n').count() + 1;
                 let syntax =
@@ -1854,7 +1855,7 @@ impl App {
                     ctx.memory_mut(|mem| mem.request_focus(id));
                 }
                 let mut changed = false;
-                let mut indented = false;
+                let mut indented = line_edit;
                 let mut caret = None;
                 let previous_cursor = tab.cursor;
                 let show_map = self.preferences.minimap && ui.available_width() > 425.0;
@@ -2530,18 +2531,56 @@ impl App {
     }
 
     pub(super) fn shortcuts(&mut self, ctx: &Context) {
+        // Before the global keys: ⌘/Ctrl+K would otherwise also take ⌘/Ctrl+Shift+K.
+        if let Some(index) = self.active.filter(|_| self.tool.is_none()) {
+            self.line_edited |= self.line_shortcuts(ctx, index);
+        }
         // The shell owns Ctrl keys and Escape; on macOS the Command shortcuts still work.
         let shell = ctx.memory(|memory| memory.has_focus(egui::Id::new("kern-shell")));
+        // egui ignores extra Shift and Alt when matching, so Shift variants come first.
         for (modifiers, key) in [
             (egui::Modifiers::COMMAND, Key::K),
             (egui::Modifiers::COMMAND, Key::P),
             (egui::Modifiers::COMMAND, Key::J),
             (egui::Modifiers::COMMAND, Key::Comma),
+            (egui::Modifiers::COMMAND | egui::Modifiers::SHIFT, Key::S),
             (egui::Modifiers::COMMAND, Key::S),
             (egui::Modifiers::COMMAND, Key::Enter),
             (egui::Modifiers::COMMAND | egui::Modifiers::SHIFT, Key::F),
-            (egui::Modifiers::COMMAND | egui::Modifiers::SHIFT, Key::S),
             (egui::Modifiers::COMMAND, Key::F),
+            (egui::Modifiers::COMMAND, Key::W),
+            (egui::Modifiers::CTRL | egui::Modifiers::SHIFT, Key::Tab),
+            (egui::Modifiers::CTRL, Key::Tab),
+            (
+                egui::Modifiers::COMMAND | egui::Modifiers::SHIFT,
+                Key::OpenBracket,
+            ),
+            (
+                egui::Modifiers::COMMAND | egui::Modifiers::SHIFT,
+                Key::CloseBracket,
+            ),
+            (
+                egui::Modifiers::COMMAND | egui::Modifiers::SHIFT,
+                Key::OpenCurlyBracket,
+            ),
+            (
+                egui::Modifiers::COMMAND | egui::Modifiers::SHIFT,
+                Key::CloseCurlyBracket,
+            ),
+            (egui::Modifiers::COMMAND, Key::OpenBracket),
+            (egui::Modifiers::COMMAND, Key::CloseBracket),
+            (egui::Modifiers::COMMAND, Key::Num1),
+            (egui::Modifiers::COMMAND, Key::Num2),
+            (egui::Modifiers::COMMAND, Key::Num3),
+            (egui::Modifiers::COMMAND, Key::Num4),
+            (egui::Modifiers::COMMAND, Key::Num5),
+            (egui::Modifiers::COMMAND, Key::Num6),
+            (egui::Modifiers::COMMAND, Key::Num7),
+            (egui::Modifiers::COMMAND, Key::Num8),
+            (egui::Modifiers::COMMAND, Key::Num9),
+            (egui::Modifiers::COMMAND, Key::L),
+            (egui::Modifiers::CTRL, Key::G),
+            (egui::Modifiers::NONE, Key::F2),
             (egui::Modifiers::CTRL, Key::Space),
             (egui::Modifiers::SHIFT, Key::F10),
             (egui::Modifiers::SHIFT, Key::F12),
@@ -2603,6 +2642,23 @@ impl App {
                     }
                 }
                 Key::F => self.find_open = !self.find_open,
+                Key::W => self.close_current(),
+                Key::Tab => self.cycle_tab(if modifiers.shift { -1 } else { 1 }),
+                Key::OpenBracket | Key::OpenCurlyBracket if modifiers.shift => self.cycle_tab(-1),
+                Key::CloseBracket | Key::CloseCurlyBracket if modifiers.shift => self.cycle_tab(1),
+                Key::OpenBracket => self.go_back(true),
+                Key::CloseBracket => self.go_back(false),
+                Key::Num1 => self.tab_number(1),
+                Key::Num2 => self.tab_number(2),
+                Key::Num3 => self.tab_number(3),
+                Key::Num4 => self.tab_number(4),
+                Key::Num5 => self.tab_number(5),
+                Key::Num6 => self.tab_number(6),
+                Key::Num7 => self.tab_number(7),
+                Key::Num8 => self.tab_number(8),
+                Key::Num9 => self.tab_number(9),
+                Key::L | Key::G => self.open_goto(ctx),
+                Key::F2 => self.open_rename(ctx),
                 Key::Space => self.request(Operation::Complete, ctx, false),
                 Key::F10 => self.run_task(ctx),
                 Key::H => self.request(Operation::CallHierarchy, ctx, false),
@@ -2619,6 +2675,8 @@ impl App {
                     self.palette = false;
                     self.search.open = false;
                     self.scratch_dialog = false;
+                    self.goto_open = false;
+                    self.rename_open = false;
                     self.reset_suggestions();
                 }
                 _ => {}
