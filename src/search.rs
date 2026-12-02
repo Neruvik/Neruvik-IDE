@@ -21,6 +21,8 @@ pub struct Hit {
     pub before: String,
     pub found: String,
     pub after: String,
+    /// Characters in the whole match, which may span lines.
+    pub length: usize,
 }
 
 pub enum Event {
@@ -52,6 +54,8 @@ pub fn pattern(query: &str, options: Options) -> Result<Regex, regex::Error> {
     };
     RegexBuilder::new(&body)
         .case_insensitive(!options.case_sensitive)
+        .multi_line(true)
+        .crlf(true)
         .size_limit(1 << 20)
         .build()
 }
@@ -87,33 +91,71 @@ fn glob(pattern: &[u8], text: &[u8]) -> bool {
 }
 
 fn search_text(pattern: &Regex, path: &Path, text: &str, hits: &mut Vec<Hit>, room: usize) {
-    for (line, content) in text.lines().enumerate() {
-        for found in pattern.find_iter(content) {
-            if hits.len() >= room {
-                return;
-            }
-            if found.is_empty() {
-                continue;
-            }
-            let before = &content[..found.start()];
-            let shown: String = before
-                .trim_start()
-                .chars()
-                .rev()
-                .take(PREVIEW / 2)
-                .collect();
-            hits.push(Hit {
-                path: path.to_path_buf(),
-                position: language::Position {
-                    line,
-                    character: before.encode_utf16().count(),
-                },
-                before: shown.chars().rev().collect(),
-                found: found.as_str().chars().take(PREVIEW).collect(),
-                after: content[found.end()..].chars().take(PREVIEW).collect(),
-            });
+    let starts: Vec<usize> = std::iter::once(0)
+        .chain(text.match_indices('\n').map(|(at, _)| at + 1))
+        .collect();
+    for found in pattern.find_iter(text) {
+        if hits.len() >= room {
+            return;
         }
+        if found.is_empty() {
+            continue;
+        }
+        let line = starts.partition_point(|&start| start <= found.start()) - 1;
+        let line_end = text[starts[line]..]
+            .find(['\r', '\n'])
+            .map_or(text.len(), |end| starts[line] + end);
+        let before = &text[starts[line]..found.start()];
+        let shown: String = before
+            .trim_start()
+            .chars()
+            .rev()
+            .take(PREVIEW / 2)
+            .collect();
+        let matched = found.as_str();
+        let first = matched.split(['\r', '\n']).next().unwrap_or_default();
+        let (found_text, after) = if first.len() < matched.len() {
+            (format!("{first}⏎…"), String::new())
+        } else {
+            (
+                first.chars().take(PREVIEW).collect(),
+                text[found.end()..line_end].chars().take(PREVIEW).collect(),
+            )
+        };
+        hits.push(Hit {
+            path: path.to_path_buf(),
+            position: language::Position {
+                line,
+                character: before.encode_utf16().count(),
+            },
+            before: shown.chars().rev().collect(),
+            found: found_text,
+            after,
+            length: matched.replace("\r\n", "\n").chars().count(),
+        });
     }
+}
+
+/// Replace every match; plain queries insert the replacement literally, regex queries expand `$1`.
+pub fn replace_text(
+    pattern: &Regex,
+    text: &str,
+    replacement: &str,
+    regex: bool,
+) -> (String, usize) {
+    let count = pattern
+        .find_iter(text)
+        .filter(|found| !found.is_empty())
+        .count();
+    if count == 0 {
+        return (text.to_owned(), 0);
+    }
+    let replaced = if regex {
+        pattern.replace_all(text, replacement)
+    } else {
+        pattern.replace_all(text, regex::NoExpand(replacement))
+    };
+    (replaced.into_owned(), count)
 }
 
 fn read(path: &Path) -> Option<String> {
@@ -169,12 +211,18 @@ pub fn start(
     Search { events, cancel }
 }
 
+enum Choice {
+    Open(usize),
+    Replace,
+}
+
 #[derive(Default)]
 pub struct Panel {
     pub open: bool,
     pub focus: bool,
     pub files: bool,
     pub query: String,
+    pub replace: Option<String>,
     pub masks: String,
     pub open_tabs: bool,
     pub options: Options,
@@ -328,12 +376,91 @@ impl App {
                 self.open_tab(&path);
             }
         } else if let Some(hit) = self.search.hits.get(index) {
-            let (path, position, length) =
-                (hit.path.clone(), hit.position, hit.found.chars().count());
+            let (path, position, length) = (hit.path.clone(), hit.position, hit.length);
             self.search.open = false;
             self.open_at(&path, position);
             self.jump_end = self.jump.map(|start| start + length);
         }
+    }
+
+    /// Replace every match of the current query in the searched files.
+    /// Unsaved tabs change only in the editor; other files are written to disk.
+    pub(super) fn replace_in_project(&mut self, ctx: &Context) {
+        let Some(workspace) = &self.workspace else {
+            return;
+        };
+        let panel = &self.search;
+        let Some(replacement) = panel.replace.clone() else {
+            return;
+        };
+        if panel.files || panel.query.trim().is_empty() {
+            return;
+        }
+        let Ok(regex) = pattern(&panel.query, panel.options) else {
+            self.search.error = Some("Nieprawidłowe wyrażenie regularne".into());
+            return;
+        };
+        let masks = masks(&panel.masks);
+        let root = workspace.root().to_path_buf();
+        let candidates: Vec<PathBuf> = if panel.open_tabs {
+            self.tabs.iter().map(|tab| tab.relative.clone()).collect()
+        } else {
+            workspace.files.clone()
+        };
+        let (mut total, mut files, mut failed) = (0, 0, Vec::new());
+        for path in candidates.iter().filter(|path| matches_mask(&masks, path)) {
+            if let Some(tab) = self
+                .tabs
+                .iter_mut()
+                .find(|tab| &tab.relative == path && tab.dirty())
+            {
+                let (text, count) =
+                    replace_text(&regex, &tab.text, &replacement, panel.options.regex);
+                if count > 0 {
+                    tab.text = text;
+                    tab.changes += 1;
+                    tab.highlight = None;
+                    total += count;
+                    files += 1;
+                }
+                continue;
+            }
+            let full = root.join(path);
+            let Some(text) = read(&full) else {
+                continue;
+            };
+            let (text, count) = replace_text(&regex, &text, &replacement, panel.options.regex);
+            if count == 0 {
+                continue;
+            }
+            if let Err(error) = workspace::write_atomic(&full, text.as_bytes()) {
+                failed.push(format!("{}: {error}", path.display()));
+                continue;
+            }
+            total += count;
+            files += 1;
+            if let Some(tab) = self.tabs.iter_mut().find(|tab| &tab.relative == path) {
+                if let Ok((text, crlf)) = read_text(&full) {
+                    tab.text.clone_from(&text);
+                    tab.saved = text;
+                    tab.crlf = crlf;
+                    tab.changes += 1;
+                    tab.highlight = None;
+                }
+            }
+        }
+        self.status = if failed.is_empty() {
+            format!("Zamieniono {total} wystąpień w {files} plikach")
+        } else {
+            format!(
+                "Zamieniono {total} wystąpień w {files} plikach; błędy: {}",
+                failed.join(", ")
+            )
+        };
+        self.git.wanted = true;
+        self.make = None;
+        self.http.collection = None;
+        self.restart_search(ctx);
     }
 
     pub(super) fn project_search(&mut self, ctx: &Context) {
@@ -361,12 +488,14 @@ impl App {
         if !self.search.open {
             self.search.running = None;
         }
-        if let Some(index) = chosen {
-            self.open_search_result(index);
+        match chosen {
+            Some(Choice::Open(index)) => self.open_search_result(index),
+            Some(Choice::Replace) => self.replace_in_project(ctx),
+            None => {}
         }
     }
 
-    fn search_body(&mut self, ui: &mut Ui, ctx: &Context) -> Option<usize> {
+    fn search_body(&mut self, ui: &mut Ui, ctx: &Context) -> Option<Choice> {
         let icons = self.icon_atlas.clone();
         let atlas = icons.as_ref();
         let panel = &mut self.search;
@@ -418,6 +547,42 @@ impl App {
             input.request_focus();
         }
         changed |= input.changed();
+        let mut replace_now = false;
+        if !panel.files {
+            if let Some(replacement) = &mut panel.replace {
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new("→").monospace().color(pal().muted));
+                    let field = ui.add(
+                        egui::TextEdit::singleline(replacement)
+                            .hint_text(if panel.options.regex {
+                                "Zamień na ($1 wstawia grupę)"
+                            } else {
+                                "Zamień na"
+                            })
+                            .desired_width(ui.available_width() - 150.0)
+                            .font(FontId::monospace(13.0)),
+                    );
+                    let count = panel.hits.len().min(LIMIT);
+                    let enabled = count > 0 && panel.running.is_none();
+                    let label = match panel.finished {
+                        Some((true, _)) => format!("Zamień wszystko ({count}+)"),
+                        _ => format!("Zamień wszystko ({count})"),
+                    };
+                    if ui
+                        .add_enabled(enabled, egui::Button::new(label))
+                        .on_hover_text(
+                            "Zmienia pliki na dysku; karty z niezapisanymi zmianami zmieniają się tylko w edytorze",
+                        )
+                        .clicked()
+                    {
+                        replace_now = true;
+                    }
+                    if field.lost_focus() && ui.input(|input| input.key_pressed(Key::Enter)) && enabled {
+                        replace_now = true;
+                    }
+                });
+            }
+        }
         ui.add_space(4.0);
         ui.horizontal(|ui| {
             let scope = panel.open_tabs;
@@ -461,6 +626,16 @@ impl App {
                         changed = true;
                     }
                 }
+                if ui
+                    .selectable_label(panel.replace.is_some(), RichText::new("⇄").monospace())
+                    .on_hover_text("Zamień w plikach")
+                    .clicked()
+                {
+                    panel.replace = match panel.replace {
+                        Some(_) => None,
+                        None => Some(String::new()),
+                    };
+                }
             }
         });
         ui.separator();
@@ -475,8 +650,8 @@ impl App {
         let count = panel.count();
         panel.selected = panel.selected.min(count.saturating_sub(1));
         let mut scroll = false;
-        let mut chosen = None;
-        if count > 0 {
+        let mut chosen = replace_now.then_some(Choice::Replace);
+        if count > 0 && !replace_now {
             ui.input_mut(|input| {
                 if input.consume_key(egui::Modifiers::NONE, Key::ArrowDown) {
                     panel.selected = (panel.selected + 1) % count;
@@ -486,7 +661,7 @@ impl App {
                     scroll = true;
                 }
                 if input.key_pressed(Key::Enter) {
-                    chosen = Some(panel.selected);
+                    chosen = Some(Choice::Open(panel.selected));
                 }
             });
         }
@@ -514,7 +689,7 @@ impl App {
                         response.scroll_to_me(Some(egui::Align::Center));
                     }
                     if response.clicked() {
-                        chosen = Some(index);
+                        chosen = Some(Choice::Open(index));
                     }
                 }
             });
@@ -745,6 +920,96 @@ mod tests {
         editor.search.open_tabs = true;
         editor.restart_search(&ctx);
         assert!(editor.search.paths.is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn matches_can_span_lines() {
+        let regex = Options {
+            regex: true,
+            ..Options::default()
+        };
+        let text = "fn a() {\r\n    call();\r\n}\r\nlast\r\n";
+        let mut hits = Vec::new();
+        search_text(
+            &pattern(r"\{\s+call", regex).unwrap(),
+            Path::new("a.rs"),
+            text,
+            &mut hits,
+            10,
+        );
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].position.line, 0);
+        assert_eq!(hits[0].position.character, 7);
+        assert_eq!(hits[0].found, "{⏎…");
+        assert_eq!(hits[0].length, "{\n    call".chars().count());
+        let mut hits = Vec::new();
+        search_text(
+            &pattern(r"^last$", regex).unwrap(),
+            Path::new("a.rs"),
+            text,
+            &mut hits,
+            10,
+        );
+        assert_eq!(hits[0].position.line, 3);
+        assert_eq!(hits[0].after, "");
+    }
+
+    #[test]
+    fn replacement_is_literal_unless_regex() {
+        let plain = pattern("a$1", Options::default()).unwrap();
+        assert_eq!(
+            replace_text(&plain, "xa$1 A$1", "$0", false),
+            ("x$0 $0".to_owned(), 2)
+        );
+        let regex = pattern(
+            r"v(\d+)",
+            Options {
+                regex: true,
+                ..Options::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            replace_text(&regex, "products_v3", "w${1}0", true),
+            ("products_w30".to_owned(), 1)
+        );
+        assert_eq!(replace_text(&regex, "none", "x", true).1, 0);
+    }
+
+    #[test]
+    fn replace_writes_files_and_unsaved_tabs() -> io::Result<()> {
+        let temp = tempfile::tempdir()?;
+        let root = temp.path();
+        fs::write(root.join("a.php"), "old\r\nold\r\n")?;
+        fs::write(root.join("b.php"), "old\n")?;
+        fs::write(root.join("c.txt"), "old\n")?;
+        let ctx = Context::default();
+        let mut editor = App::new(&ctx, None);
+        editor.recent_path = None;
+        editor.open_project(root, &ctx);
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while editor
+            .workspace
+            .as_ref()
+            .is_some_and(|workspace| workspace.indexing.is_some())
+        {
+            assert!(Instant::now() < deadline);
+            editor.poll(&ctx);
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        editor.open_tab(Path::new("b.php"));
+        let tab = editor.active.unwrap();
+        editor.tabs[tab].text = "old old\n".into();
+        editor.search.query = "old".into();
+        editor.search.masks = "*.php".into();
+        editor.search.replace = Some("new".into());
+        editor.replace_in_project(&ctx);
+        assert_eq!(fs::read_to_string(root.join("a.php"))?, "new\r\nnew\r\n");
+        assert_eq!(fs::read_to_string(root.join("b.php"))?, "old\n");
+        assert_eq!(editor.tabs[tab].text, "new new\n");
+        assert_eq!(fs::read_to_string(root.join("c.txt"))?, "old\n");
+        assert_eq!(editor.status, "Zamieniono 4 wystąpień w 2 plikach");
         Ok(())
     }
 
