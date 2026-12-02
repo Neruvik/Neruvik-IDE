@@ -386,7 +386,10 @@ fn activity(ui: &mut Ui, turns: &[AgentTurn]) {
 
 /// One question and the agent's answer, with its steps and any failure.
 fn chat_turn(ui: &mut Ui, turn: &AgentTurn) {
-    let proposal = matches!(turn.purpose, agent::Purpose::Propose(_));
+    let proposal = matches!(
+        turn.purpose,
+        agent::Purpose::Propose(_) | agent::Purpose::Annotate
+    );
     ui.add_space(7.0);
     Frame::new()
         .fill(pal().card)
@@ -406,7 +409,14 @@ fn chat_turn(ui: &mut Ui, turn: &AgentTurn) {
     if proposal {
         // The proposal card below shows the result.
         if turn.result.is_none() {
-            ui.label(RichText::new("Przygotowuje propozycję zmiany…").color(pal().muted));
+            let text = if turn.purpose == agent::Purpose::Annotate {
+                "Opisuje fragmenty zmian…"
+            } else {
+                "Przygotowuje propozycję zmiany…"
+            };
+            ui.label(RichText::new(text).color(pal().muted));
+        } else if turn.purpose == agent::Purpose::Annotate {
+            ui.label(RichText::new("Opisy są w karcie Przegląd zmian.").color(pal().muted));
         }
     } else if !turn.answer.is_empty() {
         ui.add(egui::Label::new(turn.answer.trim()).selectable(true).wrap());

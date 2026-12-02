@@ -1,6 +1,7 @@
 use super::{
-    caption, chrome, fs, history, io, mpsc, name, pal, proposal, read_text, tools, workspace, App,
-    Color32, Context, FontId, Key, Path, PathBuf, Receiver, RichText, Stroke, TryRecvError, Ui,
+    caption, chrome, fs, guard, history, io, mpsc, name, pal, proposal, read_text, tools,
+    workspace, App, Color32, Context, FontId, Key, Path, PathBuf, Receiver, RichText, Stroke,
+    TryRecvError, Ui,
 };
 use std::process::{Command, Stdio};
 
@@ -196,6 +197,12 @@ pub fn snapshot_changes(root: &Path, before: &str, after: &str) -> Result<Vec<Ch
 }
 
 pub fn snapshot_diff(root: &Path, before: &str, after: &str) -> Result<Diff, String> {
+    let text = snapshot_patch(root, before, after)?;
+    Ok(Diff::from_lines(None, "Zmiany agenta", text.lines()))
+}
+
+/// The changes between two snapshots as a patch, paths relative to the project.
+pub fn snapshot_patch(root: &Path, before: &str, after: &str) -> Result<String, String> {
     let mut command = git(root);
     command.args([
         "diff",
@@ -207,9 +214,44 @@ pub fn snapshot_diff(root: &Path, before: &str, after: &str) -> Result<Diff, Str
         after,
         "--",
     ]);
-    let output = run(command, &[])?;
-    let text = String::from_utf8_lossy(&output);
-    Ok(Diff::from_lines(None, "Zmiany agenta", text.lines()))
+    run(command, &[]).map(|out| String::from_utf8_lossy(&out).into_owned())
+}
+
+/// Take a patch back out of the working tree, as `git apply -R` does. Paths in the patch
+/// are relative to the project, which may be a subdirectory of the repository.
+pub fn revert_patch(root: &Path, patch: &str) -> Result<(), String> {
+    use std::io::Write as _;
+    let mut prefix = git(root);
+    prefix.args(["rev-parse", "--show-prefix"]);
+    let prefix = String::from_utf8_lossy(&run(prefix, &[])?)
+        .trim()
+        .to_owned();
+    let mut command = git(root);
+    command.args(["apply", "-R", "--whitespace=nowarn"]);
+    if !prefix.is_empty() {
+        command.arg(format!("--directory={prefix}"));
+    }
+    command
+        .arg("-")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let mut child = command
+        .spawn()
+        .map_err(|error| format!("Nie można uruchomić git: {error}"))?;
+    if let Some(mut stdin) = child.stdin.take() {
+        stdin
+            .write_all(patch.as_bytes())
+            .map_err(|error| error.to_string())?;
+    }
+    let output = child
+        .wait_with_output()
+        .map_err(|error| error.to_string())?;
+    if output.status.success() {
+        Ok(())
+    } else {
+        Err(String::from_utf8_lossy(&output.stderr).trim().to_owned())
+    }
 }
 
 /// Put the listed files back as they were in the `before` snapshot.
@@ -340,6 +382,40 @@ pub fn commit(root: &Path, message: &str) -> Result<(), String> {
     let mut command = git(root);
     command.args(["commit", "-q", "-m", message]);
     run(command, &[]).map(drop)
+}
+
+/// What the next commit would record, as a patch.
+pub fn staged_patch(root: &Path) -> Result<String, String> {
+    let mut command = git(root);
+    command.args([
+        "diff",
+        "--cached",
+        "--no-color",
+        "--no-ext-diff",
+        "--no-textconv",
+    ]);
+    run(command, &[]).map(|out| String::from_utf8_lossy(&out).into_owned())
+}
+
+/// The commits a push would send: those on no remote branch yet, newest 200.
+pub fn outgoing_patch(root: &Path) -> Result<String, String> {
+    if !has_head(root) {
+        return Ok(String::new());
+    }
+    let mut command = git(root);
+    command.args([
+        "log",
+        "--patch",
+        "--format=",
+        "--no-color",
+        "--no-ext-diff",
+        "--no-textconv",
+        "--max-count=200",
+        "HEAD",
+        "--not",
+        "--remotes",
+    ]);
+    run(command, &[]).map(|out| String::from_utf8_lossy(&out).into_owned())
 }
 
 /// Local and remote branch names, without the symbolic `origin/HEAD`.
@@ -553,6 +629,8 @@ pub struct Panel {
     pub wanted: bool,
     focused: bool,
     confirm: Option<Change>,
+    /// A commit or push the guard stopped, and why.
+    guard: Option<(Action, Vec<guard::Finding>)>,
     reload: Vec<PathBuf>,
 }
 
@@ -806,7 +884,76 @@ impl App {
         }
         if let Some(action) = action {
             self.git.error = None;
-            self.run_git(action, ctx);
+            self.guarded_git(action, ctx);
+        }
+    }
+
+    /// Run a git action, but first show what the guard finds in a commit or push.
+    fn guarded_git(&mut self, action: Action, ctx: &Context) {
+        let Some(root) = self.workspace.as_ref().map(|w| w.root().to_path_buf()) else {
+            return;
+        };
+        let patch = match &action {
+            Action::Commit(_) => Some(staged_patch(&root)),
+            Action::Push(_) => Some(outgoing_patch(&root)),
+            _ => None,
+        };
+        if let Some(Ok(patch)) = patch {
+            let findings = guard::scan(&patch);
+            if !findings.is_empty() {
+                self.git.guard = Some((action, findings));
+                return;
+            }
+        }
+        self.run_git(action, ctx);
+    }
+
+    /// The guard's findings in a commit or push, with the choice to go on or stop.
+    pub(super) fn guard_window(&mut self, ctx: &Context) {
+        let Some((action, findings)) = &self.git.guard else {
+            return;
+        };
+        let (title, go) = match action {
+            Action::Push(_) => ("Strażnik: sprawdź przed wypchnięciem", "Wypchnij mimo to"),
+            _ => ("Strażnik: sprawdź przed commitem", "Commituj mimo to"),
+        };
+        let mut decision = None;
+        egui::Window::new(title)
+            .id(egui::Id::new("guard"))
+            .collapsible(false)
+            .default_width(620.0)
+            .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+            .show(ctx, |ui| {
+                ui.label(
+                    "Te zmiany wyglądają na sekrety albo ryzykowne operacje. Sprawdź je, zanim opuszczą ten komputer.",
+                );
+                ui.add_space(6.0);
+                egui::ScrollArea::vertical()
+                    .max_height(320.0)
+                    .show(ui, |ui| guard::list(ui, findings));
+                ui.add_space(4.0);
+                ui.label(
+                    RichText::new("Wiersz z komentarzem kern:allow strażnik pomija.")
+                        .size(11.5)
+                        .color(pal().muted),
+                );
+                ui.horizontal(|ui| {
+                    if ui.button("Anuluj").clicked() {
+                        decision = Some(false);
+                    }
+                    if ui.button(RichText::new(go).color(pal().error)).clicked() {
+                        decision = Some(true);
+                    }
+                });
+            });
+        match decision {
+            Some(true) => {
+                if let Some((action, _)) = self.git.guard.take() {
+                    self.run_git(action, ctx);
+                }
+            }
+            Some(false) => self.git.guard = None,
+            None => {}
         }
     }
 
