@@ -17,6 +17,8 @@ tempfile = "3"
 image = { version = "0.25", default-features = false, features = ["png"] }
 reqwest = { version = "0.12", default-features = false, features = ["blocking", "json", "rustls-tls"] }
 keyring = { version = "3", features = ["apple-native", "windows-native"] }
+portable-pty = "0.9"
+vt100 = "0.16"
 
 [build-dependencies]
 embed-resource = "3.0.12"

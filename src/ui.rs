@@ -397,6 +397,7 @@ impl App {
             Some(RailAction::Terminal) => {
                 let terminal = Dock::Process(Stream::Terminal);
                 self.dock = (self.dock != Some(terminal)).then_some(terminal);
+                self.shell_focus = self.dock.is_some();
             }
             Some(RailAction::Settings) => self.open_preferences(preferences::Page::Editor),
             None => {}
@@ -1368,7 +1369,32 @@ impl App {
                 });
                 chrome::bottom_border(ui,header.response.rect,pal().line);
                 Frame::new().inner_margin(egui::Margin::symmetric(12,6)).show(ui, |ui| {
-                    if self.dock == Some(Dock::Process(Stream::Terminal)) { self.terminal_input(ui,ctx); }
+                    if self.dock == Some(Dock::Process(Stream::Terminal)) {
+                        ui.horizontal(|ui| {
+                            if ui.selectable_label(self.shell_mode, "Powłoka").on_hover_text("Interaktywna powłoka w pseudoterminalu").clicked() {
+                                self.shell_mode = true;
+                                self.shell_focus = true;
+                            }
+                            if ui.selectable_label(!self.shell_mode, "Polecenia").on_hover_text("Pojedyncze polecenia z historią (sh -c)").clicked() {
+                                self.shell_mode = false;
+                            }
+                            if let Some(shell) = self.shell.as_ref().filter(|_| self.shell_mode) {
+                                if ui.small_button("Kopiuj ekran").on_hover_text("Ctrl+C w powłoce przerywa polecenie").clicked() {
+                                    ui.ctx().copy_text(shell.contents());
+                                }
+                            }
+                            if self.shell_mode && self.shell.is_some() && ui.small_button("Nowa powłoka").clicked() {
+                                self.shell = None;
+                                self.shell_error = None;
+                                self.shell_focus = true;
+                            }
+                        });
+                        if self.shell_mode {
+                            self.shell_view(ui, ctx);
+                            return;
+                        }
+                        self.terminal_input(ui,ctx);
+                    }
                     if self.dock == Some(Dock::Process(Stream::Output)) { self.fix_bar(ui,ctx); }
                     if self.dock == Some(Dock::Problems) && self.problem_counts().0 > 0 && ui.add_enabled(self.agent_job.is_none(), egui::Button::new("Napraw błędy z agentem")).on_hover_text("Agent poprawia kod na podstawie błędów z serwerów językowych").clicked() { self.fix_problems(ctx); }
                     if self.dock == Some(Dock::Git) { self.history_view(ui,ctx); return; }
@@ -2468,6 +2494,8 @@ impl App {
     }
 
     pub(super) fn shortcuts(&mut self, ctx: &Context) {
+        // The shell owns Ctrl keys and Escape; on macOS the Command shortcuts still work.
+        let shell = ctx.memory(|memory| memory.has_focus(egui::Id::new("kern-shell")));
         for (modifiers, key) in [
             (egui::Modifiers::COMMAND, Key::K),
             (egui::Modifiers::COMMAND, Key::P),
@@ -2485,6 +2513,10 @@ impl App {
             (egui::Modifiers::NONE, Key::F12),
             (egui::Modifiers::NONE, Key::Escape),
         ] {
+            let mac_command = cfg!(target_os = "macos") && modifiers.command;
+            if shell && !mac_command && key != Key::F10 {
+                continue;
+            }
             if !ctx.input_mut(|input| input.consume_key(modifiers, key)) {
                 continue;
             }
