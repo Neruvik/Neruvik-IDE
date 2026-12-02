@@ -132,9 +132,28 @@ pub fn layout(commits: Vec<Commit>) -> Vec<Row> {
     rows
 }
 
-pub fn load(root: &Path) -> Result<Vec<Row>, String> {
-    let output = git::log(root, LIMIT)?;
-    Ok(layout(parse(&output)))
+pub fn load(
+    root: &Path,
+    limit: usize,
+    branch: Option<&str>,
+) -> Result<(Vec<Row>, Vec<String>), String> {
+    let branches = git::branches(root)?;
+    let branch = branch.filter(|name| branches.iter().any(|known| known == name));
+    let output = git::log(root, limit, branch)?;
+    Ok((layout(parse(&output)), branches))
+}
+
+/// Whether a commit matches the graph search: hash prefix, subject, author or reference.
+pub fn matches(commit: &Commit, query: &str) -> bool {
+    let query = query.trim().to_lowercase();
+    query.is_empty()
+        || commit.hash.starts_with(&query)
+        || commit.subject.to_lowercase().contains(&query)
+        || commit.author.to_lowercase().contains(&query)
+        || commit
+            .refs
+            .iter()
+            .any(|name| name.to_lowercase().contains(&query))
 }
 
 pub fn ago(time: i64, now: i64) -> String {
@@ -182,23 +201,28 @@ fn color(lane: usize) -> Color32 {
     COLORS[lane % COLORS.len()]
 }
 
-fn paint_graph(ui: &Ui, rect: egui::Rect, row: &Row) {
+fn paint_graph(ui: &Ui, rect: egui::Rect, row: &Row, lines: bool) {
     let painter = ui.painter_at(rect.expand2(egui::vec2(0.0, 1.0)));
     let middle = rect.center().y;
+    let (top, bottom): (&[_], &[_]) = if lines {
+        (&row.top, &row.bottom)
+    } else {
+        (&[], &[])
+    };
     let segment = |from: (f32, f32), to: (f32, f32), lane: usize| {
         painter.line_segment(
             [egui::pos2(from.0, from.1), egui::pos2(to.0, to.1)],
             Stroke::new(1.6_f32, color(lane)),
         );
     };
-    for &(from, to) in &row.top {
+    for &(from, to) in top {
         segment(
             (lane_x(rect, from), rect.top()),
             (lane_x(rect, to), middle),
             from,
         );
     }
-    for &(from, to) in &row.bottom {
+    for &(from, to) in bottom {
         segment(
             (lane_x(rect, from), middle),
             (lane_x(rect, to), rect.bottom()),
@@ -238,15 +262,36 @@ impl App {
             .filter(|_| self.tools.contains(&tools::Tool::Commit))
             .map(|view| view.hash.clone());
         let mut refresh = false;
+        let mut older = false;
         ui.horizontal(|ui| {
+            let branch = self.git.history_branch.clone();
+            egui::ComboBox::from_id_salt("history-branch")
+                .width(170.0)
+                .selected_text(branch.as_deref().unwrap_or("Wszystkie gałęzie"))
+                .show_ui(ui, |ui| {
+                    ui.selectable_value(&mut self.git.history_branch, None, "Wszystkie gałęzie");
+                    for name in &self.git.branches {
+                        ui.selectable_value(&mut self.git.history_branch, Some(name.clone()), name);
+                    }
+                });
+            if branch != self.git.history_branch {
+                self.git.history_limit = LIMIT;
+                refresh = true;
+            }
+            ui.add(
+                egui::TextEdit::singleline(&mut self.git.history_search)
+                    .hint_text("Szukaj: opis, autor, hash")
+                    .desired_width(200.0),
+            );
             let count = self.git.history.len();
-            let summary = if count >= LIMIT {
-                format!("Ostatnie {LIMIT} commitów, wszystkie gałęzie")
+            let limit = self.git.history_limit.max(LIMIT);
+            let summary = if count >= limit {
+                format!("Ostatnie {count} commitów")
             } else {
-                format!("Commity: {count}, wszystkie gałęzie")
+                format!("Commity: {count}")
             };
             ui.label(RichText::new(summary).color(pal().muted).size(12.0));
-            refresh = ui
+            refresh |= ui
                 .add_enabled(!self.git.busy(), egui::Button::new("Odśwież"))
                 .clicked();
             if self.git.busy() {
@@ -265,7 +310,22 @@ impl App {
             );
             return;
         }
-        let rows = &self.git.history;
+        let searching = !self.git.history_search.trim().is_empty();
+        let rows: Vec<&Row> = self
+            .git
+            .history
+            .iter()
+            .filter(|row| matches(&row.commit, &self.git.history_search))
+            .collect();
+        let more = self.git.history.len() >= self.git.history_limit.max(LIMIT);
+        if rows.is_empty() && searching && self.git.loaded {
+            ui.label(RichText::new("Brak pasujących commitów.").color(pal().muted));
+            if more && ui.button("Wczytaj starsze commity").clicked() {
+                self.git.history_limit = self.git.history_limit.max(LIMIT) + LIMIT;
+                self.git.wanted = true;
+            }
+            return;
+        }
         if rows.is_empty() {
             let message = if self.git.loaded {
                 "Brak commitów."
@@ -287,9 +347,23 @@ impl App {
         egui::ScrollArea::vertical()
             .id_salt("git-history")
             .auto_shrink([false, false])
-            .show_rows(ui, ROW, rows.len(), |ui, range| {
+            .show_rows(ui, ROW, rows.len() + usize::from(more), |ui, range| {
                 ui.spacing_mut().item_spacing.y = 0.0;
-                for row in &rows[range] {
+                for index in range {
+                    let Some(row) = rows.get(index) else {
+                        ui.allocate_ui(egui::vec2(ui.available_width(), ROW), |ui| {
+                            ui.horizontal_centered(|ui| {
+                                ui.add_space(graph + 6.0);
+                                older = ui
+                                    .add_enabled(
+                                        !self.git.busy(),
+                                        egui::Button::new("Wczytaj starsze commity"),
+                                    )
+                                    .clicked();
+                            });
+                        });
+                        continue;
+                    };
                     let (rect, response) = ui.allocate_exact_size(
                         egui::vec2(ui.available_width(), ROW),
                         egui::Sense::click(),
@@ -305,7 +379,7 @@ impl App {
                     } else if response.hovered() {
                         ui.painter().rect_filled(rect, 4.0, pal().card);
                     }
-                    paint_graph(ui, rect, row);
+                    paint_graph(ui, rect, row, !searching);
                     let painter = ui.painter_at(rect);
                     let y = rect.center().y;
                     let baseline = y + 4.5;
@@ -365,6 +439,10 @@ impl App {
                     }
                 }
             });
+        if older {
+            self.git.history_limit = self.git.history_limit.max(LIMIT) + LIMIT;
+            self.git.wanted = true;
+        }
         if let Some(hash) = open {
             self.show_commit(&hash, ctx);
         }
@@ -438,6 +516,20 @@ mod tests {
         assert_eq!(rows[3].top, [(0, 0), (1, 0)]);
         assert!(rows[3].bottom.is_empty());
         assert_eq!(rows.iter().map(|row| row.width).max(), Some(2));
+    }
+
+    #[test]
+    fn search_matches_subject_author_hash_and_refs() {
+        let mut found = commit("abc123", &[]);
+        found.subject = "Fix search".into();
+        found.author = "Ada".into();
+        found.refs = vec!["tag: v1.0".into()];
+        assert!(matches(&found, ""));
+        assert!(matches(&found, "SEARCH"));
+        assert!(matches(&found, "ada"));
+        assert!(matches(&found, "abc1"));
+        assert!(matches(&found, "v1.0"));
+        assert!(!matches(&found, "bc1"));
     }
 
     #[test]
