@@ -1,6 +1,6 @@
 use crate::chrome::{paint_clipped, paint_icon, whole};
 use crate::{
-    byte_at, chrome, file_badge, language, name, pal, preferences, tools, App, CCursor,
+    byte_at, chrome, file_badge, language, name, pal, preferences, search, tools, App, CCursor,
     CCursorRange, Color32, Context, Document, Duration, FontId, Frame, HighlightLines, Instant,
     Key, LayoutJob, LinesWithEndings, Operation, Path, RichText, Stroke, SyntaxSet, TextFormat, Ui,
     Value, Workspace,
@@ -102,7 +102,7 @@ impl App {
         } = actions;
         if search {
             self.palette = false;
-            self.search.files = true;
+            self.search.kind = search::Kind::Files;
             self.open_project_search(ctx, None);
         }
         if let Some(tool) = tool_select {

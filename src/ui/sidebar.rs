@@ -1,7 +1,7 @@
 use crate::chrome::{paint_clipped, paint_icon, paint_small_icon, TreeStyle};
 use crate::{
-    caption, chrome, fs, name, pal, preferences, runs, workspace, App, BTreeMap, Context, FontId,
-    Frame, Key, Path, PathBuf, RichText, Sidebar, Stroke, Ui,
+    caption, chrome, fs, name, pal, preferences, runs, search, workspace, App, BTreeMap, Context,
+    FontId, Frame, Key, Path, PathBuf, RichText, Sidebar, Stroke, Ui,
 };
 
 impl App {
@@ -29,7 +29,7 @@ impl App {
             });
         });
         if search {
-            self.search.files = false;
+            self.search.kind = search::Kind::Code;
             self.open_project_search(ui.ctx(), None);
         }
     }
