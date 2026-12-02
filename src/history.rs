@@ -1,4 +1,4 @@
-use super::{git, pal, tools, App, Color32, Context, FontId, Path, RichText, Stroke, Ui};
+use super::{chrome, git, pal, tools, App, Color32, Context, FontId, Path, RichText, Stroke, Ui};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 pub const LIMIT: usize = 300;
@@ -263,24 +263,46 @@ impl App {
         let mut refresh = false;
         ui.horizontal(|ui| {
             let branch = self.git.history_branch.clone();
-            egui::ComboBox::from_id_salt("history-branch")
-                .width(170.0)
-                .selected_text(branch.as_deref().unwrap_or("Wszystkie gałęzie"))
-                .show_ui(ui, |ui| {
-                    ui.selectable_value(&mut self.git.history_branch, None, "Wszystkie gałęzie");
-                    for name in &self.git.branches {
-                        ui.selectable_value(&mut self.git.history_branch, Some(name.clone()), name);
+            let mut picked = None;
+            chrome::picker(
+                ui,
+                "history-branch",
+                190.0,
+                branch.as_deref().unwrap_or("Wszystkie gałęzie"),
+                None,
+                |ui| {
+                    if ui
+                        .selectable_label(branch.is_none(), "Wszystkie gałęzie")
+                        .clicked()
+                    {
+                        picked = Some(None);
                     }
-                });
-            if branch != self.git.history_branch {
+                    ui.separator();
+                    for name in &self.git.branches {
+                        if ui
+                            .selectable_label(branch.as_ref() == Some(name), name)
+                            .clicked()
+                        {
+                            picked = Some(Some(name.clone()));
+                        }
+                    }
+                },
+            )
+            .on_hover_text("Gałąź pokazana w grafie");
+            if let Some(choice) = picked.filter(|choice| *choice != branch) {
+                self.git.history_branch = choice;
                 self.git.history_limit = LIMIT;
                 refresh = true;
             }
-            ui.add(
-                egui::TextEdit::singleline(&mut self.git.history_search)
-                    .hint_text("Szukaj: opis, autor, hash")
-                    .desired_width(200.0),
+            ui.add_space(4.0);
+            chrome::search_field(
+                ui,
+                self.icon_atlas.as_ref(),
+                &mut self.git.history_search,
+                "Szukaj: opis, autor, hash",
+                230.0,
             );
+            ui.add_space(4.0);
             let count = self.git.history.len();
             let limit = self.git.history_limit.max(LIMIT);
             let summary = if count >= limit {
