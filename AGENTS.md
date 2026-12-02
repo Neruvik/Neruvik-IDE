@@ -4,3 +4,5 @@
 - Keep project data inside `.kern`; never commit credentials or runtime data.
 - Implement real behavior, report unsupported features explicitly, and test changes.
 - Run `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, and `cargo test`.
+- Write Rust by `.claude/skills/rust-best-practices` (BeautifulRust); review with `.claude/skills/rust-review`. Lints live in `Cargo.toml` `[lints]` and `clippy.toml`: fix a warning rather than silence it, and use `#[expect(lint, reason = "...")]` on the narrowest item when it is genuinely wrong.
+- Keep functions under 120 lines (clippy enforces it): split egui panels into methods that draw one part and return what was clicked, and handle the click after drawing.
