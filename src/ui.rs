@@ -87,175 +87,176 @@ impl App {
         }
         // The shell owns Ctrl keys and Escape; on macOS the Command shortcuts still work.
         let shell = ctx.memory(|memory| memory.has_focus(egui::Id::new("kern-shell")));
-        // egui ignores extra Shift and Alt when matching, so Shift variants come first.
-        for (modifiers, key) in [
-            (egui::Modifiers::COMMAND, Key::K),
-            (egui::Modifiers::COMMAND, Key::P),
-            (egui::Modifiers::COMMAND, Key::J),
-            (egui::Modifiers::COMMAND, Key::Comma),
-            (egui::Modifiers::COMMAND | egui::Modifiers::SHIFT, Key::S),
-            (egui::Modifiers::COMMAND, Key::S),
-            (egui::Modifiers::COMMAND, Key::Enter),
-            (egui::Modifiers::COMMAND | egui::Modifiers::SHIFT, Key::F),
-            (egui::Modifiers::COMMAND, Key::F),
-            (egui::Modifiers::COMMAND, Key::W),
-            (egui::Modifiers::CTRL | egui::Modifiers::SHIFT, Key::Tab),
-            (egui::Modifiers::CTRL, Key::Tab),
-            (
-                egui::Modifiers::COMMAND | egui::Modifiers::SHIFT,
-                Key::OpenBracket,
-            ),
-            (
-                egui::Modifiers::COMMAND | egui::Modifiers::SHIFT,
-                Key::CloseBracket,
-            ),
-            (
-                egui::Modifiers::COMMAND | egui::Modifiers::SHIFT,
-                Key::OpenCurlyBracket,
-            ),
-            (
-                egui::Modifiers::COMMAND | egui::Modifiers::SHIFT,
-                Key::CloseCurlyBracket,
-            ),
-            (egui::Modifiers::COMMAND, Key::OpenBracket),
-            (egui::Modifiers::COMMAND, Key::CloseBracket),
-            (egui::Modifiers::COMMAND, Key::Num1),
-            (egui::Modifiers::COMMAND, Key::Num2),
-            (egui::Modifiers::COMMAND, Key::Num3),
-            (egui::Modifiers::COMMAND, Key::Num4),
-            (egui::Modifiers::COMMAND, Key::Num5),
-            (egui::Modifiers::COMMAND, Key::Num6),
-            (egui::Modifiers::COMMAND, Key::Num7),
-            (egui::Modifiers::COMMAND, Key::Num8),
-            (egui::Modifiers::COMMAND, Key::Num9),
-            (egui::Modifiers::COMMAND, Key::L),
-            (egui::Modifiers::CTRL, Key::G),
-            (egui::Modifiers::NONE, Key::F2),
-            (egui::Modifiers::CTRL, Key::Space),
-            (egui::Modifiers::SHIFT, Key::F10),
-            (egui::Modifiers::SHIFT, Key::F12),
-            (egui::Modifiers::CTRL | egui::Modifiers::ALT, Key::H),
-            (egui::Modifiers::NONE, Key::F12),
-            (egui::Modifiers::NONE, Key::Escape),
-        ] {
+        for (modifiers, key) in shortcut_keys() {
             let mac_command = cfg!(target_os = "macos") && modifiers.command;
             if shell && !mac_command && key != Key::F10 {
                 continue;
             }
-            if !ctx.input_mut(|input| input.consume_key(modifiers, key)) {
-                continue;
-            }
-            match key {
-                Key::K | Key::P => {
-                    self.palette = !self.palette;
-                    self.palette_focus = self.palette;
-                }
-                Key::S if modifiers.shift => self.open_shelves(),
-                Key::S => self.save(),
-                Key::Comma => self.open_preferences(preferences::Page::Editor),
-                Key::J => {
-                    self.dock = match self.dock {
-                        Some(_) => None,
-                        None => Some(self.last_dock),
-                    };
-                    self.git.wanted |= self.dock == Some(Dock::Git);
-                }
-                Key::Enter
-                    if ctx.memory(|memory| memory.has_focus(egui::Id::new("agent-prompt"))) =>
-                {
-                    if !self.prompt.trim().is_empty() && self.agent_job.is_none() {
-                        self.send_agent(ctx);
-                    }
-                }
-                Key::Enter => {
-                    if self.active.is_some_and(|index| {
-                        let id = editor_id(
-                            self.workspace.as_ref().map(Workspace::root),
-                            &self.tabs[index].relative,
-                        );
-                        ctx.memory(|memory| memory.has_focus(id))
-                    }) {
-                        self.execute_elastic_tab(ctx);
-                        self.execute_http_tab(ctx);
-                        self.execute_sql_tab(ctx);
-                    }
-                }
-                Key::F if modifiers.shift => {
-                    if self.search.open {
-                        self.search.open = false;
-                    } else {
-                        self.palette = false;
-                        let selection = self
-                            .selected_text(ctx)
-                            .filter(|text| !text.contains('\n') && text.trim().len() > 1);
-                        self.open_project_search(ctx, selection);
-                    }
-                }
-                Key::F => self.find_open = !self.find_open,
-                Key::W => self.close_current(),
-                Key::Tab => self.cycle_tab(if modifiers.shift { -1 } else { 1 }),
-                Key::OpenBracket | Key::OpenCurlyBracket if modifiers.shift => self.cycle_tab(-1),
-                Key::CloseBracket | Key::CloseCurlyBracket if modifiers.shift => self.cycle_tab(1),
-                Key::OpenBracket => self.go_back(true),
-                Key::CloseBracket => self.go_back(false),
-                Key::Num1 => self.tab_number(1),
-                Key::Num2 => self.tab_number(2),
-                Key::Num3 => self.tab_number(3),
-                Key::Num4 => self.tab_number(4),
-                Key::Num5 => self.tab_number(5),
-                Key::Num6 => self.tab_number(6),
-                Key::Num7 => self.tab_number(7),
-                Key::Num8 => self.tab_number(8),
-                Key::Num9 => self.tab_number(9),
-                Key::L | Key::G => self.open_goto(ctx),
-                Key::F2 => self.open_rename(ctx),
-                Key::Space => self.request(Operation::Complete, ctx, false),
-                Key::F10 => self.run_task(ctx),
-                Key::H => self.request(Operation::CallHierarchy, ctx, false),
-                Key::F12 => self.request(
-                    if modifiers.shift {
-                        Operation::References
-                    } else {
-                        Operation::Definition
-                    },
-                    ctx,
-                    false,
-                ),
-                Key::Escape => {
-                    self.palette = false;
-                    self.search.open = false;
-                    self.scratch_dialog = false;
-                    self.goto_open = false;
-                    self.rename_open = false;
-                    self.reset_suggestions();
-                }
-                _ => {}
+            if ctx.input_mut(|input| input.consume_key(modifiers, key)) {
+                self.shortcut(modifiers, key, ctx);
             }
         }
         self.double_shift(ctx);
-        let editor_focused = self.active.is_some_and(|index| {
+        if self.editor_focused(ctx) && !self.completions.is_empty() {
+            self.completion_keys(ctx);
+        }
+    }
+
+    fn shortcut(&mut self, modifiers: egui::Modifiers, key: Key, ctx: &Context) {
+        if let Some(number) = digit(key) {
+            self.tab_number(number);
+            return;
+        }
+        match key {
+            Key::K | Key::P => {
+                self.palette = !self.palette;
+                self.palette_focus = self.palette;
+            }
+            Key::S if modifiers.shift => self.open_shelves(),
+            Key::S => self.save(),
+            Key::Comma => self.open_preferences(preferences::Page::Editor),
+            Key::J => {
+                self.dock = match self.dock {
+                    Some(_) => None,
+                    None => Some(self.last_dock),
+                };
+                self.git.wanted |= self.dock == Some(Dock::Git);
+            }
+            Key::Enter if ctx.memory(|memory| memory.has_focus(egui::Id::new("agent-prompt"))) => {
+                if !self.prompt.trim().is_empty() && self.agent_job.is_none() {
+                    self.send_agent(ctx);
+                }
+            }
+            Key::Enter => {
+                if self.editor_focused(ctx) {
+                    self.execute_elastic_tab(ctx);
+                    self.execute_http_tab(ctx);
+                    self.execute_sql_tab(ctx);
+                }
+            }
+            Key::F if modifiers.shift => {
+                if self.search.open {
+                    self.search.open = false;
+                } else {
+                    self.palette = false;
+                    let selection = self
+                        .selected_text(ctx)
+                        .filter(|text| !text.contains('\n') && text.trim().len() > 1);
+                    self.open_project_search(ctx, selection);
+                }
+            }
+            Key::F => self.find_open = !self.find_open,
+            Key::W => self.close_current(),
+            Key::Tab => self.cycle_tab(if modifiers.shift { -1 } else { 1 }),
+            Key::OpenBracket | Key::OpenCurlyBracket if modifiers.shift => self.cycle_tab(-1),
+            Key::CloseBracket | Key::CloseCurlyBracket if modifiers.shift => self.cycle_tab(1),
+            Key::OpenBracket => self.go_back(true),
+            Key::CloseBracket => self.go_back(false),
+            Key::L | Key::G => self.open_goto(ctx),
+            Key::F2 => self.open_rename(ctx),
+            Key::Space => self.request(Operation::Complete, ctx, false),
+            Key::F10 => self.run_task(ctx),
+            Key::H => self.request(Operation::CallHierarchy, ctx, false),
+            Key::F12 if modifiers.shift => self.request(Operation::References, ctx, false),
+            Key::F12 => self.request(Operation::Definition, ctx, false),
+            Key::Escape => {
+                self.palette = false;
+                self.search.open = false;
+                self.scratch_dialog = false;
+                self.goto_open = false;
+                self.rename_open = false;
+                self.reset_suggestions();
+            }
+            _ => {}
+        }
+    }
+
+    fn editor_focused(&self, ctx: &Context) -> bool {
+        self.active.is_some_and(|index| {
             let id = editor_id(
                 self.workspace.as_ref().map(Workspace::root),
                 &self.tabs[index].relative,
             );
             ctx.memory(|memory| memory.has_focus(id))
-        });
-        if editor_focused && !self.completions.is_empty() {
-            if ctx.input_mut(|input| input.consume_key(egui::Modifiers::NONE, Key::ArrowDown)) {
-                self.completion_index = (self.completion_index + 1) % self.completions.len();
-                self.completion_scroll_to_selection = true;
-            }
-            if ctx.input_mut(|input| input.consume_key(egui::Modifiers::NONE, Key::ArrowUp)) {
-                self.completion_index =
-                    (self.completion_index + self.completions.len() - 1) % self.completions.len();
-                self.completion_scroll_to_selection = true;
-            }
-            if ctx.input_mut(|input| {
-                input.consume_key(egui::Modifiers::NONE, Key::Tab)
-                    || input.consume_key(egui::Modifiers::NONE, Key::Enter)
-            }) {
-                self.insert_completion(self.completion_index);
-            }
+        })
+    }
+
+    /// Arrows move through the completion list; Tab or Enter inserts the selected one.
+    fn completion_keys(&mut self, ctx: &Context) {
+        let count = self.completions.len();
+        if ctx.input_mut(|input| input.consume_key(egui::Modifiers::NONE, Key::ArrowDown)) {
+            self.completion_index = (self.completion_index + 1) % count;
+            self.completion_scroll_to_selection = true;
+        }
+        if ctx.input_mut(|input| input.consume_key(egui::Modifiers::NONE, Key::ArrowUp)) {
+            self.completion_index = (self.completion_index + count - 1) % count;
+            self.completion_scroll_to_selection = true;
+        }
+        if ctx.input_mut(|input| {
+            input.consume_key(egui::Modifiers::NONE, Key::Tab)
+                || input.consume_key(egui::Modifiers::NONE, Key::Enter)
+        }) {
+            self.insert_completion(self.completion_index);
         }
     }
+}
+
+/// Every global shortcut, in matching order. egui ignores extra Shift and Alt when
+/// matching, so the Shift variants come first.
+fn shortcut_keys() -> Vec<(egui::Modifiers, Key)> {
+    use egui::Modifiers as M;
+    let command_shift = M::COMMAND | M::SHIFT;
+    let mut keys = vec![
+        (M::COMMAND, Key::K),
+        (M::COMMAND, Key::P),
+        (M::COMMAND, Key::J),
+        (M::COMMAND, Key::Comma),
+        (command_shift, Key::S),
+        (M::COMMAND, Key::S),
+        (M::COMMAND, Key::Enter),
+        (command_shift, Key::F),
+        (M::COMMAND, Key::F),
+        (M::COMMAND, Key::W),
+        (M::CTRL | M::SHIFT, Key::Tab),
+        (M::CTRL, Key::Tab),
+        (command_shift, Key::OpenBracket),
+        (command_shift, Key::CloseBracket),
+        (command_shift, Key::OpenCurlyBracket),
+        (command_shift, Key::CloseCurlyBracket),
+        (M::COMMAND, Key::OpenBracket),
+        (M::COMMAND, Key::CloseBracket),
+    ];
+    keys.extend(DIGITS.iter().map(|&key| (M::COMMAND, key)));
+    keys.extend([
+        (M::COMMAND, Key::L),
+        (M::CTRL, Key::G),
+        (M::NONE, Key::F2),
+        (M::CTRL, Key::Space),
+        (M::SHIFT, Key::F10),
+        (M::SHIFT, Key::F12),
+        (M::CTRL | M::ALT, Key::H),
+        (M::NONE, Key::F12),
+        (M::NONE, Key::Escape),
+    ]);
+    keys
+}
+
+/// The number keys that pick a tab, 1 to 9.
+const DIGITS: [Key; 9] = [
+    Key::Num1,
+    Key::Num2,
+    Key::Num3,
+    Key::Num4,
+    Key::Num5,
+    Key::Num6,
+    Key::Num7,
+    Key::Num8,
+    Key::Num9,
+];
+
+fn digit(key: Key) -> Option<usize> {
+    DIGITS
+        .iter()
+        .position(|&digit| digit == key)
+        .map(|index| index + 1)
 }
