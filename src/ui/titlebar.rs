@@ -1,6 +1,7 @@
 use crate::chrome::paint_icon;
 use crate::{
     caption, chrome, name, pal, panel, welcome, App, Color32, Context, FontId, RichText, Stroke,
+    Ui, Workspace,
 };
 
 impl App {
@@ -19,196 +20,112 @@ impl App {
                     ui.label(RichText::new("Kern").strong().size(17.0));
                     ui.label(RichText::new("IDE").size(11.0).color(pal().muted));
                     ui.separator();
-                    ui.menu_button(
-                        self.workspace
-                            .as_ref()
-                            .map_or_else(|| "Projekt".into(), |w| name(w.root())),
-                        |ui| {
-                            if ui.button("Otwórz katalog…").clicked() {
-                                ui.close_menu();
-                                self.pick_project(ctx);
-                            }
-                            if ui.button("Zamknij projekt").clicked() {
-                                ui.close_menu();
-                                self.close_project();
-                            }
-                            if !self.recent.is_empty() {
-                                ui.separator();
-                                caption(ui, "OSTATNIE PROJEKTY");
-                            }
-                            for path in self.recent.clone() {
-                                if ui.button(welcome::display_path(&path)).clicked() {
-                                    ui.close_menu();
-                                    self.open_project(&path, ctx);
-                                }
-                            }
-                        },
-                    );
+                    self.project_menu(ui, ctx);
                     let width = 358.0_f32.min((ctx.screen_rect().width() * 0.30).max(170.0));
                     let gap =
                         ((ctx.screen_rect().width() - width) / 2.0 - ui.cursor().left()).max(0.0);
-                    if gap > 0.0 {
-                        let (_, drag) = ui.allocate_exact_size(
-                            egui::vec2(gap, 33.0),
-                            egui::Sense::click_and_drag(),
-                        );
-                        if drag.drag_started() {
-                            ctx.send_viewport_cmd(egui::ViewportCommand::StartDrag);
-                        }
-                        if drag.double_clicked() {
-                            let maximized =
-                                ctx.input(|input| input.viewport().maximized.unwrap_or(false));
-                            ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(!maximized));
-                        }
-                    }
-                    let (rect, response) =
-                        ui.allocate_exact_size(egui::vec2(width, 33.0), egui::Sense::click());
-                    let hover = if response.hovered() { pal().side } else { pal().base };
-                    ui.painter().rect(
-                        rect,
-                        11.0,
-                        hover,
-                        Stroke::new(1.0_f32, pal().line),
-                        egui::StrokeKind::Inside,
-                    );
-                    paint_icon(
-                        ui,
-                        self.icon_atlas.as_ref(),
-                        1,
-                        egui::pos2(rect.left() + 19.0, rect.center().y),
-                        14.0,
-                        pal().muted,
-                    );
-                    ui.painter().text(
-                        egui::pos2(rect.left() + 36.0, rect.center().y),
-                        egui::Align2::LEFT_CENTER,
-                        "Szukaj wszędzie",
-                        FontId::proportional(13.0),
-                        pal().muted,
-                    );
-                    ui.painter().text(
-                        egui::pos2(rect.right() - 12.0, rect.center().y),
-                        egui::Align2::RIGHT_CENTER,
-                        if cfg!(target_os = "macos") {
-                            "⌘ K"
-                        } else {
-                            "Ctrl K"
-                        },
-                        FontId::proportional(11.0),
-                        pal().muted,
-                    );
-                    if response.clicked() {
+                    drag_area(ui, ctx, gap);
+                    if search_box(ui, self.icon_atlas.as_ref(), width) {
                         self.palette = true;
                         self.palette_focus = true;
                     }
                     let mut action = None;
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        chrome::windows_controls(ui, ctx);
-                        if chrome::icon_button(ui, self.icon_atlas.as_ref(), 7, "Agent", self.agent)
-                            .clicked()
-                        {
-                            self.agent = !self.agent;
-                        }
-                        let Some(workspace) = &self.workspace else {
-                            return;
-                        };
-                        if chrome::shelf_button(ui, "Półki (⌘/Ctrl+Shift+S)").clicked() {
-                            action = Some(TopAction::Shelves);
-                        }
-                        if chrome::settings_button(ui, "Edytuj konfiguracje uruchamiania").clicked()
-                        {
-                            action = Some(TopAction::EditRuns);
-                        }
-                        if self.execution.active.is_some() {
-                            if chrome::stop_button(ui, "Zatrzymaj").clicked() {
-                                action = Some(TopAction::Stop);
-                            }
-                        } else if chrome::run_button(
-                            ui,
-                            "Uruchom konfigurację (Shift+F10)",
-                            workspace.runs.get(self.task).is_some(),
-                        )
-                        .clicked()
-                        {
-                            action = Some(TopAction::Run);
-                        }
-                        let selected = workspace
-                            .runs
-                            .get(self.task)
-                            .map_or("Brak konfiguracji", |config| config.name.as_str());
-                        chrome::picker(ui, "run-configuration", 160.0, selected, None, |ui| {
-                            for (index, config) in workspace.runs.iter().enumerate() {
-                                if ui
-                                    .selectable_label(self.task == index, &config.name)
-                                    .clicked()
-                                {
-                                    action = Some(TopAction::Select(index));
-                                }
-                            }
-                            if !workspace.runs.is_empty() {
-                                ui.separator();
-                                if ui
-                                    .selectable_label(false, "Uruchom i napraw (agent)")
-                                    .on_hover_text("Przy błędzie agent poprawia kod i Kern uruchamia ponownie, do 3 prób")
-                                    .clicked()
-                                {
-                                    action = Some(TopAction::RunAndFix);
-                                }
-                            }
-                            if ui.selectable_label(false, "Edytuj konfiguracje…").clicked() {
-                                action = Some(TopAction::EditRuns);
-                            }
-                        })
-                        .on_hover_text("Konfiguracja uruchomienia");
-                        ui.add_space(4.0);
-                        let names = workspace.settings.environment_names();
-                        chrome::picker(
-                            ui,
-                            "environment",
-                            104.0,
-                            &self.environment,
-                            Some(environment_color(&self.environment, &names)),
-                            |ui| {
-                                for name in &names {
-                                    let row = ui.selectable_label(
-                                        &self.environment == name,
-                                        format!("     {name}"),
-                                    );
-                                    ui.painter().circle_filled(
-                                        egui::pos2(row.rect.left() + 9.0, row.rect.center().y),
-                                        3.5,
-                                        environment_color(name, &names),
-                                    );
-                                    if row.clicked() {
-                                        action = Some(TopAction::Environment(name.clone()));
-                                    }
-                                }
-                            },
-                        )
-                        .on_hover_text("Środowisko projektu (zmienne dla zadań i terminala)");
+                        action = self.title_actions(ui, ctx);
                     });
-                    match action {
-                        Some(TopAction::Run) => self.run_task(ctx),
-                        Some(TopAction::Stop) => self.execution.stop(),
-                        Some(TopAction::Select(index)) => {
-                            self.task = index;
-                            self.persist_session();
-                        }
-                        Some(TopAction::Environment(name)) => {
-                            self.environment = name;
-                            self.persist_session();
-                        }
-                        Some(TopAction::EditRuns) => self.open_run_editor(),
-                        Some(TopAction::Shelves) => self.open_shelves(),
-                        Some(TopAction::RunAndFix) => self.fix_current_run(true, ctx),
-                        None => {}
+                    if let Some(action) = action {
+                        self.top_action(action, ctx);
                     }
                 });
             });
     }
+
+    fn project_menu(&mut self, ui: &mut Ui, ctx: &Context) {
+        let title = self
+            .workspace
+            .as_ref()
+            .map_or_else(|| "Projekt".into(), |w| name(w.root()));
+        ui.menu_button(title, |ui| {
+            if ui.button("Otwórz katalog…").clicked() {
+                ui.close_menu();
+                self.pick_project(ctx);
+            }
+            if ui.button("Zamknij projekt").clicked() {
+                ui.close_menu();
+                self.close_project();
+            }
+            if !self.recent.is_empty() {
+                ui.separator();
+                caption(ui, "OSTATNIE PROJEKTY");
+            }
+            for path in self.recent.clone() {
+                if ui.button(welcome::display_path(&path)).clicked() {
+                    ui.close_menu();
+                    self.open_project(&path, ctx);
+                }
+            }
+        });
+    }
+
+    /// Window controls, the agent toggle and, with a project, shelves, run and environment.
+    fn title_actions(&self, ui: &mut Ui, ctx: &Context) -> Option<TopAction> {
+        let mut action = None;
+        chrome::windows_controls(ui, ctx);
+        if chrome::icon_button(ui, self.icon_atlas.as_ref(), 7, "Agent", self.agent).clicked() {
+            action = Some(TopAction::ToggleAgent);
+        }
+        let workspace = self.workspace.as_ref()?;
+        if chrome::shelf_button(ui, "Półki (⌘/Ctrl+Shift+S)").clicked() {
+            action = Some(TopAction::Shelves);
+        }
+        if chrome::settings_button(ui, "Edytuj konfiguracje uruchamiania").clicked() {
+            action = Some(TopAction::EditRuns);
+        }
+        if self.execution.active.is_some() {
+            if chrome::stop_button(ui, "Zatrzymaj").clicked() {
+                action = Some(TopAction::Stop);
+            }
+        } else if chrome::run_button(
+            ui,
+            "Uruchom konfigurację (Shift+F10)",
+            workspace.runs.get(self.task).is_some(),
+        )
+        .clicked()
+        {
+            action = Some(TopAction::Run);
+        }
+        if let Some(picked) = run_picker(ui, workspace, self.task) {
+            action = Some(picked);
+        }
+        ui.add_space(4.0);
+        if let Some(picked) = environment_picker(ui, workspace, &self.environment) {
+            action = Some(picked);
+        }
+        action
+    }
+
+    fn top_action(&mut self, action: TopAction, ctx: &Context) {
+        match action {
+            TopAction::ToggleAgent => self.agent = !self.agent,
+            TopAction::Run => self.run_task(ctx),
+            TopAction::Stop => self.execution.stop(),
+            TopAction::Select(index) => {
+                self.task = index;
+                self.persist_session();
+            }
+            TopAction::Environment(name) => {
+                self.environment = name;
+                self.persist_session();
+            }
+            TopAction::EditRuns => self.open_run_editor(),
+            TopAction::Shelves => self.open_shelves(),
+            TopAction::RunAndFix => self.fix_current_run(true, ctx),
+        }
+    }
 }
 
 enum TopAction {
+    ToggleAgent,
     Shelves,
     Run,
     RunAndFix,
@@ -224,4 +141,122 @@ fn environment_color(name: &str, names: &[String]) -> Color32 {
     } else {
         pal().amber
     }
+}
+
+/// Empty title bar space that moves the window, and maximizes it on a double click.
+fn drag_area(ui: &mut Ui, ctx: &Context, width: f32) {
+    if width <= 0.0 {
+        return;
+    }
+    let (_, drag) = ui.allocate_exact_size(egui::vec2(width, 33.0), egui::Sense::click_and_drag());
+    if drag.drag_started() {
+        ctx.send_viewport_cmd(egui::ViewportCommand::StartDrag);
+    }
+    if drag.double_clicked() {
+        let maximized = ctx.input(|input| input.viewport().maximized.unwrap_or(false));
+        ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(!maximized));
+    }
+}
+
+/// The "search everywhere" field that opens the palette; true when clicked.
+fn search_box(ui: &mut Ui, atlas: Option<&egui::TextureHandle>, width: f32) -> bool {
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(width, 33.0), egui::Sense::click());
+    let fill = if response.hovered() {
+        pal().side
+    } else {
+        pal().base
+    };
+    ui.painter().rect(
+        rect,
+        11.0,
+        fill,
+        Stroke::new(1.0_f32, pal().line),
+        egui::StrokeKind::Inside,
+    );
+    paint_icon(
+        ui,
+        atlas,
+        1,
+        egui::pos2(rect.left() + 19.0, rect.center().y),
+        14.0,
+        pal().muted,
+    );
+    ui.painter().text(
+        egui::pos2(rect.left() + 36.0, rect.center().y),
+        egui::Align2::LEFT_CENTER,
+        "Szukaj wszędzie",
+        FontId::proportional(13.0),
+        pal().muted,
+    );
+    ui.painter().text(
+        egui::pos2(rect.right() - 12.0, rect.center().y),
+        egui::Align2::RIGHT_CENTER,
+        if cfg!(target_os = "macos") {
+            "⌘ K"
+        } else {
+            "Ctrl K"
+        },
+        FontId::proportional(11.0),
+        pal().muted,
+    );
+    response.clicked()
+}
+
+fn run_picker(ui: &mut Ui, workspace: &Workspace, task: usize) -> Option<TopAction> {
+    let mut action = None;
+    let selected = workspace
+        .runs
+        .get(task)
+        .map_or("Brak konfiguracji", |config| config.name.as_str());
+    chrome::picker(ui, "run-configuration", 160.0, selected, None, |ui| {
+        for (index, config) in workspace.runs.iter().enumerate() {
+            if ui.selectable_label(task == index, &config.name).clicked() {
+                action = Some(TopAction::Select(index));
+            }
+        }
+        if !workspace.runs.is_empty() {
+            ui.separator();
+            if ui
+                .selectable_label(false, "Uruchom i napraw (agent)")
+                .on_hover_text(
+                    "Przy błędzie agent poprawia kod i Kern uruchamia ponownie, do 3 prób",
+                )
+                .clicked()
+            {
+                action = Some(TopAction::RunAndFix);
+            }
+        }
+        if ui.selectable_label(false, "Edytuj konfiguracje…").clicked() {
+            action = Some(TopAction::EditRuns);
+        }
+    })
+    .on_hover_text("Konfiguracja uruchomienia");
+    action
+}
+
+fn environment_picker(ui: &mut Ui, workspace: &Workspace, current: &str) -> Option<TopAction> {
+    let mut action = None;
+    let names = workspace.settings.environment_names();
+    chrome::picker(
+        ui,
+        "environment",
+        104.0,
+        current,
+        Some(environment_color(current, &names)),
+        |ui| {
+            for name in &names {
+                let row = ui.selectable_label(current == name, format!("     {name}"));
+                ui.painter().circle_filled(
+                    egui::pos2(row.rect.left() + 9.0, row.rect.center().y),
+                    3.5,
+                    environment_color(name, &names),
+                );
+                if row.clicked() {
+                    action = Some(TopAction::Environment(name.clone()));
+                }
+            }
+        },
+    )
+    .on_hover_text("Środowisko projektu (zmienne dla zadań i terminala)");
+    action
 }
