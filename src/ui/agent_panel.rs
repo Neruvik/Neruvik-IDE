@@ -169,9 +169,14 @@ impl App {
                 ui.vertical_centered(|ui| {
                     ui.label(
                         RichText::new(format!(
-                            "{} · {}",
+                            "{} · {}{}",
                             self.engine_label,
-                            self.agent_mode.footer()
+                            self.agent_mode.footer(),
+                            if self.usage_today.runs > 0 {
+                                format!(" · dziś {}", usage::dollars(self.usage_today.cost))
+                            } else {
+                                String::new()
+                            }
                         ))
                         .size(11.0)
                         .color(pal().muted),
@@ -558,6 +563,14 @@ fn chat_turn(ui: &mut Ui, turn: &AgentTurn) {
     }
     if turn.result.is_none() {
         ui.spinner();
+    }
+    if let Some(usage) = turn.usage {
+        ui.add_space(4.0);
+        ui.label(RichText::new(usage.label()).size(11.0).color(pal().muted))
+            .on_hover_text(format!(
+                "{} tokenów wejścia, {} wyjścia",
+                usage.input, usage.output
+            ));
     }
     if let Some(status) = turn
         .result

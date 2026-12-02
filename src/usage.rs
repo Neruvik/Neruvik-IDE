@@ -35,8 +35,15 @@ impl Usage {
     }
 }
 
+/// `1,50 $`; amounts under ten cents with a third decimal, so a short run does not
+/// show as nothing.
 pub fn dollars(value: f64) -> String {
-    format!("{value:.2} $").replace('.', ",")
+    let text = if value > 0.0 && value < 0.1 {
+        format!("{value:.3} $")
+    } else {
+        format!("{value:.2} $")
+    };
+    text.replace('.', ",")
 }
 
 #[expect(
@@ -205,5 +212,7 @@ mod tests {
         assert!(over_budget(&total, 2.0).is_none());
         let message = over_budget(&total, 1.5).unwrap();
         assert!(message.contains("1,50 $ z 1,50 $"), "{message}");
+        assert_eq!(dollars(0.0116), "0,012 $");
+        assert_eq!(dollars(0.0), "0,00 $");
     }
 }
