@@ -1,4 +1,7 @@
-use super::*;
+use super::{
+    caption, fs, io, pal, read_text, workspace, App, Context, Frame, Path, PathBuf, RichText,
+    Stroke,
+};
 use serde::{Deserialize, Serialize};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -154,7 +157,7 @@ pub fn plan(
 }
 
 fn date(seconds: u64) -> String {
-    let days = (seconds / 86_400) as i64;
+    let days = i64::try_from(seconds / 86_400).unwrap_or(i64::MAX);
     let (hour, minute) = (seconds % 86_400 / 3600, seconds % 3600 / 60);
     let z = days + 719_468;
     let era = z.div_euclid(146_097);

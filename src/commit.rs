@@ -1,4 +1,7 @@
-use super::*;
+use super::{
+    git, history, language, mpsc, pal, tools, App, Color32, Context, FontId, Frame, Path, Receiver,
+    RichText, Stroke, Ui,
+};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Kind {
@@ -397,7 +400,7 @@ fn commit_header(ui: &mut Ui, commit: &Commit, clicks: &mut Vec<Click>) {
             ui.label(
                 RichText::new(format!(
                     "{} · {}",
-                    history::ago(commit.time, shelves::now() as i64),
+                    history::ago(commit.time, history::now()),
                     date(commit.time)
                 ))
                 .size(11.5)

@@ -1,4 +1,4 @@
-use super::*;
+use super::{Job, JobEvent, PathBuf, TryRecvError};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Stream {
@@ -183,6 +183,11 @@ fn append_log(log: &mut String, content: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{workspace, App};
+    use egui::Context;
+    use std::collections::BTreeMap;
+    use std::io;
+    use std::time::{Duration, Instant};
 
     #[test]
     fn streams_preserve_separate_real_command_output() -> io::Result<()> {

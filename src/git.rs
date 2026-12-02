@@ -1,4 +1,7 @@
-use super::*;
+use super::{
+    caption, fs, history, io, mpsc, name, pal, proposal, read_text, tools, ui, workspace, App,
+    Color32, Context, FontId, Key, Path, PathBuf, Receiver, RichText, Stroke, TryRecvError, Ui,
+};
 use std::process::{Command, Stdio};
 
 #[derive(Clone, Debug, PartialEq)]
@@ -1076,6 +1079,7 @@ fn change_row(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::time::{Duration, Instant};
 
     fn change(path: &str, mark: char) -> Change {
         Change {
@@ -1165,7 +1169,7 @@ mod tests {
         assert_eq!(fs::read_to_string(root.join("a.rs"))?, "one\n");
         stage_all(root).unwrap();
         let status = super::status(root).unwrap().unwrap();
-        assert!(status.work.is_empty());
+        assert!(status.work.is_empty(), "{:?}", status.work);
         assert_eq!(status.staged.len(), 1);
         assert!(root.join("new.rs").exists());
         Ok(())

@@ -1,4 +1,4 @@
-use super::*;
+use super::{git, pal, tools, App, Color32, Context, FontId, Path, RichText, Stroke, Ui};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 pub const LIMIT: usize = 300;
@@ -187,10 +187,13 @@ fn date(time: i64) -> String {
     format!("{year:04}-{month:02}-{day:02}")
 }
 
-fn now() -> i64 {
+/// Seconds since the Unix epoch, as git reports commit times.
+pub fn now() -> i64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
-        .map_or(0, |elapsed| elapsed.as_secs() as i64)
+        .map_or(0, |elapsed| {
+            i64::try_from(elapsed.as_secs()).unwrap_or(i64::MAX)
+        })
 }
 
 fn lane_x(rect: egui::Rect, lane: usize) -> f32 {
@@ -514,7 +517,7 @@ mod tests {
         assert_eq!(rows[1].bottom, [(0, 0), (1, 1)]);
         assert_eq!(rows[2].bottom, [(1, 1), (0, 0)]);
         assert_eq!(rows[3].top, [(0, 0), (1, 0)]);
-        assert!(rows[3].bottom.is_empty());
+        assert!(rows[3].bottom.is_empty(), "{:?}", rows[3].bottom);
         assert_eq!(rows.iter().map(|row| row.width).max(), Some(2));
     }
 

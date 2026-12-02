@@ -11,6 +11,11 @@ pub struct Project {
 
 impl Project {
     /// Open a directory and initialize the project-local scratch directory.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the path is not a directory, when `.kern` or `.kern/scratches` exists
+    /// but is not a real directory, or when they cannot be created.
     pub fn open(path: impl AsRef<Path>) -> io::Result<Self> {
         let root = path.as_ref().canonicalize()?;
         if !root.is_dir() {
@@ -48,6 +53,10 @@ impl Project {
     }
 
     /// List matching paths, without following symlinks or indexing generated directories.
+    ///
+    /// # Errors
+    ///
+    /// Fails when a directory of the project cannot be read.
     pub fn find_files(&self, query: &str) -> io::Result<Vec<PathBuf>> {
         let mut files = Vec::new();
         let mut directories = vec![self.root.clone()];
@@ -77,29 +86,36 @@ impl Project {
     }
 
     /// Write a named scratch without allowing path traversal.
+    ///
+    /// # Errors
+    ///
+    /// Fails for a name that is empty or leaves the scratch directory, or when writing fails.
     pub fn save_scratch(&self, name: &str, content: &str) -> io::Result<()> {
-        if name.is_empty() || name == "." || name == ".." || name.contains(['/', '\\', ':']) {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidInput,
-                "invalid scratch name",
-            ));
-        }
-        let path = self.root.join(".kern").join("scratches").join(name);
+        let path = self.scratch_path(name)?;
         if fs::symlink_metadata(&path).is_ok_and(|metadata| !metadata.is_file()) {
             return Err(io::Error::other("Scratch must be a regular file"));
         }
         fs::write(path, content)
     }
 
-    /// Create a scratch without replacing an existing file.
-    pub fn create_scratch(&self, name: &str) -> io::Result<PathBuf> {
+    /// The path of a scratch, refusing names that could leave the scratch directory.
+    fn scratch_path(&self, name: &str) -> io::Result<PathBuf> {
         if name.is_empty() || name == "." || name == ".." || name.contains(['/', '\\', ':']) {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
                 "invalid scratch name",
             ));
         }
-        let path = self.root.join(".kern").join("scratches").join(name);
+        Ok(self.root.join(".kern").join("scratches").join(name))
+    }
+
+    /// Create a scratch without replacing an existing file.
+    ///
+    /// # Errors
+    ///
+    /// Fails for an invalid name, when the file already exists, or when creating it fails.
+    pub fn create_scratch(&self, name: &str) -> io::Result<PathBuf> {
+        let path = self.scratch_path(name)?;
         fs::OpenOptions::new()
             .write(true)
             .create_new(true)

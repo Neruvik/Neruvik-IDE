@@ -1,4 +1,7 @@
-use super::*;
+use super::{
+    agent, fs, pal, read_text, tools, workspace, App, Context, Duration, Frame, Instant, Path,
+    PathBuf, RichText, Stroke, Ui,
+};
 use serde::Deserialize;
 
 const CONTEXT: usize = 3;
@@ -155,7 +158,7 @@ fn operations<'a>(old: &[&'a str], new: &[&'a str]) -> Vec<Op<'a>> {
         &old[prefix..old.len() - suffix],
         &new[prefix..new.len() - suffix],
     );
-    let mut ops: Vec<Op> = old[..prefix].iter().map(|line| Op::Same(line)).collect();
+    let mut ops: Vec<Op<'_>> = old[..prefix].iter().map(|line| Op::Same(line)).collect();
     if (a.len() + 1) * (b.len() + 1) > DIFF_CELLS {
         ops.extend(a.iter().map(|line| Op::Removed(line)));
         ops.extend(b.iter().map(|line| Op::Added(line)));
@@ -510,7 +513,11 @@ mod tests {
                 "+k",
             ]
         );
-        assert!(unified("same\n", "same\n").is_empty());
+        assert!(
+            unified("same\n", "same\n").is_empty(),
+            "{:?}",
+            unified("same\n", "same\n")
+        );
         assert_eq!(unified("", "x\n"), ["@@ -1,0 +1,1 @@", "+x"]);
     }
 

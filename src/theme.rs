@@ -1,4 +1,4 @@
-use super::*;
+use super::{Color32, Context, Stroke};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 #[derive(Clone, Copy)]
