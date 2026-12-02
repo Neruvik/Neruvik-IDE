@@ -239,46 +239,7 @@ impl App {
         if input.changed() {
             self.search_index = 0;
         }
-        let query = self.query.trim().to_lowercase();
-        let mut files: Vec<_> = self.workspace.as_ref().map_or_default(|workspace| {
-            workspace
-                .files
-                .iter()
-                .filter(|path| path.to_string_lossy().to_lowercase().contains(&query))
-                .collect()
-        });
-        files.sort_by_cached_key(|path| {
-            (
-                !name(path).to_lowercase().starts_with(&query),
-                path.components().count(),
-            )
-        });
-        let mut results: Vec<_> = files
-            .into_iter()
-            .take(100)
-            .map(|path| SearchItem::File(path.clone()))
-            .collect();
-        if self.workspace.is_some() && !query.is_empty() {
-            results.push(SearchItem::SearchCode(self.query.trim().to_owned()));
-            results.push(SearchItem::SearchMeaning(self.query.trim().to_owned()));
-        }
-        let actions = [
-            SearchItem::OpenProject,
-            SearchItem::NewScratch,
-            SearchItem::Scratches,
-            SearchItem::Plugins,
-            SearchItem::Refresh,
-            SearchItem::Save,
-            SearchItem::ProjectMap,
-            SearchItem::CloseProject,
-            SearchItem::Shelves,
-            SearchItem::Settings,
-        ];
-        for action in actions {
-            if action.available(self) && action.title().to_lowercase().contains(&query) {
-                results.push(action);
-            }
-        }
+        let results = self.search_results();
         let enabled = input.has_focus() || input.lost_focus();
         let count = results.len();
         self.search_index = self.search_index.min(count.saturating_sub(1));
@@ -357,6 +318,49 @@ impl App {
                 }
             });
         open
+    }
+
+    /// Files whose path contains the query, name matches first, then search and actions.
+    fn search_results(&self) -> Vec<SearchItem> {
+        let query = self.query.trim().to_lowercase();
+        let mut files: Vec<_> = self.workspace.as_ref().map_or_default(|workspace| {
+            workspace
+                .files
+                .iter()
+                .filter(|path| path.to_string_lossy().to_lowercase().contains(&query))
+                .collect()
+        });
+        files.sort_by_cached_key(|path| {
+            (
+                !name(path).to_lowercase().starts_with(&query),
+                path.components().count(),
+            )
+        });
+        let mut results: Vec<_> = files
+            .into_iter()
+            .take(100)
+            .map(|path| SearchItem::File(path.clone()))
+            .collect();
+        if self.workspace.is_some() && !query.is_empty() {
+            results.push(SearchItem::SearchCode(self.query.trim().to_owned()));
+            results.push(SearchItem::SearchMeaning(self.query.trim().to_owned()));
+        }
+        let actions = [
+            SearchItem::OpenProject,
+            SearchItem::NewScratch,
+            SearchItem::Scratches,
+            SearchItem::Plugins,
+            SearchItem::Refresh,
+            SearchItem::Save,
+            SearchItem::ProjectMap,
+            SearchItem::CloseProject,
+            SearchItem::Shelves,
+            SearchItem::Settings,
+        ];
+        results.extend(actions.into_iter().filter(|action| {
+            action.available(self) && action.title().to_lowercase().contains(&query)
+        }));
+        results
     }
 
     pub(super) fn perform_search(&mut self, item: SearchItem, ctx: &Context) {
