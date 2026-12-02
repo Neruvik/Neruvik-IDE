@@ -4,6 +4,7 @@ mod agent;
 mod chrome;
 mod commit;
 mod database;
+mod dataflow;
 mod elasticsearch;
 mod execution;
 mod git;
