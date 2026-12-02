@@ -111,7 +111,7 @@ pub enum Page {
     Shortcuts,
 }
 
-const SHORTCUTS: [(&str, &str); 20] = [
+const SHORTCUTS: [(&str, &str); 32] = [
     (
         "Enter w polu Agenta",
         "Wyślij wiadomość (Shift+Enter: nowa linia)",
@@ -122,6 +122,21 @@ const SHORTCUTS: [(&str, &str); 20] = [
     ("⌘/Ctrl Shift F", "Szukaj w projekcie"),
     ("⌘/Ctrl F", "Szukaj w pliku"),
     ("⌘/Ctrl S", "Zapisz"),
+    ("⌘/Ctrl Shift S", "Półki: odłóż otwarte karty"),
+    ("⌘/Ctrl W", "Zamknij kartę"),
+    ("Ctrl Tab, Ctrl Shift Tab", "Następna, poprzednia karta"),
+    (
+        "⌘/Ctrl Shift ], ⌘/Ctrl Shift [",
+        "Następna, poprzednia karta",
+    ),
+    ("⌘/Ctrl 1…8, ⌘/Ctrl 9", "Karta o numerze, ostatnia karta"),
+    ("⌘/Ctrl /", "Zakomentuj lub odkomentuj wiersze"),
+    ("⌘/Ctrl D", "Powiel wiersze"),
+    ("Alt ↑, Alt ↓", "Przesuń wiersze w górę, w dół"),
+    ("⌘/Ctrl Shift K", "Usuń wiersze"),
+    ("Ctrl G, ⌘/Ctrl L", "Przejdź do wiersza"),
+    ("⌘/Ctrl [, ⌘/Ctrl ]", "Wstecz, dalej po miejscach skoków"),
+    ("F2", "Zmień nazwę symbolu (LSP)"),
     ("⌘/Ctrl ,", "Ustawienia"),
     ("F12", "Przejdź do definicji"),
     ("Shift F12", "Pokaż użycia"),

@@ -5,6 +5,7 @@ mod chrome;
 mod commit;
 mod database;
 mod dataflow;
+mod editing;
 mod elasticsearch;
 mod execution;
 mod git;
@@ -232,6 +233,7 @@ enum Operation {
     Definition,
     Hover,
     CallHierarchy,
+    Rename,
 }
 
 struct Request {
@@ -260,6 +262,18 @@ struct App {
     query: String,
     search_index: usize,
     find_open: bool,
+    /// Go to line dialog (Ctrl+G) and its input.
+    goto_open: bool,
+    goto: String,
+    /// Rename dialog (F2), its input, and the name sent with the pending request.
+    rename_open: bool,
+    rename: String,
+    rename_to: String,
+    /// Places left by jumps, for ⌘/Ctrl+[ and ⌘/Ctrl+].
+    back: Vec<(PathBuf, usize)>,
+    forward: Vec<(PathBuf, usize)>,
+    /// A line shortcut changed the active tab this frame.
+    line_edited: bool,
     find: String,
     scratch_dialog: bool,
     scratch: String,
@@ -371,6 +385,14 @@ impl App {
             query: String::new(),
             search_index: 0,
             find_open: false,
+            goto_open: false,
+            goto: String::new(),
+            rename_open: false,
+            rename: String::new(),
+            rename_to: String::new(),
+            back: Vec::new(),
+            forward: Vec::new(),
+            line_edited: false,
             find: String::new(),
             scratch_dialog: false,
             scratch: "scratch.rs".into(),
@@ -1054,7 +1076,10 @@ impl App {
         let id = self.next_id;
         self.next_id += 1;
         let result = (|| -> io::Result<()> {
-            if operation == Operation::References || operation == Operation::Definition {
+            if matches!(
+                operation,
+                Operation::References | Operation::Definition | Operation::Rename
+            ) {
                 for other in self
                     .tabs
                     .iter()
@@ -1094,6 +1119,10 @@ impl App {
                 Operation::Definition => "definition",
                 Operation::Hover => "hover",
                 Operation::CallHierarchy => "prepareCallHierarchy",
+                Operation::Rename => {
+                    params["newName"] = json!(self.rename_to);
+                    "rename"
+                }
             };
             client.send(json!({"id":id,"method":format!("textDocument/{method}"),"params":params}))
         })();
@@ -1168,6 +1197,7 @@ impl App {
                 self.trace.start(server, result);
                 self.show_tool(tools::Tool::Trace);
             }
+            Operation::Rename => self.apply_rename(result),
             Operation::Hover => {
                 let content = &result["contents"];
                 let items = content
@@ -1191,7 +1221,17 @@ impl App {
     }
 
     fn open_at(&mut self, path: &Path, position: language::Position) {
+        let here = self.here();
         if self.load_tab(path) {
+            if let Some(here) = here {
+                if self.back.last() != Some(&here) {
+                    self.back.push(here);
+                    if self.back.len() > 100 {
+                        self.back.remove(0);
+                    }
+                }
+                self.forward.clear();
+            }
             self.persist_session();
             if let Some(index) = self.active {
                 self.jump = Some(language::offset(&self.tabs[index].text, position));
@@ -1345,6 +1385,7 @@ impl eframe::App for App {
         }
         self.workbench(ctx);
         self.dialogs(ctx);
+        self.editing_dialogs(ctx);
         self.project_search(ctx);
         self.run_editor_window(ctx);
         self.preferences_window(ctx);
