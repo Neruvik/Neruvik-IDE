@@ -55,8 +55,27 @@ pub enum Pending {
     Children(usize),
 }
 
+#[derive(Clone, Copy, PartialEq)]
+pub enum Page {
+    Calls,
+    Data,
+    Compare,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+pub enum Baseline {
+    /// HEAD against the current text.
+    Head,
+    /// The current text against the agent's proposal.
+    Proposal,
+}
+
 pub struct Trace {
     pub open: bool,
+    pub page: Page,
+    baseline: Baseline,
+    data: Option<Result<(PathBuf, dataflow::Flow), String>>,
+    comparison: Option<Result<dataflow::Comparison, String>>,
     pub server: String,
     pub direction: Direction,
     nodes: Vec<Node>,
@@ -69,6 +88,10 @@ impl Default for Trace {
     fn default() -> Self {
         Self {
             open: false,
+            page: Page::Calls,
+            baseline: Baseline::Head,
+            data: None,
+            comparison: None,
             server: String::new(),
             direction: Direction::Incoming,
             nodes: Vec::new(),
@@ -96,6 +119,8 @@ impl Trace {
         self.server = server;
         self.open = true;
         self.error = None;
+        self.data = None;
+        self.comparison = None;
         for item in items.as_array().into_iter().flatten() {
             self.roots.push(self.nodes.len());
             self.nodes.push(Node::new(item.clone(), Vec::new()));
@@ -158,6 +183,22 @@ impl Trace {
 enum Click {
     Open(Location),
     Load(usize),
+    Line(PathBuf, usize),
+    Refresh,
+}
+
+fn line_link(ui: &mut Ui, path: &Path, clicks: &mut Vec<Click>, label: &str, lines: &[usize]) {
+    if lines.is_empty() {
+        return;
+    }
+    ui.horizontal_wrapped(|ui| {
+        ui.label(RichText::new(label).size(11.5).color(pal().muted));
+        for &line in lines {
+            if ui.small_button((line + 1).to_string()).clicked() {
+                clicks.push(Click::Line(path.to_path_buf(), line));
+            }
+        }
+    });
 }
 
 impl App {
@@ -177,8 +218,39 @@ impl App {
         let Some(window) = self.tool_window(tools::Tool::Trace) else {
             return;
         };
+        let mut page = self.trace.page;
+        let mut baseline = self.trace.baseline;
+        let has_proposal = self.proposal.is_some();
         window.show(ctx, |ui| {
             ui.heading(title);
+            ui.horizontal(|ui| {
+                ui.selectable_value(&mut page, Page::Calls, "Drzewo wywołań");
+                ui.selectable_value(&mut page, Page::Data, "Przepływ danych");
+                ui.selectable_value(&mut page, Page::Compare, "Przed i po zmianie");
+            });
+            ui.separator();
+            if page == Page::Data {
+                self.data_page(ui, &mut clicks);
+                return;
+            }
+            if page == Page::Compare {
+                ui.horizontal(|ui| {
+                    ui.selectable_value(&mut baseline, Baseline::Head, "HEAD → bieżąca wersja");
+                    ui.add_enabled_ui(has_proposal, |ui| {
+                        ui.selectable_value(
+                            &mut baseline,
+                            Baseline::Proposal,
+                            "Bieżąca → propozycja agenta",
+                        )
+                    });
+                    if ui.small_button("Odśwież").clicked() {
+                        clicks.push(Click::Refresh);
+                    }
+                });
+                ui.separator();
+                self.compare_page(ui);
+                return;
+            }
             ui.horizontal(|ui| {
                 ui.selectable_value(&mut direction, Direction::Incoming, "Kto wywołuje");
                 ui.selectable_value(&mut direction, Direction::Outgoing, "Co wywołuje");
@@ -198,11 +270,305 @@ impl App {
                 });
         });
         self.trace.set_direction(direction);
+        if baseline != self.trace.baseline {
+            self.trace.baseline = baseline;
+            self.trace.comparison = None;
+        }
+        self.trace.page = page;
+        if page == Page::Data && self.trace.data.is_none() {
+            self.trace.data = Some(self.trace_flow());
+        }
+        if page == Page::Compare && self.trace.comparison.is_none() {
+            self.trace.comparison = Some(self.trace_comparison());
+        }
         for click in clicks {
             match click {
                 Click::Open(location) => self.navigate(location),
                 Click::Load(index) => self.load_trace(index),
+                Click::Line(path, line) => {
+                    self.open_at(&path, language::Position { line, character: 0 })
+                }
+                Click::Refresh => {
+                    self.trace.data = None;
+                    self.trace.comparison = None;
+                }
             }
+        }
+    }
+
+    /// Project-relative path, declaration line and name of the traced function.
+    fn trace_root(&self) -> Result<(PathBuf, usize, String), String> {
+        let node = self
+            .trace
+            .roots
+            .first()
+            .map(|&root| &self.trace.nodes[root])
+            .ok_or("Brak funkcji w śladzie.")?;
+        let location = node
+            .location
+            .as_ref()
+            .ok_or("Serwer nie podał położenia funkcji.")?;
+        let full = location
+            .uri
+            .to_file_path()
+            .map_err(|()| "Funkcja nie leży w pliku lokalnym.".to_owned())?;
+        let root = self.workspace.as_ref().ok_or("Otwórz projekt.")?.root();
+        let relative = full
+            .strip_prefix(root)
+            .map_err(|_| "Funkcja leży poza projektem.".to_owned())?
+            .to_path_buf();
+        Ok((relative, location.range.start.line, node.name.clone()))
+    }
+
+    fn current_text(&self, relative: &Path) -> Result<String, String> {
+        if let Some(tab) = self.tabs.iter().find(|tab| tab.relative == relative) {
+            return Ok(tab.text.clone());
+        }
+        let root = self.workspace.as_ref().ok_or("Otwórz projekt.")?.root();
+        read_text(&root.join(relative))
+            .map(|(text, _)| text)
+            .map_err(|error| error.to_string())
+    }
+
+    fn trace_flow(&self) -> Result<(PathBuf, dataflow::Flow), String> {
+        let (relative, line, _) = self.trace_root()?;
+        let text = self.current_text(&relative)?;
+        let flow = dataflow::flow_at(&text, line, dataflow::is_python(&relative))
+            .ok_or("Nie znaleziono treści funkcji.")?;
+        Ok((relative, flow))
+    }
+
+    fn trace_comparison(&self) -> Result<dataflow::Comparison, String> {
+        let (relative, line, name) = self.trace_root()?;
+        let python = dataflow::is_python(&relative);
+        let current = self.current_text(&relative)?;
+        let (before, after) = match self.trace.baseline {
+            Baseline::Head => {
+                let root = self.workspace.as_ref().ok_or("Otwórz projekt.")?.root();
+                let head = git::base_text(root, &relative, git::Place::Head)?;
+                (head, current)
+            }
+            Baseline::Proposal => {
+                let proposal = self.proposal.as_ref().ok_or("Brak propozycji agenta.")?;
+                let file = proposal
+                    .files
+                    .iter()
+                    .find(|file| file.path == relative)
+                    .ok_or("Propozycja agenta nie zmienia tego pliku.")?;
+                (current, file.after.replace("\r\n", "\n"))
+            }
+        };
+        let flow = |text: &str, fallback: Option<usize>| {
+            dataflow::find_function(text, &name)
+                .or(fallback)
+                .and_then(|start| dataflow::flow_at(text, start, python))
+        };
+        let new = flow(
+            &after,
+            (self.trace.baseline == Baseline::Head).then_some(line),
+        )
+        .ok_or_else(|| format!("Funkcji {name} nie ma w nowej wersji."))?;
+        let Some(old) = flow(&before, None) else {
+            return Err(format!(
+                "Funkcji {name} nie ma w poprzedniej wersji: jest nowa (wywołania: {}).",
+                new.call_names().into_iter().collect::<Vec<_>>().join(", ")
+            ));
+        };
+        Ok(dataflow::compare(&old, &new))
+    }
+
+    fn data_page(&self, ui: &mut Ui, clicks: &mut Vec<Click>) {
+        if ui.small_button("Odśwież").clicked() {
+            clicks.push(Click::Refresh);
+        }
+        let (path, flow) = match &self.trace.data {
+            None => {
+                ui.spinner();
+                return;
+            }
+            Some(Err(error)) => {
+                ui.label(RichText::new(error).color(pal().amber));
+                return;
+            }
+            Some(Ok(data)) => data,
+        };
+        ui.label(
+            RichText::new(
+                "Analiza tekstu funkcji: parametry, zmienne lokalne i pola z miejscami zapisu, odczytu i przekazania dalej.",
+            )
+            .size(11.5)
+            .color(pal().muted),
+        );
+        egui::ScrollArea::vertical()
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                for (title, role) in [
+                    ("Źródła: parametry", dataflow::Role::Parameter),
+                    ("Pola obiektu (stan)", dataflow::Role::Field),
+                    ("Zmienne lokalne", dataflow::Role::Local),
+                ] {
+                    let variables: Vec<_> =
+                        flow.variables.iter().filter(|v| v.role == role).collect();
+                    if variables.is_empty() {
+                        continue;
+                    }
+                    ui.add_space(6.0);
+                    ui.label(RichText::new(title).strong());
+                    for variable in variables {
+                        Frame::new()
+                            .fill(pal().card)
+                            .corner_radius(6.0)
+                            .inner_margin(6.0)
+                            .show(ui, |ui| {
+                                ui.set_width(ui.available_width());
+                                let written = variable.written();
+                                ui.horizontal(|ui| {
+                                    ui.label(RichText::new(&variable.name).monospace());
+                                    if role == dataflow::Role::Field {
+                                        let (text, color) = if written {
+                                            ("zapis stanu", pal().amber)
+                                        } else {
+                                            ("odczyt stanu", pal().accent)
+                                        };
+                                        ui.label(RichText::new(text).size(11.5).color(color));
+                                    }
+                                });
+                                line_link(
+                                    ui,
+                                    path,
+                                    clicks,
+                                    "zapis:",
+                                    &variable.lines(|a| *a == dataflow::Access::Write),
+                                );
+                                line_link(
+                                    ui,
+                                    path,
+                                    clicks,
+                                    "odczyt:",
+                                    &variable.lines(|a| *a == dataflow::Access::Read),
+                                );
+                                let mut passed: Vec<String> = variable
+                                    .uses
+                                    .iter()
+                                    .filter_map(|u| match &u.access {
+                                        dataflow::Access::Passed(call) => {
+                                            Some(format!("{call} ({})", u.line + 1))
+                                        }
+                                        _ => None,
+                                    })
+                                    .collect();
+                                passed.dedup();
+                                if !passed.is_empty() {
+                                    ui.label(
+                                        RichText::new(format!(
+                                            "przekazane do: {}",
+                                            passed.join(", ")
+                                        ))
+                                        .size(11.5)
+                                        .color(pal().green),
+                                    );
+                                }
+                            });
+                        ui.add_space(3.0);
+                    }
+                }
+                ui.add_space(6.0);
+                ui.label(RichText::new("Wyjście").strong());
+                if flow.returns.is_empty() {
+                    ui.label(RichText::new("brak return").size(11.5).color(pal().muted));
+                } else {
+                    line_link(ui, path, clicks, "return w wierszach:", &flow.returns);
+                }
+                ui.add_space(6.0);
+                ui.label(RichText::new("Wywołania").strong());
+                for (name, line) in &flow.calls {
+                    if ui
+                        .link(RichText::new(format!("{name} · {}", line + 1)).monospace())
+                        .clicked()
+                    {
+                        clicks.push(Click::Line(path.clone(), *line));
+                    }
+                }
+            });
+    }
+
+    fn compare_page(&self, ui: &mut Ui) {
+        let comparison = match &self.trace.comparison {
+            None => {
+                ui.spinner();
+                return;
+            }
+            Some(Err(error)) => {
+                ui.label(RichText::new(error).color(pal().amber));
+                return;
+            }
+            Some(Ok(comparison)) => comparison,
+        };
+        if comparison.unchanged() {
+            ui.label(
+                RichText::new("Wywołania, zapisy, parametry i liczba return są takie same.")
+                    .color(pal().green),
+            );
+            return;
+        }
+        let row = |ui: &mut Ui, title: &str, added: &[String], removed: &[String]| {
+            if added.is_empty() && removed.is_empty() {
+                return;
+            }
+            ui.add_space(6.0);
+            ui.label(RichText::new(title).strong());
+            for name in added {
+                ui.label(
+                    RichText::new(format!("+ {name}"))
+                        .monospace()
+                        .color(pal().green),
+                );
+            }
+            for name in removed {
+                ui.label(
+                    RichText::new(format!("− {name}"))
+                        .monospace()
+                        .color(pal().error),
+                );
+            }
+        };
+        ui.columns(2, |columns| {
+            columns[0].label(RichText::new("Wersja przed zmianą").color(pal().muted));
+            columns[0].label(
+                RichText::new(format!("({})", comparison.parameters_before.join(", "))).monospace(),
+            );
+            columns[1].label(RichText::new("Wersja zmiany").color(pal().muted));
+            columns[1].label(
+                RichText::new(format!("({})", comparison.parameters_after.join(", "))).monospace(),
+            );
+        });
+        row(
+            ui,
+            "Wywołania",
+            &comparison.calls_added,
+            &comparison.calls_removed,
+        );
+        row(
+            ui,
+            "Zapisy",
+            &comparison.writes_added,
+            &comparison.writes_removed,
+        );
+        row(
+            ui,
+            "Odczyty stanu",
+            &comparison.reads_added,
+            &comparison.reads_removed,
+        );
+        if comparison.returns.0 != comparison.returns.1 {
+            ui.add_space(6.0);
+            ui.label(
+                RichText::new(format!(
+                    "return: {} → {}",
+                    comparison.returns.0, comparison.returns.1
+                ))
+                .strong(),
+            );
         }
     }
 
@@ -355,6 +721,54 @@ mod tests {
         let child = &trace.nodes[1];
         assert_eq!(child.name, "launch");
         assert_eq!(child.calls[0].uri.as_str(), "file:///p/a.rs");
+    }
+
+    #[test]
+    fn data_flow_and_comparison_with_head() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        let git = |args: &[&str]| {
+            assert!(std::process::Command::new("git")
+                .args(["-c", "user.name=K", "-c", "user.email=k@example.invalid"])
+                .args(args)
+                .current_dir(root)
+                .output()
+                .unwrap()
+                .status
+                .success());
+        };
+        git(&["init", "-q"]);
+        fs::write(
+            root.join("a.rs"),
+            "fn run(n: u8) {\n    self.count = n;\n    log(n);\n}\n",
+        )
+        .unwrap();
+        git(&["add", "."]);
+        git(&["commit", "-q", "-m", "init"]);
+        fs::write(
+            root.join("a.rs"),
+            "// moved\nfn run(n: u8) {\n    let m = n + 1;\n    send(m);\n}\n",
+        )
+        .unwrap();
+        let ctx = Context::default();
+        let mut app = App::new(&ctx, None);
+        app.recent_path = None;
+        app.open_project(root, &ctx);
+        let uri = url::Url::from_file_path(root.canonicalize().unwrap().join("a.rs")).unwrap();
+        app.trace.start(
+            "rust-analyzer".into(),
+            &json!([item("run", uri.as_str(), 1)]),
+        );
+        let (path, flow) = app.trace_flow().unwrap();
+        assert_eq!(path, PathBuf::from("a.rs"));
+        assert_eq!(flow.parameters(), ["n"]);
+        assert_eq!(flow.calls, [("send".to_owned(), 3)]);
+        let comparison = app.trace_comparison().unwrap();
+        assert_eq!(comparison.calls_added, ["send"]);
+        assert_eq!(comparison.calls_removed, ["log"]);
+        assert_eq!(comparison.writes_removed, ["self.count"]);
+        app.trace.baseline = Baseline::Proposal;
+        assert!(app.trace_comparison().is_err());
     }
 
     #[test]
