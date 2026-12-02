@@ -279,58 +279,9 @@ impl App {
             ui.label("Otwórz projekt.");
             return;
         }
-        ui.label(
-            RichText::new(
-                "Opisz, co ma powstać, a agent rozpisze to na zadania i wykona je po kolei.",
-            )
-            .color(pal().muted)
-            .size(12.0),
-        );
-        ui.add_space(6.0);
-        let input = ui.add(
-            egui::TextEdit::singleline(&mut self.specs.title)
-                .hint_text("Nazwa nowej specyfikacji")
-                .desired_width(f32::INFINITY),
-        );
-        let submit = input.lost_focus() && ui.input(|input| input.key_pressed(Key::Enter));
-        if (ui
-            .add_enabled(
-                !self.specs.title.trim().is_empty(),
-                egui::Button::new("Nowa specyfikacja"),
-            )
-            .clicked()
-            || submit)
-            && !self.specs.title.trim().is_empty()
-        {
-            self.create_spec();
-        }
+        self.new_spec_form(ui);
         ui.add_space(8.0);
-        let files = self.spec_files();
-        if files.is_empty() {
-            ui.label(RichText::new("Brak specyfikacji w .kern/specs.").color(pal().muted));
-            return;
-        }
-        if self
-            .specs
-            .selected
-            .as_ref()
-            .is_none_or(|selected| !files.contains(selected))
-        {
-            self.specs.selected = files.first().cloned();
-        }
-        let atlas = self.icon_atlas.as_ref();
-        let style = chrome::TreeStyle { atlas, depth: 0 };
-        let mut pick = None;
-        for file in &files {
-            let selected = self.specs.selected.as_ref() == Some(file);
-            if style.file(ui, file, &name(file), selected, None).clicked() {
-                pick = Some(file.clone());
-            }
-        }
-        if let Some(file) = pick {
-            self.specs.selected = Some(file);
-        }
-        let Some(spec) = self.specs.selected.clone() else {
+        let Some(spec) = self.spec_list(ui) else {
             return;
         };
         let Some(text) = self.spec_text(&spec) else {
@@ -357,24 +308,7 @@ impl App {
                 );
             }
         });
-        let run = self
-            .workspace
-            .as_ref()
-            .and_then(|workspace| workspace.runs.get(self.task))
-            .map(|config| config.name.clone());
-        match &run {
-            Some(run) => {
-                ui.checkbox(&mut self.specs.verify, format!("Sprawdzaj przez „{run}”"))
-                    .on_hover_text("Po zadaniu Kern uruchamia konfigurację, a przy błędzie agent poprawia kod (do 3 prób)");
-            }
-            None => {
-                ui.label(
-                    RichText::new("Bez konfiguracji Run zadania nie są sprawdzane testami.")
-                        .color(pal().muted)
-                        .size(11.5),
-                );
-            }
-        }
+        self.verify_option(ui);
         ui.add_space(6.0);
         caption(
             ui,
@@ -393,77 +327,169 @@ impl App {
                 .size(12.0),
             );
         }
-        let running = self
-            .agent_turns
-            .last()
-            .and_then(|turn| match &turn.purpose {
-                agent::Purpose::Task(task) if self.agent_job.is_some() => Some(task.text.clone()),
-                _ => None,
-            });
-        let verifying = self
-            .fix
-            .as_ref()
-            .and_then(|fix| fix.task.as_ref())
-            .map(|task| task.text.clone());
-        let mut toggle = None;
-        let mut execute = None;
+        let mut click = None;
         egui::ScrollArea::vertical()
             .id_salt("spec-tasks")
             .show(ui, |ui| {
                 for task in &list {
-                    ui.horizontal_top(|ui| {
-                        let mut done = task.done;
-                        if ui.checkbox(&mut done, "").changed() {
-                            toggle = Some((task.clone(), done));
-                        }
-                        let busy = running.as_deref() == Some(task.text.as_str())
-                            || verifying.as_deref() == Some(task.text.as_str());
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
-                            if busy {
-                                ui.spinner();
-                            } else if !task.done
-                                && ui
-                                    .add_enabled(idle, egui::Button::new("▶").small())
-                                    .on_hover_text("Wykonaj to zadanie (agent zmienia pliki)")
-                                    .clicked()
-                            {
-                                execute = Some(task.clone());
-                            }
-                            ui.with_layout(egui::Layout::left_to_right(egui::Align::Min), |ui| {
-                                let mut label = RichText::new(&task.text).size(12.5);
-                                if task.done {
-                                    label = label.color(pal().muted).strikethrough();
-                                }
-                                ui.add(egui::Label::new(label).wrap());
-                            });
-                        });
-                    });
+                    let working = self.task_busy(&task.text);
+                    if let Some(clicked) = task_row(ui, task, working, idle) {
+                        click = Some((task, clicked));
+                    }
                     ui.add_space(3.0);
                 }
             });
-        if let Some((task, done)) = toggle {
-            let reference = TaskRef {
-                spec: spec.clone(),
-                line: task.line,
-                text: task.text,
-            };
-            self.mark_spec_task(&reference, done);
-        }
-        if let Some(task) = execute {
-            let reference = TaskRef {
-                spec: spec.clone(),
-                line: task.line,
-                text: task.text.clone(),
-            };
-            self.start_agent(
-                format!("Zadanie: {}", task.text),
-                task_prompt(&text, &task.text),
-                agent::Access::Edit,
-                agent::Purpose::Task(reference),
-                ctx,
-            );
+        let Some((task, click)) = click else {
+            return;
+        };
+        let reference = TaskRef {
+            spec,
+            line: task.line,
+            text: task.text.clone(),
+        };
+        match click {
+            TaskClick::Mark(done) => self.mark_spec_task(&reference, done),
+            TaskClick::Execute => {
+                self.start_agent(
+                    format!("Zadanie: {}", task.text),
+                    task_prompt(&text, &task.text),
+                    agent::Access::Edit,
+                    agent::Purpose::Task(reference),
+                    ctx,
+                );
+            }
         }
     }
+
+    fn new_spec_form(&mut self, ui: &mut Ui) {
+        ui.label(
+            RichText::new(
+                "Opisz, co ma powstać, a agent rozpisze to na zadania i wykona je po kolei.",
+            )
+            .color(pal().muted)
+            .size(12.0),
+        );
+        ui.add_space(6.0);
+        let input = ui.add(
+            egui::TextEdit::singleline(&mut self.specs.title)
+                .hint_text("Nazwa nowej specyfikacji")
+                .desired_width(f32::INFINITY),
+        );
+        let submit = input.lost_focus() && ui.input(|input| input.key_pressed(Key::Enter));
+        let named = !self.specs.title.trim().is_empty();
+        if (ui
+            .add_enabled(named, egui::Button::new("Nowa specyfikacja"))
+            .clicked()
+            || submit)
+            && named
+        {
+            self.create_spec();
+        }
+    }
+
+    /// The specs in .kern/specs to pick from; the selected one.
+    fn spec_list(&mut self, ui: &mut Ui) -> Option<PathBuf> {
+        let files = self.spec_files();
+        if files.is_empty() {
+            ui.label(RichText::new("Brak specyfikacji w .kern/specs.").color(pal().muted));
+            return None;
+        }
+        if self
+            .specs
+            .selected
+            .as_ref()
+            .is_none_or(|selected| !files.contains(selected))
+        {
+            self.specs.selected = files.first().cloned();
+        }
+        let style = chrome::TreeStyle {
+            atlas: self.icon_atlas.as_ref(),
+            depth: 0,
+        };
+        let mut pick = None;
+        for file in &files {
+            let selected = self.specs.selected.as_ref() == Some(file);
+            if style.file(ui, file, &name(file), selected, None).clicked() {
+                pick = Some(file.clone());
+            }
+        }
+        if let Some(file) = pick {
+            self.specs.selected = Some(file);
+        }
+        self.specs.selected.clone()
+    }
+
+    /// Whether tasks are checked with the current run configuration, when there is one.
+    fn verify_option(&mut self, ui: &mut Ui) {
+        let run = self
+            .workspace
+            .as_ref()
+            .and_then(|workspace| workspace.runs.get(self.task))
+            .map(|config| config.name.clone());
+        match &run {
+            Some(run) => {
+                ui.checkbox(&mut self.specs.verify, format!("Sprawdzaj przez „{run}”"))
+                    .on_hover_text("Po zadaniu Kern uruchamia konfigurację, a przy błędzie agent poprawia kod (do 3 prób)");
+            }
+            None => {
+                ui.label(
+                    RichText::new("Bez konfiguracji Run zadania nie są sprawdzane testami.")
+                        .color(pal().muted)
+                        .size(11.5),
+                );
+            }
+        }
+    }
+
+    /// Whether the agent is doing this task or the fix loop is checking it.
+    fn task_busy(&self, text: &str) -> bool {
+        let running = self.agent_job.is_some()
+            && self.agent_turns.last().is_some_and(
+                |turn| matches!(&turn.purpose, agent::Purpose::Task(task) if task.text == text),
+            );
+        let verifying = self
+            .fix
+            .as_ref()
+            .and_then(|fix| fix.task.as_ref())
+            .is_some_and(|task| task.text == text);
+        running || verifying
+    }
+}
+
+enum TaskClick {
+    Mark(bool),
+    Execute,
+}
+
+/// A task with its checkbox, and a run button or a spinner while it is worked on.
+fn task_row(ui: &mut Ui, task: &Task, working: bool, idle: bool) -> Option<TaskClick> {
+    let mut click = None;
+    ui.horizontal_top(|ui| {
+        let mut done = task.done;
+        if ui.checkbox(&mut done, "").changed() {
+            click = Some(TaskClick::Mark(done));
+        }
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
+            if working {
+                ui.spinner();
+            } else if !task.done
+                && ui
+                    .add_enabled(idle, egui::Button::new("▶").small())
+                    .on_hover_text("Wykonaj to zadanie (agent zmienia pliki)")
+                    .clicked()
+            {
+                click = Some(TaskClick::Execute);
+            }
+            ui.with_layout(egui::Layout::left_to_right(egui::Align::Min), |ui| {
+                let mut label = RichText::new(&task.text).size(12.5);
+                if task.done {
+                    label = label.color(pal().muted).strikethrough();
+                }
+                ui.add(egui::Label::new(label).wrap());
+            });
+        });
+    });
+    click
 }
 
 #[cfg(test)]
