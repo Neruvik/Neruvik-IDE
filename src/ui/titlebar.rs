@@ -32,6 +32,9 @@ impl App {
                     let mut action = None;
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         action = self.title_actions(ui, ctx);
+                        // The space left between the search box and the pickers moves the
+                        // window too.
+                        drag_area(ui, ctx, ui.available_width() - 4.0);
                     });
                     if let Some(action) = action {
                         self.top_action(action, ctx);
