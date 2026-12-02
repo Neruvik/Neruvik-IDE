@@ -464,6 +464,7 @@ impl App {
         self.execution = Execution::default();
         self.agent_job = None;
         self.command_line.clear();
+        self.command_history = execution::History::default();
         self.shell = None;
         self.shell_error = None;
         self.prompt.clear();
@@ -571,6 +572,7 @@ impl App {
             .and_then(|name| opened.runs.iter().position(|config| &config.name == name))
             .unwrap_or(0);
         self.workspace = Some(opened);
+        self.command_history = execution::History::from_entries(session.terminal_history);
         for path in session.tabs {
             self.load_tab(&path);
         }
@@ -597,6 +599,7 @@ impl App {
                     .runs
                     .get(self.task)
                     .map(|config| config.name.clone()),
+                terminal_history: self.command_history.entries().to_vec(),
             };
             if let Err(error) =
                 workspace::write_json(&workspace.root().join(".kern/session.json"), &session)

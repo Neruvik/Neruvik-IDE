@@ -58,6 +58,8 @@ pub struct Session {
     pub active: Option<PathBuf>,
     pub environment: Option<String>,
     pub run: Option<String>,
+    /// Commands typed in the Polecenia mode of the terminal, oldest first.
+    pub terminal_history: Vec<String>,
 }
 
 pub fn read_json<T: Default + DeserializeOwned>(path: &Path) -> io::Result<T> {

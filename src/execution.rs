@@ -75,6 +75,19 @@ pub struct History {
 }
 
 impl History {
+    pub fn from_entries(mut entries: Vec<String>) -> Self {
+        entries.retain(|entry| !entry.trim().is_empty());
+        let skip = entries.len().saturating_sub(HISTORY_LIMIT);
+        Self {
+            entries: entries.split_off(skip),
+            ..Self::default()
+        }
+    }
+
+    pub fn entries(&self) -> &[String] {
+        &self.entries
+    }
+
     pub fn push(&mut self, line: &str) {
         let line = line.trim();
         self.cursor = None;
@@ -212,6 +225,21 @@ mod tests {
     }
 
     #[test]
+    fn terminal_history_survives_reopening_the_project() {
+        let temp = tempfile::tempdir().unwrap();
+        let ctx = Context::default();
+        let mut app = App::new(&ctx, None);
+        app.recent_path = None;
+        app.open_project(temp.path(), &ctx);
+        app.command_history.push("make test");
+        app.persist_session();
+        let mut other = App::new(&ctx, None);
+        other.recent_path = None;
+        other.open_project(temp.path(), &ctx);
+        assert_eq!(other.command_history.entries(), ["make test"]);
+    }
+
+    #[test]
     fn history_keeps_the_newest_entries() {
         let mut history = History::default();
         for index in 0..HISTORY_LIMIT + 5 {
@@ -219,5 +247,12 @@ mod tests {
         }
         assert_eq!(history.entries.len(), HISTORY_LIMIT);
         assert_eq!(history.entries[0], "5");
+        let restored = History::from_entries(
+            std::iter::once(" ".to_owned())
+                .chain((0..HISTORY_LIMIT + 2).map(|i| i.to_string()))
+                .collect(),
+        );
+        assert_eq!(restored.entries().len(), HISTORY_LIMIT);
+        assert_eq!(restored.entries()[0], "2");
     }
 }
