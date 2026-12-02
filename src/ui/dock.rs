@@ -1,7 +1,7 @@
 use crate::chrome::paint_icon;
 use crate::{
-    chrome, git, language, make, pal, workspace, App, CCursor, CCursorRange, Context, Dock, Frame,
-    Key, Location, Path, RichText, Stream, Ui,
+    chrome, fixes, git, language, make, pal, workspace, App, CCursor, CCursorRange, Context, Dock,
+    Frame, Key, Location, Path, RichText, Stream, Ui,
 };
 
 impl App {
@@ -38,6 +38,9 @@ impl App {
             });
         match click {
             Some(DockClick::Open(location)) => self.navigate(&location),
+            Some(DockClick::Fix(line)) => {
+                self.fix_error(&fixes::Source::Problems(vec![line]), "", ctx);
+            }
             Some(DockClick::Make(MakeAction::Run(target))) => self.run_make(&target, ctx),
             Some(DockClick::Make(MakeAction::Open(line))) => {
                 self.open_at(
@@ -102,6 +105,7 @@ impl App {
                     self.shell_view(ui, ctx);
                     return None;
                 }
+                self.failed_command_bar(ui, ctx);
                 self.terminal_input(ui, ctx);
             }
             Dock::Process(Stream::Output) => self.fix_bar(ui, ctx),
@@ -136,6 +140,7 @@ impl App {
 
     /// Interactive shell or single commands, with the shell's copy and restart buttons.
     fn terminal_modes(&mut self, ui: &mut Ui) {
+        let mut fix = None;
         ui.horizontal(|ui| {
             if ui
                 .selectable_label(self.shell.interactive, "Powłoka")
@@ -163,6 +168,13 @@ impl App {
                 {
                     ui.ctx().copy_text(shell.contents());
                 }
+                if ui
+                    .add_enabled(self.agent_job.is_none(), egui::Button::new("Napraw z agentem").small())
+                    .on_hover_text("Agent dostaje ekran terminala, szuka przyczyny błędu w kodzie i ją poprawia")
+                    .clicked()
+                {
+                    fix = Some(shell.contents());
+                }
                 if ui.small_button("Nowa powłoka").clicked() {
                     self.shell.terminal = None;
                     self.shell.error = None;
@@ -170,6 +182,10 @@ impl App {
                 }
             }
         });
+        if let Some(screen) = fix {
+            let ctx = ui.ctx().clone();
+            self.fix_error(&fixes::Source::Shell, &screen, &ctx);
+        }
     }
 
     fn dock_content(&self, ui: &mut Ui) -> Option<DockClick> {
@@ -205,7 +221,7 @@ impl App {
                 }
                 let mut open = None;
                 for location in &self.usages {
-                    if self.location_row(ui, location, "") {
+                    if self.location_row(ui, location, "").clicked() {
                         open = Some(DockClick::Open(location.clone()));
                     }
                 }
@@ -259,9 +275,22 @@ impl App {
                         range,
                     };
                     let message = diagnostic["message"].as_str().unwrap_or_default();
-                    if self.location_row(ui, &location, message) {
+                    let row = self.location_row(ui, &location, message);
+                    if row.clicked() {
                         open = Some(DockClick::Open(location));
                     }
+                    row.context_menu(|ui| {
+                        if ui.button("Napraw z agentem").clicked() {
+                            if let Some(workspace) = &self.workspace {
+                                open = Some(DockClick::Fix(fixes::problem_line(
+                                    workspace.root(),
+                                    uri,
+                                    diagnostic,
+                                )));
+                            }
+                            ui.close_menu();
+                        }
+                    });
                 }
             }
         }
@@ -383,9 +412,9 @@ impl App {
         }
     }
 
-    fn location_row(&self, ui: &mut Ui, location: &Location, detail: &str) -> bool {
+    fn location_row(&self, ui: &mut Ui, location: &Location, detail: &str) -> egui::Response {
         let Ok(path) = location.uri.to_file_path() else {
-            return false;
+            return ui.label(detail);
         };
         let display = self
             .workspace
@@ -401,7 +430,6 @@ impl App {
                 location.range.start.character + 1
             ),
         )
-        .clicked()
     }
 }
 
@@ -413,6 +441,8 @@ enum MakeAction {
 /// What a click in the dock asks for, handled once the panel is drawn.
 enum DockClick {
     Open(Location),
+    /// Hand one problem, as `path:line: message`, to the agent.
+    Fix(String),
     Make(MakeAction),
 }
 

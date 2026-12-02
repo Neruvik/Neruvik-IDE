@@ -1,7 +1,7 @@
 use super::{
-    byte_at, chrome, fs, git, guard, hunks, language, name, pal, proposal, read_text, runs, specs,
-    tools, ui, usage, workspace, AgentTurn, App, Context, Dock, Frame, Location, Path, PathBuf,
-    Range, RichText, RunConfig, Sidebar, Stream, Stroke, Ui, Value,
+    byte_at, chrome, fixes, fs, git, guard, hunks, language, name, pal, proposal, read_text, runs,
+    specs, tools, ui, usage, workspace, AgentTurn, App, Context, Dock, Frame, Location, Path,
+    PathBuf, Range, RichText, RunConfig, Sidebar, Stream, Stroke, Ui, Value,
 };
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use std::process::Command;
@@ -609,6 +609,8 @@ pub struct Views {
     pub meaning_error: Option<String>,
     pub explain_open: bool,
     pub failed_run: Option<String>,
+    /// The last command from the Commands tab, when it failed.
+    pub failed_command: Option<String>,
 }
 
 fn map_path(root: &Path) -> PathBuf {
@@ -1124,15 +1126,6 @@ impl App {
         };
         let mut lines = Vec::new();
         for (uri, diagnostics) in &self.diagnostics {
-            let path = uri
-                .to_file_path()
-                .ok()
-                .and_then(|path| {
-                    path.strip_prefix(workspace.root())
-                        .ok()
-                        .map(Path::to_path_buf)
-                })
-                .unwrap_or_else(|| PathBuf::from(uri.path()));
             for diagnostic in diagnostics {
                 if diagnostic["severity"]
                     .as_u64()
@@ -1140,12 +1133,7 @@ impl App {
                 {
                     continue;
                 }
-                lines.push(format!(
-                    "{}:{}: {}",
-                    path.display(),
-                    diagnostic["range"]["start"]["line"].as_u64().unwrap_or(0) + 1,
-                    diagnostic["message"].as_str().unwrap_or_default()
-                ));
+                lines.push(fixes::problem_line(workspace.root(), uri, diagnostic));
             }
         }
         if lines.is_empty() {
@@ -1153,13 +1141,7 @@ impl App {
             return;
         }
         lines.truncate(30);
-        let request = format!(
-            "Serwery językowe zgłaszają w projekcie te błędy. Popraw kod tak, aby zniknęły, bez zmiany zamierzonego działania. \
-Nie uruchamiaj poleceń. Na końcu w 1–3 zdaniach napisz, co poprawiłeś.\n\n{}",
-            lines.join("\n")
-        );
-        let label = format!("Napraw problemy ({})", lines.len());
-        self.start_agent(label, request, Access::Edit, Purpose::Fix, ctx);
+        self.fix_error(&fixes::Source::Problems(lines), "", ctx);
     }
 
     pub(super) fn explain_selection(&mut self, index: usize, ctx: &Context) {

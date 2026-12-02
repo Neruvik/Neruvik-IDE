@@ -9,6 +9,7 @@ mod editing;
 mod elastic_workspace;
 mod elasticsearch;
 mod execution;
+mod fixes;
 mod git;
 mod gitlab;
 mod guard;
@@ -914,8 +915,16 @@ impl App {
         self.execution.poll();
         self.git.wanted |= running && self.execution.active.is_none();
         if let Some((stream, result)) = self.execution.finished.take() {
-            if stream == Stream::Output {
-                self.run_finished(&result, ctx);
+            match stream {
+                Stream::Output => self.run_finished(&result, ctx),
+                Stream::Terminal => {
+                    self.views.failed_command = self
+                        .command_history
+                        .entries()
+                        .last()
+                        .filter(|_| !result.ends_with(": 0"))
+                        .cloned();
+                }
             }
         }
         self.poll_agent(ctx);
