@@ -40,6 +40,66 @@ Odpowiedz wyłącznie obiektem JSON w tej postaci: \
 \"depends\": [\"nazwy innych modułów z tej listy, z których korzysta\"]}]}. \
 Podaj 6–30 najważniejszych modułów, w kolejności od punktu wejścia, podzielonych na 2–8 podsystemów. Pomiń katalog .kern (to dane edytora). Pisz po polsku.";
 
+/// The map as text for the agent: the summary, then each subsystem with its modules,
+/// what each uses and what uses it. `behind` is how many commits came since the map
+/// was made, so the agent knows how far to trust it.
+pub fn agent_context(map: &ProjectMap, behind: Option<usize>) -> String {
+    let modules = &map.modules;
+    let edges = map_graph::edges(modules);
+    let (group_of, group_names) = map_graph::groups(modules, &edges);
+    let freshness = match behind {
+        Some(0) => "aktualna dla bieżącego commita".to_owned(),
+        Some(count) => {
+            format!("od jej powstania przybyło {count} commitów, mogła się zdezaktualizować")
+        }
+        None => "jej aktualności nie da się sprawdzić".to_owned(),
+    };
+    let mut text = format!(
+        "Mapa projektu z .kern/map.json ({freshness}). Traktuj ją jako punkt wyjścia: \
+zacznij od wskazanych modułów, a szczegóły sprawdzaj w kodzie.\n\n{}\n",
+        map.summary.trim()
+    );
+    let names = |list: Vec<usize>| {
+        list.into_iter()
+            .map(|at| modules[at].name.as_str())
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    for (group, group_name) in group_names.iter().enumerate() {
+        text.push_str(&format!("\n## {group_name}\n"));
+        for (at, module) in modules
+            .iter()
+            .enumerate()
+            .filter(|(at, _)| group_of[*at] == group)
+        {
+            text.push_str(&format!(
+                "- {} ({}): {}",
+                module.name,
+                module.path,
+                module.summary.trim()
+            ));
+            let uses: Vec<usize> = edges
+                .iter()
+                .filter(|(a, _)| *a == at)
+                .map(|(_, b)| *b)
+                .collect();
+            let used_by: Vec<usize> = edges
+                .iter()
+                .filter(|(_, b)| *b == at)
+                .map(|(a, _)| *a)
+                .collect();
+            if !uses.is_empty() {
+                text.push_str(&format!(" Korzysta z: {}.", names(uses)));
+            }
+            if !used_by.is_empty() {
+                text.push_str(&format!(" Używany przez: {}.", names(used_by)));
+            }
+            text.push('\n');
+        }
+    }
+    text
+}
+
 /// How far up each module sits in the diagram: modules that use nothing else on the map
 /// at 0, every other one above everything it uses. Cycles stop at the module count.
 pub fn levels(modules: &[Module]) -> Vec<usize> {
@@ -355,6 +415,31 @@ mod tests {
             "{levels:?}"
         );
         assert_eq!(levels[2], 0);
+    }
+
+    #[test]
+    fn the_agent_reads_groups_and_both_directions_of_each_dependency() {
+        let map = ProjectMap {
+            summary: "Sklep internetowy.".into(),
+            modules: vec![
+                Module {
+                    group: "Interfejs".into(),
+                    summary: "Widoki.".into(),
+                    ..module("ui", &["store"])
+                },
+                Module {
+                    group: "Dane".into(),
+                    summary: "Zapis.".into(),
+                    ..module("store", &[])
+                },
+            ],
+            ..ProjectMap::default()
+        };
+        let text = agent_context(&map, Some(3));
+        assert!(text.contains("przybyło 3 commitów"));
+        assert!(text.contains("Sklep internetowy."));
+        assert!(text.contains("## Interfejs\n- ui (src/ui): Widoki. Korzysta z: store.\n"));
+        assert!(text.contains("## Dane\n- store (src/store): Zapis. Używany przez: ui.\n"));
     }
 
     #[test]

@@ -664,6 +664,7 @@ impl App {
             self.agent = true;
             self.agent_activity = false;
         }
+        let purpose_is_map = purpose == Purpose::Map;
         let resume = resumable(&purpose)
             .then(|| {
                 self.agent_threads
@@ -686,6 +687,15 @@ impl App {
             usage: None,
         });
         let command = command(engine, access, workspace.root(), resume.as_deref());
+        // A new session starts from the project map; a resumed one has it already, and
+        // a new map is made from the code alone.
+        let request = match (&self.views.map, resume.is_none(), purpose_is_map) {
+            (Some(map), true, false) if !map.modules.is_empty() => format!(
+                "{}\n\n---\n\n{request}",
+                map::agent_context(map, self.views.map_behind)
+            ),
+            _ => request,
+        };
         self.agent_job = Some(workspace::ask(command, request, ctx));
         true
     }

@@ -60,22 +60,25 @@ pub fn groups(modules: &[Module], edges: &[(usize, usize)]) -> (Vec<usize>, Vec<
     for _ in 0..20 {
         let mut changed = false;
         for at in 0..modules.len() {
-            let mut counts = BTreeMap::new();
+            let mut scores = BTreeMap::<usize, f32>::new();
             for (a, b) in edges {
                 let other = match (*a == at, *b == at) {
                     (true, false) => *b,
                     (false, true) => *a,
                     _ => continue,
                 };
-                *counts.entry(labels[other]).or_insert(0) += 1;
+                // A hub such as main touches everything: its vote counts for less, so
+                // it does not pull the whole project into one group.
+                *scores.entry(labels[other]).or_default() += 1.0 / degree(other) as f32;
             }
-            // The most frequent label, the smallest on a tie: the same graph always
+            // The best scoring label, the smallest on a tie: the same graph always
             // splits the same way.
-            if let Some((label, _)) = counts
-                .iter()
-                .max_by_key(|(label, count)| (**count, std::cmp::Reverse(**label)))
-            {
-                if *label != labels[at] && counts.get(&labels[at]) < counts.get(label) {
+            let best = scores.iter().max_by(|(a_label, a), (b_label, b)| {
+                a.total_cmp(b).then_with(|| b_label.cmp(a_label))
+            });
+            if let Some((label, score)) = best {
+                let current = scores.get(&labels[at]).copied().unwrap_or(0.0);
+                if *label != labels[at] && current < *score {
                     labels[at] = *label;
                     changed = true;
                 }
@@ -107,6 +110,24 @@ pub fn groups(modules: &[Module], edges: &[(usize, usize)]) -> (Vec<usize>, Vec<
         })
         .collect();
     (of, names)
+}
+
+/// Each dependency between modules on the map as (user, used), by position; names
+/// that are not on the map and a module using itself are left out.
+pub fn edges(modules: &[Module]) -> Vec<(usize, usize)> {
+    let index = |name: &str| modules.iter().position(|module| module.name == name);
+    modules
+        .iter()
+        .enumerate()
+        .flat_map(|(at, module)| {
+            module
+                .depends
+                .iter()
+                .filter_map(move |name| index(name))
+                .filter(move |used| *used != at)
+                .map(move |used| (at, used))
+        })
+        .collect()
 }
 
 fn group_color(group: usize) -> Color32 {
@@ -144,19 +165,7 @@ impl Graph {
         if shape == self.shape {
             return;
         }
-        let index = |name: &str| modules.iter().position(|module| module.name == name);
-        self.edges = modules
-            .iter()
-            .enumerate()
-            .flat_map(|(at, module)| {
-                module
-                    .depends
-                    .iter()
-                    .filter_map(|name| index(name))
-                    .filter(move |used| *used != at)
-                    .map(move |used| (at, used))
-            })
-            .collect();
+        self.edges = edges(modules);
         (self.group, self.group_names) = groups(modules, &self.edges);
         // Seeded from the levels: users above what they use, spread sideways.
         let levels = levels(modules);
@@ -180,6 +189,11 @@ impl Graph {
         self.selected = None;
         self.dragging = None;
         self.heat = 1.0;
+        // Settled before the first frame, so the view fits the final layout instead of
+        // the seed, which then drifts off to a corner.
+        while self.heat > 0.01 {
+            self.step();
+        }
         self.fit = true;
         self.zoom = 1.0;
     }
@@ -190,11 +204,11 @@ impl Graph {
         let count = self.pos.len();
         let mut force = vec![Vec2::ZERO; count];
         for a in 0..count {
-            force[a] -= self.pos[a] * 0.012;
+            force[a] -= self.pos[a] * 0.003;
             for b in (a + 1)..count {
                 let apart = self.pos[a] - self.pos[b];
                 let distance = apart.length().max(8.0);
-                let push = apart / distance * (9000.0 / (distance * distance));
+                let push = apart / distance * (16000.0 / (distance * distance));
                 force[a] += push;
                 force[b] -= push;
             }
@@ -218,7 +232,7 @@ impl Graph {
                 continue;
             }
             let (sum, members) = centers[&self.group[at]];
-            force[at] += (sum / members - self.pos[at]) * 0.02;
+            force[at] += (sum / members - self.pos[at]) * 0.008;
             self.vel[at] = (self.vel[at] + force[at]) * 0.82;
             if self.vel[at].length() > 25.0 {
                 self.vel[at] = self.vel[at].normalized() * 25.0;
@@ -630,6 +644,25 @@ mod tests {
         assert_eq!(of[3], of[4]);
         assert_ne!(of[0], of[3]);
         assert_eq!(names.len(), 2);
+    }
+
+    #[test]
+    fn a_hub_using_everything_does_not_merge_the_clusters() {
+        let modules = [
+            module("main", "", &["a", "b", "c", "x", "y", "z"]),
+            module("a", "", &["b", "c"]),
+            module("b", "", &["c"]),
+            module("c", "", &[]),
+            module("x", "", &["y", "z"]),
+            module("y", "", &["z"]),
+            module("z", "", &[]),
+        ];
+        let mut edges = vec![(1, 2), (1, 3), (2, 3), (4, 5), (4, 6), (5, 6)];
+        edges.extend((1..7).map(|used| (0, used)));
+        let (of, _) = groups(&modules, &edges);
+        assert_eq!((of[1], of[2]), (of[3], of[3]));
+        assert_eq!((of[4], of[5]), (of[6], of[6]));
+        assert_ne!(of[1], of[4]);
     }
 
     #[test]
