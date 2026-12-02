@@ -340,38 +340,7 @@ impl App {
         };
         let alive = terminal.alive();
         if focused {
-            let application_cursor = terminal.application_cursor();
-            let bracketed = terminal.bracketed_paste();
-            let events = ui.input(|input| input.events.clone());
-            let mut out: Vec<u8> = Vec::new();
-            let mut restart = false;
-            for event in events {
-                match event {
-                    egui::Event::Text(text) => out.extend(text.as_bytes()),
-                    egui::Event::Paste(text) if bracketed => {
-                        out.extend(b"\x1b[200~");
-                        out.extend(text.as_bytes());
-                        out.extend(b"\x1b[201~");
-                    }
-                    egui::Event::Paste(text) => out.extend(text.replace('\n', "\r").as_bytes()),
-                    // egui turns Ctrl+C and Ctrl+X into clipboard events.
-                    egui::Event::Copy => out.push(0x03),
-                    egui::Event::Cut => out.push(0x18),
-                    egui::Event::Key {
-                        key,
-                        pressed: true,
-                        modifiers,
-                        ..
-                    } => {
-                        if !alive && key == Key::Enter {
-                            restart = true;
-                        } else if let Some(bytes) = key_bytes(key, modifiers, application_cursor) {
-                            out.extend(bytes);
-                        }
-                    }
-                    _ => {}
-                }
-            }
+            let (out, restart) = keyboard_bytes(ui, terminal, alive);
             if restart {
                 self.shell = None;
                 self.start_shell((rows, cols), ctx);
@@ -398,93 +367,17 @@ impl App {
         };
         parser.screen_mut().set_scrollback(terminal.scroll);
         terminal.scroll = parser.screen().scrollback();
-        let screen = parser.screen();
+        let grid = Grid {
+            origin: area.min + egui::vec2(4.0, 2.0),
+            char_width,
+            row_height,
+            font,
+        };
         let painter = ui.painter_at(area);
-        let background = pal().terminal;
-        let foreground = pal().ink;
-        let origin = area.min + egui::vec2(4.0, 2.0);
-        let (screen_rows, screen_cols) = screen.size();
-        for row in 0..screen_rows {
-            let mut job = LayoutJob::default();
-            let y = origin.y + f32::from(row) * row_height;
-            for col in 0..screen_cols {
-                let Some(cell) = screen.cell(row, col) else {
-                    continue;
-                };
-                if cell.is_wide_continuation() {
-                    continue;
-                }
-                let (mut fg, mut bg) = (
-                    color(cell.fgcolor(), foreground),
-                    color(cell.bgcolor(), background),
-                );
-                if cell.bold() {
-                    if let vt100::Color::Idx(index) = cell.fgcolor() {
-                        if index < 8 {
-                            fg = color(vt100::Color::Idx(index + 8), foreground);
-                        }
-                    }
-                }
-                if cell.inverse() {
-                    std::mem::swap(&mut fg, &mut bg);
-                }
-                if cell.dim() {
-                    fg = fg.gamma_multiply(0.6);
-                }
-                let text = if cell.has_contents() {
-                    cell.contents()
-                } else {
-                    " "
-                };
-                if bg != background {
-                    let width = if cell.is_wide() { 2.0 } else { 1.0 };
-                    painter.rect_filled(
-                        egui::Rect::from_min_size(
-                            egui::pos2(origin.x + f32::from(col) * char_width, y),
-                            egui::vec2(char_width * width, row_height),
-                        ),
-                        0.0,
-                        bg,
-                    );
-                }
-                job.append(
-                    text,
-                    0.0,
-                    TextFormat {
-                        font_id: font.clone(),
-                        color: fg,
-                        italics: cell.italic(),
-                        underline: if cell.underline() {
-                            Stroke::new(1.0_f32, fg)
-                        } else {
-                            Stroke::NONE
-                        },
-                        ..TextFormat::default()
-                    },
-                );
-            }
-            let galley = ui.fonts(|fonts| fonts.layout_job(job));
-            painter.galley(egui::pos2(origin.x, y), galley, foreground);
-        }
+        let screen = parser.screen();
+        grid.paint(ui, &painter, screen);
         if terminal.scroll == 0 && !screen.hide_cursor() && alive {
-            let (row, col) = screen.cursor_position();
-            let rect = egui::Rect::from_min_size(
-                egui::pos2(
-                    origin.x + f32::from(col) * char_width,
-                    origin.y + f32::from(row) * row_height,
-                ),
-                egui::vec2(char_width, row_height),
-            );
-            if focused {
-                painter.rect_filled(rect, 1.0, pal().accent.gamma_multiply(0.7));
-            } else {
-                painter.rect_stroke(
-                    rect,
-                    1.0,
-                    Stroke::new(1.0_f32, pal().accent),
-                    egui::StrokeKind::Inside,
-                );
-            }
+            grid.paint_cursor(&painter, screen.cursor_position(), focused);
         }
         drop(parser);
         if !alive {
@@ -498,6 +391,146 @@ impl App {
         }
         ui.allocate_rect(area, egui::Sense::hover());
     }
+}
+
+/// The bytes this frame's keyboard and clipboard events send to the shell, and whether
+/// Enter asked to restart a shell that has exited.
+fn keyboard_bytes(ui: &Ui, terminal: &Terminal, alive: bool) -> (Vec<u8>, bool) {
+    let application_cursor = terminal.application_cursor();
+    let bracketed = terminal.bracketed_paste();
+    let events = ui.input(|input| input.events.clone());
+    let mut out: Vec<u8> = Vec::new();
+    for event in events {
+        match event {
+            egui::Event::Text(text) => out.extend(text.as_bytes()),
+            egui::Event::Paste(text) if bracketed => {
+                out.extend(b"\x1b[200~");
+                out.extend(text.as_bytes());
+                out.extend(b"\x1b[201~");
+            }
+            egui::Event::Paste(text) => out.extend(text.replace('\n', "\r").as_bytes()),
+            // egui turns Ctrl+C and Ctrl+X into clipboard events.
+            egui::Event::Copy => out.push(0x03),
+            egui::Event::Cut => out.push(0x18),
+            egui::Event::Key {
+                key,
+                pressed: true,
+                modifiers,
+                ..
+            } => {
+                if !alive && key == Key::Enter {
+                    return (Vec::new(), true);
+                }
+                if let Some(bytes) = key_bytes(key, modifiers, application_cursor) {
+                    out.extend(bytes);
+                }
+            }
+            _ => {}
+        }
+    }
+    (out, false)
+}
+
+/// Where the terminal's character cells are on screen.
+struct Grid {
+    origin: egui::Pos2,
+    char_width: f32,
+    row_height: f32,
+    font: FontId,
+}
+
+impl Grid {
+    fn cell_rect(&self, row: u16, col: u16, width: f32) -> egui::Rect {
+        egui::Rect::from_min_size(
+            egui::pos2(
+                self.origin.x + f32::from(col) * self.char_width,
+                self.origin.y + f32::from(row) * self.row_height,
+            ),
+            egui::vec2(self.char_width * width, self.row_height),
+        )
+    }
+
+    /// Each row as one text layout, with cell backgrounds painted behind it.
+    fn paint(&self, ui: &Ui, painter: &egui::Painter, screen: &vt100::Screen) {
+        let background = pal().terminal;
+        let foreground = pal().ink;
+        let (rows, cols) = screen.size();
+        for row in 0..rows {
+            let mut job = LayoutJob::default();
+            for col in 0..cols {
+                let Some(cell) = screen.cell(row, col) else {
+                    continue;
+                };
+                if cell.is_wide_continuation() {
+                    continue;
+                }
+                let (fg, bg) = cell_colors(cell, foreground, background);
+                if bg != background {
+                    let width = if cell.is_wide() { 2.0 } else { 1.0 };
+                    painter.rect_filled(self.cell_rect(row, col, width), 0.0, bg);
+                }
+                let text = if cell.has_contents() {
+                    cell.contents()
+                } else {
+                    " "
+                };
+                job.append(
+                    text,
+                    0.0,
+                    TextFormat {
+                        font_id: self.font.clone(),
+                        color: fg,
+                        italics: cell.italic(),
+                        underline: if cell.underline() {
+                            Stroke::new(1.0_f32, fg)
+                        } else {
+                            Stroke::NONE
+                        },
+                        ..TextFormat::default()
+                    },
+                );
+            }
+            let galley = ui.fonts(|fonts| fonts.layout_job(job));
+            let top = self.cell_rect(row, 0, 1.0).top();
+            painter.galley(egui::pos2(self.origin.x, top), galley, foreground);
+        }
+    }
+
+    /// A filled block when the shell has focus, an outline otherwise.
+    fn paint_cursor(&self, painter: &egui::Painter, (row, col): (u16, u16), focused: bool) {
+        let rect = self.cell_rect(row, col, 1.0);
+        if focused {
+            painter.rect_filled(rect, 1.0, pal().accent.gamma_multiply(0.7));
+        } else {
+            painter.rect_stroke(
+                rect,
+                1.0,
+                Stroke::new(1.0_f32, pal().accent),
+                egui::StrokeKind::Inside,
+            );
+        }
+    }
+}
+
+/// Text and background colors of a cell: bold brightens the eight basic colors,
+/// inverse swaps them and dim fades the text.
+fn cell_colors(cell: &vt100::Cell, foreground: Color32, background: Color32) -> (Color32, Color32) {
+    let mut fg = color(cell.fgcolor(), foreground);
+    let mut bg = color(cell.bgcolor(), background);
+    if cell.bold() {
+        if let vt100::Color::Idx(index) = cell.fgcolor() {
+            if index < 8 {
+                fg = color(vt100::Color::Idx(index + 8), foreground);
+            }
+        }
+    }
+    if cell.inverse() {
+        std::mem::swap(&mut fg, &mut bg);
+    }
+    if cell.dim() {
+        fg = fg.gamma_multiply(0.6);
+    }
+    (fg, bg)
 }
 
 #[cfg(test)]
