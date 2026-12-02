@@ -15,6 +15,7 @@ mod language;
 mod make;
 mod preferences;
 mod proposal;
+mod pty;
 mod review;
 mod runs;
 mod runtime;
@@ -273,6 +274,11 @@ struct App {
     execution: Execution,
     command_line: String,
     command_history: execution::History,
+    /// The Terminal tab runs an interactive shell; otherwise it takes single commands.
+    shell_mode: bool,
+    shell: Option<pty::Terminal>,
+    shell_error: Option<String>,
+    shell_focus: bool,
     make: Option<Vec<make::Target>>,
     preferences: preferences::Preferences,
     preferences_path: Option<PathBuf>,
@@ -374,6 +380,10 @@ impl App {
             execution: Execution::default(),
             command_line: String::new(),
             command_history: execution::History::default(),
+            shell_mode: true,
+            shell: None,
+            shell_error: None,
+            shell_focus: false,
             make: None,
             preferences: preferences::Preferences::load(preferences_path.as_deref()),
             preferences_path,
@@ -454,6 +464,8 @@ impl App {
         self.execution = Execution::default();
         self.agent_job = None;
         self.command_line.clear();
+        self.shell = None;
+        self.shell_error = None;
         self.prompt.clear();
         self.agent_turns.clear();
         self.agent_activity = false;

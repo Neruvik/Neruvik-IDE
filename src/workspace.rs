@@ -127,6 +127,11 @@ fn search_dirs() -> Vec<PathBuf> {
     dirs
 }
 
+/// Whether a program can be found on the search path.
+pub fn find_tool(name: &str) -> bool {
+    find_in(&search_dirs(), name).is_some()
+}
+
 fn find_in(dirs: &[PathBuf], name: &str) -> Option<PathBuf> {
     if Path::new(name).components().count() != 1 {
         return None;
