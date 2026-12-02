@@ -613,7 +613,7 @@ impl Panel {
                 } else {
                     FontId::monospace(14.0)
                 }),
-            44.0,
+            egui::vec2(f32::INFINITY, 44.0),
         );
         if std::mem::take(&mut self.focus) {
             input.request_focus();

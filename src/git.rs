@@ -384,6 +384,24 @@ pub fn commit(root: &Path, message: &str) -> Result<(), String> {
     run(command, &[]).map(drop)
 }
 
+/// The commit HEAD points at.
+pub fn head(root: &Path) -> Result<String, String> {
+    let mut command = git(root);
+    command.args(["rev-parse", "--verify", "--quiet", "HEAD"]);
+    run(command, &[]).map(|out| String::from_utf8_lossy(&out).trim().to_owned())
+}
+
+/// How many commits HEAD has that `commit` does not.
+pub fn commits_since(root: &Path, commit: &str) -> Result<usize, String> {
+    let mut command = git(root);
+    command.args(["rev-list", "--count", &format!("{commit}..HEAD")]);
+    let output = run(command, &[])?;
+    String::from_utf8_lossy(&output)
+        .trim()
+        .parse()
+        .map_err(|error| format!("{error}"))
+}
+
 /// Changes not yet committed, staged or not, as a patch against HEAD.
 pub fn head_patch(root: &Path) -> Result<String, String> {
     let mut command = git(root);

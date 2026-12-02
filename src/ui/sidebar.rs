@@ -231,7 +231,7 @@ impl App {
             egui::TextEdit::singleline(&mut self.palette.query)
                 .hint_text("Szukaj pliku lub akcji…")
                 .font(FontId::proportional(14.0)),
-            38.0,
+            egui::vec2(f32::INFINITY, 38.0),
         );
         if std::mem::take(&mut self.palette.focus) {
             input.request_focus();

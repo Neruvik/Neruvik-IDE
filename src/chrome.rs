@@ -703,14 +703,17 @@ pub fn search_field(
     ui: &mut Ui,
     atlas: Option<&egui::TextureHandle>,
     field: egui::TextEdit<'_>,
-    height: f32,
+    size: egui::Vec2,
 ) -> egui::Response {
+    let width = size.x.min(ui.available_width());
     let mut frame = egui::Frame::new()
         .fill(pal().base)
         .stroke(Stroke::new(1.0_f32, pal().line))
         .corner_radius(10)
         .inner_margin(egui::Margin::symmetric(10, 4))
         .begin(ui);
+    let margin = frame.frame.total_margin().sum();
+    frame.content_ui.set_width((width - margin.x).max(0.0));
     let response = frame
         .content_ui
         .horizontal(|ui| {
@@ -720,7 +723,7 @@ pub fn search_field(
                 field
                     .frame(false)
                     .margin(egui::Margin::ZERO)
-                    .min_size(egui::vec2(0.0, height - 10.0))
+                    .min_size(egui::vec2(0.0, size.y - margin.y))
                     .vertical_align(egui::Align::Center)
                     .desired_width(f32::INFINITY),
             )
