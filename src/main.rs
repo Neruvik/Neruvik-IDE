@@ -883,36 +883,59 @@ impl App {
         self.poll_database();
         self.poll_runtimes(ctx);
         self.poll_reviews(ctx);
-        let mut indexed = false;
-        if let Some(workspace) = &mut self.workspace {
-            if let Some(result) = workspace
-                .indexing
-                .as_ref()
-                .and_then(|job| job.try_recv().ok())
-            {
-                workspace.indexing = None;
-                match result {
-                    Ok((files, tree, branch)) => {
-                        workspace.files = files;
-                        workspace.tree = tree;
-                        workspace.branch = branch;
-                        indexed = true;
-                    }
-                    Err(error) => {
-                        self.status = format!("Indeks plików: {error}");
-                    }
+        self.poll_indexing(ctx);
+        self.poll_language_servers(ctx);
+        if self.auto_complete {
+            let delay = Duration::from_millis(300);
+            if self.last_edit.elapsed() >= delay {
+                self.auto_complete = false;
+                self.request(Operation::Complete, ctx, true);
+            } else {
+                ctx.request_repaint_after(delay.saturating_sub(self.last_edit.elapsed()));
+            }
+        }
+        let running = self.execution.active.is_some();
+        self.execution.poll();
+        self.git.wanted |= running && self.execution.active.is_none();
+        if let Some((stream, result)) = self.execution.finished.take() {
+            if stream == Stream::Output {
+                self.run_finished(&result, ctx);
+            }
+        }
+        self.poll_agent(ctx);
+    }
+
+    /// Take the file index once the background walk of the project finishes.
+    fn poll_indexing(&mut self, ctx: &Context) {
+        let Some(workspace) = &mut self.workspace else {
+            return;
+        };
+        let Some(result) = workspace
+            .indexing
+            .as_ref()
+            .and_then(|job| job.try_recv().ok())
+        else {
+            return;
+        };
+        workspace.indexing = None;
+        match result {
+            Ok((files, tree, branch)) => {
+                workspace.files = files;
+                workspace.tree = tree;
+                workspace.branch = branch;
+                self.git.wanted = true;
+                self.make = None;
+                self.http.collection = None;
+                if self.search.open {
+                    self.restart_search(ctx);
                 }
             }
+            Err(error) => self.status = format!("Indeks plików: {error}"),
         }
-        if indexed {
-            self.git.wanted = true;
-            self.make = None;
-            self.http.collection = None;
-            if self.search.open {
-                self.restart_search(ctx);
-            }
-        }
-        let mut retry = None;
+    }
+
+    /// Handle what the language servers sent: diagnostics, their requests, and replies.
+    fn poll_language_servers(&mut self, ctx: &Context) {
         let mut messages = Vec::new();
         let mut dead = Vec::new();
         for (key, client) in &mut self.clients {
@@ -927,52 +950,17 @@ impl App {
                 }
             }
         }
+        let mut retry = None;
         for (key, message) in messages {
             if let Some(method) = message["method"].as_str() {
-                if method == "textDocument/publishDiagnostics" {
-                    if let (Ok(uri), Some(diagnostics)) = (
-                        serde_json::from_value(message["params"]["uri"].clone()),
-                        message["params"]["diagnostics"].as_array(),
-                    ) {
-                        self.diagnostics.insert(uri, diagnostics.clone());
-                    }
-                } else if let Some(id) = message.get("id") {
-                    let result = match method {
-                        "workspace/configuration" => json!(vec![
-                            Value::Null;
-                            message["params"]["items"]
-                                .as_array()
-                                .map_or(0, Vec::len)
-                        ]),
-                        // Including workspace/workspaceFolders: one root, sent at initialize.
-                        _ => Value::Null,
-                    };
-                    if let Some(client) = self.clients.get_mut(&key) {
-                        let _ = client.send(json!({"id":id,"result":result}));
-                    }
+                self.server_message(&key, method, &message);
+            } else if message["id"].as_u64() == Some(0) {
+                match self.server_initialized(&key, &message) {
+                    Ok(queued) => retry = queued.or(retry),
+                    Err(()) => dead.push(key),
                 }
             } else if let Some(id) = message["id"].as_u64() {
-                if id == 0 {
-                    if let Some(client) = self.clients.get_mut(&key) {
-                        if message.get("error").is_some() {
-                            self.status = format!("{key}: {}", message["error"]["message"]);
-                            self.queued = None;
-                            dead.push(key);
-                            continue;
-                        }
-                        let sync = &message["result"]["capabilities"]["textDocumentSync"];
-                        client.sync_kind = sync
-                            .as_u64()
-                            .or_else(|| sync["change"].as_u64())
-                            .unwrap_or(0);
-                        client.ready = client
-                            .send(json!({"method":"initialized","params":{}}))
-                            .is_ok();
-                        if client.ready {
-                            retry = self.queued.take();
-                        }
-                    }
-                } else if let Some(pending) = self.trace.pending.remove(&id) {
+                if let Some(pending) = self.trace.pending.remove(&id) {
                     self.trace.receive(&pending, &message);
                 } else if let Some(index) =
                     self.requests.iter().position(|request| request.id == id)
@@ -991,44 +979,81 @@ impl App {
         if let Some(operation) = retry {
             self.request(operation, ctx, false);
         }
-        if self.auto_complete {
-            let delay = Duration::from_millis(300);
-            if self.last_edit.elapsed() >= delay {
-                self.auto_complete = false;
-                self.request(Operation::Complete, ctx, true);
-            } else {
-                ctx.request_repaint_after(delay.saturating_sub(self.last_edit.elapsed()));
+    }
+
+    /// A notification or request from a server: diagnostics are kept, requests answered.
+    fn server_message(&mut self, key: &str, method: &str, message: &Value) {
+        if method == "textDocument/publishDiagnostics" {
+            if let (Ok(uri), Some(diagnostics)) = (
+                serde_json::from_value(message["params"]["uri"].clone()),
+                message["params"]["diagnostics"].as_array(),
+            ) {
+                self.diagnostics.insert(uri, diagnostics.clone());
+            }
+        } else if let Some(id) = message.get("id") {
+            let result = match method {
+                "workspace/configuration" => json!(vec![
+                    Value::Null;
+                    message["params"]["items"]
+                        .as_array()
+                        .map_or(0, Vec::len)
+                ]),
+                // Including workspace/workspaceFolders: one root, sent at initialize.
+                _ => Value::Null,
+            };
+            if let Some(client) = self.clients.get_mut(key) {
+                let _ = client.send(json!({"id":id,"result":result}));
             }
         }
-        let running = self.execution.active.is_some();
-        self.execution.poll();
-        self.git.wanted |= running && self.execution.active.is_none();
-        if let Some((stream, result)) = self.execution.finished.take() {
-            if stream == Stream::Output {
-                self.run_finished(&result, ctx);
-            }
+    }
+
+    /// The reply to initialize: the server is ready, and a request queued until then can
+    /// go. An error means the server is unusable.
+    fn server_initialized(&mut self, key: &str, message: &Value) -> Result<Option<Operation>, ()> {
+        let Some(client) = self.clients.get_mut(key) else {
+            return Ok(None);
+        };
+        if message.get("error").is_some() {
+            self.status = format!("{key}: {}", message["error"]["message"]);
+            self.queued = None;
+            return Err(());
         }
-        let mut agent_done = false;
+        let sync = &message["result"]["capabilities"]["textDocumentSync"];
+        client.sync_kind = sync
+            .as_u64()
+            .or_else(|| sync["change"].as_u64())
+            .unwrap_or(0);
+        client.ready = client
+            .send(json!({"method":"initialized","params":{}}))
+            .is_ok();
+        Ok(if client.ready {
+            self.queued.take()
+        } else {
+            None
+        })
+    }
+
+    /// Feed the agent's output to its turn and finish the turn when the CLI exits.
+    fn poll_agent(&mut self, ctx: &Context) {
         let root = self.workspace.as_ref().map(|w| w.root().to_path_buf());
-        if let (Some(turn), Some(root)) = (self.agent_turns.last_mut(), root) {
-            let mut chunk = String::new();
-            let result = execution::poll_job(&mut self.agent_job, &mut chunk);
-            agent::feed(turn, &root, &chunk);
-            if let Some(result) = result {
-                agent::finish_feed(turn, &root);
-                turn.result = Some(result);
-                if let (Some(thread), true) = (&turn.thread, agent::resumable(&turn.purpose)) {
-                    if let Some(engine) = agent::ENGINES.iter().find(|e| e.name() == turn.engine) {
-                        self.agent_threads
-                            .insert((turn.session, *engine), thread.clone());
-                    }
-                }
-                agent_done = true;
+        let (Some(turn), Some(root)) = (self.agent_turns.last_mut(), root) else {
+            return;
+        };
+        let mut chunk = String::new();
+        let result = execution::poll_job(&mut self.agent_job, &mut chunk);
+        agent::feed(turn, &root, &chunk);
+        let Some(result) = result else {
+            return;
+        };
+        agent::finish_feed(turn, &root);
+        turn.result = Some(result);
+        if let (Some(thread), true) = (&turn.thread, agent::resumable(&turn.purpose)) {
+            if let Some(engine) = agent::ENGINES.iter().find(|e| e.name() == turn.engine) {
+                self.agent_threads
+                    .insert((turn.session, *engine), thread.clone());
             }
         }
-        if agent_done {
-            self.agent_finished(ctx);
-        }
+        self.agent_finished(ctx);
     }
 
     fn request(&mut self, operation: Operation, ctx: &Context, quiet: bool) {
