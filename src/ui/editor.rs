@@ -39,7 +39,13 @@ impl App {
                     return;
                 }
                 if self.tool.is_some() || self.active.is_none() {
-                    self.tool_rect = Some(ui.available_rect_before_wrap());
+                    let mut rect = ui.available_rect_before_wrap();
+                    if self.dock.is_some() {
+                        // Tool windows sit above the panels: keep clear of the dock's resize
+                        // grab, which reaches a few points above its edge.
+                        rect.max.y -= 6.0;
+                    }
+                    self.tool_rect = Some(rect);
                     if self.tool.is_none() {
                         self.tool = self.tools.last().copied();
                     }

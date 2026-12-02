@@ -80,14 +80,20 @@ impl App {
             return None;
         }
         let rect = self.tool_rect?;
+        // The window's size is its content's: the frame's margin comes on top of it, so the
+        // content gets the editor area less the margin and the window fits the area exactly.
+        let margin = 16.0;
         Some(
             egui::Window::new(tool.title())
                 .id(egui::Id::new(("tool", tool.title())))
                 .title_bar(false)
-                .fixed_rect(rect)
+                .fixed_pos(rect.min)
+                .fixed_size(
+                    (rect.size() - egui::vec2(2.0 * margin, 2.0 * margin)).max(egui::Vec2::ZERO),
+                )
                 .collapsible(false)
                 .resizable(false)
-                .frame(Frame::new().fill(pal().base).inner_margin(16.0)),
+                .frame(Frame::new().fill(pal().base).inner_margin(margin)),
         )
     }
 }
