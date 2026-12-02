@@ -1,7 +1,7 @@
 use super::{
-    byte_at, chrome, fs, git, language, name, pal, proposal, read_text, runs, specs, tools, ui,
-    workspace, AgentTurn, App, Context, Dock, Frame, Location, Path, PathBuf, Range, RichText,
-    RunConfig, Sidebar, Stream, Stroke, Ui, Value,
+    byte_at, chrome, fs, git, guard, hunks, language, name, pal, proposal, read_text, runs, specs,
+    tools, ui, workspace, AgentTurn, App, Context, Dock, Frame, Location, Path, PathBuf, Range,
+    RichText, RunConfig, Sidebar, Stream, Stroke, Ui, Value,
 };
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use std::process::Command;
@@ -238,7 +238,7 @@ fn command(engine: Engine, access: Access, root: &Path, resume: Option<&str>) ->
 pub fn resumable(purpose: &Purpose) -> bool {
     matches!(
         purpose,
-        Purpose::Chat | Purpose::Steps | Purpose::Propose(_) | Purpose::Execute
+        Purpose::Chat | Purpose::Steps | Purpose::Propose(_) | Purpose::Execute | Purpose::Annotate
     )
 }
 
@@ -448,6 +448,10 @@ pub struct Work {
     pub before: String,
     pub changes: Vec<git::Change>,
     pub error: Option<String>,
+    /// The changes hunk by hunk, for the review that keeps or reverts each.
+    pub hunks: Vec<hunks::Hunk>,
+    /// Secrets and risky lines the guard found in the changes.
+    pub findings: Vec<guard::Finding>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -538,6 +542,8 @@ pub enum Purpose {
     Fix,
     /// Work done directly in the project, with a snapshot to review or undo.
     Execute,
+    /// Why each hunk of the work was made, asked in the session that made it.
+    Annotate,
 }
 
 pub struct FixLoop {
@@ -684,7 +690,11 @@ impl App {
         let purpose = turn.purpose.clone();
         let answer = turn.answer.clone();
         match purpose {
-            Purpose::Execute => self.review_work(),
+            Purpose::Execute => {
+                self.review_work();
+                self.note_work(ctx);
+            }
+            Purpose::Annotate if success => self.notes_arrived(&answer),
             Purpose::Chat | Purpose::Explain | Purpose::Steps => {}
             Purpose::Propose(request) if success => {
                 let parsed = self
@@ -747,7 +757,11 @@ impl App {
                 self.fix = None;
                 if !matches!(
                     purpose,
-                    Purpose::Chat | Purpose::Explain | Purpose::Steps | Purpose::Propose(_)
+                    Purpose::Chat
+                        | Purpose::Explain
+                        | Purpose::Steps
+                        | Purpose::Propose(_)
+                        | Purpose::Annotate
                 ) {
                     self.status = "Agent zakończył się błędem. Szczegóły w panelu Agenta.".into();
                 }
@@ -808,11 +822,15 @@ impl App {
         ) else {
             return;
         };
-        let result =
-            git::snapshot(&root).and_then(|after| git::snapshot_changes(&root, &before, &after));
-        let (changes, error) = match result {
-            Ok(changes) => (changes, None),
-            Err(error) => (Vec::new(), Some(error)),
+        let result = git::snapshot(&root).and_then(|after| {
+            Ok((
+                git::snapshot_changes(&root, &before, &after)?,
+                git::snapshot_patch(&root, &before, &after)?,
+            ))
+        });
+        let (changes, patch, error) = match result {
+            Ok((changes, patch)) => (changes, patch, None),
+            Err(error) => (Vec::new(), String::new(), Some(error)),
         };
         self.reload_clean_tabs(&root, &changes);
         self.git.wanted = true;
@@ -822,10 +840,12 @@ impl App {
             before,
             changes,
             error,
+            hunks: hunks::parse(&patch),
+            findings: guard::scan(&patch),
         });
     }
 
-    fn reload_clean_tabs(&mut self, root: &Path, changes: &[git::Change]) {
+    pub(super) fn reload_clean_tabs(&mut self, root: &Path, changes: &[git::Change]) {
         for tab in &mut self.tabs {
             if tab.dirty() || !changes.iter().any(|change| change.path == tab.relative) {
                 continue;
@@ -902,62 +922,15 @@ impl App {
             .inner_margin(10.0)
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
-                if let Some(error) = &work.error {
-                    ui.label(RichText::new(error).color(pal().error));
-                }
-                if work.changes.is_empty() {
-                    ui.label(RichText::new("Agent nie zmienił plików.").color(pal().muted));
-                    if ui.small_button("OK").clicked() {
-                        action = Some(0);
-                    }
-                    return;
-                }
-                ui.label(
-                    RichText::new(format!("Zmiany agenta · {} plików", work.changes.len()))
-                        .strong(),
-                );
-                for change in work.changes.iter().take(12) {
-                    ui.horizontal(|ui| {
-                        ui.label(
-                            RichText::new(change.mark.to_string())
-                                .monospace()
-                                .color(git::mark_color(change.mark)),
-                        );
-                        ui.label(RichText::new(change.path.display().to_string()).monospace());
-                    });
-                }
-                if work.changes.len() > 12 {
-                    ui.label(
-                        RichText::new(format!("i {} więcej", work.changes.len() - 12))
-                            .color(pal().muted),
-                    );
-                }
-                ui.horizontal(|ui| {
-                    if ui.button("Pokaż diff").clicked() {
-                        action = Some(1);
-                    }
-                    if ui
-                        .button(RichText::new("Zachowaj").color(pal().green))
-                        .on_hover_text("Zmiany zostają w plikach; commit zrobisz w panelu Git")
-                        .clicked()
-                    {
-                        action = Some(0);
-                    }
-                    if ui
-                        .button(RichText::new("Cofnij wszystko").color(pal().error))
-                        .on_hover_text("Przywraca pliki sprzed pracy agenta")
-                        .clicked()
-                    {
-                        action = Some(2);
-                    }
-                });
+                action = work_summary(ui, work);
             });
         ui.add_space(10.0);
         match action {
-            Some(0) => self.work = None,
-            Some(1) => self.show_work_diff(),
-            Some(2) => self.undo_work(),
-            _ => {}
+            Some(WorkAction::Keep) => self.work = None,
+            Some(WorkAction::Diff) => self.show_work_diff(),
+            Some(WorkAction::Review) => self.show_tool(tools::Tool::Hunks),
+            Some(WorkAction::Undo) => self.undo_work(),
+            None => {}
         }
     }
 
@@ -1457,6 +1430,77 @@ potem najważniejsze szczegóły i ewentualne pułapki. Możesz zajrzeć do inny
             });
         self.views.explain_open = open;
     }
+}
+
+enum WorkAction {
+    Keep,
+    Diff,
+    Review,
+    Undo,
+}
+
+/// The files the agent changed, what the guard found in them, and what to do next.
+fn work_summary(ui: &mut Ui, work: &Work) -> Option<WorkAction> {
+    if let Some(error) = &work.error {
+        ui.label(RichText::new(error).color(pal().error));
+    }
+    if work.changes.is_empty() {
+        ui.label(RichText::new("Agent nie zmienił plików.").color(pal().muted));
+        return ui.small_button("OK").clicked().then_some(WorkAction::Keep);
+    }
+    ui.label(RichText::new(format!("Zmiany agenta · {} plików", work.changes.len())).strong());
+    for change in work.changes.iter().take(12) {
+        ui.horizontal(|ui| {
+            ui.label(
+                RichText::new(change.mark.to_string())
+                    .monospace()
+                    .color(git::mark_color(change.mark)),
+            );
+            ui.label(RichText::new(change.path.display().to_string()).monospace());
+        });
+    }
+    if work.changes.len() > 12 {
+        ui.label(RichText::new(format!("i {} więcej", work.changes.len() - 12)).color(pal().muted));
+    }
+    if !work.findings.is_empty() {
+        ui.add_space(4.0);
+        egui::CollapsingHeader::new(
+            RichText::new(format!("Strażnik: {} do sprawdzenia", work.findings.len()))
+                .color(pal().amber),
+        )
+        .id_salt("work-guard")
+        .default_open(true)
+        .show(ui, |ui| guard::list(ui, &work.findings));
+    }
+    let mut action = None;
+    ui.horizontal_wrapped(|ui| {
+        if !work.hunks.is_empty()
+            && ui
+                .button(format!("Przejrzyj fragmenty ({})", work.hunks.len()))
+                .on_hover_text("Każdy fragment z opisem agenta; zostaw albo cofnij pojedynczo")
+                .clicked()
+        {
+            action = Some(WorkAction::Review);
+        }
+        if ui.button("Pokaż diff").clicked() {
+            action = Some(WorkAction::Diff);
+        }
+        if ui
+            .button(RichText::new("Zachowaj").color(pal().green))
+            .on_hover_text("Zmiany zostają w plikach; commit zrobisz w panelu Git")
+            .clicked()
+        {
+            action = Some(WorkAction::Keep);
+        }
+        if ui
+            .button(RichText::new("Cofnij wszystko").color(pal().error))
+            .on_hover_text("Przywraca pliki sprzed pracy agenta")
+            .clicked()
+        {
+            action = Some(WorkAction::Undo);
+        }
+    });
+    action
 }
 
 #[cfg(test)]

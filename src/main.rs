@@ -11,8 +11,10 @@ mod elasticsearch;
 mod execution;
 mod git;
 mod gitlab;
+mod guard;
 mod history;
 mod http;
+mod hunks;
 mod language;
 mod make;
 mod preferences;
@@ -1442,6 +1444,8 @@ impl eframe::App for App {
         }
         self.diff_window(ctx);
         self.discard_window(ctx);
+        self.guard_window(ctx);
+        self.hunks_window(ctx);
         self.agent_windows(ctx);
         self.poll_git(ctx);
         chrome::resize_edges(ctx);
