@@ -258,14 +258,9 @@ fn reference_label(name: &str) -> (String, Color32) {
 }
 
 impl App {
-    pub(super) fn history_view(&mut self, ui: &mut Ui, ctx: &Context) {
-        let selected = self
-            .commit_view
-            .as_ref()
-            .filter(|_| self.tools.contains(&tools::Tool::Commit))
-            .map(|view| view.hash.clone());
+    /// Branch, search, commit count and refresh; true when the history must reload.
+    fn history_toolbar(&mut self, ui: &mut Ui) -> bool {
         let mut refresh = false;
-        let mut older = false;
         ui.horizontal(|ui| {
             let branch = self.git.history_branch.clone();
             egui::ComboBox::from_id_salt("history-branch")
@@ -301,6 +296,17 @@ impl App {
                 ui.spinner();
             }
         });
+        refresh
+    }
+
+    pub(super) fn history_view(&mut self, ui: &mut Ui, ctx: &Context) {
+        let selected = self
+            .commit_view
+            .as_ref()
+            .filter(|_| self.tools.contains(&tools::Tool::Commit))
+            .map(|view| view.hash.clone());
+        let refresh = self.history_toolbar(ui);
+        let mut older = false;
         if refresh {
             self.git.wanted = true;
         }
@@ -367,74 +373,8 @@ impl App {
                         });
                         continue;
                     };
-                    let (rect, response) = ui.allocate_exact_size(
-                        egui::vec2(ui.available_width(), ROW),
-                        egui::Sense::click(),
-                    );
                     let shown = selected.as_deref() == Some(row.commit.hash.as_str());
-                    if shown {
-                        ui.painter().rect_filled(rect, 4.0, pal().active);
-                        ui.painter().rect_filled(
-                            egui::Rect::from_min_size(rect.min, egui::vec2(3.0, rect.height())),
-                            1.5,
-                            pal().accent,
-                        );
-                    } else if response.hovered() {
-                        ui.painter().rect_filled(rect, 4.0, pal().card);
-                    }
-                    paint_graph(ui, rect, row, !searching);
-                    let painter = ui.painter_at(rect);
-                    let y = rect.center().y;
-                    let baseline = y + 4.5;
-                    let mut x = rect.left() + graph + 6.0;
-                    let short = &row.commit.hash[..row.commit.hash.len().min(7)];
-                    x += on_baseline(
-                        &painter,
-                        x,
-                        baseline,
-                        short,
-                        FontId::monospace(11.5),
-                        pal().muted,
-                    ) + 10.0;
-                    for name in &row.commit.refs {
-                        let (label, ink) = reference_label(name);
-                        let galley = painter.layout_no_wrap(label, FontId::proportional(11.0), ink);
-                        let pill = egui::Rect::from_min_size(
-                            egui::pos2(x, y - 9.0),
-                            egui::vec2(galley.size().x + 12.0, 18.0),
-                        );
-                        painter.rect_stroke(
-                            pill,
-                            9.0,
-                            Stroke::new(1.0_f32, ink.gamma_multiply(0.6)),
-                            egui::StrokeKind::Inside,
-                        );
-                        let top = baseline - ascent(&galley);
-                        painter.galley(egui::pos2(pill.left() + 6.0, top), galley, ink);
-                        x = pill.right() + 6.0;
-                    }
-                    let meta = format!("{}  ·  {}", row.commit.author, ago(row.commit.time, now));
-                    let meta =
-                        painter.layout_no_wrap(meta, FontId::proportional(12.0), pal().muted);
-                    let meta_width = meta.size().x;
-                    let top = baseline - ascent(&meta);
-                    painter.galley(
-                        egui::pos2(rect.right() - 10.0 - meta_width, top),
-                        meta,
-                        pal().muted,
-                    );
-                    let subject = ui.painter().with_clip_rect(egui::Rect::from_min_max(
-                        egui::pos2(x, rect.top()),
-                        egui::pos2(rect.right() - meta_width - 24.0, rect.bottom()),
-                    ));
-                    on_baseline(
-                        &subject,
-                        x + 4.0,
-                        baseline,
-                        &row.commit.subject,
-                        FontId::proportional(13.0),
-                        pal().ink,
-                    );
+                    let response = commit_row(ui, row, graph, shown, !searching, now);
                     let response = response
                         .on_hover_text(format!("{}\n{}", row.commit.hash, row.commit.subject));
                     if response.clicked() {
@@ -450,6 +390,87 @@ impl App {
             self.show_commit(&hash, ctx);
         }
     }
+}
+
+/// One commit: graph, short hash, branch and tag pills, subject, then author and age.
+fn commit_row(
+    ui: &mut Ui,
+    row: &Row,
+    graph: f32,
+    shown: bool,
+    connected: bool,
+    now: i64,
+) -> egui::Response {
+    let (rect, response) =
+        ui.allocate_exact_size(egui::vec2(ui.available_width(), ROW), egui::Sense::click());
+    if shown {
+        ui.painter().rect_filled(rect, 4.0, pal().active);
+        ui.painter().rect_filled(
+            egui::Rect::from_min_size(rect.min, egui::vec2(3.0, rect.height())),
+            1.5,
+            pal().accent,
+        );
+    } else if response.hovered() {
+        ui.painter().rect_filled(rect, 4.0, pal().card);
+    }
+    paint_graph(ui, rect, row, connected);
+    let painter = ui.painter_at(rect);
+    let y = rect.center().y;
+    let baseline = y + 4.5;
+    let mut x = rect.left() + graph + 6.0;
+    let short = &row.commit.hash[..row.commit.hash.len().min(7)];
+    x += on_baseline(
+        &painter,
+        x,
+        baseline,
+        short,
+        FontId::monospace(11.5),
+        pal().muted,
+    ) + 10.0;
+    for name in &row.commit.refs {
+        x = reference_pill(&painter, name, x, baseline) + 6.0;
+    }
+    let meta = format!("{}  ·  {}", row.commit.author, ago(row.commit.time, now));
+    let meta = painter.layout_no_wrap(meta, FontId::proportional(12.0), pal().muted);
+    let meta_width = meta.size().x;
+    let top = baseline - ascent(&meta);
+    painter.galley(
+        egui::pos2(rect.right() - 10.0 - meta_width, top),
+        meta,
+        pal().muted,
+    );
+    let subject = ui.painter().with_clip_rect(egui::Rect::from_min_max(
+        egui::pos2(x, rect.top()),
+        egui::pos2(rect.right() - meta_width - 24.0, rect.bottom()),
+    ));
+    on_baseline(
+        &subject,
+        x + 4.0,
+        baseline,
+        &row.commit.subject,
+        FontId::proportional(13.0),
+        pal().ink,
+    );
+    response
+}
+
+/// A branch or tag name in an outlined pill starting at x; returns its right edge.
+fn reference_pill(painter: &egui::Painter, name: &str, x: f32, baseline: f32) -> f32 {
+    let (label, ink) = reference_label(name);
+    let galley = painter.layout_no_wrap(label, FontId::proportional(11.0), ink);
+    let pill = egui::Rect::from_min_size(
+        egui::pos2(x, baseline - 4.5 - 9.0),
+        egui::vec2(galley.size().x + 12.0, 18.0),
+    );
+    painter.rect_stroke(
+        pill,
+        9.0,
+        Stroke::new(1.0_f32, ink.gamma_multiply(0.6)),
+        egui::StrokeKind::Inside,
+    );
+    let top = baseline - ascent(&galley);
+    painter.galley(egui::pos2(pill.left() + 6.0, top), galley, ink);
+    pill.right()
 }
 
 fn ascent(galley: &egui::Galley) -> f32 {
