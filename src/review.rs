@@ -678,6 +678,87 @@ impl App {
         }
     }
 
+    /// Open a file of the reviewed change locally, warning when another branch is checked out.
+    fn open_review_line(&mut self, path: &str, line: u32) -> bool {
+        let Some(review) = &self.reviews.review else {
+            return false;
+        };
+        let branch = review.pull.head_ref_name.clone();
+        let local = self.workspace.as_ref().and_then(|w| w.branch.clone());
+        let path = PathBuf::from(path);
+        let exists = self
+            .workspace
+            .as_ref()
+            .is_some_and(|w| w.root().join(&path).is_file());
+        if !exists {
+            self.status = format!(
+                "{} nie istnieje w projekcie. Przełącz się na gałąź {branch}.",
+                path.display()
+            );
+            return false;
+        }
+        self.open_at(
+            &path,
+            language::Position {
+                line: line.saturating_sub(1) as usize,
+                character: 0,
+            },
+        );
+        let Some(index) = self.active.filter(|&i| self.tabs[i].relative == path) else {
+            return false;
+        };
+        let tab = &mut self.tabs[index];
+        if let Some(offset) = symbol_on_line(&tab.text, line.saturating_sub(1) as usize) {
+            tab.cursor = offset;
+            self.jump = Some(offset);
+        }
+        if local.as_deref() != Some(branch.as_str()) {
+            self.status = format!(
+                "Uwaga: lokalnie jest gałąź {}, a zmiana pochodzi z {branch}; kod może się różnić.",
+                local.as_deref().unwrap_or("?")
+            );
+        }
+        true
+    }
+
+    fn review_line_action(&mut self, action: LineAction, ctx: &Context) {
+        match action {
+            LineAction::Open(path, line) => {
+                self.open_review_line(&path, line);
+            }
+            LineAction::Trace(path, line) => {
+                if self.open_review_line(&path, line) {
+                    self.request(Operation::CallHierarchy, ctx, false);
+                }
+            }
+            LineAction::Propose { path, line, notes } => {
+                let Some(review) = &self.reviews.review else {
+                    return;
+                };
+                let sign = if self.forge() == gitlab::Forge::GitLab {
+                    "MR !"
+                } else {
+                    "PR #"
+                };
+                self.prompt = review_prompt(
+                    &format!("{sign}{} {}", review.pull.number, review.pull.title),
+                    &path,
+                    line,
+                    &notes,
+                );
+                let chip = agent::Chip::File(PathBuf::from(&path));
+                if !self.agent_chips.contains(&chip) {
+                    self.agent_chips.push(chip);
+                }
+                self.agent_mode = agent::Mode::Propose;
+                self.agent = true;
+                if self.open_review_line(&path, line) {
+                    self.send_agent(ctx);
+                }
+            }
+        }
+    }
+
     pub(super) fn review_window(&mut self, ctx: &Context) {
         let Some(window) = self.tool_window(tools::Tool::Review) else {
             return;
@@ -689,6 +770,7 @@ impl App {
         let lab = forge == gitlab::Forge::GitLab;
         let mut post: Option<(Kind, Vec<String>)> = None;
         let mut follow_up: Option<Vec<String>> = None;
+        let mut line_action = None;
         let mut problem = None;
         let mut open_url = false;
         let number = review.pull.number;
@@ -735,9 +817,11 @@ impl App {
             };
             let height = (ui.available_height() - footer).max(120.0);
             match review.page {
-                Page::Changes => changes_page(ui, review, height),
+                Page::Changes => line_action = changes_page(ui, review, height),
                 Page::Comments => {
-                    if let Some((thread, resolve)) = comments_page(ui, review, height) {
+                    if let Some((thread, resolve)) =
+                        comments_page(ui, review, height, &mut line_action)
+                    {
                         let done = if resolve {
                             "Wątek rozwiązany."
                         } else {
@@ -934,6 +1018,9 @@ impl App {
         if let Some(problem) = problem {
             self.reviews.message = Some(problem.into());
         }
+        if let Some(action) = line_action {
+            self.review_line_action(action, ctx);
+        }
         match (post, follow_up) {
             (Some((kind, args)), Some(next)) => self.forge_job(
                 kind,
@@ -951,15 +1038,28 @@ impl App {
     }
 }
 
-fn changes_page(ui: &mut Ui, review: &mut Review, height: f32) {
+/// What a line of the review diff asks for besides a comment.
+#[derive(Clone, Debug, PartialEq)]
+pub enum LineAction {
+    Open(String, u32),
+    Trace(String, u32),
+    Propose {
+        path: String,
+        line: u32,
+        notes: Vec<String>,
+    },
+}
+
+fn changes_page(ui: &mut Ui, review: &mut Review, height: f32) -> Option<LineAction> {
+    let mut action = None;
     let lines = match &review.diff {
         None => {
             ui.spinner();
-            return;
+            return None;
         }
         Some(Err(error)) => {
             ui.label(RichText::new(error).color(pal().error));
-            return;
+            return None;
         }
         Some(Ok(lines)) => lines,
     };
@@ -1027,11 +1127,35 @@ fn changes_page(ui: &mut Ui, review: &mut Review, height: f32) {
                             (None, None) => None,
                         });
                     if let Some(here) = here {
-                        if response
-                            .on_hover_text("Kliknij, aby skomentować ten wiersz")
-                            .clicked()
-                        {
-                            target = Some(here);
+                        let response = response.on_hover_text(
+                            "Kliknij, aby skomentować; prawy przycisk: edytor, ślad, agent",
+                        );
+                        if response.clicked() {
+                            target = Some(here.clone());
+                        }
+                        if let (Some(path), Some(new)) = (&line.path, line.new) {
+                            response.context_menu(|ui| {
+                                if ui.button("Skomentuj wiersz").clicked() {
+                                    target = Some(here.clone());
+                                    ui.close_menu();
+                                }
+                                if ui.button("Otwórz w edytorze").clicked() {
+                                    action = Some(LineAction::Open(path.clone(), new));
+                                    ui.close_menu();
+                                }
+                                if ui.button("Ślad wykonania").clicked() {
+                                    action = Some(LineAction::Trace(path.clone(), new));
+                                    ui.close_menu();
+                                }
+                                if ui.button("Zaproponuj zmianę z agentem").clicked() {
+                                    action = Some(LineAction::Propose {
+                                        path: path.clone(),
+                                        line: new,
+                                        notes: Vec::new(),
+                                    });
+                                    ui.close_menu();
+                                }
+                            });
                         }
                     }
                 });
@@ -1040,9 +1164,15 @@ fn changes_page(ui: &mut Ui, review: &mut Review, height: f32) {
     if target.is_some() {
         review.target = target;
     }
+    action
 }
 
-fn comments_page(ui: &mut Ui, review: &mut Review, height: f32) -> Option<(String, bool)> {
+fn comments_page(
+    ui: &mut Ui,
+    review: &mut Review,
+    height: f32,
+    action: &mut Option<LineAction>,
+) -> Option<(String, bool)> {
     let mut reply = None;
     let mut toggle = None;
     egui::ScrollArea::vertical()
@@ -1083,7 +1213,7 @@ fn comments_page(ui: &mut Ui, review: &mut Review, height: f32) -> Option<(Strin
                                 .size(12.0)
                                 .color(pal().accent),
                         );
-                        for comment in std::iter::once(root).chain(replies) {
+                        for comment in std::iter::once(root).chain(replies.iter().copied()) {
                             ui.label(RichText::new(&comment.user.login).strong());
                             ui.add(egui::Label::new(&comment.body).wrap().selectable(true));
                         }
@@ -1097,6 +1227,27 @@ fn comments_page(ui: &mut Ui, review: &mut Review, height: f32) -> Option<(Strin
                         ui.horizontal(|ui| {
                             if ui.small_button("Odpowiedz").clicked() {
                                 reply = Some(root.id);
+                            }
+                            if let Some(line) = root.line {
+                                if ui
+                                    .small_button("Popraw z agentem")
+                                    .on_hover_text(
+                                        "Agent przygotuje propozycję zmiany, która uwzględnia ten wątek",
+                                    )
+                                    .clicked()
+                                {
+                                    *action = Some(LineAction::Propose {
+                                        path: root.path.clone(),
+                                        line,
+                                        notes: std::iter::once(root)
+                                            .chain(replies.iter().copied())
+                                            .map(|c| format!("{}: {}", c.user.login, c.body))
+                                            .collect(),
+                                    });
+                                }
+                                if ui.small_button("Ślad").clicked() {
+                                    *action = Some(LineAction::Trace(root.path.clone(), line));
+                                }
                             }
                             if let Some((thread, resolved)) = review.resolved.get(&root.id) {
                                 if *resolved {
@@ -1140,9 +1291,60 @@ fn comments_page(ui: &mut Ui, review: &mut Review, height: f32) -> Option<(Strin
     toggle
 }
 
+/// Byte offset of the first called or declared name on a line, else its first non-blank character.
+pub fn symbol_on_line(text: &str, line: usize) -> Option<usize> {
+    let start = text
+        .split_inclusive('\n')
+        .take(line)
+        .map(str::len)
+        .sum::<usize>();
+    let content = text[start..].lines().next()?;
+    let call = regex::Regex::new(r"([\p{L}_$][\p{L}\p{N}_]*)\s*[(<]").ok()?;
+    let keywords = [
+        "if", "for", "while", "match", "switch", "return", "fn", "function", "catch", "new",
+    ];
+    let at = call
+        .captures_iter(content)
+        .filter_map(|caps| caps.get(1))
+        .find(|name| !keywords.contains(&name.as_str().trim_start_matches('$')))
+        .map(|name| name.start())
+        .or_else(|| content.find(|c: char| !c.is_whitespace()))?;
+    // Editor offsets count characters.
+    Some(text[..start + at].chars().count())
+}
+
+pub fn review_prompt(change: &str, path: &str, line: u32, notes: &[String]) -> String {
+    let mut prompt = format!("Przegląd {change}: popraw kod w {path} w okolicy wiersza {line}.");
+    if notes.is_empty() {
+        prompt.push_str(" Zaproponuj poprawkę tego miejsca.");
+    } else {
+        prompt.push_str(" Uwzględnij uwagi z wątku przeglądu:\n");
+        for note in notes {
+            prompt.push_str(&format!("- {note}\n"));
+        }
+    }
+    prompt
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn review_lines_point_at_their_symbol() {
+        let text = "<?php\n    return $this->find($id);\nfn ąść() {}\n    plain line\n";
+        assert_eq!(
+            symbol_on_line(text, 1),
+            Some("<?php\n    return $this->".chars().count())
+        );
+        let plain = text[..text.find("plain").unwrap()].chars().count();
+        assert_eq!(symbol_on_line(text, 3), Some(plain));
+        let declared = text[..text.find("ąść").unwrap()].chars().count();
+        assert_eq!(symbol_on_line(text, 2), Some(declared));
+        assert_eq!(symbol_on_line(text, 9), None);
+        let prompt = review_prompt("PR #2 Fix", "src/a.rs", 4, &["ada: Why?".into()]);
+        assert!(prompt.contains("src/a.rs") && prompt.contains("- ada: Why?"));
+    }
 
     #[test]
     fn checks_collapse_to_one_status() {

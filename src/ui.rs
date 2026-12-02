@@ -1268,7 +1268,7 @@ impl App {
         self.agent_activity = false;
     }
 
-    fn send_agent(&mut self, ctx: &Context) {
+    pub(super) fn send_agent(&mut self, ctx: &Context) {
         if self.workspace.is_none() {
             return;
         }
