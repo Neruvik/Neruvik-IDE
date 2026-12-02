@@ -6,6 +6,7 @@ mod commit;
 mod database;
 mod dataflow;
 mod editing;
+mod elastic_workspace;
 mod elasticsearch;
 mod execution;
 mod git;
@@ -210,7 +211,6 @@ enum Sidebar {
     Specs,
     Plugins,
     Scratches,
-    Elasticsearch,
     Http,
     Reviews,
     Databases,
@@ -351,6 +351,7 @@ struct App {
     shift_tap: Option<Instant>,
     shift_down: bool,
     elastic: elasticsearch::Panel,
+    elastic_workspace: elastic_workspace::Panel,
     git: git::Panel,
     welcome: welcome::Screen,
     fix: Option<agent::FixLoop>,
@@ -467,6 +468,7 @@ impl App {
             shift_tap: None,
             shift_down: false,
             elastic: elasticsearch::Panel::default(),
+            elastic_workspace: elastic_workspace::Panel::default(),
             git: git::Panel::default(),
             welcome: welcome::Screen::default(),
             fix: None,
@@ -508,6 +510,7 @@ impl App {
         self.search = search::Panel::default();
         self.run_editor = None;
         self.elastic = elasticsearch::Panel::default();
+        self.elastic_workspace = elastic_workspace::Panel::default();
         self.git = git::Panel::default();
         self.fix = None;
         self.views = agent::Views::default();
@@ -876,6 +879,7 @@ impl App {
 impl App {
     fn poll(&mut self, ctx: &Context) {
         self.poll_elasticsearch();
+        self.poll_elastic_workspace();
         self.poll_http();
         self.poll_database();
         self.poll_runtimes(ctx);
@@ -1395,7 +1399,11 @@ impl eframe::App for App {
         self.review_window(ctx);
         self.commit_window(ctx);
         self.prune_tools();
-        if self.tool.is_some() && self.tool_rect.is_none() {
+        if self
+            .tool
+            .is_some_and(|tool| tool != tools::Tool::Elasticsearch)
+            && self.tool_rect.is_none()
+        {
             ctx.request_repaint();
         }
         self.diff_window(ctx);

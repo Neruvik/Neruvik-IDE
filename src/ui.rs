@@ -341,10 +341,10 @@ impl App {
                             ],
                             &[
                                 (
-                                    RailAction::Side(Sidebar::Elasticsearch),
+                                    RailAction::Elastic,
                                     3,
                                     "Elastic",
-                                    sidebar(Sidebar::Elasticsearch),
+                                    self.tool == Some(tools::Tool::Elasticsearch),
                                 ),
                                 (
                                     RailAction::Side(Sidebar::Databases),
@@ -386,6 +386,7 @@ impl App {
                 self.sidebar = page;
                 self.git.wanted |= page == Sidebar::Git;
             }
+            Some(RailAction::Elastic) => self.open_elastic_workspace(ctx),
             Some(RailAction::Search) => {
                 if self.search.open {
                     self.search.open = false;
@@ -451,7 +452,6 @@ impl App {
                     Sidebar::Specs => self.specs_panel(ui, ctx),
                     Sidebar::Plugins => self.plugin_panel(ui),
                     Sidebar::Scratches => self.scratch_panel(ui),
-                    Sidebar::Elasticsearch => self.elastic_panel(ui, ctx),
                     Sidebar::Http => self.http_panel(ui),
                     Sidebar::Reviews => self.reviews_panel(ui, ctx),
                     Sidebar::Databases => self.database_panel(ui, ctx),
@@ -529,21 +529,10 @@ impl App {
             }
         });
         ui.add_space(6.0);
-        let configured = usize::from(
-            workspace
-                .settings
-                .elasticsearch
-                .contains_key(&self.environment),
-        );
         let mut map = false;
-        ui.horizontal(|ui| {
-            if ui
-                .button(format!("Narzędzia · Elasticsearch ({configured})"))
-                .clicked()
-            {
-                self.sidebar = Sidebar::Elasticsearch;
-                self.sidebar_open = true;
-            }
+        let mut elastic = false;
+        ui.horizontal_wrapped(|ui| {
+            elastic = ui.button("Elasticsearch").clicked();
             map = ui
                 .button("Mapa projektu")
                 .on_hover_text("Opis modułów projektu przygotowany przez agenta")
@@ -573,6 +562,9 @@ impl App {
         if close {
             self.close_project();
             return;
+        }
+        if elastic {
+            self.open_elastic_workspace(ctx);
         }
         if map {
             self.open_map();
@@ -1760,6 +1752,11 @@ impl App {
                 }
                 if let Some(index) = close {
                     self.close_tab(index);
+                }
+                if self.tool == Some(tools::Tool::Elasticsearch) {
+                    self.tool_rect = None;
+                    self.elastic_workspace_ui(ui, ctx);
+                    return;
                 }
                 if self.tool.is_some() || self.active.is_none() {
                     self.tool_rect = Some(ui.available_rect_before_wrap());
@@ -2975,6 +2972,7 @@ pub(super) fn paint_icon(
 #[derive(Clone, Copy, PartialEq)]
 enum RailAction {
     Side(Sidebar),
+    Elastic,
     Search,
     Terminal,
     Settings,
