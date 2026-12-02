@@ -1,0 +1,144 @@
+//! "Fix this" from wherever an error shows up: a failed command, the shell's screen, a
+//! problem from a language server. The agent works in the Execute mode, so its changes
+//! come back as a reviewable, undoable piece of work.
+
+use crate::{pal, App, Context, Path, PathBuf, RichText, Ui};
+
+const OUTPUT_TAIL: usize = 6000;
+
+/// Where the error came from, for the prompt and the label of the agent's turn.
+pub enum Source {
+    /// A command from the Commands tab that exited with an error.
+    Command(String),
+    /// What the interactive shell shows.
+    Shell,
+    /// Problems the language servers report, as `path:line: message`.
+    Problems(Vec<String>),
+}
+
+impl Source {
+    fn label(&self) -> String {
+        match self {
+            Self::Command(command) => format!("Napraw: {command}"),
+            Self::Shell => "Napraw błąd z terminala".into(),
+            Self::Problems(lines) if lines.len() == 1 => format!("Napraw: {}", lines[0]),
+            Self::Problems(lines) => format!("Napraw problemy ({})", lines.len()),
+        }
+    }
+}
+
+/// The request for the agent: what failed and the end of its output.
+pub fn prompt(source: &Source, output: &str) -> String {
+    let output = tail(output.trim(), OUTPUT_TAIL);
+    match source {
+        Source::Command(command) => format!(
+            "Polecenie `{command}` uruchomione w katalogu projektu kończy się błędem. Znajdź przyczynę i popraw kod tak, \
+aby przechodziło, bez zmiany zamierzonego działania. Zmieniaj testy lub konfigurację tylko wtedy, gdy są ewidentnie błędne. \
+Jeśli to polecenie budowania lub testów, uruchom je ponownie, żeby sprawdzić poprawkę.\n\nKoniec wyniku:\n```\n{output}\n```"
+        ),
+        Source::Shell => format!(
+            "To jest ekran terminala w katalogu projektu. Ostatnie polecenie zakończyło się błędem. Znajdź przyczynę \
+w kodzie projektu i popraw ją, bez zmiany zamierzonego działania. Jeśli błąd nie wynika z kodu (np. brak programu, \
+zła konfiguracja środowiska), nie zmieniaj plików, tylko wyjaśnij, co trzeba zrobić.\n\nEkran:\n```\n{output}\n```"
+        ),
+        Source::Problems(lines) => format!(
+            "Serwery językowe zgłaszają w projekcie te błędy. Popraw kod tak, aby zniknęły, bez zmiany zamierzonego \
+działania. Sprawdź poprawkę buildem.\n\n{}",
+            lines.join("\n")
+        ),
+    }
+}
+
+fn tail(text: &str, limit: usize) -> &str {
+    let mut start = text.len().saturating_sub(limit);
+    while !text.is_char_boundary(start) {
+        start += 1;
+    }
+    &text[start..]
+}
+
+/// A diagnostic as `path:line: message`, the path relative to the project.
+pub fn problem_line(root: &Path, uri: &url::Url, diagnostic: &serde_json::Value) -> String {
+    let path = uri
+        .to_file_path()
+        .ok()
+        .and_then(|path| path.strip_prefix(root).ok().map(Path::to_path_buf))
+        .unwrap_or_else(|| PathBuf::from(uri.path()));
+    format!(
+        "{}:{}: {}",
+        path.display(),
+        diagnostic["range"]["start"]["line"].as_u64().unwrap_or(0) + 1,
+        diagnostic["message"].as_str().unwrap_or_default()
+    )
+}
+
+impl App {
+    /// Hand an error to the agent; its changes come back for review in the agent panel.
+    pub(super) fn fix_error(&mut self, source: &Source, output: &str, ctx: &Context) {
+        let request = prompt(source, output);
+        if self.start_work(source.label(), &request, ctx) {
+            self.views.failed_command = None;
+        }
+    }
+
+    /// A failed command in the Commands tab, with the button that hands it to the agent.
+    pub(super) fn failed_command_bar(&mut self, ui: &mut Ui, ctx: &Context) {
+        let Some(command) = self.views.failed_command.clone() else {
+            return;
+        };
+        let mut fix = false;
+        ui.horizontal(|ui| {
+            ui.label(
+                RichText::new(format!("„{command}” zakończyło się błędem.")).color(pal().amber),
+            );
+            fix = ui
+                .add_enabled(self.agent_job.is_none(), egui::Button::new("Napraw z agentem"))
+                .on_hover_text("Agent szuka przyczyny w kodzie i ją poprawia; zmiany przejrzysz i możesz cofnąć")
+                .clicked();
+            if ui.small_button("×").on_hover_text("Ukryj").clicked() {
+                self.views.failed_command = None;
+            }
+        });
+        if fix {
+            let output = self.execution.log(crate::Stream::Terminal).to_owned();
+            self.fix_error(&Source::Command(command), &output, ctx);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn prompts_carry_the_command_and_the_end_of_the_output() {
+        let output = format!(
+            "{}\nerror[E0425]: cannot find value `x`",
+            "noise\n".repeat(2000)
+        );
+        let text = prompt(&Source::Command("cargo test".into()), &output);
+        assert!(
+            text.contains("`cargo test`") && text.contains("error[E0425]"),
+            "{text}"
+        );
+        assert!(text.len() < OUTPUT_TAIL + 1000, "{}", text.len());
+        assert_eq!(Source::Command("make".into()).label(), "Napraw: make");
+        let problems = Source::Problems(vec!["src/a.rs:3: expected `;`".into()]);
+        assert_eq!(problems.label(), "Napraw: src/a.rs:3: expected `;`");
+        assert!(prompt(&problems, "").contains("src/a.rs:3"));
+    }
+
+    #[test]
+    fn problems_are_relative_to_the_project() {
+        let root = std::env::temp_dir().join("kern-project");
+        let uri = url::Url::from_file_path(root.join("src/main.rs")).unwrap();
+        let diagnostic =
+            json!({"range": {"start": {"line": 4, "character": 0}}, "message": "unused"});
+        let line = problem_line(&root, &uri, &diagnostic);
+        assert_eq!(
+            line,
+            format!("{}:5: unused", Path::new("src/main.rs").display())
+        );
+    }
+}
