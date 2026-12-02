@@ -1,0 +1,262 @@
+//! One file opened on its own, outside any project: a quick look and an edit, with no
+//! `.kern` and no project features.
+
+use super::{
+    pal, read_text, ui::editor, workspace, App, Closing, Context, FontId, Frame, Key, Path,
+    PathBuf, RichText, Stroke, MAX_FILE,
+};
+use std::{fs, io};
+
+/// A file Kern was started with, edited on its own.
+pub struct File {
+    path: PathBuf,
+    text: String,
+    saved: String,
+    crlf: bool,
+    highlight: Option<editor::Highlight>,
+}
+
+impl File {
+    /// Read a text file of at most [`MAX_FILE`] bytes.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the path is not a readable file, is too large, or is binary.
+    pub fn open(path: &Path) -> io::Result<Self> {
+        let path = path.canonicalize()?;
+        let metadata = path.metadata()?;
+        if !metadata.is_file() || metadata.len() > MAX_FILE {
+            return Err(io::Error::other(
+                "Edytor obsługuje pliki tekstowe do 512 KiB",
+            ));
+        }
+        let (text, crlf) = read_text(&path)?;
+        if text.contains('\0') {
+            return Err(io::Error::other("Plik binarny"));
+        }
+        Ok(Self {
+            path,
+            saved: text.clone(),
+            text,
+            crlf,
+            highlight: None,
+        })
+    }
+
+    pub fn dirty(&self) -> bool {
+        self.text != self.saved
+    }
+
+    fn on_disk(&self, text: &str) -> String {
+        if self.crlf {
+            text.replace('\n', "\r\n")
+        } else {
+            text.to_owned()
+        }
+    }
+
+    /// Write the text back, refusing when the file changed on disk since it was read.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the file changed on disk or cannot be written.
+    pub fn save(&mut self) -> io::Result<()> {
+        if fs::read_to_string(&self.path)? != self.on_disk(&self.saved) {
+            return Err(io::Error::other(
+                "Plik zmienił się na dysku. Użyj Wczytaj ponownie, aby zobaczyć aktualną wersję.",
+            ));
+        }
+        workspace::write_atomic(&self.path, self.on_disk(&self.text).as_bytes())?;
+        self.saved.clone_from(&self.text);
+        Ok(())
+    }
+}
+
+/// What was clicked in the file's toolbar.
+enum Click {
+    Save,
+    Reload,
+    Close,
+}
+
+impl App {
+    /// Open a file on its own, without treating its folder as a project.
+    pub(super) fn open_single(&mut self, path: &Path) {
+        match File::open(path) {
+            Ok(file) => {
+                self.single = Some(file);
+                self.status.clear();
+            }
+            Err(error) => {
+                self.status = format!(
+                    "Nie można otworzyć {}: {error}",
+                    crate::welcome::display_path(path)
+                );
+            }
+        }
+    }
+
+    /// The window while a single file is open: title bar, toolbar, editor.
+    pub(super) fn single_view(&mut self, ctx: &Context) {
+        Self::welcome_titlebar(ctx);
+        let save_key = ctx.input_mut(|input| input.consume_key(egui::Modifiers::COMMAND, Key::S));
+        let click = egui::TopBottomPanel::top("single-toolbar")
+            .frame(
+                Frame::new()
+                    .fill(pal().side)
+                    .inner_margin(egui::Margin::symmetric(14, 8))
+                    .stroke(Stroke::new(1.0_f32, pal().line)),
+            )
+            .show(ctx, |ui| self.single_toolbar(ui))
+            .inner;
+        egui::CentralPanel::default()
+            .frame(
+                Frame::new()
+                    .fill(pal().base)
+                    .inner_margin(egui::Margin::same(8)),
+            )
+            .show(ctx, |ui| self.single_editor(ui));
+        match click.or(save_key.then_some(Click::Save)) {
+            Some(Click::Save) => self.save_single(),
+            Some(Click::Reload) => {
+                if let Some(path) = self.single.as_ref().map(|file| file.path.clone()) {
+                    self.open_single(&path);
+                }
+            }
+            Some(Click::Close) => {
+                self.single = None;
+                self.status.clear();
+            }
+            None => {}
+        }
+        self.single_closing(ctx);
+    }
+
+    fn save_single(&mut self) {
+        let Some(file) = &mut self.single else {
+            return;
+        };
+        self.status = match file.save() {
+            Ok(()) => String::new(),
+            Err(error) => format!("Zapis: {error}"),
+        };
+    }
+
+    /// The path, whether it has changes, the last error, and the buttons.
+    fn single_toolbar(&self, ui: &mut egui::Ui) -> Option<Click> {
+        let file = self.single.as_ref()?;
+        let mut click = None;
+        ui.horizontal(|ui| {
+            let mark = if file.dirty() { "● " } else { "" };
+            ui.label(RichText::new(format!("{mark}{}", crate::name(&file.path))).strong());
+            ui.label(
+                RichText::new(crate::welcome::display_path(&file.path))
+                    .size(12.0)
+                    .color(pal().muted),
+            );
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if ui
+                    .add_enabled(!file.dirty(), egui::Button::new("Zamknij"))
+                    .on_disabled_hover_text("Zapisz albo wczytaj plik ponownie")
+                    .clicked()
+                {
+                    click = Some(Click::Close);
+                }
+                if ui
+                    .button("Wczytaj ponownie")
+                    .on_hover_text("Odrzuca zmiany i czyta plik z dysku")
+                    .clicked()
+                {
+                    click = Some(Click::Reload);
+                }
+                if ui
+                    .add_enabled(file.dirty(), egui::Button::new("Zapisz"))
+                    .on_hover_text("Ctrl+S")
+                    .clicked()
+                {
+                    click = Some(Click::Save);
+                }
+                if !self.status.is_empty() {
+                    ui.label(RichText::new(&self.status).color(pal().error));
+                }
+            });
+        });
+        click
+    }
+
+    /// The file's text with syntax colors.
+    fn single_editor(&mut self, ui: &mut egui::Ui) {
+        let Some(file) = &mut self.single else {
+            return;
+        };
+        let syntax = editor::syntax_for(&self.syntax, &file.path);
+        let theme = &self.themes.themes["base16-ocean.dark"];
+        let font = FontId::monospace(self.preferences.font_size);
+        let row_height = self.preferences.row_height();
+        let highlight = &mut file.highlight;
+        let mut layout = |ui: &egui::Ui, text: &str, _: f32| {
+            let highlight = highlight.get_or_insert_with(editor::Highlight::default);
+            highlight.update_if_changed(text, syntax, &self.syntax, theme, &font, row_height);
+            ui.fonts(|fonts| fonts.layout_job(highlight.job()))
+        };
+        egui::ScrollArea::both().auto_shrink(false).show(ui, |ui| {
+            egui::TextEdit::multiline(&mut file.text)
+                .id(egui::Id::new("single-file"))
+                .code_editor()
+                .frame(false)
+                .desired_width(f32::INFINITY)
+                .font(font.clone())
+                .layouter(&mut layout)
+                .show(ui);
+        });
+    }
+
+    /// Asked to close the window with unsaved changes in the file.
+    fn single_closing(&mut self, ctx: &Context) {
+        if self.closing != Closing::Asking {
+            return;
+        }
+        egui::Window::new("Niezapisane zmiany")
+            .collapsible(false)
+            .resizable(false)
+            .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+            .show(ctx, |ui| {
+                ui.label("Plik ma niezapisane zmiany.");
+                ui.horizontal(|ui| {
+                    if ui.button("Wróć do pliku").clicked() {
+                        self.closing = Closing::No;
+                    }
+                    if ui.button("Zamknij bez zapisu").clicked() {
+                        self.closing = Closing::Allowed;
+                        ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                    }
+                });
+            });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_single_file_keeps_line_endings_and_creates_no_kern_folder() -> io::Result<()> {
+        let temp = tempfile::tempdir()?;
+        let path = temp.path().join("CLAUDE.md");
+        fs::write(&path, "# a\r\nb\r\n")?;
+        let mut file = File::open(&path)?;
+        assert_eq!(file.text, "# a\nb\n");
+        file.text.push_str("c\n");
+        assert!(file.dirty());
+        file.save()?;
+        assert_eq!(fs::read_to_string(&path)?, "# a\r\nb\r\nc\r\n");
+        assert!(!file.dirty());
+        assert!(!temp.path().join(".kern").exists());
+
+        fs::write(&path, "changed elsewhere\n")?;
+        file.text.push_str("d\n");
+        assert!(file.save().is_err());
+        assert!(File::open(temp.path()).is_err());
+        Ok(())
+    }
+}

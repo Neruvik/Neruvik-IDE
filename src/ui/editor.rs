@@ -370,10 +370,17 @@ impl App {
             .map(|component| component.as_os_str().to_string_lossy())
             .collect::<Vec<_>>()
             .join("   ›   ");
-        let crumbs = self.workspace.as_ref().map_or_else(
-            || path.clone(),
-            |workspace| format!("{}   ›   {path}", name(workspace.root())),
-        );
+        let crumbs = if tab.external() {
+            format!(
+                "Poza projektem   ›   {}",
+                crate::welcome::display_path(&tab.relative)
+            )
+        } else {
+            self.workspace.as_ref().map_or_else(
+                || path.clone(),
+                |workspace| format!("{}   ›   {path}", name(workspace.root())),
+            )
+        };
         let atlas = self.icon_atlas.as_ref();
         let mut action = None;
         let toolbar = Frame::new()
@@ -640,6 +647,25 @@ struct MapRun {
 }
 
 impl Highlight {
+    /// Colors the text again only when it differs from what was colored last.
+    pub(crate) fn update_if_changed(
+        &mut self,
+        text: &str,
+        syntax: &syntect::parsing::SyntaxReference,
+        syntax_set: &SyntaxSet,
+        theme: &syntect::highlighting::Theme,
+        font: &FontId,
+        row_height: f32,
+    ) {
+        if self.job.text != text {
+            self.update(text, syntax, syntax_set, theme, font, row_height);
+        }
+    }
+
+    pub(crate) fn job(&self) -> LayoutJob {
+        self.job.clone()
+    }
+
     fn update(
         &mut self,
         text: &str,
@@ -946,7 +972,7 @@ fn select_range(ctx: &Context, id: egui::Id, start: usize, end: usize) {
 }
 
 /// The syntax for a file: by its name, its extension, or a close relative of it.
-fn syntax_for<'set>(
+pub(crate) fn syntax_for<'set>(
     syntax: &'set SyntaxSet,
     path: &Path,
 ) -> &'set syntect::parsing::SyntaxReference {

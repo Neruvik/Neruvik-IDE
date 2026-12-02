@@ -139,8 +139,10 @@ impl App {
                 .clicked();
         });
         let current = self.active.map(|index| self.tabs[index].relative.as_path());
-        let open = egui::ScrollArea::vertical()
+        let mut targets = Vec::new();
+        let tree = egui::ScrollArea::vertical()
             .id_salt(workspace.root())
+            .auto_shrink(false)
             .show(ui, |ui| {
                 if workspace.indexing.is_some() {
                     ui.spinner();
@@ -151,9 +153,11 @@ impl App {
                     Path::new(""),
                     self.icon_atlas.as_ref(),
                     &self.git,
+                    &mut targets,
                 )
-            })
-            .inner;
+            });
+        let open = tree.inner;
+        self.drops.tree = Some((tree.inner_rect, targets));
         if refresh {
             if let Some(workspace) = &mut self.workspace {
                 workspace.refresh(ctx);

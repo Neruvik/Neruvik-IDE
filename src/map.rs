@@ -2,8 +2,8 @@
 //! other, as a list and a diagram, kept in `.kern/map.json` with the commit it describes.
 
 use crate::{
-    agent, fs, git, history, pal, workspace, App, Context, Frame, Path, PathBuf, RichText, Sidebar,
-    Stroke, Ui,
+    agent, fs, git, history, map_graph, pal, workspace, App, Context, Frame, Path, PathBuf,
+    RichText, Sidebar, Ui,
 };
 use serde::{Deserialize, Serialize};
 
@@ -24,6 +24,8 @@ pub struct Module {
     pub path: String,
     pub summary: String,
     pub depends: Vec<String>,
+    /// The subsystem the module belongs to; empty in maps made before groups.
+    pub group: String,
 }
 
 fn map_path(root: &Path) -> PathBuf {
@@ -34,8 +36,9 @@ const MAP_PROMPT: &str = "Przejrzyj ten projekt i opisz jego architekturę dla o
 Odpowiedz wyłącznie obiektem JSON w tej postaci: \
 {\"summary\": \"2–4 zdania: co robi projekt i jak jest zbudowany\", \
 \"modules\": [{\"name\": \"nazwa modułu\", \"path\": \"ścieżka względna do pliku lub katalogu\", \
-\"summary\": \"1–2 zdania, za co odpowiada\", \"depends\": [\"nazwy innych modułów z tej listy, z których korzysta\"]}]}. \
-Podaj 4–15 najważniejszych modułów, w kolejności od punktu wejścia. Pomiń katalog .kern (to dane edytora). Pisz po polsku.";
+\"summary\": \"1–2 zdania, za co odpowiada\", \"group\": \"podsystem, do którego należy, np. Interfejs, Dane, Agent\", \
+\"depends\": [\"nazwy innych modułów z tej listy, z których korzysta\"]}]}. \
+Podaj 6–30 najważniejszych modułów, w kolejności od punktu wejścia, podzielonych na 2–8 podsystemów. Pomiń katalog .kern (to dane edytora). Pisz po polsku.";
 
 /// How far up each module sits in the diagram: modules that use nothing else on the map
 /// at 0, every other one above everything it uses. Cycles stop at the module count.
@@ -59,10 +62,6 @@ pub fn levels(modules: &[Module]) -> Vec<usize> {
         }
     }
     levels
-}
-
-fn as_f32(count: usize) -> f32 {
-    count as f32
 }
 
 /// `5 min temu` style age of the map.
@@ -148,10 +147,13 @@ impl App {
         let mut click = None;
         let busy = self.agent_running(&agent::Purpose::Map);
         let idle = self.agent_job.is_none();
+        let screen = ctx.screen_rect().size();
         egui::Window::new("Mapa projektu")
             .id(egui::Id::new("project-map"))
             .open(&mut open)
-            .default_size([720.0, 600.0])
+            .default_size([1040.0_f32.min(screen.x - 48.0), 720.0_f32.min(screen.y - 96.0)])
+            .max_size([(screen.x - 48.0).max(320.0), (screen.y - 96.0).max(240.0)])
+            .constrain(true)
             .collapsible(false)
             .show(ctx, |ui| {
                 click = self.map_toolbar(ui, busy, idle);
@@ -170,13 +172,15 @@ impl App {
                 };
                 ui.add(egui::Label::new(RichText::new(&map.summary).size(13.5)).wrap());
                 ui.add_space(8.0);
-                let opened = if self.views.map_diagram {
-                    diagram(ui, &map.modules)
-                } else {
-                    module_list(ui, &map.modules)
-                };
-                if let Some(path) = opened {
-                    click = Some(MapClick::Open(path));
+                if self.views.map_list {
+                    if let Some(path) = module_list(ui, &map.modules) {
+                        click = Some(MapClick::Open(path));
+                    }
+                } else if let Some(action) = self.views.map_graph.show(ui, &map.modules) {
+                    click = Some(match action {
+                        map_graph::Action::Open(path) => MapClick::Open(path),
+                        map_graph::Action::Ask(question) => MapClick::Ask(question),
+                    });
                 }
             });
         self.views.map_open = open;
@@ -226,35 +230,43 @@ impl App {
                 ui.label(RichText::new(note).size(12.0).color(color));
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                ui.selectable_value(&mut self.views.map_diagram, true, "Diagram");
-                ui.selectable_value(&mut self.views.map_diagram, false, "Lista");
+                ui.selectable_value(&mut self.views.map_list, true, "Lista");
+                ui.selectable_value(&mut self.views.map_list, false, "Graf");
             });
         });
-        ui.horizontal(|ui| {
-            let input = ui.add(
-                egui::TextEdit::singleline(&mut self.views.map_question)
-                    .hint_text("Zapytaj o projekt, np. gdzie jest logowanie?")
-                    .desired_width((ui.available_width() - 210.0).max(120.0)),
-            );
-            let question = self.views.map_question.trim().to_owned();
-            let ready = idle && !question.is_empty();
-            let enter = input.lost_focus() && ui.input(|input| input.key_pressed(egui::Key::Enter));
-            if ui
-                .add_enabled(ready, egui::Button::new("Znajdź w kodzie"))
-                .on_hover_text("Miejsca w kodzie, które pasują do pytania, z linkami")
-                .clicked()
-                || (enter && ready)
-            {
-                click = Some(MapClick::Find(question.clone()));
-            }
-            if ui
-                .add_enabled(ready, egui::Button::new("Zapytaj agenta"))
-                .on_hover_text("Odpowiedź w panelu Agenta")
-                .clicked()
-            {
-                click = Some(MapClick::Ask(question));
-            }
-        });
+        // Right to left: the buttons take their own width and the field the rest, so
+        // the row never asks for more than the window has. One row high: a bare
+        // with_layout would take the window's whole height.
+        let row = egui::vec2(ui.available_width(), ui.spacing().interact_size.y);
+        ui.allocate_ui_with_layout(
+            row,
+            egui::Layout::right_to_left(egui::Align::Center),
+            |ui| {
+                let question = self.views.map_question.trim().to_owned();
+                let ready = idle && !question.is_empty();
+                if ui
+                    .add_enabled(ready, egui::Button::new("Zapytaj agenta"))
+                    .on_hover_text("Odpowiedź w panelu Agenta")
+                    .clicked()
+                {
+                    click = Some(MapClick::Ask(question.clone()));
+                }
+                let find = ui
+                    .add_enabled(ready, egui::Button::new("Znajdź w kodzie"))
+                    .on_hover_text("Miejsca w kodzie, które pasują do pytania, z linkami")
+                    .clicked();
+                let input = ui.add(
+                    egui::TextEdit::singleline(&mut self.views.map_question)
+                        .hint_text("Zapytaj o projekt, np. gdzie jest logowanie?")
+                        .desired_width(ui.available_width()),
+                );
+                let enter =
+                    input.lost_focus() && ui.input(|input| input.key_pressed(egui::Key::Enter));
+                if ready && (find || enter) {
+                    click = Some(MapClick::Find(question));
+                }
+            },
+        );
         click
     }
 
@@ -306,121 +318,6 @@ fn module_list(ui: &mut Ui, modules: &[Module]) -> Option<String> {
     target
 }
 
-const NODE: egui::Vec2 = egui::vec2(168.0, 46.0);
-const GAP: egui::Vec2 = egui::vec2(22.0, 54.0);
-
-/// Modules in rows by level, each above what it uses, with arrows to its dependencies;
-/// the path of the module clicked.
-fn diagram(ui: &mut Ui, modules: &[Module]) -> Option<String> {
-    let levels = levels(modules);
-    let rows = levels.iter().max().map_or(0, |top| top + 1);
-    let mut places = vec![egui::Pos2::ZERO; modules.len()];
-    let mut widest = 0;
-    for row in 0..rows {
-        let members: Vec<usize> = (0..modules.len()).filter(|at| levels[*at] == row).collect();
-        widest = widest.max(members.len());
-        for (column, at) in members.into_iter().enumerate() {
-            places[at] = egui::pos2(
-                as_f32(column) * (NODE.x + GAP.x),
-                as_f32(rows - 1 - row) * (NODE.y + GAP.y),
-            );
-        }
-    }
-    let size = egui::vec2(
-        as_f32(widest) * (NODE.x + GAP.x),
-        as_f32(rows) * (NODE.y + GAP.y),
-    );
-    let mut target = None;
-    egui::ScrollArea::both().show(ui, |ui| {
-        let (canvas, _) = ui.allocate_exact_size(size + egui::vec2(8.0, 8.0), egui::Sense::hover());
-        let origin = canvas.min.to_vec2() + egui::vec2(4.0, 4.0);
-        let rect = |at: usize| egui::Rect::from_min_size(places[at] + origin, NODE);
-        let index = |name: &str| modules.iter().position(|module| module.name == name);
-        for (at, module) in modules.iter().enumerate() {
-            for depend in module.depends.iter().filter_map(|name| index(name)) {
-                if depend != at {
-                    arrow(ui, rect(at), rect(depend));
-                }
-            }
-        }
-        for (at, module) in modules.iter().enumerate() {
-            if node(ui, rect(at), module) {
-                target = Some(module.path.clone());
-            }
-        }
-    });
-    target
-}
-
-/// A curve from the bottom of the user to the top of the module it uses, with a head.
-fn arrow(ui: &Ui, from: egui::Rect, to: egui::Rect) {
-    let color = pal().soft_line;
-    let start = from.center_bottom();
-    let end = to.center_top();
-    let bend = ((end.y - start.y).abs() / 2.0).max(30.0);
-    let curve = egui::epaint::CubicBezierShape::from_points_stroke(
-        [
-            start,
-            start + egui::vec2(0.0, bend),
-            end - egui::vec2(0.0, bend),
-            end,
-        ],
-        false,
-        egui::Color32::TRANSPARENT,
-        Stroke::new(1.5_f32, color),
-    );
-    ui.painter().add(curve);
-    ui.painter().add(egui::Shape::convex_polygon(
-        vec![
-            end,
-            end + egui::vec2(-5.0, -8.0),
-            end + egui::vec2(5.0, -8.0),
-        ],
-        color,
-        Stroke::NONE,
-    ));
-}
-
-/// One module: its name and path; true when clicked.
-fn node(ui: &mut Ui, rect: egui::Rect, module: &Module) -> bool {
-    let response = ui
-        .interact(
-            rect,
-            ui.id().with(("map-node", &module.name)),
-            egui::Sense::click(),
-        )
-        .on_hover_text(format!("{}\n\n{}", module.path, module.summary))
-        .on_hover_cursor(egui::CursorIcon::PointingHand);
-    let fill = if response.hovered() {
-        pal().hover
-    } else {
-        pal().card
-    };
-    ui.painter().rect(
-        rect,
-        8.0,
-        fill,
-        Stroke::new(1.0_f32, pal().accent),
-        egui::StrokeKind::Inside,
-    );
-    let text = |y: f32, text: &str, size: f32, color| {
-        crate::chrome::paint_clipped(
-            ui,
-            egui::Rect::from_min_size(
-                rect.min + egui::vec2(0.0, y),
-                egui::vec2(rect.width() - 8.0, 18.0),
-            ),
-            10.0,
-            text,
-            egui::FontId::proportional(size),
-            color,
-        );
-    };
-    text(5.0, &module.name, 13.0, pal().ink);
-    text(24.0, &module.path, 11.0, pal().muted);
-    response.clicked()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -429,8 +326,8 @@ mod tests {
         Module {
             name: name.into(),
             path: format!("src/{name}"),
-            summary: String::new(),
             depends: depends.iter().map(|name| (*name).to_owned()).collect(),
+            ..Module::default()
         }
     }
 

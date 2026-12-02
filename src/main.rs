@@ -5,6 +5,7 @@ mod chrome;
 mod commit;
 mod database;
 mod dataflow;
+mod drop;
 mod editing;
 mod elastic_workspace;
 mod elasticsearch;
@@ -19,6 +20,7 @@ mod hunks;
 mod language;
 mod make;
 mod map;
+mod map_graph;
 mod preferences;
 mod proposal;
 mod pty;
@@ -28,6 +30,7 @@ mod runs;
 mod runtime;
 mod search;
 mod shelves;
+mod single;
 mod specs;
 mod theme;
 mod tools;
@@ -79,6 +82,8 @@ impl Tree {
         node.files.insert(name(path), path.into());
     }
 
+    /// Draw the folders and files under `prefix`; the file clicked. Each row's rectangle
+    /// goes to `targets` with the folder a file dropped on it lands in.
     fn show(
         &self,
         ui: &mut Ui,
@@ -86,6 +91,7 @@ impl Tree {
         prefix: &Path,
         atlas: Option<&egui::TextureHandle>,
         git: &git::Panel,
+        targets: &mut Vec<(egui::Rect, PathBuf)>,
     ) -> Option<PathBuf> {
         let mut selected = None;
         let depth = prefix.components().count();
@@ -98,19 +104,22 @@ impl Tree {
                 .ctx()
                 .data(|data| data.get_temp::<bool>(id))
                 .unwrap_or(default);
-            if visual.folder(ui, folder, expanded).clicked() {
+            let row = visual.folder(ui, folder, expanded);
+            targets.push((row.rect, path.clone()));
+            if row.clicked() {
                 expanded = !expanded;
                 ui.ctx().data_mut(|data| data.insert_temp(id, expanded));
             }
             if expanded {
-                selected = children.show(ui, current, &path, atlas, git).or(selected);
+                selected = children
+                    .show(ui, current, &path, atlas, git, targets)
+                    .or(selected);
             }
         }
         for (label, path) in &self.files {
-            if visual
-                .file(ui, path, label, current == Some(path), git.mark(path))
-                .clicked()
-            {
+            let row = visual.file(ui, path, label, current == Some(path), git.mark(path));
+            targets.push((row.rect, prefix.to_path_buf()));
+            if row.clicked() {
                 selected = Some(path.clone());
             }
         }
@@ -187,6 +196,12 @@ struct Document {
 }
 
 impl Document {
+    /// A file from outside the project, opened by dropping it on the window: it stays
+    /// out of the session and gets no language server.
+    fn external(&self) -> bool {
+        self.relative.is_absolute()
+    }
+
     fn dirty(&self) -> bool {
         self.text != self.saved
     }
@@ -198,6 +213,37 @@ impl Document {
             text.to_owned()
         }
     }
+}
+
+/// Send the unsaved text of the other project tabs that `key`'s server handles, so it
+/// answers project-wide questions from what is on screen. `custom` is the project's
+/// settings when it configures its own servers.
+fn sync_others(
+    client: &mut Client,
+    tabs: &[Document],
+    current: &Document,
+    root: &Path,
+    key: &str,
+    custom: Option<&Settings>,
+) -> io::Result<()> {
+    let others = tabs
+        .iter()
+        .filter(|other| other.dirty() && !other.external() && other.relative != current.relative);
+    for other in others {
+        let Some((language, command)) = language::server(&other.relative) else {
+            continue;
+        };
+        let same =
+            if custom.is_some_and(|settings| settings.language_servers.contains_key(language)) {
+                language == key
+            } else {
+                command[0] == key
+            };
+        if same {
+            client.sync(&root.join(&other.relative), language, &other.text)?;
+        }
+    }
+    Ok(())
 }
 
 fn read_text(path: &Path) -> io::Result<(String, bool)> {
@@ -385,6 +431,10 @@ struct App {
     elastic_workspace: elastic_workspace::Panel,
     git: git::Panel,
     welcome: welcome::Screen,
+    /// A file opened on its own, outside any project.
+    single: Option<single::File>,
+    /// Where files dragged onto the window can land.
+    drops: drop::Drops,
     fix: Option<agent::FixLoop>,
     views: agent::Views,
     specs: specs::Panel,
@@ -489,15 +539,26 @@ impl App {
             elastic_workspace: elastic_workspace::Panel::default(),
             git: git::Panel::default(),
             welcome: welcome::Screen::default(),
+            single: None,
+            drops: drop::Drops::default(),
             fix: None,
             views: agent::Views::default(),
             specs: specs::Panel::new(),
             engine_label: String::new(),
         };
         if let Some(path) = initial {
-            app.open_project(&path, ctx);
+            app.open_argument(&path, ctx);
         }
         app
+    }
+
+    /// Open what Kern was started with: a folder as a project, a file on its own.
+    fn open_argument(&mut self, path: &Path, ctx: &Context) {
+        if path.is_dir() {
+            self.open_project(path, ctx);
+        } else {
+            self.open_single(path);
+        }
     }
 
     fn reset_project(&mut self) {
@@ -649,8 +710,17 @@ impl App {
     fn persist_session(&mut self) {
         if let Some(workspace) = &self.workspace {
             let session = Session {
-                tabs: self.tabs.iter().map(|tab| tab.relative.clone()).collect(),
-                active: self.active.map(|index| self.tabs[index].relative.clone()),
+                tabs: self
+                    .tabs
+                    .iter()
+                    .filter(|tab| !tab.external())
+                    .map(|tab| tab.relative.clone())
+                    .collect(),
+                active: self
+                    .active
+                    .map(|index| &self.tabs[index])
+                    .filter(|tab| !tab.external())
+                    .map(|tab| tab.relative.clone()),
                 environment: Some(self.environment.clone()),
                 run: workspace
                     .runs
@@ -723,10 +793,13 @@ impl App {
         };
         let result = (|| -> io::Result<_> {
             let full = workspace.root().join(path).canonicalize()?;
-            let relative = full
-                .strip_prefix(workspace.root())
-                .map_err(|_| io::Error::other("Plik jest poza projektem"))?
-                .to_path_buf();
+            // An absolute path from outside the project opens as an external tab; a
+            // project path that leads outside it (`..`, a symlink) is refused.
+            let relative = match full.strip_prefix(workspace.root()) {
+                Ok(relative) => relative.to_path_buf(),
+                Err(_) if path.is_absolute() => full.clone(),
+                Err(_) => return Err(io::Error::other("Plik jest poza projektem")),
+            };
             if let Some(index) = self.tabs.iter().position(|tab| tab.relative == relative) {
                 return Ok(index);
             }
@@ -826,7 +899,12 @@ impl App {
         match result {
             Ok(()) => {
                 tab.saved.clone_from(&tab.text);
-                if let Some((lang, command)) = language::server(&tab.relative) {
+                let server = if tab.external() {
+                    None
+                } else {
+                    language::server(&tab.relative)
+                };
+                if let Some((lang, command)) = server {
                     let key = if self.custom_lsp
                         && workspace.settings.language_servers.contains_key(lang)
                     {
@@ -1098,9 +1176,15 @@ impl App {
             return;
         };
         let tab = &self.tabs[index];
-        let Some((lang, default)) = language::server(&tab.relative) else {
+        let server = (!tab.external()).then(|| language::server(&tab.relative));
+        let Some((lang, default)) = server.flatten() else {
             if !quiet {
-                self.status = "Dla tego pliku nie skonfigurowano LSP.".into();
+                self.status = if tab.external() {
+                    "Plik spoza projektu: bez serwera językowego."
+                } else {
+                    "Dla tego pliku nie skonfigurowano LSP."
+                }
+                .into();
             }
             return;
         };
@@ -1145,32 +1229,8 @@ impl App {
                 operation,
                 Operation::References | Operation::Definition | Operation::Rename
             ) {
-                for other in self
-                    .tabs
-                    .iter()
-                    .filter(|other| other.dirty() && other.relative != tab.relative)
-                {
-                    if let Some((other_language, other_command)) = language::server(&other.relative)
-                    {
-                        let same = if self.custom_lsp
-                            && workspace
-                                .settings
-                                .language_servers
-                                .contains_key(other_language)
-                        {
-                            other_language == key
-                        } else {
-                            other_command[0] == key
-                        };
-                        if same {
-                            client.sync(
-                                &workspace.root().join(&other.relative),
-                                other_language,
-                                &other.text,
-                            )?;
-                        }
-                    }
-                }
+                let custom = self.custom_lsp.then_some(&workspace.settings);
+                sync_others(client, &self.tabs, tab, workspace.root(), &key, custom)?;
             }
             let uri = client.sync(&path, lang, &tab.text)?;
             let pos = language::position(&tab.text, tab.cursor);
@@ -1428,12 +1488,20 @@ impl eframe::App for App {
         self.track_window(ctx);
         if self.closing != Closing::Allowed
             && ctx.input(|input| input.viewport().close_requested())
-            && self.tabs.iter().any(Document::dirty)
+            && (self.tabs.iter().any(Document::dirty)
+                || self.single.as_ref().is_some_and(single::File::dirty))
         {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
             self.closing = Closing::Asking;
         }
         self.poll(ctx);
+        // Before drawing: the project tree's rows are the ones drawn last frame.
+        self.handle_drops(ctx);
+        if self.workspace.is_none() && self.single.is_some() {
+            self.single_view(ctx);
+            chrome::resize_edges(ctx);
+            return;
+        }
         if self.workspace.is_none() {
             self.welcome(ctx);
             chrome::resize_edges(ctx);
@@ -1517,6 +1585,35 @@ fn main() -> eframe::Result {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_dropped_file_from_outside_stays_out_of_the_project() -> io::Result<()> {
+        let temp = tempfile::tempdir()?;
+        let root = temp.path().join("project");
+        let outside = temp.path().join("notes.md");
+        fs::create_dir_all(&root)?;
+        fs::write(root.join("main.rs"), "fn main() {}\n")?;
+        fs::write(&outside, "# notes\n")?;
+        let ctx = Context::default();
+        let mut editor = App::new(&ctx, None);
+        editor.recent_path = None;
+        editor.open_project(&root, &ctx);
+
+        editor.open_tab(&outside.canonicalize()?);
+        editor.open_tab(&root.join("main.rs").canonicalize()?);
+        assert!(editor.tabs[0].external());
+        assert_eq!(editor.tabs[1].relative, PathBuf::from("main.rs"));
+        editor.select(0);
+        editor.tabs[0].text.push_str("edited\n");
+        editor.save();
+        assert_eq!(fs::read_to_string(&outside)?, "# notes\nedited\n");
+        assert!(!root.join("notes.md").exists());
+
+        editor.open_project(&root, &ctx);
+        assert_eq!(editor.tabs.len(), 1);
+        assert_eq!(editor.tabs[0].relative, PathBuf::from("main.rs"));
+        Ok(())
+    }
 
     #[test]
     fn scratch_and_open_tabs_survive_reopening_the_project() -> io::Result<()> {

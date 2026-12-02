@@ -133,7 +133,7 @@ impl App {
         }
     }
 
-    fn welcome_titlebar(ctx: &Context) {
+    pub(super) fn welcome_titlebar(ctx: &Context) {
         egui::TopBottomPanel::top("welcome-title")
             .exact_height(38.0)
             .frame(panel(pal().chrome))

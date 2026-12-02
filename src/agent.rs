@@ -589,8 +589,10 @@ pub struct Views {
     pub map_open: bool,
     pub map: Option<map::ProjectMap>,
     pub map_error: Option<String>,
-    /// List or diagram, and the question typed in the map window.
-    pub map_diagram: bool,
+    /// The list instead of the graph, the graph's layout, and the question typed in
+    /// the map window.
+    pub map_list: bool,
+    pub map_graph: crate::map_graph::Graph,
     pub map_question: String,
     /// Commits since the map was made, when git can tell.
     pub map_behind: Option<usize>,
