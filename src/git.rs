@@ -755,151 +755,31 @@ impl App {
             return;
         }
         let Some(status) = &self.git.status else {
-            if !self.git.loaded {
+            if self.git.loaded {
+                no_repository(ui, self.git.error.as_deref());
+            } else {
                 ui.spinner();
-                return;
-            }
-            ui.label(
-                RichText::new("Git nie odczytał repozytorium tego projektu.").color(pal().muted),
-            );
-            if let Some(error) = &self.git.error {
-                ui.add_space(6.0);
-                ui.add(
-                    egui::Label::new(
-                        RichText::new(error)
-                            .monospace()
-                            .size(11.0)
-                            .color(pal().error),
-                    )
-                    .selectable(true)
-                    .wrap(),
-                );
             }
             return;
         };
         let busy = self.git.busy();
-        let mut action = None;
-        ui.horizontal(|ui| {
-            ui.add_space(4.0);
-            chrome::paint_small_icon(ui, self.icon_atlas.as_ref(), 2);
-            ui.label(
-                RichText::new(status.branch.as_deref().unwrap_or("odłączony HEAD"))
-                    .monospace()
-                    .size(12.0)
-                    .color(pal().ink),
-            );
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let push_hint = match &status.upstream {
-                    Some(upstream) => format!("git push do {upstream}"),
-                    None => "git push -u origin HEAD (pierwsze wypchnięcie gałęzi)".into(),
-                };
-                if ui
-                    .add_enabled(
-                        !busy && status.branch.is_some(),
-                        egui::Button::new(RichText::new(format!("↑ {}", status.ahead)).size(11.5)),
-                    )
-                    .on_hover_text(format!("Wypchnij · {push_hint}"))
-                    .clicked()
-                {
-                    action = Some(Action::Push(status.upstream.is_some()));
-                }
-                if ui
-                    .add_enabled(
-                        !busy && status.upstream.is_some(),
-                        egui::Button::new(RichText::new(format!("↓ {}", status.behind)).size(11.5)),
-                    )
-                    .on_hover_text("Pobierz · git pull --ff-only (bez commita scalającego)")
-                    .on_disabled_hover_text("Gałąź nie śledzi gałęzi zdalnej")
-                    .clicked()
-                {
-                    action = Some(Action::Pull);
-                }
-            });
-        });
-        let mut confirm = None;
-        let mut open = None;
+        let atlas = self.icon_atlas.as_ref();
+        let mut action = branch_row(ui, atlas, status, busy);
+        let mut click = None;
         egui::ScrollArea::vertical()
             .id_salt("git-changes")
             .auto_shrink([false, true])
             .max_height((ui.available_height() - 110.0).max(80.0))
-            .show(ui, |ui| {
-                for (title, changes, place, empty) in [
-                    (
-                        "ZMIANY",
-                        &status.work,
-                        Place::Work,
-                        "Brak zmian w katalogu roboczym",
-                    ),
-                    (
-                        "DO COMMITA",
-                        &status.staged,
-                        Place::Staged,
-                        "Dodaj pliki przyciskiem +",
-                    ),
-                ] {
-                    ui.add_space(10.0);
-                    ui.horizontal(|ui| {
-                        caption(ui, &format!("{title} · {}", changes.len()));
-                        if place == Place::Work
-                            && !changes.is_empty()
-                            && ui
-                                .add_enabled(
-                                    !busy,
-                                    egui::Button::new(RichText::new("Dodaj wszystko").size(11.5))
-                                        .frame(false),
-                                )
-                                .clicked()
-                        {
-                            action = Some(Action::StageAll);
-                        }
-                    });
-                    if changes.is_empty() {
-                        ui.label(RichText::new(empty).color(pal().muted).size(12.0));
-                    }
-                    for change in changes {
-                        let (row, toggle) = change_row(ui, self.icon_atlas.as_ref(), change, place);
-                        if row.clicked() {
-                            open = Some((change.clone(), place));
-                        }
-                        if place == Place::Work && !matches!(change.mark, 'U' | '!') {
-                            row.context_menu(|ui| {
-                                if ui.button("Odrzuć zmiany…").clicked() {
-                                    confirm = Some(change.clone());
-                                    ui.close_menu();
-                                }
-                            });
-                        }
-                        if toggle.clicked() && !busy {
-                            action = Some(if place == Place::Work {
-                                Action::Stage(change.clone())
-                            } else {
-                                Action::Unstage(change.clone())
-                            });
-                        }
-                    }
-                }
-            });
-        if confirm.is_some() {
-            self.git.confirm = confirm;
+            .show(ui, |ui| click = change_lists(ui, atlas, status, busy));
+        match click {
+            Some(ChangeClick::Action(clicked)) => action = Some(clicked),
+            Some(ChangeClick::Discard(change)) => self.git.confirm = Some(change),
+            Some(ChangeClick::Open(change, place)) => self.open_diff(&change, place, ctx),
+            None => {}
         }
         ui.add_space(10.0);
-        let can_commit = !status.staged.is_empty() && !busy;
-        let input = ui.add(
-            egui::TextEdit::singleline(&mut self.git.message)
-                .hint_text("Wiadomość commita")
-                .desired_width(f32::INFINITY),
-        );
-        let message = self.git.message.trim().to_owned();
-        let submit = input.lost_focus() && ui.input(|input| input.key_pressed(Key::Enter));
-        ui.add_space(6.0);
-        let clicked = ui
-            .add_enabled(
-                can_commit && !message.is_empty(),
-                egui::Button::new("Commit").min_size(egui::vec2(ui.available_width(), 28.0)),
-            )
-            .clicked();
-        if (clicked || submit) && can_commit && !message.is_empty() {
-            action = Some(Action::Commit(message));
+        if let Some(commit) = self.commit_box(ui, busy) {
+            action = Some(commit);
         }
         ui.add_space(4.0);
         if ui
@@ -928,9 +808,32 @@ impl App {
             self.git.error = None;
             self.run_git(action, ctx);
         }
-        if let Some((change, place)) = open {
-            self.open_diff(&change, place, ctx);
-        }
+    }
+
+    /// The commit message and button; a commit once the staged changes may be committed.
+    fn commit_box(&mut self, ui: &mut Ui, busy: bool) -> Option<Action> {
+        let staged = self
+            .git
+            .status
+            .as_ref()
+            .is_some_and(|status| !status.staged.is_empty());
+        let can_commit = staged && !busy;
+        let input = ui.add(
+            egui::TextEdit::singleline(&mut self.git.message)
+                .hint_text("Wiadomość commita")
+                .desired_width(f32::INFINITY),
+        );
+        let message = self.git.message.trim().to_owned();
+        let submit = input.lost_focus() && ui.input(|input| input.key_pressed(Key::Enter));
+        ui.add_space(6.0);
+        let clicked = ui
+            .add_enabled(
+                can_commit && !message.is_empty(),
+                egui::Button::new("Commit").min_size(egui::vec2(ui.available_width(), 28.0)),
+            )
+            .clicked();
+        ((clicked || submit) && can_commit && !message.is_empty())
+            .then_some(Action::Commit(message))
     }
 
     pub(super) fn discard_window(&mut self, ctx: &Context) {
@@ -1074,6 +977,143 @@ fn change_row(
         row.on_hover_text(change.path.display().to_string()),
         toggle.on_hover_text(label),
     )
+}
+
+/// Why the Git panel is empty: no repository, and git's error when there is one.
+fn no_repository(ui: &mut Ui, error: Option<&str>) {
+    ui.label(RichText::new("Git nie odczytał repozytorium tego projektu.").color(pal().muted));
+    if let Some(error) = error {
+        ui.add_space(6.0);
+        ui.add(
+            egui::Label::new(
+                RichText::new(error)
+                    .monospace()
+                    .size(11.0)
+                    .color(pal().error),
+            )
+            .selectable(true)
+            .wrap(),
+        );
+    }
+}
+
+/// The current branch, with push and pull and how far it is from its upstream.
+fn branch_row(
+    ui: &mut Ui,
+    atlas: Option<&egui::TextureHandle>,
+    status: &Status,
+    busy: bool,
+) -> Option<Action> {
+    let mut action = None;
+    ui.horizontal(|ui| {
+        ui.add_space(4.0);
+        chrome::paint_small_icon(ui, atlas, 2);
+        ui.label(
+            RichText::new(status.branch.as_deref().unwrap_or("odłączony HEAD"))
+                .monospace()
+                .size(12.0)
+                .color(pal().ink),
+        );
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            let push_hint = match &status.upstream {
+                Some(upstream) => format!("git push do {upstream}"),
+                None => "git push -u origin HEAD (pierwsze wypchnięcie gałęzi)".into(),
+            };
+            if ui
+                .add_enabled(
+                    !busy && status.branch.is_some(),
+                    egui::Button::new(RichText::new(format!("↑ {}", status.ahead)).size(11.5)),
+                )
+                .on_hover_text(format!("Wypchnij · {push_hint}"))
+                .clicked()
+            {
+                action = Some(Action::Push(status.upstream.is_some()));
+            }
+            if ui
+                .add_enabled(
+                    !busy && status.upstream.is_some(),
+                    egui::Button::new(RichText::new(format!("↓ {}", status.behind)).size(11.5)),
+                )
+                .on_hover_text("Pobierz · git pull --ff-only (bez commita scalającego)")
+                .on_disabled_hover_text("Gałąź nie śledzi gałęzi zdalnej")
+                .clicked()
+            {
+                action = Some(Action::Pull);
+            }
+        });
+    });
+    action
+}
+
+enum ChangeClick {
+    Action(Action),
+    Discard(Change),
+    Open(Change, Place),
+}
+
+/// Working tree changes and staged changes, each with stage or unstage buttons.
+fn change_lists(
+    ui: &mut Ui,
+    atlas: Option<&egui::TextureHandle>,
+    status: &Status,
+    busy: bool,
+) -> Option<ChangeClick> {
+    let mut click = None;
+    for (title, changes, place, empty) in [
+        (
+            "ZMIANY",
+            &status.work,
+            Place::Work,
+            "Brak zmian w katalogu roboczym",
+        ),
+        (
+            "DO COMMITA",
+            &status.staged,
+            Place::Staged,
+            "Dodaj pliki przyciskiem +",
+        ),
+    ] {
+        ui.add_space(10.0);
+        ui.horizontal(|ui| {
+            caption(ui, &format!("{title} · {}", changes.len()));
+            if place == Place::Work
+                && !changes.is_empty()
+                && ui
+                    .add_enabled(
+                        !busy,
+                        egui::Button::new(RichText::new("Dodaj wszystko").size(11.5)).frame(false),
+                    )
+                    .clicked()
+            {
+                click = Some(ChangeClick::Action(Action::StageAll));
+            }
+        });
+        if changes.is_empty() {
+            ui.label(RichText::new(empty).color(pal().muted).size(12.0));
+        }
+        for change in changes {
+            let (row, toggle) = change_row(ui, atlas, change, place);
+            if row.clicked() {
+                click = Some(ChangeClick::Open(change.clone(), place));
+            }
+            if place == Place::Work && !matches!(change.mark, 'U' | '!') {
+                row.context_menu(|ui| {
+                    if ui.button("Odrzuć zmiany…").clicked() {
+                        click = Some(ChangeClick::Discard(change.clone()));
+                        ui.close_menu();
+                    }
+                });
+            }
+            if toggle.clicked() && !busy {
+                click = Some(ChangeClick::Action(if place == Place::Work {
+                    Action::Stage(change.clone())
+                } else {
+                    Action::Unstage(change.clone())
+                }));
+            }
+        }
+    }
+    click
 }
 
 #[cfg(test)]

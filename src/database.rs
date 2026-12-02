@@ -542,36 +542,8 @@ impl App {
                 ui.label(RichText::new("Brak źródeł danych.").color(pal().muted));
             }
             for source in &sources {
-                ui.horizontal(|ui| {
-                    if ui
-                        .link(RichText::new(&source.name).strong().color(pal().ink))
-                        .on_hover_text("Pokaż tabele")
-                        .clicked()
-                    {
-                        action = Some(Action::Tables(source.clone()));
-                    }
-                    let kind = match self.db.versions.get(&source.name) {
-                        Some(version) => format!("{} {version}", source.kind.title()),
-                        None => source.kind.title().to_owned(),
-                    };
-                    ui.label(RichText::new(kind).size(11.5).color(pal().muted));
-                    if ui.small_button("Edytuj").clicked() {
-                        action = Some(Action::Edit(source.clone()));
-                    }
-                });
-                if let Some(tables) = self.db.tables.get(&source.name) {
-                    for table in tables {
-                        ui.horizontal(|ui| {
-                            ui.add_space(12.0);
-                            if ui
-                                .link(RichText::new(table).monospace().size(12.0))
-                                .on_hover_text("SELECT * … LIMIT 100")
-                                .clicked()
-                            {
-                                action = Some(Action::Preview(source.clone(), table.clone()));
-                            }
-                        });
-                    }
+                if let Some(clicked) = self.db.source_row(ui, source) {
+                    action = Some(clicked);
                 }
             }
             ui.add_space(8.0);
@@ -583,44 +555,7 @@ impl App {
             }
             ui.separator();
             caption(ui, "ŹRÓDŁO DANYCH");
-            let draft = &mut self.db.draft;
-            egui::Grid::new("db-form").num_columns(2).spacing([8.0, 6.0]).show(ui, |ui| {
-                ui.label("Nazwa");
-                ui.text_edit_singleline(&mut draft.name);
-                ui.end_row();
-                ui.label("Rodzaj");
-                egui::ComboBox::from_id_salt("db-kind")
-                    .selected_text(draft.kind.title())
-                    .show_ui(ui, |ui| {
-                        for kind in [Kind::Postgres, Kind::Mysql, Kind::Sqlite] {
-                            ui.selectable_value(&mut draft.kind, kind, kind.title());
-                        }
-                    });
-                ui.end_row();
-                if draft.kind == Kind::Sqlite {
-                    ui.label("Plik");
-                    ui.add(egui::TextEdit::singleline(&mut draft.path).hint_text("data/app.db"));
-                    ui.end_row();
-                } else {
-                    for (label, value, hint) in [
-                        ("Host", &mut draft.host, "localhost"),
-                        ("Port", &mut draft.port, ""),
-                        ("Login", &mut draft.user, ""),
-                        ("Baza", &mut draft.database, ""),
-                    ] {
-                        ui.label(label);
-                        ui.add(egui::TextEdit::singleline(value).hint_text(hint));
-                        ui.end_row();
-                    }
-                    ui.label("Hasło");
-                    ui.add(
-                        egui::TextEdit::singleline(&mut self.db.secret)
-                            .password(true)
-                            .hint_text("puste: bez zmian"),
-                    );
-                    ui.end_row();
-                }
-            });
+            self.db.source_form(ui);
             ui.horizontal(|ui| {
                 if ui.button("Zapisz źródło").clicked() {
                     action = Some(Action::Save);
@@ -738,6 +673,88 @@ enum Action {
     Save,
     Remove,
     NewFile,
+}
+
+impl Panel {
+    /// A data source with its kind and version, and its tables once listed.
+    fn source_row(&self, ui: &mut Ui, source: &Source) -> Option<Action> {
+        let mut action = None;
+        ui.horizontal(|ui| {
+            if ui
+                .link(RichText::new(&source.name).strong().color(pal().ink))
+                .on_hover_text("Pokaż tabele")
+                .clicked()
+            {
+                action = Some(Action::Tables(source.clone()));
+            }
+            let kind = match self.versions.get(&source.name) {
+                Some(version) => format!("{} {version}", source.kind.title()),
+                None => source.kind.title().to_owned(),
+            };
+            ui.label(RichText::new(kind).size(11.5).color(pal().muted));
+            if ui.small_button("Edytuj").clicked() {
+                action = Some(Action::Edit(source.clone()));
+            }
+        });
+        for table in self.tables.get(&source.name).into_iter().flatten() {
+            ui.horizontal(|ui| {
+                ui.add_space(12.0);
+                if ui
+                    .link(RichText::new(table).monospace().size(12.0))
+                    .on_hover_text("SELECT * … LIMIT 100")
+                    .clicked()
+                {
+                    action = Some(Action::Preview(source.clone(), table.clone()));
+                }
+            });
+        }
+        action
+    }
+
+    /// The fields of the source being edited: a file for SQLite, a server otherwise.
+    fn source_form(&mut self, ui: &mut Ui) {
+        let draft = &mut self.draft;
+        egui::Grid::new("db-form")
+            .num_columns(2)
+            .spacing([8.0, 6.0])
+            .show(ui, |ui| {
+                ui.label("Nazwa");
+                ui.text_edit_singleline(&mut draft.name);
+                ui.end_row();
+                ui.label("Rodzaj");
+                egui::ComboBox::from_id_salt("db-kind")
+                    .selected_text(draft.kind.title())
+                    .show_ui(ui, |ui| {
+                        for kind in [Kind::Postgres, Kind::Mysql, Kind::Sqlite] {
+                            ui.selectable_value(&mut draft.kind, kind, kind.title());
+                        }
+                    });
+                ui.end_row();
+                if draft.kind == Kind::Sqlite {
+                    ui.label("Plik");
+                    ui.add(egui::TextEdit::singleline(&mut draft.path).hint_text("data/app.db"));
+                    ui.end_row();
+                    return;
+                }
+                for (label, value, hint) in [
+                    ("Host", &mut draft.host, "localhost"),
+                    ("Port", &mut draft.port, ""),
+                    ("Login", &mut draft.user, ""),
+                    ("Baza", &mut draft.database, ""),
+                ] {
+                    ui.label(label);
+                    ui.add(egui::TextEdit::singleline(value).hint_text(hint));
+                    ui.end_row();
+                }
+                ui.label("Hasło");
+                ui.add(
+                    egui::TextEdit::singleline(&mut self.secret)
+                        .password(true)
+                        .hint_text("puste: bez zmian"),
+                );
+                ui.end_row();
+            });
+    }
 }
 
 #[cfg(test)]
