@@ -27,6 +27,8 @@ pub struct Settings {
     pub agent_allow: Vec<String>,
     /// Background tasks working at once; 0 means the default.
     pub tasks_parallel: usize,
+    /// A Debug Adapter Protocol command used instead of the one Kern picks.
+    pub debug_adapter: Vec<String>,
 }
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]

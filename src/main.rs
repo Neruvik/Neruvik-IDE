@@ -7,6 +7,7 @@ mod commit;
 mod conflicts;
 mod database;
 mod dataflow;
+mod debugger;
 mod drop;
 mod editing;
 mod elastic_workspace;
@@ -285,6 +286,7 @@ enum Dock {
     Sql,
     Make,
     Tests,
+    Debug,
     Process(Stream),
 }
 #[derive(Clone, Copy, PartialEq)]
@@ -404,6 +406,8 @@ struct App {
     tests: testing::Explorer,
     /// The conflicted file being resolved.
     conflict: Option<conflicts::View>,
+    /// Breakpoints and the debugging session.
+    debugger: debugger::Debugger,
     agent_job: Option<Job>,
     task: usize,
     environment: String,
@@ -525,6 +529,7 @@ impl App {
             inline: inline_agent::Inline::default(),
             tests: testing::Explorer::default(),
             conflict: None,
+            debugger: debugger::Debugger::default(),
             agent_job: None,
             task: 0,
             environment: String::new(),
@@ -1071,6 +1076,7 @@ impl App {
         self.poll_pending_save();
         self.poll_inline();
         self.poll_tests();
+        self.poll_debugger(ctx);
     }
 
     /// Take the file index once the background walk of the project finishes.

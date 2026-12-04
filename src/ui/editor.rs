@@ -214,8 +214,15 @@ impl App {
                     (line, status)
                 })
                 .collect();
+        let breakpoints = self.debugger.lines(&tab.relative);
+        let stopped = self
+            .workspace
+            .as_ref()
+            .and_then(|workspace| self.debugger.stopped_at(workspace.root(), &tab.relative));
         let view = CodeView {
             test_marks: &test_marks,
+            breakpoints: &breakpoints,
+            stopped,
             id,
             syntax: syntax_for(&self.syntax, &tab.relative),
             syntax_set: &self.syntax,
@@ -270,8 +277,13 @@ impl App {
         if edit.inline {
             self.open_inline(ctx);
         }
-        if let Some(line) = edit.run_test {
-            self.run_test_at(line, ctx);
+        match edit.gutter_click {
+            Some((line, true)) => self.run_test_at(line, ctx),
+            Some((line, false)) => {
+                let path = self.tabs[index].relative.clone();
+                self.toggle_breakpoint(&path, line);
+            }
+            None => {}
         }
         if let Some(caret) = edit.caret {
             self.language_popup(ctx, caret);
@@ -820,6 +832,9 @@ struct CodeView<'app> {
     indented: bool,
     /// Lines of test functions with their last result; a click there runs the test.
     test_marks: &'app [(usize, crate::testing::Status)],
+    /// Lines with a breakpoint, and the line where the debugged program stopped.
+    breakpoints: &'app [usize],
+    stopped: Option<usize>,
 }
 
 /// What happened in the code editor during a frame.
@@ -830,8 +845,9 @@ struct Edit {
     request: Option<Operation>,
     /// The agent was asked to rewrite the selection (Ctrl+I from the menu).
     inline: bool,
-    /// The test mark on this line was clicked.
-    run_test: Option<usize>,
+    /// The gutter was clicked on this line: on a test's mark (true) or elsewhere,
+    /// which sets or clears a breakpoint.
+    gutter_click: Option<(usize, bool)>,
 }
 
 impl CodeView<'_> {
@@ -843,16 +859,35 @@ impl CodeView<'_> {
         }
     }
 
-    /// The marks of test functions at the gutter's left edge; the line whose mark was
-    /// clicked.
-    fn test_mark_click(
+    /// Test marks at the gutter's left edge, breakpoints and the debugger's stop next to
+    /// them; the line clicked, and whether on a test's mark.
+    fn gutter_marks(
         &self,
         ui: &Ui,
         gutter: egui::Rect,
         response: &egui::Response,
         text_top: f32,
-    ) -> Option<usize> {
+    ) -> Option<(usize, bool)> {
         use crate::testing::Status;
+        let center = |line: usize, x: f32| {
+            egui::pos2(
+                gutter.left() + x,
+                text_top + self.row_height * (line as f32 + 0.5),
+            )
+        };
+        for &line in self.breakpoints {
+            ui.painter()
+                .circle_filled(center(line, 15.0), self.row_height * 0.22, pal().error);
+        }
+        if let Some(line) = self.stopped {
+            ui.painter().text(
+                center(line, 15.0),
+                egui::Align2::CENTER_CENTER,
+                "➜",
+                FontId::proportional(self.font.size * 0.9),
+                pal().amber,
+            );
+        }
         for &(line, status) in self.test_marks {
             let center = egui::pos2(
                 gutter.left() + 5.0,
@@ -877,10 +912,9 @@ impl CodeView<'_> {
         }
         let pointer = response.interact_pointer_pos()?;
         let line = whole((pointer.y - text_top) / self.row_height);
-        self.test_marks
-            .iter()
-            .any(|(mark, _)| *mark == line)
-            .then_some(line)
+        let on_test = pointer.x < gutter.left() + 10.0
+            && self.test_marks.iter().any(|(mark, _)| *mark == line);
+        Some((line, on_test))
     }
 
     /// Numbers of the visible lines, right-aligned in the gutter; the active one in accent.
@@ -981,7 +1015,7 @@ impl CodeView<'_> {
             self.paint_line_numbers(ui, gutter, output.galley_pos.y, lines, active_line);
         }
         let mut edit = Edit {
-            run_test: self.test_mark_click(ui, gutter, &gutter_response, output.galley_pos.y),
+            gutter_click: self.gutter_marks(ui, gutter, &gutter_response, output.galley_pos.y),
             ..Edit::default()
         };
         if let Some(cursor) = output.cursor_range {

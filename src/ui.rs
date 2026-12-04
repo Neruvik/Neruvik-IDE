@@ -2,6 +2,7 @@
 
 mod agent_inputs;
 mod agent_panel;
+mod debug_panel;
 mod dock;
 pub(crate) mod editor;
 mod rail;
@@ -223,7 +224,25 @@ impl App {
             Key::L | Key::G => self.open_goto(ctx),
             Key::F2 => self.open_rename(ctx),
             Key::Space => self.request(Operation::Complete, ctx, false),
+            Key::F10 if modifiers.shift => self.run_task(ctx),
+            Key::F10 if self.debugger.active() => self.debug_step("next"),
             Key::F10 => self.run_task(ctx),
+            Key::F11 if modifiers.shift => self.debug_step("stepOut"),
+            Key::F11 => self.debug_step("stepIn"),
+            Key::F5 if modifiers.shift => {
+                if let Some(session) = &mut self.debugger.session {
+                    session.stop();
+                }
+            }
+            Key::F5 => self.start_debugging(ctx),
+            Key::F9 => {
+                if let Some(index) = self.active {
+                    let tab = &self.tabs[index];
+                    let line = crate::language::position(&tab.text, tab.cursor).line;
+                    let path = tab.relative.clone();
+                    self.toggle_breakpoint(&path, line);
+                }
+            }
             Key::H => self.request(Operation::CallHierarchy, ctx, false),
             Key::F12 if modifiers.shift => self.request(Operation::References, ctx, false),
             Key::F12 => self.request(Operation::Definition, ctx, false),
@@ -308,6 +327,12 @@ fn shortcut_keys() -> Vec<(egui::Modifiers, Key)> {
         (M::NONE, Key::F2),
         (M::CTRL, Key::Space),
         (M::SHIFT, Key::F10),
+        (M::NONE, Key::F10),
+        (M::SHIFT, Key::F11),
+        (M::NONE, Key::F11),
+        (M::SHIFT, Key::F5),
+        (M::NONE, Key::F5),
+        (M::NONE, Key::F9),
         (M::SHIFT, Key::F12),
         (M::CTRL | M::ALT, Key::H),
         (M::NONE, Key::F12),

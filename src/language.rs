@@ -227,7 +227,7 @@ impl Drop for Client {
     }
 }
 
-fn read_message(reader: &mut impl BufRead) -> io::Result<Value> {
+pub(crate) fn read_message(reader: &mut impl BufRead) -> io::Result<Value> {
     let mut length = None;
     loop {
         let mut line = String::new();

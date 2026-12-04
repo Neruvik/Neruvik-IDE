@@ -149,6 +149,10 @@ impl App {
                 self.tests_view(ui, ctx);
                 return None;
             }
+            Dock::Debug => {
+                self.debug_view(ui, ctx);
+                return None;
+            }
             _ => {}
         }
         let mut click = None;
@@ -279,7 +283,7 @@ impl App {
             }
             Dock::Problems => self.problem_list(ui),
             Dock::Make => self.make_targets(ui).map(DockClick::Make),
-            Dock::Git | Dock::Tests => None,
+            Dock::Git | Dock::Tests | Dock::Debug => None,
         }
     }
 
@@ -469,10 +473,11 @@ enum DockClick {
 }
 
 /// The dock's tabs in order: what each shows, its icon and title.
-const DOCK_TABS: [(Dock, usize, &str); 10] = [
+const DOCK_TABS: [(Dock, usize, &str); 11] = [
     (Dock::Process(Stream::Terminal), 4, "Terminal"),
     (Dock::Problems, 6, "Problemy"),
     (Dock::Tests, 7, "Testy"),
+    (Dock::Debug, 3, "Debugowanie"),
     (Dock::Git, 2, "Git"),
     (Dock::Process(Stream::Output), 3, "Wynik"),
     (Dock::Make, 10, "Make"),
