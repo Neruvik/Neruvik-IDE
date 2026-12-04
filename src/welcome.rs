@@ -4,7 +4,7 @@ use super::{
 };
 
 /// Permanent invite to the Kern IDE Discord server.
-pub(crate) const COMMUNITY_URL: &str = "https://discord.gg/uVDN5wVVR";
+pub(crate) const COMMUNITY_URL: &str = "https://discord.gg/TZbCuDYDuZ";
 
 const ROW: f32 = 56.0;
 const BADGES: [Color32; 6] = [

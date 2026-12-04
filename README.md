@@ -2,7 +2,7 @@
 
 Natywne IDE w Rust ze stanowiskiem pracy opartym na makiecie [Kern IDE w Sites](https://kern-ide.ferdyrurka.chatgpt.site). Pierwsza platforma to macOS. Kompilację i testy dla Windows obejmuje też macierz CI.
 
-Pytania, zgłoszenia i pomysły: [serwer Kern IDE na Discordzie](https://discord.gg/uVDN5wVVR). Link jest też na ekranie powitalnym i w menu projektu.
+Pytania, zgłoszenia i pomysły: [serwer Kern IDE na Discordzie](https://discord.gg/TZbCuDYDuZ). Link jest też na ekranie powitalnym i w menu projektu.
 
 ## Uruchomienie
 
