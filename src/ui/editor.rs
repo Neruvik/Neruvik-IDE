@@ -203,7 +203,19 @@ impl App {
         let editor_right = minimap.map_or(ui.max_rect().right(), |rect| rect.left());
         let tab = &mut self.tabs[index];
         let previous_cursor = tab.cursor;
+        let test_marks: Vec<(usize, crate::testing::Status)> =
+            crate::testing::functions(&tab.relative, &tab.text)
+                .into_iter()
+                .map(|(line, name)| {
+                    let status = self
+                        .tests
+                        .status_of(&tab.relative, &name)
+                        .unwrap_or_default();
+                    (line, status)
+                })
+                .collect();
         let view = CodeView {
+            test_marks: &test_marks,
             id,
             syntax: syntax_for(&self.syntax, &tab.relative),
             syntax_set: &self.syntax,
@@ -257,6 +269,9 @@ impl App {
         }
         if edit.inline {
             self.open_inline(ctx);
+        }
+        if let Some(line) = edit.run_test {
+            self.run_test_at(line, ctx);
         }
         if let Some(caret) = edit.caret {
             self.language_popup(ctx, caret);
@@ -803,6 +818,8 @@ struct CodeView<'app> {
     jumped: bool,
     /// The text changed before the frame, by indentation or a line edit.
     indented: bool,
+    /// Lines of test functions with their last result; a click there runs the test.
+    test_marks: &'app [(usize, crate::testing::Status)],
 }
 
 /// What happened in the code editor during a frame.
@@ -813,6 +830,8 @@ struct Edit {
     request: Option<Operation>,
     /// The agent was asked to rewrite the selection (Ctrl+I from the menu).
     inline: bool,
+    /// The test mark on this line was clicked.
+    run_test: Option<usize>,
 }
 
 impl CodeView<'_> {
@@ -822,6 +841,46 @@ impl CodeView<'_> {
         } else {
             18.0
         }
+    }
+
+    /// The marks of test functions at the gutter's left edge; the line whose mark was
+    /// clicked.
+    fn test_mark_click(
+        &self,
+        ui: &Ui,
+        gutter: egui::Rect,
+        response: &egui::Response,
+        text_top: f32,
+    ) -> Option<usize> {
+        use crate::testing::Status;
+        for &(line, status) in self.test_marks {
+            let center = egui::pos2(
+                gutter.left() + 5.0,
+                text_top + self.row_height * (line as f32 + 0.5),
+            );
+            let (glyph, color) = match status {
+                Status::Passed => ("✓", pal().green),
+                Status::Failed => ("✗", pal().error),
+                Status::Running => ("◌", pal().accent),
+                Status::Skipped | Status::Unknown => ("▶", pal().muted),
+            };
+            ui.painter().text(
+                center,
+                egui::Align2::CENTER_CENTER,
+                glyph,
+                FontId::proportional(self.font.size * 0.8),
+                color,
+            );
+        }
+        if !response.clicked() {
+            return None;
+        }
+        let pointer = response.interact_pointer_pos()?;
+        let line = whole((pointer.y - text_top) / self.row_height);
+        self.test_marks
+            .iter()
+            .any(|(mark, _)| *mark == line)
+            .then_some(line)
     }
 
     /// Numbers of the visible lines, right-aligned in the gutter; the active one in accent.
@@ -859,9 +918,9 @@ impl CodeView<'_> {
         let lines = line_count(&tab.text);
         let width = ui.available_width();
         let viewport = ui.clip_rect();
-        let (gutter, _) = ui.allocate_exact_size(
+        let (gutter, gutter_response) = ui.allocate_exact_size(
             egui::vec2(self.gutter_width(), row_height * lines as f32 + 8.0),
-            egui::Sense::hover(),
+            egui::Sense::click(),
         );
         ui.painter().vline(
             gutter.right(),
@@ -921,7 +980,10 @@ impl CodeView<'_> {
         if self.line_numbers {
             self.paint_line_numbers(ui, gutter, output.galley_pos.y, lines, active_line);
         }
-        let mut edit = Edit::default();
+        let mut edit = Edit {
+            run_test: self.test_mark_click(ui, gutter, &gutter_response, output.galley_pos.y),
+            ..Edit::default()
+        };
         if let Some(cursor) = output.cursor_range {
             tab.cursor = cursor.primary.ccursor.index;
             let scene = output

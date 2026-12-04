@@ -8,6 +8,7 @@ mod rail;
 mod sidebar;
 pub(crate) mod statusbar;
 mod tasks_panel;
+mod tests_panel;
 mod titlebar;
 
 use super::{

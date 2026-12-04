@@ -37,6 +37,7 @@ mod shelves;
 mod single;
 mod specs;
 mod tasks;
+mod testing;
 mod theme;
 mod tools;
 mod trace;
@@ -282,6 +283,7 @@ enum Dock {
     Http,
     Sql,
     Make,
+    Tests,
     Process(Stream),
 }
 #[derive(Clone, Copy, PartialEq)]
@@ -397,6 +399,8 @@ struct App {
     pending_save: Option<code_actions::PendingSave>,
     /// The agent rewriting a fragment in the editor (Ctrl+I).
     inline: inline_agent::Inline,
+    /// The project's tests and their last results.
+    tests: testing::Explorer,
     agent_job: Option<Job>,
     task: usize,
     environment: String,
@@ -516,6 +520,7 @@ impl App {
             code_actions: code_actions::CodeActions::default(),
             pending_save: None,
             inline: inline_agent::Inline::default(),
+            tests: testing::Explorer::default(),
             agent_job: None,
             task: 0,
             environment: String::new(),
@@ -704,6 +709,7 @@ impl App {
         let root = project.root().to_path_buf();
         self.usage_today = usage::load_today(&root);
         self.tasks = tasks::Board::load(&root);
+        self.tests = testing::Explorer::default();
         let plugins = workspace::plugins(&root);
         let runs = runs::configurations(&root, &plugins, &settings);
         let mut opened = Workspace {
@@ -1060,6 +1066,7 @@ impl App {
         self.poll_tasks(ctx);
         self.poll_pending_save();
         self.poll_inline();
+        self.poll_tests();
     }
 
     /// Take the file index once the background walk of the project finishes.
