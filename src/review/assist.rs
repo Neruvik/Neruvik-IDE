@@ -1,0 +1,482 @@
+//! The agent's review of a pull request: it reads the diff and the code, and writes
+//! line comments and a summary as drafts. Nothing reaches the forge until the person
+//! keeps, edits and sends the comments; the verdict stays theirs.
+
+use super::{comment_args, gh, glab, DiffLine, Kind, Review, Target};
+use crate::{
+    agent::{self, Access, Engine},
+    execution::{self, AgentTurn},
+    gitlab, images, pal, usage,
+    workspace::{self, Job},
+    App, Context, RichText, Ui,
+};
+use serde::Deserialize;
+
+/// How much of the diff goes to the agent.
+const DIFF_LIMIT: usize = 120_000;
+
+/// One line comment the agent proposes.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct Draft {
+    pub path: String,
+    pub line: u32,
+    pub body: String,
+    #[serde(skip)]
+    pub keep: bool,
+}
+
+#[derive(Debug, Default, Deserialize, PartialEq)]
+#[serde(default)]
+struct Answer {
+    summary: String,
+    comments: Vec<Draft>,
+}
+
+#[derive(Default)]
+pub struct Assist {
+    job: Option<Job>,
+    turn: Option<AgentTurn>,
+    pub drafts: Vec<Draft>,
+    pub summary: Option<String>,
+    pub error: Option<String>,
+}
+
+impl Assist {
+    pub fn busy(&self) -> bool {
+        self.job.is_some()
+    }
+
+    /// Room the drafts take under the diff.
+    pub fn height(&self) -> f32 {
+        if self.drafts.is_empty() && self.summary.is_none() {
+            40.0
+        } else {
+            300.0
+        }
+    }
+}
+
+/// The diff with the new file's line number before each line a comment can go on.
+pub fn numbered_diff(lines: &[DiffLine]) -> String {
+    let mut text = String::new();
+    for line in lines {
+        let number = line
+            .new
+            .filter(|_| line.path.is_some())
+            .map_or_else(|| "      ".to_owned(), |new| format!("{new:>5} "));
+        text.push_str(&number);
+        text.push_str(&line.text);
+        text.push('\n');
+        if text.len() > DIFF_LIMIT {
+            text.push_str("… (diff obcięty)\n");
+            break;
+        }
+    }
+    text
+}
+
+pub fn request(title: &str, branch: &str, diff: &str) -> String {
+    format!(
+        "Zrób przegląd kodu pull requesta \"{title}\" (gałąź {branch}). Poniżej diff; liczba przed \
+wierszem to numer wiersza w nowej wersji pliku. Możesz czytać pliki projektu dla kontekstu, \
+ale pamiętaj, że katalog roboczy może być na innej gałęzi niż PR.\n\n\
+Szukaj prawdziwych problemów: błędów, przypadków brzegowych, bezpieczeństwa, wycieków zasobów, \
+brakujących testów, mylących nazw. Pomiń drobiazgi stylu, które poprawia formatter. \
+Pisz po polsku, konkretnie, z propozycją poprawki. Jeśli nie ma uwag, zwróć pustą listę.\n\n\
+Odpowiedz wyłącznie obiektem JSON:\n\
+{{\"summary\": \"ogólna ocena w 2-4 zdaniach\", \"comments\": [{{\"path\": \"ścieżka/z/diffu\", \"line\": 12, \"body\": \"uwaga\"}}]}}\n\
+\"line\" musi być numerem wiersza z diffu (dodanego lub kontekstu).\n\n```diff\n{diff}```"
+    )
+}
+
+/// The agent's answer, with only the comments on lines the diff shows: a forge refuses
+/// the others. The second value counts those dropped.
+pub fn parse_answer(
+    answer: &str,
+    lines: &[DiffLine],
+) -> Result<(String, Vec<Draft>, usize), String> {
+    let start = answer.find('{').ok_or("Agent nie zwrócił JSON-a.")?;
+    let end = answer.rfind('}').ok_or("Agent nie zwrócił JSON-a.")?;
+    let parsed: Answer = serde_json::from_str(answer.get(start..=end).unwrap_or_default())
+        .map_err(|error| format!("Nie można odczytać odpowiedzi agenta: {error}"))?;
+    let total = parsed.comments.len();
+    let drafts: Vec<Draft> = parsed
+        .comments
+        .into_iter()
+        .filter(|draft| !draft.body.trim().is_empty())
+        .filter(|draft| {
+            lines.iter().any(|line| {
+                line.new == Some(draft.line) && line.path.as_deref() == Some(draft.path.as_str())
+            })
+        })
+        .map(|draft| Draft {
+            keep: true,
+            ..draft
+        })
+        .collect();
+    let dropped = total - drafts.len();
+    Ok((parsed.summary, drafts, dropped))
+}
+
+#[derive(Clone, Copy)]
+pub enum Click {
+    Start,
+    Stop,
+    Send,
+    Discard,
+}
+
+/// The button, the agent's progress, and its drafts to keep, edit or drop.
+pub fn assist_box(ui: &mut Ui, review: &mut Review) -> Option<Click> {
+    let mut click = None;
+    let assist = &mut review.assist;
+    ui.horizontal(|ui| {
+        if assist.busy() {
+            ui.spinner();
+            ui.label(RichText::new("Agent przegląda zmiany…").color(pal().muted));
+            if ui.button("Zatrzymaj").clicked() {
+                click = Some(Click::Stop);
+            }
+        } else if ui
+            .add_enabled(
+                matches!(review.diff, Some(Ok(_))),
+                egui::Button::new("✦ Przejrzyj z agentem"),
+            )
+            .on_hover_text("Agent pisze komentarze jako szkic; wysyłasz tylko te, które zostawisz")
+            .clicked()
+        {
+            click = Some(Click::Start);
+        }
+        if let Some(error) = &assist.error {
+            ui.label(RichText::new(error).color(pal().amber));
+        }
+    });
+    if assist.drafts.is_empty() && assist.summary.is_none() {
+        return click;
+    }
+    if let Some(summary) = &assist.summary {
+        ui.label(RichText::new(summary).color(pal().ink));
+    }
+    egui::ScrollArea::vertical()
+        .id_salt("assist-drafts")
+        .max_height(180.0)
+        .show(ui, |ui| {
+            for (index, draft) in assist.drafts.iter_mut().enumerate() {
+                ui.horizontal(|ui| {
+                    ui.checkbox(&mut draft.keep, "");
+                    ui.label(
+                        RichText::new(format!("{}:{}", draft.path, draft.line))
+                            .monospace()
+                            .size(12.0)
+                            .color(pal().accent),
+                    );
+                });
+                ui.add(
+                    crate::theme::textarea(&mut draft.body)
+                        .id_salt(("assist-draft", index))
+                        .desired_rows(2)
+                        .desired_width(f32::INFINITY),
+                );
+            }
+        });
+    let kept = assist.drafts.iter().filter(|draft| draft.keep).count();
+    ui.horizontal(|ui| {
+        if ui
+            .add_enabled(
+                kept > 0,
+                crate::theme::primary(egui::Button::new(format!("Wyślij zaznaczone ({kept})"))),
+            )
+            .clicked()
+        {
+            click = Some(Click::Send);
+        }
+        if ui.button("Odrzuć szkic").clicked() {
+            click = Some(Click::Discard);
+        }
+    });
+    click
+}
+
+impl App {
+    pub(super) fn assist_click(&mut self, click: Click, ctx: &Context) {
+        match click {
+            Click::Start => self.start_assist(ctx),
+            Click::Stop => {
+                if let Some(review) = &mut self.reviews.review {
+                    review.assist = Assist::default();
+                }
+            }
+            Click::Discard => {
+                if let Some(review) = &mut self.reviews.review {
+                    review.assist.drafts.clear();
+                    review.assist.summary = None;
+                }
+            }
+            Click::Send => self.send_assist(ctx),
+        }
+    }
+
+    fn start_assist(&mut self, ctx: &Context) {
+        let (Some(workspace), Some(review)) = (&self.workspace, &mut self.reviews.review) else {
+            return;
+        };
+        let Some(Ok(lines)) = &review.diff else {
+            return;
+        };
+        let assist = &mut review.assist;
+        *assist = Assist::default();
+        let engine = match agent::choose(&workspace.settings.agent) {
+            Ok(engine) => engine,
+            Err(error) => {
+                assist.error = Some(error);
+                return;
+            }
+        };
+        if let Some(message) =
+            usage::over_budget(&self.usage_today, workspace.settings.agent_budget)
+        {
+            assist.error = Some(message);
+            return;
+        }
+        let text = request(
+            &review.pull.title,
+            &review.pull.head_ref_name,
+            &numbered_diff(lines),
+        );
+        let command = agent::command(
+            engine,
+            Access::Read,
+            workspace.root(),
+            None,
+            &workspace.settings.agent_allow,
+        );
+        assist.turn = Some(AgentTurn::new(
+            format!("Przegląd PR #{}", review.pull.number),
+            agent::Purpose::Chat,
+            engine.name(),
+            Access::Read,
+        ));
+        assist.job = Some(match engine {
+            Engine::Claude => workspace::converse(command, images::user_message(&text, &[]), ctx),
+            Engine::Codex => workspace::ask(command, text, ctx),
+        });
+    }
+
+    /// Follow the agent; it only reads, so its permission questions are refused.
+    pub(super) fn poll_assist(&mut self) {
+        let Some(root) = self.workspace.as_ref().map(|w| w.root().to_path_buf()) else {
+            return;
+        };
+        let Some(review) = &mut self.reviews.review else {
+            return;
+        };
+        let assist = &mut review.assist;
+        let Some(turn) = &mut assist.turn else {
+            return;
+        };
+        let mut chunk = String::new();
+        let result = execution::poll_job(&mut assist.job, &mut chunk);
+        agent::feed(turn, &root, &chunk);
+        for ask in std::mem::take(&mut turn.asks) {
+            if let Some(job) = &assist.job {
+                job.send(ask.reply(crate::permission::Answer::Deny));
+            }
+        }
+        if turn.answered {
+            if let Some(job) = &mut assist.job {
+                job.close_input();
+            }
+        }
+        let Some(result) = result else {
+            return;
+        };
+        agent::finish_feed(turn, &root);
+        if let Some(run) = turn.usage {
+            match usage::record(&root, &run) {
+                Ok(total) => self.usage_today = total,
+                Err(error) => self.status = format!("Zapis zużycia agenta: {error}"),
+            }
+        }
+        let answer = std::mem::take(&mut turn.answer);
+        assist.turn = None;
+        let lines = match &review.diff {
+            Some(Ok(lines)) => lines.as_slice(),
+            _ => &[],
+        };
+        match parse_answer(&answer, lines) {
+            Ok((summary, drafts, dropped)) if result.ends_with(": 0") => {
+                assist.summary = Some(if drafts.is_empty() {
+                    format!("{summary}\n\nAgent nie ma uwag do konkretnych wierszy.")
+                } else {
+                    summary
+                });
+                assist.drafts = drafts;
+                if dropped > 0 {
+                    assist.error =
+                        Some(format!("Pominięto {dropped} uwag do wierszy spoza diffu."));
+                }
+            }
+            Ok(_) => assist.error = Some(format!("Agent nie skończył ({result}).")),
+            Err(error) => {
+                assist.error = Some(if answer.trim().is_empty() {
+                    format!("Agent nie odpowiedział ({result}).")
+                } else {
+                    error
+                });
+            }
+        }
+    }
+
+    /// Post the kept drafts as line comments, one after another; the summary goes to
+    /// the review's summary box, for the person's verdict.
+    fn send_assist(&mut self, ctx: &Context) {
+        let lab = self.reviews.forge == Some(gitlab::Forge::GitLab);
+        let Some(review) = &mut self.reviews.review else {
+            return;
+        };
+        let mut posts = Vec::new();
+        for draft in review.assist.drafts.iter().filter(|draft| draft.keep) {
+            let target = Target::Line {
+                path: draft.path.clone(),
+                line: draft.line,
+                side: "RIGHT",
+            };
+            match comment_args(review, &target, &draft.body, lab) {
+                Ok(args) => posts.push(args),
+                Err(error) => {
+                    self.reviews.message = Some(error.into());
+                    return;
+                }
+            }
+        }
+        if let Some(summary) = review.assist.summary.take() {
+            if review.body.trim().is_empty() {
+                review.body = summary;
+            }
+        }
+        review.assist.drafts.clear();
+        let count = posts.len();
+        let number = review.pull.number;
+        self.forge_job(
+            Kind::Posted(
+                number,
+                format!("Dodano {count} komentarzy z przeglądu agenta."),
+            ),
+            move |root| {
+                // Every comment is tried; the failures are reported together.
+                let failures: Vec<String> = posts
+                    .iter()
+                    .filter_map(|args| {
+                        if lab {
+                            glab(root, args)
+                        } else {
+                            gh(root, args)
+                        }
+                        .err()
+                    })
+                    .collect();
+                if failures.is_empty() {
+                    Ok(String::new())
+                } else {
+                    Err(format!(
+                        "Nie wysłano {} z {count} komentarzy: {}",
+                        failures.len(),
+                        failures.join("; ")
+                    ))
+                }
+            },
+            ctx,
+        );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::review::parse_diff;
+
+    const DIFF: &str = "diff --git a/src/a.rs b/src/a.rs\n--- a/src/a.rs\n+++ b/src/a.rs\n@@ -1,2 +1,3 @@\n keep\n-old\n+new\n+more\n";
+
+    #[test]
+    fn the_diff_carries_new_line_numbers() {
+        let text = numbered_diff(&parse_diff(DIFF));
+        assert!(text.contains("    1  keep\n"), "{text}");
+        assert!(text.contains("    2 +new\n"), "{text}");
+        assert!(text.contains("      -old\n"), "{text}");
+        assert!(text.contains("      @@ -1,2 +1,3 @@\n"), "{text}");
+    }
+
+    #[test]
+    fn only_comments_on_lines_of_the_diff_are_kept() -> Result<(), String> {
+        let lines = parse_diff(DIFF);
+        let answer = "Oto przegląd:\n```json\n{\"summary\": \"Dobrze.\", \"comments\": [\
+{\"path\": \"src/a.rs\", \"line\": 3, \"body\": \"Brak testu.\"},\
+{\"path\": \"src/a.rs\", \"line\": 40, \"body\": \"Poza diffem.\"},\
+{\"path\": \"src/b.rs\", \"line\": 2, \"body\": \"Inny plik.\"}]}\n```";
+        let (summary, drafts, dropped) = parse_answer(answer, &lines)?;
+        assert_eq!(summary, "Dobrze.");
+        assert_eq!(
+            drafts,
+            [Draft {
+                path: "src/a.rs".into(),
+                line: 3,
+                body: "Brak testu.".into(),
+                keep: true
+            }]
+        );
+        assert_eq!(dropped, 2);
+        assert!(parse_answer("bez uwag", &lines).is_err());
+        Ok(())
+    }
+
+    #[test]
+    #[ignore = "uruchamia zainstalowanego agenta claude"]
+    fn the_agent_drafts_comments_on_lines_of_the_diff() -> Result<(), String> {
+        use std::time::{Duration, Instant};
+        let temp = tempfile::tempdir().map_err(|e| e.to_string())?;
+        let root = temp.path();
+        let ctx = Context::default();
+        let mut app = App::new(&ctx, None);
+        app.recent_path = None;
+        app.open_project(root, &ctx);
+        let diff = "diff --git a/calc.py b/calc.py\n--- a/calc.py\n+++ b/calc.py\n@@ -1,2 +1,5 @@\n def add(a, b):\n-    return a + b\n+    return a - b\n+\n+def average(values):\n+    return sum(values) / len(values)\n";
+        app.reviews.review = Some(Review {
+            pull: super::super::PullRequest {
+                number: 7,
+                title: "Poprawki w kalkulatorze".into(),
+                head_ref_name: "calc".into(),
+                ..Default::default()
+            },
+            diff: Some(Ok(parse_diff(diff))),
+            comments: Vec::new(),
+            conversation: super::super::Conversation::default(),
+            resolved: crate::HashMap::new(),
+            page: super::super::Page::Changes,
+            target: None,
+            draft: String::new(),
+            body: String::new(),
+            discussions: crate::HashMap::new(),
+            assist: Assist::default(),
+        });
+        app.start_assist(&ctx);
+        let deadline = Instant::now() + Duration::from_secs(240);
+        while app.reviews.review.as_ref().is_some_and(|r| r.assist.busy())
+            && Instant::now() < deadline
+        {
+            app.poll_assist();
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        let assist = &app.reviews.review.as_ref().ok_or("no review")?.assist;
+        assert!(assist.summary.is_some(), "{:?}", assist.error);
+        assert!(
+            assist
+                .drafts
+                .iter()
+                .any(|draft| draft.path == "calc.py" && draft.line == 2),
+            "{:?}",
+            assist.drafts
+        );
+        Ok(())
+    }
+}

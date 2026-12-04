@@ -4,6 +4,8 @@ use super::{
 };
 use serde::Deserialize;
 
+mod assist;
+
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(default)]
 pub struct Author {
@@ -297,6 +299,8 @@ pub struct Review {
     body: String,
     /// GitLab discussion ids by the id of their first note.
     discussions: HashMap<u64, String>,
+    /// The agent's review, as drafts.
+    assist: assist::Assist,
 }
 
 #[derive(Default)]
@@ -410,6 +414,7 @@ impl App {
             draft: String::new(),
             body: String::new(),
             discussions: HashMap::new(),
+            assist: assist::Assist::default(),
         });
         self.show_tool(tools::Tool::Review);
         if self.forge() == gitlab::Forge::GitLab {
@@ -498,6 +503,7 @@ impl App {
     }
 
     pub(super) fn poll_reviews(&mut self, ctx: &Context) {
+        self.poll_assist();
         let mut done = Vec::new();
         self.reviews.jobs.retain(|rx| match rx.try_recv() {
             Ok(result) => {
@@ -776,14 +782,16 @@ impl App {
         let mut line_action = None;
         let mut problem = None;
         let mut open_url = false;
+        let mut assist_click = None;
         window.show(ctx, |ui| {
             open_url = review_header(ui, review, forge);
             ui.separator();
-            let footer = if review.target.is_some() {
-                230.0
-            } else {
-                150.0
-            };
+            let footer = review.assist.height()
+                + if review.target.is_some() {
+                    230.0
+                } else {
+                    150.0
+                };
             let height = (ui.available_height() - footer).max(120.0);
             match review.page {
                 Page::Changes => line_action = changes_page(ui, review, height),
@@ -795,6 +803,8 @@ impl App {
                     }
                 }
             }
+            ui.separator();
+            assist_click = assist::assist_box(ui, review);
             ui.separator();
             if review.target.is_some() {
                 match comment_box(ui, review, lab) {
@@ -818,6 +828,9 @@ impl App {
         }
         if let Some(action) = line_action {
             self.review_line_action(action, ctx);
+        }
+        if let Some(click) = assist_click {
+            self.assist_click(click, ctx);
         }
         match (post, follow_up) {
             (Some((kind, args)), Some(next)) => self.forge_job(
@@ -939,7 +952,7 @@ fn comment_box(ui: &mut Ui, review: &mut Review, lab: bool) -> Result<Option<Pos
             )
             .clicked()
         {
-            result = comment_args(review, &target, lab).map(|args| {
+            result = comment_args(review, &target, &review.draft, lab).map(|args| {
                 review.draft.clear();
                 review.target = None;
                 Some((
@@ -956,9 +969,13 @@ fn comment_box(ui: &mut Ui, review: &mut Review, lab: bool) -> Result<Option<Pos
 }
 
 /// The forge CLI arguments that post the draft at the target.
-fn comment_args(review: &Review, target: &Target, lab: bool) -> Result<Vec<String>, &'static str> {
+fn comment_args(
+    review: &Review,
+    target: &Target,
+    body: &str,
+    lab: bool,
+) -> Result<Vec<String>, &'static str> {
     let number = review.pull.number;
-    let body = review.draft.as_str();
     if lab {
         return match target {
             Target::Line { path, line, side } => review
