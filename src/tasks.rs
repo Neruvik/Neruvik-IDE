@@ -55,6 +55,9 @@ pub enum State {
     Delivering,
     /// Taking the checkout and the branch away.
     Discarding,
+    /// The merge stopped on these files, relative to the checkout; the rebase waits
+    /// there until they are resolved, or the merge is given up.
+    Conflicts(Vec<String>),
     Merged,
     /// The pull request's address.
     Proposed(String),
@@ -93,6 +96,8 @@ enum Step {
     Committed(Result<(bool, Vec<guard::Finding>), String>),
     Delivered(Result<State, String>),
     Discarded(Result<(), String>),
+    /// The merge with conflicts was given up.
+    Aborted(Result<(), String>),
 }
 
 #[derive(Default, Deserialize, Serialize)]
@@ -404,6 +409,10 @@ fn poll_step(task: &mut Task, polled: &mut Polled) {
             task.settled = true;
             task.state = State::Failed(format!("Commit zadania: {error}"));
         }
+        Step::Delivered(Ok(State::Conflicts(files))) => {
+            task.state = State::Conflicts(files);
+            task.error = None;
+        }
         Step::Delivered(Ok(state)) => {
             task.place = None;
             task.state = state;
@@ -414,6 +423,12 @@ fn poll_step(task: &mut Task, polled: &mut Polled) {
         Step::Delivered(Err(error)) => {
             task.state = State::Review;
             task.error = Some(error);
+        }
+        Step::Aborted(result) => {
+            task.state = State::Review;
+            task.error = result
+                .err()
+                .map(|error| format!("Przerwanie scalania: {error}"));
         }
         Step::Discarded(Ok(())) => polled.remove = true,
         Step::Discarded(Err(error)) => {
@@ -441,6 +456,12 @@ pub enum Action {
     Retry,
     Outcome(Outcome),
     Answer(permission::Answer),
+    /// Open this file of the merge's conflicts, by its place on the card.
+    Resolve(usize),
+    /// The conflicts are resolved: the merge goes on.
+    ContinueMerge,
+    /// Give the merge up; the task waits for review again.
+    AbortMerge,
 }
 
 impl App {
@@ -660,6 +681,20 @@ impl App {
                 }
             }
             Action::Answer(answer) => self.answer_task(id, answer),
+            Action::Resolve(index) => {
+                let file = self
+                    .tasks
+                    .find(id)
+                    .and_then(|task| match (&task.place, &task.state) {
+                        (Some(place), State::Conflicts(files)) => files
+                            .get(index)
+                            .map(|file| (place.top(&root), PathBuf::from(file))),
+                        _ => None,
+                    });
+                if let Some((top, file)) = file {
+                    self.open_conflict_in(&top, &file, Some(id));
+                }
+            }
             Action::Remove => self
                 .tasks
                 .tasks
@@ -691,6 +726,28 @@ impl App {
             }
             Err(error) => task.error = Some(error),
         }
+    }
+
+    /// A file of a task's merge is resolved: the card lists what is left.
+    pub(super) fn task_file_resolved(&mut self, id: u64, top: &Path, path: &Path) {
+        let Some(task) = self.tasks.find_mut(id) else {
+            return;
+        };
+        let left = worktree::conflicted(top);
+        self.status = if left.is_empty() {
+            format!(
+                "Rozwiązano {}. Wszystkie konflikty zadania gotowe: „Dokończ scalanie” na karcie.",
+                crate::name(path)
+            )
+        } else {
+            format!(
+                "Rozwiązano {}; zostało plików: {}.",
+                crate::name(path),
+                left.len()
+            )
+        };
+        task.state = State::Conflicts(left);
+        self.tasks.dirty = true;
     }
 
     fn answer_task(&mut self, id: u64, answer: permission::Answer) {
@@ -743,7 +800,34 @@ fn change_task(task: &mut Task, action: Action, root: &Path, ctx: &Context) -> O
                 Step::Delivered(deliver(&root, &place, outcome, &title))
             }));
         }
+        Action::ContinueMerge if matches!(task.state, State::Conflicts(_)) => {
+            let place = task.place.clone()?;
+            let root = root.to_path_buf();
+            task.state = State::Delivering;
+            task.error = None;
+            task.step = Some(background(ctx, move || {
+                Step::Delivered(finish_merge(
+                    &root,
+                    &place,
+                    worktree::continue_merge(&root, &place),
+                ))
+            }));
+        }
+        Action::AbortMerge if matches!(task.state, State::Conflicts(_)) => {
+            let place = task.place.clone()?;
+            let root = root.to_path_buf();
+            task.state = State::Delivering;
+            task.step = Some(background(ctx, move || {
+                Step::Aborted(worktree::abort_merge(&root, &place))
+            }));
+        }
         Action::Discard if !task.state.running() => {
+            if matches!(task.state, State::Conflicts(_)) {
+                if let Some(place) = &task.place {
+                    // The checkout goes anyway; a rebase in it would only stop the removal.
+                    let _ = worktree::abort_merge(root, place);
+                }
+            }
             let place = task.place.clone()?;
             let root = root.to_path_buf();
             task.state = State::Discarding;
@@ -756,13 +840,25 @@ fn change_task(task: &mut Task, action: Action, root: &Path, ctx: &Context) -> O
     None
 }
 
-fn deliver(root: &Path, place: &Place, outcome: Outcome, title: &str) -> Result<State, String> {
-    match outcome {
-        Outcome::Merge => {
-            worktree::merge(root, place)?;
+/// A merge that went through takes the checkout away; one that stopped on conflicts
+/// keeps it for the person.
+fn finish_merge(
+    root: &Path,
+    place: &Place,
+    merged: Result<worktree::Merge, String>,
+) -> Result<State, String> {
+    match merged? {
+        worktree::Merge::Done => {
             worktree::remove(root, place, false)?;
             Ok(State::Merged)
         }
+        worktree::Merge::Conflicts(files) => Ok(State::Conflicts(files)),
+    }
+}
+
+fn deliver(root: &Path, place: &Place, outcome: Outcome, title: &str) -> Result<State, String> {
+    match outcome {
+        Outcome::Merge => finish_merge(root, place, worktree::merge(root, place)),
         Outcome::PullRequest => {
             let address = worktree::propose(root, place, title)?;
             // The branch stays for the pull request; the checkout is no longer needed.
@@ -807,6 +903,67 @@ mod tests {
         assert_eq!(loaded.tasks[0].state, State::Stopped);
         assert_eq!(loaded.tasks[1].outcome, Outcome::PullRequest);
         assert_eq!(loaded.next, 2);
+        Ok(())
+    }
+
+    #[test]
+    fn a_merge_that_clashes_is_resolved_on_the_card_and_lands() -> Result<(), String> {
+        use std::time::{Duration, Instant};
+        let dir = worktree::tests::repository().map_err(|e| e.to_string())?;
+        let root = dir.path();
+        let ctx = Context::default();
+        let mut app = App::new(&ctx, None);
+        app.recent_path = None;
+        app.open_project(root, &ctx);
+        let place = worktree::create(root, "readme")?;
+        std::fs::write(place.top(root).join("README.md"), "task\n").map_err(|e| e.to_string())?;
+        worktree::commit(&place.top(root), "main", "Task")?;
+        // Meanwhile the project moved on the same line.
+        std::fs::write(root.join("README.md"), "main\n").map_err(|e| e.to_string())?;
+        crate::git::run(
+            {
+                let mut command = crate::git::git(root);
+                command.args(["commit", "-qam", "main"]);
+                command
+            },
+            &[],
+        )?;
+        app.tasks.add("Readme", request("Readme"), None);
+        let id = app.tasks.tasks[0].id;
+        let task = app.tasks.find_mut(id).ok_or("no task")?;
+        task.place = Some(place);
+        task.state = State::Review;
+        task.reviewed = true;
+        let settle = |app: &mut App| {
+            let deadline = Instant::now() + Duration::from_secs(30);
+            while app.tasks.find(id).is_some_and(|task| task.state.running())
+                && Instant::now() < deadline
+            {
+                app.poll_tasks(&ctx);
+                std::thread::sleep(Duration::from_millis(20));
+            }
+        };
+        app.task_action(id, Action::Deliver, &ctx);
+        settle(&mut app);
+        let state = app.tasks.find(id).map(|task| task.state.clone());
+        assert_eq!(state, Some(State::Conflicts(vec!["README.md".into()])));
+        app.task_action(id, Action::Resolve(0), &ctx);
+        app.conflict
+            .as_mut()
+            .ok_or("no conflict view")?
+            .choose_all(crate::conflicts::Choice::TheirsThenOurs);
+        app.save_conflict();
+        let state = app.tasks.find(id).map(|task| task.state.clone());
+        assert_eq!(state, Some(State::Conflicts(Vec::new())), "{}", app.status);
+        app.task_action(id, Action::ContinueMerge, &ctx);
+        settle(&mut app);
+        let task = app.tasks.find(id).ok_or("no task")?;
+        assert_eq!(task.state, State::Merged, "{:?}", task.error);
+        // In a rebase "theirs" is the task's side, put onto the project's.
+        assert_eq!(
+            std::fs::read_to_string(root.join("README.md")).map_err(|e| e.to_string())?,
+            "task\nmain\n"
+        );
         Ok(())
     }
 

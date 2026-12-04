@@ -147,6 +147,10 @@ fn state_label(task: &Task) -> (String, egui::Color32) {
             Outcome::PullRequest => ("Wypycha i otwiera PR…".into(), pal().muted),
         },
         State::Discarding => ("Usuwa worktree…".into(), pal().muted),
+        State::Conflicts(files) if files.is_empty() => {
+            ("Konflikty rozwiązane, dokończ scalanie".into(), pal().green)
+        }
+        State::Conflicts(files) => (format!("Konflikty: {} plików", files.len()), pal().amber),
         State::Merged => ("Scalone".into(), pal().green),
         State::Proposed(_) => ("PR otwarty".into(), pal().green),
         State::Failed(reason) => (reason.clone(), pal().error),
@@ -287,6 +291,38 @@ fn buttons(ui: &mut Ui, task: &mut Task) -> Option<Action> {
                 action = Some(Action::Remove);
             }
         }
+        State::Conflicts(files) => {
+            ui.vertical(|ui| {
+                for (index, file) in files.iter().enumerate() {
+                    if ui
+                        .link(RichText::new(format!("⚠ {file}")).color(pal().amber))
+                        .on_hover_text("Rozwiąż konflikty w tym pliku")
+                        .clicked()
+                    {
+                        action = Some(Action::Resolve(index));
+                    }
+                }
+                ui.horizontal(|ui| {
+                    if ui
+                        .add(crate::theme::primary(egui::Button::new("Dokończ scalanie")))
+                        .on_hover_text(
+                            "Pliki bez znaczników konfliktu, także poprawione w edytorze, \
+uznaje za rozwiązane",
+                        )
+                        .clicked()
+                    {
+                        action = Some(Action::ContinueMerge);
+                    }
+                    if ui
+                        .small_button("Przerwij scalanie")
+                        .on_hover_text("Gałąź zadania wraca do stanu sprzed scalania")
+                        .clicked()
+                    {
+                        action = Some(Action::AbortMerge);
+                    }
+                });
+            });
+        }
         State::Merged | State::Proposed(_) => {
             if ui.small_button("Usuń z listy").clicked() {
                 action = Some(Action::Remove);
@@ -294,7 +330,7 @@ fn buttons(ui: &mut Ui, task: &mut Task) -> Option<Action> {
         }
         State::Preparing | State::Committing | State::Delivering | State::Discarding => {}
     });
-    if has_place && !task.state.running() {
+    if has_place && !task.state.running() && !matches!(task.state, State::Conflicts(_)) {
         if let Some(clicked) = rework(ui, task, confirm_id, confirming) {
             action = Some(clicked);
         }

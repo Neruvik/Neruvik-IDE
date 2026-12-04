@@ -33,13 +33,39 @@ pub enum Choice {
     TheirsThenOurs,
 }
 
-impl Choice {
-    const ALL: [(Self, &'static str); 4] = [
-        (Self::Ours, "Moje"),
-        (Self::Theirs, "Ich"),
-        (Self::OursThenTheirs, "Oba: moje, potem ich"),
-        (Self::TheirsThenOurs, "Oba: ich, potem moje"),
-    ];
+/// What the two sides are called: in a background task's merge, git's "ours" is the
+/// project and "theirs" the task's work, which "mine" and "theirs" would turn around.
+#[derive(Clone, Copy)]
+struct Sides {
+    ours: &'static str,
+    theirs: &'static str,
+}
+
+const MERGE_SIDES: Sides = Sides {
+    ours: "Moje",
+    theirs: "Ich",
+};
+const TASK_SIDES: Sides = Sides {
+    ours: "Projekt",
+    theirs: "Zadanie",
+};
+
+impl Sides {
+    fn choices(self) -> [(Choice, String); 4] {
+        let (ours, theirs) = (self.ours, self.theirs);
+        [
+            (Choice::Ours, ours.to_owned()),
+            (Choice::Theirs, theirs.to_owned()),
+            (
+                Choice::OursThenTheirs,
+                format!("Oba: {ours}, potem {theirs}"),
+            ),
+            (
+                Choice::TheirsThenOurs,
+                format!("Oba: {theirs}, potem {ours}"),
+            ),
+        ]
+    }
 }
 
 /// The file split into agreed text and conflicts; `None` when it has no markers.
@@ -151,6 +177,10 @@ pub fn resolve(segments: &[Segment], choices: &[Option<Choice>]) -> Option<Strin
 
 /// The conflicted file being resolved.
 pub struct View {
+    /// The repository the file is in: the project, or a background task's checkout.
+    root: PathBuf,
+    /// The background task whose merge stopped on this file.
+    task: Option<u64>,
     pub path: PathBuf,
     segments: Vec<Segment>,
     choices: Vec<Option<Choice>>,
@@ -158,6 +188,12 @@ pub struct View {
 }
 
 impl View {
+    /// The same choice for every conflict, as clicking it on each would.
+    #[cfg(test)]
+    pub fn choose_all(&mut self, choice: Choice) {
+        self.choices.fill(Some(choice));
+    }
+
     fn conflicts(&self) -> impl Iterator<Item = &Conflict> {
         self.segments.iter().filter_map(|segment| match segment {
             Segment::Conflict(conflict) => Some(conflict),
@@ -181,6 +217,12 @@ impl App {
         let Some(root) = self.workspace.as_ref().map(|w| w.root().to_path_buf()) else {
             return;
         };
+        self.open_conflict_in(&root, path, None);
+    }
+
+    /// Open a conflicted file of the repository at `root`; `task` is the background task
+    /// whose checkout that is.
+    pub(super) fn open_conflict_in(&mut self, root: &Path, path: &Path, task: Option<u64>) {
         let (text, crlf) = match read_text(&root.join(path)) {
             Ok(read) => read,
             Err(error) => {
@@ -193,7 +235,7 @@ impl App {
                 "{} nie ma znaczników konfliktu: otwieram w edytorze.",
                 name(path)
             );
-            self.open_tab(path);
+            self.open_tab(&self.project_path(root, path));
             return;
         };
         let count = segments
@@ -201,6 +243,8 @@ impl App {
             .filter(|segment| matches!(segment, Segment::Conflict(_)))
             .count();
         self.conflict = Some(View {
+            root: root.to_path_buf(),
+            task,
             path: path.to_path_buf(),
             segments,
             choices: vec![None; count],
@@ -209,17 +253,25 @@ impl App {
         self.show_tool(tools::Tool::Conflicts);
     }
 
-    fn save_conflict(&mut self) {
-        let (Some(root), Some(view)) = (
-            self.workspace.as_ref().map(|w| w.root().to_path_buf()),
-            &self.conflict,
-        ) else {
+    /// The file's path in the project, for the editor: a task's file is in its checkout.
+    fn project_path(&self, root: &Path, path: &Path) -> PathBuf {
+        self.workspace
+            .as_ref()
+            .and_then(|workspace| root.strip_prefix(workspace.root()).ok())
+            .map_or_else(|| path.to_path_buf(), |inside| inside.join(path))
+    }
+
+    pub(super) fn save_conflict(&mut self) {
+        let Some(view) = &self.conflict else {
             return;
         };
+        let root = view.root.clone();
+        let task = view.task;
+        let in_project = self.project_path(&root, &view.path);
         if self
             .tabs
             .iter()
-            .any(|tab| tab.relative == view.path && tab.dirty())
+            .any(|tab| tab.relative == in_project && tab.dirty())
         {
             self.status = format!("Zapisz albo odrzuć najpierw zmiany w {}.", name(&view.path));
             return;
@@ -243,13 +295,17 @@ impl App {
             .and_then(|()| git::stage(&root, &change));
         match result {
             Ok(()) => {
-                self.status = format!(
-                    "Rozwiązano konflikty w {} i dodano do commita.",
-                    name(&path)
-                );
                 self.conflict = None;
-                self.git.reload.push(path);
-                self.git.wanted = true;
+                if let Some(id) = task {
+                    self.task_file_resolved(id, &root, &path);
+                } else {
+                    self.status = format!(
+                        "Rozwiązano konflikty w {} i dodano do commita.",
+                        name(&path)
+                    );
+                    self.git.reload.push(path);
+                    self.git.wanted = true;
+                }
             }
             Err(error) => self.status = format!("{}: {error}", name(&path)),
         }
@@ -297,7 +353,7 @@ Jeśli możesz, uruchom build lub testy, żeby sprawdzić wynik."
             Some(Click::Agent) => self.conflict_to_agent(ctx),
             Some(Click::Edit) => {
                 if let Some(view) = self.conflict.take() {
-                    self.open_tab(&view.path);
+                    self.open_tab(&self.project_path(&view.root, &view.path));
                 }
             }
             Some(Click::Close) => self.conflict = None,
@@ -335,7 +391,8 @@ Jeśli możesz, uruchom build lub testy, żeby sprawdzić wynik."
             {
                 click = Some(Click::Save);
             }
-            if ui
+            if view.task.is_none()
+                && ui
                 .add_enabled(
                     self.agent_job.is_none(),
                     egui::Button::new("Agent: rozwiąż wszystkie"),
@@ -360,7 +417,14 @@ Jeśli możesz, uruchom build lub testy, żeby sprawdzić wynik."
             .auto_shrink([false, false])
             .show(ui, |ui| {
                 for (index, conflict) in view.conflicts().enumerate() {
-                    if let Some(choice) = conflict_block(ui, index, conflict, view.choices[index]) {
+                    let sides = if view.task.is_some() {
+                        TASK_SIDES
+                    } else {
+                        MERGE_SIDES
+                    };
+                    if let Some(choice) =
+                        conflict_block(ui, index, conflict, view.choices[index], sides)
+                    {
                         click = Some(Click::Choose(index, choice));
                     }
                     ui.add_space(10.0);
@@ -376,6 +440,7 @@ fn conflict_block(
     index: usize,
     conflict: &Conflict,
     chosen: Option<Choice>,
+    sides: Sides,
 ) -> Option<Choice> {
     let mut choice = None;
     Frame::new()
@@ -396,14 +461,14 @@ fn conflict_block(
             ui.columns(2, |columns| {
                 side(
                     &mut columns[0],
-                    &format!("Moje · {}", conflict.ours_label),
+                    &format!("{} · {}", sides.ours, conflict.ours_label),
                     &conflict.ours,
                     chosen,
                     Choice::Ours,
                 );
                 side(
                     &mut columns[1],
-                    &format!("Ich · {}", conflict.theirs_label),
+                    &format!("{} · {}", sides.theirs, conflict.theirs_label),
                     &conflict.theirs,
                     chosen,
                     Choice::Theirs,
@@ -422,7 +487,7 @@ fn conflict_block(
                     });
             }
             ui.horizontal_wrapped(|ui| {
-                for (option, label) in Choice::ALL {
+                for (option, label) in sides.choices() {
                     if ui.selectable_label(chosen == Some(option), label).clicked() {
                         choice = Some(option);
                     }

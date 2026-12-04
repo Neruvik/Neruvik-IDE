@@ -216,7 +216,7 @@ pub fn patch(root: &Path, place: &Place) -> Result<String, String> {
 ///
 /// Fails on a conflict with `target`, or when the project's own changes stand in the way
 /// of the fast-forward.
-pub fn merge(root: &Path, place: &Place) -> Result<(), String> {
+pub fn merge(root: &Path, place: &Place) -> Result<Merge, String> {
     // Two tasks merged at once would both rebase onto the old target and the second
     // fast-forward would fail: merges go one at a time. The lock guards no data, so a
     // panic in another merge leaves nothing inconsistent behind it.
@@ -224,14 +224,94 @@ pub fn merge(root: &Path, place: &Place) -> Result<(), String> {
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     let top = place.top(root);
-    if git_in(&top, &["rebase", "--quiet", &place.target]).is_err() {
-        let _ = git_in(&top, &["rebase", "--abort"]);
-        return Err(format!(
-            "Zmiany kolidują z tym, co jest już na {}. Poproś agenta o poprawkę albo rozwiąż konflikt ręcznie w {}.",
-            place.target,
-            top.display()
-        ));
+    if let Err(error) = git_in(&top, &["rebase", "--quiet", &place.target]) {
+        return stopped_rebase(&top, &place.target, &error);
     }
+    fast_forward(root, place)?;
+    Ok(Merge::Done)
+}
+
+/// How a merge ended: done, or stopped on files both sides changed.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Merge {
+    Done,
+    /// The rebase waits in the checkout for these files, relative to it, to be resolved.
+    Conflicts(Vec<String>),
+}
+
+/// A rebase that stopped: on conflicts it stays for the person; otherwise it is undone.
+fn stopped_rebase(top: &Path, target: &str, error: &str) -> Result<Merge, String> {
+    let files = conflicted(top);
+    if !files.is_empty() {
+        return Ok(Merge::Conflicts(files));
+    }
+    let _ = git_in(top, &["rebase", "--abort"]);
+    Err(format!(
+        "Nie udało się przenieść zmian na {target}: {error}"
+    ))
+}
+
+/// The files with unresolved conflicts in a checkout.
+pub fn conflicted(top: &Path) -> Vec<String> {
+    git_in(top, &["diff", "--name-only", "--diff-filter=U"]).map_or_else(
+        |_| Vec::new(),
+        |names| names.lines().map(str::to_owned).collect(),
+    )
+}
+
+/// After the person resolved the conflicts: the rebase goes on, and the target moves.
+///
+/// # Errors
+///
+/// Fails when files are still unresolved, or git cannot go on.
+pub fn continue_merge(root: &Path, place: &Place) -> Result<Merge, String> {
+    let top = place.top(root);
+    // A file resolved in the editor is still marked as conflicted: without markers it
+    // is taken as resolved.
+    for file in conflicted(&top) {
+        let resolved = fs::read_to_string(top.join(&file))
+            .is_ok_and(|text| crate::conflicts::parse(&text).is_none());
+        if resolved {
+            git_in(&top, &["add", "--", &file])?;
+        }
+    }
+    let left = conflicted(&top);
+    if !left.is_empty() {
+        return Ok(Merge::Conflicts(left));
+    }
+    let mut command = git(&top);
+    command
+        .args(["rebase", "--continue"])
+        .env("GIT_EDITOR", "true");
+    if let Err(error) = run(command, &[]).map_err(|error| without_hints(&error)) {
+        // The next commit of the task may clash too.
+        return stopped_rebase_keep(&top, &error);
+    }
+    // Another task may have merged meanwhile: rebase again, which is quick when not.
+    merge(root, place)
+}
+
+/// Like `stopped_rebase`, but a rebase that stopped for another reason stays as well,
+/// since the person has already resolved part of it.
+fn stopped_rebase_keep(top: &Path, error: &str) -> Result<Merge, String> {
+    let files = conflicted(top);
+    if files.is_empty() {
+        Err(error.to_owned())
+    } else {
+        Ok(Merge::Conflicts(files))
+    }
+}
+
+/// Give up the merge: the task's branch is as it was before it.
+///
+/// # Errors
+///
+/// Fails when git cannot abort the rebase.
+pub fn abort_merge(root: &Path, place: &Place) -> Result<(), String> {
+    git_in(&place.top(root), &["rebase", "--abort"]).map(|_| ())
+}
+
+fn fast_forward(root: &Path, place: &Place) -> Result<(), String> {
     let current = git_in(root, &["symbolic-ref", "--quiet", "--short", "HEAD"]).ok();
     if current.as_deref() == Some(place.target.as_str()) {
         git_in(root, &["merge", "--ff-only", "--quiet", &place.branch])
@@ -434,7 +514,7 @@ pub mod tests {
     }
 
     #[test]
-    fn a_conflict_leaves_the_target_as_it_was() -> Result<(), String> {
+    fn a_conflict_waits_for_the_person_and_then_lands() -> Result<(), String> {
         let dir = repository().map_err(|error| error.to_string())?;
         let root = dir.path();
         let first = create(root, "a")?;
@@ -444,14 +524,44 @@ pub mod tests {
         commit(&first.top(root), "main", "A")?;
         commit(&second.top(root), "main", "B")?;
         merge(root, &first)?;
-        let error = merge(root, &second).expect_err("conflict");
-        assert!(error.contains("kolidują"), "{error}");
         assert_eq!(
-            fs::read_to_string(root.join("README.md")).map_err(|e| e.to_string())?,
-            "a\n"
+            merge(root, &second)?,
+            Merge::Conflicts(vec!["README.md".into()])
         );
-        // The task's checkout is not left in the middle of a rebase.
+        // The target is untouched while the person resolves.
+        let readme = || fs::read_to_string(root.join("README.md")).map_err(|e| e.to_string());
+        assert_eq!(readme()?, "a\n");
+        // Still unresolved: continuing says so.
+        assert_eq!(
+            continue_merge(root, &second)?,
+            Merge::Conflicts(vec!["README.md".into()])
+        );
+        // Resolved in the editor, without staging: no markers is enough.
+        fs::write(second.top(root).join("README.md"), "a\nb\n").map_err(|e| e.to_string())?;
+        assert_eq!(continue_merge(root, &second)?, Merge::Done);
+        assert_eq!(readme()?, "a\nb\n");
+        assert_eq!(git_in(root, &["rev-list", "--count", "HEAD"])?, "3");
+        Ok(())
+    }
+
+    #[test]
+    fn an_aborted_merge_leaves_the_branch_as_it_was() -> Result<(), String> {
+        let dir = repository().map_err(|error| error.to_string())?;
+        let root = dir.path();
+        let first = create(root, "a")?;
+        let second = create(root, "b")?;
+        fs::write(first.top(root).join("README.md"), "a\n").map_err(|e| e.to_string())?;
+        fs::write(second.top(root).join("README.md"), "b\n").map_err(|e| e.to_string())?;
+        commit(&first.top(root), "main", "A")?;
+        commit(&second.top(root), "main", "B")?;
+        merge(root, &first)?;
+        assert!(matches!(merge(root, &second)?, Merge::Conflicts(_)));
+        abort_merge(root, &second)?;
         assert_eq!(git_in(&second.top(root), &["status", "--porcelain"])?, "");
+        assert_eq!(
+            fs::read_to_string(second.top(root).join("README.md")).map_err(|e| e.to_string())?,
+            "b\n"
+        );
         Ok(())
     }
 
