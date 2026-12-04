@@ -576,15 +576,39 @@ impl App {
         }
     }
 
-    /// Apply a `WorkspaceEdit`: dirty tabs change in the editor, other files on disk.
+    /// Apply the server's answer to a rename and say what changed.
     pub(super) fn apply_rename(&mut self, result: &Value) {
-        let Some(root) = self.workspace.as_ref().map(|w| w.root().to_path_buf()) else {
-            return;
-        };
         if result.is_null() {
             self.status = "Serwer nie znalazł symbolu do zmiany nazwy.".into();
             return;
         }
+        match self.apply_workspace_edit(result) {
+            Ok(applied) => {
+                self.status = format!(
+                    "Nowa nazwa „{}”: {} zmian w {} plikach",
+                    self.rename_to, applied.edits, applied.files
+                );
+                if !applied.failed.is_empty() {
+                    self.status += &format!("; błędy: {}", applied.failed.join(", "));
+                }
+            }
+            Err(error) => self.status = format!("Zmiana nazwy: {error}"),
+        }
+    }
+
+    /// Apply a `WorkspaceEdit`: dirty tabs change in the editor, other files on disk.
+    /// Every new text is worked out before anything changes.
+    ///
+    /// # Errors
+    ///
+    /// Fails, changing nothing, when the edit creates, moves or deletes files, reaches
+    /// outside the project, does not fit a file, or is empty.
+    pub(super) fn apply_workspace_edit(&mut self, result: &Value) -> Result<Applied, String> {
+        let root = self
+            .workspace
+            .as_ref()
+            .map(|w| w.root().to_path_buf())
+            .ok_or("Brak otwartego projektu.")?;
         let parse = |edits: &Value| -> Vec<(Range, String)> {
             edits
                 .as_array()
@@ -602,8 +626,10 @@ impl App {
         if let Some(changes) = result["documentChanges"].as_array() {
             for change in changes {
                 if change.get("kind").is_some() {
-                    self.status = "Ta zmiana nazwy tworzy, przenosi albo usuwa pliki, czego Kern nie obsługuje.".into();
-                    return;
+                    return Err(
+                        "zmiana tworzy, przenosi albo usuwa pliki, czego Kern nie obsługuje."
+                            .into(),
+                    );
                 }
                 if let Ok(uri) = serde_json::from_value(change["textDocument"]["uri"].clone()) {
                     files.push((uri, parse(&change["edits"])));
@@ -616,45 +642,31 @@ impl App {
                 }
             }
         }
-        // Work out every new text before changing anything.
         let mut planned = Vec::new();
         for (uri, edits) in files.iter().filter(|(_, edits)| !edits.is_empty()) {
             let relative = uri
                 .to_file_path()
                 .ok()
                 .and_then(|path| path.canonicalize().ok())
-                .and_then(|path| path.strip_prefix(&root).ok().map(Path::to_path_buf));
-            let Some(relative) = relative else {
-                self.status = format!("Zmiana nazwy obejmuje plik spoza projektu: {uri}");
-                return;
-            };
+                .and_then(|path| path.strip_prefix(&root).ok().map(Path::to_path_buf))
+                .ok_or_else(|| format!("zmiana obejmuje plik spoza projektu: {uri}"))?;
             let open = self
                 .tabs
                 .iter()
                 .position(|tab| tab.relative == relative && tab.dirty());
             let (text, crlf) = match open {
                 Some(index) => (self.tabs[index].text.clone(), false),
-                None => match read_text(&root.join(&relative)) {
-                    Ok(read) => read,
-                    Err(error) => {
-                        self.status = format!("{}: {error}", relative.display());
-                        return;
-                    }
-                },
+                None => read_text(&root.join(&relative))
+                    .map_err(|error| format!("{}: {error}", relative.display()))?,
             };
-            match apply_edits(&text, edits) {
-                Ok(new) => planned.push((relative, open, new, crlf, edits.len())),
-                Err(error) => {
-                    self.status = format!("Zmiana nazwy w {}: {error}", relative.display());
-                    return;
-                }
-            }
+            let new = apply_edits(&text, edits)
+                .map_err(|error| format!("{}: {error}", relative.display()))?;
+            planned.push((relative, open, new, crlf, edits.len()));
         }
         if planned.is_empty() {
-            self.status = "Serwer nie zwrócił zmian.".into();
-            return;
+            return Err("serwer nie zwrócił zmian.".into());
         }
-        let (mut count, mut done, mut failed) = (0, 0, Vec::new());
+        let mut applied = Applied::default();
         for (relative, open, text, crlf, edits) in planned {
             if let Some(index) = open {
                 let tab = &mut self.tabs[index];
@@ -669,7 +681,9 @@ impl App {
                 };
                 if let Err(error) = workspace::write_atomic(&root.join(&relative), disk.as_bytes())
                 {
-                    failed.push(format!("{}: {error}", relative.display()));
+                    applied
+                        .failed
+                        .push(format!("{}: {error}", relative.display()));
                     continue;
                 }
                 if let Some(tab) = self.tabs.iter_mut().find(|tab| tab.relative == relative) {
@@ -680,22 +694,25 @@ impl App {
                     tab.highlight = None;
                 }
             }
-            count += edits;
-            done += 1;
+            applied.edits += edits;
+            applied.files += 1;
         }
         if let Some(index) = self.active {
             let tab = &self.tabs[index];
             self.jump = Some(tab.cursor.min(tab.text.chars().count()));
         }
-        self.status = format!(
-            "Nowa nazwa „{}”: {count} zmian w {done} plikach",
-            self.rename_to
-        );
-        if !failed.is_empty() {
-            self.status += &format!("; błędy: {}", failed.join(", "));
-        }
         self.git.wanted = true;
+        Ok(applied)
     }
+}
+
+/// What a `WorkspaceEdit` changed.
+#[derive(Debug, Default)]
+pub(super) struct Applied {
+    pub edits: usize,
+    pub files: usize,
+    /// Files that could not be written, with the reason.
+    pub failed: Vec<String>,
 }
 
 #[cfg(test)]

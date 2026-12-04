@@ -15,6 +15,8 @@ pub struct Preferences {
     pub indent: usize,
     pub line_numbers: bool,
     pub minimap: bool,
+    /// Ask the language server to format a file before it is saved.
+    pub format_on_save: bool,
     pub window: Option<Window>,
 }
 
@@ -37,6 +39,7 @@ impl Default for Preferences {
             indent: 4,
             line_numbers: true,
             minimap: true,
+            format_on_save: true,
             window: None,
         }
     }
@@ -359,6 +362,10 @@ impl App {
                 ui.end_row();
                 ui.label("Minimapa");
                 ui.checkbox(&mut self.preferences.minimap, "");
+                ui.end_row();
+                ui.label("Formatuj przy zapisie");
+                ui.checkbox(&mut self.preferences.format_on_save, "")
+                    .on_hover_text("Serwer językowy formatuje plik przed zapisem (rustfmt, prettier…); bez serwera plik zapisuje się bez zmian");
                 ui.end_row();
             });
         ui.add_space(10.0);

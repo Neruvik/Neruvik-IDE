@@ -109,6 +109,8 @@ pub struct Client {
     pub messages: Receiver<Value>,
     pub ready: bool,
     pub sync_kind: u64,
+    /// What the server said it can do, in its reply to initialize.
+    pub capabilities: Value,
     documents: HashMap<Url, (i64, String)>,
 }
 
@@ -162,12 +164,18 @@ impl Client {
             messages,
             ready: false,
             sync_kind: 1,
+            capabilities: Value::Null,
             documents: HashMap::new(),
         };
         client.send(json!({"id":0,"method":"initialize","params":{
             "processId":std::process::id(),"rootUri":root_uri,
             "workspaceFolders":[{"uri":root_uri,"name":root.file_name().unwrap_or_default().to_string_lossy()}],
-            "capabilities":{"general":{"positionEncodings":["utf-16"]},"textDocument":{"completion":{"completionItem":{"snippetSupport":false}},"callHierarchy":{"dynamicRegistration":false}}}
+            "capabilities":{"general":{"positionEncodings":["utf-16"]},
+                "workspace":{"applyEdit":true,"workspaceEdit":{"documentChanges":true}},
+                "textDocument":{"completion":{"completionItem":{"snippetSupport":false}},"callHierarchy":{"dynamicRegistration":false},
+                "formatting":{"dynamicRegistration":false},
+                "codeAction":{"dynamicRegistration":false,"isPreferredSupport":true,"disabledSupport":true,
+                    "codeActionLiteralSupport":{"codeActionKind":{"valueSet":["","quickfix","refactor","refactor.extract","refactor.inline","refactor.rewrite","source","source.organizeImports"]}}}}}
         }}))?;
         Ok(client)
     }

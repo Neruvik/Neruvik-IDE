@@ -164,6 +164,7 @@ impl App {
         if self.editor_focused(ctx) && !self.completion.items.is_empty() {
             self.completion_keys(ctx);
         }
+        self.code_action_keys(ctx);
     }
 
     fn shortcut(&mut self, modifiers: egui::Modifiers, key: Key, ctx: &Context) {
@@ -177,7 +178,7 @@ impl App {
                 self.palette.focus = self.palette.open;
             }
             Key::S if modifiers.shift => self.open_shelves(),
-            Key::S => self.save(),
+            Key::S => self.save(ctx),
             Key::Comma => self.open_preferences(preferences::Page::Editor),
             Key::J => {
                 self.dock = match self.dock {
@@ -197,6 +198,8 @@ impl App {
                     self.execute_sql_tab(ctx);
                 }
             }
+            Key::F if modifiers.alt => self.request(Operation::Format, ctx, false),
+            Key::Period => self.request(Operation::CodeActions, ctx, false),
             Key::F if modifiers.shift => {
                 if self.search.open {
                     self.search.open = false;
@@ -277,6 +280,8 @@ fn shortcut_keys() -> Vec<(egui::Modifiers, Key)> {
         (command_shift, Key::S),
         (M::COMMAND, Key::S),
         (M::COMMAND, Key::Enter),
+        (M::SHIFT | M::ALT, Key::F),
+        (M::COMMAND, Key::Period),
         (command_shift, Key::F),
         (M::COMMAND, Key::F),
         (M::COMMAND, Key::W),

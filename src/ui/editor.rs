@@ -257,6 +257,7 @@ impl App {
         }
         if let Some(caret) = edit.caret {
             self.language_popup(ctx, caret);
+            self.code_actions_popup(ctx, caret);
         }
     }
 
@@ -396,7 +397,7 @@ impl App {
         let mut request = None;
         match action {
             Some(ToolbarAction::Request(operation)) => request = Some(operation),
-            Some(ToolbarAction::Save) => self.save(),
+            Some(ToolbarAction::Save) => self.save(&ui.ctx().clone()),
             Some(ToolbarAction::Revert) => self.revert(),
             Some(ToolbarAction::Attach) => self.attach_editor(ui.ctx(), index),
             Some(ToolbarAction::Explain) => self.explain_selection(index, ui.ctx()),
@@ -946,6 +947,8 @@ impl CodeView<'_> {
                 (Operation::Definition, "Przejdź do definicji"),
                 (Operation::Hover, "Typ i dokumentacja"),
                 (Operation::CallHierarchy, "Ślad wykonania"),
+                (Operation::CodeActions, "💡 Szybkie poprawki (Ctrl+.)"),
+                (Operation::Format, "Formatuj dokument (Shift+Alt+F)"),
             ] {
                 if ui.button(title).clicked() {
                     edit.request = Some(operation);

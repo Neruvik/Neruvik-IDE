@@ -2,6 +2,7 @@
 
 mod agent;
 mod chrome;
+mod code_actions;
 mod commit;
 mod database;
 mod dataflow;
@@ -290,6 +291,11 @@ enum Operation {
     Hover,
     CallHierarchy,
     Rename,
+    /// Quick fixes and refactorings at the cursor (Ctrl+.).
+    CodeActions,
+    Format,
+    /// Formatting asked by a save; the save follows the reply.
+    FormatOnSave,
 }
 
 struct Request {
@@ -385,6 +391,9 @@ struct App {
     permission: Option<permission::Ask>,
     /// Tasks working side by side in their own worktrees.
     tasks: tasks::Board,
+    /// The language server's quick fixes on offer, and a save waiting for the formatter.
+    code_actions: code_actions::CodeActions,
+    pending_save: Option<code_actions::PendingSave>,
     agent_job: Option<Job>,
     task: usize,
     environment: String,
@@ -501,6 +510,8 @@ impl App {
             queue_paused: false,
             permission: None,
             tasks: tasks::Board::default(),
+            code_actions: code_actions::CodeActions::default(),
+            pending_save: None,
             agent_job: None,
             task: 0,
             environment: String::new(),
@@ -908,7 +919,8 @@ impl App {
         self.persist_session();
     }
 
-    fn save(&mut self) {
+    /// Write the active tab to disk as it is.
+    fn save_now(&mut self) {
         let (Some(workspace), Some(index)) = (&self.workspace, self.active) else {
             return;
         };
@@ -1041,6 +1053,7 @@ impl App {
         self.poll_agent(ctx);
         self.send_queued(ctx);
         self.poll_tasks(ctx);
+        self.poll_pending_save();
     }
 
     /// Take the file index once the background walk of the project finishes.
@@ -1130,6 +1143,14 @@ impl App {
             }
         } else if let Some(id) = message.get("id") {
             let result = match method {
+                // A command the server ran changes files, such as a code action's.
+                "workspace/applyEdit" => {
+                    let applied = self.apply_workspace_edit(&message["params"]["edit"]);
+                    if let Err(error) = &applied {
+                        self.status = format!("Zmiana od serwera: {error}");
+                    }
+                    json!({"applied": applied.is_ok()})
+                }
                 "workspace/configuration" => json!(vec![
                     Value::Null;
                     message["params"]["items"]
@@ -1156,6 +1177,7 @@ impl App {
             self.queued = None;
             return Err(());
         }
+        client.capabilities = message["result"]["capabilities"].clone();
         let sync = &message["result"]["capabilities"]["textDocumentSync"];
         client.sync_kind = sync
             .as_u64()
@@ -1275,6 +1297,7 @@ impl App {
             let uri = client.sync(&path, lang, &tab.text)?;
             let pos = language::position(&tab.text, tab.cursor);
             let mut params = json!({"textDocument":{"uri":uri},"position":{"line":pos.line,"character":pos.character}});
+            let tabs = tab.text.contains("\n\t") || tab.relative.ends_with("Makefile");
             let method = match operation {
                 Operation::Complete => "completion",
                 Operation::References => {
@@ -1287,6 +1310,15 @@ impl App {
                 Operation::Rename => {
                     params["newName"] = json!(self.rename_to);
                     "rename"
+                }
+                Operation::CodeActions => {
+                    let diagnostics = self.diagnostics.get(&uri).map_or(&[][..], Vec::as_slice);
+                    params = code_actions::action_params(&uri, &tab.text, tab.cursor, diagnostics);
+                    "codeAction"
+                }
+                Operation::Format | Operation::FormatOnSave => {
+                    params = code_actions::format_params(&uri, self.preferences.indent, tabs);
+                    "formatting"
                 }
             };
             client.send(json!({"id":id,"method":format!("textDocument/{method}"),"params":params}))
@@ -1364,6 +1396,9 @@ impl App {
                 self.show_tool(tools::Tool::Trace);
             }
             Operation::Rename => self.apply_rename(result),
+            Operation::CodeActions => self.code_actions_arrived(result),
+            Operation::Format => self.formatted(result, false),
+            Operation::FormatOnSave => self.formatted(result, true),
             Operation::Hover => {
                 let content = &result["contents"];
                 let items = content
@@ -1647,7 +1682,7 @@ mod tests {
         assert_eq!(editor.tabs[1].relative, PathBuf::from("main.rs"));
         editor.select(0);
         editor.tabs[0].text.push_str("edited\n");
-        editor.save();
+        editor.save_now();
         assert_eq!(fs::read_to_string(&outside)?, "# notes\nedited\n");
         assert!(!root.join("notes.md").exists());
 
@@ -1671,7 +1706,7 @@ mod tests {
         let scratch = project.create_scratch("pomysł.php")?;
         editor.open_tab(&scratch);
         editor.tabs[1].text = "<?php echo 'test';\n".into();
-        editor.save();
+        editor.save_now();
         assert_eq!(fs::read_to_string(scratch)?, "<?php echo 'test';\n");
         editor.open_project(root, &ctx);
         assert_eq!(editor.active, Some(1));
@@ -1683,7 +1718,7 @@ mod tests {
         fs::write(root.join("main.rs"), "// change outside Kern\n")?;
         editor.select(0);
         editor.tabs[0].text = "fn changed() {}\n".into();
-        editor.save();
+        editor.save_now();
         assert_eq!(
             fs::read_to_string(root.join("main.rs"))?,
             "// change outside Kern\n"
@@ -1707,7 +1742,7 @@ mod tests {
         assert!(editor.tabs[0].crlf);
         assert_eq!(editor.tabs[0].text, "<?php\necho 1;\n");
         editor.tabs[0].text = "<?php\necho 1;\r\necho 2;\n".into();
-        editor.save();
+        editor.save_now();
         assert_eq!(
             fs::read_to_string(root.join("windows.php"))?,
             "<?php\r\necho 1;\r\necho 2;\r\n"
@@ -1717,7 +1752,7 @@ mod tests {
         editor.open_tab(Path::new("mixed.txt"));
         assert!(!editor.tabs[1].crlf);
         editor.tabs[1].text.push_str("c\n");
-        editor.save();
+        editor.save_now();
         assert_eq!(fs::read_to_string(root.join("mixed.txt"))?, "a\r\nb\nc\n");
         Ok(())
     }

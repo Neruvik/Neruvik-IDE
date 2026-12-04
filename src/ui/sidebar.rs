@@ -403,7 +403,7 @@ impl App {
                     workspace.refresh(ctx);
                 }
             }
-            SearchItem::Save => self.save(),
+            SearchItem::Save => self.save(ctx),
             SearchItem::CloseProject => self.close_project(),
             SearchItem::ProjectMap => self.open_map(),
             SearchItem::NewRecipe => self.new_recipe(),
