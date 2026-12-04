@@ -567,14 +567,14 @@ https://example.com/plain
         let request = Request {
             method: "POST".into(),
             url: format!("http://127.0.0.1:{port}/items"),
-            headers: vec![("X-Kern".into(), "1".into())],
+            headers: vec![("X-Neruvik".into(), "1".into())],
             body: "{}".into(),
         };
         let response = send(&request).unwrap();
         let received = server.join().unwrap();
         assert!(received.starts_with("POST /items HTTP/1.1"), "{received}");
         assert!(
-            received.to_ascii_lowercase().contains("x-kern: 1"),
+            received.to_ascii_lowercase().contains("x-neruvik: 1"),
             "{received}"
         );
         assert!(response.starts_with("HTTP 201 Created"), "{response}");

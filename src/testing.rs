@@ -443,7 +443,7 @@ impl App {
         let Some(runner) = Runner::detect(&root) else {
             self.tests.runner = None;
             self.tests.error = Some(
-                "Kern rozpoznaje testy projektów Rust (Cargo.toml), Python (pytest) i Go (go.mod); tu żadnego nie znalazł."
+                "Neruvik rozpoznaje testy projektów Rust (Cargo.toml), Python (pytest) i Go (go.mod); tu żadnego nie znalazł."
                     .into(),
             );
             return;
@@ -580,7 +580,7 @@ impl App {
         if let Some(id) = id {
             self.run_tests(vec![id], ctx);
         } else {
-            self.status = format!("Kern nie zna jeszcze testu {name}: wczytuje listę testów.");
+            self.status = format!("Neruvik nie zna jeszcze testu {name}: wczytuje listę testów.");
             self.discover_tests(ctx);
         }
     }

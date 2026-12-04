@@ -365,7 +365,9 @@ pub fn stage_all(root: &Path) -> Result<(), String> {
 
 pub fn discard(root: &Path, change: &Change) -> Result<(), String> {
     if matches!(change.mark, 'U' | '!') {
-        return Err("Nieśledzonych plików i konfliktów Kern nie odrzuca. Zrób to ręcznie.".into());
+        return Err(
+            "Nieśledzonych plików i konfliktów Neruvik nie odrzuca. Zrób to ręcznie.".into(),
+        );
     }
     let mut command = git(root);
     command.args(["checkout", "-q", "--"]).arg(&change.path);
@@ -1358,7 +1360,7 @@ mod tests {
         command
             .args([
                 "-c",
-                "user.name=Kern",
+                "user.name=Neruvik",
                 "-c",
                 "user.email=kern@example.invalid",
             ])
@@ -1372,7 +1374,7 @@ mod tests {
         let root = temp.path();
         git_in(root, &["init", "-q"]);
         git_in(root, &["config", "user.email", "kern@example.com"]);
-        git_in(root, &["config", "user.name", "Kern"]);
+        git_in(root, &["config", "user.name", "Neruvik"]);
         fs::write(root.join("a.rs"), "one\n")?;
         git_in(root, &["add", "a.rs"]);
         git_in(root, &["commit", "-q", "-m", "init"]);

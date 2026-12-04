@@ -124,13 +124,13 @@ impl App {
                 }
                 if running > 0 {
                     ui.label(format!(
-                        "Agenci w tle wciąż pracują ({running}). Zamknięcie Kerna przerwie ich pracę; \
+                        "Agenci w tle wciąż pracują ({running}). Zamknięcie Neruvika przerwie ich pracę; \
                          to, co zdążyli zrobić, zostanie w .kern/worktrees i wróci po ponownym otwarciu projektu."
                     ));
                 }
                 ui.add_space(6.0);
                 ui.horizontal(|ui| {
-                    if ui.button("Wróć do Kerna").clicked() {
+                    if ui.button("Wróć do Neruvika").clicked() {
                         self.closing = Closing::No;
                     }
                     let label = match (unsaved, running > 0) {

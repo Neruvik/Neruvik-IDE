@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 pub struct ProjectMap {
     pub summary: String,
     pub modules: Vec<Module>,
-    /// The commit the map describes and when it was made; Kern fills these in.
+    /// The commit the map describes and when it was made; Neruvik fills these in.
     pub commit: String,
     pub generated: i64,
 }

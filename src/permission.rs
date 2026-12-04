@@ -1,6 +1,6 @@
-//! Permission prompts from the agent: Claude Code asks Kern before a tool that is not
+//! Permission prompts from the agent: Claude Code asks Neruvik before a tool that is not
 //! allowed up front, such as a command outside the build list, a git commit or a web
-//! page. Kern shows what the agent wants to do and sends back the person's answer.
+//! page. Neruvik shows what the agent wants to do and sends back the person's answer.
 
 use crate::{git, guard, pal, workspace, App, Context, Frame, RichText, Ui};
 use serde_json::{json, Value};
@@ -117,7 +117,7 @@ enum GitAction {
 pub fn allow(ask: &Ask, always: bool) -> String {
     let mut response = json!({"behavior": "allow", "updatedInput": ask.input});
     if always && !ask.suggestions.is_empty() {
-        // Kern keeps the rule in .kern/config.json; the CLI must not write its own file.
+        // Neruvik keeps the rule in .kern/config.json; the CLI must not write its own file.
         let session: Vec<Value> = ask
             .suggestions
             .iter()
@@ -136,7 +136,7 @@ pub fn allow(ask: &Ask, always: bool) -> String {
 pub fn deny(ask: &Ask) -> String {
     reply(
         &ask.id,
-        &json!({"behavior": "deny", "message": "Użytkownik nie zgodził się na to w Kernie."}),
+        &json!({"behavior": "deny", "message": "Użytkownik nie zgodził się na to w Neruviku."}),
     )
 }
 

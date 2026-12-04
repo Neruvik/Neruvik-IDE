@@ -17,7 +17,7 @@ impl App {
                     if let Some(logo) = &self.logo {
                         ui.image((logo.id(), egui::vec2(23.0, 23.0)));
                     }
-                    ui.label(RichText::new("Kern").strong().size(17.0));
+                    ui.label(RichText::new("Neruvik").strong().size(17.0));
                     ui.label(RichText::new("IDE").size(11.0).color(pal().muted));
                     ui.separator();
                     self.project_menu(ui, ctx);
@@ -242,7 +242,7 @@ fn run_picker(ui: &mut Ui, workspace: &Workspace, task: usize) -> Option<TopActi
             if ui
                 .selectable_label(false, "Uruchom i napraw (agent)")
                 .on_hover_text(
-                    "Przy błędzie agent poprawia kod i Kern uruchamia ponownie, do 3 prób",
+                    "Przy błędzie agent poprawia kod i Neruvik uruchamia ponownie, do 3 prób",
                 )
                 .clicked()
             {

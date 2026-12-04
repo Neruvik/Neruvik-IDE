@@ -1,5 +1,5 @@
 [package]
-name = "kern"
+name = "neruvik"
 version = "0.1.1"
 edition = "2021"
 
@@ -29,7 +29,7 @@ windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_UI_Wind
 embed-resource = "3.0.12"
 
 # Lints from BeautifulRust (https://github.com/morganlinton/BeautifulRust, MIT),
-# without the library-only ones: Kern is an application.
+# without the library-only ones: Neruvik is an application.
 [lints.rust]
 unsafe_op_in_unsafe_fn = "warn"
 rust_2018_idioms = { level = "warn", priority = -1 }

@@ -1,5 +1,5 @@
 // Builds pl/index.html from index.html and pl.json: node site/build-pl.mjs
-// Set SITE_URL (e.g. https://kern.example) to emit absolute canonical, hreflang and og URLs in both pages.
+// Set SITE_URL (e.g. https://neruvik.example) to emit absolute canonical, hreflang and og URLs in both pages.
 import { readFileSync, writeFileSync, mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";

@@ -627,7 +627,7 @@ impl App {
             for change in changes {
                 if change.get("kind").is_some() {
                     return Err(
-                        "zmiana tworzy, przenosi albo usuwa pliki, czego Kern nie obsługuje."
+                        "zmiana tworzy, przenosi albo usuwa pliki, czego Neruvik nie obsługuje."
                             .into(),
                     );
                 }

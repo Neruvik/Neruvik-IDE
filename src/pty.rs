@@ -98,7 +98,7 @@ impl Terminal {
         command.cwd(root);
         command.env("TERM", "xterm-256color");
         command.env("COLORTERM", "truecolor");
-        command.env("TERM_PROGRAM", "Kern");
+        command.env("TERM_PROGRAM", "Neruvik");
         for (name, value) in variables {
             command.env(name, value);
         }

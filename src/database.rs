@@ -281,6 +281,7 @@ fn entry(root: &Path, environment: &str, name: &str) -> Result<keyring::Entry, S
         return Err("Systemowy magazyn poświadczeń jest obsługiwany na macOS i Windows".into());
     }
     keyring::Entry::new(
+        // The service name identifies credentials saved before the rename.
         "Kern Database",
         &format!("{}::{environment}::{name}", root.display()),
     )
@@ -565,7 +566,7 @@ impl App {
                 }
             });
             ui.label(
-                RichText::new("Kern używa psql, mysql albo sqlite3 z PATH. Hasła trafiają do pęku kluczy systemu (Pęk kluczy macOS, Menedżer poświadczeń Windows, Secret Service na Linuksie).")
+                RichText::new("Neruvik używa psql, mysql albo sqlite3 z PATH. Hasła trafiają do pęku kluczy systemu (Pęk kluczy macOS, Menedżer poświadczeń Windows, Secret Service na Linuksie).")
                     .size(11.0)
                     .color(pal().muted),
             );

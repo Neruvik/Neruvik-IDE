@@ -172,7 +172,7 @@ fn exclude(root: &Path) -> Result<(), String> {
         .append(true)
         .open(&file)
         .map_err(|error| error.to_string())?;
-    writeln!(exclude, "\n# Kern: zadania w tle\n/{prefix}{DIR}/")
+    writeln!(exclude, "\n# Neruvik: zadania w tle\n/{prefix}{DIR}/")
         .map_err(|error: io::Error| error.to_string())
 }
 

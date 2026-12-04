@@ -322,7 +322,7 @@ impl App {
                         });
                     });
                     ui.label(
-                        RichText::new("fn main() { println!(\"Kern\"); }")
+                        RichText::new("fn main() { println!(\"Neruvik\"); }")
                             .monospace()
                             .color(palette.muted),
                     );
@@ -389,7 +389,7 @@ impl App {
                 ui.set_width(ui.available_width());
                 for (number, line, color) in [
                     (1, "fn main() {".to_owned(), pal().amber),
-                    (2, format!("{indent}println!(\"Kern\");"), pal().green),
+                    (2, format!("{indent}println!(\"Neruvik\");"), pal().green),
                     (3, "}".to_owned(), pal().ink),
                 ] {
                     ui.horizontal(|ui| {
@@ -468,7 +468,7 @@ impl App {
                                 .fixed_decimals(2)
                                 .suffix(" $"),
                         )
-                        .on_hover_text("0 to brak limitu. Po jego przekroczeniu Kern nie uruchomi agenta do końca dnia (UTC).");
+                        .on_hover_text("0 to brak limitu. Po jego przekroczeniu Neruvik nie uruchomi agenta do końca dnia (UTC).");
                     budget_changed = response.drag_stopped() || response.lost_focus();
                     ui.label(
                         RichText::new(format!("dziś: {}", self.usage_today.label()))

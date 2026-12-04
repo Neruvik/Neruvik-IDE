@@ -54,8 +54,8 @@ use egui::{
     Color32, Context, FontId, Frame, Key, RichText, Stroke, TextFormat, Ui,
 };
 use execution::{AgentTurn, Attachment, Execution, Stream};
-use kern::Project;
 use language::{Client, Location, Range};
+use neruvik::Project;
 use serde_json::{json, Value};
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
@@ -502,7 +502,7 @@ impl App {
             active: None,
             recent,
             recent_path,
-            logo: texture(ctx, "kern-logo", include_bytes!("../assets/kern.png")),
+            logo: texture(ctx, "kern-logo", include_bytes!("../assets/neruvik.png")),
             icon_atlas: texture(ctx, "kern-icons", include_bytes!("../assets/icons.png")),
             sidebar: Sidebar::Project,
             sidebar_open: true,
@@ -602,7 +602,7 @@ impl App {
         app
     }
 
-    /// Open what Kern was started with: a folder as a project, a file on its own.
+    /// Open what Neruvik was started with: a folder as a project, a file on its own.
     fn open_argument(&mut self, path: &Path, ctx: &Context) {
         if path.is_dir() {
             self.open_project(path, ctx);
@@ -1652,7 +1652,7 @@ fn main() -> eframe::Result {
     let initial = std::env::args_os().nth(1).map(PathBuf::from);
     let saved = preferences::Preferences::load(preferences::path().as_deref());
     eframe::run_native(
-        "Kern IDE",
+        "Neruvik",
         eframe::NativeOptions {
             viewport: egui::ViewportBuilder::default()
                 .with_inner_size(saved.window_size())
@@ -1663,9 +1663,9 @@ fn main() -> eframe::Result {
                 .with_titlebar_shown(!cfg!(target_os = "macos"))
                 .with_titlebar_buttons_shown(!cfg!(target_os = "macos"))
                 .with_decorations(!cfg!(windows))
-                .with_app_id("kern-ide")
+                .with_app_id("neruvik-ide")
                 .with_icon(
-                    eframe::icon_data::from_png_bytes(include_bytes!("../assets/kern-icon.png"))
+                    eframe::icon_data::from_png_bytes(include_bytes!("../assets/neruvik-icon.png"))
                         .unwrap_or_default(),
                 ),
             centered: true,
@@ -1740,13 +1740,13 @@ mod tests {
             editor.tabs[1].relative,
             PathBuf::from(".kern/scratches/pomysł.php")
         );
-        fs::write(root.join("main.rs"), "// change outside Kern\n")?;
+        fs::write(root.join("main.rs"), "// change outside Neruvik\n")?;
         editor.select(0);
         editor.tabs[0].text = "fn changed() {}\n".into();
         editor.save_now();
         assert_eq!(
             fs::read_to_string(root.join("main.rs"))?,
-            "// change outside Kern\n"
+            "// change outside Neruvik\n"
         );
         assert!(editor.tabs[0].dirty());
         Ok(())

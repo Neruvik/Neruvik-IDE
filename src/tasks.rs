@@ -1,7 +1,7 @@
 //! Tasks in the background: several agents at once, each in its own git worktree
 //! (`.kern/worktrees`). A task goes from the queue to work, then waits for the person's
 //! review, and only then is merged into the project's branch or proposed as a pull
-//! request. Tasks run while Kern is open; the list survives a restart in
+//! request. Tasks run while Neruvik is open; the list survives a restart in
 //! `.kern/tasks.json`, with the interrupted ones stopped.
 
 use crate::{
@@ -26,7 +26,7 @@ const FILE: &str = ".kern/tasks.json";
 const SUBJECT: usize = 160;
 
 const WORKTREE_NOTE: &str = "Pracujesz w osobnej kopii repozytorium (git worktree), równolegle z innymi zadaniami. \
-Nie przełączaj gałęzi. Kern sam zapisze commit, a po przeglądzie scali zmiany albo otworzy pull request.";
+Nie przełączaj gałęzi. Neruvik sam zapisze commit, a po przeglądzie scali zmiany albo otworzy pull request.";
 
 /// Where the task's work goes once the person has reviewed it.
 #[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq)]
@@ -47,7 +47,7 @@ pub enum State {
     Preparing,
     /// The agent works in the checkout.
     Working,
-    /// Kern records the work as a commit on the task's branch.
+    /// Neruvik records the work as a commit on the task's branch.
     Committing,
     /// The work is on its branch and waits for the person.
     Review,
@@ -62,12 +62,12 @@ pub enum State {
     /// The pull request's address.
     Proposed(String),
     Failed(String),
-    /// Stopped by the person, or by Kern closing; the checkout keeps what was done.
+    /// Stopped by the person, or by Neruvik closing; the checkout keeps what was done.
     Stopped,
 }
 
 impl State {
-    /// Kern is doing something for the task right now.
+    /// Neruvik is doing something for the task right now.
     pub fn running(&self) -> bool {
         matches!(
             self,
@@ -89,7 +89,7 @@ impl State {
     }
 }
 
-/// Work Kern does for a task on a thread of its own.
+/// Work Neruvik does for a task on a thread of its own.
 enum Step {
     Prepared(Result<Place, String>),
     /// Whether there is anything to review, and what the guard found in it.
@@ -136,7 +136,7 @@ pub struct Task {
     pub follow_up: String,
     #[serde(skip)]
     stopping: bool,
-    /// Work left in the checkout by an earlier run of Kern is committed once.
+    /// Work left in the checkout by an earlier run of Neruvik is committed once.
     #[serde(skip)]
     settled: bool,
 }
@@ -165,7 +165,7 @@ pub struct Board {
 }
 
 impl Board {
-    /// Tasks Kern is working on, which closing Kern would interrupt.
+    /// Tasks Neruvik is working on, which closing Neruvik would interrupt.
     pub fn running(&self) -> usize {
         self.tasks
             .iter()

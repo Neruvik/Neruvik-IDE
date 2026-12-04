@@ -1,9 +1,9 @@
 [Desktop Entry]
 Type=Application
-Name=Kern IDE
+Name=Neruvik
 Comment=Natywne IDE w Rust
 Exec=@BIN@ %f
-Icon=kern-ide
-StartupWMClass=kern-ide
+Icon=neruvik-ide
+StartupWMClass=neruvik-ide
 Terminal=false
 Categories=Development;IDE;

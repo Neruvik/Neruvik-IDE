@@ -3,7 +3,7 @@ use super::{
     PathBuf, RichText, Stroke, Ui,
 };
 
-/// Permanent invite to the Kern IDE Discord server.
+/// Permanent invite to the IDE's Discord community.
 pub(crate) const COMMUNITY_URL: &str = "https://discord.gg/TZbCuDYDuZ";
 
 const ROW: f32 = 56.0;
@@ -82,7 +82,7 @@ impl App {
                         ui.image((logo.id(), egui::vec2(40.0, 40.0)));
                     }
                     ui.vertical(|ui| {
-                        ui.label(RichText::new("Kern IDE").strong().size(17.0));
+                        ui.label(RichText::new("Neruvik").strong().size(17.0));
                         ui.label(
                             RichText::new(env!("CARGO_PKG_VERSION"))
                                 .size(12.0)
@@ -174,7 +174,7 @@ impl App {
                 ui.image((logo.id(), egui::vec2(64.0, 64.0)));
             }
             ui.add_space(14.0);
-            ui.label(RichText::new("Witaj w Kern IDE").strong().size(20.0));
+            ui.label(RichText::new("Witaj w Neruviku").strong().size(20.0));
             ui.add_space(6.0);
             ui.label(RichText::new("Otwórz katalog projektu, aby zacząć.").color(pal().muted));
             ui.add_space(18.0);

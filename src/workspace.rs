@@ -1,4 +1,4 @@
-use kern::Project;
+use neruvik::Project;
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use serde_json::Value;
 use std::{
@@ -27,7 +27,7 @@ pub struct Settings {
     pub agent_allow: Vec<String>,
     /// Background tasks working at once; 0 means the default.
     pub tasks_parallel: usize,
-    /// A Debug Adapter Protocol command used instead of the one Kern picks.
+    /// A Debug Adapter Protocol command used instead of the one Neruvik picks.
     pub debug_adapter: Vec<String>,
 }
 
@@ -98,6 +98,7 @@ pub fn write_atomic(path: &Path, data: &[u8]) -> io::Result<()> {
 }
 
 pub fn recent_path() -> Option<PathBuf> {
+    // Keep using the existing location for preferences and recent projects after the rename.
     directories::ProjectDirs::from("", "Kern", "Kern")
         .map(|dirs| dirs.config_dir().join("recent.json"))
 }

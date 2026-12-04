@@ -127,7 +127,7 @@ impl App {
         }
     }
 
-    /// The run bar of files that Kern can execute: Elasticsearch, SQL and HTTP requests.
+    /// The run bar of files that Neruvik can execute: Elasticsearch, SQL and HTTP requests.
     fn file_bar(&mut self, ui: &mut Ui, ctx: &Context, index: usize) {
         let extension = self.tabs[index]
             .relative

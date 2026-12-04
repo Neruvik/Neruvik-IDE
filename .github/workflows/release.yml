@@ -54,11 +54,11 @@ jobs:
       - uses: actions/checkout@v4
       - run: rustup toolchain install stable --profile minimal
       - run: sh scripts/package-macos.sh --universal
-      - run: ditto -c -k --keepParent "target/Kern IDE.app" "Kern-IDE-${{ needs.version.outputs.version }}-macos-universal.zip"
+      - run: ditto -c -k --keepParent "target/Neruvik.app" "Neruvik-${{ needs.version.outputs.version }}-macos-universal.zip"
       - uses: actions/upload-artifact@v4
         with:
           name: macos
-          path: Kern-IDE-*.zip
+          path: Neruvik-*.zip
           if-no-files-found: error
 
   windows:
@@ -70,11 +70,11 @@ jobs:
       - run: rustup toolchain install stable --profile minimal
       - run: cargo build --release --locked
       - shell: pwsh
-        run: Compress-Archive -Path target/release/kern.exe -DestinationPath "Kern-IDE-${{ needs.version.outputs.version }}-windows-x64.zip"
+        run: Compress-Archive -Path target/release/neruvik.exe -DestinationPath "Neruvik-${{ needs.version.outputs.version }}-windows-x64.zip"
       - uses: actions/upload-artifact@v4
         with:
           name: windows
-          path: Kern-IDE-*.zip
+          path: Neruvik-*.zip
           if-no-files-found: error
 
   publish:
@@ -94,9 +94,9 @@ jobs:
           DRAFT: ${{ inputs.draft }}
           PRERELEASE: ${{ inputs.prerelease }}
           NOTES: |
-            **macOS** (Apple Silicon i Intel): rozpakuj `Kern-IDE-*-macos-universal.zip` i przenieś `Kern IDE.app` do Aplikacji. Aplikacja ma tylko podpis doraźny, więc przy pierwszym uruchomieniu wybierz *Otwórz* z menu kontekstowego albo wykonaj `xattr -dr com.apple.quarantine "/Applications/Kern IDE.app"`.
+            **macOS** (Apple Silicon i Intel): rozpakuj `Neruvik-*-macos-universal.zip` i przenieś `Neruvik.app` do Aplikacji. Aplikacja ma tylko podpis doraźny, więc przy pierwszym uruchomieniu wybierz *Otwórz* z menu kontekstowego albo wykonaj `xattr -dr com.apple.quarantine "/Applications/Neruvik.app"`.
 
-            **Windows** (x64): rozpakuj `Kern-IDE-*-windows-x64.zip` i uruchom `kern.exe`. Plik nie ma podpisu cyfrowego, więc SmartScreen może poprosić o potwierdzenie.
+            **Windows** (x64): rozpakuj `Neruvik-*-windows-x64.zip` i uruchom `neruvik.exe`. Plik nie ma podpisu cyfrowego, więc SmartScreen może poprosić o potwierdzenie.
 
             Podpowiedzi i nawigacja wymagają serwerów językowych w PATH (szczegóły w README).
         run: |
@@ -106,7 +106,7 @@ jobs:
           gh release create "v$VERSION" dist/*.zip \
             --repo "$GITHUB_REPOSITORY" \
             --target "$GITHUB_SHA" \
-            --title "Kern IDE $VERSION" \
+            --title "Neruvik $VERSION" \
             --notes "$NOTES" \
             --generate-notes \
             $flags
@@ -121,6 +121,6 @@ jobs:
             exit 0
           fi
           url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/tag/v$VERSION"
-          jq -n --arg content "🧪 **Kern IDE $VERSION** (przedpremierowa) jest gotowa do testów: $url" \
+          jq -n --arg content "🧪 **Neruvik $VERSION** (przedpremierowa) jest gotowa do testów: $url" \
             '{content: $content, allowed_mentions: {parse: []}}' |
             curl --fail-with-body -sS -H "Content-Type: application/json" -d @- "$WEBHOOK"

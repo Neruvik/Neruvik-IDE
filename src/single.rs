@@ -7,7 +7,7 @@ use super::{
 };
 use std::{fs, io};
 
-/// A file Kern was started with, edited on its own.
+/// A file Neruvik was started with, edited on its own.
 pub struct File {
     path: PathBuf,
     text: String,

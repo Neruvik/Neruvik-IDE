@@ -97,7 +97,7 @@ impl App {
                 }
             }
         })
-        .on_hover_text("Agent AI używany przez Kern");
+        .on_hover_text("Agent AI używany przez Neruvik");
         if let Some(value) = chosen {
             self.set_agent(value);
         }
@@ -201,7 +201,7 @@ fn tools(access: Access) -> &'static str {
 
 /// Tools that run without asking: reading, searching and planning, edits from the Edit
 /// level on, the build commands in Execute, and the project's "always" rules. Anything
-/// else, a fetched page or a command outside the list, asks the person in Kern.
+/// else, a fetched page or a command outside the list, asks the person in Neruvik.
 fn allowed(access: Access, always: &[String]) -> String {
     let mut rules = vec![
         "Read",
@@ -242,7 +242,7 @@ pub(crate) fn command(
                 "--output-format",
                 "stream-json",
                 "--verbose",
-                // Kern answers the permission prompts: they arrive as control requests.
+                // Neruvik answers the permission prompts: they arrive as control requests.
                 "--permission-mode",
                 "default",
                 "--permission-prompt-tool",
@@ -669,7 +669,7 @@ fn fix_prompt(config: &RunConfig, output: &str, task: Option<&str>) -> String {
     });
     format!(
         "Konfiguracja uruchomienia „{}” (`{}`) kończy się błędem. Popraw kod projektu tak, aby przechodziła.{goal}\n\
-Zmieniaj testy lub konfigurację tylko wtedy, gdy są ewidentnie błędne. Nie uruchamiaj poleceń: Kern uruchomi konfigurację ponownie po Twoich zmianach. \
+Zmieniaj testy lub konfigurację tylko wtedy, gdy są ewidentnie błędne. Nie uruchamiaj poleceń: Neruvik uruchomi konfigurację ponownie po Twoich zmianach. \
 Na końcu w 1–3 zdaniach napisz, co poprawiłeś.\n\nKoniec ostatniego wyniku:\n```\n{}\n```",
         config.name,
         command.trim(),
@@ -702,7 +702,7 @@ impl App {
         };
         if engine == Engine::Codex && !self.outgoing_images.is_empty() {
             self.status =
-                "Codex w Kernie nie przyjmuje jeszcze obrazów: usuń je albo wybierz Claude Code."
+                "Codex w Neruviku nie przyjmuje jeszcze obrazów: usuń je albo wybierz Claude Code."
                     .into();
             return false;
         }
@@ -765,7 +765,7 @@ impl App {
             turn.images = images.len();
         }
         self.agent_job = Some(match engine {
-            // Claude talks over stream-json: pictures go in the message, and Kern answers
+            // Claude talks over stream-json: pictures go in the message, and Neruvik answers
             // permission questions on the same input.
             Engine::Claude => {
                 workspace::converse(command, crate::images::user_message(&request, &images), ctx)
@@ -1134,7 +1134,7 @@ impl App {
             ui.horizontal(|ui| {
                 ui.spinner();
                 let text = if fix.running {
-                    format!("Kern uruchamia „{}”", fix.config.name)
+                    format!("Neruvik uruchamia „{}”", fix.config.name)
                 } else {
                     format!("Agent poprawia kod · próba {}/{ATTEMPTS}", fix.attempt)
                 };
@@ -1151,7 +1151,7 @@ impl App {
                         self.agent_job.is_none(),
                         egui::Button::new("Napraw z agentem"),
                     )
-                    .on_hover_text("Agent poprawia kod, a Kern uruchamia ponownie, do 3 prób")
+                    .on_hover_text("Agent poprawia kod, a Neruvik uruchamia ponownie, do 3 prób")
                     .clicked();
             });
         }

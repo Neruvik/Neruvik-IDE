@@ -1,5 +1,5 @@
 //! The debugger: a Debug Adapter Protocol client. Breakpoints are set in the gutter,
-//! F5 starts the program under the adapter, and when it stops Kern shows the call stack
+//! F5 starts the program under the adapter, and when it stops Neruvik shows the call stack
 //! and the variables, steps, and goes on. Python runs under debugpy; Rust, C and C++
 //! under lldb-dap or gdb (`gdb -i dap`); `debug_adapter` in `.kern/config.json` names
 //! any other adapter.
@@ -85,7 +85,7 @@ impl Client {
     fn refuse(&mut self, request: &Value) {
         self.seq += 1;
         let message = json!({"seq": self.seq, "type": "response", "request_seq": request["seq"],
-            "command": request["command"], "success": false, "message": "Kern tego nie obsługuje"});
+            "command": request["command"], "success": false, "message": "Neruvik tego nie obsługuje"});
         let _ = self.input.try_send(message.to_string());
     }
 }
@@ -229,12 +229,12 @@ albo wskaż adapter w .kern/config.json jako \"debug_adapter\"."
 pub fn launch_arguments(target: &Target, program: &Path, root: &Path) -> Value {
     match target {
         Target::Python(_) => json!({
-            "type": "python", "request": "launch", "name": "Kern",
+            "type": "python", "request": "launch", "name": "Neruvik",
             "program": program, "cwd": root, "console": "internalConsole",
             "justMyCode": true, "stopOnEntry": false,
         }),
         Target::Native => json!({
-            "name": "Kern", "program": program, "cwd": root, "args": [], "stopOnEntry": false,
+            "name": "Neruvik", "program": program, "cwd": root, "args": [], "stopOnEntry": false,
         }),
     }
 }
@@ -260,7 +260,7 @@ impl Session {
         let mut pending = HashMap::new();
         let id = client.request(
             "initialize",
-            &json!({"clientID": "kern", "clientName": "Kern", "adapterID": "kern",
+            &json!({"clientID": "neruvik", "clientName": "Neruvik", "adapterID": "kern",
                    "linesStartAt1": true, "columnsStartAt1": true, "pathFormat": "path",
                    "supportsVariableType": true, "supportsRunInTerminalRequest": false,
                    "locale": "pl"}),
@@ -569,7 +569,7 @@ impl App {
             _ if root.join("Cargo.toml").is_file() => Target::Native,
             Some(path) if path.extension().is_some_and(|ext| ext == "go") => {
                 self.debugger.error = Some(
-                    "Go: Kern nie obsługuje jeszcze Delve (dlv dap łączy się tylko przez TCP)."
+                    "Go: Neruvik nie obsługuje jeszcze Delve (dlv dap łączy się tylko przez TCP)."
                         .into(),
                 );
                 return;

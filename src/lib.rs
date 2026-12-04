@@ -1,4 +1,4 @@
-//! Filesystem primitives for Kern projects.
+//! Filesystem primitives for Neruvik projects.
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -30,7 +30,7 @@ impl Project {
                 Ok(metadata) if metadata.is_dir() => {}
                 Ok(_) => {
                     return Err(io::Error::other(
-                        "Kern requires a real configuration directory",
+                        "Neruvik requires a real configuration directory",
                     ))
                 }
                 Err(error) if error.kind() == io::ErrorKind::NotFound => {

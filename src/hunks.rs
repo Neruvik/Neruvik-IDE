@@ -470,7 +470,12 @@ index 0000000..3
 
     fn git(root: &Path, args: &[&str]) {
         let status = Command::new("git")
-            .args(["-c", "user.email=kern@example.com", "-c", "user.name=Kern"])
+            .args([
+                "-c",
+                "user.email=kern@example.com",
+                "-c",
+                "user.name=Neruvik",
+            ])
             .args(args)
             .current_dir(root)
             .output()

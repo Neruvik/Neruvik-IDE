@@ -1,4 +1,4 @@
-//! Files dragged onto the window from outside Kern.
+//! Files dragged onto the window from outside Neruvik.
 //!
 //! A file dropped on the editor opens as a tab for a quick look and an edit, without
 //! becoming part of the project. Only a file dropped on the project tree is copied

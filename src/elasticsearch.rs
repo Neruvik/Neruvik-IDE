@@ -94,6 +94,7 @@ pub(super) fn entry(root: &Path, environment: &str) -> Result<keyring::Entry, St
         return Err("Systemowy magazyn poświadczeń jest obsługiwany na macOS i Windows".into());
     }
     keyring::Entry::new(
+        // The service name identifies credentials saved before the rename.
         "Kern Elasticsearch",
         &format!("{}::{environment}", root.display()),
     )

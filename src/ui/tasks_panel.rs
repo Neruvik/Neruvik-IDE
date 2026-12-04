@@ -129,7 +129,7 @@ fn outcome_choice(ui: &mut Ui, outcome: &mut Outcome) {
     ui.selectable_value(outcome, Outcome::Merge, "Scal")
         .on_hover_text("Po przeglądzie zmiany trafią prosto do bieżącej gałęzi projektu");
     ui.selectable_value(outcome, Outcome::PullRequest, "PR")
-        .on_hover_text("Po przeglądzie Kern wypchnie gałąź zadania i otworzy pull request");
+        .on_hover_text("Po przeglądzie Neruvik wypchnie gałąź zadania i otworzy pull request");
 }
 
 /// What the task is doing, in words, and its color.

@@ -53,7 +53,7 @@ pub fn format_params(uri: &url::Url, indent: usize, tabs: bool) -> Value {
     })
 }
 
-/// A formatting reply as edits Kern can apply.
+/// A formatting reply as edits Neruvik can apply.
 pub fn text_edits(result: &Value) -> Vec<(Range, String)> {
     result
         .as_array()

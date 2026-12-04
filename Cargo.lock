@@ -2029,31 +2029,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "kern"
-version = "0.1.1"
-dependencies = [
- "arboard",
- "base64 0.22.1",
- "directories",
- "eframe",
- "egui",
- "embed-resource",
- "image",
- "keyring",
- "portable-pty",
- "regex",
- "reqwest",
- "rfd",
- "serde",
- "serde_json",
- "syntect",
- "tempfile",
- "url",
- "vt100",
- "windows-sys 0.59.0",
-]
-
-[[package]]
 name = "keyring"
 version = "3.6.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2330,6 +2305,31 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ee6cda3051665f1fb8d9e08fc35c96d5a244fb1be711a03b71118828afc9a873"
 dependencies = [
  "jni-sys 0.3.1",
+]
+
+[[package]]
+name = "neruvik"
+version = "0.1.1"
+dependencies = [
+ "arboard",
+ "base64 0.22.1",
+ "directories",
+ "eframe",
+ "egui",
+ "embed-resource",
+ "image",
+ "keyring",
+ "portable-pty",
+ "regex",
+ "reqwest",
+ "rfd",
+ "serde",
+ "serde_json",
+ "syntect",
+ "tempfile",
+ "url",
+ "vt100",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]

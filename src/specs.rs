@@ -138,7 +138,7 @@ np. [\"Dodaj model Rabat w src/rabat.rs\", \"Uwzględnij rabat w sumie koszyka\"
 pub fn task_prompt(spec: &str, task: &str) -> String {
     format!(
         "Wykonaj w projekcie jedno zadanie ze specyfikacji: {task}\n\n\
-Zmieniaj tylko to, czego wymaga to zadanie, i nie zaczynaj kolejnych. Nie uruchamiaj poleceń: Kern sam uruchomi testy. \
+Zmieniaj tylko to, czego wymaga to zadanie, i nie zaczynaj kolejnych. Nie uruchamiaj poleceń: Neruvik sam uruchomi testy. \
 Na końcu w 1–3 zdaniach podsumuj zmiany.\n\nSpecyfikacja (odhaczone zadania są już zrobione):\n{spec}"
     )
 }
@@ -456,7 +456,7 @@ impl App {
         match &run {
             Some(run) => {
                 ui.checkbox(&mut self.specs.verify, format!("Sprawdzaj przez „{run}”"))
-                    .on_hover_text("Po zadaniu Kern uruchamia konfigurację, a przy błędzie agent poprawia kod (do 3 prób)");
+                    .on_hover_text("Po zadaniu Neruvik uruchamia konfigurację, a przy błędzie agent poprawia kod (do 3 prób)");
             }
             None => {
                 ui.label(

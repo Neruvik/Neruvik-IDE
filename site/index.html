@@ -3,18 +3,18 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Kern IDE – a native IDE, from the first line to green tests</title>
-<meta name="description" content="Kern is a native IDE written in Rust. A fast editor, LSP, Git, run configurations and an AI agent that fixes failing tests.">
+<title>Neruvik – a native IDE, from the first line to green tests</title>
+<meta name="description" content="Neruvik is a native IDE written in Rust. A fast editor, LSP, Git, run configurations and an AI agent that fixes failing tests.">
 <meta name="theme-color" content="#171922">
 <meta name="color-scheme" content="dark">
 <meta property="og:type" content="website">
-<meta property="og:site_name" content="Kern IDE">
-<meta property="og:title" content="Kern IDE – a native IDE, from the first line to green tests">
-<meta property="og:description" content="A native IDE written in Rust: editor, language servers, Git and an AI agent whose fixes Kern verifies by running your tests.">
+<meta property="og:site_name" content="Neruvik">
+<meta property="og:title" content="Neruvik – a native IDE, from the first line to green tests">
+<meta property="og:description" content="A native IDE written in Rust: editor, language servers, Git and an AI agent whose fixes Neruvik verifies by running your tests.">
 <meta property="og:image" content="og.png">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
-<meta property="og:image:alt" content="Kern IDE – a native IDE, from the first line to green tests">
+<meta property="og:image:alt" content="Neruvik – a native IDE, from the first line to green tests">
 <meta property="og:locale" content="en_US">
 <meta property="og:locale:alternate" content="pl_PL">
 <meta name="twitter:card" content="summary_large_image">
@@ -23,21 +23,20 @@
 <link rel="alternate" hreflang="pl" href="pl/">
 <link rel="alternate" hreflang="x-default" href="./">
 <!-- /alternates -->
-<link rel="icon" href="kern.svg" type="image/svg+xml">
+<link rel="icon" href="neruvik.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
 <link rel="stylesheet" href="style.css">
 <script type="application/ld+json">
 {
   "@context": "https://schema.org",
   "@type": "SoftwareApplication",
-  "name": "Kern IDE",
-  "alternateName": "Kern",
+  "name": "Neruvik",
   "applicationCategory": "DeveloperApplication",
   "applicationSubCategory": "Integrated development environment",
   "operatingSystem": "macOS, Windows, Linux",
   "softwareVersion": "0.1.0",
   "programmingLanguage": "Rust",
-  "description": "A native IDE written in Rust with an editor, LSP language servers, Git, run configurations and an AI agent (Claude Code or Codex) whose fixes Kern verifies by running your tests.",
+  "description": "A native IDE written in Rust with an editor, LSP language servers, Git, run configurations and an AI agent (Claude Code or Codex) whose fixes Neruvik verifies by running your tests.",
   "image": "og.png",
   "featureList": ["Command palette", "Project-wide search", "LSP navigation and completions", "Run configurations and environments", "Git history graph", "Elasticsearch client", "AI run-and-fix loop", "Spec-driven tasks", "Search by meaning", "Change proposals with diff", "Pull request review", "HTTP client", "SQL client", "Call hierarchy trace", "Shelves", "Make targets", "Themes"]
 }
@@ -49,7 +48,7 @@
   "mainEntity": [
     {
       "@type": "Question",
-      "name": "Do I need an AI subscription to use Kern?",
+      "name": "Do I need an AI subscription to use Neruvik?",
       "acceptedAnswer": {
         "@type": "Answer",
         "text": "No. The editor, language servers, Git, search and run configurations work without any agent. AI features use the Claude Code or Codex command-line tool, if you have one installed and signed in."
@@ -60,7 +59,7 @@
       "name": "Where does my code go?",
       "acceptedAnswer": {
         "@type": "Answer",
-        "text": "Kern runs on your machine and does not upload your project. Agent features start Claude Code or Codex locally, and that tool talks to its provider just as it does in your terminal. Elasticsearch requests go only to the clusters you configure."
+        "text": "Neruvik runs on your machine and does not upload your project. Agent features start Claude Code or Codex locally, and that tool talks to its provider just as it does in your terminal. Elasticsearch requests go only to the clusters you configure."
       }
     },
     {
@@ -68,7 +67,7 @@
       "name": "Which platforms are supported?",
       "acceptedAnswer": {
         "@type": "Answer",
-        "text": "There are builds for macOS (Apple Silicon and Intel) and Windows x64. On Linux, an install script builds Kern from source and adds it to your application menu."
+        "text": "There are builds for macOS (Apple Silicon and Intel) and Windows x64. On Linux, an install script builds Neruvik from source and adds it to your application menu."
       }
     },
     {
@@ -76,12 +75,12 @@
       "name": "Why does my system warn me on first launch?",
       "acceptedAnswer": {
         "@type": "Answer",
-        "text": "Kern is not signed with an Apple Developer or Windows code-signing certificate yet, so the system asks you to confirm the first time you open it."
+        "text": "Neruvik is not signed with an Apple Developer or Windows code-signing certificate yet, so the system asks you to confirm the first time you open it."
       }
     },
     {
       "@type": "Question",
-      "name": "Which languages does Kern support?",
+      "name": "Which languages does Neruvik support?",
       "acceptedAnswer": {
         "@type": "Answer",
         "text": "Syntax highlighting works for most popular languages out of the box. Completions, go to definition and find usages work with Rust, PHP, Go, JavaScript, TypeScript, HTML, CSS, JSON, Vue and Svelte, and you can add other language servers in .kern/config.json."
@@ -89,10 +88,10 @@
     },
     {
       "@type": "Question",
-      "name": "Which external tools does Kern use?",
+      "name": "Which external tools does Neruvik use?",
       "acceptedAnswer": {
         "@type": "Answer",
-        "text": "Kern stays small by using tools you probably have: language servers for code intelligence, git, the GitHub CLI (gh) for pull requests, psql, mysql or sqlite3 for databases, and Claude Code or Codex for the agent. Each feature works as soon as its tool is in PATH."
+        "text": "Neruvik stays small by using tools you probably have: language servers for code intelligence, git, the GitHub CLI (gh) for pull requests, psql, mysql or sqlite3 for databases, and Claude Code or Codex for the agent. Each feature works as soon as its tool is in PATH."
       }
     }
   ]
@@ -102,7 +101,7 @@
 <body>
 
 <header class="nav">
-  <a class="brand" href="#top"><img src="kern.svg" alt="" width="28" height="28"><span>Kern</span></a>
+  <a class="brand" href="#top"><img src="neruvik.svg" alt="" width="28" height="28"><span>Neruvik</span></a>
   <nav aria-label="Main">
     <a href="#features" data-i18n="nav.features">Features</a>
     <a href="#ai">AI</a>
@@ -121,19 +120,19 @@
 <section class="hero">
   <div class="glow"></div>
   <p class="eyebrow"><span class="dot"></span><span><span data-i18n="hero.version">Version 0.1</span> · macOS · Windows · Linux</span></p>
-  <h1><span class="name grad">Kern</span>
+  <h1><span class="name grad">Neruvik</span>
     <span class="tagline" data-i18n="hero.tagline">A native IDE.<br>From the first line to green tests.</span></h1>
   <p class="lead" data-i18n="hero.lead">Editor, language servers, Git and an AI agent in one window, written in Rust.
-    Write it yourself or hand it to the agent. Kern runs the tests either way.</p>
+    Write it yourself or hand it to the agent. Neruvik runs the tests either way.</p>
   <div class="cta">
     <a class="btn" id="download-main" href="#download"><span data-i18n="hero.download">Download for <span data-os>your system</span></span></a>
     <a class="btn btn-ghost" href="#features" data-i18n="hero.see">See features →</a>
   </div>
 
-  <div class="window" role="img" aria-label="Kern IDE window: the agent fixes a failing test in runs.rs and the tests pass">
+  <div class="window" role="img" aria-label="Neruvik window: the agent fixes a failing test in runs.rs and the tests pass">
     <div class="titlebar">
       <span class="lights"><i></i><i></i><i></i></span>
-      <span class="proj">kern <b>/</b> src <b>/</b> runs.rs</span>
+      <span class="proj">neruvik <b>/</b> src <b>/</b> runs.rs</span>
       <span class="topctl">
         <span class="pill"><i class="env"></i>Local ▾</span>
         <span class="pill">cargo test ▾</span>
@@ -169,7 +168,7 @@
   </div>
 </section>
 
-<section class="strip" aria-label="Kern at a glance">
+<section class="strip" aria-label="Neruvik at a glance">
   <div><b>Rust + egui</b><span data-i18n="strip.native">native window, GPU</span></div>
   <div><b>10+</b><span data-i18n="strip.lsp">languages via LSP</span></div>
   <div><b>0</b><span data-i18n="strip.electron">Electron or Chromium</span></div>
@@ -272,7 +271,7 @@ staging
       <div class="data-demo">
         <div class="data-tabs"><span class="on">.sql</span><span>.http</span><span>.es</span></div>
         <pre class="out"><span class="kw">SELECT</span> id, name <span class="kw">FROM</span> products <span class="kw">LIMIT</span> 3;</pre>
-        <table class="result"><tr><th>id</th><th>name</th></tr><tr><td>1</td><td>Kern Pro</td></tr><tr><td>2</td><td>Kern Lite</td></tr><tr><td>3</td><td>Shelf</td></tr></table>
+        <table class="result"><tr><th>id</th><th>name</th></tr><tr><td>1</td><td>Neruvik Pro</td></tr><tr><td>2</td><td>Neruvik Lite</td></tr><tr><td>3</td><td>Shelf</td></tr></table>
       </div>
     </article>
 
@@ -288,7 +287,7 @@ staging
         <p data-i18n="recent.p">A welcome screen with your recent projects. Tabs and the active file are restored for each project. Configuration lives in the repo, in <code>.kern/</code>.</p>
       </div>
       <div class="recent">
-        <div><i style="background:#5e81e8">K</i>kern<span>~/projects/kern</span></div>
+        <div><i style="background:#5e81e8">N</i>neruvik<span>~/projects/neruvik</span></div>
         <div><i style="background:#34a38c">S</i>shop-api<span>~/work/shop-api</span></div>
         <div><i style="background:#d68048">H</i>homelab<span>~/projects/homelab</span></div>
       </div>
@@ -354,14 +353,14 @@ staging
 <section id="ai" class="section ai">
   <p class="kicker" data-i18n="ai.kicker">AI agent</p>
   <h2 data-i18n="ai.title">Run. Fix. <span class="grad">Repeat.</span></h2>
-  <p class="lead narrow" data-i18n="ai.lead">Kern works with Claude Code or Codex, whichever you have installed. Ask, plan, have it propose a change, or let it do the work and review every hunk afterwards. In the run-and-fix loop the agent only edits files and Kern runs the tests itself, so green really means green.</p>
+  <p class="lead narrow" data-i18n="ai.lead">Neruvik works with Claude Code or Codex, whichever you have installed. Ask, plan, have it propose a change, or let it do the work and review every hunk afterwards. In the run-and-fix loop the agent only edits files and Neruvik runs the tests itself, so green really means green.</p>
 
   <div class="loop reveal">
     <div class="loop-steps">
-      <div class="step" data-step="0"><span class="n">1</span><div><b data-i18n="s1.h">Run</b><p data-i18n="s1.p">Kern starts the selected configuration, e.g. <code>cargo test</code>.</p></div></div>
+      <div class="step" data-step="0"><span class="n">1</span><div><b data-i18n="s1.h">Run</b><p data-i18n="s1.p">Neruvik starts the selected configuration, e.g. <code>cargo test</code>.</p></div></div>
       <div class="step" data-step="1"><span class="n">2</span><div><b data-i18n="s2.h">Failure</b><p data-i18n="s2.p">Output and diagnostics go to the agent along with project context.</p></div></div>
-      <div class="step" data-step="2"><span class="n">3</span><div><b data-i18n="s3.h">Fix</b><p data-i18n="s3.p">In this loop the agent only changes files. Kern runs every command.</p></div></div>
-      <div class="step" data-step="3"><span class="n">4</span><div><b data-i18n="s4.h">Verify</b><p data-i18n="s4.p">Kern runs the tests again. Up to three attempts.</p></div></div>
+      <div class="step" data-step="2"><span class="n">3</span><div><b data-i18n="s3.h">Fix</b><p data-i18n="s3.p">In this loop the agent only changes files. Neruvik runs every command.</p></div></div>
+      <div class="step" data-step="3"><span class="n">4</span><div><b data-i18n="s4.h">Verify</b><p data-i18n="s4.p">Neruvik runs the tests again. Up to three attempts.</p></div></div>
     </div>
     <pre class="term" id="loop-term"></pre>
   </div>
@@ -369,7 +368,7 @@ staging
   <div class="ai-grid">
     <article class="card reveal">
       <h3 data-i18n="specs.h">Specs and tasks</h3>
-      <p data-i18n="specs.p">Describe a change in <code>.kern/specs/*.md</code>. The agent plans a task list and works through it, and Kern verifies each task before ticking it off.</p>
+      <p data-i18n="specs.p">Describe a change in <code>.kern/specs/*.md</code>. The agent plans a task list and works through it, and Neruvik verifies each task before ticking it off.</p>
       <ul class="tasks" id="tasks">
         <li data-i18n="t1">Add a <code>/health</code> endpoint</li>
         <li data-i18n="t2">Integration test for <code>/health</code></li>
@@ -388,7 +387,7 @@ staging
     </article>
     <article class="card reveal">
       <h3 data-i18n="prop.h">Propose a change</h3>
-      <p data-i18n="prop.p">In Propose mode the agent only reads your code and returns the new files. You review the diff and nothing is written until you click Apply. If the code changed meanwhile, Kern asks for a fresh proposal.</p>
+      <p data-i18n="prop.p">In Propose mode the agent only reads your code and returns the new files. You review the diff and nothing is written until you click Apply. If the code changed meanwhile, Neruvik asks for a fresh proposal.</p>
       <div class="prop-demo">
         <pre class="out"><span class="dim">--- src/http.rs</span>
 <span class="err">-    .timeout(Duration::from_secs(30))</span>
@@ -398,7 +397,7 @@ staging
     </article>
     <article class="card reveal">
       <h3 data-i18n="exec.h">Execute, then review</h3>
-      <p data-i18n="exec.p">In Execute mode the agent edits files and runs your build and tests while you watch its steps. Kern snapshots the project first; then the agent explains every hunk, and you keep or revert each one, or undo it all.</p>
+      <p data-i18n="exec.p">In Execute mode the agent edits files and runs your build and tests while you watch its steps. Neruvik snapshots the project first; then the agent explains every hunk, and you keep or revert each one, or undo it all.</p>
       <div class="prop-demo">
         <pre class="out"><span class="dim">@@ src/retry.rs</span>
 <span class="err">-    for attempt in 0..=MAX_ATTEMPTS {</span>
@@ -418,7 +417,7 @@ staging
     </article>
     <article class="card reveal">
       <h3 data-i18n="guard.h">Guard</h3>
-      <p data-i18n="guard.p">Before a commit, a push or keeping the agent’s work, Kern checks the added lines for keys, tokens, passwords and <code>.env</code> files, and for risky changes like <code>DROP TABLE</code>, <code>rm -rf ~</code> or skipped tests. Secrets show masked.</p>
+      <p data-i18n="guard.p">Before a commit, a push or keeping the agent’s work, Neruvik checks the added lines for keys, tokens, passwords and <code>.env</code> files, and for risky changes like <code>DROP TABLE</code>, <code>rm -rf ~</code> or skipped tests. Secrets show masked.</p>
       <div class="prop-demo">
         <pre class="out"><span class="err" data-i18n="guard.secret">SECRET</span> config.rs:12 <span class="dim">sk-a••••</span>
 <span class="busy" data-i18n="guard.risk">RISK</span>   001_init.sql:40 <span class="dim">DROP TABLE users;</span></pre>
@@ -520,18 +519,18 @@ staging
   <p class="kicker">FAQ</p>
   <h2 data-i18n="faq.title">Questions, answered.</h2>
   <div class="faq">
-    <details class="reveal"><summary data-i18n="faq.q1">Do I need an AI subscription to use Kern?</summary><p data-i18n="faq.a1">No. The editor, language servers, Git, search and run configurations work without any agent. AI features use the Claude Code or Codex command-line tool, if you have one installed and signed in.</p></details>
-    <details class="reveal"><summary data-i18n="faq.q2">Where does my code go?</summary><p data-i18n="faq.a2">Kern runs on your machine and does not upload your project. Agent features start Claude Code or Codex locally, and that tool talks to its provider just as it does in your terminal. Elasticsearch requests go only to the clusters you configure.</p></details>
-    <details class="reveal"><summary data-i18n="faq.q3">Which platforms are supported?</summary><p data-i18n="faq.a3">There are builds for macOS (Apple Silicon and Intel) and Windows x64. On Linux, an install script builds Kern from source and adds it to your application menu.</p></details>
-    <details class="reveal"><summary data-i18n="faq.q4">Why does my system warn me on first launch?</summary><p data-i18n="faq.a4">Kern is not signed with an Apple Developer or Windows code-signing certificate yet, so the system asks you to confirm the first time you open it.</p></details>
-    <details class="reveal"><summary data-i18n="faq.q5">Which languages does Kern support?</summary><p data-i18n="faq.a5">Syntax highlighting works for most popular languages out of the box. Completions, go to definition and find usages work with Rust, PHP, Go, JavaScript, TypeScript, HTML, CSS, JSON, Vue and Svelte, and you can add other language servers in <code>.kern/config.json</code>.</p></details>
-    <details class="reveal"><summary data-i18n="faq.q6">Which external tools does Kern use?</summary><p data-i18n="faq.a6">Kern stays small by using tools you probably have: language servers for code intelligence, git, the GitHub CLI (gh) for pull requests, psql, mysql or sqlite3 for databases, and Claude Code or Codex for the agent. Each feature works as soon as its tool is in PATH.</p></details>
+    <details class="reveal"><summary data-i18n="faq.q1">Do I need an AI subscription to use Neruvik?</summary><p data-i18n="faq.a1">No. The editor, language servers, Git, search and run configurations work without any agent. AI features use the Claude Code or Codex command-line tool, if you have one installed and signed in.</p></details>
+    <details class="reveal"><summary data-i18n="faq.q2">Where does my code go?</summary><p data-i18n="faq.a2">Neruvik runs on your machine and does not upload your project. Agent features start Claude Code or Codex locally, and that tool talks to its provider just as it does in your terminal. Elasticsearch requests go only to the clusters you configure.</p></details>
+    <details class="reveal"><summary data-i18n="faq.q3">Which platforms are supported?</summary><p data-i18n="faq.a3">There are builds for macOS (Apple Silicon and Intel) and Windows x64. On Linux, an install script builds Neruvik from source and adds it to your application menu.</p></details>
+    <details class="reveal"><summary data-i18n="faq.q4">Why does my system warn me on first launch?</summary><p data-i18n="faq.a4">Neruvik is not signed with an Apple Developer or Windows code-signing certificate yet, so the system asks you to confirm the first time you open it.</p></details>
+    <details class="reveal"><summary data-i18n="faq.q5">Which languages does Neruvik support?</summary><p data-i18n="faq.a5">Syntax highlighting works for most popular languages out of the box. Completions, go to definition and find usages work with Rust, PHP, Go, JavaScript, TypeScript, HTML, CSS, JSON, Vue and Svelte, and you can add other language servers in <code>.kern/config.json</code>.</p></details>
+    <details class="reveal"><summary data-i18n="faq.q6">Which external tools does Neruvik use?</summary><p data-i18n="faq.a6">Neruvik stays small by using tools you probably have: language servers for code intelligence, git, the GitHub CLI (gh) for pull requests, psql, mysql or sqlite3 for databases, and Claude Code or Codex for the agent. Each feature works as soon as its tool is in PATH.</p></details>
   </div>
 </section>
 
 <section id="download" class="section download">
   <div class="glow small"></div>
-  <img src="kern.svg" alt="" width="72" height="72" class="big-logo">
+  <img src="neruvik.svg" alt="" width="72" height="72" class="big-logo">
   <h2 data-i18n="dl.title">Ready to give it a try?</h2>
   <p class="lead narrow" data-i18n="dl.lead">Builds for macOS (Apple Silicon and Intel) and Windows x64 are on GitHub Releases. On Linux, build from source.</p>
   <div class="os-tabs" role="tablist" aria-label="Operating system">
@@ -540,18 +539,18 @@ staging
     <button role="tab" aria-controls="os-linux" id="tab-linux" data-os-tab="linux">Linux</button>
   </div>
   <div class="os-panel" role="tabpanel" id="os-mac" aria-labelledby="tab-mac" data-os-panel="mac">
-    <a class="btn" href="https://github.com/ferdyrurka/kern/releases" data-i18n="dl.mac">Download Kern.app (ZIP)</a>
+    <a class="btn" href="https://github.com/Neruvik/Neruvik-IDE/releases" data-i18n="dl.mac">Download Neruvik.app (ZIP)</a>
     <pre class="cmd"><span class="dim" data-i18n="dl.src"># or build from source</span>
 sh scripts/package-macos.sh --universal</pre>
   </div>
   <div class="os-panel" role="tabpanel" id="os-win" aria-labelledby="tab-win" data-os-panel="win" hidden>
-    <a class="btn" href="https://github.com/ferdyrurka/kern/releases" data-i18n="dl.win">Download kern.exe (ZIP)</a>
+    <a class="btn" href="https://github.com/Neruvik/Neruvik-IDE/releases" data-i18n="dl.win">Download neruvik.exe (ZIP)</a>
     <pre class="cmd"><span class="dim" data-i18n="dl.src"># or build from source</span>
 cargo build --release</pre>
   </div>
   <div class="os-panel" role="tabpanel" id="os-linux" aria-labelledby="tab-linux" data-os-panel="linux" hidden>
-    <pre class="cmd">git clone https://github.com/ferdyrurka/kern
-cd kern && sh scripts/install-linux.sh</pre>
+    <pre class="cmd">git clone https://github.com/Neruvik/Neruvik-IDE
+cd Neruvik-IDE && sh scripts/install-linux.sh</pre>
   </div>
   <p class="note" data-i18n="dl.note">The apps aren't signed yet, so your system will ask you to confirm on first launch.</p>
 </section>
@@ -559,9 +558,9 @@ cd kern && sh scripts/install-linux.sh</pre>
 </main>
 
 <footer class="footer">
-  <a class="brand" href="#top"><img src="kern.svg" alt="" width="22" height="22"><span>Kern</span></a>
+  <a class="brand" href="#top"><img src="neruvik.svg" alt="" width="22" height="22"><span>Neruvik</span></a>
   <span data-i18n="footer">A native IDE written in Rust.</span>
-  <a href="https://github.com/ferdyrurka/kern">GitHub</a>
+  <a href="https://github.com/Neruvik/Neruvik-IDE">GitHub</a>
 </footer>
 
 <script src="i18n.js"></script>
