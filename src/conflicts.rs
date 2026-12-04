@@ -1,0 +1,547 @@
+//! Merge conflicts, block by block: each `<<<<<<< / ======= / >>>>>>>` region is shown
+//! with both sides, and the person keeps theirs, ours or both. When every block is
+//! decided, the file is written without markers and staged as resolved.
+
+use crate::{
+    git, name, pal, read_text, tools, workspace, App, Context, Frame, Path, PathBuf, RichText,
+    Stroke,
+};
+
+/// A piece of a conflicted file: text both sides agree on, or a conflict.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Segment {
+    Plain(String),
+    Conflict(Conflict),
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Conflict {
+    /// What the markers call each side, such as `HEAD` and a branch name.
+    pub ours_label: String,
+    pub theirs_label: String,
+    pub ours: String,
+    /// The common ancestor, with `merge.conflictStyle = diff3`.
+    pub base: Option<String>,
+    pub theirs: String,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Choice {
+    Ours,
+    Theirs,
+    OursThenTheirs,
+    TheirsThenOurs,
+}
+
+impl Choice {
+    const ALL: [(Self, &'static str); 4] = [
+        (Self::Ours, "Moje"),
+        (Self::Theirs, "Ich"),
+        (Self::OursThenTheirs, "Oba: moje, potem ich"),
+        (Self::TheirsThenOurs, "Oba: ich, potem moje"),
+    ];
+}
+
+/// The file split into agreed text and conflicts; `None` when it has no markers.
+pub fn parse(text: &str) -> Option<Vec<Segment>> {
+    enum Part {
+        Plain,
+        Ours,
+        Base,
+        Theirs,
+    }
+    let mut segments = Vec::new();
+    let mut plain = String::new();
+    let mut part = Part::Plain;
+    let mut current = Conflict {
+        ours_label: String::new(),
+        theirs_label: String::new(),
+        ours: String::new(),
+        base: None,
+        theirs: String::new(),
+    };
+    for line in text.split_inclusive('\n') {
+        let bare = line.trim_end_matches(['\n', '\r']);
+        match part {
+            Part::Plain => {
+                if let Some(label) = marker(bare, '<') {
+                    segments.push(Segment::Plain(std::mem::take(&mut plain)));
+                    current.ours_label = label.to_owned();
+                    part = Part::Ours;
+                } else {
+                    plain.push_str(line);
+                }
+            }
+            Part::Ours | Part::Base if bare == "=======" => part = Part::Theirs,
+            Part::Ours if marker(bare, '|').is_some() => {
+                current.base = Some(String::new());
+                part = Part::Base;
+            }
+            Part::Ours => current.ours.push_str(line),
+            Part::Base => {
+                if let Some(base) = &mut current.base {
+                    base.push_str(line);
+                }
+            }
+            Part::Theirs => {
+                if let Some(label) = marker(bare, '>') {
+                    current.theirs_label = label.to_owned();
+                    segments.push(Segment::Conflict(std::mem::replace(
+                        &mut current,
+                        Conflict {
+                            ours_label: String::new(),
+                            theirs_label: String::new(),
+                            ours: String::new(),
+                            base: None,
+                            theirs: String::new(),
+                        },
+                    )));
+                    part = Part::Plain;
+                } else {
+                    current.theirs.push_str(line);
+                }
+            }
+        }
+    }
+    if !matches!(part, Part::Plain) {
+        // An unfinished conflict: better to leave the file to the person.
+        return None;
+    }
+    segments.push(Segment::Plain(plain));
+    segments.retain(|segment| !matches!(segment, Segment::Plain(text) if text.is_empty()));
+    segments
+        .iter()
+        .any(|segment| matches!(segment, Segment::Conflict(_)))
+        .then_some(segments)
+}
+
+/// A conflict marker of seven `kind` characters, with its label.
+fn marker(line: &str, kind: char) -> Option<&str> {
+    let rest = line.strip_prefix(&kind.to_string().repeat(7))?;
+    if rest.is_empty() || rest.starts_with(' ') {
+        Some(rest.trim())
+    } else {
+        None
+    }
+}
+
+/// The file with every conflict replaced by its choice; `None` while any is undecided.
+pub fn resolve(segments: &[Segment], choices: &[Option<Choice>]) -> Option<String> {
+    let mut text = String::new();
+    let mut choices = choices.iter();
+    for segment in segments {
+        match segment {
+            Segment::Plain(plain) => text.push_str(plain),
+            Segment::Conflict(conflict) => match (*choices.next()?)? {
+                Choice::Ours => text.push_str(&conflict.ours),
+                Choice::Theirs => text.push_str(&conflict.theirs),
+                Choice::OursThenTheirs => {
+                    text.push_str(&conflict.ours);
+                    text.push_str(&conflict.theirs);
+                }
+                Choice::TheirsThenOurs => {
+                    text.push_str(&conflict.theirs);
+                    text.push_str(&conflict.ours);
+                }
+            },
+        }
+    }
+    Some(text)
+}
+
+/// The conflicted file being resolved.
+pub struct View {
+    pub path: PathBuf,
+    segments: Vec<Segment>,
+    choices: Vec<Option<Choice>>,
+    crlf: bool,
+}
+
+impl View {
+    fn conflicts(&self) -> impl Iterator<Item = &Conflict> {
+        self.segments.iter().filter_map(|segment| match segment {
+            Segment::Conflict(conflict) => Some(conflict),
+            Segment::Plain(_) => None,
+        })
+    }
+}
+
+enum Click {
+    Choose(usize, Choice),
+    Save,
+    Agent,
+    Edit,
+    Close,
+}
+
+impl App {
+    /// Open a conflicted file in the conflict view; a file without markers opens in the
+    /// editor.
+    pub(super) fn open_conflict(&mut self, path: &Path) {
+        let Some(root) = self.workspace.as_ref().map(|w| w.root().to_path_buf()) else {
+            return;
+        };
+        let (text, crlf) = match read_text(&root.join(path)) {
+            Ok(read) => read,
+            Err(error) => {
+                self.status = format!("{}: {error}", path.display());
+                return;
+            }
+        };
+        let Some(segments) = parse(&text) else {
+            self.status = format!(
+                "{} nie ma znaczników konfliktu: otwieram w edytorze.",
+                name(path)
+            );
+            self.open_tab(path);
+            return;
+        };
+        let count = segments
+            .iter()
+            .filter(|segment| matches!(segment, Segment::Conflict(_)))
+            .count();
+        self.conflict = Some(View {
+            path: path.to_path_buf(),
+            segments,
+            choices: vec![None; count],
+            crlf,
+        });
+        self.show_tool(tools::Tool::Conflicts);
+    }
+
+    fn save_conflict(&mut self) {
+        let (Some(root), Some(view)) = (
+            self.workspace.as_ref().map(|w| w.root().to_path_buf()),
+            &self.conflict,
+        ) else {
+            return;
+        };
+        if self
+            .tabs
+            .iter()
+            .any(|tab| tab.relative == view.path && tab.dirty())
+        {
+            self.status = format!("Zapisz albo odrzuć najpierw zmiany w {}.", name(&view.path));
+            return;
+        }
+        let Some(text) = resolve(&view.segments, &view.choices) else {
+            return;
+        };
+        let disk = if view.crlf {
+            text.replace('\n', "\r\n")
+        } else {
+            text
+        };
+        let path = view.path.clone();
+        let change = git::Change {
+            path: path.clone(),
+            original: None,
+            mark: '!',
+        };
+        let result = workspace::write_atomic(&root.join(&path), disk.as_bytes())
+            .map_err(|error| error.to_string())
+            .and_then(|()| git::stage(&root, &change));
+        match result {
+            Ok(()) => {
+                self.status = format!(
+                    "Rozwiązano konflikty w {} i dodano do commita.",
+                    name(&path)
+                );
+                self.conflict = None;
+                self.git.reload.push(path);
+                self.git.wanted = true;
+            }
+            Err(error) => self.status = format!("{}: {error}", name(&path)),
+        }
+    }
+
+    /// The agent resolves every conflict in the file, in the Execute mode, so the result
+    /// is reviewed hunk by hunk like any of its work.
+    fn conflict_to_agent(&mut self, ctx: &Context) {
+        let Some(view) = &self.conflict else {
+            return;
+        };
+        let path = view.path.display().to_string();
+        let request = format!(
+            "Plik {path} ma konflikty scalania (znaczniki <<<<<<<, =======, >>>>>>>). Rozwiąż wszystkie: \
+przeczytaj obie strony i kod wokół, zachowaj intencję obu zmian i usuń znaczniki. \
+Nie uruchamiaj git add ani git commit; zmień tylko ten plik, chyba że rozwiązanie wymaga drobnej zmiany obok. \
+Jeśli możesz, uruchom build lub testy, żeby sprawdzić wynik."
+        );
+        if self.start_work(
+            format!("Rozwiąż konflikty: {}", name(&view.path)),
+            &request,
+            ctx,
+        ) {
+            self.conflict = None;
+        }
+    }
+
+    pub(super) fn conflict_window(&mut self, ctx: &Context) {
+        let Some(window) = self.tool_window(tools::Tool::Conflicts) else {
+            return;
+        };
+        let mut click = None;
+        window.show(ctx, |ui| click = self.conflict_body(ui));
+        match click {
+            Some(Click::Choose(index, choice)) => {
+                if let Some(slot) = self
+                    .conflict
+                    .as_mut()
+                    .and_then(|view| view.choices.get_mut(index))
+                {
+                    *slot = Some(choice);
+                }
+            }
+            Some(Click::Save) => self.save_conflict(),
+            Some(Click::Agent) => self.conflict_to_agent(ctx),
+            Some(Click::Edit) => {
+                if let Some(view) = self.conflict.take() {
+                    self.open_tab(&view.path);
+                }
+            }
+            Some(Click::Close) => self.conflict = None,
+            None => {}
+        }
+    }
+
+    fn conflict_body(&self, ui: &mut egui::Ui) -> Option<Click> {
+        let view = self.conflict.as_ref()?;
+        let mut click = None;
+        let decided = view
+            .choices
+            .iter()
+            .filter(|choice| choice.is_some())
+            .count();
+        ui.horizontal(|ui| {
+            ui.label(
+                RichText::new(format!("Konflikty · {}", view.path.display()))
+                    .strong()
+                    .size(15.0),
+            );
+            ui.label(
+                RichText::new(format!("rozwiązane {decided} z {}", view.choices.len()))
+                    .color(pal().muted),
+            );
+        });
+        ui.horizontal(|ui| {
+            if ui
+                .add_enabled(
+                    decided == view.choices.len(),
+                    crate::theme::primary(egui::Button::new("Zapisz i oznacz jako rozwiązany")),
+                )
+                .on_disabled_hover_text("Wybierz wersję dla każdego konfliktu")
+                .clicked()
+            {
+                click = Some(Click::Save);
+            }
+            if ui
+                .add_enabled(
+                    self.agent_job.is_none(),
+                    egui::Button::new("Agent: rozwiąż wszystkie"),
+                )
+                .on_hover_text(
+                    "Agent łączy obie strony w trybie Wykonaj; wynik przejrzysz kawałek po kawałku",
+                )
+                .clicked()
+            {
+                click = Some(Click::Agent);
+            }
+            if ui.button("Edytuj ręcznie").clicked() {
+                click = Some(Click::Edit);
+            }
+            if ui.button("Zamknij").clicked() {
+                click = Some(Click::Close);
+            }
+        });
+        ui.add_space(8.0);
+        egui::ScrollArea::vertical()
+            .id_salt("conflicts")
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                for (index, conflict) in view.conflicts().enumerate() {
+                    if let Some(choice) = conflict_block(ui, index, conflict, view.choices[index]) {
+                        click = Some(Click::Choose(index, choice));
+                    }
+                    ui.add_space(10.0);
+                }
+            });
+        click
+    }
+}
+
+/// One conflict: both sides next to each other, and the choices.
+fn conflict_block(
+    ui: &mut egui::Ui,
+    index: usize,
+    conflict: &Conflict,
+    chosen: Option<Choice>,
+) -> Option<Choice> {
+    let mut choice = None;
+    Frame::new()
+        .fill(pal().card)
+        .stroke(Stroke::new(
+            1.0_f32,
+            if chosen.is_some() {
+                pal().green
+            } else {
+                pal().amber
+            },
+        ))
+        .corner_radius(6.0)
+        .inner_margin(8.0)
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.label(RichText::new(format!("Konflikt {}", index + 1)).strong());
+            ui.columns(2, |columns| {
+                side(
+                    &mut columns[0],
+                    &format!("Moje · {}", conflict.ours_label),
+                    &conflict.ours,
+                    chosen,
+                    Choice::Ours,
+                );
+                side(
+                    &mut columns[1],
+                    &format!("Ich · {}", conflict.theirs_label),
+                    &conflict.theirs,
+                    chosen,
+                    Choice::Theirs,
+                );
+            });
+            if let Some(base) = &conflict.base {
+                egui::CollapsingHeader::new(RichText::new("Wspólny przodek").size(11.5))
+                    .id_salt(("conflict-base", index))
+                    .show(ui, |ui| {
+                        ui.label(
+                            RichText::new(base)
+                                .monospace()
+                                .size(12.0)
+                                .color(pal().muted),
+                        );
+                    });
+            }
+            ui.horizontal_wrapped(|ui| {
+                for (option, label) in Choice::ALL {
+                    if ui.selectable_label(chosen == Some(option), label).clicked() {
+                        choice = Some(option);
+                    }
+                }
+            });
+        });
+    choice
+}
+
+fn side(ui: &mut egui::Ui, title: &str, text: &str, chosen: Option<Choice>, mine: Choice) {
+    let kept = match chosen {
+        Some(Choice::Ours | Choice::Theirs) => chosen == Some(mine),
+        _ => true,
+    };
+    ui.label(RichText::new(title).size(11.5).color(pal().muted));
+    let color = if kept { pal().ink } else { pal().muted };
+    let body = if text.is_empty() {
+        "(pusto)"
+    } else {
+        text.trim_end_matches('\n')
+    };
+    let mut label = RichText::new(body).monospace().size(12.0).color(color);
+    if !kept {
+        label = label.strikethrough();
+    }
+    ui.add(egui::Label::new(label).wrap());
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const FILE: &str = "fn a() {}\n<<<<<<< HEAD\nlet x = 1;\n=======\nlet x = 2;\n>>>>>>> feature\nfn b() {}\n<<<<<<< HEAD\none\n||||||| base\nzero\n=======\ntwo\n>>>>>>> feature\n";
+
+    #[test]
+    fn conflicts_are_split_from_the_agreed_text() -> Result<(), String> {
+        let segments = parse(FILE).ok_or("no conflicts")?;
+        assert_eq!(segments.len(), 4);
+        let Segment::Conflict(first) = &segments[1] else {
+            return Err("second segment is not a conflict".into());
+        };
+        assert_eq!(first.ours, "let x = 1;\n");
+        assert_eq!(first.theirs, "let x = 2;\n");
+        assert_eq!(
+            (first.ours_label.as_str(), first.theirs_label.as_str()),
+            ("HEAD", "feature")
+        );
+        let Segment::Conflict(second) = &segments[3] else {
+            return Err("last segment is not a conflict".into());
+        };
+        assert_eq!(second.base.as_deref(), Some("zero\n"));
+        assert!(parse("fn a() {}\n").is_none());
+        assert!(parse("<<<<<<< HEAD\nx\n").is_none(), "unfinished");
+        // A line of equals signs inside code is not a marker outside a conflict.
+        assert!(parse("=======\n").is_none());
+        Ok(())
+    }
+
+    #[test]
+    fn choices_make_the_file_without_markers() -> Result<(), String> {
+        let segments = parse(FILE).ok_or("no conflicts")?;
+        assert_eq!(resolve(&segments, &[Some(Choice::Ours), None]), None);
+        let text = resolve(
+            &segments,
+            &[Some(Choice::Theirs), Some(Choice::OursThenTheirs)],
+        )
+        .ok_or("undecided")?;
+        assert_eq!(text, "fn a() {}\nlet x = 2;\nfn b() {}\none\ntwo\n");
+        Ok(())
+    }
+
+    #[test]
+    fn a_real_merge_conflict_is_resolved_and_staged() -> Result<(), String> {
+        let dir = crate::worktree::tests::repository().map_err(|e| e.to_string())?;
+        let root = dir.path();
+        let git = |args: &[&str]| -> Result<(), String> {
+            let status = std::process::Command::new("git")
+                .args(args)
+                .current_dir(root)
+                .output()
+                .map_err(|e| e.to_string())?
+                .status;
+            if status.success() || args[0] == "merge" {
+                Ok(())
+            } else {
+                Err(format!("git {args:?}"))
+            }
+        };
+        git(&["checkout", "-q", "-b", "feature"])?;
+        std::fs::write(root.join("README.md"), "feature\n").map_err(|e| e.to_string())?;
+        git(&["commit", "-qam", "feature"])?;
+        git(&["checkout", "-q", "main"])?;
+        std::fs::write(root.join("README.md"), "main\n").map_err(|e| e.to_string())?;
+        git(&["commit", "-qam", "main"])?;
+        git(&["merge", "-q", "feature"])?;
+        let ctx = Context::default();
+        let mut app = App::new(&ctx, None);
+        app.recent_path = None;
+        app.open_project(root, &ctx);
+        app.open_conflict(Path::new("README.md"));
+        let view = app.conflict.as_mut().ok_or("no conflict view")?;
+        view.choices[0] = Some(Choice::TheirsThenOurs);
+        app.save_conflict();
+        assert!(app.conflict.is_none(), "{}", app.status);
+        assert_eq!(
+            std::fs::read_to_string(root.join("README.md")).map_err(|e| e.to_string())?,
+            "feature\nmain\n"
+        );
+        let status = git::status(root)?.ok_or("no status")?;
+        // Kern's own .kern folder is new in this repository; the README is done.
+        assert!(
+            status
+                .work
+                .iter()
+                .all(|change| change.path.starts_with(".kern")),
+            "{:?}",
+            status.work
+        );
+        assert_eq!(status.staged.len(), 1);
+        Ok(())
+    }
+}

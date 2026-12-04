@@ -4,6 +4,7 @@ mod agent;
 mod chrome;
 mod code_actions;
 mod commit;
+mod conflicts;
 mod database;
 mod dataflow;
 mod drop;
@@ -401,6 +402,8 @@ struct App {
     inline: inline_agent::Inline,
     /// The project's tests and their last results.
     tests: testing::Explorer,
+    /// The conflicted file being resolved.
+    conflict: Option<conflicts::View>,
     agent_job: Option<Job>,
     task: usize,
     environment: String,
@@ -521,6 +524,7 @@ impl App {
             pending_save: None,
             inline: inline_agent::Inline::default(),
             tests: testing::Explorer::default(),
+            conflict: None,
             agent_job: None,
             task: 0,
             environment: String::new(),
@@ -1629,6 +1633,7 @@ impl eframe::App for App {
         self.discard_window(ctx);
         self.guard_window(ctx);
         self.hunks_window(ctx);
+        self.conflict_window(ctx);
         self.agent_windows(ctx);
         self.permission_window(ctx);
         self.inline_window(ctx);

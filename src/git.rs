@@ -885,6 +885,9 @@ impl App {
         match click {
             Some(ChangeClick::Action(clicked)) => action = Some(clicked),
             Some(ChangeClick::Discard(change)) => self.git.confirm = Some(change),
+            Some(ChangeClick::Open(change, _)) if change.mark == '!' => {
+                self.open_conflict(&change.path);
+            }
             Some(ChangeClick::Open(change, place)) => self.open_diff(&change, place, ctx),
             None => {}
         }
