@@ -225,7 +225,7 @@ fn allowed(access: Access, always: &[String]) -> String {
     rules.join(",")
 }
 
-fn command(
+pub(crate) fn command(
     engine: Engine,
     access: Access,
     root: &Path,

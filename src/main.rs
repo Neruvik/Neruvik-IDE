@@ -34,6 +34,7 @@ mod search;
 mod shelves;
 mod single;
 mod specs;
+mod tasks;
 mod theme;
 mod tools;
 mod trace;
@@ -41,6 +42,7 @@ mod ui;
 mod usage;
 mod welcome;
 mod workspace;
+mod worktree;
 
 use egui::{
     text::{CCursor, CCursorRange, LayoutJob},
@@ -381,6 +383,8 @@ struct App {
     queue_paused: bool,
     /// The agent's permission question on screen.
     permission: Option<permission::Ask>,
+    /// Tasks working side by side in their own worktrees.
+    tasks: tasks::Board,
     agent_job: Option<Job>,
     task: usize,
     environment: String,
@@ -496,6 +500,7 @@ impl App {
             agent_queue: Vec::new(),
             queue_paused: false,
             permission: None,
+            tasks: tasks::Board::default(),
             agent_job: None,
             task: 0,
             environment: String::new(),
@@ -652,6 +657,11 @@ impl App {
             self.status = "Zapisz lub odrzuć zmiany przed przełączeniem projektu.".into();
             return;
         }
+        if self.tasks.running() > 0 {
+            self.status =
+                "Zadania w tle wciąż pracują: zatrzymaj je przed przełączeniem projektu.".into();
+            return;
+        }
         self.make = None;
         self.http.collection = None;
         self.runtimes.clear();
@@ -678,6 +688,7 @@ impl App {
         self.status.clear();
         let root = project.root().to_path_buf();
         self.usage_today = usage::load_today(&root);
+        self.tasks = tasks::Board::load(&root);
         let plugins = workspace::plugins(&root);
         let runs = runs::configurations(&root, &plugins, &settings);
         let mut opened = Workspace {
@@ -1029,6 +1040,7 @@ impl App {
         }
         self.poll_agent(ctx);
         self.send_queued(ctx);
+        self.poll_tasks(ctx);
     }
 
     /// Take the file index once the background walk of the project finishes.
@@ -1517,7 +1529,8 @@ impl eframe::App for App {
         if self.closing != Closing::Allowed
             && ctx.input(|input| input.viewport().close_requested())
             && (self.tabs.iter().any(Document::dirty)
-                || self.single.as_ref().is_some_and(single::File::dirty))
+                || self.single.as_ref().is_some_and(single::File::dirty)
+                || self.tasks.running() > 0)
         {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
             self.closing = Closing::Asking;

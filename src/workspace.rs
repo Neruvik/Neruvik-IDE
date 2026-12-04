@@ -25,6 +25,8 @@ pub struct Settings {
     pub agent_budget: f64,
     /// Permission rules the person allowed for good, such as `Bash(git commit:*)`.
     pub agent_allow: Vec<String>,
+    /// Background tasks working at once; 0 means the default.
+    pub tasks_parallel: usize,
 }
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]

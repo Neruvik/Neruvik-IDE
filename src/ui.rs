@@ -7,10 +7,12 @@ pub(crate) mod editor;
 mod rail;
 mod sidebar;
 pub(crate) mod statusbar;
+mod tasks_panel;
 mod titlebar;
 
 use super::{
-    pal, preferences, App, Closing, Context, Dock, Frame, Key, Operation, Stroke, Workspace,
+    pal, preferences, App, Closing, Context, Dock, Frame, Key, Operation, RichText, Stroke,
+    Workspace,
 };
 
 use editor::editor_id;
@@ -95,21 +97,51 @@ impl App {
                 });
             self.scratch.open &= visible;
         }
-        if self.closing == Closing::Asking {
-            egui::Window::new("Niezapisane zmiany")
-                .collapsible(false)
-                .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
-                .show(ctx, |ui| {
+        self.closing_window(ctx);
+    }
+
+    /// Asks before closing when files are unsaved or background tasks are working.
+    fn closing_window(&mut self, ctx: &Context) {
+        if self.closing != Closing::Asking {
+            return;
+        }
+        let unsaved = self.tabs.iter().any(crate::Document::dirty);
+        let running = self.tasks.running();
+        let title = if running > 0 {
+            "Zadania w tle pracują"
+        } else {
+            "Niezapisane zmiany"
+        };
+        egui::Window::new(title)
+            .collapsible(false)
+            .resizable(false)
+            .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+            .show(ctx, |ui| {
+                if unsaved {
                     ui.label("Otwarte pliki zawierają niezapisane zmiany.");
-                    if ui.button("Wróć do edytora").clicked() {
+                }
+                if running > 0 {
+                    ui.label(format!(
+                        "Agenci w tle wciąż pracują ({running}). Zamknięcie Kerna przerwie ich pracę; \
+                         to, co zdążyli zrobić, zostanie w .kern/worktrees i wróci po ponownym otwarciu projektu."
+                    ));
+                }
+                ui.add_space(6.0);
+                ui.horizontal(|ui| {
+                    if ui.button("Wróć do Kerna").clicked() {
                         self.closing = Closing::No;
                     }
-                    if ui.button("Zamknij bez zapisu").clicked() {
+                    let label = match (unsaved, running > 0) {
+                        (true, true) => "Zamknij bez zapisu i przerwij zadania",
+                        (false, true) => "Zamknij i przerwij zadania",
+                        _ => "Zamknij bez zapisu",
+                    };
+                    if ui.button(RichText::new(label).color(pal().error)).clicked() {
                         self.closing = Closing::Allowed;
                         ctx.send_viewport_cmd(egui::ViewportCommand::Close);
                     }
                 });
-        }
+            });
     }
 
     pub(super) fn shortcuts(&mut self, ctx: &Context) {

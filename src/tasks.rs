@@ -1,0 +1,919 @@
+//! Tasks in the background: several agents at once, each in its own git worktree
+//! (`.kern/worktrees`). A task goes from the queue to work, then waits for the person's
+//! review, and only then is merged into the project's branch or proposed as a pull
+//! request. Tasks run while Kern is open; the list survives a restart in
+//! `.kern/tasks.json`, with the interrupted ones stopped.
+
+use crate::{
+    agent::{self, Access, Engine},
+    execution::{self, AgentTurn},
+    git, guard, images, map, permission, specs, tools, usage,
+    workspace::{self, Job},
+    worktree::{self, Place},
+    App, Context,
+};
+use serde::{Deserialize, Serialize};
+use std::{
+    path::{Path, PathBuf},
+    sync::mpsc::{self, Receiver, TryRecvError},
+};
+
+/// Tasks working at once unless the project says otherwise, and the most it may say.
+pub const DEFAULT_PARALLEL: usize = 3;
+pub const MAX_PARALLEL: usize = 6;
+const FILE: &str = ".kern/tasks.json";
+/// Git keeps commit subjects short; the title is cut to this many characters.
+const SUBJECT: usize = 160;
+
+const WORKTREE_NOTE: &str = "Pracujesz w osobnej kopii repozytorium (git worktree), równolegle z innymi zadaniami. \
+Nie przełączaj gałęzi. Kern sam zapisze commit, a po przeglądzie scali zmiany albo otworzy pull request.";
+
+/// Where the task's work goes once the person has reviewed it.
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq)]
+pub enum Outcome {
+    /// Straight into the project's branch, fast-forward.
+    #[default]
+    Merge,
+    /// A pushed branch and a pull request (merge request on GitLab).
+    PullRequest,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
+pub enum State {
+    /// Waiting for a free place.
+    #[default]
+    Queued,
+    /// Git is making the task's checkout.
+    Preparing,
+    /// The agent works in the checkout.
+    Working,
+    /// Kern records the work as a commit on the task's branch.
+    Committing,
+    /// The work is on its branch and waits for the person.
+    Review,
+    /// Merging, or pushing and opening the pull request.
+    Delivering,
+    /// Taking the checkout and the branch away.
+    Discarding,
+    Merged,
+    /// The pull request's address.
+    Proposed(String),
+    Failed(String),
+    /// Stopped by the person, or by Kern closing; the checkout keeps what was done.
+    Stopped,
+}
+
+impl State {
+    /// Kern is doing something for the task right now.
+    pub fn running(&self) -> bool {
+        matches!(
+            self,
+            Self::Preparing
+                | Self::Working
+                | Self::Committing
+                | Self::Delivering
+                | Self::Discarding
+        )
+    }
+
+    /// Takes one of the places limited by the parallel setting.
+    fn busy(&self) -> bool {
+        matches!(self, Self::Preparing | Self::Working | Self::Committing)
+    }
+
+    pub fn finished(&self) -> bool {
+        matches!(self, Self::Merged | Self::Proposed(_))
+    }
+}
+
+/// Work Kern does for a task on a thread of its own.
+enum Step {
+    Prepared(Result<Place, String>),
+    /// Whether there is anything to review, and what the guard found in it.
+    Committed(Result<(bool, Vec<guard::Finding>), String>),
+    Delivered(Result<State, String>),
+    Discarded(Result<(), String>),
+}
+
+#[derive(Default, Deserialize, Serialize)]
+pub struct Task {
+    pub id: u64,
+    pub title: String,
+    /// What the agent is asked to do, in full.
+    request: String,
+    /// The spec task it came from; marked done once the work is delivered.
+    pub source: Option<specs::TaskRef>,
+    pub outcome: Outcome,
+    pub place: Option<Place>,
+    pub state: State,
+    /// The CLI session, so a follow-up continues it.
+    thread: Option<String>,
+    /// The agent's last answer.
+    pub answer: String,
+    pub cost: f64,
+    /// What went wrong last, shown on the card while the task stays where it was.
+    pub error: Option<String>,
+    #[serde(skip)]
+    pub turn: Option<AgentTurn>,
+    #[serde(skip)]
+    job: Option<Job>,
+    #[serde(skip)]
+    pub ask: Option<permission::Ask>,
+    #[serde(skip)]
+    step: Option<Receiver<Step>>,
+    /// The person opened the changes since the last run: delivering is allowed.
+    #[serde(skip)]
+    pub reviewed: bool,
+    #[serde(skip)]
+    pub findings: Vec<guard::Finding>,
+    /// The follow-up being typed on the card.
+    #[serde(skip)]
+    pub follow_up: String,
+    #[serde(skip)]
+    stopping: bool,
+    /// Work left in the checkout by an earlier run of Kern is committed once.
+    #[serde(skip)]
+    settled: bool,
+}
+
+impl Task {
+    /// The last thing the agent did, for the card.
+    pub fn last_step(&self) -> Option<&str> {
+        self.turn.as_ref()?.steps.last().map(String::as_str)
+    }
+}
+
+/// The background tasks of the open project.
+#[derive(Default)]
+pub struct Board {
+    pub tasks: Vec<Task>,
+    next: u64,
+    /// The list being pasted in the panel.
+    pub paste: String,
+    /// Where new tasks' work goes.
+    pub outcome: Outcome,
+    /// Why queued tasks do not start, such as the daily budget.
+    pub notice: Option<String>,
+    /// The project's path in its repository, once asked.
+    prefix: Option<String>,
+    dirty: bool,
+}
+
+impl Board {
+    /// Tasks Kern is working on, which closing Kern would interrupt.
+    pub fn running(&self) -> usize {
+        self.tasks
+            .iter()
+            .filter(|task| task.state.running())
+            .count()
+    }
+
+    fn busy(&self) -> usize {
+        self.tasks.iter().filter(|task| task.state.busy()).count()
+    }
+
+    pub fn add(&mut self, title: &str, request: String, source: Option<specs::TaskRef>) {
+        self.next += 1;
+        self.tasks.push(Task {
+            id: self.next,
+            title: title.trim().to_owned(),
+            request,
+            source,
+            outcome: self.outcome,
+            ..Task::default()
+        });
+        self.dirty = true;
+    }
+
+    /// Whether a spec task is already on the board and not finished or failed.
+    pub fn has(&self, source: &specs::TaskRef) -> bool {
+        self.tasks.iter().any(|task| {
+            task.source
+                .as_ref()
+                .is_some_and(|item| item.spec == source.spec && item.text == source.text)
+                && !matches!(task.state, State::Failed(_))
+        })
+    }
+
+    pub fn find(&self, id: u64) -> Option<&Task> {
+        self.tasks.iter().find(|task| task.id == id)
+    }
+
+    fn find_mut(&mut self, id: u64) -> Option<&mut Task> {
+        self.tasks.iter_mut().find(|task| task.id == id)
+    }
+
+    /// The board kept in the project; tasks that were running are stopped now.
+    pub fn load(root: &Path) -> Self {
+        let mut tasks: Vec<Task> = workspace::read_json(&root.join(FILE)).unwrap_or_default();
+        for task in &mut tasks {
+            if task.state.running() {
+                task.state = State::Stopped;
+            }
+            if task
+                .place
+                .as_ref()
+                .is_some_and(|place| !place.top(root).exists())
+            {
+                task.place = None;
+            }
+        }
+        Self {
+            next: tasks.iter().map(|task| task.id).max().unwrap_or(0),
+            tasks,
+            ..Self::default()
+        }
+    }
+
+    fn save(&mut self, root: &Path) -> Result<(), String> {
+        self.dirty = false;
+        workspace::write_json(&root.join(FILE), &self.tasks).map_err(|error| error.to_string())
+    }
+}
+
+/// The lines of a pasted list as tasks: bullets, check boxes and numbers go.
+pub fn parse_list(text: &str) -> Vec<String> {
+    text.lines()
+        .map(|line| {
+            let line = line.trim();
+            let line = line
+                .strip_prefix("- ")
+                .or_else(|| line.strip_prefix("* "))
+                .or_else(|| line.strip_prefix("• "))
+                .unwrap_or(line)
+                .trim_start();
+            let line = ["[ ] ", "[x] ", "[X] "]
+                .iter()
+                .find_map(|mark| line.strip_prefix(mark))
+                .unwrap_or(line);
+            let digits = line.chars().take_while(char::is_ascii_digit).count();
+            match line[digits..]
+                .strip_prefix(". ")
+                .or_else(|| line[digits..].strip_prefix(") "))
+            {
+                Some(rest) if digits > 0 => rest.trim().to_owned(),
+                _ => line.to_owned(),
+            }
+        })
+        .filter(|line| !line.is_empty())
+        .collect()
+}
+
+/// The request for one line of a pasted list.
+pub fn request(task: &str) -> String {
+    agent::execute_prompt(&format!("{task}\n\n{WORKTREE_NOTE}"))
+}
+
+/// The request for a task from a spec, with the spec for context.
+pub fn spec_request(spec: &str, task: &str) -> String {
+    agent::execute_prompt(&format!(
+        "Wykonaj w projekcie jedno zadanie ze specyfikacji: {task}\n\n\
+Zmieniaj tylko to, czego wymaga to zadanie, i nie zaczynaj kolejnych.\n\n{WORKTREE_NOTE}\n\n\
+Specyfikacja (odhaczone zadania są już zrobione):\n{spec}"
+    ))
+}
+
+fn subject(title: &str) -> String {
+    let line = title.lines().next().unwrap_or_default().trim();
+    line.chars().take(SUBJECT).collect()
+}
+
+fn background(ctx: &Context, work: impl FnOnce() -> Step + Send + 'static) -> Receiver<Step> {
+    let (sender, receiver) = mpsc::channel();
+    let ctx = ctx.clone();
+    std::thread::spawn(move || {
+        let _ = sender.send(work());
+        ctx.request_repaint();
+    });
+    receiver
+}
+
+/// Record the work as the branch's commit, and scan it, on a thread.
+fn commit_step(task: &mut Task, root: &Path, ctx: &Context) {
+    let Some(place) = task.place.clone() else {
+        task.state = State::Failed("Zadanie nie ma swojej kopii repozytorium.".into());
+        return;
+    };
+    let root = root.to_path_buf();
+    let message = subject(&task.title);
+    task.state = State::Committing;
+    task.step = Some(background(ctx, move || {
+        Step::Committed(
+            worktree::commit(&place.top(&root), &place.target, &message).and_then(|changed| {
+                let findings = if changed {
+                    guard::scan(&worktree::patch(&root, &place)?)
+                } else {
+                    Vec::new()
+                };
+                Ok((changed, findings))
+            }),
+        )
+    }));
+}
+
+/// What a frame's look at a task brought.
+#[derive(Default)]
+struct Polled {
+    /// The agent's run ended with this usage.
+    usage: Option<usage::Usage>,
+    /// The checkout is ready: the agent can start.
+    launch: bool,
+    /// The work landed: the project's files changed, and the spec task is done.
+    delivered: bool,
+    source: Option<specs::TaskRef>,
+    remove: bool,
+}
+
+fn poll_agent(task: &mut Task, root: &Path, dir: &Path, ctx: &Context, polled: &mut Polled) {
+    let Some(turn) = &mut task.turn else {
+        return;
+    };
+    let mut chunk = String::new();
+    let result = execution::poll_job(&mut task.job, &mut chunk);
+    agent::feed(turn, dir, &chunk);
+    if turn.answered {
+        if let Some(job) = &mut task.job {
+            job.close_input();
+        }
+    }
+    if task.ask.is_none() && !turn.asks.is_empty() {
+        let mut ask = turn.asks.remove(0);
+        ask.inspect(dir);
+        task.ask = Some(ask);
+    }
+    let Some(result) = result else {
+        return;
+    };
+    agent::finish_feed(turn, dir);
+    task.ask = None;
+    task.answer.clone_from(&turn.answer);
+    if turn.thread.is_some() {
+        task.thread.clone_from(&turn.thread);
+    }
+    if let Some(run) = turn.usage {
+        task.cost += run.cost;
+        polled.usage = Some(run);
+    }
+    if !result.ends_with(": 0") && !task.stopping {
+        task.error = Some(format!("Agent zakończył pracę z błędem ({result})."));
+    }
+    turn.result = Some(result);
+    commit_step(task, root, ctx);
+}
+
+fn poll_step(task: &mut Task, polled: &mut Polled) {
+    let Some(step) = &task.step else {
+        return;
+    };
+    let step = match step.try_recv() {
+        Ok(step) => step,
+        Err(TryRecvError::Empty) => return,
+        Err(TryRecvError::Disconnected) => {
+            task.step = None;
+            task.state = State::Failed("Praca w tle przerwała się bez wyniku.".into());
+            return;
+        }
+    };
+    task.step = None;
+    match step {
+        Step::Prepared(Ok(place)) => {
+            task.place = Some(place);
+            polled.launch = true;
+        }
+        Step::Prepared(Err(error)) => task.state = State::Failed(error),
+        Step::Committed(Ok((changed, findings))) => {
+            task.findings = findings;
+            task.settled = true;
+            task.state = if changed {
+                if task.stopping {
+                    task.error =
+                        Some("Zatrzymano: to, co agent zdążył zrobić, czeka na przegląd.".into());
+                }
+                State::Review
+            } else if task.stopping {
+                State::Stopped
+            } else {
+                State::Failed(task.error.take().unwrap_or_else(|| {
+                    "Agent nie zmienił żadnego pliku. Zobacz jego odpowiedź.".into()
+                }))
+            };
+            task.stopping = false;
+        }
+        Step::Committed(Err(error)) => {
+            task.stopping = false;
+            task.settled = true;
+            task.state = State::Failed(format!("Commit zadania: {error}"));
+        }
+        Step::Delivered(Ok(state)) => {
+            task.place = None;
+            task.state = state;
+            task.error = None;
+            polled.delivered = true;
+            polled.source.clone_from(&task.source);
+        }
+        Step::Delivered(Err(error)) => {
+            task.state = State::Review;
+            task.error = Some(error);
+        }
+        Step::Discarded(Ok(())) => polled.remove = true,
+        Step::Discarded(Err(error)) => {
+            task.state = State::Stopped;
+            task.error = Some(format!("Usuwanie kopii: {error}"));
+        }
+    }
+}
+
+/// What the person did on a task's card.
+#[derive(Clone, Copy)]
+pub enum Action {
+    Stop,
+    /// Off the list: a task that has no checkout.
+    Remove,
+    /// Open the changes in the diff view.
+    Review,
+    /// Merge or open the pull request, as the task's outcome says.
+    Deliver,
+    /// Take the checkout and the branch away with the work in them.
+    Discard,
+    /// Ask the agent for more in the same checkout and session.
+    FollowUp,
+    /// Back in the queue, from the start.
+    Retry,
+    Outcome(Outcome),
+    Answer(permission::Answer),
+}
+
+impl App {
+    fn tasks_limit(&self) -> usize {
+        match self
+            .workspace
+            .as_ref()
+            .map_or(0, |workspace| workspace.settings.tasks_parallel)
+        {
+            0 => DEFAULT_PARALLEL,
+            limit => limit.min(MAX_PARALLEL),
+        }
+    }
+
+    /// Follow every task, then start queued ones while there is room.
+    pub(super) fn poll_tasks(&mut self, ctx: &Context) {
+        let Some(root) = self.workspace.as_ref().map(|w| w.root().to_path_buf()) else {
+            return;
+        };
+        let prefix = self.tasks.prefix.clone().unwrap_or_default();
+        let mut index = 0;
+        while index < self.tasks.tasks.len() {
+            let mut polled = Polled::default();
+            let task = &mut self.tasks.tasks[index];
+            let before = task.state.clone();
+            if let Some(place) = &task.place {
+                let dir = place.top(&root).join(&prefix);
+                poll_agent(task, &root, &dir, ctx, &mut polled);
+            }
+            if task.state == State::Stopped && task.place.is_some() && !task.settled {
+                task.stopping = true;
+                commit_step(task, &root, ctx);
+            }
+            poll_step(task, &mut polled);
+            if task.state != before {
+                self.tasks.dirty = true;
+            }
+            let id = task.id;
+            self.after_poll(id, &polled, &root, ctx);
+            if self.tasks.find(id).is_some() {
+                index += 1;
+            }
+        }
+        self.start_queued(&root, ctx);
+        if self.tasks.dirty {
+            if let Err(error) = self.tasks.save(&root) {
+                self.status = format!("Zapis zadań: {error}");
+            }
+        }
+    }
+
+    fn after_poll(&mut self, id: u64, polled: &Polled, root: &Path, ctx: &Context) {
+        if let Some(run) = polled.usage {
+            match usage::record(root, &run) {
+                Ok(total) => self.usage_today = total,
+                Err(error) => self.status = format!("Zapis zużycia agenta: {error}"),
+            }
+        }
+        if polled.launch {
+            self.launch_task(id, None, ctx);
+        }
+        if polled.delivered {
+            if let Some(source) = &polled.source {
+                self.mark_spec_task(source, true);
+            }
+            // The project's branch moved: open files, the tree and git catch up.
+            let open: Vec<PathBuf> = self.tabs.iter().map(|tab| tab.relative.clone()).collect();
+            self.git.reload.extend(open);
+            self.git.wanted = true;
+            if let Some(workspace) = &mut self.workspace {
+                workspace.refresh(ctx);
+            }
+        }
+        if polled.remove {
+            self.tasks.tasks.retain(|task| task.id != id);
+            self.tasks.dirty = true;
+        }
+    }
+
+    fn start_queued(&mut self, root: &Path, ctx: &Context) {
+        while self.tasks.busy() < self.tasks_limit() {
+            let Some(index) = self
+                .tasks
+                .tasks
+                .iter()
+                .position(|task| task.state == State::Queued)
+            else {
+                self.tasks.notice = None;
+                return;
+            };
+            let budget = self
+                .workspace
+                .as_ref()
+                .map_or(0.0, |workspace| workspace.settings.agent_budget);
+            if let Some(message) = usage::over_budget(&self.usage_today, budget) {
+                self.tasks.notice = Some(message);
+                return;
+            }
+            if self.tasks.prefix.is_none() {
+                match worktree::prefix(root) {
+                    Ok(prefix) => self.tasks.prefix = Some(prefix),
+                    Err(error) => {
+                        self.tasks.notice = Some(format!(
+                            "Zadania w tle potrzebują repozytorium git: {error}"
+                        ));
+                        return;
+                    }
+                }
+            }
+            let task = &mut self.tasks.tasks[index];
+            let title = task.title.clone();
+            let base = root.to_path_buf();
+            task.state = State::Preparing;
+            task.error = None;
+            task.step = Some(background(ctx, move || {
+                let slug = worktree::slug(&title, |name| worktree::taken(&base, name));
+                Step::Prepared(worktree::create(&base, &slug))
+            }));
+            self.tasks.dirty = true;
+        }
+    }
+
+    /// Start the agent in the task's checkout: the task's request, or a follow-up in the
+    /// same session.
+    fn launch_task(&mut self, id: u64, follow_up: Option<String>, ctx: &Context) {
+        let Some(workspace) = &self.workspace else {
+            return;
+        };
+        let root = workspace.root().to_path_buf();
+        let engine = agent::choose(&workspace.settings.agent);
+        let allow = workspace.settings.agent_allow.clone();
+        let map = self
+            .views
+            .map
+            .as_ref()
+            .filter(|map| !map.modules.is_empty())
+            .map(|map| map::agent_context(map, self.views.map_behind));
+        let prefix = self.tasks.prefix.clone().unwrap_or_default();
+        let Some(task) = self.tasks.find_mut(id) else {
+            return;
+        };
+        let engine = match engine {
+            Ok(engine) => engine,
+            Err(error) => {
+                task.state = State::Failed(error);
+                return;
+            }
+        };
+        let Some(dir) = task
+            .place
+            .as_ref()
+            .map(|place| place.top(&root).join(&prefix))
+        else {
+            return;
+        };
+        let resume = follow_up.as_ref().and(task.thread.clone());
+        let (label, request) = match follow_up {
+            Some(text) => (
+                text.clone(),
+                agent::execute_prompt(&format!(
+                    "Poprawka do zadania „{}”: {text}\n\n{WORKTREE_NOTE}",
+                    task.title
+                )),
+            ),
+            None => (task.title.clone(), task.request.clone()),
+        };
+        let request = match (&map, resume.is_none()) {
+            (Some(map), true) => format!("{map}\n\n---\n\n{request}"),
+            _ => request,
+        };
+        let command = agent::command(engine, Access::Execute, &dir, resume.as_deref(), &allow);
+        task.turn = Some(AgentTurn::new(
+            label,
+            agent::Purpose::Execute,
+            engine.name(),
+            Access::Execute,
+        ));
+        task.job = Some(match engine {
+            Engine::Claude => {
+                workspace::converse(command, images::user_message(&request, &[]), ctx)
+            }
+            Engine::Codex => workspace::ask(command, request, ctx),
+        });
+        task.state = State::Working;
+        task.reviewed = false;
+        task.error = None;
+        self.tasks.dirty = true;
+    }
+
+    /// Put the tasks on the board; they start as places free up.
+    pub(super) fn queue_tasks(&mut self, tasks: Vec<(String, String, Option<specs::TaskRef>)>) {
+        let mut added = 0;
+        for (title, request, source) in tasks {
+            if source.as_ref().is_some_and(|source| self.tasks.has(source)) {
+                continue;
+            }
+            self.tasks.add(&title, request, source);
+            added += 1;
+        }
+        self.status = format!("Zadania w tle: dodano {added}");
+    }
+
+    pub(super) fn task_action(&mut self, id: u64, action: Action, ctx: &Context) {
+        let Some(root) = self.workspace.as_ref().map(|w| w.root().to_path_buf()) else {
+            return;
+        };
+        self.tasks.dirty = true;
+        match action {
+            Action::Review => self.review_task(id, &root),
+            Action::FollowUp => {
+                let Some(task) = self.tasks.find_mut(id) else {
+                    return;
+                };
+                let text = std::mem::take(&mut task.follow_up);
+                if !text.trim().is_empty() {
+                    self.launch_task(id, Some(text), ctx);
+                }
+            }
+            Action::Answer(answer) => self.answer_task(id, answer),
+            Action::Remove => self
+                .tasks
+                .tasks
+                .retain(|task| task.id != id || task.place.is_some() || task.state.running()),
+            action => {
+                let Some(task) = self.tasks.find_mut(id) else {
+                    return;
+                };
+                if let Some(message) = change_task(task, action, &root, ctx) {
+                    self.status = message;
+                }
+            }
+        }
+    }
+
+    fn review_task(&mut self, id: u64, root: &Path) {
+        let Some(task) = self.tasks.find_mut(id) else {
+            return;
+        };
+        let Some(place) = &task.place else {
+            return;
+        };
+        match worktree::patch(root, place) {
+            Ok(patch) => {
+                task.reviewed = true;
+                let title = format!("Zadanie: {}", task.title);
+                self.git.diff = Some(git::patch_diff(&title, &patch));
+                self.show_tool(tools::Tool::Diff);
+            }
+            Err(error) => task.error = Some(error),
+        }
+    }
+
+    fn answer_task(&mut self, id: u64, answer: permission::Answer) {
+        let Some(task) = self.tasks.find_mut(id) else {
+            return;
+        };
+        let Some(ask) = task.ask.take() else {
+            return;
+        };
+        let sent = task
+            .job
+            .as_ref()
+            .is_some_and(|job| job.send(ask.reply(answer)));
+        if !sent {
+            task.error = Some("Agent już nie czeka na odpowiedź.".into());
+        }
+        if answer == permission::Answer::Always {
+            self.remember_rules(&ask.rules);
+        }
+    }
+}
+
+/// The card actions that change only the task; a message for the status bar.
+fn change_task(task: &mut Task, action: Action, root: &Path, ctx: &Context) -> Option<String> {
+    match action {
+        Action::Stop if task.state == State::Working => {
+            // Dropping the job stops the agent; what it did so far is kept as a commit.
+            task.job = None;
+            task.ask = None;
+            task.stopping = true;
+            commit_step(task, root, ctx);
+        }
+        Action::Stop if task.state == State::Queued => task.state = State::Stopped,
+        Action::Retry if task.place.is_none() && !task.state.running() => {
+            task.state = State::Queued;
+            task.error = None;
+        }
+        Action::Outcome(outcome) if !task.state.running() => task.outcome = outcome,
+        Action::Deliver if task.state == State::Review => {
+            if !task.reviewed {
+                return Some("Najpierw przejrzyj zmiany zadania.".into());
+            }
+            let place = task.place.clone()?;
+            let root = root.to_path_buf();
+            let title = subject(&task.title);
+            let outcome = task.outcome;
+            task.state = State::Delivering;
+            task.error = None;
+            task.step = Some(background(ctx, move || {
+                Step::Delivered(deliver(&root, &place, outcome, &title))
+            }));
+        }
+        Action::Discard if !task.state.running() => {
+            let place = task.place.clone()?;
+            let root = root.to_path_buf();
+            task.state = State::Discarding;
+            task.step = Some(background(ctx, move || {
+                Step::Discarded(worktree::remove(&root, &place, false))
+            }));
+        }
+        _ => {}
+    }
+    None
+}
+
+fn deliver(root: &Path, place: &Place, outcome: Outcome, title: &str) -> Result<State, String> {
+    match outcome {
+        Outcome::Merge => {
+            worktree::merge(root, place)?;
+            worktree::remove(root, place, false)?;
+            Ok(State::Merged)
+        }
+        Outcome::PullRequest => {
+            let address = worktree::propose(root, place, title)?;
+            // The branch stays for the pull request; the checkout is no longer needed.
+            worktree::remove(root, place, true)?;
+            Ok(State::Proposed(address))
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pasted_lists_lose_their_bullets_and_numbers() {
+        let list = "- Dodaj model\n* Popraw sumę\n\n1. Testy rabatu\n2) Dokumentacja\n- [ ] Z pola\n2024 rok w tytule\n";
+        assert_eq!(
+            parse_list(list),
+            [
+                "Dodaj model",
+                "Popraw sumę",
+                "Testy rabatu",
+                "Dokumentacja",
+                "Z pola",
+                "2024 rok w tytule"
+            ]
+        );
+    }
+
+    #[test]
+    fn the_board_keeps_tasks_and_stops_the_running_ones() -> Result<(), String> {
+        let dir = tempfile::tempdir().map_err(|error| error.to_string())?;
+        std::fs::create_dir(dir.path().join(".kern")).map_err(|error| error.to_string())?;
+        let mut board = Board::default();
+        board.add("Pierwsze", request("Pierwsze"), None);
+        board.outcome = Outcome::PullRequest;
+        board.add("Drugie", request("Drugie"), None);
+        board.tasks[0].state = State::Working;
+        board.save(dir.path())?;
+        let loaded = Board::load(dir.path());
+        assert_eq!(loaded.tasks.len(), 2);
+        assert_eq!(loaded.tasks[0].state, State::Stopped);
+        assert_eq!(loaded.tasks[1].outcome, Outcome::PullRequest);
+        assert_eq!(loaded.next, 2);
+        Ok(())
+    }
+
+    #[test]
+    fn subjects_are_one_short_line() {
+        assert_eq!(subject("Tytuł\ndruga linia"), "Tytuł");
+        assert_eq!(subject(&"a".repeat(300)).len(), SUBJECT);
+    }
+}
+
+#[cfg(test)]
+mod live {
+    use super::*;
+    use std::time::{Duration, Instant};
+
+    fn wait(app: &mut App, ctx: &Context, done: impl Fn(&Board) -> bool) -> usize {
+        let deadline = Instant::now() + Duration::from_secs(400);
+        let mut most = 0;
+        while !done(&app.tasks) && Instant::now() < deadline {
+            app.poll_tasks(ctx);
+            most = most.max(app.tasks.busy());
+            let asking: Vec<u64> = app
+                .tasks
+                .tasks
+                .iter()
+                .filter(|task| task.ask.is_some())
+                .map(|task| task.id)
+                .collect();
+            for id in asking {
+                app.task_action(id, Action::Answer(permission::Answer::Allow), ctx);
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        most
+    }
+
+    #[test]
+    #[ignore = "uruchamia zainstalowanego agenta claude"]
+    fn two_tasks_work_side_by_side_and_merge_after_review() -> Result<(), String> {
+        let dir = worktree::tests::repository().map_err(|error| error.to_string())?;
+        let root = dir.path();
+        let ctx = Context::default();
+        let mut app = App::new(&ctx, None);
+        app.recent_path = None;
+        app.open_project(root, &ctx);
+        app.queue_tasks(
+            [("a.txt", "A"), ("b.txt", "B")]
+                .into_iter()
+                .map(|(file, text)| {
+                    let title = format!("Utwórz plik {file} z jedną linią: {text}");
+                    let request = request(&title);
+                    (title, request, None)
+                })
+                .collect(),
+        );
+        let most = wait(&mut app, &ctx, |board| {
+            board.tasks.iter().all(|task| {
+                !matches!(
+                    task.state,
+                    State::Queued | State::Preparing | State::Working | State::Committing
+                )
+            })
+        });
+        for task in &app.tasks.tasks {
+            println!(
+                "{} {:?} {:?}: {}",
+                task.title, task.state, task.error, task.answer
+            );
+        }
+        assert_eq!(most, 2, "both agents worked at once");
+        assert!(app
+            .tasks
+            .tasks
+            .iter()
+            .all(|task| task.state == State::Review));
+        assert!(!root.join("a.txt").exists(), "nothing lands before review");
+        let ids: Vec<u64> = app.tasks.tasks.iter().map(|task| task.id).collect();
+        for &id in &ids {
+            app.task_action(id, Action::Deliver, &ctx);
+            assert_eq!(
+                app.tasks.find(id).map(|task| task.state.clone()),
+                Some(State::Review)
+            );
+            app.task_action(id, Action::Review, &ctx);
+            app.task_action(id, Action::Deliver, &ctx);
+        }
+        wait(&mut app, &ctx, |board| {
+            board.tasks.iter().all(|task| !task.state.running())
+        });
+        for task in &app.tasks.tasks {
+            assert_eq!(
+                task.state,
+                State::Merged,
+                "{}: {:?}",
+                task.title,
+                task.error
+            );
+        }
+        assert!(root.join("a.txt").exists() && root.join("b.txt").exists());
+        let worktrees = std::fs::read_dir(root.join(worktree::DIR))
+            .map_err(|error| error.to_string())?
+            .count();
+        assert_eq!(worktrees, 0);
+        assert!(Board::load(root)
+            .tasks
+            .iter()
+            .all(|task| task.state == State::Merged));
+        Ok(())
+    }
+}

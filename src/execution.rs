@@ -158,6 +158,34 @@ pub struct AgentTurn {
     pub answered: bool,
 }
 
+impl AgentTurn {
+    /// A turn not yet started, outside any conversation session.
+    pub fn new(
+        prompt: String,
+        purpose: crate::agent::Purpose,
+        engine: &'static str,
+        access: crate::agent::Access,
+    ) -> Self {
+        Self {
+            session: 0,
+            prompt,
+            attachment: None,
+            purpose,
+            engine,
+            access,
+            answer: String::new(),
+            result: None,
+            pending: String::new(),
+            steps: Vec::new(),
+            thread: None,
+            usage: None,
+            images: 0,
+            asks: Vec::new(),
+            answered: false,
+        }
+    }
+}
+
 pub fn poll_job(job: &mut Option<Job>, log: &mut String) -> Option<String> {
     let events = &job.as_ref()?.events;
     for _ in 0..64 {

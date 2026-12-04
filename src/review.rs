@@ -193,11 +193,11 @@ pub fn threads(comments: &[LineComment]) -> Vec<(&LineComment, Vec<&LineComment>
         .collect()
 }
 
-fn gh(root: &Path, args: &[String]) -> Result<String, String> {
+pub(crate) fn gh(root: &Path, args: &[String]) -> Result<String, String> {
     cli(root, "gh", args)
 }
 
-fn glab(root: &Path, args: &[String]) -> Result<String, String> {
+pub(crate) fn glab(root: &Path, args: &[String]) -> Result<String, String> {
     cli(root, "glab", args)
 }
 
@@ -245,7 +245,7 @@ pub fn thread_states(text: &str) -> HashMap<u64, (String, bool)> {
         .collect()
 }
 
-fn remote_forge(root: &Path) -> gitlab::Forge {
+pub(crate) fn remote_forge(root: &Path) -> gitlab::Forge {
     workspace::tool("git")
         .args(["remote", "get-url", "origin"])
         .current_dir(root)

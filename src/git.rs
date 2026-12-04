@@ -108,7 +108,7 @@ fn relative(path: &str, prefix: &str) -> Option<PathBuf> {
         .map(PathBuf::from)
 }
 
-fn git(root: &Path) -> Command {
+pub(crate) fn git(root: &Path) -> Command {
     let mut command = workspace::tool("git");
     command
         .current_dir(root)
@@ -118,7 +118,7 @@ fn git(root: &Path) -> Command {
     command
 }
 
-fn run(mut command: Command, accepted: &[i32]) -> Result<Vec<u8>, String> {
+pub(crate) fn run(mut command: Command, accepted: &[i32]) -> Result<Vec<u8>, String> {
     let output = command
         .output()
         .map_err(|error| format!("Nie można uruchomić git: {error}"))?;
@@ -194,6 +194,11 @@ pub fn snapshot_changes(root: &Path, before: &str, after: &str) -> Result<Vec<Ch
         });
     }
     Ok(changes)
+}
+
+/// A patch made elsewhere, such as a task's branch, ready for the diff view.
+pub fn patch_diff(title: &str, patch: &str) -> Diff {
+    Diff::from_lines(None, title, patch.lines())
 }
 
 pub fn snapshot_diff(root: &Path, before: &str, after: &str) -> Result<Diff, String> {
@@ -311,7 +316,7 @@ pub fn status(root: &Path) -> Result<Option<Status>, String> {
     Ok(Some(status))
 }
 
-fn remote(root: &Path, args: &[&str]) -> Result<(), String> {
+pub(crate) fn remote(root: &Path, args: &[&str]) -> Result<(), String> {
     let mut command = git(root);
     command
         .env("GIT_TERMINAL_PROMPT", "0")
@@ -659,7 +664,7 @@ pub struct Panel {
     confirm: Option<Change>,
     /// A commit or push the guard stopped, and why.
     guard: Option<(Action, Vec<guard::Finding>)>,
-    reload: Vec<PathBuf>,
+    pub(crate) reload: Vec<PathBuf>,
 }
 
 impl Panel {

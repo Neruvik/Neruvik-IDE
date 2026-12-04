@@ -2,8 +2,9 @@
 //! allowed up front, such as a command outside the build list, a git commit or a web
 //! page. Kern shows what the agent wants to do and sends back the person's answer.
 
-use crate::{git, guard, pal, workspace, App, Context, Frame, RichText};
+use crate::{git, guard, pal, workspace, App, Context, Frame, RichText, Ui};
 use serde_json::{json, Value};
+use std::path::Path;
 
 /// One question from the agent, waiting for an answer.
 #[derive(Clone, Debug)]
@@ -147,11 +148,91 @@ fn reply(id: &str, response: &Value) -> String {
     format!("{line}\n")
 }
 
-/// What the person chose in the dialog.
-enum Answer {
+/// What the person chose for a question.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Answer {
     Allow,
     Always,
     Deny,
+}
+
+impl Ask {
+    /// For a git commit or push, what the guard finds in what it would send out; `root`
+    /// is where the agent works.
+    pub fn inspect(&mut self, root: &Path) {
+        let Some(action) = self.git_action() else {
+            return;
+        };
+        let patch = match action {
+            GitAction::Push => git::outgoing_patch(root),
+            GitAction::Commit { all: true } => git::head_patch(root),
+            GitAction::Commit { all: false } => git::staged_patch(root),
+        };
+        self.findings = patch.map_or_else(|_| Vec::new(), |patch| guard::scan(&patch));
+    }
+
+    /// The line for the agent's input that carries the answer.
+    pub fn reply(&self, answer: Answer) -> String {
+        match answer {
+            Answer::Allow => allow(self, false),
+            Answer::Always => allow(self, true),
+            Answer::Deny => deny(self),
+        }
+    }
+}
+
+/// What the agent wants, the guard's findings, and the answers; the chosen answer.
+pub fn view(ui: &mut Ui, ask: &Ask, subject_height: f32) -> Option<Answer> {
+    let mut answer = None;
+    ui.label(RichText::new(format!("Agent chce {}:", ask.title())).strong());
+    if !ask.description.is_empty() {
+        ui.label(RichText::new(&ask.description).color(pal().muted));
+    }
+    Frame::new()
+        .fill(pal().card)
+        .corner_radius(6.0)
+        .inner_margin(8.0)
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            egui::ScrollArea::vertical()
+                .id_salt(("ask", &ask.id))
+                .max_height(subject_height)
+                .show(ui, |ui| {
+                    ui.add(egui::Label::new(RichText::new(ask.subject()).monospace()).wrap());
+                });
+        });
+    if !ask.findings.is_empty() {
+        ui.add_space(6.0);
+        ui.label(
+            RichText::new("Strażnik znalazł w tym, co wyjdzie z repozytorium:").color(pal().amber),
+        );
+        guard::list(ui, &ask.findings);
+    }
+    ui.add_space(8.0);
+    ui.horizontal_wrapped(|ui| {
+        if ui
+            .add(crate::theme::primary(egui::Button::new("Zezwól")))
+            .clicked()
+        {
+            answer = Some(Answer::Allow);
+        }
+        // A commit or push asks every time: the guard scans only when asked.
+        if !ask.rules.is_empty()
+            && ask.git_action().is_none()
+            && ui
+                .button(format!("Zawsze: {}", ask.rules.join(", ")))
+                .on_hover_text(
+                    "Bez pytania także w kolejnych rozmowach; reguła trafi do .kern/config.json",
+                )
+                .clicked()
+        {
+            answer = Some(Answer::Always);
+        }
+        if ui.button("Odmów").clicked() {
+            answer = Some(Answer::Deny);
+        }
+    });
+    answer
 }
 
 impl App {
@@ -168,20 +249,13 @@ impl App {
             return;
         }
         let mut ask = turn.asks.remove(0);
-        if let (Some(action), Some(workspace)) = (ask.git_action(), &self.workspace) {
-            let root = workspace.root();
-            let patch = match action {
-                GitAction::Push => git::outgoing_patch(root),
-                GitAction::Commit { all: true } => git::head_patch(root),
-                GitAction::Commit { all: false } => git::staged_patch(root),
-            };
-            ask.findings = patch.map_or_else(|_| Vec::new(), |patch| guard::scan(&patch));
+        if let Some(workspace) = &self.workspace {
+            ask.inspect(workspace.root());
         }
         self.permission = Some(ask);
     }
 
-    /// The question in a window: what the agent wants, the guard's findings, and the
-    /// answers.
+    /// The question in a window.
     pub(super) fn permission_window(&mut self, ctx: &Context) {
         let Some(ask) = &self.permission else {
             return;
@@ -192,74 +266,31 @@ impl App {
             .resizable(false)
             .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
             .default_width(520.0)
-            .show(ctx, |ui| {
-                ui.label(RichText::new(format!("Agent chce {}:", ask.title())).strong());
-                if !ask.description.is_empty() {
-                    ui.label(RichText::new(&ask.description).color(pal().muted));
-                }
-                Frame::new()
-                    .fill(pal().card)
-                    .corner_radius(6.0)
-                    .inner_margin(8.0)
-                    .show(ui, |ui| {
-                        ui.set_width(ui.available_width());
-                        egui::ScrollArea::vertical().max_height(220.0).show(ui, |ui| {
-                            ui.add(egui::Label::new(RichText::new(ask.subject()).monospace()).wrap());
-                        });
-                    });
-                if !ask.findings.is_empty() {
-                    ui.add_space(6.0);
-                    ui.label(
-                        RichText::new("Strażnik znalazł w tym, co wyjdzie z repozytorium:")
-                            .color(pal().amber),
-                    );
-                    guard::list(ui, &ask.findings);
-                }
-                ui.add_space(8.0);
-                ui.horizontal_wrapped(|ui| {
-                    if ui.add(crate::theme::primary(egui::Button::new("Zezwól"))).clicked() {
-                        answer = Some(Answer::Allow);
-                    }
-                    // A commit or push asks every time: the guard scans only when asked.
-                    if !ask.rules.is_empty()
-                        && ask.git_action().is_none()
-                        && ui
-                            .button(format!("Zawsze: {}", ask.rules.join(", ")))
-                            .on_hover_text("Bez pytania także w kolejnych rozmowach; reguła trafi do .kern/config.json")
-                            .clicked()
-                    {
-                        answer = Some(Answer::Always);
-                    }
-                    if ui.button("Odmów").clicked() {
-                        answer = Some(Answer::Deny);
-                    }
-                });
-            });
+            .show(ctx, |ui| answer = view(ui, ask, 220.0));
         if let Some(answer) = answer {
-            self.answer_permission(&answer);
+            self.answer_permission(answer);
         }
     }
 
-    fn answer_permission(&mut self, answer: &Answer) {
+    fn answer_permission(&mut self, answer: Answer) {
         let Some(ask) = self.permission.take() else {
             return;
         };
-        let line = match answer {
-            Answer::Allow => allow(&ask, false),
-            Answer::Always => {
-                self.remember_rules(&ask.rules);
-                allow(&ask, true)
-            }
-            Answer::Deny => deny(&ask),
-        };
-        if !self.agent_job.as_ref().is_some_and(|job| job.send(line)) {
+        if answer == Answer::Always {
+            self.remember_rules(&ask.rules);
+        }
+        if !self
+            .agent_job
+            .as_ref()
+            .is_some_and(|job| job.send(ask.reply(answer)))
+        {
             self.status = "Agent już nie czeka na odpowiedź.".into();
         }
         self.next_permission();
     }
 
     /// Keep "always" rules in the project's settings, for the next runs.
-    fn remember_rules(&mut self, rules: &[String]) {
+    pub(crate) fn remember_rules(&mut self, rules: &[String]) {
         let Some(workspace) = &mut self.workspace else {
             return;
         };
@@ -384,7 +415,7 @@ mod live {
             app.poll(&ctx);
             if let Some(ask) = &app.permission {
                 asked.push(ask.subject());
-                app.answer_permission(&Answer::Allow);
+                app.answer_permission(Answer::Allow);
             }
             if app.agent_job.is_none()
                 && app

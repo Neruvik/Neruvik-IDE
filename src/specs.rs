@@ -14,7 +14,7 @@ pub struct Task {
     pub text: String,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Deserialize, serde::Serialize)]
 pub struct TaskRef {
     pub spec: PathBuf,
     pub line: usize,
@@ -279,6 +279,8 @@ impl App {
             ui.label("Otwórz projekt.");
             return;
         }
+        self.background_tasks(ui, ctx);
+        ui.add_space(8.0);
         self.new_spec_form(ui);
         ui.add_space(8.0);
         let Some(spec) = self.spec_list(ui) else {
@@ -307,6 +309,19 @@ impl App {
                     ctx,
                 );
             }
+            let open = list.iter().filter(|task| !task.done).count();
+            if ui
+                .add_enabled(open > 0, egui::Button::new("Wszystkie w tle"))
+                .on_hover_text("Każde niezrobione zadanie dostaje własny worktree i agenta; pracują równolegle")
+                .clicked()
+            {
+                let all = list
+                    .iter()
+                    .filter(|task| !task.done)
+                    .map(|task| background_item(&spec, &text, task))
+                    .collect();
+                self.queue_tasks(all);
+            }
         });
         self.verify_option(ui);
         ui.add_space(6.0);
@@ -333,7 +348,12 @@ impl App {
             .show(ui, |ui| {
                 for task in &list {
                     let working = self.task_busy(&task.text);
-                    if let Some(clicked) = task_row(ui, task, working, idle) {
+                    let background = self.tasks.has(&TaskRef {
+                        spec: spec.clone(),
+                        line: task.line,
+                        text: task.text.clone(),
+                    });
+                    if let Some(clicked) = task_row(ui, task, working || background, idle) {
                         click = Some((task, clicked));
                     }
                     ui.add_space(3.0);
@@ -357,6 +377,10 @@ impl App {
                     agent::Purpose::Task(reference),
                     ctx,
                 );
+            }
+            TaskClick::Background => {
+                let item = background_item(&reference.spec, &text, task);
+                self.queue_tasks(vec![item]);
             }
         }
     }
@@ -462,6 +486,21 @@ impl App {
 enum TaskClick {
     Mark(bool),
     Execute,
+    /// In its own worktree, next to other tasks.
+    Background,
+}
+
+/// A spec task as a background task: its title, request and where it came from.
+fn background_item(spec: &Path, text: &str, task: &Task) -> (String, String, Option<TaskRef>) {
+    (
+        task.text.clone(),
+        crate::tasks::spec_request(text, &task.text),
+        Some(TaskRef {
+            spec: spec.to_path_buf(),
+            line: task.line,
+            text: task.text.clone(),
+        }),
+    )
 }
 
 /// A task with its checkbox, and a run button or a spinner while it is worked on.
@@ -482,6 +521,15 @@ fn task_row(ui: &mut Ui, task: &Task, working: bool, idle: bool) -> Option<TaskC
                     .clicked()
             {
                 click = Some(TaskClick::Execute);
+            }
+            if !working
+                && !task.done
+                && ui
+                    .add(egui::Button::new("⇉").small())
+                    .on_hover_text("Wykonaj w tle: własny worktree i agent, obok innych zadań")
+                    .clicked()
+            {
+                click = Some(TaskClick::Background);
             }
             ui.with_layout(egui::Layout::left_to_right(egui::Align::Min), |ui| {
                 let mut label = RichText::new(&task.text).size(12.5);
