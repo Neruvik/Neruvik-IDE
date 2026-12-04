@@ -143,6 +143,38 @@ pub fn load(
     Ok((layout(parse(&output)), branches))
 }
 
+/// The checked-out branch and how many of the loaded commits it holds: with every
+/// branch in the graph, the count a forge shows for that branch.
+pub fn on_head(rows: &[Row]) -> Option<(String, usize)> {
+    let head = rows.iter().find_map(|row| {
+        row.commit.refs.iter().find_map(|name| {
+            let name = name.trim();
+            name.strip_prefix("HEAD -> ")
+                .map(|branch| (branch.to_owned(), row.commit.hash.as_str()))
+                .or_else(|| (name == "HEAD").then(|| ("HEAD".to_owned(), row.commit.hash.as_str())))
+        })
+    })?;
+    let parents: std::collections::HashMap<&str, &[String]> = rows
+        .iter()
+        .map(|row| (row.commit.hash.as_str(), row.commit.parents.as_slice()))
+        .collect();
+    let mut seen = std::collections::HashSet::new();
+    let mut stack = vec![head.1];
+    while let Some(hash) = stack.pop() {
+        if seen.insert(hash) {
+            if let Some(next) = parents.get(hash) {
+                stack.extend(next.iter().map(String::as_str));
+            }
+        }
+    }
+    Some((
+        head.0,
+        seen.iter()
+            .filter(|hash| parents.contains_key(*hash))
+            .count(),
+    ))
+}
+
 /// Whether a commit matches the graph search: hash prefix, subject, author or reference.
 pub fn matches(commit: &Commit, query: &str) -> bool {
     let query = query.trim().to_lowercase();
@@ -306,12 +338,25 @@ impl App {
             ui.add_space(4.0);
             let count = self.git.history.len();
             let limit = self.git.history_limit.max(LIMIT);
-            let summary = if count >= limit {
-                format!("Ostatnie {count} commitów")
-            } else {
-                format!("Commity: {count}")
+            let all = branch.is_none();
+            let summary = match (count >= limit, all) {
+                (true, true) => format!("Ostatnie {count} commitów ze wszystkich gałęzi"),
+                (true, false) => format!("Ostatnie {count} commitów"),
+                (false, false) => format!("Commity: {count}"),
+                (false, true) => match on_head(&self.git.history) {
+                    Some((head, own)) if own < count => {
+                        format!("Commity: {count} we wszystkich gałęziach · {head}: {own}")
+                    }
+                    _ => format!("Commity: {count}"),
+                },
             };
-            ui.label(RichText::new(summary).color(pal().muted).size(12.0));
+            ui.label(RichText::new(summary).color(pal().muted).size(12.0))
+                .on_hover_text(if all {
+                    "Liczone ze wszystkich gałęzi, także zdalnych i jeszcze nie scalonych; \
+forge pokazuje liczbę dla jednej gałęzi"
+                } else {
+                    "Commity osiągalne z wybranej gałęzi"
+                });
             refresh |= ui
                 .add_enabled(!self.git.busy(), egui::Button::new("Odśwież"))
                 .clicked();
@@ -532,6 +577,16 @@ mod tests {
             time: 0,
             subject: String::new(),
         }
+    }
+
+    #[test]
+    fn the_checked_out_branch_counts_only_its_own_commits() {
+        // main: m2 -> m1; a feature branch f1 -> m1, not merged.
+        let mut head = commit("m2", &["m1"]);
+        head.refs = vec!["HEAD -> main".into(), "origin/main".into()];
+        let rows = layout(vec![commit("f1", &["m1"]), head, commit("m1", &[])]);
+        assert_eq!(on_head(&rows), Some(("main".into(), 2)));
+        assert_eq!(on_head(&layout(vec![commit("x", &[])])), None);
     }
 
     #[test]
