@@ -77,6 +77,8 @@ impl App {
                     self.open_project(&path, ctx);
                 }
             }
+            ui.separator();
+            ui.hyperlink_to("Społeczność na Discordzie", welcome::COMMUNITY_URL);
         });
     }
 

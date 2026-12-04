@@ -110,3 +110,17 @@ jobs:
             --notes "$NOTES" \
             --generate-notes \
             $flags
+      - name: Powiadom Discord o wersji przedpremierowej
+        if: ${{ inputs.prerelease && !inputs.draft }}
+        env:
+          WEBHOOK: ${{ secrets.DISCORD_NIGHTLY_WEBHOOK }}
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          if [ -z "$WEBHOOK" ]; then
+            echo "Brak sekretu DISCORD_NIGHTLY_WEBHOOK, pomijam powiadomienie."
+            exit 0
+          fi
+          url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/tag/v$VERSION"
+          jq -n --arg content "🧪 **Kern IDE $VERSION** (przedpremierowa) jest gotowa do testów: $url" \
+            '{content: $content, allowed_mentions: {parse: []}}' |
+            curl --fail-with-body -sS -H "Content-Type: application/json" -d @- "$WEBHOOK"

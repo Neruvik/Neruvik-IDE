@@ -3,6 +3,9 @@ use super::{
     PathBuf, RichText, Stroke, Ui,
 };
 
+/// Permanent invite to the Kern IDE Discord server.
+pub(crate) const COMMUNITY_URL: &str = "https://discord.gg/uVDN5wVVR";
+
 const ROW: f32 = 56.0;
 const BADGES: [Color32; 6] = [
     Color32::from_rgb(94, 129, 232),
@@ -100,6 +103,9 @@ impl App {
                     FontId::proportional(13.5),
                     pal().accent,
                 );
+                ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
+                    ui.hyperlink_to("Społeczność na Discordzie", COMMUNITY_URL);
+                });
             });
         let mut choice = None;
         egui::CentralPanel::default()

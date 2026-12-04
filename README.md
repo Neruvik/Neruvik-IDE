@@ -2,6 +2,8 @@
 
 Natywne IDE w Rust ze stanowiskiem pracy opartym na makiecie [Kern IDE w Sites](https://kern-ide.ferdyrurka.chatgpt.site). Pierwsza platforma to macOS. Kompilację i testy dla Windows obejmuje też macierz CI.
 
+Pytania, zgłoszenia i pomysły: [serwer Kern IDE na Discordzie](https://discord.gg/uVDN5wVVR). Link jest też na ekranie powitalnym i w menu projektu.
+
 ## Uruchomienie
 
 Na macOS zainstaluj Rust i Xcode Command Line Tools. Otwórz IDE poleceniem `cargo run --release` lub uruchom je od razu z katalogiem projektu przez `cargo run --release -- /ścieżka/do/projektu`.
@@ -10,7 +12,7 @@ Na macOS zainstaluj Rust i Xcode Command Line Tools. Otwórz IDE poleceniem `car
 
 ## Wydania
 
-Workflow **Release** uruchamia się tylko ręcznie (*Actions → Release → Run workflow*) z gałęzi `main`. Numer wersji pochodzi z pola `version` w `Cargo.toml`, więc przed wydaniem trzeba go podnieść. Workflow buduje uniwersalną aplikację macOS i `kern.exe` dla Windows x64. Opcja *Platforma* pozwala zbudować tylko jedną z nich. Oba pliki ZIP trafiają do wydania `v<wersja>` na GitHubie, domyślnie zapisanego jako szkic. Aplikacje nie mają podpisu Apple Developer ani podpisu kodu Windows, więc system poprosi o potwierdzenie przy pierwszym uruchomieniu.
+Workflow **Release** uruchamia się tylko ręcznie (*Actions → Release → Run workflow*) z gałęzi `main`. Numer wersji pochodzi z pola `version` w `Cargo.toml`, więc przed wydaniem trzeba go podnieść. Workflow buduje uniwersalną aplikację macOS i `kern.exe` dla Windows x64. Opcja *Platforma* pozwala zbudować tylko jedną z nich. Oba pliki ZIP trafiają do wydania `v<wersja>` na GitHubie, domyślnie zapisanego jako szkic. Aplikacje nie mają podpisu Apple Developer ani podpisu kodu Windows, więc system poprosi o potwierdzenie przy pierwszym uruchomieniu. Opublikowana wersja przedpremierowa (*Oznacz jako wersję przedpremierową* bez szkicu) trafia też na kanał `#changelog-nightly` na Discordzie, jeśli w repozytorium jest sekret `DISCORD_NIGHTLY_WEBHOOK` z URL-em webhooka tego kanału.
 
 ## Edytor i nawigacja
 
