@@ -17,10 +17,12 @@ mod guard;
 mod history;
 mod http;
 mod hunks;
+mod images;
 mod language;
 mod make;
 mod map;
 mod map_graph;
+mod permission;
 mod preferences;
 mod proposal;
 mod pty;
@@ -370,6 +372,15 @@ struct App {
     agent_turns: Vec<AgentTurn>,
     agent_activity: bool,
     attachment: Option<Attachment>,
+    /// Pictures attached to the next message, and those on their way to the agent.
+    agent_images: Vec<images::Image>,
+    outgoing_images: Vec<images::Image>,
+    /// Messages written while the agent was busy, sent one by one when it is free.
+    agent_queue: Vec<agent::Queued>,
+    /// Stopping the agent holds the queue until the person resumes it.
+    queue_paused: bool,
+    /// The agent's permission question on screen.
+    permission: Option<permission::Ask>,
     agent_job: Option<Job>,
     task: usize,
     environment: String,
@@ -480,6 +491,11 @@ impl App {
             agent_turns: Vec::new(),
             agent_activity: false,
             attachment: None,
+            agent_images: Vec::new(),
+            outgoing_images: Vec::new(),
+            agent_queue: Vec::new(),
+            queue_paused: false,
+            permission: None,
             agent_job: None,
             task: 0,
             environment: String::new(),
@@ -1012,6 +1028,7 @@ impl App {
             }
         }
         self.poll_agent(ctx);
+        self.send_queued(ctx);
     }
 
     /// Take the file index once the background walk of the project finishes.
@@ -1151,7 +1168,18 @@ impl App {
         let mut chunk = String::new();
         let result = execution::poll_job(&mut self.agent_job, &mut chunk);
         agent::feed(turn, &root, &chunk);
+        if turn.answered {
+            // The CLI waits for more input after its result; closing it ends the run.
+            if let Some(job) = &mut self.agent_job {
+                job.close_input();
+            }
+        }
         let Some(result) = result else {
+            self.next_permission();
+            return;
+        };
+        self.permission = None;
+        let Some(turn) = self.agent_turns.last_mut() else {
             return;
         };
         agent::finish_feed(turn, &root);
@@ -1541,6 +1569,7 @@ impl eframe::App for App {
         self.guard_window(ctx);
         self.hunks_window(ctx);
         self.agent_windows(ctx);
+        self.permission_window(ctx);
         self.poll_git(ctx);
         chrome::resize_edges(ctx);
     }

@@ -5,6 +5,9 @@ use crate::{
     Context, Frame, Key, RichText, Stream, Stroke, Ui,
 };
 
+/// What the Plan mode adds to the request.
+const PLAN_REQUEST: &str = "Rozpisz plan pracy jako listę numerowanych kroków: co i w których plikach trzeba zmienić oraz jak to sprawdzić. Nie zmieniaj plików.";
+
 impl App {
     pub(crate) fn agent_panel(&mut self, ctx: &Context) {
         egui::SidePanel::right("agent")
@@ -137,16 +140,19 @@ impl App {
                     .begin(ui);
                 composer.content_ui.vertical(|ui| {
                     ui.spacing_mut().item_spacing.y = 6.0;
+                    self.composer_queue(ui);
                     self.composer_context(ui);
-                    let submit = ui.memory(|memory| memory.has_focus(prompt_id))
+                    self.composer_images(ui);
+                    let focused = ui.memory(|memory| memory.has_focus(prompt_id));
+                    if focused && crate::images::paste_pressed(ctx) {
+                        self.paste_key_image();
+                    }
+                    let submit = focused
                         && ui.input_mut(|input| {
                             input.consume_key(egui::Modifiers::NONE, Key::Enter)
                         });
-                    if submit
-                        && !self.prompt.trim().is_empty()
-                        && self.agent_job.is_none()
-                        && self.workspace.is_some()
-                    {
+                    if submit {
+                        // While the agent works, the message joins the queue.
                         self.send_agent(ctx);
                     }
                     self.recipe_suggestions(ui, prompt_id);
@@ -330,8 +336,20 @@ impl App {
     fn composer_context_menu(&mut self, ui: &mut Ui, ctx: &Context) {
         let output = !self.execution.log(Stream::Output).trim().is_empty()
             && !self.agent_chips.contains(&agent::Chip::Output);
-        ui.add_enabled_ui(self.active.is_some() || output, |ui| {
+        ui.add_enabled_ui(self.workspace.is_some(), |ui| {
             ui.menu_button("+ Kontekst", |ui| {
+                if ui
+                    .button("Wklej obraz ze schowka")
+                    .on_hover_text("Zrzut ekranu dla agenta (też Ctrl+V w polu)")
+                    .clicked()
+                {
+                    self.paste_image();
+                    ui.close_menu();
+                }
+                if ui.button("Dołącz obraz…").clicked() {
+                    self.pick_images();
+                    ui.close_menu();
+                }
                 if let Some(index) = self.active {
                     if ui.button("Dołącz zaznaczenie").clicked() {
                         self.attach_editor(ctx, index);
@@ -358,6 +376,16 @@ impl App {
             if ui.button("Przerwij").clicked() {
                 self.stop_agent();
             }
+            if ui
+                .add_enabled(
+                    !self.prompt.trim().is_empty(),
+                    egui::Button::new("Do kolejki"),
+                )
+                .on_hover_text("Agent dostanie tę wiadomość, gdy skończy (Enter)")
+                .clicked()
+            {
+                self.send_agent(ctx);
+            }
         } else if ui
             .add_enabled(
                 !self.prompt.trim().is_empty() && self.workspace.is_some(),
@@ -378,6 +406,8 @@ impl App {
     fn stop_agent(&mut self) {
         self.agent_job = None;
         self.fix = None;
+        self.permission = None;
+        self.queue_paused = !self.agent_queue.is_empty();
         if let Some(turn) = self.agent_turns.last_mut() {
             turn.result = Some("Przerwano.".into());
         }
@@ -413,21 +443,75 @@ impl App {
         self.agent_activity = false;
     }
 
+    /// Send what is in the composer, or queue it while the agent is busy.
     pub(crate) fn send_agent(&mut self, ctx: &Context) {
-        if self.workspace.is_none() {
+        if self.workspace.is_none() || self.prompt.trim().is_empty() {
             return;
         }
-        let prompt = std::mem::take(&mut self.prompt);
-        let (body, mode) = match self.expand_recipe(&prompt, ctx) {
-            None => (prompt.clone(), self.agent_mode),
+        let item = agent::Queued {
+            prompt: std::mem::take(&mut self.prompt),
+            mode: self.agent_mode,
+            images: std::mem::take(&mut self.agent_images),
+            attachment: self.attachment.take(),
+        };
+        if self.agent_job.is_some() {
+            self.agent_queue.push(item);
+            return;
+        }
+        if let Err(item) = self.send_prompt(item, ctx) {
+            self.restore_composer(*item);
+        }
+    }
+
+    /// The oldest queued message, once the agent is free and nothing waits for review.
+    pub(crate) fn send_queued(&mut self, ctx: &Context) {
+        let review = self
+            .work
+            .as_ref()
+            .is_some_and(|work| !work.changes.is_empty());
+        if self.agent_queue.is_empty()
+            || self.queue_paused
+            || self.agent_job.is_some()
+            || self.fix.is_some()
+            || self.proposal.is_some()
+            || review
+        {
+            return;
+        }
+        let item = self.agent_queue.remove(0);
+        if let Err(item) = self.send_prompt(item, ctx) {
+            // Back in the composer, so a failure does not repeat every frame.
+            self.restore_composer(*item);
+        }
+    }
+
+    fn restore_composer(&mut self, item: agent::Queued) {
+        if !self.prompt.trim().is_empty() {
+            // The composer is taken: the queue waits, or it would retry every frame.
+            self.agent_queue.insert(0, item);
+            self.queue_paused = true;
+            return;
+        }
+        self.prompt = item.prompt;
+        self.agent_mode = item.mode;
+        self.agent_images = item.images;
+        self.attachment = item.attachment;
+    }
+
+    /// Start the agent on one message; the message comes back when it could not start.
+    fn send_prompt(
+        &mut self,
+        item: agent::Queued,
+        ctx: &Context,
+    ) -> Result<(), Box<agent::Queued>> {
+        let (body, mode) = match self.expand_recipe(&item.prompt, ctx) {
+            None => (item.prompt.clone(), item.mode),
             Some(Ok(expanded)) => expanded,
             Some(Err(error)) => {
                 self.status = error;
-                self.prompt = prompt;
-                return;
+                return Err(Box::new(item));
             }
         };
-        let attachment = self.attachment.take();
         let context = agent::context(&self.agent_chips, self.execution.log(Stream::Output));
         let engine = self
             .workspace
@@ -435,7 +519,7 @@ impl App {
             .and_then(|workspace| agent::choose(&workspace.settings.agent).ok())
             .map_or("", agent::Engine::name);
         let history = agent::conversation(&self.agent_turns, self.agent_session, engine);
-        let request = attachment.as_ref().map_or_else(
+        let request = item.attachment.as_ref().map_or_else(
             || body.clone(),
             |attachment| {
                 format!(
@@ -447,33 +531,41 @@ impl App {
                 )
             },
         );
-        let path = attachment.map(|item| item.path);
         let request = format!("{history}{request}{context}");
-        let (request, purpose) = match mode {
-            agent::Mode::Ask => (request, agent::Purpose::Chat),
-            agent::Mode::Plan => (
-                format!(
-                    "{request}\n\nRozpisz plan pracy jako listę numerowanych kroków: co i w których plikach trzeba zmienić oraz jak to sprawdzić. Nie zmieniaj plików."
-                ),
-                agent::Purpose::Steps,
+        self.outgoing_images = item.images.clone();
+        let started = match mode {
+            agent::Mode::Execute => self.start_work(item.prompt.clone(), &request, ctx),
+            agent::Mode::Ask => self.start_agent(
+                item.prompt.clone(),
+                request,
+                agent::Access::Read,
+                agent::Purpose::Chat,
+                ctx,
             ),
-            agent::Mode::Propose => (proposal::prompt(&request), agent::Purpose::Propose(request)),
-            agent::Mode::Execute => {
-                if self.start_work(prompt.clone(), &request, ctx) {
-                    if let Some(turn) = self.agent_turns.last_mut() {
-                        turn.attachment = path;
-                    }
-                } else {
-                    self.prompt = prompt;
-                }
-                return;
-            }
+            agent::Mode::Plan => self.start_agent(
+                item.prompt.clone(),
+                format!("{request}\n\n{PLAN_REQUEST}"),
+                agent::Access::Read,
+                agent::Purpose::Steps,
+                ctx,
+            ),
+            agent::Mode::Propose => self.start_agent(
+                item.prompt.clone(),
+                proposal::prompt(&request),
+                agent::Access::Read,
+                agent::Purpose::Propose(request),
+                ctx,
+            ),
         };
-        if self.start_agent(prompt, request, agent::Access::Read, purpose, ctx) {
-            if let Some(turn) = self.agent_turns.last_mut() {
-                turn.attachment = path;
-            }
+        // Pictures the agent did not take must not ride along with the next job.
+        self.outgoing_images.clear();
+        if !started {
+            return Err(Box::new(item));
         }
+        if let Some(turn) = self.agent_turns.last_mut() {
+            turn.attachment = item.attachment.map(|attachment| attachment.path);
+        }
+        Ok(())
     }
 }
 
@@ -538,6 +630,13 @@ fn chat_turn(ui: &mut Ui, turn: &AgentTurn) {
         .inner_margin(10.0)
         .show(ui, |ui| {
             ui.add(egui::Label::new(&turn.prompt).selectable(true).wrap());
+            if turn.images > 0 {
+                ui.label(
+                    RichText::new(format!("🖼 obrazy: {}", turn.images))
+                        .size(11.5)
+                        .color(pal().muted),
+                );
+            }
         });
     ui.add_space(15.0);
     ui.label(RichText::new(turn.engine).strong());

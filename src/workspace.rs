@@ -23,6 +23,8 @@ pub struct Settings {
     pub agent: String,
     /// Dollars the agent may spend in this project per day; 0 means no limit.
     pub agent_budget: f64,
+    /// Permission rules the person allowed for good, such as `Bash(git commit:*)`.
+    pub agent_allow: Vec<String>,
 }
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
@@ -352,6 +354,15 @@ pub fn ask(command: Command, prompt: String, ctx: &egui::Context) -> Job {
     run_command(command, Some(prompt), ctx)
 }
 
+/// Like [`ask`], but stdin stays open after `first`: [`Job::send`] writes more lines,
+/// and [`Job::close_input`] ends the input so the program can finish.
+pub fn converse(command: Command, first: String, ctx: &egui::Context) -> Job {
+    let (input, more) = mpsc::channel();
+    let mut job = start_steps(vec![(None, command)], Some(first), Some(more), ctx);
+    job.input = Some(input);
+    job
+}
+
 pub enum JobEvent {
     Output(String),
     Done(String),
@@ -360,6 +371,22 @@ pub enum JobEvent {
 pub struct Job {
     pub events: Receiver<JobEvent>,
     cancel: mpsc::Sender<()>,
+    /// Lines for the program's stdin, while it is open.
+    input: Option<mpsc::Sender<String>>,
+}
+
+impl Job {
+    /// Write a line to the program's stdin; false when the input is already closed.
+    pub fn send(&self, line: String) -> bool {
+        self.input
+            .as_ref()
+            .is_some_and(|input| input.send(line).is_ok())
+    }
+
+    /// Close stdin, so a program reading it to the end can finish.
+    pub fn close_input(&mut self) {
+        self.input = None;
+    }
 }
 impl Drop for Job {
     fn drop(&mut self) {
@@ -376,6 +403,15 @@ pub fn run_steps(
     input: Option<String>,
     ctx: &egui::Context,
 ) -> Job {
+    start_steps(steps, input, None, ctx)
+}
+
+fn start_steps(
+    steps: Vec<(Option<String>, Command)>,
+    input: Option<String>,
+    mut more: Option<Receiver<String>>,
+    ctx: &egui::Context,
+) -> Job {
     let (tx, events) = mpsc::sync_channel(64);
     let (cancel, stopped) = mpsc::channel();
     let ctx = ctx.clone();
@@ -385,7 +421,7 @@ pub fn run_steps(
             if let Some(label) = label {
                 let _ = tx.send(JobEvent::Output(format!("› {label}\n")));
             }
-            let finished = execute(command, input.clone(), &tx, &stopped, &ctx);
+            let finished = execute(command, input.clone(), more.take(), &tx, &stopped, &ctx);
             let succeeded = matches!(&finished, Ok((_, true)));
             status = finished.map_or_else(|e| e.to_string(), |(status, _)| status);
             if !succeeded {
@@ -395,12 +431,17 @@ pub fn run_steps(
         let _ = tx.send(JobEvent::Done(status));
         ctx.request_repaint();
     });
-    Job { events, cancel }
+    Job {
+        events,
+        cancel,
+        input: None,
+    }
 }
 
 fn execute(
     mut command: Command,
     input: Option<String>,
+    more: Option<Receiver<String>>,
     tx: &mpsc::SyncSender<JobEvent>,
     stopped: &Receiver<()>,
     ctx: &egui::Context,
@@ -428,7 +469,15 @@ fn execute(
         .spawn()?;
     if let (Some(mut pipe), Some(input)) = (child.stdin.take(), input) {
         std::thread::spawn(move || {
-            let _ = pipe.write_all(input.as_bytes());
+            if pipe.write_all(input.as_bytes()).is_err() || pipe.flush().is_err() {
+                return;
+            }
+            // Later lines until the job drops its sender; then the pipe closes.
+            for line in more.into_iter().flatten() {
+                if pipe.write_all(line.as_bytes()).is_err() || pipe.flush().is_err() {
+                    break;
+                }
+            }
         });
     }
     let streams = [

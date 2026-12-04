@@ -186,43 +186,78 @@ pub const COMMANDS: &[&str] = &[
     "git show",
 ];
 
-fn command(engine: Engine, access: Access, root: &Path, resume: Option<&str>) -> Command {
+/// Tools the agent gets in each access level; reading and the web in all of them.
+fn tools(access: Access) -> &'static str {
+    match access {
+        Access::Read => "Read,Grep,Glob,WebSearch,WebFetch,Task,Skill,TodoWrite",
+        Access::Edit => {
+            "Read,Grep,Glob,WebSearch,WebFetch,Task,Skill,TodoWrite,Edit,Write,NotebookEdit"
+        }
+        Access::Execute => {
+            "Read,Grep,Glob,WebSearch,WebFetch,Task,Skill,TodoWrite,Edit,Write,NotebookEdit,Bash"
+        }
+    }
+}
+
+/// Tools that run without asking: reading, searching and planning, edits from the Edit
+/// level on, the build commands in Execute, and the project's "always" rules. Anything
+/// else, a fetched page or a command outside the list, asks the person in Kern.
+fn allowed(access: Access, always: &[String]) -> String {
+    let mut rules = vec![
+        "Read",
+        "Grep",
+        "Glob",
+        "WebSearch",
+        "Task",
+        "Skill",
+        "TodoWrite",
+    ]
+    .into_iter()
+    .map(str::to_owned)
+    .collect::<Vec<_>>();
+    if access != Access::Read {
+        rules.extend(["Edit", "Write", "NotebookEdit"].map(str::to_owned));
+    }
+    if access == Access::Execute {
+        rules.extend(COMMANDS.iter().map(|program| format!("Bash({program}:*)")));
+    }
+    rules.extend(always.iter().cloned());
+    rules.join(",")
+}
+
+fn command(
+    engine: Engine,
+    access: Access,
+    root: &Path,
+    resume: Option<&str>,
+    always: &[String],
+) -> Command {
     let mut command = workspace::tool(engine.program());
     match engine {
         Engine::Claude => {
-            let tools = match access {
-                Access::Read => "Read,Grep,Glob".to_owned(),
-                Access::Edit => "Read,Grep,Glob,Edit,Write".to_owned(),
-                Access::Execute => "Read,Grep,Glob,Edit,Write,Bash".to_owned(),
-            };
-            let allowed = match access {
-                Access::Execute => {
-                    let commands: Vec<String> = COMMANDS
-                        .iter()
-                        .map(|program| format!("Bash({program}:*)"))
-                        .collect();
-                    format!("Read,Grep,Glob,Edit,Write,{}", commands.join(","))
-                }
-                _ => tools.clone(),
-            };
             command.args([
                 "-p",
+                "--input-format",
+                "stream-json",
                 "--output-format",
                 "stream-json",
                 "--verbose",
-                "--strict-mcp-config",
+                // Kern answers the permission prompts: they arrive as control requests.
                 "--permission-mode",
-                "dontAsk",
+                "default",
+                "--permission-prompt-tool",
+                "stdio",
+                "--setting-sources",
+                "user,project,local",
+                // The person's skills, MCP servers and instructions, without their hooks:
+                // a hook that rewrites commands would no longer match the allowed ones.
+                "--settings",
+                r#"{"disableAllHooks": true}"#,
                 "--tools",
-                &tools,
+                tools(access),
                 "--allowedTools",
-                &allowed,
+                &allowed(access, always),
             ]);
-            if access == Access::Execute {
-                // User-level hooks may rewrite commands (e.g. prefix them with a wrapper),
-                // so they would no longer match the allowed build commands above.
-                command.args(["--setting-sources", "project,local"]);
-            }
             if let Some(id) = resume {
                 command.args(["--resume", id]);
             }
@@ -315,7 +350,13 @@ fn event(turn: &mut AgentTurn, root: &Path, value: &Value) {
                 }
             }
         }
+        "control_request" => {
+            if let Some(ask) = crate::permission::Ask::from_request(value) {
+                turn.asks.push(ask);
+            }
+        }
         "result" => {
+            turn.answered = true;
             if let Some(id) = value["session_id"].as_str() {
                 turn.thread = Some(id.to_owned());
             }
@@ -584,6 +625,14 @@ pub struct Place {
     pub reason: String,
 }
 
+/// A message written while the agent was busy, with what was attached to it.
+pub struct Queued {
+    pub prompt: String,
+    pub mode: Mode,
+    pub images: Vec<crate::images::Image>,
+    pub attachment: Option<crate::execution::Attachment>,
+}
+
 #[derive(Default)]
 pub struct Views {
     pub map_open: bool,
@@ -651,6 +700,12 @@ impl App {
                 return false;
             }
         };
+        if engine == Engine::Codex && !self.outgoing_images.is_empty() {
+            self.status =
+                "Codex w Kernie nie przyjmuje jeszcze obrazów: usuń je albo wybierz Claude Code."
+                    .into();
+            return false;
+        }
         if let Some(message) =
             usage::over_budget(&self.usage_today, workspace.settings.agent_budget)
         {
@@ -685,8 +740,17 @@ impl App {
             steps: Vec::new(),
             thread: None,
             usage: None,
+            images: 0,
+            asks: Vec::new(),
+            answered: false,
         });
-        let command = command(engine, access, workspace.root(), resume.as_deref());
+        let command = command(
+            engine,
+            access,
+            workspace.root(),
+            resume.as_deref(),
+            &workspace.settings.agent_allow,
+        );
         // A new session starts from the project map; a resumed one has it already, and
         // a new map is made from the code alone.
         let request = match (&self.views.map, resume.is_none(), purpose_is_map) {
@@ -696,7 +760,18 @@ impl App {
             ),
             _ => request,
         };
-        self.agent_job = Some(workspace::ask(command, request, ctx));
+        let images = std::mem::take(&mut self.outgoing_images);
+        if let Some(turn) = self.agent_turns.last_mut() {
+            turn.images = images.len();
+        }
+        self.agent_job = Some(match engine {
+            // Claude talks over stream-json: pictures go in the message, and Kern answers
+            // permission questions on the same input.
+            Engine::Claude => {
+                workspace::converse(command, crate::images::user_message(&request, &images), ctx)
+            }
+            Engine::Codex => workspace::ask(command, request, ctx),
+        });
         true
     }
 
@@ -1393,6 +1468,9 @@ mod tests {
             steps: Vec::new(),
             thread: None,
             usage: None,
+            images: 0,
+            asks: Vec::new(),
+            answered: false,
             answer: answer.into(),
             result: Some(
                 if ok {
@@ -1566,7 +1644,13 @@ mod tests {
                 .into();
         app.send_agent(&ctx);
         wait(&mut app);
-        let turn = app.agent_turns.last().unwrap();
+        // The hunk notes run as a turn of their own after the work.
+        let turn = app
+            .agent_turns
+            .iter()
+            .rev()
+            .find(|turn| turn.purpose == Purpose::Execute)
+            .unwrap();
         println!("{:?}\n{}\n{:?}", turn.steps, turn.answer, turn.result);
         assert!(turn.thread.is_some());
         assert!(turn.steps.iter().any(|step| step.contains("calc.py")));

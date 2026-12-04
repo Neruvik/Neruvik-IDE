@@ -150,6 +150,12 @@ pub struct AgentTurn {
     pub thread: Option<String>,
     /// Tokens and cost the CLI reported when the run ended.
     pub usage: Option<crate::usage::Usage>,
+    /// Pictures sent with the prompt.
+    pub images: usize,
+    /// Permission questions from the agent, not shown yet.
+    pub asks: Vec<crate::permission::Ask>,
+    /// The CLI sent its result: the conversation input can close.
+    pub answered: bool,
 }
 
 pub fn poll_job(job: &mut Option<Job>, log: &mut String) -> Option<String> {

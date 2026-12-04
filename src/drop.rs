@@ -142,7 +142,8 @@ impl App {
             }
             None if self.workspace.is_some() => (
                 screen.shrink(4.0),
-                "Otwórz jako podgląd · plik nie trafi do projektu".to_owned(),
+                "Otwórz jako podgląd · obraz trafi do agenta · nic nie trafi do projektu"
+                    .to_owned(),
             ),
             None => (screen.shrink(4.0), "Otwórz plik lub folder".to_owned()),
         };
@@ -187,7 +188,10 @@ impl App {
     /// open, the single-file view; a folder dropped there opens as a project.
     fn drop_to_open(&mut self, path: &Path, ctx: &Context) {
         if self.workspace.is_some() {
-            if path.is_dir() {
+            if crate::images::media_type(path).is_some() {
+                // A picture is for the agent: the editor cannot show it anyway.
+                self.attach_image_file(path);
+            } else if path.is_dir() {
                 self.status = "Folder otworzysz jako projekt z menu projektu.".into();
             } else {
                 // An absolute path keeps a file outside the project out of it.

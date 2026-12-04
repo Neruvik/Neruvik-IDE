@@ -1,5 +1,6 @@
 //! The main window: title bar, rail, side panels, editor, dock and status bar.
 
+mod agent_inputs;
 mod agent_panel;
 mod dock;
 pub(crate) mod editor;
@@ -154,9 +155,8 @@ impl App {
                 self.git.wanted |= self.dock == Some(Dock::Git);
             }
             Key::Enter if ctx.memory(|memory| memory.has_focus(egui::Id::new("agent-prompt"))) => {
-                if !self.prompt.trim().is_empty() && self.agent_job.is_none() {
-                    self.send_agent(ctx);
-                }
+                // While the agent works, the message joins the queue.
+                self.send_agent(ctx);
             }
             Key::Enter => {
                 if self.editor_focused(ctx) {

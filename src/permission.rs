@@ -1,0 +1,422 @@
+//! Permission prompts from the agent: Claude Code asks Kern before a tool that is not
+//! allowed up front, such as a command outside the build list, a git commit or a web
+//! page. Kern shows what the agent wants to do and sends back the person's answer.
+
+use crate::{git, guard, pal, workspace, App, Context, Frame, RichText};
+use serde_json::{json, Value};
+
+/// One question from the agent, waiting for an answer.
+#[derive(Clone, Debug)]
+pub struct Ask {
+    id: String,
+    tool: String,
+    input: Value,
+    /// What the agent says the call is for.
+    description: String,
+    /// The CLI's "allow from now on" suggestions, as sent.
+    suggestions: Vec<Value>,
+    /// The same suggestions as settings rules, such as `Bash(git commit:*)`.
+    pub rules: Vec<String>,
+    /// Secrets and risky changes in what a git commit or push would send out.
+    pub findings: Vec<guard::Finding>,
+}
+
+impl Ask {
+    /// Read a `can_use_tool` control request; anything else is not a question.
+    pub fn from_request(value: &Value) -> Option<Self> {
+        let request = &value["request"];
+        if request["subtype"].as_str() != Some("can_use_tool") {
+            return None;
+        }
+        let suggestions: Vec<Value> = request["permission_suggestions"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|item| {
+                item["type"].as_str() == Some("addRules")
+                    && item["behavior"].as_str() == Some("allow")
+            })
+            .cloned()
+            .collect();
+        let rules = suggestions
+            .iter()
+            .flat_map(|item| item["rules"].as_array().into_iter().flatten())
+            .filter_map(|rule| {
+                let tool = rule["toolName"].as_str()?;
+                Some(match rule["ruleContent"].as_str() {
+                    Some(content) if !content.is_empty() => format!("{tool}({content})"),
+                    _ => tool.to_owned(),
+                })
+            })
+            .collect();
+        Some(Self {
+            id: value["request_id"].as_str()?.to_owned(),
+            tool: request["tool_name"].as_str()?.to_owned(),
+            input: request["input"].clone(),
+            description: request["description"]
+                .as_str()
+                .or_else(|| request["input"]["description"].as_str())
+                .unwrap_or_default()
+                .to_owned(),
+            suggestions,
+            rules,
+            findings: Vec::new(),
+        })
+    }
+
+    /// The command, page or file the call is about, for the person to read.
+    pub fn subject(&self) -> String {
+        let text = |key: &str| self.input[key].as_str().map(str::to_owned);
+        text("command")
+            .or_else(|| text("url"))
+            .or_else(|| text("file_path"))
+            .or_else(|| text("notebook_path"))
+            .unwrap_or_else(|| serde_json::to_string_pretty(&self.input).unwrap_or_default())
+    }
+
+    /// What the agent asks for, in words.
+    fn title(&self) -> String {
+        match self.tool.as_str() {
+            "Bash" => "uruchomić polecenie".into(),
+            "WebFetch" => "pobrać stronę".into(),
+            "Edit" | "Write" | "NotebookEdit" => "zmienić plik".into(),
+            tool if tool.starts_with("mcp__") => {
+                format!("użyć narzędzia {}", tool.trim_start_matches("mcp__"))
+            }
+            tool => format!("użyć narzędzia {tool}"),
+        }
+    }
+
+    /// A shell command that commits or pushes: the guard looks at what it sends out.
+    fn git_action(&self) -> Option<GitAction> {
+        let command = self.input["command"]
+            .as_str()
+            .filter(|_| self.tool == "Bash")?;
+        if command.contains("git push") {
+            Some(GitAction::Push)
+        } else if command.contains("git commit") {
+            let all = command.split_whitespace().any(|word| {
+                word == "--all"
+                    || (word.starts_with('-') && !word.starts_with("--") && word.contains('a'))
+            });
+            Some(GitAction::Commit { all })
+        } else {
+            None
+        }
+    }
+}
+
+enum GitAction {
+    Commit { all: bool },
+    Push,
+}
+
+/// The answer that lets the call run; with `always`, the CLI also allows the suggested
+/// rules for the rest of this session.
+pub fn allow(ask: &Ask, always: bool) -> String {
+    let mut response = json!({"behavior": "allow", "updatedInput": ask.input});
+    if always && !ask.suggestions.is_empty() {
+        // Kern keeps the rule in .kern/config.json; the CLI must not write its own file.
+        let session: Vec<Value> = ask
+            .suggestions
+            .iter()
+            .map(|item| {
+                let mut item = item.clone();
+                item["destination"] = json!("session");
+                item
+            })
+            .collect();
+        response["updatedPermissions"] = json!(session);
+    }
+    reply(&ask.id, &response)
+}
+
+/// The answer that refuses the call; the agent reads the message and carries on.
+pub fn deny(ask: &Ask) -> String {
+    reply(
+        &ask.id,
+        &json!({"behavior": "deny", "message": "Użytkownik nie zgodził się na to w Kernie."}),
+    )
+}
+
+fn reply(id: &str, response: &Value) -> String {
+    let line = json!({
+        "type": "control_response",
+        "response": {"subtype": "success", "request_id": id, "response": response},
+    });
+    format!("{line}\n")
+}
+
+/// What the person chose in the dialog.
+enum Answer {
+    Allow,
+    Always,
+    Deny,
+}
+
+impl App {
+    /// The next question from the running agent, with the guard's findings for a git
+    /// commit or push.
+    pub(super) fn next_permission(&mut self) {
+        if self.permission.is_some() {
+            return;
+        }
+        let Some(turn) = self.agent_turns.last_mut() else {
+            return;
+        };
+        if turn.asks.is_empty() {
+            return;
+        }
+        let mut ask = turn.asks.remove(0);
+        if let (Some(action), Some(workspace)) = (ask.git_action(), &self.workspace) {
+            let root = workspace.root();
+            let patch = match action {
+                GitAction::Push => git::outgoing_patch(root),
+                GitAction::Commit { all: true } => git::head_patch(root),
+                GitAction::Commit { all: false } => git::staged_patch(root),
+            };
+            ask.findings = patch.map_or_else(|_| Vec::new(), |patch| guard::scan(&patch));
+        }
+        self.permission = Some(ask);
+    }
+
+    /// The question in a window: what the agent wants, the guard's findings, and the
+    /// answers.
+    pub(super) fn permission_window(&mut self, ctx: &Context) {
+        let Some(ask) = &self.permission else {
+            return;
+        };
+        let mut answer = None;
+        egui::Window::new("Agent prosi o zgodę")
+            .collapsible(false)
+            .resizable(false)
+            .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+            .default_width(520.0)
+            .show(ctx, |ui| {
+                ui.label(RichText::new(format!("Agent chce {}:", ask.title())).strong());
+                if !ask.description.is_empty() {
+                    ui.label(RichText::new(&ask.description).color(pal().muted));
+                }
+                Frame::new()
+                    .fill(pal().card)
+                    .corner_radius(6.0)
+                    .inner_margin(8.0)
+                    .show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        egui::ScrollArea::vertical().max_height(220.0).show(ui, |ui| {
+                            ui.add(egui::Label::new(RichText::new(ask.subject()).monospace()).wrap());
+                        });
+                    });
+                if !ask.findings.is_empty() {
+                    ui.add_space(6.0);
+                    ui.label(
+                        RichText::new("Strażnik znalazł w tym, co wyjdzie z repozytorium:")
+                            .color(pal().amber),
+                    );
+                    guard::list(ui, &ask.findings);
+                }
+                ui.add_space(8.0);
+                ui.horizontal_wrapped(|ui| {
+                    if ui.add(crate::theme::primary(egui::Button::new("Zezwól"))).clicked() {
+                        answer = Some(Answer::Allow);
+                    }
+                    // A commit or push asks every time: the guard scans only when asked.
+                    if !ask.rules.is_empty()
+                        && ask.git_action().is_none()
+                        && ui
+                            .button(format!("Zawsze: {}", ask.rules.join(", ")))
+                            .on_hover_text("Bez pytania także w kolejnych rozmowach; reguła trafi do .kern/config.json")
+                            .clicked()
+                    {
+                        answer = Some(Answer::Always);
+                    }
+                    if ui.button("Odmów").clicked() {
+                        answer = Some(Answer::Deny);
+                    }
+                });
+            });
+        if let Some(answer) = answer {
+            self.answer_permission(&answer);
+        }
+    }
+
+    fn answer_permission(&mut self, answer: &Answer) {
+        let Some(ask) = self.permission.take() else {
+            return;
+        };
+        let line = match answer {
+            Answer::Allow => allow(&ask, false),
+            Answer::Always => {
+                self.remember_rules(&ask.rules);
+                allow(&ask, true)
+            }
+            Answer::Deny => deny(&ask),
+        };
+        if !self.agent_job.as_ref().is_some_and(|job| job.send(line)) {
+            self.status = "Agent już nie czeka na odpowiedź.".into();
+        }
+        self.next_permission();
+    }
+
+    /// Keep "always" rules in the project's settings, for the next runs.
+    fn remember_rules(&mut self, rules: &[String]) {
+        let Some(workspace) = &mut self.workspace else {
+            return;
+        };
+        for rule in rules {
+            if !workspace.settings.agent_allow.contains(rule) {
+                workspace.settings.agent_allow.push(rule.clone());
+            }
+        }
+        let path = workspace.root().join(".kern/config.json");
+        if let Err(error) = workspace::write_json(&path, &workspace.settings) {
+            self.status = format!("Zapis reguły agenta: {error}");
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn request() -> Value {
+        json!({
+            "type": "control_request",
+            "request_id": "r1",
+            "request": {
+                "subtype": "can_use_tool",
+                "tool_name": "Bash",
+                "input": {"command": "git commit -am 'Fix'", "description": "Commit the fix"},
+                "permission_suggestions": [
+                    {"type": "addRules", "behavior": "allow", "destination": "localSettings",
+                     "rules": [{"toolName": "Bash", "ruleContent": "git commit:*"}]},
+                    {"type": "addDirectories", "directories": ["/tmp"]}
+                ]
+            }
+        })
+    }
+
+    #[test]
+    fn a_tool_request_becomes_a_question_with_its_rules() {
+        let ask = Ask::from_request(&request()).expect("question");
+        assert_eq!(ask.subject(), "git commit -am 'Fix'");
+        assert_eq!(ask.description, "Commit the fix");
+        assert_eq!(ask.rules, ["Bash(git commit:*)"]);
+        assert!(matches!(
+            ask.git_action(),
+            Some(GitAction::Commit { all: true })
+        ));
+        assert!(Ask::from_request(&json!({"request": {"subtype": "initialize"}})).is_none());
+    }
+
+    #[test]
+    fn answers_follow_the_control_protocol() {
+        let ask = Ask::from_request(&request()).expect("question");
+        let allowed: Value = serde_json::from_str(&allow(&ask, true)).expect("json");
+        assert_eq!(allowed["response"]["request_id"], "r1");
+        assert_eq!(allowed["response"]["response"]["behavior"], "allow");
+        assert_eq!(
+            allowed["response"]["response"]["updatedInput"]["command"],
+            "git commit -am 'Fix'"
+        );
+        assert_eq!(
+            allowed["response"]["response"]["updatedPermissions"][0]["destination"],
+            "session"
+        );
+        let once: Value = serde_json::from_str(&allow(&ask, false)).expect("json");
+        assert!(once["response"]["response"]
+            .get("updatedPermissions")
+            .is_none());
+        let denied: Value = serde_json::from_str(&deny(&ask)).expect("json");
+        assert_eq!(denied["response"]["response"]["behavior"], "deny");
+    }
+}
+
+#[cfg(test)]
+mod live {
+    use super::*;
+    use crate::{agent::Mode, images::Image};
+    use std::{
+        fs, io,
+        time::{Duration, Instant},
+    };
+
+    #[test]
+    #[ignore = "uruchamia zainstalowanego agenta claude"]
+    fn the_agent_asks_sees_a_picture_and_takes_queued_messages() -> io::Result<()> {
+        let dir = tempfile::tempdir()?;
+        let root = dir.path();
+        fs::write(root.join("README.md"), "test\n")?;
+        let git = |args: &[&str]| {
+            std::process::Command::new("git")
+                .args(["-c", "user.name=K", "-c", "user.email=k@example.invalid"])
+                .args(args)
+                .current_dir(root)
+                .output()
+                .map(drop)
+        };
+        git(&["init", "-q"])?;
+        git(&["add", "."])?;
+        git(&["commit", "-q", "-m", "init"])?;
+        let red = image::RgbaImage::from_pixel(64, 64, image::Rgba([220, 20, 20, 255]));
+        red.save(root.join("red.png")).map_err(io::Error::other)?;
+        let ctx = Context::default();
+        let mut app = App::new(&ctx, None);
+        app.recent_path = None;
+        app.open_project(root, &ctx);
+        let mut asked = Vec::new();
+        let deadline = Instant::now() + Duration::from_secs(300);
+
+        app.agent_mode = Mode::Execute;
+        app.prompt = "Uruchom dokładnie to polecenie powłoki i nic więcej: touch marker.txt".into();
+        app.send_agent(&ctx);
+        // Queued while the first one runs, with a picture.
+        app.agent_mode = Mode::Ask;
+        app.agent_images
+            .push(Image::from_file(&root.join("red.png"))?);
+        app.prompt =
+            "Jakiego koloru jest załączony obraz? Odpowiedz jednym słowem po polsku.".into();
+        app.send_agent(&ctx);
+        assert_eq!(app.agent_queue.len(), 1);
+        while (app.agent_job.is_some() || !app.agent_queue.is_empty() || app.work.is_some())
+            && Instant::now() < deadline
+        {
+            app.poll(&ctx);
+            if let Some(ask) = &app.permission {
+                asked.push(ask.subject());
+                app.answer_permission(&Answer::Allow);
+            }
+            if app.agent_job.is_none()
+                && app
+                    .work
+                    .as_ref()
+                    .is_some_and(|work| !work.changes.is_empty())
+            {
+                app.work = None;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        println!("asked: {asked:?}");
+        for turn in &app.agent_turns {
+            println!("{} {:?}: {}", turn.prompt, turn.result, turn.answer);
+        }
+        assert!(
+            asked
+                .iter()
+                .any(|command| command.contains("touch marker.txt")),
+            "{asked:?}"
+        );
+        assert!(root.join("marker.txt").exists());
+        let picture = app
+            .agent_turns
+            .iter()
+            .find(|turn| turn.images == 1)
+            .expect("the queued turn with the picture");
+        assert!(
+            picture.answer.to_lowercase().contains("czerwon"),
+            "{}",
+            picture.answer
+        );
+        Ok(())
+    }
+}
