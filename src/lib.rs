@@ -7,15 +7,24 @@ use std::path::{Path, PathBuf};
 #[derive(Debug)]
 pub struct Project {
     root: PathBuf,
+    moved_legacy_folder: bool,
 }
+
+/// The project-local folder for Neruvik's data.
+pub const DATA_DIR: &str = ".neruvik";
+/// The same folder under the name it had before the rename.
+const LEGACY_DATA_DIR: &str = ".kern";
 
 impl Project {
     /// Open a directory and initialize the project-local scratch directory.
     ///
     /// # Errors
     ///
-    /// Fails when the path is not a directory, when `.kern` or `.kern/scratches` exists
-    /// but is not a real directory, or when they cannot be created.
+    /// A `.kern` folder from before the rename becomes `.neruvik` when there is no
+    /// `.neruvik` yet.
+    ///
+    /// Fails when the path is not a directory, when `.neruvik` or `.neruvik/scratches` exists
+    /// but is not a real directory, or when they cannot be created or the old folder moved.
     pub fn open(path: impl AsRef<Path>) -> io::Result<Self> {
         let root = path.as_ref().canonicalize()?;
         if !root.is_dir() {
@@ -24,7 +33,8 @@ impl Project {
                 "project is not a directory",
             ));
         }
-        let config = root.join(".kern");
+        let moved_legacy_folder = move_legacy_folder(&root)?;
+        let config = root.join(DATA_DIR);
         for directory in [config.clone(), config.join("scratches")] {
             match fs::symlink_metadata(&directory) {
                 Ok(metadata) if metadata.is_dir() => {}
@@ -45,7 +55,16 @@ impl Project {
                 Err(error) => return Err(error),
             }
         }
-        Ok(Self { root })
+        Ok(Self {
+            root,
+            moved_legacy_folder,
+        })
+    }
+
+    /// Whether opening moved the `.kern` folder to `.neruvik`, so paths that pointed
+    /// into it, such as git worktrees, need repairing.
+    pub fn moved_legacy_folder(&self) -> bool {
+        self.moved_legacy_folder
     }
 
     pub fn root(&self) -> &Path {
@@ -69,7 +88,7 @@ impl Project {
                 if kind.is_dir() {
                     if !matches!(
                         entry.file_name().to_str(),
-                        Some(".git" | "target" | "node_modules" | "vendor" | ".kern")
+                        Some(".git" | "target" | "node_modules" | "vendor" | ".neruvik" | ".kern")
                     ) {
                         directories.push(path);
                     }
@@ -106,7 +125,7 @@ impl Project {
                 "invalid scratch name",
             ));
         }
-        Ok(self.root.join(".kern").join("scratches").join(name))
+        Ok(self.root.join(".neruvik").join("scratches").join(name))
     }
 
     /// Create a scratch without replacing an existing file.
@@ -124,13 +143,32 @@ impl Project {
     }
 }
 
+/// Rename `.kern` to `.neruvik` when only the old folder exists. Returns whether it moved.
+fn move_legacy_folder(root: &Path) -> io::Result<bool> {
+    let legacy = root.join(LEGACY_DATA_DIR);
+    match fs::symlink_metadata(root.join(DATA_DIR)) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+        Err(error) => return Err(error),
+        Ok(_) => return Ok(false),
+    }
+    match fs::symlink_metadata(&legacy) {
+        Ok(metadata) if metadata.is_dir() => {
+            fs::rename(legacy, root.join(DATA_DIR))?;
+            Ok(true)
+        }
+        Ok(_) => Ok(false),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(error),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
     fn project_search_and_scratch_storage() -> io::Result<()> {
-        let root = std::env::temp_dir().join(format!("kern-test-{}", std::process::id()));
+        let root = std::env::temp_dir().join(format!("neruvik-test-{}", std::process::id()));
         if root.exists() {
             fs::remove_dir_all(&root)?;
         }
@@ -143,10 +181,32 @@ mod tests {
             vec![PathBuf::from("src/main.rs")]
         );
         assert_eq!(
-            fs::read_to_string(root.join(".kern/scratches/notes.rs"))?,
+            fs::read_to_string(root.join(".neruvik/scratches/notes.rs"))?,
             "let x = 1;"
         );
         assert!(project.save_scratch("../escape", "bad").is_err());
+        fs::remove_dir_all(root)?;
+        Ok(())
+    }
+
+    #[test]
+    fn the_folder_from_before_the_rename_moves_once() -> io::Result<()> {
+        let root = std::env::temp_dir().join(format!("neruvik-legacy-test-{}", std::process::id()));
+        if root.exists() {
+            fs::remove_dir_all(&root)?;
+        }
+        fs::create_dir_all(root.join(".kern/prompts"))?;
+        fs::write(root.join(".kern/config.json"), "{}")?;
+        let project = Project::open(&root)?;
+        assert!(project.moved_legacy_folder());
+        assert!(!root.join(".kern").exists());
+        assert_eq!(fs::read_to_string(root.join(".neruvik/config.json"))?, "{}");
+        assert!(root.join(".neruvik/prompts").is_dir());
+
+        // With both folders present, the new one wins and the old one is left alone.
+        fs::create_dir(root.join(".kern"))?;
+        assert!(!Project::open(&root)?.moved_legacy_folder());
+        assert!(root.join(".kern").is_dir());
         fs::remove_dir_all(root)?;
         Ok(())
     }

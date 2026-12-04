@@ -1,4 +1,4 @@
-//! What the agent costs: tokens and dollars per run, per day in `.kern/usage.json`, and
+//! What the agent costs: tokens and dollars per run, per day in `.neruvik/usage.json`, and
 //! the project's daily limit.
 
 use crate::{history, workspace, Path, PathBuf, Value};
@@ -97,7 +97,7 @@ struct Ledger {
 const KEPT_DAYS: usize = 62;
 
 fn ledger_path(root: &Path) -> PathBuf {
-    root.join(".kern/usage.json")
+    root.join(".neruvik/usage.json")
 }
 
 /// The day as `2026-12-02`, in UTC.

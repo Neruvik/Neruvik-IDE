@@ -1,8 +1,8 @@
 //! Tasks in the background: several agents at once, each in its own git worktree
-//! (`.kern/worktrees`). A task goes from the queue to work, then waits for the person's
+//! (`.neruvik/worktrees`). A task goes from the queue to work, then waits for the person's
 //! review, and only then is merged into the project's branch or proposed as a pull
 //! request. Tasks run while Neruvik is open; the list survives a restart in
-//! `.kern/tasks.json`, with the interrupted ones stopped.
+//! `.neruvik/tasks.json`, with the interrupted ones stopped.
 
 use crate::{
     agent::{self, Access, Engine},
@@ -21,7 +21,7 @@ use std::{
 /// Tasks working at once unless the project says otherwise, and the most it may say.
 pub const DEFAULT_PARALLEL: usize = 3;
 pub const MAX_PARALLEL: usize = 6;
-const FILE: &str = ".kern/tasks.json";
+const FILE: &str = ".neruvik/tasks.json";
 /// Git keeps commit subjects short; the title is cut to this many characters.
 const SUBJECT: usize = 160;
 
@@ -891,7 +891,7 @@ mod tests {
     #[test]
     fn the_board_keeps_tasks_and_stops_the_running_ones() -> Result<(), String> {
         let dir = tempfile::tempdir().map_err(|error| error.to_string())?;
-        std::fs::create_dir(dir.path().join(".kern")).map_err(|error| error.to_string())?;
+        std::fs::create_dir(dir.path().join(".neruvik")).map_err(|error| error.to_string())?;
         let mut board = Board::default();
         board.add("Pierwsze", request("Pierwsze"), None);
         board.outcome = Outcome::PullRequest;

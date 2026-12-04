@@ -5,6 +5,7 @@ mod chrome;
 mod code_actions;
 mod commit;
 mod conflicts;
+mod credentials;
 mod database;
 mod dataflow;
 mod debugger;
@@ -502,8 +503,8 @@ impl App {
             active: None,
             recent,
             recent_path,
-            logo: texture(ctx, "kern-logo", include_bytes!("../assets/neruvik.png")),
-            icon_atlas: texture(ctx, "kern-icons", include_bytes!("../assets/icons.png")),
+            logo: texture(ctx, "neruvik-logo", include_bytes!("../assets/neruvik.png")),
+            icon_atlas: texture(ctx, "neruvik-icons", include_bytes!("../assets/icons.png")),
             sidebar: Sidebar::Project,
             sidebar_open: true,
             dock: None,
@@ -696,16 +697,19 @@ impl App {
         self.runtimes.clear();
         let result = (|| -> io::Result<_> {
             let project = Project::open(path)?;
-            let settings_path = project.root().join(".kern/config.json");
+            let moved = project
+                .moved_legacy_folder()
+                .then(|| worktree::reattach_moved(project.root()));
+            let settings_path = project.root().join(".neruvik/config.json");
             let settings: Settings = workspace::read_json(&settings_path)?;
             if !settings_path.exists() {
                 workspace::write_json(&settings_path, &settings)?;
             }
             let session: Session =
-                workspace::read_json(&project.root().join(".kern/session.json"))?;
-            Ok((project, settings, session))
+                workspace::read_json(&project.root().join(".neruvik/session.json"))?;
+            Ok((project, settings, session, moved))
         })();
-        let (project, settings, session) = match result {
+        let (project, settings, session, moved) = match result {
             Ok(project) => project,
             Err(error) => {
                 self.status = format!("Nie można otworzyć projektu: {error}");
@@ -714,7 +718,13 @@ impl App {
         };
         self.reset_project();
         self.dock = Some(Dock::Process(Stream::Terminal));
-        self.status.clear();
+        self.status = match moved {
+            None => String::new(),
+            Some(Ok(())) => "Folder .kern przeniesiono do .neruvik.".into(),
+            Some(Err(error)) => format!(
+                "Folder .kern przeniesiono do .neruvik, ale zadań w tle nie podłączono: {error}"
+            ),
+        };
         let root = project.root().to_path_buf();
         self.usage_today = usage::load_today(&root);
         self.tasks = tasks::Board::load(&root);
@@ -786,7 +796,7 @@ impl App {
                 terminal_history: self.command_history.entries().to_vec(),
             };
             if let Err(error) =
-                workspace::write_json(&workspace.root().join(".kern/session.json"), &session)
+                workspace::write_json(&workspace.root().join(".neruvik/session.json"), &session)
             {
                 self.status = format!("Zapis sesji: {error}");
             }
@@ -1291,7 +1301,7 @@ impl App {
                 }
                 Err(error) => {
                     self.failed_servers.insert(key.clone());
-                    self.status = format!("{key}: {error}. Zainstaluj serwer lub ustaw polecenie w .kern/config.json.");
+                    self.status = format!("{key}: {error}. Zainstaluj serwer lub ustaw polecenie w .neruvik/config.json.");
                     return;
                 }
             }
@@ -1738,7 +1748,7 @@ mod tests {
         assert_eq!(editor.tabs.len(), 2);
         assert_eq!(
             editor.tabs[1].relative,
-            PathBuf::from(".kern/scratches/pomysł.php")
+            PathBuf::from(".neruvik/scratches/pomysł.php")
         );
         fs::write(root.join("main.rs"), "// change outside Neruvik\n")?;
         editor.select(0);

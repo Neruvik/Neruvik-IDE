@@ -371,14 +371,17 @@ mod tests {
     #[test]
     fn windows_verbatim_prefixes_are_hidden() {
         assert_eq!(
-            display_path(Path::new(r"\\?\UNC\wsl.localhost\Ubuntu\home\me\kern")),
-            r"\\wsl.localhost\Ubuntu\home\me\kern"
+            display_path(Path::new(r"\\?\UNC\wsl.localhost\Ubuntu\home\me\neruvik")),
+            r"\\wsl.localhost\Ubuntu\home\me\neruvik"
         );
         assert_eq!(
-            display_path(Path::new(r"\\?\C:\Users\me\kern")),
-            r"C:\Users\me\kern"
+            display_path(Path::new(r"\\?\C:\Users\me\neruvik")),
+            r"C:\Users\me\neruvik"
         );
-        assert_eq!(display_path(Path::new("/home/me/kern")), "/home/me/kern");
+        assert_eq!(
+            display_path(Path::new("/home/me/neruvik")),
+            "/home/me/neruvik"
+        );
     }
 
     #[test]

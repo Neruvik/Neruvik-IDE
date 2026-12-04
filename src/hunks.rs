@@ -472,7 +472,7 @@ index 0000000..3
         let status = Command::new("git")
             .args([
                 "-c",
-                "user.email=kern@example.com",
+                "user.email=neruvik@example.com",
                 "-c",
                 "user.name=Neruvik",
             ])

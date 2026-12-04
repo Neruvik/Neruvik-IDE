@@ -98,9 +98,29 @@ pub fn write_atomic(path: &Path, data: &[u8]) -> io::Result<()> {
 }
 
 pub fn recent_path() -> Option<PathBuf> {
-    // Keep using the existing location for preferences and recent projects after the rename.
-    directories::ProjectDirs::from("", "Kern", "Kern")
-        .map(|dirs| dirs.config_dir().join("recent.json"))
+    let current = directories::ProjectDirs::from("", "Neruvik", "Neruvik")?
+        .config_dir()
+        .to_path_buf();
+    let legacy = directories::ProjectDirs::from("", "Kern", "Kern")
+        .map(|dirs| dirs.config_dir().to_path_buf());
+    Some(config_dir(current, legacy).join("recent.json"))
+}
+
+/// The folder for preferences and recent projects. The folder from before the rename
+/// moves to the new place the first time; if it cannot move, it stays in use.
+fn config_dir(current: PathBuf, legacy: Option<PathBuf>) -> PathBuf {
+    let Some(legacy) = legacy.filter(|legacy| legacy.is_dir() && !current.exists()) else {
+        return current;
+    };
+    let moved = current
+        .parent()
+        .is_none_or(|parent| fs::create_dir_all(parent).is_ok())
+        && fs::rename(&legacy, &current).is_ok();
+    if moved {
+        current
+    } else {
+        legacy
+    }
 }
 
 fn search_dirs() -> Vec<PathBuf> {
@@ -117,6 +137,9 @@ fn search_dirs() -> Vec<PathBuf> {
             ".cargo/bin",
             "go/bin",
             ".local/bin",
+            ".local/share/neruvik/tools/bin",
+            ".local/share/neruvik/tools/node_modules/.bin",
+            // Where scripts/install-language-tools.sh put the servers before the rename.
             ".local/share/kern/tools/bin",
             ".local/share/kern/tools/node_modules/.bin",
             ".npm-global/bin",
@@ -575,6 +598,23 @@ mod tests {
     use super::*;
 
     #[test]
+    fn settings_from_before_the_rename_move_to_the_new_folder() -> io::Result<()> {
+        let temp = tempfile::tempdir()?;
+        let legacy = temp.path().join("Kern/config");
+        let current = temp.path().join("Neruvik/config");
+        fs::create_dir_all(&legacy)?;
+        fs::write(legacy.join("recent.json"), "[]")?;
+        assert_eq!(config_dir(current.clone(), Some(legacy.clone())), current);
+        assert_eq!(fs::read_to_string(current.join("recent.json"))?, "[]");
+        assert!(!legacy.exists());
+
+        // Once the new folder exists, an old one is ignored.
+        fs::create_dir_all(&legacy)?;
+        assert_eq!(config_dir(current.clone(), Some(legacy)), current);
+        Ok(())
+    }
+
+    #[test]
     fn finds_frameworks_and_uses_actual_scripts() -> io::Result<()> {
         let temp = tempfile::tempdir()?;
         let root = temp.path();
@@ -616,7 +656,7 @@ mod tests {
         assert_eq!(settings.environment_names(), ["Local", "Staging"]);
         settings.environments.insert(
             "Staging".into(),
-            BTreeMap::from([("KERN_STAGE".to_owned(), "staging-es".to_owned())]),
+            BTreeMap::from([("NERUVIK_STAGE".to_owned(), "staging-es".to_owned())]),
         );
         settings
             .environments
@@ -624,9 +664,9 @@ mod tests {
         assert_eq!(settings.environment_names(), ["Local", "Staging"]);
         let temp = tempfile::tempdir().unwrap();
         let line = if cfg!(windows) {
-            "echo %KERN_STAGE%"
+            "echo %NERUVIK_STAGE%"
         } else {
-            "echo $KERN_STAGE"
+            "echo $NERUVIK_STAGE"
         };
         let job = terminal(
             temp.path(),
@@ -649,9 +689,13 @@ mod tests {
     #[ignore = "requires installed Symfony and Vercube fixtures"]
     fn runs_framework_tasks_in_real_projects() {
         let cases = [
-            ("KERN_TEST_SYMFONY", "Symfony · Routing", "_preview_error"),
-            ("KERN_TEST_SYMFONY", "Symfony · Kontener DI", "Symfony"),
-            ("KERN_TEST_VERCUBE", "Vercube · test", "Vercube CLI"),
+            (
+                "NERUVIK_TEST_SYMFONY",
+                "Symfony · Routing",
+                "_preview_error",
+            ),
+            ("NERUVIK_TEST_SYMFONY", "Symfony · Kontener DI", "Symfony"),
+            ("NERUVIK_TEST_VERCUBE", "Vercube · test", "Vercube CLI"),
         ];
         for (variable, name, expected) in cases {
             let path = PathBuf::from(std::env::var_os(variable).expect(variable));

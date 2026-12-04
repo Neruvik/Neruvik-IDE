@@ -5,19 +5,19 @@ use super::{
 use std::io::Read;
 
 const MAX_RESPONSE: u64 = 2 * 1024 * 1024;
-const DIR: &str = ".kern/http";
+const DIR: &str = ".neruvik/http";
 const METHODS: [&str; 7] = ["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"];
 const SAMPLE: &str = "@host = https://httpbin.org
 
 ### Przykład GET
-GET {{host}}/get?kern=1
+GET {{host}}/get?neruvik=1
 Accept: application/json
 
 ### Przykład POST z JSON
 POST {{host}}/post
 Content-Type: application/json
 
-{\"hello\": \"kern\"}
+{\"hello\": \"neruvik\"}
 ";
 
 #[derive(Clone, Debug, PartialEq)]

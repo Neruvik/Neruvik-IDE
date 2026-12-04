@@ -279,7 +279,7 @@ impl App {
         }
         if open_config {
             open = false;
-            self.open_tab(Path::new(".kern/config.json"));
+            self.open_tab(Path::new(".neruvik/config.json"));
         }
         self.preferences_open = open;
     }
@@ -481,7 +481,7 @@ impl App {
         let edit = ui.button("Edytuj konfiguracje…").clicked();
         ui.add_space(6.0);
         let config = ui
-            .button("Otwórz .kern/config.json")
+            .button("Otwórz .neruvik/config.json")
             .on_hover_text("Środowiska, serwery językowe, Elasticsearch i agent")
             .clicked();
         let current = self

@@ -597,12 +597,12 @@ mod tests {
             "feature\nmain\n"
         );
         let status = git::status(root)?.ok_or("no status")?;
-        // Neruvik's own .kern folder is new in this repository; the README is done.
+        // Neruvik's own .neruvik folder is new in this repository; the README is done.
         assert!(
             status
                 .work
                 .iter()
-                .all(|change| change.path.starts_with(".kern")),
+                .all(|change| change.path.starts_with(".neruvik")),
             "{:?}",
             status.work
         );

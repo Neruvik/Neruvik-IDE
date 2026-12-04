@@ -295,12 +295,12 @@ mod live_tests {
     #[ignore = "requires installed language servers; run explicitly"]
     fn real_servers_complete_and_resolve_references() {
         let cases = [
-            ("rust", "src/lib.rs", "pub fn kern_value() -> i32 { 42 }\npub fn call() -> i32 { kern_value() }\n"),
-            ("php", "src/Test.php", "<?php\nfunction kern_value(): int { return 42; }\nfunction call_value(): int { return kern_value(); }\n"),
-            ("typescript", "src/main.ts", "function kern_value(): number { return 42; }\nexport function call(): number { return kern_value(); }\n"),
-            ("go", "src/main.go", "package sample\nfunc kern_value() int { return 42 }\nfunc call() int { return kern_value() }\n"),
+            ("rust", "src/lib.rs", "pub fn neruvik_value() -> i32 { 42 }\npub fn call() -> i32 { neruvik_value() }\n"),
+            ("php", "src/Test.php", "<?php\nfunction neruvik_value(): int { return 42; }\nfunction call_value(): int { return neruvik_value(); }\n"),
+            ("typescript", "src/main.ts", "function neruvik_value(): number { return 42; }\nexport function call(): number { return neruvik_value(); }\n"),
+            ("go", "src/main.go", "package sample\nfunc neruvik_value() int { return 42 }\nfunc call() int { return neruvik_value() }\n"),
         ];
-        let filter = std::env::var("KERN_TEST_LSP").unwrap_or_else(|_| "rust".into());
+        let filter = std::env::var("NERUVIK_TEST_LSP").unwrap_or_else(|_| "rust".into());
         for (lang, file, text) in cases {
             if !filter.split(',').any(|entry| entry == lang) {
                 continue;
@@ -310,12 +310,12 @@ mod live_tests {
             fs::create_dir(root.join("src")).unwrap();
             fs::write(
                 root.join("Cargo.toml"),
-                "[package]\nname = \"kern-fixture\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+                "[package]\nname = \"neruvik-fixture\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
             )
             .unwrap();
             fs::write(
                 root.join("go.mod"),
-                "module example.com/kernfixture\n\ngo 1.22\n",
+                "module example.com/neruvikfixture\n\ngo 1.22\n",
             )
             .unwrap();
             fs::write(root.join("tsconfig.json"), "{\"include\":[\"src\"]}").unwrap();
@@ -334,7 +334,7 @@ mod live_tests {
                 .send(json!({"method":"initialized","params":{}}))
                 .unwrap();
             let uri = client.sync(&path, lang, text).unwrap();
-            let declaration = text.find("kern_value").unwrap();
+            let declaration = text.find("neruvik_value").unwrap();
             let mut references = false;
             let mut completions = false;
             for attempt in 0..18 {
@@ -348,7 +348,7 @@ mod live_tests {
                         .iter()
                         .any(|location| location["uri"] == json!(uri))
                 });
-                let call = text.rfind("kern_value").unwrap();
+                let call = text.rfind("neruvik_value").unwrap();
                 let pos = position(text, call + 4);
                 client.send(json!({"id":two,"method":"textDocument/completion","params":{"textDocument":{"uri":uri},"position":{"line":pos.line,"character":pos.character}}})).unwrap();
                 let result = receive(&mut client, two);
@@ -359,7 +359,7 @@ mod live_tests {
                         items.iter().any(|item| {
                             item["label"]
                                 .as_str()
-                                .is_some_and(|label| label.starts_with("kern_value"))
+                                .is_some_and(|label| label.starts_with("neruvik_value"))
                         })
                     });
                 if references && completions {

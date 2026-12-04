@@ -5,7 +5,7 @@ use super::{
 use serde::{Deserialize, Serialize};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-const DIR: &str = ".kern/shelves";
+const DIR: &str = ".neruvik/shelves";
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
 #[serde(default)]
@@ -329,7 +329,7 @@ impl App {
                 ui.add_space(12.0);
                 caption(ui, "ZAPISANE PÓŁKI");
                 if self.shelves.is_empty() {
-                    ui.label(RichText::new("Brak półek w .kern/shelves.").color(pal().muted));
+                    ui.label(RichText::new("Brak półek w .neruvik/shelves.").color(pal().muted));
                 }
                 egui::ScrollArea::vertical()
                     .id_salt("shelves")

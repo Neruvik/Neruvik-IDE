@@ -337,7 +337,7 @@ impl App {
             }
             return;
         }
-        let id = egui::Id::new("kern-shell");
+        let id = egui::Id::new("neruvik-shell");
         let response = ui.interact(area, id, egui::Sense::click());
         if response.clicked() || std::mem::take(&mut self.shell.focus) {
             response.request_focus();
@@ -608,10 +608,10 @@ mod tests {
     fn a_real_shell_echoes_into_the_screen() {
         let temp = tempfile::tempdir().unwrap();
         let ctx = Context::default();
-        let variables = BTreeMap::from([("KERN_TEST".to_owned(), "zażółć".to_owned())]);
+        let variables = BTreeMap::from([("NERUVIK_TEST".to_owned(), "zażółć".to_owned())]);
         let mut terminal =
             Terminal::spawn(temp.path(), "/bin/sh", &[], &variables, (10, 60), &ctx).unwrap();
-        terminal.write(b"printf '%s|' \"$KERN_TEST\"; pwd\r");
+        terminal.write(b"printf '%s|' \"$NERUVIK_TEST\"; pwd\r");
         let deadline = Instant::now() + Duration::from_secs(10);
         let expected = temp.path().canonicalize().unwrap();
         loop {

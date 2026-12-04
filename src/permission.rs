@@ -117,7 +117,7 @@ enum GitAction {
 pub fn allow(ask: &Ask, always: bool) -> String {
     let mut response = json!({"behavior": "allow", "updatedInput": ask.input});
     if always && !ask.suggestions.is_empty() {
-        // Neruvik keeps the rule in .kern/config.json; the CLI must not write its own file.
+        // Neruvik keeps the rule in .neruvik/config.json; the CLI must not write its own file.
         let session: Vec<Value> = ask
             .suggestions
             .iter()
@@ -222,7 +222,7 @@ pub fn view(ui: &mut Ui, ask: &Ask, subject_height: f32) -> Option<Answer> {
             && ui
                 .button(format!("Zawsze: {}", ask.rules.join(", ")))
                 .on_hover_text(
-                    "Bez pytania także w kolejnych rozmowach; reguła trafi do .kern/config.json",
+                    "Bez pytania także w kolejnych rozmowach; reguła trafi do .neruvik/config.json",
                 )
                 .clicked()
         {
@@ -299,7 +299,7 @@ impl App {
                 workspace.settings.agent_allow.push(rule.clone());
             }
         }
-        let path = workspace.root().join(".kern/config.json");
+        let path = workspace.root().join(".neruvik/config.json");
         if let Err(error) = workspace::write_json(&path, &workspace.settings) {
             self.status = format!("Zapis reguły agenta: {error}");
         }

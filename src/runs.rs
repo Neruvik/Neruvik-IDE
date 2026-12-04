@@ -253,7 +253,7 @@ impl App {
             .map(|config| config.name.clone());
         workspace.settings.run_configurations = editor.drafts.clone();
         workspace::write_json(
-            &workspace.root().join(".kern/config.json"),
+            &workspace.root().join(".neruvik/config.json"),
             &workspace.settings,
         )
         .map_err(|error| error.to_string())?;
@@ -415,7 +415,7 @@ impl Editor {
                 ui.label(RichText::new("Niezapisane zmiany").color(pal().amber));
             } else {
                 ui.label(
-                    RichText::new("Zapis w .kern/config.json")
+                    RichText::new("Zapis w .neruvik/config.json")
                         .size(11.0)
                         .color(pal().muted),
                 );
@@ -568,7 +568,8 @@ mod tests {
         drafts.push(config("", "make", "test"));
         assert!(editor.save_run_configurations().is_err());
         assert_eq!(editor.run_editor.as_ref().unwrap().selected, 1);
-        let settings: workspace::Settings = workspace::read_json(&root.join(".kern/config.json"))?;
+        let settings: workspace::Settings =
+            workspace::read_json(&root.join(".neruvik/config.json"))?;
         assert!(
             settings.run_configurations.is_empty(),
             "{:?}",
@@ -577,7 +578,8 @@ mod tests {
 
         editor.run_editor.as_mut().unwrap().drafts[1].name = "Make test".into();
         editor.save_run_configurations().unwrap();
-        let settings: workspace::Settings = workspace::read_json(&root.join(".kern/config.json"))?;
+        let settings: workspace::Settings =
+            workspace::read_json(&root.join(".neruvik/config.json"))?;
         let names: Vec<_> = settings
             .run_configurations
             .iter()

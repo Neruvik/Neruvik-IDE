@@ -1,13 +1,13 @@
 use super::{
-    caption, fs, io, mpsc, pal, workspace, App, BTreeMap, Context, Dock, Duration, Frame, Instant,
-    Path, Receiver, RichText, Sidebar, TryRecvError, Ui,
+    caption, credentials, fs, io, mpsc, pal, workspace, App, BTreeMap, Context, Dock, Duration,
+    Frame, Instant, Path, Receiver, RichText, Sidebar, TryRecvError, Ui,
 };
 use serde::{Deserialize, Serialize};
 use std::process::{Command, Stdio};
 
 const TIMEOUT: Duration = Duration::from_secs(60);
 const SHOWN_ROWS: usize = 1000;
-const DIR: &str = ".kern/sql";
+const DIR: &str = ".neruvik/sql";
 
 #[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq)]
 #[serde(rename_all = "lowercase")]
@@ -276,20 +276,20 @@ pub fn run(
     Ok(Table { columns, rows })
 }
 
+const SERVICE: &str = "Neruvik Database";
+/// The service name of passwords saved before the rename.
+const LEGACY_SERVICE: &str = "Kern Database";
+
+fn account(root: &Path, environment: &str, name: &str) -> String {
+    format!("{}::{environment}::{name}", root.display())
+}
+
 fn entry(root: &Path, environment: &str, name: &str) -> Result<keyring::Entry, String> {
-    if !cfg!(any(target_os = "macos", target_os = "windows")) {
-        return Err("Systemowy magazyn poświadczeń jest obsługiwany na macOS i Windows".into());
-    }
-    keyring::Entry::new(
-        // The service name identifies credentials saved before the rename.
-        "Kern Database",
-        &format!("{}::{environment}::{name}", root.display()),
-    )
-    .map_err(|e| format!("Magazyn poświadczeń: {e}"))
+    credentials::entry(SERVICE, &account(root, environment, name))
 }
 
 fn password(root: &Path, environment: &str, name: &str) -> Option<String> {
-    entry(root, environment, name).ok()?.get_password().ok()
+    credentials::password(SERVICE, LEGACY_SERVICE, &account(root, environment, name)).ok()
 }
 
 enum Purpose {
@@ -616,7 +616,7 @@ impl App {
             if !remove {
                 sources.push(draft);
             }
-            workspace::write_json(&workspace.root().join(".kern/config.json"), &settings)
+            workspace::write_json(&workspace.root().join(".neruvik/config.json"), &settings)
                 .map_err(|e| format!("Zapis konfiguracji: {e}"))?;
             workspace.settings = settings;
             Ok(())
@@ -777,7 +777,7 @@ mod tests {
             kind: Kind::Postgres,
             host: "db".into(),
             port: "5433".into(),
-            user: "kern".into(),
+            user: "neruvik".into(),
             database: "shop".into(),
             path: String::new(),
         };
@@ -795,7 +795,7 @@ mod tests {
                 "-p",
                 "5433",
                 "-U",
-                "kern",
+                "neruvik",
                 "-d",
                 "shop",
                 "-c",
@@ -823,7 +823,7 @@ mod tests {
                 "-P",
                 "5433",
                 "-u",
-                "kern",
+                "neruvik",
                 "shop",
                 "-e",
                 "SHOW TABLES"

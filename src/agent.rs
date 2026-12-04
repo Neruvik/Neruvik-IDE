@@ -109,7 +109,7 @@ impl App {
         };
         let mut settings = workspace.settings.clone();
         settings.agent_budget = budget;
-        match workspace::write_json(&workspace.root().join(".kern/config.json"), &settings) {
+        match workspace::write_json(&workspace.root().join(".neruvik/config.json"), &settings) {
             Ok(()) => {
                 workspace.settings = settings;
                 self.status = if budget > 0.0 {
@@ -128,7 +128,7 @@ impl App {
         };
         let mut settings = workspace.settings.clone();
         settings.agent = value;
-        match workspace::write_json(&workspace.root().join(".kern/config.json"), &settings) {
+        match workspace::write_json(&workspace.root().join(".neruvik/config.json"), &settings) {
             Ok(()) => {
                 self.engine_label = choose(&settings.agent)
                     .map_or_else(|_| "Brak agenta".into(), |engine| engine.name().into());
@@ -150,7 +150,7 @@ fn choose_with(preference: &str, installed: impl Fn(Engine) -> bool) -> Result<E
     match wanted {
         Some(engine) => pick(engine).ok_or_else(|| {
             format!(
-                "Nie znaleziono programu {} ({}). Zainstaluj go albo zmień \"agent\" w .kern/config.json.",
+                "Nie znaleziono programu {} ({}). Zainstaluj go albo zmień \"agent\" w .neruvik/config.json.",
                 engine.program(),
                 engine.name()
             )
@@ -501,7 +501,7 @@ pub fn execute_prompt(request: &str) -> String {
     format!(
         "{request}\n\nWprowadź zmiany bezpośrednio w plikach projektu. Możesz uruchamiać polecenia budowania i testów \
 (np. cargo build, cargo test, cargo clippy, make, npm test), żeby sprawdzić swoją pracę; inne polecenia są zablokowane. \
-Nie twórz commitów, nie wypychaj zmian i nie ruszaj katalogu .kern. Na końcu w kilku zdaniach po polsku napisz, \
+Nie twórz commitów, nie wypychaj zmian i nie ruszaj katalogu .neruvik. Na końcu w kilku zdaniach po polsku napisz, \
 co zmieniłeś i jak to sprawdziłeś."
     )
 }
@@ -658,7 +658,7 @@ fn meaning_prompt(query: &str) -> String {
         "Znajdź w tym projekcie miejsca w kodzie związane z: „{query}”. Szukaj po znaczeniu, nie tylko po słowach. \
 Odpowiedz wyłącznie tablicą JSON, najwyżej 15 elementów, najtrafniejsze pierwsze: \
 [{{\"path\": \"ścieżka względna\", \"line\": numer wiersza od 1, \"reason\": \"krótko po polsku, dlaczego to miejsce pasuje\"}}]. \
-Pomiń katalog .kern (to dane edytora). Jeśli nic nie pasuje, zwróć []."
+Pomiń katalog .neruvik (to dane edytora). Jeśli nic nie pasuje, zwróć []."
     )
 }
 
@@ -1765,8 +1765,8 @@ mod tests {
             args: "-m unittest -q".into(),
             ..RunConfig::default()
         }];
-        let spec = PathBuf::from(".kern/specs/vat.md");
-        fs::create_dir_all(root.join(".kern/specs"))?;
+        let spec = PathBuf::from(".neruvik/specs/vat.md");
+        fs::create_dir_all(root.join(".neruvik/specs"))?;
         fs::write(
             root.join(&spec),
             "# VAT\n\n## Cel\n\nFunkcja gross(net) w shop.py zwraca kwotę brutto z 23% VAT, zaokrągloną do 2 miejsc. Bez zmian w innych funkcjach. Najwyżej 2 zadania.\n\n## Zadania\n\n",
@@ -1805,7 +1805,7 @@ mod tests {
         app.generate_map(&ctx);
         drive(&mut app, &ctx);
         let map = app.views.map.clone().expect("mapa");
-        assert!(!map.modules.is_empty() && root.join(".kern/map.json").is_file());
+        assert!(!map.modules.is_empty() && root.join(".neruvik/map.json").is_file());
 
         app.search_meaning("liczenie podatku".into(), &ctx);
         drive(&mut app, &ctx);

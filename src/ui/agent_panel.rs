@@ -293,7 +293,7 @@ impl App {
             ui.separator();
             if ui
                 .button("Nowy przepis…")
-                .on_hover_text("Plik w .kern/prompts; zespół dostanie go z repozytorium")
+                .on_hover_text("Plik w .neruvik/prompts; zespół dostanie go z repozytorium")
                 .clicked()
             {
                 create = true;

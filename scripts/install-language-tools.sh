@@ -1,7 +1,7 @@
 #!/bin/sh
 set -eu
 
-tools="$HOME/.local/share/kern/tools"
+tools="$HOME/.local/share/neruvik/tools"
 mkdir -p "$tools/bin"
 node="$(command -v node)"
 if [ "$node" != "$tools/bin/node" ]; then

@@ -164,7 +164,7 @@ fn save_query(root: &Path, name: &str, query: &str) -> Result<(), String> {
     if query.len() as u64 > MAX_FILE {
         return Err("Zapytanie przekracza rozmiar obsługiwany przez bibliotekę.".into());
     }
-    let directory = root.join(".kern/elasticsearch");
+    let directory = root.join(".neruvik/elasticsearch");
     match fs::symlink_metadata(&directory) {
         Ok(meta) if meta.is_dir() => {}
         Ok(_) => return Err("Katalog zapytań musi być zwykłym katalogiem".into()),
@@ -188,7 +188,7 @@ fn save_query(root: &Path, name: &str, query: &str) -> Result<(), String> {
 }
 
 fn saved_queries(root: &Path) -> Vec<PathBuf> {
-    let directory = root.join(".kern/elasticsearch");
+    let directory = root.join(".neruvik/elasticsearch");
     if !fs::symlink_metadata(&directory).is_ok_and(|meta| meta.is_dir()) {
         return Vec::new();
     }

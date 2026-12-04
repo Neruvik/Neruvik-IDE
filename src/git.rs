@@ -139,7 +139,7 @@ pub(crate) fn run(mut command: Command, accepted: &[i32]) -> Result<Vec<u8>, Str
 }
 
 /// Record the project's working tree as a git tree object, without touching HEAD,
-/// the index or the files. `.kern` and ignored files are left out.
+/// the index or the files. `.neruvik` and ignored files are left out.
 pub fn snapshot(root: &Path) -> Result<String, String> {
     let temp = tempfile::tempdir().map_err(|error| error.to_string())?;
     let index = temp.path().join("index");
@@ -163,7 +163,7 @@ pub fn snapshot(root: &Path) -> Result<String, String> {
         "--cached",
         "--ignore-unmatch",
         "--",
-        ".kern",
+        ".neruvik",
     ])?;
     let tree = with_index(&["write-tree"])?;
     Ok(String::from_utf8_lossy(&tree).trim().to_owned())
@@ -971,7 +971,7 @@ impl App {
                     .show(ui, |ui| guard::list(ui, findings));
                 ui.add_space(4.0);
                 ui.label(
-                    RichText::new("Wiersz z komentarzem kern:allow strażnik pomija.")
+                    RichText::new("Wiersz z komentarzem neruvik:allow strażnik pomija.")
                         .size(11.5)
                         .color(pal().muted),
                 );
@@ -1362,7 +1362,7 @@ mod tests {
                 "-c",
                 "user.name=Neruvik",
                 "-c",
-                "user.email=kern@example.invalid",
+                "user.email=neruvik@example.invalid",
             ])
             .args(args);
         run(command, &[]).unwrap();
@@ -1373,7 +1373,7 @@ mod tests {
         let temp = tempfile::tempdir()?;
         let root = temp.path();
         git_in(root, &["init", "-q"]);
-        git_in(root, &["config", "user.email", "kern@example.com"]);
+        git_in(root, &["config", "user.email", "neruvik@example.com"]);
         git_in(root, &["config", "user.name", "Neruvik"]);
         fs::write(root.join("a.rs"), "one\n")?;
         git_in(root, &["add", "a.rs"]);
@@ -1458,7 +1458,7 @@ mod tests {
         git_in(root, &["add", "."]);
         git_in(root, &["commit", "-q", "-m", "init"]);
         fs::write(root.join("draft.rs"), "user's untracked work\n")?;
-        fs::create_dir_all(root.join(".kern"))?;
+        fs::create_dir_all(root.join(".neruvik"))?;
         let before = snapshot(root).unwrap();
 
         fs::write(root.join("a.rs"), "two\n")?;
@@ -1466,7 +1466,7 @@ mod tests {
         fs::write(root.join("new.rs"), "x\n")?;
         fs::create_dir(root.join("target"))?;
         fs::write(root.join("target/out"), "build\n")?;
-        fs::write(root.join(".kern/session.json"), "{}")?;
+        fs::write(root.join(".neruvik/session.json"), "{}")?;
         let after = snapshot(root).unwrap();
         let changes = snapshot_changes(root, &before, &after).unwrap();
         let marks: Vec<_> = changes
@@ -1604,7 +1604,7 @@ mod tests {
         assert_eq!(app.git.count(), 3);
         assert_eq!(app.git.mark(Path::new("kept.rs")), Some('M'));
         assert_eq!(app.git.mark(Path::new("new.rs")), Some('U'));
-        assert_eq!(app.git.mark(Path::new(".kern/config.json")), Some('U'));
+        assert_eq!(app.git.mark(Path::new(".neruvik/config.json")), Some('U'));
         assert!(app.workspace.as_ref().unwrap().branch.is_some());
         Ok(())
     }

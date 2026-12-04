@@ -131,7 +131,7 @@ mod tests {
 
     #[test]
     fn problems_are_relative_to_the_project() {
-        let root = std::env::temp_dir().join("kern-project");
+        let root = std::env::temp_dir().join("neruvik-project");
         let uri = url::Url::from_file_path(root.join("src/main.rs")).unwrap();
         let diagnostic =
             json!({"range": {"start": {"line": 4, "character": 0}}, "message": "unused"});

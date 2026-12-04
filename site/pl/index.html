@@ -84,7 +84,7 @@
       "name": "Jakie języki obsługuje Neruvik?",
       "acceptedAnswer": {
         "@type": "Answer",
-        "text": "Kolorowanie składni działa od razu dla większości popularnych języków. Podpowiedzi, przejście do definicji i wyszukiwanie użyć działają z Rust, PHP, Go, JavaScript, TypeScript, HTML, CSS, JSON, Vue i Svelte, a inne serwery językowe dodasz w .kern/config.json."
+        "text": "Kolorowanie składni działa od razu dla większości popularnych języków. Podpowiedzi, przejście do definicji i wyszukiwanie użyć działają z Rust, PHP, Go, JavaScript, TypeScript, HTML, CSS, JSON, Vue i Svelte, a inne serwery językowe dodasz w .neruvik/config.json."
       }
     },
     {
@@ -152,7 +152,7 @@
         <div class="in">search.rs</div>
         <div class="in">specs.rs</div>
         <div>▸ assets</div>
-        <div>▸ .kern</div>
+        <div>▸ .neruvik</div>
         <div>Cargo.toml</div>
       </aside>
       <div class="editor">
@@ -277,14 +277,14 @@ staging
 
     <article class="card reveal">
       <h3 data-i18n="plug.h">Scratche i wtyczki</h3>
-      <p data-i18n="plug.p">Trwałe brudnopisy w <code>.kern/scratches</code>. Wtyczki wykrywają Symfony (routing, kontener DI) i Vercube. Własne serwery językowe w <code>config.json</code>.</p>
+      <p data-i18n="plug.p">Trwałe brudnopisy w <code>.neruvik/scratches</code>. Wtyczki wykrywają Symfony (routing, kontener DI) i Vercube. Własne serwery językowe w <code>config.json</code>.</p>
       <div class="chips"><span>Symfony</span><span>Vercube</span><span>Cargo</span><span>Composer</span><span>Make</span><span>Go</span></div>
     </article>
 
     <article class="card wide reveal">
       <div class="card-text">
         <h3 data-i18n="recent.h">Pamięta, gdzie skończyłeś</h3>
-        <p data-i18n="recent.p">Ekran startowy z ostatnimi projektami. Zakładki i aktywny plik odtwarzane osobno dla każdego projektu. Konfiguracja leży w repo, w <code>.kern/</code>.</p>
+        <p data-i18n="recent.p">Ekran startowy z ostatnimi projektami. Zakładki i aktywny plik odtwarzane osobno dla każdego projektu. Konfiguracja leży w repo, w <code>.neruvik/</code>.</p>
       </div>
       <div class="recent">
         <div><i style="background:#5e81e8">N</i>neruvik<span>~/projects/neruvik</span></div>
@@ -368,7 +368,7 @@ staging
   <div class="ai-grid">
     <article class="card reveal">
       <h3 data-i18n="specs.h">Specyfikacje i zadania</h3>
-      <p data-i18n="specs.p">Opisz zmianę w <code>.kern/specs/*.md</code>. Agent rozpisze listę zadań, wykona je po kolei, a Neruvik zweryfikuje każde i odhaczy.</p>
+      <p data-i18n="specs.p">Opisz zmianę w <code>.neruvik/specs/*.md</code>. Agent rozpisze listę zadań, wykona je po kolei, a Neruvik zweryfikuje każde i odhaczy.</p>
       <ul class="tasks" id="tasks">
         <li data-i18n="t1">Dodać endpoint <code>/health</code></li>
         <li data-i18n="t2">Test integracyjny dla <code>/health</code></li>
@@ -425,7 +425,7 @@ staging
     </article>
     <article class="card reveal">
       <h3 data-i18n="recipes.h">Przepisy</h3>
-      <p data-i18n="recipes.p">Zapisz prompty jako pliki Markdown w <code>.kern/prompts</code> i wywołuj je przez <code>/nazwa</code>. Neruvik wstawia aktywny plik, zaznaczenie i niezacommitowane zmiany, a zespół dostaje przepisy razem z repozytorium.</p>
+      <p data-i18n="recipes.p">Zapisz prompty jako pliki Markdown w <code>.neruvik/prompts</code> i wywołuj je przez <code>/nazwa</code>. Neruvik wstawia aktywny plik, zaznaczenie i niezacommitowane zmiany, a zespół dostaje przepisy razem z repozytorium.</p>
       <div class="meaning"><span class="q">/</span><div class="hit"><span class="file">/review</span> <span data-i18n="recipes.review">Przegląd zmian</span></div><div class="hit"><span class="file">/testy</span> <span data-i18n="recipes.tests">Napisz testy</span></div><div class="hit"><span class="file">/commit</span> <span data-i18n="recipes.commit">Wiadomość commita</span></div></div>
     </article>
     <article class="card reveal">
@@ -460,16 +460,16 @@ staging
   <h2 data-i18n="cfg.title">Konfiguracja mieszka w repo.</h2>
   <p class="lead narrow" data-i18n="cfg.lead">Środowiska, konfiguracje uruchamiania, bazy danych, serwery językowe i wybrany agent są w jednym pliku JSON. Zakommituj go, a każdy w projekcie dostanie te same ustawienia.</p>
   <div class="config reveal">
-    <ul class="kern-dir">
-      <li><code>.kern/config.json</code><span data-i18n="cfg.config">środowiska, konfiguracje uruchamiania, serwery językowe, wtyczki i agent</span></li>
-      <li><code>.kern/specs/</code><span data-i18n="cfg.specs">specyfikacje i listy zadań dla agenta</span></li>
-      <li><code>.kern/scratches/</code><span data-i18n="cfg.scratches">trwałe brudnopisy</span></li>
-      <li><code>.kern/shelves/</code><span data-i18n="cfg.shelves">karty odłożone na później razem z niezapisanymi zmianami</span></li>
-      <li><code>.kern/session.json</code><span data-i18n="cfg.session">Twoje otwarte karty i wybrane środowisko</span></li>
+    <ul class="neruvik-dir">
+      <li><code>.neruvik/config.json</code><span data-i18n="cfg.config">środowiska, konfiguracje uruchamiania, serwery językowe, wtyczki i agent</span></li>
+      <li><code>.neruvik/specs/</code><span data-i18n="cfg.specs">specyfikacje i listy zadań dla agenta</span></li>
+      <li><code>.neruvik/scratches/</code><span data-i18n="cfg.scratches">trwałe brudnopisy</span></li>
+      <li><code>.neruvik/shelves/</code><span data-i18n="cfg.shelves">karty odłożone na później razem z niezapisanymi zmianami</span></li>
+      <li><code>.neruvik/session.json</code><span data-i18n="cfg.session">Twoje otwarte karty i wybrane środowisko</span></li>
       <li class="secure"><span data-i18n="cfg.secrets">Hasła i klucze API do baz danych i Elasticsearch trafiają do systemowego pęku kluczy, nigdy do repo.</span></li>
     </ul>
     <div class="json">
-      <div class="json-tab">.kern/config.json</div>
+      <div class="json-tab">.neruvik/config.json</div>
 <pre>{
   <span class="var">"agent"</span>: <span class="str">"claude"</span>,
   <span class="var">"environments"</span>: {
@@ -523,7 +523,7 @@ staging
     <details class="reveal"><summary data-i18n="faq.q2">Dokąd trafia mój kod?</summary><p data-i18n="faq.a2">Neruvik działa na Twoim komputerze i nie wysyła projektu. Funkcje agenta uruchamiają lokalnie Claude Code albo Codex, a to narzędzie łączy się ze swoim dostawcą tak samo jak w terminalu. Żądania Elasticsearch trafiają tylko do klastrów, które sam skonfigurujesz.</p></details>
     <details class="reveal"><summary data-i18n="faq.q3">Jakie systemy są obsługiwane?</summary><p data-i18n="faq.a3">Są paczki dla macOS (Apple Silicon i Intel) oraz Windows x64. Na Linuksie skrypt instalacyjny buduje Neruvik ze źródeł i dodaje go do menu aplikacji.</p></details>
     <details class="reveal"><summary data-i18n="faq.q4">Dlaczego system ostrzega przy pierwszym uruchomieniu?</summary><p data-i18n="faq.a4">Neruvik nie ma jeszcze podpisu Apple Developer ani certyfikatu podpisywania kodu Windows, więc system prosi o potwierdzenie przy pierwszym otwarciu.</p></details>
-    <details class="reveal"><summary data-i18n="faq.q5">Jakie języki obsługuje Neruvik?</summary><p data-i18n="faq.a5">Kolorowanie składni działa od razu dla większości popularnych języków. Podpowiedzi, przejście do definicji i wyszukiwanie użyć działają z Rust, PHP, Go, JavaScript, TypeScript, HTML, CSS, JSON, Vue i Svelte, a inne serwery językowe dodasz w <code>.kern/config.json</code>.</p></details>
+    <details class="reveal"><summary data-i18n="faq.q5">Jakie języki obsługuje Neruvik?</summary><p data-i18n="faq.a5">Kolorowanie składni działa od razu dla większości popularnych języków. Podpowiedzi, przejście do definicji i wyszukiwanie użyć działają z Rust, PHP, Go, JavaScript, TypeScript, HTML, CSS, JSON, Vue i Svelte, a inne serwery językowe dodasz w <code>.neruvik/config.json</code>.</p></details>
     <details class="reveal"><summary data-i18n="faq.q6">Z jakich zewnętrznych narzędzi korzysta Neruvik?</summary><p data-i18n="faq.a6">Neruvik pozostaje mały, bo korzysta z narzędzi, które pewnie już masz: serwerów językowych, gita, GitHub CLI (gh) do pull requestów, psql, mysql albo sqlite3 do baz danych oraz Claude Code lub Codex jako agenta. Każda funkcja działa, gdy jej narzędzie jest w PATH.</p></details>
   </div>
 </section>

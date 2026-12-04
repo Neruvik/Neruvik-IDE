@@ -123,7 +123,7 @@ pub fn paste_pressed(ctx: &egui::Context) -> bool {
     // SAFETY: GetAsyncKeyState only reads the state of the key code it is given.
     let down = unsafe { GetAsyncKeyState(i32::from(b'V')) } < 0;
     let was_down = ctx.data_mut(|data| {
-        let id = egui::Id::new("kern-paste-key");
+        let id = egui::Id::new("neruvik-paste-key");
         let was = data.get_temp::<bool>(id).unwrap_or(false);
         data.insert_temp(id, down);
         was

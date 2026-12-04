@@ -1,5 +1,5 @@
 //! One file opened on its own, outside any project: a quick look and an edit, with no
-//! `.kern` and no project features.
+//! `.neruvik` and no project features.
 
 use super::{
     pal, read_text, ui::editor, workspace, App, Closing, Context, FontId, Frame, Key, Path,
@@ -240,7 +240,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_single_file_keeps_line_endings_and_creates_no_kern_folder() -> io::Result<()> {
+    fn a_single_file_keeps_line_endings_and_creates_no_neruvik_folder() -> io::Result<()> {
         let temp = tempfile::tempdir()?;
         let path = temp.path().join("CLAUDE.md");
         fs::write(&path, "# a\r\nb\r\n")?;
@@ -251,7 +251,7 @@ mod tests {
         file.save()?;
         assert_eq!(fs::read_to_string(&path)?, "# a\r\nb\r\nc\r\n");
         assert!(!file.dirty());
-        assert!(!temp.path().join(".kern").exists());
+        assert!(!temp.path().join(".neruvik").exists());
 
         fs::write(&path, "changed elsewhere\n")?;
         file.text.push_str("d\n");

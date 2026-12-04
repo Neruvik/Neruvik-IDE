@@ -83,7 +83,7 @@
       "name": "Which languages does Neruvik support?",
       "acceptedAnswer": {
         "@type": "Answer",
-        "text": "Syntax highlighting works for most popular languages out of the box. Completions, go to definition and find usages work with Rust, PHP, Go, JavaScript, TypeScript, HTML, CSS, JSON, Vue and Svelte, and you can add other language servers in .kern/config.json."
+        "text": "Syntax highlighting works for most popular languages out of the box. Completions, go to definition and find usages work with Rust, PHP, Go, JavaScript, TypeScript, HTML, CSS, JSON, Vue and Svelte, and you can add other language servers in .neruvik/config.json."
       }
     },
     {
@@ -152,7 +152,7 @@
         <div class="in">search.rs</div>
         <div class="in">specs.rs</div>
         <div>▸ assets</div>
-        <div>▸ .kern</div>
+        <div>▸ .neruvik</div>
         <div>Cargo.toml</div>
       </aside>
       <div class="editor">
@@ -277,14 +277,14 @@ staging
 
     <article class="card reveal">
       <h3 data-i18n="plug.h">Scratches and plugins</h3>
-      <p data-i18n="plug.p">Persistent scratch files in <code>.kern/scratches</code>. Plugins detect Symfony (routes, DI container) and Vercube. Add your own language servers in <code>config.json</code>.</p>
+      <p data-i18n="plug.p">Persistent scratch files in <code>.neruvik/scratches</code>. Plugins detect Symfony (routes, DI container) and Vercube. Add your own language servers in <code>config.json</code>.</p>
       <div class="chips"><span>Symfony</span><span>Vercube</span><span>Cargo</span><span>Composer</span><span>Make</span><span>Go</span></div>
     </article>
 
     <article class="card wide reveal">
       <div class="card-text">
         <h3 data-i18n="recent.h">Picks up where you left off</h3>
-        <p data-i18n="recent.p">A welcome screen with your recent projects. Tabs and the active file are restored for each project. Configuration lives in the repo, in <code>.kern/</code>.</p>
+        <p data-i18n="recent.p">A welcome screen with your recent projects. Tabs and the active file are restored for each project. Configuration lives in the repo, in <code>.neruvik/</code>.</p>
       </div>
       <div class="recent">
         <div><i style="background:#5e81e8">N</i>neruvik<span>~/projects/neruvik</span></div>
@@ -368,7 +368,7 @@ staging
   <div class="ai-grid">
     <article class="card reveal">
       <h3 data-i18n="specs.h">Specs and tasks</h3>
-      <p data-i18n="specs.p">Describe a change in <code>.kern/specs/*.md</code>. The agent plans a task list and works through it, and Neruvik verifies each task before ticking it off.</p>
+      <p data-i18n="specs.p">Describe a change in <code>.neruvik/specs/*.md</code>. The agent plans a task list and works through it, and Neruvik verifies each task before ticking it off.</p>
       <ul class="tasks" id="tasks">
         <li data-i18n="t1">Add a <code>/health</code> endpoint</li>
         <li data-i18n="t2">Integration test for <code>/health</code></li>
@@ -425,7 +425,7 @@ staging
     </article>
     <article class="card reveal">
       <h3 data-i18n="recipes.h">Recipes</h3>
-      <p data-i18n="recipes.p">Save prompts as Markdown in <code>.kern/prompts</code> and call them with <code>/name</code>. The current file, the selection and your uncommitted diff are filled in, and the team gets them with the repository.</p>
+      <p data-i18n="recipes.p">Save prompts as Markdown in <code>.neruvik/prompts</code> and call them with <code>/name</code>. The current file, the selection and your uncommitted diff are filled in, and the team gets them with the repository.</p>
       <div class="meaning"><span class="q">/</span><div class="hit"><span class="file">/review</span> <span data-i18n="recipes.review">Review the changes</span></div><div class="hit"><span class="file">/testy</span> <span data-i18n="recipes.tests">Write tests</span></div><div class="hit"><span class="file">/commit</span> <span data-i18n="recipes.commit">Commit message</span></div></div>
     </article>
     <article class="card reveal">
@@ -460,16 +460,16 @@ staging
   <h2 data-i18n="cfg.title">Configuration lives in your repo.</h2>
   <p class="lead narrow" data-i18n="cfg.lead">Environments, run configurations, databases, language servers and the agent of your choice sit in one JSON file. Commit it and everyone on the project gets the same setup.</p>
   <div class="config reveal">
-    <ul class="kern-dir">
-      <li><code>.kern/config.json</code><span data-i18n="cfg.config">environments, run configurations, language servers, plugins and the agent</span></li>
-      <li><code>.kern/specs/</code><span data-i18n="cfg.specs">specs and task lists for the agent</span></li>
-      <li><code>.kern/scratches/</code><span data-i18n="cfg.scratches">persistent scratch files</span></li>
-      <li><code>.kern/shelves/</code><span data-i18n="cfg.shelves">tabs you put aside with their unsaved edits</span></li>
-      <li><code>.kern/session.json</code><span data-i18n="cfg.session">your open tabs and the selected environment</span></li>
+    <ul class="neruvik-dir">
+      <li><code>.neruvik/config.json</code><span data-i18n="cfg.config">environments, run configurations, language servers, plugins and the agent</span></li>
+      <li><code>.neruvik/specs/</code><span data-i18n="cfg.specs">specs and task lists for the agent</span></li>
+      <li><code>.neruvik/scratches/</code><span data-i18n="cfg.scratches">persistent scratch files</span></li>
+      <li><code>.neruvik/shelves/</code><span data-i18n="cfg.shelves">tabs you put aside with their unsaved edits</span></li>
+      <li><code>.neruvik/session.json</code><span data-i18n="cfg.session">your open tabs and the selected environment</span></li>
       <li class="secure"><span data-i18n="cfg.secrets">Database and Elasticsearch passwords and API keys go to the system keychain, never to the repo.</span></li>
     </ul>
     <div class="json">
-      <div class="json-tab">.kern/config.json</div>
+      <div class="json-tab">.neruvik/config.json</div>
 <pre>{
   <span class="var">"agent"</span>: <span class="str">"claude"</span>,
   <span class="var">"environments"</span>: {
@@ -523,7 +523,7 @@ staging
     <details class="reveal"><summary data-i18n="faq.q2">Where does my code go?</summary><p data-i18n="faq.a2">Neruvik runs on your machine and does not upload your project. Agent features start Claude Code or Codex locally, and that tool talks to its provider just as it does in your terminal. Elasticsearch requests go only to the clusters you configure.</p></details>
     <details class="reveal"><summary data-i18n="faq.q3">Which platforms are supported?</summary><p data-i18n="faq.a3">There are builds for macOS (Apple Silicon and Intel) and Windows x64. On Linux, an install script builds Neruvik from source and adds it to your application menu.</p></details>
     <details class="reveal"><summary data-i18n="faq.q4">Why does my system warn me on first launch?</summary><p data-i18n="faq.a4">Neruvik is not signed with an Apple Developer or Windows code-signing certificate yet, so the system asks you to confirm the first time you open it.</p></details>
-    <details class="reveal"><summary data-i18n="faq.q5">Which languages does Neruvik support?</summary><p data-i18n="faq.a5">Syntax highlighting works for most popular languages out of the box. Completions, go to definition and find usages work with Rust, PHP, Go, JavaScript, TypeScript, HTML, CSS, JSON, Vue and Svelte, and you can add other language servers in <code>.kern/config.json</code>.</p></details>
+    <details class="reveal"><summary data-i18n="faq.q5">Which languages does Neruvik support?</summary><p data-i18n="faq.a5">Syntax highlighting works for most popular languages out of the box. Completions, go to definition and find usages work with Rust, PHP, Go, JavaScript, TypeScript, HTML, CSS, JSON, Vue and Svelte, and you can add other language servers in <code>.neruvik/config.json</code>.</p></details>
     <details class="reveal"><summary data-i18n="faq.q6">Which external tools does Neruvik use?</summary><p data-i18n="faq.a6">Neruvik stays small by using tools you probably have: language servers for code intelligence, git, the GitHub CLI (gh) for pull requests, psql, mysql or sqlite3 for databases, and Claude Code or Codex for the agent. Each feature works as soon as its tool is in PATH.</p></details>
   </div>
 </section>

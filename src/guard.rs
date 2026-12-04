@@ -22,8 +22,9 @@ pub enum Kind {
     Risk,
 }
 
-/// Lines with this marker are not checked: a fake key in a test, say.
-const ALLOW: &str = "kern:allow";
+/// Lines with one of these markers are not checked: a fake key in a test, say. The
+/// second is the marker from before the rename, still found in projects' code.
+const ALLOW: [&str; 2] = ["neruvik:allow", "kern:allow"];
 
 struct Rule {
     name: &'static str,
@@ -173,7 +174,7 @@ pub fn scan(diff: &str) -> Vec<Finding> {
 
 /// The first rule a line breaks.
 fn check(line: &str) -> Option<(&'static str, Kind)> {
-    if line.contains(ALLOW) {
+    if ALLOW.iter().any(|marker| line.contains(marker)) {
         return None;
     }
     RULES
@@ -277,7 +278,7 @@ mod tests {
 
     #[test]
     fn removed_lines_placeholders_and_allowed_lines_pass() {
-        let text = "--- a/a.py\n+++ b/a.py\n@@ -1 +1 @@\n-password = \"hunter2hunter2\"\n+password = os.environ[\"PASSWORD\"]\n+token = \"${TOKEN_FROM_ENV}\"\n+api_key = \"abcdefghijkl\"  # kern:allow\n";
+        let text = "--- a/a.py\n+++ b/a.py\n@@ -1 +1 @@\n-password = \"hunter2hunter2\"\n+password = os.environ[\"PASSWORD\"]\n+token = \"${TOKEN_FROM_ENV}\"\n+api_key = \"abcdefghijkl\"  # neruvik:allow\n+api_key = \"mnopqrstuvwx\"  # kern:allow\n";
         assert_eq!(scan(text), []);
     }
 

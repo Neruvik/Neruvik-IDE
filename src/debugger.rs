@@ -1,7 +1,7 @@
 //! The debugger: a Debug Adapter Protocol client. Breakpoints are set in the gutter,
 //! F5 starts the program under the adapter, and when it stops Neruvik shows the call stack
 //! and the variables, steps, and goes on. Python runs under debugpy; Rust, C and C++
-//! under lldb-dap or gdb (`gdb -i dap`); `debug_adapter` in `.kern/config.json` names
+//! under lldb-dap or gdb (`gdb -i dap`); `debug_adapter` in `.neruvik/config.json` names
 //! any other adapter.
 
 use crate::{name, workspace, App, Context, Path, PathBuf};
@@ -219,7 +219,7 @@ pub fn adapter(target: &Target, custom: &[String]) -> Result<Vec<String>, String
                 return Ok(vec!["gdb".into(), "-i".into(), "dap".into()]);
             }
             Err("Do debugowania Rust/C/C++ zainstaluj lldb-dap (z LLVM) albo gdb 14+ (gdb -i dap), \
-albo wskaż adapter w .kern/config.json jako \"debug_adapter\"."
+albo wskaż adapter w .neruvik/config.json jako \"debug_adapter\"."
                 .into())
         }
     }
@@ -260,7 +260,7 @@ impl Session {
         let mut pending = HashMap::new();
         let id = client.request(
             "initialize",
-            &json!({"clientID": "neruvik", "clientName": "Neruvik", "adapterID": "kern",
+            &json!({"clientID": "neruvik", "clientName": "Neruvik", "adapterID": "neruvik",
                    "linesStartAt1": true, "columnsStartAt1": true, "pathFormat": "path",
                    "supportsVariableType": true, "supportsRunInTerminalRequest": false,
                    "locale": "pl"}),

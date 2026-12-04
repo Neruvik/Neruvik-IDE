@@ -1,4 +1,4 @@
-use super::{mpsc, App, Context, Dock, Duration, Path, Receiver, TryRecvError, Value};
+use super::{credentials, mpsc, App, Context, Dock, Duration, Path, Receiver, TryRecvError, Value};
 use serde::{Deserialize, Serialize};
 use std::io::Read;
 
@@ -89,16 +89,16 @@ pub(super) fn parse_query(text: &str) -> Result<(reqwest::Method, String, String
     Ok((method, path.to_owned(), body))
 }
 
+const SERVICE: &str = "Neruvik Elasticsearch";
+/// The service name of credentials saved before the rename.
+const LEGACY_SERVICE: &str = "Kern Elasticsearch";
+
+fn account(root: &Path, environment: &str) -> String {
+    format!("{}::{environment}", root.display())
+}
+
 pub(super) fn entry(root: &Path, environment: &str) -> Result<keyring::Entry, String> {
-    if !cfg!(any(target_os = "macos", target_os = "windows")) {
-        return Err("Systemowy magazyn poświadczeń jest obsługiwany na macOS i Windows".into());
-    }
-    keyring::Entry::new(
-        // The service name identifies credentials saved before the rename.
-        "Kern Elasticsearch",
-        &format!("{}::{environment}", root.display()),
-    )
-    .map_err(|e| format!("Magazyn poświadczeń: {e}"))
+    credentials::entry(SERVICE, &account(root, environment))
 }
 
 pub(super) fn request(
@@ -160,8 +160,7 @@ pub(super) fn read_secret(
     if config.auth == Auth::None {
         return Ok(None);
     }
-    entry(root, environment)?
-        .get_password()
+    credentials::password(SERVICE, LEGACY_SERVICE, &account(root, environment))
         .map(Some)
         .map_err(|_| "Brak dostępu do poświadczeń. Zapisz je w karcie Elasticsearch.".into())
 }
@@ -342,11 +341,11 @@ mod tests {
     #[ignore = "requires an isolated unauthenticated Elasticsearch cluster"]
     fn real_cluster_document_lifecycle() {
         let config = Config {
-            url: std::env::var("KERN_TEST_ELASTICSEARCH_URL")
-                .expect("set KERN_TEST_ELASTICSEARCH_URL"),
+            url: std::env::var("NERUVIK_TEST_ELASTICSEARCH_URL")
+                .expect("set NERUVIK_TEST_ELASTICSEARCH_URL"),
             ..Config::default()
         };
-        let index = format!("kern-test-{}", std::process::id());
+        let index = format!("neruvik-test-{}", std::process::id());
         let send = |method, path: &str, body| request(&config, None, method, path, body).unwrap();
         let (status, _) = send(reqwest::Method::PUT, &format!("/{index}"), "{}");
         assert_eq!(status, 200);
@@ -383,8 +382,8 @@ mod tests {
     #[ignore = "requires a running unauthenticated Elasticsearch cluster"]
     fn real_cluster_lists_indices_and_returns_health() {
         let config = Config {
-            url: std::env::var("KERN_TEST_ELASTICSEARCH_URL")
-                .expect("set KERN_TEST_ELASTICSEARCH_URL"),
+            url: std::env::var("NERUVIK_TEST_ELASTICSEARCH_URL")
+                .expect("set NERUVIK_TEST_ELASTICSEARCH_URL"),
             ..Config::default()
         };
         let indices = fetch(

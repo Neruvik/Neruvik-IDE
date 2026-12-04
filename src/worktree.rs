@@ -1,5 +1,5 @@
 //! Git worktrees for tasks that run side by side: each task gets its own checkout under
-//! `.kern/worktrees` on a branch of its own, so agents never touch each other's files or
+//! `.neruvik/worktrees` on a branch of its own, so agents never touch each other's files or
 //! the person's working tree. The work comes back by a fast-forward merge or a pull request.
 
 use crate::{
@@ -15,9 +15,9 @@ use std::{
 };
 
 /// Where the checkouts live, inside the project.
-pub const DIR: &str = ".kern/worktrees";
-/// Branches of the tasks: `kern/<slug>`.
-const BRANCH_PREFIX: &str = "kern/";
+pub const DIR: &str = ".neruvik/worktrees";
+/// Branches of the tasks: `neruvik/<slug>`.
+const BRANCH_PREFIX: &str = "neruvik/";
 
 static MERGING: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
@@ -380,6 +380,30 @@ pub fn propose(root: &Path, place: &Place, title: &str) -> Result<String, String
         .to_owned())
 }
 
+/// Reconnect the task checkouts after the project's data folder was renamed from `.kern`:
+/// git still records their old paths, and `info/exclude` names the old folder.
+///
+/// # Errors
+///
+/// Fails when git cannot repair the worktrees or the exclude rule cannot be written.
+pub fn reattach_moved(root: &Path) -> Result<(), String> {
+    let Ok(entries) = fs::read_dir(root.join(DIR)) else {
+        return Ok(());
+    };
+    let checkouts: Vec<PathBuf> = entries
+        .filter_map(Result::ok)
+        .map(|entry| entry.path())
+        .filter(|path| path.join(".git").is_file())
+        .collect();
+    if checkouts.is_empty() {
+        return Ok(());
+    }
+    exclude(root)?;
+    let mut command = git(root);
+    command.args(["worktree", "repair"]).args(&checkouts);
+    run(command, &[]).map(drop)
+}
+
 /// Take the checkout away, with whatever is in it; the branch goes too unless `keep`.
 ///
 /// # Errors
@@ -466,6 +490,31 @@ pub mod tests {
         remove(root, &place, false)?;
         assert!(!top.exists());
         assert!(!taken(root, "rabat"));
+        Ok(())
+    }
+
+    #[test]
+    fn checkouts_reattach_after_the_data_folder_moves() -> Result<(), String> {
+        let dir = repository().map_err(|error| error.to_string())?;
+        let root = dir.path();
+        let place = create(root, "rabat")?;
+        let data = root.join(neruvik::DATA_DIR);
+        let legacy = root.join(".kern");
+        // A checkout made before the rename: git knows it under .kern.
+        fs::rename(&data, &legacy).map_err(|e| e.to_string())?;
+        let mut repair = git(root);
+        repair
+            .args(["worktree", "repair"])
+            .arg(legacy.join("worktrees/rabat"));
+        run(repair, &[])?;
+        fs::rename(&legacy, &data).map_err(|e| e.to_string())?;
+        let list = git_in(root, &["worktree", "list", "--porcelain"])?;
+        assert!(list.contains(".kern/worktrees/rabat"), "{list}");
+
+        reattach_moved(root)?;
+        assert_eq!(git_in(&place.top(root), &["status", "--porcelain"])?, "");
+        let list = git_in(root, &["worktree", "list", "--porcelain"])?;
+        assert!(list.contains(".neruvik/worktrees/rabat"), "{list}");
         Ok(())
     }
 

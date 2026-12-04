@@ -192,13 +192,13 @@ impl App {
             atlas: self.icon_atlas.as_ref(),
             depth: 0,
         };
-        let paths = match fs::read_dir(workspace.root().join(".kern/scratches")) {
+        let paths = match fs::read_dir(workspace.root().join(".neruvik/scratches")) {
             Ok(entries) => entries
                 .flatten()
                 .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_file()))
                 .map(|entry| {
                     (
-                        PathBuf::from(".kern/scratches").join(entry.file_name()),
+                        PathBuf::from(".neruvik/scratches").join(entry.file_name()),
                         entry.file_name().to_string_lossy().into_owned(),
                     )
                 })
@@ -225,7 +225,7 @@ impl App {
 
     pub(super) fn file_search(&mut self, ui: &mut Ui) -> Option<SearchItem> {
         if self.palette.query.starts_with('/') {
-            // Reads .kern/prompts when the cached list is old.
+            // Reads .neruvik/prompts when the cached list is old.
             self.recipes();
         }
         let atlas = self.icon_atlas.as_ref();
@@ -464,7 +464,7 @@ impl App {
         }
         if changed {
             if let Err(error) = workspace::write_json(
-                &workspace.root().join(".kern/config.json"),
+                &workspace.root().join(".neruvik/config.json"),
                 &workspace.settings,
             ) {
                 self.status = error.to_string();

@@ -27,7 +27,7 @@ cat > "$bundle/Contents/Info.plist" <<PLIST
 <dict>
   <key>CFBundleExecutable</key><string>neruvik</string>
   <key>CFBundleIconFile</key><string>neruvik</string>
-  <key>CFBundleIdentifier</key><string>pl.ferdyrurka.kern</string>
+  <key>CFBundleIdentifier</key><string>com.neruvik.ide</string>
   <key>CFBundleName</key><string>Neruvik</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleShortVersionString</key><string>$version</string>

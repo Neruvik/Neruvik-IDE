@@ -118,7 +118,7 @@ impl App {
             return;
         };
         workspace.settings.tasks_parallel = limit;
-        let path = workspace.root().join(".kern/config.json");
+        let path = workspace.root().join(".neruvik/config.json");
         if let Err(error) = workspace::write_json(&path, &workspace.settings) {
             self.status = format!("Zapis ustawień: {error}");
         }

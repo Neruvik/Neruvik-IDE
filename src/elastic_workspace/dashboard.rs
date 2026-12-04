@@ -576,7 +576,8 @@ mod tests {
     #[ignore = "requires a running unauthenticated Elasticsearch cluster"]
     fn real_cluster_dashboard_reads_health_version_and_node_metrics() -> Result<(), String> {
         let config = crate::elasticsearch::Config {
-            url: std::env::var("KERN_TEST_ELASTICSEARCH_URL").map_err(|error| error.to_string())?,
+            url: std::env::var("NERUVIK_TEST_ELASTICSEARCH_URL")
+                .map_err(|error| error.to_string())?,
             ..Default::default()
         };
         let reading =

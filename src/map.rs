@@ -1,5 +1,5 @@
 //! The project map: the agent's description of the modules and how they depend on each
-//! other, as a list and a diagram, kept in `.kern/map.json` with the commit it describes.
+//! other, as a list and a diagram, kept in `.neruvik/map.json` with the commit it describes.
 
 use crate::{
     agent, fs, git, history, map_graph, pal, workspace, App, Context, Frame, Path, PathBuf,
@@ -29,7 +29,7 @@ pub struct Module {
 }
 
 fn map_path(root: &Path) -> PathBuf {
-    root.join(".kern/map.json")
+    root.join(".neruvik/map.json")
 }
 
 const MAP_PROMPT: &str = "Przejrzyj ten projekt i opisz jego architekturę dla osoby, która widzi go pierwszy raz. \
@@ -38,7 +38,7 @@ Odpowiedz wyłącznie obiektem JSON w tej postaci: \
 \"modules\": [{\"name\": \"nazwa modułu\", \"path\": \"ścieżka względna do pliku lub katalogu\", \
 \"summary\": \"1–2 zdania, za co odpowiada\", \"group\": \"podsystem, do którego należy, np. Interfejs, Dane, Agent\", \
 \"depends\": [\"nazwy innych modułów z tej listy, z których korzysta\"]}]}. \
-Podaj 6–30 najważniejszych modułów, w kolejności od punktu wejścia, podzielonych na 2–8 podsystemów. Pomiń katalog .kern (to dane edytora). Pisz po polsku.";
+Podaj 6–30 najważniejszych modułów, w kolejności od punktu wejścia, podzielonych na 2–8 podsystemów. Pomiń katalog .neruvik (to dane edytora). Pisz po polsku.";
 
 /// The map as text for the agent: the summary, then each subsystem with its modules,
 /// what each uses and what uses it. `behind` is how many commits came since the map
@@ -55,7 +55,7 @@ pub fn agent_context(map: &ProjectMap, behind: Option<usize>) -> String {
         None => "jej aktualności nie da się sprawdzić".to_owned(),
     };
     let mut text = format!(
-        "Mapa projektu z .kern/map.json ({freshness}). Traktuj ją jako punkt wyjścia: \
+        "Mapa projektu z .neruvik/map.json ({freshness}). Traktuj ją jako punkt wyjścia: \
 zacznij od wskazanych modułów, a szczegóły sprawdzaj w kodzie.\n\n{}\n",
         map.summary.trim()
     );
@@ -224,7 +224,7 @@ impl App {
                 let Some(map) = &self.views.map else {
                     ui.label(
                         RichText::new(
-                            "Mapy jeszcze nie ma. Agent opisze moduły projektu i zależności między nimi; wynik trafi do .kern/map.json.",
+                            "Mapy jeszcze nie ma. Agent opisze moduły projektu i zależności między nimi; wynik trafi do .neruvik/map.json.",
                         )
                         .color(pal().muted),
                     );

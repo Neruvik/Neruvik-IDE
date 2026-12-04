@@ -1,4 +1,4 @@
-//! Recipes: prompts kept in `.kern/prompts/*.md` and called from the agent's prompt as
+//! Recipes: prompts kept in `.neruvik/prompts/*.md` and called from the agent's prompt as
 //! `/name`, with a few built in. The team shares them through the repository.
 
 use crate::{agent, byte_at, git, ui, workspace, App, Context, Path, PathBuf};
@@ -17,7 +17,7 @@ pub struct Recipe {
 }
 
 pub fn directory(root: &Path) -> PathBuf {
-    root.join(".kern/prompts")
+    root.join(".neruvik/prompts")
 }
 
 const BUILT_IN: &[(&str, &str, agent::Mode, &str)] = &[
@@ -247,7 +247,7 @@ impl App {
             .cloned()
         else {
             return Some(Err(format!(
-                "Nie ma przepisu /{name}. Przepisy są w .kern/prompts; lista po wpisaniu /."
+                "Nie ma przepisu /{name}. Przepisy są w .neruvik/prompts; lista po wpisaniu /."
             )));
         };
         let values = self.recipe_values(&recipe, ctx);
@@ -284,7 +284,7 @@ impl App {
         }
     }
 
-    /// Write a recipe template to `.kern/prompts` and open it.
+    /// Write a recipe template to `.neruvik/prompts` and open it.
     pub(super) fn new_recipe(&mut self) {
         let Some(root) = self.workspace.as_ref().map(|w| w.root().to_path_buf()) else {
             return;
@@ -306,7 +306,7 @@ impl App {
         match written {
             Ok(()) => {
                 self.recipe_library.loaded = None;
-                self.open_tab(&Path::new(".kern/prompts").join(format!("{name}.md")));
+                self.open_tab(&Path::new(".neruvik/prompts").join(format!("{name}.md")));
                 self.status = format!("Nowy przepis: wywołasz go w panelu Agenta jako /{name}");
             }
             Err(error) => self.status = format!("Nowy przepis: {error}"),

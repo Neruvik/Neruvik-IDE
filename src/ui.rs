@@ -125,7 +125,7 @@ impl App {
                 if running > 0 {
                     ui.label(format!(
                         "Agenci w tle wciąż pracują ({running}). Zamknięcie Neruvika przerwie ich pracę; \
-                         to, co zdążyli zrobić, zostanie w .kern/worktrees i wróci po ponownym otwarciu projektu."
+                         to, co zdążyli zrobić, zostanie w .neruvik/worktrees i wróci po ponownym otwarciu projektu."
                     ));
                 }
                 ui.add_space(6.0);
@@ -152,7 +152,7 @@ impl App {
             self.line_edited |= self.line_shortcuts(ctx, index);
         }
         // The shell owns Ctrl keys and Escape; on macOS the Command shortcuts still work.
-        let shell = ctx.memory(|memory| memory.has_focus(egui::Id::new("kern-shell")));
+        let shell = ctx.memory(|memory| memory.has_focus(egui::Id::new("neruvik-shell")));
         for (modifiers, key) in shortcut_keys() {
             let mac_command = cfg!(target_os = "macos") && modifiers.command;
             if shell && !mac_command && key != Key::F10 {

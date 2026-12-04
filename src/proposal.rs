@@ -40,7 +40,7 @@ pub fn prompt(request: &str) -> String {
 Odpowiedz wyłącznie obiektem JSON w tej postaci: \
 {{\"summary\": \"1–3 zdania po polsku, co zmieniasz i dlaczego\", \
 \"files\": [{{\"path\": \"ścieżka względna\", \"content\": \"pełna nowa treść pliku\"}}]}}. \
-Podaj tylko pliki, które się zmieniają, zawsze z całą treścią, nie z fragmentem. Pomiń katalog .kern."
+Podaj tylko pliki, które się zmieniają, zawsze z całą treścią, nie z fragmentem. Pomiń katalog .neruvik."
     )
 }
 
@@ -49,7 +49,7 @@ fn safe(path: &Path) -> bool {
         && path
             .components()
             .all(|part| matches!(part, std::path::Component::Normal(_)))
-        && !path.starts_with(".kern")
+        && !path.starts_with(".neruvik")
         && !path.starts_with(".git")
 }
 
@@ -557,7 +557,12 @@ mod tests {
     #[test]
     fn proposals_outside_the_project_are_refused() {
         let temp = tempfile::tempdir().unwrap();
-        for path in ["../x.rs", "/etc/passwd", ".kern/config.json", ".git/config"] {
+        for path in [
+            "../x.rs",
+            "/etc/passwd",
+            ".neruvik/config.json",
+            ".git/config",
+        ] {
             let answer = format!(r#"{{"files": [{{"path": "{path}", "content": "x"}}]}}"#);
             assert!(parse(temp.path(), "", &answer).is_err(), "{path}");
         }

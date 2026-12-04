@@ -356,10 +356,10 @@ mark { background: rgba(235,189,139,.2); color: var(--amber); border-radius: 3px
 @media (max-width: 640px) { .nav { gap: 12px; } }
 
 .config { display: grid; grid-template-columns: 1fr 1.1fr; gap: var(--gap); margin-top: var(--block); text-align: left; align-items: start; }
-.kern-dir { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px; }
-.kern-dir li { display: flex; flex-direction: column; gap: 6px; padding: 18px 20px; border-radius: var(--radius); border: 1px solid var(--soft); background: rgba(32,35,46,.6); color: var(--muted); font-size: 15px; }
-.kern-dir code { align-self: flex-start; }
-.kern-dir .secure { border-color: rgba(165,214,189,.25); background: rgba(165,214,189,.06); color: var(--green); }
+.neruvik-dir { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px; }
+.neruvik-dir li { display: flex; flex-direction: column; gap: 6px; padding: 18px 20px; border-radius: var(--radius); border: 1px solid var(--soft); background: rgba(32,35,46,.6); color: var(--muted); font-size: 15px; }
+.neruvik-dir code { align-self: flex-start; }
+.neruvik-dir .secure { border-color: rgba(165,214,189,.25); background: rgba(165,214,189,.06); color: var(--green); }
 .json { border-radius: var(--radius); border: 1px solid var(--line); background: #181b24; overflow: hidden; box-shadow: 0 30px 80px -30px rgba(0,0,0,.8); }
 .json-tab { padding: 10px 18px; font: 12.5px var(--mono); color: var(--ink); background: var(--panel); border-bottom: 1px solid var(--soft); }
 .json pre { margin: 0; padding: 20px; font: 13px/1.75 var(--mono); color: var(--ink); overflow-x: auto; }

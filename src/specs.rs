@@ -4,7 +4,7 @@ use super::{
 };
 use std::time::SystemTime;
 
-const DIR: &str = ".kern/specs";
+const DIR: &str = ".neruvik/specs";
 const HEADING: &str = "## Zadania";
 
 #[derive(Clone, Debug, PartialEq)]
@@ -414,11 +414,11 @@ impl App {
         }
     }
 
-    /// The specs in .kern/specs to pick from; the selected one.
+    /// The specs in .neruvik/specs to pick from; the selected one.
     fn spec_list(&mut self, ui: &mut Ui) -> Option<PathBuf> {
         let files = self.spec_files();
         if files.is_empty() {
-            ui.label(RichText::new("Brak specyfikacji w .kern/specs.").color(pal().muted));
+            ui.label(RichText::new("Brak specyfikacji w .neruvik/specs.").color(pal().muted));
             return None;
         }
         if self

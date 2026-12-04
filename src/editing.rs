@@ -467,7 +467,7 @@ impl App {
         }
         self.goto.open = true;
         self.goto.text.clear();
-        ctx.memory_mut(|memory| memory.request_focus(egui::Id::new("kern-goto")));
+        ctx.memory_mut(|memory| memory.request_focus(egui::Id::new("neruvik-goto")));
     }
 
     pub(super) fn open_rename(&mut self, ctx: &Context) {
@@ -488,7 +488,7 @@ impl App {
             return;
         }
         self.rename.open = true;
-        ctx.memory_mut(|memory| memory.request_focus(egui::Id::new("kern-rename")));
+        ctx.memory_mut(|memory| memory.request_focus(egui::Id::new("neruvik-rename")));
     }
 
     /// The Go to line and Rename dialogs.
@@ -506,7 +506,7 @@ impl App {
                     ui.label(format!("Wiersz albo wiersz:kolumna (1–{lines})"));
                     let input = ui.add(
                         crate::theme::input(&mut self.goto.text)
-                            .id(egui::Id::new("kern-goto"))
+                            .id(egui::Id::new("neruvik-goto"))
                             .desired_width(220.0),
                     );
                     let target = parse_line(&self.goto.text);
@@ -536,7 +536,7 @@ impl App {
                     }
                 }
                 Some(None) => {
-                    ctx.memory_mut(|memory| memory.request_focus(egui::Id::new("kern-goto")));
+                    ctx.memory_mut(|memory| memory.request_focus(egui::Id::new("neruvik-goto")));
                 }
                 None => {}
             }
@@ -551,7 +551,7 @@ impl App {
                     ui.label("Nowa nazwa we wszystkich plikach projektu (przez LSP)");
                     let input = ui.add(
                         crate::theme::input(&mut self.rename.text)
-                            .id(egui::Id::new("kern-rename"))
+                            .id(egui::Id::new("neruvik-rename"))
                             .desired_width(280.0),
                     );
                     let enter =

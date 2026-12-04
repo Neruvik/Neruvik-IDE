@@ -428,7 +428,7 @@ impl App {
                 settings
                     .elasticsearch
                     .insert(w.environment.clone(), w.draft.clone());
-                workspace::write_json(&workspace.root().join(".kern/config.json"), &settings)
+                workspace::write_json(&workspace.root().join(".neruvik/config.json"), &settings)
                     .map_err(|e| e.to_string())?;
                 workspace.settings = settings;
                 Ok(())
