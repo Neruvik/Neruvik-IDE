@@ -255,6 +255,9 @@ impl App {
         if let Some(operation) = request {
             self.request(operation, ctx, false);
         }
+        if edit.inline {
+            self.open_inline(ctx);
+        }
         if let Some(caret) = edit.caret {
             self.language_popup(ctx, caret);
             self.code_actions_popup(ctx, caret);
@@ -808,6 +811,8 @@ struct Edit {
     changed: bool,
     caret: Option<egui::Pos2>,
     request: Option<Operation>,
+    /// The agent was asked to rewrite the selection (Ctrl+I from the menu).
+    inline: bool,
 }
 
 impl CodeView<'_> {
@@ -954,6 +959,11 @@ impl CodeView<'_> {
                     edit.request = Some(operation);
                     ui.close_menu();
                 }
+            }
+            ui.separator();
+            if ui.button("✦ Agent: zmień fragment (Ctrl+I)").clicked() {
+                edit.inline = true;
+                ui.close_menu();
             }
         });
         edit

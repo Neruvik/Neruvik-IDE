@@ -200,6 +200,7 @@ impl App {
             }
             Key::F if modifiers.alt => self.request(Operation::Format, ctx, false),
             Key::Period => self.request(Operation::CodeActions, ctx, false),
+            Key::I => self.open_inline(ctx),
             Key::F if modifiers.shift => {
                 if self.search.open {
                     self.search.open = false;
@@ -231,6 +232,10 @@ impl App {
                 self.scratch.open = false;
                 self.goto.open = false;
                 self.rename.open = false;
+                if self.inline.open {
+                    self.inline.close();
+                    self.focus_editor = true;
+                }
                 self.reset_suggestions();
             }
             _ => {}
@@ -282,6 +287,7 @@ fn shortcut_keys() -> Vec<(egui::Modifiers, Key)> {
         (M::COMMAND, Key::Enter),
         (M::SHIFT | M::ALT, Key::F),
         (M::COMMAND, Key::Period),
+        (M::COMMAND, Key::I),
         (command_shift, Key::F),
         (M::COMMAND, Key::F),
         (M::COMMAND, Key::W),

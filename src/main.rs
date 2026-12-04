@@ -19,6 +19,7 @@ mod history;
 mod http;
 mod hunks;
 mod images;
+mod inline_agent;
 mod language;
 mod make;
 mod map;
@@ -394,6 +395,8 @@ struct App {
     /// The language server's quick fixes on offer, and a save waiting for the formatter.
     code_actions: code_actions::CodeActions,
     pending_save: Option<code_actions::PendingSave>,
+    /// The agent rewriting a fragment in the editor (Ctrl+I).
+    inline: inline_agent::Inline,
     agent_job: Option<Job>,
     task: usize,
     environment: String,
@@ -512,6 +515,7 @@ impl App {
             tasks: tasks::Board::default(),
             code_actions: code_actions::CodeActions::default(),
             pending_save: None,
+            inline: inline_agent::Inline::default(),
             agent_job: None,
             task: 0,
             environment: String::new(),
@@ -994,6 +998,7 @@ impl App {
         self.hover = None;
         self.completion.auto = false;
         self.queued = None;
+        self.code_actions = code_actions::CodeActions::default();
     }
 
     fn server_key(&self, path: &Path, default: &str) -> String {
@@ -1054,6 +1059,7 @@ impl App {
         self.send_queued(ctx);
         self.poll_tasks(ctx);
         self.poll_pending_save();
+        self.poll_inline();
     }
 
     /// Take the file index once the background walk of the project finishes.
@@ -1618,6 +1624,7 @@ impl eframe::App for App {
         self.hunks_window(ctx);
         self.agent_windows(ctx);
         self.permission_window(ctx);
+        self.inline_window(ctx);
         self.poll_git(ctx);
         chrome::resize_edges(ctx);
     }
