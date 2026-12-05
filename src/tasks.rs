@@ -218,7 +218,7 @@ impl Board {
             if task
                 .place
                 .as_ref()
-                .is_some_and(|place| !place.top(root).exists())
+                .is_some_and(|place| !place.is_valid() || !place.top(root).exists())
             {
                 task.place = None;
             }

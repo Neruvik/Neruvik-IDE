@@ -101,6 +101,72 @@ pub(super) fn entry(root: &Path, environment: &str) -> Result<keyring::Entry, St
     credentials::entry(SERVICE, &account(root, environment))
 }
 
+/// A secret together with the origin it was saved for.
+#[derive(Deserialize, Serialize)]
+struct BoundSecret {
+    origin: String,
+    secret: String,
+}
+
+/// The scheme, host and port of a cluster address.
+pub(super) fn origin(base: &str) -> Result<String, String> {
+    Ok(endpoint(base, "/")?.origin().ascii_serialization())
+}
+
+/// Saves `secret` in the credential store, bound to the origin of `url`.
+pub(super) fn save_secret(
+    root: &Path,
+    environment: &str,
+    url: &str,
+    secret: &str,
+) -> Result<(), String> {
+    let bound = BoundSecret {
+        origin: origin(url)?,
+        secret: secret.to_owned(),
+    };
+    let value = serde_json::to_string(&bound).map_err(|e| e.to_string())?;
+    entry(root, environment)?
+        .set_password(&value)
+        .map_err(|e| e.to_string())
+}
+
+/// The secret from a stored value, when it was saved for the origin of `url`.
+fn unbind_secret(stored: &str, url: &str) -> Result<String, String> {
+    let Ok(bound) = serde_json::from_str::<BoundSecret>(stored) else {
+        return Err(
+            "Zapisane poświadczenia nie są przypisane do adresu klastra. \
+                    Wpisz je ponownie w karcie Elasticsearch."
+                .into(),
+        );
+    };
+    if bound.origin != origin(url)? {
+        return Err(format!(
+            "Adres klastra zmienił się od zapisania poświadczeń (zapisano dla {}). \
+             Wpisz poświadczenia ponownie w karcie Elasticsearch.",
+            bound.origin
+        ));
+    }
+    Ok(bound.secret)
+}
+
+/// Fails when credentials would travel over plain HTTP to a non-loopback host.
+fn check_transport(url: &url::Url) -> Result<(), String> {
+    let loopback = match url.host() {
+        Some(url::Host::Domain(name)) => name.eq_ignore_ascii_case("localhost"),
+        Some(url::Host::Ipv4(ip)) => ip.is_loopback(),
+        Some(url::Host::Ipv6(ip)) => ip.is_loopback(),
+        None => false,
+    };
+    if url.scheme() == "http" && !loopback {
+        return Err(
+            "Poświadczenia nie zostaną wysłane przez zwykłe HTTP do zdalnego hosta. \
+                    Użyj adresu https://."
+                .into(),
+        );
+    }
+    Ok(())
+}
+
 pub(super) fn request(
     config: &Config,
     secret: Option<&str>,
@@ -109,6 +175,9 @@ pub(super) fn request(
     body: &str,
 ) -> Result<(u16, String), String> {
     let url = endpoint(&config.url, path)?;
+    if config.auth != Auth::None {
+        check_transport(&url)?;
+    }
     let client = reqwest::blocking::Client::builder()
         .timeout(Duration::from_secs(30))
         .redirect(reqwest::redirect::Policy::none())
@@ -160,9 +229,9 @@ pub(super) fn read_secret(
     if config.auth == Auth::None {
         return Ok(None);
     }
-    credentials::password(SERVICE, LEGACY_SERVICE, &account(root, environment))
-        .map(Some)
-        .map_err(|_| "Brak dostępu do poświadczeń. Zapisz je w karcie Elasticsearch.".into())
+    let stored = credentials::password(SERVICE, LEGACY_SERVICE, &account(root, environment))
+        .map_err(|_| "Brak dostępu do poświadczeń. Zapisz je w karcie Elasticsearch.".to_owned())?;
+    unbind_secret(&stored, &config.url).map(Some)
 }
 
 fn fetch(config: &Config, root: &Path, environment: &str, query: &str) -> Result<String, String> {
@@ -251,6 +320,47 @@ mod tests {
         io::{Read, Write},
         net::TcpListener,
     };
+
+    #[test]
+    fn secret_is_bound_to_origin() {
+        let stored = serde_json::to_string(&BoundSecret {
+            origin: origin("https://es.example.com:9200/x").unwrap(),
+            secret: "s3".into(),
+        })
+        .unwrap();
+        assert_eq!(
+            unbind_secret(&stored, "https://es.example.com:9200/other").unwrap(),
+            "s3"
+        );
+        assert!(unbind_secret(&stored, "https://evil.example.com:9200")
+            .unwrap_err()
+            .contains("zmienił"));
+        assert!(unbind_secret(&stored, "http://es.example.com:9200").is_err());
+        assert!(unbind_secret("plain-old-secret", "https://es.example.com")
+            .unwrap_err()
+            .contains("ponownie"));
+    }
+
+    #[test]
+    fn credentials_over_plain_http_need_loopback() {
+        for ok in [
+            "http://localhost:9200",
+            "http://127.0.0.5",
+            "http://[::1]:9200",
+            "https://es.example.com",
+        ] {
+            assert!(
+                check_transport(&url::Url::parse(ok).unwrap()).is_ok(),
+                "{ok}"
+            );
+        }
+        for bad in ["http://es.example.com", "http://10.0.0.1:9200"] {
+            assert!(
+                check_transport(&url::Url::parse(bad).unwrap()).is_err(),
+                "{bad}"
+            );
+        }
+    }
 
     #[test]
     fn query_format_and_endpoint_stay_on_configured_server() {

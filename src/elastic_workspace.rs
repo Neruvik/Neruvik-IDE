@@ -419,9 +419,12 @@ impl App {
                 }
                 let workspace = self.workspace.as_mut().ok_or("Otwórz projekt")?;
                 if w.draft.auth != Auth::None && !w.secret.is_empty() {
-                    elasticsearch::entry(workspace.root(), &w.environment)?
-                        .set_password(&w.secret)
-                        .map_err(|e| e.to_string())?;
+                    elasticsearch::save_secret(
+                        workspace.root(),
+                        &w.environment,
+                        &w.draft.url,
+                        &w.secret,
+                    )?;
                     w.secret.clear();
                 }
                 let mut settings = workspace.settings.clone();

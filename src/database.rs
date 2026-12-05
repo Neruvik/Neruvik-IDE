@@ -247,6 +247,29 @@ fn wait(mut command: Command) -> Result<(String, String, bool), String> {
     ))
 }
 
+/// Fails on settings or SQL that a client would take as an option or a meta-command.
+fn check_input(source: &Source, sql: &str) -> Result<(), String> {
+    let first = sql.trim_start().chars().next();
+    match source.kind {
+        Kind::Postgres if first == Some('\\') => {
+            return Err("Polecenia psql zaczynające się od \\ są zablokowane".into());
+        }
+        Kind::Sqlite if first == Some('.') => {
+            return Err("Polecenia sqlite3 zaczynające się od kropki są zablokowane".into());
+        }
+        _ => {}
+    }
+    let (name, label) = match source.kind {
+        Kind::Mysql => (source.database.trim(), "Nazwa bazy"),
+        Kind::Sqlite => (source.path.trim(), "Ścieżka bazy"),
+        Kind::Postgres => return Ok(()),
+    };
+    if name.starts_with('-') {
+        return Err(format!("{label} nie może zaczynać się od „-”"));
+    }
+    Ok(())
+}
+
 pub fn run(
     root: &Path,
     source: &Source,
@@ -256,6 +279,7 @@ pub fn run(
     if source.kind == Kind::Sqlite && source.path.trim().is_empty() {
         return Err("Podaj ścieżkę do pliku bazy SQLite".into());
     }
+    check_input(source, sql)?;
     let (stdout, stderr, success) = wait(command(root, source, sql, password))?;
     if !success {
         let error = stderr.trim();
@@ -761,6 +785,25 @@ impl Panel {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn option_like_input_is_refused() {
+        let source = |kind, database: &str, path: &str| Source {
+            kind,
+            database: database.into(),
+            path: path.into(),
+            ..Source::default()
+        };
+        let lite = source(Kind::Sqlite, "", "a.db");
+        assert!(check_input(&lite, "SELECT 1").is_ok());
+        assert!(check_input(&lite, "  .shell id").is_err());
+        assert!(check_input(&source(Kind::Sqlite, "", "-init"), "SELECT 1").is_err());
+        assert!(check_input(&source(Kind::Mysql, "-e", ""), "SELECT 1").is_err());
+        assert!(check_input(&source(Kind::Mysql, "shop", ""), "SELECT 1").is_ok());
+        let pg = source(Kind::Postgres, "", "");
+        assert!(check_input(&pg, "\\! id").is_err());
+        assert!(check_input(&pg, "SELECT 1").is_ok());
+    }
 
     fn args(command: &Command) -> Vec<String> {
         command

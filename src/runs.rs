@@ -172,7 +172,18 @@ pub fn launch(
     let args = split_args(&config.args)?;
     let mut variables = environment.clone();
     variables.extend(parse_variables(&config.variables)?);
-    let directory = root.join(config.directory.trim());
+    let relative = Path::new(config.directory.trim());
+    if relative.is_absolute()
+        || relative.components().any(|part| {
+            !matches!(
+                part,
+                std::path::Component::Normal(_) | std::path::Component::CurDir
+            )
+        })
+    {
+        return Err("Katalog roboczy musi być ścieżką względną wewnątrz projektu".into());
+    }
+    let directory = root.join(relative);
     if !directory.is_dir() {
         return Err(format!(
             "Katalog roboczy {} nie istnieje",
@@ -181,6 +192,9 @@ pub fn launch(
     }
     let mut steps = Vec::new();
     let before = config.before.trim();
+    if before.starts_with('-') {
+        return Err("Zadanie make nie może zaczynać się od „-”".into());
+    }
     if !before.is_empty() {
         let mut make = workspace::tool("make");
         make.arg(before).current_dir(root).envs(&variables);
@@ -523,6 +537,23 @@ mod tests {
             directory: ".".into(),
             ..RunConfig::default()
         }
+    }
+
+    #[test]
+    fn launch_refuses_directories_outside_the_project_and_option_targets() {
+        let root = std::env::temp_dir();
+        let ctx = Context::default();
+        for directory in ["..", "a/../../b", "/etc"] {
+            let mut run = config("x", "true", "");
+            run.directory = directory.into();
+            assert!(
+                launch(&root, &run, &BTreeMap::new(), &ctx).is_err(),
+                "{directory}"
+            );
+        }
+        let mut run = config("x", "true", "");
+        run.before = "-f/etc/passwd".into();
+        assert!(launch(&root, &run, &BTreeMap::new(), &ctx).is_err());
     }
 
     #[test]

@@ -32,6 +32,20 @@ pub struct Place {
 }
 
 impl Place {
+    /// Whether the fields have the shape `create` gives them. A board file from the project
+    /// is not trusted: a slug leaves the worktree folder, a target that looks like an option
+    /// reaches git as one.
+    pub fn is_valid(&self) -> bool {
+        !self.slug.is_empty()
+            && self
+                .slug
+                .bytes()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+            && self.branch == format!("{BRANCH_PREFIX}{}", self.slug)
+            && !self.target.is_empty()
+            && !self.target.starts_with('-')
+    }
+
     /// The top of the checkout (the repository's root in it).
     pub fn top(&self, root: &Path) -> PathBuf {
         root.join(DIR).join(&self.slug)
@@ -203,6 +217,7 @@ pub fn patch(root: &Path, place: &Place) -> Result<String, String> {
         "--no-color",
         "--no-ext-diff",
         "--no-textconv",
+        "--end-of-options",
         &format!("{}...{}", place.target, place.branch),
         "--",
     ]);
@@ -451,6 +466,21 @@ pub mod tests {
         git(&["add", "."])?;
         git(&["commit", "-q", "-m", "init"])?;
         Ok(dir)
+    }
+
+    #[test]
+    fn places_from_the_board_file_are_checked() {
+        let place = |slug: &str, branch: &str, target: &str| Place {
+            slug: slug.into(),
+            branch: branch.into(),
+            target: target.into(),
+        };
+        assert!(place("rabat-2", "neruvik/rabat-2", "main").is_valid());
+        assert!(!place("", "neruvik/", "main").is_valid());
+        assert!(!place("../x", "neruvik/../x", "main").is_valid());
+        assert!(!place("a", "other/a", "main").is_valid());
+        assert!(!place("a", "neruvik/a", "--upload-pack=x").is_valid());
+        assert!(!place("a", "neruvik/a", "").is_valid());
     }
 
     #[test]

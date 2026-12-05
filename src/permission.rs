@@ -93,23 +93,136 @@ impl Ask {
         let command = self.input["command"]
             .as_str()
             .filter(|_| self.tool == "Bash")?;
-        if command.contains("git push") {
-            Some(GitAction::Push)
-        } else if command.contains("git commit") {
-            let all = command.split_whitespace().any(|word| {
-                word == "--all"
-                    || (word.starts_with('-') && !word.starts_with("--") && word.contains('a'))
-            });
-            Some(GitAction::Commit { all })
-        } else {
-            None
-        }
+        git_action_of(command, 0)
     }
 }
 
 enum GitAction {
     Commit { all: bool },
     Push,
+}
+
+/// Splits a shell command into segments of words at `;`, `&&`, `||`, `|`, `&`, newlines,
+/// backticks and parentheses outside quotes. Quotes are removed from the words.
+fn shell_segments(command: &str) -> Vec<Vec<String>> {
+    let mut segments = vec![Vec::new()];
+    let mut word = String::new();
+    let mut in_word = false;
+    let mut quote: Option<char> = None;
+    let mut chars = command.chars();
+    let end_word = |segments: &mut Vec<Vec<String>>, word: &mut String, in_word: &mut bool| {
+        if *in_word {
+            if let Some(last) = segments.last_mut() {
+                last.push(std::mem::take(word));
+            }
+            *in_word = false;
+        }
+    };
+    while let Some(c) = chars.next() {
+        match (quote, c) {
+            (Some(q), c) if c == q => quote = None,
+            (Some('"'), '\\') => {
+                if let Some(next) = chars.next() {
+                    word.push(next);
+                }
+            }
+            (Some(_), c) => word.push(c),
+            (None, '\'' | '"') => {
+                quote = Some(c);
+                in_word = true;
+            }
+            (None, '\\') => {
+                in_word = true;
+                if let Some(next) = chars.next() {
+                    word.push(next);
+                }
+            }
+            (None, ';' | '&' | '|' | '\n' | '`' | '(' | ')') => {
+                end_word(&mut segments, &mut word, &mut in_word);
+                if segments.last().is_some_and(|last| !last.is_empty()) {
+                    segments.push(Vec::new());
+                }
+            }
+            (None, c) if c.is_whitespace() => end_word(&mut segments, &mut word, &mut in_word),
+            (None, c) => {
+                word.push(c);
+                in_word = true;
+            }
+        }
+    }
+    end_word(&mut segments, &mut word, &mut in_word);
+    segments.retain(|segment| !segment.is_empty());
+    segments
+}
+
+fn is_assignment(word: &str) -> bool {
+    word.split_once('=').is_some_and(|(name, _)| {
+        !name.is_empty()
+            && !name.starts_with(|c: char| c.is_ascii_digit())
+            && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+    })
+}
+
+fn program_name(word: &str) -> &str {
+    word.rsplit('/').next().unwrap_or(word)
+}
+
+/// The git action a shell command performs, looking through separators, environment
+/// assignments, global git options and `sh -c` scripts.
+fn git_action_of(command: &str, depth: u8) -> Option<GitAction> {
+    shell_segments(command)
+        .iter()
+        .find_map(|segment| segment_git_action(segment, depth))
+}
+
+fn segment_git_action(segment: &[String], depth: u8) -> Option<GitAction> {
+    let mut words = segment.iter().map(String::as_str).peekable();
+    while words
+        .next_if(|word| {
+            is_assignment(word)
+                || matches!(
+                    program_name(word),
+                    "env" | "sudo" | "command" | "exec" | "nohup" | "time"
+                )
+        })
+        .is_some()
+    {}
+    let program = program_name(words.next()?);
+    if matches!(program, "sh" | "bash" | "zsh" | "dash") {
+        let rest: Vec<&str> = words.collect();
+        let script = rest.iter().position(|word| {
+            word.starts_with('-') && !word.starts_with("--") && word.contains('c')
+        })?;
+        let script = rest.get(script + 1)?;
+        return (depth < 3).then(|| git_action_of(script, depth + 1))?;
+    }
+    if program != "git" {
+        return None;
+    }
+    let rest: Vec<&str> = words.collect();
+    let mut index = 0;
+    while let Some(word) = rest.get(index) {
+        if !word.starts_with('-') {
+            break;
+        }
+        let takes_value = matches!(
+            *word,
+            "-C" | "-c" | "--git-dir" | "--work-tree" | "--namespace" | "--exec-path"
+        );
+        index += if takes_value { 2 } else { 1 };
+    }
+    let args = rest.get(index + 1..).unwrap_or_default();
+    match rest.get(index).copied()? {
+        "push" => Some(GitAction::Push),
+        "commit" => {
+            let all = args.iter().any(|word| {
+                *word == "--all"
+                    || (word.starts_with('-') && !word.starts_with("--") && word.contains('a'))
+            });
+            Some(GitAction::Commit { all })
+        }
+        _ => None,
+    }
 }
 
 /// The answer that lets the call run; with `always`, the CLI also allows the suggested
@@ -337,6 +450,30 @@ mod tests {
                 ]
             }
         })
+    }
+
+    #[test]
+    fn git_actions_are_found_by_tokens() {
+        let push = |c: &str| matches!(git_action_of(c, 0), Some(GitAction::Push));
+        let commit = |c: &str| matches!(git_action_of(c, 0), Some(GitAction::Commit { .. }));
+        assert!(push("git  push"));
+        assert!(push("git -C . push origin main"));
+        assert!(push("GIT_X=1 git push"));
+        assert!(push("/usr/bin/git --no-pager push"));
+        assert!(push("git --git-dir x push"));
+        assert!(push("ls; git push"));
+        assert!(push("bash -c 'git push --force'"));
+        assert!(commit("git -c a=b commit -m x"));
+        assert!(commit("cd x && git commit"));
+        assert!(commit("sh -c \"echo hi && git commit -m x\""));
+        assert!(matches!(
+            git_action_of("git commit -am x", 0),
+            Some(GitAction::Commit { all: true })
+        ));
+        assert!(!push("git log --grep push"));
+        assert!(!push("echo git push"));
+        assert!(!push("git status"));
+        assert!(!commit("git status && echo commit"));
     }
 
     #[test]
