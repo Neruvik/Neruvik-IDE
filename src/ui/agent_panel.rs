@@ -99,6 +99,7 @@ impl App {
                 )
                 .color(pal().muted),
             );
+            self.trust_notice(ui);
             if self.workspace.is_some() && self.views.map.is_none() {
                 ui.add_space(10.0);
                 ui.label(RichText::new("Pierwszy raz w tym projekcie?").strong());
@@ -124,6 +125,33 @@ impl App {
         }
         self.work_card(ui);
         self.proposal_card(ui, ctx);
+    }
+
+    /// The project's own Claude settings stay off until the person trusts the project.
+    fn trust_notice(&mut self, ui: &mut Ui) {
+        let Some(workspace) = &self.workspace else {
+            return;
+        };
+        if workspace.trust.claude_settings || !workspace.claude_settings {
+            return;
+        }
+        ui.add_space(10.0);
+        ui.label(
+            RichText::new(
+                "Agent pomija ustawienia Claude z tego projektu (.claude/settings.json, .mcp.json): mogą zezwalać na komendy albo dodawać serwery MCP.",
+            )
+            .color(pal().muted),
+        );
+        if ui
+            .button("Ufaj temu projektowi")
+            .on_hover_text("Wczytuj uprawnienia, serwery MCP i zmienne z plików projektu")
+            .clicked()
+        {
+            if let Some(workspace) = &mut self.workspace {
+                workspace.trust.claude_settings = true;
+            }
+            self.save_trust();
+        }
     }
 
     fn agent_composer(&mut self, ui: &mut Ui, ctx: &Context) {

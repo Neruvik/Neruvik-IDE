@@ -154,7 +154,7 @@ impl App {
             Access::Read,
             workspace.root(),
             None,
-            &workspace.settings.agent_allow,
+            &workspace.trust,
         );
         self.inline.turn = Some(AgentTurn::new(
             self.inline.prompt.clone(),

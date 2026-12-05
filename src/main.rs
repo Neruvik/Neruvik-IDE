@@ -44,6 +44,7 @@ mod testing;
 mod theme;
 mod tools;
 mod trace;
+mod trust;
 mod ui;
 mod usage;
 mod welcome;
@@ -166,6 +167,10 @@ struct Workspace {
     indexing: Option<Indexing>,
     branch: Option<String>,
     settings: Settings,
+    /// What the person allowed the agent in this project, kept outside the project.
+    trust: trust::Project,
+    /// The project has its own Claude settings, skipped until it is trusted.
+    claude_settings: bool,
     plugins: Vec<(&'static Plugin, PathBuf)>,
     runs: Vec<RunConfig>,
 }
@@ -731,9 +736,12 @@ impl App {
         self.tests = testing::Explorer::default();
         let plugins = workspace::plugins(&root);
         let runs = runs::configurations(&root, &plugins, &settings);
+        let trust = trust::load(trust::path().as_deref(), &root);
         let mut opened = Workspace {
             project,
             settings,
+            trust,
+            claude_settings: trust::has_claude_settings(&root),
             plugins,
             runs,
             files: Vec::new(),

@@ -249,7 +249,7 @@ impl App {
             Access::Read,
             workspace.root(),
             None,
-            &workspace.settings.agent_allow,
+            &workspace.trust,
         );
         assist.turn = Some(AgentTurn::new(
             format!("Przegląd PR #{}", review.pull.number),

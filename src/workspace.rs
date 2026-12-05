@@ -23,8 +23,6 @@ pub struct Settings {
     pub agent: String,
     /// Dollars the agent may spend in this project per day; 0 means no limit.
     pub agent_budget: f64,
-    /// Permission rules the person allowed for good, such as `Bash(git commit:*)`.
-    pub agent_allow: Vec<String>,
     /// Background tasks working at once; 0 means the default.
     pub tasks_parallel: usize,
     /// A Debug Adapter Protocol command used instead of the one Neruvik picks.

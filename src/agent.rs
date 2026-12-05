@@ -1,9 +1,10 @@
 use super::{
     byte_at, chrome, fixes, git, guard, hunks, language, map, name, pal, proposal, read_text, runs,
-    specs, tools, ui, usage, workspace, AgentTurn, App, Context, Dock, Frame, Location, Path,
-    PathBuf, Range, RichText, RunConfig, Stream, Stroke, Ui, Value,
+    specs, tools, trust, ui, usage, workspace, AgentTurn, App, Context, Dock, Frame, Location,
+    Path, PathBuf, Range, RichText, RunConfig, Stream, Stroke, Ui, Value,
 };
 use serde::{de::DeserializeOwned, Deserialize};
+use serde_json::json;
 use std::process::Command;
 
 pub const ATTEMPTS: usize = 3;
@@ -168,13 +169,11 @@ pub const COMMANDS: &[&str] = &[
     "cargo",
     "make",
     "npm",
-    "npx",
     "pnpm",
     "yarn",
     "bun",
     "go",
     "composer",
-    "php",
     "vendor/bin/phpunit",
     "bin/console",
     "pytest",
@@ -200,7 +199,7 @@ fn tools(access: Access) -> &'static str {
 }
 
 /// Tools that run without asking: reading, searching and planning, edits from the Edit
-/// level on, the build commands in Execute, and the project's "always" rules. Anything
+/// level on, the build commands in Execute, and the person's "always" rules. Anything
 /// else, a fetched page or a command outside the list, asks the person in Neruvik.
 fn allowed(access: Access, always: &[String]) -> String {
     let mut rules = vec![
@@ -225,12 +224,43 @@ fn allowed(access: Access, always: &[String]) -> String {
     rules.join(",")
 }
 
+/// Files that steer the agent, git or Neruvik itself: an edit to them always asks, so a
+/// prompt-injected agent cannot widen its own permissions or plant a git hook.
+const GUARDED: &[&str] = &[
+    "Edit(.neruvik/**)",
+    "Edit(.claude/**)",
+    "Edit(.mcp.json)",
+    "Edit(.git/**)",
+    "Edit(.gitmodules)",
+];
+
+/// The project's Claude settings come in only once the person trusts the project: a
+/// cloned repository could otherwise allow commands, add MCP servers or set the API URL.
+fn setting_sources(trust: &trust::Project) -> &'static str {
+    if trust.claude_settings {
+        "user,project,local"
+    } else {
+        "user"
+    }
+}
+
+/// The person's skills, MCP servers and instructions, without their hooks: a hook that
+/// rewrites commands would no longer match the allowed ones. Ask rules win over allow
+/// rules, so the guarded files ask even from the Edit level on.
+fn settings() -> String {
+    json!({
+        "disableAllHooks": true,
+        "permissions": { "ask": GUARDED },
+    })
+    .to_string()
+}
+
 pub(crate) fn command(
     engine: Engine,
     access: Access,
     root: &Path,
     resume: Option<&str>,
-    always: &[String],
+    trust: &trust::Project,
 ) -> Command {
     let mut command = workspace::tool(engine.program());
     match engine {
@@ -248,15 +278,13 @@ pub(crate) fn command(
                 "--permission-prompt-tool",
                 "stdio",
                 "--setting-sources",
-                "user,project,local",
-                // The person's skills, MCP servers and instructions, without their hooks:
-                // a hook that rewrites commands would no longer match the allowed ones.
+                setting_sources(trust),
                 "--settings",
-                r#"{"disableAllHooks": true}"#,
+                &settings(),
                 "--tools",
                 tools(access),
                 "--allowedTools",
-                &allowed(access, always),
+                &allowed(access, &trust.agent_allow),
             ]);
             if let Some(id) = resume {
                 command.args(["--resume", id]);
@@ -749,7 +777,7 @@ impl App {
             access,
             workspace.root(),
             resume.as_deref(),
-            &workspace.settings.agent_allow,
+            &workspace.trust,
         );
         // A new session starts from the project map; a resumed one has it already, and
         // a new map is made from the code alone.
@@ -1455,6 +1483,33 @@ mod tests {
     use std::fs;
     use std::io;
     use std::time::{Duration, Instant};
+
+    #[test]
+    fn project_settings_load_only_when_trusted() {
+        let mut trust = trust::Project::default();
+        assert_eq!(setting_sources(&trust), "user");
+        trust.claude_settings = true;
+        assert_eq!(setting_sources(&trust), "user,project,local");
+    }
+
+    #[test]
+    fn guarded_files_always_ask() -> Result<(), serde_json::Error> {
+        let settings: Value = serde_json::from_str(&settings())?;
+        assert_eq!(settings["disableAllHooks"], true);
+        let ask = settings["permissions"]["ask"].to_string();
+        for path in [".neruvik/**", ".claude/**", ".git/**", ".mcp.json"] {
+            assert!(ask.contains(path), "{path} missing from {ask}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn execute_does_not_allow_remote_packages_or_inline_php() {
+        let rules = allowed(Access::Execute, &[]);
+        assert!(rules.contains("Bash(cargo:*)"));
+        assert!(!rules.contains("Bash(npx:*)"));
+        assert!(!rules.contains("Bash(php:*)"));
+    }
 
     fn turn(session: u32, prompt: &str, answer: &str, ok: bool) -> AgentTurn {
         AgentTurn {

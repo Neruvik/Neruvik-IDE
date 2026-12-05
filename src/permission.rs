@@ -2,9 +2,9 @@
 //! allowed up front, such as a command outside the build list, a git commit or a web
 //! page. Neruvik shows what the agent wants to do and sends back the person's answer.
 
-use crate::{git, guard, pal, workspace, App, Context, Frame, RichText, Ui};
+use crate::{git, guard, pal, trust, App, Context, Frame, RichText, Ui};
 use serde_json::{json, Value};
-use std::path::Path;
+use std::{io, path::Path};
 
 /// One question from the agent, waiting for an answer.
 #[derive(Clone, Debug)]
@@ -289,19 +289,31 @@ impl App {
         self.next_permission();
     }
 
-    /// Keep "always" rules in the project's settings, for the next runs.
+    /// Keep "always" rules in the person's own settings, for the next runs; never in the
+    /// project, where a cloned repository could ship its own.
     pub(crate) fn remember_rules(&mut self, rules: &[String]) {
         let Some(workspace) = &mut self.workspace else {
             return;
         };
         for rule in rules {
-            if !workspace.settings.agent_allow.contains(rule) {
-                workspace.settings.agent_allow.push(rule.clone());
+            if !workspace.trust.agent_allow.contains(rule) {
+                workspace.trust.agent_allow.push(rule.clone());
             }
         }
-        let path = workspace.root().join(".neruvik/config.json");
-        if let Err(error) = workspace::write_json(&path, &workspace.settings) {
-            self.status = format!("Zapis reguły agenta: {error}");
+        self.save_trust();
+    }
+
+    /// Write the project's trust decisions to the person's settings folder.
+    pub(crate) fn save_trust(&mut self) {
+        let Some(workspace) = &self.workspace else {
+            return;
+        };
+        let saved = trust::path().map_or_else(
+            || Err(io::Error::other("brak folderu ustawień")),
+            |store| trust::save(&store, workspace.root(), &workspace.trust),
+        );
+        if let Err(error) = saved {
+            self.status = format!("Zapis zgód agenta: {error}");
         }
     }
 }

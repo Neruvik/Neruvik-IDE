@@ -592,7 +592,7 @@ impl App {
         };
         let root = workspace.root().to_path_buf();
         let engine = agent::choose(&workspace.settings.agent);
-        let allow = workspace.settings.agent_allow.clone();
+        let trust = workspace.trust.clone();
         let map = self
             .views
             .map
@@ -632,7 +632,7 @@ impl App {
             (Some(map), true) => format!("{map}\n\n---\n\n{request}"),
             _ => request,
         };
-        let command = agent::command(engine, Access::Execute, &dir, resume.as_deref(), &allow);
+        let command = agent::command(engine, Access::Execute, &dir, resume.as_deref(), &trust);
         task.turn = Some(AgentTurn::new(
             label,
             agent::Purpose::Execute,
