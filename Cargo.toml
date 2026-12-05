@@ -64,3 +64,12 @@ format_push_string = "allow"
 format_collect = "allow"
 # Flags `self` next to `shelf` and similar; rarely a real mix-up.
 similar_names = "allow"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = true
+
+# egui and syntect crawl at opt-level 0; optimize dependencies in dev builds.
+[profile.dev.package."*"]
+opt-level = 2
