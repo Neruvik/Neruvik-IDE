@@ -224,11 +224,7 @@ impl App {
                     );
                 }
                 if !log.is_empty() {
-                    ui.add(
-                        egui::Label::new(RichText::new(log).monospace())
-                            .selectable(true)
-                            .wrap(),
-                    );
+                    text_rows(ui, "dock-log", log);
                 }
                 if self
                     .execution
@@ -253,11 +249,7 @@ impl App {
                 open
             }
             Dock::Elasticsearch => {
-                ui.add(
-                    egui::Label::new(RichText::new(&self.elastic.result).monospace())
-                        .selectable(true)
-                        .wrap(),
-                );
+                text_rows(ui, "dock-elastic", &self.elastic.result);
                 None
             }
             Dock::Sql => {
@@ -271,11 +263,7 @@ impl App {
                             .color(pal().muted),
                     );
                 }
-                ui.add(
-                    egui::Label::new(RichText::new(&self.http.result).monospace())
-                        .selectable(true)
-                        .wrap(),
-                );
+                text_rows(ui, "dock-http", &self.http.result);
                 if self.http.job.is_some() {
                     ui.spinner();
                 }
@@ -486,3 +474,66 @@ const DOCK_TABS: [(Dock, usize, &str); 11] = [
     (Dock::Sql, 8, "Wynik SQL"),
     (Dock::Usages, 5, "Użycia"),
 ];
+
+/// Line starts of a text, remembered while the text stays the same.
+#[derive(Clone)]
+struct LineIndex {
+    key: (usize, u64),
+    starts: std::sync::Arc<[usize]>,
+}
+
+/// Cheap identity of a text: its length and a hash of both ends, so a changed text is
+/// noticed without hashing all of it every frame.
+fn text_key(text: &str) -> (usize, u64) {
+    use std::hash::{Hash, Hasher};
+    let bytes = text.as_bytes();
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    bytes[..bytes.len().min(64)].hash(&mut hasher);
+    bytes[bytes.len().saturating_sub(64)..].hash(&mut hasher);
+    (bytes.len(), hasher.finish())
+}
+
+/// Long output as one monospace label per line, drawing only the lines in view, with a
+/// button that copies all of it. Lines are split once per change of the text.
+fn text_rows(ui: &mut Ui, id: &str, text: &str) {
+    if ui.add(crate::theme::compact("Kopiuj")).clicked() {
+        ui.ctx().copy_text(text.to_owned());
+    }
+    let key = text_key(text);
+    let slot = egui::Id::new(id);
+    let cached = ui.data(|data| data.get_temp::<LineIndex>(slot));
+    let starts = match cached {
+        Some(index) if index.key == key => index.starts,
+        _ => {
+            let mut starts = vec![0];
+            starts.extend(text.match_indices('\n').map(|(at, _)| at + 1));
+            if text.ends_with('\n') {
+                starts.pop();
+            }
+            let starts: std::sync::Arc<[usize]> = starts.into();
+            let index = LineIndex {
+                key,
+                starts: std::sync::Arc::clone(&starts),
+            };
+            ui.data_mut(|data| data.insert_temp(slot, index));
+            starts
+        }
+    };
+    let row_height = ui.text_style_height(&egui::TextStyle::Monospace);
+    let total = starts.len();
+    let clip = ui.clip_rect();
+    let top = ui.cursor().min.y;
+    let first = crate::chrome::whole(((clip.min.y - top) / row_height).floor()).min(total);
+    let last = (crate::chrome::whole(((clip.max.y - top) / row_height).ceil()) + 1).min(total);
+    ui.spacing_mut().item_spacing.y = 0.0;
+    ui.add_space(row_height * first as f32);
+    for line in first..last {
+        let end = starts.get(line + 1).copied().unwrap_or(text.len());
+        let row = text[starts[line]..end].trim_end_matches(['\n', '\r']);
+        let row = if row.is_empty() { " " } else { row };
+        ui.add(
+            egui::Label::new(RichText::new(row).monospace()).wrap_mode(egui::TextWrapMode::Extend),
+        );
+    }
+    ui.add_space(row_height * total.saturating_sub(last) as f32);
+}

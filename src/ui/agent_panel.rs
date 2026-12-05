@@ -116,12 +116,24 @@ impl App {
                 }
             }
         }
-        for turn in self
+        let turns: Vec<_> = self
             .agent_turns
             .iter()
             .filter(|turn| turn.session == session)
-        {
-            chat_turn(ui, turn);
+            .collect();
+        let recent_from = turns.len().saturating_sub(RECENT_TURNS);
+        for (at, turn) in turns.into_iter().enumerate() {
+            if at < recent_from {
+                // Older turns are only laid out when opened.
+                let title = turn.prompt.lines().next().unwrap_or_default();
+                let title: String = title.chars().take(90).collect();
+                egui::CollapsingHeader::new(RichText::new(title).color(pal().muted))
+                    .id_salt(("older-turn", session, at))
+                    .default_open(false)
+                    .show(ui, |ui| chat_turn(ui, turn));
+            } else {
+                chat_turn(ui, turn);
+            }
         }
         self.work_card(ui);
         self.proposal_card(ui, ctx);
@@ -402,7 +414,7 @@ impl App {
     fn composer_submit(&mut self, ui: &mut Ui, ctx: &Context) {
         if self.agent_job.is_some() {
             if ui.button("Przerwij").clicked() {
-                self.stop_agent();
+                self.stop_agent(ctx);
             }
             if ui
                 .add_enabled(
@@ -431,7 +443,7 @@ impl App {
         }
     }
 
-    fn stop_agent(&mut self) {
+    fn stop_agent(&mut self, ctx: &Context) {
         self.agent_job = None;
         self.fix = None;
         self.permission = None;
@@ -439,7 +451,7 @@ impl App {
         if let Some(turn) = self.agent_turns.last_mut() {
             turn.result = Some("Przerwano.".into());
         }
-        self.review_work();
+        self.review_work(ctx, false);
     }
 
     pub(super) fn attach_editor(&mut self, ctx: &Context, index: usize) {
@@ -645,6 +657,9 @@ fn activity(ui: &mut Ui, turns: &[AgentTurn], today: &usage::Usage) {
 }
 
 /// One question and the agent's answer, with its steps and any failure.
+/// Turns of a conversation drawn in full; earlier ones start collapsed.
+const RECENT_TURNS: usize = 20;
+
 fn chat_turn(ui: &mut Ui, turn: &AgentTurn) {
     let proposal = matches!(
         turn.purpose,

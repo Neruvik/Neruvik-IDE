@@ -7,7 +7,7 @@
 use crate::map::{levels, Module};
 use crate::pal;
 use egui::{Color32, FontId, Pos2, Rect, RichText, Sense, Stroke, Ui, Vec2};
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 /// The categorical hues, in fixed order: a group keeps its color whatever is hidden.
 const GROUP_COLORS: [Color32; 8] = [
@@ -155,6 +155,29 @@ pub struct Graph {
     fit: bool,
 }
 
+/// Beyond this distance two nodes no longer push each other (the push is under 0.1).
+const REPEL_CUTOFF: f32 = 400.0;
+
+/// The grid cell a coordinate falls in; the cast saturates for far-out values.
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "a grid index, saturating is fine"
+)]
+fn grid_index(coordinate: f32) -> i32 {
+    (coordinate / REPEL_CUTOFF).floor() as i32
+}
+
+/// How many steps the layout may take before the first frame: fewer for big maps.
+fn settle_steps(nodes: usize) -> usize {
+    const MAX_STEPS: usize = 120;
+    const FULL_SIZE: usize = 300;
+    if nodes <= FULL_SIZE {
+        MAX_STEPS
+    } else {
+        (MAX_STEPS * FULL_SIZE / nodes).max(10)
+    }
+}
+
 impl Graph {
     /// Start a fresh layout when the modules or their dependencies changed.
     fn prepare(&mut self, modules: &[Module]) {
@@ -191,11 +214,46 @@ impl Graph {
         self.heat = 1.0;
         // Settled before the first frame, so the view fits the final layout instead of
         // the seed, which then drifts off to a corner.
-        while self.heat > 0.01 {
+        // Capped, so a big map does not stall the first frame; what is left of the heat
+        // cools down while the graph is drawn.
+        for _ in 0..settle_steps(self.pos.len()) {
+            if self.heat <= 0.01 {
+                break;
+            }
             self.step();
         }
         self.fit = true;
         self.zoom = 1.0;
+    }
+
+    /// Pushes nodes apart. Beyond `REPEL_CUTOFF` the push is negligible, so only nodes
+    /// in the same or a neighbouring grid cell are compared.
+    fn repel(&self, force: &mut [Vec2]) {
+        let cell_of = |at: Vec2| (grid_index(at.x), grid_index(at.y));
+        let mut cells = HashMap::<(i32, i32), Vec<usize>>::new();
+        for (at, pos) in self.pos.iter().enumerate() {
+            cells.entry(cell_of(*pos)).or_default().push(at);
+        }
+        for a in 0..self.pos.len() {
+            let (cx, cy) = cell_of(self.pos[a]);
+            for dx in -1..=1 {
+                for dy in -1..=1 {
+                    let Some(members) = cells.get(&(cx + dx, cy + dy)) else {
+                        continue;
+                    };
+                    for &b in members.iter().filter(|&&b| b > a) {
+                        let apart = self.pos[a] - self.pos[b];
+                        let distance = apart.length().max(8.0);
+                        if distance > REPEL_CUTOFF {
+                            continue;
+                        }
+                        let push = apart / distance * (16000.0 / (distance * distance));
+                        force[a] += push;
+                        force[b] -= push;
+                    }
+                }
+            }
+        }
     }
 
     /// One step of the forces: every pair repels, dependencies pull like springs, groups
@@ -203,16 +261,10 @@ impl Graph {
     fn step(&mut self) {
         let count = self.pos.len();
         let mut force = vec![Vec2::ZERO; count];
-        for a in 0..count {
-            force[a] -= self.pos[a] * 0.003;
-            for b in (a + 1)..count {
-                let apart = self.pos[a] - self.pos[b];
-                let distance = apart.length().max(8.0);
-                let push = apart / distance * (16000.0 / (distance * distance));
-                force[a] += push;
-                force[b] -= push;
-            }
+        for (at, force) in force.iter_mut().enumerate() {
+            *force -= self.pos[at] * 0.003;
         }
+        self.repel(&mut force);
         for (a, b) in &self.edges {
             let apart = self.pos[*b] - self.pos[*a];
             let distance = apart.length().max(1.0);
@@ -688,5 +740,31 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn a_large_graph_settles_quickly() {
+        let modules: Vec<_> = (0..2000)
+            .map(|at| {
+                let uses = if at > 0 {
+                    vec![format!("m{}", at / 3)]
+                } else {
+                    vec![]
+                };
+                Module {
+                    name: format!("m{at}"),
+                    depends: uses,
+                    ..Module::default()
+                }
+            })
+            .collect();
+        let started = std::time::Instant::now();
+        let mut graph = Graph::default();
+        graph.prepare(&modules);
+        assert!(started.elapsed() < std::time::Duration::from_secs(2));
+        assert!(graph
+            .pos
+            .iter()
+            .all(|pos| pos.x.is_finite() && pos.y.is_finite()));
     }
 }

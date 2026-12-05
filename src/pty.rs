@@ -12,6 +12,8 @@ use std::sync::{
 
 const SCROLLBACK: usize = 5000;
 const FONT: f32 = 12.5;
+/// Output bursts are coalesced into at most one repaint per this delay.
+const REPAINT_DELAY: std::time::Duration = std::time::Duration::from_millis(8);
 
 /// The Terminal tab: an interactive shell, or single commands with history.
 pub struct Shell {
@@ -121,7 +123,7 @@ impl Terminal {
                         if let Ok(mut parser) = screen.lock() {
                             parser.process(&buffer[..read]);
                         }
-                        ctx.request_repaint();
+                        ctx.request_repaint_after(REPAINT_DELAY);
                     }
                 }
             }
@@ -396,11 +398,14 @@ impl App {
         };
         let painter = ui.painter_at(area);
         let screen = parser.screen();
-        grid.paint(ui, &painter, screen);
-        if terminal.scroll == 0 && !screen.hide_cursor() && alive {
-            grid.paint_cursor(&painter, screen.cursor_position(), focused);
-        }
+        let frame = grid.collect(screen);
+        let cursor = (terminal.scroll == 0 && !screen.hide_cursor() && alive)
+            .then(|| screen.cursor_position());
         drop(parser);
+        grid.paint(ui, &painter, frame);
+        if let Some(position) = cursor {
+            grid.paint_cursor(&painter, position, focused);
+        }
         if !alive {
             painter.text(
                 area.right_bottom() - egui::vec2(8.0, 6.0),
@@ -452,6 +457,34 @@ fn keyboard_bytes(ui: &Ui, terminal: &Terminal, alive: bool) -> (Vec<u8>, bool) 
     (out, false)
 }
 
+/// Consecutive cells that share one text format.
+struct Run {
+    text: String,
+    fg: Color32,
+    italic: bool,
+    underline: bool,
+    /// Byte length of the text up to and including the last non-blank cell.
+    trim_to: usize,
+}
+
+impl Run {
+    fn push(&mut self, cell: &vt100::Cell, blank: bool) {
+        if blank {
+            self.text.push(' ');
+        } else {
+            self.text.push_str(cell.contents());
+            self.trim_to = self.text.len();
+        }
+    }
+}
+
+/// What one repaint draws, copied out of the screen.
+#[derive(Default)]
+struct Frame {
+    fills: Vec<(egui::Rect, Color32)>,
+    rows: Vec<(f32, LayoutJob)>,
+}
+
 /// Where the terminal's character cells are on screen.
 struct Grid {
     origin: egui::Pos2,
@@ -471,13 +504,16 @@ impl Grid {
         )
     }
 
-    /// Each row as one text layout, with cell backgrounds painted behind it.
-    fn paint(&self, ui: &Ui, painter: &egui::Painter, screen: &vt100::Screen) {
+    /// Reads the visible cells into backgrounds and one text job per row.
+    ///
+    /// Runs under the parser lock, so it only copies; layout happens afterwards.
+    fn collect(&self, screen: &vt100::Screen) -> Frame {
         let background = pal().terminal;
         let foreground = pal().ink;
         let (rows, cols) = screen.size();
+        let mut frame = Frame::default();
         for row in 0..rows {
-            let mut job = LayoutJob::default();
+            let mut runs: Vec<Run> = Vec::new();
             for col in 0..cols {
                 let Some(cell) = screen.cell(row, col) else {
                     continue;
@@ -488,32 +524,78 @@ impl Grid {
                 let (fg, bg) = cell_colors(cell, foreground, background);
                 if bg != background {
                     let width = if cell.is_wide() { 2.0 } else { 1.0 };
-                    painter.rect_filled(self.cell_rect(row, col, width), 0.0, bg);
+                    frame.fills.push((self.cell_rect(row, col, width), bg));
                 }
-                let text = if cell.has_contents() {
-                    cell.contents()
-                } else {
-                    " "
-                };
-                job.append(
-                    text,
-                    0.0,
-                    TextFormat {
-                        font_id: self.font.clone(),
-                        color: fg,
-                        italics: cell.italic(),
-                        underline: if cell.underline() {
-                            Stroke::new(1.0_f32, fg)
-                        } else {
-                            Stroke::NONE
-                        },
-                        ..TextFormat::default()
+                let (italic, underline) = (cell.italic(), cell.underline());
+                let blank = !cell.has_contents();
+                match runs.last_mut() {
+                    Some(run) if (run.fg, run.italic, run.underline) == (fg, italic, underline) => {
+                        run.push(cell, blank);
+                    }
+                    _ => {
+                        let mut run = Run {
+                            text: String::new(),
+                            fg,
+                            italic,
+                            underline,
+                            trim_to: 0,
+                        };
+                        run.push(cell, blank);
+                        runs.push(run);
+                    }
+                }
+            }
+            frame
+                .rows
+                .push((self.cell_rect(row, 0, 1.0).top(), self.job(runs)));
+        }
+        frame
+    }
+
+    fn job(&self, mut runs: Vec<Run>) -> LayoutJob {
+        // Trailing blanks only matter when they carry an underline.
+        while let Some(run) = runs.last_mut() {
+            if !run.underline {
+                run.text.truncate(run.trim_to);
+            }
+            if run.text.is_empty() {
+                runs.pop();
+            } else {
+                break;
+            }
+        }
+        let mut job = LayoutJob::default();
+        for run in runs {
+            job.append(
+                &run.text,
+                0.0,
+                TextFormat {
+                    font_id: self.font.clone(),
+                    color: run.fg,
+                    italics: run.italic,
+                    underline: if run.underline {
+                        Stroke::new(1.0_f32, run.fg)
+                    } else {
+                        Stroke::NONE
                     },
-                );
+                    ..TextFormat::default()
+                },
+            );
+        }
+        job
+    }
+
+    /// Paints a collected frame: backgrounds first, then each row's text.
+    fn paint(&self, ui: &Ui, painter: &egui::Painter, frame: Frame) {
+        for (rect, bg) in frame.fills {
+            painter.rect_filled(rect, 0.0, bg);
+        }
+        for (top, job) in frame.rows {
+            if job.sections.is_empty() {
+                continue;
             }
             let galley = ui.fonts(|fonts| fonts.layout_job(job));
-            let top = self.cell_rect(row, 0, 1.0).top();
-            painter.galley(egui::pos2(self.origin.x, top), galley, foreground);
+            painter.galley(egui::pos2(self.origin.x, top), galley, pal().ink);
         }
     }
 

@@ -546,6 +546,13 @@ pub enum WorkJob {
         hunk: hunks::Hunk,
         result: Result<(), String>,
     },
+    /// The project compared with the snapshot taken before an Execute run.
+    Review {
+        before: String,
+        result: Result<(Vec<git::Change>, String), String>,
+        /// Ask the agent to describe the changes once they are in.
+        annotate: bool,
+    },
 }
 
 /// The agent's work in the Execute mode, between the snapshots before and after it.
@@ -829,8 +836,7 @@ impl App {
         let answer = turn.answer.clone();
         match purpose {
             Purpose::Execute => {
-                self.review_work();
-                self.note_work(ctx);
+                self.review_work(ctx, true);
             }
             Purpose::Annotate if success => self.notes_arrived(&answer),
             Purpose::Chat | Purpose::Explain | Purpose::Steps => {}
@@ -906,6 +912,10 @@ impl App {
             );
             return false;
         }
+        if self.work_job.is_some() {
+            self.status = "Poczekaj na zakończenie poprzedniej operacji Git.".into();
+            return false;
+        }
         if self
             .work
             .as_ref()
@@ -939,20 +949,45 @@ impl App {
         }
     }
 
-    /// Compare the project with the snapshot taken before the agent started.
-    pub(super) fn review_work(&mut self) {
+    /// Compare the project with the snapshot taken before the agent started, on a worker
+    /// thread; `poll_work_job` stores the result.
+    pub(super) fn review_work(&mut self, ctx: &Context, annotate: bool) {
         let (Some(before), Some(root)) = (
             self.work_before.take(),
             self.workspace.as_ref().map(|w| w.root().to_path_buf()),
         ) else {
             return;
         };
-        let result = git::snapshot(&root).and_then(|after| {
-            Ok((
-                git::snapshot_changes(&root, &before, &after)?,
-                git::snapshot_patch(&root, &before, &after)?,
-            ))
+        let kept = before.clone();
+        let started = self.spawn_work_job(ctx, move || {
+            let result = git::snapshot(&root).and_then(|after| {
+                Ok((
+                    git::snapshot_changes(&root, &before, &after)?,
+                    git::snapshot_patch(&root, &before, &after)?,
+                ))
+            });
+            WorkJob::Review {
+                before,
+                result,
+                annotate,
+            }
         });
+        if !started {
+            self.work_before = Some(kept);
+        }
+    }
+
+    /// Store the review of an Execute run once its git step is done.
+    fn finish_review(
+        &mut self,
+        before: String,
+        result: Result<(Vec<git::Change>, String), String>,
+        annotate: bool,
+        ctx: &Context,
+    ) {
+        let Some(root) = self.workspace.as_ref().map(|w| w.root().to_path_buf()) else {
+            return;
+        };
         let (changes, patch, error) = match result {
             Ok((changes, patch)) => (changes, patch, None),
             Err(error) => (Vec::new(), String::new(), Some(error)),
@@ -968,6 +1003,9 @@ impl App {
             hunks: hunks::parse(&patch),
             findings: guard::scan(&patch),
         });
+        if annotate {
+            self.note_work(ctx);
+        }
     }
 
     pub(super) fn reload_clean_tabs(&mut self, root: &Path, changes: &[git::Change]) {
@@ -1006,7 +1044,7 @@ impl App {
     }
 
     /// Apply the result of the git step started by `spawn_work_job`.
-    pub(super) fn poll_work_job(&mut self) {
+    pub(super) fn poll_work_job(&mut self, ctx: &Context) {
         use std::sync::mpsc::TryRecvError;
         let Some(received) = self
             .work_job
@@ -1049,6 +1087,11 @@ impl App {
                 hunk,
                 result,
             } => self.finish_revert_hunk(index, hunk, result, root.as_deref()),
+            WorkJob::Review {
+                before,
+                result,
+                annotate,
+            } => self.finish_review(before, result, annotate, ctx),
         }
     }
 
@@ -1765,7 +1808,7 @@ mod tests {
         app.open_project(root, &ctx);
         let wait = |app: &mut App| {
             let deadline = Instant::now() + Duration::from_secs(300);
-            while app.agent_job.is_some() && Instant::now() < deadline {
+            while (app.agent_job.is_some() || app.work_job.is_some()) && Instant::now() < deadline {
                 app.poll(&ctx);
                 std::thread::sleep(Duration::from_millis(50));
             }
@@ -1811,7 +1854,7 @@ mod tests {
         app.undo_work(&ctx);
         while app.work_job.is_some() {
             std::thread::sleep(Duration::from_millis(20));
-            app.poll_work_job();
+            app.poll_work_job(&ctx);
         }
         assert!(app.work.is_none());
         assert!(fs::read_to_string(root.join("calc.py"))?.contains("total - percent"));

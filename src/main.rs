@@ -1063,7 +1063,7 @@ impl App {
         self.poll_runtimes(ctx);
         self.poll_reviews(ctx);
         self.poll_indexing(ctx);
-        self.poll_work_job();
+        self.poll_work_job(ctx);
         self.poll_language_servers(ctx);
         if self.completion.auto {
             let delay = Duration::from_millis(300);
