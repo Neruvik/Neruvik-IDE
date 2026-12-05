@@ -1,0 +1,265 @@
+//! Incremental syntax coloring with a cached laid-out galley.
+
+use crate::{pal, Color32, FontId, LayoutJob, LinesWithEndings, SyntaxSet, TextFormat};
+use eframe::egui::{self, text::Galley};
+use std::{ops::Range, sync::Arc};
+use syntect::{
+    highlighting::{HighlightState, Highlighter, RangedHighlightIterator, Theme},
+    parsing::{ParseState, ScopeStack, SyntaxReference},
+};
+
+/// What the colors are computed from.
+pub(crate) struct Source<'a> {
+    pub(crate) syntax: &'a SyntaxReference,
+    pub(crate) syntax_set: &'a SyntaxSet,
+    pub(crate) theme: &'a Theme,
+    pub(crate) font: &'a FontId,
+    pub(crate) row_height: f32,
+}
+
+/// The syntect state at a line boundary.
+#[derive(Clone, PartialEq)]
+struct Snapshot {
+    parse: ParseState,
+    color: HighlightState,
+}
+
+struct Line {
+    text: String,
+    before: Snapshot,
+    parts: Vec<(Range<usize>, Color32)>,
+    runs: Vec<MapRun>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct MapRun {
+    pub(crate) start: usize,
+    pub(crate) end: usize,
+    pub(crate) color: Color32,
+}
+
+#[derive(Default)]
+pub(crate) struct Highlight {
+    job: LayoutJob,
+    pub(super) rows: Vec<Vec<MapRun>>,
+    lines: Vec<Line>,
+    end: Option<Snapshot>,
+    font: FontId,
+    row_height: f32,
+    galley: Option<(Arc<Galley>, f32)>,
+}
+
+impl Highlight {
+    /// The laid-out text, reusing the last layout while nothing changed.
+    pub(crate) fn galley(&mut self, ui: &egui::Ui, text: &str, source: &Source<'_>) -> Arc<Galley> {
+        self.update_if_changed(text, source);
+        let scale = ui.ctx().pixels_per_point();
+        if let Some((galley, cached_scale)) = &self.galley {
+            if cached_scale.to_bits() == scale.to_bits() {
+                return Arc::clone(galley);
+            }
+        }
+        let galley = ui.fonts(|fonts| fonts.layout_job(self.job.clone()));
+        self.galley = Some((Arc::clone(&galley), scale));
+        galley
+    }
+
+    /// Colors the text again only when it differs from what was colored last.
+    fn update_if_changed(&mut self, text: &str, source: &Source<'_>) {
+        if self.job.text != text
+            || self.font != *source.font
+            || self.row_height.to_bits() != source.row_height.to_bits()
+        {
+            self.update(text, source);
+        }
+    }
+
+    /// Re-colors from the first changed line until the parser state matches
+    /// the one stored before the same (unchanged) line.
+    fn update(&mut self, text: &str, source: &Source<'_>) {
+        self.galley = None;
+        let new_lines: Vec<&str> = LinesWithEndings::from(text).collect();
+        let old = std::mem::take(&mut self.lines);
+        let (old_len, new_len) = (old.len(), new_lines.len());
+        let shared = old_len.min(new_len);
+        let prefix = old
+            .iter()
+            .zip(&new_lines)
+            .take_while(|(old, new)| old.text == **new)
+            .count();
+        let suffix = old
+            .iter()
+            .rev()
+            .zip(new_lines.iter().rev())
+            .take(shared - prefix)
+            .take_while(|(old, new)| old.text == **new)
+            .count();
+        let highlighter = Highlighter::new(source.theme);
+        let mut head = old;
+        let mut tail = head.split_off(prefix);
+        let mut state = tail
+            .first()
+            .map(|line| line.before.clone())
+            .or_else(|| self.end.clone())
+            .unwrap_or_else(|| Snapshot {
+                parse: ParseState::new(source.syntax),
+                color: HighlightState::new(&highlighter, ScopeStack::new()),
+            });
+        let mut converged = false;
+        for (index, text) in new_lines.iter().enumerate().skip(prefix) {
+            if index + suffix >= new_len {
+                let old_index = index + old_len - new_len;
+                if tail[old_index - prefix].before == state {
+                    head.extend(tail.drain(old_index - prefix..));
+                    converged = true;
+                    break;
+                }
+            }
+            let before = state.clone();
+            head.push(color_line(text, before, &mut state, &highlighter, source));
+        }
+        if !converged {
+            self.end = Some(state);
+        }
+        self.lines = head;
+        self.rebuild(source);
+    }
+
+    fn rebuild(&mut self, source: &Source<'_>) {
+        self.job = LayoutJob {
+            first_row_min_height: source.row_height,
+            ..Default::default()
+        };
+        self.font = source.font.clone();
+        self.row_height = source.row_height;
+        self.rows.clear();
+        for line in &self.lines {
+            for (range, color) in &line.parts {
+                self.job.append(
+                    &line.text[range.clone()],
+                    0.0,
+                    TextFormat {
+                        font_id: source.font.clone(),
+                        line_height: Some(source.row_height),
+                        color: *color,
+                        ..Default::default()
+                    },
+                );
+            }
+            self.rows.push(line.runs.clone());
+        }
+    }
+}
+
+/// Colors one line and advances `state` past it.
+fn color_line(
+    text: &str,
+    before: Snapshot,
+    state: &mut Snapshot,
+    highlighter: &Highlighter<'_>,
+    source: &Source<'_>,
+) -> Line {
+    let colored = match state.parse.parse_line(text, source.syntax_set) {
+        Ok(ops) => RangedHighlightIterator::new(&mut state.color, &ops, text, highlighter)
+            .map(|(style, _, range)| (range, syntax_color(style.foreground)))
+            .collect::<Vec<_>>(),
+        Err(_) => vec![(0..text.len(), pal().muted)],
+    };
+    let mut runs = Vec::new();
+    let mut column = 0;
+    for (range, color) in &colored {
+        let part = &text[range.clone()];
+        if column < 112 && !part.trim().is_empty() {
+            let lead = part.chars().take_while(|c| c.is_whitespace()).count();
+            runs.push(MapRun {
+                start: column + lead,
+                end: column + part.trim_end().chars().count(),
+                color: *color,
+            });
+        }
+        column += part.chars().count();
+    }
+    Line {
+        text: text.to_owned(),
+        before,
+        parts: colored,
+        runs,
+    }
+}
+
+fn syntax_color(color: syntect::highlighting::Color) -> Color32 {
+    match (color.r, color.g, color.b) {
+        (180, 142, 173) | (208, 135, 112) => pal().amber,
+        (191, 97, 106) => pal().purple,
+        (163, 190, 140) => pal().green,
+        (143, 161, 179) | (235, 203, 139) => pal().blue,
+        (101, 115, 126) => pal().comment,
+        _ => Color32::from_rgb(color.r, color.g, color.b),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use syntect::highlighting::ThemeSet;
+
+    fn sample() -> String {
+        let mut text = String::from("use std::fmt;\n/* header */\n");
+        for index in 0..40 {
+            text.push_str(&format!(
+                "// comment {index}\nfn item_{index}(x: u32) -> String {{\n    let s = \"value {index}\";\n    /* note */ format!(\"{{}}{{}}\", s, x)\n}}\n"
+            ));
+        }
+        text
+    }
+
+    #[test]
+    fn incremental_matches_full_highlight() {
+        let syntaxes = SyntaxSet::load_defaults_newlines();
+        let themes = ThemeSet::load_defaults();
+        let syntax = syntaxes
+            .find_syntax_by_extension("rs")
+            .expect("rust syntax");
+        let font = FontId::monospace(14.0);
+        let source = Source {
+            syntax,
+            syntax_set: &syntaxes,
+            theme: &themes.themes["base16-ocean.dark"],
+            font: &font,
+            row_height: 18.0,
+        };
+        let mut text = sample();
+        assert!(text.lines().count() >= 200);
+        let mut incremental = Highlight::default();
+        incremental.update_if_changed(&text, &source);
+        let inserts = ["\"", "/*", "*/", "\n", "x", "}", "'", "//", "{"];
+        let mut seed: u64 = 12345;
+        let mut next = move |bound: usize| {
+            seed = seed
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1_442_695_040_888_963_407);
+            usize::try_from(seed >> 33).expect("fits") % bound.max(1)
+        };
+        for _ in 0..30 {
+            let mut at = next(text.len() + 1);
+            while !text.is_char_boundary(at) {
+                at -= 1;
+            }
+            if next(3) == 0 && at < text.len() {
+                let mut end = (at + 1 + next(6)).min(text.len());
+                while !text.is_char_boundary(end) {
+                    end += 1;
+                }
+                text.replace_range(at..end, "");
+            } else {
+                text.insert_str(at, inserts[next(inserts.len())]);
+            }
+            incremental.update_if_changed(&text, &source);
+            let mut full = Highlight::default();
+            full.update_if_changed(&text, &source);
+            assert_eq!(incremental.job.text, full.job.text);
+            assert_eq!(incremental.job.sections, full.job.sections);
+            assert_eq!(incremental.rows, full.rows);
+        }
+    }
+}

@@ -5,6 +5,7 @@ mod agent_panel;
 mod debug_panel;
 mod dock;
 pub(crate) mod editor;
+mod highlight;
 mod rail;
 mod sidebar;
 pub(crate) mod statusbar;

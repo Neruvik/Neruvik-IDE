@@ -66,9 +66,7 @@ use std::{
     sync::mpsc::{self, Receiver, TryRecvError},
     time::{Duration, Instant},
 };
-use syntect::{
-    easy::HighlightLines, highlighting::ThemeSet, parsing::SyntaxSet, util::LinesWithEndings,
-};
+use syntect::{highlighting::ThemeSet, parsing::SyntaxSet, util::LinesWithEndings};
 use theme::pal;
 use workspace::{Job, JobEvent, Plugin, RunConfig, Session, Settings};
 

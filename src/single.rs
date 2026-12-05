@@ -195,9 +195,16 @@ impl App {
         let row_height = self.preferences.row_height();
         let highlight = &mut file.highlight;
         let mut layout = |ui: &egui::Ui, text: &str, _: f32| {
-            let highlight = highlight.get_or_insert_with(editor::Highlight::default);
-            highlight.update_if_changed(text, syntax, &self.syntax, theme, &font, row_height);
-            ui.fonts(|fonts| fonts.layout_job(highlight.job()))
+            let source = editor::Source {
+                syntax,
+                syntax_set: &self.syntax,
+                theme,
+                font: &font,
+                row_height,
+            };
+            highlight
+                .get_or_insert_with(editor::Highlight::default)
+                .galley(ui, text, &source)
         };
         egui::ScrollArea::both().auto_shrink(false).show(ui, |ui| {
             egui::TextEdit::multiline(&mut file.text)

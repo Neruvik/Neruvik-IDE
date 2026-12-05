@@ -1,9 +1,10 @@
+use super::highlight::MapRun;
+pub(crate) use super::highlight::{Highlight, Source};
 use crate::chrome::{paint_clipped, paint_icon, whole};
 use crate::{
     byte_at, chrome, file_badge, language, name, pal, preferences, search, tools, App, CCursor,
-    CCursorRange, Color32, Context, Document, Duration, FontId, Frame, HighlightLines, Instant,
-    Key, LayoutJob, LinesWithEndings, Operation, Path, RichText, Stroke, SyntaxSet, TextFormat, Ui,
-    Value, Workspace,
+    CCursorRange, Color32, Context, Document, Duration, FontId, Frame, Instant, Key, Operation,
+    Path, RichText, Stroke, SyntaxSet, Ui, Value, Workspace,
 };
 
 impl App {
@@ -665,94 +666,6 @@ fn looks_like_symbol(text: &str, cursor: usize) -> bool {
             .is_some_and(char::is_uppercase)
 }
 
-#[derive(Default)]
-pub(crate) struct Highlight {
-    job: LayoutJob,
-    rows: Vec<Vec<MapRun>>,
-}
-
-struct MapRun {
-    start: usize,
-    end: usize,
-    color: Color32,
-}
-
-impl Highlight {
-    /// Colors the text again only when it differs from what was colored last.
-    pub(crate) fn update_if_changed(
-        &mut self,
-        text: &str,
-        syntax: &syntect::parsing::SyntaxReference,
-        syntax_set: &SyntaxSet,
-        theme: &syntect::highlighting::Theme,
-        font: &FontId,
-        row_height: f32,
-    ) {
-        if self.job.text != text {
-            self.update(text, syntax, syntax_set, theme, font, row_height);
-        }
-    }
-
-    pub(crate) fn job(&self) -> LayoutJob {
-        self.job.clone()
-    }
-
-    fn update(
-        &mut self,
-        text: &str,
-        syntax: &syntect::parsing::SyntaxReference,
-        syntax_set: &SyntaxSet,
-        theme: &syntect::highlighting::Theme,
-        font: &FontId,
-        row_height: f32,
-    ) {
-        self.job = LayoutJob {
-            first_row_min_height: row_height,
-            ..Default::default()
-        };
-        self.rows.clear();
-        let mut highlighter = HighlightLines::new(syntax, theme);
-        for line in LinesWithEndings::from(text) {
-            let mut row = Vec::new();
-            let parts = highlighter.highlight_line(line, syntax_set);
-            let mut column = 0;
-            let mut add_part = |part: &str, color| {
-                self.job.append(
-                    part,
-                    0.0,
-                    TextFormat {
-                        font_id: font.clone(),
-                        line_height: Some(row_height),
-                        color,
-                        ..Default::default()
-                    },
-                );
-                if column < 112 && !part.trim().is_empty() {
-                    let lead = part
-                        .chars()
-                        .take_while(|character| character.is_whitespace())
-                        .count();
-                    let end = column + part.trim_end().chars().count();
-                    row.push(MapRun {
-                        start: column + lead,
-                        end,
-                        color,
-                    });
-                }
-                column += part.chars().count();
-            };
-            if let Ok(parts) = parts {
-                for (style, part) in parts {
-                    add_part(part, syntax_color(style.foreground));
-                }
-            } else {
-                add_part(line, pal().muted);
-            }
-            self.rows.push(row);
-        }
-    }
-}
-
 fn minimap_view(
     ui: &mut Ui,
     rect: egui::Rect,
@@ -796,17 +709,6 @@ fn minimap_view(
         .interact_pointer_pos()
         .filter(|_| response.clicked())
         .map(|pos| whole((pos.y - top) / spacing).min(lines.saturating_sub(1)))
-}
-
-fn syntax_color(color: syntect::highlighting::Color) -> Color32 {
-    match (color.r, color.g, color.b) {
-        (180, 142, 173) | (208, 135, 112) => pal().amber,
-        (191, 97, 106) => pal().purple,
-        (163, 190, 140) => pal().green,
-        (143, 161, 179) | (235, 203, 139) => pal().blue,
-        (101, 115, 126) => pal().comment,
-        _ => Color32::from_rgb(color.r, color.g, color.b),
-    }
 }
 
 struct TabActions {
@@ -964,19 +866,17 @@ impl CodeView<'_> {
         let active_row = ui.painter().add(egui::Shape::Noop);
         ui.add_space(2.0);
         let highlight = &mut tab.highlight;
+        let source = Source {
+            syntax: self.syntax,
+            syntax_set: self.syntax_set,
+            theme: self.theme,
+            font: &self.font,
+            row_height,
+        };
         let mut layout = |ui: &Ui, text: &str, _: f32| {
-            let highlight = highlight.get_or_insert_with(Highlight::default);
-            if highlight.job.text != text {
-                highlight.update(
-                    text,
-                    self.syntax,
-                    self.syntax_set,
-                    self.theme,
-                    &self.font,
-                    row_height,
-                );
-            }
-            ui.fonts(|fonts| fonts.layout_job(highlight.job.clone()))
+            highlight
+                .get_or_insert_with(Highlight::default)
+                .galley(ui, text, &source)
         };
         let output = egui::TextEdit::multiline(&mut tab.text)
             .id(self.id)
