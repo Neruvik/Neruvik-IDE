@@ -1,7 +1,7 @@
 //! Reviewing the agent's work one hunk at a time: what each hunk changes, why the agent
 //! says it made it, and keeping or reverting it on its own.
 
-use crate::{agent, git, pal, tools, App, Context, Frame, PathBuf, RichText, Stroke, Ui};
+use crate::{agent, git, pal, tools, App, Context, Frame, Path, PathBuf, RichText, Stroke, Ui};
 use serde::Deserialize;
 
 /// One hunk of a patch, with the header of its file so it can be applied alone.
@@ -222,7 +222,7 @@ impl App {
         });
         match click {
             Some(Click::Keep(index)) => self.set_hunk(index, State::Kept),
-            Some(Click::Revert(index)) => self.revert_hunk(index),
+            Some(Click::Revert(index)) => self.revert_hunk(index, ctx),
             Some(Click::KeepRest) => {
                 if let Some(work) = &mut self.work {
                     for hunk in &mut work.hunks {
@@ -247,7 +247,7 @@ impl App {
     }
 
     /// Take one hunk back out of the files, leaving the rest of the agent's work.
-    fn revert_hunk(&mut self, index: usize) {
+    fn revert_hunk(&mut self, index: usize, ctx: &Context) {
         let (Some(root), Some(hunk)) = (
             self.workspace.as_ref().map(|w| w.root().to_path_buf()),
             self.work
@@ -268,18 +268,38 @@ impl App {
             );
             return;
         }
-        match git::revert_patch(&root, &hunk.patch()) {
-            Ok(()) => {
+        let patch = hunk.patch();
+        self.spawn_work_job(ctx, move || {
+            let result = git::revert_patch(&root, &patch);
+            agent::WorkJob::Hunk {
+                index,
+                hunk,
+                result,
+            }
+        });
+    }
+
+    /// Record a finished revert: mark the hunk and reload the tabs it touched.
+    pub(super) fn finish_revert_hunk(
+        &mut self,
+        index: usize,
+        hunk: Hunk,
+        result: Result<(), String>,
+        root: Option<&Path>,
+    ) {
+        match (result, root) {
+            (Ok(()), Some(root)) => {
                 self.set_hunk(index, State::Reverted);
                 let change = git::Change {
                     path: hunk.path,
                     original: None,
                     mark: 'M',
                 };
-                self.reload_clean_tabs(&root, &[change]);
+                self.reload_clean_tabs(root, &[change]);
                 self.git.wanted = true;
             }
-            Err(error) => self.status = format!("Cofanie fragmentu: {error}"),
+            (Err(error), _) => self.status = format!("Cofanie fragmentu: {error}"),
+            (Ok(()), None) => {}
         }
     }
 }

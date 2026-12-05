@@ -436,6 +436,8 @@ struct App {
     /// Snapshot taken before an Execute run, and the result to review after it.
     work_before: Option<String>,
     work: Option<agent::Work>,
+    /// A git step for the agent's work running on a worker thread.
+    work_job: Option<Receiver<agent::WorkJob>>,
     agent_chips: Vec<agent::Chip>,
     proposal: Option<proposal::Proposal>,
     proposal_open: bool,
@@ -556,6 +558,7 @@ impl App {
             agent_threads: HashMap::new(),
             work_before: None,
             work: None,
+            work_job: None,
             agent_chips: Vec::new(),
             proposal: None,
             proposal_open: false,
@@ -1060,6 +1063,7 @@ impl App {
         self.poll_runtimes(ctx);
         self.poll_reviews(ctx);
         self.poll_indexing(ctx);
+        self.poll_work_job();
         self.poll_language_servers(ctx);
         if self.completion.auto {
             let delay = Duration::from_millis(300);

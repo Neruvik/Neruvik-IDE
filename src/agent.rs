@@ -534,6 +534,20 @@ co zmieniłeś i jak to sprawdziłeś."
     )
 }
 
+/// The result of a git step that ran on a worker thread.
+pub enum WorkJob {
+    Diff(Result<git::Diff, String>),
+    Undo {
+        work: Work,
+        result: Result<(), String>,
+    },
+    Hunk {
+        index: usize,
+        hunk: hunks::Hunk,
+        result: Result<(), String>,
+    },
+}
+
 /// The agent's work in the Execute mode, between the snapshots before and after it.
 pub struct Work {
     pub before: String,
@@ -971,25 +985,93 @@ impl App {
         }
     }
 
-    pub(super) fn show_work_diff(&mut self) {
+    /// Run a slow git step off the UI thread. Only one runs at a time, so two clicks never overlap.
+    pub(super) fn spawn_work_job(
+        &mut self,
+        ctx: &Context,
+        job: impl FnOnce() -> WorkJob + Send + 'static,
+    ) -> bool {
+        if self.work_job.is_some() {
+            self.status = "Poczekaj na zakończenie poprzedniej operacji Git.".into();
+            return false;
+        }
+        let (sender, receiver) = std::sync::mpsc::channel();
+        let ctx = ctx.clone();
+        std::thread::spawn(move || {
+            let _ = sender.send(job());
+            ctx.request_repaint();
+        });
+        self.work_job = Some(receiver);
+        true
+    }
+
+    /// Apply the result of the git step started by `spawn_work_job`.
+    pub(super) fn poll_work_job(&mut self) {
+        use std::sync::mpsc::TryRecvError;
+        let Some(received) = self
+            .work_job
+            .as_ref()
+            .map(std::sync::mpsc::Receiver::try_recv)
+        else {
+            return;
+        };
+        let reply = match received {
+            Ok(reply) => reply,
+            Err(TryRecvError::Empty) => return,
+            Err(TryRecvError::Disconnected) => {
+                self.work_job = None;
+                return;
+            }
+        };
+        self.work_job = None;
+        let root = self.workspace.as_ref().map(|w| w.root().to_path_buf());
+        match reply {
+            WorkJob::Diff(Ok(diff)) => {
+                self.git.diff = Some(diff);
+                self.show_tool(tools::Tool::Diff);
+            }
+            WorkJob::Diff(Err(error)) => self.status = error,
+            WorkJob::Undo { work, result } => match (result, root) {
+                (Ok(()), Some(root)) => {
+                    self.status =
+                        format!("Cofnięto zmiany agenta ({} plików).", work.changes.len());
+                    self.reload_clean_tabs(&root, &work.changes);
+                    self.git.wanted = true;
+                }
+                (Err(error), _) => {
+                    self.status = format!("Cofanie: {error}");
+                    self.work = Some(work);
+                }
+                (Ok(()), None) => {}
+            },
+            WorkJob::Hunk {
+                index,
+                hunk,
+                result,
+            } => self.finish_revert_hunk(index, hunk, result, root.as_deref()),
+        }
+    }
+
+    pub(super) fn show_work_diff(&mut self, ctx: &Context) {
         let (Some(work), Some(root)) = (
             &self.work,
             self.workspace.as_ref().map(|w| w.root().to_path_buf()),
         ) else {
             return;
         };
-        let diff =
-            git::snapshot(&root).and_then(|after| git::snapshot_diff(&root, &work.before, &after));
-        match diff {
-            Ok(diff) => {
-                self.git.diff = Some(diff);
-                self.show_tool(tools::Tool::Diff);
-            }
-            Err(error) => self.status = error,
-        }
+        let before = work.before.clone();
+        self.spawn_work_job(ctx, move || {
+            WorkJob::Diff(
+                git::snapshot(&root).and_then(|after| git::snapshot_diff(&root, &before, &after)),
+            )
+        });
     }
 
-    pub(super) fn undo_work(&mut self) {
+    pub(super) fn undo_work(&mut self, ctx: &Context) {
+        if self.work_job.is_some() {
+            self.status = "Poczekaj na zakończenie poprzedniej operacji Git.".into();
+            return;
+        }
         let (Some(work), Some(root)) = (
             self.work.take(),
             self.workspace.as_ref().map(|w| w.root().to_path_buf()),
@@ -1008,20 +1090,15 @@ impl App {
             self.work = Some(work);
             return;
         }
-        match git::restore_snapshot(&root, &work.before, &work.changes) {
-            Ok(()) => {
-                self.status = format!("Cofnięto zmiany agenta ({} plików).", work.changes.len());
-                self.reload_clean_tabs(&root, &work.changes);
-                self.git.wanted = true;
-            }
-            Err(error) => {
-                self.status = format!("Cofanie: {error}");
-                self.work = Some(work);
-            }
-        }
+        self.spawn_work_job(ctx, move || {
+            let result = git::restore_snapshot(&root, &work.before, &work.changes);
+            WorkJob::Undo { work, result }
+        });
     }
 
     pub(super) fn work_card(&mut self, ui: &mut Ui) {
+        let ctx = ui.ctx().clone();
+        let ctx = &ctx;
         let Some(work) = &self.work else {
             return;
         };
@@ -1038,9 +1115,9 @@ impl App {
         ui.add_space(10.0);
         match action {
             Some(WorkAction::Keep) => self.work = None,
-            Some(WorkAction::Diff) => self.show_work_diff(),
+            Some(WorkAction::Diff) => self.show_work_diff(ctx),
             Some(WorkAction::Review) => self.show_tool(tools::Tool::Hunks),
-            Some(WorkAction::Undo) => self.undo_work(),
+            Some(WorkAction::Undo) => self.undo_work(ctx),
             None => {}
         }
     }
@@ -1731,7 +1808,11 @@ mod tests {
         assert!(turn.answer.contains("calc.py"), "{}", turn.answer);
         assert_eq!(turn.thread, first);
 
-        app.undo_work();
+        app.undo_work(&ctx);
+        while app.work_job.is_some() {
+            std::thread::sleep(Duration::from_millis(20));
+            app.poll_work_job();
+        }
         assert!(app.work.is_none());
         assert!(fs::read_to_string(root.join("calc.py"))?.contains("total - percent"));
         Ok(())

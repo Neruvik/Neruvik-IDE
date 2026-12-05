@@ -171,6 +171,9 @@ fn read(path: &Path) -> Option<String> {
         .filter(|text| !text.contains('\0'))
 }
 
+/// Wake the UI at most this often while a search streams results.
+const REPAINT_EVERY: Duration = Duration::from_millis(50);
+
 pub fn start(
     root: PathBuf,
     files: Vec<PathBuf>,
@@ -185,6 +188,7 @@ pub fn start(
     std::thread::spawn(move || {
         let started = Instant::now();
         let mut total = 0;
+        let mut repainted = started;
         for path in files {
             if stop.load(Ordering::Relaxed) {
                 return;
@@ -192,16 +196,27 @@ pub fn start(
             if !matches_mask(&masks, &path) {
                 continue;
             }
-            let Some(text) = open.get(&path).cloned().or_else(|| read(&root.join(&path))) else {
-                continue;
+            let owned;
+            let text = match open.get(&path) {
+                Some(text) => text,
+                None => match read(&root.join(&path)) {
+                    Some(text) => {
+                        owned = text;
+                        &owned
+                    }
+                    None => continue,
+                },
             };
             let mut hits = Vec::new();
-            search_text(&pattern, &path, &text, &mut hits, LIMIT + 1 - total);
+            search_text(&pattern, &path, text, &mut hits, LIMIT + 1 - total);
             total += hits.len();
             if !hits.is_empty() && sender.send(Event::Hits(hits)).is_err() {
                 return;
             }
-            ctx.request_repaint();
+            if repainted.elapsed() >= REPAINT_EVERY {
+                ctx.request_repaint();
+                repainted = Instant::now();
+            }
             if total > LIMIT {
                 break;
             }

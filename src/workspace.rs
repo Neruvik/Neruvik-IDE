@@ -2,13 +2,16 @@ use neruvik::Project;
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use serde_json::Value;
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, HashMap},
     ffi::OsString,
     fs,
     io::{self, Read, Seek, Write},
     path::{Path, PathBuf},
     process::{Command, Stdio},
-    sync::mpsc::{self, Receiver},
+    sync::{
+        mpsc::{self, Receiver},
+        Mutex, OnceLock,
+    },
 };
 
 #[derive(Clone, Default, Deserialize, Serialize)]
@@ -182,15 +185,35 @@ fn find_in(dirs: &[PathBuf], name: &str) -> Option<PathBuf> {
         .find(|path| path.is_file())
 }
 
+/// The search directories, probed once: they only change when the machine does.
+fn cached_dirs() -> &'static [PathBuf] {
+    static DIRS: OnceLock<Vec<PathBuf>> = OnceLock::new();
+    DIRS.get_or_init(search_dirs)
+}
+
+/// Resolve a program through the cached directories; only hits are remembered.
+fn resolve(name: &str) -> Option<PathBuf> {
+    static FOUND: OnceLock<Mutex<HashMap<String, PathBuf>>> = OnceLock::new();
+    let found = FOUND.get_or_init(Mutex::default);
+    if let Some(path) = found.lock().ok()?.get(name) {
+        return Some(path.clone());
+    }
+    let path = find_in(cached_dirs(), name)?;
+    if let Ok(mut found) = found.lock() {
+        found.insert(name.to_owned(), path.clone());
+    }
+    Some(path)
+}
+
 pub fn locate(name: &str) -> Option<PathBuf> {
-    find_in(&search_dirs(), name)
+    resolve(name)
 }
 
 pub fn tool(name: &str) -> Command {
-    let dirs = search_dirs();
+    let dirs = cached_dirs();
     // Resolve here too, since Windows can search the parent's PATH when spawning.
-    let mut command = Command::new(find_in(&dirs, name).unwrap_or_else(|| name.into()));
-    if let Ok(path) = std::env::join_paths(&dirs) {
+    let mut command = Command::new(resolve(name).unwrap_or_else(|| name.into()));
+    if let Ok(path) = std::env::join_paths(dirs) {
         command.env("PATH", path);
     }
     hide_console(&mut command);
