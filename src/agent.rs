@@ -1350,7 +1350,7 @@ impl App {
         };
         let tab = &self.tabs[index];
         let id = ui::editor::editor_id(Some(workspace.root()), &tab.relative);
-        let range = egui::TextEdit::load_state(ctx, id)
+        let range = crate::text_edit::TextEditState::load(ctx, id)
             .and_then(|state| state.cursor.char_range())
             .filter(|range| range.primary.index != range.secondary.index)
             .map(|range| range.sorted());

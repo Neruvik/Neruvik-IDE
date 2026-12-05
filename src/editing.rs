@@ -424,7 +424,7 @@ impl App {
         let Some(action) = action else {
             return false;
         };
-        let mut state = egui::TextEdit::load_state(ctx, id).unwrap_or_default();
+        let mut state = crate::text_edit::TextEditState::load(ctx, id).unwrap_or_default();
         let tab = &mut self.tabs[index];
         let (anchor, head) = state
             .cursor

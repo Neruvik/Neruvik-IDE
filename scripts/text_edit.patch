@@ -1,0 +1,98 @@
+Neruvik changes to egui's TextEdit, applied by scripts/vendor-text-edit.sh.
+Each change is marked "// neruvik" and only calls into crate::text_edit::Extension.
+
+diff -ru a/src/text_edit/upstream/builder.rs b/src/text_edit/upstream/builder.rs
+--- a/src/text_edit/upstream/builder.rs
++++ b/src/text_edit/upstream/builder.rs
+@@ -92,6 +92,7 @@
+     char_limit: usize,
+     return_key: Option<KeyboardShortcut>,
+     background_color: Option<Color32>,
++    extension: Option<&'t mut dyn crate::text_edit::Extension>, // neruvik
+ }
+ 
+ impl WidgetWithState for TextEdit<'_> {
+@@ -150,6 +151,7 @@
+             clip_text: false,
+             char_limit: usize::MAX,
+             return_key: Some(KeyboardShortcut::new(Modifiers::NONE, Key::Enter)),
++            extension: None, // neruvik
+             background_color: None,
+         }
+     }
+@@ -396,6 +398,13 @@
+         self.return_key = return_key.into();
+         self
+     }
++
++    /// Neruvik: extra carets and pointer gestures, see [`crate::text_edit::Extension`].
++    #[inline]
++    pub fn extension(mut self, extension: &'t mut dyn crate::text_edit::Extension) -> Self {
++        self.extension = Some(extension);
++        self
++    }
+ }
+ 
+ // ----------------------------------------------------------------------------
+@@ -500,6 +509,7 @@
+             char_limit,
+             return_key,
+             background_color: _,
++            mut extension, // neruvik
+         } = self;
+ 
+         let text_color = text_color
+@@ -602,13 +612,22 @@
+                 }
+ 
+                 let is_being_dragged = ui.ctx().is_being_dragged(response.id);
+-                let did_interact = state.cursor.pointer_interaction(
++                // neruvik: the extension may take over the gesture.
++                let taken = extension.as_deref_mut().and_then(|extension| {
++                    extension.pointer(ui, &response, &galley, pointer_pos - rect.min + singleline_offset)
++                });
++                let did_interact = if let Some(range) = taken {
++                    state.cursor.set_char_range(Some(range));
++                    true
++                } else {
++                state.cursor.pointer_interaction(
+                     ui,
+                     &response,
+                     cursor_at_pointer,
+                     &galley,
+                     is_being_dragged,
+-                );
++                )
++                };
+ 
+                 if did_interact || response.clicked() {
+                     ui.memory_mut(|mem| mem.request_focus(response.id));
+@@ -724,12 +743,17 @@
+             }
+ 
+             let has_focus = ui.memory(|mem| mem.has_focus(id));
++            let extra = extension.as_deref().map_or_else(Vec::new, |e| e.cursors()); // neruvik
+ 
+             if has_focus {
+                 if let Some(cursor_range) = state.cursor.range(&galley) {
+                     // Add text selection rectangles to the galley:
+                     paint_text_selection(&mut galley, ui.visuals(), &cursor_range, None);
+                 }
++                for range in &extra { // neruvik
++                    let range = CursorRange { primary: galley.from_ccursor(range.primary), secondary: galley.from_ccursor(range.secondary) };
++                    paint_text_selection(&mut galley, ui.visuals(), &range, None);
++                }
+             }
+ 
+             if !clip_text {
+@@ -776,6 +800,10 @@
+                                 primary_cursor_rect,
+                                 now - state.last_interaction_time,
+                             );
++                            for range in &extra { // neruvik
++                                let rect = cursor_rect(&galley, &galley.from_ccursor(range.primary), row_height).translate(galley_pos.to_vec2());
++                                text_selection::visuals::paint_text_cursor(ui, &painter, rect, now - state.last_interaction_time);
++                            }
+                         }
+ 
+                         // Set IME output (in screen coords) when text is editable and visible

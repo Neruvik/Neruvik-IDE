@@ -90,7 +90,7 @@ impl App {
             self.workspace.as_ref().map(crate::Workspace::root),
             &tab.relative,
         );
-        let range = egui::TextEdit::load_state(ctx, id)
+        let range = crate::text_edit::TextEditState::load(ctx, id)
             .and_then(|state| state.cursor.char_range())
             .map(|range| range.sorted())
             .map(|[a, b]| (a.index, b.index));

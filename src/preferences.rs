@@ -117,7 +117,7 @@ pub enum Page {
     Shortcuts,
 }
 
-const SHORTCUTS: [(&str, &str); 32] = [
+const SHORTCUTS: [(&str, &str); 44] = [
     (
         "Enter w polu Agenta",
         "Wyślij wiadomość (Shift+Enter: nowa linia)",
@@ -155,6 +155,30 @@ const SHORTCUTS: [(&str, &str); 32] = [
     ("⌘/Ctrl klik", "Pokaż użycia symbolu"),
     ("Tab w edytorze", "Wcięcie spacjami lub tabulatorem"),
     ("Escape", "Zamknij paletę i wyszukiwanie"),
+    ("Alt Shift klik · ⌥⇧ klik", "Dodaj lub usuń kursor"),
+    (
+        "Alt Shift przeciągnij · ⌥⇧ przeciągnij",
+        "Dodaj zaznaczenie",
+    ),
+    ("Alt Shift 2× klik · ⌥⇧ 2× klik", "Dodaj zaznaczenie słowa"),
+    ("Alt przeciągnij · ⌥ przeciągnij", "Zaznaczenie kolumnowe"),
+    (
+        "Ctrl Alt Shift przeciągnij · ⌘⌥⇧ przeciągnij",
+        "Dodaj zaznaczenie kolumnowe",
+    ),
+    (
+        "Ctrl Ctrl ↑↓ · ⌥⌥ ↑↓ (przytrzymaj)",
+        "Klonuj kursor wyżej, niżej",
+    ),
+    ("Alt J · ⌃G", "Zaznacz słowo, potem następne wystąpienie"),
+    ("Alt Shift J · ⌃⇧G", "Odznacz ostatnie wystąpienie"),
+    ("Ctrl Alt Shift J · ⌃⌘G", "Zaznacz wszystkie wystąpienia"),
+    (
+        "Alt Shift G · ⌥⇧G",
+        "Kursory na końcach zaznaczonych wierszy",
+    ),
+    ("Alt Shift Insert · ⌘⇧8", "Tryb zaznaczania kolumnowego"),
+    ("Escape, klik", "Wróć do jednego kursora"),
     ("⌘/Ctrl Z, ⌘/Ctrl Shift Z", "Cofnij, ponów"),
 ];
 

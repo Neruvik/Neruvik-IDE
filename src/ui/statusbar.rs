@@ -67,6 +67,12 @@ impl App {
                                 ui,
                                 &format!("{}:{}", position.line + 1, position.character + 1),
                             );
+                            if self.carets.is_multi() {
+                                status_text(ui, &caret_count(self.carets.len()));
+                            }
+                            if self.carets.column {
+                                status_text(ui, "Kolumny");
+                            }
                         }
                     });
                 });
@@ -308,6 +314,12 @@ fn platform_name() -> &'static str {
     }
 }
 
+/// "3 kursory", "5 kursorów" with the Polish plural.
+fn caret_count(count: usize) -> String {
+    let few = (2..=4).contains(&(count % 10)) && !(12..=14).contains(&(count % 100));
+    format!("{count} {}", if few { "kursory" } else { "kursorów" })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -326,6 +338,14 @@ mod tests {
         ] {
             assert_eq!(language_name(Path::new(path)), expected, "{path}");
         }
+    }
+
+    #[test]
+    fn caret_counts_take_the_polish_plural() {
+        assert_eq!(caret_count(2), "2 kursory");
+        assert_eq!(caret_count(5), "5 kursorów");
+        assert_eq!(caret_count(12), "12 kursorów");
+        assert_eq!(caret_count(23), "23 kursory");
     }
 
     #[test]
