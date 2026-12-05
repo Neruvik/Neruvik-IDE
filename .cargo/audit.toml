@@ -1,0 +1,9 @@
+# quick-xml 0.30 reaches Neruvik only through egui-winit -> accesskit -> atspi-common ->
+# zbus-lockstep, which parses atspi's own bundled D-Bus XML at compile time and in its
+# tests. No untrusted XML reaches it at run time, and it is Linux-only. The fix needs
+# egui 0.38; drop these entries when egui is upgraded.
+[advisories]
+ignore = [
+    "RUSTSEC-2026-0194",
+    "RUSTSEC-2026-0195",
+]
