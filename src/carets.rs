@@ -1057,10 +1057,26 @@ fn ccursor_range(caret: Caret) -> CCursorRange {
 
 /// The mouse gestures, run by the text edit before its own selection handling.
 pub struct Pointer<'a> {
+    /// While something is folded, the galley shows the display text: its projection and
+    /// the real text the carets are in.
+    pub fold: Option<(&'a crate::folding::Projection, &'a str)>,
     pub carets: &'a mut Carets,
     pub mac: bool,
     pub row_height: f32,
     pub char_width: f32,
+}
+
+impl Pointer<'_> {
+    /// The caret as the text edit shows it: in the display text while something is folded.
+    fn shown(&self, caret: Caret) -> CCursorRange {
+        match self.fold {
+            Some((projection, _)) => CCursorRange::two(
+                CCursor::new(projection.to_display(caret.anchor)),
+                CCursor::new(projection.to_display(caret.head)),
+            ),
+            None => ccursor_range(caret),
+        }
+    }
 }
 
 impl crate::text_edit::Extension for Pointer<'_> {
@@ -1078,12 +1094,15 @@ impl crate::text_edit::Extension for Pointer<'_> {
                 input.pointer.button_pressed(PointerButton::Middle),
             )
         });
-        let text = galley.text();
         let index = galley.cursor_from_pos(pos).ccursor.index;
-        let cell = (
-            crate::chrome::whole((pos.y / self.row_height).floor()),
-            crate::chrome::whole((pos.x / self.char_width).round()),
-        );
+        let row = crate::chrome::whole((pos.y / self.row_height).floor());
+        let (text, index, row) = match self.fold {
+            Some((projection, real)) => {
+                (real, projection.to_real(index), projection.real_line(row))
+            }
+            None => (galley.text(), index, row),
+        };
+        let cell = (row, crate::chrome::whole((pos.x / self.char_width).round()));
         let command = if self.mac { m.mac_cmd } else { m.ctrl };
         let add = m.alt && m.shift;
         let carets = &mut *self.carets;
@@ -1107,15 +1126,14 @@ impl crate::text_edit::Extension for Pointer<'_> {
         } else {
             return None;
         }
-        carets.primary().map(ccursor_range)
+        carets.primary().map(|caret| self.shown(caret))
     }
 
     fn cursors(&self) -> Vec<CCursorRange> {
         let list = self.carets.list();
         list[..list.len().saturating_sub(1)]
             .iter()
-            .copied()
-            .map(ccursor_range)
+            .map(|caret| self.shown(*caret))
             .collect()
     }
 }

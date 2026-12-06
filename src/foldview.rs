@@ -1,0 +1,149 @@
+//! A document's folds together with the display text they produce, kept in step with the
+//! real text: the text edit shows and edits the display text, everything else sees the real
+//! one.
+
+use crate::folding::{Edit, Folds, Projection, Reconcile};
+
+/// The folds of one document and the cached projection of its text.
+#[derive(Default)]
+pub struct FoldView {
+    folds: Folds,
+    cache: Option<Cache>,
+}
+
+struct Cache {
+    /// The real text the projection was built from.
+    basis: String,
+    generation: u64,
+    projection: Projection,
+}
+
+/// The display text changed: what it was, to carry positions over to the new one.
+pub struct Shift {
+    /// `None` when nothing was folded before.
+    old: Option<Projection>,
+}
+
+/// What the widget's edit of the display text came to.
+pub enum Settled {
+    Same,
+    /// Applied to the real text; the projection the edit was made in, for positions that
+    /// the widget still holds in the text after the edit.
+    Edited(Projection),
+    /// The edit would have glued hidden text to visible; the fold is open and the edit is
+    /// dropped.
+    Unfolded,
+}
+
+impl FoldView {
+    /// The projection, when anything is folded.
+    pub fn projection(&self) -> Option<&Projection> {
+        self.cache.as_ref().map(|cache| &cache.projection)
+    }
+
+    /// The text the widget shows, when anything is folded.
+    pub fn display_text(&self) -> Option<&str> {
+        self.projection().map(Projection::text)
+    }
+
+    /// The display offset of a real one: the identity while nothing is folded.
+    pub fn to_display(&self, real: usize) -> usize {
+        self.projection()
+            .map_or(real, |projection| projection.to_display(real))
+    }
+
+    /// The real offset of a display one: the identity while nothing is folded.
+    pub fn to_real(&self, display: usize) -> usize {
+        self.projection()
+            .map_or(display, |projection| projection.to_real(display))
+    }
+
+    /// A display offset of the projection before `shift` as one of the current one.
+    pub fn shifted(&self, shift: &Shift, display: usize) -> usize {
+        let real = shift
+            .old
+            .as_ref()
+            .map_or(display, |old| old.to_real(display));
+        self.to_display(real)
+    }
+
+    /// Brings the folds and the projection up to date with the real text, which may have
+    /// changed behind them (formatting, an agent's edit, the carets). `Some` when the
+    /// display text may be a different one now.
+    pub fn refresh(&mut self, text: &str) -> Option<Shift> {
+        let cache = self.cache.take();
+        let same = cache.as_ref().is_some_and(|cache| cache.basis == text);
+        if let (Some(cache), false) = (&cache, same) {
+            self.folds.follow(&cache.basis, text);
+        }
+        if self.folds.is_empty() {
+            return cache.map(|cache| Shift {
+                old: Some(cache.projection),
+            });
+        }
+        if same
+            && cache
+                .as_ref()
+                .is_some_and(|c| c.generation == self.folds.generation())
+        {
+            self.cache = cache;
+            return None;
+        }
+        self.build(text);
+        Some(Shift {
+            old: cache.map(|cache| cache.projection),
+        })
+    }
+
+    fn build(&mut self, text: &str) {
+        self.cache = (!self.folds.is_empty()).then(|| Cache {
+            basis: text.to_owned(),
+            generation: self.folds.generation(),
+            projection: Projection::new(text, &self.folds),
+        });
+    }
+
+    /// Folds the block whose header is this line; true when it could.
+    #[cfg(test)]
+    pub fn fold_header(&mut self, text: &str, header: usize) -> bool {
+        let lines = crate::carets::Lines::new(text);
+        let found = crate::folding::blocks(text);
+        self.folds.toggle(text, &lines, &found, header)
+    }
+
+    /// Unfolds what hides the real offset; true when a fold was open there. The
+    /// projection is stale until `refresh`.
+    pub fn unfold_at(&mut self, real: usize) -> bool {
+        self.folds.unfold_at(real)
+    }
+
+    /// Takes the widget's edit of the display text into the real text. `shown` is the
+    /// display text after the widget ran; `real` the real text before.
+    pub fn settle(&mut self, real: &mut String, shown: &str) -> Settled {
+        let Some(projection) = self.projection() else {
+            return Settled::Same;
+        };
+        match projection.reconcile(shown) {
+            Reconcile::Same => Settled::Same,
+            Reconcile::Unfold(fold) => {
+                self.folds.unfold_index(fold);
+                self.refresh(real);
+                Settled::Unfolded
+            }
+            Reconcile::Edit(edit) => Settled::Edited(self.commit(real, &edit)),
+        }
+    }
+
+    /// Applies exactly this edit; the cache then rests on the new text, so the next
+    /// refresh does not look at the same change again.
+    fn commit(&mut self, real: &mut String, edit: &Edit) -> Projection {
+        edit.apply(real);
+        self.folds
+            .apply_edit(edit.start, edit.end, edit.text.chars().count());
+        // Still the text the widget holds: only folds the edit touched are gone.
+        let held = Projection::new(real, &self.folds);
+        self.folds.validate(real);
+        self.build(real);
+        held
+    }
+}

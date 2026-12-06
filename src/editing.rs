@@ -427,7 +427,7 @@ impl App {
         };
         let tab = &mut self.tabs[index];
         let (anchor, head) =
-            ui::editor::editor_selection(ctx, id).unwrap_or((tab.cursor, tab.cursor));
+            ui::editor::editor_selection(ctx, id, &tab.view).unwrap_or((tab.cursor, tab.cursor));
         let edit = match action {
             LineAction::Comment => {
                 if let Some(prefix) = comment_prefix(&tab.relative) {
@@ -447,7 +447,8 @@ impl App {
         };
         tab.text = edit.text;
         tab.cursor = edit.head;
-        ui::editor::set_editor_selection(ctx, id, edit.anchor, edit.head);
+        ui::editor::refresh_folds(ctx, id, tab);
+        ui::editor::set_editor_selection(ctx, id, &tab.view, edit.anchor, edit.head);
         true
     }
 

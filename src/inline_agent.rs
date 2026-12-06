@@ -90,7 +90,8 @@ impl App {
             self.workspace.as_ref().map(crate::Workspace::root),
             &tab.relative,
         );
-        let range = ui::editor::editor_selection(ctx, id).map(|(a, b)| (a.min(b), a.max(b)));
+        let range =
+            ui::editor::editor_selection(ctx, id, &tab.view).map(|(a, b)| (a.min(b), a.max(b)));
         let (start, end) = match range {
             Some((a, b)) if a != b => (a, b),
             _ => line_at(&tab.text, tab.cursor),

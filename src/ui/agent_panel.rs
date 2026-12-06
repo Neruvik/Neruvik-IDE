@@ -480,7 +480,8 @@ impl App {
         };
         let tab = &self.tabs[index];
         let id = editor_id(Some(workspace.root()), &tab.relative);
-        let selection = editor_selection(ctx, id).filter(|(anchor, head)| anchor != head);
+        let selection =
+            editor_selection(ctx, id, &tab.view).filter(|(anchor, head)| anchor != head);
         let Some((anchor, head)) = selection else {
             self.status = t!("agent_panel.select_code").into_owned();
             return;

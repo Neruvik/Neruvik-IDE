@@ -23,6 +23,7 @@ mod execution;
 mod fixes;
 #[expect(dead_code, reason = "wired into the editor step by step")]
 mod folding;
+mod foldview;
 mod git;
 mod gitlab;
 mod guard;
@@ -218,6 +219,8 @@ struct Document {
     highlight: Option<ui::editor::Highlight>,
     crlf: bool,
     undo: undo::Undo,
+    /// What is folded, and the text the editor shows for it.
+    view: foldview::FoldView,
 }
 
 impl Document {
@@ -940,6 +943,7 @@ impl App {
                 highlight: None,
                 crlf,
                 undo: undo::Undo::default(),
+                view: foldview::FoldView::default(),
             });
             Ok(index)
         })();

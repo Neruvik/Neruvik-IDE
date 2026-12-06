@@ -1,6 +1,8 @@
 use super::highlight::MapRun;
 pub(crate) use super::highlight::{Highlight, Source};
 use crate::chrome::{paint_clipped, paint_icon, whole};
+use crate::folding::Projection;
+use crate::foldview::{FoldView, Settled};
 use crate::undo::Snapshot;
 use crate::{
     byte_at,
@@ -14,7 +16,7 @@ impl App {
     pub(crate) fn selected_text(&self, ctx: &Context) -> Option<String> {
         let tab = self.active.and_then(|index| self.tabs.get(index))?;
         let id = editor_id(self.workspace.as_ref().map(Workspace::root), &tab.relative);
-        let (anchor, head) = editor_selection(ctx, id)?;
+        let (anchor, head) = editor_selection(ctx, id, &tab.view)?;
         let (a, b) = (anchor.min(head), anchor.max(head));
         (a != b).then(|| tab.text.chars().skip(a).take(b - a).collect())
     }
@@ -185,6 +187,7 @@ impl App {
             self.workspace.as_ref().map(Workspace::root),
             &self.tabs[index].relative,
         );
+        refresh_folds(ctx, id, &mut self.tabs[index]);
         let jumped = self.take_jump(ctx, id, index);
         if std::mem::take(&mut self.focus_editor) {
             ctx.memory_mut(|mem| mem.request_focus(id));
@@ -200,24 +203,13 @@ impl App {
             )
         });
         let editor_right = minimap.map_or(ui.max_rect().right(), |rect| rect.left());
+        let GutterLines {
+            test_marks,
+            breakpoints,
+            stopped,
+        } = self.gutter_lines(&self.tabs[index]);
         let tab = &mut self.tabs[index];
         let previous_cursor = tab.cursor;
-        let test_marks: Vec<(usize, crate::testing::Status)> =
-            crate::testing::functions(&tab.relative, &tab.text)
-                .into_iter()
-                .map(|(line, name)| {
-                    let status = self
-                        .tests
-                        .status_of(&tab.relative, &name)
-                        .unwrap_or_default();
-                    (line, status)
-                })
-                .collect();
-        let breakpoints = self.debugger.lines(&tab.relative);
-        let stopped = self
-            .workspace
-            .as_ref()
-            .and_then(|workspace| self.debugger.stopped_at(workspace.root(), &tab.relative));
         let view = CodeView {
             test_marks: &test_marks,
             breakpoints: &breakpoints,
@@ -246,7 +238,7 @@ impl App {
                 .auto_shrink([false, false])
                 .show(ui, |ui| {
                     ui.add_space(12.0);
-                    ui.horizontal_top(|ui| edit = view.show(ui, tab, &mut self.carets));
+                    ui.horizontal_top(|ui| edit = view.show_folded(ui, tab, &mut self.carets));
                 });
         });
         request = edit.request.or(request);
@@ -256,11 +248,16 @@ impl App {
                 .highlight
                 .as_ref()
                 .map_or(&[][..], |highlight| highlight.rows.as_slice());
-            let current = language::position(&tab.text, tab.cursor).line;
-            if let Some(line) = minimap_view(ui, rect, rows, line_count(&tab.text), current) {
+            let lines = DisplayLines(tab.view.projection());
+            let current = lines.display(language::position(&tab.text, tab.cursor).line);
+            let total = lines.count().unwrap_or_else(|| line_count(&tab.text));
+            if let Some(line) = minimap_view(ui, rect, rows, total, current) {
                 self.jump = Some(language::offset(
                     &tab.text,
-                    language::Position { line, character: 0 },
+                    language::Position {
+                        line: lines.real(line),
+                        character: 0,
+                    },
                 ));
                 self.focus_editor = true;
                 ctx.request_repaint();
@@ -298,6 +295,38 @@ impl App {
         }
     }
 
+    /// The gutter's marks on the lines of the display text: a test's mark is only there
+    /// while its line is, a breakpoint folds into the header of the block that hides it.
+    fn gutter_lines(&self, tab: &Document) -> GutterLines {
+        let lines = DisplayLines(tab.view.projection());
+        let test_marks = crate::testing::functions(&tab.relative, &tab.text)
+            .into_iter()
+            .filter_map(|(line, name)| {
+                let status = self
+                    .tests
+                    .status_of(&tab.relative, &name)
+                    .unwrap_or_default();
+                Some((lines.visible(line)?, status))
+            })
+            .collect();
+        let breakpoints = self
+            .debugger
+            .lines(&tab.relative)
+            .into_iter()
+            .map(|line| lines.display(line))
+            .collect();
+        let stopped = self
+            .workspace
+            .as_ref()
+            .and_then(|workspace| self.debugger.stopped_at(workspace.root(), &tab.relative))
+            .map(|line| lines.display(line));
+        GutterLines {
+            test_marks,
+            breakpoints,
+            stopped,
+        }
+    }
+
     /// Selects the place jumped to; true when there was a jump.
     fn take_jump(&mut self, ctx: &Context, id: egui::Id, index: usize) -> bool {
         let jump_end = self.jump_end.take();
@@ -305,8 +334,11 @@ impl App {
             return false;
         };
         let end = jump_end.filter(|end| *end > jump).unwrap_or(jump);
-        set_editor_selection(ctx, id, jump, end);
-        self.tabs[index].cursor = end;
+        let tab = &mut self.tabs[index];
+        refresh_folds(ctx, id, tab);
+        reveal_offsets(ctx, id, tab, &[jump, end]);
+        set_editor_selection(ctx, id, &tab.view, jump, end);
+        tab.cursor = end;
         true
     }
 
@@ -351,7 +383,8 @@ impl App {
             return CaretFrame::default();
         }
         if !carets.is_multi() {
-            let (anchor, head) = editor_selection(ctx, id).unwrap_or((tab.cursor, tab.cursor));
+            let (anchor, head) =
+                editor_selection(ctx, id, &tab.view).unwrap_or((tab.cursor, tab.cursor));
             carets.sync(anchor, head);
         }
         tab.undo.feed(now, &Snapshot::new(&tab.text, carets.list()));
@@ -368,8 +401,19 @@ impl App {
         if let Some(copied) = outcome.copy {
             ctx.copy_text(copied);
         }
+        if outcome.changed || outcome.moved {
+            // The carets edited the real text: the folds follow it, and open where a
+            // caret now is inside one.
+            refresh_folds(ctx, id, tab);
+            let ends: Vec<usize> = carets
+                .list()
+                .iter()
+                .flat_map(|caret| [caret.anchor, caret.head])
+                .collect();
+            reveal_offsets(ctx, id, tab, &ends);
+        }
         if let Some(primary) = carets.primary().filter(|_| outcome.moved) {
-            set_editor_selection(ctx, id, primary.anchor, primary.head);
+            set_editor_selection(ctx, id, &tab.view, primary.anchor, primary.head);
             tab.cursor = primary.head;
         }
         CaretFrame {
@@ -383,7 +427,8 @@ impl App {
         if !ctx.memory(|memory| memory.has_focus(id)) {
             return false;
         }
-        let single = editor_selection(ctx, id).is_none_or(|(anchor, head)| anchor == head);
+        let single = editor_selection(ctx, id, &self.tabs[index].view)
+            .is_none_or(|(anchor, head)| anchor == head);
         if !single || !ctx.input_mut(|input| input.consume_key(egui::Modifiers::NONE, Key::Tab)) {
             return false;
         }
@@ -401,7 +446,8 @@ impl App {
             .map_or(tab.text.len(), |(byte, _)| byte);
         tab.text.insert_str(byte, &insert);
         tab.cursor += insert.chars().count();
-        set_editor_selection(ctx, id, tab.cursor, tab.cursor);
+        refresh_folds(ctx, id, tab);
+        set_editor_selection(ctx, id, &tab.view, tab.cursor, tab.cursor);
         true
     }
 
@@ -818,6 +864,13 @@ enum Scroll {
     Caret,
 }
 
+/// The tab's folds while the text edit holds the display text instead of the real one.
+#[derive(Clone, Copy)]
+struct Folded<'a> {
+    projection: &'a Projection,
+    real: &'a str,
+}
+
 /// What the code editor needs to draw one tab, borrowed from the app for a frame.
 struct CodeView<'app> {
     id: egui::Id,
@@ -925,8 +978,8 @@ impl CodeView<'_> {
         ui: &Ui,
         gutter: egui::Rect,
         text_top: f32,
-        lines: usize,
-        active_line: usize,
+        (lines, active_line): (usize, usize),
+        fold: Option<&Projection>,
     ) {
         let viewport = ui.clip_rect();
         let start = whole((viewport.top() - text_top) / self.row_height);
@@ -938,7 +991,7 @@ impl CodeView<'_> {
                     text_top + self.row_height * (line as f32 + 0.5),
                 ),
                 egui::Align2::RIGHT_CENTER,
-                line + 1,
+                fold.map_or(line, |projection| projection.real_line(line)) + 1,
                 self.font.clone(),
                 if line == active_line {
                     pal().accent
@@ -949,7 +1002,97 @@ impl CodeView<'_> {
         }
     }
 
-    fn show(&self, ui: &mut Ui, tab: &mut Document, carets: &mut Carets) -> Edit {
+    /// Draws the tab. While something is folded, the text edit gets the display text in
+    /// the tab's place, and its edit is carried over to the real text afterwards.
+    fn show_folded(&self, ui: &mut Ui, tab: &mut Document, carets: &mut Carets) -> Edit {
+        let Some(display) = tab.view.display_text().map(str::to_owned) else {
+            return self.show(ui, tab, carets, None);
+        };
+        let ctx = ui.ctx().clone();
+        let mut view = std::mem::take(&mut tab.view);
+        let real = std::mem::replace(&mut tab.text, display);
+        let cursor = tab.cursor;
+        let selection = editor_selection(&ctx, self.id, &view);
+        tab.cursor = view.to_display(cursor);
+        let Some(projection) = view.projection() else {
+            unreachable!("the display text came from it");
+        };
+        let mut edit = self.show(
+            ui,
+            tab,
+            carets,
+            Some(Folded {
+                projection,
+                real: &real,
+            }),
+        );
+        let gutter_click = edit
+            .gutter_click
+            .map(|(line, test)| (projection.real_line(line), test));
+        let shown = std::mem::replace(&mut tab.text, real);
+        let widget = (tab.cursor, edit.selection);
+        let settled = view.settle(&mut tab.text, &shown);
+        edit.gutter_click = gutter_click;
+        let unfolded = matches!(settled, Settled::Unfolded);
+        let to_real = |display: usize| match &settled {
+            Settled::Edited(held) => held.to_real(display),
+            _ => view.to_real(display),
+        };
+        if unfolded {
+            // The edit is dropped; the cursor stays where it was.
+            tab.cursor = cursor;
+            edit.selection = selection;
+            edit.changed = self.indented;
+            ui.ctx().request_repaint();
+        } else {
+            tab.cursor = to_real(widget.0);
+            edit.selection = widget
+                .1
+                .map(|(anchor, head)| (to_real(anchor), to_real(head)));
+        }
+        let restore = if unfolded {
+            selection.or(Some((cursor, cursor)))
+        } else {
+            edit.selection
+                .filter(|_| matches!(settled, Settled::Edited(_)))
+        };
+        tab.view = view;
+        if let Some((anchor, head)) = restore {
+            set_editor_selection(&ctx, self.id, &tab.view, anchor, head);
+        }
+        edit
+    }
+
+    /// The band behind the caret's line and its marker in the gutter.
+    fn paint_active_row(
+        &self,
+        ui: &Ui,
+        gutter: egui::Rect,
+        shape: egui::layers::ShapeIdx,
+        top: f32,
+    ) {
+        let row = egui::Rect::from_min_max(
+            egui::pos2(gutter.left(), top),
+            egui::pos2(ui.clip_rect().right(), top + self.row_height),
+        );
+        ui.painter().set(
+            shape,
+            egui::Shape::rect_filled(row, 0.0, pal().current_line),
+        );
+        ui.painter().vline(
+            gutter.left() + 9.0,
+            (top + 4.0)..=(top + self.row_height - 4.0),
+            Stroke::new(2.0_f32, pal().accent),
+        );
+    }
+
+    fn show(
+        &self,
+        ui: &mut Ui,
+        tab: &mut Document,
+        carets: &mut Carets,
+        fold: Option<Folded<'_>>,
+    ) -> Edit {
         let row_height = self.row_height;
         let lines = line_count(&tab.text);
         let width = ui.available_width();
@@ -979,6 +1122,7 @@ impl CodeView<'_> {
                 .galley(ui, text, &source)
         };
         let mut pointer = crate::carets::Pointer {
+            fold: fold.map(|fold| (fold.projection, fold.real)),
             carets: &mut *carets,
             mac: ui.ctx().os() == egui::os::OperatingSystem::Mac,
             row_height,
@@ -995,22 +1139,17 @@ impl CodeView<'_> {
             .extension(&mut pointer)
             .show(ui);
         let reveal = (self.scroll == Scroll::Caret).then_some(row_height);
-        follow_carets(ui, carets, &output, tab, reveal);
+        let real = fold.map_or(tab.text.as_str(), |fold| fold.real);
+        follow_carets(
+            ui,
+            carets,
+            &output,
+            (fold.map(|fold| fold.projection), real),
+            reveal,
+        );
         let active_line = language::position(&tab.text, tab.cursor).line;
         let top = output.galley_pos.y + row_height * active_line as f32;
-        let row = egui::Rect::from_min_max(
-            egui::pos2(gutter.left(), top),
-            egui::pos2(viewport.right(), top + row_height),
-        );
-        ui.painter().set(
-            active_row,
-            egui::Shape::rect_filled(row, 0.0, pal().current_line),
-        );
-        ui.painter().vline(
-            gutter.left() + 9.0,
-            (top + 4.0)..=(top + row_height - 4.0),
-            Stroke::new(2.0_f32, pal().accent),
-        );
+        self.paint_active_row(ui, gutter, active_row, top);
         if self.scroll == Scroll::Line {
             ui.scroll_to_rect(
                 egui::Rect::from_min_size(
@@ -1021,7 +1160,13 @@ impl CodeView<'_> {
             );
         }
         if self.line_numbers {
-            self.paint_line_numbers(ui, gutter, output.galley_pos.y, lines, active_line);
+            self.paint_line_numbers(
+                ui,
+                gutter,
+                output.galley_pos.y,
+                (lines, active_line),
+                fold.map(|fold| fold.projection),
+            );
         }
         let mut edit = Edit {
             gutter_click: self.gutter_marks(ui, gutter, &gutter_response, output.galley_pos.y),
@@ -1090,11 +1235,15 @@ fn follow_carets(
     ui: &Ui,
     carets: &mut Carets,
     output: &crate::text_edit::TextEditOutput,
-    tab: &mut Document,
+    (fold, text): (Option<&Projection>, &str),
     reveal: Option<f32>,
 ) {
+    let to_real = |display: usize| fold.map_or(display, |projection| projection.to_real(display));
     if let Some(range) = output.cursor_range {
-        let (anchor, head) = (range.secondary.ccursor.index, range.primary.ccursor.index);
+        let (anchor, head) = (
+            to_real(range.secondary.ccursor.index),
+            to_real(range.primary.ccursor.index),
+        );
         if carets.is_multi()
             && !carets.dragging()
             && carets
@@ -1114,11 +1263,13 @@ fn follow_carets(
     if let (Some(primary), Some(row_height)) = (carets.primary(), reveal) {
         let place = output
             .galley
-            .pos_from_ccursor(CCursor::new(primary.head))
+            .pos_from_ccursor(CCursor::new(fold.map_or(primary.head, |projection| {
+                projection.to_display(primary.head)
+            })))
             .translate(output.galley_pos.to_vec2());
         ui.scroll_to_rect(place.expand(row_height), None);
     }
-    carets.saw(&tab.text);
+    carets.saw(text);
 }
 
 /// Ends the frame's part of the history: the document keeps it, so the text edit's own
@@ -1149,26 +1300,102 @@ fn settle_history(
     tab.undo.feed(time, &Snapshot::new(&tab.text, &state));
 }
 
+/// The gutter's marks, on lines of the display text.
+struct GutterLines {
+    test_marks: Vec<(usize, crate::testing::Status)>,
+    breakpoints: Vec<usize>,
+    stopped: Option<usize>,
+}
+
+/// Lines of the real text and of the display text, which leaves out the folded ones.
+struct DisplayLines<'a>(Option<&'a Projection>);
+
+impl DisplayLines<'_> {
+    /// The display line of a real one; a hidden line gives its fold's header.
+    fn display(&self, line: usize) -> usize {
+        self.0
+            .map_or(line, |projection| projection.display_line(line))
+    }
+
+    /// The display line of a real one, unless the line is hidden.
+    fn visible(&self, line: usize) -> Option<usize> {
+        let shown = self.display(line);
+        (self.real(shown) == line).then_some(shown)
+    }
+
+    fn real(&self, line: usize) -> usize {
+        self.0.map_or(line, |projection| projection.real_line(line))
+    }
+
+    fn count(&self) -> Option<usize> {
+        self.0.map(Projection::line_count)
+    }
+}
+
 fn line_count(text: &str) -> usize {
     text.bytes().filter(|b| *b == b'\n').count() + 1
 }
 
-/// The selection of the editor with this id as `(anchor, head)` in characters of the text.
-pub(crate) fn editor_selection(ctx: &Context, id: egui::Id) -> Option<(usize, usize)> {
+/// The selection of the editor with this id as `(anchor, head)` in characters of the real
+/// text: the widget holds it in the display text, which leaves out what is folded.
+pub(crate) fn editor_selection(
+    ctx: &Context,
+    id: egui::Id,
+    view: &FoldView,
+) -> Option<(usize, usize)> {
     let range = crate::text_edit::TextEditState::load(ctx, id)?
         .cursor
         .char_range()?;
-    Some((range.secondary.index, range.primary.index))
+    Some((
+        view.to_real(range.secondary.index),
+        view.to_real(range.primary.index),
+    ))
 }
 
-/// Select characters from `anchor` to `head` in the editor with this id.
-pub(crate) fn set_editor_selection(ctx: &Context, id: egui::Id, anchor: usize, head: usize) {
+/// Select characters of the real text from `anchor` to `head` in the editor with this id.
+pub(crate) fn set_editor_selection(
+    ctx: &Context,
+    id: egui::Id,
+    view: &FoldView,
+    anchor: usize,
+    head: usize,
+) {
     let mut state = crate::text_edit::TextEditState::load(ctx, id).unwrap_or_default();
     state.cursor.set_char_range(Some(CCursorRange::two(
-        CCursor::new(anchor),
-        CCursor::new(head),
+        CCursor::new(view.to_display(anchor)),
+        CCursor::new(view.to_display(head)),
     )));
     state.store(ctx, id);
+}
+
+/// Brings the document's folds up to date with its text, and the editor's selection with
+/// the display text that results.
+pub(crate) fn refresh_folds(ctx: &Context, id: egui::Id, tab: &mut Document) {
+    let Some(shift) = tab.view.refresh(&tab.text) else {
+        return;
+    };
+    let Some(mut state) = crate::text_edit::TextEditState::load(ctx, id) else {
+        return;
+    };
+    if let Some(range) = state.cursor.char_range() {
+        let carry = |cursor: CCursor| CCursor::new(tab.view.shifted(&shift, cursor.index));
+        state.cursor.set_char_range(Some(CCursorRange::two(
+            carry(range.secondary),
+            carry(range.primary),
+        )));
+        state.store(ctx, id);
+    }
+}
+
+/// Opens the folds that hide any of these offsets of the real text.
+fn reveal_offsets(ctx: &Context, id: egui::Id, tab: &mut Document, offsets: &[usize]) {
+    let mut opened = false;
+    for &offset in offsets {
+        opened |= tab.view.unfold_at(offset);
+    }
+    if opened {
+        refresh_folds(ctx, id, tab);
+    }
 }
 
 /// The syntax for a file: by its name, its extension, or a close relative of it.
@@ -1795,6 +2022,196 @@ mod caret_tests {
         harness.frame_focused(events, command, false);
         harness.frame_focused(vec![], none, false);
         assert_eq!(harness.text(), "rewritten\n");
+        Ok(())
+    }
+
+    const BRACES: &str = "fn a() {\n    let x = 1;\n    let y = 2;\n}\nfn b() {\n    1\n}\n";
+
+    /// A harness whose first block is folded.
+    fn folded(text: &str) -> io::Result<Harness> {
+        let mut harness = Harness::new(text, egui::os::OperatingSystem::Nix)?;
+        let tab = &mut harness.app.tabs[0];
+        assert!(tab.view.fold_header(&tab.text, 0));
+        harness.frame(vec![], Modifiers::NONE);
+        harness.frame(vec![], Modifiers::NONE);
+        Ok(harness)
+    }
+
+    fn display(harness: &Harness) -> Option<String> {
+        harness.app.tabs[0].view.display_text().map(str::to_owned)
+    }
+
+    fn jump(harness: &mut Harness, from: usize, to: usize) {
+        harness.app.jump = Some(from);
+        harness.app.jump_end = Some(to);
+        harness.frame(vec![], Modifiers::NONE);
+        harness.frame(vec![], Modifiers::NONE);
+    }
+
+    fn offset_of(text: &str, needle: &str) -> usize {
+        let byte = text.find(needle).expect("in the text");
+        text[..byte].chars().count()
+    }
+
+    #[test]
+    fn a_fold_shows_one_line_and_typing_below_it_edits_the_real_text() -> io::Result<()> {
+        let mut harness = folded(BRACES)?;
+        assert_eq!(
+            display(&harness).as_deref(),
+            Some("fn a() {}\nfn b() {\n    1\n}\n")
+        );
+        let one = offset_of(BRACES, "    1") + 5;
+        jump(&mut harness, one, one);
+        type_text(&mut harness, "0");
+        harness.frame(vec![], Modifiers::NONE);
+        assert_eq!(harness.text(), BRACES.replace("    1", "    10"));
+        assert_eq!(
+            display(&harness).as_deref(),
+            Some("fn a() {}\nfn b() {\n    10\n}\n")
+        );
+        assert_eq!(harness.app.tabs[0].cursor, one + 1);
+        Ok(())
+    }
+
+    #[test]
+    fn enter_and_typing_at_the_header_stay_outside_the_fold() -> io::Result<()> {
+        let mut harness = folded(BRACES)?;
+        let end = offset_of(BRACES, "{\n") + 1;
+        jump(&mut harness, end, end);
+        type_text(&mut harness, "x");
+        harness.frame(vec![], Modifiers::NONE);
+        assert_eq!(harness.text(), BRACES.replacen("fn a() {", "fn a() {x", 1));
+        assert!(display(&harness).is_some(), "still folded");
+        assert_eq!(harness.app.tabs[0].cursor, end + 1);
+        harness.frame(vec![key(Key::Enter, Modifiers::NONE)], Modifiers::NONE);
+        harness.frame(vec![], Modifiers::NONE);
+        assert_eq!(harness.text().matches("let x = 1;").count(), 1);
+        assert!(display(&harness).is_some(), "still folded");
+        assert!(harness.text().starts_with("fn a() {x\n"));
+        Ok(())
+    }
+
+    #[test]
+    fn a_selection_across_a_fold_takes_the_hidden_text_with_it() -> io::Result<()> {
+        let mut harness = folded(BRACES)?;
+        let from = offset_of(BRACES, "a()");
+        let to = offset_of(BRACES, "b()");
+        jump(&mut harness, from, to);
+        harness.frame(vec![key(Key::Delete, Modifiers::NONE)], Modifiers::NONE);
+        harness.frame(vec![], Modifiers::NONE);
+        assert_eq!(harness.text(), "fn b() {\n    1\n}\n");
+        assert!(display(&harness).is_none());
+        Ok(())
+    }
+
+    #[test]
+    fn backspace_that_would_glue_a_plain_fold_opens_it() -> io::Result<()> {
+        let text = "if x:\n    a\n    b\nnext\n";
+        let mut harness = folded(text)?;
+        assert_eq!(display(&harness).as_deref(), Some("if x:\nnext\n"));
+        let next = offset_of(text, "next");
+        jump(&mut harness, next, next);
+        assert!(display(&harness).is_some());
+        harness.frame(vec![key(Key::Backspace, Modifiers::NONE)], Modifiers::NONE);
+        harness.frame(vec![], Modifiers::NONE);
+        assert_eq!(harness.text(), text);
+        assert!(display(&harness).is_none(), "the fold is open");
+        Ok(())
+    }
+
+    #[test]
+    fn a_jump_into_hidden_text_opens_the_fold() -> io::Result<()> {
+        let mut harness = folded(BRACES)?;
+        let hidden = offset_of(BRACES, "let y");
+        jump(&mut harness, hidden, hidden + 3);
+        assert!(display(&harness).is_none());
+        assert_eq!(harness.app.tabs[0].cursor, hidden + 3);
+        assert_eq!(
+            super::editor_selection(&harness.ctx, harness.editor, &harness.app.tabs[0].view),
+            Some((hidden, hidden + 3))
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn undo_and_redo_keep_a_fold_closed() -> io::Result<()> {
+        let mut harness = folded(BRACES)?;
+        let command = Modifiers::COMMAND | Modifiers::CTRL;
+        let one = offset_of(BRACES, "    1") + 5;
+        jump(&mut harness, one, one);
+        type_text(&mut harness, "0");
+        harness.frame(vec![], Modifiers::NONE);
+        harness.frame(vec![key(Key::Z, command)], command);
+        harness.frame(vec![], Modifiers::NONE);
+        assert_eq!(harness.text(), BRACES);
+        assert!(display(&harness).is_some());
+        harness.frame(vec![key(Key::Y, command)], command);
+        harness.frame(vec![], Modifiers::NONE);
+        assert_eq!(harness.text(), BRACES.replace("    1", "    10"));
+        assert!(display(&harness).is_some());
+        Ok(())
+    }
+
+    #[test]
+    fn carets_survive_frames_while_something_is_folded() -> io::Result<()> {
+        let text = "foo\nfn a() {\n    bar\n}\nfoo\n";
+        let mut harness = Harness::new(text, egui::os::OperatingSystem::Nix)?;
+        let tab = &mut harness.app.tabs[0];
+        assert!(tab.view.fold_header(&tab.text, 1));
+        harness.frame(vec![], Modifiers::NONE);
+        let alt = Modifiers::ALT;
+        for _ in 0..2 {
+            harness.frame(vec![key(Key::J, alt), Event::Text("j".into())], alt);
+        }
+        for _ in 0..3 {
+            harness.frame(vec![], Modifiers::NONE);
+        }
+        assert!(
+            harness.app.carets.is_multi(),
+            "{:?}",
+            harness.app.carets.list()
+        );
+        type_text(&mut harness, "!");
+        harness.frame(vec![], Modifiers::NONE);
+        // The typed text replaced both selected words, the one hidden-text-free line apart.
+        assert_eq!(harness.text(), "!\nfn a() {\n    bar\n}\n!\n");
+        assert!(display(&harness).is_some(), "still folded");
+        assert!(harness.app.carets.is_multi());
+        Ok(())
+    }
+
+    #[test]
+    fn clicks_below_a_fold_land_in_the_real_text() -> io::Result<()> {
+        let mut harness = folded(BRACES)?;
+        let (origin, row) = harness.origin();
+        let second = origin + egui::vec2(harness.char_width() * 3.2, row);
+        harness.click(second, Modifiers::NONE);
+        harness.frame(vec![], Modifiers::NONE);
+        assert_eq!(harness.app.tabs[0].cursor, offset_of(BRACES, "fn b") + 3);
+        // Alt+Shift adds a caret there, and the first one stays where it was.
+        let first = origin + egui::vec2(harness.char_width() * 2.2, 0.0);
+        harness.click(first, Modifiers::NONE);
+        let add = Modifiers::ALT | Modifiers::SHIFT;
+        harness.click(second, add);
+        harness.frame(vec![], Modifiers::NONE);
+        let heads: Vec<usize> = harness.app.carets.list().iter().map(|c| c.head).collect();
+        assert_eq!(heads, [2, offset_of(BRACES, "fn b") + 3]);
+        type_text(&mut harness, "_");
+        harness.frame(vec![], Modifiers::NONE);
+        assert!(harness.text().starts_with("fn_ a() {\n"));
+        assert!(harness.text().contains("fn _b()") || harness.text().contains("fn b_"));
+        Ok(())
+    }
+
+    #[test]
+    fn the_selection_across_a_fold_is_the_real_text() -> io::Result<()> {
+        let mut harness = folded(BRACES)?;
+        let from = offset_of(BRACES, "a()");
+        let to = offset_of(BRACES, "b()");
+        jump(&mut harness, from, to);
+        let selected = harness.app.selected_text(&harness.ctx);
+        let expected: String = BRACES.chars().skip(from).take(to - from).collect();
+        assert_eq!(selected, Some(expected));
         Ok(())
     }
 }

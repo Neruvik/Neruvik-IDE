@@ -1355,7 +1355,7 @@ impl App {
         };
         let tab = &self.tabs[index];
         let id = ui::editor::editor_id(Some(workspace.root()), &tab.relative);
-        let range = ui::editor::editor_selection(ctx, id)
+        let range = ui::editor::editor_selection(ctx, id, &tab.view)
             .filter(|(anchor, head)| anchor != head)
             .map(|(anchor, head)| (anchor.min(head), anchor.max(head)));
         let (code, first, selected) = match range {

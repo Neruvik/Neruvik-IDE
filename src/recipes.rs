@@ -292,7 +292,7 @@ impl App {
             .or_else(|| {
                 let tab = tab?;
                 let id = ui::editor::editor_id(root.as_deref(), &tab.relative);
-                let (anchor, head) = ui::editor::editor_selection(ctx, id)?;
+                let (anchor, head) = ui::editor::editor_selection(ctx, id, &tab.view)?;
                 let (start, end) = (anchor.min(head), anchor.max(head));
                 (start != end).then(|| {
                     tab.text[byte_at(&tab.text, start)..byte_at(&tab.text, end)]
