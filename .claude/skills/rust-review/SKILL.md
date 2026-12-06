@@ -10,6 +10,8 @@ description: >-
   new code.
 ---
 
+> Project convention: follow `AGENTS.md` and use English for project-facing documentation, issues, pull requests, code comments, and discussions.
+
 # Rust review
 
 Review Rust code against the same rules the `rust-best-practices` skill uses for writing

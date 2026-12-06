@@ -1,0 +1,34 @@
+# Contributing to Neruvik
+
+Thank you for helping improve Neruvik. Contributions can include bug reports, documentation, design, tests, and code. Please follow the [Code of Conduct](CODE_OF_CONDUCT.md).
+
+## Before you start
+
+- Use English in issues, pull requests, documentation, comments, and project discussions so contributors can participate across languages.
+- Search existing issues and pull requests before opening a new one. For a substantial change, open an issue first to discuss the approach.
+- Report security vulnerabilities privately as described in [SECURITY.md](SECURITY.md), not in a public issue.
+
+## Development setup
+
+Install stable Rust with rustfmt and clippy, and Git. See the [README](README.md) for platform prerequisites and optional integrations. Clone the repository, create a branch from `main`, and run `cargo run --locked` to start the application.
+
+## Submitting a change
+
+1. Keep the change focused, explain the problem and behavior, and add or update documentation and tests where appropriate.
+2. Run the checks below. Describe any checks you could not run and why in the pull request.
+3. Open a pull request against `main`, link any relevant issues, and describe how to verify the change. Screenshots are useful for visual changes.
+4. Respond to review feedback. Maintainers may request changes before merging.
+
+```sh
+cargo fmt --all -- --check
+cargo clippy --locked --all-targets -- -D warnings
+cargo test --locked
+```
+
+CI is currently started manually. On macOS and Windows the CI workflow also runs `cargo build --locked`. Some integration tests require external tools or services. For example, `NERUVIK_TEST_LSP=rust,php,go,typescript cargo test real_servers -- --ignored --nocapture` requires those language servers on `PATH`.
+
+## Project conventions
+
+Read [AGENTS.md](AGENTS.md) for repository conventions. Keep credentials and runtime data out of commits. Project settings and environment values may contain sensitive information. Do not edit the vendored egui text editor in `src/text_edit/upstream/` by hand: `sh scripts/vendor-text-edit.sh` refreshes it from the egui version in `Cargo.lock` and applies `scripts/text_edit.patch`; `--check` verifies it. Add new editor behavior through the `Extension` trait.
+
+By submitting a contribution, you agree that it may be distributed under the project's [MIT License](LICENSE). Keep third-party attribution and license notices intact.

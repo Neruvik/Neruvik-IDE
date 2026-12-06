@@ -10,6 +10,8 @@ description: >-
   Effective Rust, Rust Design Patterns, and Microsoft's Pragmatic Rust Guidelines.
 ---
 
+> Project convention: follow `AGENTS.md` and use English for project-facing documentation, issues, pull requests, code comments, and discussions.
+
 # Rust best practices
 
 Distilled from five Rust style and design guides, with a digest of each in `references/`.

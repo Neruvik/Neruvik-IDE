@@ -1,7 +1,7 @@
-# Porównanie z makietą Sites v4
+# Comparison with the Sites v4 mockup
 
-Sprawdzone w oknie macOS przy 1440 × 900. Do porównania użyto tego samego motywu Material i zestawu paneli. Zrzuty okna obejmują otwarty plik PHP oraz paletę z wynikami wyszukiwania.
+Checked in a 1440 × 900 macOS window using the Material theme and the same panel arrangement. The screenshots showed an open PHP file and the search palette.
 
-Neruvik odtwarza układ makiety z paskiem o wysokości około 53 px, szyną narzędzi o szerokości 77 px, prawym panelem Agenta o szerokości około 337 px, zakładkami 42 px i edytorem z wierszem 22 px. Zastosowano ikonografię Neruvik, stany zaznaczenia oraz natywne fonty. Pierwsza wersja obejmuje wiersze poleceń, rzeczywiste karty i widoki opisane w README. Widoki demonstracyjne PR/MR i klientów danych wykraczają poza ten zakres.
+Neruvik reproduces the mockup layout with an approximately 53 px title bar, a 77 px tool rail, an approximately 337 px agent panel, 42 px tabs, and a 22 px editor line height. It uses Neruvik icons, selection states, and native fonts. The first version covers the command line, real tabs, and the views described in the README. Demo PR/MR and data client views were outside that initial scope.
 
-Do zrzutu okno wczytało pliki z dysku, uruchomiło `php -l` i otrzymało odpowiedź Codex. Paleta wyświetliła pliki znalezione w otwartym katalogu. Testy integracyjne użyły rzeczywistych serwerów językowych i projektów Symfony oraz Vercube. Zrzuty i dane testowe pozostają poza paczką aplikacji.
+For the screenshots, the window loaded files from disk, ran `php -l`, and received a Codex response. The palette displayed files found in the open directory. Integration tests used real language servers and Symfony and Vercube projects. Screenshots and test data are not included in the application package.
