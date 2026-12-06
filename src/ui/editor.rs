@@ -255,7 +255,7 @@ impl App {
                 });
         });
         request = edit.request.or(request);
-        feed_history(ctx, id, tab, &self.carets, edit.selection);
+        settle_history(ctx, id, tab, &self.carets, edit.selection);
         if let Some(rect) = minimap {
             let rows = tab
                 .highlight
@@ -375,9 +375,7 @@ impl App {
             &mut tab.undo,
         );
         ctx.input_mut(|input| input.events = outcome.rest);
-        // The document keeps the history, not the text edit: a second copy of the text
-        // for every step would only take memory.
-        state.clear_undoer();
+
         if let Some(copied) = outcome.copy {
             ctx.copy_text(copied);
         }
@@ -1145,14 +1143,22 @@ fn follow_carets(
     carets.saw(&tab.text);
 }
 
-/// Notes the state the focused editor ended the frame in, for undo and redo.
-fn feed_history(
+/// Ends the frame's part of the history: the document keeps it, so the text edit's own
+/// copy goes, and the focused editor's state is noted for undo and redo.
+///
+/// The text edit gets no undo keys while the editor is focused, but a click can focus it
+/// in the middle of a frame together with Cmd+Z. Cleared after every frame, its history
+/// holds nothing from an earlier one that it could put back over a text changed since.
+fn settle_history(
     ctx: &Context,
     id: egui::Id,
     tab: &mut Document,
     carets: &Carets,
     selection: Option<(usize, usize)>,
 ) {
+    if let Some(mut state) = crate::text_edit::TextEditState::load(ctx, id) {
+        state.clear_undoer();
+    }
     if !ctx.memory(|memory| memory.has_focus(id)) {
         return;
     }
@@ -1486,6 +1492,11 @@ mod caret_tests {
         }
 
         fn frame(&mut self, events: Vec<Event>, modifiers: Modifiers) {
+            self.frame_focused(events, modifiers, true);
+        }
+
+        /// A frame in which the editor is only focused when `focus` is set.
+        fn frame_focused(&mut self, events: Vec<Event>, modifiers: Modifiers, focus: bool) {
             self.time += self.step;
             let input = egui::RawInput {
                 screen_rect: Some(egui::Rect::from_min_size(
@@ -1499,7 +1510,7 @@ mod caret_tests {
             };
             let (app, editor) = (&mut self.app, self.editor);
             let _ = self.ctx.run(input, |ctx| {
-                if !ctx.memory(|memory| memory.has_focus(editor)) {
+                if focus && !ctx.memory(|memory| memory.has_focus(editor)) {
                     ctx.memory_mut(|memory| memory.request_focus(editor));
                 }
                 app.shortcuts(ctx);
@@ -1768,6 +1779,36 @@ mod caret_tests {
         harness.frame(vec![key(Key::Z, command)], command);
         harness.frame(vec![], none);
         assert_eq!(harness.text(), "ab\ncd\n");
+        Ok(())
+    }
+
+    /// A click that focuses the editor in the same frame as Cmd+Z, after the text changed
+    /// behind the editor (formatting, the agent): the text edit must not put back the text
+    /// it remembers from the last frame it was focused.
+    #[test]
+    fn undo_in_the_frame_that_focuses_the_editor_leaves_a_text_changed_behind_it() -> io::Result<()>
+    {
+        let mut harness = Harness::new("ab\ncd\n", egui::os::OperatingSystem::Nix)?;
+        let (none, command) = (Modifiers::NONE, Modifiers::COMMAND | Modifiers::CTRL);
+        type_text(&mut harness, "x");
+        harness.frame(vec![], none);
+        let (start, _) = harness.origin();
+        // The editor loses focus, and something else rewrites the text.
+        harness
+            .ctx
+            .memory_mut(|memory| memory.surrender_focus(harness.editor));
+        harness.frame_focused(vec![], none, false);
+        harness.app.tabs[0].text = "rewritten\n".into();
+        harness.frame_focused(vec![], none, false);
+        let events = vec![
+            Event::PointerMoved(start),
+            button(PointerButton::Primary, start, true, command),
+            button(PointerButton::Primary, start, false, command),
+            key(Key::Z, command),
+        ];
+        harness.frame_focused(events, command, false);
+        harness.frame_focused(vec![], none, false);
+        assert_eq!(harness.text(), "rewritten\n");
         Ok(())
     }
 }
