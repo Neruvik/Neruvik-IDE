@@ -95,6 +95,12 @@ prefs.run_config.none:
 prefs.open_config:
   en: "Open .neruvik/config.json"
   pl: "Otwórz .neruvik/config.json"
+prefs.shortcut.fold:
+  en: "Fold / unfold the code block"
+  pl: "Zwiń / rozwiń blok kodu"
+prefs.shortcut.fold_all:
+  en: "Fold / unfold all code blocks"
+  pl: "Zwiń / rozwiń wszystkie bloki"
 prefs.shortcut.send:
   en: "Send the message (Shift+Enter: new line)"
   pl: "Wyślij wiadomość (Shift+Enter: nowa linia)"

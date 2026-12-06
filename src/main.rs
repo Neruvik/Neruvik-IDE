@@ -527,6 +527,8 @@ struct App {
 
 impl App {
     fn new(ctx: &Context, initial: Option<PathBuf>) -> Self {
+        // ⌘/Ctrl with − and + folds code; the zoom egui puts there would collide.
+        ctx.options_mut(|options| options.zoom_with_keyboard = false);
         let recent_path = workspace::recent_path();
         let preferences_path = preferences::path();
         let mut app = Self {

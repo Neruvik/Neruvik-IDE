@@ -15,6 +15,9 @@ pub(crate) struct Source<'a> {
     pub(crate) theme: &'a Theme,
     pub(crate) font: &'a FontId,
     pub(crate) row_height: f32,
+    /// Display offsets where the layout leaves a gap of this width before the character,
+    /// for the marker of a folded block that keeps its closing bracket on the line.
+    pub(crate) gaps: &'a [(usize, f32)],
 }
 
 /// The syntect state at a line boundary.
@@ -46,6 +49,7 @@ pub(crate) struct Highlight {
     end: Option<Snapshot>,
     font: FontId,
     row_height: f32,
+    gaps: Vec<(usize, f32)>,
     galley: Option<(Arc<Galley>, f32)>,
 }
 
@@ -69,6 +73,7 @@ impl Highlight {
         if self.job.text != text
             || self.font != *source.font
             || self.row_height.to_bits() != source.row_height.to_bits()
+            || self.gaps != source.gaps
         {
             self.update(text, source);
         }
@@ -132,19 +137,35 @@ impl Highlight {
         };
         self.font = source.font.clone();
         self.row_height = source.row_height;
+        self.gaps = source.gaps.to_vec();
         self.rows.clear();
+        let mut offset = 0;
         for line in &self.lines {
             for (range, color) in &line.parts {
-                self.job.append(
-                    &line.text[range.clone()],
-                    0.0,
-                    TextFormat {
-                        font_id: source.font.clone(),
-                        line_height: Some(source.row_height),
-                        color: *color,
-                        ..Default::default()
-                    },
-                );
+                let piece = &line.text[range.clone()];
+                let format = TextFormat {
+                    font_id: source.font.clone(),
+                    line_height: Some(source.row_height),
+                    color: *color,
+                    ..Default::default()
+                };
+                let length = piece.chars().count();
+                let gap = source
+                    .gaps
+                    .iter()
+                    .find(|(at, _)| (offset..offset + length).contains(at));
+                match gap {
+                    Some(&(at, width)) => {
+                        let split = piece
+                            .char_indices()
+                            .nth(at - offset)
+                            .map_or(piece.len(), |(byte, _)| byte);
+                        self.job.append(&piece[..split], 0.0, format.clone());
+                        self.job.append(&piece[split..], width, format);
+                    }
+                    None => self.job.append(piece, 0.0, format),
+                }
+                offset += length;
             }
             self.rows.push(line.runs.clone());
         }
@@ -227,6 +248,7 @@ mod tests {
             theme: &themes.themes["base16-ocean.dark"],
             font: &font,
             row_height: 18.0,
+            gaps: &[],
         };
         let mut text = sample();
         assert!(text.lines().count() >= 200);

@@ -1,8 +1,8 @@
 use super::highlight::MapRun;
 pub(crate) use super::highlight::{Highlight, Source};
 use crate::chrome::{paint_clipped, paint_icon, whole};
-use crate::folding::Projection;
-use crate::foldview::{FoldView, Settled};
+use crate::folding::{Block, Kind, Projection};
+use crate::foldview::{Command as FoldCommand, FoldView, Settled};
 use crate::undo::Snapshot;
 use crate::{
     byte_at,
@@ -11,6 +11,7 @@ use crate::{
     CCursorRange, Color32, Context, Document, Duration, FontId, Frame, Instant, Key, Operation,
     Path, RichText, Stroke, SyntaxSet, Ui, Value, Workspace,
 };
+use std::sync::Arc;
 
 impl App {
     pub(crate) fn selected_text(&self, ctx: &Context) -> Option<String> {
@@ -209,11 +210,13 @@ impl App {
             stopped,
         } = self.gutter_lines(&self.tabs[index]);
         let tab = &mut self.tabs[index];
+        let blocks = tab.view.blocks(&tab.text);
         let previous_cursor = tab.cursor;
         let view = CodeView {
             test_marks: &test_marks,
             breakpoints: &breakpoints,
             stopped,
+            blocks: &blocks,
             id,
             syntax: syntax_for(&self.syntax, &tab.relative),
             syntax_set: &self.syntax,
@@ -281,6 +284,7 @@ impl App {
         if edit.inline {
             self.open_inline(ctx);
         }
+        self.apply_folding(ctx, id, index, &edit);
         match edit.gutter_click {
             Some((line, true)) => self.run_test_at(line, ctx),
             Some((line, false)) => {
@@ -293,6 +297,62 @@ impl App {
             self.language_popup(ctx, caret);
             self.code_actions_popup(ctx, caret);
         }
+    }
+
+    /// Folds, opens or toggles what the frame's clicks and the menu asked for.
+    fn apply_folding(&mut self, ctx: &Context, id: egui::Id, index: usize, edit: &Edit) {
+        let tab = &mut self.tabs[index];
+        let mut changed = false;
+        if let Some(header) = edit.toggle {
+            changed |= tab.view.toggle(&tab.text, header);
+        }
+        if let Some(fold) = edit.unfold {
+            changed |= tab.view.unfold_index(fold);
+        }
+        if let Some(command) = edit.fold_command {
+            changed |= self.run_fold_command(index, command);
+        }
+        if changed {
+            self.settle_folds(ctx, id, index);
+        }
+    }
+
+    fn run_fold_command(&mut self, index: usize, command: FoldCommand) -> bool {
+        let tab = &mut self.tabs[index];
+        let line = language::position(&tab.text, tab.cursor).line;
+        tab.view.run(&tab.text, line, command)
+    }
+
+    /// Folds or opens at the caret (⌘/Ctrl −, + and with Shift all of them).
+    pub(crate) fn fold_command(&mut self, ctx: &Context, command: FoldCommand) {
+        let Some(index) = self.active.filter(|_| self.tool.is_none()) else {
+            return;
+        };
+        let id = editor_id(
+            self.workspace.as_ref().map(Workspace::root),
+            &self.tabs[index].relative,
+        );
+        if self.run_fold_command(index, command) {
+            self.settle_folds(ctx, id, index);
+        }
+    }
+
+    /// After folds changed: the display text and the editor's selection follow, a caret
+    /// that was inside a block that folded goes to the end of its header, and carets that
+    /// would stay hidden open their folds again.
+    fn settle_folds(&mut self, ctx: &Context, id: egui::Id, index: usize) {
+        let ends: Vec<usize> = self
+            .carets
+            .list()
+            .iter()
+            .flat_map(|caret| [caret.anchor, caret.head])
+            .filter(|_| self.carets.is_multi())
+            .collect();
+        let tab = &mut self.tabs[index];
+        refresh_folds(ctx, id, tab);
+        tab.cursor = tab.view.to_real(tab.view.to_display(tab.cursor));
+        reveal_offsets(ctx, id, tab, &ends);
+        ctx.request_repaint();
     }
 
     /// The gutter's marks on the lines of the display text: a test's mark is only there
@@ -865,6 +925,20 @@ enum Scroll {
     Caret,
 }
 
+/// Space on each side of a fold's marker text.
+const BADGE_PADDING: f32 = 6.0;
+
+/// `… 3 linie`: what a fold hides.
+fn lines_label(hidden: usize) -> String {
+    let noun = match (hidden % 10, hidden % 100) {
+        (1, 11) | (_, 11..=14) => "linii",
+        (1, _) if hidden == 1 => "linia",
+        (2..=4, _) => "linie",
+        _ => "linii",
+    };
+    format!("… {hidden} {noun}")
+}
+
 /// The tab's folds while the text edit holds the display text instead of the real one.
 #[derive(Clone, Copy)]
 struct Folded<'a> {
@@ -889,6 +963,8 @@ struct CodeView<'app> {
     /// Lines with a breakpoint, and the line where the debugged program stopped.
     breakpoints: &'app [usize],
     stopped: Option<usize>,
+    /// The blocks of the real text that can be folded.
+    blocks: &'app [Block],
 }
 
 /// What happened in the code editor during a frame.
@@ -904,14 +980,19 @@ struct Edit {
     gutter_click: Option<(usize, bool)>,
     /// The primary selection after the text edit ran: anchor and head.
     selection: Option<(usize, usize)>,
+    /// A block's arrow in the gutter was clicked: the real line of its header.
+    toggle: Option<usize>,
+    /// A fold's marker was clicked: the fold to open.
+    unfold: Option<usize>,
+    fold_command: Option<FoldCommand>,
 }
 
 impl CodeView<'_> {
     fn gutter_width(&self) -> f32 {
         if self.line_numbers {
-            (self.font.size * 3.8).round()
+            (self.font.size * 3.8).round() + 8.0
         } else {
-            18.0
+            26.0
         }
     }
 
@@ -988,7 +1069,7 @@ impl CodeView<'_> {
         for line in start..end {
             ui.painter().text(
                 egui::pos2(
-                    gutter.right() - 9.0,
+                    gutter.right() - 18.0,
                     text_top + self.row_height * (line as f32 + 0.5),
                 ),
                 egui::Align2::RIGHT_CENTER,
@@ -1067,6 +1148,14 @@ impl CodeView<'_> {
         edit
     }
 
+    /// Scrolls so that the row at `at` comes to the middle.
+    fn center_row(&self, ui: &Ui, at: egui::Pos2) {
+        ui.scroll_to_rect(
+            egui::Rect::from_min_size(at, egui::vec2(1.0, self.row_height)),
+            Some(egui::Align::Center),
+        );
+    }
+
     /// The band behind the caret's line and its marker in the gutter.
     fn paint_active_row(
         &self,
@@ -1088,6 +1177,148 @@ impl CodeView<'_> {
             (top + 4.0)..=(top + self.row_height - 4.0),
             Stroke::new(2.0_f32, pal().accent),
         );
+    }
+
+    /// Arrows of the blocks that can fold, at the gutter's right edge: those that are
+    /// folded always, the others while the pointer is over the gutter. The real line of
+    /// the header whose arrow was clicked.
+    fn fold_arrows(
+        &self,
+        ui: &Ui,
+        (gutter, response): (egui::Rect, &egui::Response),
+        text_top: f32,
+        fold: Option<&Projection>,
+    ) -> Option<usize> {
+        let folded: Vec<usize> = fold.map_or_else(Vec::new, |projection| {
+            projection.badges().iter().map(|badge| badge.line).collect()
+        });
+        let real = |line: usize| fold.map_or(line, |projection| projection.real_line(line));
+        let lines = fold.map_or(usize::MAX, Projection::line_count);
+        let viewport = ui.clip_rect();
+        let first = whole((viewport.top() - text_top) / self.row_height);
+        let last = whole(((viewport.bottom() - text_top) / self.row_height).ceil()).min(lines);
+        let hovered = response.hovered();
+        for line in first..last {
+            let header = self
+                .blocks
+                .binary_search_by_key(&real(line), |block| block.header)
+                .is_ok();
+            let closed = folded.contains(&line);
+            if !header || !(closed || hovered) {
+                continue;
+            }
+            let center = egui::pos2(
+                gutter.right() - 8.0,
+                text_top + self.row_height * (line as f32 + 0.5),
+            );
+            let size = 3.5;
+            let points = if closed {
+                vec![
+                    center + egui::vec2(-size * 0.6, -size),
+                    center + egui::vec2(size, 0.0),
+                    center + egui::vec2(-size * 0.6, size),
+                ]
+            } else {
+                vec![
+                    center + egui::vec2(-size, -size * 0.6),
+                    center + egui::vec2(size, -size * 0.6),
+                    center + egui::vec2(0.0, size),
+                ]
+            };
+            let color = if closed { pal().accent } else { pal().muted };
+            ui.painter()
+                .add(egui::Shape::convex_polygon(points, color, Stroke::NONE));
+        }
+        let pointer = response
+            .interact_pointer_pos()
+            .filter(|_| response.clicked())?;
+        let line = real(whole((pointer.y - text_top) / self.row_height));
+        let header = self
+            .blocks
+            .binary_search_by_key(&line, |block| block.header)
+            .is_ok();
+        (header && pointer.x > gutter.right() - 16.0).then_some(line)
+    }
+
+    /// The markers `… N linii` of the folds, on the lines they fold; the fold whose marker
+    /// was clicked.
+    fn paint_badges(
+        &self,
+        ui: &Ui,
+        output: &crate::text_edit::TextEditOutput,
+        projection: &Projection,
+    ) -> Option<usize> {
+        let mut clicked = None;
+        for badge in projection.badges() {
+            let caret = output
+                .galley
+                .pos_from_ccursor(CCursor::new(badge.at))
+                .translate(output.galley_pos.to_vec2());
+            let label = self.badge_galley(ui, badge.hidden);
+            let left = match badge.kind {
+                // The layout left a gap before the closing bracket; the marker fills it.
+                Kind::Closed => caret.left() - label.size().x - BADGE_PADDING * 2.0 + 2.0,
+                Kind::Plain => caret.left() + 8.0,
+            };
+            let rect = egui::Rect::from_min_size(
+                egui::pos2(left, caret.top() + 2.0),
+                egui::vec2(
+                    label.size().x + BADGE_PADDING * 2.0 - 4.0,
+                    self.row_height - 4.0,
+                ),
+            );
+            let response = ui.interact(
+                rect,
+                egui::Id::new((self.id, "fold-badge", badge.fold)),
+                egui::Sense::click(),
+            );
+            let fill = if response.hovered() {
+                pal().soft_line.gamma_multiply(1.6)
+            } else {
+                pal().soft_line
+            };
+            ui.painter().rect_filled(rect, 3.0, fill);
+            ui.painter().galley(
+                egui::pos2(
+                    rect.left() + BADGE_PADDING - 2.0,
+                    rect.center().y - label.size().y / 2.0,
+                ),
+                label,
+                pal().muted,
+            );
+            if response.hovered() {
+                ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+            }
+            if response.clicked() {
+                clicked = Some(badge.fold);
+            }
+        }
+        clicked
+    }
+
+    fn badge_galley(&self, ui: &Ui, hidden: usize) -> Arc<egui::Galley> {
+        ui.fonts(|fonts| {
+            fonts.layout_no_wrap(
+                lines_label(hidden),
+                FontId::proportional(self.font.size * 0.8),
+                pal().muted,
+            )
+        })
+    }
+
+    /// Where the layout leaves room for the marker of each closed fold.
+    fn badge_gaps(&self, ui: &Ui, projection: Option<&Projection>) -> Vec<(usize, f32)> {
+        projection.map_or_else(Vec::new, |projection| {
+            projection
+                .badges()
+                .iter()
+                .filter(|badge| badge.kind == Kind::Closed)
+                .map(|badge| {
+                    let width = self.badge_galley(ui, badge.hidden).size().x;
+                    (badge.at, width + BADGE_PADDING * 2.0)
+                })
+                .collect()
+        })
     }
 
     fn show(
@@ -1113,12 +1344,14 @@ impl CodeView<'_> {
         let active_row = ui.painter().add(egui::Shape::Noop);
         ui.add_space(2.0);
         let highlight = &mut tab.highlight;
+        let gaps = self.badge_gaps(ui, fold.map(|fold| fold.projection));
         let source = Source {
             syntax: self.syntax,
             syntax_set: self.syntax_set,
             theme: self.theme,
             font: &self.font,
             row_height,
+            gaps: &gaps,
         };
         let mut layout = |ui: &Ui, text: &str, _: f32| {
             highlight
@@ -1155,13 +1388,7 @@ impl CodeView<'_> {
         let top = output.galley_pos.y + row_height * active_line as f32;
         self.paint_active_row(ui, gutter, active_row, top);
         if self.scroll == Scroll::Line {
-            ui.scroll_to_rect(
-                egui::Rect::from_min_size(
-                    egui::pos2(output.galley_pos.x, top),
-                    egui::vec2(1.0, row_height),
-                ),
-                Some(egui::Align::Center),
-            );
+            self.center_row(ui, egui::pos2(output.galley_pos.x, top));
         }
         if self.line_numbers {
             self.paint_line_numbers(
@@ -1172,8 +1399,17 @@ impl CodeView<'_> {
                 fold.map(|fold| fold.projection),
             );
         }
+        let toggle = self.fold_arrows(
+            ui,
+            (gutter, &gutter_response),
+            output.galley_pos.y,
+            fold.map(|fold| fold.projection),
+        );
+        let click = self.gutter_marks(ui, gutter, &gutter_response, output.galley_pos.y);
         let mut edit = Edit {
-            gutter_click: self.gutter_marks(ui, gutter, &gutter_response, output.galley_pos.y),
+            gutter_click: click.filter(|_| toggle.is_none()),
+            toggle,
+            unfold: fold.and_then(|fold| self.paint_badges(ui, &output, fold.projection)),
             ..Edit::default()
         };
         if let Some(cursor) = output.cursor_range {
@@ -1223,6 +1459,18 @@ fn editor_menu(ui: &mut Ui, edit: &mut Edit) {
     ] {
         if ui.button(title).clicked() {
             edit.request = Some(operation);
+            ui.close_menu();
+        }
+    }
+    ui.separator();
+    for (command, title) in [
+        (FoldCommand::Collapse, "editor.menu.fold.collapse"),
+        (FoldCommand::Expand, "editor.menu.fold.expand"),
+        (FoldCommand::CollapseAll, "editor.menu.fold.collapse_all"),
+        (FoldCommand::ExpandAll, "editor.menu.fold.expand_all"),
+    ] {
+        if ui.button(t!(title)).clicked() {
+            edit.fold_command = Some(command);
             ui.close_menu();
         }
     }
@@ -2043,7 +2291,7 @@ mod caret_tests {
     fn folded(text: &str) -> io::Result<Harness> {
         let mut harness = Harness::new(text, egui::os::OperatingSystem::Nix)?;
         let tab = &mut harness.app.tabs[0];
-        assert!(tab.view.fold_header(&tab.text, 0));
+        assert!(tab.view.toggle(&tab.text, 0));
         harness.frame(vec![], Modifiers::NONE);
         harness.frame(vec![], Modifiers::NONE);
         Ok(harness)
@@ -2169,7 +2417,7 @@ mod caret_tests {
         let text = "foo\nfn a() {\n    bar\n}\nfoo\n";
         let mut harness = Harness::new(text, egui::os::OperatingSystem::Nix)?;
         let tab = &mut harness.app.tabs[0];
-        assert!(tab.view.fold_header(&tab.text, 1));
+        assert!(tab.view.toggle(&tab.text, 1));
         harness.frame(vec![], Modifiers::NONE);
         let alt = Modifiers::ALT;
         for _ in 0..2 {
@@ -2258,7 +2506,7 @@ mod caret_tests {
         // A click is a press and a release within a moment.
         harness.step = 0.05;
         let (origin, row) = harness.origin();
-        let at = origin + egui::vec2(-16.0, row);
+        let at = origin + egui::vec2(-45.0, row);
         harness.click(at, Modifiers::NONE);
         harness.frame(vec![], Modifiers::NONE);
         let lines = harness.app.debugger.lines(Path::new("main.rs"));
@@ -2278,5 +2526,59 @@ mod caret_tests {
         assert_eq!(harness.copied, [removed]);
         assert_eq!(harness.text(), "fn b() {\n    1\n}\n");
         Ok(())
+    }
+
+    #[test]
+    fn the_keyboard_folds_and_opens_at_the_caret() -> io::Result<()> {
+        let mut harness = Harness::new(BRACES, egui::os::OperatingSystem::Nix)?;
+        let command = Modifiers::COMMAND | Modifiers::CTRL;
+        let inside = offset_of(BRACES, "let y");
+        jump(&mut harness, inside, inside);
+        harness.frame(vec![key(Key::Minus, command)], command);
+        harness.frame(vec![], Modifiers::NONE);
+        assert_eq!(
+            display(&harness).as_deref(),
+            Some("fn a() {}\nfn b() {\n    1\n}\n")
+        );
+        // The caret that was inside went to the end of the header.
+        assert_eq!(harness.app.tabs[0].cursor, offset_of(BRACES, "{\n") + 1);
+        harness.frame(vec![key(Key::Plus, command)], command);
+        harness.frame(vec![], Modifiers::NONE);
+        assert!(display(&harness).is_none());
+        let all = command | Modifiers::SHIFT;
+        harness.frame(vec![key(Key::Minus, all)], all);
+        harness.frame(vec![], Modifiers::NONE);
+        assert_eq!(display(&harness).as_deref(), Some("fn a() {}\nfn b() {}\n"));
+        harness.frame(vec![key(Key::Plus, all)], all);
+        harness.frame(vec![], Modifiers::NONE);
+        assert!(display(&harness).is_none());
+        assert_eq!(harness.text(), BRACES);
+        Ok(())
+    }
+
+    #[test]
+    fn the_gutter_arrow_and_the_marker_fold_and_open() -> io::Result<()> {
+        let mut harness = Harness::new(BRACES, egui::os::OperatingSystem::Nix)?;
+        harness.step = 0.05;
+        let (origin, _) = harness.origin();
+        harness.click(origin + egui::vec2(-12.0, 0.0), Modifiers::NONE);
+        harness.frame(vec![], Modifiers::NONE);
+        assert!(display(&harness).is_some(), "the arrow folded the block");
+        // The marker sits where the closing bracket would have been.
+        let marker = origin + egui::vec2(harness.char_width() * 8.0 + 12.0, 0.0);
+        harness.click(marker, Modifiers::NONE);
+        harness.frame(vec![], Modifiers::NONE);
+        assert!(display(&harness).is_none(), "the marker opened it");
+        assert_eq!(harness.text(), BRACES);
+        Ok(())
+    }
+
+    #[test]
+    fn the_marker_counts_lines_in_polish() {
+        assert_eq!(lines_label(1), "… 1 linia");
+        assert_eq!(lines_label(2), "… 2 linie");
+        assert_eq!(lines_label(5), "… 5 linii");
+        assert_eq!(lines_label(12), "… 12 linii");
+        assert_eq!(lines_label(22), "… 22 linie");
     }
 }

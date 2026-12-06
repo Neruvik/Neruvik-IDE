@@ -2,13 +2,29 @@
 //! real text: the text edit shows and edits the display text, everything else sees the real
 //! one.
 
-use crate::folding::{Edit, Folds, Projection, Reconcile};
+use crate::carets::Lines;
+use crate::folding::{blocks, Block, Edit, Folds, Projection, Reconcile};
+use std::hash::{DefaultHasher, Hash, Hasher};
+use std::sync::Arc;
 
 /// The folds of one document and the cached projection of its text.
 #[derive(Default)]
 pub struct FoldView {
     folds: Folds,
     cache: Option<Cache>,
+    /// The blocks of the text with this hash.
+    found: Option<(u64, Arc<[Block]>)>,
+}
+
+/// What the user asks of the folds at the caret's line.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Command {
+    /// Fold the innermost block around the caret.
+    Collapse,
+    /// Open the fold whose header the caret is on.
+    Expand,
+    CollapseAll,
+    ExpandAll,
 }
 
 struct Cache {
@@ -103,12 +119,47 @@ impl FoldView {
         });
     }
 
-    /// Folds the block whose header is this line; true when it could.
-    #[cfg(test)]
-    pub fn fold_header(&mut self, text: &str, header: usize) -> bool {
-        let lines = crate::carets::Lines::new(text);
-        let found = crate::folding::blocks(text);
-        self.folds.toggle(text, &lines, &found, header)
+    /// The blocks of the text that can be folded, found again only when it changed.
+    pub fn blocks(&mut self, text: &str) -> Arc<[Block]> {
+        let mut hasher = DefaultHasher::new();
+        text.hash(&mut hasher);
+        let hash = hasher.finish();
+        if let Some((known, found)) = &self.found {
+            if *known == hash {
+                return Arc::clone(found);
+            }
+        }
+        let found: Arc<[Block]> = blocks(text).into();
+        self.found = Some((hash, Arc::clone(&found)));
+        found
+    }
+
+    /// Folds or opens the block whose header is this line; true when it changed.
+    pub fn toggle(&mut self, text: &str, header: usize) -> bool {
+        let found = self.blocks(text);
+        self.folds.toggle(text, &Lines::new(text), &found, header)
+    }
+
+    /// Opens the fold with this index of the projection.
+    pub fn unfold_index(&mut self, index: usize) -> bool {
+        self.folds.unfold_index(index)
+    }
+
+    /// Runs a folding command for the caret on `line`; true when a fold changed. The
+    /// projection is stale until `refresh`.
+    pub fn run(&mut self, text: &str, line: usize, command: Command) -> bool {
+        let found = self.blocks(text);
+        let lines = Lines::new(text);
+        match command {
+            Command::Expand => self.folds.is_folded(&lines, line) && self.toggle(text, line),
+            Command::ExpandAll => self.folds.unfold_all(),
+            Command::CollapseAll => self.folds.fold_all(text, &lines, &found),
+            Command::Collapse => found
+                .iter()
+                .rev()
+                .filter(|block| block.header <= line && line <= block.last)
+                .any(|block| self.folds.fold(text, &lines, *block)),
+        }
     }
 
     /// Unfolds what hides the real offset; true when a fold was open there. The

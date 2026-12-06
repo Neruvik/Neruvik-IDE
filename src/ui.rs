@@ -231,6 +231,18 @@ impl App {
             }
             Key::F if modifiers.alt => self.request(Operation::Format, ctx, false),
             Key::Period => self.request(Operation::CodeActions, ctx, false),
+            Key::Minus | Key::Plus | Key::Equals if self.editor_focused(ctx) => {
+                let all = modifiers.shift;
+                self.fold_command(
+                    ctx,
+                    match (key == Key::Minus, all) {
+                        (true, false) => crate::foldview::Command::Collapse,
+                        (true, true) => crate::foldview::Command::CollapseAll,
+                        (false, false) => crate::foldview::Command::Expand,
+                        (false, true) => crate::foldview::Command::ExpandAll,
+                    },
+                );
+            }
             Key::I => self.open_inline(ctx),
             Key::F if modifiers.shift => {
                 if self.search.open {
@@ -349,6 +361,13 @@ fn shortcut_keys() -> Vec<(egui::Modifiers, Key)> {
         (command_shift, Key::CloseCurlyBracket),
         (M::COMMAND, Key::OpenBracket),
         (M::COMMAND, Key::CloseBracket),
+        // With Shift first: ⌘− would otherwise take ⌘⇧− as well.
+        (command_shift, Key::Minus),
+        (command_shift, Key::Plus),
+        (command_shift, Key::Equals),
+        (M::COMMAND, Key::Minus),
+        (M::COMMAND, Key::Plus),
+        (M::COMMAND, Key::Equals),
     ];
     keys.extend(DIGITS.iter().map(|&key| (M::COMMAND, key)));
     keys.extend([
