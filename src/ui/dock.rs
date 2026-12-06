@@ -145,6 +145,11 @@ impl App {
                 self.history_view(ui, ctx);
                 return None;
             }
+            Dock::Sql => {
+                // The result grid scrolls by itself and lays out only the rows in view.
+                self.sql_view(ui);
+                return None;
+            }
             Dock::Tests => {
                 self.tests_view(ui, ctx);
                 return None;
@@ -255,10 +260,6 @@ impl App {
                 text_rows(ui, "dock-elastic", &self.elastic.result);
                 None
             }
-            Dock::Sql => {
-                self.sql_result(ui);
-                None
-            }
             Dock::Http => {
                 if self.http.result.is_empty() {
                     ui.label(RichText::new(t!("dock.http.empty")).color(pal().muted));
@@ -271,7 +272,7 @@ impl App {
             }
             Dock::Problems => self.problem_list(ui),
             Dock::Make => self.make_targets(ui).map(DockClick::Make),
-            Dock::Git | Dock::Tests | Dock::Debug => None,
+            Dock::Git | Dock::Tests | Dock::Debug | Dock::Sql => None,
         }
     }
 

@@ -1,0 +1,353 @@
+//! The result card: the rows read so far, how to read more, export them or stop.
+
+use super::csv::Export;
+use super::worker::Command;
+use super::{Pending, Table, Wait, MAX_ROWS, PAGE_ROWS};
+use crate::theme::pal;
+use crate::App;
+use egui::{Align, Layout, RichText, Ui};
+use egui_extras::{Column, TableBuilder};
+use std::time::{Duration, Instant};
+
+/// Whether the rows of a result not read yet can still be read.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Rest {
+    /// Every row has been read.
+    Complete,
+    /// The server holds more rows, and the connection waits for a page request.
+    Open,
+    /// More rows were left unread and the result has been closed.
+    Closed,
+}
+
+/// A query result shown in the dock.
+pub struct Output {
+    pub key: String,
+    pub id: u64,
+    pub table: Table,
+    pub rest: Rest,
+    elapsed: Duration,
+    /// The outcome of the last action on the result, and whether it failed.
+    note: Option<(String, bool)>,
+}
+
+impl Output {
+    pub fn new(key: &str, id: u64, table: Table, rest: Rest, elapsed: Duration) -> Self {
+        Self {
+            key: key.to_owned(),
+            id,
+            table,
+            rest,
+            elapsed,
+            note: None,
+        }
+    }
+
+    /// The connection no longer holds the rest of the result.
+    pub fn close(&mut self, note: Option<String>, failed: bool) {
+        if self.rest == Rest::Open {
+            self.rest = Rest::Closed;
+        }
+        self.note = note.map(|text| (text, failed));
+    }
+
+    fn status(&self) -> String {
+        let rows = self.table.rows.len();
+        let rows = crate::i18n::plural("database.rows", rows);
+        let ms = self.elapsed.as_millis();
+        match self.rest {
+            Rest::Complete => t!("database.result.complete", rows = rows, ms = ms),
+            Rest::Open => t!("database.result.open", rows = rows, ms = ms),
+            Rest::Closed => t!("database.result.closed", rows = rows, ms = ms),
+        }
+        .into_owned()
+    }
+}
+
+/// What a click in the result card asks for.
+enum Action {
+    More(usize),
+    Export,
+    Cancel,
+}
+
+/// A cell as the result grid shows it; `NULL` stands apart from an empty string.
+fn cell(value: Option<&str>) -> RichText {
+    match value {
+        Some(text) => RichText::new(text).monospace(),
+        None => RichText::new("NULL")
+            .monospace()
+            .italics()
+            .color(pal().muted),
+    }
+}
+
+/// The grid of a result: only the rows in view are laid out.
+fn grid(ui: &mut Ui, table: &Table) {
+    let height = ui.text_style_height(&egui::TextStyle::Monospace) + 6.0;
+    egui::ScrollArea::horizontal()
+        .id_salt("sql-result-columns")
+        .show(ui, |ui| {
+            let mut builder = TableBuilder::new(ui)
+                .id_salt("sql-result")
+                .striped(true)
+                .resizable(true)
+                .auto_shrink([false, false])
+                .cell_layout(Layout::left_to_right(Align::Center));
+            for _ in &table.columns {
+                builder = builder.column(Column::initial(160.0).at_least(40.0).clip(true));
+            }
+            builder
+                .header(height, |mut header| {
+                    for column in &table.columns {
+                        header.col(|ui| {
+                            ui.label(RichText::new(column).monospace().strong());
+                        });
+                    }
+                })
+                .body(|body| {
+                    body.rows(height, table.rows.len(), |mut row| {
+                        let values = &table.rows[row.index()];
+                        for index in 0..table.columns.len() {
+                            let value = values.get(index).and_then(Option::as_deref);
+                            row.col(|ui| {
+                                ui.add(egui::Label::new(cell(value)).truncate());
+                            });
+                        }
+                    });
+                });
+        });
+}
+
+impl App {
+    /// The result card in the dock.
+    pub(crate) fn sql_view(&mut self, ui: &mut Ui) {
+        let action = self.result_bar(ui);
+        if let Some(Ok(output)) = &self.db.result {
+            if !output.table.columns.is_empty() {
+                ui.add_space(4.0);
+                grid(ui, &output.table);
+            }
+        }
+        match action {
+            Some(Action::More(count)) => self.more_rows(count),
+            Some(Action::Export) => self.export_result(),
+            Some(Action::Cancel) => self.db.cancel(),
+            None => {}
+        }
+    }
+
+    /// The summary, the note and the buttons above the grid.
+    fn result_bar(&self, ui: &mut Ui) -> Option<Action> {
+        let busy = self.db.pending.is_some();
+        let mut action = None;
+        if busy {
+            ui.horizontal(|ui| {
+                ui.spinner();
+                let waited = self
+                    .db
+                    .pending
+                    .as_ref()
+                    .map_or(0, |p| p.started.elapsed().as_secs());
+                ui.label(
+                    RichText::new(t!("database.result.waiting", seconds = waited))
+                        .color(pal().muted),
+                );
+                if ui
+                    .add_enabled(
+                        self.db.cancellable(),
+                        egui::Button::new(t!("database.result.cancel")),
+                    )
+                    .on_hover_text(t!("database.result.cancel.tooltip"))
+                    .clicked()
+                {
+                    action = Some(Action::Cancel);
+                }
+            });
+            ui.ctx().request_repaint_after(Duration::from_secs(1));
+        }
+        let output = match &self.db.result {
+            None => {
+                ui.label(RichText::new(t!("database.sql.empty")).color(pal().muted));
+                return action;
+            }
+            Some(Err(error)) => {
+                ui.add(
+                    egui::Label::new(RichText::new(error).monospace().color(pal().error)).wrap(),
+                );
+                return action;
+            }
+            Some(Ok(output)) => output,
+        };
+        let summary = format!("{} · {}", self.db.summary, output.status());
+        ui.label(RichText::new(summary).color(pal().muted));
+        if output.table.columns.is_empty() {
+            ui.label(t!("database.sql.done"));
+        } else if let Some(clicked) = result_buttons(ui, output, busy) {
+            action = Some(clicked);
+        }
+        if let Some((note, failed)) = &output.note {
+            let color = if *failed { pal().error } else { pal().muted };
+            ui.add(egui::Label::new(RichText::new(note).color(color)).wrap());
+        }
+        action
+    }
+
+    fn more_rows(&mut self, count: usize) {
+        let Some(Ok(output)) = &self.db.result else {
+            return;
+        };
+        let (key, id) = (output.key.clone(), output.id);
+        self.send_for_result(key, id, Command::More { id, count }, Wait::Page);
+    }
+
+    /// Sends a request about the open result and waits for its answer.
+    fn send_for_result(&mut self, key: String, id: u64, command: Command, wait: Wait) {
+        let sent = self
+            .db
+            .links
+            .get(&key)
+            .is_some_and(|link| link.worker.commands.send(command).is_ok());
+        if !sent {
+            if let Some(Ok(output)) = &mut self.db.result {
+                output.close(
+                    Some(t!("database.result.connection_closed").into_owned()),
+                    true,
+                );
+            }
+            return;
+        }
+        self.db.pending = Some(Pending {
+            key,
+            id,
+            started: Instant::now(),
+            wait,
+        });
+    }
+
+    /// Writes the rows read so far to a chosen file, and lets the worker add the rest.
+    fn export_result(&mut self) {
+        let Some(Ok(output)) = &mut self.db.result else {
+            return;
+        };
+        let mut dialog = rfd::FileDialog::new()
+            .set_file_name(t!("database.result.file_name"))
+            .add_filter("CSV", &["csv"]);
+        if let Some(workspace) = &self.workspace {
+            dialog = dialog.set_directory(workspace.root());
+        }
+        let Some(path) = dialog.save_file() else {
+            return;
+        };
+        let export = Export::create(&path, &output.table.columns)
+            .and_then(|mut export| export.rows(&output.table.rows).map(|()| export));
+        let export = match export {
+            Ok(export) => export,
+            Err(error) => {
+                output.note = Some((error, true));
+                return;
+            }
+        };
+        if output.rest != Rest::Open {
+            output.note = Some(match export.finish() {
+                Ok(rows) => (
+                    t!(
+                        "database.result.exported",
+                        rows = crate::i18n::plural("database.rows", rows),
+                        path = path.display()
+                    )
+                    .into_owned(),
+                    false,
+                ),
+                Err(error) => (error, true),
+            });
+            return;
+        }
+        let (key, id) = (output.key.clone(), output.id);
+        self.send_for_result(key, id, Command::Export { id, export }, Wait::Export);
+    }
+}
+
+/// Reading more rows and exporting; empty while a request runs.
+fn result_buttons(ui: &mut Ui, output: &Output, busy: bool) -> Option<Action> {
+    let mut action = None;
+    let loaded = output.table.rows.len();
+    let room = MAX_ROWS.saturating_sub(loaded);
+    ui.horizontal(|ui| {
+        if output.rest == Rest::Open {
+            let next = PAGE_ROWS.min(room);
+            if ui
+                .add_enabled(
+                    !busy && next > 0,
+                    egui::Button::new(t!("database.result.more", count = next)),
+                )
+                .clicked()
+            {
+                action = Some(Action::More(next));
+            }
+            if ui
+                .add_enabled(
+                    !busy && room > 0,
+                    egui::Button::new(t!("database.result.all")),
+                )
+                .on_hover_text(t!("database.result.all.tooltip", max = MAX_ROWS))
+                .clicked()
+            {
+                action = Some(Action::More(room));
+            }
+        }
+        let (label, hint) = match output.rest {
+            Rest::Closed => (
+                t!("database.result.export_loaded", count = loaded),
+                t!("database.result.export_loaded.tooltip"),
+            ),
+            Rest::Open => (
+                t!("database.result.export_all"),
+                t!("database.result.export_all.tooltip"),
+            ),
+            Rest::Complete => (
+                t!("database.result.export"),
+                t!("database.result.export.tooltip"),
+            ),
+        };
+        if ui
+            .add_enabled(!busy, egui::Button::new(label))
+            .on_hover_text(hint)
+            .clicked()
+        {
+            action = Some(Action::Export);
+        }
+    });
+    if output.rest == Rest::Open && room == 0 {
+        let limit = t!("database.result.limit", max = MAX_ROWS);
+        ui.label(RichText::new(limit).color(pal().amber));
+    }
+    action
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn closing_keeps_a_complete_result_complete() {
+        let mut open = Output::new("dev/app", 1, Table::default(), Rest::Open, Duration::ZERO);
+        open.close(None, false);
+        assert_eq!(open.rest, Rest::Closed);
+        let mut complete = Output::new(
+            "dev/app",
+            2,
+            Table::default(),
+            Rest::Complete,
+            Duration::ZERO,
+        );
+        complete.close(Some("Zapisano".into()), false);
+        assert_eq!(complete.rest, Rest::Complete);
+        let rows = crate::i18n::plural("database.rows", 0);
+        assert_eq!(complete.status(), format!("{rows} · 0 ms"));
+        assert_eq!(
+            open.status(),
+            t!("database.result.closed", rows = rows, ms = 0)
+        );
+    }
+}
