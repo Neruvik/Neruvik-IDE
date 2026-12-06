@@ -9,9 +9,11 @@ use std::{
     path::{Path, PathBuf},
     process::{Command, Stdio},
     sync::{
+        atomic::{AtomicUsize, Ordering},
         mpsc::{self, Receiver},
-        Mutex, OnceLock,
+        Arc, Mutex, OnceLock,
     },
+    time::{Duration, Instant},
 };
 
 #[derive(Clone, Default, Deserialize, Serialize)]
@@ -584,24 +586,33 @@ fn execute(
             .take()
             .map(|s| Box::new(s) as Box<dyn Read + Send>),
     ];
+    let sending = Arc::new(AtomicUsize::new(0));
     let readers: Vec<_> = streams
         .into_iter()
         .flatten()
         .map(|mut stream| {
             let tx = tx.clone();
             let ctx = ctx.clone();
+            let sending = Arc::clone(&sending);
             std::thread::spawn(move || {
                 let mut buf = [0; 4096];
+                let mut decoder = Utf8Decoder::default();
                 while let Ok(count @ 1..) = stream.read(&mut buf) {
-                    if tx
-                        .send(JobEvent::Output(
-                            String::from_utf8_lossy(&buf[..count]).into_owned(),
-                        ))
-                        .is_err()
-                    {
-                        break;
+                    let text = decoder.decode(&buf[..count]);
+                    if text.is_empty() {
+                        continue;
+                    }
+                    sending.fetch_add(1, Ordering::SeqCst);
+                    let sent = tx.send(JobEvent::Output(text));
+                    sending.fetch_sub(1, Ordering::SeqCst);
+                    if sent.is_err() {
+                        return;
                     }
                     ctx.request_repaint();
+                }
+                let rest = decoder.finish();
+                if !rest.is_empty() {
+                    let _ = tx.send(JobEvent::Output(rest));
                 }
             })
         })
@@ -618,8 +629,11 @@ fn execute(
             break status;
         }
     };
-    for reader in readers {
-        let _ = reader.join();
+    if !drain_readers(readers, &sending) {
+        let _ = tx.send(JobEvent::Output(
+            "\n› Procesy uruchomione w tle nadal działają; ich dalsze wyjście nie jest pokazywane.\n"
+                .into(),
+        ));
     }
     if !status.success() {
         if let Some(log) = &mut agent_stderr {
@@ -638,13 +652,100 @@ pub fn list(project: &Project) -> io::Result<Vec<PathBuf>> {
     project.find_files("")
 }
 
+/// How long the output readers may stay idle in `read` after the task's process has
+/// exited. They normally hit EOF at once; a background child that inherited the pipes
+/// keeps them open, and the task must not wait for it.
+const READER_GRACE: Duration = Duration::from_millis(300);
+
+/// How long a stopped task gets to handle SIGTERM before its process group is killed.
+#[cfg(unix)]
+const STOP_GRACE: Duration = Duration::from_secs(2);
+
+/// Waits for the readers to reach EOF; false when some still wait for output after
+/// [`READER_GRACE`], which leaves them running detached until the pipe closes or the
+/// job is dropped. A reader handing output to a slow UI (`sending` above zero) is
+/// still busy with the task's own output, so the grace starts over.
+fn drain_readers(readers: Vec<std::thread::JoinHandle<()>>, sending: &AtomicUsize) -> bool {
+    let mut idle_since = Instant::now();
+    while readers.iter().any(|reader| !reader.is_finished()) {
+        if sending.load(Ordering::SeqCst) > 0 {
+            idle_since = Instant::now();
+        } else if idle_since.elapsed() >= READER_GRACE {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let mut all = true;
+    for reader in readers {
+        if reader.is_finished() {
+            let _ = reader.join();
+        } else {
+            all = false;
+        }
+    }
+    all
+}
+
+/// Turns a byte stream read in arbitrary pieces into text, holding back a character
+/// split between two pieces until the rest of it arrives.
+#[derive(Debug, Default)]
+struct Utf8Decoder {
+    pending: Vec<u8>,
+}
+
+impl Utf8Decoder {
+    /// Text for the bytes so far; invalid bytes become U+FFFD, an unfinished
+    /// character at the end waits for the next call.
+    fn decode(&mut self, bytes: &[u8]) -> String {
+        self.pending.extend_from_slice(bytes);
+        let mut text = String::new();
+        let mut start = 0;
+        loop {
+            match std::str::from_utf8(&self.pending[start..]) {
+                Ok(valid) => {
+                    text.push_str(valid);
+                    start = self.pending.len();
+                    break;
+                }
+                Err(error) => {
+                    let valid = &self.pending[start..start + error.valid_up_to()];
+                    text.push_str(std::str::from_utf8(valid).unwrap_or_default());
+                    start += error.valid_up_to();
+                    let Some(invalid) = error.error_len() else {
+                        break;
+                    };
+                    text.push(char::REPLACEMENT_CHARACTER);
+                    start += invalid;
+                }
+            }
+        }
+        self.pending.drain(..start);
+        text
+    }
+
+    /// The bytes of a character the stream ended in the middle of, as U+FFFD.
+    fn finish(self) -> String {
+        String::from_utf8_lossy(&self.pending).into_owned()
+    }
+}
+
+/// Stops a task's process and everything it started: on Unix SIGTERM to the process
+/// group, [`STOP_GRACE`] to exit, then SIGKILL to whatever is left.
 fn stop_process_tree(child: &mut std::process::Child) {
     #[cfg(unix)]
-    let _ = Command::new("/bin/kill")
-        .args(["-TERM", "--", &format!("-{}", child.id())])
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status();
+    if let Ok(group) = libc::pid_t::try_from(child.id()) {
+        signal_group(group, libc::SIGTERM);
+        let deadline = Instant::now() + STOP_GRACE;
+        while Instant::now() < deadline {
+            // Reap the leader as soon as it exits, so only live members keep the group.
+            let _ = child.try_wait();
+            if !signal_group(group, 0) {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        signal_group(group, libc::SIGKILL);
+    }
     #[cfg(windows)]
     {
         let mut taskkill = Command::new("taskkill");
@@ -657,6 +758,13 @@ fn stop_process_tree(child: &mut std::process::Child) {
     }
     let _ = child.kill();
     let _ = child.wait();
+}
+
+/// Sends `signal` to every process in `group`; false when the group has no processes.
+#[cfg(unix)]
+fn signal_group(group: libc::pid_t, signal: libc::c_int) -> bool {
+    // SAFETY: killpg takes plain integers and touches no memory of this process.
+    unsafe { libc::killpg(group, signal) == 0 }
 }
 
 #[cfg(test)]
@@ -812,6 +920,31 @@ mod tests {
         }
     }
 
+    #[test]
+    fn decoder_joins_characters_split_at_any_byte() {
+        let text = "zażółć 🦀 gęślą jaźń";
+        let bytes = text.as_bytes();
+        for cut in 0..=bytes.len() {
+            let mut decoder = Utf8Decoder::default();
+            let mut out = decoder.decode(&bytes[..cut]);
+            out.push_str(&decoder.decode(&bytes[cut..]));
+            out.push_str(&decoder.finish());
+            assert_eq!(out, text, "cut at byte {cut}");
+        }
+        let mut decoder = Utf8Decoder::default();
+        let one_by_one: String = bytes.iter().map(|b| decoder.decode(&[*b])).collect();
+        assert_eq!(one_by_one, text);
+    }
+
+    #[test]
+    fn decoder_replaces_invalid_bytes_and_an_unfinished_end() {
+        let mut decoder = Utf8Decoder::default();
+        assert_eq!(decoder.decode(b"a\xffb\xc4"), "a\u{FFFD}b");
+        assert_eq!(decoder.decode(b"\x85!"), "ą!");
+        assert_eq!(decoder.decode(b"\xf0\x9f"), "");
+        assert_eq!(decoder.finish(), "\u{FFFD}");
+    }
+
     /// Collects a job's output until it reports `Done`, failing after `limit`.
     fn finish(job: &Job, limit: std::time::Duration) -> (String, String) {
         let deadline = std::time::Instant::now() + limit;
@@ -888,6 +1021,25 @@ mod tests {
         let pid = output.lines().next().unwrap_or_default().trim().to_owned();
         assert!(!pid.is_empty(), "{output}");
         let _ = Command::new("kill").arg(&pid).status();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_slow_reader_still_gets_all_output() -> io::Result<()> {
+        let temp = tempfile::tempdir()?;
+        let file = temp.path().join("big.txt");
+        // More than the event channel holds, but little enough for `cat` to finish
+        // writing into the pipe and exit while nobody reads the events.
+        let text = "0123456789abcdef".repeat(19 * 1024);
+        fs::write(&file, &text)?;
+        let mut cat = Command::new("cat");
+        cat.arg(&file);
+        let job = run_steps(vec![(None, cat)], None, &egui::Context::default());
+        std::thread::sleep(READER_GRACE * 3);
+        let (status, output) = finish(&job, std::time::Duration::from_secs(20));
+        assert!(status.ends_with(": 0"), "{status}");
+        assert_eq!(output.len(), text.len());
+        Ok(())
     }
 
     #[cfg(unix)]
