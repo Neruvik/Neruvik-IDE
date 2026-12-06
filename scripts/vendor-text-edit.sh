@@ -1,0 +1,65 @@
+#!/bin/sh
+# Copy egui's TextEdit into src/text_edit/upstream and apply Neruvik's changes.
+#
+# Usage: sh scripts/vendor-text-edit.sh [--check]
+#
+# The egui version comes from Cargo.lock. To update: bump egui in Cargo.toml,
+# run `cargo update -p egui`, run this script and fix scripts/text_edit.patch
+# where it no longer applies. --check regenerates into a temporary directory and
+# fails when src/text_edit/upstream differs, so the copy is never edited by hand.
+set -eu
+
+root=$(cd "$(dirname "$0")/.." && pwd)
+check=false
+if [ "${1:-}" = "--check" ]; then
+    check=true
+fi
+
+version=$(awk '/^name = "egui"$/ { getline; gsub(/"/, "", $3); print $3; exit }' "$root/Cargo.lock")
+if [ -z "$version" ]; then
+    echo "egui is missing from Cargo.lock" >&2
+    exit 1
+fi
+cargo fetch --locked --manifest-path "$root/Cargo.toml" >/dev/null
+source=""
+for candidate in "${CARGO_HOME:-$HOME/.cargo}"/registry/src/*/egui-"$version"/src/widgets/text_edit; do
+    if [ -d "$candidate" ]; then
+        source=$candidate
+    fi
+done
+if [ -z "$source" ]; then
+    echo "egui $version sources not found in the Cargo registry" >&2
+    exit 1
+fi
+
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+mkdir -p "$work/src/text_edit/upstream"
+for file in builder.rs output.rs state.rs; do
+    {
+        printf '// Copied from egui %s, src/widgets/text_edit/%s, by scripts/vendor-text-edit.sh.\n' "$version" "$file"
+        printf '// Do not edit by hand: Neruvik changes live in scripts/text_edit.patch.\n\n'
+        # Paths inside egui become paths through its public API.
+        sed -E \
+            -e 's/use crate::\{/use egui::{/g' \
+            -e 's/crate::([A-Za-z])/egui::\1/g' \
+            -e 's/^use (emath|epaint)::/use egui::\1::/' \
+            -e 's/(^|[^:A-Za-z_])accesskit::/\1egui::accesskit::/g' \
+            -e '/^ *#\[cfg\(feature = "accesskit"\)\]$/d' \
+            -e '/^ *#\[cfg_attr\(feature = "serde", .*\)\]$/d' \
+            "$source/$file"
+    } >"$work/src/text_edit/upstream/$file"
+done
+(cd "$work" && patch -s -p1 --no-backup-if-mismatch <"$root/scripts/text_edit.patch")
+
+if $check; then
+    if ! diff -r -u "$root/src/text_edit/upstream" "$work/src/text_edit/upstream"; then
+        echo "src/text_edit/upstream differs from egui $version with scripts/text_edit.patch" >&2
+        exit 1
+    fi
+    echo "src/text_edit/upstream matches egui $version with scripts/text_edit.patch"
+else
+    rm -rf "$root/src/text_edit/upstream"
+    cp -R "$work/src/text_edit/upstream" "$root/src/text_edit/upstream"
+    echo "Copied TextEdit from egui $version"
+fi

@@ -2,16 +2,18 @@ use super::highlight::MapRun;
 pub(crate) use super::highlight::{Highlight, Source};
 use crate::chrome::{paint_clipped, paint_icon, whole};
 use crate::{
-    byte_at, chrome, file_badge, language, name, pal, preferences, search, tools, App, CCursor,
-    CCursorRange, Color32, Context, Document, Duration, FontId, Frame, Instant, Key, Operation,
-    Path, RichText, Stroke, SyntaxSet, Ui, Value, Workspace,
+    byte_at, carets::Carets, chrome, file_badge, language, name, pal, preferences, search, tools,
+    App, CCursor, CCursorRange, Color32, Context, Document, Duration, FontId, Frame, Instant, Key,
+    Operation, Path, RichText, Stroke, SyntaxSet, Ui, Value, Workspace,
 };
 
 impl App {
     pub(crate) fn selected_text(&self, ctx: &Context) -> Option<String> {
         let tab = self.active.and_then(|index| self.tabs.get(index))?;
         let id = editor_id(self.workspace.as_ref().map(Workspace::root), &tab.relative);
-        let range = egui::TextEdit::load_state(ctx, id)?.cursor.char_range()?;
+        let range = crate::text_edit::TextEditState::load(ctx, id)?
+            .cursor
+            .char_range()?;
         let (a, b) = (
             range.primary.index.min(range.secondary.index),
             range.primary.index.max(range.secondary.index),
@@ -182,17 +184,12 @@ impl App {
             self.workspace.as_ref().map(Workspace::root),
             &self.tabs[index].relative,
         );
-        let jump = self.jump.take();
-        let jump_end = self.jump_end.take();
-        if let Some(jump) = jump {
-            let end = jump_end.filter(|end| *end > jump).unwrap_or(jump);
-            select_range(ctx, id, jump, end);
-            self.tabs[index].cursor = end;
-        }
+        let jumped = self.take_jump(ctx, id, index);
         if std::mem::take(&mut self.focus_editor) {
             ctx.memory_mut(|mem| mem.request_focus(id));
         }
-        let indented = self.indent_on_tab(ctx, id, index) || line_edit;
+        let carets = self.caret_input(ctx, id, index, jumped);
+        let indented = carets.changed || self.indent_on_tab(ctx, id, index) || line_edit;
         let show_map = self.preferences.minimap && ui.available_width() > 425.0;
         let minimap = show_map.then(|| {
             let rect = ui.available_rect_before_wrap();
@@ -231,7 +228,13 @@ impl App {
             font: FontId::monospace(self.preferences.font_size),
             row_height: self.preferences.row_height(),
             line_numbers: self.preferences.line_numbers,
-            jumped: jump.is_some(),
+            scroll: if jumped {
+                Scroll::Line
+            } else if carets.reveal {
+                Scroll::Caret
+            } else {
+                Scroll::Stay
+            },
             indented,
         };
         let mut edit = Edit::default();
@@ -242,7 +245,7 @@ impl App {
                 .auto_shrink([false, false])
                 .show(ui, |ui| {
                     ui.add_space(12.0);
-                    ui.horizontal_top(|ui| edit = view.show(ui, tab));
+                    ui.horizontal_top(|ui| edit = view.show(ui, tab, &mut self.carets));
                 });
         });
         request = edit.request.or(request);
@@ -269,7 +272,8 @@ impl App {
         }
         if edit.changed {
             self.completion.last_edit = Instant::now();
-            self.completion.auto = true;
+            // Completion would only reach the primary caret.
+            self.completion.auto = !self.carets.is_multi();
             ctx.request_repaint_after(Duration::from_millis(300));
         }
         if let Some(operation) = request {
@@ -286,9 +290,91 @@ impl App {
             }
             None => {}
         }
-        if let Some(caret) = edit.caret {
+        if let Some(caret) = edit.caret.filter(|_| !self.carets.is_multi()) {
             self.language_popup(ctx, caret);
             self.code_actions_popup(ctx, caret);
+        }
+    }
+
+    /// Selects the place jumped to; true when there was a jump.
+    fn take_jump(&mut self, ctx: &Context, id: egui::Id, index: usize) -> bool {
+        let jump_end = self.jump_end.take();
+        let Some(jump) = self.jump.take() else {
+            return false;
+        };
+        let end = jump_end.filter(|end| *end > jump).unwrap_or(jump);
+        select_range(ctx, id, jump, end);
+        self.tabs[index].cursor = end;
+        true
+    }
+
+    /// Hands the frame's input to the carets before the text edit sees it: editing and
+    /// movement keys apply at every caret while there are several, and the caret
+    /// shortcuts work with one. Starts over after a jump or in another file.
+    fn caret_input(
+        &mut self,
+        ctx: &Context,
+        id: egui::Id,
+        index: usize,
+        jumped: bool,
+    ) -> CaretFrame {
+        let tab = &mut self.tabs[index];
+        let carets = &mut self.carets;
+        if jumped || carets.owner.as_deref() != Some(tab.relative.as_path()) {
+            carets.reset();
+            carets.owner = Some(tab.relative.clone());
+        }
+        carets.forget_if_edited(&tab.text);
+        let mac = ctx.os() == egui::os::OperatingSystem::Mac;
+        let (held, alone, other, now) = ctx.input(|input| {
+            let m = input.modifiers;
+            // PhpStorm clones carets after a double press of ⌥ on macOS and Ctrl elsewhere.
+            let (held, alone) = if mac {
+                (m.alt, !m.ctrl && !m.shift && !m.mac_cmd)
+            } else {
+                (m.ctrl, !m.alt && !m.shift)
+            };
+            let other = input.events.iter().any(|event| {
+                matches!(
+                    event,
+                    egui::Event::Key { .. }
+                        | egui::Event::Text(_)
+                        | egui::Event::PointerButton { .. }
+                )
+            });
+            (held, alone, other, input.time)
+        });
+        carets.tap.update(held, alone, other, now);
+        if !ctx.memory(|memory| memory.has_focus(id)) {
+            return CaretFrame::default();
+        }
+        let mut state = crate::text_edit::TextEditState::load(ctx, id).unwrap_or_default();
+        if !carets.is_multi() {
+            let (anchor, head) = state
+                .cursor
+                .char_range()
+                .map_or((tab.cursor, tab.cursor), |range| {
+                    (range.secondary.index, range.primary.index)
+                });
+            carets.sync(anchor, head);
+        }
+        let events = ctx.input_mut(|input| std::mem::take(&mut input.events));
+        let outcome = carets.handle(&mut tab.text, events, mac, self.preferences.indent);
+        ctx.input_mut(|input| input.events = outcome.rest);
+        if let Some(copied) = outcome.copy {
+            ctx.copy_text(copied);
+        }
+        if let Some(primary) = carets.primary().filter(|_| outcome.moved) {
+            state.cursor.set_char_range(Some(CCursorRange::two(
+                CCursor::new(primary.anchor),
+                CCursor::new(primary.head),
+            )));
+            state.store(ctx, id);
+            tab.cursor = primary.head;
+        }
+        CaretFrame {
+            changed: outcome.changed,
+            reveal: outcome.reveal,
         }
     }
 
@@ -297,7 +383,7 @@ impl App {
         if !ctx.memory(|memory| memory.has_focus(id)) {
             return false;
         }
-        let mut state = egui::TextEdit::load_state(ctx, id).unwrap_or_default();
+        let mut state = crate::text_edit::TextEditState::load(ctx, id).unwrap_or_default();
         let single = state
             .cursor
             .char_range()
@@ -719,6 +805,24 @@ struct TabActions {
     tool_close: Option<tools::Tool>,
 }
 
+/// What the carets did with the frame's input before the text edit ran.
+#[derive(Default)]
+struct CaretFrame {
+    changed: bool,
+    /// Scroll to the primary caret, e.g. a new occurrence or a cloned caret.
+    reveal: bool,
+}
+
+/// Where the code editor scrolls this frame.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Scroll {
+    Stay,
+    /// The cursor was moved by a jump: its line comes to the middle.
+    Line,
+    /// A caret was added out of view: the primary caret comes into view.
+    Caret,
+}
+
 /// What the code editor needs to draw one tab, borrowed from the app for a frame.
 struct CodeView<'app> {
     id: egui::Id,
@@ -728,9 +832,8 @@ struct CodeView<'app> {
     font: FontId,
     row_height: f32,
     line_numbers: bool,
-    /// The cursor was moved by a jump, so the view scrolls to it.
-    jumped: bool,
-    /// The text changed before the frame, by indentation or a line edit.
+    scroll: Scroll,
+    /// The text changed before the frame, by indentation, a line edit or the carets.
     indented: bool,
     /// Lines of test functions with their last result; a click there runs the test.
     test_marks: &'app [(usize, crate::testing::Status)],
@@ -849,7 +952,7 @@ impl CodeView<'_> {
         }
     }
 
-    fn show(&self, ui: &mut Ui, tab: &mut Document) -> Edit {
+    fn show(&self, ui: &mut Ui, tab: &mut Document, carets: &mut Carets) -> Edit {
         let row_height = self.row_height;
         let lines = line_count(&tab.text);
         let width = ui.available_width();
@@ -878,7 +981,13 @@ impl CodeView<'_> {
                 .get_or_insert_with(Highlight::default)
                 .galley(ui, text, &source)
         };
-        let output = egui::TextEdit::multiline(&mut tab.text)
+        let mut pointer = crate::carets::Pointer {
+            carets: &mut *carets,
+            mac: ui.ctx().os() == egui::os::OperatingSystem::Mac,
+            row_height,
+            char_width: ui.fonts(|fonts| fonts.glyph_width(&self.font, ' ')),
+        };
+        let output = crate::text_edit::TextEdit::multiline(&mut tab.text)
             .id(self.id)
             .code_editor()
             .desired_rows(1)
@@ -886,7 +995,10 @@ impl CodeView<'_> {
             .font(self.font.clone())
             .frame(false)
             .layouter(&mut layout)
+            .extension(&mut pointer)
             .show(ui);
+        let reveal = (self.scroll == Scroll::Caret).then_some(row_height);
+        follow_carets(ui, self.id, carets, &output, tab, reveal);
         let active_line = language::position(&tab.text, tab.cursor).line;
         let top = output.galley_pos.y + row_height * active_line as f32;
         let row = egui::Rect::from_min_max(
@@ -902,7 +1014,7 @@ impl CodeView<'_> {
             (top + 4.0)..=(top + row_height - 4.0),
             Stroke::new(2.0_f32, pal().accent),
         );
-        if self.jumped {
+        if self.scroll == Scroll::Line {
             ui.scroll_to_rect(
                 egui::Rect::from_min_size(
                     egui::pos2(output.galley_pos.x, top),
@@ -929,41 +1041,102 @@ impl CodeView<'_> {
             }
         }
         edit.changed = output.response.changed() || self.indented;
+        // Alt with a click or a drag is a caret gesture.
+        let gesture = ui.input(|input| input.modifiers.alt) || carets.is_multi();
         if !edit.changed
+            && !gesture
             && output.response.clicked()
             && (ui.input(|input| input.modifiers.command)
                 || looks_like_symbol(&tab.text, tab.cursor))
         {
             edit.request = Some(Operation::References);
         }
-        if !edit.changed && output.response.double_clicked() {
+        if !edit.changed && !gesture && output.response.double_clicked() {
             tab.cursor = output
                 .cursor_range
                 .map_or(tab.cursor, |range| range.sorted_cursors()[0].ccursor.index);
             edit.request = Some(Operation::References);
         }
-        output.response.context_menu(|ui| {
-            for (operation, title) in [
-                (Operation::References, "Pokaż użycia"),
-                (Operation::Definition, "Przejdź do definicji"),
-                (Operation::Hover, "Typ i dokumentacja"),
-                (Operation::CallHierarchy, "Ślad wykonania"),
-                (Operation::CodeActions, "💡 Szybkie poprawki (Ctrl+.)"),
-                (Operation::Format, "Formatuj dokument (Shift+Alt+F)"),
-            ] {
-                if ui.button(title).clicked() {
-                    edit.request = Some(operation);
-                    ui.close_menu();
-                }
-            }
-            ui.separator();
-            if ui.button("✦ Agent: zmień fragment (Ctrl+I)").clicked() {
-                edit.inline = true;
-                ui.close_menu();
-            }
-        });
+        output
+            .response
+            .context_menu(|ui| editor_menu(ui, &mut edit));
         edit
     }
+}
+
+/// The editor's context menu: language server operations and the inline agent.
+fn editor_menu(ui: &mut Ui, edit: &mut Edit) {
+    for (operation, title) in [
+        (Operation::References, "Pokaż użycia"),
+        (Operation::Definition, "Przejdź do definicji"),
+        (Operation::Hover, "Typ i dokumentacja"),
+        (Operation::CallHierarchy, "Ślad wykonania"),
+        (Operation::CodeActions, "💡 Szybkie poprawki (Ctrl+.)"),
+        (Operation::Format, "Formatuj dokument (Shift+Alt+F)"),
+    ] {
+        if ui.button(title).clicked() {
+            edit.request = Some(operation);
+            ui.close_menu();
+        }
+    }
+    ui.separator();
+    if ui.button("✦ Agent: zmień fragment (Ctrl+I)").clicked() {
+        edit.inline = true;
+        ui.close_menu();
+    }
+}
+
+/// After the text edit ran: undo and redo bring back the carets the text had, a plain
+/// click leaves one caret, Alt shows the column cursor, and `reveal` (a row height)
+/// scrolls to the primary caret.
+fn follow_carets(
+    ui: &Ui,
+    id: egui::Id,
+    carets: &mut Carets,
+    output: &crate::text_edit::TextEditOutput,
+    tab: &mut Document,
+    reveal: Option<f32>,
+) {
+    if carets.take_restore() {
+        if carets.recall(&tab.text) {
+            if let Some(primary) = carets.primary() {
+                let mut state =
+                    crate::text_edit::TextEditState::load(ui.ctx(), id).unwrap_or_default();
+                state.cursor.set_char_range(Some(CCursorRange::two(
+                    CCursor::new(primary.anchor),
+                    CCursor::new(primary.head),
+                )));
+                state.store(ui.ctx(), id);
+                tab.cursor = primary.head;
+            }
+            ui.ctx().request_repaint();
+        }
+    } else if let Some(range) = output.cursor_range {
+        let (anchor, head) = (range.secondary.ccursor.index, range.primary.ccursor.index);
+        if carets.is_multi()
+            && !carets.dragging()
+            && carets
+                .primary()
+                .is_some_and(|primary| (primary.anchor, primary.head) != (anchor, head))
+        {
+            carets.sync(anchor, head);
+        }
+    }
+    if !ui.input(|input| input.pointer.any_down()) {
+        carets.end_gesture();
+    }
+    let modifiers = ui.input(|input| input.modifiers);
+    if output.response.hovered() && ((modifiers.alt && !modifiers.shift) || carets.column) {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::Crosshair);
+    }
+    if let (Some(primary), Some(row_height)) = (carets.primary(), reveal) {
+        let place = output
+            .galley
+            .pos_from_ccursor(CCursor::new(primary.head))
+            .translate(output.galley_pos.to_vec2());
+        ui.scroll_to_rect(place.expand(row_height), None);
+    }
+    carets.saw(&tab.text);
 }
 
 fn line_count(text: &str) -> usize {
@@ -972,7 +1145,7 @@ fn line_count(text: &str) -> usize {
 
 /// Select characters `start..end` in the editor with this id.
 fn select_range(ctx: &Context, id: egui::Id, start: usize, end: usize) {
-    let mut state = egui::TextEdit::load_state(ctx, id).unwrap_or_default();
+    let mut state = crate::text_edit::TextEditState::load(ctx, id).unwrap_or_default();
     state.cursor.set_char_range(Some(CCursorRange::two(
         CCursor::new(start),
         CCursor::new(end),
@@ -1219,6 +1392,259 @@ mod completion_tests {
             "{:?}",
             app.completion.items
         );
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod caret_tests {
+    use super::*;
+    use egui::{Event, Modifiers, PointerButton, Pos2};
+    use std::{fs, io};
+
+    /// The app with one file open in the focused editor, driven frame by frame.
+    struct Harness {
+        ctx: Context,
+        app: App,
+        editor: egui::Id,
+        time: f64,
+        /// Seconds between frames.
+        step: f64,
+        _project: tempfile::TempDir,
+    }
+
+    impl Harness {
+        fn new(text: &str, os: egui::os::OperatingSystem) -> io::Result<Self> {
+            let project = tempfile::tempdir()?;
+            fs::write(project.path().join("main.rs"), text)?;
+            let ctx = Context::default();
+            ctx.set_os(os);
+            let mut app = App::new(&ctx, None);
+            app.recent_path = None;
+            app.open_project(project.path(), &ctx);
+            app.open_tab(Path::new("main.rs"));
+            let editor = editor_id(
+                app.workspace.as_ref().map(Workspace::root),
+                Path::new("main.rs"),
+            );
+            let mut harness = Self {
+                ctx,
+                app,
+                editor,
+                time: 0.0,
+                step: 1.0,
+                _project: project,
+            };
+            harness.app.jump = Some(0);
+            harness.frame(vec![], Modifiers::NONE);
+            harness.frame(vec![], Modifiers::NONE);
+            Ok(harness)
+        }
+
+        fn frame(&mut self, events: Vec<Event>, modifiers: Modifiers) {
+            self.time += self.step;
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(1200.0, 800.0),
+                )),
+                time: Some(self.time),
+                modifiers,
+                events,
+                ..Default::default()
+            };
+            let (app, editor) = (&mut self.app, self.editor);
+            let _ = self.ctx.run(input, |ctx| {
+                if !ctx.memory(|memory| memory.has_focus(editor)) {
+                    ctx.memory_mut(|memory| memory.request_focus(editor));
+                }
+                app.shortcuts(ctx);
+                app.workbench(ctx);
+            });
+        }
+
+        fn text(&self) -> &str {
+            &self.app.tabs[0].text
+        }
+
+        /// Where the first line's text starts on screen, and the height of a line.
+        fn origin(&self) -> (Pos2, f32) {
+            let rect = self
+                .ctx
+                .read_response(self.editor)
+                .expect("editor laid out")
+                .rect;
+            let row = self.app.preferences.row_height();
+            (rect.left_top() + egui::vec2(4.0, row * 0.5), row)
+        }
+
+        fn char_width(&self) -> f32 {
+            let font = FontId::monospace(self.app.preferences.font_size);
+            self.ctx.fonts(|fonts| fonts.glyph_width(&font, ' '))
+        }
+
+        fn click(&mut self, at: Pos2, modifiers: Modifiers) {
+            self.frame(vec![Event::PointerMoved(at)], modifiers);
+            for pressed in [true, false] {
+                let event = button(PointerButton::Primary, at, pressed, modifiers);
+                self.frame(vec![event], modifiers);
+            }
+        }
+
+        fn drag(&mut self, kind: PointerButton, from: Pos2, to: Pos2, modifiers: Modifiers) {
+            self.frame(vec![Event::PointerMoved(from)], modifiers);
+            self.frame(vec![button(kind, from, true, modifiers)], modifiers);
+            for step in 1..=4 {
+                let pos = from + (to - from) * (step as f32 / 4.0);
+                self.frame(vec![Event::PointerMoved(pos)], modifiers);
+            }
+            self.frame(vec![button(kind, to, false, modifiers)], modifiers);
+        }
+    }
+
+    fn key(key: Key, modifiers: Modifiers) -> Event {
+        Event::Key {
+            key,
+            physical_key: Some(key),
+            pressed: true,
+            repeat: false,
+            modifiers,
+        }
+    }
+
+    fn button(button: PointerButton, pos: Pos2, pressed: bool, modifiers: Modifiers) -> Event {
+        Event::PointerButton {
+            pos,
+            button,
+            pressed,
+            modifiers,
+        }
+    }
+
+    fn type_text(harness: &mut Harness, text: &str) {
+        harness.frame(vec![Event::Text(text.into())], Modifiers::NONE);
+    }
+
+    #[test]
+    fn occurrences_take_typing_and_escape_leaves_one_caret() -> io::Result<()> {
+        let mut harness = Harness::new("foo bar\nfoo baz\nfoo\n", egui::os::OperatingSystem::Nix)?;
+        let alt = Modifiers::ALT;
+        // Alt+J selects the word, then each next occurrence; egui-winit also sends "j".
+        for _ in 0..3 {
+            harness.frame(vec![key(Key::J, alt), Event::Text("j".into())], alt);
+        }
+        assert_eq!(harness.app.carets.len(), 3);
+        type_text(&mut harness, "x");
+        assert_eq!(harness.text(), "x bar\nx baz\nx\n");
+        harness.frame(vec![key(Key::ArrowLeft, Modifiers::NONE)], Modifiers::NONE);
+        type_text(&mut harness, "!");
+        assert_eq!(harness.text(), "!x bar\n!x baz\n!x\n");
+        harness.frame(vec![key(Key::Escape, Modifiers::NONE)], Modifiers::NONE);
+        harness.frame(vec![], Modifiers::NONE);
+        assert!(!harness.app.carets.is_multi());
+        type_text(&mut harness, "?");
+        assert_eq!(harness.text(), "!x bar\n!x baz\n!?x\n");
+        Ok(())
+    }
+
+    #[test]
+    fn mouse_adds_carets_and_columns_and_undo_brings_them_back() -> io::Result<()> {
+        let mut harness = Harness::new("ab bar\ncd baz\nef\n", egui::os::OperatingSystem::Nix)?;
+        let (start, row) = harness.origin();
+        let none = Modifiers::NONE;
+        let add = Modifiers::ALT | Modifiers::SHIFT;
+        // Alt+Shift+click on the only caret keeps it single.
+        harness.click(start, add);
+        assert_eq!(harness.app.carets.len(), 1);
+        // With the caret on the last line, Alt+Shift+click adds one on the first.
+        harness.app.jump = Some(14);
+        harness.frame(vec![], none);
+        harness.click(start, add);
+        assert_eq!(harness.app.carets.len(), 2);
+        harness.frame(vec![], none);
+        type_text(&mut harness, "#");
+        assert_eq!(harness.text(), "#ab bar\ncd baz\n#ef\n");
+        // A plain click leaves a single caret.
+        let second = start + egui::vec2(0.0, row);
+        harness.click(second, none);
+        assert!(!harness.app.carets.is_multi());
+        // Alt+drag selects a column through three lines.
+        let corner = start + egui::vec2(harness.char_width() * 2.0, row * 2.0);
+        harness.drag(PointerButton::Primary, start, corner, Modifiers::ALT);
+        assert_eq!(harness.app.carets.len(), 3);
+        harness.frame(vec![], none);
+        harness.frame(vec![key(Key::Delete, none)], none);
+        assert_eq!(harness.text(), "b bar\n baz\nf\n");
+        // Undo restores the text together with the three carets.
+        let undo = Modifiers::COMMAND | Modifiers::CTRL;
+        harness.frame(vec![key(Key::Z, undo)], undo);
+        harness.frame(vec![], none);
+        assert_eq!(harness.text(), "#ab bar\ncd baz\n#ef\n");
+        assert_eq!(harness.app.carets.len(), 3);
+        // A plain click, then a middle-button drag selects a column too.
+        harness.click(second, none);
+        assert!(!harness.app.carets.is_multi());
+        harness.drag(PointerButton::Middle, start, corner, none);
+        assert_eq!(harness.app.carets.len(), 3);
+        Ok(())
+    }
+
+    #[test]
+    fn caret_shortcuts_win_over_the_app_shortcuts() -> io::Result<()> {
+        let mut harness = Harness::new("foo bar\nfoo baz\nfoo\n", egui::os::OperatingSystem::Nix)?;
+        let dock = harness.app.dock;
+        // Ctrl+Alt+Shift+J would also match ⌘/Ctrl+J, which toggles the bottom panel.
+        let all = Modifiers::COMMAND | Modifiers::CTRL | Modifiers::ALT | Modifiers::SHIFT;
+        harness.frame(vec![key(Key::J, all)], all);
+        assert_eq!(harness.app.carets.len(), 3);
+        assert!(harness.app.dock == dock, "the bottom panel toggled");
+
+        // ⌃G on macOS is the next occurrence, not go to line.
+        let mut mac = Harness::new("foo bar\nfoo baz\n", egui::os::OperatingSystem::Mac)?;
+        for _ in 0..2 {
+            mac.frame(vec![key(Key::G, Modifiers::CTRL)], Modifiers::CTRL);
+        }
+        assert_eq!(mac.app.carets.len(), 2);
+        assert!(!mac.app.goto.open);
+
+        // ⌥ pressed twice and held clones the caret with ↓ instead of moving the line.
+        let mut mac = Harness::new("ab\ncd\nef\n", egui::os::OperatingSystem::Mac)?;
+        mac.step = 0.1;
+        for held in [true, false, true] {
+            let modifiers = if held {
+                Modifiers::ALT
+            } else {
+                Modifiers::NONE
+            };
+            mac.frame(vec![], modifiers);
+        }
+        mac.frame(vec![key(Key::ArrowDown, Modifiers::ALT)], Modifiers::ALT);
+        assert_eq!(mac.app.carets.len(), 2);
+        assert_eq!(mac.text(), "ab\ncd\nef\n");
+        Ok(())
+    }
+
+    #[test]
+    fn edits_outside_the_carets_leave_one_caret() -> io::Result<()> {
+        let mut harness = Harness::new("foo\nfoo\nfoo\n", egui::os::OperatingSystem::Nix)?;
+        let all = Modifiers::COMMAND | Modifiers::CTRL | Modifiers::ALT | Modifiers::SHIFT;
+        harness.frame(vec![key(Key::J, all)], all);
+        assert_eq!(harness.app.carets.len(), 3);
+        // ⌘/Ctrl+D duplicates the primary caret's line only.
+        let command = Modifiers::COMMAND | Modifiers::CTRL;
+        harness.frame(vec![key(Key::D, command)], command);
+        harness.frame(vec![], Modifiers::NONE);
+        assert!(!harness.app.carets.is_multi());
+        assert_eq!(harness.text().lines().count(), 4);
+
+        harness.frame(vec![key(Key::J, all)], all);
+        assert_eq!(harness.app.carets.len(), 4);
+        // Formatting or the agent rewrites the text behind the carets.
+        harness.app.tabs[0].text = "fn main() {}\n".into();
+        harness.frame(vec![], Modifiers::NONE);
+        assert!(!harness.app.carets.is_multi());
+        type_text(&mut harness, "x");
+        assert_eq!(harness.text().matches('x').count(), 1);
         Ok(())
     }
 }

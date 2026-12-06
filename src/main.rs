@@ -1,6 +1,7 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 mod agent;
+mod carets;
 mod chrome;
 mod code_actions;
 mod commit;
@@ -41,6 +42,7 @@ mod single;
 mod specs;
 mod tasks;
 mod testing;
+mod text_edit;
 mod theme;
 mod tools;
 mod trace;
@@ -471,6 +473,8 @@ struct App {
     run_editor: Option<runs::Editor>,
     shift_tap: Option<Instant>,
     shift_down: bool,
+    /// The carets of the active editor while there are several, and their gestures.
+    carets: carets::Carets,
     elastic: elasticsearch::Panel,
     elastic_workspace: elastic_workspace::Panel,
     git: git::Panel,
@@ -489,10 +493,6 @@ impl App {
     fn new(ctx: &Context, initial: Option<PathBuf>) -> Self {
         let recent_path = workspace::recent_path();
         let preferences_path = preferences::path();
-        let recent = recent_path
-            .as_deref()
-            .and_then(|path| workspace::read_json(path).ok())
-            .unwrap_or_default();
         let mut app = Self {
             palette: ui::Palette::default(),
             find: ui::LineDialog::default(),
@@ -506,7 +506,7 @@ impl App {
             workspace: None,
             tabs: Vec::new(),
             active: None,
-            recent,
+            recent: read_recent(recent_path.as_deref()),
             recent_path,
             logo: texture(ctx, "neruvik-logo", include_bytes!("../assets/neruvik.png")),
             icon_atlas: texture(ctx, "neruvik-icons", include_bytes!("../assets/icons.png")),
@@ -592,6 +592,7 @@ impl App {
             run_editor: None,
             shift_tap: None,
             shift_down: false,
+            carets: carets::Carets::default(),
             elastic: elasticsearch::Panel::default(),
             elastic_workspace: elastic_workspace::Panel::default(),
             git: git::Panel::default(),
@@ -1063,7 +1064,7 @@ impl App {
         self.poll_indexing(ctx);
         self.poll_work_job(ctx);
         self.poll_language_servers(ctx);
-        if self.completion.auto {
+        if self.completion.auto && !self.carets.is_multi() {
             let delay = Duration::from_millis(300);
             if self.completion.last_edit.elapsed() >= delay {
                 self.completion.auto = false;
@@ -1567,6 +1568,12 @@ impl App {
             }
         }
     }
+}
+
+/// The recent projects, or none when the list is missing or unreadable.
+fn read_recent(path: Option<&Path>) -> Vec<PathBuf> {
+    path.and_then(|path| workspace::read_json(path).ok())
+        .unwrap_or_default()
 }
 
 fn byte_at(text: &str, chars: usize) -> usize {

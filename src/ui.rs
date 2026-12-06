@@ -148,15 +148,24 @@ impl App {
     }
 
     pub(super) fn shortcuts(&mut self, ctx: &Context) {
+        // Caret shortcuts in the editor win over the app's: ⌃G on macOS is not go to line,
+        // Ctrl+Alt+Shift+J does not toggle the panel and ⌥⌥↑ clones instead of moving lines.
+        let claimed = self.caret_keys(ctx);
         // Before the global keys: ⌘/Ctrl+K would otherwise also take ⌘/Ctrl+Shift+K.
-        if let Some(index) = self.active.filter(|_| self.tool.is_none()) {
-            self.line_edited |= self.line_shortcuts(ctx, index);
+        if let Some(index) = self
+            .active
+            .filter(|_| self.tool.is_none() && claimed.is_empty())
+        {
+            if self.line_shortcuts(ctx, index) {
+                self.line_edited = true;
+                self.carets.collapse();
+            }
         }
         // The shell owns Ctrl keys and Escape; on macOS the Command shortcuts still work.
         let shell = ctx.memory(|memory| memory.has_focus(egui::Id::new("neruvik-shell")));
         for (modifiers, key) in shortcut_keys() {
             let mac_command = cfg!(target_os = "macos") && modifiers.command;
-            if shell && !mac_command && key != Key::F10 {
+            if (shell && !mac_command && key != Key::F10) || claimed.contains(&key) {
                 continue;
             }
             if ctx.input_mut(|input| input.consume_key(modifiers, key)) {
@@ -168,6 +177,22 @@ impl App {
             self.completion_keys(ctx);
         }
         self.code_action_keys(ctx);
+    }
+
+    /// Keys of this frame that a caret shortcut takes in the focused editor.
+    fn caret_keys(&self, ctx: &Context) -> Vec<Key> {
+        if !self.editor_focused(ctx) || self.tool.is_some() {
+            return Vec::new();
+        }
+        let mac = ctx.os() == egui::os::OperatingSystem::Mac;
+        let armed = self.carets.tap.armed;
+        ctx.input(|input| {
+            input
+                .events
+                .iter()
+                .filter_map(|event| crate::carets::claimed_key(event, mac, armed))
+                .collect()
+        })
     }
 
     fn shortcut(&mut self, modifiers: egui::Modifiers, key: Key, ctx: &Context) {
@@ -248,6 +273,7 @@ impl App {
             Key::F12 if modifiers.shift => self.request(Operation::References, ctx, false),
             Key::F12 => self.request(Operation::Definition, ctx, false),
             Key::Escape => {
+                self.carets.collapse();
                 self.palette.open = false;
                 self.search.open = false;
                 self.scratch.open = false;
