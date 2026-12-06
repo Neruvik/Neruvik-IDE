@@ -1,19 +1,32 @@
 //! Code folding: which blocks can fold, which are folded, and the text the editor shows
 //! while some are.
 //!
-//! The editor's text widget never sees hidden lines. It gets the *display text*: the real
-//! text with the lines of every folded block cut out. Cutting whole lines keeps the
-//! mapping simple: offsets after a fold shift by its length and the fold itself collapses
-//! to one display point, the start of the line after it. The `… N lines` badge is painted
-//! over the header row, not put in the text, so it never shifts an offset.
+//! The editor's text widget never sees hidden text. It gets the *display text*: the real
+//! text with the hidden characters of every folded block cut out. A fold hides the
+//! characters `start..end` and comes in two kinds:
+//!
+//! - [`Kind::Closed`]: a block whose last line is a closing bracket matching the header's
+//!   opening one (`fn a() {` … `}`). The hidden text runs from the end of the header up to
+//!   the closing bracket, which then follows the header on one display line:
+//!   `fn a() {}` with the `… N lines` badge painted between the brackets.
+//! - [`Kind::Plain`]: any other block (indentation only, like Python). The hidden text runs
+//!   from the end of the header line up to the end of the last body line, so the next line
+//!   follows the header.
+//!
+//! The badge is painted over a gap the layout leaves (`LayoutJob::append` with leading
+//! space), not put in the text, so it never shifts an offset.
 //!
 //! All offsets are character offsets, like egui's cursors and `crate::carets`.
 //!
-//! Two rules decide every ambiguous mapping:
-//! - a display offset at a fold's collapse point is the real offset *after* the hidden
-//!   text, so typing at the start of the line after a fold stays below it;
-//! - a real offset inside the hidden text is "inside a fold" and has to be unfolded
-//!   before a caret can sit there.
+//! One display offset, the *collapse point*, stands for every real offset from the fold's
+//! `start` to its `end`. Which one it maps back to depends on what it is:
+//! - a caret or an insertion goes to `start`, right after the header;
+//! - the start of a removed range goes to `end`, and its end to `start`, so removing
+//!   text next to the collapse point never takes the hidden text with it;
+//! - only a range that spans the collapse point removes the hidden text too.
+//!
+//! So real offsets inside a fold are not canonical: after one frame a caret there comes
+//! back as `start`.
 
 use crate::carets::Lines;
 use std::hash::Hasher;
@@ -27,6 +40,8 @@ const TAB_WIDTH: usize = 4;
 pub struct Block {
     pub header: usize,
     pub last: usize,
+    /// The line after the body when it closes the header's bracket at the same indentation.
+    pub closer: Option<usize>,
 }
 
 /// Width of the leading whitespace of a line, `None` for a blank line.
@@ -43,74 +58,185 @@ fn indent_of(line: &str) -> Option<usize> {
     None
 }
 
+/// The bracket a header that ends in `opener` has to be closed with.
+fn closing_for(opener: char) -> Option<char> {
+    match opener {
+        '{' => Some('}'),
+        '(' => Some(')'),
+        '[' => Some(']'),
+        _ => None,
+    }
+}
+
 /// The blocks of `text` that fold by indentation, ordered by header line.
 ///
 /// A line opens a block when the lines after it are indented deeper. The block ends at the
-/// last non-blank line before the indentation comes back, so blank lines at its end and a
-/// closing `}` at the header's indentation stay visible.
+/// last non-blank line before the indentation comes back. When the line that ends it is
+/// the matching closing bracket, it is the block's `closer`.
 pub fn blocks(text: &str) -> Vec<Block> {
+    struct Open {
+        indent: usize,
+        header: usize,
+        closing: Option<char>,
+    }
     let mut found = Vec::new();
-    let mut open: Vec<(usize, usize)> = Vec::new();
+    let mut open: Vec<Open> = Vec::new();
     let mut previous: Option<usize> = None;
     let mut close =
-        |open: &mut Vec<(usize, usize)>, indent: Option<usize>, previous: Option<usize>| {
-            while let Some(&(opened, header)) = open.last() {
-                if indent.is_some_and(|indent| opened < indent) {
+        |open: &mut Vec<Open>, previous: Option<usize>, ending: Option<(usize, usize, &str)>| {
+            while let Some(top) = open.last() {
+                if ending.is_some_and(|(_, indent, _)| top.indent < indent) {
                     break;
                 }
-                open.pop();
-                if let Some(last) = previous.filter(|last| *last > header) {
-                    found.push(Block { header, last });
-                }
+                let Some(top) = open.pop() else { break };
+                let Some(last) = previous.filter(|last| *last > top.header) else {
+                    continue;
+                };
+                let closer = ending
+                    .filter(|(_, indent, content)| {
+                        *indent == top.indent
+                            && top.closing.is_some()
+                            && content.trim_start().chars().next() == top.closing
+                    })
+                    .map(|(line, _, _)| line);
+                found.push(Block {
+                    header: top.header,
+                    last,
+                    closer,
+                });
             }
         };
     for (line, content) in text.split('\n').enumerate() {
         let Some(indent) = indent_of(content) else {
             continue;
         };
-        close(&mut open, Some(indent), previous);
-        open.push((indent, line));
+        close(&mut open, previous, Some((line, indent, content)));
+        open.push(Open {
+            indent,
+            header: line,
+            closing: content.trim_end().chars().last().and_then(closing_for),
+        });
         previous = Some(line);
     }
-    close(&mut open, None, previous);
+    close(&mut open, previous, None);
     found.sort_by_key(|block| block.header);
     found
 }
 
-/// A folded block: the hidden characters `start..end`, whole lines from the first hidden
-/// line's start up to the start of the line after the block.
+/// The two shapes a fold can have, see the module documentation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind {
+    Closed,
+    Plain,
+}
+
+/// A folded block: the hidden characters `start..end`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Fold {
     start: usize,
     end: usize,
+    kind: Kind,
     /// Of the hidden text, to notice an edit that moved it.
     hash: u64,
 }
 
-fn hash_range(text: &str, start: usize, end: usize) -> u64 {
+impl Fold {
+    /// Whether a caret at the real offset would sit inside the hidden text. The `end` of a
+    /// plain fold is the end of its last hidden line, the `end` of a closed one is the
+    /// start of the closing bracket, which stays visible.
+    fn conceals(&self, real: usize) -> bool {
+        self.start < real && (real < self.end || (real == self.end && self.kind == Kind::Plain))
+    }
+
+    /// Whether the text still has this fold's hidden text in its shape.
+    fn holds(&self, chars: &[char]) -> bool {
+        well_formed(chars, self.start, self.end, self.kind)
+            && hash_chars(chars[self.start..self.end].iter().copied()) == self.hash
+    }
+
+    /// The fold after the real text changed from `start..end` to `inserted` characters;
+    /// `None` when the edit touches it.
+    fn after_edit(self, start: usize, end: usize, inserted: usize) -> Option<Self> {
+        if end <= self.start {
+            let shift = |at: usize| at - (end - start) + inserted;
+            Some(Self {
+                start: shift(self.start),
+                end: shift(self.end),
+                ..self
+            })
+        } else {
+            (self.end <= start).then_some(self)
+        }
+    }
+}
+
+fn hash_chars(chars: impl Iterator<Item = char>) -> u64 {
     let mut hasher = std::hash::DefaultHasher::new();
-    for character in text.chars().skip(start).take(end.saturating_sub(start)) {
+    for character in chars {
         hasher.write_u32(u32::from(character));
     }
     hasher.finish()
 }
 
+fn hash_range(text: &str, start: usize, end: usize) -> u64 {
+    hash_chars(text.chars().skip(start).take(end.saturating_sub(start)))
+}
+
+/// Whether `start..end` of the text is a fold's shape: it starts at the line break that
+/// ends the header, and ends at a line break (or the end of the text) for a plain fold or
+/// at the first character after the indentation of a line for a closed one.
+fn well_formed(chars: &[char], start: usize, end: usize, kind: Kind) -> bool {
+    if start >= end || end > chars.len() || chars[start] != '\n' {
+        return false;
+    }
+    match kind {
+        Kind::Plain => end == chars.len() || chars[end] == '\n',
+        Kind::Closed => {
+            end < chars.len()
+                && !chars[end].is_whitespace()
+                && chars[..end]
+                    .iter()
+                    .rev()
+                    .take_while(|character| **character != '\n')
+                    .all(|character| character.is_whitespace())
+        }
+    }
+}
+
 /// The first and one past the last character that differ between two texts, in each.
 fn changed_chars(old: &str, new: &str) -> (usize, usize, usize) {
     let (old_len, new_len) = (old.chars().count(), new.chars().count());
-    let prefix = old
-        .chars()
+    let prefix = common_prefix(old, new);
+    let suffix = common_suffix(old, new, old_len.min(new_len) - prefix);
+    (prefix, old_len - suffix, new_len - suffix)
+}
+
+fn common_prefix(old: &str, new: &str) -> usize {
+    old.chars()
         .zip(new.chars())
         .take_while(|(a, b)| a == b)
-        .count();
-    let suffix = old
-        .chars()
+        .count()
+}
+
+fn common_suffix(old: &str, new: &str, limit: usize) -> usize {
+    old.chars()
         .rev()
         .zip(new.chars().rev())
-        .take(old_len.min(new_len) - prefix)
+        .take(limit)
         .take_while(|(a, b)| a == b)
-        .count();
-    (prefix, old_len - suffix, new_len - suffix)
+        .count()
+}
+
+/// The two ways to see a change as one replaced span: as far right as possible (longest
+/// common prefix first) and as far left (longest common suffix first). They differ when
+/// the inserted or removed text repeats a neighboring character, such as a line break
+/// typed in front of a line break, and a fold may be only on one side of that.
+fn changed_windows(old: &str, new: &str) -> [(usize, usize, usize); 2] {
+    let (old_len, new_len) = (old.chars().count(), new.chars().count());
+    let right = changed_chars(old, new);
+    let suffix = common_suffix(old, new, old_len.min(new_len));
+    let prefix = common_prefix(old, new).min(old_len.min(new_len) - suffix);
+    [right, (prefix, old_len - suffix, new_len - suffix)]
 }
 
 /// The folded blocks of one document, ordered and never overlapping.
@@ -136,25 +262,37 @@ impl Folds {
 
     /// Whether the block under `header` is folded.
     pub fn is_folded(&self, lines: &Lines, header: usize) -> bool {
-        header + 1 < lines.count()
+        header < lines.count()
             && self
                 .list
-                .binary_search_by_key(&lines.start(header + 1), |fold| fold.start)
+                .binary_search_by_key(&lines.end(header), |fold| fold.start)
                 .is_ok()
     }
 
     /// Folds a block. False when it cannot: the block already hides inside a fold, or it
-    /// reaches the last line and that line has no line break, so a display line would
-    /// appear that the text does not have.
+    /// has no body.
     pub fn fold(&mut self, text: &str, lines: &Lines, block: Block) -> bool {
-        if block.last <= block.header || block.last + 1 >= lines.count() {
+        if block.last <= block.header || block.last >= lines.count() {
             return false;
         }
-        let (start, end) = (lines.start(block.header + 1), lines.start(block.last + 1));
-        if self
-            .list
-            .iter()
-            .any(|fold| fold.start <= start && end <= fold.end)
+        let start = lines.end(block.header);
+        let (end, kind) = match block.closer.filter(|closer| *closer < lines.count()) {
+            Some(closer) => {
+                let line = lines.start(closer);
+                let indent = text
+                    .chars()
+                    .skip(line)
+                    .take_while(|character| character.is_whitespace() && *character != '\n')
+                    .count();
+                (line + indent, Kind::Closed)
+            }
+            None => (lines.end(block.last), Kind::Plain),
+        };
+        if end <= start
+            || self
+                .list
+                .iter()
+                .any(|fold| fold.start <= start && end <= fold.end)
         {
             return false;
         }
@@ -162,7 +300,15 @@ impl Folds {
             .retain(|fold| !(start <= fold.start && fold.end <= end));
         let hash = hash_range(text, start, end);
         let at = self.list.partition_point(|fold| fold.start < start);
-        self.list.insert(at, Fold { start, end, hash });
+        self.list.insert(
+            at,
+            Fold {
+                start,
+                end,
+                kind,
+                hash,
+            },
+        );
         self.touch();
         true
     }
@@ -170,7 +316,7 @@ impl Folds {
     /// Folds or unfolds the block under `header`; true when something changed.
     pub fn toggle(&mut self, text: &str, lines: &Lines, found: &[Block], header: usize) -> bool {
         if self.is_folded(lines, header) {
-            let start = lines.start(header + 1);
+            let start = lines.end(header);
             self.list.retain(|fold| fold.start != start);
             self.touch();
             return true;
@@ -182,14 +328,14 @@ impl Folds {
 
     /// Folds every outermost block.
     pub fn fold_all(&mut self, text: &str, lines: &Lines, found: &[Block]) -> bool {
-        let mut covered = 0;
+        let mut covered: Option<usize> = None;
         let mut changed = false;
         for block in found {
-            if block.header < covered {
+            if covered.is_some_and(|last| block.header <= last) {
                 continue;
             }
             if self.fold(text, lines, *block) {
-                covered = block.last + 1;
+                covered = Some(block.last);
                 changed = true;
             }
         }
@@ -207,7 +353,13 @@ impl Folds {
 
     /// Unfolds the fold that hides the real offset `at`; true when there was one.
     pub fn unfold_at(&mut self, at: usize) -> bool {
-        self.unfold_where(|fold| fold.start <= at && at < fold.end)
+        let before = self.list.len();
+        self.list.retain(|fold| !fold.conceals(at));
+        let changed = self.list.len() != before;
+        if changed {
+            self.touch();
+        }
+        changed
     }
 
     /// Unfolds the fold at index `index` of the projection's cuts.
@@ -220,54 +372,100 @@ impl Folds {
         true
     }
 
-    fn unfold_where(&mut self, hides: impl Fn(&Fold) -> bool) -> bool {
-        let before = self.list.len();
-        self.list.retain(|fold| !hides(fold));
-        let changed = self.list.len() != before;
-        if changed {
-            self.touch();
-        }
-        changed
-    }
-
     /// Keeps the folds in place after the real text changed from `start..end` to
     /// `inserted` characters. Folds before the edit stay, folds after it move, and one the
     /// edit touches is dropped, which unfolds it.
     pub fn apply_edit(&mut self, start: usize, end: usize, inserted: usize) {
-        let removed = end - start;
-        self.list.retain_mut(|fold| {
-            if end <= fold.start {
-                fold.start = fold.start - removed + inserted;
-                fold.end = fold.end - removed + inserted;
-                true
-            } else {
-                fold.end <= start
-            }
-        });
+        self.list = self
+            .list
+            .iter()
+            .filter_map(|fold| fold.after_edit(start, end, inserted))
+            .collect();
         self.touch();
     }
 
-    /// Follows any change of the real text, such as formatting, an agent's edit or undo:
-    /// finds the changed part by comparing the texts, then drops folds whose hidden text
-    /// is no longer the same.
-    pub fn follow(&mut self, old: &str, new: &str) {
-        if self.list.is_empty() || old == new {
-            return;
-        }
-        let (start, old_end, new_end) = changed_chars(old, new);
-        self.apply_edit(start, old_end, new_end - start);
-        let lines = Lines::new(new);
+    /// Drops the folds whose text no longer has a fold's shape or is no longer the text
+    /// that was folded, for example when an edit replaced a closing bracket. Call it
+    /// after `apply_edit`.
+    pub fn validate(&mut self, text: &str) {
+        let chars: Vec<char> = text.chars().collect();
         let before = self.list.len();
-        self.list.retain(|fold| {
-            fold.end <= lines.total()
-                && lines.start(lines.line(fold.start)) == fold.start
-                && lines.start(lines.line(fold.end)) == fold.end
-                && hash_range(new, fold.start, fold.end) == fold.hash
-        });
+        self.list.retain(|fold| fold.holds(&chars));
         if self.list.len() != before {
             self.touch();
         }
     }
+
+    /// Follows any change of the real text, such as formatting, an agent's edit, several
+    /// carets typing or undo. The changed part found by comparing the texts can span
+    /// untouched folds, so a fold that does not survive it is looked up again: the one
+    /// place its header line and hidden text occur in the new text.
+    pub fn follow(&mut self, old: &str, new: &str) {
+        if self.list.is_empty() || old == new {
+            return;
+        }
+        let windows = changed_windows(old, new);
+        let chars: Vec<char> = new.chars().collect();
+        let mut kept = Vec::with_capacity(self.list.len());
+        let mut lost = Vec::new();
+        for fold in &self.list {
+            let moved = windows.iter().find_map(|&(start, old_end, new_end)| {
+                fold.after_edit(start, old_end, new_end - start)
+                    .filter(|moved| moved.holds(&chars))
+            });
+            match moved {
+                Some(moved) => kept.push(moved),
+                None => lost.push(*fold),
+            }
+        }
+        if !lost.is_empty() {
+            let lines = Lines::new(old);
+            for fold in lost {
+                if let Some(found) = find_again(old, &lines, new, &chars, fold) {
+                    kept.push(found);
+                }
+            }
+        }
+        kept.sort_by_key(|fold| fold.start);
+        // Relocated folds can land on each other; keep the earlier one.
+        let mut last_end = 0;
+        kept.retain(|fold| {
+            let apart = fold.start >= last_end;
+            if apart {
+                last_end = fold.end;
+            }
+            apart
+        });
+        self.list = kept;
+        self.touch();
+    }
+}
+
+/// Where `fold` is in the new text: its header line and hidden text have to occur exactly
+/// once, and there as the shape a fold needs. When the header line changed, the hidden text
+/// alone has to be unique.
+fn find_again(old: &str, lines: &Lines, new: &str, chars: &[char], fold: Fold) -> Option<Fold> {
+    let line = lines.start(lines.line(fold.start));
+    [line, fold.start]
+        .into_iter()
+        .find_map(|from| find_unique(old, new, chars, fold, from))
+}
+
+/// The fold at the one place the old text from `from` to the fold's end occurs in `new`.
+fn find_unique(old: &str, new: &str, chars: &[char], fold: Fold, from: usize) -> Option<Fold> {
+    let needle: String = old
+        .chars()
+        .skip(from)
+        .take(fold.end.saturating_sub(from))
+        .collect();
+    let mut found = new.match_indices(&needle);
+    let (byte, _) = found.next()?;
+    if found.next().is_some() {
+        return None;
+    }
+    let begin = new[..byte].chars().count();
+    let (start, end) = (begin + fold.start - from, begin + fold.end - from);
+    well_formed(chars, start, end, fold.kind).then_some(Fold { start, end, ..fold })
 }
 
 /// A change of the real text: the characters `start..end` become `text`.
@@ -296,22 +494,28 @@ fn byte_index(text: &str, characters: usize) -> usize {
 pub enum Reconcile {
     Same,
     Edit(Edit),
-    /// The edit would join the folded header with the line after it, which would take the
-    /// hidden lines with it or leave them orphaned: unfold the fold (by its index) and
-    /// drop the edit instead of guessing.
+    /// The edit removes text that starts at a plain fold's collapse point, the line break
+    /// after the hidden lines. It would glue the last hidden line to the next one, so
+    /// unfold the fold (by its index) and drop the edit instead of guessing.
     Unfold(usize),
 }
 
 /// A place in the display text where a fold's hidden text was cut out.
 #[derive(Clone, Debug)]
 struct Cut {
-    /// Display offset of the start of the line after the fold.
+    /// Display offset of the collapse point.
     at: usize,
     hidden: Range<usize>,
-    /// The line that stays visible above the fold.
-    header: usize,
+    kind: Kind,
     /// How many lines the fold hides.
     lines: usize,
+}
+
+impl Cut {
+    fn conceals(&self, real: usize) -> bool {
+        self.hidden.start < real
+            && (real < self.hidden.end || (real == self.hidden.end && self.kind == Kind::Plain))
+    }
 }
 
 /// A fold's marker in the display: where to paint `… N lines`.
@@ -319,7 +523,11 @@ struct Cut {
 pub struct Badge {
     /// Display line of the header.
     pub line: usize,
+    /// Display offset the badge sits at: the end of the header text. For a closed fold the
+    /// layout leaves a gap there, before the closing bracket.
+    pub at: usize,
     pub hidden: usize,
+    pub kind: Kind,
     pub fold: usize,
 }
 
@@ -342,7 +550,7 @@ impl Projection {
         for fold in &folds.list {
             display.extend(chars.by_ref().take(fold.start.saturating_sub(position)));
             let hidden = fold.end - fold.start;
-            let newlines = chars
+            let breaks = chars
                 .by_ref()
                 .take(hidden)
                 .filter(|character| *character == '\n')
@@ -350,21 +558,26 @@ impl Projection {
             cuts.push(Cut {
                 at: fold.start - removed,
                 hidden: fold.start..fold.end,
-                header: lines.line(fold.start.saturating_sub(1)),
-                lines: newlines,
+                kind: fold.kind,
+                lines: match fold.kind {
+                    Kind::Closed => breaks.saturating_sub(1),
+                    Kind::Plain => breaks,
+                },
             });
             removed += hidden;
             position = fold.end;
         }
         display.extend(chars);
+        // A line is hidden when it starts inside a fold: after the header's line break,
+        // up to and including the start of the closing bracket's text.
         let mut visible = Vec::with_capacity(lines.count());
         let mut next = 0;
         for line in 0..lines.count() {
             let start = lines.start(line);
-            while cuts.get(next).is_some_and(|cut| cut.hidden.end <= start) {
+            while cuts.get(next).is_some_and(|cut| cut.hidden.end < start) {
                 next += 1;
             }
-            if cuts.get(next).is_none_or(|cut| cut.hidden.start > start) {
+            if cuts.get(next).is_none_or(|cut| cut.hidden.start >= start) {
                 visible.push(line);
             }
         }
@@ -384,14 +597,14 @@ impl Projection {
         !self.cuts.is_empty()
     }
 
-    /// The display offset of a real one; a hidden offset lands on its fold's collapse point.
+    /// The display offset of a real one; offsets inside a fold land on its collapse point.
     pub fn to_display(&self, real: usize) -> usize {
         let mut removed = 0;
         for cut in &self.cuts {
             if real < cut.hidden.start {
                 break;
             }
-            if real < cut.hidden.end {
+            if real <= cut.hidden.end {
                 return cut.at;
             }
             removed += cut.hidden.len();
@@ -399,20 +612,34 @@ impl Projection {
         real - removed
     }
 
-    /// The real offset of a display one; a fold's collapse point lands after its hidden text.
+    /// The real offset of a display one, for a caret or an insertion: the collapse point
+    /// is the start of its fold, right after the header.
     pub fn to_real(&self, display: usize) -> usize {
-        let hidden: usize = self
-            .cuts
+        display + self.hidden_before(|at| at < display)
+    }
+
+    fn hidden_before(&self, before: impl Fn(usize) -> bool) -> usize {
+        self.cuts
             .iter()
-            .take_while(|cut| cut.at <= display)
+            .take_while(|cut| before(cut.at))
             .map(|cut| cut.hidden.len())
-            .sum();
-        display + hidden
+            .sum()
+    }
+
+    /// The real characters of a removed display range. It takes the hidden text only
+    /// when it spans the collapse point: a range that starts there begins after the hidden
+    /// text, one that ends there stops before it.
+    pub fn range_to_real(&self, start: usize, end: usize) -> Range<usize> {
+        if start == end {
+            let at = self.to_real(start);
+            return at..at;
+        }
+        start + self.hidden_before(|at| at <= start)..self.to_real(end)
     }
 
     /// The index of the fold that hides the real offset, if any.
     pub fn hidden_at(&self, real: usize) -> Option<usize> {
-        self.cuts.iter().position(|cut| cut.hidden.contains(&real))
+        self.cuts.iter().position(|cut| cut.conceals(real))
     }
 
     pub fn line_count(&self) -> usize {
@@ -440,14 +667,21 @@ impl Projection {
         &self.visible
     }
 
-    /// The folds to mark, by header line.
+    /// The hidden character ranges of the real text, in order.
+    pub fn hidden_ranges(&self) -> impl Iterator<Item = (Range<usize>, Kind)> + '_ {
+        self.cuts.iter().map(|cut| (cut.hidden.clone(), cut.kind))
+    }
+
+    /// The folds to mark, in order.
     pub fn badges(&self) -> Vec<Badge> {
         self.cuts
             .iter()
             .enumerate()
             .map(|(fold, cut)| Badge {
-                line: self.display_line(cut.header),
+                line: display_line_of(&self.display, cut.at),
+                at: cut.at,
                 hidden: cut.lines,
+                kind: cut.kind,
                 fold,
             })
             .collect()
@@ -460,18 +694,28 @@ impl Projection {
             return Reconcile::Same;
         }
         let (start, old_end, new_end) = changed_chars(&self.display, after);
-        // One character changed, and it is the line break after a fold's header.
-        if old_end == start + 1 {
-            if let Some(fold) = self.cuts.iter().position(|cut| cut.at == old_end) {
+        // Removing the line break that follows a plain fold's hidden lines.
+        if old_end > start {
+            if let Some(fold) = self
+                .cuts
+                .iter()
+                .position(|cut| cut.kind == Kind::Plain && cut.at == start)
+            {
                 return Reconcile::Unfold(fold);
             }
         }
+        let real = self.range_to_real(start, old_end);
         Reconcile::Edit(Edit {
-            start: self.to_real(start),
-            end: self.to_real(old_end),
+            start: real.start,
+            end: real.end,
             text: after.chars().skip(start).take(new_end - start).collect(),
         })
     }
+}
+
+/// The line of the display text that holds the character offset.
+fn display_line_of(display: &str, at: usize) -> usize {
+    display.chars().take(at).filter(|c| *c == '\n').count()
 }
 
 #[cfg(test)]
@@ -494,6 +738,10 @@ fn two() {
 }
 ";
 
+    const BRANCHES: &str = "if x {\n    a();\n} else {\n    b();\n}\nafter();\n";
+
+    const PYTHON: &str = "def f():\n\tx = 1\n\n\tif x:\n\t\treturn x\n";
+
     fn folded(text: &str, headers: &[usize]) -> Folds {
         let lines = Lines::new(text);
         let found = blocks(text);
@@ -504,81 +752,157 @@ fn two() {
         folds
     }
 
+    fn block(header: usize, last: usize, closer: Option<usize>) -> Block {
+        Block {
+            header,
+            last,
+            closer,
+        }
+    }
+
     #[test]
-    fn blocks_follow_the_indentation_and_leave_closers_and_blank_lines() {
-        let found = blocks(SAMPLE);
+    fn blocks_follow_the_indentation_and_know_their_closers() {
         assert_eq!(
-            found,
+            blocks(SAMPLE),
             [
-                Block { header: 2, last: 7 },
-                Block { header: 5, last: 6 },
-                Block {
-                    header: 10,
-                    last: 11
-                },
+                block(2, 7, Some(8)),
+                block(5, 6, Some(7)),
+                block(10, 11, Some(12)),
             ]
+        );
+        assert_eq!(
+            blocks(BRANCHES),
+            [block(0, 1, Some(2)), block(2, 3, Some(4))]
         );
     }
 
     #[test]
-    fn blocks_of_python_with_tabs_and_a_block_at_the_end() {
-        let text = "def f():\n\tx = 1\n\n\tif x:\n\t\treturn x\n";
+    fn blocks_without_a_matching_closer_stay_plain() {
         assert_eq!(
-            blocks(text),
-            [Block { header: 0, last: 4 }, Block { header: 3, last: 4 }]
+            blocks(PYTHON),
+            [block(0, 4, None), block(3, 4, None)],
+            "indentation only"
         );
+        // A comment after the bracket, or a different bracket, is no opener.
+        assert_eq!(blocks("fn a() { // note\n    b();\n}\n")[0].closer, None);
+        assert_eq!(blocks("a(\n    b,\n}\n")[0].closer, None);
+        assert_eq!(blocks("a(\n    b,\n)\n")[0].closer, Some(2));
         assert_eq!(blocks("a\nb\nc\n"), []);
         assert_eq!(blocks(""), []);
     }
 
     #[test]
-    fn display_cuts_whole_lines_and_maps_offsets_both_ways() {
+    fn a_closed_fold_puts_the_closer_on_the_header_line() {
         let folds = folded(SAMPLE, &[2]);
         let view = Projection::new(SAMPLE, &folds);
         assert_eq!(
             view.text(),
-            "use std::fmt;\n\nfn one() {\n}\n\nfn two() {\n    let b = 2;\n}\n"
+            "use std::fmt;\n\nfn one() {}\n\nfn two() {\n    let b = 2;\n}\n"
         );
-        assert_eq!(view.line_count(), 9);
-        assert_eq!(view.real_line(3), 8);
-        assert_eq!(view.display_line(8), 3);
+        assert_eq!(view.line_count(), 8);
+        assert_eq!(view.real_line(3), 9);
+        assert_eq!(
+            view.display_line(8),
+            2,
+            "the closer shares the header's line"
+        );
         assert_eq!(view.display_line(5), 2, "a hidden line gives its header");
         assert_eq!(
             view.badges(),
             [Badge {
                 line: 2,
+                at: 25,
                 hidden: 5,
+                kind: Kind::Closed,
                 fold: 0
             }]
         );
+    }
+
+    #[test]
+    fn a_plain_fold_leaves_the_next_line_below_the_header() {
+        let folds = folded(PYTHON, &[0]);
+        let view = Projection::new(PYTHON, &folds);
+        assert_eq!(view.text(), "def f():\n");
+        assert_eq!(view.badges()[0].kind, Kind::Plain);
+        assert_eq!(view.badges()[0].hidden, 4);
+        let folds = folded(PYTHON, &[3]);
+        assert_eq!(
+            Projection::new(PYTHON, &folds).text(),
+            "def f():\n\tx = 1\n\n\tif x:\n"
+        );
+        let text = "def f():\n    pass";
+        let folds = folded(text, &[0]);
+        assert_eq!(
+            Projection::new(text, &folds).text(),
+            "def f():",
+            "a body that ends the file without a line break folds too"
+        );
+    }
+
+    #[test]
+    fn offsets_inside_a_fold_land_on_the_collapse_point_and_come_back_to_its_start() {
+        let folds = folded(SAMPLE, &[2]);
+        let view = Projection::new(SAMPLE, &folds);
         let lines = Lines::new(SAMPLE);
-        let (hidden_start, hidden_end) = (lines.start(3), lines.start(8));
+        let (start, end) = (lines.end(2), lines.start(8));
+        let point = view.to_display(start);
+        assert_eq!(point, 25);
+        for inside in [start, start + 5, end - 1, end] {
+            assert_eq!(view.to_display(inside), point, "{inside}");
+        }
+        assert_eq!(view.to_real(point), start);
         assert_eq!(
-            view.to_display(hidden_start - 1),
-            view.to_display(hidden_start) - 1
+            view.hidden_at(start),
+            None,
+            "right after the header is visible"
         );
-        assert_eq!(
-            view.to_display(hidden_start + 5),
-            view.to_display(hidden_start)
-        );
-        assert_eq!(view.to_real(view.to_display(hidden_end)), hidden_end);
-        assert_eq!(view.hidden_at(hidden_start), Some(0));
-        assert_eq!(view.hidden_at(hidden_end), None);
-        for real in (0..hidden_start).chain(hidden_end..SAMPLE.chars().count()) {
-            assert_eq!(view.to_real(view.to_display(real)), real);
+        assert_eq!(view.hidden_at(start + 1), Some(0));
+        assert_eq!(view.hidden_at(end), None, "before the closer is visible");
+        assert_eq!(view.to_display(end + 1), point + 1);
+        for real in (0..=start).chain(end + 1..SAMPLE.chars().count()) {
+            assert_eq!(view.to_real(view.to_display(real)), real, "{real}");
         }
     }
 
     #[test]
-    fn folding_refuses_what_would_invent_a_line() {
-        let text = "fn a() {\n    b();";
-        let mut folds = Folds::default();
-        assert!(!folds.toggle(text, &Lines::new(text), &blocks(text), 0));
-        let nested = folded(SAMPLE, &[2]);
-        let mut again = nested;
+    fn the_end_of_a_plain_fold_is_hidden_and_the_next_line_is_not() {
+        let folds = folded(PYTHON, &[0]);
+        let view = Projection::new(PYTHON, &folds);
+        let lines = Lines::new(PYTHON);
+        assert_eq!(view.hidden_at(lines.end(4)), Some(0));
+        assert_eq!(view.hidden_at(lines.end(0)), None);
+        assert_eq!(view.to_display(lines.end(4)), 8);
+    }
+
+    #[test]
+    fn typing_next_to_the_collapse_point_never_takes_the_hidden_text() {
+        let folds = folded(SAMPLE, &[2]);
+        let view = Projection::new(SAMPLE, &folds);
         let lines = Lines::new(SAMPLE);
-        assert!(!again.fold(SAMPLE, &lines, Block { header: 5, last: 6 }));
+        let (start, end) = (lines.end(2), lines.start(8));
+        let point = view.to_display(start);
+        let real = |a, b| {
+            let range = view.range_to_real(a, b);
+            (range.start, range.end)
+        };
+        assert_eq!(real(point, point), (start, start), "an insertion");
+        assert_eq!(real(point - 1, point), (start - 1, start), "the opener");
+        assert_eq!(real(point, point + 1), (end, end + 1), "the closer");
+        assert_eq!(
+            real(point - 1, point + 1),
+            (start - 1, end + 1),
+            "across the point"
+        );
+    }
+
+    #[test]
+    fn folding_refuses_what_has_no_body_or_is_already_hidden() {
+        let mut again = folded(SAMPLE, &[2]);
+        let lines = Lines::new(SAMPLE);
+        assert!(!again.fold(SAMPLE, &lines, block(5, 6, Some(7))));
         assert!(!again.toggle(SAMPLE, &lines, &blocks(SAMPLE), 99));
+        assert!(!again.fold(SAMPLE, &lines, block(0, 0, None)));
     }
 
     #[test]
@@ -604,6 +928,25 @@ fn two() {
     }
 
     #[test]
+    fn two_folds_can_share_one_display_line() {
+        let folds = folded(BRANCHES, &[0, 2]);
+        let view = Projection::new(BRANCHES, &folds);
+        assert_eq!(view.text(), "if x {} else {}\nafter();\n");
+        let badges = view.badges();
+        assert_eq!((badges[0].line, badges[0].at), (0, 6));
+        assert_eq!((badges[1].line, badges[1].at), (0, 14));
+        assert_eq!(view.line_count(), 3);
+        assert_eq!(view.real_line(1), 5);
+        // Unfolding one leaves the other in place.
+        let mut folds = folds;
+        assert!(folds.unfold_index(0));
+        assert_eq!(
+            Projection::new(BRANCHES, &folds).text(),
+            "if x {\n    a();\n} else {}\nafter();\n"
+        );
+    }
+
+    #[test]
     fn folds_follow_edits_around_them_and_drop_when_touched() {
         let mut text = SAMPLE.to_owned();
         let mut folds = folded(&text, &[2, 10]);
@@ -620,11 +963,58 @@ fn two() {
         text.insert_str(inside, "mut ");
         folds.follow(&before, &text);
         assert_eq!(folds.list.len(), 1);
-        // A change that moves a fold's text without a usable edit drops it too.
+        // A change that replaces everything drops the rest.
         let mut moved = text.clone();
         moved.replace_range(.., "x\n");
         folds.follow(&text, &moved);
         assert!(folds.is_empty());
+    }
+
+    #[test]
+    fn edits_on_both_sides_of_a_fold_keep_it() {
+        let mut text = SAMPLE.to_owned();
+        let mut folds = folded(&text, &[2]);
+        let before = text.clone();
+        // Two carets: one above the fold, one below it.
+        text = text.replacen("use std", "pub use std", 1);
+        text = text.replacen("let b = 2", "let b = 3", 1);
+        folds.follow(&before, &text);
+        assert_eq!(folds.list.len(), 1, "the hidden text did not change");
+        let view = Projection::new(&text, &folds);
+        assert!(view.text().contains("fn one() {}"), "{}", view.text());
+        // An edit of the hidden text in the same change drops it.
+        let before = text.clone();
+        text = text
+            .replacen("pub use", "use", 1)
+            .replacen("let a = 1", "let a = 9", 1);
+        folds.follow(&before, &text);
+        assert!(folds.is_empty());
+    }
+
+    #[test]
+    fn a_fold_that_occurs_twice_is_not_guessed() {
+        let twin = "fn a() {\n    x();\n}\nfn a() {\n    x();\n}\n";
+        // One edit above both copies is exact: the fold stays on the first copy.
+        let mut folds = folded(twin, &[0]);
+        let above = format!("z();\n{twin}");
+        folds.follow(twin, &above);
+        assert!(folds.is_folded(&Lines::new(&above), 1));
+        // Two edits far apart span both copies, which cannot be told apart afterwards.
+        let mut folds = folded(twin, &[0]);
+        folds.follow(twin, &format!("z();\n{twin}y();\n"));
+        assert!(folds.is_empty());
+    }
+
+    #[test]
+    fn a_line_break_typed_at_the_end_of_the_header_keeps_the_fold() {
+        let mut folds = folded(SAMPLE, &[2]);
+        let at = SAMPLE.find("fn one() {").expect("header") + "fn one() {".len();
+        let mut text = SAMPLE.to_owned();
+        text.insert(at, '\n');
+        folds.follow(SAMPLE, &text);
+        assert_eq!(folds.list.len(), 1);
+        let view = Projection::new(&text, &folds);
+        assert!(view.text().contains("fn one() {\n}\n"), "{}", view.text());
     }
 
     #[test]
@@ -642,41 +1032,47 @@ fn two() {
     }
 
     #[test]
-    fn typing_below_a_fold_stays_below_it_and_enter_at_the_header_does_too() {
+    fn typing_after_the_header_goes_after_it_and_before_the_hidden_lines() {
         let folds = folded(SAMPLE, &[2]);
         let view = Projection::new(SAMPLE, &folds);
-        let closer = view.text().find("}\n\nfn two").expect("the closer");
-        let after = format!("{}x{}", &view.text()[..closer], &view.text()[closer..]);
-        let Reconcile::Edit(edit) = view.reconcile(&after) else {
-            panic!("an edit");
-        };
-        let mut real = SAMPLE.to_owned();
-        edit.apply(&mut real);
-        assert!(real.contains("    }\nx}\n\nfn two"), "{real}");
-        let header_end = view.text().find("{\n}").expect("the header") + 1;
+        let header = view.text().find("{}").expect("the header") + 1;
         let after = format!(
-            "{}\n{}",
-            &view.text()[..header_end],
-            &view.text()[header_end..]
+            "{} // note{}",
+            &view.text()[..header],
+            &view.text()[header..]
         );
         let Reconcile::Edit(edit) = view.reconcile(&after) else {
             panic!("an edit");
         };
         let mut real = SAMPLE.to_owned();
         edit.apply(&mut real);
+        assert!(real.contains("fn one() { // note\n    let a"), "{real}");
         let mut next = folds;
         next.apply_edit(edit.start, edit.end, edit.text.chars().count());
         assert_eq!(Projection::new(&real, &next).text(), after);
     }
 
     #[test]
-    fn joining_a_header_with_the_line_below_unfolds_instead() {
+    fn removing_the_opener_or_closer_of_a_closed_fold_keeps_the_hidden_lines() {
         let folds = folded(SAMPLE, &[2]);
         let view = Projection::new(SAMPLE, &folds);
-        let joined = view.text().replacen("{\n}", "{}", 1);
-        assert_eq!(view.reconcile(&joined), Reconcile::Unfold(0));
-        // A larger selection that spans the fold takes the hidden lines with it.
-        let wide = view.text().replacen("one() {\n}", "one()", 1);
+        for removed in ["{}", "{}"] {
+            let after = view.text().replacen(removed, &removed[..1], 1);
+            let Reconcile::Edit(edit) = view.reconcile(&after) else {
+                panic!("an edit");
+            };
+            let mut real = SAMPLE.to_owned();
+            edit.apply(&mut real);
+            assert!(real.contains("println"), "{real}");
+            assert_eq!(real.matches('}').count(), SAMPLE.matches('}').count() - 1);
+        }
+    }
+
+    #[test]
+    fn a_range_across_the_collapse_point_takes_the_hidden_lines_with_it() {
+        let folds = folded(SAMPLE, &[2]);
+        let view = Projection::new(SAMPLE, &folds);
+        let wide = view.text().replacen("one() {}", "one()", 1);
         let Reconcile::Edit(edit) = view.reconcile(&wide) else {
             panic!("a wide delete");
         };
@@ -686,53 +1082,185 @@ fn two() {
         assert!(real.contains("fn one()\n\nfn two"), "{real}");
     }
 
-    /// Random display edits with random folds: the edited display text always comes back
-    /// from the real text and the folds that follow it.
+    #[test]
+    fn removing_the_line_break_after_a_plain_fold_unfolds_instead() {
+        let folds = folded(PYTHON, &[3]);
+        let view = Projection::new(PYTHON, &folds);
+        assert_eq!(view.text(), "def f():\n\tx = 1\n\n\tif x:\n");
+        let joined = view.text().replace("if x:\n", "if x:");
+        assert_eq!(view.reconcile(&joined), Reconcile::Unfold(0));
+        // Typing at the end of the header goes to the end of the header.
+        let commented = view.text().replace("if x:", "if x:  # why");
+        let Reconcile::Edit(edit) = view.reconcile(&commented) else {
+            panic!("an edit");
+        };
+        let mut real = PYTHON.to_owned();
+        edit.apply(&mut real);
+        assert_eq!(real, PYTHON.replace("if x:", "if x:  # why"));
+    }
+
+    fn random_edit(seed: &mut u64, text: &str, inserts: &[&str]) -> String {
+        let mut next = |bound: usize| {
+            *seed = seed
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1_442_695_040_888_963_407);
+            usize::try_from(*seed >> 33).expect("fits") % bound.max(1)
+        };
+        let mut chars: Vec<char> = text.chars().collect();
+        let at = next(chars.len() + 1);
+        let end = (at + next(8)).min(chars.len());
+        let insert: Vec<char> = inserts[next(inserts.len())].chars().collect();
+        chars.splice(at..end, insert);
+        chars.into_iter().collect()
+    }
+
+    /// Random display edits with random folds of both kinds: the edited display text
+    /// always comes back from the real text and the folds that follow it.
     #[test]
     fn reconciled_edits_reproduce_the_display_text() {
         let mut seed: u64 = 99;
-        let mut next = move |bound: usize| {
-            seed = seed
-                .wrapping_mul(6_364_136_223_846_793_005)
-                .wrapping_add(1_442_695_040_888_963_407);
-            usize::try_from(seed >> 33).expect("fits") % bound.max(1)
-        };
-        let inserts = ["x", "\n", "}", " ", "ab\ncd", ""];
-        let mut checked = 0;
-        for round in 0..400 {
-            let lines = Lines::new(SAMPLE);
-            let found = blocks(SAMPLE);
+        let inserts = ["x", "\n", "}", " ", "ab\ncd", "", "{"];
+        let text = format!("{SAMPLE}\n{BRANCHES}\n{PYTHON}");
+        let found = blocks(&text);
+        let lines = Lines::new(&text);
+        let (mut applied, mut unfolded) = (0, 0);
+        for round in 0..1500 {
             let mut folds = Folds::default();
-            for _ in 0..=next(3) {
-                folds.toggle(SAMPLE, &lines, &found, found[next(found.len())].header);
+            let mut pick = round;
+            for _ in 0..3 {
+                pick = pick * 7 + 3;
+                folds.toggle(&text, &lines, &found, found[pick % found.len()].header);
             }
-            let view = Projection::new(SAMPLE, &folds);
-            let mut after: Vec<char> = view.text().chars().collect();
-            let at = next(after.len() + 1);
-            let end = (at + next(8)).min(after.len());
-            let insert: Vec<char> = inserts[next(inserts.len())].chars().collect();
-            after.splice(at..end, insert);
-            let after: String = after.into_iter().collect();
+            let view = Projection::new(&text, &folds);
+            let after = random_edit(&mut seed, view.text(), &inserts);
             match view.reconcile(&after) {
                 Reconcile::Same => assert_eq!(after, view.text()),
-                Reconcile::Unfold(fold) => assert!(fold < folds.list.len()),
+                Reconcile::Unfold(fold) => {
+                    assert!(fold < folds.list.len());
+                    unfolded += 1;
+                }
                 Reconcile::Edit(edit) => {
-                    let mut real = SAMPLE.to_owned();
+                    let mut real = text.clone();
                     edit.apply(&mut real);
-                    let mut next_folds = folds.clone();
-                    next_folds.apply_edit(edit.start, edit.end, edit.text.chars().count());
+                    let mut moved = folds.clone();
+                    moved.apply_edit(edit.start, edit.end, edit.text.chars().count());
                     assert_eq!(
-                        Projection::new(&real, &next_folds).text(),
+                        Projection::new(&real, &moved).text(),
                         after,
                         "round {round}: {edit:?}"
                     );
+                    moved.validate(&real);
                     let mut followed = folds.clone();
-                    followed.follow(SAMPLE, &real);
-                    assert_eq!(followed.list, next_folds.list, "round {round}");
-                    checked += 1;
+                    followed.follow(&text, &real);
+                    for fold in &moved.list {
+                        assert!(
+                            followed.list.contains(fold),
+                            "round {round}: {fold:?}\nedit {edit:?}\nfolds {:?}\nreal {real:?}",
+                            folds.list
+                        );
+                    }
+                    applied += 1;
                 }
             }
         }
-        assert!(checked > 100, "only {checked} edits were checked");
+        assert!(applied > 700, "{applied} edits, {unfolded} unfolds");
+    }
+
+    /// Several edits in one change, anywhere in the text: every fold whose header line
+    /// and hidden text occur exactly once afterwards is kept, wherever its text went.
+    #[test]
+    fn follow_keeps_every_fold_that_the_edits_leave_alone() {
+        let mut seed: u64 = 7;
+        let inserts = ["x", "\n", "// c\n", "y();"];
+        let text = format!("{SAMPLE}\n{BRANCHES}\n{PYTHON}\nlast();\n");
+        let found = blocks(&text);
+        let lines = Lines::new(&text);
+        let mut checked = 0;
+        for round in 0..600 {
+            let mut folds = Folds::default();
+            for header in [2, 10, 14, 16] {
+                folds.toggle(&text, &lines, &found, header);
+            }
+            let mut new = text.clone();
+            for _ in 0..=round % 3 {
+                new = random_edit(&mut seed, &new, &inserts);
+            }
+            let mut followed = folds.clone();
+            followed.follow(&text, &new);
+            let chars: Vec<char> = new.chars().collect();
+            for fold in &followed.list {
+                assert!(
+                    well_formed(&chars, fold.start, fold.end, fold.kind),
+                    "round {round}: {fold:?}"
+                );
+                assert_eq!(
+                    hash_chars(chars[fold.start..fold.end].iter().copied()),
+                    fold.hash,
+                    "round {round}"
+                );
+            }
+            for fold in &folds.list {
+                let start = lines.start(lines.line(fold.start));
+                let needle: String = text.chars().skip(start).take(fold.end - start).collect();
+                let at = new.find(&needle);
+                if new.matches(&needle).count() != 1 {
+                    continue;
+                }
+                let begin = new[..at.expect("one match")].chars().count();
+                let (s, e) = (begin + fold.start - start, begin + fold.end - start);
+                if !well_formed(&chars, s, e, fold.kind) {
+                    continue;
+                }
+                assert!(
+                    followed
+                        .list
+                        .iter()
+                        .any(|kept| kept.hash == fold.hash && kept.start == s),
+                    "round {round}: lost {needle:?}"
+                );
+                checked += 1;
+            }
+        }
+        assert!(checked > 500, "only {checked} folds were checked");
+    }
+}
+
+#[cfg(test)]
+mod layout {
+    use egui::text::{CCursor, LayoutJob};
+    use egui::{Context, FontId, RawInput, TextFormat};
+
+    /// The in-line badge is a gap before the closing bracket: a section laid out with
+    /// leading space moves right without any change to the text or to the indices.
+    #[test]
+    fn leading_space_gaps_a_row_without_changing_its_text() {
+        let ctx = Context::default();
+        let _ = ctx.run(RawInput::default(), |ctx| {
+            let format = TextFormat {
+                font_id: FontId::monospace(14.0),
+                ..TextFormat::default()
+            };
+            let layout = |gap: f32| {
+                let mut job = LayoutJob::default();
+                job.append("fn a() {", 0.0, format.clone());
+                job.append("}", gap, format.clone());
+                ctx.fonts(|fonts| fonts.layout_job(job))
+            };
+            let (plain, gapped) = (layout(0.0), layout(40.0));
+            assert_eq!((plain.rows.len(), gapped.rows.len()), (1, 1));
+            assert_eq!(gapped.job.text, plain.job.text);
+            let x = |galley: &egui::Galley, index: usize| {
+                galley.pos_from_ccursor(CCursor::new(index)).min.x
+            };
+            assert!(
+                (x(&gapped, 7) - x(&plain, 7)).abs() < 0.01,
+                "before the opener"
+            );
+            // The collapse point (index 8) is drawn after the gap, next to the bracket.
+            assert!((x(&gapped, 8) - x(&plain, 8) - 40.0).abs() < 0.01);
+            // A click inside the gap lands on the collapse point.
+            let click = gapped.cursor_from_pos(egui::vec2(x(&plain, 8) + 20.0, 5.0));
+            assert_eq!(click.ccursor.index, 8);
+        });
     }
 }

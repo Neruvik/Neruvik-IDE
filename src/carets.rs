@@ -69,11 +69,6 @@ impl Lines {
         self.starts.len()
     }
 
-    /// Characters in the text.
-    pub fn total(&self) -> usize {
-        self.len
-    }
-
     pub fn line(&self, index: usize) -> usize {
         self.starts.partition_point(|start| *start <= index) - 1
     }
