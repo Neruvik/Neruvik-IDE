@@ -1139,4 +1139,56 @@ mod tests {
         assert_eq!(hits.len(), LIMIT + 1);
         Ok(())
     }
+
+    #[test]
+    fn masks_with_many_stars_finish_quickly() {
+        let (done, finished) = mpsc::channel();
+        std::thread::spawn(move || {
+            let name = format!("{}.txt", "a".repeat(64));
+            let found = matches_mask(&masks("*a*a*a*a*a*a*a*a*a*a*a*a*b"), Path::new(&name));
+            let _ = done.send(found);
+        });
+        let found = finished.recv_timeout(Duration::from_secs(2));
+        assert_eq!(found, Ok(false), "the mask took longer than 2 s");
+    }
+
+    fn open_indexed(root: &Path, ctx: &Context) -> App {
+        let mut editor = App::new(ctx, None);
+        editor.recent_path = None;
+        editor.open_project(root, ctx);
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while editor
+            .workspace
+            .as_ref()
+            .is_some_and(|workspace| workspace.indexing.is_some())
+        {
+            assert!(Instant::now() < deadline);
+            editor.poll(ctx);
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        editor
+    }
+
+    #[test]
+    fn replace_reports_files_that_are_not_utf8() -> io::Result<()> {
+        let temp = tempfile::tempdir()?;
+        let root = temp.path();
+        fs::write(root.join("a.php"), "old\n")?;
+        // "old" and "ą" in Windows-1250.
+        let latin = b"old \xb9\n";
+        fs::write(root.join("latin.php"), latin)?;
+        let ctx = Context::default();
+        let mut editor = open_indexed(root, &ctx);
+        editor.search.query = "old".into();
+        editor.search.replace = Some("new".into());
+        editor.replace_in_project(&ctx);
+        assert_eq!(fs::read_to_string(root.join("a.php"))?, "new\n");
+        assert_eq!(fs::read(root.join("latin.php"))?, latin);
+        assert!(
+            editor.status.contains("latin.php"),
+            "the skipped file is not reported: {}",
+            editor.status
+        );
+        Ok(())
+    }
 }
