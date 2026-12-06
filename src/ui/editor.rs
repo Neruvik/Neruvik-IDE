@@ -14,13 +14,8 @@ impl App {
     pub(crate) fn selected_text(&self, ctx: &Context) -> Option<String> {
         let tab = self.active.and_then(|index| self.tabs.get(index))?;
         let id = editor_id(self.workspace.as_ref().map(Workspace::root), &tab.relative);
-        let range = crate::text_edit::TextEditState::load(ctx, id)?
-            .cursor
-            .char_range()?;
-        let (a, b) = (
-            range.primary.index.min(range.secondary.index),
-            range.primary.index.max(range.secondary.index),
-        );
+        let (anchor, head) = editor_selection(ctx, id)?;
+        let (a, b) = (anchor.min(head), anchor.max(head));
         (a != b).then(|| tab.text.chars().skip(a).take(b - a).collect())
     }
 
@@ -310,7 +305,7 @@ impl App {
             return false;
         };
         let end = jump_end.filter(|end| *end > jump).unwrap_or(jump);
-        select_range(ctx, id, jump, end);
+        set_editor_selection(ctx, id, jump, end);
         self.tabs[index].cursor = end;
         true
     }
@@ -355,14 +350,8 @@ impl App {
         if !ctx.memory(|memory| memory.has_focus(id)) {
             return CaretFrame::default();
         }
-        let mut state = crate::text_edit::TextEditState::load(ctx, id).unwrap_or_default();
         if !carets.is_multi() {
-            let (anchor, head) = state
-                .cursor
-                .char_range()
-                .map_or((tab.cursor, tab.cursor), |range| {
-                    (range.secondary.index, range.primary.index)
-                });
+            let (anchor, head) = editor_selection(ctx, id).unwrap_or((tab.cursor, tab.cursor));
             carets.sync(anchor, head);
         }
         tab.undo.feed(now, &Snapshot::new(&tab.text, carets.list()));
@@ -380,11 +369,7 @@ impl App {
             ctx.copy_text(copied);
         }
         if let Some(primary) = carets.primary().filter(|_| outcome.moved) {
-            state.cursor.set_char_range(Some(CCursorRange::two(
-                CCursor::new(primary.anchor),
-                CCursor::new(primary.head),
-            )));
-            state.store(ctx, id);
+            set_editor_selection(ctx, id, primary.anchor, primary.head);
             tab.cursor = primary.head;
         }
         CaretFrame {
@@ -398,11 +383,7 @@ impl App {
         if !ctx.memory(|memory| memory.has_focus(id)) {
             return false;
         }
-        let mut state = crate::text_edit::TextEditState::load(ctx, id).unwrap_or_default();
-        let single = state
-            .cursor
-            .char_range()
-            .is_none_or(|range| range.primary == range.secondary);
+        let single = editor_selection(ctx, id).is_none_or(|(anchor, head)| anchor == head);
         if !single || !ctx.input_mut(|input| input.consume_key(egui::Modifiers::NONE, Key::Tab)) {
             return false;
         }
@@ -420,10 +401,7 @@ impl App {
             .map_or(tab.text.len(), |(byte, _)| byte);
         tab.text.insert_str(byte, &insert);
         tab.cursor += insert.chars().count();
-        state
-            .cursor
-            .set_char_range(Some(CCursorRange::one(CCursor::new(tab.cursor))));
-        state.store(ctx, id);
+        set_editor_selection(ctx, id, tab.cursor, tab.cursor);
         true
     }
 
@@ -1175,12 +1153,20 @@ fn line_count(text: &str) -> usize {
     text.bytes().filter(|b| *b == b'\n').count() + 1
 }
 
-/// Select characters `start..end` in the editor with this id.
-fn select_range(ctx: &Context, id: egui::Id, start: usize, end: usize) {
+/// The selection of the editor with this id as `(anchor, head)` in characters of the text.
+pub(crate) fn editor_selection(ctx: &Context, id: egui::Id) -> Option<(usize, usize)> {
+    let range = crate::text_edit::TextEditState::load(ctx, id)?
+        .cursor
+        .char_range()?;
+    Some((range.secondary.index, range.primary.index))
+}
+
+/// Select characters from `anchor` to `head` in the editor with this id.
+pub(crate) fn set_editor_selection(ctx: &Context, id: egui::Id, anchor: usize, head: usize) {
     let mut state = crate::text_edit::TextEditState::load(ctx, id).unwrap_or_default();
     state.cursor.set_char_range(Some(CCursorRange::two(
-        CCursor::new(start),
-        CCursor::new(end),
+        CCursor::new(anchor),
+        CCursor::new(head),
     )));
     state.store(ctx, id);
 }

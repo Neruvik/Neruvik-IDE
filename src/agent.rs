@@ -1355,15 +1355,13 @@ impl App {
         };
         let tab = &self.tabs[index];
         let id = ui::editor::editor_id(Some(workspace.root()), &tab.relative);
-        let range = crate::text_edit::TextEditState::load(ctx, id)
-            .and_then(|state| state.cursor.char_range())
-            .filter(|range| range.primary.index != range.secondary.index)
-            .map(|range| range.sorted());
+        let range = ui::editor::editor_selection(ctx, id)
+            .filter(|(anchor, head)| anchor != head)
+            .map(|(anchor, head)| (anchor.min(head), anchor.max(head)));
         let (code, first, selected) = match range {
-            Some([start, end]) => {
-                let code =
-                    &tab.text[byte_at(&tab.text, start.index)..byte_at(&tab.text, end.index)];
-                let first = language::position(&tab.text, start.index).line + 1;
+            Some((start, end)) => {
+                let code = &tab.text[byte_at(&tab.text, start)..byte_at(&tab.text, end)];
+                let first = language::position(&tab.text, start).line + 1;
                 (code, first, true)
             }
             None => (tab.text.as_str(), 1, false),
