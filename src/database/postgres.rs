@@ -1,0 +1,329 @@
+//! PostgreSQL over the simple query protocol: values arrive as text, the way `psql`
+//! prints them, so every column type shows without a conversion of its own.
+
+use super::driver::{self, Canceller, Connection, Pager};
+use super::{Source, Tls};
+use futures_util::StreamExt;
+use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
+use rustls::crypto::{verify_tls12_signature, verify_tls13_signature, CryptoProvider};
+use rustls::pki_types::{CertificateDer, ServerName, UnixTime};
+use rustls::{ClientConfig, DigitallySignedStruct, RootCertStore, SignatureScheme};
+use std::sync::Arc;
+use tokio::runtime::Runtime;
+use tokio_postgres::config::SslMode;
+use tokio_postgres::{Client, SimpleQueryMessage};
+use tokio_postgres_rustls::MakeRustlsConnect;
+
+pub struct Postgres {
+    runtime: Runtime,
+    client: Client,
+    tls: MakeRustlsConnect,
+}
+
+/// Accepts any server certificate, as `psql` does with `sslmode` `prefer` and `require`:
+/// the connection is encrypted, but the server is not authenticated.
+#[derive(Debug)]
+struct AnyCertificate(Arc<CryptoProvider>);
+
+impl ServerCertVerifier for AnyCertificate {
+    fn verify_server_cert(
+        &self,
+        _end_entity: &CertificateDer<'_>,
+        _intermediates: &[CertificateDer<'_>],
+        _server_name: &ServerName<'_>,
+        _ocsp_response: &[u8],
+        _now: UnixTime,
+    ) -> Result<ServerCertVerified, rustls::Error> {
+        Ok(ServerCertVerified::assertion())
+    }
+
+    fn verify_tls12_signature(
+        &self,
+        message: &[u8],
+        cert: &CertificateDer<'_>,
+        dss: &DigitallySignedStruct,
+    ) -> Result<HandshakeSignatureValid, rustls::Error> {
+        verify_tls12_signature(
+            message,
+            cert,
+            dss,
+            &self.0.signature_verification_algorithms,
+        )
+    }
+
+    fn verify_tls13_signature(
+        &self,
+        message: &[u8],
+        cert: &CertificateDer<'_>,
+        dss: &DigitallySignedStruct,
+    ) -> Result<HandshakeSignatureValid, rustls::Error> {
+        verify_tls13_signature(
+            message,
+            cert,
+            dss,
+            &self.0.signature_verification_algorithms,
+        )
+    }
+
+    fn supported_verify_schemes(&self) -> Vec<SignatureScheme> {
+        self.0.signature_verification_algorithms.supported_schemes()
+    }
+}
+
+fn tls_connector(tls: Tls) -> Result<MakeRustlsConnect, String> {
+    let provider = Arc::new(rustls::crypto::ring::default_provider());
+    let builder = ClientConfig::builder_with_provider(Arc::clone(&provider))
+        .with_safe_default_protocol_versions()
+        .map_err(|error| format!("TLS: {error}"))?;
+    let config = if tls == Tls::VerifyFull {
+        builder.with_root_certificates(RootCertStore {
+            roots: webpki_roots::TLS_SERVER_ROOTS.to_vec(),
+        })
+    } else {
+        builder
+            .dangerous()
+            .with_custom_certificate_verifier(Arc::new(AnyCertificate(provider)))
+    };
+    Ok(MakeRustlsConnect::new(config.with_no_client_auth()))
+}
+
+/// The server's message with its detail and hint, as `psql` prints them.
+fn message(error: &tokio_postgres::Error) -> String {
+    let Some(db) = error.as_db_error() else {
+        return match std::error::Error::source(error) {
+            Some(source) => format!("{error}: {source}"),
+            None => error.to_string(),
+        };
+    };
+    let mut text = format!("{}: {}", db.severity(), db.message());
+    if let Some(detail) = db.detail() {
+        text.push_str(&format!("\nDETAIL: {detail}"));
+    }
+    if let Some(hint) = db.hint() {
+        text.push_str(&format!("\nHINT: {hint}"));
+    }
+    text
+}
+
+impl Postgres {
+    pub fn connect(source: &Source, password: Option<&str>) -> Result<Self, String> {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .map_err(|error| error.to_string())?;
+        let mut config = tokio_postgres::Config::new();
+        let host = source.host.trim();
+        config
+            .host(if host.is_empty() { "localhost" } else { host })
+            .port(driver::port(&source.port, 5432)?)
+            .user(match source.user.trim() {
+                "" => driver::system_user(),
+                user => user.to_owned(),
+            })
+            .application_name("Neruvik")
+            .connect_timeout(driver::CONNECT_TIMEOUT)
+            .ssl_mode(match source.tls {
+                Tls::Disable => SslMode::Disable,
+                Tls::Prefer => SslMode::Prefer,
+                Tls::Require | Tls::VerifyFull => SslMode::Require,
+            });
+        if !source.database.trim().is_empty() {
+            config.dbname(source.database.trim());
+        }
+        if let Some(password) = password {
+            config.password(password);
+        }
+        let tls = tls_connector(source.tls)?;
+        let (client, connection) = runtime
+            .block_on(config.connect(tls.clone()))
+            .map_err(|error| message(&error))?;
+        // A current-thread runtime drives the connection only inside `block_on`, so
+        // rows stay on the server's side until a page asks for them.
+        runtime.spawn(connection);
+        Ok(Self {
+            runtime,
+            client,
+            tls,
+        })
+    }
+}
+
+impl Connection for Postgres {
+    fn version(&mut self) -> Option<String> {
+        let messages = self
+            .runtime
+            .block_on(self.client.simple_query("SHOW server_version"))
+            .ok()?;
+        messages.into_iter().find_map(|message| match message {
+            SimpleQueryMessage::Row(row) => row.get(0).and_then(super::short_version),
+            _ => None,
+        })
+    }
+
+    fn canceller(&self) -> Canceller {
+        let token = self.client.cancel_token();
+        let tls = self.tls.clone();
+        Arc::new(move || {
+            let runtime = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .map_err(|error| error.to_string())?;
+            runtime
+                .block_on(token.cancel_query(tls.clone()))
+                .map_err(|error| message(&error))
+        })
+    }
+
+    fn stream(&mut self, sql: &str, pager: &mut Pager<'_>) -> Result<(), String> {
+        let stream = self
+            .runtime
+            .block_on(self.client.simple_query_raw(sql))
+            .map_err(|error| message(&error))?;
+        let mut stream = std::pin::pin!(stream);
+        let mut shown = false;
+        while let Some(received) = self.runtime.block_on(stream.next()) {
+            match received.map_err(|error| message(&error))? {
+                SimpleQueryMessage::RowDescription(columns) => {
+                    let names = columns.iter().map(|c| c.name().to_owned()).collect();
+                    shown = pager.begin(names);
+                }
+                SimpleQueryMessage::Row(row) if shown => {
+                    let values = (0..row.len())
+                        .map(|index| row.get(index).map(str::to_owned))
+                        .collect();
+                    if !pager.row(values) {
+                        // Stop the server sending the rest, then read what is on the way.
+                        let _ = self.canceller()();
+                        while let Some(Ok(_)) = self.runtime.block_on(stream.next()) {}
+                        return Ok(());
+                    }
+                }
+                SimpleQueryMessage::CommandComplete(_) if shown => {
+                    pager.end();
+                    shown = false;
+                }
+                _ => {}
+            }
+        }
+        pager.finish();
+        Ok(())
+    }
+
+    fn alive(&mut self) -> bool {
+        !self.client.is_closed()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::driver::{Next, Page, Row};
+    use super::super::Kind;
+    use super::*;
+
+    /// A server from `NERUVIK_TEST_POSTGRES`, as `host:port:user:password:database`.
+    fn server() -> Option<(Source, String)> {
+        let spec = std::env::var("NERUVIK_TEST_POSTGRES").ok()?;
+        let mut parts = spec.splitn(5, ':').map(str::to_owned);
+        let (host, port, user, password) =
+            (parts.next()?, parts.next()?, parts.next()?, parts.next()?);
+        let source = Source {
+            name: "test".into(),
+            kind: Kind::Postgres,
+            host,
+            port,
+            user,
+            database: parts.next()?,
+            ..Source::default()
+        };
+        Some((source, password))
+    }
+
+    fn collect(postgres: &mut Postgres, sql: &str, want: usize) -> Result<Vec<Row>, String> {
+        let mut rows = Vec::new();
+        let mut sink = |page: Page<'_>| {
+            rows.extend(page.rows);
+            Next::More(want)
+        };
+        postgres.stream(sql, &mut Pager::new(want, &mut sink))?;
+        Ok(rows)
+    }
+
+    #[test]
+    fn connection_errors_are_reported() {
+        let source = Source {
+            kind: Kind::Postgres,
+            host: "127.0.0.1".into(),
+            port: "1".into(),
+            tls: Tls::Disable,
+            ..Source::default()
+        };
+        assert!(Postgres::connect(&source, None).is_err());
+    }
+
+    #[test]
+    fn runs_for_real_against_a_test_server() {
+        let Some((source, password)) = server() else {
+            eprintln!("NERUVIK_TEST_POSTGRES not set, skipping");
+            return;
+        };
+        let mut postgres = Postgres::connect(&source, Some(&password)).expect("connect");
+        assert!(postgres.version().is_some());
+        let rows = collect(
+            &mut postgres,
+            "CREATE TEMP TABLE t(id int, name text, at date); INSERT INTO t VALUES (1, NULL, '2024-02-29'); SELECT * FROM t",
+            10,
+        )
+        .expect("script");
+        let text = |value: &str| Some(value.to_owned());
+        assert_eq!(rows, [vec![text("1"), None, text("2024-02-29")]]);
+        let mut pages = 0;
+        let mut sink = |_: Page<'_>| {
+            pages += 1;
+            Next::Stop
+        };
+        postgres
+            .stream(
+                "SELECT generate_series(1, 10000000)",
+                &mut Pager::new(100, &mut sink),
+            )
+            .expect("stopped");
+        assert_eq!(pages, 1);
+        assert_eq!(
+            collect(&mut postgres, "SELECT 2", 1).expect("next query"),
+            [vec![text("2")]]
+        );
+        let error = collect(&mut postgres, "SELECT * FROM missing", 1).expect_err("missing");
+        assert!(error.contains("missing"), "{error}");
+    }
+
+    /// With `NERUVIK_TEST_POSTGRES_SELF_SIGNED=1` the server presents a self-signed certificate.
+    #[test]
+    fn unverified_tls_encrypts_and_verified_tls_checks_the_certificate() {
+        let (Some((source, password)), Ok(_)) =
+            (server(), std::env::var("NERUVIK_TEST_POSTGRES_SELF_SIGNED"))
+        else {
+            eprintln!("NERUVIK_TEST_POSTGRES_SELF_SIGNED not set, skipping");
+            return;
+        };
+        let require = Source {
+            tls: Tls::Require,
+            ..source.clone()
+        };
+        let mut postgres = Postgres::connect(&require, Some(&password)).expect("connect");
+        let ssl = collect(
+            &mut postgres,
+            "SELECT ssl FROM pg_stat_ssl WHERE pid = pg_backend_pid()",
+            1,
+        )
+        .expect("ssl state");
+        assert_eq!(ssl, [vec![Some("t".to_owned())]]);
+        let verify = Source {
+            tls: Tls::VerifyFull,
+            ..source
+        };
+        let error = Postgres::connect(&verify, Some(&password))
+            .err()
+            .expect("refused");
+        assert!(error.to_lowercase().contains("certificate"), "{error}");
+    }
+}

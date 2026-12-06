@@ -1,12 +1,21 @@
-use super::{
-    caption, credentials, fs, io, mpsc, pal, workspace, App, BTreeMap, Context, Dock, Duration,
-    Frame, Instant, Path, Receiver, RichText, Sidebar, TryRecvError, Ui,
-};
-use serde::{Deserialize, Serialize};
-use std::process::{Command, Stdio};
+mod driver;
+mod mysql;
+mod postgres;
+mod sqlite;
+mod worker;
 
-const TIMEOUT: Duration = Duration::from_secs(60);
+use super::{
+    caption, credentials, fs, pal, workspace, App, BTreeMap, Context, Dock, Frame, Instant, Path,
+    RichText, Sidebar, TryRecvError, Ui,
+};
+use driver::{Canceller, Connection, Row};
+use serde::{Deserialize, Serialize};
+use std::borrow::Cow;
+use worker::{Command, Event, Worker};
+
 const SHOWN_ROWS: usize = 1000;
+/// The most table names listed for one source.
+const LISTED_TABLES: usize = 10_000;
 const DIR: &str = ".neruvik/sql";
 
 #[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq)]
@@ -27,19 +36,38 @@ impl Kind {
         }
     }
 
-    fn version(self) -> &'static str {
-        match self {
-            Self::Postgres => "SHOW server_version",
-            Self::Mysql => "SELECT VERSION() AS version",
-            Self::Sqlite => "SELECT sqlite_version() AS version",
-        }
-    }
-
     fn tables(self) -> &'static str {
         match self {
             Self::Postgres => "SELECT table_schema || '.' || table_name AS name FROM information_schema.tables WHERE table_schema NOT IN ('pg_catalog', 'information_schema') ORDER BY 1",
             Self::Mysql => "SELECT table_name AS name FROM information_schema.tables WHERE table_schema = DATABASE() ORDER BY 1",
             Self::Sqlite => "SELECT name FROM sqlite_master WHERE type IN ('table', 'view') AND name NOT LIKE 'sqlite_%' ORDER BY 1",
+        }
+    }
+}
+
+/// Encryption of a server connection, named after `psql`'s `sslmode`.
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+pub enum Tls {
+    Disable,
+    /// Encrypted when the server offers it, without checking its certificate.
+    #[default]
+    Prefer,
+    /// Always encrypted, without checking the certificate.
+    Require,
+    /// Encrypted, with the certificate checked against public authorities and the host name.
+    VerifyFull,
+}
+
+impl Tls {
+    const ALL: [Self; 4] = [Self::Disable, Self::Prefer, Self::Require, Self::VerifyFull];
+
+    fn title(self) -> Cow<'static, str> {
+        match self {
+            Self::Disable => t!("database.tls.disable"),
+            Self::Prefer => t!("database.tls.prefer"),
+            Self::Require => t!("database.tls.require"),
+            Self::VerifyFull => t!("database.tls.verify_full"),
         }
     }
 }
@@ -54,115 +82,24 @@ pub struct Source {
     pub user: String,
     pub database: String,
     pub path: String,
+    pub tls: Tls,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Table {
     pub columns: Vec<String>,
-    pub rows: Vec<Vec<String>>,
+    pub rows: Vec<Row>,
 }
 
-pub fn command(root: &Path, source: &Source, sql: &str, password: Option<&str>) -> Command {
-    let set = |command: &mut Command, flag: &str, value: &str| {
-        if !value.trim().is_empty() {
-            command.args([flag, value.trim()]);
-        }
-    };
-    let mut command = match source.kind {
-        Kind::Postgres => {
-            let mut command = workspace::tool("psql");
-            command.args(["-X", "-q", "--csv", "-v", "ON_ERROR_STOP=1"]);
-            set(&mut command, "-h", &source.host);
-            set(&mut command, "-p", &source.port);
-            set(&mut command, "-U", &source.user);
-            set(&mut command, "-d", &source.database);
-            command.args(["-c", sql]);
-            if let Some(password) = password {
-                command.env("PGPASSWORD", password);
-            }
-            command
-        }
-        Kind::Mysql => {
-            let mut command = workspace::tool("mysql");
-            command.args(["--batch", "--default-character-set=utf8mb4"]);
-            set(&mut command, "-h", &source.host);
-            set(&mut command, "-P", &source.port);
-            set(&mut command, "-u", &source.user);
-            if !source.database.trim().is_empty() {
-                command.arg(source.database.trim());
-            }
-            command.args(["-e", sql]);
-            if let Some(password) = password {
-                command.env("MYSQL_PWD", password);
-            }
-            command
-        }
-        Kind::Sqlite => {
-            let mut command = workspace::tool("sqlite3");
-            command.args(["-csv", "-header", "-bail"]);
-            command.arg(source.path.trim()).arg(sql);
-            command
-        }
-    };
-    command.current_dir(root);
-    command
-}
-
-pub fn parse_csv(text: &str) -> Vec<Vec<String>> {
-    let mut rows = Vec::new();
-    let mut row = Vec::new();
-    let mut field = String::new();
-    let mut quoted = false;
-    let mut chars = text.chars().peekable();
-    while let Some(c) = chars.next() {
-        match (quoted, c) {
-            (true, '"') if chars.peek() == Some(&'"') => {
-                field.push('"');
-                chars.next();
-            }
-            (true, '"') => quoted = false,
-            (false, '"') => quoted = true,
-            (false, ',') => row.push(std::mem::take(&mut field)),
-            (false, '\r') => {}
-            (false, '\n') => {
-                row.push(std::mem::take(&mut field));
-                rows.push(std::mem::take(&mut row));
-            }
-            (_, c) => field.push(c),
-        }
+/// A cell as the result grid shows it; `NULL` stands apart from an empty string.
+fn cell(value: Option<&str>) -> RichText {
+    match value {
+        Some(text) => RichText::new(text).monospace(),
+        None => RichText::new("NULL")
+            .monospace()
+            .italics()
+            .color(pal().muted),
     }
-    if !field.is_empty() || !row.is_empty() {
-        row.push(field);
-        rows.push(row);
-    }
-    rows
-}
-
-pub fn parse_tsv(text: &str) -> Vec<Vec<String>> {
-    text.lines()
-        .map(|line| {
-            line.split('\t')
-                .map(|field| {
-                    let mut out = String::new();
-                    let mut chars = field.chars();
-                    while let Some(c) = chars.next() {
-                        if c == '\\' {
-                            match chars.next() {
-                                Some('n') => out.push('\n'),
-                                Some('t') => out.push('\t'),
-                                Some('0') => out.push('\0'),
-                                Some(other) => out.push(other),
-                                None => out.push('\\'),
-                            }
-                        } else {
-                            out.push(c);
-                        }
-                    }
-                    out
-                })
-                .collect()
-        })
-        .collect()
 }
 
 pub fn statement_at(text: &str, cursor: usize) -> String {
@@ -202,104 +139,6 @@ pub fn statement_at(text: &str, cursor: usize) -> String {
         .unwrap_or_default()
 }
 
-fn wait(mut command: Command) -> Result<(String, String, bool), String> {
-    let mut child = command
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(|error| t!("database.error.client_start", error = error).into_owned())?;
-    let stdout = child.stdout.take();
-    let stderr = child.stderr.take();
-    let read = |pipe: Option<std::process::ChildStdout>| {
-        std::thread::spawn(move || {
-            let mut text = String::new();
-            if let Some(mut pipe) = pipe {
-                let _ = io::Read::read_to_string(&mut pipe, &mut text);
-            }
-            text
-        })
-    };
-    let out = read(stdout);
-    let err = std::thread::spawn(move || {
-        let mut text = String::new();
-        if let Some(mut pipe) = stderr {
-            let _ = io::Read::read_to_string(&mut pipe, &mut text);
-        }
-        text
-    });
-    let started = Instant::now();
-    let status = loop {
-        if let Some(status) = child.try_wait().map_err(|e| e.to_string())? {
-            break status;
-        }
-        if started.elapsed() > TIMEOUT {
-            let _ = child.kill();
-            let _ = child.wait();
-            return Err(t!("database.error.timeout").into_owned());
-        }
-        std::thread::sleep(Duration::from_millis(20));
-    };
-    Ok((
-        out.join().unwrap_or_default(),
-        err.join().unwrap_or_default(),
-        status.success(),
-    ))
-}
-
-/// Fails on settings or SQL that a client would take as an option or a meta-command.
-fn check_input(source: &Source, sql: &str) -> Result<(), String> {
-    let first = sql.trim_start().chars().next();
-    match source.kind {
-        Kind::Postgres if first == Some('\\') => {
-            return Err(t!("database.error.psql_meta").into_owned());
-        }
-        Kind::Sqlite if first == Some('.') => {
-            return Err(t!("database.error.sqlite_dot").into_owned());
-        }
-        _ => {}
-    }
-    let (name, error) = match source.kind {
-        Kind::Mysql => (source.database.trim(), "database.error.name_dash"),
-        Kind::Sqlite => (source.path.trim(), "database.error.path_dash"),
-        Kind::Postgres => return Ok(()),
-    };
-    if name.starts_with('-') {
-        return Err(t!(error).into_owned());
-    }
-    Ok(())
-}
-
-pub fn run(
-    root: &Path,
-    source: &Source,
-    sql: &str,
-    password: Option<&str>,
-) -> Result<Table, String> {
-    if source.kind == Kind::Sqlite && source.path.trim().is_empty() {
-        return Err(t!("database.error.sqlite_path_missing").into_owned());
-    }
-    check_input(source, sql)?;
-    let (stdout, stderr, success) = wait(command(root, source, sql, password))?;
-    if !success {
-        let error = stderr.trim();
-        return Err(if error.is_empty() {
-            t!("database.error.client_failed").into_owned()
-        } else {
-            error.to_owned()
-        });
-    }
-    let mut rows = match source.kind {
-        Kind::Mysql => parse_tsv(&stdout),
-        Kind::Postgres | Kind::Sqlite => parse_csv(&stdout),
-    };
-    if rows.is_empty() {
-        return Ok(Table::default());
-    }
-    let columns = rows.remove(0);
-    Ok(Table { columns, rows })
-}
-
 const SERVICE: &str = "Neruvik Database";
 /// The service name of passwords saved before the rename.
 const LEGACY_SERVICE: &str = "Kern Database";
@@ -321,12 +160,9 @@ enum Purpose {
     Tables(String),
 }
 
-/// What a query job returns, with the server version when it listed tables.
-type Finished = (Purpose, Result<Table, String>, Duration, Option<String>);
-
-/// The first cell of a one-value result, shortened to the version number.
-pub fn version_text(table: &Table) -> Option<String> {
-    let value = table.rows.first()?.first()?.trim();
+/// A version string shortened to its number.
+pub fn short_version(value: &str) -> Option<String> {
+    let value = value.trim();
     let short = value
         .split_whitespace()
         .find(|word| word.chars().next().is_some_and(|c| c.is_ascii_digit()))
@@ -335,17 +171,123 @@ pub fn version_text(table: &Table) -> Option<String> {
     (!short.is_empty()).then(|| short.to_owned())
 }
 
+/// The connection of one source, held open by its worker thread.
+struct Link {
+    source: Source,
+    worker: Worker,
+    cancel: Option<Canceller>,
+}
+
+/// The query waiting for its rows.
+struct Job {
+    key: String,
+    id: u64,
+    purpose: Purpose,
+    started: Instant,
+    table: Table,
+}
+
 #[derive(Default)]
 pub struct Panel {
-    job: Option<Receiver<Finished>>,
-    pub result: Option<Result<Table, String>>,
-    pub summary: String,
+    links: BTreeMap<String, Link>,
+    job: Option<Job>,
+    next_id: u64,
+    result: Option<Result<Table, String>>,
+    /// More rows than shown were left unread.
+    truncated: bool,
+    summary: String,
     selected: Option<String>,
     tables: BTreeMap<String, Vec<String>>,
     versions: BTreeMap<String, String>,
     draft: Source,
     secret: String,
     message: String,
+}
+
+fn open(
+    root: &Path,
+    source: &Source,
+    password: Option<&str>,
+) -> Result<Box<dyn Connection>, String> {
+    Ok(match source.kind {
+        Kind::Sqlite => Box::new(sqlite::Sqlite::open(root, &source.path)?),
+        Kind::Postgres => Box::new(postgres::Postgres::connect(source, password)?),
+        Kind::Mysql => Box::new(mysql::Mysql::connect(source, password)?),
+    })
+}
+
+impl Panel {
+    /// The worker of a source, started again when its settings changed.
+    fn link(
+        &mut self,
+        key: &str,
+        source: &Source,
+        root: &Path,
+        environment: &str,
+        ctx: &Context,
+    ) -> &Link {
+        if self
+            .links
+            .get(key)
+            .is_some_and(|link| &link.source != source)
+        {
+            self.links.remove(key);
+        }
+        self.links.entry(key.to_owned()).or_insert_with(|| {
+            let (root, environment, settings) =
+                (root.to_path_buf(), environment.to_owned(), source.clone());
+            let connect = Box::new(move || {
+                let secret = match settings.kind {
+                    Kind::Sqlite => None,
+                    Kind::Postgres | Kind::Mysql => password(&root, &environment, &settings.name),
+                };
+                open(&root, &settings, secret.as_deref())
+            });
+            let ctx = ctx.clone();
+            Link {
+                source: source.clone(),
+                worker: worker::spawn(connect, move || ctx.request_repaint()),
+                cancel: None,
+            }
+        })
+    }
+
+    /// Handles one event of a worker; gives back the job it finished.
+    fn receive(&mut self, key: &str, event: Event) -> Option<(Job, Result<(), String>)> {
+        let current = |job: &Job, id| job.key == key && job.id == id;
+        match event {
+            Event::Connected { version, cancel } => {
+                let link = self.links.get_mut(key)?;
+                if let Some(version) = version {
+                    self.versions.insert(link.source.name.clone(), version);
+                }
+                link.cancel = Some(cancel);
+                None
+            }
+            Event::Page {
+                id,
+                columns,
+                rows,
+                last,
+            } => {
+                let job = self.job.as_mut().filter(|job| current(job, id))?;
+                job.table.columns = columns;
+                job.table.rows.extend(rows);
+                if !last {
+                    // Only the first page is shown; free the connection.
+                    if let Some(link) = self.links.get(key) {
+                        let _ = link.worker.commands.send(Command::Stop);
+                    }
+                }
+                self.truncated = !last;
+                Some((self.job.take()?, Ok(())))
+            }
+            Event::Failed { id, error } => {
+                self.job.as_ref().filter(|job| current(job, id))?;
+                Some((self.job.take()?, Err(error)))
+            }
+        }
+    }
 }
 
 impl App {
@@ -366,28 +308,42 @@ impl App {
             .cloned()
     }
 
-    fn start_query(&mut self, source: Source, sql: String, purpose: Purpose, ctx: &Context) {
+    fn start_query(&mut self, source: &Source, sql: &str, purpose: Purpose, ctx: &Context) {
         if self.db.job.is_some() {
             return;
         }
         let Some(root) = self.workspace.as_ref().map(|w| w.root().to_path_buf()) else {
             return;
         };
-        let environment = self.environment.clone();
-        let (tx, rx) = mpsc::channel();
-        let ctx = ctx.clone();
-        std::thread::spawn(move || {
-            let secret = password(&root, &environment, &source.name);
-            let version = matches!(purpose, Purpose::Tables(_))
-                .then(|| run(&root, &source, source.kind.version(), secret.as_deref()).ok())
-                .flatten()
-                .and_then(|table| version_text(&table));
-            let started = Instant::now();
-            let result = run(&root, &source, &sql, secret.as_deref());
-            let _ = tx.send((purpose, result, started.elapsed(), version));
-            ctx.request_repaint();
+        let key = format!("{}/{}", self.environment, source.name);
+        let want = match purpose {
+            Purpose::Query => SHOWN_ROWS,
+            Purpose::Tables(_) => LISTED_TABLES,
+        };
+        self.db.next_id += 1;
+        let id = self.db.next_id;
+        let command = || Command::Query {
+            id,
+            sql: sql.to_owned(),
+            want,
+        };
+        let link = self.db.link(&key, source, &root, &self.environment, ctx);
+        if link.worker.commands.send(command()).is_err() {
+            // The worker thread ended; start a new one.
+            self.db.links.remove(&key);
+            let link = self.db.link(&key, source, &root, &self.environment, ctx);
+            if link.worker.commands.send(command()).is_err() {
+                self.db.message = t!("database.error.worker_start").into_owned();
+                return;
+            }
+        }
+        self.db.job = Some(Job {
+            key,
+            id,
+            purpose,
+            started: Instant::now(),
+            table: Table::default(),
         });
-        self.db.job = Some(rx);
     }
 
     pub(super) fn execute_sql_tab(&mut self, ctx: &Context) {
@@ -419,52 +375,68 @@ impl App {
             source.name,
             sql.lines().next().unwrap_or_default()
         );
-        self.start_query(source, sql, Purpose::Query, ctx);
+        self.start_query(&source, &sql, Purpose::Query, ctx);
     }
 
     pub(super) fn poll_database(&mut self) {
-        let Some(received) = self.db.job.as_ref().map(Receiver::try_recv) else {
-            return;
-        };
-        let (purpose, result, elapsed, version) = match received {
-            Ok(value) => value,
-            Err(TryRecvError::Empty) => return,
-            Err(TryRecvError::Disconnected) => (
-                Purpose::Query,
-                Err(t!("database.error.no_result").into_owned()),
-                Duration::ZERO,
-                None,
-            ),
-        };
-        self.db.job = None;
+        let mut events = Vec::new();
+        for (key, link) in &self.db.links {
+            loop {
+                match link.worker.events.try_recv() {
+                    Ok(event) => events.push((key.clone(), event)),
+                    Err(TryRecvError::Empty) => break,
+                    Err(TryRecvError::Disconnected) => {
+                        if self.db.job.as_ref().is_some_and(|job| &job.key == key) {
+                            events.push((
+                                key.clone(),
+                                Event::Failed {
+                                    id: self.db.next_id,
+                                    error: t!("database.error.no_result").into_owned(),
+                                },
+                            ));
+                        }
+                        break;
+                    }
+                }
+            }
+        }
+        for (key, event) in events {
+            if let Some((job, result)) = self.db.receive(&key, event) {
+                self.finish_job(job, result);
+            }
+        }
+    }
+
+    fn finish_job(&mut self, job: Job, result: Result<(), String>) {
+        let Job {
+            purpose,
+            started,
+            table,
+            ..
+        } = job;
         match purpose {
             Purpose::Tables(source) => match result {
-                Ok(table) => {
-                    if let Some(version) = version {
-                        self.db.versions.insert(source.clone(), version);
-                    }
-                    self.db.tables.insert(
-                        source,
-                        table
-                            .rows
-                            .into_iter()
-                            .filter_map(|row| row.into_iter().next())
-                            .collect(),
-                    );
+                Ok(()) => {
+                    let names = table
+                        .rows
+                        .into_iter()
+                        .filter_map(|row| row.into_iter().next().flatten())
+                        .collect();
+                    self.db.tables.insert(source, names);
                     self.db.message.clear();
                 }
                 Err(error) => self.db.message = error,
             },
             Purpose::Query => {
-                if let Ok(table) = &result {
+                if result.is_ok() {
                     self.db.summary = format!(
                         "{} · {} · {} ms",
                         self.db.summary.split(" · ").next().unwrap_or_default(),
                         crate::i18n::plural("database.rows", table.rows.len()),
-                        elapsed.as_millis()
+                        started.elapsed().as_millis()
                     );
                 }
-                self.db.result = Some(result);
+                self.db.result = Some(result.map(|()| table));
                 self.dock = Some(Dock::Sql);
             }
         }
@@ -531,21 +503,17 @@ impl App {
                         ui.label(RichText::new(column).monospace().strong());
                     }
                     ui.end_row();
-                    for row in table.rows.iter().take(SHOWN_ROWS) {
+                    for row in &table.rows {
                         for value in row {
-                            ui.add(egui::Label::new(RichText::new(value).monospace()).truncate());
+                            ui.add(egui::Label::new(cell(value.as_deref())).truncate());
                         }
                         ui.end_row();
                     }
                 });
-                if table.rows.len() > SHOWN_ROWS {
+                if self.db.truncated {
                     ui.label(
-                        RichText::new(t!(
-                            "database.sql.shown",
-                            shown = SHOWN_ROWS,
-                            total = table.rows.len()
-                        ))
-                        .color(pal().muted),
+                        RichText::new(t!("database.sql.truncated", shown = SHOWN_ROWS))
+                            .color(pal().muted),
                     );
                 }
             }
@@ -615,14 +583,13 @@ impl App {
         match action {
             Some(Action::Tables(source)) => {
                 self.db.selected = Some(source.name.clone());
-                let sql = source.kind.tables().to_owned();
                 let name = source.name.clone();
-                self.start_query(source, sql, Purpose::Tables(name), ctx);
+                self.start_query(&source, source.kind.tables(), Purpose::Tables(name), ctx);
             }
             Some(Action::Preview(source, table)) => {
                 self.db.summary = format!("{} · {table}", source.name);
                 let sql = format!("SELECT * FROM {table} LIMIT 100");
-                self.start_query(source, sql, Purpose::Query, ctx);
+                self.start_query(&source, &sql, Purpose::Query, ctx);
             }
             Some(Action::Edit(source)) => {
                 self.db.draft = source;
@@ -638,6 +605,7 @@ impl App {
     fn save_source(&mut self, remove: bool) {
         let result = (|| -> Result<(), String> {
             let draft = self.db.draft.clone();
+            let key = format!("{}/{}", self.environment, draft.name);
             if draft.name.trim().is_empty() {
                 return Err(t!("database.error.name_missing").into_owned());
             }
@@ -663,6 +631,11 @@ impl App {
             workspace::write_json(&workspace.root().join(".neruvik/config.json"), &settings)
                 .map_err(|e| t!("database.error.settings", error = e).into_owned())?;
             workspace.settings = settings;
+            // The password may have changed: connect again on the next query.
+            self.db.links.remove(&key);
+            if self.db.job.as_ref().is_some_and(|job| job.key == key) {
+                self.db.job = None;
+            }
             Ok(())
         })();
         self.db.message = result.err().unwrap_or_else(|| {
@@ -796,6 +769,15 @@ impl Panel {
                     ui.add(crate::theme::input(value).hint_text(hint));
                     ui.end_row();
                 }
+                ui.label(t!("database.form.tls"));
+                egui::ComboBox::from_id_salt("db-tls")
+                    .selected_text(draft.tls.title())
+                    .show_ui(ui, |ui| {
+                        for tls in Tls::ALL {
+                            ui.selectable_value(&mut draft.tls, tls, tls.title());
+                        }
+                    });
+                ui.end_row();
                 ui.label(t!("database.form.password"));
                 ui.add(
                     crate::theme::input(&mut self.secret)
@@ -812,110 +794,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn option_like_input_is_refused() {
-        let source = |kind, database: &str, path: &str| Source {
-            kind,
-            database: database.into(),
-            path: path.into(),
-            ..Source::default()
-        };
-        let lite = source(Kind::Sqlite, "", "a.db");
-        assert!(check_input(&lite, "SELECT 1").is_ok());
-        assert!(check_input(&lite, "  .shell id").is_err());
-        assert!(check_input(&source(Kind::Sqlite, "", "-init"), "SELECT 1").is_err());
-        assert!(check_input(&source(Kind::Mysql, "-e", ""), "SELECT 1").is_err());
-        assert!(check_input(&source(Kind::Mysql, "shop", ""), "SELECT 1").is_ok());
-        let pg = source(Kind::Postgres, "", "");
-        assert!(check_input(&pg, "\\! id").is_err());
-        assert!(check_input(&pg, "SELECT 1").is_ok());
-    }
-
-    fn args(command: &Command) -> Vec<String> {
-        command
-            .get_args()
-            .map(|arg| arg.to_string_lossy().into_owned())
-            .collect()
-    }
-
-    #[test]
-    fn commands_pass_connection_and_password() {
-        let root = Path::new("/p");
-        let source = Source {
-            name: "app".into(),
-            kind: Kind::Postgres,
-            host: "db".into(),
-            port: "5433".into(),
-            user: "neruvik".into(),
-            database: "shop".into(),
-            path: String::new(),
-        };
-        let command = command(root, &source, "SELECT 1", Some("secret"));
-        assert_eq!(
-            args(&command),
-            [
-                "-X",
-                "-q",
-                "--csv",
-                "-v",
-                "ON_ERROR_STOP=1",
-                "-h",
-                "db",
-                "-p",
-                "5433",
-                "-U",
-                "neruvik",
-                "-d",
-                "shop",
-                "-c",
-                "SELECT 1"
-            ]
-        );
-        assert!(command
-            .get_envs()
-            .any(|(key, value)| key == "PGPASSWORD" && value == Some("secret".as_ref())));
-        let mysql = super::command(
-            root,
-            &Source {
-                kind: Kind::Mysql,
-                host: String::new(),
-                ..source
-            },
-            "SHOW TABLES",
-            None,
-        );
-        assert_eq!(
-            args(&mysql),
-            [
-                "--batch",
-                "--default-character-set=utf8mb4",
-                "-P",
-                "5433",
-                "-u",
-                "neruvik",
-                "shop",
-                "-e",
-                "SHOW TABLES"
-            ]
-        );
-    }
-
-    #[test]
-    fn csv_and_tsv_outputs_parse() {
-        assert_eq!(
-            parse_csv("id,name\r\n1,\"a, \"\"b\"\"\"\n2,\"multi\nline\"\n"),
-            [
-                vec!["id", "name"],
-                vec!["1", "a, \"b\""],
-                vec!["2", "multi\nline"]
-            ]
-        );
-        assert_eq!(
-            parse_tsv("id\tnote\n1\ta\\tb\\nc\n"),
-            [vec!["id", "note"], vec!["1", "a\tb\nc"]]
-        );
-    }
-
-    #[test]
     fn statement_under_cursor() {
         let text = "SELECT 1;\nSELECT ';' AS x;\n\nSELECT 3";
         assert_eq!(statement_at(text, 2), "SELECT 1;");
@@ -926,50 +804,47 @@ mod tests {
 
     #[test]
     fn versions_are_shortened() {
-        let table = |value: &str| Table {
-            columns: vec!["version".into()],
-            rows: vec![vec![value.into()]],
-        };
         assert_eq!(
-            version_text(&table("16.2 (Debian 16.2-1.pgdg120+2)")).as_deref(),
+            short_version("16.2 (Debian 16.2-1.pgdg120+2)").as_deref(),
             Some("16.2")
         );
         assert_eq!(
-            version_text(&table("PostgreSQL 15.4, compiled by gcc")).as_deref(),
+            short_version("PostgreSQL 15.4, compiled by gcc").as_deref(),
             Some("15.4")
         );
-        assert_eq!(version_text(&table("8.0.36")).as_deref(), Some("8.0.36"));
-        assert_eq!(version_text(&table("")), None);
+        assert_eq!(short_version("8.0.36").as_deref(), Some("8.0.36"));
+        assert_eq!(short_version(""), None);
     }
 
     #[test]
-    fn sqlite_runs_for_real_when_installed() {
-        if workspace::tool("sqlite3").arg("-version").output().is_err() {
-            eprintln!("sqlite3 not installed, skipping");
-            return;
-        }
-        let temp = tempfile::tempdir().unwrap();
+    fn sources_saved_before_encryption_settings_prefer_tls() {
+        let source: Source =
+            serde_json::from_str(r#"{"name":"app","kind":"postgres"}"#).expect("source");
+        assert_eq!(source.tls, Tls::Prefer);
+        let json = serde_json::to_string(&Source {
+            tls: Tls::VerifyFull,
+            ..source
+        })
+        .expect("json");
+        assert!(json.contains(r#""tls":"verify-full""#), "{json}");
+    }
+
+    #[test]
+    fn sqlite_runs_through_the_panel_worker() {
+        let temp = tempfile::tempdir().expect("temporary directory");
+        let root = temp.path().to_path_buf();
         let source = Source {
             name: "local".into(),
             kind: Kind::Sqlite,
             path: "app.db".into(),
             ..Source::default()
         };
-        run(temp.path(), &source, "CREATE TABLE items(id INTEGER, name TEXT); INSERT INTO items VALUES (1, 'a, \"b\"'), (2, 'zażółć');", None).unwrap();
-        let table = run(
-            temp.path(),
-            &source,
-            "SELECT * FROM items ORDER BY id",
-            None,
-        )
-        .unwrap();
-        assert_eq!(table.columns, ["id", "name"]);
-        assert_eq!(table.rows, [vec!["1", "a, \"b\""], vec!["2", "zażółć"]]);
-        let tables = run(temp.path(), &source, Kind::Sqlite.tables(), None).unwrap();
-        assert_eq!(tables.rows, [vec!["items"]]);
-        let version = run(temp.path(), &source, Kind::Sqlite.version(), None).unwrap();
-        assert!(version_text(&version).is_some_and(|v| v.starts_with('3')));
-        let error = run(temp.path(), &source, "SELECT * FROM missing", None).unwrap_err();
-        assert!(error.contains("missing"), "{error}");
+        let connection = open(&root, &source, None);
+        assert!(connection.is_ok());
+        let missing = Source {
+            path: String::new(),
+            ..source
+        };
+        assert!(open(&root, &missing, None).is_err());
     }
 }

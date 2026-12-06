@@ -1,28 +1,7 @@
 _version: 2
-database.error.client_start:
-  en: "Could not start the database client: %{error}"
-  pl: "Nie można uruchomić klienta bazy: %{error}"
-database.error.timeout:
-  en: "The query exceeded the 60 second limit and was stopped"
-  pl: "Zapytanie przekroczyło limit 60 sekund i zostało przerwane"
-database.error.psql_meta:
-  en: "psql commands starting with \\ are blocked"
-  pl: "Polecenia psql zaczynające się od \\ są zablokowane"
-database.error.sqlite_dot:
-  en: "sqlite3 commands starting with a dot are blocked"
-  pl: "Polecenia sqlite3 zaczynające się od kropki są zablokowane"
-database.error.name_dash:
-  en: "The database name cannot start with “-”"
-  pl: "Nazwa bazy nie może zaczynać się od „-”"
-database.error.path_dash:
-  en: "The database path cannot start with “-”"
-  pl: "Ścieżka bazy nie może zaczynać się od „-”"
 database.error.sqlite_path_missing:
   en: "Enter the path to the SQLite database file"
   pl: "Podaj ścieżkę do pliku bazy SQLite"
-database.error.client_failed:
-  en: "The database client exited with an error"
-  pl: "Klient bazy zakończył się błędem"
 database.error.no_query:
   en: "No query under the cursor"
   pl: "Brak zapytania pod kursorem"
@@ -71,9 +50,6 @@ database.sql.empty:
 database.sql.done:
   en: "Query executed."
   pl: "Zapytanie wykonane."
-database.sql.shown:
-  en: "Showing %{shown} of %{total} rows"
-  pl: "Pokazano %{shown} z %{total} wierszy"
 database.panel.title:
   en: "Databases"
   pl: "Bazy danych"
@@ -96,8 +72,8 @@ database.panel.remove:
   en: "Delete"
   pl: "Usuń"
 database.panel.note:
-  en: "Neruvik uses psql, mysql or sqlite3 from PATH. Passwords go to the system keychain (macOS Keychain, Windows Credential Manager, Secret Service on Linux)."
-  pl: "Neruvik używa psql, mysql albo sqlite3 z PATH. Hasła trafiają do pęku kluczy systemu (Pęk kluczy macOS, Menedżer poświadczeń Windows, Secret Service na Linuksie)."
+  en: "Neruvik connects to the database directly, without psql, mysql or sqlite3, and keeps the connection open until the source settings change. ~/.pgpass and ~/.my.cnf are not read. Passwords go to the system keychain (macOS Keychain, Windows Credential Manager, Secret Service on Linux)."
+  pl: "Neruvik łączy się z bazą bezpośrednio, bez psql, mysql ani sqlite3, i trzyma połączenie otwarte do zmiany ustawień źródła. Pliki ~/.pgpass i ~/.my.cnf nie są czytane. Hasła trafiają do pęku kluczy systemu (Pęk kluczy macOS, Menedżer poświadczeń Windows, Secret Service na Linuksie)."
 database.message.removed:
   en: "Source removed."
   pl: "Usunięto źródło."
@@ -194,3 +170,33 @@ http.sample.get:
 http.sample.post:
   en: "POST with JSON example"
   pl: "Przykład POST z JSON"
+database.error.worker_start:
+  en: "Could not start the database connection"
+  pl: "Nie można uruchomić połączenia z bazą"
+database.error.port:
+  en: "Port “%{port}” is not a number from 1 to 65535"
+  pl: "Port „%{port}” nie jest liczbą od 1 do 65535"
+database.error.sqlite_open:
+  en: "Could not open %{path}: %{error}"
+  pl: "Nie można otworzyć %{path}: %{error}"
+database.error.interrupted:
+  en: "Query interrupted"
+  pl: "Zapytanie przerwane"
+database.sql.truncated:
+  en: "Showing the first %{shown} rows; the rest of the result was not loaded"
+  pl: "Pokazano pierwsze %{shown} wierszy; reszta wyniku nie została wczytana"
+database.form.tls:
+  en: "Encryption"
+  pl: "Szyfrowanie"
+database.tls.disable:
+  en: "no encryption"
+  pl: "bez szyfrowania"
+database.tls.prefer:
+  en: "when the server allows"
+  pl: "gdy serwer pozwala"
+database.tls.require:
+  en: "always, without verification"
+  pl: "zawsze, bez weryfikacji"
+database.tls.verify_full:
+  en: "always, with certificate verification"
+  pl: "zawsze, z weryfikacją certyfikatu"

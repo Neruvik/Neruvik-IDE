@@ -34,7 +34,7 @@ Recipes are Markdown files under `.neruvik/prompts`; they can be invoked with `/
 
 ## Data tools
 
-Database sources are configured per environment. PostgreSQL, MySQL/MariaDB, and SQLite queries use `psql`, `mysql`, and `sqlite3` from `PATH`; system credential storage or the native client credential files can be used. The result view displays up to 1,000 rows and queries have a 60-second limit.
+Database sources are configured per environment. Neruvik connects to PostgreSQL, MySQL/MariaDB, and SQLite itself, without `psql`, `mysql`, or `sqlite3`: SQLite is built in and servers are reached through Rust drivers. Each source keeps its connection open on its own thread until its settings change. The **Encryption** field matches `sslmode` in `psql`: by default the connection is encrypted when the server allows it, without checking the certificate; the verifying option checks the certificate against public authorities and the host name. Passwords are kept in the system credential store; `~/.pgpass` and `~/.my.cnf` are not read. The result view shows the first 1,000 rows and tells `NULL` apart from empty text. When a script has several statements, the result of the first one that returns columns is shown.
 
 The HTTP client reads `.http` files in the project and `.neruvik/http/`. Separate requests with `###`, use `@name = value` for variables, and reference them as `{{name}}`; selected environment values take precedence. Requests have a 30-second limit and a 2 MiB response limit and do not follow redirects.
 

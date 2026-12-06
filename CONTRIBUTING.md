@@ -25,7 +25,7 @@ cargo clippy --locked --all-targets -- -D warnings
 cargo test --locked
 ```
 
-CI runs these checks on Linux and Windows for every pull request and push to `main`; the release workflow runs them on macOS before packaging. Branch protection requires the Linux and Windows checks, together with one approving review, before merging. Some integration tests require external tools or services. For example, `NERUVIK_TEST_LSP=rust,php,go,typescript cargo test real_servers -- --ignored --nocapture` requires those language servers on `PATH`.
+CI runs these checks on Linux and Windows for every pull request and push to `main`; the release workflow runs them on macOS before packaging. Branch protection requires the Linux and Windows checks, together with one approving review, before merging. Some integration tests require external tools or services. For example, `NERUVIK_TEST_LSP=rust,php,go,typescript cargo test real_servers -- --ignored --nocapture` requires those language servers on `PATH`. Database tests connect to the servers given as `host:port:user:password:database` in `NERUVIK_TEST_POSTGRES` and `NERUVIK_TEST_MYSQL`, for example `NERUVIK_TEST_POSTGRES=127.0.0.1:5432:user:password:db NERUVIK_TEST_MYSQL=127.0.0.1:3306:user:password:db cargo test database`; without them only SQLite is tested. `NERUVIK_TEST_POSTGRES_SELF_SIGNED=1` adds a TLS check against a PostgreSQL server with a self-signed certificate.
 
 ## Review and merge bots
 

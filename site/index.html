@@ -91,7 +91,7 @@
       "name": "Which external tools does Neruvik use?",
       "acceptedAnswer": {
         "@type": "Answer",
-        "text": "Neruvik stays small by using tools you probably have: language servers for code intelligence, git, the GitHub CLI (gh) for pull requests, psql, mysql or sqlite3 for databases, and Claude Code or Codex for the agent. Each feature works as soon as its tool is in PATH."
+        "text": "Neruvik stays small by using tools you probably have: language servers for code intelligence, git, the GitHub CLI (gh) for pull requests, and Claude Code or Codex for the agent. Each feature works as soon as its tool is in PATH. It talks to PostgreSQL, MySQL/MariaDB and SQLite on its own, without database clients."
       }
     }
   ]
@@ -524,7 +524,7 @@ staging
     <details class="reveal"><summary data-i18n="faq.q3">Which platforms are supported?</summary><p data-i18n="faq.a3">There are builds for macOS (Apple Silicon and Intel) and Windows x64. On Linux, an install script builds Neruvik from source and adds it to your application menu.</p></details>
     <details class="reveal"><summary data-i18n="faq.q4">Why does my system warn me on first launch?</summary><p data-i18n="faq.a4">Neruvik is not signed with an Apple Developer or Windows code-signing certificate yet, so the system asks you to confirm the first time you open it.</p></details>
     <details class="reveal"><summary data-i18n="faq.q5">Which languages does Neruvik support?</summary><p data-i18n="faq.a5">Syntax highlighting works for most popular languages out of the box. Completions, go to definition and find usages work with Rust, PHP, Go, JavaScript, TypeScript, HTML, CSS, JSON, Vue and Svelte, and you can add other language servers in <code>.neruvik/config.json</code>.</p></details>
-    <details class="reveal"><summary data-i18n="faq.q6">Which external tools does Neruvik use?</summary><p data-i18n="faq.a6">Neruvik stays small by using tools you probably have: language servers for code intelligence, git, the GitHub CLI (gh) for pull requests, psql, mysql or sqlite3 for databases, and Claude Code or Codex for the agent. Each feature works as soon as its tool is in PATH.</p></details>
+    <details class="reveal"><summary data-i18n="faq.q6">Which external tools does Neruvik use?</summary><p data-i18n="faq.a6">Neruvik stays small by using tools you probably have: language servers for code intelligence, git, the GitHub CLI (gh) for pull requests, and Claude Code or Codex for the agent. Each feature works as soon as its tool is in PATH. It talks to PostgreSQL, MySQL/MariaDB and SQLite on its own, without database clients.</p></details>
   </div>
 </section>
 
