@@ -653,6 +653,7 @@ impl TextEdit<'_> {
                 CursorRange::default()
             };
 
+            let own_history = extension.as_deref().is_some_and(|e| e.owns_history()); // neruvik
             let (changed, new_cursor_range) = events(
                 ui,
                 &mut state,
@@ -667,6 +668,7 @@ impl TextEdit<'_> {
                 char_limit,
                 event_filter,
                 return_key,
+                own_history, // neruvik
             );
 
             if changed {
@@ -926,6 +928,7 @@ fn events(
     char_limit: usize,
     event_filter: EventFilter,
     return_key: Option<KeyboardShortcut>,
+    own_history: bool, // neruvik
 ) -> (bool, CursorRange) {
     let os = ui.ctx().os();
 
@@ -933,10 +936,12 @@ fn events(
 
     // We feed state to the undoer both before and after handling input
     // so that the undoer creates automatic saves even when there are no events for a while.
+    if !own_history { // neruvik
     state.undoer.lock().feed_state(
         ui.input(|i| i.time),
         &(cursor_range.as_ccursor_range(), text.as_str().to_owned()),
     );
+    }
 
     let copy_if_not_password = |ui: &Ui, text: String| {
         if !password {
@@ -1038,9 +1043,10 @@ fn events(
                 pressed: true,
                 modifiers,
                 ..
-            } if (modifiers.matches_logically(Modifiers::COMMAND) && *key == Key::Y)
+            } if !own_history // neruvik
+                && ((modifiers.matches_logically(Modifiers::COMMAND) && *key == Key::Y)
                 || (modifiers.matches_logically(Modifiers::SHIFT | Modifiers::COMMAND)
-                    && *key == Key::Z) =>
+                    && *key == Key::Z)) =>
             {
                 if let Some((redo_ccursor_range, redo_txt)) = state
                     .undoer
@@ -1059,7 +1065,7 @@ fn events(
                 pressed: true,
                 modifiers,
                 ..
-            } if modifiers.matches_logically(Modifiers::COMMAND) => {
+            } if !own_history && modifiers.matches_logically(Modifiers::COMMAND) => { // neruvik
                 if let Some((undo_ccursor_range, undo_txt)) = state
                     .undoer
                     .lock()
@@ -1144,10 +1150,12 @@ fn events(
 
     state.cursor.set_range(Some(cursor_range));
 
+    if !own_history { // neruvik
     state.undoer.lock().feed_state(
         ui.input(|i| i.time),
         &(cursor_range.as_ccursor_range(), text.as_str().to_owned()),
     );
+    }
 
     (any_change, cursor_range)
 }

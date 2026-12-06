@@ -1118,6 +1118,10 @@ impl crate::text_edit::Extension for Pointer<'_> {
             .map(ccursor_range)
             .collect()
     }
+
+    fn owns_history(&self) -> bool {
+        true
+    }
 }
 
 fn order(a: usize, b: usize) -> (usize, usize) {

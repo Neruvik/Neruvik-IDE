@@ -57,4 +57,99 @@ pub trait Extension {
 
     /// Cursors besides the primary one, painted with the same selection and blink.
     fn cursors(&self) -> Vec<CCursorRange>;
+
+    /// Whether the extension's owner keeps the undo history. The text edit then neither
+    /// records its own nor handles the undo and redo keys, so it can never put back a
+    /// text it remembers from an earlier frame.
+    fn owns_history(&self) -> bool {
+        false
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use egui::{Context, Event, Id, Key, Modifiers, RawInput};
+
+    /// An extension that leaves everything to the text edit, with or without the history.
+    struct Quiet(bool);
+
+    impl Extension for Quiet {
+        fn pointer(&mut self, _: &Ui, _: &Response, _: &Galley, _: Vec2) -> Option<CCursorRange> {
+            None
+        }
+
+        fn cursors(&self) -> Vec<CCursorRange> {
+            Vec::new()
+        }
+
+        fn owns_history(&self) -> bool {
+            self.0
+        }
+    }
+
+    fn frame(ctx: &Context, text: &mut String, time: f64, events: Vec<Event>, owns: bool) {
+        let input = RawInput {
+            time: Some(time),
+            modifiers: Modifiers::COMMAND,
+            events,
+            ..RawInput::default()
+        };
+        let id = Id::new("text edit under test");
+        let mut extension = Quiet(owns);
+        let _ = ctx.run(input, |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                ctx.memory_mut(|memory| memory.request_focus(id));
+                TextEdit::multiline(&mut *text)
+                    .id(id)
+                    .extension(&mut extension)
+                    .show(ui);
+            });
+        });
+    }
+
+    fn key(key: Key, modifiers: Modifiers) -> Event {
+        Event::Key {
+            key,
+            physical_key: Some(key),
+            pressed: true,
+            repeat: false,
+            modifiers,
+        }
+    }
+
+    /// Types "x", lets it settle, then presses undo and redo.
+    fn undo_and_redo(owns: bool) -> (String, String) {
+        let ctx = Context::default();
+        let mut text = String::new();
+        frame(&ctx, &mut text, 1.0, vec![], owns);
+        frame(&ctx, &mut text, 2.0, vec![Event::Text("x".into())], owns);
+        frame(&ctx, &mut text, 4.0, vec![], owns);
+        assert_eq!(text, "x");
+        frame(
+            &ctx,
+            &mut text,
+            6.0,
+            vec![key(Key::Z, Modifiers::COMMAND)],
+            owns,
+        );
+        let undone = text.clone();
+        let redo = Modifiers::COMMAND | Modifiers::SHIFT;
+        frame(&ctx, &mut text, 8.0, vec![key(Key::Z, redo)], owns);
+        frame(
+            &ctx,
+            &mut text,
+            10.0,
+            vec![key(Key::Y, Modifiers::COMMAND)],
+            owns,
+        );
+        (undone, text)
+    }
+
+    #[test]
+    fn the_text_edit_undoes_by_itself_unless_the_extension_owns_the_history() {
+        assert_eq!(undo_and_redo(false), (String::new(), "x".into()));
+        // The text edit leaves Z and Y alone: it could only put back what it remembers.
+        assert_eq!(undo_and_redo(true), ("x".into(), "x".into()));
+    }
 }
