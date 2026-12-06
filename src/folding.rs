@@ -760,7 +760,9 @@ mod tests {
 
     #[test]
     fn rust_analyzers_folding_ranges_become_blocks() {
-        let text = include_str!("../tests/fixtures/folding/main.rs");
+        // A Windows checkout may turn the fixture's line breaks into CRLF.
+        let text = include_str!("../tests/fixtures/folding/main.rs").replace("\r\n", "\n");
+        let text = text.as_str();
         let ranges: Vec<serde_json::Value> =
             serde_json::from_str(include_str!("../tests/fixtures/folding/rust-analyzer.json"))
                 .expect("a list of ranges");
