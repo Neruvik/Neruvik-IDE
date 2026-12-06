@@ -26,7 +26,7 @@ impl Project {
     /// Fails when the path is not a directory, when `.neruvik` or `.neruvik/scratches` exists
     /// but is not a real directory, or when they cannot be created or the old folder moved.
     pub fn open(path: impl AsRef<Path>) -> io::Result<Self> {
-        let root = path.as_ref().canonicalize()?;
+        let root = dunce::canonicalize(path.as_ref())?;
         if !root.is_dir() {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,

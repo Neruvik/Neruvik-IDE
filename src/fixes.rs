@@ -138,7 +138,7 @@ mod tests {
         let line = problem_line(&root, &uri, &diagnostic);
         assert_eq!(
             line,
-            format!("{}:5: unused", Path::new("src/main.rs").display())
+            format!("{}:5: unused", Path::new("src").join("main.rs").display())
         );
     }
 }

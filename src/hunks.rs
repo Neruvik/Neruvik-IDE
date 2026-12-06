@@ -507,6 +507,8 @@ index 0000000..3
     fn reverting_one_hunk_keeps_the_others_even_in_a_subdirectory() {
         let repo = tempfile::tempdir().unwrap();
         git(repo.path(), &["init", "-q"]);
+        // Line endings stay as written even where Git for Windows sets autocrlf.
+        git(repo.path(), &["config", "core.autocrlf", "false"]);
         let root = repo.path().join("app");
         fs::create_dir(&root).unwrap();
         let original: String = (1..=30).map(|n| format!("line {n}\n")).collect();

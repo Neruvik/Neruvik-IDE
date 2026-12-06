@@ -306,7 +306,7 @@ mod live_tests {
                 continue;
             }
             let temp = tempfile::tempdir().unwrap();
-            let root = temp.path().canonicalize().unwrap();
+            let root = dunce::canonicalize(temp.path()).unwrap();
             fs::create_dir(root.join("src")).unwrap();
             fs::write(
                 root.join("Cargo.toml"),
@@ -410,7 +410,7 @@ mod live_tests {
             ("style.css", "body { col", "}", "color"),
         ] {
             let temp = tempfile::tempdir().unwrap();
-            let root = temp.path().canonicalize().unwrap();
+            let root = dunce::canonicalize(temp.path()).unwrap();
             let path = root.join(file);
             let text = format!("{before}{after}");
             fs::write(&path, &text).unwrap();

@@ -1355,6 +1355,13 @@ mod tests {
         );
     }
 
+    /// `git init` that keeps line endings as the test writes them, whatever the
+    /// machine's `core.autocrlf` (Git for Windows sets it to true).
+    fn init_repo(root: &Path, args: &[&str]) {
+        git_in(root, &[&["init", "-q"], args].concat());
+        git_in(root, &["config", "core.autocrlf", "false"]);
+    }
+
     fn git_in(root: &Path, args: &[&str]) {
         let mut command = git(root);
         command
@@ -1372,7 +1379,7 @@ mod tests {
     fn stage_all_and_discard_use_the_real_repository() -> io::Result<()> {
         let temp = tempfile::tempdir()?;
         let root = temp.path();
-        git_in(root, &["init", "-q"]);
+        init_repo(root, &[]);
         git_in(root, &["config", "user.email", "neruvik@example.com"]);
         git_in(root, &["config", "user.name", "Neruvik"]);
         fs::write(root.join("a.rs"), "one\n")?;
@@ -1414,7 +1421,7 @@ mod tests {
             fs::create_dir(dir)?;
         }
         git_in(&origin, &["init", "-q", "--bare", "-b", "main"]);
-        git_in(&one, &["init", "-q", "-b", "main"]);
+        init_repo(&one, &["-b", "main"]);
         git_in(&one, &["remote", "add", "origin", origin.to_str().unwrap()]);
         fs::write(one.join("a.txt"), "1\n")?;
         git_in(&one, &["add", "."]);
@@ -1428,7 +1435,14 @@ mod tests {
 
         git_in(
             temp.path(),
-            &["clone", "-q", origin.to_str().unwrap(), "two"],
+            &[
+                "clone",
+                "-q",
+                "-c",
+                "core.autocrlf=false",
+                origin.to_str().unwrap(),
+                "two",
+            ],
         );
         fs::write(one.join("a.txt"), "2\n")?;
         git_in(&one, &["commit", "-q", "-am", "second"]);
@@ -1451,7 +1465,7 @@ mod tests {
     fn snapshots_show_and_undo_the_agents_work() -> io::Result<()> {
         let temp = tempfile::tempdir()?;
         let root = temp.path();
-        git_in(root, &["init", "-q"]);
+        init_repo(root, &[]);
         fs::write(root.join(".gitignore"), "target/\n")?;
         fs::write(root.join("a.rs"), "one\n")?;
         fs::write(root.join("gone.rs"), "bye\n")?;
@@ -1499,7 +1513,7 @@ mod tests {
     fn unsaved_text_diffs_against_the_index_and_head() -> io::Result<()> {
         let temp = tempfile::tempdir()?;
         let root = temp.path();
-        git_in(root, &["init", "-q", "-b", "main"]);
+        init_repo(root, &["-b", "main"]);
         fs::create_dir(root.join("src"))?;
         fs::write(root.join("src/a.rs"), "one\r\ntwo\r\n")?;
         git_in(root, &["add", "."]);
@@ -1536,7 +1550,7 @@ mod tests {
         let dir = tempfile::tempdir()?;
         let root = dir.path();
         assert!(status(root).is_err());
-        git_in(root, &["init", "-q"]);
+        init_repo(root, &[]);
         fs::write(root.join("a.txt"), "one\n")?;
         let first = status(root).unwrap().unwrap();
         assert_eq!(first.work, vec![change("a.txt", 'U')]);
@@ -1583,7 +1597,7 @@ mod tests {
     fn opened_project_shows_changes_in_the_tree_and_counter() -> io::Result<()> {
         let dir = tempfile::tempdir()?;
         let root = dir.path();
-        git_in(root, &["init", "-q"]);
+        init_repo(root, &[]);
         fs::write(root.join("kept.rs"), "fn main() {}\n")?;
         git_in(root, &["add", "kept.rs"]);
         git_in(root, &["commit", "-q", "-m", "init"]);
