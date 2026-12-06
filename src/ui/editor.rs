@@ -382,6 +382,7 @@ impl App {
         if !ctx.memory(|memory| memory.has_focus(id)) {
             return CaretFrame::default();
         }
+        carets.folded = tab.view.projection().is_some();
         if !carets.is_multi() {
             let (anchor, head) =
                 editor_selection(ctx, id, &tab.view).unwrap_or((tab.cursor, tab.cursor));
@@ -1005,10 +1006,13 @@ impl CodeView<'_> {
     /// Draws the tab. While something is folded, the text edit gets the display text in
     /// the tab's place, and its edit is carried over to the real text afterwards.
     fn show_folded(&self, ui: &mut Ui, tab: &mut Document, carets: &mut Carets) -> Edit {
+        let ctx = ui.ctx().clone();
+        // Whatever changed the text since the frame began (a completion, a code action)
+        // must not leave the display text behind: its edit would land in the wrong place.
+        refresh_folds(&ctx, self.id, tab);
         let Some(display) = tab.view.display_text().map(str::to_owned) else {
             return self.show(ui, tab, carets, None);
         };
-        let ctx = ui.ctx().clone();
         let mut view = std::mem::take(&mut tab.view);
         let real = std::mem::replace(&mut tab.text, display);
         let cursor = tab.cursor;
@@ -1673,6 +1677,8 @@ mod caret_tests {
         time: f64,
         /// Seconds between frames.
         step: f64,
+        /// Texts the app put on the clipboard, oldest first.
+        copied: Vec<String>,
         _project: tempfile::TempDir,
     }
 
@@ -1696,6 +1702,7 @@ mod caret_tests {
                 editor,
                 time: 0.0,
                 step: 1.0,
+                copied: Vec::new(),
                 _project: project,
             };
             harness.app.jump = Some(0);
@@ -1722,13 +1729,18 @@ mod caret_tests {
                 ..Default::default()
             };
             let (app, editor) = (&mut self.app, self.editor);
-            let _ = self.ctx.run(input, |ctx| {
+            let output = self.ctx.run(input, |ctx| {
                 if focus && !ctx.memory(|memory| memory.has_focus(editor)) {
                     ctx.memory_mut(|memory| memory.request_focus(editor));
                 }
                 app.shortcuts(ctx);
                 app.workbench(ctx);
             });
+            for command in output.platform_output.commands {
+                if let egui::OutputCommand::CopyText(text) = command {
+                    self.copied.push(text);
+                }
+            }
         }
 
         fn text(&self) -> &str {
@@ -2212,6 +2224,59 @@ mod caret_tests {
         let selected = harness.app.selected_text(&harness.ctx);
         let expected: String = BRACES.chars().skip(from).take(to - from).collect();
         assert_eq!(selected, Some(expected));
+        Ok(())
+    }
+
+    #[test]
+    fn delete_and_backspace_at_a_closed_folds_collapse_point_keep_the_text_whole() -> io::Result<()>
+    {
+        for (key_, caret) in [(Key::Delete, "{"), (Key::Backspace, "{")] {
+            let mut harness = folded(BRACES)?;
+            let at = offset_of(BRACES, caret) + 1;
+            jump(&mut harness, at, at);
+            harness.frame(vec![key(key_, Modifiers::NONE)], Modifiers::NONE);
+            harness.frame(vec![], Modifiers::NONE);
+            // Whatever it did, no line of the body was lost without being seen.
+            let text = harness.text().to_owned();
+            assert!(
+                text.contains("let x = 1;") && text.contains("let y = 2;"),
+                "{text:?}"
+            );
+            assert!(text.contains("fn b() {\n    1\n}\n"), "{text:?}");
+            // And the next frames agree with the text.
+            harness.frame(vec![], Modifiers::NONE);
+            if let Some(display) = display(&harness) {
+                assert!(display.lines().count() < text.lines().count());
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_gutter_click_below_a_fold_sets_the_breakpoint_on_the_real_line() -> io::Result<()> {
+        let mut harness = folded(BRACES)?;
+        // A click is a press and a release within a moment.
+        harness.step = 0.05;
+        let (origin, row) = harness.origin();
+        let at = origin + egui::vec2(-16.0, row);
+        harness.click(at, Modifiers::NONE);
+        harness.frame(vec![], Modifiers::NONE);
+        let lines = harness.app.debugger.lines(Path::new("main.rs"));
+        assert_eq!(lines, [4]);
+        Ok(())
+    }
+
+    #[test]
+    fn cutting_a_selection_across_a_fold_copies_what_it_removes() -> io::Result<()> {
+        let mut harness = folded(BRACES)?;
+        let from = offset_of(BRACES, "a()");
+        let to = offset_of(BRACES, "b()");
+        jump(&mut harness, from, to);
+        harness.frame(vec![Event::Cut], Modifiers::NONE);
+        harness.frame(vec![], Modifiers::NONE);
+        let removed: String = BRACES.chars().skip(from).take(to - from).collect();
+        assert_eq!(harness.copied, [removed]);
+        assert_eq!(harness.text(), "fn b() {\n    1\n}\n");
         Ok(())
     }
 }

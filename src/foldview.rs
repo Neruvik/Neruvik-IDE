@@ -130,18 +130,22 @@ impl FoldView {
                 self.refresh(real);
                 Settled::Unfolded
             }
-            Reconcile::Edit(edit) => Settled::Edited(self.commit(real, &edit)),
+            Reconcile::Edit(edit) => Settled::Edited(self.commit(real, &edit, shown)),
         }
     }
 
     /// Applies exactly this edit; the cache then rests on the new text, so the next
     /// refresh does not look at the same change again.
-    fn commit(&mut self, real: &mut String, edit: &Edit) -> Projection {
+    fn commit(&mut self, real: &mut String, edit: &Edit, shown: &str) -> Projection {
         edit.apply(real);
         self.folds
             .apply_edit(edit.start, edit.end, edit.text.chars().count());
         // Still the text the widget holds: only folds the edit touched are gone.
         let held = Projection::new(real, &self.folds);
+        debug_assert!(
+            held.text() == shown,
+            "an edit of the display text must leave it as the widget holds it"
+        );
         self.folds.validate(real);
         self.build(real);
         held

@@ -164,6 +164,10 @@ pub enum Action {
 
 /// The caret state an input event is read in.
 #[derive(Clone, Copy, Debug, Default)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "independent facts about the caret state, read together by one function"
+)]
 pub struct Mode {
     /// More than one caret: editing keys apply at all of them.
     pub multi: bool,
@@ -171,6 +175,9 @@ pub struct Mode {
     pub column: bool,
     /// The clone modifier was pressed twice and is held.
     pub clone: bool,
+    /// Copy and cut are the carets' to run: several carets, or a selection while code is
+    /// folded, which the text edit would copy without the hidden text.
+    pub clipboard: bool,
 }
 
 /// Map an input event to a caret command, following the PhpStorm keymaps.
@@ -179,6 +186,7 @@ pub fn action(event: &Event, mac: bool, mode: Mode) -> Action {
         multi,
         column,
         clone,
+        clipboard,
     } = mode;
     let Event::Key {
         key,
@@ -191,8 +199,8 @@ pub fn action(event: &Event, mac: bool, mode: Mode) -> Action {
         return match event {
             Event::Text(text) if multi => Action::Run(Command::Insert(text.clone())),
             Event::Paste(text) if multi => Action::Run(Command::Paste(text.clone())),
-            Event::Copy if multi => Action::Run(Command::Copy),
-            Event::Cut if multi => Action::Run(Command::Cut),
+            Event::Copy if clipboard => Action::Run(Command::Copy),
+            Event::Cut if clipboard => Action::Run(Command::Cut),
             Event::Ime(egui::ImeEvent::Commit(text)) if multi => {
                 Action::Run(Command::Insert(text.clone()))
             }
@@ -430,6 +438,8 @@ pub struct Carets {
     pub tap: DoubleTap,
     /// Hash of the text the carets were last placed in, while there are several.
     seen: Option<u64>,
+    /// Some of the text is folded away: the text edit holds less than the carets do.
+    pub folded: bool,
 }
 
 impl Carets {
@@ -516,6 +526,8 @@ impl Carets {
                 multi: self.is_multi(),
                 column: self.column,
                 clone: self.tap.armed,
+                clipboard: self.is_multi()
+                    || (self.folded && self.list.iter().any(|c| !c.is_empty())),
             };
             match action(&event, mac, mode) {
                 Action::Pass => outcome.rest.push(event),
@@ -1219,6 +1231,7 @@ mod tests {
         multi: true,
         column: false,
         clone: false,
+        clipboard: true,
     };
 
     fn carets(list: &[(usize, usize)]) -> Carets {
