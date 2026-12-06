@@ -1,6 +1,8 @@
+mod csv;
 mod driver;
 mod mysql;
 mod postgres;
+mod result;
 mod sqlite;
 mod worker;
 
@@ -9,11 +11,15 @@ use super::{
     RichText, Sidebar, TryRecvError, Ui,
 };
 use driver::{Canceller, Connection, Row};
+use result::{Output, Rest};
 use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
 use worker::{Command, Event, Worker};
 
-const SHOWN_ROWS: usize = 1000;
+/// Rows read per page of a result.
+const PAGE_ROWS: usize = 500;
+/// The most rows the result grid holds; the CSV export writes the whole result.
+const MAX_ROWS: usize = 100_000;
 /// The most table names listed for one source.
 const LISTED_TABLES: usize = 10_000;
 const DIR: &str = ".neruvik/sql";
@@ -91,14 +97,20 @@ pub struct Table {
     pub rows: Vec<Row>,
 }
 
-/// A cell as the result grid shows it; `NULL` stands apart from an empty string.
-fn cell(value: Option<&str>) -> RichText {
-    match value {
-        Some(text) => RichText::new(text).monospace(),
-        None => RichText::new("NULL")
-            .monospace()
-            .italics()
-            .color(pal().muted),
+/// A table name from the source's listing, quoted for its SQL dialect.
+fn quoted(kind: Kind, name: &str) -> String {
+    let quote = |part: &str, mark: char| {
+        let doubled = part.replace(mark, &format!("{mark}{mark}"));
+        format!("{mark}{doubled}{mark}")
+    };
+    match kind {
+        // The listing joins schema and table with the first dot.
+        Kind::Postgres => match name.split_once('.') {
+            Some((schema, table)) => format!("{}.{}", quote(schema, '"'), quote(table, '"')),
+            None => quote(name, '"'),
+        },
+        Kind::Mysql => quote(name, '`'),
+        Kind::Sqlite => quote(name, '"'),
     }
 }
 
@@ -160,6 +172,20 @@ enum Purpose {
     Tables(String),
 }
 
+/// What the interface waits for from a worker.
+enum Wait {
+    Query(Purpose),
+    Page,
+    Export,
+}
+
+struct Pending {
+    key: String,
+    id: u64,
+    started: Instant,
+    wait: Wait,
+}
+
 /// A version string shortened to its number.
 pub fn short_version(value: &str) -> Option<String> {
     let value = value.trim();
@@ -178,23 +204,13 @@ struct Link {
     cancel: Option<Canceller>,
 }
 
-/// The query waiting for its rows.
-struct Job {
-    key: String,
-    id: u64,
-    purpose: Purpose,
-    started: Instant,
-    table: Table,
-}
-
 #[derive(Default)]
 pub struct Panel {
     links: BTreeMap<String, Link>,
-    job: Option<Job>,
+    pending: Option<Pending>,
     next_id: u64,
-    result: Option<Result<Table, String>>,
-    /// More rows than shown were left unread.
-    truncated: bool,
+    result: Option<Result<Output, String>>,
+    /// The source and the first line of the query shown.
     summary: String,
     selected: Option<String>,
     tables: BTreeMap<String, Vec<String>>,
@@ -252,17 +268,30 @@ impl Panel {
         })
     }
 
-    /// Handles one event of a worker; gives back the job it finished.
-    fn receive(&mut self, key: &str, event: Event) -> Option<(Job, Result<(), String>)> {
-        let current = |job: &Job, id| job.key == key && job.id == id;
+    /// Takes the pending request this event answers.
+    fn answered(&mut self, key: &str, id: u64) -> Option<Pending> {
+        self.pending
+            .take_if(|pending| pending.key == key && pending.id == id)
+    }
+
+    fn output(&mut self, id: u64) -> Option<&mut Output> {
+        match &mut self.result {
+            Some(Ok(output)) if output.id == id => Some(output),
+            _ => None,
+        }
+    }
+
+    /// Handles one event of a worker.
+    fn receive(&mut self, key: &str, event: Event) {
         match event {
             Event::Connected { version, cancel } => {
-                let link = self.links.get_mut(key)?;
+                let Some(link) = self.links.get_mut(key) else {
+                    return;
+                };
                 if let Some(version) = version {
                     self.versions.insert(link.source.name.clone(), version);
                 }
                 link.cancel = Some(cancel);
-                None
             }
             Event::Page {
                 id,
@@ -270,23 +299,101 @@ impl Panel {
                 rows,
                 last,
             } => {
-                let job = self.job.as_mut().filter(|job| current(job, id))?;
-                job.table.columns = columns;
-                job.table.rows.extend(rows);
-                if !last {
-                    // Only the first page is shown; free the connection.
-                    if let Some(link) = self.links.get(key) {
-                        let _ = link.worker.commands.send(Command::Stop);
+                let Some(pending) = self.answered(key, id) else {
+                    return;
+                };
+                let rest = if last { Rest::Complete } else { Rest::Open };
+                match pending.wait {
+                    Wait::Query(Purpose::Tables(source)) => {
+                        if !last {
+                            self.stop(key);
+                        }
+                        self.message = if last {
+                            String::new()
+                        } else {
+                            t!("database.message.tables_shown", count = rows.len()).into_owned()
+                        };
+                        let names = rows
+                            .into_iter()
+                            .filter_map(|row| row.into_iter().next().flatten());
+                        self.tables.insert(source, names.collect());
+                    }
+                    Wait::Query(Purpose::Query) => {
+                        let table = Table { columns, rows };
+                        let elapsed = pending.started.elapsed();
+                        self.result = Some(Ok(Output::new(key, id, table, rest, elapsed)));
+                    }
+                    Wait::Page | Wait::Export => {
+                        if let Some(output) = self.output(id) {
+                            output.table.rows.extend(rows);
+                            output.rest = rest;
+                        }
                     }
                 }
-                self.truncated = !last;
-                Some((self.job.take()?, Ok(())))
             }
             Event::Failed { id, error } => {
-                self.job.as_ref().filter(|job| current(job, id))?;
-                Some((self.job.take()?, Err(error)))
+                let Some(pending) = self.answered(key, id) else {
+                    return;
+                };
+                match pending.wait {
+                    Wait::Query(Purpose::Tables(_)) => self.message = error,
+                    Wait::Query(Purpose::Query) => self.result = Some(Err(error)),
+                    Wait::Page | Wait::Export => {
+                        if let Some(output) = self.output(id) {
+                            output.close(Some(error), true);
+                        }
+                    }
+                }
+            }
+            Event::Exported { id, result } => {
+                self.answered(key, id);
+                if let Some(output) = self.output(id) {
+                    match result {
+                        Ok((path, rows)) => output.close(
+                            Some(
+                                t!(
+                                    "database.result.exported",
+                                    rows = crate::i18n::plural("database.rows", rows),
+                                    path = path.display()
+                                )
+                                .into_owned(),
+                            ),
+                            false,
+                        ),
+                        Err(error) => output.close(Some(error), true),
+                    }
+                }
             }
         }
+    }
+
+    /// Closes the open result of a source, freeing its connection.
+    fn stop(&self, key: &str) {
+        if let Some(link) = self.links.get(key) {
+            let _ = link.worker.commands.send(Command::Stop);
+        }
+    }
+
+    /// Interrupts what the worker of the pending request is running.
+    fn cancel(&self) {
+        let Some(pending) = &self.pending else {
+            return;
+        };
+        if let Some(cancel) = self
+            .links
+            .get(&pending.key)
+            .and_then(|link| link.cancel.clone())
+        {
+            std::thread::spawn(move || cancel());
+        }
+    }
+
+    /// Whether the pending request can be interrupted yet: not while connecting.
+    fn cancellable(&self) -> bool {
+        self.pending
+            .as_ref()
+            .and_then(|pending| self.links.get(&pending.key))
+            .is_some_and(|link| link.cancel.is_some())
     }
 }
 
@@ -309,7 +416,7 @@ impl App {
     }
 
     fn start_query(&mut self, source: &Source, sql: &str, purpose: Purpose, ctx: &Context) {
-        if self.db.job.is_some() {
+        if self.db.pending.is_some() {
             return;
         }
         let Some(root) = self.workspace.as_ref().map(|w| w.root().to_path_buf()) else {
@@ -317,7 +424,7 @@ impl App {
         };
         let key = format!("{}/{}", self.environment, source.name);
         let want = match purpose {
-            Purpose::Query => SHOWN_ROWS,
+            Purpose::Query => PAGE_ROWS,
             Purpose::Tables(_) => LISTED_TABLES,
         };
         self.db.next_id += 1;
@@ -337,12 +444,17 @@ impl App {
                 return;
             }
         }
-        self.db.job = Some(Job {
+        // The worker closes the open result of this source before the new query.
+        if let Some(Ok(output)) = &mut self.db.result {
+            if output.key == key && output.rest == Rest::Open {
+                output.close(Some(t!("database.result.replaced").into_owned()), false);
+            }
+        }
+        self.db.pending = Some(Pending {
             key,
             id,
-            purpose,
             started: Instant::now(),
-            table: Table::default(),
+            wait: Wait::Query(purpose),
         });
     }
 
@@ -386,12 +498,13 @@ impl App {
                     Ok(event) => events.push((key.clone(), event)),
                     Err(TryRecvError::Empty) => break,
                     Err(TryRecvError::Disconnected) => {
-                        if self.db.job.as_ref().is_some_and(|job| &job.key == key) {
+                        if let Some(pending) = self.db.pending.as_ref().filter(|p| &p.key == key) {
+                            let error = t!("database.error.no_result").into_owned();
                             events.push((
                                 key.clone(),
                                 Event::Failed {
-                                    id: self.db.next_id,
-                                    error: t!("database.error.no_result").into_owned(),
+                                    id: pending.id,
+                                    error,
                                 },
                             ));
                         }
@@ -401,42 +514,14 @@ impl App {
             }
         }
         for (key, event) in events {
-            if let Some((job, result)) = self.db.receive(&key, event) {
-                self.finish_job(job, result);
-            }
-        }
-    }
-
-    fn finish_job(&mut self, job: Job, result: Result<(), String>) {
-        let Job {
-            purpose,
-            started,
-            table,
-            ..
-        } = job;
-        match purpose {
-            Purpose::Tables(source) => match result {
-                Ok(()) => {
-                    let names = table
-                        .rows
-                        .into_iter()
-                        .filter_map(|row| row.into_iter().next().flatten())
-                        .collect();
-                    self.db.tables.insert(source, names);
-                    self.db.message.clear();
-                }
-                Err(error) => self.db.message = error,
-            },
-            Purpose::Query => {
-                if result.is_ok() {
-                    self.db.summary = format!(
-                        "{} · {} · {} ms",
-                        self.db.summary.split(" · ").next().unwrap_or_default(),
-                        crate::i18n::plural("database.rows", table.rows.len()),
-                        started.elapsed().as_millis()
-                    );
-                }
-                self.db.result = Some(result.map(|()| table));
+            let query = matches!(event, Event::Page { .. } | Event::Failed { .. })
+                && self
+                    .db
+                    .pending
+                    .as_ref()
+                    .is_some_and(|pending| matches!(pending.wait, Wait::Query(Purpose::Query)));
+            self.db.receive(&key, event);
+            if query && self.db.pending.is_none() {
                 self.dock = Some(Dock::Sql);
             }
         }
@@ -444,7 +529,7 @@ impl App {
 
     pub(super) fn sql_bar(&mut self, ui: &mut Ui, ctx: &Context) {
         let sources = self.database_sources();
-        let mut run = false;
+        let (mut run, mut cancel) = (false, false);
         ui.horizontal(|ui| {
             ui.label(format!("SQL · {}", self.environment));
             let current = self.selected_source().map_or_else(
@@ -468,55 +553,27 @@ impl App {
                 });
             run = ui
                 .add_enabled(
-                    self.db.job.is_none(),
+                    self.db.pending.is_none(),
                     crate::theme::primary(egui::Button::new(t!("database.sql.run"))),
                 )
                 .on_hover_text(t!("database.sql.run.tooltip"))
                 .clicked();
-            if self.db.job.is_some() {
+            if self.db.pending.is_some() {
                 ui.spinner();
+                cancel = ui
+                    .add_enabled(
+                        self.db.cancellable(),
+                        egui::Button::new(t!("database.result.cancel")),
+                    )
+                    .on_hover_text(t!("database.result.cancel.tooltip"))
+                    .clicked();
             }
         });
         if run {
             self.execute_sql_tab(ctx);
         }
-    }
-
-    pub(super) fn sql_result(&self, ui: &mut Ui) {
-        match &self.db.result {
-            None => {
-                ui.label(RichText::new(t!("database.sql.empty")).color(pal().muted));
-            }
-            Some(Err(error)) => {
-                ui.add(
-                    egui::Label::new(RichText::new(error).monospace().color(pal().error)).wrap(),
-                );
-            }
-            Some(Ok(table)) => {
-                ui.label(RichText::new(&self.db.summary).color(pal().muted));
-                if table.columns.is_empty() {
-                    ui.label(t!("database.sql.done"));
-                    return;
-                }
-                egui::Grid::new("sql-grid").striped(true).show(ui, |ui| {
-                    for column in &table.columns {
-                        ui.label(RichText::new(column).monospace().strong());
-                    }
-                    ui.end_row();
-                    for row in &table.rows {
-                        for value in row {
-                            ui.add(egui::Label::new(cell(value.as_deref())).truncate());
-                        }
-                        ui.end_row();
-                    }
-                });
-                if self.db.truncated {
-                    ui.label(
-                        RichText::new(t!("database.sql.truncated", shown = SHOWN_ROWS))
-                            .color(pal().muted),
-                    );
-                }
-            }
+        if cancel {
+            self.db.cancel();
         }
     }
 
@@ -588,7 +645,7 @@ impl App {
             }
             Some(Action::Preview(source, table)) => {
                 self.db.summary = format!("{} · {table}", source.name);
-                let sql = format!("SELECT * FROM {table} LIMIT 100");
+                let sql = format!("SELECT * FROM {}", quoted(source.kind, &table));
                 self.start_query(&source, &sql, Purpose::Query, ctx);
             }
             Some(Action::Edit(source)) => {
@@ -633,8 +690,13 @@ impl App {
             workspace.settings = settings;
             // The password may have changed: connect again on the next query.
             self.db.links.remove(&key);
-            if self.db.job.as_ref().is_some_and(|job| job.key == key) {
-                self.db.job = None;
+            if self
+                .db
+                .pending
+                .as_ref()
+                .is_some_and(|pending| pending.key == key)
+            {
+                self.db.pending = None;
             }
             Ok(())
         })();
@@ -724,7 +786,7 @@ impl Panel {
                 ui.add_space(12.0);
                 if ui
                     .link(RichText::new(table).monospace().size(12.0))
-                    .on_hover_text("SELECT * … LIMIT 100")
+                    .on_hover_text("SELECT * FROM … — wiersze wczytywane stronami")
                     .clicked()
                 {
                     action = Some(Action::Preview(source.clone(), table.clone()));
@@ -800,6 +862,17 @@ mod tests {
         assert_eq!(statement_at(text, 14), "SELECT ';' AS x;");
         assert_eq!(statement_at(text, text.chars().count()), "SELECT 3");
         assert_eq!(statement_at("SELECT 1;\n\n", 11), "SELECT 1;");
+    }
+
+    #[test]
+    fn table_names_are_quoted_for_each_dialect() {
+        assert_eq!(
+            quoted(Kind::Postgres, "public.order items"),
+            r#""public"."order items""#
+        );
+        assert_eq!(quoted(Kind::Postgres, r#"we"ird"#), r#""we""ird""#);
+        assert_eq!(quoted(Kind::Mysql, "a`b"), "`a``b`");
+        assert_eq!(quoted(Kind::Sqlite, "items"), r#""items""#);
     }
 
     #[test]

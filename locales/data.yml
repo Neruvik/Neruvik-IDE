@@ -182,9 +182,6 @@ database.error.sqlite_open:
 database.error.interrupted:
   en: "Query interrupted"
   pl: "Zapytanie przerwane"
-database.sql.truncated:
-  en: "Showing the first %{shown} rows; the rest of the result was not loaded"
-  pl: "Pokazano pierwsze %{shown} wierszy; reszta wyniku nie została wczytana"
 database.form.tls:
   en: "Encryption"
   pl: "Szyfrowanie"
@@ -200,3 +197,75 @@ database.tls.require:
 database.tls.verify_full:
   en: "always, with certificate verification"
   pl: "zawsze, z weryfikacją certyfikatu"
+database.error.csv_closed:
+  en: "The CSV file is already closed"
+  pl: "Plik CSV jest już zamknięty"
+database.error.export_interrupted:
+  en: "Export interrupted"
+  pl: "Eksport przerwany"
+database.error.result_closed:
+  en: "The result is already closed; run the query again"
+  pl: "Wynik jest już zamknięty; wykonaj zapytanie ponownie"
+database.result.complete:
+  en: "%{rows} · %{ms} ms"
+  pl: "%{rows} · %{ms} ms"
+database.result.open:
+  en: "%{rows}, more available · %{ms} ms"
+  pl: "%{rows}, są kolejne · %{ms} ms"
+database.result.closed:
+  en: "%{rows}, the rest was not loaded · %{ms} ms"
+  pl: "%{rows}, reszta nie została wczytana · %{ms} ms"
+database.result.waiting:
+  en: "Running… %{seconds} s"
+  pl: "Trwa… %{seconds} s"
+database.result.cancel:
+  en: "Cancel"
+  pl: "Przerwij"
+database.result.cancel.tooltip:
+  en: "Cancels the query on the server"
+  pl: "Przerywa zapytanie na serwerze"
+database.result.connection_closed:
+  en: "The database connection was closed"
+  pl: "Połączenie z bazą zostało zamknięte"
+database.result.replaced:
+  en: "Result closed: the connection ran another query"
+  pl: "Wynik zamknięty: połączenie wykonało kolejne zapytanie"
+database.result.file_name:
+  en: "result.csv"
+  pl: "wynik.csv"
+database.result.exported:
+  en: "Saved %{rows} to %{path}"
+  pl: "Zapisano %{rows} do %{path}"
+database.result.more:
+  en: "Load Next %{count}"
+  pl: "Wczytaj kolejne %{count}"
+database.result.all:
+  en: "Load All"
+  pl: "Wczytaj wszystkie"
+database.result.all.tooltip:
+  en: "The preview holds at most %{max} rows"
+  pl: "Podgląd mieści najwyżej %{max} wierszy"
+database.result.export_loaded:
+  en: "Export Loaded (%{count}) to CSV…"
+  pl: "Eksportuj wczytane (%{count}) do CSV…"
+database.result.export_loaded.tooltip:
+  en: "The rest of the result is already closed: run the query again to save all of it"
+  pl: "Reszta wyniku jest już zamknięta: wykonaj zapytanie ponownie, aby zapisać całość"
+database.result.export_all:
+  en: "Export All to CSV…"
+  pl: "Eksportuj całość do CSV…"
+database.result.export_all.tooltip:
+  en: "Saves the loaded rows and reads the rest of the result from the server straight into the file"
+  pl: "Zapisuje wczytane wiersze i czyta z serwera resztę wyniku prosto do pliku"
+database.result.export:
+  en: "Export to CSV…"
+  pl: "Eksportuj do CSV…"
+database.result.export.tooltip:
+  en: "Saves the whole result"
+  pl: "Zapisuje cały wynik"
+database.result.limit:
+  en: "The preview holds at most %{max} rows; the CSV export saves the whole result."
+  pl: "Podgląd mieści najwyżej %{max} wierszy; eksport do CSV zapisze cały wynik."
+database.message.tables_shown:
+  en: "Showing the first %{count} tables"
+  pl: "Pokazano pierwsze %{count} tabel"

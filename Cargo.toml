@@ -9,6 +9,7 @@ directories = "6"
 dunce = "1"
 eframe = "0.31"
 egui = "0.31"
+egui_extras = "0.31"
 regex = "1"
 rfd = "0.18"
 serde = { version = "1", features = ["derive"] }
