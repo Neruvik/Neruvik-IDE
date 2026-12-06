@@ -285,6 +285,7 @@ impl App {
             self.open_inline(ctx);
         }
         self.apply_folding(ctx, id, index, &edit);
+        self.ask_for_folding(ctx, index);
         match edit.gutter_click {
             Some((line, true)) => self.run_test_at(line, ctx),
             Some((line, false)) => {
@@ -296,6 +297,27 @@ impl App {
         if let Some(caret) = edit.caret.filter(|_| !self.carets.is_multi()) {
             self.language_popup(ctx, caret);
             self.code_actions_popup(ctx, caret);
+        }
+    }
+
+    /// Asks the language server for the file's blocks once the text has rested.
+    fn ask_for_folding(&mut self, ctx: &Context, index: usize) {
+        let pending = self
+            .requests
+            .iter()
+            .any(|request| request.operation == Operation::FoldingRange);
+        let view = &mut self.tabs[index].view;
+        if pending || !view.report_pending() {
+            return;
+        }
+        let rest = Duration::from_millis(600);
+        let idle = self.completion.last_edit.elapsed();
+        if idle < rest {
+            ctx.request_repaint_after(rest.saturating_sub(idle));
+            return;
+        }
+        if self.tabs[index].view.ask_due() {
+            self.request(Operation::FoldingRange, ctx, true);
         }
     }
 

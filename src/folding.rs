@@ -68,6 +68,42 @@ fn closing_for(opener: char) -> Option<char> {
     }
 }
 
+/// The blocks a language server reports as folding ranges (`startLine` and `endLine`,
+/// from 0). A range that ends on a line that closes the header's bracket keeps that line
+/// as the block's `closer`, like an indentation block does; one that ends on a body line
+/// is a plain block. Of several ranges from one header the longest wins.
+pub fn from_ranges(text: &str, ranges: &[(usize, usize)]) -> Vec<Block> {
+    let lines: Vec<&str> = text.lines().collect();
+    let mut found: Vec<Block> = ranges
+        .iter()
+        .filter(|(start, end)| start < end && *end < lines.len())
+        .map(|&(start, end)| {
+            let closes = lines[start]
+                .trim_end()
+                .chars()
+                .next_back()
+                .and_then(closing_for)
+                .is_some_and(|bracket| lines[end].trim_start().starts_with(bracket));
+            if closes {
+                Block {
+                    header: start,
+                    last: end - 1,
+                    closer: Some(end),
+                }
+            } else {
+                Block {
+                    header: start,
+                    last: end,
+                    closer: None,
+                }
+            }
+        })
+        .collect();
+    found.sort_by_key(|block| (block.header, std::cmp::Reverse(block.last)));
+    found.dedup_by_key(|block| block.header);
+    found
+}
+
 /// The blocks of `text` that fold by indentation, ordered by header line.
 ///
 /// A line opens a block when the lines after it are indented deeper. The block ends at the
@@ -721,6 +757,48 @@ fn display_line_of(display: &str, at: usize) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rust_analyzers_folding_ranges_become_blocks() {
+        let text = include_str!("../tests/fixtures/folding/main.rs");
+        let ranges: Vec<serde_json::Value> =
+            serde_json::from_str(include_str!("../tests/fixtures/folding/rust-analyzer.json"))
+                .expect("a list of ranges");
+        let ranges: Vec<(usize, usize)> = ranges
+            .iter()
+            .map(|range| {
+                let line = |key: &str| usize::try_from(range[key].as_u64().expect("a line"));
+                (
+                    line("startLine").expect("fits"),
+                    line("endLine").expect("fits"),
+                )
+            })
+            .collect();
+        let found = from_ranges(text, &ranges);
+        let summary: Vec<(usize, usize, Option<usize>)> = found
+            .iter()
+            .map(|block| (block.header, block.last, block.closer))
+            .collect();
+        assert_eq!(
+            summary,
+            [
+                (2, 4, Some(5)),
+                (7, 15, Some(16)),
+                (8, 14, Some(15)),
+                // `if … else`: the longest range, closed by the last `}`.
+                (10, 13, Some(14)),
+                (12, 13, Some(14)),
+                (18, 23, Some(24)),
+                (19, 21, Some(22)),
+            ]
+        );
+        // Folding the `if` keeps the closing bracket on its line.
+        let mut folds = Folds::default();
+        let lines = Lines::new(text);
+        assert!(folds.fold(text, &lines, found[3]));
+        let shown = Projection::new(text, &folds);
+        assert!(shown.text().contains("        if t > 0 {}\n"));
+    }
 
     const SAMPLE: &str = "\
 use std::fmt;

@@ -174,6 +174,7 @@ impl Client {
                 "workspace":{"applyEdit":true,"workspaceEdit":{"documentChanges":true}},
                 "textDocument":{"completion":{"completionItem":{"snippetSupport":false}},"callHierarchy":{"dynamicRegistration":false},
                 "formatting":{"dynamicRegistration":false},
+                "foldingRange":{"dynamicRegistration":false,"lineFoldingOnly":true},
                 "codeAction":{"dynamicRegistration":false,"isPreferredSupport":true,"disabledSupport":true,
                     "codeActionLiteralSupport":{"codeActionKind":{"valueSet":["","quickfix","refactor","refactor.extract","refactor.inline","refactor.rewrite","source","source.organizeImports"]}}}}}
         }}))?;

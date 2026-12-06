@@ -344,6 +344,8 @@ enum Operation {
     Format,
     /// Formatting asked by a save; the save follows the reply.
     FormatOnSave,
+    /// The blocks of the file that can fold, asked for in the background.
+    FoldingRange,
 }
 
 struct Request {
@@ -1342,6 +1344,10 @@ impl App {
             return;
         };
         let key = self.server_key(&tab.relative, default[0]);
+        // Never worth starting a server or queueing behind one.
+        if operation == Operation::FoldingRange && !self.reports_folding(&key) {
+            return;
+        }
         if !self.clients.contains_key(&key) {
             if quiet && self.failed_servers.contains(&key) {
                 return;
@@ -1411,6 +1417,10 @@ impl App {
                     params = code_actions::format_params(&uri, self.preferences.indent, tabs);
                     "formatting"
                 }
+                Operation::FoldingRange => {
+                    params = json!({"textDocument":{"uri":uri}});
+                    "foldingRange"
+                }
             };
             client.send(json!({"id":id,"method":format!("textDocument/{method}"),"params":params}))
         })();
@@ -1436,7 +1446,49 @@ impl App {
         }
     }
 
+    /// Whether the running server `key` is ready and can report folding ranges.
+    fn reports_folding(&self, key: &str) -> bool {
+        self.clients.get(key).is_some_and(|client| {
+            client.ready
+                && !matches!(
+                    client.capabilities["foldingRangeProvider"],
+                    Value::Null | Value::Bool(false)
+                )
+        })
+    }
+
+    /// The blocks a server reported: kept for the file whatever else happened since, as
+    /// long as its text is the one they were asked for.
+    fn folding_arrived(&mut self, request: &Request, message: &Value) {
+        let Some(tab) = self
+            .tabs
+            .iter_mut()
+            .find(|tab| tab.relative == request.path && tab.changes == request.changes)
+        else {
+            return;
+        };
+        let ranges: Vec<(usize, usize)> =
+            message["result"]
+                .as_array()
+                .map_or_else(Vec::new, |ranges| {
+                    ranges
+                        .iter()
+                        .filter_map(|range| {
+                            let line = |key: &str| usize::try_from(range[key].as_u64()?).ok();
+                            Some((line("startLine")?, line("endLine")?))
+                        })
+                        .collect()
+                });
+        // An answer without ranges still ends the asking for this text.
+        tab.view
+            .report(&tab.text, folding::from_ranges(&tab.text, &ranges));
+    }
+
     fn response(&mut self, request: &Request, message: &Value) {
+        if request.operation == Operation::FoldingRange {
+            self.folding_arrived(request, message);
+            return;
+        }
         let Some(tab) = self.active.map(|index| &self.tabs[index]) else {
             return;
         };
@@ -1489,6 +1541,7 @@ impl App {
             Operation::CodeActions => self.code_actions_arrived(result),
             Operation::Format => self.formatted(result, false),
             Operation::FormatOnSave => self.formatted(result, true),
+            Operation::FoldingRange => {}
             Operation::Hover => {
                 let content = &result["contents"];
                 let items = content

@@ -6,6 +6,7 @@ use crate::carets::Lines;
 use crate::folding::{blocks, Block, Edit, Folds, Projection, Reconcile};
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 /// The folds of one document and the cached projection of its text.
 #[derive(Default)]
@@ -14,6 +15,12 @@ pub struct FoldView {
     cache: Option<Cache>,
     /// The blocks of the text with this hash.
     found: Option<(u64, Arc<[Block]>)>,
+    /// Hash of the text `blocks` last saw.
+    hash: u64,
+    /// The blocks a language server reported for the text with this hash.
+    reported: Option<(u64, Arc<[Block]>)>,
+    /// The text and the time of the last asking.
+    asked: Option<(u64, Instant)>,
 }
 
 /// What the user asks of the folds at the caret's line.
@@ -124,6 +131,16 @@ impl FoldView {
         let mut hasher = DefaultHasher::new();
         text.hash(&mut hasher);
         let hash = hasher.finish();
+        self.hash = hash;
+        if let Some((known, found)) = self
+            .reported
+            .as_ref()
+            .filter(|(_, found)| !found.is_empty())
+        {
+            if *known == hash {
+                return Arc::clone(found);
+            }
+        }
         if let Some((known, found)) = &self.found {
             if *known == hash {
                 return Arc::clone(found);
@@ -132,6 +149,33 @@ impl FoldView {
         let found: Arc<[Block]> = blocks(text).into();
         self.found = Some((hash, Arc::clone(&found)));
         found
+    }
+
+    /// Whether the language server has not yet reported blocks for the text `blocks` last
+    /// saw; until it does, the blocks come from the indentation.
+    pub fn report_pending(&self) -> bool {
+        self.reported
+            .as_ref()
+            .is_none_or(|(known, _)| *known != self.hash)
+    }
+
+    /// Whether to ask the server now: for a text not asked about yet, or again after a
+    /// while when no answer came (the server may not have been ready).
+    pub fn ask_due(&mut self) -> bool {
+        let due = self
+            .asked
+            .is_none_or(|(hash, at)| hash != self.hash || at.elapsed() > Duration::from_secs(3));
+        if due {
+            self.asked = Some((self.hash, Instant::now()));
+        }
+        due
+    }
+
+    /// The blocks the server reported for `text`; none leaves the indentation's.
+    pub fn report(&mut self, text: &str, found: Vec<Block>) {
+        let mut hasher = DefaultHasher::new();
+        text.hash(&mut hasher);
+        self.reported = Some((hasher.finish(), found.into()));
     }
 
     /// Folds or opens the block whose header is this line; true when it changed.
@@ -200,5 +244,30 @@ impl FoldView {
         self.folds.validate(real);
         self.build(real);
         held
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::folding::from_ranges;
+
+    #[test]
+    fn reported_blocks_stand_in_for_the_indentation_until_the_text_changes() {
+        let text = "a\n  b\n  c\nd\n";
+        let mut view = FoldView::default();
+        assert_eq!(view.blocks(text).len(), 1);
+        assert!(view.report_pending());
+        // The server only knows one range, which the indentation does not.
+        view.report(text, from_ranges(text, &[(1, 2)]));
+        assert_eq!(view.blocks(text)[0].header, 1);
+        assert!(!view.report_pending());
+        let edited = "a\n  b\n  c\nd\ne\n";
+        assert_eq!(view.blocks(edited)[0].header, 0, "the indentation again");
+        assert!(view.report_pending());
+        // An answer without ranges ends the asking and leaves the indentation.
+        view.report(edited, Vec::new());
+        assert!(!view.report_pending());
+        assert_eq!(view.blocks(edited)[0].header, 0);
     }
 }
