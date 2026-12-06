@@ -438,8 +438,9 @@ pub struct Carets {
     pub tap: DoubleTap,
     /// Hash of the text the carets were last placed in, while there are several.
     seen: Option<u64>,
-    /// Some of the text is folded away: the text edit holds less than the carets do.
-    pub folded: bool,
+    /// While some of the text is folded away: the real lines that are on display. The
+    /// text edit holds less than the carets do, and they stay on these lines.
+    pub visible: Option<Vec<usize>>,
 }
 
 impl Carets {
@@ -527,7 +528,7 @@ impl Carets {
                 column: self.column,
                 clone: self.tap.armed,
                 clipboard: self.is_multi()
-                    || (self.folded && self.list.iter().any(|c| !c.is_empty())),
+                    || (self.visible.is_some() && self.list.iter().any(|c| !c.is_empty())),
             };
             match action(&event, mac, mode) {
                 Action::Pass => outcome.rest.push(event),
@@ -770,6 +771,7 @@ impl Carets {
             return;
         }
         self.block = None;
+        let visible = self.visible.as_deref();
         let chars: Vec<char> = text.chars().collect();
         for caret in &mut self.list {
             let collapse = !select && !caret.is_empty();
@@ -785,10 +787,9 @@ impl Carets {
                     let line = lines.line(caret.head);
                     let column = caret.goal.unwrap_or_else(|| lines.column(caret.head));
                     goal = Some(column);
-                    match motion {
-                        Motion::Up if line > 0 => lines.at(line - 1, column),
-                        Motion::Down if line + 1 < lines.count() => lines.at(line + 1, column),
-                        _ => caret.head,
+                    match step_line(visible, lines.count(), line, motion == Motion::Up) {
+                        Some(next) => lines.at(next, column),
+                        None => caret.head,
                     }
                 }
                 Motion::LineStart => lines.start(lines.line(caret.head)),
@@ -823,11 +824,15 @@ impl Carets {
                     .unwrap_or(0);
                 block.head.1 = (block.head.1 + 1).min(widest.max(block.anchor.1));
             }
-            Motion::Up => block.head.0 = block.head.0.saturating_sub(1),
-            _ => block.head.0 = (block.head.0 + 1).min(lines.count() - 1),
+            Motion::Up | Motion::Down => {
+                let up = motion == Motion::Up;
+                let next = step_line(self.visible.as_deref(), lines.count(), block.head.0, up);
+                block.head.0 = next.unwrap_or(block.head.0);
+            }
+            _ => {}
         }
         self.block = Some(block);
-        self.list = materialize(block, lines);
+        self.list = materialize(block, lines, self.visible.as_deref());
     }
 
     fn next_occurrence(&mut self, text: &str) -> bool {
@@ -978,7 +983,7 @@ impl Carets {
         };
         block.head = (to.0.min(lines.count() - 1), to.1);
         let mut carets = base.clone();
-        carets.extend(materialize(*block, &lines));
+        carets.extend(materialize(*block, &lines, self.visible.as_deref()));
         self.list = carets;
         self.normalize(lines.len);
     }
@@ -1150,12 +1155,28 @@ impl crate::text_edit::Extension for Pointer<'_> {
     }
 }
 
+/// The line above or below `line` that is on display, if there is one.
+fn step_line(visible: Option<&[usize]>, count: usize, line: usize, up: bool) -> Option<usize> {
+    match (visible, up) {
+        (None, true) => line.checked_sub(1),
+        (None, false) => (line + 1 < count).then_some(line + 1),
+        (Some(visible), true) => {
+            let at = visible.partition_point(|shown| *shown < line);
+            at.checked_sub(1).map(|at| visible[at])
+        }
+        (Some(visible), false) => {
+            let at = visible.partition_point(|shown| *shown <= line);
+            visible.get(at).copied()
+        }
+    }
+}
+
 fn order(a: usize, b: usize) -> (usize, usize) {
     (a.min(b), a.max(b))
 }
 
 /// One caret per line of the rectangle; the head line's caret is the primary one.
-fn materialize(block: Block, lines: &Lines) -> Vec<Caret> {
+fn materialize(block: Block, lines: &Lines, visible: Option<&[usize]>) -> Vec<Caret> {
     let line_range: Vec<usize> = if block.head.0 >= block.anchor.0 {
         (block.anchor.0..=block.head.0).collect()
     } else {
@@ -1163,6 +1184,7 @@ fn materialize(block: Block, lines: &Lines) -> Vec<Caret> {
     };
     line_range
         .into_iter()
+        .filter(|line| visible.is_none_or(|visible| visible.binary_search(line).is_ok()))
         .map(|line| Caret::range(lines.at(line, block.anchor.1), lines.at(line, block.head.1)))
         .collect()
 }
@@ -1259,6 +1281,30 @@ mod tests {
             repeat: false,
             modifiers,
         }
+    }
+
+    #[test]
+    fn carets_move_and_select_columns_over_the_lines_on_display_only() {
+        // Lines 1 and 2 are folded away.
+        let mut text = "aa\nbb\ncc\ndd\n".to_owned();
+        let mut set = carets(&[(0, 0), (1, 1)]);
+        set.visible = Some(vec![0, 3, 4]);
+        run(&mut set, &mut text, Command::Move(Motion::Down, false));
+        let heads: Vec<usize> = set.list().iter().map(|caret| caret.head).collect();
+        assert_eq!(heads, [9, 10]);
+        run(&mut set, &mut text, Command::Move(Motion::Up, false));
+        let heads: Vec<usize> = set.list().iter().map(|caret| caret.head).collect();
+        assert_eq!(heads, [0, 1]);
+        // A rectangle from line 0 to line 3 leaves the hidden lines out.
+        let mut rect = carets(&[(0, 0)]);
+        rect.visible = Some(vec![0, 3, 4]);
+        let lines = Lines::new(&text);
+        let block = Block {
+            anchor: (0, 0),
+            head: (3, 1),
+        };
+        let made = materialize(block, &lines, rect.visible.as_deref());
+        assert_eq!(made.len(), 2);
     }
 
     #[test]

@@ -442,7 +442,10 @@ impl App {
         if !ctx.memory(|memory| memory.has_focus(id)) {
             return CaretFrame::default();
         }
-        carets.folded = tab.view.projection().is_some();
+        carets.visible = tab
+            .view
+            .projection()
+            .map(|projection| projection.visible_lines().to_vec());
         if !carets.is_multi() {
             let (anchor, head) =
                 editor_selection(ctx, id, &tab.view).unwrap_or((tab.cursor, tab.cursor));
@@ -2580,5 +2583,25 @@ mod caret_tests {
         assert_eq!(lines_label(5), "… 5 linii");
         assert_eq!(lines_label(12), "… 12 linii");
         assert_eq!(lines_label(22), "… 22 linie");
+    }
+
+    #[test]
+    fn an_occurrence_inside_a_fold_opens_it() -> io::Result<()> {
+        let text = "foo\nfn a() {\n    foo\n}\n";
+        let mut harness = Harness::new(text, egui::os::OperatingSystem::Nix)?;
+        let tab = &mut harness.app.tabs[0];
+        assert!(tab.view.toggle(&tab.text, 1));
+        harness.frame(vec![], Modifiers::NONE);
+        let alt = Modifiers::ALT;
+        for _ in 0..2 {
+            harness.frame(vec![key(Key::J, alt), Event::Text("j".into())], alt);
+        }
+        harness.frame(vec![], Modifiers::NONE);
+        assert_eq!(harness.app.carets.len(), 2);
+        assert!(
+            display(&harness).is_none(),
+            "the hidden occurrence is shown"
+        );
+        Ok(())
     }
 }
