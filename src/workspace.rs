@@ -811,4 +811,126 @@ mod tests {
             eprintln!("{name}: OK");
         }
     }
+
+    /// Collects a job's output until it reports `Done`, failing after `limit`.
+    fn finish(job: &Job, limit: std::time::Duration) -> (String, String) {
+        let deadline = std::time::Instant::now() + limit;
+        let mut output = String::new();
+        loop {
+            let left = deadline.saturating_duration_since(std::time::Instant::now());
+            match job.events.recv_timeout(left) {
+                Ok(JobEvent::Output(text)) => output.push_str(&text),
+                Ok(JobEvent::Done(status)) => return (status, output),
+                Err(error) => panic!("job did not finish within {limit:?} ({error}): {output}"),
+            }
+        }
+    }
+
+    #[cfg(unix)]
+    fn sh(script: &str) -> Command {
+        let mut command = Command::new("/bin/sh");
+        command.args(["-c", script]);
+        command
+    }
+
+    /// Whether a process exists and is not a zombie.
+    #[cfg(unix)]
+    fn running(pid: &str) -> bool {
+        Command::new("ps")
+            .args(["-o", "stat=", "-p", pid])
+            .output()
+            .is_ok_and(|out| {
+                let stat = String::from_utf8_lossy(&out.stdout);
+                !stat.trim().is_empty() && !stat.trim_start().starts_with('Z')
+            })
+    }
+
+    #[cfg(unix)]
+    fn wait_until(limit: std::time::Duration, done: impl Fn() -> bool) -> bool {
+        let deadline = std::time::Instant::now() + limit;
+        while std::time::Instant::now() < deadline {
+            if done() {
+                return true;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        done()
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn output_keeps_characters_split_between_reads() -> io::Result<()> {
+        let temp = tempfile::tempdir()?;
+        let file = temp.path().join("polish.txt");
+        // One ASCII byte first, so every 4 KiB read boundary falls inside a two-byte "ą".
+        let text = format!("a{}", "ą".repeat(50_000));
+        fs::write(&file, &text)?;
+        let mut cat = Command::new("cat");
+        cat.arg(&file);
+        let job = run_steps(vec![(None, cat)], None, &egui::Context::default());
+        let (status, output) = finish(&job, std::time::Duration::from_secs(20));
+        assert!(status.ends_with(": 0"), "{status}");
+        assert!(!output.contains('\u{FFFD}'), "a character was cut in two");
+        assert_eq!(output, text);
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_background_child_does_not_keep_the_task_running() {
+        let job = run_steps(
+            vec![(None, sh("sleep 30 & echo $!"))],
+            None,
+            &egui::Context::default(),
+        );
+        let (status, output) = finish(&job, std::time::Duration::from_secs(5));
+        assert!(status.ends_with(": 0"), "{status}");
+        let pid = output.lines().next().unwrap_or_default().trim().to_owned();
+        assert!(!pid.is_empty(), "{output}");
+        let _ = Command::new("kill").arg(&pid).status();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn stopping_a_task_lets_it_clean_up_first() -> io::Result<()> {
+        let temp = tempfile::tempdir()?;
+        // The handler takes a moment, like a dev server closing its connections.
+        let marker = temp.path().join("cleaned");
+        let script = format!(
+            "trap 'sleep 0.3; echo yes > \"{}\"; exit 0' TERM; echo ready; while :; do sleep 0.1; done",
+            marker.display()
+        );
+        let job = run_steps(vec![(None, sh(&script))], None, &egui::Context::default());
+        let ready = job.events.recv_timeout(std::time::Duration::from_secs(5));
+        assert!(matches!(ready, Ok(JobEvent::Output(text)) if text.contains("ready")));
+        let _ = job.cancel.send(());
+        let (status, _) = finish(&job, std::time::Duration::from_secs(10));
+        assert_eq!(status, "Przerwano");
+        assert!(marker.exists(), "the task got no time to handle SIGTERM");
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn stopping_a_task_kills_children_that_ignore_sigterm() {
+        let job = run_steps(
+            vec![(None, sh("trap '' TERM; sleep 30 & echo $!; wait"))],
+            None,
+            &egui::Context::default(),
+        );
+        let first = job.events.recv_timeout(std::time::Duration::from_secs(5));
+        let Ok(JobEvent::Output(pid)) = first else {
+            panic!("no pid printed");
+        };
+        let pid = pid.trim().to_owned();
+        assert!(running(&pid), "sleep {pid} did not start");
+        let _ = job.cancel.send(());
+        let (status, _) = finish(&job, std::time::Duration::from_secs(10));
+        assert_eq!(status, "Przerwano");
+        let gone = wait_until(std::time::Duration::from_secs(5), || !running(&pid));
+        if !gone {
+            let _ = Command::new("kill").args(["-KILL", &pid]).status();
+        }
+        assert!(gone, "sleep {pid} outlived the stopped task");
+    }
 }

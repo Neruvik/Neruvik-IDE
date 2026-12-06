@@ -714,4 +714,39 @@ mod tests {
             std::thread::sleep(Duration::from_millis(20));
         }
     }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_closed_terminal_leaves_no_zombie() {
+        let temp = tempfile::tempdir().unwrap();
+        let ctx = Context::default();
+        // A shell that ignores SIGHUP is killed with SIGKILL and needs reaping afterwards.
+        let terminal = Terminal::spawn(
+            temp.path(),
+            "/bin/sh",
+            &["-c", "trap '' HUP; echo ready; sleep 30"],
+            &BTreeMap::new(),
+            (10, 60),
+            &ctx,
+        )
+        .unwrap();
+        let pid = terminal.child.process_id().unwrap().to_string();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !terminal.contents().contains("ready") {
+            assert!(Instant::now() < deadline, "the shell did not start");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        drop(terminal);
+        let exists = || {
+            std::process::Command::new("ps")
+                .args(["-o", "stat=", "-p", &pid])
+                .output()
+                .is_ok_and(|out| !out.stdout.trim_ascii().is_empty())
+        };
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while exists() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(!exists(), "process {pid} is still in the process table");
+    }
 }
