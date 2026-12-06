@@ -375,7 +375,9 @@ impl App {
             &mut tab.undo,
         );
         ctx.input_mut(|input| input.events = outcome.rest);
-
+        // The document keeps the history, not the text edit: a second copy of the text
+        // for every step would only take memory.
+        state.clear_undoer();
         if let Some(copied) = outcome.copy {
             ctx.copy_text(copied);
         }
