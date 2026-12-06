@@ -5,9 +5,9 @@
 //! text edit sees them; editing and movement keys are applied to every caret and
 //! removed, everything else goes back to the queue.
 
+use crate::undo::{Snapshot, Undo};
 use egui::text::{CCursor, CCursorRange};
 use egui::{Event, Galley, Key, Modifiers, PointerButton, Response, Ui, Vec2};
-use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
 use std::path::PathBuf;
 
@@ -154,7 +154,7 @@ pub enum Action {
     Run(Command),
     /// Return to a single caret and let the text edit handle the event (select all).
     Collapse,
-    /// Undo or redo in the text edit, then bring back the carets of the restored text.
+    /// Undo or redo from the document's own history.
     History,
     /// Leave the event to the text edit.
     Pass,
@@ -428,9 +428,6 @@ pub struct Carets {
     /// The file the carets belong to.
     pub owner: Option<PathBuf>,
     pub tap: DoubleTap,
-    /// Carets by text hash, so undo and redo restore them with the text.
-    history: HashMap<u64, Vec<Caret>>,
-    restore: bool,
     /// Hash of the text the carets were last placed in, while there are several.
     seen: Option<u64>,
 }
@@ -504,6 +501,7 @@ impl Carets {
         events: Vec<Event>,
         mac: bool,
         indent: usize,
+        undo: &mut Undo,
     ) -> Outcome {
         let mut outcome = Outcome::default();
         // egui-winit sends the character of a key right after the key itself, unless
@@ -528,11 +526,16 @@ impl Carets {
                     outcome.rest.push(event);
                 }
                 Action::History => {
-                    self.remember(text);
-                    self.collapse();
-                    self.restore = true;
-                    outcome.moved = true;
-                    outcome.rest.push(event);
+                    let redo = matches!(
+                        event,
+                        Event::Key { key: Key::Y, .. }
+                            | Event::Key {
+                                key: Key::Z,
+                                modifiers: Modifiers { shift: true, .. },
+                                ..
+                            }
+                    );
+                    self.step_history(text, redo, undo, &mut outcome);
                 }
                 Action::Run(command) => {
                     swallow = command.is_shortcut();
@@ -548,26 +551,7 @@ impl Carets {
             return;
         }
         out.moved = true;
-        let edits = matches!(
-            command,
-            Command::Insert(_)
-                | Command::Paste(_)
-                | Command::Backspace
-                | Command::Delete
-                | Command::WordBackspace
-                | Command::WordDelete
-                | Command::LineBackspace
-                | Command::Enter
-                | Command::Tab
-                | Command::Cut
-        );
-        if edits {
-            self.remember(text);
-        }
         self.run(text, command, indent, out);
-        if edits {
-            self.remember(text);
-        }
     }
 
     fn run(&mut self, text: &mut String, command: Command, indent: usize, out: &mut Outcome) {
@@ -1031,33 +1015,33 @@ impl Carets {
         self.gesture = None;
     }
 
-    /// Remember the carets of this text while there are several of them.
-    pub fn remember(&mut self, text: &str) {
-        if !self.is_multi() {
+    /// Goes one step back or forward in the document's history, bringing back the text
+    /// and all its carets.
+    fn step_history(&mut self, text: &mut String, redo: bool, undo: &mut Undo, out: &mut Outcome) {
+        let carets = if self.list.is_empty() {
+            vec![Caret::at(0)]
+        } else {
+            self.list.clone()
+        };
+        let current = Snapshot::new(text, &carets);
+        let step = if redo {
+            undo.redo(&current)
+        } else {
+            undo.undo(&current)
+        };
+        let Some(step) = step else {
             return;
-        }
-        if self.history.len() >= 512 {
-            self.history.clear();
-        }
-        self.history.insert(text_hash(text), self.list.clone());
-    }
-
-    /// After undo or redo: whether the text edit just ran one and the carets should follow.
-    pub fn take_restore(&mut self) -> bool {
-        std::mem::take(&mut self.restore)
-    }
-
-    /// Bring back the carets remembered for this text.
-    pub fn recall(&mut self, text: &str) -> bool {
-        match self.history.get(&text_hash(text)) {
-            Some(list) if list.len() > 1 => {
-                self.list = list.clone();
-                self.block = None;
-                self.normalize(text.chars().count());
-                true
-            }
-            _ => false,
-        }
+        };
+        let (list, restored) = step.into_parts();
+        *text = restored;
+        self.list = list;
+        self.block = None;
+        self.gesture = None;
+        self.whole_words = false;
+        self.normalize(text.chars().count());
+        out.changed = true;
+        out.moved = true;
+        out.reveal = true;
     }
 }
 
@@ -1436,7 +1420,13 @@ mod tests {
         assert_eq!(run(option_g.clone(), true), Some(Command::LineEnds));
         let mut set = carets(&[(0, 0)]);
         let mut text = "a\nb".to_owned();
-        let out = set.handle(&mut text, vec![option_g, Event::Text("˝".into())], true, 4);
+        let out = set.handle(
+            &mut text,
+            vec![option_g, Event::Text("˝".into())],
+            true,
+            4,
+            &mut Undo::default(),
+        );
         assert_eq!(out.rest, Vec::<Event>::new());
         assert_eq!(text, "a\nb");
         // Doubled Ctrl held with an arrow clones the caret; a single caret passes plain keys on.
@@ -1470,22 +1460,44 @@ mod tests {
     }
 
     #[test]
-    fn undo_brings_back_the_carets_of_the_text() {
+    fn undo_and_redo_bring_back_the_text_with_all_its_carets() {
+        let mut undo = Undo::default();
         let mut text = "ab\ncd".to_owned();
         let mut set = carets(&[(0, 0), (3, 3)]);
+        undo.feed(0.0, &Snapshot::new(&text, set.list()));
         run(&mut set, &mut text, Command::Insert("x".into()));
         assert_eq!(text, "xab\nxcd");
-        let undo = key(Key::Z, Modifiers::COMMAND);
-        let out = set.handle(&mut text, vec![undo], false, 4);
-        assert_eq!(out.rest.len(), 1, "the text edit runs the undo itself");
-        assert!(!set.is_multi());
-        assert!(set.take_restore());
-        // The text edit has restored the text by now.
-        assert!(set.recall("ab\ncd"));
+        undo.feed(2.0, &Snapshot::new(&text, set.list()));
+        undo.feed(4.0, &Snapshot::new(&text, set.list()));
+        let step =
+            |set: &mut Carets, text: &mut String, undo: &mut Undo, key_: Key, shift: bool| {
+                let modifiers = Modifiers {
+                    shift,
+                    ..Modifiers::COMMAND
+                };
+                let out = set.handle(text, vec![key(key_, modifiers)], false, 4, undo);
+                assert!(out.rest.is_empty(), "the text edit never sees the key");
+                assert!(out.changed && out.moved);
+            };
+        step(&mut set, &mut text, &mut undo, Key::Z, false);
+        assert_eq!(text, "ab\ncd");
         assert_eq!(spans(&set), [(0, 0), (3, 3)]);
-        assert!(set.recall("xab\nxcd"), "redo");
+        step(&mut set, &mut text, &mut undo, Key::Y, false);
+        assert_eq!(text, "xab\nxcd");
         assert_eq!(spans(&set), [(1, 1), (5, 5)]);
-        assert!(!set.recall("unknown"));
+        step(&mut set, &mut text, &mut undo, Key::Z, false);
+        step(&mut set, &mut text, &mut undo, Key::Z, true);
+        assert_eq!(text, "xab\nxcd", "Shift+Z redoes");
+        // Nothing left to redo: the text and the carets stay.
+        let out = set.handle(
+            &mut text,
+            vec![key(Key::Y, Modifiers::COMMAND)],
+            false,
+            4,
+            &mut undo,
+        );
+        assert!(!out.changed && out.rest.is_empty());
+        assert_eq!(text, "xab\nxcd");
     }
 
     #[test]
@@ -1497,7 +1509,7 @@ mod tests {
         let mut set = carets(&[(0, 0), (2, 2)]);
         let mut text = "ab".to_owned();
         let events = vec![key(Key::Z, altgr), Event::Text("ż".into())];
-        let out = set.handle(&mut text, events, false, 4);
+        let out = set.handle(&mut text, events, false, 4, &mut Undo::default());
         assert_eq!(text, "żabż");
         assert_eq!(set.len(), 2);
         assert_eq!(out.rest.len(), 1, "the key itself goes on to the text edit");
@@ -1551,7 +1563,7 @@ mod tests {
             let mut set = carets(&[(0, 3), (4, 7)]);
             let mut text = source.to_owned();
             for _ in 0..3 {
-                let out = set.handle(&mut text, events.clone(), mac, 4);
+                let out = set.handle(&mut text, events.clone(), mac, 4, &mut Undo::default());
                 assert!(out.rest.is_empty(), "{events:?} leaked {:?}", out.rest);
             }
             assert_eq!(text, source, "{events:?} typed its character");
@@ -1565,6 +1577,7 @@ mod tests {
             typed(Key::ArrowDown, Key::ArrowDown, ctrl, ""),
             false,
             4,
+            &mut Undo::default(),
         );
         assert_eq!(out.rest, Vec::<Event>::new());
         assert_eq!((text.as_str(), set.len()), (source, 2));
@@ -1573,6 +1586,7 @@ mod tests {
             typed(Key::ArrowUp, Key::ArrowUp, alt, ""),
             true,
             4,
+            &mut Undo::default(),
         );
         assert_eq!(out.rest, Vec::<Event>::new());
         set.column = true;
@@ -1582,6 +1596,7 @@ mod tests {
             typed(Key::ArrowRight, Key::ArrowRight, shift, ""),
             false,
             4,
+            &mut Undo::default(),
         );
         assert_eq!(out.rest, Vec::<Event>::new());
         assert_eq!(text, source);
@@ -1589,7 +1604,7 @@ mod tests {
         let mut set = carets(&[(0, 0), (4, 4)]);
         let mut events = typed(Key::J, Key::J, shift_alt, "J");
         events.push(Event::Text("x".into()));
-        let out = set.handle(&mut text, events, false, 4);
+        let out = set.handle(&mut text, events, false, 4, &mut Undo::default());
         assert_eq!(set.len(), 1);
         assert_eq!(out.rest, [Event::Text("x".into())], "left to the text edit");
     }

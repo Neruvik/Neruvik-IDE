@@ -1,10 +1,13 @@
 use super::highlight::MapRun;
 pub(crate) use super::highlight::{Highlight, Source};
 use crate::chrome::{paint_clipped, paint_icon, whole};
+use crate::undo::Snapshot;
 use crate::{
-    byte_at, carets::Carets, chrome, file_badge, language, name, pal, preferences, search, tools,
-    App, CCursor, CCursorRange, Color32, Context, Document, Duration, FontId, Frame, Instant, Key,
-    Operation, Path, RichText, Stroke, SyntaxSet, Ui, Value, Workspace,
+    byte_at,
+    carets::{Caret, Carets},
+    chrome, file_badge, language, name, pal, preferences, search, tools, App, CCursor,
+    CCursorRange, Color32, Context, Document, Duration, FontId, Frame, Instant, Key, Operation,
+    Path, RichText, Stroke, SyntaxSet, Ui, Value, Workspace,
 };
 
 impl App {
@@ -252,6 +255,7 @@ impl App {
                 });
         });
         request = edit.request.or(request);
+        feed_history(ctx, id, tab, &self.carets, edit.selection);
         if let Some(rect) = minimap {
             let rows = tab
                 .highlight
@@ -361,9 +365,19 @@ impl App {
                 });
             carets.sync(anchor, head);
         }
+        tab.undo.feed(now, &Snapshot::new(&tab.text, carets.list()));
         let events = ctx.input_mut(|input| std::mem::take(&mut input.events));
-        let outcome = carets.handle(&mut tab.text, events, mac, self.preferences.indent);
+        let outcome = carets.handle(
+            &mut tab.text,
+            events,
+            mac,
+            self.preferences.indent,
+            &mut tab.undo,
+        );
         ctx.input_mut(|input| input.events = outcome.rest);
+        // The document keeps the history, not the text edit: a second copy of the text
+        // for every step would only take memory.
+        state.clear_undoer();
         if let Some(copied) = outcome.copy {
             ctx.copy_text(copied);
         }
@@ -858,6 +872,8 @@ struct Edit {
     /// The gutter was clicked on this line: on a test's mark (true) or elsewhere,
     /// which sets or clears a breakpoint.
     gutter_click: Option<(usize, bool)>,
+    /// The primary selection after the text edit ran: anchor and head.
+    selection: Option<(usize, usize)>,
 }
 
 impl CodeView<'_> {
@@ -1003,7 +1019,7 @@ impl CodeView<'_> {
             .extension(&mut pointer)
             .show(ui);
         let reveal = (self.scroll == Scroll::Caret).then_some(row_height);
-        follow_carets(ui, self.id, carets, &output, tab, reveal);
+        follow_carets(ui, carets, &output, tab, reveal);
         let active_line = language::position(&tab.text, tab.cursor).line;
         let top = output.galley_pos.y + row_height * active_line as f32;
         let row = egui::Rect::from_min_max(
@@ -1037,6 +1053,7 @@ impl CodeView<'_> {
         };
         if let Some(cursor) = output.cursor_range {
             tab.cursor = cursor.primary.ccursor.index;
+            edit.selection = Some((cursor.secondary.ccursor.index, tab.cursor));
             let scene = output
                 .galley
                 .pos_from_cursor(&cursor.primary)
@@ -1091,32 +1108,16 @@ fn editor_menu(ui: &mut Ui, edit: &mut Edit) {
     }
 }
 
-/// After the text edit ran: undo and redo bring back the carets the text had, a plain
-/// click leaves one caret, Alt shows the column cursor, and `reveal` (a row height)
-/// scrolls to the primary caret.
+/// After the text edit ran: a plain click leaves one caret, Alt shows the column cursor,
+/// and `reveal` (a row height) scrolls to the primary caret.
 fn follow_carets(
     ui: &Ui,
-    id: egui::Id,
     carets: &mut Carets,
     output: &crate::text_edit::TextEditOutput,
     tab: &mut Document,
     reveal: Option<f32>,
 ) {
-    if carets.take_restore() {
-        if carets.recall(&tab.text) {
-            if let Some(primary) = carets.primary() {
-                let mut state =
-                    crate::text_edit::TextEditState::load(ui.ctx(), id).unwrap_or_default();
-                state.cursor.set_char_range(Some(CCursorRange::two(
-                    CCursor::new(primary.anchor),
-                    CCursor::new(primary.head),
-                )));
-                state.store(ui.ctx(), id);
-                tab.cursor = primary.head;
-            }
-            ui.ctx().request_repaint();
-        }
-    } else if let Some(range) = output.cursor_range {
+    if let Some(range) = output.cursor_range {
         let (anchor, head) = (range.secondary.ccursor.index, range.primary.ccursor.index);
         if carets.is_multi()
             && !carets.dragging()
@@ -1142,6 +1143,26 @@ fn follow_carets(
         ui.scroll_to_rect(place.expand(row_height), None);
     }
     carets.saw(&tab.text);
+}
+
+/// Notes the state the focused editor ended the frame in, for undo and redo.
+fn feed_history(
+    ctx: &Context,
+    id: egui::Id,
+    tab: &mut Document,
+    carets: &Carets,
+    selection: Option<(usize, usize)>,
+) {
+    if !ctx.memory(|memory| memory.has_focus(id)) {
+        return;
+    }
+    let state = match (carets.is_multi(), selection) {
+        (true, _) => carets.list().to_vec(),
+        (false, Some((anchor, head))) => vec![Caret::range(anchor, head)],
+        (false, None) => return,
+    };
+    let time = ctx.input(|input| input.time);
+    tab.undo.feed(time, &Snapshot::new(&tab.text, &state));
 }
 
 fn line_count(text: &str) -> usize {
@@ -1668,6 +1689,85 @@ mod caret_tests {
         assert!(!harness.app.carets.is_multi());
         type_text(&mut harness, "x");
         assert_eq!(harness.text().matches('x').count(), 1);
+        Ok(())
+    }
+
+    /// Undo and redo walk through the text and the caret together, one step per state
+    /// that stayed put for a second, as they did when the text edit kept the history.
+    #[test]
+    fn undo_and_redo_step_through_typing_and_caret_moves() -> io::Result<()> {
+        let mut harness = Harness::new("ab\ncd\n", egui::os::OperatingSystem::Nix)?;
+        let command = Modifiers::COMMAND | Modifiers::CTRL;
+        let none = Modifiers::NONE;
+        let state = |harness: &Harness| (harness.text().to_owned(), harness.app.tabs[0].cursor);
+        let press = |harness: &mut Harness, key_: Key, modifiers: Modifiers| {
+            harness.frame(vec![key(key_, modifiers)], modifiers);
+            harness.frame(vec![], none);
+            state(harness)
+        };
+        type_text(&mut harness, "x");
+        harness.frame(vec![], none);
+        type_text(&mut harness, "y");
+        harness.frame(vec![], none);
+        assert_eq!(state(&harness), ("xyab\ncd\n".into(), 2));
+        assert_eq!(press(&mut harness, Key::ArrowRight, none).1, 3);
+        // The move is a step of its own.
+        assert_eq!(
+            press(&mut harness, Key::Z, command),
+            ("xyab\ncd\n".into(), 2)
+        );
+        assert_eq!(
+            press(&mut harness, Key::Z, command),
+            ("xab\ncd\n".into(), 1)
+        );
+        assert_eq!(press(&mut harness, Key::Z, command), ("ab\ncd\n".into(), 0));
+        let shift = command | Modifiers::SHIFT;
+        assert_eq!(press(&mut harness, Key::Z, shift), ("xab\ncd\n".into(), 1));
+        assert_eq!(
+            press(&mut harness, Key::Y, command),
+            ("xyab\ncd\n".into(), 2)
+        );
+        assert_eq!(
+            press(&mut harness, Key::Y, command),
+            ("xyab\ncd\n".into(), 3)
+        );
+        assert_eq!(
+            press(&mut harness, Key::Y, command),
+            ("xyab\ncd\n".into(), 3)
+        );
+        // Typing after an undo drops what could have been redone.
+        for _ in 0..4 {
+            press(&mut harness, Key::Z, command);
+        }
+        type_text(&mut harness, "z");
+        harness.frame(vec![], none);
+        assert_eq!(state(&harness), ("zab\ncd\n".into(), 1));
+        assert_eq!(
+            press(&mut harness, Key::Y, command),
+            ("zab\ncd\n".into(), 1)
+        );
+        Ok(())
+    }
+
+    /// Edits made outside the text edit, such as indenting with Tab or a line edit, are
+    /// steps too.
+    #[test]
+    fn undo_reaches_edits_made_outside_the_text_edit() -> io::Result<()> {
+        let mut harness = Harness::new("ab\ncd\n", egui::os::OperatingSystem::Nix)?;
+        let command = Modifiers::COMMAND | Modifiers::CTRL;
+        let none = Modifiers::NONE;
+        harness.frame(vec![key(Key::Tab, none)], none);
+        harness.frame(vec![], none);
+        let indented = harness.text().to_owned();
+        assert_ne!(indented, "ab\ncd\n");
+        type_text(&mut harness, "x");
+        harness.frame(vec![], none);
+        harness.frame(vec![key(Key::Z, command)], command);
+        harness.frame(vec![], none);
+        assert_eq!(harness.text(), indented);
+        harness.frame(vec![key(Key::Z, command)], command);
+        harness.frame(vec![], none);
+        assert_eq!(harness.text(), "ab\ncd\n");
         Ok(())
     }
 }

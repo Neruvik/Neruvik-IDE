@@ -56,6 +56,7 @@ mod tools;
 mod trace;
 mod trust;
 mod ui;
+mod undo;
 mod usage;
 mod welcome;
 mod workspace;
@@ -216,6 +217,7 @@ struct Document {
     cursor: usize,
     highlight: Option<ui::editor::Highlight>,
     crlf: bool,
+    undo: undo::Undo,
 }
 
 impl Document {
@@ -937,6 +939,7 @@ impl App {
                 cursor: 0,
                 highlight: None,
                 crlf,
+                undo: undo::Undo::default(),
             });
             Ok(index)
         })();
