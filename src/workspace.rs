@@ -946,6 +946,7 @@ mod tests {
     }
 
     /// Collects a job's output until it reports `Done`, failing after `limit`.
+    #[cfg(unix)]
     fn finish(job: &Job, limit: std::time::Duration) -> (String, String) {
         let deadline = std::time::Instant::now() + limit;
         let mut output = String::new();
