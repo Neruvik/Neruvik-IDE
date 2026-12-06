@@ -34,7 +34,7 @@ Neruvik is a native desktop IDE written in Rust and built with egui. It brings a
 - **Native and light.** A single Rust binary with a GPU-rendered egui window, not a browser in disguise.
 - **The tools you reach for every day, in one place.** Run configurations with per-project environments, a terminal, a Git history graph, pull request review, and clients for SQL, HTTP, and Elasticsearch, without plugins to hunt for.
 - **An AI agent you stay in control of.** Neruvik drives the Claude Code or Codex CLI you already use. Proposed edits come as diffs you review, changes can be reverted, and the agent's fixes are checked by running your tests.
-- **Built on tools you already have.** Language servers, `git`, `gh`/`glab`, and `psql`/`mysql`/`sqlite3` from your `PATH`. Your project is never uploaded anywhere by Neruvik.
+- **Built on tools you already have.** Language servers, `git`, and `gh`/`glab` from your `PATH`; databases are reached through built-in drivers. Your project is never uploaded anywhere by Neruvik.
 
 ## Performance
 
@@ -94,7 +94,7 @@ Syntax highlighting works locally. Completion and navigation require the relevan
 | Vue | `npm install -g @vue/language-server` |
 | Svelte | `npm install -g svelte-language-server` |
 
-Server capabilities differ. Vue projects may need additional TypeScript configuration. The editor supports UTF-8 text files up to 512 KiB. PR/MR integration requires an authenticated `gh` or `glab` CLI. Database access uses `psql`, `mysql`, or `sqlite3` from `PATH`.
+Server capabilities differ. Vue projects may need additional TypeScript configuration. The editor supports UTF-8 text files up to 512 KiB. PR/MR integration requires an authenticated `gh` or `glab` CLI. Databases are reached through built-in Rust drivers for PostgreSQL, MySQL/MariaDB, and SQLite; no database client is needed.
 
 For a fuller overview of shortcuts, project configuration, agent modes, and integrations, see the [user guide](docs/user-guide.md).
 

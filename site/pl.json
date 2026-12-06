@@ -145,7 +145,7 @@
     "k11": "Pokaż lub ukryj dolny panel",
     "k12": "Ustawienia",
     "faq.q6": "Z jakich zewnętrznych narzędzi korzysta Neruvik?",
-    "faq.a6": "Neruvik pozostaje mały, bo korzysta z narzędzi, które pewnie już masz: serwerów językowych, gita, GitHub CLI (gh) do pull requestów, psql, mysql albo sqlite3 do baz danych oraz Claude Code lub Codex jako agenta. Każda funkcja działa, gdy jej narzędzie jest w PATH.",
+    "faq.a6": "Neruvik pozostaje mały, bo korzysta z narzędzi, które pewnie już masz: serwerów językowych, gita, GitHub CLI (gh) do pull requestów oraz Claude Code lub Codex jako agenta. Każda funkcja działa, gdy jej narzędzie jest w PATH. Z PostgreSQL, MySQL/MariaDB i SQLite łączy się samodzielnie, bez klientów baz.",
     "pr.pass": "Kontrole przeszły",
     "pr.fail": "CI: błąd"
   },

@@ -1,0 +1,187 @@
+//! SQLite through the bundled library: no client program needed.
+
+use super::driver::{Canceller, Connection, Pager, Row};
+use rusqlite::fallible_iterator::FallibleIterator;
+use rusqlite::types::ValueRef;
+use rusqlite::{Batch, ErrorCode};
+use std::path::Path;
+use std::sync::Arc;
+use std::time::Duration;
+
+pub struct Sqlite {
+    connection: rusqlite::Connection,
+}
+
+impl Sqlite {
+    /// Opens the database file, relative to the project root, creating it like `sqlite3` does.
+    pub fn open(root: &Path, path: &str) -> Result<Self, String> {
+        let path = path.trim();
+        if path.is_empty() {
+            return Err(t!("database.error.sqlite_path_missing").into_owned());
+        }
+        let connection = rusqlite::Connection::open(root.join(path)).map_err(|error| {
+            t!("database.error.sqlite_open", path = path, error = error).into_owned()
+        })?;
+        connection
+            .busy_timeout(Duration::from_secs(5))
+            .map_err(|error| error.to_string())?;
+        Ok(Self { connection })
+    }
+}
+
+fn message(error: &rusqlite::Error) -> String {
+    match error.sqlite_error_code() {
+        Some(ErrorCode::OperationInterrupted) => t!("database.error.interrupted").into_owned(),
+        _ => error.to_string(),
+    }
+}
+
+/// A value as the `sqlite3` shell shows it, with blobs in hex.
+fn text(value: ValueRef<'_>) -> Option<String> {
+    match value {
+        ValueRef::Null => None,
+        ValueRef::Integer(number) => Some(number.to_string()),
+        ValueRef::Real(number) => Some(format!("{number:?}")),
+        ValueRef::Text(bytes) => Some(String::from_utf8_lossy(bytes).into_owned()),
+        ValueRef::Blob(bytes) => {
+            let mut hex = String::from("x'");
+            for byte in bytes {
+                hex.push_str(&format!("{byte:02x}"));
+            }
+            hex.push('\'');
+            Some(hex)
+        }
+    }
+}
+
+impl Connection for Sqlite {
+    fn version(&mut self) -> Option<String> {
+        Some(rusqlite::version().to_owned())
+    }
+
+    fn canceller(&self) -> Canceller {
+        let handle = self.connection.get_interrupt_handle();
+        Arc::new(move || {
+            handle.interrupt();
+            Ok(())
+        })
+    }
+
+    fn stream(&mut self, sql: &str, pager: &mut Pager<'_>) -> Result<(), String> {
+        let mut batch = Batch::new(&self.connection, sql);
+        while let Some(mut statement) = batch.next().map_err(|e| message(&e))? {
+            let count = statement.column_count();
+            let columns = statement.column_names().map(str::to_owned).collect();
+            let shown = pager.begin(columns);
+            let mut rows = statement.raw_query();
+            while let Some(row) = rows.next().map_err(|e| message(&e))? {
+                if !shown {
+                    continue;
+                }
+                let values: Row = (0..count)
+                    .map(|index| row.get_ref(index).map(text))
+                    .collect::<Result<_, _>>()
+                    .map_err(|e| message(&e))?;
+                if !pager.row(values) {
+                    return Ok(());
+                }
+            }
+            if shown {
+                pager.end();
+            }
+        }
+        pager.finish();
+        Ok(())
+    }
+
+    fn alive(&mut self) -> bool {
+        true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::driver::{Next, Page};
+    use super::*;
+
+    fn collect(sqlite: &mut Sqlite, sql: &str) -> Result<(Vec<String>, Vec<Row>), String> {
+        let mut columns = Vec::new();
+        let mut rows = Vec::new();
+        let mut sink = |page: Page<'_>| {
+            columns = page.columns.to_vec();
+            rows.extend(page.rows);
+            Next::More(2)
+        };
+        sqlite.stream(sql, &mut Pager::new(2, &mut sink))?;
+        Ok((columns, rows))
+    }
+
+    #[test]
+    fn scripts_run_and_show_the_first_result_with_nulls() {
+        let temp = tempfile::tempdir().expect("temporary directory");
+        let mut sqlite = Sqlite::open(temp.path(), "app.db").expect("open");
+        let script = "CREATE TABLE items(id INTEGER, name TEXT, price REAL, data BLOB);
+            INSERT INTO items VALUES (1, 'a, \"b\"', 1.5, x'00ff'), (2, NULL, 3.0, NULL), (3, 'zażółć', NULL, NULL);
+            SELECT * FROM items ORDER BY id;
+            UPDATE items SET name = 'after' WHERE id = 1;";
+        let (columns, rows) = collect(&mut sqlite, script).expect("script");
+        assert_eq!(columns, ["id", "name", "price", "data"]);
+        let text = |value: &str| Some(value.to_owned());
+        assert_eq!(
+            rows,
+            [
+                vec![text("1"), text("a, \"b\""), text("1.5"), text("x'00ff'")],
+                vec![text("2"), None, text("3.0"), None],
+                vec![text("3"), text("zażółć"), None, None],
+            ]
+        );
+        let (_, rows) =
+            collect(&mut sqlite, "SELECT name FROM items WHERE id = 1").expect("select");
+        assert_eq!(
+            rows,
+            [vec![text("after")]],
+            "statements after the shown result run"
+        );
+        assert!(sqlite.version().is_some_and(|v| v.starts_with('3')));
+        let error = collect(&mut sqlite, "SELECT * FROM missing").expect_err("missing table");
+        assert!(error.contains("missing"), "{error}");
+    }
+
+    #[test]
+    fn a_stopped_query_leaves_the_connection_usable() {
+        let temp = tempfile::tempdir().expect("temporary directory");
+        let mut sqlite = Sqlite::open(temp.path(), "app.db").expect("open");
+        let mut pages = 0;
+        let mut sink = |_: Page<'_>| {
+            pages += 1;
+            Next::Stop
+        };
+        let sql = "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n) SELECT i FROM n";
+        sqlite
+            .stream(sql, &mut Pager::new(5, &mut sink))
+            .expect("endless query stops after the first page");
+        assert_eq!(pages, 1);
+        let (_, rows) = collect(&mut sqlite, "SELECT 1").expect("next query");
+        assert_eq!(rows, [vec![Some("1".to_owned())]]);
+    }
+
+    #[test]
+    fn a_running_query_can_be_interrupted() {
+        let temp = tempfile::tempdir().expect("temporary directory");
+        let mut sqlite = Sqlite::open(temp.path(), "app.db").expect("open");
+        let cancel = sqlite.canceller();
+        let stopper = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(200));
+            cancel()
+        });
+        let sql = "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n) SELECT count(*) FROM n";
+        let error = collect(&mut sqlite, sql).expect_err("interrupted");
+        assert_eq!(error, t!("database.error.interrupted"));
+        assert_eq!(stopper.join().ok(), Some(Ok(())));
+    }
+
+    #[test]
+    fn an_empty_path_is_refused() {
+        assert!(Sqlite::open(Path::new("/"), " ").is_err());
+    }
+}
