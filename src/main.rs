@@ -21,6 +21,8 @@ mod elastic_workspace;
 mod elasticsearch;
 mod execution;
 mod fixes;
+#[expect(dead_code, reason = "wired into the editor step by step")]
+mod folding;
 mod git;
 mod gitlab;
 mod guard;
