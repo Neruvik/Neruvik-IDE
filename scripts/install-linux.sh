@@ -4,6 +4,7 @@ cd "$(dirname "$0")/.."
 cargo build --release --locked
 bin="${HOME}/.local/bin"
 data="${XDG_DATA_HOME:-$HOME/.local/share}"
+sh scripts/stage-licenses.sh "$data/doc/neruvik"
 install -Dm755 target/release/neruvik "$bin/neruvik"
 install -Dm644 assets/neruvik.svg "$data/icons/hicolor/scalable/apps/neruvik-ide.svg"
 install -Dm644 assets/neruvik-icon.png "$data/icons/hicolor/256x256/apps/neruvik-ide.png"

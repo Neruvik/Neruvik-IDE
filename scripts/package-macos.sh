@@ -20,6 +20,7 @@ rm -rf "$bundle"
 mkdir -p "$bundle/Contents/MacOS" "$bundle/Contents/Resources"
 install -m 755 "$binary" "$bundle/Contents/MacOS/neruvik"
 install -m 644 assets/neruvik.icns "$bundle/Contents/Resources/neruvik.icns"
+sh scripts/stage-licenses.sh "$bundle/Contents/Resources/licenses"
 cat > "$bundle/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">

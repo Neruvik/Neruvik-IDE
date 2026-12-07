@@ -56,4 +56,4 @@ Issues, documentation, design, testing, and code contributions are welcome. Read
 
 ## License
 
-Neruvik is available under the [MIT License](LICENSE). Third-party material retains its accompanying license notices, including the BeautifulRust material under `.claude/skills/`.
+Neruvik's own code is available under the [MIT License](LICENSE). See the [third-party license notices](licenses/NOTICE.md) for vendored code, dependencies, and bundled fonts. Binary releases include the license files.
