@@ -1,0 +1,18 @@
+name: Feature request
+description: Propose an improvement
+body:
+  - type: markdown
+    attributes:
+      value: Please write in English and check for existing issues first.
+  - type: textarea
+    id: problem
+    attributes:
+      label: What problem would this solve?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Describe your proposal and alternatives
+    validations:
+      required: true

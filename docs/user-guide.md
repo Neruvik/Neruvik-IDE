@@ -1,0 +1,41 @@
+# User guide
+
+Neruvik is evolving quickly. The current UI labels are in Polish; names below describe their function in English. See the [README](../README.md) for setup and external dependencies.
+
+## Editing and navigation
+
+Open a project directory from the project menu. Open files from its tree or the command palette (`Cmd/Ctrl+K` or `Cmd/Ctrl+P`). `Cmd/Ctrl+F` searches the current file, `Cmd/Ctrl+Shift+F` searches the project, and `Cmd/Ctrl+S` saves. Use `Cmd/Ctrl+W` to close a tab, `Ctrl+Tab` and `Ctrl+Shift+Tab` to switch tabs, or `Cmd/Ctrl+1` through `9` to select one.
+
+`Cmd/Ctrl+/` toggles line comments for supported languages; `Cmd/Ctrl+D` duplicates lines; `Alt+Up/Down` moves them; and `Cmd/Ctrl+Shift+K` deletes them. `Ctrl+G` or `Cmd/Ctrl+L` goes to a line or line and column. `Cmd/Ctrl+[` and `Cmd/Ctrl+]` navigate jump history. F2 requests a language-server rename; renames that create or move files are not supported.
+
+Project search supports code or file names, open tabs or the whole project, file masks, case, whole words, and regular expressions. There is a limit of 1,000 matches. Replace All updates files on disk and updates unsaved tabs in the editor. `$1` refers to a capture group. Double Shift opens search everywhere.
+
+F12 goes to a definition and Shift+F12 finds usages when the language server supports them. Completion is available while typing or via `Ctrl+Space`. The call hierarchy view can show callers or callees for supported servers. The data-flow and before/after tabs use Neruvik's own text analysis rather than the language server.
+
+Multiple cursors include Alt+Shift+click, rectangular selection with Alt+drag, and Alt+J to select successive occurrences (platform shortcuts differ on macOS). Typing, clipboard operations, undo, and redo work with multiple cursors. Completion is unavailable with multiple cursors. Line edits and external edits such as formatting, rename, or agent changes leave a single cursor.
+
+Settings (`Cmd/Ctrl+,`) include themes, font size, indentation, line numbers, and minimap. Shelves save open tabs, unsaved edits, and cursor positions under `.neruvik/shelves/`; conflicting restored versions open as separate copies. Scratch files are stored under `.neruvik/scratches/`.
+
+## Projects, tasks, terminal, and Git
+
+Project configuration lives in `.neruvik/config.json`, and tab state in `.neruvik/session.json`. Environments are defined by the `environments` object; their variables are passed to tasks and terminal commands. Values are stored in plain text and must not contain secrets. Run configurations can specify a program, arguments, working directory, variables, and an optional Make target to run first. Templates include Cargo, Go, npm, Pytest, PHPUnit, Symfony Console, and Make.
+
+The terminal runs an interactive shell in a pseudoterminal; command mode runs individual commands. The Make panel lists and runs targets. The Git panel shows status, diffs, and history, and supports staging, fast-forward pulls, and pushes. Git authentication must work without a password prompt. Open tabs' unsaved edits are reflected in their displayed diff.
+
+The PR panel uses the authenticated GitHub CLI (`gh`) or GitLab CLI (`glab`) depending on `origin`. It can display diffs, checks, discussions, and review actions. Review actions operate through the corresponding CLI as the signed-in user. Local agent actions use the currently checked-out code; verify the branch before applying them.
+
+## Agent workflows
+
+The agent panel uses a locally installed, authenticated Claude Code or Codex CLI. Ask and Plan are read-only; Propose requests file content for review; Execute allows edits and selected build/test commands. Before Execute, Neruvik creates a Git snapshot without changing the index or HEAD. It requires a Git repository and saved tabs. Review changes and keep or revert them afterwards.
+
+Project-provided Claude settings and MCP configuration are loaded only after explicitly trusting the project. Edits to sensitive configuration such as `.git`, `.claude`, `.neruvik`, and `.mcp.json` require approval. Agent-proposed edits are not applied if the target has changed since the proposal was prepared. Secrets and dangerous changes are checked by the guard, but review remains necessary.
+
+Recipes are Markdown files under `.neruvik/prompts`; they can be invoked with `/name` and support `{input}`, `{file}`, `{selection}`, and `{diff}`. Run usage and an optional daily agent budget are stored in `.neruvik/usage.json` and project configuration respectively. Availability and cost information depend on the CLI.
+
+## Data tools
+
+Database sources are configured per environment. PostgreSQL, MySQL/MariaDB, and SQLite queries use `psql`, `mysql`, and `sqlite3` from `PATH`; system credential storage or the native client credential files can be used. The result view displays up to 1,000 rows and queries have a 60-second limit.
+
+The HTTP client reads `.http` files in the project and `.neruvik/http/`. Separate requests with `###`, use `@name = value` for variables, and reference them as `{{name}}`; selected environment values take precedence. Requests have a 30-second limit and a 2 MiB response limit and do not follow redirects.
+
+The Elasticsearch view supports cluster overview, indices, aliases, documents, and REST requests. `.es` files contain a method and path followed by an optional body. Authentication supports no credentials, username/password, or an API key. Credentials are stored in the system credential store; authenticated remote connections require HTTPS. Custom CA certificates are not currently supported. The visual search displays up to 10,000 results. Administrative features outside the visual client can be accessed through REST.
