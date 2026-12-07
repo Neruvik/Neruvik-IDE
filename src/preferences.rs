@@ -145,7 +145,7 @@ const SHORTCUTS: [(&str, &str); 44] = [
     ("F2", "Zmień nazwę symbolu (LSP)"),
     ("⌘/Ctrl ,", "Ustawienia"),
     ("F12", "Przejdź do definicji"),
-    ("Shift F12", "Pokaż użycia"),
+    ("⌘/Ctrl B, Shift F12", "Pokaż użycia"),
     ("Ctrl Spacja", "Podpowiedzi"),
     ("Tab, Enter", "Wstaw podpowiedź"),
     ("Shift F10", "Uruchom konfigurację"),
@@ -154,7 +154,7 @@ const SHORTCUTS: [(&str, &str); 44] = [
     ("↑ ↓ w terminalu", "Historia poleceń"),
     ("⌘/Ctrl klik", "Pokaż użycia symbolu"),
     ("Tab w edytorze", "Wcięcie spacjami lub tabulatorem"),
-    ("Escape", "Zamknij paletę i wyszukiwanie"),
+    ("Escape", "Zamknij paletę, wyszukiwanie lub podgląd użyć"),
     ("Alt Shift klik · ⌥⇧ klik", "Dodaj lub usuń kursor"),
     (
         "Alt Shift przeciągnij · ⌥⇧ przeciągnij",

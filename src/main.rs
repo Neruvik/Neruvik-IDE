@@ -460,6 +460,7 @@ struct App {
     queued: Option<Operation>,
     next_id: u64,
     usages: Vec<Location>,
+    references: Option<ui::references::Peek>,
     diagnostics: HashMap<url::Url, Vec<Value>>,
     hover: Option<String>,
     jump: Option<usize>,
@@ -579,6 +580,7 @@ impl App {
             queued: None,
             next_id: 1,
             usages: Vec::new(),
+            references: None,
             diagnostics: HashMap::new(),
             hover: None,
             jump: None,
@@ -630,6 +632,7 @@ impl App {
         self.queued = None;
         self.diagnostics.clear();
         self.usages.clear();
+        self.references = None;
         self.completion.items.clear();
         self.execution = Execution::default();
         self.agent_job = None;
@@ -1029,6 +1032,7 @@ impl App {
     }
 
     fn reset_suggestions(&mut self) {
+        self.dismiss_references();
         self.completion.items.clear();
         self.hover = None;
         self.completion.auto = false;
@@ -1278,6 +1282,9 @@ impl App {
     }
 
     fn request(&mut self, operation: Operation, ctx: &Context, quiet: bool) {
+        if operation == Operation::References {
+            self.reset_suggestions();
+        }
         let (Some(workspace), Some(index)) = (&self.workspace, self.active) else {
             return;
         };
@@ -1417,20 +1424,13 @@ impl App {
                     .or_else(|| result["items"].as_array())
                     .map_or_else(Vec::new, |items| items.iter().take(50).cloned().collect());
             }
-            Operation::References | Operation::Definition => {
-                let locations = if let Some(items) = result.as_array() {
-                    items.clone()
+            Operation::References => self.receive_references(result),
+            Operation::Definition => {
+                let locations: Vec<_> = language::locations(result).collect();
+                if let [location] = locations.as_slice() {
+                    self.navigate(location);
                 } else {
-                    vec![result.clone()]
-                };
-                self.usages = locations.into_iter().filter_map(|location| {
-                    let location = if location.get("targetUri").is_some() { json!({"uri":location["targetUri"],"range":location["targetSelectionRange"]}) } else { location };
-                    serde_json::from_value(location).ok()
-                }).collect();
-                if request.operation == Operation::Definition && self.usages.len() == 1 {
-                    let first = self.usages[0].clone();
-                    self.navigate(&first);
-                } else {
+                    self.usages = locations;
                     self.dock = Some(Dock::Usages);
                 }
             }
@@ -1824,14 +1824,22 @@ mod tests {
         editor.open_tab(Path::new("Search.php"));
         editor.tabs[0].cursor = declaration.find("find").unwrap() + 2;
         let deadline = Instant::now() + Duration::from_secs(12);
-        while editor.usages.is_empty() && Instant::now() < deadline {
+        let waiting = |editor: &App| {
+            editor
+                .references
+                .as_ref()
+                .is_none_or(ui::references::Peek::is_empty)
+        };
+        while waiting(&editor) && Instant::now() < deadline {
             editor.request(Operation::References, &ctx, false);
             let until = Instant::now() + Duration::from_millis(650);
-            while Instant::now() < until && editor.usages.is_empty() {
+            while Instant::now() < until && waiting(&editor) {
                 editor.poll(&ctx);
                 std::thread::sleep(Duration::from_millis(20));
             }
         }
+        assert!(editor.dock != Some(Dock::Usages));
+        editor.pin_references();
         let location = editor
             .usages
             .iter()

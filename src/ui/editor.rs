@@ -2,8 +2,8 @@ use super::highlight::MapRun;
 pub(crate) use super::highlight::{Highlight, Source};
 use crate::chrome::{paint_clipped, paint_icon, whole};
 use crate::{
-    byte_at, carets::Carets, chrome, file_badge, language, name, pal, preferences, search, tools,
-    App, CCursor, CCursorRange, Color32, Context, Document, Duration, FontId, Frame, Instant, Key,
+    carets::Carets, chrome, file_badge, language, name, pal, preferences, search, tools, App,
+    CCursor, CCursorRange, Color32, Context, Document, Duration, FontId, Frame, Instant, Key,
     Operation, Path, RichText, Stroke, SyntaxSet, Ui, Value, Workspace,
 };
 
@@ -199,6 +199,7 @@ impl App {
             )
         });
         let editor_right = minimap.map_or(ui.max_rect().right(), |rect| rect.left());
+        let editor_top = ui.cursor().left_top();
         let tab = &mut self.tabs[index];
         let previous_cursor = tab.cursor;
         let test_marks: Vec<(usize, crate::testing::Status)> =
@@ -267,7 +268,7 @@ impl App {
         if edit.changed {
             tab.changes += 1;
         }
-        if edit.changed || previous_cursor != tab.cursor || request.is_some() {
+        if jumped || edit.changed || previous_cursor != tab.cursor || request.is_some() {
             self.reset_suggestions();
         }
         if edit.changed {
@@ -290,7 +291,10 @@ impl App {
             }
             None => {}
         }
-        if let Some(caret) = edit.caret.filter(|_| !self.carets.is_multi()) {
+        if self.references.is_some() {
+            let anchor = edit.caret.unwrap_or(editor_top + egui::vec2(36.0, 0.0));
+            self.references_popup(ctx, anchor);
+        } else if let Some(caret) = edit.caret.filter(|_| !self.carets.is_multi()) {
             self.language_popup(ctx, caret);
             self.code_actions_popup(ctx, caret);
         }
@@ -733,25 +737,6 @@ fn completion_row(ui: &mut Ui, suggestion: &Value, selected: bool) -> egui::Resp
     response
 }
 
-fn looks_like_symbol(text: &str, cursor: usize) -> bool {
-    let byte = byte_at(text, cursor);
-    let is_id = |ch: char| ch.is_alphanumeric() || ch == '_';
-    let left = text[..byte].trim_end_matches(is_id);
-    let right = text[byte..].trim_start_matches(is_id);
-    let start = left.len();
-    let end = text.len() - right.len();
-    if start == end {
-        return false;
-    }
-    right.trim_start().starts_with('(')
-        || ["class", "interface", "trait", "struct", "enum", "type"]
-            .contains(&left.split_whitespace().next_back().unwrap_or_default())
-        || text[start..end]
-            .chars()
-            .next()
-            .is_some_and(char::is_uppercase)
-}
-
 fn minimap_view(
     ui: &mut Ui,
     rect: egui::Rect,
@@ -1041,20 +1026,13 @@ impl CodeView<'_> {
             }
         }
         edit.changed = output.response.changed() || self.indented;
-        // Alt with a click or a drag is a caret gesture.
-        let gesture = ui.input(|input| input.modifiers.alt) || carets.is_multi();
+        let modifiers = ui.input(|input| input.modifiers);
         if !edit.changed
-            && !gesture
+            && !carets.is_multi()
+            && !modifiers.alt
+            && modifiers.command
             && output.response.clicked()
-            && (ui.input(|input| input.modifiers.command)
-                || looks_like_symbol(&tab.text, tab.cursor))
         {
-            edit.request = Some(Operation::References);
-        }
-        if !edit.changed && !gesture && output.response.double_clicked() {
-            tab.cursor = output
-                .cursor_range
-                .map_or(tab.cursor, |range| range.sorted_cursors()[0].ccursor.index);
             edit.request = Some(Operation::References);
         }
         output
@@ -1415,18 +1393,19 @@ mod caret_tests {
 
     impl Harness {
         fn new(text: &str, os: egui::os::OperatingSystem) -> io::Result<Self> {
+            Self::with_file(text, os, Path::new("main.rs"))
+        }
+
+        fn with_file(text: &str, os: egui::os::OperatingSystem, path: &Path) -> io::Result<Self> {
             let project = tempfile::tempdir()?;
-            fs::write(project.path().join("main.rs"), text)?;
+            fs::write(project.path().join(path), text)?;
             let ctx = Context::default();
             ctx.set_os(os);
             let mut app = App::new(&ctx, None);
             app.recent_path = None;
             app.open_project(project.path(), &ctx);
-            app.open_tab(Path::new("main.rs"));
-            let editor = editor_id(
-                app.workspace.as_ref().map(Workspace::root),
-                Path::new("main.rs"),
-            );
+            app.open_tab(path);
+            let editor = editor_id(app.workspace.as_ref().map(Workspace::root), path);
             let mut harness = Self {
                 ctx,
                 app,
@@ -1523,6 +1502,41 @@ mod caret_tests {
 
     fn type_text(harness: &mut Harness, text: &str) {
         harness.frame(vec![Event::Text(text.into())], Modifiers::NONE);
+    }
+
+    #[test]
+    fn mac_and_ctrl_shortcuts_request_references() -> io::Result<()> {
+        use egui::os::OperatingSystem;
+
+        for (os, modifiers) in [
+            (
+                OperatingSystem::Mac,
+                Modifiers::MAC_CMD | Modifiers::COMMAND,
+            ),
+            (OperatingSystem::Nix, Modifiers::CTRL | Modifiers::COMMAND),
+        ] {
+            // A plain text file lets us see when a request was made without starting a server.
+            let mut harness = Harness::with_file("function_call()", os, Path::new("test.txt"))?;
+            harness.step = 0.1;
+            let (origin, _) = harness.origin();
+            let symbol = origin + egui::vec2(harness.char_width() * 3.0, 0.0);
+            harness.app.status.clear();
+            harness.click(symbol, Modifiers::NONE);
+            assert!(harness.app.status.is_empty(), "plain click on {os:?}");
+            harness.time += 0.5;
+            harness.click(symbol, modifiers);
+            assert!(
+                harness.app.status.contains("LSP"),
+                "modified click on {os:?}"
+            );
+            harness.app.status.clear();
+            harness.frame(vec![key(Key::B, modifiers)], modifiers);
+            assert!(
+                harness.app.status.contains("LSP"),
+                "keyboard shortcut on {os:?}"
+            );
+        }
+        Ok(())
     }
 
     #[test]

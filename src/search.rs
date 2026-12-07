@@ -804,11 +804,36 @@ impl Panel {
 }
 
 fn hit_row(ui: &mut Ui, hit: &Hit, selected: bool) -> egui::Response {
+    code_result_row(
+        ui,
+        &hit.path,
+        hit.position,
+        [&hit.before, &hit.found, &hit.after],
+        selected,
+    )
+}
+
+pub(crate) fn code_result_row(
+    ui: &mut Ui,
+    path: &Path,
+    position: language::Position,
+    [before, found, after]: [&str; 3],
+    selected: bool,
+) -> egui::Response {
     let (rect, response) =
         ui.allocate_exact_size(egui::vec2(ui.available_width(), 44.0), egui::Sense::click());
-    let file = name(&hit.path);
+    let file = name(path);
     response.widget_info(|| {
-        egui::WidgetInfo::selected(egui::WidgetType::SelectableLabel, true, selected, &file)
+        egui::WidgetInfo::selected(
+            egui::WidgetType::SelectableLabel,
+            true,
+            selected,
+            format!(
+                "{}:{} {before}{found}{after}",
+                path.display(),
+                position.line.saturating_add(1)
+            ),
+        )
     });
     if selected || response.hovered() {
         ui.painter()
@@ -818,7 +843,7 @@ fn hit_row(ui: &mut Ui, hit: &Hit, selected: bool) -> egui::Response {
         .painter()
         .with_clip_rect(rect.shrink(4.0).intersect(ui.clip_rect()));
     let top = rect.top() + 13.0;
-    let (badge, color) = file_badge(&hit.path);
+    let (badge, color) = file_badge(path);
     painter.text(
         egui::pos2(rect.left() + 10.0, top),
         egui::Align2::LEFT_CENTER,
@@ -826,15 +851,29 @@ fn hit_row(ui: &mut Ui, hit: &Hit, selected: bool) -> egui::Response {
         FontId::monospace(10.0),
         color,
     );
-    let title = painter.text(
+    let coordinates = painter.text(
+        egui::pos2(rect.right() - 10.0, top),
+        egui::Align2::RIGHT_CENTER,
+        format!(
+            "{}:{}",
+            position.line.saturating_add(1),
+            position.character.saturating_add(1)
+        ),
+        FontId::proportional(11.0),
+        pal().muted,
+    );
+    let mut title_clip = painter.clip_rect();
+    title_clip.max.x = title_clip.max.x.min(coordinates.left() - 8.0);
+    let title_painter = painter.with_clip_rect(title_clip);
+    let title = title_painter.text(
         egui::pos2(rect.left() + 36.0, top),
         egui::Align2::LEFT_CENTER,
         &file,
         FontId::proportional(13.0),
         pal().ink,
     );
-    if let Some(folder) = hit.path.parent().filter(|p| !p.as_os_str().is_empty()) {
-        painter.text(
+    if let Some(folder) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
+        title_painter.text(
             egui::pos2(title.right() + 8.0, top),
             egui::Align2::LEFT_CENTER,
             folder.display().to_string(),
@@ -842,33 +881,26 @@ fn hit_row(ui: &mut Ui, hit: &Hit, selected: bool) -> egui::Response {
             pal().muted,
         );
     }
-    painter.text(
-        egui::pos2(rect.right() - 10.0, top),
-        egui::Align2::RIGHT_CENTER,
-        format!("{}:{}", hit.position.line + 1, hit.position.character + 1),
-        FontId::proportional(11.0),
-        pal().muted,
-    );
     let mut job = LayoutJob::default();
     let font = FontId::monospace(12.0);
     let plain = TextFormat::simple(font.clone(), pal().muted);
-    job.append(&hit.before, 0.0, plain.clone());
+    job.append(before, 0.0, plain.clone());
     job.append(
-        &hit.found,
+        found,
         0.0,
         TextFormat {
             background: pal().hover,
             ..TextFormat::simple(font, pal().ink)
         },
     );
-    job.append(&hit.after, 0.0, plain);
+    job.append(after, 0.0, plain);
     let galley = ui.fonts(|fonts| fonts.layout_job(job));
     painter.galley(
         egui::pos2(rect.left() + 36.0, rect.bottom() - 21.0),
         galley,
         pal().ink,
     );
-    response.on_hover_text(hit.path.display().to_string())
+    response.on_hover_text(path.display().to_string())
 }
 
 #[cfg(test)]
