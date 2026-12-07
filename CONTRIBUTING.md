@@ -1,23 +1,23 @@
-# Współtworzenie Neruvik
+# Contributing to Neruvik
 
-Dziękujemy za pomoc w rozwijaniu Neruvik. Wkład może obejmować zgłoszenia błędów, dokumentację, projektowanie, testy i kod. Przestrzegaj [Kodeksu postępowania](CODE_OF_CONDUCT.md).
+Thank you for helping improve Neruvik. Contributions can include bug reports, documentation, design, tests, and code. Please follow the [Code of Conduct](CODE_OF_CONDUCT.md).
 
-## Zanim zaczniesz
+## Before you start
 
-- W zgłoszeniach, pull requestach, dokumentacji, komentarzach i dyskusjach projektowych używaj języka angielskiego, aby osoby współtworzące projekt mogły uczestniczyć niezależnie od języka.
-- Zanim utworzysz nowe zgłoszenie, sprawdź istniejące zgłoszenia i pull requesty. W przypadku większej zmiany najpierw otwórz zgłoszenie i omów proponowane podejście.
-- Luki w zabezpieczeniach zgłaszaj prywatnie, zgodnie z instrukcjami w pliku [SECURITY.md](SECURITY.md), a nie w publicznym zgłoszeniu.
+- Use English in issues, pull requests, documentation, comments, and project discussions so contributors can participate across languages.
+- Search existing issues and pull requests before opening a new one. For a substantial change, open an issue first to discuss the approach.
+- Report security vulnerabilities privately as described in [SECURITY.md](SECURITY.md), not in a public issue.
 
-## Konfiguracja środowiska deweloperskiego
+## Development setup
 
-Zainstaluj stabilne wydanie Rust wraz z rustfmt i clippy, a także Git. Wymagania platformowe i opcjonalne integracje opisano w pliku [README](README.md). Sklonuj repozytorium, utwórz branch na podstawie `main` i uruchom aplikację poleceniem `cargo run --locked`.
+Install stable Rust with rustfmt and clippy, and Git. See the [README](README.md) for platform prerequisites and optional integrations. Clone the repository, create a branch from `main`, and run `cargo run --locked` to start the application.
 
-## Zgłaszanie zmian
+## Submitting a change
 
-1. Ogranicz zakres zmiany do konkretnego problemu, opisz problem i wprowadzone działanie oraz w razie potrzeby dodaj dokumentację lub testy albo je zaktualizuj.
-2. Uruchom poniższe kontrole. W pull requeście opisz, których kontroli nie udało Ci się uruchomić i dlaczego.
-3. Otwórz pull request do gałęzi `main`, podlinkuj powiązane zgłoszenia i opisz sposób weryfikacji zmiany. Przy zmianach wizualnych warto dołączyć zrzuty ekranu.
-4. Odpowiadaj na uwagi z przeglądu. Przed scaleniem opiekunowie projektu mogą poprosić o wprowadzenie zmian.
+1. Keep the change focused, explain the problem and behavior, and add or update documentation and tests where appropriate.
+2. Run the checks below. Describe any checks you could not run and why in the pull request.
+3. Open a pull request against `main`, link any relevant issues, and describe how to verify the change. Screenshots are useful for visual changes.
+4. Respond to review feedback. Maintainers may request changes before merging.
 
 ```sh
 cargo fmt --all -- --check
@@ -25,12 +25,12 @@ cargo clippy --locked --all-targets -- -D warnings
 cargo test --locked
 ```
 
-CI jest obecnie uruchamiane ręcznie. Na macOS i Windows przepływ CI uruchamia również `cargo build --locked`. Niektóre testy integracyjne wymagają zewnętrznych narzędzi lub usług. Na przykład polecenie `NERUVIK_TEST_LSP=rust,php,go,typescript cargo test real_servers -- --ignored --nocapture` wymaga, aby odpowiednie serwery językowe były dostępne w `PATH`.
+CI is currently started manually. On macOS and Windows the CI workflow also runs `cargo build --locked`. Some integration tests require external tools or services. For example, `NERUVIK_TEST_LSP=rust,php,go,typescript cargo test real_servers -- --ignored --nocapture` requires those language servers on `PATH`.
 
-## Konwencje projektu
+## Project conventions
 
-Przeczytaj plik [AGENTS.md](AGENTS.md), w którym opisano konwencje repozytorium. Nie umieszczaj danych logowania ani danych środowiska uruchomieniowego w commitach. Ustawienia projektu i wartości zmiennych środowiskowych mogą zawierać informacje poufne. Nie edytuj ręcznie kopii edytora tekstu egui w `src/text_edit/upstream/`: skrypt `sh scripts/vendor-text-edit.sh` pobiera jego wersję zgodną z `Cargo.lock` i nakłada poprawki z `scripts/text_edit.patch`; flaga `--check` weryfikuje wynik. Nowe funkcje edytora dodawaj za pośrednictwem traitu `Extension`.
+Read [AGENTS.md](AGENTS.md) for repository conventions. Keep credentials and runtime data out of commits. Project settings and environment values may contain sensitive information. Do not edit the vendored egui text editor in `src/text_edit/upstream/` by hand: `sh scripts/vendor-text-edit.sh` refreshes it from the egui version in `Cargo.lock` and applies `scripts/text_edit.patch`; `--check` verifies it. Add new editor behavior through the `Extension` trait.
 
-Przesyłając wkład, potwierdzasz, że masz prawo udzielić licencji na ten wkład i zgadzasz się na jego rozpowszechnianie na warunkach [licencji MIT](LICENSE) projektu. Jeśli prawa do dowolnej części przysługują pracodawcy, klientowi lub innej stronie, przed przesłaniem uzyskaj zgodę. Zachowuj informacje o autorach zewnętrznych i treść informacji licencyjnych, a w pull requeście podaj pochodzenie i licencję każdego materiału strony trzeciej.
+By submitting a contribution, you confirm that you have the right to license it and agree to its distribution under the project's [MIT License](LICENSE). If rights to any part belong to an employer, client, or other party, obtain permission before submitting it. Keep third-party attribution and license notices intact, and identify the origin and license of any third-party material in the pull request.
 
-Zmieniając `Cargo.lock`, sprawdź licencje zależności i wygeneruj raport ponownie poleceniem `sh scripts/update-license-report.sh`, używając [cargo-about 0.7.1](https://github.com/EmbarkStudios/cargo-about/releases/tag/0.7.1). Sprawdź, czy nowe lub zaktualizowane pakiety wymagają dodania informacji o licencji do `licenses/additional-notices.txt`, zwłaszcza jeśli zawierają kod natywny, fonty lub inne zasoby. Przed redystrybucją starszego pliku binarnego użyj informacji licencyjnych dotyczących wersji zależności zawartych w tym wydaniu.
+When changing `Cargo.lock`, review the dependency licenses and regenerate the report with `sh scripts/update-license-report.sh` using [cargo-about 0.7.1](https://github.com/EmbarkStudios/cargo-about/releases/tag/0.7.1). Check whether new or updated packages need upstream notices in `licenses/additional-notices.txt`, particularly if they bundle native code, fonts, or other assets. Before redistributing an older binary, use the license notices for the dependency versions in that release.
