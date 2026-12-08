@@ -36,11 +36,12 @@ pub struct Proposal {
 
 pub fn prompt(request: &str) -> String {
     format!(
-        "{request}\n\nPrzygotuj propozycję zmiany w kodzie, ale nie zmieniaj żadnych plików. \
-Odpowiedz wyłącznie obiektem JSON w tej postaci: \
-{{\"summary\": \"1–3 zdania po polsku, co zmieniasz i dlaczego\", \
-\"files\": [{{\"path\": \"ścieżka względna\", \"content\": \"pełna nowa treść pliku\"}}]}}. \
-Podaj tylko pliki, które się zmieniają, zawsze z całą treścią, nie z fragmentem. Pomiń katalog .neruvik."
+        "{request}\n\nPrepare a proposal for a code change, but do not change any files. \
+Answer only with a JSON object of this shape: \
+{{\"summary\": \"1-3 sentences in {language} on what you change and why\", \
+\"files\": [{{\"path\": \"relative path\", \"content\": \"the full new content of the file\"}}]}}. \
+List only the files that change, always with their whole content, not a fragment. Skip the .neruvik directory.",
+        language = crate::i18n::answer_language()
     )
 }
 
@@ -131,7 +132,7 @@ impl Proposal {
             let path = file.path.display();
             match &file.before {
                 Some(_) => lines.push(format!("--- {path}")),
-                None => lines.push(format!("--- {path} (nowy plik)")),
+                None => lines.push(format!("--- {path} {}", t!("proposal.new_file"))),
             }
             lines.extend(unified(file.before.as_deref().unwrap_or(""), &file.after));
             lines.push(String::new());

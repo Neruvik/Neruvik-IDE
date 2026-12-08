@@ -250,7 +250,7 @@ pub fn allow(ask: &Ask, always: bool) -> String {
 pub fn deny(ask: &Ask) -> String {
     reply(
         &ask.id,
-        &json!({"behavior": "deny", "message": "Użytkownik nie zgodził się na to w Neruviku."}),
+        &json!({"behavior": "deny", "message": "The user did not approve this in Neruvik."}),
     )
 }
 

@@ -47,6 +47,20 @@ pub fn apply(language: Language) {
     rust_i18n::set_locale(language.locale());
 }
 
+/// The language name to put in a prompt so the model answers in the interface
+/// language.
+pub fn answer_language() -> &'static str {
+    answer_language_in(&rust_i18n::locale())
+}
+
+fn answer_language_in(locale: &str) -> &'static str {
+    if locale == "pl" {
+        "Polish"
+    } else {
+        "English"
+    }
+}
+
 /// Polish for a `pl` system locale such as `pl-PL` or `pl_PL.UTF-8`, English for
 /// anything else or none.
 fn system_locale(tag: Option<&str>) -> &'static str {
@@ -85,6 +99,13 @@ fn plural_in(locale: &str, key: &str, n: impl TryInto<u64> + std::fmt::Display +
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_answer_language_follows_the_locale() {
+        assert_eq!(answer_language_in("en"), "English");
+        assert_eq!(answer_language_in("pl"), "Polish");
+        assert_eq!(answer_language_in("de"), "English");
+    }
+
     use super::*;
     use std::collections::{BTreeMap, BTreeSet};
     use std::fs;

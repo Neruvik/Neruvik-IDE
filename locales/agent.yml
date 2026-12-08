@@ -92,7 +92,7 @@ guard.badge_risk:
 guard.more:
   en: "and %{n} more"
   pl: "i %{n} więcej"
-recipes.title.testy:
+recipes.title.tests:
   en: "Write Tests"
   pl: "Napisz testy"
 recipes.title.review:
@@ -101,10 +101,10 @@ recipes.title.review:
 recipes.title.commit:
   en: "Commit Message"
   pl: "Wiadomość commita"
-recipes.title.wyjasnij:
+recipes.title.explain:
   en: "Explain File"
   pl: "Wyjaśnij plik"
-recipes.title.uporzadkuj:
+recipes.title.tidy:
   en: "Tidy Up Code"
   pl: "Uporządkuj kod"
 recipes.title.docs:
@@ -566,3 +566,9 @@ agent.work.undo_all:
 agent.work.undo_all.tooltip:
   en: "Restores the files as they were before the agent worked"
   pl: "Przywraca pliki sprzed pracy agenta"
+recipes.file_name:
+  en: "recipe"
+  pl: "przepis"
+recipes.template:
+  en: "---\ntitle: My Recipe\nmode: ask\n---\nDescribe what the agent should do. You can use {file} (active file), {selection} (selection), {diff} (uncommitted changes) and {input} (text after the recipe name).\n"
+  pl: "---\ntitle: Mój przepis\nmode: zapytaj\n---\nOpisz, co agent ma zrobić. Możesz użyć {file} (aktywny plik), {selection} (zaznaczenie), {diff} (niezacommitowane zmiany) i {input} (tekst po nazwie przepisu).\n"

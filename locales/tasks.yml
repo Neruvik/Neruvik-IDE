@@ -249,7 +249,7 @@ specs.tasks.caption:
   en: "TASKS · %{done}/%{total}"
   pl: "ZADANIA · %{done}/%{total}"
 specs.tasks.empty:
-  en: "No tasks. Use “Plan” or add “- [ ] task” under the “Zadania” heading."
+  en: "No tasks. Use “Plan” or add “- [ ] task” under the “Tasks” heading."
   pl: "Brak zadań. Użyj „Zaplanuj” albo dopisz „- [ ] zadanie” w sekcji Zadania."
 specs.task.label:
   en: "Task: %{task}"
@@ -377,3 +377,21 @@ runs.form.no_make_target:
 runs.form.missing_target:
   en: "Target %{target} is missing from the Makefile"
   pl: "Brak celu %{target} w Makefile"
+specs.heading:
+  en: "## Tasks"
+  pl: "## Zadania"
+specs.file_name:
+  en: "spec"
+  pl: "specyfikacja"
+specs.template:
+  en: "# %{title}\n\n## Goal\n\nDescribe what should be built and why.\n\n## Requirements\n\n- \n\n## Tasks\n\n"
+  pl: "# %{title}\n\n## Cel\n\nOpisz, co ma powstać i dlaczego.\n\n## Wymagania\n\n- \n\n## Zadania\n\n"
+specs.save_first:
+  en: "Save the changes in %{name} first."
+  pl: "Zapisz najpierw zmiany w %{name}."
+specs.task_done:
+  en: "Done: %{text}"
+  pl: "Zrobione: %{text}"
+specs.task_missing:
+  en: "Task “%{text}” was not found in the spec."
+  pl: "Nie znaleziono zadania „%{text}” w specyfikacji."
