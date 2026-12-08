@@ -1,0 +1,63 @@
+# yaml-language-server: $schema=https://coderabbit.ai/integrations/schema.v2.json
+# CodeRabbit review settings. Commands are listed in CONTRIBUTING.md.
+language: en-US
+tone_instructions: "Be concise and concrete. Cite the rule a finding breaks and propose the fix. Skip praise and style nits rustfmt or clippy already catch."
+
+reviews:
+  profile: chill
+  high_level_summary: true
+  poem: false
+  review_status: true
+  collapse_walkthrough: true
+  auto_review:
+    enabled: true
+    drafts: false
+    base_branches:
+      - "^main$"
+  # Generated or binary files: reviewing them only adds noise.
+  path_filters:
+    - "!licenses/dependencies.html"
+    - "!licenses/cargo-lock.git-hash"
+    - "!site/pl/index.html"
+    - "!src/text_edit/upstream/**"
+    - "!**/*.png"
+    - "!**/*.icns"
+    - "!**/*.ico"
+  path_instructions:
+    - path: "**/*.rs"
+      instructions: |
+        Review against BeautifulRust (.claude/skills/rust-best-practices/SKILL.md) and the checklist in .claude/skills/rust-review/SKILL.md.
+        - Functions must stay under 120 lines. For egui panels, expect methods that draw one part and return what was clicked, with the click handled after drawing.
+        - Lints live in Cargo.toml [lints] and clippy.toml. A silenced warning needs #[expect(lint, reason = "...")] on the narrowest item, never a broad #[allow].
+        - No unwrap/expect/panic on paths that can fail at runtime outside tests; errors must reach the user, and unsupported features must be reported explicitly instead of silently doing nothing.
+        - Blocking work (git, processes, file I/O over many files, network) must not run on the UI thread.
+        - Credentials and runtime data must not be written outside .neruvik or logged.
+        - New behavior needs tests.
+    - path: "src/text_edit/**"
+      instructions: |
+        src/text_edit/upstream/ is vendored egui code refreshed by scripts/vendor-text-edit.sh and must not be edited by hand. New editor behavior belongs in the Extension trait.
+    - path: "Cargo.lock"
+      instructions: |
+        A Cargo.lock change must come with a regenerated license report (licenses/dependencies.html and licenses/cargo-lock.git-hash, from scripts/update-license-report.sh). Flag new dependencies whose license or bundled native code may need a notice in licenses/additional-notices.txt.
+    - path: ".github/workflows/**"
+      instructions: |
+        Keep permissions minimal, never expose secrets to pull_request runs from forks, and keep the job names checks (ubuntu-latest), checks (macos-latest) and checks (windows-latest): branch protection on main requires them.
+    - path: "**/*.md"
+      instructions: |
+        Project-facing text is in English. Point out wording that is unclear or out of date with the code.
+  tools:
+    # CI already runs clippy with the project's lints and -D warnings on three systems.
+    clippy:
+      enabled: false
+
+chat:
+  auto_reply: true
+
+knowledge_base:
+  code_guidelines:
+    enabled: true
+    filePatterns:
+      - "AGENTS.md"
+      - "CONTRIBUTING.md"
+      - ".claude/skills/rust-best-practices/SKILL.md"
+      - ".claude/skills/rust-review/SKILL.md"

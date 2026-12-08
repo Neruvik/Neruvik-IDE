@@ -14,7 +14,7 @@ Install stable Rust with rustfmt and clippy, and Git. See the [README](README.md
 
 ## Submitting a change
 
-1. Keep the change focused, explain the problem and behavior, and add or update documentation and tests where appropriate.
+1. Keep the change focused, explain the problem and behavior, and add or update documentation and tests where appropriate. Write each commit message as a single line of at most 160 characters, without a body.
 2. Run the checks below. Describe any checks you could not run and why in the pull request.
 3. Open a pull request against `main`, link any relevant issues, and describe how to verify the change. Screenshots are useful for visual changes.
 4. Respond to review feedback. Maintainers may request changes before merging.
@@ -25,7 +25,20 @@ cargo clippy --locked --all-targets -- -D warnings
 cargo test --locked
 ```
 
-CI is currently started manually. On macOS and Windows the CI workflow also runs `cargo build --locked`. Some integration tests require external tools or services. For example, `NERUVIK_TEST_LSP=rust,php,go,typescript cargo test real_servers -- --ignored --nocapture` requires those language servers on `PATH`.
+CI runs these checks on Linux, macOS and Windows for every pull request and push to `main`, and branch protection requires them, together with one approving review, before merging. Some integration tests require external tools or services. For example, `NERUVIK_TEST_LSP=rust,php,go,typescript cargo test real_servers -- --ignored --nocapture` requires those language servers on `PATH`.
+
+## Review and merge bots
+
+[CodeRabbit](https://www.coderabbit.ai) reviews every pull request against `main` using `.coderabbit.yaml` and the guidelines in `AGENTS.md`. Treat its comments like any other review: fix them or reply with the reason. Useful commands in a pull request comment:
+
+- `@coderabbitai review` reviews new commits; `@coderabbitai full review` starts over.
+- `@coderabbitai resolve` resolves its comments once they are addressed.
+- `@coderabbitai pause` and `@coderabbitai resume` stop and restart automatic reviews.
+
+[Mergify](https://mergify.com) runs the merge queue and branch commands from `.mergify.yml`. Commands need write access to the repository:
+
+- `@mergifyio queue` merges an approved pull request with green checks, after bringing it up to date with `main`. `@mergifyio dequeue` takes it out.
+- `@mergifyio rebase` rebases the branch on `main` and force-pushes it. It does not work for pull requests from forks; use `@mergifyio update` there, which merges `main` into the branch.
 
 ## Project conventions
 
