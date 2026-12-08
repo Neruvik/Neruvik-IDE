@@ -1954,7 +1954,7 @@ mod tests {
             );
         }
         editor.open_tab(Path::new("main.rs"));
-        let root = root.canonicalize()?;
+        let root = dunce::canonicalize(&root)?;
         let main = url::Url::from_file_path(root.join("main.rs")).expect("file url");
         let notes = url::Url::from_file_path(root.join("notes.txt")).expect("file url");
         let crash = |editor: &mut App| {
