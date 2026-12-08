@@ -29,7 +29,7 @@ CI runs these checks on Linux and Windows for every pull request and push to `ma
 
 ## Review and merge bots
 
-[CodeRabbit](https://www.coderabbit.ai) reviews pull requests against `main` using `.coderabbit.yaml` and the guidelines in `AGENTS.md`. It does not run on its own: when the work is ready, comment `@coderabbitai review`, and request it again after later pushes. Its `CodeRabbit` check on the latest commit must pass before merging; a push after the review leaves the new commit without a completed review until you request one. Treat its comments like any other review: fix them or reply with the reason. Useful commands in a pull request comment:
+[CodeRabbit](https://www.coderabbit.ai) reviews pull requests against `main` using `.coderabbit.yaml` and the guidelines in `AGENTS.md`. It does not run on its own: when the work is ready, comment `@coderabbitai review`, and request it again after later pushes. A completed review of the latest commit is required before merging. Its `CodeRabbit` check blocks merging while a review runs or after it fails, but a commit pushed after the review gets a check titled `Review skipped`, which GitHub counts as passing, so request a new review before merging. Treat its comments like any other review: fix them or reply with the reason. Useful commands in a pull request comment:
 
 - `@coderabbitai review` reviews the commits added since its last review; `@coderabbitai full review` reviews the whole pull request again, and also retries a failed review.
 - `@coderabbitai resolve` resolves its comments once they are addressed.
