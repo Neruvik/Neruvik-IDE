@@ -438,6 +438,7 @@ impl App {
             self.failed_servers.clear();
             self.server_crashes.clear();
             self.diagnostics.clear();
+            self.diagnostics_from.clear();
             self.requests.clear();
             self.queued = None;
         }

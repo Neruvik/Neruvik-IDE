@@ -932,8 +932,13 @@ done
             wait_for(|| client.exiting()),
             "the ended server was not noticed"
         );
-        assert!(!client.exited());
+        let noticed = Instant::now();
         assert!(wait_for(|| client.exited()));
+        assert!(
+            noticed.elapsed() >= EXIT_GRACE / 2,
+            "{:?}",
+            noticed.elapsed()
+        );
         assert!(
             taken(),
             "the server was reaped before its group was signalled"
@@ -1044,11 +1049,11 @@ done
             &log_path(&linked_folder, "rust-analyzer"),
         );
         assert!(!outside.join("lsp-rust-analyzer.log").exists());
-        // Nor moved aside through one, however full.
+        // Nor moved aside through one, however much the server writes.
         let full = vec![b'a'; usize::try_from(LOG_LIMIT).unwrap_or(usize::MAX)];
         fs::write(outside.join("lsp-rust-analyzer.log"), &full)?;
         keep_log(
-            &b"from the server\n"[..],
+            &vec![b'x'; full.len() + 10][..],
             &log_path(&linked_folder, "rust-analyzer"),
         );
         assert_eq!(fs::read(outside.join("lsp-rust-analyzer.log"))?, full);
