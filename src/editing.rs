@@ -3,8 +3,8 @@
 //!
 //! Offsets are char indices, as in the editor; a selection is an anchor and a head.
 use super::{
-    language, name, pal, read_text, tools, ui, workspace, App, CCursor, CCursorRange, Context, Key,
-    Operation, Path, PathBuf, RichText, Value, Workspace,
+    language, name, pal, read_text, tools, ui, with_line_endings, workspace, App, CCursor,
+    CCursorRange, Context, Key, Operation, Path, PathBuf, RichText, Value, Workspace,
 };
 use crate::language::Range;
 
@@ -322,6 +322,7 @@ impl App {
             to.push(here);
         }
         if self.load_tab(&path) {
+            self.status.clear();
             self.persist_session();
             if let Some(index) = self.active {
                 self.jump = Some(cursor.min(self.tabs[index].text.chars().count()));
@@ -674,11 +675,7 @@ impl App {
                 tab.changes += 1;
                 tab.highlight = None;
             } else {
-                let disk = if crlf {
-                    text.replace('\n', "\r\n")
-                } else {
-                    text.clone()
-                };
+                let disk = with_line_endings(&text, crlf);
                 if let Err(error) = workspace::write_atomic(&root.join(&relative), disk.as_bytes())
                 {
                     applied

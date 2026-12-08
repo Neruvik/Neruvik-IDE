@@ -173,9 +173,13 @@ impl App {
             Ok(target) => {
                 workspace.refresh(ctx);
                 let relative = folder.join(target.file_name().unwrap_or_default());
-                self.status = format!("Skopiowano do projektu: {}", relative.display());
+                // An older message must not hide this copy; an error opening it may.
+                self.status.clear();
                 if is_text(&target) {
                     self.open_tab(&relative);
+                }
+                if self.status.is_empty() {
+                    self.status = format!("Skopiowano do projektu: {}", relative.display());
                 }
             }
             Err(error) => {
@@ -245,6 +249,26 @@ mod tests {
         assert!(is_text(&copied));
         fs::write(outside.join("image.bin"), [0_u8, 1, 2])?;
         assert!(!is_text(&outside.join("image.bin")));
+        Ok(())
+    }
+
+    #[test]
+    fn a_dropped_binary_file_reports_its_copy_over_an_older_message() -> io::Result<()> {
+        let temp = tempfile::tempdir()?;
+        let outside = temp.path().join("outside");
+        let root = temp.path().join("project");
+        fs::create_dir_all(&outside)?;
+        fs::create_dir_all(&root)?;
+        fs::write(outside.join("image.bin"), [0_u8, 1, 2])?;
+        let ctx = Context::default();
+        let mut editor = App::new(&ctx, None);
+        editor.recent_path = None;
+        editor.open_project(&root, &ctx);
+        editor.status = "missing.txt · No such file".into();
+
+        editor.drop_into_project(&outside.join("image.bin"), Path::new(""), &ctx);
+        assert_eq!(editor.status, "Skopiowano do projektu: image.bin");
+        assert!(editor.tabs.is_empty());
         Ok(())
     }
 
