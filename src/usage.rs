@@ -24,7 +24,7 @@ impl Usage {
         self.runs += other.runs;
     }
 
-    /// `0,42 $ · 18 tys. tokenów`, or only the tokens when there is no cost.
+    /// `$0.42 · 18k tokens`, or only the tokens when there is no cost.
     pub fn label(&self) -> String {
         let tokens = tokens(self.input + self.output);
         if self.cost > 0.0 {
@@ -35,15 +35,23 @@ impl Usage {
     }
 }
 
-/// `1,50 $`; amounts under ten cents with a third decimal, so a short run does not
-/// show as nothing.
+/// `$1.50` in English, `1,50 $` in Polish; amounts under ten cents with a third
+/// decimal, so a short run does not show as nothing.
 pub fn dollars(value: f64) -> String {
-    let text = if value > 0.0 && value < 0.1 {
-        format!("{value:.3} $")
+    dollars_in(&rust_i18n::locale(), value)
+}
+
+fn dollars_in(locale: &str, value: f64) -> String {
+    let number = if value > 0.0 && value < 0.1 {
+        format!("{value:.3}")
     } else {
-        format!("{value:.2} $")
+        format!("{value:.2}")
     };
-    text.replace('.', ",")
+    if locale == "pl" {
+        format!("{} $", number.replace('.', ","))
+    } else {
+        format!("${number}")
+    }
 }
 
 #[expect(
@@ -52,9 +60,17 @@ pub fn dollars(value: f64) -> String {
 )]
 fn tokens(count: u64) -> String {
     match count {
-        0..1_000 => format!("{count} tokenów"),
-        1_000..1_000_000 => format!("{} tys. tokenów", count / 1_000),
-        _ => format!("{:.1} mln tokenów", count as f64 / 1e6).replace('.', ","),
+        0..1_000 => crate::i18n::plural("usage.tokens", count),
+        1_000..1_000_000 => t!("usage.tokens_thousands", n = count / 1_000).into_owned(),
+        _ => {
+            let millions = format!("{:.1}", count as f64 / 1e6);
+            let millions = if &*rust_i18n::locale() == "pl" {
+                millions.replace('.', ",")
+            } else {
+                millions
+            };
+            t!("usage.tokens_millions", n = millions).into_owned()
+        }
     }
 }
 
@@ -150,11 +166,12 @@ pub fn record(root: &Path, run: &Usage) -> Result<Usage, String> {
 /// Why the agent may not start: today's cost reached the project's daily limit.
 pub fn over_budget(today: &Usage, budget: f64) -> Option<String> {
     (budget > 0.0 && today.cost >= budget).then(|| {
-        format!(
-            "Dzienny limit agenta wyczerpany: {} z {}. Zmień go w Ustawieniach projektu.",
-            dollars(today.cost),
-            dollars(budget)
+        t!(
+            "usage.over_budget",
+            spent = dollars(today.cost),
+            budget = dollars(budget)
         )
+        .into_owned()
     })
 }
 
@@ -189,7 +206,7 @@ mod tests {
             "usage": {"input_tokens": 2500, "cached_input_tokens": 2000, "output_tokens": 40}});
         assert_eq!(
             from_event(&codex).map(|usage| usage.label()),
-            Some("2 tys. tokenów".into())
+            Some("2k tokens".into())
         );
         assert_eq!(from_event(&json!({"type": "assistant"})), None);
     }
@@ -207,12 +224,19 @@ mod tests {
         let total = record(temp.path(), &run).unwrap();
         assert_eq!(total.runs, 2);
         assert_eq!(load_today(temp.path()), total);
-        assert_eq!(total.label(), "1,50 $ · 2 tys. tokenów");
+        assert_eq!(total.label(), "$1.50 · 2k tokens");
         assert!(over_budget(&total, 0.0).is_none());
         assert!(over_budget(&total, 2.0).is_none());
         let message = over_budget(&total, 1.5).unwrap();
-        assert!(message.contains("1,50 $ z 1,50 $"), "{message}");
-        assert_eq!(dollars(0.0116), "0,012 $");
-        assert_eq!(dollars(0.0), "0,00 $");
+        assert!(message.contains("$1.50 of $1.50"), "{message}");
+        assert_eq!(dollars(0.0116), "$0.012");
+        assert_eq!(dollars(0.0), "$0.00");
+    }
+
+    #[test]
+    fn dollars_follow_the_locale() {
+        assert_eq!(dollars_in("pl", 1.5), "1,50 $");
+        assert_eq!(dollars_in("pl", 0.0116), "0,012 $");
+        assert_eq!(dollars_in("en", 1.5), "$1.50");
     }
 }

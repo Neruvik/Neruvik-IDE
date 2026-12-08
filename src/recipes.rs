@@ -2,6 +2,7 @@
 //! `/name`, with a few built in. The team shares them through the repository.
 
 use crate::{agent, byte_at, git, ui, workspace, App, Context, Path, PathBuf};
+use std::borrow::Cow;
 use std::fs;
 use std::time::{Duration, Instant};
 
@@ -20,45 +21,52 @@ pub fn directory(root: &Path) -> PathBuf {
     root.join(".neruvik/prompts")
 }
 
-const BUILT_IN: &[(&str, &str, agent::Mode, &str)] = &[
+/// The title shown for a built-in recipe, by its slash id.
+fn built_in_title(name: &str) -> Cow<'static, str> {
+    match name {
+        "testy" => t!("recipes.title.testy"),
+        "review" => t!("recipes.title.review"),
+        "commit" => t!("recipes.title.commit"),
+        "wyjasnij" => t!("recipes.title.wyjasnij"),
+        "uporzadkuj" => t!("recipes.title.uporzadkuj"),
+        "docs" => t!("recipes.title.docs"),
+        _ => Cow::Owned(name.to_owned()),
+    }
+}
+
+const BUILT_IN: &[(&str, agent::Mode, &str)] = &[
     (
         "testy",
-        "Napisz testy",
         agent::Mode::Execute,
         "Napisz testy dla {file}. {input}\nPokryj typowe przypadki i przypadki brzegowe, trzymaj się stylu \
 istniejących testów w projekcie, uruchom je i popraw, aż przejdą.",
     ),
     (
         "review",
-        "Przegląd zmian",
         agent::Mode::Ask,
         "Zrób przegląd tych niezacommitowanych zmian jak doświadczony recenzent: błędy, przypadki brzegowe, \
 bezpieczeństwo, czytelność. Najważniejsze uwagi najpierw, każda z plikiem i wierszem. {input}\n\n{diff}",
     ),
     (
         "commit",
-        "Wiadomość commita",
         agent::Mode::Ask,
         "Napisz wiadomość commita dla tych zmian: temat w trybie rozkazującym do 72 znaków, pusta linia, \
 potem krótko co i dlaczego. Odpowiedz samą wiadomością. {input}\n\n{diff}",
     ),
     (
         "wyjasnij",
-        "Wyjaśnij plik",
         agent::Mode::Ask,
         "Wyjaśnij, co robi {file} i jak pasuje do reszty projektu: najpierw jedno zdanie, potem szczegóły \
 i pułapki. {input}",
     ),
     (
         "uporzadkuj",
-        "Uporządkuj kod",
         agent::Mode::Propose,
         "Uporządkuj kod w {file} bez zmiany działania: czytelniejsze nazwy, krótsze funkcje, mniej powtórzeń. \
 {input}\n{selection}",
     ),
     (
         "docs",
-        "Dopisz dokumentację",
         agent::Mode::Execute,
         "Dopisz zwięzłą dokumentację publicznych typów i funkcji w {file}, w stylu projektu. Nie zmieniaj \
 działania kodu. {input}",
@@ -131,11 +139,11 @@ pub fn load(root: &Path) -> Vec<Recipe> {
             Some(parse(&name, &text, Some(path)))
         })
         .collect();
-    for (name, title, mode, body) in BUILT_IN {
+    for (name, mode, body) in BUILT_IN {
         if !recipes.iter().any(|recipe| recipe.name == *name) {
             recipes.push(Recipe {
                 name: (*name).to_owned(),
-                title: (*title).to_owned(),
+                title: built_in_title(name).into_owned(),
                 mode: *mode,
                 body: (*body).to_owned(),
                 path: None,
@@ -246,9 +254,7 @@ impl App {
             .find(|recipe| recipe.name == name)
             .cloned()
         else {
-            return Some(Err(format!(
-                "Nie ma przepisu /{name}. Przepisy są w .neruvik/prompts; lista po wpisaniu /."
-            )));
+            return Some(Err(t!("recipes.unknown", name = name).into_owned()));
         };
         let values = self.recipe_values(&recipe, ctx);
         Some(Ok((expand(&recipe, input, &values), recipe.mode)))
@@ -309,9 +315,9 @@ impl App {
             Ok(()) => {
                 self.recipe_library.loaded = None;
                 self.open_tab(&Path::new(".neruvik/prompts").join(format!("{name}.md")));
-                self.status = format!("Nowy przepis: wywołasz go w panelu Agenta jako /{name}");
+                self.status = t!("recipes.created", name = name).into_owned();
             }
-            Err(error) => self.status = format!("Nowy przepis: {error}"),
+            Err(error) => self.status = t!("recipes.new_failed", error = error).into_owned(),
         }
     }
 }
