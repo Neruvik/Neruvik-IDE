@@ -1,9 +1,13 @@
 # Mergify: merge queue and pull request commands. Commands are listed in CONTRIBUTING.md.
-# Required checks and the approving review come from the branch protection on main,
-# which Mergify reads on its own, so they are not repeated here.
+# Required checks and the approving review come from the ruleset on main, which
+# Mergify reads on its own, so they are not repeated here.
 queue_rules:
   - name: default
     # The repository history uses merge commits.
+    # GitHub counts CodeRabbit's "Review skipped" as passing, so the queue also
+    # demands a finished review of the last commit (@coderabbitai review).
+    queue_conditions:
+      - check-success=CodeRabbit
     merge_method: merge
     # Bring a queued pull request up to date by merging main into it. A rebase would
     # make Mergify push as a person, which needs a bot account.
