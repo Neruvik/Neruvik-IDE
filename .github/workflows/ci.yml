@@ -4,10 +4,10 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
-  # GitHub drops caches unused for 7 days; a weekly run on main keeps them warm
+  # GitHub drops caches unused for 7 days; runs on main twice a week keep them warm
   # between evenings when nobody pushes.
   schedule:
-    - cron: '0 3 * * 0'
+    - cron: '17 3 * * 0,3'
 
 # A new push to a pull request cancels its older run; runs on main all finish.
 concurrency:
