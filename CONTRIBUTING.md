@@ -29,11 +29,10 @@ CI runs these checks on Linux and Windows for every pull request and push to `ma
 
 ## Review and merge bots
 
-[CodeRabbit](https://www.coderabbit.ai) automatically reviews every non-draft pull request against `main` using `.coderabbit.yaml` and the guidelines in `AGENTS.md`. Marking a draft as ready for review does not start a review; comment `@coderabbitai review` when it is ready. Treat its comments like any other review: fix them or reply with the reason. Useful commands in a pull request comment:
+[CodeRabbit](https://www.coderabbit.ai) reviews pull requests against `main` using `.coderabbit.yaml` and the guidelines in `AGENTS.md`. It does not run on its own: when the work is ready, comment `@coderabbitai review`, and request it again after later pushes. Its `CodeRabbit` check on the latest commit must pass before merging; a push after the review leaves the new commit without a completed review until you request one. Treat its comments like any other review: fix them or reply with the reason. Useful commands in a pull request comment:
 
-- `@coderabbitai review` reviews new commits; `@coderabbitai full review` starts over.
+- `@coderabbitai review` reviews the commits added since its last review; `@coderabbitai full review` reviews the whole pull request again, and also retries a failed review.
 - `@coderabbitai resolve` resolves its comments once they are addressed.
-- `@coderabbitai pause` and `@coderabbitai resume` stop and restart automatic reviews.
 
 [Mergify](https://mergify.com) runs the merge queue and branch commands from `.mergify.yml`. Commands need write access to the repository; the author of a pull request from a fork may also run `update` and `refresh` on it:
 
