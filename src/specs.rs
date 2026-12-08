@@ -261,7 +261,7 @@ impl App {
         let relative = Path::new(DIR).join(file_name(&title));
         let full = root.join(&relative);
         if full.exists() {
-            self.status = format!("{} już istnieje.", relative.display());
+            self.status = t!("specs.exists", path = relative.display()).into_owned();
         } else if let Err(error) = fs::create_dir_all(root.join(DIR))
             .and_then(|()| workspace::write_atomic(&full, template(&title).as_bytes()))
         {
@@ -274,9 +274,9 @@ impl App {
     }
 
     pub(super) fn specs_panel(&mut self, ui: &mut Ui, ctx: &Context) {
-        self.sidebar_header(ui, "Zadania");
+        self.sidebar_header(ui, &t!("specs.panel.title"));
         if self.workspace.is_none() {
-            ui.label("Otwórz projekt.");
+            ui.label(t!("specs.panel.open_project"));
             return;
         }
         self.background_tasks(ui, ctx);
@@ -293,16 +293,16 @@ impl App {
         let idle = self.agent_job.is_none() && self.fix.is_none();
         ui.add_space(8.0);
         ui.horizontal(|ui| {
-            if ui.button("Edytuj").clicked() {
+            if ui.button(t!("specs.edit")).clicked() {
                 self.open_tab(&spec);
             }
             if ui
-                .add_enabled(idle, egui::Button::new("Zaplanuj"))
-                .on_hover_text("Agent czyta specyfikację i kod, a potem dopisuje listę zadań")
+                .add_enabled(idle, egui::Button::new(t!("specs.plan")))
+                .on_hover_text(t!("specs.plan.tooltip"))
                 .clicked()
             {
                 self.start_agent(
-                    format!("Zaplanuj: {}", name(&spec)),
+                    t!("specs.plan.label", name = name(&spec)).into_owned(),
                     plan_prompt(&text),
                     agent::Access::Read,
                     agent::Purpose::Plan(spec.clone()),
@@ -311,8 +311,8 @@ impl App {
             }
             let open = list.iter().filter(|task| !task.done).count();
             if ui
-                .add_enabled(open > 0, egui::Button::new("Wszystkie w tle"))
-                .on_hover_text("Każde niezrobione zadanie dostaje własny worktree i agenta; pracują równolegle")
+                .add_enabled(open > 0, egui::Button::new(t!("specs.all_background")))
+                .on_hover_text(t!("specs.all_background.tooltip"))
                 .clicked()
             {
                 let all = list
@@ -327,19 +327,17 @@ impl App {
         ui.add_space(6.0);
         caption(
             ui,
-            &format!(
-                "ZADANIA · {}/{}",
-                list.iter().filter(|task| task.done).count(),
-                list.len()
+            &t!(
+                "specs.tasks.caption",
+                done = list.iter().filter(|task| task.done).count(),
+                total = list.len()
             ),
         );
         if list.is_empty() {
             ui.label(
-                RichText::new(
-                    "Brak zadań. Użyj „Zaplanuj” albo dopisz „- [ ] zadanie” w sekcji Zadania.",
-                )
-                .color(pal().muted)
-                .size(12.0),
+                RichText::new(t!("specs.tasks.empty"))
+                    .color(pal().muted)
+                    .size(12.0),
             );
         }
         let mut click = None;
@@ -371,7 +369,7 @@ impl App {
             TaskClick::Mark(done) => self.mark_spec_task(&reference, done),
             TaskClick::Execute => {
                 self.start_agent(
-                    format!("Zadanie: {}", task.text),
+                    t!("specs.task.label", task = task.text).into_owned(),
                     task_prompt(&text, &task.text),
                     agent::Access::Edit,
                     agent::Purpose::Task(reference),
@@ -387,16 +385,14 @@ impl App {
 
     fn new_spec_form(&mut self, ui: &mut Ui) {
         ui.label(
-            RichText::new(
-                "Opisz, co ma powstać, a agent rozpisze to na zadania i wykona je po kolei.",
-            )
-            .color(pal().muted)
-            .size(12.0),
+            RichText::new(t!("specs.new.intro"))
+                .color(pal().muted)
+                .size(12.0),
         );
         ui.add_space(6.0);
         let input = ui.add(
             crate::theme::input(&mut self.specs.title)
-                .hint_text("Nazwa nowej specyfikacji")
+                .hint_text(t!("specs.new.hint"))
                 .desired_width(f32::INFINITY),
         );
         let submit = input.lost_focus() && ui.input(|input| input.key_pressed(Key::Enter));
@@ -404,7 +400,7 @@ impl App {
         if (ui
             .add_enabled(
                 named,
-                crate::theme::primary(egui::Button::new("Nowa specyfikacja")),
+                crate::theme::primary(egui::Button::new(t!("specs.new.button"))),
             )
             .clicked()
             || submit)
@@ -418,7 +414,7 @@ impl App {
     fn spec_list(&mut self, ui: &mut Ui) -> Option<PathBuf> {
         let files = self.spec_files();
         if files.is_empty() {
-            ui.label(RichText::new("Brak specyfikacji w .neruvik/specs.").color(pal().muted));
+            ui.label(RichText::new(t!("specs.list.empty")).color(pal().muted));
             return None;
         }
         if self
@@ -455,12 +451,12 @@ impl App {
             .map(|config| config.name.clone());
         match &run {
             Some(run) => {
-                ui.checkbox(&mut self.specs.verify, format!("Sprawdzaj przez „{run}”"))
-                    .on_hover_text("Po zadaniu Neruvik uruchamia konfigurację, a przy błędzie agent poprawia kod (do 3 prób)");
+                ui.checkbox(&mut self.specs.verify, t!("specs.verify", run = run))
+                    .on_hover_text(t!("specs.verify.tooltip"));
             }
             None => {
                 ui.label(
-                    RichText::new("Bez konfiguracji Run zadania nie są sprawdzane testami.")
+                    RichText::new(t!("specs.verify.none"))
                         .color(pal().muted)
                         .size(11.5),
                 );
@@ -517,7 +513,7 @@ fn task_row(ui: &mut Ui, task: &Task, working: bool, idle: bool) -> Option<TaskC
             } else if !task.done
                 && ui
                     .add_enabled(idle, egui::Button::new("▶").small())
-                    .on_hover_text("Wykonaj to zadanie (agent zmienia pliki)")
+                    .on_hover_text(t!("specs.task.execute.tooltip"))
                     .clicked()
             {
                 click = Some(TaskClick::Execute);
@@ -526,7 +522,7 @@ fn task_row(ui: &mut Ui, task: &Task, working: bool, idle: bool) -> Option<TaskC
                 && !task.done
                 && ui
                     .add(egui::Button::new("⇉").small())
-                    .on_hover_text("Wykonaj w tle: własny worktree i agent, obok innych zadań")
+                    .on_hover_text(t!("specs.task.background.tooltip"))
                     .clicked()
             {
                 click = Some(TaskClick::Background);
