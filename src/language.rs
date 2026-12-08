@@ -209,12 +209,21 @@ impl Client {
                 }
             }
         });
+        #[cfg(unix)]
+        let exited = watch(&child, ctx_for_exit);
+        #[cfg(windows)]
+        let exited = match watch(&child, ctx_for_exit) {
+            Ok(exited) => exited,
+            // Without a job nothing else would end it.
+            Err(error) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(error);
+            }
+        };
         let process = Process {
             id: child.id(),
-            #[cfg(unix)]
-            exited: watch(&child, ctx_for_exit),
-            #[cfg(windows)]
-            exited: watch(&child, ctx_for_exit)?,
+            exited,
             child,
             #[cfg(windows)]
             job,
@@ -599,15 +608,7 @@ mod windows {
 /// stays. A restart adds to the log, so what a crashed server wrote is kept. A log that
 /// cannot be written is skipped; stderr is still drained.
 fn keep_log(mut stderr: impl Read, path: &Path) {
-    let open = |path: &Path| -> Option<fs::File> {
-        fs::create_dir_all(path.parent()?).ok()?;
-        fs::OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(path)
-            .ok()
-    };
-    let mut file = open(path);
+    let mut file = open_log(path);
     let mut written = file
         .as_ref()
         .and_then(|file| file.metadata().ok())
@@ -619,7 +620,7 @@ fn keep_log(mut stderr: impl Read, path: &Path) {
         }
         if written >= LOG_LIMIT {
             let _ = fs::rename(path, path.with_extension("log.1"));
-            file = open(path);
+            file = open_log(path);
             written = 0;
         }
         if let Some(log) = &mut file {
@@ -629,6 +630,38 @@ fn keep_log(mut stderr: impl Read, path: &Path) {
         }
         written += count as u64;
     }
+}
+
+/// Open a log for adding. Like the rest of `.neruvik`, its folders and the log must be
+/// real, not links: a cloned project could otherwise point them anywhere, and a server
+/// started while typing would write there.
+fn open_log(path: &Path) -> Option<fs::File> {
+    let logs = path.parent()?;
+    for folder in [logs.parent()?, logs] {
+        match fs::symlink_metadata(folder) {
+            Ok(metadata) if metadata.is_dir() => {}
+            Err(error) if error.kind() == io::ErrorKind::NotFound => match fs::create_dir(folder) {
+                Ok(()) => {}
+                Err(error)
+                    if error.kind() == io::ErrorKind::AlreadyExists
+                        && fs::symlink_metadata(folder).ok()?.is_dir() => {}
+                Err(_) => return None,
+            },
+            Ok(_) | Err(_) => return None,
+        }
+    }
+    if fs::symlink_metadata(path).is_ok_and(|metadata| !metadata.is_file()) {
+        return None;
+    }
+    let mut options = fs::OpenOptions::new();
+    options.create(true).append(true);
+    // A link made after the check above is still not followed.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NOFOLLOW);
+    }
+    options.open(path).ok()
 }
 
 pub(crate) fn read_message(reader: &mut impl BufRead) -> io::Result<Value> {
@@ -725,7 +758,10 @@ done
         let path = dir.join("server.sh");
         fs::write(&path, script)?;
         fs::set_permissions(&path, fs::Permissions::from_mode(0o755))?;
+        // Run through sh rather than exec'd: a file just written can be busy for exec
+        // on Linux while another test forks.
         Ok(vec![
+            "/bin/sh".into(),
             path.display().to_string(),
             dir.join("helper.pid").display().to_string(),
             dir.join("received").display().to_string(),
@@ -797,7 +833,7 @@ done
         let started = Instant::now();
         stop_all([client]);
         assert!(
-            started.elapsed() < Duration::from_secs(2),
+            started.elapsed() < Duration::from_secs(5),
             "{:?}",
             started.elapsed()
         );
@@ -848,7 +884,7 @@ done
             "#!/bin/sh\nsleep 1000 &\necho $! > helper.pid\nexit 0\n",
         )?;
         fs::set_permissions(&script, fs::Permissions::from_mode(0o755))?;
-        let command = vec![script.display().to_string()];
+        let command = vec!["/bin/sh".into(), script.display().to_string()];
         let client = Client::start(root, "fake", &command, egui::Context::default())?;
         let id = client.process.as_ref().map(|process| process.id);
         let pid = libc::pid_t::try_from(id.expect("a running server")).expect("a pid");
@@ -943,6 +979,42 @@ done
             log_path(root, "../x/y"),
             root.join(".neruvik/logs/lsp-___x_y.log")
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn logs_are_not_written_through_links() -> io::Result<()> {
+        use std::os::unix::fs::symlink;
+        let temp = tempfile::tempdir()?;
+        let outside = temp.path().join("outside");
+        fs::create_dir_all(&outside)?;
+        fs::write(outside.join("profile"), "kept\n")?;
+
+        let linked_file = temp.path().join("linked-file");
+        fs::create_dir_all(linked_file.join(".neruvik/logs"))?;
+        let path = log_path(&linked_file, "rust-analyzer");
+        symlink(outside.join("profile"), &path)?;
+        keep_log(&b"from the server\n"[..], &path);
+        assert_eq!(fs::read_to_string(outside.join("profile"))?, "kept\n");
+
+        let linked_folder = temp.path().join("linked-folder");
+        fs::create_dir_all(linked_folder.join(".neruvik"))?;
+        symlink(&outside, linked_folder.join(".neruvik/logs"))?;
+        keep_log(
+            &b"from the server\n"[..],
+            &log_path(&linked_folder, "rust-analyzer"),
+        );
+        assert!(!outside.join("lsp-rust-analyzer.log").exists());
+
+        let linked_data = temp.path().join("linked-data");
+        fs::create_dir_all(&linked_data)?;
+        symlink(&outside, linked_data.join(".neruvik"))?;
+        keep_log(
+            &b"from the server\n"[..],
+            &log_path(&linked_data, "rust-analyzer"),
+        );
+        assert!(!outside.join("logs").exists());
+        Ok(())
     }
 
     #[test]

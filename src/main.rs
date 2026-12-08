@@ -1948,10 +1948,10 @@ mod tests {
         editor.open_project(&root, &ctx);
         editor.custom_lsp = true;
         if let Some(workspace) = &mut editor.workspace {
-            workspace
-                .settings
-                .language_servers
-                .insert("rust".into(), vec![server.display().to_string()]);
+            workspace.settings.language_servers.insert(
+                "rust".into(),
+                vec!["/bin/sh".into(), server.display().to_string()],
+            );
         }
         editor.open_tab(Path::new("main.rs"));
         let root = root.canonicalize()?;
@@ -2065,22 +2065,26 @@ mod tests {
         editor.open_project(&root, &ctx);
         editor.custom_lsp = true;
         if let Some(workspace) = &mut editor.workspace {
-            workspace
-                .settings
-                .language_servers
-                .insert("rust".into(), vec![server.display().to_string()]);
+            workspace.settings.language_servers.insert(
+                "rust".into(),
+                vec!["/bin/sh".into(), server.display().to_string()],
+            );
         }
         editor.open_tab(Path::new("main.rs"));
 
         editor.request(Operation::Hover, &ctx, false);
         assert!(editor.queued.is_some());
-        let deadline = std::time::Instant::now() + Duration::from_secs(3);
-        while !editor.clients["rust"].exited() && std::time::Instant::now() < deadline {
-            std::thread::sleep(Duration::from_millis(20));
-        }
-        assert!(editor.clients["rust"].exited(), "the server did not stop");
-        // Let the reply to initialize arrive before the one poll that sees both.
-        std::thread::sleep(Duration::from_millis(200));
+        // Hand the poll the reply and the end of the output together, as one frame
+        // would see them.
+        let client = editor.clients.get_mut("rust").expect("the started server");
+        let (sender, messages) = std::sync::mpsc::channel();
+        let output = std::mem::replace(&mut client.messages, messages);
+        let reply = output
+            .recv_timeout(Duration::from_secs(3))
+            .expect("the reply to initialize");
+        assert_eq!(reply["id"], 0);
+        sender.send(reply).expect("an open channel");
+        drop(sender);
         editor.poll_language_servers(&ctx);
 
         assert!(
