@@ -29,7 +29,7 @@ CI runs these checks on Linux and Windows for every pull request and push to `ma
 
 ## Review and merge bots
 
-[CodeRabbit](https://www.coderabbit.ai) automatically reviews every non-draft pull request against `main` using `.coderabbit.yaml` and the guidelines in `AGENTS.md`. Mark a draft as ready for review, or comment `@coderabbitai review`, to start it. Treat its comments like any other review: fix them or reply with the reason. Useful commands in a pull request comment:
+[CodeRabbit](https://www.coderabbit.ai) automatically reviews every non-draft pull request against `main` using `.coderabbit.yaml` and the guidelines in `AGENTS.md`. Marking a draft as ready for review does not start a review; comment `@coderabbitai review` when it is ready. Treat its comments like any other review: fix them or reply with the reason. Useful commands in a pull request comment:
 
 - `@coderabbitai review` reviews new commits; `@coderabbitai full review` starts over.
 - `@coderabbitai resolve` resolves its comments once they are addressed.
