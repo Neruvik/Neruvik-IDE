@@ -3,3 +3,10 @@ allow-expect-in-tests = true
 allow-print-in-tests = true
 too-many-lines-threshold = 120
 doc-valid-idents = ["PhpStorm", ".."]
+# On Windows std's canonicalize returns \\?\C:\... paths, which never match the C:\...
+# paths that come from file URIs, dialogs and the command line. dunce returns the
+# plain form whenever it is valid and is std's canonicalize on other systems.
+disallowed-methods = [
+    { path = "std::path::Path::canonicalize", reason = "use dunce::canonicalize" },
+    { path = "std::fs::canonicalize", reason = "use dunce::canonicalize" },
+]

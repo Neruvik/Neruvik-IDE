@@ -639,6 +639,7 @@ fn cell_colors(cell: &vt100::Cell, foreground: Color32, background: Color32) -> 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(unix)]
     use std::time::{Duration, Instant};
 
     #[test]
@@ -695,7 +696,7 @@ mod tests {
             Terminal::spawn(temp.path(), "/bin/sh", &[], &variables, (10, 60), &ctx).unwrap();
         terminal.write(b"printf '%s|' \"$NERUVIK_TEST\"; pwd\r");
         let deadline = Instant::now() + Duration::from_secs(10);
-        let expected = temp.path().canonicalize().unwrap();
+        let expected = dunce::canonicalize(temp.path()).unwrap();
         loop {
             let text = terminal.contents();
             if text.contains("zażółć|") && text.contains(&*expected.to_string_lossy()) {
