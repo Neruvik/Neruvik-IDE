@@ -216,6 +216,44 @@ mod tests {
         assert!(missing.is_empty(), "missing keys:\n{}", missing.join("\n"));
     }
 
+    /// User-visible text belongs in `locales/`: a string literal with Polish letters
+    /// outside tests and comments is almost always an untranslated text.
+    #[test]
+    fn no_polish_text_in_source_literals() {
+        let literal = regex::Regex::new(r#""(?:[^"\\]|\\.)*[ąćęłńóśźżĄĆĘŁŃÓŚŹŻ](?:[^"\\]|\\.)*""#)
+            .expect("regex");
+        let mut found = Vec::new();
+        let mut stack = vec![Path::new(env!("CARGO_MANIFEST_DIR")).join("src")];
+        while let Some(dir) = stack.pop() {
+            for entry in fs::read_dir(dir).expect("source directory") {
+                let path = entry.expect("source entry").path();
+                if path.is_dir() {
+                    if !path.ends_with("upstream") {
+                        stack.push(path);
+                    }
+                    continue;
+                }
+                let text = fs::read_to_string(&path).expect("source file");
+                let code = text.split("#[cfg(test)]").next().unwrap_or_default();
+                for (number, line) in code.lines().enumerate() {
+                    if !line.trim_start().starts_with("//") && literal.is_match(line) {
+                        found.push(format!(
+                            "{}:{}: {}",
+                            path.display(),
+                            number + 1,
+                            line.trim()
+                        ));
+                    }
+                }
+            }
+        }
+        assert!(
+            found.is_empty(),
+            "move these texts to locales/*.yml and use t!:\n{}",
+            found.join("\n")
+        );
+    }
+
     #[test]
     fn polish_plurals_follow_the_last_digits() {
         let forms: Vec<_> = [1, 2, 4, 5, 11, 12, 14, 21, 22, 25, 102, 112]
