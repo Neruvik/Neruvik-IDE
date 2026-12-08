@@ -29,13 +29,13 @@ CI runs these checks on Linux, macOS and Windows for every pull request and push
 
 ## Review and merge bots
 
-[CodeRabbit](https://www.coderabbit.ai) reviews every pull request against `main` using `.coderabbit.yaml` and the guidelines in `AGENTS.md`. Treat its comments like any other review: fix them or reply with the reason. Useful commands in a pull request comment:
+[CodeRabbit](https://www.coderabbit.ai) automatically reviews every non-draft pull request against `main` using `.coderabbit.yaml` and the guidelines in `AGENTS.md`. Mark a draft as ready for review, or comment `@coderabbitai review`, to start it. Treat its comments like any other review: fix them or reply with the reason. Useful commands in a pull request comment:
 
 - `@coderabbitai review` reviews new commits; `@coderabbitai full review` starts over.
 - `@coderabbitai resolve` resolves its comments once they are addressed.
 - `@coderabbitai pause` and `@coderabbitai resume` stop and restart automatic reviews.
 
-[Mergify](https://mergify.com) runs the merge queue and branch commands from `.mergify.yml`. Commands need write access to the repository:
+[Mergify](https://mergify.com) runs the merge queue and branch commands from `.mergify.yml`. Commands need write access to the repository; the author of a pull request from a fork may also run `update` and `refresh` on it:
 
 - `@mergifyio queue` merges an approved pull request with green checks, after bringing it up to date with `main`. `@mergifyio dequeue` takes it out.
 - `@mergifyio rebase` rebases the branch on `main` and force-pushes it. It does not work for pull requests from forks; use `@mergifyio update` there, which merges `main` into the branch.
