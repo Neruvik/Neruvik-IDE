@@ -911,6 +911,7 @@ impl App {
         match result {
             Ok(index) => {
                 self.select(index);
+                self.status.clear();
                 true
             }
             Err(error) => {
@@ -1813,6 +1814,39 @@ mod tests {
         assert_eq!(fs::read_to_string(root.join("mixed.txt"))?, "a\r\nb\nc\n");
         Ok(())
     }
+    #[cfg(unix)]
+    #[test]
+    fn symlinks_open_their_target_and_save_into_it() -> io::Result<()> {
+        let temp = tempfile::tempdir()?;
+        let root = temp.path().join("project");
+        fs::create_dir_all(root.join("docs"))?;
+        fs::write(root.join("docs/real.txt"), "one\n")?;
+        fs::write(temp.path().join("other.txt"), "outside\n")?;
+        std::os::unix::fs::symlink("docs/real.txt", root.join("link.txt"))?;
+        std::os::unix::fs::symlink("../other.txt", root.join("outside.txt"))?;
+        let ctx = Context::default();
+        let mut editor = App::new(&ctx, None);
+        editor.recent_path = None;
+        editor.open_project(&root, &ctx);
+
+        editor.open_tab(Path::new("outside.txt"));
+        assert!(editor.tabs.is_empty());
+        assert!(editor.status.contains("poza projektem"));
+
+        editor.open_tab(Path::new("link.txt"));
+        assert_eq!(editor.tabs[0].relative, PathBuf::from("docs/real.txt"));
+        assert!(editor.status.is_empty(), "{}", editor.status);
+        editor.tabs[0].text.push_str("two\n");
+        editor.save_now();
+        assert!(!editor.tabs[0].dirty());
+        assert_eq!(
+            fs::read_to_string(root.join("docs/real.txt"))?,
+            "one\ntwo\n"
+        );
+        assert!(fs::symlink_metadata(root.join("link.txt"))?.is_symlink());
+        Ok(())
+    }
+
     #[test]
     #[ignore = "requires Intelephense on PATH"]
     fn php_method_usages_reach_the_editor_and_navigate_to_the_call() -> io::Result<()> {

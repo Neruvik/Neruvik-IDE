@@ -231,11 +231,13 @@ impl App {
             }
         };
         let Some(segments) = parse(&text) else {
-            self.status = format!(
-                "{} nie ma znaczników konfliktu: otwieram w edytorze.",
-                name(path)
-            );
             self.open_tab(&self.project_path(root, path));
+            if self.status.is_empty() {
+                self.status = format!(
+                    "{} nie ma znaczników konfliktu: otwieram w edytorze.",
+                    name(path)
+                );
+            }
             return;
         };
         let count = segments

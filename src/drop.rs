@@ -173,9 +173,11 @@ impl App {
             Ok(target) => {
                 workspace.refresh(ctx);
                 let relative = folder.join(target.file_name().unwrap_or_default());
-                self.status = format!("Skopiowano do projektu: {}", relative.display());
                 if is_text(&target) {
                     self.open_tab(&relative);
+                }
+                if self.status.is_empty() {
+                    self.status = format!("Skopiowano do projektu: {}", relative.display());
                 }
             }
             Err(error) => {
