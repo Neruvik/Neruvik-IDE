@@ -1,6 +1,6 @@
 # Neruvik IDE
 
-Neruvik is a native desktop IDE written in Rust and built with egui. It brings an editor, project navigation, Git, terminals, language servers, and optional AI-assisted workflows together in one application. The project is in early development: macOS is the initial target, and CI also builds and tests Windows. A Linux installation script is provided, but Linux is not currently in the CI build matrix.
+Neruvik is a native desktop IDE written in Rust and built with egui. It brings an editor, project navigation, Git, terminals, language servers, and optional AI-assisted workflows together in one application. The project is in early development: macOS is the initial target. CI checks every pull request on Linux and Windows, and the release workflow checks macOS before packaging it.
 
 ![Neruvik banner](assets/logos/neruvik-banner-generated.png)
 
@@ -16,7 +16,7 @@ The current application interface contains Polish text. Contributions to interna
 
 ## Getting started
 
-Install a current stable Rust toolchain from [rustup](https://rustup.rs/) and Git. On macOS, install Xcode Command Line Tools as well. On Linux, native GTK development dependencies are required; the lint workflow installs `pkg-config` and `libgtk-3-dev` on Ubuntu.
+Install a current stable Rust toolchain from [rustup](https://rustup.rs/) and Git. On macOS, install Xcode Command Line Tools as well. On Linux, native GTK development dependencies are required; the CI workflow installs `pkg-config` and `libgtk-3-dev` on Ubuntu.
 
 ```sh
 git clone https://github.com/Neruvik/Neruvik-IDE.git
