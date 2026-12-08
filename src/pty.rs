@@ -639,6 +639,7 @@ fn cell_colors(cell: &vt100::Cell, foreground: Color32, background: Color32) -> 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(unix)]
     use std::time::{Duration, Instant};
 
     #[test]
