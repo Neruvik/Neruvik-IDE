@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Neruvik dependency licenses</title>
+  <style>
+    body { font: 1rem/1.5 system-ui, sans-serif; max-width: 70rem; margin: auto; padding: 1.5rem; }
+    pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+  </style>
+</head>
+<body>
+  <h1>Neruvik dependency licenses</h1>
+  <p>This report covers Rust dependencies for macOS (Apple Silicon and Intel), Windows (x64), and Linux (x64). See <a href="NOTICE.md">NOTICE.md</a> for additional notices and source links.</p>
+{{#each licenses}}
+  <section>
+    <h2>{{name}} ({{id}})</h2>
+    <ul>
+    {{#each used_by}}
+      <li><a href="https://crates.io/crates/{{crate.name}}/{{crate.version}}">{{crate.name}} {{crate.version}}</a></li>
+    {{/each}}
+    </ul>
+    <pre>{{text}}</pre>
+  </section>
+{{/each}}
+</body>
+</html>

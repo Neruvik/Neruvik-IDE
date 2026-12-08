@@ -1,4 +1,5 @@
 // Copied from egui 0.31.1, src/widgets/text_edit/state.rs, by scripts/vendor-text-edit.sh.
+// License: ../LICENSE-egui-MIT.
 // Do not edit by hand: Neruvik changes live in scripts/text_edit.patch.
 
 use std::sync::Arc;

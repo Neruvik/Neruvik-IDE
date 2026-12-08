@@ -7,6 +7,8 @@
 # run `cargo update -p egui`, run this script and fix scripts/text_edit.patch
 # where it no longer applies. --check regenerates into a temporary directory and
 # fails when src/text_edit/upstream differs, so the copy is never edited by hand.
+# Check src/text_edit/LICENSE-egui-MIT against the matching upstream egui tag
+# when updating egui.
 set -eu
 
 root=$(cd "$(dirname "$0")/.." && pwd)
@@ -38,6 +40,7 @@ mkdir -p "$work/src/text_edit/upstream"
 for file in builder.rs output.rs state.rs; do
     {
         printf '// Copied from egui %s, src/widgets/text_edit/%s, by scripts/vendor-text-edit.sh.\n' "$version" "$file"
+        printf '// License: ../LICENSE-egui-MIT.\n'
         printf '// Do not edit by hand: Neruvik changes live in scripts/text_edit.patch.\n\n'
         # Paths inside egui become paths through its public API.
         sed -E \
