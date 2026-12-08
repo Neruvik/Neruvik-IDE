@@ -1,6 +1,7 @@
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::{
+    cell::Cell,
     collections::HashMap,
     fs,
     io::{self, BufRead, BufReader, Read, Write},
@@ -111,6 +112,9 @@ fn uri(path: &Path) -> io::Result<Url> {
 
 /// How long a server gets to answer `shutdown`, and then to exit after `exit`.
 const STOP_WAIT: Duration = Duration::from_millis(500);
+/// How long after a server's process ended its replies already written are still read,
+/// such as an error to initialize.
+pub const EXIT_GRACE: Duration = Duration::from_millis(200);
 /// A log grows to this size, then moves to `.1` and starts again.
 const LOG_LIMIT: u64 = 1024 * 1024;
 
@@ -142,6 +146,8 @@ pub struct Client {
     /// What the server said it can do, in its reply to initialize.
     pub capabilities: Value,
     documents: HashMap<Url, (i64, String)>,
+    /// When the server's process was seen to end.
+    ended: Cell<Option<Instant>>,
 }
 
 impl Client {
@@ -222,6 +228,7 @@ impl Client {
             }
         };
         let process = Process {
+            #[cfg(unix)]
             id: child.id(),
             exited,
             child,
@@ -236,6 +243,7 @@ impl Client {
             sync_kind: 1,
             capabilities: Value::Null,
             documents: HashMap::new(),
+            ended: Cell::new(None),
         };
         client.send(json!({"id":0,"method":"initialize","params":{
             "processId":std::process::id(),"rootUri":root_uri,
@@ -291,12 +299,26 @@ impl Client {
 }
 
 impl Client {
-    /// Whether the server's process ended. Its output may stay open after that, held
-    /// by a helper process it started, so this does not wait for the end of it.
+    /// Whether the server's process ended at least [`EXIT_GRACE`] ago, so what it wrote
+    /// before has been read. Its output may stay open after that, held by a helper
+    /// process it started, so this does not wait for the end of it.
     pub fn exited(&self) -> bool {
-        self.process
-            .as_ref()
-            .is_none_or(|process| process.exited.try_recv() != Err(TryRecvError::Empty))
+        if self.ended.get().is_none()
+            && self
+                .process
+                .as_ref()
+                .is_none_or(|process| process.exited.try_recv() != Err(TryRecvError::Empty))
+        {
+            self.ended.set(Some(Instant::now()));
+        }
+        self.ended
+            .get()
+            .is_some_and(|ended| ended.elapsed() >= EXIT_GRACE)
+    }
+
+    /// Whether the process ended but [`EXIT_GRACE`] has not passed yet.
+    pub fn exiting(&self) -> bool {
+        !self.exited() && self.ended.get().is_some()
     }
 
     /// What stopping needs, taken out of the client so it can run on another thread.
@@ -345,6 +367,8 @@ impl Drop for Client {
 
 /// A server's process, watched by its own thread.
 struct Process {
+    /// Names the server's process group, which stopping signals.
+    #[cfg(unix)]
     id: u32,
     /// Disconnected once the process ended.
     exited: Receiver<()>,
@@ -354,7 +378,7 @@ struct Process {
     child: Child,
     /// Holds every process the server starts, also when the server itself has ended.
     #[cfg(windows)]
-    job: Option<windows::Job>,
+    job: windows::Job,
 }
 
 /// Notice on its own thread that `child` ended, without reaping it, and wake the UI
@@ -415,20 +439,28 @@ impl Stop {
         let id = "neruvik-shutdown";
         let shutdown = json!({"jsonrpc":"2.0","id":id,"method":"shutdown"});
         if self.input.try_send(shutdown.to_string()).is_ok() {
-            let deadline = Instant::now() + STOP_WAIT;
-            loop {
-                let left = deadline.saturating_duration_since(Instant::now());
-                match self.messages.recv_timeout(left) {
-                    Ok(message) if message["id"] == id => break,
-                    Ok(_) => {}
-                    Err(RecvTimeoutError::Timeout | RecvTimeoutError::Disconnected) => break,
-                }
-            }
+            wait_for_reply(&self.messages, id, Instant::now() + STOP_WAIT);
             let exit = json!({"jsonrpc":"2.0","method":"exit"});
             let _ = self.input.try_send(exit.to_string());
         }
         let _ = self.process.exited.recv_timeout(STOP_WAIT);
         end_all(self.process);
+    }
+}
+
+/// Read `messages` until the reply to `id` or `deadline`, whichever comes first. A
+/// server that keeps talking does not hold this past the deadline.
+fn wait_for_reply(messages: &Receiver<Value>, id: &str, deadline: Instant) {
+    loop {
+        let left = deadline.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            break;
+        }
+        match messages.recv_timeout(left) {
+            Ok(message) if message["id"] == id => break,
+            Ok(_) => {}
+            Err(RecvTimeoutError::Timeout | RecvTimeoutError::Disconnected) => break,
+        }
     }
 }
 
@@ -447,22 +479,7 @@ fn end_all(mut process: Process) {
     }
     #[cfg(windows)]
     {
-        match &process.job {
-            Some(job) => job.terminate(),
-            // Without a job, the tree can be found only while the server runs. Its
-            // handle is still open, so its id names no other process.
-            None => {
-                if process.exited.try_recv() == Err(TryRecvError::Empty) {
-                    let mut taskkill = std::process::Command::new("taskkill");
-                    crate::workspace::hide_console(&mut taskkill);
-                    let _ = taskkill
-                        .args(["/F", "/T", "/PID", &process.id.to_string()])
-                        .stdout(Stdio::null())
-                        .stderr(Stdio::null())
-                        .status();
-                }
-            }
-        }
+        process.job.terminate();
     }
     let _ = process.child.kill();
     // The watcher stops waiting before the id is freed, so it never waits for another
@@ -499,17 +516,24 @@ mod windows {
     };
 
     /// Start `command` suspended, put it in a new job and only then let it run, so every
-    /// process it starts is in the job too. Without a job it still runs, as before.
-    pub fn spawn(command: &mut Command) -> io::Result<(Child, Option<Job>)> {
+    /// process it starts is in the job too. A server that cannot be put in a job does
+    /// not run: once it exited, nothing could end what it started.
+    pub fn spawn(command: &mut Command) -> io::Result<(Child, Job)> {
         command.creation_flags(CREATE_NO_WINDOW | CREATE_SUSPENDED);
         let mut child = command.spawn()?;
-        let job = Job::with(&child);
-        if let Err(error) = resume(child.id()) {
-            let _ = child.kill();
-            let _ = child.wait();
-            return Err(error);
+        let started = Job::with(&child)
+            .ok_or_else(|| {
+                io::Error::other("Nie można objąć serwera obiektem zadania (Job Object)")
+            })
+            .and_then(|job| resume(child.id()).map(|()| job));
+        match started {
+            Ok(job) => Ok((child, job)),
+            Err(error) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                Err(error)
+            }
         }
-        Ok((child, job))
     }
 
     /// Block until the process behind `handle` ends.
@@ -605,31 +629,43 @@ mod windows {
 }
 
 /// Add a server's stderr to its log, moving a full log to `.1` so the newest output
-/// stays. A restart adds to the log, so what a crashed server wrote is kept. A log that
+/// stays. A restart adds to the log, so what a crashed server wrote is kept. Output that
 /// cannot be written is skipped; stderr is still drained.
 fn keep_log(mut stderr: impl Read, path: &Path) {
-    let mut file = open_log(path);
-    let mut written = file
-        .as_ref()
-        .and_then(|file| file.metadata().ok())
-        .map_or(0, |metadata| metadata.len());
     let mut buffer = [0; 8192];
     while let Ok(count) = stderr.read(&mut buffer) {
         if count == 0 {
             break;
         }
-        if written >= LOG_LIMIT {
-            let _ = fs::rename(path, path.with_extension("log.1"));
-            file = open_log(path);
-            written = 0;
-        }
-        if let Some(log) = &mut file {
-            if log.write_all(&buffer[..count]).is_err() {
-                file = None;
-            }
-        }
-        written += count as u64;
+        append_log(path, &buffer[..count]);
     }
+}
+
+/// Add `bytes` to a log. The log is opened, checked and rotated each time, one writer at
+/// a time: a server that stopped can still be writing what it left in its pipe while
+/// the one that replaced it writes too, and the size is that of the file now, not what
+/// one of them wrote. While a full log cannot be moved aside, nothing is added to it.
+fn append_log(path: &Path, bytes: &[u8]) {
+    static WRITING: Mutex<()> = Mutex::new(());
+    let _one = WRITING.lock().unwrap_or_else(PoisonError::into_inner);
+    let Some(mut file) = open_log(path) else {
+        return;
+    };
+    if file
+        .metadata()
+        .is_ok_and(|metadata| metadata.len() >= LOG_LIMIT)
+    {
+        drop(file);
+        // Its folders were checked by open_log just above.
+        if fs::rename(path, path.with_extension("log.1")).is_err() {
+            return;
+        }
+        let Some(fresh) = open_log(path) else {
+            return;
+        };
+        file = fresh;
+    }
+    let _ = file.write_all(bytes);
 }
 
 /// Open a log for adding. Like the rest of `.neruvik`, its folders and the log must be
@@ -891,10 +927,13 @@ done
         // SAFETY: signal 0 only checks that the id is taken.
         let taken = || unsafe { libc::kill(pid, 0) } == 0;
 
+        // What it wrote just before ending is still read for a moment.
         assert!(
-            wait_for(|| client.exited()),
+            wait_for(|| client.exiting()),
             "the ended server was not noticed"
         );
+        assert!(!client.exited());
+        assert!(wait_for(|| client.exited()));
         assert!(
             taken(),
             "the server was reaped before its group was signalled"
@@ -1005,6 +1044,15 @@ done
             &log_path(&linked_folder, "rust-analyzer"),
         );
         assert!(!outside.join("lsp-rust-analyzer.log").exists());
+        // Nor moved aside through one, however full.
+        let full = vec![b'a'; usize::try_from(LOG_LIMIT).unwrap_or(usize::MAX)];
+        fs::write(outside.join("lsp-rust-analyzer.log"), &full)?;
+        keep_log(
+            &b"from the server\n"[..],
+            &log_path(&linked_folder, "rust-analyzer"),
+        );
+        assert_eq!(fs::read(outside.join("lsp-rust-analyzer.log"))?, full);
+        assert!(!outside.join("lsp-rust-analyzer.log.1").exists());
 
         let linked_data = temp.path().join("linked-data");
         fs::create_dir_all(&linked_data)?;
@@ -1015,6 +1063,38 @@ done
         );
         assert!(!outside.join("logs").exists());
         Ok(())
+    }
+
+    #[test]
+    fn a_log_that_cannot_move_aside_stops_growing() -> io::Result<()> {
+        let temp = tempfile::tempdir()?;
+        let path = temp.path().join("logs/lsp-x.log");
+        let full = vec![b'a'; usize::try_from(LOG_LIMIT).unwrap_or(usize::MAX)];
+        keep_log(&full[..], &path);
+        fs::create_dir(path.with_extension("log.1"))?;
+        keep_log(&vec![b'b'; 100_000][..], &path);
+        assert_eq!(fs::metadata(&path)?.len(), LOG_LIMIT);
+        Ok(())
+    }
+
+    #[test]
+    fn waiting_for_a_reply_ends_at_its_deadline_while_the_server_keeps_talking() {
+        let (sender, messages) = mpsc::channel();
+        thread::spawn(
+            move || {
+                while sender.send(json!({"method": "window/logMessage"})).is_ok() {}
+            },
+        );
+        let (done, waited) = mpsc::channel();
+        // On its own thread, so a wait that never ends fails the test instead of hanging.
+        thread::spawn(move || {
+            wait_for_reply(&messages, "x", Instant::now() + Duration::from_millis(50));
+            let _ = done.send(());
+        });
+        assert!(
+            waited.recv_timeout(Duration::from_secs(5)).is_ok(),
+            "the wait outlived its deadline"
+        );
     }
 
     #[test]

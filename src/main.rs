@@ -478,6 +478,8 @@ struct App {
     next_id: u64,
     usages: Vec<Location>,
     diagnostics: HashMap<url::Url, Vec<Value>>,
+    /// The server that published each file's diagnostics, which owns them.
+    diagnostics_from: HashMap<url::Url, String>,
     hover: Option<String>,
     jump: Option<usize>,
     jump_end: Option<usize>,
@@ -598,6 +600,7 @@ impl App {
             next_id: 1,
             usages: Vec::new(),
             diagnostics: HashMap::new(),
+            diagnostics_from: HashMap::new(),
             hover: None,
             jump: None,
             jump_end: None,
@@ -648,6 +651,7 @@ impl App {
         self.requests.clear();
         self.queued = None;
         self.diagnostics.clear();
+        self.diagnostics_from.clear();
         self.usages.clear();
         self.completion.items.clear();
         self.execution = Execution::default();
@@ -1164,6 +1168,8 @@ impl App {
                         // A helper process can keep the output open after a crash.
                         if client.exited() {
                             dead.push(key.clone());
+                        } else if client.exiting() {
+                            ctx.request_repaint_after(language::EXIT_GRACE);
                         }
                         break;
                     }
@@ -1224,26 +1230,13 @@ impl App {
         {
             self.queued = None;
         }
-        let root = self.workspace.as_ref().map(|w| w.root().to_path_buf());
-        let stale: Vec<url::Url> = self
-            .diagnostics
-            .keys()
-            .filter(|uri| {
-                let relative = uri
-                    .to_file_path()
-                    .ok()
-                    .zip(root.as_ref())
-                    .and_then(|(path, root)| path.strip_prefix(root).ok().map(Path::to_path_buf));
-                relative.is_some_and(|relative| {
-                    language::server(&relative)
-                        .is_some_and(|(_, default)| self.server_key(&relative, default[0]) == key)
-                })
-            })
-            .cloned()
-            .collect();
-        for uri in stale {
-            self.diagnostics.remove(&uri);
-        }
+        self.diagnostics_from.retain(|uri, server| {
+            let owned = server == key;
+            if owned {
+                self.diagnostics.remove(uri);
+            }
+            !owned
+        });
         Some(client)
     }
 
@@ -1279,9 +1272,10 @@ impl App {
     fn server_message(&mut self, key: &str, method: &str, message: &Value) {
         if method == "textDocument/publishDiagnostics" {
             if let (Ok(uri), Some(diagnostics)) = (
-                serde_json::from_value(message["params"]["uri"].clone()),
+                serde_json::from_value::<url::Url>(message["params"]["uri"].clone()),
                 message["params"]["diagnostics"].as_array(),
             ) {
+                self.diagnostics_from.insert(uri.clone(), key.to_owned());
                 self.diagnostics.insert(uri, diagnostics.clone());
             }
         } else if let Some(id) = message.get("id") {
@@ -1481,9 +1475,6 @@ impl App {
         })();
         match result {
             Ok(()) => {
-                if operation == Operation::CallHierarchy {
-                    self.trace.server.clone_from(&key);
-                }
                 self.requests
                     .retain(|request| request.operation != operation);
                 self.requests.push(Request {
@@ -1548,8 +1539,8 @@ impl App {
                 }
             }
             Operation::CallHierarchy => {
-                let server = self.trace.server.clone();
-                self.trace.start(server, result);
+                // Until now the trace shown, and its lookups, belonged to its own server.
+                self.trace.start(request.server.clone(), result);
                 self.show_tool(tools::Tool::Trace);
             }
             Operation::Rename => self.apply_rename(result),
@@ -1957,6 +1948,7 @@ mod tests {
         let root = dunce::canonicalize(&root)?;
         let main = url::Url::from_file_path(root.join("main.rs")).expect("file url");
         let notes = url::Url::from_file_path(root.join("notes.txt")).expect("file url");
+        let manifest = url::Url::from_file_path(root.join("Cargo.toml")).expect("file url");
         let crash = |editor: &mut App| {
             let deadline = std::time::Instant::now() + Duration::from_secs(3);
             while editor.clients.contains_key("rust") && std::time::Instant::now() < deadline {
@@ -1972,12 +1964,17 @@ mod tests {
         editor.request(Operation::Hover, &ctx, false);
         assert!(editor.clients.contains_key("rust"));
         assert!(editor.queued.is_some());
-        editor
-            .diagnostics
-            .insert(main.clone(), vec![json!({"message": "old"})]);
-        editor
-            .diagnostics
-            .insert(notes.clone(), vec![json!({"message": "kept"})]);
+        // Diagnostics belong to the server that published them, whatever the file.
+        let publish = |editor: &mut App, server: &str, uri: &url::Url| {
+            editor.server_message(
+                server,
+                "textDocument/publishDiagnostics",
+                &json!({"params": {"uri": uri, "diagnostics": [{"message": server}]}}),
+            );
+        };
+        publish(&mut editor, "rust", &main);
+        publish(&mut editor, "rust", &manifest);
+        publish(&mut editor, "go", &notes);
         for (id, server) in [(90, "rust"), (91, "go")] {
             editor.requests.push(Request {
                 id,
@@ -1995,6 +1992,7 @@ mod tests {
             [91]
         );
         assert!(!editor.diagnostics.contains_key(&main));
+        assert!(!editor.diagnostics.contains_key(&manifest));
         assert!(editor.diagnostics.contains_key(&notes));
         assert!(editor.status.contains("(1 z 3)"), "{}", editor.status);
         assert!(
@@ -2037,6 +2035,31 @@ mod tests {
             }
             assert!(!alive(), "helper {pid} outlived its server");
         }
+        Ok(())
+    }
+
+    /// A call hierarchy shown, and its lookups, stay with their server until the trace
+    /// that replaces them arrives from another.
+    #[test]
+    fn a_new_trace_belongs_to_the_server_that_sent_it() -> io::Result<()> {
+        let temp = tempfile::tempdir()?;
+        fs::write(temp.path().join("main.go"), "package main\n")?;
+        let ctx = Context::default();
+        let mut editor = App::new(&ctx, None);
+        editor.recent_path = None;
+        editor.open_project(temp.path(), &ctx);
+        editor.open_tab(Path::new("main.go"));
+        editor.trace.server = "rust".into();
+        let request = Request {
+            id: 7,
+            server: "go".into(),
+            operation: Operation::CallHierarchy,
+            path: PathBuf::from("main.go"),
+            changes: 0,
+            cursor: 0,
+        };
+        editor.response(&request, &json!({"id": 7, "result": [{"name": "main"}]}));
+        assert_eq!(editor.trace.server, "go");
         Ok(())
     }
 
