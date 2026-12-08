@@ -52,7 +52,10 @@ jobs:
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
-      - run: rustup toolchain install stable --profile minimal
+      - run: rustup toolchain install stable --profile minimal --component clippy
+      # CI on pull requests skips macOS, so the release checks it before packaging.
+      - run: cargo clippy --locked --all-targets -- -D warnings
+      - run: cargo test --locked
       - run: sh scripts/package-macos.sh --universal
       - run: ditto -c -k --keepParent "target/Neruvik.app" "Neruvik-${{ needs.version.outputs.version }}-macos-universal.zip"
       - uses: actions/upload-artifact@v4
