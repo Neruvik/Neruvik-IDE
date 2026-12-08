@@ -2,8 +2,8 @@
 //! `.neruvik` and no project features.
 
 use super::{
-    pal, read_text, ui::editor, with_line_endings, workspace, App, Closing, Context, FontId, Frame,
-    Key, Path, PathBuf, RichText, Stroke, MAX_FILE,
+    pal, split_line_endings, ui::editor, with_line_endings, workspace, App, Closing, Context,
+    FontId, Frame, Key, Path, PathBuf, RichText, Stroke, MAX_FILE,
 };
 use std::{fs, io};
 
@@ -12,6 +12,8 @@ pub struct File {
     path: PathBuf,
     text: String,
     saved: String,
+    /// The file exactly as last read or written, to notice a change made elsewhere.
+    disk: String,
     crlf: bool,
     highlight: Option<editor::Highlight>,
 }
@@ -30,13 +32,15 @@ impl File {
                 "Edytor obsługuje pliki tekstowe do 512 KiB",
             ));
         }
-        let (text, crlf) = read_text(&path)?;
+        let disk = fs::read_to_string(&path)?;
+        let (text, crlf) = split_line_endings(disk.clone());
         if text.contains('\0') {
             return Err(io::Error::other("Plik binarny"));
         }
         Ok(Self {
             path,
             saved: text.clone(),
+            disk,
             text,
             crlf,
             highlight: None,
@@ -57,13 +61,15 @@ impl File {
     ///
     /// Fails when the file changed on disk or cannot be written.
     pub fn save(&mut self) -> io::Result<()> {
-        if fs::read_to_string(&self.path)? != self.on_disk(&self.saved) {
+        if fs::read_to_string(&self.path)? != self.disk {
             return Err(io::Error::other(
                 "Plik zmienił się na dysku. Użyj Wczytaj ponownie, aby zobaczyć aktualną wersję.",
             ));
         }
-        workspace::write_atomic(&self.path, self.on_disk(&self.text).as_bytes())?;
+        let disk = self.on_disk(&self.text);
+        workspace::write_atomic(&self.path, disk.as_bytes())?;
         self.saved.clone_from(&self.text);
+        self.disk = disk;
         Ok(())
     }
 }
@@ -260,6 +266,25 @@ mod tests {
         file.text.push_str("d\n");
         assert!(file.save().is_err());
         assert!(File::open(temp.path()).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn a_file_with_doubled_carriage_returns_can_still_be_saved() -> io::Result<()> {
+        let temp = tempfile::tempdir()?;
+        let path = temp.path().join("notes.txt");
+        // As the old pasted-CRLF bug left files.
+        fs::write(&path, "a\r\r\n")?;
+        let mut file = File::open(&path)?;
+        file.text.push_str("b\n");
+        file.save()?;
+        assert_eq!(fs::read_to_string(&path)?, "a\r\nb\r\n");
+        assert!(!file.dirty());
+
+        fs::write(&path, "changed elsewhere\r\n")?;
+        file.text.push_str("c\n");
+        assert!(file.save().is_err());
+        assert_eq!(fs::read_to_string(&path)?, "changed elsewhere\r\n");
         Ok(())
     }
 

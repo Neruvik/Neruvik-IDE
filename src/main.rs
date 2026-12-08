@@ -268,13 +268,18 @@ fn with_line_endings(text: &str, crlf: bool) -> String {
 }
 
 fn read_text(path: &Path) -> io::Result<(String, bool)> {
-    let text = fs::read_to_string(path)?;
+    Ok(split_line_endings(fs::read_to_string(path)?))
+}
+
+/// Text as read from disk, with `\r\n` turned into `\n` when every line ends that
+/// way, and whether it did.
+fn split_line_endings(text: String) -> (String, bool) {
     let crlf = text.contains("\r\n") && text.matches('\n').count() == text.matches("\r\n").count();
-    Ok(if crlf {
+    if crlf {
         (text.replace("\r\n", "\n"), true)
     } else {
         (text, false)
-    })
+    }
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -911,7 +916,6 @@ impl App {
         match result {
             Ok(index) => {
                 self.select(index);
-                self.status.clear();
                 true
             }
             Err(error) => {
@@ -930,8 +934,11 @@ impl App {
         }
     }
 
+    /// Open a file the user asked for. A message left by an earlier open goes, unlike
+    /// when many tabs are restored at once, where each failure must stay visible.
     fn open_tab(&mut self, path: &Path) {
         if self.load_tab(path) {
+            self.status.clear();
             self.persist_session();
         }
     }
@@ -1474,6 +1481,7 @@ impl App {
     fn open_at(&mut self, path: &Path, position: language::Position) {
         let here = self.here();
         if self.load_tab(path) {
+            self.status.clear();
             if let Some(here) = here {
                 if self.back.last() != Some(&here) {
                     self.back.push(here);
@@ -1814,6 +1822,28 @@ mod tests {
         assert_eq!(fs::read_to_string(root.join("mixed.txt"))?, "a\r\nb\nc\n");
         Ok(())
     }
+    #[test]
+    fn restoring_tabs_keeps_the_error_of_a_missing_file() -> io::Result<()> {
+        let temp = tempfile::tempdir()?;
+        let root = temp.path();
+        fs::write(root.join("gone.txt"), "a\n")?;
+        fs::write(root.join("kept.txt"), "b\n")?;
+        let ctx = Context::default();
+        let mut editor = App::new(&ctx, None);
+        editor.recent_path = None;
+        editor.open_project(root, &ctx);
+        editor.open_tab(Path::new("gone.txt"));
+        editor.open_tab(Path::new("kept.txt"));
+        fs::remove_file(root.join("gone.txt"))?;
+
+        let mut reopened = App::new(&ctx, None);
+        reopened.recent_path = None;
+        reopened.open_project(root, &ctx);
+        assert_eq!(reopened.tabs.len(), 1);
+        assert!(reopened.status.contains("gone.txt"), "{}", reopened.status);
+        Ok(())
+    }
+
     #[cfg(unix)]
     #[test]
     fn symlinks_open_their_target_and_save_into_it() -> io::Result<()> {

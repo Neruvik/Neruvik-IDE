@@ -322,6 +322,7 @@ impl App {
             to.push(here);
         }
         if self.load_tab(&path) {
+            self.status.clear();
             self.persist_session();
             if let Some(index) = self.active {
                 self.jump = Some(cursor.min(self.tabs[index].text.chars().count()));
