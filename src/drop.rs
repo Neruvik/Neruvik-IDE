@@ -40,11 +40,11 @@ impl Drops {
 /// name, or when copying fails.
 pub fn copy_into(source: &Path, folder: &Path) -> io::Result<PathBuf> {
     if !source.is_file() {
-        return Err(io::Error::other("do projektu można wrzucać tylko pliki"));
+        return Err(io::Error::other(t!("drop.error.only_files")));
     }
     let file_name = source
         .file_name()
-        .ok_or_else(|| io::Error::other("plik nie ma nazwy"))?;
+        .ok_or_else(|| io::Error::other(t!("drop.error.no_name")))?;
     let target = folder.join(file_name);
     // create_new refuses an existing file, so nothing in the project is overwritten.
     let mut output = fs::OpenOptions::new()
@@ -52,10 +52,9 @@ pub fn copy_into(source: &Path, folder: &Path) -> io::Result<PathBuf> {
         .create_new(true)
         .open(&target)
         .map_err(|error| match error.kind() {
-            io::ErrorKind::AlreadyExists => io::Error::other(format!(
-                "{} już jest w tym folderze",
-                file_name.to_string_lossy()
-            )),
+            io::ErrorKind::AlreadyExists => {
+                io::Error::other(t!("drop.error.exists", name = file_name.to_string_lossy()))
+            }
             _ => error,
         })?;
     let copied = fs::File::open(source).and_then(|mut input| io::copy(&mut input, &mut output));
@@ -133,19 +132,20 @@ impl App {
         let (frame, text) = match folder {
             Some((folder, row)) => {
                 let shown = if folder.as_os_str().is_empty() {
-                    "katalogu głównego projektu".to_owned()
+                    t!("drop.hint.project_root").into_owned()
                 } else {
                     folder.display().to_string()
                 };
                 let area = self.drops.tree.as_ref().map_or(screen, |(area, _)| *area);
-                (row.unwrap_or(area), format!("Skopiuj do {shown}"))
+                (
+                    row.unwrap_or(area),
+                    t!("drop.hint.copy_to", folder = shown).into_owned(),
+                )
             }
-            None if self.workspace.is_some() => (
-                screen.shrink(4.0),
-                "Otwórz jako podgląd · obraz trafi do agenta · nic nie trafi do projektu"
-                    .to_owned(),
-            ),
-            None => (screen.shrink(4.0), "Otwórz plik lub folder".to_owned()),
+            None if self.workspace.is_some() => {
+                (screen.shrink(4.0), t!("drop.hint.preview").into_owned())
+            }
+            None => (screen.shrink(4.0), t!("drop.hint.open").into_owned()),
         };
         painter.rect_filled(frame, 6.0, pal().accent.gamma_multiply(0.12));
         painter.rect_stroke(
@@ -179,11 +179,16 @@ impl App {
                     self.open_tab(&relative);
                 }
                 if self.status.is_empty() {
-                    self.status = format!("Skopiowano do projektu: {}", relative.display());
+                    self.status = t!("drop.status.copied", path = relative.display()).into_owned();
                 }
             }
             Err(error) => {
-                self.status = format!("Nie skopiowano {}: {error}", crate::name(source));
+                self.status = t!(
+                    "drop.status.copy_failed",
+                    name = crate::name(source),
+                    error = error
+                )
+                .into_owned();
             }
         }
     }
@@ -196,20 +201,20 @@ impl App {
                 // A picture is for the agent: the editor cannot show it anyway.
                 self.attach_image_file(path);
             } else if path.is_dir() {
-                self.status = "Folder otworzysz jako projekt z menu projektu.".into();
+                self.status = t!("drop.status.folder_hint").into_owned();
             } else {
                 // An absolute path keeps a file outside the project out of it.
                 self.open_tab(&dunce::canonicalize(path).unwrap_or_else(|_| path.into()));
             }
         } else if path.is_dir() {
             if self.single.as_ref().is_some_and(crate::single::File::dirty) {
-                self.status = "Zapisz plik przed otwarciem projektu.".into();
+                self.status = t!("drop.status.save_before_project").into_owned();
             } else {
                 self.single = None;
                 self.open_project(path, ctx);
             }
         } else if self.single.as_ref().is_some_and(crate::single::File::dirty) {
-            self.status = "Zapisz plik przed otwarciem kolejnego.".into();
+            self.status = t!("drop.status.save_before_next").into_owned();
         } else {
             self.open_single(path);
         }
@@ -267,7 +272,7 @@ mod tests {
         editor.status = "missing.txt · No such file".into();
 
         editor.drop_into_project(&outside.join("image.bin"), Path::new(""), &ctx);
-        assert_eq!(editor.status, "Skopiowano do projektu: image.bin");
+        assert_eq!(editor.status, "Copied into the project: image.bin");
         assert!(editor.tabs.is_empty());
         Ok(())
     }

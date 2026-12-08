@@ -28,9 +28,7 @@ impl File {
         let path = dunce::canonicalize(path)?;
         let metadata = path.metadata()?;
         if !metadata.is_file() || metadata.len() > MAX_FILE {
-            return Err(io::Error::other(
-                "Edytor obsługuje pliki tekstowe do 512 KiB",
-            ));
+            return Err(io::Error::other(t!("single.error.too_large")));
         }
         let disk = fs::read_to_string(&path)?;
         let (text, crlf) = split_line_endings(disk.clone());
@@ -62,9 +60,7 @@ impl File {
     /// Fails when the file changed on disk or cannot be written.
     pub fn save(&mut self) -> io::Result<()> {
         if fs::read_to_string(&self.path)? != self.disk {
-            return Err(io::Error::other(
-                "Plik zmienił się na dysku. Użyj Wczytaj ponownie, aby zobaczyć aktualną wersję.",
-            ));
+            return Err(io::Error::other(t!("single.error.changed_on_disk")));
         }
         let disk = self.on_disk(&self.text);
         workspace::write_atomic(&self.path, disk.as_bytes())?;
@@ -90,10 +86,12 @@ impl App {
                 self.status.clear();
             }
             Err(error) => {
-                self.status = format!(
-                    "Nie można otworzyć {}: {error}",
-                    crate::welcome::display_path(path)
-                );
+                self.status = t!(
+                    "single.status.open_failed",
+                    path = crate::welcome::display_path(path),
+                    error = error
+                )
+                .into_owned();
             }
         }
     }
@@ -140,7 +138,7 @@ impl App {
         };
         self.status = match file.save() {
             Ok(()) => String::new(),
-            Err(error) => format!("Zapis: {error}"),
+            Err(error) => t!("single.status.save_failed", error = error).into_owned(),
         };
     }
 
@@ -158,21 +156,21 @@ impl App {
             );
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if ui
-                    .add_enabled(!file.dirty(), egui::Button::new("Zamknij"))
-                    .on_disabled_hover_text("Zapisz albo wczytaj plik ponownie")
+                    .add_enabled(!file.dirty(), egui::Button::new(t!("common.close")))
+                    .on_disabled_hover_text(t!("single.close.tooltip"))
                     .clicked()
                 {
                     click = Some(Click::Close);
                 }
                 if ui
-                    .button("Wczytaj ponownie")
-                    .on_hover_text("Odrzuca zmiany i czyta plik z dysku")
+                    .button(t!("single.reload"))
+                    .on_hover_text(t!("single.reload.tooltip"))
                     .clicked()
                 {
                     click = Some(Click::Reload);
                 }
                 if ui
-                    .add_enabled(file.dirty(), egui::Button::new("Zapisz"))
+                    .add_enabled(file.dirty(), egui::Button::new(t!("common.save")))
                     .on_hover_text("Ctrl+S")
                     .clicked()
                 {
@@ -225,18 +223,18 @@ impl App {
         if self.closing != Closing::Asking {
             return;
         }
-        egui::Window::new("Niezapisane zmiany")
+        egui::Window::new(t!("single.unsaved.title"))
             .id(egui::Id::new("unsaved_changes"))
             .collapsible(false)
             .resizable(false)
             .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
             .show(ctx, |ui| {
-                ui.label("Plik ma niezapisane zmiany.");
+                ui.label(t!("single.unsaved.message"));
                 ui.horizontal(|ui| {
-                    if ui.button("Wróć do pliku").clicked() {
+                    if ui.button(t!("single.unsaved.back")).clicked() {
                         self.closing = Closing::No;
                     }
-                    if ui.button("Zamknij bez zapisu").clicked() {
+                    if ui.button(t!("single.unsaved.close")).clicked() {
                         self.closing = Closing::Allowed;
                         ctx.send_viewport_cmd(egui::ViewportCommand::Close);
                     }
