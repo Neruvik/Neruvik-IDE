@@ -131,10 +131,10 @@ fn age(generated: i64) -> String {
     }
     let minutes = (history::now() - generated).max(0) / 60;
     match minutes {
-        0 => "przed chwilą".into(),
-        1..60 => format!("{minutes} min temu"),
-        60..1440 => format!("{} godz. temu", minutes / 60),
-        _ => format!("{} dni temu", minutes / 1440),
+        0 => t!("map.age.now").into_owned(),
+        1..60 => t!("map.age.minutes", n = minutes).into_owned(),
+        60..1440 => t!("map.age.hours", n = minutes / 60).into_owned(),
+        _ => crate::i18n::plural("map.age.days", minutes / 1440),
     }
 }
 
@@ -170,7 +170,7 @@ impl App {
     pub(super) fn generate_map(&mut self, ctx: &Context) {
         self.views.map_error = None;
         self.start_agent(
-            "Mapa projektu".into(),
+            t!("map.title").into_owned(),
             MAP_PROMPT.into(),
             agent::Access::Read,
             agent::Purpose::Map,
@@ -190,7 +190,7 @@ impl App {
             map.commit = git::head(&root).unwrap_or_default();
             map.generated = history::now();
             if let Err(error) = workspace::write_json(&map_path(&root), &map) {
-                self.status = format!("Zapis mapy: {error}");
+                self.status = t!("map.error.save", error = error).into_owned();
             }
         }
         self.views.map = Some(map);
@@ -208,10 +208,13 @@ impl App {
         let busy = self.agent_running(&agent::Purpose::Map);
         let idle = self.agent_job.is_none();
         let screen = ctx.screen_rect().size();
-        egui::Window::new("Mapa projektu")
+        egui::Window::new(t!("map.title"))
             .id(egui::Id::new("project-map"))
             .open(&mut open)
-            .default_size([1040.0_f32.min(screen.x - 48.0), 720.0_f32.min(screen.y - 96.0)])
+            .default_size([
+                1040.0_f32.min(screen.x - 48.0),
+                720.0_f32.min(screen.y - 96.0),
+            ])
             .max_size([(screen.x - 48.0).max(320.0), (screen.y - 96.0).max(240.0)])
             .constrain(true)
             .collapsible(false)
@@ -222,12 +225,7 @@ impl App {
                 }
                 ui.separator();
                 let Some(map) = &self.views.map else {
-                    ui.label(
-                        RichText::new(
-                            "Mapy jeszcze nie ma. Agent opisze moduły projektu i zależności między nimi; wynik trafi do .neruvik/map.json.",
-                        )
-                        .color(pal().muted),
-                    );
+                    ui.label(RichText::new(t!("map.empty")).color(pal().muted));
                     return;
                 };
                 ui.add(egui::Label::new(RichText::new(&map.summary).size(13.5)).wrap());
@@ -263,24 +261,24 @@ impl App {
         let mut click = None;
         ui.horizontal(|ui| {
             let label = if self.views.map.is_some() {
-                "Odśwież mapę"
+                t!("map.refresh")
             } else {
-                "Wygeneruj mapę"
+                t!("map.generate")
             };
             if ui
                 .add_enabled(idle, egui::Button::new(label))
-                .on_hover_text("Agent przegląda projekt (tylko odczyt)")
+                .on_hover_text(t!("map.generate.tooltip"))
                 .clicked()
             {
                 click = Some(MapClick::Generate);
             }
             if busy {
                 ui.spinner();
-                ui.label(RichText::new("Agent przegląda projekt…").color(pal().muted));
+                ui.label(RichText::new(t!("map.busy")).color(pal().muted));
             } else if let Some(map) = &self.views.map {
                 let mut note = age(map.generated);
                 if let Some(behind) = self.views.map_behind.filter(|behind| *behind > 0) {
-                    note = format!("{note} · od tego czasu {behind} commitów");
+                    note = format!("{note} · {}", crate::i18n::plural("map.behind", behind));
                 }
                 let color = if self.views.map_behind.unwrap_or(0) > 20 {
                     pal().amber
@@ -290,8 +288,8 @@ impl App {
                 ui.label(RichText::new(note).size(12.0).color(color));
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                ui.selectable_value(&mut self.views.map_list, true, "Lista");
-                ui.selectable_value(&mut self.views.map_list, false, "Graf");
+                ui.selectable_value(&mut self.views.map_list, true, t!("map.view.list"));
+                ui.selectable_value(&mut self.views.map_list, false, t!("map.view.graph"));
             });
         });
         // Right to left: the buttons take their own width and the field the rest, so
@@ -305,19 +303,19 @@ impl App {
                 let question = self.views.map_question.trim().to_owned();
                 let ready = idle && !question.is_empty();
                 if ui
-                    .add_enabled(ready, egui::Button::new("Zapytaj agenta"))
-                    .on_hover_text("Odpowiedź w panelu Agenta")
+                    .add_enabled(ready, egui::Button::new(t!("map.ask")))
+                    .on_hover_text(t!("map.ask.tooltip"))
                     .clicked()
                 {
                     click = Some(MapClick::Ask(question.clone()));
                 }
                 let find = ui
-                    .add_enabled(ready, egui::Button::new("Znajdź w kodzie"))
-                    .on_hover_text("Miejsca w kodzie, które pasują do pytania, z linkami")
+                    .add_enabled(ready, egui::Button::new(t!("map.find")))
+                    .on_hover_text(t!("map.find.tooltip"))
                     .clicked();
                 let input = ui.add(
                     egui::TextEdit::singleline(&mut self.views.map_question)
-                        .hint_text("Zapytaj o projekt, np. gdzie jest logowanie?")
+                        .hint_text(t!("map.question.hint"))
                         .desired_width(ui.available_width()),
                 );
                 let enter =
@@ -338,7 +336,7 @@ impl App {
         if full.is_file() {
             self.open_tab(Path::new(path.trim_matches('/')));
         } else {
-            self.status = format!("{path} to katalog. Znajdziesz go w drzewie projektu.");
+            self.status = t!("map.is_directory", path = path).into_owned();
             self.sidebar = Sidebar::Project;
             self.sidebar_open = true;
         }
@@ -359,14 +357,14 @@ fn module_list(ui: &mut Ui, modules: &[Module]) -> Option<String> {
                     ui.horizontal(|ui| {
                         ui.label(RichText::new(&module.name).strong());
                         let link = ui.link(RichText::new(&module.path).monospace().size(11.5));
-                        if link.on_hover_text("Otwórz").clicked() {
+                        if link.on_hover_text(t!("common.open")).clicked() {
                             target = Some(module.path.clone());
                         }
                     });
                     ui.add(egui::Label::new(&module.summary).wrap());
                     if !module.depends.is_empty() {
                         ui.label(
-                            RichText::new(format!("korzysta z: {}", module.depends.join(", ")))
+                            RichText::new(t!("map.uses", names = module.depends.join(", ")))
                                 .size(11.5)
                                 .color(pal().muted),
                         );

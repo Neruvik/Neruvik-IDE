@@ -41,14 +41,14 @@ pub fn groups(modules: &[Module], edges: &[(usize, usize)]) -> (Vec<usize>, Vec<
             .iter()
             .map(|module| {
                 let name = match module.group.trim() {
-                    "" => "Inne",
-                    name => name,
+                    "" => t!("map_graph.group_other"),
+                    name => name.into(),
                 };
                 names
                     .iter()
-                    .position(|known| known == name)
+                    .position(|known| *known == name)
                     .unwrap_or_else(|| {
-                        names.push(name.to_owned());
+                        names.push(name.to_string());
                         names.len() - 1
                     })
             })
@@ -106,7 +106,9 @@ pub fn groups(modules: &[Module], edges: &[(usize, usize)]) -> (Vec<usize>, Vec<
             (0..modules.len())
                 .filter(|at| of[*at] == group)
                 .max_by_key(|at| (degree(*at), std::cmp::Reverse(*at)))
-                .map_or_else(String::new, |hub| format!("wokół {}", modules[hub].name))
+                .map_or_else(String::new, |hub| {
+                    t!("map_graph.group_around", name = modules[hub].name).into_owned()
+                })
         })
         .collect();
     (of, names)
@@ -299,29 +301,27 @@ impl Graph {
     pub fn show(&mut self, ui: &mut Ui, modules: &[Module]) -> Option<Action> {
         self.prepare(modules);
         if modules.is_empty() {
-            ui.label(RichText::new("Mapa nie ma modułów.").color(pal().muted));
+            ui.label(RichText::new(t!("map_graph.empty")).color(pal().muted));
             return None;
         }
         ui.horizontal(|ui| {
             ui.add(
                 egui::TextEdit::singleline(&mut self.search)
-                    .hint_text("Szukaj modułu…")
+                    .hint_text(t!("map_graph.search.hint"))
                     .desired_width(220.0),
             );
-            if ui.button("Dopasuj widok").clicked() {
+            if ui.button(t!("map_graph.fit")).clicked() {
                 self.fit = true;
             }
-            if ui.button("Ułóż od nowa").clicked() {
+            if ui.button(t!("map_graph.relayout")).clicked() {
                 self.shape.clear();
             }
             // Truncated: a long label in a row would widen the window.
             ui.add(
                 egui::Label::new(
-                    RichText::new(
-                        "kółko: zoom · przeciągnij: przesuń · klik: szczegóły · 2×klik: otwórz",
-                    )
-                    .size(11.5)
-                    .color(pal().muted),
+                    RichText::new(t!("map_graph.help"))
+                        .size(11.5)
+                        .color(pal().muted),
                 )
                 .truncate(),
             );
@@ -543,9 +543,9 @@ impl Graph {
             let response = ui
                 .interact(row, ui.id().with(("map-legend", group)), Sense::click())
                 .on_hover_text(if hidden {
-                    "Pokaż grupę"
+                    t!("map_graph.group.show")
                 } else {
-                    "Ukryj grupę"
+                    t!("map_graph.group.hide")
                 });
             let painter = ui.painter_at(area);
             painter.rect_filled(row, 4.0, pal().card.gamma_multiply(0.9));
@@ -583,7 +583,7 @@ impl Graph {
                     ui.label(RichText::new(&module.name).strong().size(15.0));
                     if ui
                         .small_button("✕")
-                        .on_hover_text("Zamknij szczegóły")
+                        .on_hover_text(t!("map_graph.details.close"))
                         .clicked()
                     {
                         self.selected = None;
@@ -619,7 +619,10 @@ impl Graph {
                     .filter(|(_, b)| *b == at)
                     .map(|(a, _)| *a)
                     .collect();
-                for (title, list) in [("Korzysta z", uses), ("Używany przez", used_by)] {
+                for (title, list) in [
+                    (t!("map_graph.uses"), uses),
+                    (t!("map_graph.used_by"), used_by),
+                ] {
                     if list.is_empty() {
                         continue;
                     }
@@ -635,10 +638,10 @@ impl Graph {
                 }
                 ui.add_space(10.0);
                 ui.horizontal(|ui| {
-                    if ui.button("Otwórz").clicked() {
+                    if ui.button(t!("common.open")).clicked() {
                         action = Some(Action::Open(module.path.clone()));
                     }
-                    if ui.button("Zapytaj agenta").clicked() {
+                    if ui.button(t!("map.ask")).clicked() {
                         action = Some(Action::Ask(format!(
                             "Opisz moduł {} ({}): jak działa, z czego korzysta i kto go używa.",
                             module.name, module.path
@@ -677,7 +680,7 @@ mod tests {
         ];
         let (of, names) = groups(&modules, &[]);
         assert_eq!(of, [0, 1, 0, 2]);
-        assert_eq!(names, ["Interfejs", "Dane", "Inne"]);
+        assert_eq!(names, ["Interfejs", "Dane", "Other"]);
     }
 
     #[test]

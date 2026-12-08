@@ -442,10 +442,7 @@ impl App {
         self.tests.loaded = true;
         let Some(runner) = Runner::detect(&root) else {
             self.tests.runner = None;
-            self.tests.error = Some(
-                "Neruvik rozpoznaje testy projektów Rust (Cargo.toml), Python (pytest) i Go (go.mod); tu żadnego nie znalazł."
-                    .into(),
-            );
+            self.tests.error = Some(t!("testing.error.no_runner").into_owned());
             return;
         };
         self.tests.runner = Some(runner);
@@ -462,7 +459,7 @@ impl App {
             return;
         };
         if self.tests.busy() {
-            self.status = "Testy już działają.".into();
+            self.status = t!("testing.already_running").into_owned();
             return;
         }
         for case in &mut self.tests.cases {
@@ -502,11 +499,15 @@ impl App {
             Work::List => {
                 let ids = parse_list(runner, &output);
                 if ids.is_empty() {
-                    self.tests.error = Some(format!(
-                        "{} nie podał żadnych testów ({status}).\n{}",
-                        runner.name(),
-                        tail(&output, 1500)
-                    ));
+                    self.tests.error = Some(
+                        t!(
+                            "testing.error.no_tests",
+                            runner = runner.name(),
+                            status = status,
+                            output = tail(&output, 1500)
+                        )
+                        .into_owned(),
+                    );
                 }
                 self.tests.cases = ids.into_iter().map(Case::new).collect();
             }
@@ -534,15 +535,19 @@ impl App {
                 }
                 if missing && !status.success() {
                     // A build error, not a test: the person sees what the runner said.
-                    self.tests.error = Some(format!(
-                        "{} nie uruchomił testów ({status}):\n{}",
-                        runner.line(&ids),
-                        tail(&output, 3000)
-                    ));
+                    self.tests.error = Some(
+                        t!(
+                            "testing.error.not_run",
+                            command = runner.line(&ids),
+                            status = status,
+                            output = tail(&output, 3000)
+                        )
+                        .into_owned(),
+                    );
                 }
                 self.status = {
                     let (passed, failed, _) = self.tests.counts();
-                    format!("Testy: {passed} przeszło, {failed} nie przeszło")
+                    t!("testing.summary", passed = passed, failed = failed).into_owned()
                 };
             }
         }
@@ -580,7 +585,7 @@ impl App {
         if let Some(id) = id {
             self.run_tests(vec![id], ctx);
         } else {
-            self.status = format!("Neruvik nie zna jeszcze testu {name}: wczytuje listę testów.");
+            self.status = t!("testing.unknown_test", name = name).into_owned();
             self.discover_tests(ctx);
         }
     }
@@ -650,7 +655,7 @@ Sprawdź wynik poleceniem `{}`.\n\nCo wypisał test:\n```\n{}\n```",
                 return;
             }
         }
-        self.status = format!("Nie znaleziono funkcji testu {name}.");
+        self.status = t!("testing.function_not_found", name = name).into_owned();
     }
 }
 
