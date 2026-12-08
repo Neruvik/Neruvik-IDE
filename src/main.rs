@@ -888,7 +888,7 @@ impl App {
             return false;
         };
         let result = (|| -> io::Result<_> {
-            let full = workspace.root().join(path).canonicalize()?;
+            let full = dunce::canonicalize(workspace.root().join(path))?;
             // An absolute path from outside the project opens as an external tab; a
             // project path that leads outside it (`..`, a symlink) is refused.
             let relative = match full.strip_prefix(workspace.root()) {
@@ -985,7 +985,7 @@ impl App {
         let tab = &mut self.tabs[index];
         let full = workspace.root().join(&tab.relative);
         let result = (|| -> io::Result<()> {
-            let physical = full.canonicalize()?;
+            let physical = dunce::canonicalize(&full)?;
             if physical != full || fs::read_to_string(&full)? != tab.on_disk(&tab.saved) {
                 return Err(io::Error::other(
                     "Plik zmienił się na dysku. Użyj Odrzuć zmiany, aby wczytać aktualną wersję.",
@@ -1842,8 +1842,8 @@ mod tests {
         editor.recent_path = None;
         editor.open_project(&root, &ctx);
 
-        editor.open_tab(&outside.canonicalize()?);
-        editor.open_tab(&root.join("main.rs").canonicalize()?);
+        editor.open_tab(&dunce::canonicalize(&outside)?);
+        editor.open_tab(&dunce::canonicalize(root.join("main.rs"))?);
         assert!(editor.tabs[0].external());
         assert_eq!(editor.tabs[1].relative, PathBuf::from("main.rs"));
         editor.select(0);

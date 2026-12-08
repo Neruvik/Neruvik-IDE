@@ -761,7 +761,8 @@ mod tests {
         let mut app = App::new(&ctx, None);
         app.recent_path = None;
         app.open_project(root, &ctx);
-        let uri = url::Url::from_file_path(root.canonicalize().unwrap().join("a.rs")).unwrap();
+        let uri =
+            url::Url::from_file_path(dunce::canonicalize(root).unwrap().join("a.rs")).unwrap();
         app.trace.start(
             "rust-analyzer".into(),
             &json!([item("run", uri.as_str(), 1)]),

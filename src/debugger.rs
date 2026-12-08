@@ -184,7 +184,7 @@ impl Debugger {
         let frame = session.frames.get(session.frame)?;
         let full = root.join(path);
         let same = frame.path.as_ref().is_some_and(|stopped| {
-            stopped == &full || stopped.canonicalize().ok() == full.canonicalize().ok()
+            stopped == &full || dunce::canonicalize(stopped).ok() == dunce::canonicalize(&full).ok()
         });
         same.then(|| frame.line.saturating_sub(1))
     }
@@ -728,8 +728,8 @@ impl App {
             .strip_prefix(&root)
             .map(Path::to_path_buf)
             .or_else(|_| {
-                path.canonicalize().map(|full| {
-                    full.strip_prefix(root.canonicalize().unwrap_or_default())
+                dunce::canonicalize(&path).map(|full| {
+                    full.strip_prefix(dunce::canonicalize(&root).unwrap_or_default())
                         .map(Path::to_path_buf)
                         .unwrap_or(full)
                 })

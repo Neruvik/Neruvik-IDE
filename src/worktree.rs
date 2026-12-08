@@ -462,6 +462,8 @@ pub mod tests {
         git(&["init", "-q", "-b", "main"])?;
         git(&["config", "user.name", "K"])?;
         git(&["config", "user.email", "k@example.invalid"])?;
+        // Line endings stay as written even where Git for Windows sets autocrlf.
+        git(&["config", "core.autocrlf", "false"])?;
         fs::write(root.join("README.md"), "start\n")?;
         git(&["add", "."])?;
         git(&["commit", "-q", "-m", "init"])?;
