@@ -245,6 +245,7 @@ impl App {
         };
         let active = stored.shelf.active.clone();
         let mut conflicts = 0;
+        let mut failed = Vec::new();
         let mut focus = None;
         for step in steps {
             let (path, opened, cursor) = match step {
@@ -266,6 +267,9 @@ impl App {
                     (path, self.load_tab(&copy), cursor)
                 }
             };
+            if !opened {
+                failed.push(std::mem::take(&mut self.status));
+            }
             if let Some(index) = self.active.filter(|_| opened) {
                 let tab = &mut self.tabs[index];
                 tab.cursor = cursor.min(tab.text.chars().count());
@@ -287,6 +291,9 @@ impl App {
                 "Przywrócono półkę; {conflicts} plików koliduje z bieżącymi i otwarto je osobno z {DIR}"
             )
         };
+        if !failed.is_empty() {
+            self.status = format!("{}. Nie otwarto: {}", self.status, failed.join("; "));
+        }
     }
 
     pub(super) fn shelves_window(&mut self, ctx: &Context) {
@@ -486,6 +493,40 @@ mod tests {
             })
             .collect();
         assert_eq!(conflicts, ["moved.rs", "open.rs", "gone.rs"]);
+    }
+
+    /// A shelved file that no longer opens, here a link that now leads outside the
+    /// project, is named in the message instead of being dropped silently.
+    #[cfg(unix)]
+    #[test]
+    fn restoring_a_shelf_reports_files_that_do_not_open() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("project");
+        fs::create_dir_all(&root).unwrap();
+        fs::write(temp.path().join("outside.txt"), "x").unwrap();
+        std::os::unix::fs::symlink("../outside.txt", root.join("link.txt")).unwrap();
+        fs::write(root.join("kept.txt"), "k").unwrap();
+        let ctx = egui::Context::default();
+        let mut editor = App::new(&ctx, None);
+        editor.recent_path = None;
+        editor.open_project(&root, &ctx);
+        let shelf = Shelf {
+            name: "test".into(),
+            created: 1,
+            active: None,
+            files: vec![entry("link.txt", "x", "x"), entry("kept.txt", "k", "k")],
+        };
+        save(&dunce::canonicalize(&root).unwrap(), &shelf).unwrap();
+        editor.shelves = list(&dunce::canonicalize(&root).unwrap());
+
+        editor.unshelve(0);
+        assert_eq!(editor.tabs.len(), 1);
+        assert!(
+            editor.status.starts_with("Przywrócono półkę"),
+            "{}",
+            editor.status
+        );
+        assert!(editor.status.contains("link.txt"), "{}", editor.status);
     }
 
     #[test]

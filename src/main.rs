@@ -224,6 +224,18 @@ impl Document {
     fn on_disk(&self, text: &str) -> String {
         with_line_endings(text, self.crlf)
     }
+
+    /// Whether `disk` is still the file this tab last read or wrote. As read, it keeps
+    /// a `\r` before a line end, as in files with doubled carriage returns; as written
+    /// by the tab, its line ends are made whole.
+    fn matches_disk(&self, disk: &str) -> bool {
+        let read = if self.crlf {
+            self.saved.replace('\n', "\r\n")
+        } else {
+            self.saved.clone()
+        };
+        disk == read || disk == self.on_disk(&self.saved)
+    }
 }
 
 /// Send the unsaved text of the other project tabs that `key`'s server handles, so it
@@ -779,9 +791,19 @@ impl App {
         self.workspace = Some(opened);
         self.load_map();
         self.command_history = execution::History::from_entries(session.terminal_history);
+        // Every file that did not open is reported, after what opening the project said.
+        let notice = std::mem::take(&mut self.status);
+        let mut failed = Vec::new();
         for path in session.tabs {
-            self.load_tab(&path);
+            if !self.load_tab(&path) {
+                failed.push(std::mem::take(&mut self.status));
+            }
         }
+        self.status = [notice, failed.join("; ")]
+            .into_iter()
+            .filter(|part| !part.is_empty())
+            .collect::<Vec<_>>()
+            .join(" ");
         if let Some(path) = session.active {
             self.active = self
                 .tabs
@@ -935,7 +957,7 @@ impl App {
     }
 
     /// Open a file the user asked for. A message left by an earlier open goes, unlike
-    /// when many tabs are restored at once, where each failure must stay visible.
+    /// when many tabs are restored at once, where every failure is reported.
     fn open_tab(&mut self, path: &Path) {
         if self.load_tab(path) {
             self.status.clear();
@@ -980,7 +1002,7 @@ impl App {
         let full = workspace.root().join(&tab.relative);
         let result = (|| -> io::Result<()> {
             let physical = dunce::canonicalize(&full)?;
-            if physical != full || fs::read_to_string(&full)? != tab.on_disk(&tab.saved) {
+            if physical != full || !tab.matches_disk(&fs::read_to_string(&full)?) {
                 return Err(io::Error::other(
                     "Plik zmienił się na dysku. Użyj Odrzuć zmiany, aby wczytać aktualną wersję.",
                 ));
@@ -1823,24 +1845,72 @@ mod tests {
         Ok(())
     }
     #[test]
-    fn restoring_tabs_keeps_the_error_of_a_missing_file() -> io::Result<()> {
+    fn restoring_tabs_reports_every_missing_file() -> io::Result<()> {
         let temp = tempfile::tempdir()?;
         let root = temp.path();
-        fs::write(root.join("gone.txt"), "a\n")?;
+        fs::write(root.join("first.txt"), "a\n")?;
         fs::write(root.join("kept.txt"), "b\n")?;
+        fs::write(root.join("second.txt"), "c\n")?;
         let ctx = Context::default();
         let mut editor = App::new(&ctx, None);
         editor.recent_path = None;
         editor.open_project(root, &ctx);
-        editor.open_tab(Path::new("gone.txt"));
+        editor.open_tab(Path::new("first.txt"));
         editor.open_tab(Path::new("kept.txt"));
-        fs::remove_file(root.join("gone.txt"))?;
+        editor.open_tab(Path::new("second.txt"));
+        fs::remove_file(root.join("first.txt"))?;
+        fs::remove_file(root.join("second.txt"))?;
 
         let mut reopened = App::new(&ctx, None);
         reopened.recent_path = None;
         reopened.open_project(root, &ctx);
         assert_eq!(reopened.tabs.len(), 1);
-        assert!(reopened.status.contains("gone.txt"), "{}", reopened.status);
+        assert!(
+            reopened.status.contains("first.txt ·"),
+            "{}",
+            reopened.status
+        );
+        assert!(
+            reopened.status.contains("second.txt ·"),
+            "{}",
+            reopened.status
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn a_project_file_with_doubled_carriage_returns_can_still_be_saved() -> io::Result<()> {
+        let temp = tempfile::tempdir()?;
+        let root = temp.path();
+        // As the old pasted-CRLF bug left files.
+        fs::write(root.join("notes.txt"), "a\r\r\n")?;
+        let ctx = Context::default();
+        let mut editor = App::new(&ctx, None);
+        editor.recent_path = None;
+        editor.open_project(root, &ctx);
+        editor.open_tab(Path::new("notes.txt"));
+
+        editor.tabs[0].text.push_str("b\n");
+        editor.save_now();
+        assert!(!editor.tabs[0].dirty(), "{}", editor.status);
+        assert_eq!(fs::read_to_string(root.join("notes.txt"))?, "a\r\nb\r\n");
+
+        editor.tabs[0].text.push_str("c\n");
+        editor.save_now();
+        assert!(!editor.tabs[0].dirty(), "{}", editor.status);
+        assert_eq!(
+            fs::read_to_string(root.join("notes.txt"))?,
+            "a\r\nb\r\nc\r\n"
+        );
+
+        fs::write(root.join("notes.txt"), "changed elsewhere\r\n")?;
+        editor.tabs[0].text.push_str("d\n");
+        editor.save_now();
+        assert!(editor.tabs[0].dirty());
+        assert_eq!(
+            fs::read_to_string(root.join("notes.txt"))?,
+            "changed elsewhere\r\n"
+        );
         Ok(())
     }
 
