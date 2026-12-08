@@ -2,8 +2,8 @@
 //! `.neruvik` and no project features.
 
 use super::{
-    pal, read_text, ui::editor, workspace, App, Closing, Context, FontId, Frame, Key, Path,
-    PathBuf, RichText, Stroke, MAX_FILE,
+    pal, read_text, ui::editor, with_line_endings, workspace, App, Closing, Context, FontId, Frame,
+    Key, Path, PathBuf, RichText, Stroke, MAX_FILE,
 };
 use std::{fs, io};
 
@@ -48,11 +48,7 @@ impl File {
     }
 
     fn on_disk(&self, text: &str) -> String {
-        if self.crlf {
-            text.replace('\n', "\r\n")
-        } else {
-            text.to_owned()
-        }
+        with_line_endings(text, self.crlf)
     }
 
     /// Write the text back, refusing when the file changed on disk since it was read.
@@ -264,6 +260,19 @@ mod tests {
         file.text.push_str("d\n");
         assert!(file.save().is_err());
         assert!(File::open(temp.path()).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn pasted_crlf_text_is_saved_without_doubled_carriage_returns() -> io::Result<()> {
+        let temp = tempfile::tempdir()?;
+        let path = temp.path().join("notes.txt");
+        fs::write(&path, "a\r\n")?;
+        let mut file = File::open(&path)?;
+        file.text.push_str("pasted\r\nlines\r\n");
+        file.save()?;
+        assert_eq!(fs::read_to_string(&path)?, "a\r\npasted\r\nlines\r\n");
+        assert!(!file.dirty());
         Ok(())
     }
 }

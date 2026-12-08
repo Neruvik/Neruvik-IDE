@@ -222,11 +222,7 @@ impl Document {
     }
 
     fn on_disk(&self, text: &str) -> String {
-        if self.crlf {
-            text.replace("\r\n", "\n").replace('\n', "\r\n")
-        } else {
-            text.to_owned()
-        }
+        with_line_endings(text, self.crlf)
     }
 }
 
@@ -259,6 +255,16 @@ fn sync_others(
         }
     }
     Ok(())
+}
+
+/// `text` as it goes to disk: with `crlf`, every line ends in `\r\n`, including lines
+/// that already had one, such as text pasted from elsewhere.
+fn with_line_endings(text: &str, crlf: bool) -> String {
+    if crlf {
+        text.replace("\r\n", "\n").replace('\n', "\r\n")
+    } else {
+        text.to_owned()
+    }
 }
 
 fn read_text(path: &Path) -> io::Result<(String, bool)> {
@@ -932,8 +938,7 @@ impl App {
     fn close_tab(&mut self, index: usize) {
         if self.tabs[index].dirty() {
             self.select(index);
-            self.status = "Plaik ma zmiany. Zapisz go albo użyj opcji Odrzuć zmiany."
-                .replace("Plaik", "Plik");
+            self.status = "Plik ma zmiany. Zapisz go albo użyj opcji Odrzuć zmiany.".into();
             return;
         }
         let tab = self.tabs.remove(index);
