@@ -155,9 +155,10 @@ impl Client {
             use std::os::unix::process::CommandExt;
             command.process_group(0);
         }
-        let mut child = command.spawn()?;
         #[cfg(windows)]
-        let job = windows::Job::with(&child);
+        let (mut child, job) = windows::spawn(&mut command)?;
+        #[cfg(not(windows))]
+        let mut child = command.spawn()?;
         if let Some(stderr) = child.stderr.take() {
             let log = log_path(root, program);
             thread::spawn(move || keep_log(stderr, &log));
@@ -194,8 +195,16 @@ impl Client {
                 }
             }
         });
+        let id = child.id();
+        #[cfg(unix)]
         let process = Process {
-            id: child.id(),
+            id,
+            exited: watch(id, ctx_for_exit),
+            child,
+        };
+        #[cfg(not(unix))]
+        let process = Process {
+            id,
             exited: watch(child, ctx_for_exit),
             #[cfg(windows)]
             job,
@@ -315,17 +324,52 @@ impl Drop for Client {
     }
 }
 
-/// A server's process, reaped by its own thread as soon as it ends.
+/// A server's process, watched by its own thread.
 struct Process {
     id: u32,
     /// Disconnected once the process ended.
     exited: Receiver<()>,
+    /// On Unix the server is reaped only after its group was signalled: until then its
+    /// id, which is also the group's, cannot be given to another process.
+    #[cfg(unix)]
+    child: Child,
     /// Holds every process the server starts, also when the server itself has ended.
     #[cfg(windows)]
     job: Option<windows::Job>,
 }
 
-/// Wait for `child` on its own thread, and wake the UI when it ends.
+/// Notice on its own thread that process `id` ended, without reaping it, and wake the
+/// UI then.
+#[cfg(unix)]
+fn watch(id: u32, ctx: egui::Context) -> Receiver<()> {
+    let (ended, exited) = mpsc::channel::<()>();
+    thread::spawn(move || {
+        loop {
+            // SAFETY: a zeroed siginfo_t is a valid buffer for waitid to fill.
+            let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
+            // SAFETY: `info` is a writable siginfo_t; WNOWAIT leaves the process
+            // unreaped.
+            let result = unsafe {
+                libc::waitid(
+                    libc::P_PID,
+                    id,
+                    &raw mut info,
+                    libc::WEXITED | libc::WNOWAIT,
+                )
+            };
+            if result == 0 || io::Error::last_os_error().kind() != io::ErrorKind::Interrupted {
+                break;
+            }
+        }
+        drop(ended);
+        ctx.request_repaint();
+    });
+    exited
+}
+
+/// Wait for `child` on its own thread, and wake the UI when it ends. An open process
+/// handle keeps its id reserved, so waiting may reap it.
+#[cfg(not(unix))]
 fn watch(mut child: Child, ctx: egui::Context) -> Receiver<()> {
     let (ended, exited) = mpsc::channel::<()>();
     thread::spawn(move || {
@@ -362,23 +406,30 @@ impl Stop {
             let _ = self.input.try_send(exit.to_string());
         }
         let _ = self.process.exited.recv_timeout(STOP_WAIT);
-        end_all(&self.process);
+        end_all(self.process);
     }
 }
 
 /// End the server and every process it started, whether the server is still running
 /// or not.
-fn end_all(process: &Process) {
-    // The group outlives its leader while any member runs, and its id is not reused
-    // until then.
+fn end_all(process: Process) {
     #[cfg(unix)]
-    if let Ok(group) = libc::pid_t::try_from(process.id) {
-        // SAFETY: killpg takes plain integers and touches no memory of this process.
-        if unsafe { libc::killpg(group, libc::SIGTERM) } == 0 {
-            thread::sleep(Duration::from_millis(100));
-            // SAFETY: as above.
-            unsafe { libc::killpg(group, libc::SIGKILL) };
+    {
+        let mut process = process;
+        // The server is not reaped yet, so the group id still names its group.
+        if let Ok(group) = libc::pid_t::try_from(process.id) {
+            // SAFETY: killpg takes plain integers and touches no memory of this process.
+            if unsafe { libc::killpg(group, libc::SIGTERM) } == 0 {
+                thread::sleep(Duration::from_millis(100));
+                // SAFETY: as above.
+                unsafe { libc::killpg(group, libc::SIGKILL) };
+            }
         }
+        let _ = process.child.kill();
+        // The watcher stops waiting before the id is freed, so it never waits for
+        // another process that gets it.
+        let _ = process.exited.recv_timeout(STOP_WAIT);
+        let _ = process.child.wait();
     }
     #[cfg(windows)]
     {
@@ -402,15 +453,79 @@ fn end_all(process: &Process) {
 
 #[cfg(windows)]
 mod windows {
-    use std::{os::windows::io::AsRawHandle, process::Child};
+    use std::{
+        io,
+        os::windows::{io::AsRawHandle, process::CommandExt},
+        process::{Child, Command},
+    };
     use windows_sys::Win32::{
-        Foundation::{CloseHandle, HANDLE},
-        System::JobObjects::{
-            AssignProcessToJobObject, CreateJobObjectW, JobObjectExtendedLimitInformation,
-            SetInformationJobObject, TerminateJobObject, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
-            JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+        Foundation::{CloseHandle, HANDLE, INVALID_HANDLE_VALUE},
+        System::{
+            Diagnostics::ToolHelp::{
+                CreateToolhelp32Snapshot, Thread32First, Thread32Next, TH32CS_SNAPTHREAD,
+                THREADENTRY32,
+            },
+            JobObjects::{
+                AssignProcessToJobObject, CreateJobObjectW, JobObjectExtendedLimitInformation,
+                SetInformationJobObject, TerminateJobObject, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
+                JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+            },
+            Threading::{
+                OpenThread, ResumeThread, CREATE_NO_WINDOW, CREATE_SUSPENDED, THREAD_SUSPEND_RESUME,
+            },
         },
     };
+
+    /// Start `command` suspended, put it in a new job and only then let it run, so every
+    /// process it starts is in the job too. Without a job it still runs, as before.
+    pub fn spawn(command: &mut Command) -> io::Result<(Child, Option<Job>)> {
+        command.creation_flags(CREATE_NO_WINDOW | CREATE_SUSPENDED);
+        let mut child = command.spawn()?;
+        let job = Job::with(&child);
+        if let Err(error) = resume(child.id()) {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(error);
+        }
+        Ok((child, job))
+    }
+
+    /// Resume the threads of a process started suspended: its main thread.
+    fn resume(process: u32) -> io::Result<()> {
+        // SAFETY: a thread snapshot of the whole system takes no pointers.
+        let snapshot = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0) };
+        if snapshot == INVALID_HANDLE_VALUE {
+            return Err(io::Error::last_os_error());
+        }
+        // SAFETY: a zeroed THREADENTRY32 is valid once its size is set.
+        let mut entry: THREADENTRY32 = unsafe { std::mem::zeroed() };
+        entry.dwSize = u32::try_from(std::mem::size_of::<THREADENTRY32>()).unwrap_or(u32::MAX);
+        let mut resumed = 0;
+        // SAFETY: the snapshot is open and `entry` is a writable THREADENTRY32.
+        let mut more = unsafe { Thread32First(snapshot, &raw mut entry) } != 0;
+        while more {
+            if entry.th32OwnerProcessID == process {
+                // SAFETY: opening a thread by id takes no pointers.
+                let thread = unsafe { OpenThread(THREAD_SUSPEND_RESUME, 0, entry.th32ThreadID) };
+                if !thread.is_null() {
+                    // SAFETY: the thread handle is open until it is closed below.
+                    if unsafe { ResumeThread(thread) } != u32::MAX {
+                        resumed += 1;
+                    }
+                    // SAFETY: as above.
+                    unsafe { CloseHandle(thread) };
+                }
+            }
+            // SAFETY: as for Thread32First.
+            more = unsafe { Thread32Next(snapshot, &raw mut entry) } != 0;
+        }
+        // SAFETY: the snapshot is open and closed only here.
+        unsafe { CloseHandle(snapshot) };
+        if resumed == 0 {
+            return Err(io::Error::other("Nie udało się wznowić serwera LSP"));
+        }
+        Ok(())
+    }
 
     /// A Windows job holding a server and the processes it starts; closing it, also
     /// when Neruvik itself ends, ends them all.
@@ -420,8 +535,9 @@ mod windows {
     unsafe impl Send for Job {}
 
     impl Job {
-        /// Put `child` in a new job. Processes it started before this are not in it.
-        pub fn with(child: &Child) -> Option<Self> {
+        /// Put `child` in a new job. Processes it started before this are not in it,
+        /// which is why [`spawn`] starts it suspended.
+        fn with(child: &Child) -> Option<Self> {
             // SAFETY: no security attributes and no name are valid arguments.
             let handle = unsafe { CreateJobObjectW(std::ptr::null(), std::ptr::null()) };
             if handle.is_null() {
@@ -581,7 +697,6 @@ done
         ])
     }
 
-    #[cfg(unix)]
     fn wait_for(what: impl Fn() -> bool) -> bool {
         let deadline = Instant::now() + Duration::from_secs(3);
         while Instant::now() < deadline {
@@ -678,6 +793,87 @@ done
             wait_for(|| !helper_alive(root)),
             "the helper outlived its server"
         );
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_ended_server_keeps_its_id_until_its_group_was_signalled() -> io::Result<()> {
+        use std::os::unix::fs::PermissionsExt;
+        let temp = tempfile::tempdir()?;
+        let root = temp.path();
+        let script = root.join("leaving.sh");
+        // Its helper keeps the output open after the server is gone.
+        fs::write(
+            &script,
+            "#!/bin/sh\nsleep 1000 &\necho $! > helper.pid\nexit 0\n",
+        )?;
+        fs::set_permissions(&script, fs::Permissions::from_mode(0o755))?;
+        let command = vec![script.display().to_string()];
+        let client = Client::start(root, &command, egui::Context::default())?;
+        let id = client.process.as_ref().map(|process| process.id);
+        let pid = libc::pid_t::try_from(id.expect("a running server")).expect("a pid");
+        // SAFETY: signal 0 only checks that the id is taken.
+        let taken = || unsafe { libc::kill(pid, 0) } == 0;
+
+        assert!(
+            wait_for(|| client.exited()),
+            "the ended server was not noticed"
+        );
+        assert!(
+            taken(),
+            "the server was reaped before its group was signalled"
+        );
+        assert!(helper_alive(root));
+        stop_all([client]);
+        assert!(!taken(), "the server was not reaped after stopping");
+        assert!(
+            wait_for(|| !helper_alive(root)),
+            "the helper outlived its server"
+        );
+        Ok(())
+    }
+
+    /// A server that starts a helper first thing and leaves at once: the helper is in
+    /// the server's job and ends with it.
+    #[cfg(windows)]
+    #[test]
+    fn a_helper_started_first_thing_ends_with_its_server_on_windows() -> io::Result<()> {
+        use windows_sys::Win32::{
+            Foundation::{CloseHandle, WAIT_OBJECT_0},
+            System::Threading::{OpenProcess, WaitForSingleObject, PROCESS_SYNCHRONIZE},
+        };
+        let temp = tempfile::tempdir()?;
+        let root = temp.path();
+        let script = "$p = Start-Process -FilePath ping.exe -ArgumentList '-n','1000','127.0.0.1' \
+            -NoNewWindow -PassThru; Set-Content -Path helper.pid -Value $p.Id; exit 0";
+        let command: Vec<String> = [
+            "powershell.exe",
+            "-NoProfile",
+            "-NonInteractive",
+            "-Command",
+            script,
+        ]
+        .map(String::from)
+        .into();
+        let client = Client::start(root, &command, egui::Context::default())?;
+        assert!(wait_for(|| fs::read_to_string(root.join("helper.pid"))
+            .is_ok_and(|pid| pid.trim().parse::<u32>().is_ok())));
+        let pid: u32 = fs::read_to_string(root.join("helper.pid"))?
+            .trim()
+            .parse()
+            .expect("the helper's pid");
+        // SAFETY: opening a process by id takes no pointers.
+        let helper = unsafe { OpenProcess(PROCESS_SYNCHRONIZE, 0, pid) };
+        assert!(!helper.is_null(), "the helper is not running");
+        assert!(wait_for(|| client.exited()), "the server did not leave");
+
+        stop_all([client]);
+        // SAFETY: the handle is open until it is closed below.
+        let ended = unsafe { WaitForSingleObject(helper, 3000) } == WAIT_OBJECT_0;
+        // SAFETY: as above.
+        unsafe { CloseHandle(helper) };
+        assert!(ended, "the helper outlived its server");
         Ok(())
     }
 
