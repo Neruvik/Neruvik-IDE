@@ -3,19 +3,19 @@ on:
   workflow_dispatch:
     inputs:
       platform:
-        description: Platforma
+        description: Platform
         type: choice
         options:
-          - wszystkie
+          - all
           - macos
           - windows
-        default: wszystkie
+        default: all
       draft:
-        description: Utwórz wydanie jako szkic
+        description: Create the release as a draft
         type: boolean
         default: true
       prerelease:
-        description: Oznacz jako wersję przedpremierową
+        description: Mark as a prerelease
         type: boolean
         default: false
 
@@ -34,14 +34,14 @@ jobs:
     steps:
       - if: github.ref != 'refs/heads/main'
         run: |
-          echo "::error::Wydanie można zbudować tylko z gałęzi main."
+          echo "::error::Releases can only be built from the main branch."
           exit 1
       - uses: actions/checkout@v4
       - id: read
         run: |
           version="$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n 1)"
           if git ls-remote --exit-code --tags origin "refs/tags/v$version" > /dev/null; then
-            echo "::error::Tag v$version już istnieje. Podnieś wersję w Cargo.toml."
+            echo "::error::Tag v$version already exists. Bump the version in Cargo.toml."
             exit 1
           fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
@@ -102,11 +102,11 @@ jobs:
           DRAFT: ${{ inputs.draft }}
           PRERELEASE: ${{ inputs.prerelease }}
           NOTES: |
-            **macOS** (Apple Silicon i Intel): rozpakuj `Neruvik-*-macos-universal.zip` i przenieś `Neruvik.app` do Aplikacji. Aplikacja ma tylko podpis doraźny, więc przy pierwszym uruchomieniu wybierz *Otwórz* z menu kontekstowego albo wykonaj `xattr -dr com.apple.quarantine "/Applications/Neruvik.app"`.
+            **macOS** (Apple Silicon and Intel): unzip `Neruvik-*-macos-universal.zip` and move `Neruvik.app` to Applications. The app has only an ad-hoc signature, so on first launch right-click it and choose *Open*, or run `xattr -dr com.apple.quarantine "/Applications/Neruvik.app"`.
 
-            **Windows** (x64): rozpakuj `Neruvik-*-windows-x64.zip` i uruchom `neruvik.exe`. Plik nie ma podpisu cyfrowego, więc SmartScreen może poprosić o potwierdzenie.
+            **Windows** (x64): unzip `Neruvik-*-windows-x64.zip` and run `neruvik.exe`. The binary is not code-signed, so SmartScreen may ask you to confirm.
 
-            Podpowiedzi i nawigacja wymagają serwerów językowych w PATH (szczegóły w README).
+            Completion and navigation require language servers on `PATH` (see the README). The interface is currently in Polish; an English UI is tracked in #27.
         run: |
           flags=""
           if [ "$DRAFT" = "true" ]; then flags="$flags --draft"; fi
@@ -118,17 +118,17 @@ jobs:
             --notes "$NOTES" \
             --generate-notes \
             $flags
-      - name: Powiadom Discord o wersji przedpremierowej
+      - name: Notify Discord about the prerelease
         if: ${{ inputs.prerelease && !inputs.draft }}
         env:
           WEBHOOK: ${{ secrets.DISCORD_NIGHTLY_WEBHOOK }}
           VERSION: ${{ needs.version.outputs.version }}
         run: |
           if [ -z "$WEBHOOK" ]; then
-            echo "Brak sekretu DISCORD_NIGHTLY_WEBHOOK, pomijam powiadomienie."
+            echo "DISCORD_NIGHTLY_WEBHOOK secret is not set, skipping the notification."
             exit 0
           fi
           url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/tag/v$VERSION"
-          jq -n --arg content "🧪 **Neruvik $VERSION** (przedpremierowa) jest gotowa do testów: $url" \
+          jq -n --arg content "🧪 **Neruvik $VERSION** (prerelease) is ready for testing: $url" \
             '{content: $content, allowed_mentions: {parse: []}}' |
             curl --fail-with-body -sS -H "Content-Type: application/json" -d @- "$WEBHOOK"
