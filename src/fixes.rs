@@ -19,10 +19,12 @@ pub enum Source {
 impl Source {
     fn label(&self) -> String {
         match self {
-            Self::Command(command) => format!("Napraw: {command}"),
-            Self::Shell => "Napraw błąd z terminala".into(),
-            Self::Problems(lines) if lines.len() == 1 => format!("Napraw: {}", lines[0]),
-            Self::Problems(lines) => format!("Napraw problemy ({})", lines.len()),
+            Self::Command(command) => t!("fixes.label.command", command = command).into_owned(),
+            Self::Shell => t!("fixes.label.shell").into_owned(),
+            Self::Problems(lines) if lines.len() == 1 => {
+                t!("fixes.label.command", command = lines[0]).into_owned()
+            }
+            Self::Problems(lines) => t!("fixes.label.problems", count = lines.len()).into_owned(),
         }
     }
 }
@@ -88,14 +90,19 @@ impl App {
         };
         let mut fix = false;
         ui.horizontal(|ui| {
-            ui.label(
-                RichText::new(format!("„{command}” zakończyło się błędem.")).color(pal().amber),
-            );
+            ui.label(RichText::new(t!("fixes.bar.failed", command = command)).color(pal().amber));
             fix = ui
-                .add_enabled(self.agent_job.is_none(), egui::Button::new("Napraw z agentem"))
-                .on_hover_text("Agent szuka przyczyny w kodzie i ją poprawia; zmiany przejrzysz i możesz cofnąć")
+                .add_enabled(
+                    self.agent_job.is_none(),
+                    egui::Button::new(t!("fixes.bar.fix")),
+                )
+                .on_hover_text(t!("fixes.bar.fix.tooltip"))
                 .clicked();
-            if ui.small_button("×").on_hover_text("Ukryj").clicked() {
+            if ui
+                .small_button("×")
+                .on_hover_text(t!("fixes.bar.hide.tooltip"))
+                .clicked()
+            {
                 self.views.failed_command = None;
             }
         });
@@ -123,9 +130,9 @@ mod tests {
             "{text}"
         );
         assert!(text.len() < OUTPUT_TAIL + 1000, "{}", text.len());
-        assert_eq!(Source::Command("make".into()).label(), "Napraw: make");
+        assert_eq!(Source::Command("make".into()).label(), "Fix: make");
         let problems = Source::Problems(vec!["src/a.rs:3: expected `;`".into()]);
-        assert_eq!(problems.label(), "Napraw: src/a.rs:3: expected `;`");
+        assert_eq!(problems.label(), "Fix: src/a.rs:3: expected `;`");
         assert!(prompt(&problems, "").contains("src/a.rs:3"));
     }
 

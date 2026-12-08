@@ -3,6 +3,7 @@ use super::{
     Operation, Path, PathBuf, Receiver, RichText, TryRecvError, Ui, Value,
 };
 use serde::Deserialize;
+use std::borrow::Cow;
 
 mod assist;
 
@@ -103,21 +104,21 @@ pub fn ci(checks: &[Check]) -> Ci {
 }
 
 impl Ci {
-    fn label(self) -> (&'static str, Color32) {
+    fn label(self) -> (Cow<'static, str>, Color32) {
         match self {
-            Self::Passed => ("Kontrole przeszły", pal().green),
-            Self::Failed => ("CI: błąd", pal().error),
-            Self::Running => ("CI: w toku", pal().amber),
-            Self::None => ("Bez kontroli", pal().muted),
+            Self::Passed => (t!("review.ci.passed"), pal().green),
+            Self::Failed => (t!("review.ci.failed"), pal().error),
+            Self::Running => (t!("review.ci.running"), pal().amber),
+            Self::None => (t!("review.ci.none"), pal().muted),
         }
     }
 }
 
-fn decision(value: &str) -> Option<(&'static str, Color32)> {
+fn decision(value: &str) -> Option<(Cow<'static, str>, Color32)> {
     match value {
-        "APPROVED" => Some(("Zatwierdzony", pal().green)),
-        "CHANGES_REQUESTED" => Some(("Prośba o zmiany", pal().error)),
-        "REVIEW_REQUIRED" => Some(("Czeka na przegląd", pal().amber)),
+        "APPROVED" => Some((t!("review.decision.approved"), pal().green)),
+        "CHANGES_REQUESTED" => Some((t!("review.decision.changes_requested"), pal().error)),
+        "REVIEW_REQUIRED" => Some((t!("review.decision.required"), pal().amber)),
         _ => None,
     }
 }
@@ -211,9 +212,9 @@ fn cli(root: &Path, program: &str, args: &[String]) -> Result<String, String> {
         .output()
         .map_err(|error| {
             if program == "glab" {
-                format!("Nie można uruchomić glab: {error}. Zainstaluj GitLab CLI i zaloguj się (glab auth login).")
+                t!("review.error.glab", error = error).into_owned()
             } else {
-                format!("Nie można uruchomić gh: {error}. Zainstaluj GitHub CLI i zaloguj się (gh auth login).")
+                t!("review.error.gh", error = error).into_owned()
             }
         })?;
     if output.status.success() {
@@ -523,8 +524,9 @@ impl App {
                             let (list, pipelines) = text.split_once('\0').unwrap_or((&text, ""));
                             gitlab::merge_requests(list, pipelines)
                         } else {
-                            serde_json::from_str(&text)
-                                .map_err(|error| format!("Lista PR: {error}"))
+                            serde_json::from_str(&text).map_err(|error| {
+                                t!("review.error.list", error = error).into_owned()
+                            })
                         }
                     }));
                 }
@@ -604,11 +606,13 @@ impl App {
             ui.horizontal(|ui| {
                 let forge = self.reviews.forge.unwrap_or_default().name();
                 ui.label(
-                    RichText::new(format!("{forge} · otwarte"))
+                    RichText::new(t!("review.panel.open", forge = forge))
                         .size(12.0)
                         .color(pal().muted),
                 );
-                refresh = ui.add(crate::theme::compact("Odśwież")).clicked();
+                refresh = ui
+                    .add(crate::theme::compact(t!("review.panel.refresh")))
+                    .clicked();
                 if !self.reviews.jobs.is_empty() {
                     ui.spinner();
                 }
@@ -622,7 +626,7 @@ impl App {
                     );
                 }
                 Some(Ok(pulls)) if pulls.is_empty() => {
-                    ui.label(RichText::new("Brak otwartych PR / MR.").color(pal().muted));
+                    ui.label(RichText::new(t!("review.panel.empty")).color(pal().muted));
                 }
                 Some(Ok(pulls)) => {
                     egui::ScrollArea::vertical()
@@ -663,7 +667,9 @@ impl App {
                                     }
                                     if pull.is_draft {
                                         ui.label(
-                                            RichText::new("Szkic").size(11.5).color(pal().muted),
+                                            RichText::new(t!("review.panel.draft"))
+                                                .size(11.5)
+                                                .color(pal().muted),
                                         );
                                     }
                                 });
@@ -699,10 +705,12 @@ impl App {
             .as_ref()
             .is_some_and(|w| w.root().join(&path).is_file());
         if !exists {
-            self.status = format!(
-                "{} nie istnieje w projekcie. Przełącz się na gałąź {branch}.",
-                path.display()
-            );
+            self.status = t!(
+                "review.status.missing_file",
+                path = path.display().to_string(),
+                branch = branch
+            )
+            .into_owned();
             return false;
         }
         self.open_at(
@@ -721,10 +729,12 @@ impl App {
             self.jump = Some(offset);
         }
         if local.as_deref() != Some(branch.as_str()) {
-            self.status = format!(
-                "Uwaga: lokalnie jest gałąź {}, a zmiana pochodzi z {branch}; kod może się różnić.",
-                local.as_deref().unwrap_or("?")
-            );
+            self.status = t!(
+                "review.status.other_branch",
+                local = local.as_deref().unwrap_or("?"),
+                branch = branch
+            )
+            .into_owned();
         }
         true
     }
@@ -824,7 +834,7 @@ impl App {
             ctx.open_url(egui::OpenUrl::new_tab(url));
         }
         if let Some(problem) = problem {
-            self.reviews.message = Some(problem.into());
+            self.reviews.message = Some(problem);
         }
         if let Some(action) = line_action {
             self.review_line_action(action, ctx);
@@ -877,12 +887,15 @@ fn review_header(ui: &mut Ui, review: &mut Review, forge: gitlab::Forge) -> bool
         ui.label(RichText::new(text).color(color));
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             open_url = ui
-                .add(crate::theme::compact(format!("Otwórz w {}", forge.name())))
+                .add(crate::theme::compact(t!(
+                    "review.header.open_in",
+                    forge = forge.name()
+                )))
                 .clicked();
         });
     });
     ui.horizontal(|ui| {
-        ui.selectable_value(&mut review.page, Page::Changes, "Zmiany");
+        ui.selectable_value(&mut review.page, Page::Changes, t!("review.page.changes"));
         let count = review.comments.len()
             + review.conversation.comments.len()
             + review
@@ -894,7 +907,7 @@ fn review_header(ui: &mut Ui, review: &mut Review, forge: gitlab::Forge) -> bool
         ui.selectable_value(
             &mut review.page,
             Page::Comments,
-            format!("Komentarze · {count}"),
+            t!("review.page.comments", count = count),
         );
     });
     open_url
@@ -902,9 +915,9 @@ fn review_header(ui: &mut Ui, review: &mut Review, forge: gitlab::Forge) -> bool
 
 fn resolve_post(lab: bool, number: u64, thread: &str, resolve: bool) -> Post {
     let done = if resolve {
-        "Wątek rozwiązany."
+        t!("review.thread.resolved").into_owned()
     } else {
-        "Wątek otwarty ponownie."
+        t!("review.thread.reopened").into_owned()
     };
     let args = if lab {
         gitlab::resolve(number, thread, resolve)
@@ -925,17 +938,19 @@ fn resolve_post(lab: bool, number: u64, thread: &str, resolve: bool) -> Post {
             format!("id={thread}"),
         ]
     };
-    (Kind::Posted(number, done.into()), args)
+    (Kind::Posted(number, done), args)
 }
 
 /// The draft of a line comment or a reply; the post once sent, or why it cannot be.
-fn comment_box(ui: &mut Ui, review: &mut Review, lab: bool) -> Result<Option<Post>, &'static str> {
+fn comment_box(ui: &mut Ui, review: &mut Review, lab: bool) -> Result<Option<Post>, String> {
     let Some(target) = review.target.clone() else {
         return Ok(None);
     };
     let title = match &target {
-        Target::Line { path, line, .. } => format!("Komentarz do {path}:{line}"),
-        Target::Reply(_) => "Odpowiedź w wątku".into(),
+        Target::Line { path, line, .. } => {
+            t!("review.comment.on_line", path = path, line = line).into_owned()
+        }
+        Target::Reply(_) => t!("review.comment.reply").into_owned(),
     };
     ui.label(RichText::new(title).color(pal().accent));
     ui.add(
@@ -948,7 +963,7 @@ fn comment_box(ui: &mut Ui, review: &mut Review, lab: bool) -> Result<Option<Pos
         if ui
             .add_enabled(
                 !review.draft.trim().is_empty(),
-                crate::theme::primary(egui::Button::new("Wyślij komentarz")),
+                crate::theme::primary(egui::Button::new(t!("review.comment.send"))),
             )
             .clicked()
         {
@@ -956,12 +971,12 @@ fn comment_box(ui: &mut Ui, review: &mut Review, lab: bool) -> Result<Option<Pos
                 review.draft.clear();
                 review.target = None;
                 Some((
-                    Kind::Posted(review.pull.number, "Komentarz dodany.".into()),
+                    Kind::Posted(review.pull.number, t!("review.comment.added").into_owned()),
                     args,
                 ))
             });
         }
-        if ui.button("Anuluj").clicked() {
+        if ui.button(t!("common.cancel")).clicked() {
             review.target = None;
         }
     });
@@ -974,7 +989,7 @@ fn comment_args(
     target: &Target,
     body: &str,
     lab: bool,
-) -> Result<Vec<String>, &'static str> {
+) -> Result<Vec<String>, String> {
     let number = review.pull.number;
     if lab {
         return match target {
@@ -983,12 +998,12 @@ fn comment_args(
                 .diff_refs
                 .as_ref()
                 .map(|refs| gitlab::line_comment(number, refs, path, *line, side, body))
-                .ok_or("GitLab nie zwrócił jeszcze wersji diffu (diff_refs). Spróbuj ponownie za chwilę."),
+                .ok_or_else(|| t!("review.error.no_diff_refs").into_owned()),
             Target::Reply(id) => review
                 .discussions
                 .get(id)
                 .map(|discussion| gitlab::reply(number, discussion, body))
-                .ok_or("Nie znaleziono wątku tej odpowiedzi. Odśwież przegląd i spróbuj ponownie."),
+                .ok_or_else(|| t!("review.error.no_thread").into_owned()),
         };
     }
     Ok(match target {
@@ -1027,7 +1042,7 @@ fn summary_box(
     lab: bool,
 ) -> Option<(Option<Post>, Option<Vec<String>>)> {
     ui.label(
-        RichText::new("Podsumowanie przeglądu")
+        RichText::new(t!("review.summary.title"))
             .color(pal().muted)
             .size(12.0),
     );
@@ -1035,25 +1050,28 @@ fn summary_box(
         crate::theme::textarea(&mut review.body)
             .desired_rows(2)
             .desired_width(f32::INFINITY)
-            .hint_text("Wymagane przy prośbie o zmiany i uwagach"),
+            .hint_text(t!("review.summary.hint")),
     );
     let has_body = !review.body.trim().is_empty();
     let mut verdict = None;
     ui.horizontal(|ui| {
         if ui
-            .button(RichText::new("Zatwierdź").color(pal().green))
+            .button(RichText::new(t!("review.verdict.approve")).color(pal().green))
             .clicked()
         {
             verdict = Some(Verdict::Approve);
         }
         if ui
-            .add_enabled(has_body, egui::Button::new("Poproś o zmiany"))
+            .add_enabled(
+                has_body,
+                egui::Button::new(t!("review.verdict.request_changes")),
+            )
             .clicked()
         {
             verdict = Some(Verdict::RequestChanges);
         }
         if ui
-            .add_enabled(has_body, egui::Button::new("Prześlij uwagi"))
+            .add_enabled(has_body, egui::Button::new(t!("review.verdict.comment")))
             .clicked()
         {
             verdict = Some(Verdict::Comment);
@@ -1079,7 +1097,7 @@ fn gitlab_verdict(
     match verdict {
         Verdict::Approve => (
             Some((
-                Kind::Posted(number, "MR zatwierdzony.".into()),
+                Kind::Posted(number, t!("review.verdict.mr_approved").into_owned()),
                 gitlab::approval(number, true),
             )),
             note,
@@ -1087,14 +1105,19 @@ fn gitlab_verdict(
         Verdict::RequestChanges => (
             note.map(|note| {
                 (
-                    Kind::Posted(number, "Uwagi przesłane, zatwierdzenie wycofane.".into()),
+                    Kind::Posted(number, t!("review.verdict.notes_unapproved").into_owned()),
                     note,
                 )
             }),
             Some(gitlab::approval(number, false)),
         ),
         Verdict::Comment => (
-            note.map(|note| (Kind::Posted(number, "Uwagi przesłane.".into()), note)),
+            note.map(|note| {
+                (
+                    Kind::Posted(number, t!("review.verdict.notes_sent").into_owned()),
+                    note,
+                )
+            }),
             None,
         ),
     }
@@ -1102,9 +1125,12 @@ fn gitlab_verdict(
 
 fn github_verdict(number: u64, verdict: Verdict, body: String) -> Post {
     let (flag, done) = match verdict {
-        Verdict::Approve => ("--approve", "PR zatwierdzony."),
-        Verdict::RequestChanges => ("--request-changes", "Wysłano prośbę o zmiany."),
-        Verdict::Comment => ("--comment", "Uwagi przesłane."),
+        Verdict::Approve => ("--approve", t!("review.verdict.pr_approved").into_owned()),
+        Verdict::RequestChanges => (
+            "--request-changes",
+            t!("review.verdict.changes_sent").into_owned(),
+        ),
+        Verdict::Comment => ("--comment", t!("review.verdict.notes_sent").into_owned()),
     };
     let mut args = vec![
         "pr".into(),
@@ -1115,7 +1141,7 @@ fn github_verdict(number: u64, verdict: Verdict, body: String) -> Post {
     if !body.trim().is_empty() {
         args.extend(["--body".into(), body]);
     }
-    (Kind::Posted(number, done.into()), args)
+    (Kind::Posted(number, done), args)
 }
 
 /// What a line of the review diff asks for besides a comment.
@@ -1185,7 +1211,7 @@ fn changes_page(ui: &mut Ui, review: &mut Review, height: f32) -> Option<LineAct
                     );
                     if comments > 0 {
                         ui.label(
-                            RichText::new(format!("{comments} kom."))
+                            RichText::new(crate::i18n::plural("review.diff.comments", comments))
                                 .size(11.5)
                                 .color(pal().accent),
                         );
@@ -1207,27 +1233,25 @@ fn changes_page(ui: &mut Ui, review: &mut Review, height: f32) -> Option<LineAct
                             (None, None) => None,
                         });
                     if let Some(here) = here {
-                        let response = response.on_hover_text(
-                            "Kliknij, aby skomentować; prawy przycisk: edytor, ślad, agent",
-                        );
+                        let response = response.on_hover_text(t!("review.diff.line.tooltip"));
                         if response.clicked() {
                             target = Some(here.clone());
                         }
                         if let (Some(path), Some(new)) = (&line.path, line.new) {
                             response.context_menu(|ui| {
-                                if ui.button("Skomentuj wiersz").clicked() {
+                                if ui.button(t!("review.diff.menu.comment")).clicked() {
                                     target = Some(here.clone());
                                     ui.close_menu();
                                 }
-                                if ui.button("Otwórz w edytorze").clicked() {
+                                if ui.button(t!("review.diff.menu.open")).clicked() {
                                     action = Some(LineAction::Open(path.clone(), new));
                                     ui.close_menu();
                                 }
-                                if ui.button("Ślad wykonania").clicked() {
+                                if ui.button(t!("review.diff.menu.trace")).clicked() {
                                     action = Some(LineAction::Trace(path.clone(), new));
                                     ui.close_menu();
                                 }
-                                if ui.button("Zaproponuj zmianę z agentem").clicked() {
+                                if ui.button(t!("review.diff.menu.propose")).clicked() {
                                     action = Some(LineAction::Propose {
                                         path: path.clone(),
                                         line: new,
@@ -1245,6 +1269,21 @@ fn changes_page(ui: &mut Ui, review: &mut Review, height: f32) -> Option<LineAct
         review.target = target;
     }
     action
+}
+
+/// The resolved mark with the button that reopens the thread, or the one that resolves it.
+fn resolve_buttons(ui: &mut Ui, (thread, resolved): &(String, bool)) -> Option<(String, bool)> {
+    let compact = |ui: &mut Ui, text| ui.add(crate::theme::compact(text)).clicked();
+    if *resolved {
+        ui.label(
+            RichText::new(t!("review.comments.resolved"))
+                .size(11.5)
+                .color(pal().green),
+        );
+        compact(ui, t!("review.comments.reopen")).then(|| (thread.clone(), false))
+    } else {
+        compact(ui, t!("review.comments.resolve")).then(|| (thread.clone(), true))
+    }
 }
 
 fn comments_page(
@@ -1269,12 +1308,7 @@ fn comments_page(
                     .iter()
                     .all(|r| r.body.is_empty())
             {
-                ui.label(
-                    RichText::new(
-                        "Brak komentarzy. Kliknij wiersz w zakładce Zmiany, aby dodać komentarz.",
-                    )
-                    .color(pal().muted),
-                );
+                ui.label(RichText::new(t!("review.comments.empty")).color(pal().muted));
             }
             for (root, replies) in threads {
                 Frame::new()
@@ -1299,21 +1333,22 @@ fn comments_page(
                         }
                         if root.line.is_none() {
                             ui.label(
-                                RichText::new("Nieaktualny: kod zmienił się od komentarza")
+                                RichText::new(t!("review.comments.outdated"))
                                     .size(11.5)
                                     .color(pal().muted),
                             );
                         }
                         ui.horizontal(|ui| {
-                            if ui.add(crate::theme::compact("Odpowiedz")).clicked() {
+                            if ui
+                                .add(crate::theme::compact(t!("review.comments.reply")))
+                                .clicked()
+                            {
                                 reply = Some(root.id);
                             }
                             if let Some(line) = root.line {
                                 if ui
-                                    .add(crate::theme::compact("Popraw z agentem"))
-                                    .on_hover_text(
-                                        "Agent przygotuje propozycję zmiany, która uwzględnia ten wątek",
-                                    )
+                                    .add(crate::theme::compact(t!("review.comments.fix")))
+                                    .on_hover_text(t!("review.comments.fix.tooltip"))
                                     .clicked()
                                 {
                                     *action = Some(LineAction::Propose {
@@ -1325,21 +1360,15 @@ fn comments_page(
                                             .collect(),
                                     });
                                 }
-                                if ui.add(crate::theme::compact("Ślad")).clicked() {
+                                if ui
+                                    .add(crate::theme::compact(t!("review.comments.trace")))
+                                    .clicked()
+                                {
                                     *action = Some(LineAction::Trace(root.path.clone(), line));
                                 }
                             }
-                            if let Some((thread, resolved)) = review.resolved.get(&root.id) {
-                                if *resolved {
-                                    ui.label(
-                                        RichText::new("Rozwiązany").size(11.5).color(pal().green),
-                                    );
-                                    if ui.add(crate::theme::compact("Otwórz ponownie")).clicked() {
-                                        toggle = Some((thread.clone(), false));
-                                    }
-                                } else if ui.add(crate::theme::compact("Rozwiąż")).clicked() {
-                                    toggle = Some((thread.clone(), true));
-                                }
+                            if let Some(entry) = review.resolved.get(&root.id) {
+                                toggle = resolve_buttons(ui, entry).or(toggle.take());
                             }
                         });
                     });

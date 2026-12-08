@@ -96,10 +96,14 @@ pub fn parse_answer(
     answer: &str,
     lines: &[DiffLine],
 ) -> Result<(String, Vec<Draft>, usize), String> {
-    let start = answer.find('{').ok_or("Agent nie zwrócił JSON-a.")?;
-    let end = answer.rfind('}').ok_or("Agent nie zwrócił JSON-a.")?;
+    let start = answer
+        .find('{')
+        .ok_or_else(|| t!("assist.error.no_json").into_owned())?;
+    let end = answer
+        .rfind('}')
+        .ok_or_else(|| t!("assist.error.no_json").into_owned())?;
     let parsed: Answer = serde_json::from_str(answer.get(start..=end).unwrap_or_default())
-        .map_err(|error| format!("Nie można odczytać odpowiedzi agenta: {error}"))?;
+        .map_err(|error| t!("assist.error.unreadable", error = error).into_owned())?;
     let total = parsed.comments.len();
     let drafts: Vec<Draft> = parsed
         .comments
@@ -134,16 +138,16 @@ pub fn assist_box(ui: &mut Ui, review: &mut Review) -> Option<Click> {
     ui.horizontal(|ui| {
         if assist.busy() {
             ui.spinner();
-            ui.label(RichText::new("Agent przegląda zmiany…").color(pal().muted));
-            if ui.button("Zatrzymaj").clicked() {
+            ui.label(RichText::new(t!("assist.busy")).color(pal().muted));
+            if ui.button(t!("common.stop")).clicked() {
                 click = Some(Click::Stop);
             }
         } else if ui
             .add_enabled(
                 matches!(review.diff, Some(Ok(_))),
-                egui::Button::new("✦ Przejrzyj z agentem"),
+                egui::Button::new(t!("assist.start")),
             )
-            .on_hover_text("Agent pisze komentarze jako szkic; wysyłasz tylko te, które zostawisz")
+            .on_hover_text(t!("assist.start.tooltip"))
             .clicked()
         {
             click = Some(Click::Start);
@@ -185,13 +189,13 @@ pub fn assist_box(ui: &mut Ui, review: &mut Review) -> Option<Click> {
         if ui
             .add_enabled(
                 kept > 0,
-                crate::theme::primary(egui::Button::new(format!("Wyślij zaznaczone ({kept})"))),
+                crate::theme::primary(egui::Button::new(t!("assist.send", count = kept))),
             )
             .clicked()
         {
             click = Some(Click::Send);
         }
-        if ui.button("Odrzuć szkic").clicked() {
+        if ui.button(t!("assist.discard")).clicked() {
             click = Some(Click::Discard);
         }
     });
@@ -252,7 +256,7 @@ impl App {
             &workspace.trust,
         );
         assist.turn = Some(AgentTurn::new(
-            format!("Przegląd PR #{}", review.pull.number),
+            t!("assist.turn_label", number = review.pull.number).into_owned(),
             agent::Purpose::Chat,
             engine.name(),
             Access::Read,
@@ -295,7 +299,7 @@ impl App {
         if let Some(run) = turn.usage {
             match usage::record(&root, &run) {
                 Ok(total) => self.usage_today = total,
-                Err(error) => self.status = format!("Zapis zużycia agenta: {error}"),
+                Err(error) => self.status = t!("assist.error.usage", error = error).into_owned(),
             }
         }
         let answer = std::mem::take(&mut turn.answer);
@@ -307,20 +311,21 @@ impl App {
         match parse_answer(&answer, lines) {
             Ok((summary, drafts, dropped)) if result.success() => {
                 assist.summary = Some(if drafts.is_empty() {
-                    format!("{summary}\n\nAgent nie ma uwag do konkretnych wierszy.")
+                    format!("{summary}\n\n{}", t!("assist.no_line_comments"))
                 } else {
                     summary
                 });
                 assist.drafts = drafts;
                 if dropped > 0 {
-                    assist.error =
-                        Some(format!("Pominięto {dropped} uwag do wierszy spoza diffu."));
+                    assist.error = Some(crate::i18n::plural("assist.dropped", dropped));
                 }
             }
-            Ok(_) => assist.error = Some(format!("Agent nie skończył ({result}).")),
+            Ok(_) => {
+                assist.error = Some(t!("assist.error.unfinished", result = result).into_owned());
+            }
             Err(error) => {
                 assist.error = Some(if answer.trim().is_empty() {
-                    format!("Agent nie odpowiedział ({result}).")
+                    t!("assist.error.no_answer", result = result).into_owned()
                 } else {
                     error
                 });
@@ -345,7 +350,7 @@ impl App {
             match comment_args(review, &target, &draft.body, lab) {
                 Ok(args) => posts.push(args),
                 Err(error) => {
-                    self.reviews.message = Some(error.into());
+                    self.reviews.message = Some(error);
                     return;
                 }
             }
@@ -359,10 +364,7 @@ impl App {
         let count = posts.len();
         let number = review.pull.number;
         self.forge_job(
-            Kind::Posted(
-                number,
-                format!("Dodano {count} komentarzy z przeglądu agenta."),
-            ),
+            Kind::Posted(number, crate::i18n::plural("assist.posted", count)),
             move |root| {
                 // Every comment is tried; the failures are reported together.
                 let failures: Vec<String> = posts
@@ -379,11 +381,13 @@ impl App {
                 if failures.is_empty() {
                     Ok(String::new())
                 } else {
-                    Err(format!(
-                        "Nie wysłano {} z {count} komentarzy: {}",
-                        failures.len(),
-                        failures.join("; ")
-                    ))
+                    Err(t!(
+                        "assist.error.failed",
+                        failed = failures.len(),
+                        total = crate::i18n::plural("assist.comments_of", count),
+                        errors = failures.join("; ")
+                    )
+                    .into_owned())
                 }
             },
             ctx,

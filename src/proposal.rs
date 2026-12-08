@@ -59,10 +59,9 @@ pub fn parse(root: &Path, request: &str, answer: &str) -> Result<Proposal, Strin
     for file in answer.files {
         let path = PathBuf::from(file.path.trim().trim_start_matches("./"));
         if !safe(&path) {
-            return Err(format!(
-                "Agent zaproponował plik poza projektem: {}",
-                path.display()
-            ));
+            return Err(
+                t!("proposal.error.outside", path = path.display().to_string()).into_owned(),
+            );
         }
         let before = read_text(&root.join(&path)).ok().map(|(text, _)| text);
         if before.as_deref() != Some(file.content.as_str()) {
@@ -74,7 +73,7 @@ pub fn parse(root: &Path, request: &str, answer: &str) -> Result<Proposal, Strin
         }
     }
     if files.is_empty() {
-        return Err("Propozycja agenta nie zmienia żadnego pliku.".into());
+        return Err(t!("proposal.error.no_change").into_owned());
     }
     Ok(Proposal {
         request: request.to_owned(),
@@ -97,14 +96,15 @@ impl Proposal {
     pub fn apply(&self, root: &Path) -> Result<(), String> {
         let stale = self.stale(root);
         if !stale.is_empty() {
-            return Err(format!(
-                "Kod zmienił się od przygotowania propozycji ({}). Przygotuj ją ponownie.",
-                stale
+            return Err(t!(
+                "proposal.error.stale",
+                paths = stale
                     .iter()
                     .map(|path| path.display().to_string())
                     .collect::<Vec<_>>()
                     .join(", ")
-            ));
+            )
+            .into_owned());
         }
         for file in &self.files {
             let full = root.join(&file.path);
@@ -281,7 +281,7 @@ impl App {
             .inner_margin(10.0)
             .show(ui, |ui| {
                 ui.label(
-                    RichText::new("Propozycja zmiany")
+                    RichText::new(t!("proposal.card.title"))
                         .strong()
                         .color(pal().accent),
                 );
@@ -313,19 +313,21 @@ impl App {
                 }
                 if !self.proposal_stale.is_empty() {
                     ui.label(
-                        RichText::new("Kod zmienił się od przygotowania propozycji.")
+                        RichText::new(t!("proposal.card.stale"))
                             .color(pal().amber)
                             .size(12.0),
                     );
                 }
                 ui.add_space(4.0);
                 ui.horizontal_wrapped(|ui| {
-                    if ui.button("Pokaż zmiany").clicked() {
+                    if ui.button(t!("proposal.card.show")).clicked() {
                         action = Some(Card::Show);
                     }
                     if self.proposal_stale.is_empty() {
                         if ui
-                            .add(crate::theme::primary(egui::Button::new("Zastosuj")))
+                            .add(crate::theme::primary(egui::Button::new(t!(
+                                "proposal.apply"
+                            ))))
                             .clicked()
                         {
                             action = Some(Card::Apply);
@@ -333,13 +335,13 @@ impl App {
                     } else if ui
                         .add_enabled(
                             self.agent_job.is_none(),
-                            egui::Button::new("Przygotuj ponownie"),
+                            egui::Button::new(t!("proposal.card.again")),
                         )
                         .clicked()
                     {
                         action = Some(Card::Again);
                     }
-                    if ui.button("Odrzuć").clicked() {
+                    if ui.button(t!("proposal.card.reject")).clicked() {
                         action = Some(Card::Reject);
                     }
                 });
@@ -388,10 +390,11 @@ impl App {
             .iter()
             .find(|tab| tab.dirty() && proposal.files.iter().any(|file| file.path == tab.relative))
         {
-            self.status = format!(
-                "Zapisz lub odrzuć zmiany w {} przed zastosowaniem propozycji.",
-                tab.relative.display()
-            );
+            self.status = t!(
+                "proposal.status.unsaved",
+                path = tab.relative.display().to_string()
+            )
+            .into_owned();
             return;
         }
         let root = workspace.root().to_path_buf();
@@ -422,7 +425,11 @@ impl App {
         self.git.wanted = true;
         self.make = None;
         self.http.collection = None;
-        self.status = format!("Zastosowano propozycję agenta ({count} plików)");
+        self.status = t!(
+            "proposal.status.applied",
+            files = crate::i18n::plural("common.files", count)
+        )
+        .into_owned();
     }
 
     pub(super) fn proposal_window(&mut self, ctx: &Context) {
@@ -440,44 +447,45 @@ impl App {
             return;
         };
         window.show(ctx, |ui| {
-                if !proposal.summary.is_empty() {
-                    ui.add(egui::Label::new(&proposal.summary).wrap());
-                    ui.separator();
-                }
-                let height = ui.text_style_height(&egui::TextStyle::Monospace);
-                egui::ScrollArea::both()
-                    .max_height(ui.available_height() - 40.0)
-                    .auto_shrink([false, false])
-                    .show_rows(ui, height, lines.len(), |ui, rows| {
-                        for line in &lines[rows] {
-                            let color = match line.chars().next() {
-                                Some('+') => pal().green,
-                                Some('-') if line.starts_with("--- ") => pal().accent,
-                                Some('-') => pal().error,
-                                Some('@') => pal().muted,
-                                _ => pal().ink,
-                            };
-                            ui.add(
-                                egui::Label::new(RichText::new(line).monospace().color(color))
-                                    .extend(),
-                            );
-                        }
-                    });
+            if !proposal.summary.is_empty() {
+                ui.add(egui::Label::new(&proposal.summary).wrap());
                 ui.separator();
-                ui.horizontal(|ui| {
-                    if stale {
-                        ui.label(
-                            RichText::new("Kod zmienił się od przygotowania propozycji. Przygotuj ją ponownie z panelu Agenta.")
-                                .color(pal().amber),
+            }
+            let height = ui.text_style_height(&egui::TextStyle::Monospace);
+            egui::ScrollArea::both()
+                .max_height(ui.available_height() - 40.0)
+                .auto_shrink([false, false])
+                .show_rows(ui, height, lines.len(), |ui, rows| {
+                    for line in &lines[rows] {
+                        let color = match line.chars().next() {
+                            Some('+') => pal().green,
+                            Some('-') if line.starts_with("--- ") => pal().accent,
+                            Some('-') => pal().error,
+                            Some('@') => pal().muted,
+                            _ => pal().ink,
+                        };
+                        ui.add(
+                            egui::Label::new(RichText::new(line).monospace().color(color)).extend(),
                         );
-                    } else {
-                        ui.label(RichText::new("Pliki zmienią się dopiero po akceptacji.").color(pal().muted));
                     }
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        apply = ui.add_enabled(!stale, crate::theme::primary(egui::Button::new("Zastosuj"))).clicked();
-                    });
+                });
+            ui.separator();
+            ui.horizontal(|ui| {
+                if stale {
+                    ui.label(RichText::new(t!("proposal.window.stale")).color(pal().amber));
+                } else {
+                    ui.label(RichText::new(t!("proposal.window.note")).color(pal().muted));
+                }
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    apply = ui
+                        .add_enabled(
+                            !stale,
+                            crate::theme::primary(egui::Button::new(t!("proposal.apply"))),
+                        )
+                        .clicked();
                 });
             });
+        });
         if apply {
             self.apply_proposal();
         }
