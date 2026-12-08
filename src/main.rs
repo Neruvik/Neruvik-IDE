@@ -73,6 +73,8 @@ use theme::pal;
 use workspace::{Job, JobEvent, Plugin, RunConfig, Session, Settings};
 
 const MAX_FILE: u64 = 512 * 1024;
+/// How many times quiet requests start a server again after it stopped on its own.
+const MAX_RESTARTS: u32 = 3;
 
 #[derive(Default)]
 struct Tree {
@@ -312,6 +314,8 @@ enum Operation {
 
 struct Request {
     id: u64,
+    /// The key of the server that was asked, as in `App::clients`.
+    server: String,
     operation: Operation,
     path: PathBuf,
     changes: u64,
@@ -456,8 +460,12 @@ struct App {
     status: String,
     clients: HashMap<String, Client>,
     failed_servers: HashSet<String>,
+    /// How many times each server stopped on its own since the project opened; quiet
+    /// requests restart it up to [`MAX_RESTARTS`] times.
+    server_crashes: HashMap<String, u32>,
     requests: Vec<Request>,
-    queued: Option<Operation>,
+    /// A request waiting for its server, by key, to finish starting.
+    queued: Option<(String, Operation)>,
     next_id: u64,
     usages: Vec<Location>,
     diagnostics: HashMap<url::Url, Vec<Value>>,
@@ -575,6 +583,7 @@ impl App {
             status: String::new(),
             clients: HashMap::new(),
             failed_servers: HashSet::new(),
+            server_crashes: HashMap::new(),
             requests: Vec::new(),
             queued: None,
             next_id: 1,
@@ -625,6 +634,7 @@ impl App {
         self.active = None;
         self.clients.clear();
         self.failed_servers.clear();
+        self.server_crashes.clear();
         self.custom_lsp = false;
         self.requests.clear();
         self.queued = None;
@@ -1036,6 +1046,16 @@ impl App {
         self.code_actions = code_actions::CodeActions::default();
     }
 
+    /// The command a server key starts: the project's own for a language it configures,
+    /// otherwise the key is the default program.
+    fn server_command(&self, key: &str) -> Vec<String> {
+        self.custom_lsp
+            .then(|| self.workspace.as_ref()?.settings.language_servers.get(key))
+            .flatten()
+            .cloned()
+            .unwrap_or_else(|| vec![key.to_owned()])
+    }
+
     fn server_key(&self, path: &Path, default: &str) -> String {
         if !self.custom_lsp {
             return default.into();
@@ -1146,13 +1166,14 @@ impl App {
             }
         }
         let mut retry = None;
+        let mut unusable = Vec::new();
         for (key, message) in messages {
             if let Some(method) = message["method"].as_str() {
                 self.server_message(&key, method, &message);
             } else if message["id"].as_u64() == Some(0) {
                 match self.server_initialized(&key, &message) {
                     Ok(queued) => retry = queued.or(retry),
-                    Err(()) => dead.push(key),
+                    Err(()) => unusable.push(key),
                 }
             } else if let Some(id) = message["id"].as_u64() {
                 if let Some(pending) = self.trace.pending.remove(&id) {
@@ -1165,15 +1186,90 @@ impl App {
                 }
             }
         }
+        for key in unusable {
+            self.forget_server(&key);
+            self.failed_servers.insert(key);
+        }
         for key in dead {
-            self.clients.remove(&key);
-            self.failed_servers.insert(key.clone());
-            self.status =
-                format!("Serwer {key} zakończył pracę. Sprawdź instalację i konfigurację LSP.");
+            if self.forget_server(&key).is_some() {
+                self.server_stopped(&key);
+            }
         }
         if let Some(operation) = retry {
             self.request(operation, ctx, false);
         }
+    }
+
+    /// Drop a server and everything waiting for it: its requests, its call hierarchy
+    /// lookups, a request queued until it starts, and its diagnostics.
+    fn forget_server(&mut self, key: &str) -> Option<Client> {
+        let client = self.clients.remove(key)?;
+        self.requests.retain(|request| request.server != key);
+        if self.trace.server == key && !self.trace.pending.is_empty() {
+            self.trace.pending.clear();
+            self.trace.error =
+                Some("Serwer językowy przestał działać. Otwórz ślad ponownie.".into());
+        }
+        if self
+            .queued
+            .as_ref()
+            .is_some_and(|(server, _)| server == key)
+        {
+            self.queued = None;
+        }
+        let root = self.workspace.as_ref().map(|w| w.root().to_path_buf());
+        let stale: Vec<url::Url> = self
+            .diagnostics
+            .keys()
+            .filter(|uri| {
+                let relative = uri
+                    .to_file_path()
+                    .ok()
+                    .zip(root.as_ref())
+                    .and_then(|(path, root)| path.strip_prefix(root).ok().map(Path::to_path_buf));
+                relative.is_some_and(|relative| {
+                    language::server(&relative)
+                        .is_some_and(|(_, default)| self.server_key(&relative, default[0]) == key)
+                })
+            })
+            .cloned()
+            .collect();
+        for uri in stale {
+            self.diagnostics.remove(&uri);
+        }
+        Some(client)
+    }
+
+    /// A server that stopped on its own: quiet requests start it again a few times, then
+    /// only an explicit one does.
+    fn server_stopped(&mut self, key: &str) {
+        let crashes = *self
+            .server_crashes
+            .entry(key.to_owned())
+            .and_modify(|count| *count += 1)
+            .or_insert(1);
+        let log = self
+            .workspace
+            .as_ref()
+            .map_or_else(String::new, |workspace| {
+                let command = self.server_command(key);
+                let path = language::log_path(
+                    workspace.root(),
+                    command.first().map_or("", String::as_str),
+                );
+                format!(
+                    " Log: {}.",
+                    path.strip_prefix(workspace.root())
+                        .unwrap_or(&path)
+                        .display()
+                )
+            });
+        self.status = if crashes > MAX_RESTARTS {
+            self.failed_servers.insert(key.to_owned());
+            format!("Serwer {key} przestał działać także po {MAX_RESTARTS} ponownych uruchomieniach i nie wróci sam. Sprawdź instalację i konfigurację LSP.{log}")
+        } else {
+            format!("Serwer {key} przestał działać. Uruchomię go ponownie przy następnym zapytaniu ({crashes} z {MAX_RESTARTS}).{log}")
+        };
     }
 
     /// A notification or request from a server: diagnostics are kept, requests answered.
@@ -1218,7 +1314,6 @@ impl App {
         };
         if message.get("error").is_some() {
             self.status = format!("{key}: {}", message["error"]["message"]);
-            self.queued = None;
             return Err(());
         }
         client.capabilities = message["result"]["capabilities"].clone();
@@ -1230,11 +1325,18 @@ impl App {
         client.ready = client
             .send(json!({"method":"initialized","params":{}}))
             .is_ok();
-        Ok(if client.ready {
-            self.queued.take()
-        } else {
-            None
-        })
+        Ok(
+            if client.ready
+                && self
+                    .queued
+                    .as_ref()
+                    .is_some_and(|(server, _)| server == key)
+            {
+                self.queued.take().map(|(_, operation)| operation)
+            } else {
+                None
+            },
+        )
     }
 
     /// Feed the agent's output to its turn and finish the turn when the CLI exits.
@@ -1308,6 +1410,9 @@ impl App {
             match Client::start(workspace.root(), &command, ctx.clone()) {
                 Ok(client) => {
                     self.failed_servers.remove(&key);
+                    if !quiet {
+                        self.server_crashes.remove(&key);
+                    }
                     self.clients.insert(key.clone(), client);
                 }
                 Err(error) => {
@@ -1321,7 +1426,7 @@ impl App {
             return;
         };
         if !client.ready {
-            self.queued = Some(operation);
+            self.queued = Some((key.clone(), operation));
             if !quiet {
                 self.status = format!("Uruchamianie {key}…");
             }
@@ -1376,6 +1481,7 @@ impl App {
                     .retain(|request| request.operation != operation);
                 self.requests.push(Request {
                     id,
+                    server: key.clone(),
                     operation,
                     path: tab.relative.clone(),
                     changes: tab.changes,
@@ -1607,6 +1713,7 @@ impl eframe::App for App {
         if self.window_changed.is_some() {
             self.save_preferences();
         }
+        language::stop_all(self.clients.drain().map(|(_, client)| client));
     }
 
     fn update(&mut self, ctx: &Context, _: &mut eframe::Frame) {
@@ -1808,6 +1915,100 @@ mod tests {
         assert_eq!(fs::read_to_string(root.join("mixed.txt"))?, "a\r\nb\nc\n");
         Ok(())
     }
+    #[cfg(unix)]
+    #[test]
+    fn a_crashed_server_drops_its_requests_and_restarts_a_few_times() -> io::Result<()> {
+        use std::os::unix::fs::PermissionsExt;
+        let temp = tempfile::tempdir()?;
+        let root = temp.path().join("project");
+        fs::create_dir_all(&root)?;
+        fs::write(root.join("main.rs"), "fn main() {}\n")?;
+        let server = temp.path().join("crashing.sh");
+        fs::write(&server, "#!/bin/sh\nexit 1\n")?;
+        fs::set_permissions(&server, fs::Permissions::from_mode(0o755))?;
+        let ctx = Context::default();
+        let mut editor = App::new(&ctx, None);
+        editor.recent_path = None;
+        editor.open_project(&root, &ctx);
+        editor.custom_lsp = true;
+        if let Some(workspace) = &mut editor.workspace {
+            workspace
+                .settings
+                .language_servers
+                .insert("rust".into(), vec![server.display().to_string()]);
+        }
+        editor.open_tab(Path::new("main.rs"));
+        let root = root.canonicalize()?;
+        let main = url::Url::from_file_path(root.join("main.rs")).expect("file url");
+        let notes = url::Url::from_file_path(root.join("notes.txt")).expect("file url");
+        let crash = |editor: &mut App| {
+            let deadline = std::time::Instant::now() + Duration::from_secs(3);
+            while editor.clients.contains_key("rust") && std::time::Instant::now() < deadline {
+                editor.poll_language_servers(&ctx);
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            assert!(
+                !editor.clients.contains_key("rust"),
+                "the server did not stop"
+            );
+        };
+
+        editor.request(Operation::Hover, &ctx, false);
+        assert!(editor.clients.contains_key("rust"));
+        assert!(editor.queued.is_some());
+        editor
+            .diagnostics
+            .insert(main.clone(), vec![json!({"message": "old"})]);
+        editor
+            .diagnostics
+            .insert(notes.clone(), vec![json!({"message": "kept"})]);
+        for (id, server) in [(90, "rust"), (91, "go")] {
+            editor.requests.push(Request {
+                id,
+                server: server.into(),
+                operation: Operation::Definition,
+                path: PathBuf::from("main.rs"),
+                changes: 0,
+                cursor: 0,
+            });
+        }
+        crash(&mut editor);
+        assert!(editor.queued.is_none());
+        assert_eq!(
+            editor.requests.iter().map(|r| r.id).collect::<Vec<_>>(),
+            [91]
+        );
+        assert!(!editor.diagnostics.contains_key(&main));
+        assert!(editor.diagnostics.contains_key(&notes));
+        assert!(editor.status.contains("(1 z 3)"), "{}", editor.status);
+        assert!(
+            editor.status.contains(".neruvik/logs/lsp-crashing.log"),
+            "{}",
+            editor.status
+        );
+
+        for _ in 0..MAX_RESTARTS {
+            editor.request(Operation::Hover, &ctx, true);
+            assert!(
+                editor.clients.contains_key("rust"),
+                "a quiet request restarts it"
+            );
+            crash(&mut editor);
+        }
+        assert!(editor.failed_servers.contains("rust"));
+        assert!(editor.status.contains("nie wróci sam"), "{}", editor.status);
+        editor.request(Operation::Hover, &ctx, true);
+        assert!(!editor.clients.contains_key("rust"));
+
+        editor.request(Operation::Hover, &ctx, false);
+        assert!(
+            editor.clients.contains_key("rust"),
+            "an explicit request still starts it"
+        );
+        assert!(!editor.server_crashes.contains_key("rust"));
+        Ok(())
+    }
+
     #[test]
     #[ignore = "requires Intelephense on PATH"]
     fn php_method_usages_reach_the_editor_and_navigate_to_the_call() -> io::Result<()> {

@@ -2,10 +2,13 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use std::{
     collections::HashMap,
-    io::{self, BufRead, BufReader, Write},
-    path::Path,
+    fs,
+    io::{self, BufRead, BufReader, Read, Write},
+    path::{Path, PathBuf},
     process::{Child, Stdio},
-    sync::mpsc::{self, Receiver},
+    sync::mpsc::{self, Receiver, RecvTimeoutError},
+    thread,
+    time::{Duration, Instant},
 };
 use url::Url;
 
@@ -103,8 +106,24 @@ fn uri(path: &Path) -> io::Result<Url> {
     Url::from_file_path(path).map_err(|()| io::Error::other("Nieprawidłowa ścieżka LSP"))
 }
 
+/// How long a server gets to answer `shutdown`, and then to exit after `exit`.
+const STOP_WAIT: Duration = Duration::from_millis(500);
+/// A log grows to this size, then moves to `.1` and starts again.
+const LOG_LIMIT: u64 = 1024 * 1024;
+
+/// Where a server's stderr goes: `.neruvik/logs/lsp-<program>.log` in the project.
+pub fn log_path(root: &Path, program: &str) -> PathBuf {
+    let program = Path::new(program)
+        .file_stem()
+        .map_or_else(|| "lsp".into(), |stem| stem.to_string_lossy());
+    root.join(neruvik::DATA_DIR)
+        .join("logs")
+        .join(format!("lsp-{program}.log"))
+}
+
 pub struct Client {
-    child: Child,
+    /// `None` only while the client is being stopped.
+    child: Option<Child>,
     input: mpsc::SyncSender<String>,
     pub messages: Receiver<Value>,
     pub ready: bool,
@@ -120,13 +139,24 @@ impl Client {
         let (program, args) = command
             .split_first()
             .ok_or_else(|| io::Error::other("Brak polecenia LSP"))?;
-        let mut child = crate::workspace::tool(program)
+        let mut command = crate::workspace::tool(program);
+        command
             .args(args)
             .current_dir(root)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .spawn()?;
+            .stderr(Stdio::piped());
+        // Its own group, so stopping it also ends the helper processes it started.
+        #[cfg(unix)]
+        {
+            use std::os::unix::process::CommandExt;
+            command.process_group(0);
+        }
+        let mut child = command.spawn()?;
+        if let Some(stderr) = child.stderr.take() {
+            let log = log_path(root, program);
+            thread::spawn(move || keep_log(stderr, &log));
+        }
         let mut stdin = child
             .stdin
             .take()
@@ -159,7 +189,7 @@ impl Client {
             }
         });
         let mut client = Self {
-            child,
+            child: Some(child),
             input,
             messages,
             ready: false,
@@ -220,10 +250,127 @@ impl Client {
     }
 }
 
+impl Client {
+    /// What stopping needs, taken out of the client so it can run on another thread.
+    fn take_stop(&mut self) -> Option<Stop> {
+        let child = self.child.take()?;
+        let (_, empty) = mpsc::channel();
+        Some(Stop {
+            child,
+            input: self.input.clone(),
+            messages: std::mem::replace(&mut self.messages, empty),
+        })
+    }
+}
+
+/// Stop servers the way LSP expects, all at once, and return when they are gone: for
+/// closing the window, when no thread may be left behind.
+pub fn stop_all(clients: impl IntoIterator<Item = Client>) {
+    let stops: Vec<Stop> = clients
+        .into_iter()
+        .filter_map(|mut client| client.take_stop())
+        .collect();
+    let threads: Vec<_> = stops
+        .into_iter()
+        .map(|stop| thread::spawn(move || stop.run()))
+        .collect();
+    for thread in threads {
+        let _ = thread.join();
+    }
+}
+
 impl Drop for Client {
+    /// Stop the server in the background, so closing a project does not wait for it.
     fn drop(&mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
+        if let Some(stop) = self.take_stop() {
+            thread::spawn(move || stop.run());
+        }
+    }
+}
+
+struct Stop {
+    child: Child,
+    input: mpsc::SyncSender<String>,
+    messages: Receiver<Value>,
+}
+
+impl Stop {
+    /// `shutdown`, then `exit`, each with [`STOP_WAIT`]; whatever is left of the server's
+    /// process group after that is ended.
+    fn run(mut self) {
+        let id = "neruvik-shutdown";
+        let shutdown = json!({"jsonrpc":"2.0","id":id,"method":"shutdown"});
+        if self.input.try_send(shutdown.to_string()).is_ok() {
+            let deadline = Instant::now() + STOP_WAIT;
+            loop {
+                let left = deadline.saturating_duration_since(Instant::now());
+                match self.messages.recv_timeout(left) {
+                    Ok(message) if message["id"] == id => break,
+                    Ok(_) => {}
+                    Err(RecvTimeoutError::Timeout | RecvTimeoutError::Disconnected) => break,
+                }
+            }
+            let exit = json!({"jsonrpc":"2.0","method":"exit"});
+            let _ = self.input.try_send(exit.to_string());
+        }
+        let deadline = Instant::now() + STOP_WAIT;
+        while matches!(self.child.try_wait(), Ok(None)) && Instant::now() < deadline {
+            thread::sleep(Duration::from_millis(20));
+        }
+        end_group(&mut self.child);
+    }
+}
+
+/// End the server and every process in its group, then reap it.
+fn end_group(child: &mut Child) {
+    #[cfg(unix)]
+    if let Ok(group) = libc::pid_t::try_from(child.id()) {
+        // SAFETY: killpg takes plain integers and touches no memory of this process.
+        if unsafe { libc::killpg(group, libc::SIGTERM) } == 0 {
+            thread::sleep(Duration::from_millis(100));
+            // SAFETY: as above.
+            unsafe { libc::killpg(group, libc::SIGKILL) };
+        }
+    }
+    #[cfg(windows)]
+    if matches!(child.try_wait(), Ok(None)) {
+        let mut taskkill = std::process::Command::new("taskkill");
+        crate::workspace::hide_console(&mut taskkill);
+        let _ = taskkill
+            .args(["/F", "/T", "/PID", &child.id().to_string()])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
+    }
+    let _ = child.kill();
+    let _ = child.wait();
+}
+
+/// Copy a server's stderr to its log, moving a full log to `.1` so the newest output
+/// stays. A log that cannot be written is skipped; stderr is still drained.
+fn keep_log(mut stderr: impl Read, path: &Path) {
+    let open = |path: &Path| -> Option<fs::File> {
+        fs::create_dir_all(path.parent()?).ok()?;
+        fs::File::create(path).ok()
+    };
+    let mut file = open(path);
+    let mut written = 0;
+    let mut buffer = [0; 8192];
+    while let Ok(count) = stderr.read(&mut buffer) {
+        if count == 0 {
+            break;
+        }
+        if written >= LOG_LIMIT {
+            let _ = fs::rename(path, path.with_extension("log.1"));
+            file = open(path);
+            written = 0;
+        }
+        if let Some(log) = &mut file {
+            if log.write_all(&buffer[..count]).is_err() {
+                file = None;
+            }
+        }
+        written += count as u64;
     }
 }
 
@@ -280,6 +427,130 @@ mod tests {
         let mut messages = &b"Content-Length: 2\r\n\r\n{}content-length: 4\r\n\r\nnull"[..];
         assert_eq!(read_message(&mut messages).unwrap(), json!({}));
         assert_eq!(read_message(&mut messages).unwrap(), Value::Null);
+    }
+
+    /// A server in `sh` that starts a helper process, logs to stderr and writes the
+    /// methods it receives to `received`. With `polite`, it answers `shutdown` and
+    /// leaves on `exit`, but its helper stays; otherwise it ignores everything.
+    #[cfg(unix)]
+    fn fake_server(dir: &Path, polite: bool) -> io::Result<Vec<String>> {
+        use std::os::unix::fs::PermissionsExt;
+        let protocol = r#"
+while IFS= read -r line; do
+  line=$(printf %s "$line" | tr -d '\r')
+  case "$line" in
+    Content-Length:*) length=$(printf %s "$line" | tr -dc 0-9) ;;
+    "")
+      body=$(dd bs=1 count="$length" 2>/dev/null)
+      method=$(printf %s "$body" | sed -n 's/.*"method":"\([^"]*\)".*/\1/p')
+      echo "$method" >> "$2"
+      case "$method" in
+        shutdown)
+          reply='{"jsonrpc":"2.0","id":"neruvik-shutdown","result":null}'
+          printf 'Content-Length: %d\r\n\r\n%s' "${#reply}" "$reply" ;;
+        exit) exit 0 ;;
+      esac ;;
+  esac
+done
+"#;
+        let script = format!(
+            "#!/bin/sh\nsleep 1000 &\necho $! > \"$1\"\necho started >&2\n{}\n",
+            if polite { protocol } else { "cat > /dev/null" }
+        );
+        let path = dir.join("server.sh");
+        fs::write(&path, script)?;
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o755))?;
+        Ok(vec![
+            path.display().to_string(),
+            dir.join("helper.pid").display().to_string(),
+            dir.join("received").display().to_string(),
+        ])
+    }
+
+    #[cfg(unix)]
+    fn wait_for(what: impl Fn() -> bool) -> bool {
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while Instant::now() < deadline {
+            if what() {
+                return true;
+            }
+            thread::sleep(Duration::from_millis(20));
+        }
+        false
+    }
+
+    #[cfg(unix)]
+    fn helper_alive(dir: &Path) -> bool {
+        let pid = fs::read_to_string(dir.join("helper.pid"))
+            .ok()
+            .and_then(|pid| pid.trim().parse::<libc::pid_t>().ok())
+            .expect("the helper's pid");
+        // SAFETY: signal 0 only checks that the process exists.
+        unsafe { libc::kill(pid, 0) == 0 }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn stopping_asks_the_server_to_shut_down_and_ends_its_helpers() -> io::Result<()> {
+        let temp = tempfile::tempdir()?;
+        let root = temp.path();
+        let command = fake_server(root, true)?;
+        let client = Client::start(root, &command, egui::Context::default())?;
+        assert!(wait_for(
+            || root.join("helper.pid").exists() && helper_alive(root)
+        ));
+
+        stop_all([client]);
+        let received = fs::read_to_string(root.join("received"))?;
+        assert_eq!(
+            received.lines().collect::<Vec<_>>(),
+            ["initialize", "shutdown", "exit"]
+        );
+        assert!(
+            wait_for(|| !helper_alive(root)),
+            "the helper outlived its server"
+        );
+        let log = fs::read_to_string(log_path(root, &command[0]))?;
+        assert_eq!(log, "started\n");
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_server_that_ignores_shutdown_is_ended_with_its_helpers() -> io::Result<()> {
+        let temp = tempfile::tempdir()?;
+        let root = temp.path();
+        let command = fake_server(root, false)?;
+        let client = Client::start(root, &command, egui::Context::default())?;
+        assert!(wait_for(
+            || root.join("helper.pid").exists() && helper_alive(root)
+        ));
+
+        let started = Instant::now();
+        stop_all([client]);
+        assert!(
+            started.elapsed() < Duration::from_secs(2),
+            "{:?}",
+            started.elapsed()
+        );
+        assert!(
+            wait_for(|| !helper_alive(root)),
+            "the helper outlived its server"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn a_full_log_moves_aside_and_keeps_the_newest_output() -> io::Result<()> {
+        let temp = tempfile::tempdir()?;
+        let path = temp.path().join("logs/lsp-x.log");
+        let old = vec![b'a'; usize::try_from(LOG_LIMIT).unwrap_or(usize::MAX)];
+        let mut stderr = old.clone();
+        stderr.extend_from_slice(b"newest\n");
+        keep_log(&stderr[..], &path);
+        assert_eq!(fs::read_to_string(&path)?, "newest\n");
+        assert_eq!(fs::read(path.with_extension("log.1"))?, old);
+        Ok(())
     }
 }
 
