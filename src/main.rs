@@ -1,5 +1,10 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
+#[macro_use]
+extern crate rust_i18n;
+
+i18n!("locales", fallback = "en");
+
 mod agent;
 mod carets;
 mod chrome;
@@ -22,6 +27,7 @@ mod guard;
 mod history;
 mod http;
 mod hunks;
+mod i18n;
 mod images;
 mod inline_agent;
 mod language;
@@ -1714,6 +1720,7 @@ impl eframe::App for App {
 fn main() -> eframe::Result {
     let initial = std::env::args_os().nth(1).map(PathBuf::from);
     let saved = preferences::Preferences::load(preferences::path().as_deref());
+    i18n::apply(saved.language);
     eframe::run_native(
         "Neruvik",
         eframe::NativeOptions {

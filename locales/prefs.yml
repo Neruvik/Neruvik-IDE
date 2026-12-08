@@ -1,0 +1,10 @@
+_version: 2
+prefs.language:
+  en: "LANGUAGE"
+  pl: "JĘZYK"
+prefs.language.system:
+  en: "System"
+  pl: "Systemowy"
+prefs.language.hint:
+  en: "System follows the language of your operating system."
+  pl: "Systemowy podąża za językiem systemu operacyjnego."

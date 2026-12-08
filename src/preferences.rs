@@ -18,6 +18,7 @@ pub struct Preferences {
     /// Ask the language server to format a file before it is saved.
     pub format_on_save: bool,
     pub window: Option<Window>,
+    pub language: crate::i18n::Language,
 }
 
 pub const DEFAULT_WINDOW: [f32; 2] = [1600.0, 960.0];
@@ -41,6 +42,7 @@ impl Default for Preferences {
             minimap: true,
             format_on_save: true,
             window: None,
+            language: crate::i18n::Language::System,
         }
     }
 }
@@ -288,6 +290,10 @@ impl App {
         if self.preferences.theme != before.theme {
             theme::apply(ctx, &self.preferences.theme);
         }
+        if self.preferences.language != before.language {
+            crate::i18n::apply(self.preferences.language);
+            ctx.request_repaint();
+        }
         if self.preferences != before {
             for tab in &mut self.tabs {
                 tab.highlight = None;
@@ -309,6 +315,20 @@ impl App {
     }
 
     fn appearance_page(&mut self, ui: &mut Ui) {
+        caption(ui, &t!("prefs.language"));
+        egui::ComboBox::from_id_salt("language")
+            .selected_text(self.preferences.language.label())
+            .show_ui(ui, |ui| {
+                for language in crate::i18n::Language::ALL {
+                    ui.selectable_value(&mut self.preferences.language, language, language.label());
+                }
+            });
+        ui.label(
+            RichText::new(t!("prefs.language.hint"))
+                .small()
+                .color(pal().muted),
+        );
+        ui.add_space(16.0);
         caption(ui, "MOTYW");
         for palette in &theme::PALETTES {
             let selected = self.preferences.theme == palette.id;

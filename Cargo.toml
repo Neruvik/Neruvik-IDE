@@ -23,6 +23,8 @@ portable-pty = "0.9"
 vt100 = "0.16"
 arboard = { version = "3", default-features = false, features = ["image-data"] }
 base64 = "0.22"
+rust-i18n = "4"
+sys-locale = "0.3"
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging", "Win32_UI_Input_KeyboardAndMouse"] }
