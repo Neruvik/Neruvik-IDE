@@ -500,6 +500,7 @@ impl App {
                 .map_or(0, |index| self.tabs[index].text.matches('\n').count() + 1);
             let mut go = None;
             egui::Window::new("Przejdź do wiersza")
+                .id(egui::Id::new("goto_line"))
                 .anchor(egui::Align2::CENTER_TOP, [0.0, 98.0])
                 .collapsible(false)
                 .resizable(false)
@@ -545,6 +546,7 @@ impl App {
         if self.rename.open {
             let mut send = false;
             egui::Window::new("Zmień nazwę symbolu")
+                .id(egui::Id::new("rename_symbol"))
                 .anchor(egui::Align2::CENTER_TOP, [0.0, 98.0])
                 .collapsible(false)
                 .resizable(false)

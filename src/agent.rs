@@ -595,8 +595,8 @@ pub fn conversation(turns: &[AgentTurn], session: u32, engine: &str) -> String {
                 )
                 && turn
                     .result
-                    .as_deref()
-                    .is_some_and(|status| status.ends_with(": 0"))
+                    .as_ref()
+                    .is_some_and(crate::workspace::JobResult::success)
         })
         .collect();
     let past = &past[past.len().saturating_sub(HISTORY_TURNS)..];
@@ -830,8 +830,8 @@ impl App {
         };
         let success = turn
             .result
-            .as_deref()
-            .is_some_and(|status| status.ends_with(": 0"));
+            .as_ref()
+            .is_some_and(crate::workspace::JobResult::success);
         let purpose = turn.purpose.clone();
         let answer = turn.answer.clone();
         match purpose {
@@ -849,7 +849,7 @@ impl App {
                     Some(Ok(proposal)) => self.show_proposal(proposal),
                     Some(Err(error)) => {
                         if let Some(turn) = self.agent_turns.last_mut() {
-                            turn.result = Some(error);
+                            turn.result = Some(crate::workspace::JobResult::Failed(error));
                         }
                     }
                     None => {}
@@ -1229,8 +1229,8 @@ impl App {
         }
     }
 
-    pub(super) fn run_finished(&mut self, result: &str, ctx: &Context) {
-        let success = result.ends_with(": 0");
+    pub(super) fn run_finished(&mut self, result: &crate::workspace::JobResult, ctx: &Context) {
+        let success = result.success();
         let Some(fix) = self.fix.as_ref().filter(|fix| fix.running) else {
             let current = self
                 .workspace
@@ -1311,7 +1311,9 @@ impl App {
                 .last_mut()
                 .filter(|turn| turn.result.is_none())
             {
-                turn.result = Some("Przerwano.".into());
+                turn.result = Some(crate::workspace::JobResult::Failed(
+                    t!("job.stopped_sentence").into_owned(),
+                ));
             }
             self.execution.stop();
         }
@@ -1505,15 +1507,15 @@ potem najważniejsze szczegóły i ewentualne pułapki. Możesz zajrzeć do inny
                     if !turn.answer.trim().is_empty() {
                         ui.add(egui::Label::new(turn.answer.trim()).selectable(true).wrap());
                     }
-                    match turn.result.as_deref() {
+                    match turn.result.as_ref() {
                         None => {
                             ui.horizontal(|ui| {
                                 ui.spinner();
                                 ui.label(RichText::new(turn.engine).color(pal().muted));
                             });
                         }
-                        Some(status) if !status.ends_with(": 0") => {
-                            ui.label(RichText::new(status).color(pal().amber));
+                        Some(status) if !status.success() => {
+                            ui.label(RichText::new(status.to_string()).color(pal().amber));
                         }
                         Some(_) => {}
                     }
@@ -1647,14 +1649,11 @@ mod tests {
             asks: Vec::new(),
             answered: false,
             answer: answer.into(),
-            result: Some(
-                if ok {
-                    "Zakończono: 0"
-                } else {
-                    "Zakończono: 1"
-                }
-                .into(),
-            ),
+            result: Some(if ok {
+                crate::workspace::JobResult::Exited(std::process::ExitStatus::default())
+            } else {
+                crate::workspace::JobResult::Failed("Zakończono: 1".into())
+            }),
         }
     }
 

@@ -375,6 +375,7 @@ impl App {
         };
         let mut answer = None;
         egui::Window::new("Agent prosi o zgodę")
+            .id(egui::Id::new("agent_permission"))
             .collapsible(false)
             .resizable(false)
             .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])

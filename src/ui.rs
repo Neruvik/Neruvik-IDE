@@ -52,6 +52,7 @@ impl App {
         if self.palette.open {
             let mut visible = true;
             egui::Window::new("Szukaj wszędzie")
+                .id(egui::Id::new("search_everywhere"))
                 .open(&mut visible)
                 .anchor(egui::Align2::CENTER_TOP, [0.0, 98.0])
                 .default_width(550.0)
@@ -74,6 +75,7 @@ impl App {
         if self.scratch.open {
             let mut visible = true;
             egui::Window::new("Nowy scratch")
+                .id(egui::Id::new("new_scratch"))
                 .open(&mut visible)
                 .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
                 .collapsible(false)
@@ -116,6 +118,7 @@ impl App {
             "Niezapisane zmiany"
         };
         egui::Window::new(title)
+.id(egui::Id::new("closing_confirm"))
             .collapsible(false)
             .resizable(false)
             .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])

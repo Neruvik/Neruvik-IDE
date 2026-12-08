@@ -15,6 +15,22 @@ pub enum Tool {
 }
 
 impl Tool {
+    /// Identifier for egui state that does not depend on the displayed title.
+    pub fn id(self) -> &'static str {
+        match self {
+            Self::Settings => "settings",
+            Self::Runs => "runs",
+            Self::Review => "review",
+            Self::Trace => "trace",
+            Self::Proposal => "proposal",
+            Self::Commit => "commit",
+            Self::Diff => "diff",
+            Self::Hunks => "hunks",
+            Self::Conflicts => "conflicts",
+            Self::Elasticsearch => "elasticsearch",
+        }
+    }
+
     pub fn title(self) -> &'static str {
         match self {
             Self::Settings => "Ustawienia",
@@ -96,7 +112,7 @@ impl App {
         let margin = 16.0;
         Some(
             egui::Window::new(tool.title())
-                .id(egui::Id::new(("tool", tool.title())))
+                .id(egui::Id::new(("tool", tool.id())))
                 .title_bar(false)
                 .fixed_pos(rect.min)
                 .fixed_size(

@@ -449,7 +449,9 @@ impl App {
         self.permission = None;
         self.queue_paused = !self.agent_queue.is_empty();
         if let Some(turn) = self.agent_turns.last_mut() {
-            turn.result = Some("Przerwano.".into());
+            turn.result = Some(crate::workspace::JobResult::Failed(
+                t!("job.stopped_sentence").into_owned(),
+            ));
         }
         self.review_work(ctx, false);
     }
@@ -637,11 +639,11 @@ fn activity(ui: &mut Ui, turns: &[AgentTurn], today: &usage::Usage) {
                 .size(11.5)
                 .color(pal().muted),
         );
-        let outcome = turn.result.as_deref().map_or("W trakcie", |status| {
-            if status.ends_with(": 0") {
-                "Zakończono"
+        let outcome = turn.result.as_ref().map_or("W trakcie".into(), |status| {
+            if status.success() {
+                "Zakończono".into()
             } else {
-                status
+                status.to_string()
             }
         });
         ui.label(RichText::new(outcome).color(pal().muted));
@@ -714,12 +716,8 @@ fn chat_turn(ui: &mut Ui, turn: &AgentTurn) {
                 usage.input, usage.output
             ));
     }
-    if let Some(status) = turn
-        .result
-        .as_deref()
-        .filter(|status| !status.ends_with(": 0"))
-    {
-        ui.label(RichText::new(status).color(pal().amber));
+    if let Some(status) = turn.result.as_ref().filter(|status| !status.success()) {
+        ui.label(RichText::new(status.to_string()).color(pal().amber));
         if turn.answer.contains("Not logged in") {
             let help = if turn.engine == "Codex" {
                 "Codex nie jest zalogowany. Otwórz terminal, uruchom „codex login”, potem wyślij pytanie jeszcze raz.".to_owned()

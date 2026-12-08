@@ -339,9 +339,11 @@ impl App {
                             if panel.status.starts_with("HTTP 4")
                                 || panel.status.starts_with("HTTP 5")
                             {
-                                egui::CollapsingHeader::new("Szczegóły błędu").show(ui, |ui| {
-                                    ui.add(egui::Label::new(&panel.response).selectable(true));
-                                });
+                                egui::CollapsingHeader::new("Szczegóły błędu")
+                                    .id_salt("es_error_details")
+                                    .show(ui, |ui| {
+                                        ui.add(egui::Label::new(&panel.response).selectable(true));
+                                    });
                             }
                         }
                         match panel.page {
@@ -521,7 +523,9 @@ impl App {
         });
         shards_view(ui, &panel.data, &mut panel.shard_filter);
         if !panel.data.is_null() {
-            egui::CollapsingHeader::new("Odpowiedź JSON").show(ui, |ui| show_data(ui, &panel.data));
+            egui::CollapsingHeader::new("Odpowiedź JSON")
+                .id_salt("es_json_response")
+                .show(ui, |ui| show_data(ui, &panel.data));
         }
         if let Some(view) = action {
             self.load_overview(ctx, view);
@@ -575,6 +579,7 @@ impl App {
                     }
                     if !panel.index_detail.is_null() {
                         egui::CollapsingHeader::new("Odpowiedź indeksu")
+                            .id_salt("es_index_response")
                             .default_open(true)
                             .show(ui, |ui| show_data(ui, &panel.index_detail));
                     }
@@ -1369,20 +1374,22 @@ impl Panel {
             .filter_map(|hit| hit["_source"].as_object())
             .flat_map(|source| source.keys())
             .collect();
-        egui::CollapsingHeader::new("Kolumny wyników").show(ui, |ui| {
-            ui.horizontal_wrapped(|ui| {
-                for field in fields {
-                    let mut checked = self.columns.contains(field);
-                    if ui.checkbox(&mut checked, field).changed() {
-                        if checked {
-                            self.columns.push(field.clone());
-                        } else {
-                            self.columns.retain(|name| name != field);
+        egui::CollapsingHeader::new("Kolumny wyników")
+            .id_salt("es_result_columns")
+            .show(ui, |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    for field in fields {
+                        let mut checked = self.columns.contains(field);
+                        if ui.checkbox(&mut checked, field).changed() {
+                            if checked {
+                                self.columns.push(field.clone());
+                            } else {
+                                self.columns.retain(|name| name != field);
+                            }
                         }
                     }
-                }
+                });
             });
-        });
     }
 
     fn hit_list(&mut self, ui: &mut Ui, hits: &[Value]) {

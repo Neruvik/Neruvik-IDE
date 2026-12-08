@@ -305,6 +305,7 @@ impl App {
         let mut restore = None;
         let mut remove = None;
         egui::Window::new("Półki")
+.id(egui::Id::new("shelves"))
             .open(&mut open)
             .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
             .fixed_size([560.0, 340.0])

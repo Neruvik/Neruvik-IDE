@@ -532,7 +532,7 @@ impl App {
                         missing = true;
                     }
                 }
-                if missing && !status.ends_with(": 0") {
+                if missing && !status.success() {
                     // A build error, not a test: the person sees what the runner said.
                     self.tests.error = Some(format!(
                         "{} nie uruchomił testów ({status}):\n{}",

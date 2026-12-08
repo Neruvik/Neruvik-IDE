@@ -669,7 +669,7 @@ mod tests {
                 workspace::JobEvent::Done(status) => break status,
             }
         };
-        assert!(status.ends_with(": 0"), "{status}: {output}");
+        assert!(status.success(), "{status}: {output}");
         let prepared = output.find("prepared").expect("make output");
         let shown = output.find("local:mine:").expect("program output");
         assert!(prepared < shown, "{output}");
@@ -684,7 +684,7 @@ mod tests {
                 workspace::JobEvent::Done(status) => break status,
             }
         };
-        assert!(!status.ends_with(": 0"), "{status}");
+        assert!(!status.success(), "{status}");
         assert!(!output.contains("local:mine:"), "{output}");
     }
 }

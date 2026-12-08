@@ -508,6 +508,7 @@ impl App {
         let mut visible = true;
         let mut chosen = None;
         egui::Window::new("Wyszukiwanie w projekcie")
+            .id(egui::Id::new("project_search"))
             .open(&mut visible)
             .anchor(egui::Align2::CENTER_TOP, [0.0, 98.0])
             .default_width(720.0)

@@ -359,7 +359,7 @@ fn poll_agent(task: &mut Task, root: &Path, dir: &Path, ctx: &Context, polled: &
         task.cost += run.cost;
         polled.usage = Some(run);
     }
-    if !result.ends_with(": 0") && !task.stopping {
+    if !result.success() && !task.stopping {
         task.error = Some(format!("Agent zakończył pracę z błędem ({result})."));
     }
     turn.result = Some(result);

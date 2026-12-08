@@ -76,7 +76,7 @@ use std::{
 };
 use syntect::{highlighting::ThemeSet, parsing::SyntaxSet, util::LinesWithEndings};
 use theme::pal;
-use workspace::{Job, JobEvent, Plugin, RunConfig, Session, Settings};
+use workspace::{Job, JobEvent, JobResult, Plugin, RunConfig, Session, Settings};
 
 const MAX_FILE: u64 = 512 * 1024;
 
@@ -1127,7 +1127,7 @@ impl App {
                         .command_history
                         .entries()
                         .last()
-                        .filter(|_| !result.ends_with(": 0"))
+                        .filter(|_| !result.success())
                         .cloned();
                 }
             }

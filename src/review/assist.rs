@@ -305,7 +305,7 @@ impl App {
             _ => &[],
         };
         match parse_answer(&answer, lines) {
-            Ok((summary, drafts, dropped)) if result.ends_with(": 0") => {
+            Ok((summary, drafts, dropped)) if result.success() => {
                 assist.summary = Some(if drafts.is_empty() {
                     format!("{summary}\n\nAgent nie ma uwag do konkretnych wierszy.")
                 } else {

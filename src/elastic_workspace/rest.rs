@@ -106,41 +106,47 @@ impl Console {
                     .unwrap_or_else(|| "Zapisano zapytanie".into());
             }
         });
-        egui::CollapsingHeader::new("Zapisane zapytania").show(ui, |ui| {
-            let paths = saved_queries(root);
-            if paths.is_empty() {
-                ui.label("Brak zapisanych zapytań.");
-            }
-            for path in paths {
-                let label = path.file_name().unwrap_or_default().to_string_lossy();
-                if ui.button(label).clicked() {
-                    match fs::read_to_string(&path) {
-                        Ok(query) => self.query = query,
-                        Err(error) => self.status = format!("Odczyt zapytania: {error}"),
-                    }
+        egui::CollapsingHeader::new("Zapisane zapytania")
+            .id_salt("es_saved_queries")
+            .show(ui, |ui| {
+                let paths = saved_queries(root);
+                if paths.is_empty() {
+                    ui.label("Brak zapisanych zapytań.");
                 }
-            }
-        });
-        egui::CollapsingHeader::new("Historia sesji").show(ui, |ui| {
-            if self.history.is_empty() {
-                ui.label("Brak wykonanych żądań.");
-            }
-            for query in &self.history {
-                let label = query.trim().lines().next().unwrap_or_default();
-                if ui.add(egui::Button::new(label).truncate()).clicked() {
-                    self.query.clone_from(query);
-                }
-            }
-        });
-        egui::CollapsingHeader::new("Przykłady").show(ui, |ui| {
-            ui.horizontal_wrapped(|ui| {
-                for (title, query) in EXAMPLES {
-                    if ui.button(title).clicked() {
-                        self.query = query.into();
+                for path in paths {
+                    let label = path.file_name().unwrap_or_default().to_string_lossy();
+                    if ui.button(label).clicked() {
+                        match fs::read_to_string(&path) {
+                            Ok(query) => self.query = query,
+                            Err(error) => self.status = format!("Odczyt zapytania: {error}"),
+                        }
                     }
                 }
             });
-        });
+        egui::CollapsingHeader::new("Historia sesji")
+            .id_salt("es_session_history")
+            .show(ui, |ui| {
+                if self.history.is_empty() {
+                    ui.label("Brak wykonanych żądań.");
+                }
+                for query in &self.history {
+                    let label = query.trim().lines().next().unwrap_or_default();
+                    if ui.add(egui::Button::new(label).truncate()).clicked() {
+                        self.query.clone_from(query);
+                    }
+                }
+            });
+        egui::CollapsingHeader::new("Przykłady")
+            .id_salt("es_examples")
+            .show(ui, |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    for (title, query) in EXAMPLES {
+                        if ui.button(title).clicked() {
+                            self.query = query.into();
+                        }
+                    }
+                });
+            });
     }
 
     pub(super) fn record(&mut self, query: String) {

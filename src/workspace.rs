@@ -414,7 +414,33 @@ pub fn converse(command: Command, first: String, ctx: &egui::Context) -> Job {
 
 pub enum JobEvent {
     Output(String),
-    Done(String),
+    Done(JobResult),
+}
+
+/// How a background job ended.
+#[derive(Debug, Clone, PartialEq)]
+pub enum JobResult {
+    Exited(std::process::ExitStatus),
+    Stopped,
+    NoResult,
+    Failed(String),
+}
+
+impl JobResult {
+    pub fn success(&self) -> bool {
+        matches!(self, Self::Exited(status) if status.success())
+    }
+}
+
+impl std::fmt::Display for JobResult {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Exited(status) => write!(f, "{status}"),
+            Self::Stopped => f.write_str(&t!("job.stopped")),
+            Self::NoResult => f.write_str(&t!("job.no_result")),
+            Self::Failed(error) => f.write_str(error),
+        }
+    }
 }
 
 pub struct Job {
@@ -465,14 +491,14 @@ fn start_steps(
     let (cancel, stopped) = mpsc::channel();
     let ctx = ctx.clone();
     std::thread::spawn(move || {
-        let mut status = String::new();
+        let mut status = JobResult::NoResult;
         for (label, command) in steps {
             if let Some(label) = label {
                 let _ = tx.send(JobEvent::Output(format!("› {label}\n")));
             }
             let finished = execute(command, input.clone(), more.take(), &tx, &stopped, &ctx);
-            let succeeded = matches!(&finished, Ok((_, true)));
-            status = finished.map_or_else(|e| e.to_string(), |(status, _)| status);
+            status = finished.unwrap_or_else(|e| JobResult::Failed(e.to_string()));
+            let succeeded = status.success();
             if !succeeded {
                 break;
             }
@@ -494,7 +520,7 @@ fn execute(
     tx: &mpsc::SyncSender<JobEvent>,
     stopped: &Receiver<()>,
     ctx: &egui::Context,
-) -> io::Result<(String, bool)> {
+) -> io::Result<JobResult> {
     #[cfg(unix)]
     {
         use std::os::unix::process::CommandExt;
@@ -567,7 +593,7 @@ fn execute(
             .is_ok()
         {
             stop_process_tree(&mut child);
-            return Ok(("Przerwano".into(), false));
+            return Ok(JobResult::Stopped);
         }
         if let Some(status) = child.try_wait()? {
             break status;
@@ -586,7 +612,7 @@ fn execute(
             ));
         }
     }
-    Ok((status.to_string(), status.success()))
+    Ok(JobResult::Exited(status))
 }
 
 pub fn list(project: &Project) -> io::Result<Vec<PathBuf>> {
@@ -738,7 +764,7 @@ mod tests {
                 {
                     JobEvent::Output(text) => output.push_str(&text),
                     JobEvent::Done(status) => {
-                        assert!(status.ends_with(": 0"), "{name}: {status} {output}");
+                        assert!(status.success(), "{name}: {status} {output}");
                         break;
                     }
                 }

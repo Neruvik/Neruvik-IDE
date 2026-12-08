@@ -203,7 +203,7 @@ impl App {
         }
         let answer = std::mem::take(&mut turn.answer);
         self.inline.turn = None;
-        if result.ends_with(": 0") && !answer.trim().is_empty() {
+        if result.success() && !answer.trim().is_empty() {
             self.inline.result = Some(fit(&self.inline.original, &code(&answer)));
         } else {
             self.inline.error = Some(if answer.trim().is_empty() {
