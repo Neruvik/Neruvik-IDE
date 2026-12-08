@@ -6,8 +6,11 @@ use std::{
     io::{self, BufRead, BufReader, Read, Write},
     path::{Path, PathBuf},
     process::{Child, Stdio},
-    sync::mpsc::{self, Receiver, RecvTimeoutError},
-    thread,
+    sync::{
+        mpsc::{self, Receiver, RecvTimeoutError, TryRecvError},
+        Mutex, PoisonError,
+    },
+    thread::{self, JoinHandle},
     time::{Duration, Instant},
 };
 use url::Url;
@@ -123,7 +126,7 @@ pub fn log_path(root: &Path, program: &str) -> PathBuf {
 
 pub struct Client {
     /// `None` only while the client is being stopped.
-    child: Option<Child>,
+    process: Option<Process>,
     input: mpsc::SyncSender<String>,
     pub messages: Receiver<Value>,
     pub ready: bool,
@@ -153,6 +156,8 @@ impl Client {
             command.process_group(0);
         }
         let mut child = command.spawn()?;
+        #[cfg(windows)]
+        let job = windows::Job::with(&child);
         if let Some(stderr) = child.stderr.take() {
             let log = log_path(root, program);
             thread::spawn(move || keep_log(stderr, &log));
@@ -167,6 +172,7 @@ impl Client {
                 .take()
                 .ok_or_else(|| io::Error::other("Brak stdout LSP"))?,
         );
+        let ctx_for_exit = ctx.clone();
         let (tx, messages) = mpsc::channel();
         std::thread::spawn(move || {
             while let Ok(message) = read_message(&mut reader) {
@@ -188,8 +194,14 @@ impl Client {
                 }
             }
         });
+        let process = Process {
+            id: child.id(),
+            exited: watch(child, ctx_for_exit),
+            #[cfg(windows)]
+            job,
+        };
         let mut client = Self {
-            child: Some(child),
+            process: Some(process),
             input,
             messages,
             ready: false,
@@ -251,29 +263,41 @@ impl Client {
 }
 
 impl Client {
+    /// Whether the server's process ended. Its output may stay open after that, held
+    /// by a helper process it started, so this does not wait for the end of it.
+    pub fn exited(&self) -> bool {
+        self.process
+            .as_ref()
+            .is_none_or(|process| process.exited.try_recv() != Err(TryRecvError::Empty))
+    }
+
     /// What stopping needs, taken out of the client so it can run on another thread.
     fn take_stop(&mut self) -> Option<Stop> {
-        let child = self.child.take()?;
+        let process = self.process.take()?;
         let (_, empty) = mpsc::channel();
         Some(Stop {
-            child,
+            process,
             input: self.input.clone(),
             messages: std::mem::replace(&mut self.messages, empty),
         })
     }
 }
 
-/// Stop servers the way LSP expects, all at once, and return when they are gone: for
-/// closing the window, when no thread may be left behind.
+/// Servers being stopped in the background, which closing the window waits for.
+static STOPPING: Mutex<Vec<JoinHandle<()>>> = Mutex::new(Vec::new());
+
+/// Stop servers the way LSP expects, all at once, and return when they and the ones
+/// still stopping in the background are gone: for closing the window, when no thread
+/// may be left behind.
 pub fn stop_all(clients: impl IntoIterator<Item = Client>) {
-    let stops: Vec<Stop> = clients
+    let mut threads: Vec<_> = clients
         .into_iter()
         .filter_map(|mut client| client.take_stop())
-        .collect();
-    let threads: Vec<_> = stops
-        .into_iter()
         .map(|stop| thread::spawn(move || stop.run()))
         .collect();
+    threads.extend(std::mem::take(
+        &mut *STOPPING.lock().unwrap_or_else(PoisonError::into_inner),
+    ));
     for thread in threads {
         let _ = thread.join();
     }
@@ -283,21 +307,45 @@ impl Drop for Client {
     /// Stop the server in the background, so closing a project does not wait for it.
     fn drop(&mut self) {
         if let Some(stop) = self.take_stop() {
-            thread::spawn(move || stop.run());
+            let thread = thread::spawn(move || stop.run());
+            let mut stopping = STOPPING.lock().unwrap_or_else(PoisonError::into_inner);
+            stopping.retain(|thread| !thread.is_finished());
+            stopping.push(thread);
         }
     }
 }
 
+/// A server's process, reaped by its own thread as soon as it ends.
+struct Process {
+    id: u32,
+    /// Disconnected once the process ended.
+    exited: Receiver<()>,
+    /// Holds every process the server starts, also when the server itself has ended.
+    #[cfg(windows)]
+    job: Option<windows::Job>,
+}
+
+/// Wait for `child` on its own thread, and wake the UI when it ends.
+fn watch(mut child: Child, ctx: egui::Context) -> Receiver<()> {
+    let (ended, exited) = mpsc::channel::<()>();
+    thread::spawn(move || {
+        let _ = child.wait();
+        drop(ended);
+        ctx.request_repaint();
+    });
+    exited
+}
+
 struct Stop {
-    child: Child,
+    process: Process,
     input: mpsc::SyncSender<String>,
     messages: Receiver<Value>,
 }
 
 impl Stop {
-    /// `shutdown`, then `exit`, each with [`STOP_WAIT`]; whatever is left of the server's
-    /// process group after that is ended.
-    fn run(mut self) {
+    /// `shutdown`, then `exit`, each with [`STOP_WAIT`]; whatever is left of the
+    /// server's processes after that is ended.
+    fn run(self) {
         let id = "neruvik-shutdown";
         let shutdown = json!({"jsonrpc":"2.0","id":id,"method":"shutdown"});
         if self.input.try_send(shutdown.to_string()).is_ok() {
@@ -313,18 +361,18 @@ impl Stop {
             let exit = json!({"jsonrpc":"2.0","method":"exit"});
             let _ = self.input.try_send(exit.to_string());
         }
-        let deadline = Instant::now() + STOP_WAIT;
-        while matches!(self.child.try_wait(), Ok(None)) && Instant::now() < deadline {
-            thread::sleep(Duration::from_millis(20));
-        }
-        end_group(&mut self.child);
+        let _ = self.process.exited.recv_timeout(STOP_WAIT);
+        end_all(&self.process);
     }
 }
 
-/// End the server and every process in its group, then reap it.
-fn end_group(child: &mut Child) {
+/// End the server and every process it started, whether the server is still running
+/// or not.
+fn end_all(process: &Process) {
+    // The group outlives its leader while any member runs, and its id is not reused
+    // until then.
     #[cfg(unix)]
-    if let Ok(group) = libc::pid_t::try_from(child.id()) {
+    if let Ok(group) = libc::pid_t::try_from(process.id) {
         // SAFETY: killpg takes plain integers and touches no memory of this process.
         if unsafe { libc::killpg(group, libc::SIGTERM) } == 0 {
             thread::sleep(Duration::from_millis(100));
@@ -333,17 +381,83 @@ fn end_group(child: &mut Child) {
         }
     }
     #[cfg(windows)]
-    if matches!(child.try_wait(), Ok(None)) {
-        let mut taskkill = std::process::Command::new("taskkill");
-        crate::workspace::hide_console(&mut taskkill);
-        let _ = taskkill
-            .args(["/F", "/T", "/PID", &child.id().to_string()])
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status();
+    {
+        match &process.job {
+            Some(job) => job.terminate(),
+            // Without a job, the tree can be found only while the server runs.
+            None => {
+                if process.exited.try_recv() == Err(TryRecvError::Empty) {
+                    let mut taskkill = std::process::Command::new("taskkill");
+                    crate::workspace::hide_console(&mut taskkill);
+                    let _ = taskkill
+                        .args(["/F", "/T", "/PID", &process.id.to_string()])
+                        .stdout(Stdio::null())
+                        .stderr(Stdio::null())
+                        .status();
+                }
+            }
+        }
     }
-    let _ = child.kill();
-    let _ = child.wait();
+}
+
+#[cfg(windows)]
+mod windows {
+    use std::{os::windows::io::AsRawHandle, process::Child};
+    use windows_sys::Win32::{
+        Foundation::{CloseHandle, HANDLE},
+        System::JobObjects::{
+            AssignProcessToJobObject, CreateJobObjectW, JobObjectExtendedLimitInformation,
+            SetInformationJobObject, TerminateJobObject, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
+            JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+        },
+    };
+
+    /// A Windows job holding a server and the processes it starts; closing it, also
+    /// when Neruvik itself ends, ends them all.
+    pub struct Job(HANDLE);
+
+    // SAFETY: a job handle may be used and closed from any thread.
+    unsafe impl Send for Job {}
+
+    impl Job {
+        /// Put `child` in a new job. Processes it started before this are not in it.
+        pub fn with(child: &Child) -> Option<Self> {
+            // SAFETY: no security attributes and no name are valid arguments.
+            let handle = unsafe { CreateJobObjectW(std::ptr::null(), std::ptr::null()) };
+            if handle.is_null() {
+                return None;
+            }
+            let job = Self(handle);
+            // SAFETY: a zeroed limit structure is valid; only the flag below is set.
+            let mut limits: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = unsafe { std::mem::zeroed() };
+            limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+            let size = u32::try_from(std::mem::size_of_val(&limits)).ok()?;
+            // SAFETY: the pointer and size describe `limits`, which outlives the call.
+            let limited = unsafe {
+                SetInformationJobObject(
+                    job.0,
+                    JobObjectExtendedLimitInformation,
+                    std::ptr::from_ref(&limits).cast(),
+                    size,
+                )
+            };
+            // SAFETY: both handles are open for the duration of the call.
+            let assigned = unsafe { AssignProcessToJobObject(job.0, child.as_raw_handle()) };
+            (limited != 0 && assigned != 0).then_some(job)
+        }
+
+        pub fn terminate(&self) {
+            // SAFETY: the handle is open until drop.
+            unsafe { TerminateJobObject(self.0, 1) };
+        }
+    }
+
+    impl Drop for Job {
+        fn drop(&mut self) {
+            // SAFETY: the handle is open and closed only here.
+            unsafe { CloseHandle(self.0) };
+        }
+    }
 }
 
 /// Copy a server's stderr to its log, moving a full log to `.1` so the newest output
@@ -530,6 +644,33 @@ done
         stop_all([client]);
         assert!(
             started.elapsed() < Duration::from_secs(2),
+            "{:?}",
+            started.elapsed()
+        );
+        assert!(
+            wait_for(|| !helper_alive(root)),
+            "the helper outlived its server"
+        );
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn closing_the_window_waits_for_servers_stopping_in_the_background() -> io::Result<()> {
+        let temp = tempfile::tempdir()?;
+        let root = temp.path();
+        let command = fake_server(root, false)?;
+        let client = Client::start(root, &command, egui::Context::default())?;
+        assert!(wait_for(
+            || root.join("helper.pid").exists() && helper_alive(root)
+        ));
+
+        let started = Instant::now();
+        drop(client);
+        stop_all(std::iter::empty());
+        // A server that ignores shutdown gets both waits before it is ended.
+        assert!(
+            started.elapsed() >= STOP_WAIT * 2,
             "{:?}",
             started.elapsed()
         );

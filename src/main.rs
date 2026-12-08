@@ -1161,7 +1161,13 @@ impl App {
                         dead.push(key.clone());
                         break;
                     }
-                    Err(TryRecvError::Empty) => break,
+                    Err(TryRecvError::Empty) => {
+                        // A helper process can keep the output open after a crash.
+                        if client.exited() {
+                            dead.push(key.clone());
+                        }
+                        break;
+                    }
                 }
             }
         }
@@ -1923,8 +1929,16 @@ mod tests {
         let root = temp.path().join("project");
         fs::create_dir_all(&root)?;
         fs::write(root.join("main.rs"), "fn main() {}\n")?;
+        // Its helper keeps the output open, so only the process ending tells.
         let server = temp.path().join("crashing.sh");
-        fs::write(&server, "#!/bin/sh\nexit 1\n")?;
+        let helpers = temp.path().join("helpers");
+        fs::write(
+            &server,
+            format!(
+                "#!/bin/sh\nsleep 1000 &\necho $! >> '{}'\nexit 1\n",
+                helpers.display()
+            ),
+        )?;
         fs::set_permissions(&server, fs::Permissions::from_mode(0o755))?;
         let ctx = Context::default();
         let mut editor = App::new(&ctx, None);
@@ -2006,6 +2020,21 @@ mod tests {
             "an explicit request still starts it"
         );
         assert!(!editor.server_crashes.contains_key("rust"));
+        crash(&mut editor);
+
+        language::stop_all(std::iter::empty());
+        let pids = fs::read_to_string(&helpers)?;
+        assert_eq!(pids.lines().count(), 5);
+        for pid in pids.lines() {
+            let pid: libc::pid_t = pid.trim().parse().expect("a pid");
+            // SAFETY: signal 0 only checks that the process exists.
+            let alive = || unsafe { libc::kill(pid, 0) } == 0;
+            let deadline = std::time::Instant::now() + Duration::from_secs(3);
+            while alive() && std::time::Instant::now() < deadline {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            assert!(!alive(), "helper {pid} outlived its server");
+        }
         Ok(())
     }
 
