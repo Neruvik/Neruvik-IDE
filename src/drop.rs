@@ -197,7 +197,7 @@ impl App {
                 self.status = "Folder otworzysz jako projekt z menu projektu.".into();
             } else {
                 // An absolute path keeps a file outside the project out of it.
-                self.open_tab(&path.canonicalize().unwrap_or_else(|_| path.into()));
+                self.open_tab(&dunce::canonicalize(path).unwrap_or_else(|_| path.into()));
             }
         } else if path.is_dir() {
             if self.single.as_ref().is_some_and(crate::single::File::dirty) {

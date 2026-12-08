@@ -647,7 +647,7 @@ impl App {
             let relative = uri
                 .to_file_path()
                 .ok()
-                .and_then(|path| path.canonicalize().ok())
+                .and_then(|path| dunce::canonicalize(path).ok())
                 .and_then(|path| path.strip_prefix(&root).ok().map(Path::to_path_buf))
                 .ok_or_else(|| format!("zmiana obejmuje plik spoza projektu: {uri}"))?;
             let open = self

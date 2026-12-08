@@ -390,7 +390,7 @@ mod tests {
         let ctx = Context::default();
         let mut app = App::new(&ctx, None);
         app.recent_path = None;
-        app.recent = vec![std::fs::canonicalize(project.path())?];
+        app.recent = vec![dunce::canonicalize(project.path())?];
         app.open_single_recent(&ctx);
         assert!(app.workspace.is_some());
 

@@ -23,7 +23,7 @@ impl File {
     ///
     /// Fails when the path is not a readable file, is too large, or is binary.
     pub fn open(path: &Path) -> io::Result<Self> {
-        let path = path.canonicalize()?;
+        let path = dunce::canonicalize(path)?;
         let metadata = path.metadata()?;
         if !metadata.is_file() || metadata.len() > MAX_FILE {
             return Err(io::Error::other(
