@@ -14,7 +14,7 @@ Install stable Rust with rustfmt and clippy, and Git. See the [README](README.md
 
 ## Submitting a change
 
-1. Keep the change focused, explain the problem and behavior, and add or update documentation and tests where appropriate.
+1. Keep the change focused, explain the problem and behavior, and add or update documentation and tests where appropriate. Write each commit message as a single line of at most 160 characters, without a body.
 2. Run the checks below. Describe any checks you could not run and why in the pull request.
 3. Open a pull request against `main`, link any relevant issues, and describe how to verify the change. Screenshots are useful for visual changes.
 4. Respond to review feedback. Maintainers may request changes before merging.
@@ -25,7 +25,19 @@ cargo clippy --locked --all-targets -- -D warnings
 cargo test --locked
 ```
 
-CI is currently started manually. On macOS and Windows the CI workflow also runs `cargo build --locked`. Some integration tests require external tools or services. For example, `NERUVIK_TEST_LSP=rust,php,go,typescript cargo test real_servers -- --ignored --nocapture` requires those language servers on `PATH`.
+CI runs these checks on Linux and Windows for every pull request and push to `main`; the release workflow runs them on macOS before packaging. Branch protection requires the Linux and Windows checks, together with one approving review, before merging. Some integration tests require external tools or services. For example, `NERUVIK_TEST_LSP=rust,php,go,typescript cargo test real_servers -- --ignored --nocapture` requires those language servers on `PATH`.
+
+## Review and merge bots
+
+[CodeRabbit](https://www.coderabbit.ai) reviews pull requests against `main` using `.coderabbit.yaml` and the guidelines in `AGENTS.md`. It does not run on its own: when the work is ready, comment `@coderabbitai review`, and request it again after later pushes. A completed review of the latest commit is required before merging. Its `CodeRabbit` check blocks merging while a review runs or after it fails, but a commit pushed after the review gets a check titled `Review skipped`, which GitHub counts as passing, so request a new review before merging. Treat its comments like any other review: fix them or reply with the reason. Useful commands in a pull request comment:
+
+- `@coderabbitai review` reviews the commits added since its last review; `@coderabbitai full review` reviews the whole pull request again, and also retries a failed review.
+- `@coderabbitai resolve` resolves its comments once they are addressed.
+
+[Mergify](https://mergify.com) runs the merge queue and branch commands from `.mergify.yml`. Commands need write access to the repository; the author of a pull request from a fork may also run `update` and `refresh` on it:
+
+- `@mergifyio queue` merges an approved pull request with green checks, after bringing it up to date with `main`. `@mergifyio dequeue` takes it out.
+- `@mergifyio rebase` rebases the branch on `main` and force-pushes it. It does not work for pull requests from forks; use `@mergifyio update` there, which merges `main` into the branch.
 
 ## Project conventions
 
