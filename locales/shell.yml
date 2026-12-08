@@ -1,0 +1,367 @@
+_version: 2
+titlebar.project.default:
+  en: "Project"
+  pl: "Projekt"
+titlebar.project.open_folder:
+  en: "Open Folder…"
+  pl: "Otwórz katalog…"
+titlebar.project.close:
+  en: "Close Project"
+  pl: "Zamknij projekt"
+titlebar.project.recent:
+  en: "RECENT PROJECTS"
+  pl: "OSTATNIE PROJEKTY"
+titlebar.project.community:
+  en: "Discord Community"
+  pl: "Społeczność na Discordzie"
+titlebar.shelves.tooltip:
+  en: "Shelves (⌘/Ctrl+Shift+S)"
+  pl: "Półki (⌘/Ctrl+Shift+S)"
+titlebar.run.edit_tooltip:
+  en: "Edit run configurations"
+  pl: "Edytuj konfiguracje uruchamiania"
+titlebar.run.tooltip:
+  en: "Run Configuration (Shift+F10)"
+  pl: "Uruchom konfigurację (Shift+F10)"
+titlebar.search:
+  en: "Search Everywhere"
+  pl: "Szukaj wszędzie"
+titlebar.run.none:
+  en: "No configuration"
+  pl: "Brak konfiguracji"
+titlebar.run.fix:
+  en: "Run and Fix (Agent)"
+  pl: "Uruchom i napraw (agent)"
+titlebar.run.fix_tooltip:
+  en: "On failure the agent fixes the code and Neruvik runs again, up to 3 attempts"
+  pl: "Przy błędzie agent poprawia kod i Neruvik uruchamia ponownie, do 3 prób"
+titlebar.run.edit:
+  en: "Edit Configurations…"
+  pl: "Edytuj konfiguracje…"
+titlebar.run.config_tooltip:
+  en: "Run configuration"
+  pl: "Konfiguracja uruchomienia"
+titlebar.environment.tooltip:
+  en: "Project environment (variables for tasks and terminal)"
+  pl: "Środowisko projektu (zmienne dla zadań i terminala)"
+statusbar.show_project:
+  en: "Show project"
+  pl: "Pokaż projekt"
+statusbar.open_git:
+  en: "Open Git"
+  pl: "Otwórz Git"
+statusbar.show_problems:
+  en: "Show problems"
+  pl: "Pokaż problemy"
+statusbar.project_settings:
+  en: "Project settings"
+  pl: "Ustawienia projektu"
+statusbar.column_mode:
+  en: "Column"
+  pl: "Kolumny"
+statusbar.agent_today:
+  en: "Agent today: %{usage}"
+  pl: "Agent dziś: %{usage}"
+statusbar.agent_budget:
+  en: "Agent today: %{spent} of %{budget}"
+  pl: "Agent dziś: %{spent} z %{budget}"
+statusbar.agent_tooltip:
+  en: "Today in this project: runs %{runs}, input tokens %{input}, output tokens %{output}. Cost is reported by Claude Code; Codex reports tokens only."
+  pl: "Dzisiaj w tym projekcie: uruchomienia: %{runs}, tokeny wejścia: %{input}, wyjścia: %{output}. Koszt podaje Claude Code; Codex podaje tylko tokeny."
+statusbar.plain_text:
+  en: "Plain Text"
+  pl: "Tekst"
+statusbar.problems:
+  en: "Problems"
+  pl: "Problemy"
+statusbar.carets.one:
+  en: "%{n} cursor"
+  pl: "%{n} kursor"
+statusbar.carets.few:
+  en: "%{n} cursors"
+  pl: "%{n} kursory"
+statusbar.carets.many:
+  en: "%{n} cursors"
+  pl: "%{n} kursorów"
+rail.settings:
+  en: "Settings"
+  pl: "Ustawienia"
+rail.project:
+  en: "Project"
+  pl: "Projekt"
+rail.search:
+  en: "Search"
+  pl: "Szukaj"
+rail.tasks:
+  en: "Tasks"
+  pl: "Zadania"
+rail.databases:
+  en: "Databases"
+  pl: "Bazy"
+rail.terminal:
+  en: "Terminal"
+  pl: "Terminal"
+sidebar.project.title:
+  en: "Project"
+  pl: "Projekt"
+sidebar.project.open:
+  en: "Open Project…"
+  pl: "Otwórz projekt…"
+sidebar.project.refresh:
+  en: "Refresh Files"
+  pl: "Odśwież pliki"
+sidebar.project.go_scratches:
+  en: "Go to Scratches"
+  pl: "Przejdź do scratchy"
+sidebar.project.map:
+  en: "Project Map"
+  pl: "Mapa projektu"
+sidebar.project.map_tooltip:
+  en: "Description of the project modules prepared by the agent"
+  pl: "Opis modułów projektu przygotowany przez agenta"
+sidebar.scratches.title:
+  en: "Scratches"
+  pl: "Scratche"
+sidebar.scratches.new:
+  en: "New Scratch…"
+  pl: "Nowy scratch…"
+sidebar.scratches.open_project:
+  en: "Open a project to create a scratch."
+  pl: "Otwórz projekt, aby utworzyć scratch."
+sidebar.palette.hint:
+  en: "Search files or actions…"
+  pl: "Szukaj pliku lub akcji…"
+sidebar.palette.indexing:
+  en: "Indexing files…"
+  pl: "Indeksowanie plików…"
+sidebar.palette.no_results:
+  en: "No results"
+  pl: "Brak wyników"
+sidebar.plugins.title:
+  en: "Plugins"
+  pl: "Wtyczki"
+sidebar.plugins.open_folder:
+  en: "Open a project folder."
+  pl: "Otwórz katalog projektu."
+sidebar.plugins.allow_lsp:
+  en: "Allow LSP commands from this project"
+  pl: "Zezwól na polecenia LSP z tego projektu"
+sidebar.plugins.none_detected:
+  en: "Neither Symfony nor Vercube was detected."
+  pl: "Nie wykryto Symfony ani Vercube."
+sidebar.action.open_file:
+  en: "Open File"
+  pl: "Otwórz plik"
+sidebar.action.plugins:
+  en: "Project Plugins"
+  pl: "Wtyczki projektu"
+sidebar.action.save:
+  en: "Save Active File"
+  pl: "Zapisz aktywny plik"
+sidebar.action.new_recipe:
+  en: "New Agent Recipe…"
+  pl: "Nowy przepis agenta…"
+sidebar.action.recipe:
+  en: "Agent Recipe"
+  pl: "Przepis agenta"
+sidebar.action.shelves:
+  en: "Shelves: Shelve or Restore Open Files"
+  pl: "Półki: odłóż lub przywróć otwarte pliki"
+sidebar.action.search_meaning:
+  en: "Search by Meaning"
+  pl: "Szukaj po znaczeniu"
+sidebar.action.search_code:
+  en: "Search in Code"
+  pl: "Szukaj w kodzie"
+sidebar.action.search_code_for:
+  en: "Search in Code “%{query}”"
+  pl: "Szukaj w kodzie „%{query}”"
+sidebar.action.search_meaning_for:
+  en: "Search by Meaning “%{query}” (agent)"
+  pl: "Szukaj po znaczeniu „%{query}” (agent)"
+sidebar.action.recipe_label:
+  en: "/%{name} · %{title} (agent recipe)"
+  pl: "/%{name} · %{title} (przepis agenta)"
+sidebar.hide:
+  en: "Hide side panel"
+  pl: "Ukryj boczny panel"
+sidebar.search_project:
+  en: "Search in project"
+  pl: "Szukaj w projekcie"
+dock.hide_tooltip:
+  en: "Hide panel (⌘/Ctrl+J)"
+  pl: "Ukryj panel (⌘/Ctrl+J)"
+dock.problems.fix:
+  en: "Fix Errors with Agent"
+  pl: "Napraw błędy z agentem"
+dock.problems.fix_tooltip:
+  en: "The agent fixes the code based on errors from language servers"
+  pl: "Agent poprawia kod na podstawie błędów z serwerów językowych"
+dock.problems.empty:
+  en: "Language servers reported no problems."
+  pl: "Serwery językowe nie zgłosiły problemów."
+dock.fix_with_agent:
+  en: "Fix with Agent"
+  pl: "Napraw z agentem"
+dock.terminal.shell:
+  en: "Shell"
+  pl: "Powłoka"
+dock.terminal.shell_tooltip:
+  en: "Interactive shell in a pseudo-terminal"
+  pl: "Interaktywna powłoka w pseudoterminalu"
+dock.terminal.commands:
+  en: "Commands"
+  pl: "Polecenia"
+dock.terminal.commands_tooltip:
+  en: "Single commands with history (sh -c)"
+  pl: "Pojedyncze polecenia z historią (sh -c)"
+dock.terminal.copy_screen:
+  en: "Copy Screen"
+  pl: "Kopiuj ekran"
+dock.terminal.copy_screen_tooltip:
+  en: "Ctrl+C in the shell interrupts the command"
+  pl: "Ctrl+C w powłoce przerywa polecenie"
+dock.terminal.fix_tooltip:
+  en: "The agent gets the terminal screen, finds the cause of the error in the code and fixes it"
+  pl: "Agent dostaje ekran terminala, szuka przyczyny błędu w kodzie i ją poprawia"
+dock.terminal.new_shell:
+  en: "New Shell"
+  pl: "Nowa powłoka"
+dock.terminal.input_hint:
+  en: "Type a command…"
+  pl: "Wpisz polecenie…"
+dock.terminal.run:
+  en: "Run"
+  pl: "Uruchom"
+dock.terminal.clear:
+  en: "Clear"
+  pl: "Wyczyść"
+dock.output.empty:
+  en: "The output appears after a task runs."
+  pl: "Wynik pojawi się po uruchomieniu zadania."
+dock.usages.empty:
+  en: "No locations. Click a symbol and choose Show Usages."
+  pl: "Brak lokalizacji. Kliknij symbol i wybierz Pokaż użycia."
+dock.http.empty:
+  en: "The response appears after a request from an .http file is sent."
+  pl: "Odpowiedź pojawi się po wysłaniu żądania z pliku .http."
+dock.tab.problems:
+  en: "Problems"
+  pl: "Problemy"
+dock.tab.tests:
+  en: "Tests"
+  pl: "Testy"
+dock.tab.debug:
+  en: "Debug"
+  pl: "Debugowanie"
+dock.tab.output:
+  en: "Output"
+  pl: "Wynik"
+dock.tab.elastic:
+  en: "ES Result"
+  pl: "Wynik ES"
+dock.tab.http:
+  en: "HTTP Result"
+  pl: "Wynik HTTP"
+dock.tab.sql:
+  en: "SQL Result"
+  pl: "Wynik SQL"
+dock.tab.usages:
+  en: "Usages"
+  pl: "Użycia"
+tools.runs:
+  en: "Run Configurations"
+  pl: "Konfiguracje Run"
+tools.review:
+  en: "Review"
+  pl: "Przegląd"
+tools.trace:
+  en: "Trace"
+  pl: "Ślad"
+tools.proposal:
+  en: "Proposal"
+  pl: "Propozycja"
+tools.diff:
+  en: "Changes"
+  pl: "Zmiany"
+tools.hunks:
+  en: "Hunks Review"
+  pl: "Przegląd zmian"
+tools.conflicts:
+  en: "Conflicts"
+  pl: "Konflikty"
+shell.scratch.title:
+  en: "New Scratch"
+  pl: "Nowy scratch"
+shell.scratch.name:
+  en: "Name with a language extension"
+  pl: "Nazwa z rozszerzeniem języka"
+shell.scratch.create:
+  en: "Create"
+  pl: "Utwórz"
+shell.scratch.error:
+  en: "Scratch: %{error}"
+  pl: "Scratch: %{error}"
+shell.closing.tasks_title:
+  en: "Background Tasks Running"
+  pl: "Zadania w tle pracują"
+shell.closing.unsaved_title:
+  en: "Unsaved Changes"
+  pl: "Niezapisane zmiany"
+shell.closing.unsaved:
+  en: "Open files contain unsaved changes."
+  pl: "Otwarte pliki zawierają niezapisane zmiany."
+shell.closing.running:
+  en: "Background agents are still working (%{running}). Closing Neruvik stops them; whatever they have done stays in .neruvik/worktrees and returns when the project is opened again."
+  pl: "Agenci w tle wciąż pracują (%{running}). Zamknięcie Neruvika przerwie ich pracę; to, co zdążyli zrobić, zostanie w .neruvik/worktrees i wróci po ponownym otwarciu projektu."
+shell.closing.back:
+  en: "Back to Neruvik"
+  pl: "Wróć do Neruvika"
+shell.closing.discard_and_stop:
+  en: "Close Without Saving and Stop Tasks"
+  pl: "Zamknij bez zapisu i przerwij zadania"
+shell.closing.stop:
+  en: "Close and Stop Tasks"
+  pl: "Zamknij i przerwij zadania"
+shell.closing.discard:
+  en: "Close Without Saving"
+  pl: "Zamknij bez zapisu"
+chrome.panel.restore:
+  en: "Restore panel"
+  pl: "Przywróć panel"
+chrome.panel.maximize:
+  en: "Maximize panel"
+  pl: "Powiększ panel"
+chrome.window.close:
+  en: "Close window"
+  pl: "Zamknij okno"
+chrome.window.minimize:
+  en: "Minimize"
+  pl: "Minimalizuj"
+chrome.window.resize:
+  en: "Resize window"
+  pl: "Zmień rozmiar okna"
+chrome.window.restore:
+  en: "Restore"
+  pl: "Przywróć"
+chrome.window.maximize:
+  en: "Maximize"
+  pl: "Maksymalizuj"
+theme.warm_graphite:
+  en: "Warm Graphite"
+  pl: "Ciepły grafit"
+workspace.no_parent:
+  en: "No parent directory"
+  pl: "Brak katalogu nadrzędnego"
+workspace.symfony_container:
+  en: "Symfony · DI Container"
+  pl: "Symfony · Kontener DI"
+workspace.cargo_tests:
+  en: "Cargo · Tests"
+  pl: "Cargo · Testy"
+workspace.go_tests:
+  en: "Go · Tests"
+  pl: "Go · Testy"
+workspace.make_default:
+  en: "Make · Default Target"
+  pl: "Make · Domyślny cel"

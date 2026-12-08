@@ -442,7 +442,7 @@ impl App {
                                 ui,
                                 None,
                                 None,
-                                tool.title(),
+                                &tool.title(),
                                 self.tool == Some(tool),
                                 None,
                             );

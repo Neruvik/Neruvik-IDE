@@ -616,7 +616,7 @@ mod tests {
             .iter()
             .map(|config| config.name.as_str())
             .collect();
-        assert_eq!(names, ["Cargo · Testy", "Make test"]);
+        assert_eq!(names, ["Cargo · Tests", "Make test"]);
         assert_eq!(editor.workspace.as_ref().unwrap().runs.len(), 2);
         Ok(())
     }
@@ -639,7 +639,7 @@ mod tests {
         fs::write(root.join("Cargo.toml"), "[package]\n").unwrap();
         let mut settings = workspace::Settings::default();
         let configs = configurations(root, &[], &settings);
-        assert_eq!(configs, [config("Cargo · Testy", "cargo", "test")]);
+        assert_eq!(configs, [config("Cargo · Tests", "cargo", "test")]);
         settings.run_configurations = vec![config("Own", "make", "build")];
         assert_eq!(configurations(root, &[], &settings)[0].name, "Own");
     }
