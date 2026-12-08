@@ -114,14 +114,22 @@ const STOP_WAIT: Duration = Duration::from_millis(500);
 /// A log grows to this size, then moves to `.1` and starts again.
 const LOG_LIMIT: u64 = 1024 * 1024;
 
-/// Where a server's stderr goes: `.neruvik/logs/lsp-<program>.log` in the project.
-pub fn log_path(root: &Path, program: &str) -> PathBuf {
-    let program = Path::new(program)
-        .file_stem()
-        .map_or_else(|| "lsp".into(), |stem| stem.to_string_lossy());
+/// Where the stderr of server `name` goes: `.neruvik/logs/lsp-<name>.log` in the
+/// project. Each server has its own name, also two started through one program.
+pub fn log_path(root: &Path, name: &str) -> PathBuf {
+    let name: String = name
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '-' {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
     root.join(neruvik::DATA_DIR)
         .join("logs")
-        .join(format!("lsp-{program}.log"))
+        .join(format!("lsp-{name}.log"))
 }
 
 pub struct Client {
@@ -137,7 +145,13 @@ pub struct Client {
 }
 
 impl Client {
-    pub fn start(root: &Path, command: &[String], ctx: egui::Context) -> io::Result<Self> {
+    /// Start server `name`, a key that tells it apart from the others, such as its log.
+    pub fn start(
+        root: &Path,
+        name: &str,
+        command: &[String],
+        ctx: egui::Context,
+    ) -> io::Result<Self> {
         let root_uri = uri(root)?;
         let (program, args) = command
             .split_first()
@@ -160,7 +174,7 @@ impl Client {
         #[cfg(not(windows))]
         let mut child = command.spawn()?;
         if let Some(stderr) = child.stderr.take() {
-            let log = log_path(root, program);
+            let log = log_path(root, name);
             thread::spawn(move || keep_log(stderr, &log));
         }
         let mut stdin = child
@@ -195,17 +209,13 @@ impl Client {
                 }
             }
         });
-        let id = child.id();
-        #[cfg(unix)]
         let process = Process {
-            id,
-            exited: watch(id, ctx_for_exit),
+            id: child.id(),
+            #[cfg(unix)]
+            exited: watch(&child, ctx_for_exit),
+            #[cfg(windows)]
+            exited: watch(&child, ctx_for_exit)?,
             child,
-        };
-        #[cfg(not(unix))]
-        let process = Process {
-            id,
-            exited: watch(child, ctx_for_exit),
             #[cfg(windows)]
             job,
         };
@@ -329,19 +339,20 @@ struct Process {
     id: u32,
     /// Disconnected once the process ended.
     exited: Receiver<()>,
-    /// On Unix the server is reaped only after its group was signalled: until then its
-    /// id, which is also the group's, cannot be given to another process.
-    #[cfg(unix)]
+    /// Kept until the server's processes were ended, so its id cannot be given to
+    /// another process before: on Unix it is not reaped, on Windows its handle stays
+    /// open.
     child: Child,
     /// Holds every process the server starts, also when the server itself has ended.
     #[cfg(windows)]
     job: Option<windows::Job>,
 }
 
-/// Notice on its own thread that process `id` ended, without reaping it, and wake the
-/// UI then.
+/// Notice on its own thread that `child` ended, without reaping it, and wake the UI
+/// then.
 #[cfg(unix)]
-fn watch(id: u32, ctx: egui::Context) -> Receiver<()> {
+fn watch(child: &Child, ctx: egui::Context) -> Receiver<()> {
+    let id = child.id();
     let (ended, exited) = mpsc::channel::<()>();
     thread::spawn(move || {
         loop {
@@ -367,17 +378,19 @@ fn watch(id: u32, ctx: egui::Context) -> Receiver<()> {
     exited
 }
 
-/// Wait for `child` on its own thread, and wake the UI when it ends. An open process
-/// handle keeps its id reserved, so waiting may reap it.
-#[cfg(not(unix))]
-fn watch(mut child: Child, ctx: egui::Context) -> Receiver<()> {
+/// Notice on its own thread that `child` ended, through a copy of its handle, and wake
+/// the UI then.
+#[cfg(windows)]
+fn watch(child: &Child, ctx: egui::Context) -> io::Result<Receiver<()>> {
+    use std::os::windows::io::AsHandle;
+    let handle = child.as_handle().try_clone_to_owned()?;
     let (ended, exited) = mpsc::channel::<()>();
     thread::spawn(move || {
-        let _ = child.wait();
+        windows::wait(&handle);
         drop(ended);
         ctx.request_repaint();
     });
-    exited
+    Ok(exited)
 }
 
 struct Stop {
@@ -412,30 +425,23 @@ impl Stop {
 
 /// End the server and every process it started, whether the server is still running
 /// or not.
-fn end_all(process: Process) {
+fn end_all(mut process: Process) {
+    // The server is not reaped yet, so the group id still names its group.
     #[cfg(unix)]
-    {
-        let mut process = process;
-        // The server is not reaped yet, so the group id still names its group.
-        if let Ok(group) = libc::pid_t::try_from(process.id) {
-            // SAFETY: killpg takes plain integers and touches no memory of this process.
-            if unsafe { libc::killpg(group, libc::SIGTERM) } == 0 {
-                thread::sleep(Duration::from_millis(100));
-                // SAFETY: as above.
-                unsafe { libc::killpg(group, libc::SIGKILL) };
-            }
+    if let Ok(group) = libc::pid_t::try_from(process.id) {
+        // SAFETY: killpg takes plain integers and touches no memory of this process.
+        if unsafe { libc::killpg(group, libc::SIGTERM) } == 0 {
+            thread::sleep(Duration::from_millis(100));
+            // SAFETY: as above.
+            unsafe { libc::killpg(group, libc::SIGKILL) };
         }
-        let _ = process.child.kill();
-        // The watcher stops waiting before the id is freed, so it never waits for
-        // another process that gets it.
-        let _ = process.exited.recv_timeout(STOP_WAIT);
-        let _ = process.child.wait();
     }
     #[cfg(windows)]
     {
         match &process.job {
             Some(job) => job.terminate(),
-            // Without a job, the tree can be found only while the server runs.
+            // Without a job, the tree can be found only while the server runs. Its
+            // handle is still open, so its id names no other process.
             None => {
                 if process.exited.try_recv() == Err(TryRecvError::Empty) {
                     let mut taskkill = std::process::Command::new("taskkill");
@@ -449,6 +455,12 @@ fn end_all(process: Process) {
             }
         }
     }
+    let _ = process.child.kill();
+    // The watcher stops waiting before the id is freed, so it never waits for another
+    // process that gets it.
+    let _ = process.exited.recv_timeout(STOP_WAIT);
+    let _ = process.child.wait();
+    drop(process);
 }
 
 #[cfg(windows)]
@@ -471,7 +483,8 @@ mod windows {
                 JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
             },
             Threading::{
-                OpenThread, ResumeThread, CREATE_NO_WINDOW, CREATE_SUSPENDED, THREAD_SUSPEND_RESUME,
+                OpenThread, ResumeThread, WaitForSingleObject, CREATE_NO_WINDOW, CREATE_SUSPENDED,
+                INFINITE, THREAD_SUSPEND_RESUME,
             },
         },
     };
@@ -488,6 +501,12 @@ mod windows {
             return Err(error);
         }
         Ok((child, job))
+    }
+
+    /// Block until the process behind `handle` ends.
+    pub fn wait(handle: &std::os::windows::io::OwnedHandle) {
+        // SAFETY: the handle is open for the duration of the call.
+        unsafe { WaitForSingleObject(handle.as_raw_handle(), INFINITE) };
     }
 
     /// Resume the threads of a process started suspended: its main thread.
@@ -576,15 +595,23 @@ mod windows {
     }
 }
 
-/// Copy a server's stderr to its log, moving a full log to `.1` so the newest output
-/// stays. A log that cannot be written is skipped; stderr is still drained.
+/// Add a server's stderr to its log, moving a full log to `.1` so the newest output
+/// stays. A restart adds to the log, so what a crashed server wrote is kept. A log that
+/// cannot be written is skipped; stderr is still drained.
 fn keep_log(mut stderr: impl Read, path: &Path) {
     let open = |path: &Path| -> Option<fs::File> {
         fs::create_dir_all(path.parent()?).ok()?;
-        fs::File::create(path).ok()
+        fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(path)
+            .ok()
     };
     let mut file = open(path);
-    let mut written = 0;
+    let mut written = file
+        .as_ref()
+        .and_then(|file| file.metadata().ok())
+        .map_or(0, |metadata| metadata.len());
     let mut buffer = [0; 8192];
     while let Ok(count) = stderr.read(&mut buffer) {
         if count == 0 {
@@ -626,6 +653,14 @@ pub(crate) fn read_message(reader: &mut impl BufRead) -> io::Result<Value> {
     let mut body = vec![0; size];
     reader.read_exact(&mut body)?;
     Ok(serde_json::from_slice(&body)?)
+}
+
+/// Tests that start servers run one at a time: closing the window joins every stop
+/// still running in the background, theirs too.
+#[cfg(test)]
+pub(crate) fn one_at_a_time() -> std::sync::MutexGuard<'static, ()> {
+    static LOCK: Mutex<()> = Mutex::new(());
+    LOCK.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 #[cfg(test)]
@@ -697,8 +732,13 @@ done
         ])
     }
 
+    #[cfg(unix)]
     fn wait_for(what: impl Fn() -> bool) -> bool {
-        let deadline = Instant::now() + Duration::from_secs(3);
+        wait_for_up_to(Duration::from_secs(3), what)
+    }
+
+    fn wait_for_up_to(limit: Duration, what: impl Fn() -> bool) -> bool {
+        let deadline = Instant::now() + limit;
         while Instant::now() < deadline {
             if what() {
                 return true;
@@ -708,26 +748,26 @@ done
         false
     }
 
+    /// Whether the helper runs. The shell creates `helper.pid` before it writes the
+    /// pid, so an empty or partly written file means not started yet.
     #[cfg(unix)]
     fn helper_alive(dir: &Path) -> bool {
-        let pid = fs::read_to_string(dir.join("helper.pid"))
+        fs::read_to_string(dir.join("helper.pid"))
             .ok()
             .and_then(|pid| pid.trim().parse::<libc::pid_t>().ok())
-            .expect("the helper's pid");
-        // SAFETY: signal 0 only checks that the process exists.
-        unsafe { libc::kill(pid, 0) == 0 }
+            // SAFETY: signal 0 only checks that the process exists.
+            .is_some_and(|pid| unsafe { libc::kill(pid, 0) } == 0)
     }
 
     #[cfg(unix)]
     #[test]
     fn stopping_asks_the_server_to_shut_down_and_ends_its_helpers() -> io::Result<()> {
+        let _serial = one_at_a_time();
         let temp = tempfile::tempdir()?;
         let root = temp.path();
         let command = fake_server(root, true)?;
-        let client = Client::start(root, &command, egui::Context::default())?;
-        assert!(wait_for(
-            || root.join("helper.pid").exists() && helper_alive(root)
-        ));
+        let client = Client::start(root, "fake", &command, egui::Context::default())?;
+        assert!(wait_for(|| helper_alive(root)));
 
         stop_all([client]);
         let received = fs::read_to_string(root.join("received"))?;
@@ -739,7 +779,7 @@ done
             wait_for(|| !helper_alive(root)),
             "the helper outlived its server"
         );
-        let log = fs::read_to_string(log_path(root, &command[0]))?;
+        let log = fs::read_to_string(log_path(root, "fake"))?;
         assert_eq!(log, "started\n");
         Ok(())
     }
@@ -747,13 +787,12 @@ done
     #[cfg(unix)]
     #[test]
     fn a_server_that_ignores_shutdown_is_ended_with_its_helpers() -> io::Result<()> {
+        let _serial = one_at_a_time();
         let temp = tempfile::tempdir()?;
         let root = temp.path();
         let command = fake_server(root, false)?;
-        let client = Client::start(root, &command, egui::Context::default())?;
-        assert!(wait_for(
-            || root.join("helper.pid").exists() && helper_alive(root)
-        ));
+        let client = Client::start(root, "fake", &command, egui::Context::default())?;
+        assert!(wait_for(|| helper_alive(root)));
 
         let started = Instant::now();
         stop_all([client]);
@@ -772,13 +811,12 @@ done
     #[cfg(unix)]
     #[test]
     fn closing_the_window_waits_for_servers_stopping_in_the_background() -> io::Result<()> {
+        let _serial = one_at_a_time();
         let temp = tempfile::tempdir()?;
         let root = temp.path();
         let command = fake_server(root, false)?;
-        let client = Client::start(root, &command, egui::Context::default())?;
-        assert!(wait_for(
-            || root.join("helper.pid").exists() && helper_alive(root)
-        ));
+        let client = Client::start(root, "fake", &command, egui::Context::default())?;
+        assert!(wait_for(|| helper_alive(root)));
 
         let started = Instant::now();
         drop(client);
@@ -800,6 +838,7 @@ done
     #[test]
     fn an_ended_server_keeps_its_id_until_its_group_was_signalled() -> io::Result<()> {
         use std::os::unix::fs::PermissionsExt;
+        let _serial = one_at_a_time();
         let temp = tempfile::tempdir()?;
         let root = temp.path();
         let script = root.join("leaving.sh");
@@ -810,7 +849,7 @@ done
         )?;
         fs::set_permissions(&script, fs::Permissions::from_mode(0o755))?;
         let command = vec![script.display().to_string()];
-        let client = Client::start(root, &command, egui::Context::default())?;
+        let client = Client::start(root, "fake", &command, egui::Context::default())?;
         let id = client.process.as_ref().map(|process| process.id);
         let pid = libc::pid_t::try_from(id.expect("a running server")).expect("a pid");
         // SAFETY: signal 0 only checks that the id is taken.
@@ -843,6 +882,7 @@ done
             Foundation::{CloseHandle, WAIT_OBJECT_0},
             System::Threading::{OpenProcess, WaitForSingleObject, PROCESS_SYNCHRONIZE},
         };
+        let _serial = one_at_a_time();
         let temp = tempfile::tempdir()?;
         let root = temp.path();
         let script = "$p = Start-Process -FilePath ping.exe -ArgumentList '-n','1000','127.0.0.1' \
@@ -856,9 +896,11 @@ done
         ]
         .map(String::from)
         .into();
-        let client = Client::start(root, &command, egui::Context::default())?;
-        assert!(wait_for(|| fs::read_to_string(root.join("helper.pid"))
-            .is_ok_and(|pid| pid.trim().parse::<u32>().is_ok())));
+        let client = Client::start(root, "fake", &command, egui::Context::default())?;
+        assert!(wait_for_up_to(Duration::from_secs(15), || {
+            fs::read_to_string(root.join("helper.pid"))
+                .is_ok_and(|pid| pid.trim().parse::<u32>().is_ok())
+        }));
         let pid: u32 = fs::read_to_string(root.join("helper.pid"))?
             .trim()
             .parse()
@@ -866,7 +908,10 @@ done
         // SAFETY: opening a process by id takes no pointers.
         let helper = unsafe { OpenProcess(PROCESS_SYNCHRONIZE, 0, pid) };
         assert!(!helper.is_null(), "the helper is not running");
-        assert!(wait_for(|| client.exited()), "the server did not leave");
+        assert!(
+            wait_for_up_to(Duration::from_secs(15), || client.exited()),
+            "the server did not leave"
+        );
 
         stop_all([client]);
         // SAFETY: the handle is open until it is closed below.
@@ -875,6 +920,29 @@ done
         unsafe { CloseHandle(helper) };
         assert!(ended, "the helper outlived its server");
         Ok(())
+    }
+
+    #[test]
+    fn a_restarted_server_adds_to_the_log_of_the_one_before() -> io::Result<()> {
+        let temp = tempfile::tempdir()?;
+        let path = log_path(temp.path(), "rust-analyzer");
+        keep_log(&b"panicked at src/main.rs\n"[..], &path);
+        keep_log(&b"started again\n"[..], &path);
+        assert_eq!(
+            fs::read_to_string(&path)?,
+            "panicked at src/main.rs\nstarted again\n"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn servers_started_through_one_program_keep_separate_logs() {
+        let root = Path::new("/project");
+        assert_ne!(log_path(root, "vue"), log_path(root, "svelte"));
+        assert_eq!(
+            log_path(root, "../x/y"),
+            root.join(".neruvik/logs/lsp-___x_y.log")
+        );
     }
 
     #[test]
@@ -931,7 +999,8 @@ mod live_tests {
             fs::write(&path, text).unwrap();
             let (_, default) = server(&path).unwrap();
             let command: Vec<String> = default.iter().map(|arg| (*arg).into()).collect();
-            let mut client = Client::start(&root, &command, egui::Context::default()).unwrap();
+            let mut client =
+                Client::start(&root, "live", &command, egui::Context::default()).unwrap();
             let initialization = receive(&mut client, 0);
             let sync = &initialization["result"]["capabilities"]["textDocumentSync"];
             client.sync_kind = sync
@@ -1024,7 +1093,8 @@ mod live_tests {
             fs::write(&path, &text).unwrap();
             let (lang, default) = server(&path).unwrap();
             let command: Vec<String> = default.iter().map(|arg| (*arg).into()).collect();
-            let mut client = Client::start(&root, &command, egui::Context::default()).unwrap();
+            let mut client =
+                Client::start(&root, "live", &command, egui::Context::default()).unwrap();
             assert!(receive(&mut client, 0).get("result").is_some());
             client
                 .send(json!({"method":"initialized","params":{}}))

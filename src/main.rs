@@ -322,6 +322,15 @@ struct Request {
     cursor: usize,
 }
 
+/// A request held until its server answers initialize.
+struct Waiting {
+    /// The key of the server, as in `App::clients`.
+    server: String,
+    operation: Operation,
+    /// Asked without the user, so it does not reset the server's crash count.
+    quiet: bool,
+}
+
 /// Closing the window while tabs have unsaved changes.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Closing {
@@ -464,8 +473,8 @@ struct App {
     /// requests restart it up to [`MAX_RESTARTS`] times.
     server_crashes: HashMap<String, u32>,
     requests: Vec<Request>,
-    /// A request waiting for its server, by key, to finish starting.
-    queued: Option<(String, Operation)>,
+    /// A request waiting for its server to finish starting.
+    queued: Option<Waiting>,
     next_id: u64,
     usages: Vec<Location>,
     diagnostics: HashMap<url::Url, Vec<Value>>,
@@ -1046,16 +1055,6 @@ impl App {
         self.code_actions = code_actions::CodeActions::default();
     }
 
-    /// The command a server key starts: the project's own for a language it configures,
-    /// otherwise the key is the default program.
-    fn server_command(&self, key: &str) -> Vec<String> {
-        self.custom_lsp
-            .then(|| self.workspace.as_ref()?.settings.language_servers.get(key))
-            .flatten()
-            .cloned()
-            .unwrap_or_else(|| vec![key.to_owned()])
-    }
-
     fn server_key(&self, path: &Path, default: &str) -> String {
         if !self.custom_lsp {
             return default.into();
@@ -1201,8 +1200,10 @@ impl App {
                 self.server_stopped(&key);
             }
         }
-        if let Some(operation) = retry {
-            self.request(operation, ctx, false);
+        // A server that answered and then stopped in the same frame is gone: asking it
+        // again would start it outside the restart limit.
+        if let Some(waiting) = retry.filter(|waiting| self.clients.contains_key(&waiting.server)) {
+            self.request(waiting.operation, ctx, waiting.quiet);
         }
     }
 
@@ -1219,7 +1220,7 @@ impl App {
         if self
             .queued
             .as_ref()
-            .is_some_and(|(server, _)| server == key)
+            .is_some_and(|waiting| waiting.server == key)
         {
             self.queued = None;
         }
@@ -1258,11 +1259,7 @@ impl App {
             .workspace
             .as_ref()
             .map_or_else(String::new, |workspace| {
-                let command = self.server_command(key);
-                let path = language::log_path(
-                    workspace.root(),
-                    command.first().map_or("", String::as_str),
-                );
+                let path = language::log_path(workspace.root(), key);
                 format!(
                     " Log: {}.",
                     path.strip_prefix(workspace.root())
@@ -1314,7 +1311,7 @@ impl App {
 
     /// The reply to initialize: the server is ready, and a request queued until then can
     /// go. An error means the server is unusable.
-    fn server_initialized(&mut self, key: &str, message: &Value) -> Result<Option<Operation>, ()> {
+    fn server_initialized(&mut self, key: &str, message: &Value) -> Result<Option<Waiting>, ()> {
         let Some(client) = self.clients.get_mut(key) else {
             return Ok(None);
         };
@@ -1336,9 +1333,9 @@ impl App {
                 && self
                     .queued
                     .as_ref()
-                    .is_some_and(|(server, _)| server == key)
+                    .is_some_and(|waiting| waiting.server == key)
             {
-                self.queued.take().map(|(_, operation)| operation)
+                self.queued.take()
             } else {
                 None
             },
@@ -1413,7 +1410,7 @@ impl App {
                 .flatten()
                 .cloned()
                 .unwrap_or_else(|| default.iter().map(|arg| (*arg).into()).collect());
-            match Client::start(workspace.root(), &command, ctx.clone()) {
+            match Client::start(workspace.root(), &key, &command, ctx.clone()) {
                 Ok(client) => {
                     self.failed_servers.remove(&key);
                     if !quiet {
@@ -1432,7 +1429,11 @@ impl App {
             return;
         };
         if !client.ready {
-            self.queued = Some((key.clone(), operation));
+            self.queued = Some(Waiting {
+                server: key.clone(),
+                operation,
+                quiet,
+            });
             if !quiet {
                 self.status = format!("Uruchamianie {key}…");
             }
@@ -1925,6 +1926,7 @@ mod tests {
     #[test]
     fn a_crashed_server_drops_its_requests_and_restarts_a_few_times() -> io::Result<()> {
         use std::os::unix::fs::PermissionsExt;
+        let _serial = language::one_at_a_time();
         let temp = tempfile::tempdir()?;
         let root = temp.path().join("project");
         fs::create_dir_all(&root)?;
@@ -1996,7 +1998,7 @@ mod tests {
         assert!(editor.diagnostics.contains_key(&notes));
         assert!(editor.status.contains("(1 z 3)"), "{}", editor.status);
         assert!(
-            editor.status.contains(".neruvik/logs/lsp-crashing.log"),
+            editor.status.contains(".neruvik/logs/lsp-rust.log"),
             "{}",
             editor.status
         );
@@ -2035,6 +2037,59 @@ mod tests {
             }
             assert!(!alive(), "helper {pid} outlived its server");
         }
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_server_that_answers_and_stops_in_one_frame_is_not_asked_again() -> io::Result<()> {
+        use std::os::unix::fs::PermissionsExt;
+        let _serial = language::one_at_a_time();
+        let temp = tempfile::tempdir()?;
+        let root = temp.path().join("project");
+        fs::create_dir_all(&root)?;
+        fs::write(root.join("main.rs"), "fn main() {}\n")?;
+        let server = temp.path().join("answers-and-stops.sh");
+        let reply = r#"{"jsonrpc":"2.0","id":0,"result":{"capabilities":{}}}"#;
+        fs::write(
+            &server,
+            format!(
+                "#!/bin/sh\nprintf 'Content-Length: {}\\r\\n\\r\\n%s' '{reply}'\nexit 1\n",
+                reply.len()
+            ),
+        )?;
+        fs::set_permissions(&server, fs::Permissions::from_mode(0o755))?;
+        let ctx = Context::default();
+        let mut editor = App::new(&ctx, None);
+        editor.recent_path = None;
+        editor.open_project(&root, &ctx);
+        editor.custom_lsp = true;
+        if let Some(workspace) = &mut editor.workspace {
+            workspace
+                .settings
+                .language_servers
+                .insert("rust".into(), vec![server.display().to_string()]);
+        }
+        editor.open_tab(Path::new("main.rs"));
+
+        editor.request(Operation::Hover, &ctx, false);
+        assert!(editor.queued.is_some());
+        let deadline = std::time::Instant::now() + Duration::from_secs(3);
+        while !editor.clients["rust"].exited() && std::time::Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(editor.clients["rust"].exited(), "the server did not stop");
+        // Let the reply to initialize arrive before the one poll that sees both.
+        std::thread::sleep(Duration::from_millis(200));
+        editor.poll_language_servers(&ctx);
+
+        assert!(
+            !editor.clients.contains_key("rust"),
+            "the stopped server was started again"
+        );
+        assert_eq!(editor.server_crashes.get("rust"), Some(&1));
+        assert!(editor.queued.is_none());
+        language::stop_all(std::iter::empty());
         Ok(())
     }
 
