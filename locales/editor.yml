@@ -1,0 +1,409 @@
+_version: 2
+drop.error.only_files:
+  en: "Only files can be dropped into the project"
+  pl: "do projektu można wrzucać tylko pliki"
+drop.error.no_name:
+  en: "the file has no name"
+  pl: "plik nie ma nazwy"
+drop.error.exists:
+  en: "%{name} is already in this folder"
+  pl: "%{name} już jest w tym folderze"
+drop.hint.project_root:
+  en: "the project root"
+  pl: "katalogu głównego projektu"
+drop.hint.copy_to:
+  en: "Copy to %{folder}"
+  pl: "Skopiuj do %{folder}"
+drop.hint.preview:
+  en: "Open as preview · the image goes to the agent · nothing goes into the project"
+  pl: "Otwórz jako podgląd · obraz trafi do agenta · nic nie trafi do projektu"
+drop.hint.open:
+  en: "Open a file or folder"
+  pl: "Otwórz plik lub folder"
+drop.status.copied:
+  en: "Copied into the project: %{path}"
+  pl: "Skopiowano do projektu: %{path}"
+drop.status.copy_failed:
+  en: "Could not copy %{name}: %{error}"
+  pl: "Nie skopiowano %{name}: %{error}"
+drop.status.folder_hint:
+  en: "Open a folder as a project from the project menu."
+  pl: "Folder otworzysz jako projekt z menu projektu."
+drop.status.save_before_project:
+  en: "Save the file before opening a project."
+  pl: "Zapisz plik przed otwarciem projektu."
+drop.status.save_before_next:
+  en: "Save the file before opening another one."
+  pl: "Zapisz plik przed otwarciem kolejnego."
+editing.error.overlap:
+  en: "the server returned overlapping edits"
+  pl: "serwer zwrócił nakładające się zmiany"
+editing.status.no_earlier:
+  en: "No earlier locations"
+  pl: "Brak wcześniejszych miejsc"
+editing.status.no_later:
+  en: "No later locations"
+  pl: "Brak dalszych miejsc"
+editing.status.rename_needs_server:
+  en: "Rename needs a language server, and this file has none."
+  pl: "Zmiana nazwy wymaga serwera językowego, a ten plik go nie ma."
+editing.status.rename_needs_cursor:
+  en: "Put the cursor on a symbol name to rename it."
+  pl: "Ustaw kursor na nazwie symbolu, aby ją zmienić."
+editing.goto.title:
+  en: "Go to Line"
+  pl: "Przejdź do wiersza"
+editing.rename.title:
+  en: "Rename Symbol"
+  pl: "Zmień nazwę symbolu"
+editing.goto.prompt:
+  en: "Line or line:column (1–%{lines})"
+  pl: "Wiersz albo wiersz:kolumna (1–%{lines})"
+editing.goto.invalid:
+  en: "Enter a number, e.g. 42 or 42:7"
+  pl: "Podaj numer, np. 42 albo 42:7"
+editing.rename.prompt:
+  en: "New name across all project files (via LSP)"
+  pl: "Nowa nazwa we wszystkich plikach projektu (przez LSP)"
+editing.rename.button:
+  en: "Rename"
+  pl: "Zmień nazwę"
+editing.status.rename_not_found:
+  en: "The server found no symbol to rename."
+  pl: "Serwer nie znalazł symbolu do zmiany nazwy."
+editing.status.renamed:
+  en: "Renamed to “%{name}”: %{edits} in %{files}"
+  pl: "Nowa nazwa „%{name}”: %{edits} w %{files}"
+editing.edits.one:
+  en: "%{n} edit"
+  pl: "%{n} zmiana"
+editing.edits.few:
+  en: "%{n} edits"
+  pl: "%{n} zmiany"
+editing.edits.many:
+  en: "%{n} edits"
+  pl: "%{n} zmian"
+editing.in_files.one:
+  en: "%{n} file"
+  pl: "%{n} pliku"
+editing.in_files.few:
+  en: "%{n} files"
+  pl: "%{n} plikach"
+editing.in_files.many:
+  en: "%{n} files"
+  pl: "%{n} plikach"
+editing.status.rename_errors:
+  en: "; errors: %{list}"
+  pl: "; błędy: %{list}"
+editing.status.rename_failed:
+  en: "Rename: %{error}"
+  pl: "Zmiana nazwy: %{error}"
+editing.error.no_project:
+  en: "No project is open."
+  pl: "Brak otwartego projektu."
+editing.error.file_ops:
+  en: "the change creates, moves or deletes files, which Neruvik does not support."
+  pl: "zmiana tworzy, przenosi albo usuwa pliki, czego Neruvik nie obsługuje."
+editing.error.outside_project:
+  en: "the change touches a file outside the project: %{uri}"
+  pl: "zmiana obejmuje plik spoza projektu: %{uri}"
+editing.error.no_changes:
+  en: "the server returned no changes."
+  pl: "serwer nie zwrócił zmian."
+code_actions.status.none:
+  en: "No quick fixes here."
+  pl: "Brak szybkich poprawek w tym miejscu."
+code_actions.status.applied:
+  en: "%{label}: %{edits} in %{files}"
+  pl: "%{label}: %{edits} w %{files}"
+code_actions.status.no_change:
+  en: "%{label}: the server did not say what to change."
+  pl: "%{label}: serwer nie podał, co zmienić."
+code_actions.status.format_failed:
+  en: "Formatting: %{error}"
+  pl: "Formatowanie: %{error}"
+code_actions.status.formatted:
+  en: "Formatted %{name}"
+  pl: "Sformatowano %{name}"
+code_actions.status.unformatted:
+  en: " (not formatted: the server did not respond)"
+  pl: " (bez formatowania: serwer nie odpowiedział)"
+code_actions.title:
+  en: "Quick Fixes"
+  pl: "Szybkie poprawki"
+code_actions.header:
+  en: "💡 Quick Fixes"
+  pl: "💡 Szybkie poprawki"
+app.status.usage_save_failed:
+  en: "Saving agent usage: %{error}"
+  pl: "Zapis zużycia agenta: %{error}"
+inline_agent.error.no_answer:
+  en: "The agent did not respond (%{result})."
+  pl: "Agent nie odpowiedział (%{result})."
+inline_agent.error.changed:
+  en: "The fragment changed in the meantime; select it again."
+  pl: "Fragment zmienił się w międzyczasie; zaznacz go ponownie."
+inline_agent.status.changed:
+  en: "The agent changed a fragment of %{name} — save if it looks right."
+  pl: "Agent zmienił fragment %{name} — zapisz, jeśli pasuje."
+inline_agent.title:
+  en: "Agent in the Editor"
+  pl: "Agent w edytorze"
+inline_agent.lines.one:
+  en: "%{n} line"
+  pl: "%{n} wiersz"
+inline_agent.lines.few:
+  en: "%{n} lines"
+  pl: "%{n} wiersze"
+inline_agent.lines.many:
+  en: "%{n} lines"
+  pl: "%{n} wierszy"
+inline_agent.prompt.hint:
+  en: "What should change? e.g. “add error handling”, “simplify”, “add tests”"
+  pl: "Co zmienić? np. „dodaj obsługę błędów”, „uprość”, „dopisz testy”"
+inline_agent.busy:
+  en: "The agent is rewriting the fragment…"
+  pl: "Agent przepisuje fragment…"
+inline_agent.insert:
+  en: "Insert"
+  pl: "Wstaw"
+inline_agent.discard:
+  en: "Discard"
+  pl: "Odrzuć"
+inline_agent.enter_hint:
+  en: "Enter in the field sends a new request"
+  pl: "Enter w polu wyśle nowe polecenie"
+single.error.too_large:
+  en: "The editor supports text files up to 512 KiB"
+  pl: "Edytor obsługuje pliki tekstowe do 512 KiB"
+single.error.changed_on_disk:
+  en: "The file changed on disk. Use Reload to see the current version."
+  pl: "Plik zmienił się na dysku. Użyj Wczytaj ponownie, aby zobaczyć aktualną wersję."
+single.status.open_failed:
+  en: "Cannot open %{path}: %{error}"
+  pl: "Nie można otworzyć %{path}: %{error}"
+single.status.save_failed:
+  en: "Save: %{error}"
+  pl: "Zapis: %{error}"
+single.close.tooltip:
+  en: "Save or reload the file"
+  pl: "Zapisz albo wczytaj plik ponownie"
+single.reload:
+  en: "Reload"
+  pl: "Wczytaj ponownie"
+single.reload.tooltip:
+  en: "Discards changes and reads the file from disk"
+  pl: "Odrzuca zmiany i czyta plik z dysku"
+single.unsaved.title:
+  en: "Unsaved Changes"
+  pl: "Niezapisane zmiany"
+single.unsaved.message:
+  en: "The file has unsaved changes."
+  pl: "Plik ma niezapisane zmiany."
+single.unsaved.back:
+  en: "Back to File"
+  pl: "Wróć do pliku"
+single.unsaved.close:
+  en: "Close Without Saving"
+  pl: "Zamknij bez zapisu"
+language.error.bad_path:
+  en: "Invalid LSP path"
+  pl: "Nieprawidłowa ścieżka LSP"
+language.error.no_command:
+  en: "Missing LSP command"
+  pl: "Brak polecenia LSP"
+language.error.no_stdin:
+  en: "Missing LSP stdin"
+  pl: "Brak stdin LSP"
+language.error.no_stdout:
+  en: "Missing LSP stdout"
+  pl: "Brak stdout LSP"
+language.error.bad_frame:
+  en: "Invalid LSP frame"
+  pl: "Nieprawidłowa ramka LSP"
+language.error.no_job:
+  en: "Could not put the LSP server in a job object"
+  pl: "Nie można objąć serwera LSP obiektem zadania (Job Object)"
+language.error.not_resumed:
+  en: "Could not resume the LSP server"
+  pl: "Nie udało się wznowić serwera LSP"
+credentials.error.unsupported:
+  en: "The system credential store is supported on macOS and Windows"
+  pl: "Systemowy magazyn poświadczeń jest obsługiwany na macOS i Windows"
+credentials.error.store:
+  en: "Credential store: %{error}"
+  pl: "Magazyn poświadczeń: %{error}"
+images.error.incomplete:
+  en: "The clipboard returned an incomplete image."
+  pl: "Schowek podał niepełny obraz."
+pty.retry:
+  en: "Try Again"
+  pl: "Spróbuj ponownie"
+pty.exited:
+  en: "The shell has exited · Enter starts a new one"
+  pl: "Powłoka zakończyła działanie · Enter uruchamia nową"
+app.status.save_before_close:
+  en: "Save or discard changes before closing the project."
+  pl: "Zapisz lub odrzuć zmiany przed zamknięciem projektu."
+app.status.save_before_switch:
+  en: "Save or discard changes before switching projects."
+  pl: "Zapisz lub odrzuć zmiany przed przełączeniem projektu."
+app.status.tasks_running:
+  en: "Background tasks are still running: stop them before switching projects."
+  pl: "Zadania w tle wciąż pracują: zatrzymaj je przed przełączeniem projektu."
+app.status.open_failed:
+  en: "Cannot open the project: %{error}"
+  pl: "Nie można otworzyć projektu: %{error}"
+app.status.kern_moved:
+  en: "The .kern folder was moved to .neruvik."
+  pl: "Folder .kern przeniesiono do .neruvik."
+app.status.kern_moved_tasks:
+  en: "The .kern folder was moved to .neruvik, but background tasks were not reattached: %{error}"
+  pl: "Folder .kern przeniesiono do .neruvik, ale zadań w tle nie podłączono: %{error}"
+app.agent.none:
+  en: "No agent"
+  pl: "Brak agenta"
+app.error.outside_project:
+  en: "The file is outside the project"
+  pl: "Plik jest poza projektem"
+app.error.binary:
+  en: "Binary file"
+  pl: "Plik binarny"
+app.status.dirty_tab:
+  en: "The file has changes. Save it or use Discard Changes."
+  pl: "Plik ma zmiany. Zapisz go albo użyj opcji Odrzuć zmiany."
+app.error.changed_on_disk:
+  en: "The file changed on disk. Use Discard Changes to load the current version."
+  pl: "Plik zmienił się na dysku. Użyj Odrzuć zmiany, aby wczytać aktualną wersję."
+app.status.index_failed:
+  en: "File index: %{error}"
+  pl: "Indeks plików: %{error}"
+app.status.server_crashed:
+  en: "The %{key} server stopped. It will start again with the next request (%{count} of %{max}).%{log}"
+  pl: "Serwer %{key} przestał działać. Zostanie uruchomiony ponownie przy następnym zapytaniu (%{count} z %{max}).%{log}"
+app.status.server_gave_up:
+  en: "The %{key} server stopped again after %{max} restarts and will not come back on its own. Check the installation and the LSP configuration.%{log}"
+  pl: "Serwer %{key} przestał działać także po %{max} ponownych uruchomieniach i nie wróci sam. Sprawdź instalację i konfigurację LSP.%{log}"
+app.status.server_log:
+  en: " Log: %{path}."
+  pl: " Log: %{path}."
+app.status.no_server_external:
+  en: "File outside the project: no language server."
+  pl: "Plik spoza projektu: bez serwera językowego."
+app.status.no_server:
+  en: "No LSP is configured for this file."
+  pl: "Dla tego pliku nie skonfigurowano LSP."
+app.status.server_error:
+  en: "Language server error"
+  pl: "Błąd serwera językowego"
+app.status.no_matches:
+  en: "No matches in the file."
+  pl: "Brak dopasowań w pliku."
+editor.empty.open_file:
+  en: "Open a file from the project"
+  pl: "Otwórz plik z projektu"
+editor.empty.find_file:
+  en: "Find File"
+  pl: "Szukaj pliku"
+editor.empty.open_folder:
+  en: "Open a folder to get started"
+  pl: "Otwórz katalog, aby zacząć"
+editor.empty.open_project:
+  en: "Open Project"
+  pl: "Otwórz projekt"
+editor.run.execute:
+  en: "Run ⌘/Ctrl+Enter"
+  pl: "Wykonaj ⌘/Ctrl+Enter"
+editor.http.environment:
+  en: "HTTP · environment %{name}"
+  pl: "HTTP · zmienne środowiska %{name}"
+editor.http.send:
+  en: "Send ⌘/Ctrl+Enter"
+  pl: "Wyślij ⌘/Ctrl+Enter"
+editor.http.send.tooltip:
+  en: "Sends the request the cursor is in"
+  pl: "Wysyła żądanie, w którym stoi kursor"
+editor.tab.close:
+  en: "Close Tab"
+  pl: "Zamknij kartę"
+editor.tab.find_file:
+  en: "Open file (search by name)"
+  pl: "Otwórz plik (szukaj po nazwie)"
+editor.crumbs.external:
+  en: "Outside the project   ›   %{path}"
+  pl: "Poza projektem   ›   %{path}"
+editor.find.next:
+  en: "Next"
+  pl: "Następne"
+editor.docs.title:
+  en: "Documentation"
+  pl: "Dokumentacja"
+editor.completion.title:
+  en: "Completions"
+  pl: "Podpowiedzi"
+editor.menu.usages:
+  en: "Show Usages"
+  pl: "Pokaż użycia"
+editor.menu.definition:
+  en: "Go to Definition"
+  pl: "Przejdź do definicji"
+editor.menu.hover:
+  en: "Type and Documentation"
+  pl: "Typ i dokumentacja"
+editor.menu.call_hierarchy:
+  en: "Execution Trace"
+  pl: "Ślad wykonania"
+editor.menu.call_hierarchy_keys:
+  en: "Execution Trace (Ctrl+Alt+H)"
+  pl: "Ślad wykonania (Ctrl+Alt+H)"
+editor.menu.quick_fixes:
+  en: "💡 Quick Fixes (Ctrl+.)"
+  pl: "💡 Szybkie poprawki (Ctrl+.)"
+editor.menu.format:
+  en: "Format Document (Shift+Alt+F)"
+  pl: "Formatuj dokument (Shift+Alt+F)"
+editor.menu.inline_agent:
+  en: "✦ Agent: Rewrite Fragment (Ctrl+I)"
+  pl: "✦ Agent: zmień fragment (Ctrl+I)"
+editor.menu.completions:
+  en: "Completions"
+  pl: "Podpowiedzi"
+editor.menu.save_file:
+  en: "Save File"
+  pl: "Zapisz plik"
+editor.menu.reload_file:
+  en: "Reload File"
+  pl: "Wczytaj plik ponownie"
+editor.toolbar.to_agent:
+  en: "To Agent"
+  pl: "Do agenta"
+editor.toolbar.to_agent.tooltip:
+  en: "Attach the selection to the conversation with the agent"
+  pl: "Dołącz zaznaczenie do rozmowy z agentem"
+editor.toolbar.explain:
+  en: "Explain"
+  pl: "Wyjaśnij"
+editor.toolbar.explain.tooltip:
+  en: "The agent explains the selection (or the whole file)"
+  pl: "Agent wyjaśnia zaznaczenie (albo cały plik)"
+editor.toolbar.calls:
+  en: "Trace"
+  pl: "Ślad"
+editor.toolbar.calls.tooltip:
+  en: "Call tree of the function under the cursor (Ctrl+Alt+H)"
+  pl: "Drzewo wywołań funkcji pod kursorem (Ctrl+Alt+H)"
+editor.toolbar.compare:
+  en: "Compare with HEAD"
+  pl: "Porównaj z HEAD"
+editor.toolbar.usages:
+  en: "Usages"
+  pl: "Użycia"
+editor.toolbar.code:
+  en: "Code"
+  pl: "Kod"
+single.error.binary:
+  en: "Binary file"
+  pl: "Plik binarny"
+editing.no_line_comment:
+  en: "%{name}: this file type has no line comment"
+  pl: "%{name}: ten typ pliku nie ma komentarza wierszowego"

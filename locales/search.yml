@@ -1,0 +1,100 @@
+_version: 2
+search.window.title:
+  en: "Search in Project"
+  pl: "Wyszukiwanie w projekcie"
+search.kind.code:
+  en: "Code"
+  pl: "Kod"
+search.kind.files:
+  en: "Files"
+  pl: "Pliki"
+search.status.type_name:
+  en: "Type part of a name or path"
+  pl: "Wpisz część nazwy lub ścieżki"
+search.status.type_code:
+  en: "Type a piece of code"
+  pl: "Wpisz fragment kodu"
+search.status.indexing:
+  en: "Indexing files…"
+  pl: "Indeksowanie plików…"
+search.status.searching:
+  en: "Searching… %{count}"
+  pl: "Wyszukiwanie… %{count}"
+search.status.no_results:
+  en: "No results"
+  pl: "Brak wyników"
+search.error.invalid_regex:
+  en: "Invalid regular expression"
+  pl: "Nieprawidłowe wyrażenie regularne"
+search.occurrences.one:
+  en: "%{n} occurrence"
+  pl: "%{n} wystąpienie"
+search.occurrences.few:
+  en: "%{n} occurrences"
+  pl: "%{n} wystąpienia"
+search.occurrences.many:
+  en: "%{n} occurrences"
+  pl: "%{n} wystąpień"
+search.in_files.one:
+  en: "%{n} file"
+  pl: "%{n} pliku"
+search.in_files.few:
+  en: "%{n} files"
+  pl: "%{n} plikach"
+search.in_files.many:
+  en: "%{n} files"
+  pl: "%{n} plikach"
+search.replaced:
+  en: "Replaced %{occurrences} in %{files}"
+  pl: "Zamieniono %{occurrences} w %{files}"
+search.replaced_errors:
+  en: "Replaced %{occurrences} in %{files}; errors: %{errors}"
+  pl: "Zamieniono %{occurrences} w %{files}; błędy: %{errors}"
+search.footer.enter_opens:
+  en: "Enter opens the result"
+  pl: "Enter otwiera wynik"
+search.query.files_hint:
+  en: "File name or path"
+  pl: "Nazwa pliku lub ścieżka"
+search.query.code_hint:
+  en: "Code to find"
+  pl: "Szukany fragment kodu"
+search.replace.all:
+  en: "Replace All (%{count})"
+  pl: "Zamień wszystko (%{count})"
+search.replace.all_truncated:
+  en: "Replace All (%{count}+)"
+  pl: "Zamień wszystko (%{count}+)"
+search.replace.hint_regex:
+  en: "Replace with ($1 inserts a group)"
+  pl: "Zamień na ($1 wstawia grupę)"
+search.replace.hint:
+  en: "Replace with"
+  pl: "Zamień na"
+search.replace.tooltip:
+  en: "Changes files on disk; tabs with unsaved changes are changed only in the editor"
+  pl: "Zmienia pliki na dysku; karty z niezapisanymi zmianami zmieniają się tylko w edytorze"
+search.replace.toggle.tooltip:
+  en: "Replace in files"
+  pl: "Zamień w plikach"
+search.scope.project:
+  en: "Whole Project"
+  pl: "Cały projekt"
+search.scope.open_tabs:
+  en: "Open Tabs"
+  pl: "Otwarte karty"
+search.masks.hint:
+  en: "e.g. *.php"
+  pl: "np. *.php"
+search.masks.tooltip:
+  en: "Comma-separated file masks, e.g. *.php,*.rs"
+  pl: "Maski plików po przecinku, np. *.php,*.rs"
+search.option.case.tooltip:
+  en: "Match case"
+  pl: "Uwzględnij wielkość liter"
+search.option.word.tooltip:
+  en: "Whole word"
+  pl: "Całe słowo"
+search.option.regex.tooltip:
+  en: "Regular expression"
+  pl: "Wyrażenie regularne"

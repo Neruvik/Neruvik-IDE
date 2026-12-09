@@ -62,7 +62,7 @@ impl Image {
         let width = u32::try_from(picture.width).map_err(|error| error.to_string())?;
         let height = u32::try_from(picture.height).map_err(|error| error.to_string())?;
         let rgba = image::RgbaImage::from_raw(width, height, picture.bytes.into_owned())
-            .ok_or("Schowek podał niepełny obraz.")?;
+            .ok_or_else(|| t!("images.error.incomplete").into_owned())?;
         Ok(Some(Self {
             name: format!("zrzut-{width}x{height}.png"),
             media_type: "image/png",

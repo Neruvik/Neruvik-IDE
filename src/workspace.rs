@@ -86,7 +86,7 @@ pub fn write_json(path: &Path, data: &impl Serialize) -> io::Result<()> {
 pub fn write_atomic(path: &Path, data: &[u8]) -> io::Result<()> {
     let parent = path
         .parent()
-        .ok_or_else(|| io::Error::other("Brak katalogu nadrzędnego"))?;
+        .ok_or_else(|| io::Error::other(t!("workspace.no_parent").into_owned()))?;
     let mut temporary = tempfile::NamedTempFile::new_in(parent)?;
     if let Ok(metadata) = path.metadata() {
         temporary
@@ -275,7 +275,7 @@ const PLUGINS: &[Plugin] = &[
                     &["php", "bin/console", "debug:router", "--no-ansi"],
                 ),
                 Task::new(
-                    "Symfony · Kontener DI",
+                    t!("workspace.symfony_container"),
                     root,
                     &["php", "bin/console", "debug:container", "--no-ansi"],
                 ),
@@ -347,16 +347,24 @@ pub fn plugins(root: &Path) -> Vec<(&'static Plugin, PathBuf)> {
 pub fn tasks(root: &Path, frameworks: &[(&Plugin, PathBuf)], settings: &Settings) -> Vec<Task> {
     let mut tasks = Vec::new();
     if root.join("Cargo.toml").is_file() {
-        tasks.push(Task::new("Cargo · Testy", root, &["cargo", "test"]));
+        tasks.push(Task::new(
+            t!("workspace.cargo_tests"),
+            root,
+            &["cargo", "test"],
+        ));
     }
     if root.join("go.mod").is_file() {
-        tasks.push(Task::new("Go · Testy", root, &["go", "test", "./..."]));
+        tasks.push(Task::new(
+            t!("workspace.go_tests"),
+            root,
+            &["go", "test", "./..."],
+        ));
     }
     if root.join("vendor/bin/phpunit").is_file() {
         tasks.push(Task::new("PHPUnit", root, &["php", "vendor/bin/phpunit"]));
     }
     if root.join("Makefile").is_file() {
-        tasks.push(Task::new("Make · Domyślny cel", root, &["make"]));
+        tasks.push(Task::new(t!("workspace.make_default"), root, &["make"]));
     }
     for (plugin, dir) in frameworks {
         if !settings.disabled_plugins.iter().any(|id| id == plugin.id) {
@@ -414,7 +422,33 @@ pub fn converse(command: Command, first: String, ctx: &egui::Context) -> Job {
 
 pub enum JobEvent {
     Output(String),
-    Done(String),
+    Done(JobResult),
+}
+
+/// How a background job ended.
+#[derive(Debug, Clone, PartialEq)]
+pub enum JobResult {
+    Exited(std::process::ExitStatus),
+    Stopped,
+    NoResult,
+    Failed(String),
+}
+
+impl JobResult {
+    pub fn success(&self) -> bool {
+        matches!(self, Self::Exited(status) if status.success())
+    }
+}
+
+impl std::fmt::Display for JobResult {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Exited(status) => write!(f, "{status}"),
+            Self::Stopped => f.write_str(&t!("job.stopped")),
+            Self::NoResult => f.write_str(&t!("job.no_result")),
+            Self::Failed(error) => f.write_str(error),
+        }
+    }
 }
 
 pub struct Job {
@@ -465,14 +499,14 @@ fn start_steps(
     let (cancel, stopped) = mpsc::channel();
     let ctx = ctx.clone();
     std::thread::spawn(move || {
-        let mut status = String::new();
+        let mut status = JobResult::NoResult;
         for (label, command) in steps {
             if let Some(label) = label {
                 let _ = tx.send(JobEvent::Output(format!("› {label}\n")));
             }
             let finished = execute(command, input.clone(), more.take(), &tx, &stopped, &ctx);
-            let succeeded = matches!(&finished, Ok((_, true)));
-            status = finished.map_or_else(|e| e.to_string(), |(status, _)| status);
+            status = finished.unwrap_or_else(|e| JobResult::Failed(e.to_string()));
+            let succeeded = status.success();
             if !succeeded {
                 break;
             }
@@ -494,7 +528,7 @@ fn execute(
     tx: &mpsc::SyncSender<JobEvent>,
     stopped: &Receiver<()>,
     ctx: &egui::Context,
-) -> io::Result<(String, bool)> {
+) -> io::Result<JobResult> {
     #[cfg(unix)]
     {
         use std::os::unix::process::CommandExt;
@@ -567,7 +601,7 @@ fn execute(
             .is_ok()
         {
             stop_process_tree(&mut child);
-            return Ok(("Przerwano".into(), false));
+            return Ok(JobResult::Stopped);
         }
         if let Some(status) = child.try_wait()? {
             break status;
@@ -586,7 +620,7 @@ fn execute(
             ));
         }
     }
-    Ok((status.to_string(), status.success()))
+    Ok(JobResult::Exited(status))
 }
 
 pub fn list(project: &Project) -> io::Result<Vec<PathBuf>> {
@@ -715,7 +749,7 @@ mod tests {
                 "Symfony · Routing",
                 "_preview_error",
             ),
-            ("NERUVIK_TEST_SYMFONY", "Symfony · Kontener DI", "Symfony"),
+            ("NERUVIK_TEST_SYMFONY", "Symfony · DI Container", "Symfony"),
             ("NERUVIK_TEST_VERCUBE", "Vercube · test", "Vercube CLI"),
         ];
         for (variable, name, expected) in cases {
@@ -738,7 +772,7 @@ mod tests {
                 {
                     JobEvent::Output(text) => output.push_str(&text),
                     JobEvent::Done(status) => {
-                        assert!(status.ends_with(": 0"), "{name}: {status} {output}");
+                        assert!(status.success(), "{name}: {status} {output}");
                         break;
                     }
                 }

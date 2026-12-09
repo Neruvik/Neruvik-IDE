@@ -16,8 +16,8 @@ impl App {
                     let atlas = self.icon_atlas.as_ref();
                     if let Some(workspace) = &self.workspace {
                         let (icon, label, hint) = workspace.branch.as_ref().map_or_else(
-                            || (8, name(workspace.root()), "Pokaż projekt"),
-                            |branch| (2, branch.clone(), "Otwórz Git"),
+                            || (8, name(workspace.root()), t!("statusbar.show_project")),
+                            |branch| (2, branch.clone(), t!("statusbar.open_git")),
                         );
                         if status_item(ui, atlas, Some(icon), &label)
                             .on_hover_text(hint)
@@ -33,7 +33,7 @@ impl App {
                     }
                     let (errors, warnings) = self.problem_counts();
                     if problem_counts(ui, atlas, errors, warnings)
-                        .on_hover_text("Pokaż problemy")
+                        .on_hover_text(t!("statusbar.show_problems"))
                         .clicked()
                     {
                         action = Some(StatusAction::Problems);
@@ -46,7 +46,7 @@ impl App {
                         let platform = platform_name();
                         if self.workspace.is_some() {
                             if status_item(ui, atlas, None, platform)
-                                .on_hover_text("Ustawienia projektu")
+                                .on_hover_text(t!("statusbar.project_settings"))
                                 .clicked()
                             {
                                 action = Some(StatusAction::Settings);
@@ -71,7 +71,7 @@ impl App {
                                 status_text(ui, &caret_count(self.carets.len()));
                             }
                             if self.carets.column {
-                                status_text(ui, "Kolumny");
+                                status_text(ui, &t!("statusbar.column_mode"));
                             }
                         }
                     });
@@ -108,14 +108,15 @@ impl App {
             return false;
         }
         status_separator(ui);
-        let mut text = format!("Agent dziś: {}", today.label());
-        if budget > 0.0 {
-            text = format!(
-                "Agent dziś: {} z {}",
-                usage::dollars(today.cost),
-                usage::dollars(budget)
-            );
-        }
+        let text = if budget > 0.0 {
+            t!(
+                "statusbar.agent_budget",
+                spent = usage::dollars(today.cost),
+                budget = usage::dollars(budget)
+            )
+        } else {
+            t!("statusbar.agent_today", usage = today.label())
+        };
         let color = if budget > 0.0 && today.cost >= budget * 0.8 {
             pal().amber
         } else {
@@ -126,9 +127,11 @@ impl App {
                 .sense(egui::Sense::click()),
         );
         response
-            .on_hover_text(format!(
-                "Dzisiaj w tym projekcie: {} uruchomień, {} tokenów wejścia, {} wyjścia. Koszt podaje Claude Code; Codex podaje tylko tokeny.",
-                today.runs, today.input, today.output
+            .on_hover_text(t!(
+                "statusbar.agent_tooltip",
+                runs = today.runs,
+                input = today.input,
+                output = today.output
             ))
             .clicked()
     }
@@ -187,7 +190,7 @@ pub(crate) fn language_name(path: &Path) -> String {
         "es" => "Elasticsearch DSL",
         "sh" | "bash" | "zsh" => "Shell",
         "mk" => "Makefile",
-        "" | "txt" => "Tekst",
+        "" | "txt" => return t!("statusbar.plain_text").into_owned(),
         other => return other.to_uppercase(),
     }
     .into()
@@ -273,7 +276,9 @@ fn problem_counts(
         .layout_no_wrap(warnings.to_string(), font, warning_color);
     let width = 6.0 + 16.0 + errors.size().x + 10.0 + 16.0 + warnings.size().x + 6.0;
     let (rect, response) = ui.allocate_exact_size(egui::vec2(width, 22.0), egui::Sense::click());
-    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, "Problemy"));
+    response.widget_info(|| {
+        egui::WidgetInfo::labeled(egui::WidgetType::Button, true, t!("statusbar.problems"))
+    });
     if response.hovered() {
         ui.painter().rect_filled(rect, 5.0, pal().hover);
     }
@@ -314,10 +319,9 @@ fn platform_name() -> &'static str {
     }
 }
 
-/// "3 kursory", "5 kursorów" with the Polish plural.
+/// "3 cursors" with the plural of the current language.
 fn caret_count(count: usize) -> String {
-    let few = (2..=4).contains(&(count % 10)) && !(12..=14).contains(&(count % 100));
-    format!("{count} {}", if few { "kursory" } else { "kursorów" })
+    crate::i18n::plural("statusbar.carets", count)
 }
 
 #[cfg(test)]
@@ -333,7 +337,7 @@ mod tests {
             ("web/App.tsx", "TypeScript JSX"),
             ("queries/products.es", "Elasticsearch DSL"),
             ("Makefile", "Makefile"),
-            ("notes", "Tekst"),
+            ("notes", "Plain Text"),
             ("data.csv", "CSV"),
         ] {
             assert_eq!(language_name(Path::new(path)), expected, "{path}");
@@ -341,11 +345,10 @@ mod tests {
     }
 
     #[test]
-    fn caret_counts_take_the_polish_plural() {
-        assert_eq!(caret_count(2), "2 kursory");
-        assert_eq!(caret_count(5), "5 kursorów");
-        assert_eq!(caret_count(12), "12 kursorów");
-        assert_eq!(caret_count(23), "23 kursory");
+    fn caret_counts_take_the_plural() {
+        assert_eq!(caret_count(1), "1 cursor");
+        assert_eq!(caret_count(2), "2 cursors");
+        assert_eq!(caret_count(12), "12 cursors");
     }
 
     #[test]

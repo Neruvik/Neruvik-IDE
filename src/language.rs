@@ -107,7 +107,7 @@ fn uri(path: &Path) -> io::Result<Url> {
             _ => path.to_path_buf(),
         }
     };
-    Url::from_file_path(path).map_err(|()| io::Error::other("Nieprawidłowa ścieżka LSP"))
+    Url::from_file_path(path).map_err(|()| io::Error::other(t!("language.error.bad_path")))
 }
 
 /// How long a server gets to answer `shutdown`, and then to exit after `exit`.
@@ -161,7 +161,7 @@ impl Client {
         let root_uri = uri(root)?;
         let (program, args) = command
             .split_first()
-            .ok_or_else(|| io::Error::other("Brak polecenia LSP"))?;
+            .ok_or_else(|| io::Error::other(t!("language.error.no_command")))?;
         let mut command = crate::workspace::tool(program);
         command
             .args(args)
@@ -186,12 +186,12 @@ impl Client {
         let mut stdin = child
             .stdin
             .take()
-            .ok_or_else(|| io::Error::other("Brak stdin LSP"))?;
+            .ok_or_else(|| io::Error::other(t!("language.error.no_stdin")))?;
         let mut reader = BufReader::new(
             child
                 .stdout
                 .take()
-                .ok_or_else(|| io::Error::other("Brak stdout LSP"))?,
+                .ok_or_else(|| io::Error::other(t!("language.error.no_stdout")))?,
         );
         let ctx_for_exit = ctx.clone();
         let (tx, messages) = mpsc::channel();
@@ -522,9 +522,7 @@ mod windows {
         command.creation_flags(CREATE_NO_WINDOW | CREATE_SUSPENDED);
         let mut child = command.spawn()?;
         let started = Job::with(&child)
-            .ok_or_else(|| {
-                io::Error::other("Nie można objąć serwera obiektem zadania (Job Object)")
-            })
+            .ok_or_else(|| io::Error::other(t!("language.error.no_job")))
             .and_then(|job| resume(child.id()).map(|()| job));
         match started {
             Ok(job) => Ok((child, job)),
@@ -574,7 +572,7 @@ mod windows {
         // SAFETY: the snapshot is open and closed only here.
         unsafe { CloseHandle(snapshot) };
         if resumed == 0 {
-            return Err(io::Error::other("Nie udało się wznowić serwera LSP"));
+            return Err(io::Error::other(t!("language.error.not_resumed")));
         }
         Ok(())
     }
@@ -718,7 +716,7 @@ pub(crate) fn read_message(reader: &mut impl BufRead) -> io::Result<Value> {
     }
     let size = length
         .filter(|n| *n <= 32 * 1024 * 1024)
-        .ok_or_else(|| io::Error::other("Nieprawidłowa ramka LSP"))?;
+        .ok_or_else(|| io::Error::other(t!("language.error.bad_frame")))?;
     let mut body = vec![0; size];
     reader.read_exact(&mut body)?;
     Ok(serde_json::from_slice(&body)?)

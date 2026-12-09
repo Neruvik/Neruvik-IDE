@@ -3,6 +3,15 @@ use super::{
 };
 use workspace::RunConfig;
 
+/// The name a template is shown and saved under; only the blank one is translated.
+fn template_name(name: &str) -> String {
+    if name == "Custom" {
+        t!("runs.template.custom").into_owned()
+    } else {
+        name.to_owned()
+    }
+}
+
 pub const TEMPLATES: &[(&str, &str, &str, &str)] = &[
     ("PHPUnit", "php", "vendor/bin/phpunit", "."),
     ("Symfony Console", "php", "bin/console", "."),
@@ -11,7 +20,7 @@ pub const TEMPLATES: &[(&str, &str, &str, &str)] = &[
     ("npm", "npm", "run test", "."),
     ("Go", "go", "test ./...", "."),
     ("Make", "make", "test", "."),
-    ("Własna", "", "", "."),
+    ("Custom", "", "", "."),
 ];
 
 pub fn from_task(root: &Path, task: &workspace::Task) -> RunConfig {
@@ -71,10 +80,10 @@ pub fn split_args(text: &str) -> Result<Vec<String>, String> {
                                 current.push('\\');
                                 current.push(next);
                             }
-                            None => return Err("Niezamknięty cudzysłów w argumentach".into()),
+                            None => return Err(t!("runs.error.unclosed_quote").into_owned()),
                         },
                         Some(other) => current.push(other),
-                        None => return Err("Niezamknięty cudzysłów w argumentach".into()),
+                        None => return Err(t!("runs.error.unclosed_quote").into_owned()),
                     }
                 }
             }
@@ -84,7 +93,7 @@ pub fn split_args(text: &str) -> Result<Vec<String>, String> {
                     match chars.next() {
                         Some('\'') => break,
                         Some(other) => current.push(other),
-                        None => return Err("Niezamknięty apostrof w argumentach".into()),
+                        None => return Err(t!("runs.error.unclosed_apostrophe").into_owned()),
                     }
                 }
             }
@@ -121,10 +130,7 @@ pub fn parse_variables(text: &str) -> Result<BTreeMap<String, String>, String> {
                 && key.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
         });
         let Some((key, value)) = valid else {
-            return Err(format!(
-                "Wiersz {} zmiennych: wpisz NAZWA=wartość",
-                index + 1
-            ));
+            return Err(t!("runs.error.variable_line", line = index + 1).into_owned());
         };
         variables.insert(key.trim().to_owned(), value.trim().to_owned());
     }
@@ -142,16 +148,16 @@ pub fn validate(configs: &[RunConfig]) -> Result<(), (usize, String)> {
     for (index, config) in configs.iter().enumerate() {
         let fail = |message: String| Err((index, message));
         if config.name.trim().is_empty() {
-            return fail("Podaj nazwę konfiguracji".into());
+            return fail(t!("runs.error.name_required").into_owned());
         }
         if configs[..index]
             .iter()
             .any(|other| other.name.trim() == config.name.trim())
         {
-            return fail(format!("Nazwa „{}” się powtarza", config.name.trim()));
+            return fail(t!("runs.error.name_duplicate", name = config.name.trim()).into_owned());
         }
         if config.program.trim().is_empty() {
-            return fail("Podaj program lub interpreter".into());
+            return fail(t!("runs.error.program_required").into_owned());
         }
         if let Err(message) = split_args(&config.args) {
             return fail(message);
@@ -181,19 +187,20 @@ pub fn launch(
             )
         })
     {
-        return Err("Katalog roboczy musi być ścieżką względną wewnątrz projektu".into());
+        return Err(t!("runs.error.directory_relative").into_owned());
     }
     let directory = root.join(relative);
     if !directory.is_dir() {
-        return Err(format!(
-            "Katalog roboczy {} nie istnieje",
-            config.directory.trim()
-        ));
+        return Err(t!(
+            "runs.error.directory_missing",
+            directory = config.directory.trim()
+        )
+        .into_owned());
     }
     let mut steps = Vec::new();
     let before = config.before.trim();
     if before.starts_with('-') {
-        return Err("Zadanie make nie może zaczynać się od „-”".into());
+        return Err(t!("runs.error.make_dash").into_owned());
     }
     if !before.is_empty() {
         let mut make = workspace::tool("make");
@@ -220,8 +227,9 @@ pub struct Editor {
 }
 
 fn unique_name(configs: &[RunConfig], base: &str) -> String {
+    let fallback = t!("runs.new_name");
     let base = if base.trim().is_empty() {
-        "Nowa konfiguracja"
+        &*fallback
     } else {
         base.trim()
     };
@@ -277,7 +285,7 @@ impl App {
             .and_then(|name| workspace.runs.iter().position(|config| config.name == name))
             .unwrap_or(editor.selected.min(workspace.runs.len().saturating_sub(1)));
         self.persist_session();
-        self.status = "Zapisano konfiguracje uruchamiania".into();
+        self.status = t!("runs.status.saved").into_owned();
         Ok(())
     }
 
@@ -342,10 +350,7 @@ impl Editor {
                             config_form(ui, config, &self.targets, field_width, narrow);
                         }
                         None => {
-                            ui.label(
-                                RichText::new("Dodaj konfigurację przyciskiem Nowa…")
-                                    .color(pal().muted),
-                            );
+                            ui.label(RichText::new(t!("runs.editor.add_hint")).color(pal().muted));
                         }
                     });
                 });
@@ -354,16 +359,16 @@ impl Editor {
 
     /// The configurations to pick from, and New, Duplicate and Delete below them.
     fn list(&mut self, ui: &mut Ui, max_height: f32) {
-        caption(ui, "LISTA KONFIGURACJI");
+        caption(ui, &t!("runs.editor.caption"));
         egui::ScrollArea::vertical()
             .id_salt("run-list")
             .max_height(max_height)
             .show(ui, |ui| {
                 for (index, config) in self.drafts.iter().enumerate() {
                     let label = if config.name.trim().is_empty() {
-                        "(bez nazwy)"
+                        t!("runs.editor.unnamed")
                     } else {
-                        config.name.as_str()
+                        config.name.as_str().into()
                     };
                     if ui
                         .add_sized(
@@ -376,16 +381,17 @@ impl Editor {
                     }
                 }
                 if self.drafts.is_empty() {
-                    ui.label(RichText::new("Brak konfiguracji").color(pal().muted));
+                    ui.label(RichText::new(t!("runs.editor.empty")).color(pal().muted));
                 }
             });
         ui.add_space(6.0);
         ui.horizontal_wrapped(|ui| {
-            ui.menu_button("Nowa…", |ui| {
+            ui.menu_button(t!("runs.editor.new"), |ui| {
                 for (name, program, args, directory) in TEMPLATES {
-                    if ui.button(*name).clicked() {
+                    let name = template_name(name);
+                    if ui.button(&name).clicked() {
                         let config = RunConfig {
-                            name: unique_name(&self.drafts, name),
+                            name: unique_name(&self.drafts, &name),
                             program: (*program).into(),
                             args: (*args).into(),
                             directory: (*directory).into(),
@@ -399,7 +405,10 @@ impl Editor {
             });
             let selected = self.drafts.get(self.selected).cloned();
             if ui
-                .add_enabled(selected.is_some(), egui::Button::new("Duplikuj"))
+                .add_enabled(
+                    selected.is_some(),
+                    egui::Button::new(t!("runs.editor.duplicate")),
+                )
                 .clicked()
             {
                 if let Some(mut copy) = selected.clone() {
@@ -409,7 +418,10 @@ impl Editor {
                 }
             }
             if ui
-                .add_enabled(selected.is_some(), egui::Button::new("Usuń"))
+                .add_enabled(
+                    selected.is_some(),
+                    egui::Button::new(t!("runs.editor.delete")),
+                )
                 .clicked()
             {
                 self.drafts.remove(self.selected);
@@ -426,23 +438,30 @@ impl Editor {
             if let Some(error) = &self.error {
                 ui.label(RichText::new(error).color(pal().error));
             } else if dirty {
-                ui.label(RichText::new("Niezapisane zmiany").color(pal().amber));
+                ui.label(RichText::new(t!("runs.editor.unsaved")).color(pal().amber));
             } else {
                 ui.label(
-                    RichText::new("Zapis w .neruvik/config.json")
+                    RichText::new(t!("runs.editor.saved_in"))
                         .size(11.0)
                         .color(pal().muted),
                 );
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if ui
-                    .add_enabled(dirty, crate::theme::primary(egui::Button::new("Zapisz")))
+                    .add_enabled(
+                        dirty,
+                        crate::theme::primary(egui::Button::new(t!("common.save"))),
+                    )
                     .clicked()
                 {
                     action = Some(Footer::Save);
                 }
                 if ui
-                    .button(if dirty { "Odrzuć zmiany" } else { "Zamknij" })
+                    .button(if dirty {
+                        t!("runs.editor.discard")
+                    } else {
+                        t!("common.close")
+                    })
                     .clicked()
                 {
                     action = Some(Footer::Close);
@@ -460,19 +479,23 @@ fn config_form(ui: &mut Ui, config: &mut RunConfig, targets: &[String], width: f
         .show(ui, |ui| {
             // TextEdit's desired width excludes its horizontal padding.
             let text_width = width - 18.0;
-            let label_row = |ui: &mut Ui, text: &str| {
+            let label_row = |ui: &mut Ui, text: std::borrow::Cow<'_, str>| {
                 ui.label(text);
                 if narrow {
                     ui.end_row();
                 }
             };
-            label_row(ui, "Nazwa");
+            label_row(ui, t!("runs.form.name"));
             ui.add(crate::theme::input(&mut config.name).desired_width(text_width));
             ui.end_row();
             for (label, field, hint) in [
-                ("Program lub interpreter", &mut config.program, "php"),
-                ("Argumenty", &mut config.args, "bin/phpunit --filter Search"),
-                ("Katalog roboczy", &mut config.directory, "."),
+                (t!("runs.form.program"), &mut config.program, "php"),
+                (
+                    t!("runs.form.args"),
+                    &mut config.args,
+                    "bin/phpunit --filter Search",
+                ),
+                (t!("runs.form.directory"), &mut config.directory, "."),
             ] {
                 label_row(ui, label);
                 ui.add(
@@ -483,17 +506,17 @@ fn config_form(ui: &mut Ui, config: &mut RunConfig, targets: &[String], width: f
                 );
                 ui.end_row();
             }
-            label_row(ui, "Zmienne środowiskowe");
+            label_row(ui, t!("runs.form.variables"));
             ui.add(
                 crate::theme::textarea(&mut config.variables)
                     .font(egui::TextStyle::Monospace)
-                    .hint_text("NAZWA=wartość")
+                    .hint_text(t!("runs.form.variables.hint"))
                     .desired_rows(3)
                     .desired_width(text_width),
             )
-            .on_hover_text("Wpisz każdą zmienną w formacie NAZWA=wartość");
+            .on_hover_text(t!("runs.form.variables.tooltip"));
             ui.end_row();
-            label_row(ui, "Przed uruchomieniem");
+            label_row(ui, t!("runs.form.before"));
             before_picker(ui, &mut config.before, targets, width);
             ui.end_row();
         });
@@ -504,12 +527,12 @@ fn before_picker(ui: &mut Ui, before: &mut String, targets: &[String], width: f3
     egui::ComboBox::from_id_salt("run-before")
         .width(width)
         .selected_text(if before.is_empty() {
-            "Brak celu Make".to_owned()
+            t!("runs.form.no_make_target").into_owned()
         } else {
             format!("make {before}")
         })
         .show_ui(ui, |ui| {
-            ui.selectable_value(before, String::new(), "Brak celu Make");
+            ui.selectable_value(before, String::new(), t!("runs.form.no_make_target"));
             for target in targets {
                 ui.selectable_value(before, target.clone(), format!("make {target}"));
             }
@@ -518,7 +541,7 @@ fn before_picker(ui: &mut Ui, before: &mut String, targets: &[String], width: f3
                 ui.selectable_value(
                     before,
                     missing.clone(),
-                    format!("Brak celu {missing} w Makefile"),
+                    t!("runs.form.missing_target", target = missing),
                 );
             }
         });
@@ -616,7 +639,7 @@ mod tests {
             .iter()
             .map(|config| config.name.as_str())
             .collect();
-        assert_eq!(names, ["Cargo · Testy", "Make test"]);
+        assert_eq!(names, ["Cargo · Tests", "Make test"]);
         assert_eq!(editor.workspace.as_ref().unwrap().runs.len(), 2);
         Ok(())
     }
@@ -639,7 +662,7 @@ mod tests {
         fs::write(root.join("Cargo.toml"), "[package]\n").unwrap();
         let mut settings = workspace::Settings::default();
         let configs = configurations(root, &[], &settings);
-        assert_eq!(configs, [config("Cargo · Testy", "cargo", "test")]);
+        assert_eq!(configs, [config("Cargo · Tests", "cargo", "test")]);
         settings.run_configurations = vec![config("Own", "make", "build")];
         assert_eq!(configurations(root, &[], &settings)[0].name, "Own");
     }
@@ -669,7 +692,7 @@ mod tests {
                 workspace::JobEvent::Done(status) => break status,
             }
         };
-        assert!(status.ends_with(": 0"), "{status}: {output}");
+        assert!(status.success(), "{status}: {output}");
         let prepared = output.find("prepared").expect("make output");
         let shown = output.find("local:mine:").expect("program output");
         assert!(prepared < shown, "{output}");
@@ -684,7 +707,7 @@ mod tests {
                 workspace::JobEvent::Done(status) => break status,
             }
         };
-        assert!(!status.ends_with(": 0"), "{status}");
+        assert!(!status.success(), "{status}");
         assert!(!output.contains("local:mine:"), "{output}");
     }
 }

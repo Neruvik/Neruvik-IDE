@@ -1,0 +1,31 @@
+_version: 2
+welcome.projects:
+  en: "Projects"
+  pl: "Projekty"
+welcome.community:
+  en: "Discord community"
+  pl: "Społeczność na Discordzie"
+welcome.missing_folder:
+  en: "Folder does not exist: %{path}"
+  pl: "Katalog nie istnieje: %{path}"
+welcome.missing_folder_short:
+  en: "Folder does not exist · %{path}"
+  pl: "Katalog nie istnieje · %{path}"
+welcome.title:
+  en: "Welcome to Neruvik"
+  pl: "Witaj w Neruviku"
+welcome.subtitle:
+  en: "Open a project folder to get started."
+  pl: "Otwórz katalog projektu, aby zacząć."
+welcome.open_project:
+  en: "Open Project…"
+  pl: "Otwórz projekt…"
+welcome.search_hint:
+  en: "Search recent projects"
+  pl: "Szukaj ostatnich projektów"
+welcome.no_matches:
+  en: "No matching projects."
+  pl: "Brak pasujących projektów."
+welcome.remove:
+  en: "Remove from List"
+  pl: "Usuń z listy"
