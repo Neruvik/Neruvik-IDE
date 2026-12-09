@@ -582,7 +582,6 @@ fn bounds(chars: &[char], lines: &Lines, block: Block) -> Option<(usize, usize, 
 
 /// The old and new text of a change, indexed once for looking folds up again.
 struct Texts<'a> {
-    old: &'a str,
     old_chars: Vec<char>,
     old_lines: Lines,
     new: &'a str,
@@ -594,7 +593,6 @@ struct Texts<'a> {
 impl<'a> Texts<'a> {
     fn new(old: &'a str, new: &'a str, chars: &'a [char]) -> Self {
         Self {
-            old,
             old_chars: old.chars().collect(),
             old_lines: Lines::new(old),
             new,
@@ -604,18 +602,17 @@ impl<'a> Texts<'a> {
     }
 
     /// Where `fold` is in the new text: its header line and hidden text have to occur
-    /// exactly once, and there as the shape a fold needs. When the header line changed,
-    /// the hidden text alone has to be unique, in the old text as well: a body another
-    /// block shares does not tell which block it was, for example once the folded one
-    /// was cut.
+    /// exactly once, and there as the shape a fold needs. The hidden text alone does not
+    /// tell which block it was (another block can have or get the same body in the same
+    /// change), so a fold whose header line changed is dropped: it opens, and nothing is
+    /// lost.
     fn find_again(&self, fold: Fold) -> Option<Fold> {
         let line = self.old_lines.start(self.old_lines.line(fold.start));
         self.find_unique(fold, line)
-            .or_else(|| self.find_unique(fold, fold.start))
     }
 
     /// The fold at the one place the old text from `from` to the fold's end occurs in the
-    /// new text, and from the fold's start also only once in the old one.
+    /// new text.
     fn find_unique(&self, fold: Fold, from: usize) -> Option<Fold> {
         let end = fold.end.min(self.old_chars.len());
         let needle: String = self.old_chars[from.min(end)..end].iter().collect();
@@ -624,9 +621,6 @@ impl<'a> Texts<'a> {
             let first = found.next()?.0;
             found.next().is_none().then_some(first)
         };
-        if from == fold.start && once(self.old).is_none() {
-            return None;
-        }
         let byte = once(self.new)?;
         let begin = self.new_bytes.partition_point(|at| *at < byte);
         let (start, end) = (begin + fold.start - from, begin + fold.end - from);
@@ -1158,22 +1152,25 @@ fn two() {
     }
 
     /// Review of #48: cutting a folded function whose body another function shares does
-    /// not close the other one: the hidden text alone has to be unique before and after.
+    /// not close the other one, nor does it when the same update gives the other one that
+    /// body: the hidden text alone does not tell which block it was.
     #[test]
     fn a_deleted_fold_does_not_move_to_a_twin_body() {
         let text = "fn a() {\n    x();\n}\nfn b() {\n    x();\n}\n";
         let mut folds = folded(text, &[0]);
-        let cut = "fn b() {\n    x();\n}\n";
-        folds.follow(text, cut);
+        folds.follow(text, "fn b() {\n    x();\n}\n");
         assert!(folds.is_empty(), "{:?}", folds.list);
-        // A header that changed still finds its unique body.
         let text = "fn a() {\n    x();\n}\nfn b() {\n    y();\n}\n";
         let mut folds = folded(text, &[0]);
-        let renamed = "// note\nfn aa() {\n    x();\n}\nfn bb() {\n    y();\n}\n";
-        folds.follow(text, renamed);
+        folds.follow(text, "fn b() {\n    x();\n}\n");
+        assert!(folds.is_empty(), "{:?}", folds.list);
+        // With its header line unchanged a moved fold is still found.
+        let mut folds = folded(text, &[0]);
+        let moved = "// note\nfn b() {\n    y();\n}\nfn a() {\n    x();\n}\n";
+        folds.follow(text, moved);
         assert_eq!(
-            Projection::new(renamed, &folds).text(),
-            "// note\nfn aa() {}\nfn bb() {\n    y();\n}\n"
+            Projection::new(moved, &folds).text(),
+            "// note\nfn b() {\n    y();\n}\nfn a() {}\n"
         );
     }
 
