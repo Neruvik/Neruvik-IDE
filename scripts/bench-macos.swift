@@ -48,6 +48,12 @@ func parseOptions() -> Options {
             options.settle = settle
         case "-p":
             guard let value = args.next() else { usage() }
+            var isDirectory: ObjCBool = false
+            guard FileManager.default.fileExists(atPath: value, isDirectory: &isDirectory),
+                  isDirectory.boolValue else {
+                fputs("error: project folder not found: \(value)\n", stderr)
+                exit(2)
+            }
             options.project = value
         case "-h", "--help":
             usage()
@@ -124,6 +130,11 @@ func measure(_ exe: URL, project: String?, settle: Double) -> Sample? {
     let startup = Date().timeIntervalSince(start)
     Thread.sleep(forTimeInterval: settle)
     let tree = processTree(app.processIdentifier)
+    // An app that quit during the settle delay has no memory to report: drop the run.
+    guard app.isRunning, tree.residentKiB > 0 else {
+        stop(tree.pids)
+        return nil
+    }
     stop(tree.pids)
     return Sample(startup: startup, memoryMiB: Double(tree.residentKiB) / 1024)
 }
