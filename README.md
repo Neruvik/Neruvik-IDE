@@ -22,7 +22,7 @@
 </p>
 
 <p align="center">
-  <img src="docs/media/neruvik-demo.gif" alt="Neruvik opening a file with Search Everywhere, scrolling, and jumping to a result from Search in Project" width="960">
+  <img src="docs/media/neruvik-demo.gif" alt="Neruvik opening a file with Search Everywhere, jumping to a result from Search in Project, and showing the Git history graph" width="960">
 </p>
 
 Neruvik is a native desktop IDE written in Rust and built with egui. It brings an editor, project navigation, Git, terminals, language servers, and optional AI-assisted workflows together in one application.
