@@ -32,13 +32,17 @@ fn map_path(root: &Path) -> PathBuf {
     root.join(".neruvik/map.json")
 }
 
-const MAP_PROMPT: &str = "Przejrzyj ten projekt i opisz jego architekturę dla osoby, która widzi go pierwszy raz. \
-Odpowiedz wyłącznie obiektem JSON w tej postaci: \
-{\"summary\": \"2–4 zdania: co robi projekt i jak jest zbudowany\", \
-\"modules\": [{\"name\": \"nazwa modułu\", \"path\": \"ścieżka względna do pliku lub katalogu\", \
-\"summary\": \"1–2 zdania, za co odpowiada\", \"group\": \"podsystem, do którego należy, np. Interfejs, Dane, Agent\", \
-\"depends\": [\"nazwy innych modułów z tej listy, z których korzysta\"]}]}. \
-Podaj 6–30 najważniejszych modułów, w kolejności od punktu wejścia, podzielonych na 2–8 podsystemów. Pomiń katalog .neruvik (to dane edytora). Pisz po polsku.";
+fn map_prompt() -> String {
+    format!("Look through this project and describe its architecture for someone seeing it for the first time. \
+Answer only with a JSON object of this shape: \
+{{\"summary\": \"2-4 sentences: what the project does and how it is built\", \
+\"modules\": [{{\"name\": \"module name\", \"path\": \"relative path to a file or directory\", \
+\"summary\": \"1-2 sentences on what it is responsible for\", \"group\": \"the subsystem it belongs to, e.g. Interface, Data, Agent\", \
+\"depends\": [\"names of other modules from this list that it uses\"]}}]}}. \
+List the 6-30 most important modules, in order from the entry point, divided into 2-8 subsystems. Skip the .neruvik directory (it holds editor data). Write the text in {language}.",
+        language = crate::i18n::answer_language()
+    )
+}
 
 /// The map as text for the agent: the summary, then each subsystem with its modules,
 /// what each uses and what uses it. `behind` is how many commits came since the map
@@ -48,15 +52,15 @@ pub fn agent_context(map: &ProjectMap, behind: Option<usize>) -> String {
     let edges = map_graph::edges(modules);
     let (group_of, group_names) = map_graph::groups(modules, &edges);
     let freshness = match behind {
-        Some(0) => "aktualna dla bieżącego commita".to_owned(),
+        Some(0) => "up to date with the current commit".to_owned(),
         Some(count) => {
-            format!("od jej powstania przybyło {count} commitów, mogła się zdezaktualizować")
+            format!("{count} commits have come since it was made, it may be out of date")
         }
-        None => "jej aktualności nie da się sprawdzić".to_owned(),
+        None => "its freshness cannot be checked".to_owned(),
     };
     let mut text = format!(
-        "Mapa projektu z .neruvik/map.json ({freshness}). Traktuj ją jako punkt wyjścia: \
-zacznij od wskazanych modułów, a szczegóły sprawdzaj w kodzie.\n\n{}\n",
+        "Project map from .neruvik/map.json ({freshness}). Treat it as a starting point: \
+begin with the modules it points to, and check the details in the code.\n\n{}\n",
         map.summary.trim()
     );
     let names = |list: Vec<usize>| {
@@ -89,10 +93,10 @@ zacznij od wskazanych modułów, a szczegóły sprawdzaj w kodzie.\n\n{}\n",
                 .map(|(a, _)| *a)
                 .collect();
             if !uses.is_empty() {
-                text.push_str(&format!(" Korzysta z: {}.", names(uses)));
+                text.push_str(&format!(" Uses: {}.", names(uses)));
             }
             if !used_by.is_empty() {
-                text.push_str(&format!(" Używany przez: {}.", names(used_by)));
+                text.push_str(&format!(" Used by: {}.", names(used_by)));
             }
             text.push('\n');
         }
@@ -171,7 +175,7 @@ impl App {
         self.views.map_error = None;
         self.start_agent(
             t!("map.title").into_owned(),
-            MAP_PROMPT.into(),
+            map_prompt(),
             agent::Access::Read,
             agent::Purpose::Map,
             ctx,
@@ -434,10 +438,10 @@ mod tests {
             ..ProjectMap::default()
         };
         let text = agent_context(&map, Some(3));
-        assert!(text.contains("przybyło 3 commitów"));
+        assert!(text.contains("3 commits have come since"));
         assert!(text.contains("Sklep internetowy."));
-        assert!(text.contains("## Interfejs\n- ui (src/ui): Widoki. Korzysta z: store.\n"));
-        assert!(text.contains("## Dane\n- store (src/store): Zapis. Używany przez: ui.\n"));
+        assert!(text.contains("## Interfejs\n- ui (src/ui): Widoki. Uses: store.\n"));
+        assert!(text.contains("## Dane\n- store (src/store): Zapis. Used by: ui.\n"));
     }
 
     #[test]

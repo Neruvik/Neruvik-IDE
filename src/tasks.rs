@@ -25,8 +25,8 @@ const FILE: &str = ".neruvik/tasks.json";
 /// Git keeps commit subjects short; the title is cut to this many characters.
 const SUBJECT: usize = 160;
 
-const WORKTREE_NOTE: &str = "Pracujesz w osobnej kopii repozytorium (git worktree), równolegle z innymi zadaniami. \
-Nie przełączaj gałęzi. Neruvik sam zapisze commit, a po przeglądzie scali zmiany albo otworzy pull request.";
+const WORKTREE_NOTE: &str = "You are working in a separate copy of the repository (a git worktree), in parallel with other tasks. \
+Do not switch branches. Neruvik will commit the work itself and, after review, merge the changes or open a pull request.";
 
 /// Where the task's work goes once the person has reviewed it.
 #[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq)]
@@ -272,9 +272,9 @@ pub fn request(task: &str) -> String {
 /// The request for a task from a spec, with the spec for context.
 pub fn spec_request(spec: &str, task: &str) -> String {
     agent::execute_prompt(&format!(
-        "Wykonaj w projekcie jedno zadanie ze specyfikacji: {task}\n\n\
-Zmieniaj tylko to, czego wymaga to zadanie, i nie zaczynaj kolejnych.\n\n{WORKTREE_NOTE}\n\n\
-Specyfikacja (odhaczone zadania są już zrobione):\n{spec}"
+        "Carry out one task from the specification in the project: {task}\n\n\
+Change only what this task requires, and do not start the next ones.\n\n{WORKTREE_NOTE}\n\n\
+Specification (checked tasks are already done):\n{spec}"
     ))
 }
 
@@ -624,7 +624,7 @@ impl App {
             Some(text) => (
                 text.clone(),
                 agent::execute_prompt(&format!(
-                    "Poprawka do zadania „{}”: {text}\n\n{WORKTREE_NOTE}",
+                    "Follow-up to the task \"{}\": {text}\n\n{WORKTREE_NOTE}",
                     task.title
                 )),
             ),
