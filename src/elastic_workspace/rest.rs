@@ -7,11 +7,15 @@ use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
 
 const EXAMPLES: [(&str, &str); 4] = [
-    ("Stan klastra", "GET /_cluster/health"),
-    ("Węzły", "GET /_cat/nodes?format=json"),
-    ("Indeksy", "GET /_cat/indices?format=json"),
-    ("Aliasy", "GET /_cat/aliases?format=json"),
+    ("cluster_health", "GET /_cluster/health"),
+    ("nodes", "GET /_cat/nodes?format=json"),
+    ("indices", "GET /_cat/indices?format=json"),
+    ("aliases", "GET /_cat/aliases?format=json"),
 ];
+
+fn example_title(id: &str) -> String {
+    t!(format!("es_rest.example.{id}")).into_owned()
+}
 
 pub(super) struct Console {
     pub(super) query: String,
@@ -51,7 +55,7 @@ impl Console {
 
     fn request(&mut self, ui: &mut Ui, root: Option<&Path>, busy: bool) -> bool {
         card(ui, |ui| {
-            section_title(ui, "Żądanie");
+            section_title(ui, &t!("es_rest.request"));
             ui.add(
                 crate::theme::textarea(&mut self.query)
                     .font(egui::TextStyle::Monospace)
@@ -60,7 +64,7 @@ impl Console {
                     .desired_width(f32::INFINITY),
             );
             let run = ui
-                .add_enabled_ui(!busy, |ui| primary(ui, "Wykonaj").clicked())
+                .add_enabled_ui(!busy, |ui| primary(ui, &t!("es_rest.run")).clicked())
                 .inner;
             if let Some(root) = root {
                 self.library(ui, root);
@@ -72,14 +76,14 @@ impl Console {
     fn response(&self, ui: &mut Ui) {
         card(ui, |ui| {
             ui.horizontal(|ui| {
-                section_title(ui, "Odpowiedź");
-                if !self.response.is_empty() && ui.button("Kopiuj").clicked() {
+                section_title(ui, &t!("es_rest.response"));
+                if !self.response.is_empty() && ui.button(t!("common.copy")).clicked() {
                     ui.ctx().copy_text(self.response.clone());
                 }
             });
             ui.label(RichText::new(&self.status).color(pal().muted));
             if self.response.is_empty() {
-                ui.label("Treść odpowiedzi HTTP pojawi się po wykonaniu żądania.");
+                ui.label(t!("es_rest.response_empty"));
             } else {
                 egui::ScrollArea::both()
                     .id_salt("elastic-rest-response")
@@ -97,37 +101,39 @@ impl Console {
 
     fn library(&mut self, ui: &mut Ui, root: &Path) {
         ui.separator();
-        section_title(ui, "Biblioteka zapytań");
+        section_title(ui, &t!("es_rest.library"));
         ui.horizontal_wrapped(|ui| {
-            ui.add(field(&mut self.name, "Nazwa zapytania", 150.0));
-            if ui.button("Zapisz .es").clicked() {
+            ui.add(field(&mut self.name, &t!("es_rest.query_name"), 150.0));
+            if ui.button(t!("es_rest.save_es")).clicked() {
                 self.status = save_query(root, self.name.trim(), &self.query)
                     .err()
-                    .unwrap_or_else(|| "Zapisano zapytanie".into());
+                    .unwrap_or_else(|| t!("es_rest.saved").into_owned());
             }
         });
-        egui::CollapsingHeader::new("Zapisane zapytania")
+        egui::CollapsingHeader::new(t!("es_rest.saved_queries"))
             .id_salt("es_saved_queries")
             .show(ui, |ui| {
                 let paths = saved_queries(root);
                 if paths.is_empty() {
-                    ui.label("Brak zapisanych zapytań.");
+                    ui.label(t!("es_rest.no_saved"));
                 }
                 for path in paths {
                     let label = path.file_name().unwrap_or_default().to_string_lossy();
                     if ui.button(label).clicked() {
                         match fs::read_to_string(&path) {
                             Ok(query) => self.query = query,
-                            Err(error) => self.status = format!("Odczyt zapytania: {error}"),
+                            Err(error) => {
+                                self.status = t!("es_rest.read_error", error = error).into_owned();
+                            }
                         }
                     }
                 }
             });
-        egui::CollapsingHeader::new("Historia sesji")
+        egui::CollapsingHeader::new(t!("es_rest.history"))
             .id_salt("es_session_history")
             .show(ui, |ui| {
                 if self.history.is_empty() {
-                    ui.label("Brak wykonanych żądań.");
+                    ui.label(t!("es_rest.no_history"));
                 }
                 for query in &self.history {
                     let label = query.trim().lines().next().unwrap_or_default();
@@ -136,12 +142,12 @@ impl Console {
                     }
                 }
             });
-        egui::CollapsingHeader::new("Przykłady")
+        egui::CollapsingHeader::new(t!("es_rest.examples"))
             .id_salt("es_examples")
             .show(ui, |ui| {
                 ui.horizontal_wrapped(|ui| {
-                    for (title, query) in EXAMPLES {
-                        if ui.button(title).clicked() {
+                    for (id, query) in EXAMPLES {
+                        if ui.button(example_title(id)).clicked() {
                             self.query = query.into();
                         }
                     }
@@ -154,7 +160,7 @@ impl Console {
         self.history.push_front(query);
         self.history.truncate(20);
         self.response.clear();
-        self.status = "Wykonywanie żądania…".into();
+        self.status = t!("es_rest.running").into_owned();
     }
 }
 
@@ -164,16 +170,16 @@ fn save_query(root: &Path, name: &str, query: &str) -> Result<(), String> {
             .chars()
             .all(|c| c.is_alphanumeric() || c == '-' || c == '_')
     {
-        return Err("Nazwa może zawierać litery, cyfry, - i _.".into());
+        return Err(t!("es_rest.error.name").into_owned());
     }
     crate::elasticsearch::parse_query(query)?;
     if query.len() as u64 > MAX_FILE {
-        return Err("Zapytanie przekracza rozmiar obsługiwany przez bibliotekę.".into());
+        return Err(t!("es_rest.error.too_large").into_owned());
     }
     let directory = root.join(".neruvik/elasticsearch");
     match fs::symlink_metadata(&directory) {
         Ok(meta) if meta.is_dir() => {}
-        Ok(_) => return Err("Katalog zapytań musi być zwykłym katalogiem".into()),
+        Ok(_) => return Err(t!("es_rest.error.directory").into_owned()),
         Err(error) if error.kind() == io::ErrorKind::NotFound => {
             fs::create_dir(&directory).map_err(|error| error.to_string())?;
         }

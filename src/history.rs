@@ -191,11 +191,11 @@ pub fn matches(commit: &Commit, query: &str) -> bool {
 pub fn ago(time: i64, now: i64) -> String {
     let seconds = (now - time).max(0);
     match seconds {
-        0..60 => "przed chwilą".into(),
-        60..3600 => format!("{} min temu", seconds / 60),
-        3600..86_400 => format!("{} godz. temu", seconds / 3600),
-        86_400..172_800 => "wczoraj".into(),
-        172_800..604_800 => format!("{} dni temu", seconds / 86_400),
+        0..60 => t!("history.ago.now").into_owned(),
+        60..3600 => t!("history.ago.minutes", n = seconds / 60).into_owned(),
+        3600..86_400 => t!("history.ago.hours", n = seconds / 3600).into_owned(),
+        86_400..172_800 => t!("history.ago.yesterday").into_owned(),
+        172_800..604_800 => t!("history.ago.days", n = seconds / 86_400).into_owned(),
         _ => date(time),
     }
 }
@@ -300,11 +300,14 @@ impl App {
                 ui,
                 "history-branch",
                 190.0,
-                branch.as_deref().unwrap_or("Wszystkie gałęzie"),
+                branch
+                    .as_deref()
+                    .map_or_else(|| t!("history.all_branches").into_owned(), str::to_owned)
+                    .as_str(),
                 None,
                 |ui| {
                     if ui
-                        .selectable_label(branch.is_none(), "Wszystkie gałęzie")
+                        .selectable_label(branch.is_none(), t!("history.all_branches"))
                         .clicked()
                     {
                         picked = Some(None);
@@ -320,7 +323,7 @@ impl App {
                     }
                 },
             )
-            .on_hover_text("Gałąź pokazana w grafie");
+            .on_hover_text(t!("history.branch.tooltip"));
             if let Some(choice) = picked.filter(|choice| *choice != branch) {
                 self.git.history_branch = choice;
                 self.git.history_limit = LIMIT;
@@ -331,7 +334,7 @@ impl App {
                 ui,
                 self.icon_atlas.as_ref(),
                 egui::TextEdit::singleline(&mut self.git.history_search)
-                    .hint_text("Szukaj: opis, autor, hash")
+                    .hint_text(t!("history.search.hint"))
                     .font(FontId::proportional(12.5)),
                 egui::vec2(230.0, 30.0),
             );
@@ -339,26 +342,30 @@ impl App {
             let count = self.git.history.len();
             let limit = self.git.history_limit.max(LIMIT);
             let all = branch.is_none();
+            let commits = crate::i18n::plural("history.commits", count);
             let summary = match (count >= limit, all) {
-                (true, true) => format!("Ostatnie {count} commitów ze wszystkich gałęzi"),
-                (true, false) => format!("Ostatnie {count} commitów"),
-                (false, false) => format!("Commity: {count}"),
+                (true, true) => t!("history.summary.recent_all", count = commits).into_owned(),
+                (true, false) => t!("history.summary.recent", count = commits).into_owned(),
+                (false, false) => t!("history.summary.count", n = count).into_owned(),
                 (false, true) => match on_head(&self.git.history) {
-                    Some((head, own)) if own < count => {
-                        format!("Commity: {count} we wszystkich gałęziach · {head}: {own}")
-                    }
-                    _ => format!("Commity: {count}"),
+                    Some((head, own)) if own < count => t!(
+                        "history.summary.count_all",
+                        n = count,
+                        head = head,
+                        own = own
+                    )
+                    .into_owned(),
+                    _ => t!("history.summary.count", n = count).into_owned(),
                 },
             };
             ui.label(RichText::new(summary).color(pal().muted).size(12.0))
                 .on_hover_text(if all {
-                    "Liczone ze wszystkich gałęzi, także zdalnych i jeszcze nie scalonych; \
-forge pokazuje liczbę dla jednej gałęzi"
+                    t!("history.summary.all_tooltip")
                 } else {
-                    "Commity osiągalne z wybranej gałęzi"
+                    t!("history.summary.branch_tooltip")
                 });
             refresh |= ui
-                .add_enabled(!self.git.busy(), egui::Button::new("Odśwież"))
+                .add_enabled(!self.git.busy(), egui::Button::new(t!("history.refresh")))
                 .clicked();
             if self.git.busy() {
                 ui.spinner();
@@ -396,8 +403,8 @@ forge pokazuje liczbę dla jednej gałęzi"
             .collect();
         let more = self.git.history.len() >= self.git.history_limit.max(LIMIT);
         if rows.is_empty() && searching && self.git.loaded {
-            ui.label(RichText::new("Brak pasujących commitów.").color(pal().muted));
-            if more && ui.button("Wczytaj starsze commity").clicked() {
+            ui.label(RichText::new(t!("history.no_match")).color(pal().muted));
+            if more && ui.button(t!("history.load_older")).clicked() {
                 self.git.history_limit = self.git.history_limit.max(LIMIT) + LIMIT;
                 self.git.wanted = true;
             }
@@ -405,9 +412,9 @@ forge pokazuje liczbę dla jednej gałęzi"
         }
         if rows.is_empty() {
             let message = if self.git.loaded {
-                "Brak commitów."
+                t!("history.empty")
             } else {
-                "Wczytywanie historii…"
+                t!("history.loading")
             };
             ui.label(RichText::new(message).color(pal().muted));
             return;
@@ -434,7 +441,7 @@ forge pokazuje liczbę dla jednej gałęzi"
                                 older = ui
                                     .add_enabled(
                                         !self.git.busy(),
-                                        egui::Button::new("Wczytaj starsze commity"),
+                                        egui::Button::new(t!("history.load_older")),
                                     )
                                     .clicked();
                             });
@@ -636,9 +643,9 @@ mod tests {
 
     #[test]
     fn relative_times_and_dates() {
-        assert_eq!(ago(1000, 1030), "przed chwilą");
-        assert_eq!(ago(0, 7200), "2 godz. temu");
-        assert_eq!(ago(0, 90_000), "wczoraj");
+        assert_eq!(ago(1000, 1030), "just now");
+        assert_eq!(ago(0, 7200), "2 h ago");
+        assert_eq!(ago(0, 90_000), "yesterday");
         assert_eq!(ago(1_700_000_000, 1_800_000_000), "2023-11-14");
         assert_eq!(date(0), "1970-01-01");
         assert_eq!(date(951_782_400), "2000-02-29");

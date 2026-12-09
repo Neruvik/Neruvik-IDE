@@ -1,0 +1,397 @@
+_version: 2
+tasks.error.agent_failed:
+  en: "The agent finished with an error (%{result})."
+  pl: "Agent zakończył pracę z błędem (%{result})."
+tasks.error.background_lost:
+  en: "The background work ended without a result."
+  pl: "Praca w tle przerwała się bez wyniku."
+tasks.error.stopped_for_review:
+  en: "Stopped: what the agent managed to do is waiting for review."
+  pl: "Zatrzymano: to, co agent zdążył zrobić, czeka na przegląd."
+tasks.error.no_changes:
+  en: "The agent changed no files. See its answer."
+  pl: "Agent nie zmienił żadnego pliku. Zobacz jego odpowiedź."
+tasks.error.no_worktree:
+  en: "The task has no repository copy."
+  pl: "Zadanie nie ma swojej kopii repozytorium."
+tasks.error.commit:
+  en: "Task commit: %{error}"
+  pl: "Commit zadania: %{error}"
+tasks.error.abort_merge:
+  en: "Aborting the merge: %{error}"
+  pl: "Przerwanie scalania: %{error}"
+tasks.error.remove_copy:
+  en: "Removing the copy: %{error}"
+  pl: "Usuwanie kopii: %{error}"
+tasks.error.agent_not_waiting:
+  en: "The agent is no longer waiting for an answer."
+  pl: "Agent już nie czeka na odpowiedź."
+tasks.error.review_first:
+  en: "Review the task's changes first."
+  pl: "Najpierw przejrzyj zmiany zadania."
+tasks.status.save_failed:
+  en: "Saving tasks: %{error}"
+  pl: "Zapis zadań: %{error}"
+tasks.status.usage_save_failed:
+  en: "Saving agent usage: %{error}"
+  pl: "Zapis zużycia agenta: %{error}"
+tasks.status.queued:
+  en: "Background tasks: %{count} added"
+  pl: "Zadania w tle: dodano %{count}"
+tasks.notice.needs_git:
+  en: "Background tasks need a git repository: %{error}"
+  pl: "Zadania w tle potrzebują repozytorium git: %{error}"
+tasks.review.diff_title:
+  en: "Task: %{title}"
+  pl: "Zadanie: %{title}"
+tasks.conflicts.all_resolved:
+  en: "Resolved %{file}. All of the task’s conflicts are done: “Finish Merge” on the card."
+  pl: "Rozwiązano %{file}. Wszystkie konflikty zadania gotowe: „Dokończ scalanie” na karcie."
+tasks.conflicts.some_left:
+  en: "Resolved %{file}; %{left}."
+  pl: "Rozwiązano %{file}; %{left}."
+tasks.conflicts.files_left.one:
+  en: "%{n} file left"
+  pl: "został %{n} plik"
+tasks.conflicts.files_left.few:
+  en: "%{n} files left"
+  pl: "zostały %{n} pliki"
+tasks.conflicts.files_left.many:
+  en: "%{n} files left"
+  pl: "zostało %{n} plików"
+tasks_panel.title.running:
+  en: "BACKGROUND · %{n} running"
+  pl: "W TLE · pracuje %{n}"
+tasks_panel.title.total:
+  en: "BACKGROUND · %{n}"
+  pl: "W TLE · %{n}"
+tasks_panel.clear_finished:
+  en: "Clear Finished"
+  pl: "Usuń zakończone z listy"
+tasks_panel.paste.hint:
+  en: "Paste a task list, one per line; each gets its own worktree and agent"
+  pl: "Wklej listę zadań, po jednym w linii; każde dostanie własny worktree i agenta"
+tasks_panel.parallel.suffix:
+  en: " at once"
+  pl: " naraz"
+tasks_panel.parallel.tooltip:
+  en: "How many agents work at once (each builds and tests separately)"
+  pl: "Ilu agentów pracuje jednocześnie (każdy buduje i testuje osobno)"
+tasks_panel.queue:
+  en: "Add to Queue (%{n})"
+  pl: "Do kolejki (%{n})"
+tasks_panel.status.settings_save_failed:
+  en: "Saving settings: %{error}"
+  pl: "Zapis ustawień: %{error}"
+tasks_panel.outcome.merge:
+  en: "Merge"
+  pl: "Scal"
+tasks_panel.outcome.merge.tooltip:
+  en: "After review, the changes go straight to the project’s current branch"
+  pl: "Po przeglądzie zmiany trafią prosto do bieżącej gałęzi projektu"
+tasks_panel.outcome.pr:
+  en: "PR"
+  pl: "PR"
+tasks_panel.outcome.pr.tooltip:
+  en: "After review, Neruvik pushes the task branch and opens a pull request"
+  pl: "Po przeglądzie Neruvik wypchnie gałąź zadania i otworzy pull request"
+tasks_panel.state.queued:
+  en: "Queued"
+  pl: "W kolejce"
+tasks_panel.state.preparing:
+  en: "Creating worktree…"
+  pl: "Tworzy worktree…"
+tasks_panel.state.asking:
+  en: "Asking for permission"
+  pl: "Prosi o zgodę"
+tasks_panel.state.working:
+  en: "Agent working…"
+  pl: "Agent pracuje…"
+tasks_panel.state.committing:
+  en: "Committing…"
+  pl: "Zapisuje commit…"
+tasks_panel.state.reviewed:
+  en: "Reviewed, ready"
+  pl: "Przejrzane, gotowe"
+tasks_panel.state.review:
+  en: "Needs review"
+  pl: "Do przeglądu"
+tasks_panel.state.merging:
+  en: "Merging…"
+  pl: "Scala…"
+tasks_panel.state.pushing:
+  en: "Pushing and opening PR…"
+  pl: "Wypycha i otwiera PR…"
+tasks_panel.state.discarding:
+  en: "Removing worktree…"
+  pl: "Usuwa worktree…"
+tasks_panel.state.conflicts_done:
+  en: "Conflicts resolved, finish the merge"
+  pl: "Konflikty rozwiązane, dokończ scalanie"
+tasks_panel.state.merged:
+  en: "Merged"
+  pl: "Scalone"
+tasks_panel.state.proposed:
+  en: "PR opened"
+  pl: "PR otwarty"
+tasks_panel.state.stopped:
+  en: "Stopped"
+  pl: "Zatrzymane"
+tasks_panel.state.conflicts.one:
+  en: "Conflicts: %{n} file"
+  pl: "Konflikty: %{n} plik"
+tasks_panel.state.conflicts.few:
+  en: "Conflicts: %{n} files"
+  pl: "Konflikty: %{n} pliki"
+tasks_panel.state.conflicts.many:
+  en: "Conflicts: %{n} files"
+  pl: "Konflikty: %{n} plików"
+tasks_panel.findings:
+  en: "Guard: %{n} to check"
+  pl: "Strażnik: %{n} do sprawdzenia"
+tasks_panel.answer:
+  en: "Agent’s Answer"
+  pl: "Odpowiedź agenta"
+tasks_panel.pause:
+  en: "Pause"
+  pl: "Wstrzymaj"
+tasks_panel.show_changes:
+  en: "Show Changes"
+  pl: "Pokaż zmiany"
+tasks_panel.deliver.merge_to:
+  en: "Merge to %{target}"
+  pl: "Scal do %{target}"
+tasks_panel.deliver.merge_to_branch:
+  en: "Merge to Branch"
+  pl: "Scal do gałęzi"
+tasks_panel.deliver.pr:
+  en: "Create PR"
+  pl: "Utwórz PR"
+tasks_panel.deliver.pr_anyway:
+  en: "Create PR Despite Warnings"
+  pl: "Utwórz PR mimo ostrzeżeń"
+tasks_panel.deliver.review_first.tooltip:
+  en: "Review the changes first: “Show Changes”"
+  pl: "Najpierw przejrzyj zmiany: „Pokaż zmiany”"
+tasks_panel.retry:
+  en: "Retry"
+  pl: "Ponów"
+tasks_panel.remove:
+  en: "Remove"
+  pl: "Usuń"
+tasks_panel.resolve.tooltip:
+  en: "Resolve the conflicts in this file"
+  pl: "Rozwiąż konflikty w tym pliku"
+tasks_panel.finish_merge:
+  en: "Finish Merge"
+  pl: "Dokończ scalanie"
+tasks_panel.finish_merge.tooltip:
+  en: "Files without conflict markers, including ones fixed in the editor, count as resolved"
+  pl: "Pliki bez znaczników konfliktu, także poprawione w edytorze, uznaje za rozwiązane"
+tasks_panel.abort_merge:
+  en: "Abort Merge"
+  pl: "Przerwij scalanie"
+tasks_panel.abort_merge.tooltip:
+  en: "The task branch goes back to its state before the merge"
+  pl: "Gałąź zadania wraca do stanu sprzed scalania"
+tasks_panel.remove_from_list:
+  en: "Remove from List"
+  pl: "Usuń z listy"
+tasks_panel.outcome.caption:
+  en: "OUTCOME"
+  pl: "WYNIK"
+tasks_panel.follow_up.hint:
+  en: "Follow-up for the agent…"
+  pl: "Poprawka dla agenta…"
+tasks_panel.follow_up.send:
+  en: "Fix"
+  pl: "Popraw"
+tasks_panel.discard.confirm:
+  en: "Remove the worktree and the branch with the work?"
+  pl: "Usunąć worktree i gałąź z pracą?"
+tasks_panel.discard.yes:
+  en: "Yes, Discard"
+  pl: "Tak, odrzuć"
+tasks_panel.discard.no:
+  en: "No"
+  pl: "Nie"
+tasks_panel.discard.start:
+  en: "Discard Work"
+  pl: "Odrzuć pracę"
+specs.panel.title:
+  en: "Tasks"
+  pl: "Zadania"
+specs.panel.open_project:
+  en: "Open a project."
+  pl: "Otwórz projekt."
+specs.exists:
+  en: "%{path} already exists."
+  pl: "%{path} już istnieje."
+specs.edit:
+  en: "Edit"
+  pl: "Edytuj"
+specs.plan:
+  en: "Plan"
+  pl: "Zaplanuj"
+specs.plan.tooltip:
+  en: "The agent reads the spec and the code, then appends a task list"
+  pl: "Agent czyta specyfikację i kod, a potem dopisuje listę zadań"
+specs.plan.label:
+  en: "Plan: %{name}"
+  pl: "Zaplanuj: %{name}"
+specs.all_background:
+  en: "All in Background"
+  pl: "Wszystkie w tle"
+specs.all_background.tooltip:
+  en: "Every unfinished task gets its own worktree and agent; they work in parallel"
+  pl: "Każde niezrobione zadanie dostaje własny worktree i agenta; pracują równolegle"
+specs.tasks.caption:
+  en: "TASKS · %{done}/%{total}"
+  pl: "ZADANIA · %{done}/%{total}"
+specs.tasks.empty:
+  en: "No tasks. Use “Plan” or add “- [ ] task” under the “Tasks” heading."
+  pl: "Brak zadań. Użyj „Zaplanuj” albo dopisz „- [ ] zadanie” w sekcji Zadania."
+specs.task.label:
+  en: "Task: %{task}"
+  pl: "Zadanie: %{task}"
+specs.new.intro:
+  en: "Describe what to build, and the agent will break it into tasks and carry them out one by one."
+  pl: "Opisz, co ma powstać, a agent rozpisze to na zadania i wykona je po kolei."
+specs.new.hint:
+  en: "New spec name"
+  pl: "Nazwa nowej specyfikacji"
+specs.new.button:
+  en: "New Spec"
+  pl: "Nowa specyfikacja"
+specs.list.empty:
+  en: "No specs in .neruvik/specs."
+  pl: "Brak specyfikacji w .neruvik/specs."
+specs.verify:
+  en: "Check with “%{run}”"
+  pl: "Sprawdzaj przez „%{run}”"
+specs.verify.tooltip:
+  en: "After a task, Neruvik runs the configuration, and on failure the agent fixes the code (up to 3 attempts)"
+  pl: "Po zadaniu Neruvik uruchamia konfigurację, a przy błędzie agent poprawia kod (do 3 prób)"
+specs.verify.none:
+  en: "Without a Run configuration, tasks are not checked by tests."
+  pl: "Bez konfiguracji Run zadania nie są sprawdzane testami."
+specs.task.execute.tooltip:
+  en: "Run this task (the agent changes files)"
+  pl: "Wykonaj to zadanie (agent zmienia pliki)"
+specs.task.background.tooltip:
+  en: "Run in the background: its own worktree and agent, next to other tasks"
+  pl: "Wykonaj w tle: własny worktree i agent, obok innych zadań"
+runs.template.custom:
+  en: "Custom"
+  pl: "Własna"
+runs.error.unclosed_quote:
+  en: "Unclosed quote in the arguments"
+  pl: "Niezamknięty cudzysłów w argumentach"
+runs.error.unclosed_apostrophe:
+  en: "Unclosed apostrophe in the arguments"
+  pl: "Niezamknięty apostrof w argumentach"
+runs.error.variable_line:
+  en: "Variables line %{line}: enter NAME=value"
+  pl: "Wiersz %{line} zmiennych: wpisz NAZWA=wartość"
+runs.error.name_required:
+  en: "Enter a configuration name"
+  pl: "Podaj nazwę konfiguracji"
+runs.error.name_duplicate:
+  en: "The name “%{name}” is repeated"
+  pl: "Nazwa „%{name}” się powtarza"
+runs.error.program_required:
+  en: "Enter a program or interpreter"
+  pl: "Podaj program lub interpreter"
+runs.error.directory_relative:
+  en: "The working directory must be a relative path inside the project"
+  pl: "Katalog roboczy musi być ścieżką względną wewnątrz projektu"
+runs.error.directory_missing:
+  en: "The working directory %{directory} does not exist"
+  pl: "Katalog roboczy %{directory} nie istnieje"
+runs.error.make_dash:
+  en: "A make target cannot start with “-”"
+  pl: "Zadanie make nie może zaczynać się od „-”"
+runs.new_name:
+  en: "New Configuration"
+  pl: "Nowa konfiguracja"
+runs.status.saved:
+  en: "Run configurations saved"
+  pl: "Zapisano konfiguracje uruchamiania"
+runs.editor.add_hint:
+  en: "Add a configuration with the New… button"
+  pl: "Dodaj konfigurację przyciskiem Nowa…"
+runs.editor.caption:
+  en: "CONFIGURATIONS"
+  pl: "LISTA KONFIGURACJI"
+runs.editor.unnamed:
+  en: "(unnamed)"
+  pl: "(bez nazwy)"
+runs.editor.empty:
+  en: "No configurations"
+  pl: "Brak konfiguracji"
+runs.editor.new:
+  en: "New…"
+  pl: "Nowa…"
+runs.editor.duplicate:
+  en: "Duplicate"
+  pl: "Duplikuj"
+runs.editor.delete:
+  en: "Delete"
+  pl: "Usuń"
+runs.editor.unsaved:
+  en: "Unsaved changes"
+  pl: "Niezapisane zmiany"
+runs.editor.saved_in:
+  en: "Saved in .neruvik/config.json"
+  pl: "Zapis w .neruvik/config.json"
+runs.editor.discard:
+  en: "Discard Changes"
+  pl: "Odrzuć zmiany"
+runs.form.name:
+  en: "Name"
+  pl: "Nazwa"
+runs.form.program:
+  en: "Program or Interpreter"
+  pl: "Program lub interpreter"
+runs.form.args:
+  en: "Arguments"
+  pl: "Argumenty"
+runs.form.directory:
+  en: "Working Directory"
+  pl: "Katalog roboczy"
+runs.form.variables:
+  en: "Environment Variables"
+  pl: "Zmienne środowiskowe"
+runs.form.variables.hint:
+  en: "NAME=value"
+  pl: "NAZWA=wartość"
+runs.form.variables.tooltip:
+  en: "Enter each variable as NAME=value"
+  pl: "Wpisz każdą zmienną w formacie NAZWA=wartość"
+runs.form.before:
+  en: "Before Running"
+  pl: "Przed uruchomieniem"
+runs.form.no_make_target:
+  en: "No Make target"
+  pl: "Brak celu Make"
+runs.form.missing_target:
+  en: "Target %{target} is missing from the Makefile"
+  pl: "Brak celu %{target} w Makefile"
+specs.heading:
+  en: "## Tasks"
+  pl: "## Zadania"
+specs.file_name:
+  en: "spec"
+  pl: "specyfikacja"
+specs.template:
+  en: "# %{title}\n\n## Goal\n\nDescribe what should be built and why.\n\n## Requirements\n\n- \n\n## Tasks\n\n"
+  pl: "# %{title}\n\n## Cel\n\nOpisz, co ma powstać i dlaczego.\n\n## Wymagania\n\n- \n\n## Zadania\n\n"
+specs.save_first:
+  en: "Save the changes in %{name} first."
+  pl: "Zapisz najpierw zmiany w %{name}."
+specs.task_done:
+  en: "Done: %{text}"
+  pl: "Zrobione: %{text}"
+specs.task_missing:
+  en: "Task “%{text}” was not found in the spec."
+  pl: "Nie znaleziono zadania „%{text}” w specyfikacji."

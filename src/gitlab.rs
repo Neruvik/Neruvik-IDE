@@ -51,7 +51,7 @@ pub fn unified(text: &str) -> Result<String, String> {
     let mut out = String::new();
     let mut any = false;
     for page in serde_json::Deserializer::from_str(text).into_iter::<Vec<Value>>() {
-        let page = page.map_err(|error| format!("Zmiany MR: {error}"))?;
+        let page = page.map_err(|error| t!("gitlab.changes.error", error = error).into_owned())?;
         for file in page {
             any = true;
             let old = file["old_path"].as_str().unwrap_or_default();
@@ -76,7 +76,7 @@ pub fn unified(text: &str) -> Result<String, String> {
         }
     }
     if !any && !text.trim().is_empty() && !text.trim_start().starts_with('[') {
-        return Err("Zmiany MR: nieoczekiwana odpowiedź".into());
+        return Err(t!("gitlab.changes.unexpected").into_owned());
     }
     Ok(out)
 }
@@ -87,8 +87,8 @@ pub fn discussions(iid: u64) -> String {
 
 /// Open merge requests with the status of the newest pipeline for their head commit.
 pub fn merge_requests(list: &str, pipelines: &str) -> Result<Vec<PullRequest>, String> {
-    let list: Vec<Value> =
-        serde_json::from_str(list).map_err(|error| format!("Lista MR: {error}"))?;
+    let list: Vec<Value> = serde_json::from_str(list)
+        .map_err(|error| t!("gitlab.list.error", error = error).into_owned())?;
     let pipelines: Vec<Value> = serde_json::from_str(pipelines).unwrap_or_default();
     let mut status: HashMap<&str, &str> = HashMap::new();
     for pipeline in &pipelines {

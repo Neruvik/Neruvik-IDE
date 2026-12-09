@@ -389,3 +389,9 @@ editor.toolbar.usages:
 editor.toolbar.code:
   en: "Code"
   pl: "Kod"
+single.error.binary:
+  en: "Binary file"
+  pl: "Plik binarny"
+editing.no_line_comment:
+  en: "%{name}: this file type has no line comment"
+  pl: "%{name}: ten typ pliku nie ma komentarza wierszowego"

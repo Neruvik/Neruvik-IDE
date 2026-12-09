@@ -1,0 +1,379 @@
+_version: 2
+gitlab.changes.error:
+  en: "MR changes: %{error}"
+  pl: "Zmiany MR: %{error}"
+gitlab.changes.unexpected:
+  en: "MR changes: unexpected response"
+  pl: "Zmiany MR: nieoczekiwana odpowiedź"
+gitlab.list.error:
+  en: "MR list: %{error}"
+  pl: "Lista MR: %{error}"
+worktree.error.needs_branch:
+  en: "Background tasks need a branch: the project has a detached HEAD or is not a git repository."
+  pl: "Zadania w tle potrzebują gałęzi: projekt ma odłączony HEAD albo nie jest repozytorium git."
+worktree.error.no_commit:
+  en: "The repository has no commits yet."
+  pl: "Repozytorium nie ma jeszcze żadnego commita."
+worktree.error.move_changes:
+  en: "Could not move the changes onto %{target}: %{error}"
+  pl: "Nie udało się przenieść zmian na %{target}: %{error}"
+worktree.error.fast_forward:
+  en: "Cannot fast-forward %{target}: %{error}"
+  pl: "Nie da się przewinąć %{target}: %{error}"
+worktree.proposal.created:
+  en: "created"
+  pl: "utworzono"
+conflicts.side.mine:
+  en: "Mine"
+  pl: "Moje"
+conflicts.side.theirs:
+  en: "Theirs"
+  pl: "Ich"
+conflicts.side.project:
+  en: "Project"
+  pl: "Projekt"
+conflicts.side.task:
+  en: "Task"
+  pl: "Zadanie"
+conflicts.choice.both:
+  en: "Both: %{first}, then %{second}"
+  pl: "Oba: %{first}, potem %{second}"
+conflicts.status.no_markers:
+  en: "%{name} has no conflict markers: opening in the editor."
+  pl: "%{name} nie ma znaczników konfliktu: otwieram w edytorze."
+conflicts.status.save_first:
+  en: "Save or discard the changes in %{name} first."
+  pl: "Zapisz albo odrzuć najpierw zmiany w %{name}."
+conflicts.status.resolved:
+  en: "Resolved the conflicts in %{name} and staged it."
+  pl: "Rozwiązano konflikty w %{name} i dodano do commita."
+conflicts.work_label:
+  en: "Resolve conflicts: %{name}"
+  pl: "Rozwiąż konflikty: %{name}"
+conflicts.title:
+  en: "Conflicts · %{path}"
+  pl: "Konflikty · %{path}"
+conflicts.progress:
+  en: "resolved %{done} of %{total}"
+  pl: "rozwiązane %{done} z %{total}"
+conflicts.save_resolved:
+  en: "Save and Mark as Resolved"
+  pl: "Zapisz i oznacz jako rozwiązany"
+conflicts.save_resolved.disabled:
+  en: "Choose a version for every conflict"
+  pl: "Wybierz wersję dla każdego konfliktu"
+conflicts.agent:
+  en: "Agent: Resolve All"
+  pl: "Agent: rozwiąż wszystkie"
+conflicts.agent.tooltip:
+  en: "The agent merges both sides in Execute mode; you review the result piece by piece"
+  pl: "Agent łączy obie strony w trybie Wykonaj; wynik przejrzysz kawałek po kawałku"
+conflicts.edit_manually:
+  en: "Edit Manually"
+  pl: "Edytuj ręcznie"
+conflicts.block:
+  en: "Conflict %{n}"
+  pl: "Konflikt %{n}"
+conflicts.base:
+  en: "Common Ancestor"
+  pl: "Wspólny przodek"
+conflicts.empty_side:
+  en: "(empty)"
+  pl: "(pusto)"
+hunks.count.one:
+  en: "%{n} hunk"
+  pl: "%{n} fragment"
+hunks.count.few:
+  en: "%{n} hunks"
+  pl: "%{n} fragmenty"
+hunks.count.many:
+  en: "%{n} hunks"
+  pl: "%{n} fragmentów"
+hunks.more_lines.one:
+  en: "… and %{n} more line"
+  pl: "… i %{n} wiersz więcej"
+hunks.more_lines.few:
+  en: "… and %{n} more lines"
+  pl: "… i %{n} wiersze więcej"
+hunks.more_lines.many:
+  en: "… and %{n} more lines"
+  pl: "… i %{n} wierszy więcej"
+hunks.note_label:
+  en: "Describe changes (%{count})"
+  pl: "Opisz zmiany (%{count})"
+hunks.status.no_notes:
+  en: "The agent did not describe the hunks."
+  pl: "Agent nie opisał fragmentów zmian."
+hunks.status.notes_error:
+  en: "Change notes: %{error}"
+  pl: "Opisy zmian: %{error}"
+hunks.status.unsaved:
+  en: "%{path} has unsaved changes. Save it before reverting a hunk."
+  pl: "%{path} ma niezapisane zmiany. Zapisz je przed cofnięciem fragmentu."
+hunks.status.revert_error:
+  en: "Reverting hunk: %{error}"
+  pl: "Cofanie fragmentu: %{error}"
+hunks.title:
+  en: "Agent Changes Review"
+  pl: "Przegląd zmian agenta"
+hunks.summary:
+  en: "%{count} · %{open} to review · %{kept} kept · %{reverted} reverted"
+  pl: "%{count} · %{open} do przejrzenia · %{kept} zostaje · %{reverted} cofnięto"
+hunks.noting:
+  en: "Agent is describing the changes…"
+  pl: "Agent opisuje zmiany…"
+hunks.keep_rest:
+  en: "Keep the Rest"
+  pl: "Zostaw pozostałe"
+hunks.revert:
+  en: "Revert"
+  pl: "Cofnij"
+hunks.revert.tooltip:
+  en: "Removes this hunk from the file; the rest of the changes stay"
+  pl: "Usuwa ten fragment z pliku; reszta zmian zostaje"
+hunks.keep:
+  en: "Keep"
+  pl: "Zostaw"
+hunks.kept:
+  en: "kept"
+  pl: "zostaje"
+hunks.reverted:
+  en: "reverted"
+  pl: "cofnięto"
+history.ago.now:
+  en: "just now"
+  pl: "przed chwilą"
+history.ago.minutes:
+  en: "%{n} min ago"
+  pl: "%{n} min temu"
+history.ago.hours:
+  en: "%{n} h ago"
+  pl: "%{n} godz. temu"
+history.ago.yesterday:
+  en: "yesterday"
+  pl: "wczoraj"
+history.ago.days:
+  en: "%{n} days ago"
+  pl: "%{n} dni temu"
+history.all_branches:
+  en: "All Branches"
+  pl: "Wszystkie gałęzie"
+history.branch.tooltip:
+  en: "Branch shown in the graph"
+  pl: "Gałąź pokazana w grafie"
+history.search.hint:
+  en: "Search: message, author, hash"
+  pl: "Szukaj: opis, autor, hash"
+history.commits.one:
+  en: "%{n} commit"
+  pl: "%{n} commit"
+history.commits.few:
+  en: "%{n} commits"
+  pl: "%{n} commity"
+history.commits.many:
+  en: "%{n} commits"
+  pl: "%{n} commitów"
+history.summary.recent_all:
+  en: "Last %{count} from all branches"
+  pl: "Ostatnie %{count} ze wszystkich gałęzi"
+history.summary.recent:
+  en: "Last %{count}"
+  pl: "Ostatnie %{count}"
+history.summary.count:
+  en: "Commits: %{n}"
+  pl: "Commity: %{n}"
+history.summary.count_all:
+  en: "Commits: %{n} across all branches · %{head}: %{own}"
+  pl: "Commity: %{n} we wszystkich gałęziach · %{head}: %{own}"
+history.summary.all_tooltip:
+  en: "Counted across all branches, including remote and unmerged ones; the forge shows the count for one branch"
+  pl: "Liczone ze wszystkich gałęzi, także zdalnych i jeszcze nie scalonych; forge pokazuje liczbę dla jednej gałęzi"
+history.summary.branch_tooltip:
+  en: "Commits reachable from the selected branch"
+  pl: "Commity osiągalne z wybranej gałęzi"
+history.refresh:
+  en: "Refresh"
+  pl: "Odśwież"
+history.no_match:
+  en: "No matching commits."
+  pl: "Brak pasujących commitów."
+history.load_older:
+  en: "Load Older Commits"
+  pl: "Wczytaj starsze commity"
+history.empty:
+  en: "No commits."
+  pl: "Brak commitów."
+history.loading:
+  en: "Loading history…"
+  pl: "Wczytywanie historii…"
+shelves.default_name:
+  en: "Shelf %{date}"
+  pl: "Półka %{date}"
+shelves.status.shelved:
+  en: "Shelved %{count}"
+  pl: "Odłożono %{count} na półkę"
+shelves.status.error:
+  en: "Shelf: %{error}"
+  pl: "Półka: %{error}"
+shelves.status.restored:
+  en: "Restored the shelf"
+  pl: "Przywrócono półkę"
+shelves.status.restored_conflicts:
+  en: "Restored the shelf; conflicts with current files: %{n}, opened separately from %{dir}"
+  pl: "Przywrócono półkę; kolizje z bieżącymi plikami: %{n}, otwarto je osobno z %{dir}"
+shelves.status.not_opened:
+  en: "%{status}. Not opened: %{files}"
+  pl: "%{status}. Nie otwarto: %{files}"
+shelves.title:
+  en: "Shelves"
+  pl: "Półki"
+shelves.shelve_caption:
+  en: "SHELVE OPEN FILES"
+  pl: "ODŁÓŻ OTWARTE PLIKI"
+shelves.name.hint:
+  en: "Name (optional)"
+  pl: "Nazwa (opcjonalnie)"
+shelves.shelve:
+  en: "Shelve %{count}"
+  pl: "Odłóż %{count}"
+shelves.shelve.tooltip:
+  en: "Saves the tabs with unsaved changes and the cursor position, then closes them"
+  pl: "Zapisuje karty z niezapisanymi zmianami i pozycją kursora, potem je zamyka"
+shelves.saved_caption:
+  en: "SAVED SHELVES"
+  pl: "ZAPISANE PÓŁKI"
+shelves.empty:
+  en: "No shelves in .neruvik/shelves."
+  pl: "Brak półek w .neruvik/shelves."
+shelves.summary:
+  en: "%{date} · %{count}, %{edited} modified"
+  pl: "%{date} · %{count}, %{edited} ze zmianami"
+shelves.delete:
+  en: "Delete"
+  pl: "Usuń"
+shelves.unshelve:
+  en: "Unshelve"
+  pl: "Przywróć"
+git.error.spawn:
+  en: "Cannot run git: %{error}"
+  pl: "Nie można uruchomić git: %{error}"
+git.error.failed:
+  en: "git failed (%{status})"
+  pl: "git zakończył się błędem (%{status})"
+git.error.discard_untracked:
+  en: "Neruvik does not discard untracked files or conflicts. Do it manually."
+  pl: "Nieśledzonych plików i konfliktów Neruvik nie odrzuca. Zrób to ręcznie."
+git.diff.agent_changes:
+  en: "Agent changes"
+  pl: "Zmiany agenta"
+git.diff.head_unsaved:
+  en: "Comparison with HEAD (with unsaved changes)"
+  pl: "Porównanie z HEAD (z niezapisanymi zmianami)"
+git.diff.file_unsaved:
+  en: "File changes (with unsaved changes)"
+  pl: "Zmiany w pliku (z niezapisanymi zmianami)"
+git.diff.head:
+  en: "Comparison with HEAD"
+  pl: "Porównanie z HEAD"
+git.diff.file:
+  en: "File changes"
+  pl: "Zmiany w pliku"
+git.diff.open_file:
+  en: "Open File"
+  pl: "Otwórz plik"
+git.diff.empty:
+  en: "No differences"
+  pl: "Brak różnic"
+git.status.committed:
+  en: "Commit saved"
+  pl: "Zapisano commit"
+git.status.pushed:
+  en: "Changes pushed"
+  pl: "Wypchnięto zmiany"
+git.status.pulled:
+  en: "Changes pulled"
+  pl: "Pobrano zmiany"
+git.open_project:
+  en: "Open a project."
+  pl: "Otwórz projekt."
+git.shelve_open:
+  en: "Shelve Open Files…"
+  pl: "Odłóż otwarte pliki…"
+git.shelve_open.tooltip:
+  en: "Shelves: save tabs with unsaved changes for later (⌘/Ctrl+Shift+S)"
+  pl: "Półki: zapisz karty z niezapisanymi zmianami na później (⌘/Ctrl+Shift+S)"
+git.guard.title_push:
+  en: "Guard: Review Before Pushing"
+  pl: "Strażnik: sprawdź przed wypchnięciem"
+git.guard.title_commit:
+  en: "Guard: Review Before Committing"
+  pl: "Strażnik: sprawdź przed commitem"
+git.guard.push_anyway:
+  en: "Push Anyway"
+  pl: "Wypchnij mimo to"
+git.guard.commit_anyway:
+  en: "Commit Anyway"
+  pl: "Commituj mimo to"
+git.guard.intro:
+  en: "These changes look like secrets or risky operations. Review them before they leave this computer."
+  pl: "Te zmiany wyglądają na sekrety albo ryzykowne operacje. Sprawdź je, zanim opuszczą ten komputer."
+git.guard.allow_hint:
+  en: "A line with the comment neruvik:allow is skipped by the guard."
+  pl: "Wiersz z komentarzem neruvik:allow strażnik pomija."
+git.commit.hint:
+  en: "Commit message"
+  pl: "Wiadomość commita"
+git.discard.title:
+  en: "Discard Changes?"
+  pl: "Odrzucić zmiany?"
+git.discard.body:
+  en: "Changes in %{path} will go back to the index state (last staged or committed). This cannot be undone."
+  pl: "Zmiany w %{path} wrócą do stanu z indeksu (ostatnio dodanego lub z commita). Tej operacji nie można cofnąć."
+git.discard.confirm:
+  en: "Discard Changes"
+  pl: "Odrzuć zmiany"
+git.discard.menu:
+  en: "Discard Changes…"
+  pl: "Odrzuć zmiany…"
+git.change.stage:
+  en: "Stage"
+  pl: "Dodaj do commita"
+git.change.unstage:
+  en: "Unstage"
+  pl: "Cofnij dodanie"
+git.no_repository:
+  en: "Git could not read this project's repository."
+  pl: "Git nie odczytał repozytorium tego projektu."
+git.detached_head:
+  en: "detached HEAD"
+  pl: "odłączony HEAD"
+git.push.hint:
+  en: "git push to %{upstream}"
+  pl: "git push do %{upstream}"
+git.push.hint_first:
+  en: "git push -u origin HEAD (first push of the branch)"
+  pl: "git push -u origin HEAD (pierwsze wypchnięcie gałęzi)"
+git.push.tooltip:
+  en: "Push · %{hint}"
+  pl: "Wypchnij · %{hint}"
+git.pull.tooltip:
+  en: "Pull · git pull --ff-only (no merge commit)"
+  pl: "Pobierz · git pull --ff-only (bez commita scalającego)"
+git.pull.disabled:
+  en: "The branch does not track a remote branch"
+  pl: "Gałąź nie śledzi gałęzi zdalnej"
+git.changes.caption:
+  en: "CHANGES"
+  pl: "ZMIANY"
+git.changes.empty:
+  en: "No changes in the working directory"
+  pl: "Brak zmian w katalogu roboczym"
+git.staged.caption:
+  en: "STAGED"
+  pl: "DO COMMITA"
+git.staged.empty:
+  en: "Add files with the + button"
+  pl: "Dodaj pliki przyciskiem +"
+git.stage_all:
+  en: "Stage All"
+  pl: "Dodaj wszystko"

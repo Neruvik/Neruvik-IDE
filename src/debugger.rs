@@ -25,7 +25,7 @@ impl Client {
     fn start(root: &Path, command: &[String], ctx: &Context) -> io::Result<Self> {
         let (program, args) = command
             .split_first()
-            .ok_or_else(|| io::Error::other("Brak polecenia adaptera"))?;
+            .ok_or_else(|| io::Error::other(t!("debugger.error.no_command")))?;
         let mut child = workspace::tool(program)
             .args(args)
             .current_dir(root)
@@ -36,12 +36,12 @@ impl Client {
         let mut stdin = child
             .stdin
             .take()
-            .ok_or_else(|| io::Error::other("Brak stdin"))?;
+            .ok_or_else(|| io::Error::other(t!("debugger.error.no_stdin")))?;
         let mut reader = BufReader::new(
             child
                 .stdout
                 .take()
-                .ok_or_else(|| io::Error::other("Brak stdout"))?,
+                .ok_or_else(|| io::Error::other(t!("debugger.error.no_stdout")))?,
         );
         let (tx, messages) = mpsc::channel();
         let repaint = ctx.clone();
@@ -85,7 +85,7 @@ impl Client {
     fn refuse(&mut self, request: &Value) {
         self.seq += 1;
         let message = json!({"seq": self.seq, "type": "response", "request_seq": request["seq"],
-            "command": request["command"], "success": false, "message": "Neruvik tego nie obsługuje"});
+            "command": request["command"], "success": false, "message": t!("debugger.unsupported")});
         let _ = self.input.try_send(message.to_string());
     }
 }
@@ -218,9 +218,7 @@ pub fn adapter(target: &Target, custom: &[String]) -> Result<Vec<String>, String
             if workspace::locate("gdb").is_some() {
                 return Ok(vec!["gdb".into(), "-i".into(), "dap".into()]);
             }
-            Err("Do debugowania Rust/C/C++ zainstaluj lldb-dap (z LLVM) albo gdb 14+ (gdb -i dap), \
-albo wskaż adapter w .neruvik/config.json jako \"debug_adapter\"."
-                .into())
+            Err(t!("debugger.error.no_adapter").into_owned())
         }
     }
 }
@@ -387,13 +385,12 @@ fn handle(session: &mut Session, message: &Value) -> Handled {
             let pending = session.pending.remove(&id).unwrap_or(Pending::Other);
             if message["success"] == false {
                 if matches!(pending, Pending::Launch | Pending::Initialize) {
-                    session.state = State::Ended(format!(
-                        "Adapter odmówił uruchomienia: {}",
-                        message["message"]
-                            .as_str()
-                            .or(message["body"]["error"]["format"].as_str())
-                            .unwrap_or("bez opisu")
-                    ));
+                    let reason = message["message"]
+                        .as_str()
+                        .or(message["body"]["error"]["format"].as_str())
+                        .map_or_else(|| t!("debugger.error.no_description"), Into::into);
+                    session.state =
+                        State::Ended(t!("debugger.error.refused", reason = reason).into_owned());
                 }
                 return handled;
             }
@@ -513,12 +510,15 @@ fn event(session: &mut Session, message: &Value, handled: &mut Handled) {
                 session.output.drain(..cut);
             }
         }
-        Some("terminated") => session.state = State::Ended("Program zakończył działanie".into()),
+        Some("terminated") => session.state = State::Ended(t!("debugger.ended").into_owned()),
         Some("exited") => {
-            session.state = State::Ended(format!(
-                "Program zakończył działanie (kod {})",
-                body["exitCode"].as_i64().unwrap_or(0)
-            ));
+            session.state = State::Ended(
+                t!(
+                    "debugger.ended_code",
+                    code = body["exitCode"].as_i64().unwrap_or(0)
+                )
+                .into_owned(),
+            );
         }
         _ => {}
     }
@@ -568,16 +568,11 @@ impl App {
             Some(path) if path.extension().is_some_and(|ext| ext == "py") => Target::Python(path),
             _ if root.join("Cargo.toml").is_file() => Target::Native,
             Some(path) if path.extension().is_some_and(|ext| ext == "go") => {
-                self.debugger.error = Some(
-                    "Go: Neruvik nie obsługuje jeszcze Delve (dlv dap łączy się tylko przez TCP)."
-                        .into(),
-                );
+                self.debugger.error = Some(t!("debugger.error.go").into_owned());
                 return;
             }
             _ => {
-                self.debugger.error = Some(
-                    "Otwórz plik Pythona albo projekt Rust (Cargo.toml), żeby go debugować.".into(),
-                );
+                self.debugger.error = Some(t!("debugger.error.unsupported_file").into_owned());
                 return;
             }
         };
@@ -594,17 +589,16 @@ impl App {
                         .stderr(Stdio::piped())
                         .output();
                     let result = match output {
-                        Ok(output) if output.status.success() => cargo_binary(
-                            &String::from_utf8_lossy(&output.stdout),
+                        Ok(output) if output.status.success() => {
+                            cargo_binary(&String::from_utf8_lossy(&output.stdout))
+                                .ok_or_else(|| t!("debugger.error.no_binary").into_owned())
+                        }
+                        Ok(output) => Err(t!(
+                            "debugger.error.build_failed",
+                            output = String::from_utf8_lossy(&output.stderr)
                         )
-                        .ok_or_else(|| {
-                            "cargo build nie zbudował programu (bin) do uruchomienia.".to_owned()
-                        }),
-                        Ok(output) => Err(format!(
-                            "Build nie przeszedł:\n{}",
-                            String::from_utf8_lossy(&output.stderr)
-                        )),
-                        Err(error) => Err(format!("Nie można uruchomić cargo: {error}")),
+                        .into_owned()),
+                        Err(error) => Err(t!("debugger.error.cargo", error = error).into_owned()),
                     };
                     let _ = sender.send(result);
                     repaint.request_repaint();
@@ -631,15 +625,17 @@ impl App {
         match Session::start(&root, &command, launch, ctx) {
             Ok(session) => self.debugger.session = Some(session),
             Err(error) => {
-                self.debugger.error = Some(format!(
-                    "Nie można uruchomić adaptera {}: {error}{}",
-                    command.join(" "),
-                    if matches!(target, Target::Python(_)) {
-                        ". Zainstaluj debugpy: pip install debugpy"
-                    } else {
-                        ""
-                    }
-                ));
+                let command = command.join(" ");
+                let message = if matches!(target, Target::Python(_)) {
+                    t!(
+                        "debugger.error.adapter_python",
+                        command = command,
+                        error = error
+                    )
+                } else {
+                    t!("debugger.error.adapter", command = command, error = error)
+                };
+                self.debugger.error = Some(message.into_owned());
             }
         }
     }
@@ -689,7 +685,7 @@ impl App {
                 Err(TryRecvError::Empty) => break,
                 Err(TryRecvError::Disconnected) => {
                     if !matches!(session.state, State::Ended(_)) {
-                        session.state = State::Ended("Adapter zakończył pracę".into());
+                        session.state = State::Ended(t!("debugger.adapter_ended").into_owned());
                     }
                     break;
                 }
@@ -929,7 +925,7 @@ while True:
         let session = app.debugger.session.as_ref().ok_or("no session")?;
         assert!(ended, "{:?}", session.state);
         assert!(
-            matches!(&session.state, State::Ended(why) if why.contains("zakończył")),
+            matches!(&session.state, State::Ended(why) if why.contains("ended")),
             "{:?}",
             session.state
         );

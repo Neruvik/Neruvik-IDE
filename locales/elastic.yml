@@ -1,0 +1,526 @@
+_version: 2
+elasticsearch.error.invalid_url:
+  en: "Invalid cluster address"
+  pl: "Nieprawidłowy adres klastra"
+elasticsearch.error.url_shape:
+  en: "Enter an HTTP(S) address without a username, password, parameters or fragment"
+  pl: "Podaj adres HTTP(S) bez loginu, hasła, parametrów i fragmentu"
+elasticsearch.error.path_slash:
+  en: "The request path must start with /"
+  pl: "Ścieżka zapytania musi zaczynać się od /"
+elasticsearch.error.path_segment:
+  en: "Disallowed path segment"
+  pl: "Niedozwolony segment ścieżki"
+elasticsearch.error.query_example:
+  en: "Enter e.g. GET /_cluster/health"
+  pl: "Wpisz np. GET /_cluster/health"
+elasticsearch.error.methods:
+  en: "Supported methods: GET, POST, PUT, DELETE, HEAD"
+  pl: "Obsługiwane metody: GET, POST, PUT, DELETE, HEAD"
+elasticsearch.error.no_path:
+  en: "Missing request path"
+  pl: "Brak ścieżki zapytania"
+elasticsearch.error.first_line:
+  en: "The first line should look like METHOD /path"
+  pl: "Pierwszy wiersz powinien mieć postać METODA /ścieżka"
+elasticsearch.error.one_query:
+  en: "An .es file can contain only one request"
+  pl: "Plik .es może zawierać tylko jedno zapytanie"
+elasticsearch.error.unbound:
+  en: "The saved credentials are not bound to a cluster address. Enter them again in the Elasticsearch tab."
+  pl: "Zapisane poświadczenia nie są przypisane do adresu klastra. Wpisz je ponownie w karcie Elasticsearch."
+elasticsearch.error.origin_changed:
+  en: "The cluster address has changed since the credentials were saved (saved for %{origin}). Enter the credentials again in the Elasticsearch tab."
+  pl: "Adres klastra zmienił się od zapisania poświadczeń (zapisano dla %{origin}). Wpisz poświadczenia ponownie w karcie Elasticsearch."
+elasticsearch.error.plain_http:
+  en: "Credentials will not be sent over plain HTTP to a remote host. Use an https:// address."
+  pl: "Poświadczenia nie zostaną wysłane przez zwykłe HTTP do zdalnego hosta. Użyj adresu https://."
+elasticsearch.error.client:
+  en: "HTTP client: %{error}"
+  pl: "Klient HTTP: %{error}"
+elasticsearch.error.connection:
+  en: "Connection: %{error}"
+  pl: "Połączenie: %{error}"
+elasticsearch.error.read:
+  en: "Reading the response: %{error}"
+  pl: "Odczyt odpowiedzi: %{error}"
+elasticsearch.error.too_large:
+  en: "The response exceeds the 2 MiB limit"
+  pl: "Odpowiedź przekracza limit 2 MiB"
+elasticsearch.error.no_credentials:
+  en: "No access to credentials. Save them in the Elasticsearch tab."
+  pl: "Brak dostępu do poświadczeń. Zapisz je w karcie Elasticsearch."
+elasticsearch.error.job_lost:
+  en: "The Elasticsearch task ended without a result"
+  pl: "Zadanie Elasticsearch zakończyło się bez wyniku"
+elasticsearch.error.prefixed:
+  en: "Elasticsearch: %{error}"
+  pl: "Elasticsearch: %{error}"
+es_rest.example.cluster_health:
+  en: "Cluster Health"
+  pl: "Stan klastra"
+es_rest.example.nodes:
+  en: "Nodes"
+  pl: "Węzły"
+es_rest.example.indices:
+  en: "Indices"
+  pl: "Indeksy"
+es_rest.example.aliases:
+  en: "Aliases"
+  pl: "Aliasy"
+es_rest.request:
+  en: "Request"
+  pl: "Żądanie"
+es_rest.run:
+  en: "Run"
+  pl: "Wykonaj"
+es_rest.response:
+  en: "Response"
+  pl: "Odpowiedź"
+es_rest.response_empty:
+  en: "The HTTP response body will appear after the request runs."
+  pl: "Treść odpowiedzi HTTP pojawi się po wykonaniu żądania."
+es_rest.library:
+  en: "Query Library"
+  pl: "Biblioteka zapytań"
+es_rest.query_name:
+  en: "Query name"
+  pl: "Nazwa zapytania"
+es_rest.save_es:
+  en: "Save .es"
+  pl: "Zapisz .es"
+es_rest.saved:
+  en: "Query saved"
+  pl: "Zapisano zapytanie"
+es_rest.saved_queries:
+  en: "Saved Queries"
+  pl: "Zapisane zapytania"
+es_rest.no_saved:
+  en: "No saved queries."
+  pl: "Brak zapisanych zapytań."
+es_rest.read_error:
+  en: "Reading the query: %{error}"
+  pl: "Odczyt zapytania: %{error}"
+es_rest.history:
+  en: "Session History"
+  pl: "Historia sesji"
+es_rest.no_history:
+  en: "No requests run yet."
+  pl: "Brak wykonanych żądań."
+es_rest.examples:
+  en: "Examples"
+  pl: "Przykłady"
+es_rest.running:
+  en: "Running the request…"
+  pl: "Wykonywanie żądania…"
+es_rest.error.name:
+  en: "The name can contain letters, digits, - and _."
+  pl: "Nazwa może zawierać litery, cyfry, - i _."
+es_rest.error.too_large:
+  en: "The query exceeds the size the library supports."
+  pl: "Zapytanie przekracza rozmiar obsługiwany przez bibliotekę."
+es_rest.error.directory:
+  en: "The queries directory must be a regular directory"
+  pl: "Katalog zapytań musi być zwykłym katalogiem"
+es_dashboard.jvm_memory:
+  en: "JVM Memory"
+  pl: "Pamięć JVM"
+es_dashboard.disk:
+  en: "Disk"
+  pl: "Dysk"
+es_dashboard.fetch_interrupted:
+  en: "Fetching data was interrupted."
+  pl: "Pobieranie danych zostało przerwane."
+es_dashboard.no_response.one:
+  en: "No response from %{n} node."
+  pl: "Brak odpowiedzi z %{n} węzła."
+es_dashboard.no_response.few:
+  en: "No response from %{n} nodes."
+  pl: "Brak odpowiedzi z %{n} węzłów."
+es_dashboard.no_response.many:
+  en: "No response from %{n} nodes."
+  pl: "Brak odpowiedzi z %{n} węzłów."
+es_dashboard.fetching:
+  en: "Fetching cluster data…"
+  pl: "Pobieranie danych klastra…"
+es_dashboard.last_sample:
+  en: "Last sample: %{age} s ago"
+  pl: "Ostatnia próbka: %{age} s temu"
+es_dashboard.cluster_health:
+  en: "Cluster Health"
+  pl: "Stan klastra"
+es_dashboard.nodes:
+  en: "Nodes"
+  pl: "Węzły"
+es_dashboard.active_shards:
+  en: "Active Shards"
+  pl: "Aktywne shardy"
+es_dashboard.unassigned:
+  en: "Unassigned"
+  pl: "Nieprzydzielone"
+es_dashboard.health_error:
+  en: "Cluster health: %{error}"
+  pl: "Stan klastra: %{error}"
+es_dashboard.trends:
+  en: "Cluster Trends"
+  pl: "Trendy klastra"
+es_dashboard.refresh:
+  en: "Refresh"
+  pl: "Odśwież"
+es_dashboard.last_minutes:
+  en: "Last %{minutes} min"
+  pl: "Ostatnie %{minutes} min"
+es_dashboard.stats_error:
+  en: "Node statistics: %{error}"
+  pl: "Statystyki węzłów: %{error}"
+es_dashboard.history_hint:
+  en: "History starts when the overview is opened. Samples every 30 s."
+  pl: "Historia zaczyna się od otwarcia przeglądu. Próbki co 30 s."
+es_dashboard.three_nodes_hint:
+  en: "The charts show three nodes. Select any node in the table to see its history."
+  pl: "Na wykresach są trzy węzły. Wybierz dowolny w tabeli, aby zobaczyć jego przebieg."
+es_dashboard.no_measurements:
+  en: "No measurements"
+  pl: "Brak pomiarów"
+es_dashboard.see_shards:
+  en: "View shards →"
+  pl: "Zobacz shardy →"
+es_dashboard.col_node:
+  en: "Node"
+  pl: "Węzeł"
+es_dashboard.col_roles:
+  en: "Roles"
+  pl: "Role"
+es_dashboard.col_shards:
+  en: "Shards"
+  pl: "Shardy"
+es_dashboard.now:
+  en: "now"
+  pl: "teraz"
+es_dashboard.minutes_ago:
+  en: "−%{minutes} min"
+  pl: "−%{minutes} min"
+es_dashboard.invalid_json:
+  en: "Invalid JSON response: %{error}"
+  pl: "Nieprawidłowa odpowiedź JSON: %{error}"
+es_dashboard.no_stats:
+  en: "No node statistics available."
+  pl: "Brak dostępnych statystyk węzłów."
+es.connection.title:
+  en: "Connection"
+  pl: "Konfiguracja"
+es.connection.address:
+  en: "Cluster address"
+  pl: "Adres klastra"
+es.connection.auth:
+  en: "Authentication"
+  pl: "Uwierzytelnienie"
+es.connection.auth_none:
+  en: "No authentication"
+  pl: "Bez uwierzytelnienia"
+es.connection.auth_basic:
+  en: "Username and password"
+  pl: "Login i hasło"
+es.connection.auth_api_key:
+  en: "API key"
+  pl: "Klucz API"
+es.connection.username:
+  en: "Username"
+  pl: "Login"
+es.connection.secret:
+  en: "Password or API key"
+  pl: "Hasło lub klucz API"
+es.connection.save:
+  en: "Save Connection"
+  pl: "Zapisz połączenie"
+es.page.indices:
+  en: "Indices"
+  pl: "Indeksy"
+es.page.documents:
+  en: "Documents"
+  pl: "Dokumenty"
+es.page.rest:
+  en: "REST Console"
+  pl: "Konsola REST"
+es.page.diagnostics:
+  en: "Cluster Diagnostics"
+  pl: "Diagnostyka klastra"
+es.page.settings:
+  en: "Cluster Connection"
+  pl: "Połączenie z klastrem"
+es.nav.overview:
+  en: "Overview"
+  pl: "Przegląd"
+es.nav.diagnostics:
+  en: "Diagnostics"
+  pl: "Diagnostyka"
+es.nav.connection:
+  en: "Connection"
+  pl: "Połączenie"
+es.environment:
+  en: "Environment"
+  pl: "Środowisko"
+es.configure_connection:
+  en: "Configure the connection in the Connection tab."
+  pl: "Skonfiguruj połączenie w zakładce Połączenie."
+es.connecting:
+  en: "Connecting…"
+  pl: "Łączenie…"
+es.job_lost:
+  en: "The task ended without a result"
+  pl: "Zadanie zakończyło się bez wyniku"
+es.error_details:
+  en: "Error Details"
+  pl: "Szczegóły błędu"
+es.error.username:
+  en: "Enter a username"
+  pl: "Podaj login"
+es.error.open_project:
+  en: "Open a project"
+  pl: "Otwórz projekt"
+es.configure_address:
+  en: "Configure the cluster address in the Connection tab."
+  pl: "Skonfiguruj adres klastra w zakładce Połączenie."
+es.cluster_overview:
+  en: "← Cluster Overview"
+  pl: "← Przegląd klastra"
+es.json_response:
+  en: "JSON Response"
+  pl: "Odpowiedź JSON"
+es.indices.filter:
+  en: "Filter indices"
+  pl: "Filtruj indeksy"
+es.indices.refresh:
+  en: "Refresh List"
+  pl: "Odśwież listę"
+es.indices.operations:
+  en: "Index Operations"
+  pl: "Operacje na indeksie"
+es.indices.show_documents:
+  en: "Show Documents"
+  pl: "Pokaż dokumenty"
+es.indices.response:
+  en: "Index Response"
+  pl: "Odpowiedź indeksu"
+es.diagnostics.hint:
+  en: "Read tasks, active recoveries and the reason a shard is unassigned."
+  pl: "Odczytaj zadania, aktywne odzyskiwanie i przyczynę braku przydziału sharda."
+es.diagnostics.pending:
+  en: "Cluster Queue"
+  pl: "Kolejka klastra"
+es.diagnostics.tasks:
+  en: "Tasks"
+  pl: "Zadania"
+es.diagnostics.recovery:
+  en: "Shard Recovery"
+  pl: "Odzyskiwanie shardów"
+es.diagnostics.allocation:
+  en: "Explain Allocation"
+  pl: "Wyjaśnij alokację"
+es.shards.title:
+  en: "Shards · %{count}"
+  pl: "Shardy · %{count}"
+es.shards.none:
+  en: "No shards."
+  pl: "Brak shardów."
+es.shards.active:
+  en: "Active"
+  pl: "Aktywne"
+es.shards.initializing:
+  en: "Initializing"
+  pl: "Inicjalizacja"
+es.shards.relocating:
+  en: "Relocating"
+  pl: "Relokacja"
+es.shards.unassigned:
+  en: "Unassigned"
+  pl: "Nieprzydzielone"
+es.shards.other:
+  en: "Other"
+  pl: "Inne"
+es.shards.filter:
+  en: "Filter by index, node or state"
+  pl: "Filtruj po indeksie, węźle lub stanie"
+es.shards.no_match:
+  en: "No shards match the filter."
+  pl: "Brak shardów pasujących do filtra."
+es.shards.col_index:
+  en: "Index"
+  pl: "Indeks"
+es.shards.col_shard:
+  en: "Shard"
+  pl: "Shard"
+es.shards.col_type:
+  en: "Type"
+  pl: "Typ"
+es.shards.col_state:
+  en: "State"
+  pl: "Stan"
+es.shards.col_node:
+  en: "Node"
+  pl: "Węzeł"
+es.shards.col_documents:
+  en: "Documents"
+  pl: "Dokumenty"
+es.shards.col_size:
+  en: "Size"
+  pl: "Rozmiar"
+es.shards.col_reason:
+  en: "Reason"
+  pl: "Powód"
+es.shards.primary:
+  en: "Primary"
+  pl: "Główny"
+es.shards.replica:
+  en: "Replica"
+  pl: "Replika"
+es.select_view:
+  en: "Select a view or refresh the data."
+  pl: "Wybierz widok lub odśwież dane."
+es.data:
+  en: "Data"
+  pl: "Dane"
+es.indices.name:
+  en: "Index name"
+  pl: "Nazwa indeksu"
+es.indices.create:
+  en: "Create"
+  pl: "Utwórz"
+es.indices.mapping:
+  en: "Mapping"
+  pl: "Mapping"
+es.indices.settings:
+  en: "Settings"
+  pl: "Ustawienia"
+es.indices.refresh_index:
+  en: "Refresh Index"
+  pl: "Odśwież indeks"
+es.indices.delete:
+  en: "Delete"
+  pl: "Usuń"
+es.indices.alias:
+  en: "Alias"
+  pl: "Alias"
+es.indices.add_alias:
+  en: "Add Alias"
+  pl: "Dodaj alias"
+es.indices.remove_alias:
+  en: "Remove Alias"
+  pl: "Usuń alias"
+es.indices.confirm_delete:
+  en: "Delete index %{index} in cluster %{cluster}?"
+  pl: "Usunąć indeks %{index} w klastrze %{cluster}?"
+es.indices.confirm_close:
+  en: "Close index %{index} in cluster %{cluster}?"
+  pl: "Zamknąć indeks %{index} w klastrze %{cluster}?"
+es.indices.confirm:
+  en: "Confirm"
+  pl: "Potwierdź"
+es.indices.no_match:
+  en: "No indices match the filter."
+  pl: "Brak indeksów pasujących do filtra."
+es.indices.col_index:
+  en: "Index"
+  pl: "Indeks"
+es.indices.col_health:
+  en: "Health"
+  pl: "Kondycja"
+es.indices.col_state:
+  en: "State"
+  pl: "Stan"
+es.indices.col_primaries:
+  en: "Primaries"
+  pl: "Główne"
+es.indices.col_replicas:
+  en: "Replicas"
+  pl: "Repliki"
+es.indices.col_documents:
+  en: "Documents"
+  pl: "Dokumenty"
+es.indices.col_size:
+  en: "Size"
+  pl: "Rozmiar"
+es.search.target:
+  en: "Indices, aliases or pattern"
+  pl: "Indeksy, aliasy lub wzorzec"
+es.search.query_string:
+  en: "Query string"
+  pl: "Query string"
+es.search.query_dsl:
+  en: "Query DSL"
+  pl: "Query DSL"
+es.search.lucene_hint:
+  en: "Lucene query, e.g. status:active"
+  pl: "Zapytanie Lucene, np. status:active"
+es.search.field:
+  en: "Filter field"
+  pl: "Pole filtra"
+es.search.value:
+  en: "Value (match)"
+  pl: "Wartość (match)"
+es.search.search:
+  en: "Search"
+  pl: "Szukaj"
+es.search.open_rest:
+  en: "Open in REST"
+  pl: "Otwórz w REST"
+es.search.page:
+  en: "Page %{n}"
+  pl: "Strona %{n}"
+es.search.results:
+  en: "Results"
+  pl: "Wyniki"
+es.search.run_hint:
+  en: "Run a search to show documents."
+  pl: "Uruchom wyszukiwanie, aby wyświetlić dokumenty."
+es.search.no_results:
+  en: "No results on this page."
+  pl: "Brak wyników na tej stronie."
+es.search.copy_json:
+  en: "Copy Results JSON"
+  pl: "Kopiuj wyniki JSON"
+es.search.columns:
+  en: "Result Columns"
+  pl: "Kolumny wyników"
+es.document.title:
+  en: "Document JSON"
+  pl: "Dokument JSON"
+es.error.search_target:
+  en: "Enter an index, alias or pattern, e.g. logs-*."
+  pl: "Podaj indeks, alias lub wzorzec, np. logs-*."
+es.error.query_dsl:
+  en: "Invalid Query DSL: %{error}"
+  pl: "Błędny Query DSL: %{error}"
+es.document.index:
+  en: "Index: %{index}"
+  pl: "Indeks: %{index}"
+es.document.id:
+  en: "Document ID"
+  pl: "ID dokumentu"
+es.document.add:
+  en: "Add"
+  pl: "Dodaj"
+es.document.save_selected:
+  en: "Save Selected"
+  pl: "Zapisz wybrany"
+es.document.no_version:
+  en: "Select a document with a version that allows a safe save."
+  pl: "Wybierz dokument z wersją umożliwiającą bezpieczny zapis."
+es.document.delete_selected:
+  en: "Delete Selected"
+  pl: "Usuń wybrany"
+es.document.confirm_question:
+  en: "Delete document %{id} from %{index}?"
+  pl: "Usunąć dokument %{id} z %{index}?"
+es.document.confirm:
+  en: "Confirm Document Deletion"
+  pl: "Potwierdź usunięcie dokumentu"
+es.search.hits.one:
+  en: "%{n} hit"
+  pl: "%{n} trafienie"
+es.search.hits.few:
+  en: "%{n} hits"
+  pl: "%{n} trafienia"
+es.search.hits.many:
+  en: "%{n} hits"
+  pl: "%{n} trafień"
