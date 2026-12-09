@@ -236,6 +236,21 @@ pub fn parse_line(input: &str) -> Option<language::Position> {
     })
 }
 
+/// The char offset of a go-to-line target, whose column counts characters, not the
+/// UTF-16 units a language server position uses; a column past the line's end stops at it.
+pub fn goto_offset(text: &str, pos: language::Position) -> usize {
+    let start: usize = text
+        .split_inclusive('\n')
+        .take(pos.line)
+        .map(|line| line.chars().count())
+        .sum();
+    let length = text
+        .split('\n')
+        .nth(pos.line)
+        .map_or(0, |line| line.chars().count());
+    start + pos.character.min(length)
+}
+
 /// The identifier around a char offset, for prefilling a rename.
 pub fn word_at(text: &str, cursor: usize) -> String {
     let chars: Vec<char> = text.chars().collect();
@@ -532,7 +547,7 @@ impl App {
                             line: position.line.min(lines.saturating_sub(1)),
                             ..position
                         };
-                        self.jump = Some(language::offset(text, position));
+                        self.jump = Some(goto_offset(text, position));
                         self.focus_editor = true;
                     }
                 }
@@ -849,6 +864,17 @@ mod tests {
         );
         assert_eq!(parse_line("0"), None);
         assert_eq!(parse_line("x"), None);
+    }
+
+    #[test]
+    fn goto_column_counts_characters() {
+        let text = "a\n😀b😀c\nend";
+        let target = |line, character| goto_offset(text, Position { line, character });
+        assert_eq!(target(1, 2), at(text, "😀c"));
+        assert_eq!(target(1, 3), at(text, "c"));
+        assert_eq!(target(1, 99), at(text, "\nend"));
+        assert_eq!(target(2, 0), at(text, "end"));
+        assert_eq!(target(0, 0), 0);
     }
 
     #[test]
