@@ -334,7 +334,7 @@ impl App {
         }
         if let Some(error) = &self.shell.error {
             ui.label(RichText::new(error).color(pal().error));
-            if ui.button("Spróbuj ponownie").clicked() {
+            if ui.button(t!("pty.retry")).clicked() {
                 self.shell.error = None;
             }
             return;
@@ -410,7 +410,7 @@ impl App {
             painter.text(
                 area.right_bottom() - egui::vec2(8.0, 6.0),
                 egui::Align2::RIGHT_BOTTOM,
-                "Powłoka zakończyła działanie · Enter uruchamia nową",
+                t!("pty.exited"),
                 FontId::proportional(11.5),
                 pal().muted,
             );

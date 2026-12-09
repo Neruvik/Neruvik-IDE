@@ -1,0 +1,334 @@
+_version: 2
+fixes.label.command:
+  en: "Fix: %{command}"
+  pl: "Napraw: %{command}"
+fixes.label.shell:
+  en: "Fix terminal error"
+  pl: "Napraw błąd z terminala"
+fixes.label.problems:
+  en: "Fix problems (%{count})"
+  pl: "Napraw problemy (%{count})"
+fixes.bar.failed:
+  en: "\"%{command}\" failed."
+  pl: "„%{command}” zakończyło się błędem."
+fixes.bar.fix:
+  en: "Fix with Agent"
+  pl: "Napraw z agentem"
+fixes.bar.fix.tooltip:
+  en: "The agent looks for the cause in the code and fixes it; you can review and undo the changes"
+  pl: "Agent szuka przyczyny w kodzie i ją poprawia; zmiany przejrzysz i możesz cofnąć"
+fixes.bar.hide.tooltip:
+  en: "Hide"
+  pl: "Ukryj"
+commit.status.added:
+  en: "Added"
+  pl: "Dodany"
+commit.status.deleted:
+  en: "Deleted"
+  pl: "Usunięty"
+commit.status.renamed:
+  en: "Renamed"
+  pl: "Przemianowany"
+commit.status.modified:
+  en: "Modified"
+  pl: "Zmieniony"
+commit.error.read:
+  en: "Could not read the commit"
+  pl: "Nie udało się odczytać commita"
+commit.no_files:
+  en: "This commit changes no files."
+  pl: "Commit nie zmienia plików."
+commit.hash_copied:
+  en: "Commit hash copied"
+  pl: "Skopiowano hash commita"
+commit.copy_hash.tooltip:
+  en: "Copy full hash"
+  pl: "Kopiuj pełny hash"
+commit.parent.tooltip:
+  en: "Show parent commit"
+  pl: "Pokaż commit nadrzędny"
+commit.open_file:
+  en: "Open File"
+  pl: "Otwórz plik"
+commit.view.split:
+  en: "Side by Side"
+  pl: "Obok siebie"
+commit.view.unified:
+  en: "Unified"
+  pl: "Jednolity"
+commit.binary:
+  en: "Binary file"
+  pl: "Plik binarny"
+commit.no_content_changes:
+  en: "No content changes (e.g. only a rename or permission change)"
+  pl: "Bez zmian w treści (np. tylko zmiana nazwy lub uprawnień)"
+proposal.error.outside:
+  en: "The agent proposed a file outside the project: %{path}"
+  pl: "Agent zaproponował plik poza projektem: %{path}"
+proposal.error.no_change:
+  en: "The agent's proposal changes no files."
+  pl: "Propozycja agenta nie zmienia żadnego pliku."
+proposal.error.stale:
+  en: "The code changed since the proposal was prepared (%{paths}). Prepare it again."
+  pl: "Kod zmienił się od przygotowania propozycji (%{paths}). Przygotuj ją ponownie."
+proposal.card.stale:
+  en: "The code changed since the proposal was prepared."
+  pl: "Kod zmienił się od przygotowania propozycji."
+proposal.card.show:
+  en: "Show Changes"
+  pl: "Pokaż zmiany"
+proposal.apply:
+  en: "Apply"
+  pl: "Zastosuj"
+proposal.card.again:
+  en: "Prepare Again"
+  pl: "Przygotuj ponownie"
+proposal.card.reject:
+  en: "Discard"
+  pl: "Odrzuć"
+proposal.card.title:
+  en: "Proposed change"
+  pl: "Propozycja zmiany"
+proposal.status.unsaved:
+  en: "Save or discard changes in %{path} before applying the proposal."
+  pl: "Zapisz lub odrzuć zmiany w %{path} przed zastosowaniem propozycji."
+proposal.status.applied:
+  en: "Applied the agent's proposal (%{files})"
+  pl: "Zastosowano propozycję agenta (%{files})"
+proposal.window.stale:
+  en: "The code changed since the proposal was prepared. Prepare it again from the Agent panel."
+  pl: "Kod zmienił się od przygotowania propozycji. Przygotuj ją ponownie z panelu Agenta."
+proposal.window.note:
+  en: "Files change only after you accept."
+  pl: "Pliki zmienią się dopiero po akceptacji."
+assist.error.no_json:
+  en: "The agent did not return JSON."
+  pl: "Agent nie zwrócił JSON-a."
+assist.error.unreadable:
+  en: "Could not read the agent's answer: %{error}"
+  pl: "Nie można odczytać odpowiedzi agenta: %{error}"
+assist.busy:
+  en: "The agent is reviewing the changes…"
+  pl: "Agent przegląda zmiany…"
+assist.start:
+  en: "✦ Review with Agent"
+  pl: "✦ Przejrzyj z agentem"
+assist.start.tooltip:
+  en: "The agent writes comments as a draft; you send only the ones you keep"
+  pl: "Agent pisze komentarze jako szkic; wysyłasz tylko te, które zostawisz"
+assist.send:
+  en: "Send Selected (%{count})"
+  pl: "Wyślij zaznaczone (%{count})"
+assist.discard:
+  en: "Discard Draft"
+  pl: "Odrzuć szkic"
+assist.turn_label:
+  en: "Review of PR #%{number}"
+  pl: "Przegląd PR #%{number}"
+assist.error.usage:
+  en: "Saving agent usage failed: %{error}"
+  pl: "Zapis zużycia agenta: %{error}"
+assist.no_line_comments:
+  en: "The agent has no comments on specific lines."
+  pl: "Agent nie ma uwag do konkretnych wierszy."
+assist.dropped.one:
+  en: "Skipped %{n} comment on a line outside the diff."
+  pl: "Pominięto %{n} uwagę do wiersza spoza diffu."
+assist.dropped.few:
+  en: "Skipped %{n} comments on lines outside the diff."
+  pl: "Pominięto %{n} uwagi do wierszy spoza diffu."
+assist.dropped.many:
+  en: "Skipped %{n} comments on lines outside the diff."
+  pl: "Pominięto %{n} uwag do wierszy spoza diffu."
+assist.error.unfinished:
+  en: "The agent did not finish (%{result})."
+  pl: "Agent nie skończył (%{result})."
+assist.error.no_answer:
+  en: "The agent did not answer (%{result})."
+  pl: "Agent nie odpowiedział (%{result})."
+assist.posted.one:
+  en: "Added %{n} comment from the agent's review."
+  pl: "Dodano %{n} komentarz z przeglądu agenta."
+assist.posted.few:
+  en: "Added %{n} comments from the agent's review."
+  pl: "Dodano %{n} komentarze z przeglądu agenta."
+assist.posted.many:
+  en: "Added %{n} comments from the agent's review."
+  pl: "Dodano %{n} komentarzy z przeglądu agenta."
+assist.comments_of.one:
+  en: "%{n} comment"
+  pl: "%{n} komentarza"
+assist.comments_of.few:
+  en: "%{n} comments"
+  pl: "%{n} komentarzy"
+assist.comments_of.many:
+  en: "%{n} comments"
+  pl: "%{n} komentarzy"
+assist.error.failed:
+  en: "Failed to send %{failed} of %{total}: %{errors}"
+  pl: "Nie wysłano %{failed} z %{total}: %{errors}"
+review.ci.passed:
+  en: "Checks passed"
+  pl: "Kontrole przeszły"
+review.ci.failed:
+  en: "CI: failed"
+  pl: "CI: błąd"
+review.ci.running:
+  en: "CI: running"
+  pl: "CI: w toku"
+review.ci.none:
+  en: "No checks"
+  pl: "Bez kontroli"
+review.decision.approved:
+  en: "Approved"
+  pl: "Zatwierdzony"
+review.decision.changes_requested:
+  en: "Changes requested"
+  pl: "Prośba o zmiany"
+review.decision.required:
+  en: "Awaiting review"
+  pl: "Czeka na przegląd"
+review.error.glab:
+  en: "Could not run glab: %{error}. Install the GitLab CLI and sign in (glab auth login)."
+  pl: "Nie można uruchomić glab: %{error}. Zainstaluj GitLab CLI i zaloguj się (glab auth login)."
+review.error.gh:
+  en: "Could not run gh: %{error}. Install the GitHub CLI and sign in (gh auth login)."
+  pl: "Nie można uruchomić gh: %{error}. Zainstaluj GitHub CLI i zaloguj się (gh auth login)."
+review.error.list:
+  en: "PR list: %{error}"
+  pl: "Lista PR: %{error}"
+review.panel.open:
+  en: "%{forge} · open"
+  pl: "%{forge} · otwarte"
+review.panel.refresh:
+  en: "Refresh"
+  pl: "Odśwież"
+review.panel.empty:
+  en: "No open PRs / MRs."
+  pl: "Brak otwartych PR / MR."
+review.panel.draft:
+  en: "Draft"
+  pl: "Szkic"
+review.status.missing_file:
+  en: "%{path} does not exist in the project. Switch to the %{branch} branch."
+  pl: "%{path} nie istnieje w projekcie. Przełącz się na gałąź %{branch}."
+review.status.other_branch:
+  en: "Note: the local branch is %{local}, but the change comes from %{branch}; the code may differ."
+  pl: "Uwaga: lokalnie jest gałąź %{local}, a zmiana pochodzi z %{branch}; kod może się różnić."
+review.header.open_in:
+  en: "Open in %{forge}"
+  pl: "Otwórz w %{forge}"
+review.page.changes:
+  en: "Changes"
+  pl: "Zmiany"
+review.page.comments:
+  en: "Comments · %{count}"
+  pl: "Komentarze · %{count}"
+review.thread.resolved:
+  en: "Thread resolved."
+  pl: "Wątek rozwiązany."
+review.thread.reopened:
+  en: "Thread reopened."
+  pl: "Wątek otwarty ponownie."
+review.comment.on_line:
+  en: "Comment on %{path}:%{line}"
+  pl: "Komentarz do %{path}:%{line}"
+review.comment.reply:
+  en: "Reply in thread"
+  pl: "Odpowiedź w wątku"
+review.comment.send:
+  en: "Send Comment"
+  pl: "Wyślij komentarz"
+review.comment.added:
+  en: "Comment added."
+  pl: "Komentarz dodany."
+review.error.no_diff_refs:
+  en: "GitLab has not returned the diff version (diff_refs) yet. Try again in a moment."
+  pl: "GitLab nie zwrócił jeszcze wersji diffu (diff_refs). Spróbuj ponownie za chwilę."
+review.error.no_thread:
+  en: "Could not find the thread of this reply. Refresh the review and try again."
+  pl: "Nie znaleziono wątku tej odpowiedzi. Odśwież przegląd i spróbuj ponownie."
+review.summary.title:
+  en: "Review Summary"
+  pl: "Podsumowanie przeglądu"
+review.summary.hint:
+  en: "Required when requesting changes or leaving comments"
+  pl: "Wymagane przy prośbie o zmiany i uwagach"
+review.verdict.approve:
+  en: "Approve"
+  pl: "Zatwierdź"
+review.verdict.request_changes:
+  en: "Request Changes"
+  pl: "Poproś o zmiany"
+review.verdict.comment:
+  en: "Submit Comments"
+  pl: "Prześlij uwagi"
+review.verdict.mr_approved:
+  en: "MR approved."
+  pl: "MR zatwierdzony."
+review.verdict.notes_unapproved:
+  en: "Comments submitted, approval withdrawn."
+  pl: "Uwagi przesłane, zatwierdzenie wycofane."
+review.verdict.notes_sent:
+  en: "Comments submitted."
+  pl: "Uwagi przesłane."
+review.verdict.pr_approved:
+  en: "PR approved."
+  pl: "PR zatwierdzony."
+review.verdict.changes_sent:
+  en: "Changes requested."
+  pl: "Wysłano prośbę o zmiany."
+review.diff.line.tooltip:
+  en: "Click to comment; right-click: editor, trace, agent"
+  pl: "Kliknij, aby skomentować; prawy przycisk: edytor, ślad, agent"
+review.diff.menu.comment:
+  en: "Comment on Line"
+  pl: "Skomentuj wiersz"
+review.diff.menu.open:
+  en: "Open in Editor"
+  pl: "Otwórz w edytorze"
+review.diff.menu.trace:
+  en: "Execution Trace"
+  pl: "Ślad wykonania"
+review.diff.menu.propose:
+  en: "Propose Change with Agent"
+  pl: "Zaproponuj zmianę z agentem"
+review.comments.empty:
+  en: "No comments. Click a line in the Changes tab to add one."
+  pl: "Brak komentarzy. Kliknij wiersz w zakładce Zmiany, aby dodać komentarz."
+review.comments.outdated:
+  en: "Outdated: the code changed since the comment"
+  pl: "Nieaktualny: kod zmienił się od komentarza"
+review.comments.reply:
+  en: "Reply"
+  pl: "Odpowiedz"
+review.comments.fix:
+  en: "Fix with Agent"
+  pl: "Popraw z agentem"
+review.comments.fix.tooltip:
+  en: "The agent prepares a change proposal that takes this thread into account"
+  pl: "Agent przygotuje propozycję zmiany, która uwzględnia ten wątek"
+review.comments.trace:
+  en: "Trace"
+  pl: "Ślad"
+review.comments.resolved:
+  en: "Resolved"
+  pl: "Rozwiązany"
+review.comments.reopen:
+  en: "Reopen"
+  pl: "Otwórz ponownie"
+review.comments.resolve:
+  en: "Resolve"
+  pl: "Rozwiąż"
+review.diff.comments.one:
+  en: "%{n} comment"
+  pl: "%{n} kom."
+review.diff.comments.few:
+  en: "%{n} comments"
+  pl: "%{n} kom."
+review.diff.comments.many:
+  en: "%{n} comments"
+  pl: "%{n} kom."
+proposal.new_file:
+  en: "(new file)"
+  pl: "(nowy plik)"
