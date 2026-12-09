@@ -5,7 +5,8 @@ use super::{
 use std::time::SystemTime;
 
 const DIR: &str = ".neruvik/specs";
-const HEADING: &str = "## Zadania";
+/// The heading of the tasks section, in either interface language, as it is parsed.
+const HEADINGS: [&str; 2] = ["## Tasks", "## Zadania"];
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Task {
@@ -63,15 +64,16 @@ pub fn add_tasks(text: &str, new: &[String]) -> String {
         .map(|task| format!("- [ ] {}\n", task.trim()))
         .collect();
     let lines: Vec<&str> = text.split_inclusive('\n').collect();
-    let Some(heading) = lines
-        .iter()
-        .position(|line| line.trim().eq_ignore_ascii_case(HEADING))
-    else {
+    let Some(heading) = lines.iter().position(|line| {
+        HEADINGS
+            .iter()
+            .any(|heading| line.trim().eq_ignore_ascii_case(heading))
+    }) else {
         let mut result = text.trim_end().to_owned();
         if !result.is_empty() {
             result.push_str("\n\n");
         }
-        return format!("{result}{HEADING}\n\n{items}");
+        return format!("{result}{}\n\n{items}", t!("specs.heading"));
     };
     let mut end = lines[heading + 1..]
         .iter()
@@ -100,9 +102,7 @@ pub fn add_tasks(text: &str, new: &[String]) -> String {
 }
 
 pub fn template(title: &str) -> String {
-    format!(
-        "# {title}\n\n## Cel\n\nOpisz, co ma powstać i dlaczego.\n\n## Wymagania\n\n- \n\n{HEADING}\n\n"
-    )
+    t!("specs.template", title = title).into_owned()
 }
 
 fn file_name(title: &str) -> String {
@@ -120,26 +120,28 @@ fn file_name(title: &str) -> String {
     format!(
         "{}.md",
         if slug.is_empty() {
-            "specyfikacja"
+            t!("specs.file_name")
         } else {
-            &slug
+            std::borrow::Cow::Borrowed(slug.as_str())
         }
     )
 }
 
 pub fn plan_prompt(spec: &str) -> String {
     format!(
-        "Na podstawie specyfikacji poniżej przygotuj plan implementacji w tym projekcie. Przejrzyj kod, żeby kroki pasowały do istniejącej struktury. \
-Odpowiedz wyłącznie tablicą JSON z 3–10 krótkimi zadaniami po polsku, w kolejności wykonania. Każde zadanie ma dać się wykonać i sprawdzić osobno, \
-np. [\"Dodaj model Rabat w src/rabat.rs\", \"Uwzględnij rabat w sumie koszyka\"]. Pomiń zadania, które są już na liście.\n\nSpecyfikacja:\n{spec}"
+        "Based on the specification below, prepare an implementation plan for this project. Look through the code so that the steps fit the existing structure. \
+Answer only with a JSON array of 3-10 short tasks written in {language}, in the order of execution. Each task must be possible to carry out and check on its own, \
+e.g. [\"Add a Discount model in src/discount.rs\", \"Include the discount in the cart total\"]. Skip tasks that are already on the list.\n\nSpecification:\n{spec}",
+        language = crate::i18n::answer_language()
     )
 }
 
 pub fn task_prompt(spec: &str, task: &str) -> String {
     format!(
-        "Wykonaj w projekcie jedno zadanie ze specyfikacji: {task}\n\n\
-Zmieniaj tylko to, czego wymaga to zadanie, i nie zaczynaj kolejnych. Nie uruchamiaj poleceń: Neruvik sam uruchomi testy. \
-Na końcu w 1–3 zdaniach podsumuj zmiany.\n\nSpecyfikacja (odhaczone zadania są już zrobione):\n{spec}"
+        "Carry out one task from the specification in the project: {task}\n\n\
+Change only what this task requires, and do not start the next ones. Do not run commands: Neruvik will run the tests itself. \
+At the end, summarize the changes in 1-3 sentences in {language}.\n\nSpecification (checked tasks are already done):\n{spec}",
+        language = crate::i18n::answer_language()
     )
 }
 
@@ -181,7 +183,7 @@ impl App {
         };
         if let Some(tab) = self.tabs.iter().find(|tab| tab.relative == spec) {
             if tab.dirty() {
-                self.status = format!("Zapisz najpierw zmiany w {}.", name(spec));
+                self.status = t!("specs.save_first", name = name(spec)).into_owned();
                 return false;
             }
         }
@@ -220,10 +222,10 @@ impl App {
         match line {
             Some(line) => {
                 if self.write_spec(&task.spec, &mark(&text, line, done)) && done {
-                    self.status = format!("Zrobione: {}", task.text);
+                    self.status = t!("specs.task_done", text = task.text).into_owned();
                 }
             }
-            None => self.status = format!("Nie znaleziono zadania „{}” w specyfikacji.", task.text),
+            None => self.status = t!("specs.task_missing", text = task.text).into_owned(),
         }
     }
 
@@ -575,14 +577,25 @@ mod tests {
         let result = add_tasks(SPEC, &["Testy rabatu".into()]);
         assert!(result.contains("- [?] nie zadanie\n- [ ] Testy rabatu\n\n## Notatki"));
         let empty = add_tasks(&template("Nowa"), &["Pierwsze".into()]);
-        assert!(empty.ends_with("## Zadania\n\n- [ ] Pierwsze\n"));
+        assert!(empty.ends_with("## Tasks\n\n- [ ] Pierwsze\n"));
         let missing = add_tasks("# Bez sekcji\n", &["A".into()]);
-        assert_eq!(missing, "# Bez sekcji\n\n## Zadania\n\n- [ ] A\n");
+        assert_eq!(missing, "# Bez sekcji\n\n## Tasks\n\n- [ ] A\n");
+    }
+
+    #[test]
+    fn both_task_headings_are_recognized() {
+        let english = SPEC.replace("## Zadania", "## Tasks");
+        let result = add_tasks(&english, &["Nowe".into()]);
+        assert!(result.contains("- [?] nie zadanie\n- [ ] Nowe\n\n## Notatki"));
+        assert!(!result.contains("## Zadania"));
+        assert_eq!(result.matches("## Tasks").count(), 1);
+        let polish = add_tasks("## zadania\n\n- [ ] A\n", &["B".into()]);
+        assert_eq!(polish, "## zadania\n\n- [ ] A\n- [ ] B\n");
     }
 
     #[test]
     fn spec_names_become_file_names() {
         assert_eq!(file_name("Rabaty w koszyku!"), "rabaty-w-koszyku.md");
-        assert_eq!(file_name("  "), "specyfikacja.md");
+        assert_eq!(file_name("  "), "spec.md");
     }
 }

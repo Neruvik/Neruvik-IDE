@@ -106,7 +106,7 @@ jobs:
 
             **Windows** (x64): unzip `Neruvik-*-windows-x64.zip` and run `neruvik.exe`. The binary is not code-signed, so SmartScreen may ask you to confirm.
 
-            Completion and navigation require language servers on `PATH` (see the README). The interface is currently in Polish; an English UI is tracked in #27.
+            Completion and navigation require language servers on `PATH` (see the README). The interface is in English, with Polish available under Preferences → Appearance → Language.
         run: |
           flags=""
           if [ "$DRAFT" = "true" ]; then flags="$flags --draft"; fi
