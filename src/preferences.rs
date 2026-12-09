@@ -359,7 +359,7 @@ impl App {
                 .show(ui, |ui| {
                     ui.set_width(ui.available_width());
                     ui.horizontal(|ui| {
-                        ui.label(RichText::new(palette.name).strong().color(palette.ink));
+                        ui.label(RichText::new(palette.title()).strong().color(palette.ink));
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             for color in [
                                 palette.comment,

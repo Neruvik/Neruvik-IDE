@@ -1,3 +1,5 @@
+use std::borrow::Cow;
+
 use super::{elastic_workspace, pal, App, Frame};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -31,18 +33,18 @@ impl Tool {
         }
     }
 
-    pub fn title(self) -> &'static str {
+    pub fn title(self) -> Cow<'static, str> {
         match self {
-            Self::Settings => "Ustawienia",
-            Self::Runs => "Konfiguracje Run",
-            Self::Review => "Przegląd",
-            Self::Trace => "Ślad",
-            Self::Proposal => "Propozycja",
-            Self::Commit => "Commit",
-            Self::Diff => "Zmiany",
-            Self::Hunks => "Przegląd zmian",
-            Self::Conflicts => "Konflikty",
-            Self::Elasticsearch => "Elasticsearch",
+            Self::Settings => t!("rail.settings"),
+            Self::Runs => t!("tools.runs"),
+            Self::Review => t!("tools.review"),
+            Self::Trace => t!("tools.trace"),
+            Self::Proposal => t!("tools.proposal"),
+            Self::Commit => Cow::Borrowed("Commit"),
+            Self::Diff => t!("tools.diff"),
+            Self::Hunks => t!("tools.hunks"),
+            Self::Conflicts => t!("tools.conflicts"),
+            Self::Elasticsearch => Cow::Borrowed("Elasticsearch"),
         }
     }
 }

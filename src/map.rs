@@ -32,13 +32,17 @@ fn map_path(root: &Path) -> PathBuf {
     root.join(".neruvik/map.json")
 }
 
-const MAP_PROMPT: &str = "Przejrzyj ten projekt i opisz jego architekturę dla osoby, która widzi go pierwszy raz. \
-Odpowiedz wyłącznie obiektem JSON w tej postaci: \
-{\"summary\": \"2–4 zdania: co robi projekt i jak jest zbudowany\", \
-\"modules\": [{\"name\": \"nazwa modułu\", \"path\": \"ścieżka względna do pliku lub katalogu\", \
-\"summary\": \"1–2 zdania, za co odpowiada\", \"group\": \"podsystem, do którego należy, np. Interfejs, Dane, Agent\", \
-\"depends\": [\"nazwy innych modułów z tej listy, z których korzysta\"]}]}. \
-Podaj 6–30 najważniejszych modułów, w kolejności od punktu wejścia, podzielonych na 2–8 podsystemów. Pomiń katalog .neruvik (to dane edytora). Pisz po polsku.";
+fn map_prompt() -> String {
+    format!("Look through this project and describe its architecture for someone seeing it for the first time. \
+Answer only with a JSON object of this shape: \
+{{\"summary\": \"2-4 sentences: what the project does and how it is built\", \
+\"modules\": [{{\"name\": \"module name\", \"path\": \"relative path to a file or directory\", \
+\"summary\": \"1-2 sentences on what it is responsible for\", \"group\": \"the subsystem it belongs to, e.g. Interface, Data, Agent\", \
+\"depends\": [\"names of other modules from this list that it uses\"]}}]}}. \
+List the 6-30 most important modules, in order from the entry point, divided into 2-8 subsystems. Skip the .neruvik directory (it holds editor data). Write the text in {language}.",
+        language = crate::i18n::answer_language()
+    )
+}
 
 /// The map as text for the agent: the summary, then each subsystem with its modules,
 /// what each uses and what uses it. `behind` is how many commits came since the map
@@ -48,15 +52,15 @@ pub fn agent_context(map: &ProjectMap, behind: Option<usize>) -> String {
     let edges = map_graph::edges(modules);
     let (group_of, group_names) = map_graph::groups(modules, &edges);
     let freshness = match behind {
-        Some(0) => "aktualna dla bieżącego commita".to_owned(),
+        Some(0) => "up to date with the current commit".to_owned(),
         Some(count) => {
-            format!("od jej powstania przybyło {count} commitów, mogła się zdezaktualizować")
+            format!("{count} commits have come since it was made, it may be out of date")
         }
-        None => "jej aktualności nie da się sprawdzić".to_owned(),
+        None => "its freshness cannot be checked".to_owned(),
     };
     let mut text = format!(
-        "Mapa projektu z .neruvik/map.json ({freshness}). Traktuj ją jako punkt wyjścia: \
-zacznij od wskazanych modułów, a szczegóły sprawdzaj w kodzie.\n\n{}\n",
+        "Project map from .neruvik/map.json ({freshness}). Treat it as a starting point: \
+begin with the modules it points to, and check the details in the code.\n\n{}\n",
         map.summary.trim()
     );
     let names = |list: Vec<usize>| {
@@ -89,10 +93,10 @@ zacznij od wskazanych modułów, a szczegóły sprawdzaj w kodzie.\n\n{}\n",
                 .map(|(a, _)| *a)
                 .collect();
             if !uses.is_empty() {
-                text.push_str(&format!(" Korzysta z: {}.", names(uses)));
+                text.push_str(&format!(" Uses: {}.", names(uses)));
             }
             if !used_by.is_empty() {
-                text.push_str(&format!(" Używany przez: {}.", names(used_by)));
+                text.push_str(&format!(" Used by: {}.", names(used_by)));
             }
             text.push('\n');
         }
@@ -131,10 +135,10 @@ fn age(generated: i64) -> String {
     }
     let minutes = (history::now() - generated).max(0) / 60;
     match minutes {
-        0 => "przed chwilą".into(),
-        1..60 => format!("{minutes} min temu"),
-        60..1440 => format!("{} godz. temu", minutes / 60),
-        _ => format!("{} dni temu", minutes / 1440),
+        0 => t!("map.age.now").into_owned(),
+        1..60 => t!("map.age.minutes", n = minutes).into_owned(),
+        60..1440 => t!("map.age.hours", n = minutes / 60).into_owned(),
+        _ => crate::i18n::plural("map.age.days", minutes / 1440),
     }
 }
 
@@ -170,8 +174,8 @@ impl App {
     pub(super) fn generate_map(&mut self, ctx: &Context) {
         self.views.map_error = None;
         self.start_agent(
-            "Mapa projektu".into(),
-            MAP_PROMPT.into(),
+            t!("map.title").into_owned(),
+            map_prompt(),
             agent::Access::Read,
             agent::Purpose::Map,
             ctx,
@@ -190,7 +194,7 @@ impl App {
             map.commit = git::head(&root).unwrap_or_default();
             map.generated = history::now();
             if let Err(error) = workspace::write_json(&map_path(&root), &map) {
-                self.status = format!("Zapis mapy: {error}");
+                self.status = t!("map.error.save", error = error).into_owned();
             }
         }
         self.views.map = Some(map);
@@ -208,10 +212,13 @@ impl App {
         let busy = self.agent_running(&agent::Purpose::Map);
         let idle = self.agent_job.is_none();
         let screen = ctx.screen_rect().size();
-        egui::Window::new("Mapa projektu")
+        egui::Window::new(t!("map.title"))
             .id(egui::Id::new("project-map"))
             .open(&mut open)
-            .default_size([1040.0_f32.min(screen.x - 48.0), 720.0_f32.min(screen.y - 96.0)])
+            .default_size([
+                1040.0_f32.min(screen.x - 48.0),
+                720.0_f32.min(screen.y - 96.0),
+            ])
             .max_size([(screen.x - 48.0).max(320.0), (screen.y - 96.0).max(240.0)])
             .constrain(true)
             .collapsible(false)
@@ -222,12 +229,7 @@ impl App {
                 }
                 ui.separator();
                 let Some(map) = &self.views.map else {
-                    ui.label(
-                        RichText::new(
-                            "Mapy jeszcze nie ma. Agent opisze moduły projektu i zależności między nimi; wynik trafi do .neruvik/map.json.",
-                        )
-                        .color(pal().muted),
-                    );
+                    ui.label(RichText::new(t!("map.empty")).color(pal().muted));
                     return;
                 };
                 ui.add(egui::Label::new(RichText::new(&map.summary).size(13.5)).wrap());
@@ -263,24 +265,24 @@ impl App {
         let mut click = None;
         ui.horizontal(|ui| {
             let label = if self.views.map.is_some() {
-                "Odśwież mapę"
+                t!("map.refresh")
             } else {
-                "Wygeneruj mapę"
+                t!("map.generate")
             };
             if ui
                 .add_enabled(idle, egui::Button::new(label))
-                .on_hover_text("Agent przegląda projekt (tylko odczyt)")
+                .on_hover_text(t!("map.generate.tooltip"))
                 .clicked()
             {
                 click = Some(MapClick::Generate);
             }
             if busy {
                 ui.spinner();
-                ui.label(RichText::new("Agent przegląda projekt…").color(pal().muted));
+                ui.label(RichText::new(t!("map.busy")).color(pal().muted));
             } else if let Some(map) = &self.views.map {
                 let mut note = age(map.generated);
                 if let Some(behind) = self.views.map_behind.filter(|behind| *behind > 0) {
-                    note = format!("{note} · od tego czasu {behind} commitów");
+                    note = format!("{note} · {}", crate::i18n::plural("map.behind", behind));
                 }
                 let color = if self.views.map_behind.unwrap_or(0) > 20 {
                     pal().amber
@@ -290,8 +292,8 @@ impl App {
                 ui.label(RichText::new(note).size(12.0).color(color));
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                ui.selectable_value(&mut self.views.map_list, true, "Lista");
-                ui.selectable_value(&mut self.views.map_list, false, "Graf");
+                ui.selectable_value(&mut self.views.map_list, true, t!("map.view.list"));
+                ui.selectable_value(&mut self.views.map_list, false, t!("map.view.graph"));
             });
         });
         // Right to left: the buttons take their own width and the field the rest, so
@@ -305,19 +307,19 @@ impl App {
                 let question = self.views.map_question.trim().to_owned();
                 let ready = idle && !question.is_empty();
                 if ui
-                    .add_enabled(ready, egui::Button::new("Zapytaj agenta"))
-                    .on_hover_text("Odpowiedź w panelu Agenta")
+                    .add_enabled(ready, egui::Button::new(t!("map.ask")))
+                    .on_hover_text(t!("map.ask.tooltip"))
                     .clicked()
                 {
                     click = Some(MapClick::Ask(question.clone()));
                 }
                 let find = ui
-                    .add_enabled(ready, egui::Button::new("Znajdź w kodzie"))
-                    .on_hover_text("Miejsca w kodzie, które pasują do pytania, z linkami")
+                    .add_enabled(ready, egui::Button::new(t!("map.find")))
+                    .on_hover_text(t!("map.find.tooltip"))
                     .clicked();
                 let input = ui.add(
                     egui::TextEdit::singleline(&mut self.views.map_question)
-                        .hint_text("Zapytaj o projekt, np. gdzie jest logowanie?")
+                        .hint_text(t!("map.question.hint"))
                         .desired_width(ui.available_width()),
                 );
                 let enter =
@@ -338,7 +340,7 @@ impl App {
         if full.is_file() {
             self.open_tab(Path::new(path.trim_matches('/')));
         } else {
-            self.status = format!("{path} to katalog. Znajdziesz go w drzewie projektu.");
+            self.status = t!("map.is_directory", path = path).into_owned();
             self.sidebar = Sidebar::Project;
             self.sidebar_open = true;
         }
@@ -359,14 +361,14 @@ fn module_list(ui: &mut Ui, modules: &[Module]) -> Option<String> {
                     ui.horizontal(|ui| {
                         ui.label(RichText::new(&module.name).strong());
                         let link = ui.link(RichText::new(&module.path).monospace().size(11.5));
-                        if link.on_hover_text("Otwórz").clicked() {
+                        if link.on_hover_text(t!("common.open")).clicked() {
                             target = Some(module.path.clone());
                         }
                     });
                     ui.add(egui::Label::new(&module.summary).wrap());
                     if !module.depends.is_empty() {
                         ui.label(
-                            RichText::new(format!("korzysta z: {}", module.depends.join(", ")))
+                            RichText::new(t!("map.uses", names = module.depends.join(", ")))
                                 .size(11.5)
                                 .color(pal().muted),
                         );
@@ -436,10 +438,10 @@ mod tests {
             ..ProjectMap::default()
         };
         let text = agent_context(&map, Some(3));
-        assert!(text.contains("przybyło 3 commitów"));
+        assert!(text.contains("3 commits have come since"));
         assert!(text.contains("Sklep internetowy."));
-        assert!(text.contains("## Interfejs\n- ui (src/ui): Widoki. Korzysta z: store.\n"));
-        assert!(text.contains("## Dane\n- store (src/store): Zapis. Używany przez: ui.\n"));
+        assert!(text.contains("## Interfejs\n- ui (src/ui): Widoki. Uses: store.\n"));
+        assert!(text.contains("## Dane\n- store (src/store): Zapis. Used by: ui.\n"));
     }
 
     #[test]
