@@ -448,6 +448,9 @@ pub struct Carets {
     pub visible: Option<Vec<usize>>,
     /// Events held back from the last frame, to handle first in the next one.
     pub later: Vec<Event>,
+    /// The exact edits of the last batch, in order and in the text before it, when one
+    /// command made them all; `None` when the batch changed the text otherwise.
+    pub edits: Option<Vec<crate::folding::Edit>>,
 }
 
 impl Carets {
@@ -532,6 +535,7 @@ impl Carets {
         let mut behind = false;
         // The text edit got an event that may change its text or move its selection.
         let mut touched = false;
+        self.edits = Some(Vec::new());
         for event in events {
             if !outcome.later.is_empty() {
                 outcome.later.push(event);
@@ -734,10 +738,18 @@ impl Carets {
         let mut position = 0;
         let mut written = 0;
         let mut heads = vec![0; edits.len()];
+        let mut made = Vec::with_capacity(edits.len());
         for index in order {
             let (start, end, insert) = &edits[index];
             let start = (*start).clamp(position, chars.len());
             let end = (*end).clamp(start, chars.len());
+            if start < end || !insert.is_empty() {
+                made.push(crate::folding::Edit {
+                    start,
+                    end,
+                    text: insert.clone(),
+                });
+            }
             output.extend(&chars[position..start]);
             written += start - position;
             output.push_str(insert);
@@ -747,6 +759,11 @@ impl Carets {
         }
         output.extend(&chars[position..]);
         *text = output;
+        // One command's edits are exact; a second one in the batch would need its own.
+        self.edits = match self.edits.take() {
+            Some(earlier) if earlier.is_empty() => Some(made),
+            _ => None,
+        };
         for (caret, head) in self.list.iter_mut().zip(heads) {
             *caret = Caret::at(head);
         }
@@ -1091,6 +1108,7 @@ impl Carets {
         };
         let (list, restored) = step.into_parts();
         *text = restored;
+        self.edits = None;
         self.list = list;
         self.block = None;
         self.gesture = None;

@@ -523,9 +523,16 @@ impl App {
             ctx.copy_text(copied);
         }
         if outcome.changed || outcome.moved {
-            // The carets edited the real text: the folds follow it, and open where a
-            // caret now is inside one.
-            refresh_folds(ctx, id, tab);
+            // The carets edited the real text: the folds follow it, exactly when the
+            // carets know their edits, and open where a caret now is inside one.
+            let exact = carets
+                .edits
+                .take()
+                .and_then(|edits| tab.view.follow_edits(&edits, &tab.text));
+            match exact {
+                Some(shift) => carry_selection(ctx, id, tab, &shift),
+                None => refresh_folds(ctx, id, tab),
+            }
             let ends: Vec<usize> = carets
                 .list()
                 .iter()
@@ -1715,16 +1722,20 @@ pub(crate) fn set_editor_selection(
 /// Brings the document's folds up to date with its text, and the editor's selection with
 /// the display text that results.
 pub(crate) fn refresh_folds(ctx: &Context, id: egui::Id, tab: &mut Document) {
-    let Some(shift) = tab.view.refresh(&tab.text) else {
-        return;
-    };
+    if let Some(shift) = tab.view.refresh(&tab.text) {
+        carry_selection(ctx, id, tab, &shift);
+    }
+}
+
+/// Carries the editor's selection over to the display text after `shift`.
+fn carry_selection(ctx: &Context, id: egui::Id, tab: &Document, shift: &crate::foldview::Shift) {
     let Some(mut state) = crate::text_edit::TextEditState::load(ctx, id) else {
         return;
     };
     if let Some(range) = state.cursor.char_range() {
         let (anchor, head) =
             tab.view
-                .shifted_selection(&shift, range.secondary.index, range.primary.index);
+                .shifted_selection(shift, range.secondary.index, range.primary.index);
         state.cursor.set_char_range(Some(CCursorRange::two(
             CCursor::new(anchor),
             CCursor::new(head),
@@ -3220,6 +3231,35 @@ mod caret_tests {
             harness.frame(vec![], Modifiers::NONE);
         }
         assert_eq!(harness.copied, [BRACES.to_owned()]);
+        Ok(())
+    }
+
+    /// Review of #48: a paste at carets on the first and last lines of a file with many
+    /// folds keeps every fold without looking each one up again in the whole text.
+    #[test]
+    fn carets_far_apart_keep_many_folds_without_relocating_them() -> io::Result<()> {
+        let text: String = (0..3000)
+            .map(|i| format!("fn f{i}() {{\n    {i};\n}}\n"))
+            .collect();
+        let text = format!("top\n{text}end");
+        let mut harness = Harness::new(&text, egui::os::OperatingSystem::Nix)?;
+        let tab = &mut harness.app.tabs[0];
+        assert!(tab.view.run(&tab.text, 0, FoldCommand::CollapseAll));
+        harness.frame(vec![], Modifiers::NONE);
+        jump(&mut harness, 0, 0);
+        let end = text.chars().count();
+        assert!(harness.app.carets.toggle_caret(end));
+        let view = &harness.app.tabs[0].view;
+        super::set_editor_selection(&harness.ctx, harness.editor, view, end, end);
+        harness.app.carets.saw(&text);
+        let started = Instant::now();
+        harness.frame(vec![Event::Paste("\n".into())], Modifiers::NONE);
+        let took = started.elapsed();
+        harness.frame(vec![], Modifiers::NONE);
+        assert_eq!(harness.text(), format!("\n{text}\n"));
+        let shown = display(&harness).expect("still folded");
+        assert_eq!(shown.matches("{}").count(), 3000, "every fold is kept");
+        assert!(took < Duration::from_secs(2), "{took:?}");
         Ok(())
     }
 }

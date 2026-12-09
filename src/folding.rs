@@ -256,11 +256,11 @@ fn hash_chars(chars: impl Iterator<Item = char>) -> u64 {
 /// ends the header, and ends at a line break (or the end of the text) for a plain fold or
 /// at the first character after the indentation of a line for a closed one.
 fn well_formed(chars: &[char], start: usize, end: usize, kind: Kind) -> bool {
-    if start >= end || end > chars.len() || chars[start] != '\n' {
+    if start >= end || end > chars.len() || !breaks_line(chars, start) {
         return false;
     }
     match kind {
-        Kind::Plain => end == chars.len() || chars[end] == '\n',
+        Kind::Plain => end == chars.len() || breaks_line(chars, end),
         Kind::Closed => {
             end < chars.len()
                 && !chars[end].is_whitespace()
@@ -271,6 +271,33 @@ fn well_formed(chars: &[char], start: usize, end: usize, kind: Kind) -> bool {
                     .all(|character| character.is_whitespace())
         }
     }
+}
+
+/// Whether a line ending, `\n` or `\r\n`, starts at `at`.
+fn breaks_line(chars: &[char], at: usize) -> bool {
+    match chars.get(at) {
+        Some('\n') => true,
+        Some('\r') => chars.get(at + 1) == Some(&'\n'),
+        _ => false,
+    }
+}
+
+/// Where the line ending of `line` starts: before its `\r` when it ends in `\r\n`, so
+/// that a fold's collapse point is before the whole ending.
+fn ending_of(chars: &[char], lines: &Lines, line: usize) -> usize {
+    let end = lines.end(line);
+    if end > lines.start(line) && chars.get(end - 1) == Some(&'\r') {
+        end - 1
+    } else {
+        end
+    }
+}
+
+/// Whether a fold starting at `start` hangs off the end of `line`, after `\n` or before
+/// `\r\n`.
+fn starts_at_end_of(lines: &Lines, line: usize, start: usize) -> bool {
+    let end = lines.end(line);
+    start == end || (start + 1 == end && end > lines.start(line))
 }
 
 /// The first and one past the last character that differ between two texts, in each.
@@ -335,8 +362,8 @@ impl Folds {
         header < lines.count()
             && self
                 .list
-                .binary_search_by_key(&lines.end(header), |fold| fold.start)
-                .is_ok()
+                .iter()
+                .any(|fold| starts_at_end_of(lines, header, fold.start))
     }
 
     /// Folds a block. False when it cannot: the block already hides inside a fold, crosses
@@ -362,8 +389,8 @@ impl Folds {
     /// Folds or unfolds the block under `header`; true when something changed.
     pub fn toggle(&mut self, text: &str, lines: &Lines, found: &[Block], header: usize) -> bool {
         if self.is_folded(lines, header) {
-            let start = lines.end(header);
-            self.list.retain(|fold| fold.start != start);
+            self.list
+                .retain(|fold| !starts_at_end_of(lines, header, fold.start));
             self.touch();
             return true;
         }
@@ -490,12 +517,13 @@ impl Folds {
         }
         let windows = changed_windows(old, new);
         let chars: Vec<char> = new.chars().collect();
+        let chars = chars.as_slice();
         let mut kept = Vec::with_capacity(self.list.len());
         let mut lost = Vec::new();
         for fold in &self.list {
             let moved = windows.iter().find_map(|&(start, old_end, new_end)| {
                 fold.after_edit(start, old_end, new_end - start)
-                    .filter(|moved| moved.holds(&chars))
+                    .filter(|moved| moved.holds(chars))
             });
             match moved {
                 Some(moved) => kept.push(moved),
@@ -503,9 +531,9 @@ impl Folds {
             }
         }
         if !lost.is_empty() {
-            let lines = Lines::new(old);
+            let texts = Texts::new(old, new, chars);
             for fold in lost {
-                if let Some(found) = find_again(old, &lines, new, &chars, fold) {
+                if let Some(found) = texts.find_again(fold) {
                     kept.push(found);
                 }
             }
@@ -537,7 +565,7 @@ fn bounds(chars: &[char], lines: &Lines, block: Block) -> Option<(usize, usize, 
     if block.last <= block.header || block.last >= lines.count() {
         return None;
     }
-    let start = lines.end(block.header);
+    let start = ending_of(chars, lines, block.header);
     let (end, kind) = match block.closer.filter(|closer| *closer < lines.count()) {
         Some(closer) => {
             let line = lines.start(closer);
@@ -547,40 +575,64 @@ fn bounds(chars: &[char], lines: &Lines, block: Block) -> Option<(usize, usize, 
                 .count();
             (line + indent, Kind::Closed)
         }
-        None => (lines.end(block.last), Kind::Plain),
+        None => (ending_of(chars, lines, block.last), Kind::Plain),
     };
     (start < end && end <= chars.len()).then_some((start, end, kind))
 }
 
-/// Where `fold` is in the new text: its header line and hidden text have to occur exactly
-/// once, and there as the shape a fold needs. When the header line changed, the hidden text
-/// alone has to be unique.
-fn find_again(old: &str, lines: &Lines, new: &str, chars: &[char], fold: Fold) -> Option<Fold> {
-    let line = lines.start(lines.line(fold.start));
-    [line, fold.start]
-        .into_iter()
-        .find_map(|from| find_unique(old, new, chars, fold, from))
+/// The old and new text of a change, indexed once for looking folds up again.
+struct Texts<'a> {
+    old: &'a str,
+    old_chars: Vec<char>,
+    old_lines: Lines,
+    new: &'a str,
+    chars: &'a [char],
+    /// The byte offset of each character of the new text.
+    new_bytes: Vec<usize>,
 }
 
-/// The fold at the one place the old text from `from` to the fold's end occurs in `new`.
-fn find_unique(old: &str, new: &str, chars: &[char], fold: Fold, from: usize) -> Option<Fold> {
-    let needle: String = old
-        .chars()
-        .skip(from)
-        .take(fold.end.saturating_sub(from))
-        .collect();
-    let mut found = new.match_indices(&needle);
-    let (byte, _) = found.next()?;
-    if found.next().is_some() {
-        return None;
+impl<'a> Texts<'a> {
+    fn new(old: &'a str, new: &'a str, chars: &'a [char]) -> Self {
+        Self {
+            old,
+            old_chars: old.chars().collect(),
+            old_lines: Lines::new(old),
+            new,
+            chars,
+            new_bytes: new.char_indices().map(|(byte, _)| byte).collect(),
+        }
     }
-    let begin = new[..byte].chars().count();
-    let (start, end) = (begin + fold.start - from, begin + fold.end - from);
-    (well_formed(chars, start, end, fold.kind) && fold.closed_at(chars, end)).then_some(Fold {
-        start,
-        end,
-        ..fold
-    })
+
+    /// Where `fold` is in the new text: its header line and hidden text have to occur
+    /// exactly once, and there as the shape a fold needs. When the header line changed,
+    /// the hidden text alone has to be unique, in the old text as well: a body another
+    /// block shares does not tell which block it was, for example once the folded one
+    /// was cut.
+    fn find_again(&self, fold: Fold) -> Option<Fold> {
+        let line = self.old_lines.start(self.old_lines.line(fold.start));
+        self.find_unique(fold, line)
+            .or_else(|| self.find_unique(fold, fold.start))
+    }
+
+    /// The fold at the one place the old text from `from` to the fold's end occurs in the
+    /// new text, and from the fold's start also only once in the old one.
+    fn find_unique(&self, fold: Fold, from: usize) -> Option<Fold> {
+        let end = fold.end.min(self.old_chars.len());
+        let needle: String = self.old_chars[from.min(end)..end].iter().collect();
+        let once = |text: &str| {
+            let mut found = text.match_indices(&needle);
+            let first = found.next()?.0;
+            found.next().is_none().then_some(first)
+        };
+        if from == fold.start && once(self.old).is_none() {
+            return None;
+        }
+        let byte = once(self.new)?;
+        let begin = self.new_bytes.partition_point(|at| *at < byte);
+        let (start, end) = (begin + fold.start - from, begin + fold.end - from);
+        (well_formed(self.chars, start, end, fold.kind) && fold.closed_at(self.chars, end))
+            .then_some(Fold { start, end, ..fold })
+    }
 }
 
 /// A change of the real text: the characters `start..end` become `text`.
@@ -605,6 +657,24 @@ pub struct Change {
     pub start: usize,
     pub end: usize,
     pub text: String,
+}
+
+/// The text with these edits made: ordered, apart, and in the text's own offsets.
+pub fn apply_all(text: &str, edits: &[Edit]) -> String {
+    let mut chars = text.chars();
+    let mut output = String::with_capacity(text.len());
+    let mut position = 0;
+    for edit in edits {
+        output.extend(chars.by_ref().take(edit.start.saturating_sub(position)));
+        chars
+            .by_ref()
+            .take(edit.end.saturating_sub(edit.start))
+            .for_each(drop);
+        output.push_str(&edit.text);
+        position = edit.end.max(position);
+    }
+    output.extend(chars);
+    output
 }
 
 fn byte_index(text: &str, characters: usize) -> usize {
@@ -1085,6 +1155,66 @@ fn two() {
         let took = started.elapsed();
         assert_eq!(folds.list.len(), 1);
         assert!(took < std::time::Duration::from_secs(1), "{took:?}");
+    }
+
+    /// Review of #48: cutting a folded function whose body another function shares does
+    /// not close the other one: the hidden text alone has to be unique before and after.
+    #[test]
+    fn a_deleted_fold_does_not_move_to_a_twin_body() {
+        let text = "fn a() {\n    x();\n}\nfn b() {\n    x();\n}\n";
+        let mut folds = folded(text, &[0]);
+        let cut = "fn b() {\n    x();\n}\n";
+        folds.follow(text, cut);
+        assert!(folds.is_empty(), "{:?}", folds.list);
+        // A header that changed still finds its unique body.
+        let text = "fn a() {\n    x();\n}\nfn b() {\n    y();\n}\n";
+        let mut folds = folded(text, &[0]);
+        let renamed = "// note\nfn aa() {\n    x();\n}\nfn bb() {\n    y();\n}\n";
+        folds.follow(text, renamed);
+        assert_eq!(
+            Projection::new(renamed, &folds).text(),
+            "// note\nfn aa() {}\nfn bb() {\n    y();\n}\n"
+        );
+    }
+
+    /// Review of #48: with CRLF line endings the collapse point is before the whole line
+    /// ending, so text typed there goes before `\r\n`, as with `\n`.
+    #[test]
+    fn a_fold_starts_before_a_crlf_line_ending() {
+        for (text, header, typed) in [
+            (
+                "fn a() {\r\n    x();\r\n}\n",
+                "fn a() {}\n",
+                "fn a() {X\r\n    x();\r\n}\n",
+            ),
+            (
+                "if x:\r\n    a\r\nnext\r\n",
+                "if x:\r\nnext\r\n",
+                "if x:X\r\n    a\r\nnext\r\n",
+            ),
+            (
+                "fn a() {\n    x();\n}\n",
+                "fn a() {}\n",
+                "fn a() {X\n    x();\n}\n",
+            ),
+        ] {
+            let folds = folded(text, &[0]);
+            let view = Projection::new(text, &folds);
+            assert_eq!(view.text(), header, "{text:?}");
+            let at = text.find(['\r', '\n']).expect("a line break");
+            let Reconcile::Edit(edit) = view.replace(&Change {
+                start: at,
+                end: at,
+                text: "X".into(),
+            }) else {
+                panic!("an edit");
+            };
+            let mut real = text.to_owned();
+            edit.apply(&mut real);
+            assert_eq!(real, typed, "{text:?}");
+            let lines = Lines::new(text);
+            assert!(folds.is_folded(&lines, 0), "{text:?}");
+        }
     }
 
     fn folded(text: &str, headers: &[usize]) -> Folds {

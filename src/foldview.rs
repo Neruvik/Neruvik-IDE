@@ -3,7 +3,7 @@
 //! one.
 
 use crate::carets::Lines;
-use crate::folding::{blocks, Block, Change, Folds, Projection, Reconcile};
+use crate::folding::{blocks, Block, Change, Edit, Folds, Projection, Reconcile};
 use egui::TextBuffer;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::ops::Range;
@@ -233,6 +233,27 @@ impl FoldView {
         self.build(text);
         Some(Shift {
             old: cache.map(|cache| cache.projection),
+        })
+    }
+
+    /// Follows the exact edits that made `text` from the text the folds were last
+    /// brought up to date with, instead of looking for each fold again: no fold the edits
+    /// leave alone moves. `None` when the edits do not make `text` from it; `refresh`
+    /// then follows the change as it finds it.
+    pub fn follow_edits(&mut self, edits: &[Edit], text: &str) -> Option<Shift> {
+        let basis = &self.cache.as_ref()?.basis;
+        if crate::folding::apply_all(basis, edits) != text {
+            return None;
+        }
+        let cache = self.cache.take()?;
+        for edit in edits.iter().rev() {
+            self.folds
+                .apply_edit(edit.start, edit.end, edit.text.chars().count());
+        }
+        self.folds.validate(text);
+        self.build(text);
+        Some(Shift {
+            old: Some(cache.projection),
         })
     }
 
