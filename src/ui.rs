@@ -166,9 +166,15 @@ impl App {
         }
         // The shell owns Ctrl keys and Escape; on macOS the Command shortcuts still work.
         let shell = ctx.memory(|memory| memory.has_focus(egui::Id::new("neruvik-shell")));
+        // ⌘/Ctrl − and = fold code in the editor; elsewhere they are egui's zoom, which
+        // runs at the end of the frame on the keys left over.
+        let editor = self.editor_focused(ctx);
         for (modifiers, key) in shortcut_keys() {
             let mac_command = cfg!(target_os = "macos") && modifiers.command;
             if (shell && !mac_command && key != Key::F10) || claimed.contains(&key) {
+                continue;
+            }
+            if matches!(key, Key::Minus | Key::Plus | Key::Equals) && !editor {
                 continue;
             }
             if ctx.input_mut(|input| input.consume_key(modifiers, key)) {
@@ -231,7 +237,7 @@ impl App {
             }
             Key::F if modifiers.alt => self.request(Operation::Format, ctx, false),
             Key::Period => self.request(Operation::CodeActions, ctx, false),
-            Key::Minus | Key::Plus | Key::Equals if self.editor_focused(ctx) => {
+            Key::Minus | Key::Plus | Key::Equals => {
                 let all = modifiers.shift;
                 self.fold_command(
                     ctx,

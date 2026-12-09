@@ -21,7 +21,6 @@ mod elastic_workspace;
 mod elasticsearch;
 mod execution;
 mod fixes;
-#[expect(dead_code, reason = "wired into the editor step by step")]
 mod folding;
 mod foldview;
 mod git;
@@ -354,6 +353,9 @@ struct Request {
     path: PathBuf,
     changes: u64,
     cursor: usize,
+    /// The key of the server that was asked.
+    server: String,
+    sent: Instant,
 }
 
 /// Closing the window while tabs have unsaved changes.
@@ -529,8 +531,6 @@ struct App {
 
 impl App {
     fn new(ctx: &Context, initial: Option<PathBuf>) -> Self {
-        // ⌘/Ctrl with − and + folds code; the zoom egui puts there would collide.
-        ctx.options_mut(|options| options.zoom_with_keyboard = false);
         let recent_path = workspace::recent_path();
         let preferences_path = preferences::path();
         let mut app = Self {
@@ -988,6 +988,10 @@ impl App {
             return;
         }
         let tab = self.tabs.remove(index);
+        // Its folding ranges would come for a text a tab opened again may not have.
+        self.requests.retain(|request| {
+            request.operation != Operation::FoldingRange || request.path != tab.relative
+        });
         if let Some(workspace) = &self.workspace {
             if let Some((_, cmd)) = language::server(&tab.relative) {
                 let key = self.server_key(&tab.relative, cmd[0]);
@@ -1215,13 +1219,19 @@ impl App {
             }
         }
         for key in dead {
-            self.clients.remove(&key);
-            self.failed_servers.insert(key.clone());
-            self.status = t!("app.status.server_exited", key = key).into_owned();
+            self.server_exited(&key);
         }
         if let Some(operation) = retry {
             self.request(operation, ctx, false);
         }
+    }
+
+    /// The server `key` is gone.
+    fn server_exited(&mut self, key: &str) {
+        self.clients.remove(key);
+        self.requests.retain(|request| request.server != key);
+        self.failed_servers.insert(key.to_owned());
+        self.status = t!("app.status.server_exited", key = key).into_owned();
     }
 
     /// A notification or request from a server: diagnostics are kept, requests answered.
@@ -1437,6 +1447,8 @@ impl App {
                     path: tab.relative.clone(),
                     changes: tab.changes,
                     cursor: tab.cursor,
+                    server: key.clone(),
+                    sent: Instant::now(),
                 });
                 if !quiet {
                     self.status = format!("Zapytanie do {key}…");

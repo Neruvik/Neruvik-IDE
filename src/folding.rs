@@ -624,6 +624,7 @@ struct Cut {
     line: usize,
 }
 
+#[cfg(test)]
 impl Cut {
     fn conceals(&self, real: usize) -> bool {
         self.hidden.start < real
@@ -712,10 +713,6 @@ impl Projection {
         &self.display
     }
 
-    pub fn is_folded(&self) -> bool {
-        !self.cuts.is_empty()
-    }
-
     /// The display offset of a real one; offsets inside a fold land on its collapse point.
     pub fn to_display(&self, real: usize) -> usize {
         let mut removed = 0;
@@ -769,6 +766,7 @@ impl Projection {
     }
 
     /// The index of the fold that hides the real offset, if any.
+    #[cfg(test)]
     pub fn hidden_at(&self, real: usize) -> Option<usize> {
         self.cuts.iter().position(|cut| cut.conceals(real))
     }
@@ -798,11 +796,6 @@ impl Projection {
         &self.visible
     }
 
-    /// The hidden character ranges of the real text, in order.
-    pub fn hidden_ranges(&self) -> impl Iterator<Item = (Range<usize>, Kind)> + '_ {
-        self.cuts.iter().map(|cut| (cut.hidden.clone(), cut.kind))
-    }
-
     /// The folds to mark, in order.
     pub fn badges(&self) -> Vec<Badge> {
         self.cuts
@@ -821,6 +814,7 @@ impl Projection {
     /// What the widget's edit means for the real text: the display text `after` replaced
     /// this projection's text. Seen as one change, from the first character that differs to
     /// the last; the text edit's own changes, when known, go to `replace` one by one.
+    #[cfg(test)]
     pub fn reconcile(&self, after: &str) -> Reconcile {
         match self.change_to(after) {
             Some(change) => self.replace(&change),

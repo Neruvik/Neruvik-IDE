@@ -299,6 +299,11 @@ impl App {
 
     /// Asks the language server for the file's blocks once the text has rested.
     fn ask_for_folding(&mut self, ctx: &Context, index: usize) {
+        // A server that has not answered in this time is not going to: ask again later.
+        let patience = Duration::from_secs(10);
+        self.requests.retain(|request| {
+            request.operation != Operation::FoldingRange || request.sent.elapsed() < patience
+        });
         let pending = self
             .requests
             .iter()
@@ -1713,7 +1718,7 @@ pub(crate) fn refresh_folds(ctx: &Context, id: egui::Id, tab: &mut Document) {
 }
 
 /// Opens the folds that hide any of these offsets of the real text.
-fn reveal_offsets(ctx: &Context, id: egui::Id, tab: &mut Document, offsets: &[usize]) {
+pub(crate) fn reveal_offsets(ctx: &Context, id: egui::Id, tab: &mut Document, offsets: &[usize]) {
     let mut opened = false;
     for &offset in offsets {
         opened |= tab.view.unfold_at(offset);
@@ -2886,6 +2891,139 @@ mod caret_tests {
         let header = offset_of(harness.text(), "fn a");
         let heads: Vec<usize> = harness.app.carets.list().iter().map(|c| c.head).collect();
         assert!(heads.contains(&header), "{heads:?}");
+        Ok(())
+    }
+
+    /// Review of #48: the folding shortcuts take ⌘/Ctrl − and = only in the focused
+    /// editor; elsewhere they still zoom, and ⌘/Ctrl 0 resets the zoom.
+    #[test]
+    fn keyboard_zoom_works_outside_the_editor() -> io::Result<()> {
+        let mut harness = Harness::new(BRACES, egui::os::OperatingSystem::Nix)?;
+        let command = Modifiers::COMMAND | Modifiers::CTRL;
+        harness.frame(vec![key(Key::Minus, command)], command);
+        harness.frame(vec![], Modifiers::NONE);
+        assert!(display(&harness).is_some(), "the editor folds");
+        assert!((harness.ctx.zoom_factor() - 1.0).abs() < 1e-3);
+        let editor = harness.editor;
+        harness
+            .ctx
+            .memory_mut(|memory| memory.surrender_focus(editor));
+        harness.frame_focused(vec![key(Key::Equals, command)], command, false);
+        // The zoom takes effect in the next frame.
+        harness.frame_focused(vec![], Modifiers::NONE, false);
+        assert!((harness.ctx.zoom_factor() - 1.1).abs() < 1e-3);
+        harness.frame_focused(vec![key(Key::Num0, command)], command, false);
+        // The zoom takes effect in the next frame.
+        harness.frame_focused(vec![], Modifiers::NONE, false);
+        assert!((harness.ctx.zoom_factor() - 1.0).abs() < 1e-3);
+        assert!(display(&harness).is_some(), "the folds stay");
+        Ok(())
+    }
+
+    /// Review of #48: ⌘/Ctrl = opens the block at the caret and, as Shift makes `+` on
+    /// many keyboards, ⌘/Ctrl ⇧ = (or a `+` typed with Shift) opens all; the labels say so.
+    #[test]
+    fn the_unfold_shortcuts_do_what_their_labels_say() -> io::Result<()> {
+        for locale in ["en", "pl"] {
+            let one = t!("editor.menu.fold.expand", locale = locale);
+            let all = t!("editor.menu.fold.expand_all", locale = locale);
+            assert!(one.contains("Ctrl+=)"), "{one}");
+            assert!(all.contains("Ctrl+Shift+=)"), "{all}");
+        }
+        let text = "fn a() {\n    1\n}\nfn b() {\n    2\n}\n";
+        let command = Modifiers::COMMAND | Modifiers::CTRL;
+        let mut harness = Harness::new(text, egui::os::OperatingSystem::Nix)?;
+        let tab = &mut harness.app.tabs[0];
+        assert!(tab.view.run(&tab.text, 0, FoldCommand::CollapseAll));
+        harness.frame(vec![], Modifiers::NONE);
+        jump(&mut harness, 0, 0);
+        harness.frame(vec![key(Key::Equals, command)], command);
+        harness.frame(vec![], Modifiers::NONE);
+        assert_eq!(
+            display(&harness).as_deref(),
+            Some("fn a() {\n    1\n}\nfn b() {}\n")
+        );
+        let shifted = command | Modifiers::SHIFT;
+        let tab = &mut harness.app.tabs[0];
+        assert!(tab.view.run(&tab.text, 0, FoldCommand::CollapseAll));
+        harness.frame(vec![key(Key::Plus, shifted)], shifted);
+        harness.frame(vec![], Modifiers::NONE);
+        assert!(display(&harness).is_none(), "all open");
+        Ok(())
+    }
+
+    /// Review of #48: deleting the folded header's line leaves the caret where
+    /// `delete_lines` put it, opening what hides it, so typing goes there.
+    #[test]
+    fn deleting_a_folded_header_line_keeps_the_caret_of_the_edit() -> io::Result<()> {
+        let text = "before\nfn f() {\n    body();\n}\nafter\n";
+        let mut harness = Harness::new(text, egui::os::OperatingSystem::Nix)?;
+        let tab = &mut harness.app.tabs[0];
+        assert!(tab.view.toggle(&tab.text, 1));
+        harness.frame(vec![], Modifiers::NONE);
+        let header = offset_of(text, "fn f");
+        jump(&mut harness, header, header);
+        let delete = Modifiers::COMMAND | Modifiers::CTRL | Modifiers::SHIFT;
+        harness.frame(vec![key(Key::K, delete)], delete);
+        harness.frame(vec![], Modifiers::NONE);
+        assert_eq!(harness.text(), "before\n    body();\n}\nafter\n");
+        type_text(&mut harness, "Z");
+        harness.frame(vec![], Modifiers::NONE);
+        assert_eq!(harness.text(), "before\nZ    body();\n}\nafter\n");
+        Ok(())
+    }
+
+    fn folding_request(server: &str, sent: Instant) -> crate::Request {
+        crate::Request {
+            id: 7,
+            operation: Operation::FoldingRange,
+            path: Path::new("main.rs").to_path_buf(),
+            changes: 0,
+            cursor: 0,
+            server: server.to_owned(),
+            sent,
+        }
+    }
+
+    fn folding_pending(harness: &Harness) -> bool {
+        harness
+            .app
+            .requests
+            .iter()
+            .any(|request| request.operation == Operation::FoldingRange)
+    }
+
+    /// Review of #48: a folding request of a closed tab is forgotten, so its answer
+    /// cannot land in a tab opened again for the same file with a new text.
+    #[test]
+    fn closing_a_tab_forgets_its_folding_request() -> io::Result<()> {
+        let mut harness = Harness::new(BRACES, egui::os::OperatingSystem::Nix)?;
+        harness
+            .app
+            .requests
+            .push(folding_request("rust", Instant::now()));
+        harness.app.close_tab(0);
+        assert!(!folding_pending(&harness));
+        Ok(())
+    }
+
+    /// Review of #48: a folding request does not wait forever: not for a server that
+    /// exited, nor for one that never answers.
+    #[test]
+    fn folding_requests_end_with_their_server_or_in_time() -> io::Result<()> {
+        let mut harness = Harness::new(BRACES, egui::os::OperatingSystem::Nix)?;
+        harness
+            .app
+            .requests
+            .push(folding_request("rust", Instant::now()));
+        harness.app.server_exited("rust");
+        assert!(!folding_pending(&harness), "the server exited");
+        let long_ago = Instant::now()
+            .checked_sub(Duration::from_secs(60))
+            .expect("a minute ago");
+        harness.app.requests.push(folding_request("rust", long_ago));
+        harness.app.ask_for_folding(&harness.ctx.clone(), 0);
+        assert!(!folding_pending(&harness), "no answer for a minute");
         Ok(())
     }
 }

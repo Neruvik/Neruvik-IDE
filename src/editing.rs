@@ -448,6 +448,8 @@ impl App {
         tab.text = edit.text;
         tab.cursor = edit.head;
         ui::editor::refresh_folds(ctx, id, tab);
+        // The folds followed the text; the caret of the edit may be in one now.
+        ui::editor::reveal_offsets(ctx, id, tab, &[edit.anchor, edit.head]);
         ui::editor::set_editor_selection(ctx, id, &tab.view, edit.anchor, edit.head);
         true
     }

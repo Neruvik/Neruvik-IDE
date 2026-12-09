@@ -139,6 +139,8 @@ impl Highlight {
         self.row_height = source.row_height;
         self.gaps = source.gaps.to_vec();
         self.rows.clear();
+        // The gaps are ordered by offset, like the pieces: walk both together.
+        let mut gaps = source.gaps.iter().peekable();
         let mut offset = 0;
         for line in &self.lines {
             for (range, color) in &line.parts {
@@ -150,21 +152,19 @@ impl Highlight {
                     ..Default::default()
                 };
                 let length = piece.chars().count();
-                let gap = source
-                    .gaps
-                    .iter()
-                    .find(|(at, _)| (offset..offset + length).contains(at));
-                match gap {
-                    Some(&(at, width)) => {
-                        let split = piece
-                            .char_indices()
-                            .nth(at - offset)
-                            .map_or(piece.len(), |(byte, _)| byte);
-                        self.job.append(&piece[..split], 0.0, format.clone());
-                        self.job.append(&piece[split..], width, format);
-                    }
-                    None => self.job.append(piece, 0.0, format),
+                let (mut from, mut space) = (0, 0.0);
+                while let Some(&(at, width)) = gaps.next_if(|(at, _)| *at < offset + length) {
+                    let Some(at) = at.checked_sub(offset) else {
+                        continue;
+                    };
+                    let split = piece
+                        .char_indices()
+                        .nth(at)
+                        .map_or(piece.len(), |(byte, _)| byte);
+                    self.job.append(&piece[from..split], space, format.clone());
+                    (from, space) = (split, width);
                 }
+                self.job.append(&piece[from..], space, format);
                 offset += length;
             }
             self.rows.push(line.runs.clone());
@@ -283,5 +283,43 @@ mod tests {
             assert_eq!(incremental.job.sections, full.job.sections);
             assert_eq!(incremental.rows, full.rows);
         }
+    }
+
+    fn plain_source<'a>(
+        syntaxes: &'a SyntaxSet,
+        themes: &'a ThemeSet,
+        font: &'a FontId,
+        gaps: &'a [(usize, f32)],
+    ) -> Source<'a> {
+        Source {
+            syntax: syntaxes.find_syntax_plain_text(),
+            syntax_set: syntaxes,
+            theme: &themes.themes["base16-ocean.dark"],
+            font,
+            row_height: 18.0,
+            gaps,
+        }
+    }
+
+    /// Review of #48: every gap inside a piece of colored text opens, not only the first.
+    #[test]
+    fn every_gap_in_a_piece_opens() {
+        let (syntaxes, themes) = (
+            SyntaxSet::load_defaults_newlines(),
+            ThemeSet::load_defaults(),
+        );
+        let font = FontId::monospace(14.0);
+        let gaps = [(2, 30.0), (4, 20.0)];
+        let mut highlight = Highlight::default();
+        highlight.update_if_changed("abcdef\n", &plain_source(&syntaxes, &themes, &font, &gaps));
+        let opened: Vec<(usize, f32)> = highlight
+            .job
+            .sections
+            .iter()
+            .filter(|section| section.leading_space > 0.0)
+            .map(|section| (section.byte_range.start, section.leading_space))
+            .collect();
+        assert_eq!(opened, gaps);
+        assert_eq!(highlight.job.text, "abcdef\n");
     }
 }
