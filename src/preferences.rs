@@ -17,8 +17,29 @@ pub struct Preferences {
     pub minimap: bool,
     /// Ask the language server to format a file before it is saved.
     pub format_on_save: bool,
+    pub(super) auto_save: AutoSave,
     pub window: Option<Window>,
     pub language: crate::i18n::Language,
+}
+
+/// When a dirty editor is saved automatically.
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum AutoSave {
+    #[default]
+    Off,
+    OnFocusLoss,
+    AfterDelay,
+}
+
+impl AutoSave {
+    fn label(self) -> std::borrow::Cow<'static, str> {
+        match self {
+            Self::Off => t!("prefs.auto_save.off"),
+            Self::OnFocusLoss => t!("prefs.auto_save.focus_loss"),
+            Self::AfterDelay => t!("prefs.auto_save.delay"),
+        }
+    }
 }
 
 pub const DEFAULT_WINDOW: [f32; 2] = [1600.0, 960.0];
@@ -41,6 +62,7 @@ impl Default for Preferences {
             line_numbers: true,
             minimap: true,
             format_on_save: true,
+            auto_save: AutoSave::Off,
             window: None,
             language: crate::i18n::Language::System,
         }
@@ -422,6 +444,19 @@ impl App {
                 ui.label(t!("prefs.format_on_save"));
                 ui.checkbox(&mut self.preferences.format_on_save, "")
                     .on_hover_text(t!("prefs.format_on_save.tooltip"));
+                ui.end_row();
+                ui.label(t!("prefs.auto_save"));
+                egui::ComboBox::from_id_salt("auto-save")
+                    .selected_text(self.preferences.auto_save.label())
+                    .show_ui(ui, |ui| {
+                        for mode in [AutoSave::Off, AutoSave::OnFocusLoss, AutoSave::AfterDelay] {
+                            ui.selectable_value(
+                                &mut self.preferences.auto_save,
+                                mode,
+                                mode.label(),
+                            );
+                        }
+                    });
                 ui.end_row();
             });
         ui.add_space(10.0);

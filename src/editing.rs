@@ -691,11 +691,7 @@ impl App {
                     continue;
                 }
                 if let Some(tab) = self.tabs.iter_mut().find(|tab| tab.relative == relative) {
-                    tab.text.clone_from(&text);
-                    tab.saved = text;
-                    tab.crlf = crlf;
-                    tab.changes += 1;
-                    tab.highlight = None;
+                    tab.set_disk_text(text, crlf, disk);
                 }
             }
             applied.edits += edits;

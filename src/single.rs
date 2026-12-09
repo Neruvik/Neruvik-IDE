@@ -16,6 +16,8 @@ pub struct File {
     disk: String,
     crlf: bool,
     highlight: Option<editor::Highlight>,
+    changes: u64,
+    auto_save: crate::autosave::State,
 }
 
 impl File {
@@ -42,6 +44,8 @@ impl File {
             text,
             crlf,
             highlight: None,
+            changes: 0,
+            auto_save: crate::autosave::State::default(),
         })
     }
 
@@ -127,15 +131,31 @@ impl App {
                 self.single = None;
                 self.status.clear();
             }
-            None => {}
+            None => self.auto_save_single(ctx),
         }
         self.single_closing(ctx);
+    }
+
+    fn auto_save_single(&mut self, ctx: &Context) {
+        let Some(file) = self.single.as_mut().filter(|_| self.closing == Closing::No) else {
+            return;
+        };
+        let focused = ctx.input(|input| input.focused)
+            && ctx.memory(|memory| memory.has_focus(egui::Id::new("single-file")));
+        let mode = self.preferences.auto_save;
+        let dirty = mode != crate::preferences::AutoSave::Off && file.dirty();
+        if file.auto_save.due(ctx, mode, file.changes, dirty, focused) {
+            self.save_single();
+            ctx.request_repaint();
+        }
     }
 
     fn save_single(&mut self) {
         let Some(file) = &mut self.single else {
             return;
         };
+        file.auto_save
+            .attempted(self.preferences.auto_save, file.changes);
         self.status = match file.save() {
             Ok(()) => String::new(),
             Err(error) => t!("single.status.save_failed", error = error).into_owned(),
@@ -207,14 +227,19 @@ impl App {
                 .galley(ui, text, &source)
         };
         egui::ScrollArea::both().auto_shrink(false).show(ui, |ui| {
-            egui::TextEdit::multiline(&mut file.text)
+            if egui::TextEdit::multiline(&mut file.text)
                 .id(egui::Id::new("single-file"))
                 .code_editor()
                 .frame(false)
                 .desired_width(f32::INFINITY)
                 .font(font.clone())
                 .layouter(&mut layout)
-                .show(ui);
+                .show(ui)
+                .response
+                .changed()
+            {
+                file.changes += 1;
+            }
         });
     }
 

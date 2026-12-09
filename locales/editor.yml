@@ -126,8 +126,20 @@ code_actions.status.formatted:
   en: "Formatted %{name}"
   pl: "Sformatowano %{name}"
 code_actions.status.unformatted:
-  en: " (not formatted: the server did not respond)"
-  pl: " (bez formatowania: serwer nie odpowiedział)"
+  en: " (not formatted: %{error})"
+  pl: " (bez formatowania: %{error})"
+code_actions.error.no_response:
+  en: "the server did not respond"
+  pl: "serwer nie odpowiedział"
+code_actions.error.invalid_result:
+  en: "the server returned an invalid formatting result"
+  pl: "serwer zwrócił nieprawidłowy wynik formatowania"
+code_actions.error.invalid_range:
+  en: "invalid formatting range: %{error}"
+  pl: "nieprawidłowy zakres formatowania: %{error}"
+code_actions.error.missing_text:
+  en: "the server returned an edit without replacement text"
+  pl: "serwer zwrócił zmianę bez tekstu zastępczego"
 code_actions.title:
   en: "Quick Fixes"
   pl: "Szybkie poprawki"
@@ -269,6 +281,9 @@ app.status.dirty_tab:
 app.error.changed_on_disk:
   en: "The file changed on disk. Use Discard Changes to load the current version."
   pl: "Plik zmienił się na dysku. Użyj Odrzuć zmiany, aby wczytać aktualną wersję."
+app.status.saved:
+  en: "Saved %{name}"
+  pl: "Zapisano %{name}"
 app.status.index_failed:
   en: "File index: %{error}"
   pl: "Indeks plików: %{error}"

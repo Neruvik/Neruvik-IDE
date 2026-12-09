@@ -1,7 +1,6 @@
 use super::{
-    caption, chrome, fs, guard, history, io, mpsc, name, pal, proposal, read_text, tools,
-    workspace, App, Color32, Context, FontId, Key, Path, PathBuf, Receiver, RichText, Stroke,
-    TryRecvError, Ui,
+    caption, chrome, fs, guard, history, io, mpsc, name, pal, proposal, tools, workspace, App,
+    Color32, Context, FontId, Key, Path, PathBuf, Receiver, RichText, Stroke, TryRecvError, Ui,
 };
 use std::process::{Command, Stdio};
 
@@ -832,13 +831,7 @@ impl App {
                         .iter_mut()
                         .find(|tab| tab.relative == path && !tab.dirty())
                     {
-                        if let Ok((text, crlf)) = read_text(&root.join(&path)) {
-                            tab.text.clone_from(&text);
-                            tab.saved = text;
-                            tab.crlf = crlf;
-                            tab.changes += 1;
-                            tab.highlight = None;
-                        }
+                        let _ = tab.reload(&root.join(&path));
                     }
                 }
             }
