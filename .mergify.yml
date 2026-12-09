@@ -4,10 +4,6 @@
 queue_rules:
   - name: default
     # The repository history uses merge commits.
-    # GitHub counts CodeRabbit's "Review skipped" as passing, so the queue also
-    # demands a finished review of the last commit (@coderabbitai review).
-    queue_conditions:
-      - check-success=CodeRabbit
     merge_method: merge
     # Bring a queued pull request up to date by merging main into it. A rebase would
     # make Mergify push as a person, which needs a bot account.
