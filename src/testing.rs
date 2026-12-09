@@ -599,13 +599,13 @@ impl App {
             return;
         };
         let request = format!(
-            "Test `{}` nie przechodzi. Popraw kod tak, aby przechodził; sam test zmieniaj tylko wtedy, gdy jest ewidentnie błędny. \
-Sprawdź wynik poleceniem `{}`.\n\nCo wypisał test:\n```\n{}\n```",
+            "The test `{}` fails. Fix the code so that it passes; change the test itself only when it is clearly wrong. \
+Check the result with the command `{}`.\n\nWhat the test printed:\n```\n{}\n```",
             case.id,
             runner.line(std::slice::from_ref(&case.id)),
             tail(&case.output, 6000)
         );
-        let label = format!("Napraw test: {}", case.name());
+        let label = t!("testing.fix_label", name = case.name()).into_owned();
         if self.start_work(label, &request, ctx) {
             self.agent = true;
         }

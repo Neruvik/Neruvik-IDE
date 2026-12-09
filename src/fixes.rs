@@ -34,18 +34,19 @@ pub fn prompt(source: &Source, output: &str) -> String {
     let output = tail(output.trim(), OUTPUT_TAIL);
     match source {
         Source::Command(command) => format!(
-            "Polecenie `{command}` uruchomione w katalogu projektu kończy się błędem. Znajdź przyczynę i popraw kod tak, \
-aby przechodziło, bez zmiany zamierzonego działania. Zmieniaj testy lub konfigurację tylko wtedy, gdy są ewidentnie błędne. \
-Jeśli to polecenie budowania lub testów, uruchom je ponownie, żeby sprawdzić poprawkę.\n\nKoniec wyniku:\n```\n{output}\n```"
+            "The command `{command}`, run in the project directory, fails. Find the cause and fix the code \
+so that it passes, without changing the intended behavior. Change tests or configuration only when they are clearly wrong. \
+If this is a build or test command, run it again to check the fix.\n\nEnd of the output:\n```\n{output}\n```"
         ),
         Source::Shell => format!(
-            "To jest ekran terminala w katalogu projektu. Ostatnie polecenie zakończyło się błędem. Znajdź przyczynę \
-w kodzie projektu i popraw ją, bez zmiany zamierzonego działania. Jeśli błąd nie wynika z kodu (np. brak programu, \
-zła konfiguracja środowiska), nie zmieniaj plików, tylko wyjaśnij, co trzeba zrobić.\n\nEkran:\n```\n{output}\n```"
+            "This is a terminal screen in the project directory. The last command ended with an error. Find the cause \
+in the project code and fix it, without changing the intended behavior. If the error does not come from the code (e.g. a missing program, \
+a misconfigured environment), do not change any files, only explain in {language} what needs to be done.\n\nScreen:\n```\n{output}\n```",
+            language = crate::i18n::answer_language()
         ),
         Source::Problems(lines) => format!(
-            "Serwery językowe zgłaszają w projekcie te błędy. Popraw kod tak, aby zniknęły, bez zmiany zamierzonego \
-działania. Sprawdź poprawkę buildem.\n\n{}",
+            "Language servers report these errors in the project. Fix the code so that they go away, without changing the intended \
+behavior. Check the fix with a build.\n\n{}",
             lines.join("\n")
         ),
     }

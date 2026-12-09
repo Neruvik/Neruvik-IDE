@@ -69,7 +69,7 @@ pub fn numbered_diff(lines: &[DiffLine]) -> String {
         text.push_str(&line.text);
         text.push('\n');
         if text.len() > DIFF_LIMIT {
-            text.push_str("… (diff obcięty)\n");
+            text.push_str("… (diff truncated)\n");
             break;
         }
     }
@@ -78,15 +78,16 @@ pub fn numbered_diff(lines: &[DiffLine]) -> String {
 
 pub fn request(title: &str, branch: &str, diff: &str) -> String {
     format!(
-        "Zrób przegląd kodu pull requesta \"{title}\" (gałąź {branch}). Poniżej diff; liczba przed \
-wierszem to numer wiersza w nowej wersji pliku. Możesz czytać pliki projektu dla kontekstu, \
-ale pamiętaj, że katalog roboczy może być na innej gałęzi niż PR.\n\n\
-Szukaj prawdziwych problemów: błędów, przypadków brzegowych, bezpieczeństwa, wycieków zasobów, \
-brakujących testów, mylących nazw. Pomiń drobiazgi stylu, które poprawia formatter. \
-Pisz po polsku, konkretnie, z propozycją poprawki. Jeśli nie ma uwag, zwróć pustą listę.\n\n\
-Odpowiedz wyłącznie obiektem JSON:\n\
-{{\"summary\": \"ogólna ocena w 2-4 zdaniach\", \"comments\": [{{\"path\": \"ścieżka/z/diffu\", \"line\": 12, \"body\": \"uwaga\"}}]}}\n\
-\"line\" musi być numerem wiersza z diffu (dodanego lub kontekstu).\n\n```diff\n{diff}```"
+        "Review the code of the pull request \"{title}\" (branch {branch}). The diff is below; the number before \
+each line is its line number in the new version of the file. You may read project files for context, \
+but remember that the working directory may be on a different branch than the PR.\n\n\
+Look for real problems: bugs, edge cases, security, resource leaks, \
+missing tests, misleading names. Skip small style issues that the formatter fixes. \
+Write in {language}, be specific, and include a suggested fix. If there are no remarks, return an empty list.\n\n\
+Answer only with a JSON object:\n\
+{{\"summary\": \"overall assessment in 2-4 sentences\", \"comments\": [{{\"path\": \"path/from/the/diff\", \"line\": 12, \"body\": \"remark\"}}]}}\n\
+\"line\" must be a line number from the diff (added or context).\n\n```diff\n{diff}```",
+        language = crate::i18n::answer_language()
     )
 }
 

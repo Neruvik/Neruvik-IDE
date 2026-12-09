@@ -6,7 +6,12 @@ use crate::{
 };
 
 /// What the Plan mode adds to the request.
-const PLAN_REQUEST: &str = "Rozpisz plan pracy jako listę numerowanych kroków: co i w których plikach trzeba zmienić oraz jak to sprawdzić. Nie zmieniaj plików.";
+fn plan_request() -> String {
+    format!(
+        "Lay out the work plan as a numbered list of steps: what to change and in which files, and how to check it. Do not change any files. Write the plan in {}.",
+        crate::i18n::answer_language()
+    )
+}
 
 impl App {
     pub(crate) fn agent_panel(&mut self, ctx: &Context) {
@@ -578,7 +583,7 @@ impl App {
             || body.clone(),
             |attachment| {
                 format!(
-                    "{body}\n\nZaznaczenie z {} (wiersze {}–{}):\n{}",
+                    "{body}\n\nSelection from {} (lines {}-{}):\n{}",
                     attachment.path.display(),
                     attachment.first_line,
                     attachment.last_line,
@@ -599,7 +604,7 @@ impl App {
             ),
             agent::Mode::Plan => self.start_agent(
                 item.prompt.clone(),
-                format!("{request}\n\n{PLAN_REQUEST}"),
+                format!("{request}\n\n{}", plan_request()),
                 agent::Access::Read,
                 agent::Purpose::Steps,
                 ctx,

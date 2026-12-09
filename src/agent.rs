@@ -538,10 +538,11 @@ impl Mode {
 
 pub fn execute_prompt(request: &str) -> String {
     format!(
-        "{request}\n\nWprowadź zmiany bezpośrednio w plikach projektu. Możesz uruchamiać polecenia budowania i testów \
-(np. cargo build, cargo test, cargo clippy, make, npm test), żeby sprawdzić swoją pracę; inne polecenia są zablokowane. \
-Nie twórz commitów, nie wypychaj zmian i nie ruszaj katalogu .neruvik. Na końcu w kilku zdaniach po polsku napisz, \
-co zmieniłeś i jak to sprawdziłeś."
+        "{request}\n\nMake the changes directly in the project files. You may run build and test commands \
+(e.g. cargo build, cargo test, cargo clippy, make, npm test) to check your work; other commands are blocked. \
+Do not create commits, do not push, and do not touch the .neruvik directory. At the end, write a few sentences \
+in {language} about what you changed and how you checked it.",
+        language = crate::i18n::answer_language()
     )
 }
 
@@ -614,15 +615,15 @@ pub fn conversation(turns: &[AgentTurn], session: u32, engine: &str) -> String {
     if past.is_empty() {
         return String::new();
     }
-    let mut text = String::from("Wcześniejsza rozmowa w tej sesji:\n");
+    let mut text = String::from("Earlier conversation in this session:\n");
     for turn in past {
         text.push_str(&format!(
-            "\nUżytkownik: {}\nAgent: {}\n",
+            "\nUser: {}\nAgent: {}\n",
             turn.prompt.trim(),
             tail(turn.answer.trim(), HISTORY_ANSWER)
         ));
     }
-    text.push_str("\nNowa wiadomość:\n");
+    text.push_str("\nNew message:\n");
     text
 }
 
@@ -631,11 +632,11 @@ pub fn context(chips: &[Chip], output: &str) -> String {
     for chip in chips {
         match chip {
             Chip::File(path) => text.push_str(&format!(
-                "\n\nPlik w kontekście: {} (przeczytaj go, jeśli trzeba).",
+                "\n\nFile in context: {} (read it if needed).",
                 path.display()
             )),
             Chip::Output if !output.trim().is_empty() => text.push_str(&format!(
-                "\n\nOstatni wynik uruchomienia:\n```\n{}\n```",
+                "\n\nLast run output:\n```\n{}\n```",
                 tail(output, OUTPUT_TAIL)
             )),
             Chip::Output => {}
@@ -715,24 +716,26 @@ pub struct Views {
 
 fn meaning_prompt(query: &str) -> String {
     format!(
-        "Znajdź w tym projekcie miejsca w kodzie związane z: „{query}”. Szukaj po znaczeniu, nie tylko po słowach. \
-Odpowiedz wyłącznie tablicą JSON, najwyżej 15 elementów, najtrafniejsze pierwsze: \
-[{{\"path\": \"ścieżka względna\", \"line\": numer wiersza od 1, \"reason\": \"krótko po polsku, dlaczego to miejsce pasuje\"}}]. \
-Pomiń katalog .neruvik (to dane edytora). Jeśli nic nie pasuje, zwróć []."
+        "Find places in this project's code related to: \"{query}\". Search by meaning, not only by words. \
+Answer only with a JSON array of at most 15 elements, best matches first: \
+[{{\"path\": \"relative path\", \"line\": line number from 1, \"reason\": \"a short note in {language} on why this place matches\"}}]. \
+Skip the .neruvik directory (it holds editor data). If nothing matches, return [].",
+        language = crate::i18n::answer_language()
     )
 }
 
 fn fix_prompt(config: &RunConfig, output: &str, task: Option<&str>) -> String {
     let command = format!("{} {}", config.program.trim(), config.args.trim());
     let goal = task.map_or_else(String::new, |task| {
-        format!("\nPracujesz nad zadaniem: {task}\n")
+        format!("\nYou are working on the task: {task}\n")
     });
     format!(
-        "Konfiguracja uruchomienia „{}” (`{}`) kończy się błędem. Popraw kod projektu tak, aby przechodziła.{goal}\n\
-Zmieniaj testy lub konfigurację tylko wtedy, gdy są ewidentnie błędne. Nie uruchamiaj poleceń: Neruvik uruchomi konfigurację ponownie po Twoich zmianach. \
-Na końcu w 1–3 zdaniach napisz, co poprawiłeś.\n\nKoniec ostatniego wyniku:\n```\n{}\n```",
+        "The run configuration \"{}\" (`{}`) fails. Fix the project code so that it passes.{goal}\n\
+Change tests or configuration only when they are clearly wrong. Do not run commands: Neruvik will run the configuration again after your changes. \
+At the end, write in 1-3 sentences in {} what you fixed.\n\nEnd of the last output:\n```\n{}\n```",
         config.name,
         command.trim(),
+        crate::i18n::answer_language(),
         tail(output, LOG_TAIL)
     )
 }
@@ -1369,8 +1372,9 @@ impl App {
         let last = first + code.bytes().filter(|byte| *byte == b'\n').count();
         let path = tab.relative.display().to_string();
         let request = format!(
-            "Wyjaśnij po polsku, co robi ten kod i jak pasuje do reszty projektu. Zwięźle: najpierw jedno zdanie podsumowania, \
-potem najważniejsze szczegóły i ewentualne pułapki. Możesz zajrzeć do innych plików projektu.\n\n{path} (wiersze {first}–{last}):\n```\n{code}\n```"
+            "Explain in {language} what this code does and how it fits into the rest of the project. Be concise: first a one-sentence summary, \
+then the most important details and any pitfalls. You may look at other project files.\n\n{path} (lines {first}-{last}):\n```\n{code}\n```",
+            language = crate::i18n::answer_language()
         );
         let label = if selected {
             t!(
@@ -1682,10 +1686,10 @@ mod tests {
             turn(1, "second", "a2", true),
         ];
         let text = conversation(&turns, 1, "Codex");
-        assert!(text.contains("Użytkownik: first\nAgent: a1"), "{text}");
-        assert!(text.contains("Użytkownik: second"), "{text}");
+        assert!(text.contains("User: first\nAgent: a1"), "{text}");
+        assert!(text.contains("User: second"), "{text}");
         assert!(!text.contains("old") && !text.contains("failed"), "{text}");
-        assert!(text.ends_with("Nowa wiadomość:\n"));
+        assert!(text.ends_with("New message:\n"));
         assert_eq!(conversation(&turns, 2, "Codex"), "");
     }
 
