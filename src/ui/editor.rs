@@ -1004,6 +1004,8 @@ struct Edit {
     /// A fold's marker was clicked: the fold to open.
     unfold: Option<usize>,
     fold_command: Option<FoldCommand>,
+    /// The text edit's changes of its text, in order.
+    changes: Vec<crate::folding::Change>,
 }
 
 impl CodeView<'_> {
@@ -1135,7 +1137,7 @@ impl CodeView<'_> {
             .map(|(line, test)| (projection.real_line(line), test));
         let shown = std::mem::replace(&mut tab.text, real);
         let widget = (tab.cursor, edit.selection);
-        let settled = view.settle(&mut tab.text, &shown);
+        let settled = view.settle(&mut tab.text, &edit.changes, &shown);
         edit.gutter_click = gutter_click;
         let unfolded = matches!(settled, Settled::Unfolded);
         let to_real = |display: usize| match &settled {
@@ -1150,9 +1152,10 @@ impl CodeView<'_> {
             ui.ctx().request_repaint();
         } else {
             tab.cursor = to_real(widget.0);
-            edit.selection = widget
-                .1
-                .map(|(anchor, head)| (to_real(anchor), to_real(head)));
+            edit.selection = widget.1.map(|(anchor, head)| match &settled {
+                Settled::Edited(held) => held.selection_to_real(anchor, head),
+                _ => view.selection_to_real(anchor, head),
+            });
         }
         let restore = if unfolded {
             selection.or(Some((cursor, cursor)))
@@ -1384,7 +1387,8 @@ impl CodeView<'_> {
             row_height,
             char_width: ui.fonts(|fonts| fonts.glyph_width(&self.font, ' ')),
         };
-        let output = crate::text_edit::TextEdit::multiline(&mut tab.text)
+        let mut recorder = crate::foldview::Recorder::new(&mut tab.text);
+        let output = crate::text_edit::TextEdit::multiline(&mut recorder)
             .id(self.id)
             .code_editor()
             .desired_rows(1)
@@ -1394,6 +1398,7 @@ impl CodeView<'_> {
             .layouter(&mut layout)
             .extension(&mut pointer)
             .show(ui);
+        let changes = recorder.into_changes();
         let reveal = (self.scroll == Scroll::Caret).then_some(row_height);
         let real = fold.map_or(tab.text.as_str(), |fold| fold.real);
         follow_carets(
@@ -1429,6 +1434,7 @@ impl CodeView<'_> {
             gutter_click: click.filter(|_| toggle.is_none()),
             toggle,
             unfold: fold.and_then(|fold| self.paint_badges(ui, &output, fold.projection)),
+            changes,
             ..Edit::default()
         };
         if let Some(cursor) = output.cursor_range {
@@ -1509,12 +1515,11 @@ fn follow_carets(
     (fold, text): (Option<&Projection>, &str),
     reveal: Option<f32>,
 ) {
-    let to_real = |display: usize| fold.map_or(display, |projection| projection.to_real(display));
     if let Some(range) = output.cursor_range {
-        let (anchor, head) = (
-            to_real(range.secondary.ccursor.index),
-            to_real(range.primary.ccursor.index),
-        );
+        let (anchor, head) = (range.secondary.ccursor.index, range.primary.ccursor.index);
+        let (anchor, head) = fold.map_or((anchor, head), |projection| {
+            projection.selection_to_real(anchor, head)
+        });
         if carets.is_multi()
             && !carets.dragging()
             && carets
@@ -1617,10 +1622,7 @@ pub(crate) fn editor_selection(
     let range = crate::text_edit::TextEditState::load(ctx, id)?
         .cursor
         .char_range()?;
-    Some((
-        view.to_real(range.secondary.index),
-        view.to_real(range.primary.index),
-    ))
+    Some(view.selection_to_real(range.secondary.index, range.primary.index))
 }
 
 /// Select characters of the real text from `anchor` to `head` in the editor with this id.
@@ -2621,6 +2623,72 @@ mod caret_tests {
             display(&harness).is_none(),
             "the hidden occurrence is shown"
         );
+        Ok(())
+    }
+
+    /// Review of #48: with `fn a() {}\nfn b() {}\n` on display, typing at the start of the
+    /// first line, moving down and typing at the start of the next one in a single frame
+    /// is two edits, one on each side of a fold, and neither may take its hidden text.
+    #[test]
+    fn two_edits_around_a_fold_in_one_frame_keep_the_hidden_text() -> io::Result<()> {
+        let text = "fn a() {\n    x();\n}\nfn b() {\n    y();\n}\n";
+        let mut harness = Harness::new(text, egui::os::OperatingSystem::Nix)?;
+        let tab = &mut harness.app.tabs[0];
+        assert!(tab.view.run(&tab.text, 0, FoldCommand::CollapseAll));
+        harness.frame(vec![], Modifiers::NONE);
+        harness.frame(vec![], Modifiers::NONE);
+        assert_eq!(display(&harness).as_deref(), Some("fn a() {}\nfn b() {}\n"));
+        jump(&mut harness, 0, 0);
+        harness.frame(
+            vec![
+                Event::Text("X".into()),
+                key(Key::ArrowDown, Modifiers::NONE),
+                key(Key::Home, Modifiers::NONE),
+                Event::Text("Y".into()),
+            ],
+            Modifiers::NONE,
+        );
+        harness.frame(vec![], Modifiers::NONE);
+        assert_eq!(
+            harness.text(),
+            "Xfn a() {\n    x();\n}\nYfn b() {\n    y();\n}\n"
+        );
+        assert_eq!(
+            display(&harness).as_deref(),
+            Some("Xfn a() {}\nYfn b() {}\n")
+        );
+        Ok(())
+    }
+
+    /// Review of #48: in a folded `fn a() {…}`, the caret before `}`, Shift+Right selects
+    /// the bracket alone, and copying or cutting it in the next frame takes only the
+    /// bracket, never the hidden body.
+    #[test]
+    fn copying_or_cutting_only_the_closing_bracket_keeps_the_hidden_body() -> io::Result<()> {
+        let close = offset_of(BRACES, "}\nfn b");
+        for event in [Event::Copy, Event::Cut] {
+            let mut harness = folded(BRACES)?;
+            jump(&mut harness, close, close);
+            harness.frame(
+                vec![key(Key::ArrowRight, Modifiers::SHIFT)],
+                Modifiers::SHIFT,
+            );
+            harness.frame(vec![], Modifiers::NONE);
+            assert_eq!(
+                super::editor_selection(&harness.ctx, harness.editor, &harness.app.tabs[0].view),
+                Some((close, close + 1)),
+                "{event:?}: the selection is the bracket"
+            );
+            let cut = event == Event::Cut;
+            harness.frame(vec![event], Modifiers::NONE);
+            harness.frame(vec![], Modifiers::NONE);
+            assert_eq!(harness.copied, ["}".to_owned()], "cut: {cut}");
+            let mut expected = BRACES.to_owned();
+            if cut {
+                expected.remove(BRACES.find("}\nfn b").expect("bracket"));
+            }
+            assert_eq!(harness.text(), expected, "cut: {cut}");
+        }
         Ok(())
     }
 }

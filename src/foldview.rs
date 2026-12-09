@@ -3,8 +3,10 @@
 //! one.
 
 use crate::carets::Lines;
-use crate::folding::{blocks, Block, Edit, Folds, Projection, Reconcile};
+use crate::folding::{blocks, Block, Change, Folds, Projection, Reconcile};
+use egui::TextBuffer;
 use std::hash::{DefaultHasher, Hash, Hasher};
+use std::ops::Range;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -58,6 +60,86 @@ pub enum Settled {
     Unfolded,
 }
 
+/// The display text the text edit changes, with every change noted in order. One frame can
+/// hold several changes (typing, moving, typing again), and only each change on its own
+/// says which side of a fold it was on: the difference between the texts before and after
+/// the frame would span the fold between them and take its hidden text.
+pub struct Recorder<'a> {
+    text: &'a mut String,
+    changes: Vec<Change>,
+}
+
+impl<'a> Recorder<'a> {
+    pub fn new(text: &'a mut String) -> Self {
+        Self {
+            text,
+            changes: Vec::new(),
+        }
+    }
+
+    pub fn into_changes(self) -> Vec<Change> {
+        self.changes
+    }
+
+    fn replaced_all(&mut self, text: String) {
+        let end = self.text.chars().count();
+        self.changes.push(Change {
+            start: 0,
+            end,
+            text,
+        });
+    }
+}
+
+impl TextBuffer for Recorder<'_> {
+    fn is_mutable(&self) -> bool {
+        true
+    }
+
+    fn as_str(&self) -> &str {
+        self.text
+    }
+
+    fn insert_text(&mut self, text: &str, char_index: usize) -> usize {
+        let inserted = self.text.insert_text(text, char_index);
+        if inserted > 0 {
+            self.changes.push(Change {
+                start: char_index,
+                end: char_index,
+                text: text.chars().take(inserted).collect(),
+            });
+        }
+        inserted
+    }
+
+    fn delete_char_range(&mut self, char_range: Range<usize>) {
+        if char_range.is_empty() {
+            return;
+        }
+        self.changes.push(Change {
+            start: char_range.start,
+            end: char_range.end,
+            text: String::new(),
+        });
+        self.text.delete_char_range(char_range);
+    }
+
+    fn clear(&mut self) {
+        self.replaced_all(String::new());
+        self.text.clear();
+    }
+
+    fn replace_with(&mut self, text: &str) {
+        self.replaced_all(text.to_owned());
+        self.text.replace_with(text);
+    }
+
+    fn take(&mut self) -> String {
+        self.replaced_all(String::new());
+        self.text.take()
+    }
+}
+
 impl FoldView {
     /// The projection, when anything is folded.
     pub fn projection(&self) -> Option<&Projection> {
@@ -79,6 +161,14 @@ impl FoldView {
     pub fn to_real(&self, display: usize) -> usize {
         self.projection()
             .map_or(display, |projection| projection.to_real(display))
+    }
+
+    /// The real `(anchor, head)` of a display selection: the identity while nothing is
+    /// folded.
+    pub fn selection_to_real(&self, anchor: usize, head: usize) -> (usize, usize) {
+        self.projection().map_or((anchor, head), |projection| {
+            projection.selection_to_real(anchor, head)
+        })
     }
 
     /// A display offset of the projection before `shift` as one of the current one.
@@ -212,38 +302,59 @@ impl FoldView {
         self.folds.unfold_at(real)
     }
 
-    /// Takes the widget's edit of the display text into the real text. `shown` is the
-    /// display text after the widget ran; `real` the real text before.
-    pub fn settle(&mut self, real: &mut String, shown: &str) -> Settled {
-        let Some(projection) = self.projection() else {
+    /// Takes the widget's edits of the display text into the real text, one change at a
+    /// time and each in the display text it was made in. `changes` are the text edit's
+    /// changes in order, `shown` the display text after them, `real` the real text before.
+    /// Without changes, a different `shown` is taken as one change.
+    pub fn settle(&mut self, real: &mut String, changes: &[Change], shown: &str) -> Settled {
+        let Some(mut held) = self.projection().cloned() else {
             return Settled::Same;
         };
-        match projection.reconcile(shown) {
-            Reconcile::Same => Settled::Same,
-            Reconcile::Unfold(fold) => {
-                self.folds.unfold_index(fold);
-                self.refresh(real);
-                Settled::Unfolded
+        let diffed: Vec<Change> = if changes.is_empty() {
+            held.change_to(shown).into_iter().collect()
+        } else {
+            Vec::new()
+        };
+        let mut edited = false;
+        for change in if changes.is_empty() { &diffed } else { changes } {
+            match held.replace(change) {
+                Reconcile::Same => {}
+                Reconcile::Unfold(fold) => {
+                    // The changes before this one stay; this and the rest are dropped.
+                    if edited {
+                        self.finish(real);
+                    }
+                    self.folds.unfold_index(fold);
+                    self.refresh(real);
+                    return Settled::Unfolded;
+                }
+                Reconcile::Edit(edit) => {
+                    edit.apply(real);
+                    self.folds
+                        .apply_edit(edit.start, edit.end, edit.text.chars().count());
+                    // Still the text the widget holds: only folds the edit touched are
+                    // gone, so the next change is placed in it.
+                    held = Projection::new(real, &self.folds);
+                    edited = true;
+                }
             }
-            Reconcile::Edit(edit) => Settled::Edited(self.commit(real, &edit, shown)),
         }
-    }
-
-    /// Applies exactly this edit; the cache then rests on the new text, so the next
-    /// refresh does not look at the same change again.
-    fn commit(&mut self, real: &mut String, edit: &Edit, shown: &str) -> Projection {
-        edit.apply(real);
-        self.folds
-            .apply_edit(edit.start, edit.end, edit.text.chars().count());
-        // Still the text the widget holds: only folds the edit touched are gone.
-        let held = Projection::new(real, &self.folds);
+        if !edited {
+            return Settled::Same;
+        }
         debug_assert!(
             held.text() == shown,
-            "an edit of the display text must leave it as the widget holds it"
+            "the edits of the display text must leave it as the widget holds it"
         );
+        self.finish(real);
+        Settled::Edited(held)
+    }
+
+    /// Drops the folds the edits left out of shape; the cache then rests on the new text,
+    /// so the next refresh does not look at the same changes again.
+    fn finish(&mut self, real: &str) {
         self.folds.validate(real);
         self.build(real);
-        held
     }
 }
 
@@ -269,5 +380,36 @@ mod tests {
         view.report(edited, Vec::new());
         assert!(!view.report_pending());
         assert_eq!(view.blocks(edited)[0].header, 0);
+    }
+
+    /// Two changes on both sides of a fold, made in one frame through the text edit's
+    /// buffer, reach the real text as two insertions and leave the hidden text whole.
+    #[test]
+    fn changes_on_both_sides_of_a_fold_in_one_frame_keep_the_hidden_text() {
+        let text = "fn a() {\n    x();\n}\nfn b() {\n    y();\n}\n";
+        let mut view = FoldView::default();
+        assert!(view.run(text, 0, Command::CollapseAll));
+        assert!(view.refresh(text).is_some());
+        let mut shown = view.display_text().expect("folded").to_owned();
+        assert_eq!(shown, "fn a() {}\nfn b() {}\n");
+        let mut recorder = Recorder::new(&mut shown);
+        recorder.insert_text("X", 0);
+        recorder.insert_text("Y", 11);
+        let changes = recorder.into_changes();
+        assert_eq!(shown, "Xfn a() {}\nYfn b() {}\n");
+        let mut real = text.to_owned();
+        assert!(matches!(
+            view.settle(&mut real, &changes, &shown),
+            Settled::Edited(_)
+        ));
+        assert_eq!(real, "Xfn a() {\n    x();\n}\nYfn b() {\n    y();\n}\n");
+        assert_eq!(view.display_text(), Some("Xfn a() {}\nYfn b() {}\n"));
+        // Seen as one difference, the same frame would have spanned the fold.
+        let mut view = FoldView::default();
+        assert!(view.run(text, 0, Command::CollapseAll));
+        view.refresh(text);
+        let mut diffed = text.to_owned();
+        view.settle(&mut diffed, &[], &shown);
+        assert!(!diffed.contains("x();"), "{diffed:?}");
     }
 }

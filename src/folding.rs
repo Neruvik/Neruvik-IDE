@@ -519,6 +519,15 @@ impl Edit {
     }
 }
 
+/// A change of the display text, as the text edit made it: the characters `start..end`
+/// become `text`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Change {
+    pub start: usize,
+    pub end: usize,
+    pub text: String,
+}
+
 fn byte_index(text: &str, characters: usize) -> usize {
     text.char_indices()
         .nth(characters)
@@ -673,6 +682,18 @@ impl Projection {
         start + self.hidden_before(|at| at <= start)..self.to_real(end)
     }
 
+    /// A display selection as `(anchor, head)` of the real text. A non-empty one is a
+    /// range, as in `range_to_real`: it takes the hidden text only when it spans a collapse
+    /// point, so a selection of the closing bracket alone stays the bracket.
+    pub fn selection_to_real(&self, anchor: usize, head: usize) -> (usize, usize) {
+        let real = self.range_to_real(anchor.min(head), anchor.max(head));
+        if anchor <= head {
+            (real.start, real.end)
+        } else {
+            (real.end, real.start)
+        }
+    }
+
     /// The index of the fold that hides the real offset, if any.
     pub fn hidden_at(&self, real: usize) -> Option<usize> {
         self.cuts.iter().position(|cut| cut.conceals(real))
@@ -724,27 +745,50 @@ impl Projection {
     }
 
     /// What the widget's edit means for the real text: the display text `after` replaced
-    /// this projection's text.
+    /// this projection's text. Seen as one change, from the first character that differs to
+    /// the last; the text edit's own changes, when known, go to `replace` one by one.
     pub fn reconcile(&self, after: &str) -> Reconcile {
+        match self.change_to(after) {
+            Some(change) => self.replace(&change),
+            None => Reconcile::Same,
+        }
+    }
+
+    /// The display text `after` as one change of this projection's text; `None` when it is
+    /// the same text.
+    pub fn change_to(&self, after: &str) -> Option<Change> {
         if after == self.display {
-            return Reconcile::Same;
+            return None;
         }
         let (start, old_end, new_end) = changed_chars(&self.display, after);
+        Some(Change {
+            start,
+            end: old_end,
+            text: after.chars().skip(start).take(new_end - start).collect(),
+        })
+    }
+
+    /// What one change of the display text means for the real text.
+    pub fn replace(&self, change: &Change) -> Reconcile {
+        let Change { start, end, text } = change;
+        if start == end && text.is_empty() {
+            return Reconcile::Same;
+        }
         // Removing the line break that follows a plain fold's hidden lines.
-        if old_end > start {
+        if end > start {
             if let Some(fold) = self
                 .cuts
                 .iter()
-                .position(|cut| cut.kind == Kind::Plain && cut.at == start)
+                .position(|cut| cut.kind == Kind::Plain && cut.at == *start)
             {
                 return Reconcile::Unfold(fold);
             }
         }
-        let real = self.range_to_real(start, old_end);
+        let real = self.range_to_real(*start, *end);
         Reconcile::Edit(Edit {
             start: real.start,
             end: real.end,
-            text: after.chars().skip(start).take(new_end - start).collect(),
+            text: text.clone(),
         })
     }
 }
@@ -821,6 +865,24 @@ fn two() {
     const BRANCHES: &str = "if x {\n    a();\n} else {\n    b();\n}\nafter();\n";
 
     const PYTHON: &str = "def f():\n\tx = 1\n\n\tif x:\n\t\treturn x\n";
+
+    #[test]
+    fn a_selection_of_the_closing_bracket_alone_is_the_bracket() {
+        let folds = folded(SAMPLE, &[10]);
+        let view = Projection::new(SAMPLE, &folds);
+        let close = SAMPLE.rfind('}').expect("closer");
+        let at = view.to_display(close);
+        assert_eq!(view.text().chars().nth(at), Some('}'));
+        assert_eq!(view.selection_to_real(at, at + 1), (close, close + 1));
+        assert_eq!(view.selection_to_real(at + 1, at), (close + 1, close));
+        // The bracket with the header: the hidden text is between them, so it comes along.
+        let open = SAMPLE.rfind('{').expect("opener");
+        assert_eq!(view.selection_to_real(at - 1, at + 1), (open, close + 1));
+        assert_eq!(
+            view.selection_to_real(at, at),
+            (view.to_real(at), view.to_real(at))
+        );
+    }
 
     fn folded(text: &str, headers: &[usize]) -> Folds {
         let lines = Lines::new(text);
