@@ -21,6 +21,10 @@
   <a href="https://discord.gg/TZbCuDYDuZ">Discord</a>
 </p>
 
+<p align="center">
+  <img src="docs/media/neruvik-demo.gif" alt="Neruvik opening a file with Search Everywhere, jumping to a result from Search in Project, and showing the Git history graph" width="960">
+</p>
+
 Neruvik is a native desktop IDE written in Rust and built with egui. It brings an editor, project navigation, Git, terminals, language servers, and optional AI-assisted workflows together in one application.
 
 > **Early development.** Neruvik is young and moving fast. The interface is in English, with Polish available under Preferences → Appearance → Language. Feedback and contributions are very welcome.
@@ -31,6 +35,18 @@ Neruvik is a native desktop IDE written in Rust and built with egui. It brings a
 - **The tools you reach for every day, in one place.** Run configurations with per-project environments, a terminal, a Git history graph, pull request review, and clients for SQL, HTTP, and Elasticsearch, without plugins to hunt for.
 - **An AI agent you stay in control of.** Neruvik drives the Claude Code or Codex CLI you already use. Proposed edits come as diffs you review, changes can be reverted, and the agent's fixes are checked by running your tests.
 - **Built on tools you already have.** Language servers, `git`, `gh`/`glab`, and `psql`/`mysql`/`sqlite3` from your `PATH`. Your project is never uploaded anywhere by Neruvik.
+
+## Performance
+
+Startup to the first window and memory with this repository open, measured with [`scripts/bench-windows.ps1`](scripts/bench-windows.ps1) on a laptop with an Intel Core i5-1335U, 16 GB RAM and Windows 11, on AC power. Median of 10 warm launches; memory is the private working set of the whole process tree (Task Manager's Memory column) 10 seconds after launch.
+
+| Editor | Startup | Memory |
+|---|---|---|
+| **Neruvik** (main, December 2026) | **174 ms** | **37 MiB** |
+| VS Code 1.148 | 261 ms | 1001 MiB |
+| WebStorm 2026.2 | 994 ms | 1646 MiB |
+
+The first window is an early milestone for every editor: it does not wait for the first painted frame or for indexing, and memory grows as language servers and indexes warm up. Numbers vary between machines, so run the script yourself (or [`scripts/bench-macos.swift`](scripts/bench-macos.swift) on a Mac) to compare on yours.
 
 ## Install
 
