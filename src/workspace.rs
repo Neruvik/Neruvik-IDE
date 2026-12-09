@@ -586,14 +586,17 @@ fn execute(
             .take()
             .map(|s| Box::new(s) as Box<dyn Read + Send>),
     ];
-    let sending = Arc::new(AtomicUsize::new(0));
+    let output = Arc::new(Output {
+        forwarding: Mutex::new(true),
+        sending: AtomicUsize::new(0),
+    });
     let readers: Vec<_> = streams
         .into_iter()
         .flatten()
         .map(|mut stream| {
             let tx = tx.clone();
             let ctx = ctx.clone();
-            let sending = Arc::clone(&sending);
+            let output = Arc::clone(&output);
             std::thread::spawn(move || {
                 let mut buf = [0; 4096];
                 let mut decoder = Utf8Decoder::default();
@@ -602,17 +605,17 @@ fn execute(
                     if text.is_empty() {
                         continue;
                     }
-                    sending.fetch_add(1, Ordering::SeqCst);
-                    let sent = tx.send(JobEvent::Output(text));
-                    sending.fetch_sub(1, Ordering::SeqCst);
-                    if sent.is_err() {
-                        return;
+                    match output.forward(&tx, text) {
+                        Forwarded::Sent => ctx.request_repaint(),
+                        // Keep reading so a background process does not die of
+                        // SIGPIPE; its output just goes nowhere.
+                        Forwarded::Dropped => {}
+                        Forwarded::Closed => return,
                     }
-                    ctx.request_repaint();
                 }
                 let rest = decoder.finish();
-                if !rest.is_empty() {
-                    let _ = tx.send(JobEvent::Output(rest));
+                if !rest.is_empty() && output.forward(&tx, rest) == Forwarded::Sent {
+                    ctx.request_repaint();
                 }
             })
         })
@@ -629,7 +632,8 @@ fn execute(
             break status;
         }
     };
-    if !drain_readers(readers, &sending) {
+    if !drain_readers(readers, &output.sending) {
+        output.stop_forwarding();
         let _ = tx.send(JobEvent::Output(format!(
             "\n› {}\n",
             t!("job.background_still_running")
@@ -657,6 +661,65 @@ pub fn list(project: &Project) -> io::Result<Vec<PathBuf>> {
 /// keeps them open, and the task must not wait for it.
 const READER_GRACE: Duration = Duration::from_millis(300);
 
+/// How long the readers may keep handing output to a slow UI after the task's
+/// process has exited. Past it, output still arriving is taken to come from a
+/// background process that keeps writing, and the task finishes anyway.
+const DRAIN_LIMIT: Duration = Duration::from_secs(3);
+
+/// The output readers' shared state.
+struct Output {
+    /// Cleared when the task finishes without waiting for its readers, so a
+    /// background process left behind cannot write into the next step's output.
+    forwarding: Mutex<bool>,
+    /// Readers waiting for room in the event channel.
+    sending: AtomicUsize,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum Forwarded {
+    Sent,
+    /// Forwarding was stopped.
+    Dropped,
+    /// The job is gone.
+    Closed,
+}
+
+impl Output {
+    /// Hands `text` to the UI, waiting while the channel is full, unless forwarding
+    /// stops first.
+    fn forward(&self, tx: &mpsc::SyncSender<JobEvent>, text: String) -> Forwarded {
+        self.sending.fetch_add(1, Ordering::SeqCst);
+        let mut event = JobEvent::Output(text);
+        let result = loop {
+            {
+                // Held across the send, so nothing gets past `stop_forwarding`.
+                let forwarding = self
+                    .forwarding
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                if !*forwarding {
+                    break Forwarded::Dropped;
+                }
+                match tx.try_send(event) {
+                    Ok(()) => break Forwarded::Sent,
+                    Err(mpsc::TrySendError::Disconnected(_)) => break Forwarded::Closed,
+                    Err(mpsc::TrySendError::Full(back)) => event = back,
+                }
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        };
+        self.sending.fetch_sub(1, Ordering::SeqCst);
+        result
+    }
+
+    fn stop_forwarding(&self) {
+        *self
+            .forwarding
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = false;
+    }
+}
+
 /// How long a stopped task gets to handle SIGTERM before its process group is killed.
 #[cfg(unix)]
 const STOP_GRACE: Duration = Duration::from_secs(2);
@@ -664,11 +727,13 @@ const STOP_GRACE: Duration = Duration::from_secs(2);
 /// Waits for the readers to reach EOF; false when some still wait for output after
 /// [`READER_GRACE`], which leaves them running detached until the pipe closes or the
 /// job is dropped. A reader handing output to a slow UI (`sending` above zero) is
-/// still busy with the task's own output, so the grace starts over.
+/// still busy with the task's own output, so the grace starts over, but only within
+/// [`DRAIN_LIMIT`].
 fn drain_readers(readers: Vec<std::thread::JoinHandle<()>>, sending: &AtomicUsize) -> bool {
-    let mut idle_since = Instant::now();
+    let started = Instant::now();
+    let mut idle_since = started;
     while readers.iter().any(|reader| !reader.is_finished()) {
-        if sending.load(Ordering::SeqCst) > 0 {
+        if sending.load(Ordering::SeqCst) > 0 && started.elapsed() < DRAIN_LIMIT {
             idle_since = Instant::now();
         } else if idle_since.elapsed() >= READER_GRACE {
             break;
@@ -1041,6 +1106,42 @@ mod tests {
         assert!(status.success(), "{status}");
         assert_eq!(output.len(), text.len());
         Ok(())
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_background_child_writing_nonstop_does_not_keep_the_task_running() -> io::Result<()> {
+        let temp = tempfile::tempdir()?;
+        let pid_file = temp.path().join("pid");
+        let script = format!("yes & echo $! > \"{}\"", pid_file.display());
+        let job = run_steps(vec![(None, sh(&script))], None, &egui::Context::default());
+        // Nobody reads the events, like a UI that cannot keep up.
+        std::thread::sleep(DRAIN_LIMIT + READER_GRACE * 3);
+        let pid = fs::read_to_string(&pid_file)?;
+        let finished = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            finish(&job, std::time::Duration::from_secs(1))
+        }));
+        let _ = Command::new("kill").arg(pid.trim()).status();
+        let (status, _) = finished.expect("the task waited for the background output");
+        assert!(status.success(), "{status}");
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_background_child_does_not_write_into_the_next_step() {
+        let job = run_steps(
+            vec![
+                (None, sh("(sleep 0.6; echo late) &")),
+                (None, sh("sleep 1.2; echo next")),
+            ],
+            None,
+            &egui::Context::default(),
+        );
+        let (status, output) = finish(&job, std::time::Duration::from_secs(10));
+        assert!(status.success(), "{status}");
+        assert!(output.contains("next"), "{output}");
+        assert!(!output.contains("late"), "{output}");
     }
 
     #[cfg(unix)]
