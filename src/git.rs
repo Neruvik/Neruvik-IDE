@@ -121,7 +121,7 @@ pub(crate) fn git(root: &Path) -> Command {
 pub(crate) fn run(mut command: Command, accepted: &[i32]) -> Result<Vec<u8>, String> {
     let output = command
         .output()
-        .map_err(|error| format!("Nie można uruchomić git: {error}"))?;
+        .map_err(|error| t!("git.error.spawn", error = error).into_owned())?;
     if output.status.success()
         || output
             .status
@@ -132,7 +132,7 @@ pub(crate) fn run(mut command: Command, accepted: &[i32]) -> Result<Vec<u8>, Str
     }
     let message = String::from_utf8_lossy(&output.stderr).trim().to_owned();
     Err(if message.is_empty() {
-        format!("git zakończył się błędem ({})", output.status)
+        t!("git.error.failed", status = output.status).into_owned()
     } else {
         message
     })
@@ -203,7 +203,11 @@ pub fn patch_diff(title: &str, patch: &str) -> Diff {
 
 pub fn snapshot_diff(root: &Path, before: &str, after: &str) -> Result<Diff, String> {
     let text = snapshot_patch(root, before, after)?;
-    Ok(Diff::from_lines(None, "Zmiany agenta", text.lines()))
+    Ok(Diff::from_lines(
+        None,
+        &t!("git.diff.agent_changes"),
+        text.lines(),
+    ))
 }
 
 /// The changes between two snapshots as a patch, paths relative to the project.
@@ -243,7 +247,7 @@ pub fn revert_patch(root: &Path, patch: &str) -> Result<(), String> {
         .stderr(Stdio::piped());
     let mut child = command
         .spawn()
-        .map_err(|error| format!("Nie można uruchomić git: {error}"))?;
+        .map_err(|error| t!("git.error.spawn", error = error).into_owned())?;
     if let Some(mut stdin) = child.stdin.take() {
         stdin
             .write_all(patch.as_bytes())
@@ -365,9 +369,7 @@ pub fn stage_all(root: &Path) -> Result<(), String> {
 
 pub fn discard(root: &Path, change: &Change) -> Result<(), String> {
     if matches!(change.mark, 'U' | '!') {
-        return Err(
-            "Nieśledzonych plików i konfliktów Neruvik nie odrzuca. Zrób to ręcznie.".into(),
-        );
+        return Err(t!("git.error.discard_untracked").into_owned());
     }
     let mut command = git(root);
     command.args(["checkout", "-q", "--"]).arg(&change.path);
@@ -569,14 +571,14 @@ pub fn base_text(root: &Path, path: &Path, place: Place) -> Result<String, Strin
 pub fn unsaved_diff(root: &Path, path: &Path, place: Place, text: &str) -> Result<Diff, String> {
     let base = base_text(root, path, place)?;
     let title = if place == Place::Head {
-        "Porównanie z HEAD (z niezapisanymi zmianami)"
+        t!("git.diff.head_unsaved")
     } else {
-        "Zmiany w pliku (z niezapisanymi zmianami)"
+        t!("git.diff.file_unsaved")
     };
     let lines = proposal::unified(&base, text);
     Ok(Diff::from_lines(
         Some(path.to_path_buf()),
-        title,
+        &title,
         lines.iter().map(String::as_str),
     ))
 }
@@ -751,12 +753,12 @@ impl App {
                 return;
             }
             let title = if place == Place::Head {
-                "Porównanie z HEAD"
+                t!("git.diff.head")
             } else {
-                "Zmiany w pliku"
+                t!("git.diff.file")
             };
             let result = diff(&root, &change, place)
-                .map(|text| Diff::new(change.path.clone(), title, &text));
+                .map(|text| Diff::new(change.path.clone(), &title, &text));
             let _ = sender.send(result);
             ctx.request_repaint();
         });
@@ -812,11 +814,11 @@ impl App {
             match done {
                 Some(Done::Commit) => {
                     self.git.message.clear();
-                    self.status = "Zapisano commit".into();
+                    self.status = t!("git.status.committed").into_owned();
                 }
-                Some(Done::Push) => self.status = "Wypchnięto zmiany".into(),
+                Some(Done::Push) => self.status = t!("git.status.pushed").into_owned(),
                 Some(Done::Pull) => {
-                    self.status = "Pobrano zmiany".into();
+                    self.status = t!("git.status.pulled").into_owned();
                     let open: Vec<PathBuf> =
                         self.tabs.iter().map(|tab| tab.relative.clone()).collect();
                     self.git.reload.extend(open);
@@ -864,7 +866,7 @@ impl App {
     pub(super) fn git_panel(&mut self, ui: &mut Ui, ctx: &Context) {
         self.sidebar_header(ui, "Git");
         if self.workspace.is_none() {
-            ui.label("Otwórz projekt.");
+            ui.label(t!("git.open_project"));
             return;
         }
         let Some(status) = &self.git.status else {
@@ -900,12 +902,10 @@ impl App {
         ui.add_space(4.0);
         if ui
             .add(
-                egui::Button::new("Odłóż otwarte pliki…")
+                egui::Button::new(t!("git.shelve_open"))
                     .min_size(egui::vec2(ui.available_width(), 26.0)),
             )
-            .on_hover_text(
-                "Półki: zapisz karty z niezapisanymi zmianami na później (⌘/Ctrl+Shift+S)",
-            )
+            .on_hover_text(t!("git.shelve_open.tooltip"))
             .clicked()
         {
             self.open_shelves();
@@ -952,8 +952,8 @@ impl App {
             return;
         };
         let (title, go) = match action {
-            Action::Push(_) => ("Strażnik: sprawdź przed wypchnięciem", "Wypchnij mimo to"),
-            _ => ("Strażnik: sprawdź przed commitem", "Commituj mimo to"),
+            Action::Push(_) => (t!("git.guard.title_push"), t!("git.guard.push_anyway")),
+            _ => (t!("git.guard.title_commit"), t!("git.guard.commit_anyway")),
         };
         let mut decision = None;
         egui::Window::new(title)
@@ -962,21 +962,19 @@ impl App {
             .default_width(620.0)
             .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
             .show(ctx, |ui| {
-                ui.label(
-                    "Te zmiany wyglądają na sekrety albo ryzykowne operacje. Sprawdź je, zanim opuszczą ten komputer.",
-                );
+                ui.label(t!("git.guard.intro"));
                 ui.add_space(6.0);
                 egui::ScrollArea::vertical()
                     .max_height(320.0)
                     .show(ui, |ui| guard::list(ui, findings));
                 ui.add_space(4.0);
                 ui.label(
-                    RichText::new("Wiersz z komentarzem neruvik:allow strażnik pomija.")
+                    RichText::new(t!("git.guard.allow_hint"))
                         .size(11.5)
                         .color(pal().muted),
                 );
                 ui.horizontal(|ui| {
-                    if ui.button("Anuluj").clicked() {
+                    if ui.button(t!("common.cancel")).clicked() {
                         decision = Some(false);
                     }
                     if ui.button(RichText::new(go).color(pal().error)).clicked() {
@@ -1005,7 +1003,7 @@ impl App {
         let can_commit = staged && !busy;
         let input = ui.add(
             crate::theme::input(&mut self.git.message)
-                .hint_text("Wiadomość commita")
+                .hint_text(t!("git.commit.hint"))
                 .desired_width(f32::INFINITY),
         );
         let message = self.git.message.trim().to_owned();
@@ -1028,21 +1026,21 @@ impl App {
             return;
         };
         let mut decision = None;
-        egui::Window::new("Odrzucić zmiany?")
-.id(egui::Id::new("discard_changes"))
+        egui::Window::new(t!("git.discard.title"))
+            .id(egui::Id::new("discard_changes"))
             .collapsible(false)
             .resizable(false)
             .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
             .show(ctx, |ui| {
-                ui.label(format!(
-                    "Zmiany w {} wrócą do stanu z indeksu (ostatnio dodanego lub z commita). Tej operacji nie można cofnąć.",
-                    change.path.display()
-                ));
+                ui.label(t!("git.discard.body", path = change.path.display()));
                 ui.horizontal(|ui| {
-                    if ui.button(RichText::new("Odrzuć zmiany").color(pal().error)).clicked() {
+                    if ui
+                        .button(RichText::new(t!("git.discard.confirm")).color(pal().error))
+                        .clicked()
+                    {
                         decision = Some(true);
                     }
-                    if ui.button("Anuluj").clicked() {
+                    if ui.button(t!("common.cancel")).clicked() {
                         decision = Some(false);
                     }
                 });
@@ -1076,7 +1074,7 @@ impl App {
                 ui.label(RichText::new(format!("−{}", diff.removed)).color(pal().error));
                 if diff.path.is_some() {
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        show_file = ui.button("Otwórz plik").clicked();
+                        show_file = ui.button(t!("git.diff.open_file")).clicked();
                     });
                 }
             });
@@ -1086,7 +1084,7 @@ impl App {
                 .auto_shrink([false, false])
                 .show_rows(ui, height, diff.lines.len(), |ui, rows| {
                     if diff.lines.is_empty() {
-                        ui.label(RichText::new("Brak różnic").color(pal().muted));
+                        ui.label(RichText::new(t!("git.diff.empty")).color(pal().muted));
                     }
                     for line in &diff.lines[rows] {
                         let color = match line.chars().next() {
@@ -1130,9 +1128,9 @@ fn change_row(
     let label = format!(
         "{} · {}",
         if place == Place::Work {
-            "Dodaj do commita"
+            t!("git.change.stage")
         } else {
-            "Cofnij dodanie"
+            t!("git.change.unstage")
         },
         name(&change.path)
     );
@@ -1169,7 +1167,7 @@ fn change_row(
 
 /// Why the Git panel is empty: no repository, and git's error when there is one.
 fn no_repository(ui: &mut Ui, error: Option<&str>) {
-    ui.label(RichText::new("Git nie odczytał repozytorium tego projektu.").color(pal().muted));
+    ui.label(RichText::new(t!("git.no_repository")).color(pal().muted));
     if let Some(error) = error {
         ui.add_space(6.0);
         ui.add(
@@ -1197,22 +1195,27 @@ fn branch_row(
         ui.add_space(4.0);
         chrome::paint_small_icon(ui, atlas, 2);
         ui.label(
-            RichText::new(status.branch.as_deref().unwrap_or("odłączony HEAD"))
-                .monospace()
-                .size(12.0)
-                .color(pal().ink),
+            RichText::new(
+                status
+                    .branch
+                    .as_deref()
+                    .map_or_else(|| t!("git.detached_head").into_owned(), str::to_owned),
+            )
+            .monospace()
+            .size(12.0)
+            .color(pal().ink),
         );
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             let push_hint = match &status.upstream {
-                Some(upstream) => format!("git push do {upstream}"),
-                None => "git push -u origin HEAD (pierwsze wypchnięcie gałęzi)".into(),
+                Some(upstream) => t!("git.push.hint", upstream = upstream).into_owned(),
+                None => t!("git.push.hint_first").into_owned(),
             };
             if ui
                 .add_enabled(
                     !busy && status.branch.is_some(),
                     egui::Button::new(RichText::new(format!("↑ {}", status.ahead)).size(11.5)),
                 )
-                .on_hover_text(format!("Wypchnij · {push_hint}"))
+                .on_hover_text(t!("git.push.tooltip", hint = push_hint))
                 .clicked()
             {
                 action = Some(Action::Push(status.upstream.is_some()));
@@ -1222,8 +1225,8 @@ fn branch_row(
                     !busy && status.upstream.is_some(),
                     egui::Button::new(RichText::new(format!("↓ {}", status.behind)).size(11.5)),
                 )
-                .on_hover_text("Pobierz · git pull --ff-only (bez commita scalającego)")
-                .on_disabled_hover_text("Gałąź nie śledzi gałęzi zdalnej")
+                .on_hover_text(t!("git.pull.tooltip"))
+                .on_disabled_hover_text(t!("git.pull.disabled"))
                 .clicked()
             {
                 action = Some(Action::Pull);
@@ -1249,16 +1252,16 @@ fn change_lists(
     let mut click = None;
     for (title, changes, place, empty) in [
         (
-            "ZMIANY",
+            t!("git.changes.caption"),
             &status.work,
             Place::Work,
-            "Brak zmian w katalogu roboczym",
+            t!("git.changes.empty"),
         ),
         (
-            "DO COMMITA",
+            t!("git.staged.caption"),
             &status.staged,
             Place::Staged,
-            "Dodaj pliki przyciskiem +",
+            t!("git.staged.empty"),
         ),
     ] {
         ui.add_space(10.0);
@@ -1269,7 +1272,8 @@ fn change_lists(
                 && ui
                     .add_enabled(
                         !busy,
-                        egui::Button::new(RichText::new("Dodaj wszystko").size(11.5)).frame(false),
+                        egui::Button::new(RichText::new(t!("git.stage_all")).size(11.5))
+                            .frame(false),
                     )
                     .clicked()
             {
@@ -1286,7 +1290,7 @@ fn change_lists(
             }
             if place == Place::Work && !matches!(change.mark, 'U' | '!') {
                 row.context_menu(|ui| {
-                    if ui.button("Odrzuć zmiany…").clicked() {
+                    if ui.button(t!("git.discard.menu")).clicked() {
                         click = Some(ChangeClick::Discard(change.clone()));
                         ui.close_menu();
                     }

@@ -27,14 +27,14 @@ pub enum Kind {
 const ALLOW: [&str; 2] = ["neruvik:allow", "kern:allow"];
 
 struct Rule {
-    name: &'static str,
+    key: &'static str,
     kind: Kind,
     pattern: Regex,
 }
 
-fn rule(name: &'static str, kind: Kind, pattern: &str) -> Rule {
+fn rule(key: &'static str, kind: Kind, pattern: &str) -> Rule {
     Rule {
-        name,
+        key,
         kind,
         pattern: Regex::new(pattern).expect("guard patterns are valid"),
     }
@@ -44,71 +44,91 @@ static RULES: LazyLock<Vec<Rule>> = LazyLock::new(|| {
     use Kind::{Risk, Secret};
     vec![
         rule(
-            "Klucz prywatny",
+            "guard.rule.private_key",
             Secret,
             r"-----BEGIN [A-Z ]*PRIVATE KEY-----",
         ),
-        rule("Klucz AWS", Secret, r"\b(AKIA|ASIA)[0-9A-Z]{16}\b"),
+        rule("guard.rule.aws_key", Secret, r"\b(AKIA|ASIA)[0-9A-Z]{16}\b"),
         rule(
-            "Token GitHub",
+            "guard.rule.github_token",
             Secret,
             r"\b(gh[pousr]_[A-Za-z0-9]{36,}|github_pat_[A-Za-z0-9_]{22,})",
         ),
-        rule("Token GitLab", Secret, r"\bglpat-[A-Za-z0-9_\-]{20,}"),
-        rule("Klucz Anthropic", Secret, r"\bsk-ant-[A-Za-z0-9_\-]{20,}"),
-        rule("Klucz OpenAI", Secret, r"\bsk-(proj-)?[A-Za-z0-9_\-]{32,}"),
-        rule("Token Slack", Secret, r"\bxox[abposr]-[A-Za-z0-9\-]{10,}"),
-        rule("Klucz Google", Secret, r"\bAIza[0-9A-Za-z_\-]{35}"),
-        rule("Klucz Stripe", Secret, r"\b[sr]k_live_[0-9A-Za-z]{20,}"),
         rule(
-            "Hasło w adresie",
+            "guard.rule.gitlab_token",
+            Secret,
+            r"\bglpat-[A-Za-z0-9_\-]{20,}",
+        ),
+        rule(
+            "guard.rule.anthropic_key",
+            Secret,
+            r"\bsk-ant-[A-Za-z0-9_\-]{20,}",
+        ),
+        rule(
+            "guard.rule.openai_key",
+            Secret,
+            r"\bsk-(proj-)?[A-Za-z0-9_\-]{32,}",
+        ),
+        rule(
+            "guard.rule.slack_token",
+            Secret,
+            r"\bxox[abposr]-[A-Za-z0-9\-]{10,}",
+        ),
+        rule("guard.rule.google_key", Secret, r"\bAIza[0-9A-Za-z_\-]{35}"),
+        rule(
+            "guard.rule.stripe_key",
+            Secret,
+            r"\b[sr]k_live_[0-9A-Za-z]{20,}",
+        ),
+        rule(
+            "guard.rule.url_password",
             Secret,
             r"\b[a-z][a-z0-9+.\-]*://[^/\s:@]+:([^/\s:@$\{]{3,})@",
         ),
         rule(
-            "Wpisany sekret",
+            "guard.rule.hardcoded_secret",
             Secret,
             r#"(?i)\b[a-z0-9_]*(password|passwd|secret|api[_-]?key|access[_-]?key|auth[_-]?token|private[_-]?key)["']?\s*[:=]>?\s*["']([^"'\s$\{<]{8,})["']"#,
         ),
         rule(
-            "Usuwanie katalogu domowego lub głównego",
+            "guard.rule.rm_root",
             Risk,
             r#"\brm\s+-[a-zA-Z]*[rR][a-zA-Z]*\s+(/|~|\$HOME|"\$HOME"|/\*|\*)(\s|$|;|")"#,
         ),
         rule(
-            "Usuwanie tabeli lub bazy",
+            "guard.rule.drop_table",
             Risk,
             r"(?i)\bdrop\s+(table|database|schema)\b",
         ),
         rule(
-            "Czyszczenie tabeli",
+            "guard.rule.truncate",
             Risk,
             r"(?i)\btruncate\s+(table\s+)?[a-z_`\x22]",
         ),
         rule(
-            "DELETE bez WHERE",
+            "guard.rule.delete_all",
             Risk,
             r"(?i)\bdelete\s+from\s+[a-z0-9_.`\x22]+\s*(;|\x22|'|$)",
         ),
         rule(
-            "Wyłączony test",
+            "guard.rule.skipped_test",
             Risk,
             r"(#\[ignore\]|\b(it|test|describe)\.skip\(|\bx(it|describe)\(|@Disabled\b|@(unittest\.)?skip\b|pytest\.mark\.skip|\bt\.Skip\(|markTestSkipped)",
         ),
-        rule("Pominięte hooki Gita", Risk, r"--no-verify\b"),
+        rule("guard.rule.no_verify", Risk, r"--no-verify\b"),
         rule(
-            "Wymuszone wypchnięcie",
+            "guard.rule.force_push",
             Risk,
             r"\bgit\s+push\b.*(--force\b|\s-f\b)",
         ),
-        rule("Pełne uprawnienia", Risk, r"\bchmod\s+(-R\s+)?0?777\b"),
+        rule("guard.rule.chmod_777", Risk, r"\bchmod\s+(-R\s+)?0?777\b"),
         rule(
-            "Skrypt z sieci prosto do powłoki",
+            "guard.rule.curl_sh",
             Risk,
             r"\b(curl|wget)\b[^|\n]*\|\s*(sudo\s+)?(ba|z)?sh\b",
         ),
         rule(
-            "Wyłączona weryfikacja TLS",
+            "guard.rule.tls_off",
             Risk,
             r"(danger_accept_invalid_certs\(\s*true|verify\s*=\s*False|InsecureSkipVerify:\s*true|rejectUnauthorized:\s*false|NODE_TLS_REJECT_UNAUTHORIZED)",
         ),
@@ -149,19 +169,19 @@ pub fn scan(diff: &str) -> Vec<Finding> {
                     path: path.clone(),
                     line: 0,
                     kind: Kind::Secret,
-                    text: "Plik, który zwykle zawiera hasła lub klucze".into(),
+                    text: t!("guard.secret_file").into_owned(),
                 });
             }
         } else if text.starts_with("@@") {
             line = hunk_start(text).saturating_sub(1);
         } else if let Some(added) = text.strip_prefix('+') {
             line += 1;
-            if let Some((name, kind)) = check(added) {
+            if let Some((key, kind)) = check(added) {
                 findings.push(Finding {
                     path: path.clone(),
                     line,
                     kind,
-                    text: format!("{name}: {}", mask(added.trim(), kind)),
+                    text: format!("{}: {}", t!(key), mask(added.trim(), kind)),
                 });
             }
         } else if text.starts_with(' ') {
@@ -180,7 +200,7 @@ fn check(line: &str) -> Option<(&'static str, Kind)> {
     RULES
         .iter()
         .find(|rule| rule.pattern.is_match(line))
-        .map(|rule| (rule.name, rule.kind))
+        .map(|rule| (rule.key, rule.kind))
 }
 
 /// The new file's first line from a hunk header: `@@ -1,4 +12,6 @@` gives 12.
@@ -220,8 +240,8 @@ pub fn list(ui: &mut egui::Ui, findings: &[Finding]) {
     sorted.sort_by_key(|finding| finding.kind == Kind::Risk);
     for finding in sorted.iter().take(40) {
         let (badge, color) = match finding.kind {
-            Kind::Secret => ("SEKRET", pal().error),
-            Kind::Risk => ("RYZYKO", pal().amber),
+            Kind::Secret => (t!("guard.badge_secret"), pal().error),
+            Kind::Risk => (t!("guard.badge_risk"), pal().amber),
         };
         ui.horizontal_wrapped(|ui| {
             ui.label(RichText::new(badge).size(10.5).strong().color(color));
@@ -240,7 +260,7 @@ pub fn list(ui: &mut egui::Ui, findings: &[Finding]) {
         });
     }
     if findings.len() > 40 {
-        ui.label(RichText::new(format!("i {} więcej", findings.len() - 40)).color(pal().muted));
+        ui.label(RichText::new(t!("guard.more", n = findings.len() - 40)).color(pal().muted));
     }
 }
 
@@ -269,7 +289,7 @@ mod tests {
         assert_eq!(findings[0].line, 12);
         assert_eq!(findings[0].kind, Kind::Secret);
         assert!(
-            findings[0].text.starts_with("Klucz Anthropic"),
+            findings[0].text.starts_with("Anthropic key"),
             "{:?}",
             findings[0]
         );
@@ -295,7 +315,11 @@ mod tests {
             .iter()
             .map(|f| f.text.split(':').next().unwrap_or_default())
             .collect();
-        assert_eq!(names, ["Hasło w adresie", "Wpisany sekret"], "{findings:?}");
+        assert_eq!(
+            names,
+            ["Password in URL", "Hardcoded secret"],
+            "{findings:?}"
+        );
     }
 
     #[test]

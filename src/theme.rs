@@ -4,6 +4,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 #[derive(Clone, Copy)]
 pub struct Palette {
+    /// The name in English; show [`Palette::title`].
     pub name: &'static str,
     pub id: &'static str,
     pub base: Color32,
@@ -66,7 +67,7 @@ pub const PALETTES: [Palette; 3] = [
         current_line: rgb(33, 38, 58),
     },
     Palette {
-        name: "Ciepły grafit",
+        name: "Warm Graphite",
         id: "warm-graphite",
         base: rgb(28, 27, 26),
         chrome: rgb(43, 41, 39),
@@ -127,6 +128,17 @@ static CURRENT: AtomicUsize = AtomicUsize::new(0);
 
 pub fn pal() -> &'static Palette {
     &PALETTES[CURRENT.load(Ordering::Relaxed).min(PALETTES.len() - 1)]
+}
+
+impl Palette {
+    /// The name to show, in the current language.
+    pub fn title(&self) -> std::borrow::Cow<'static, str> {
+        if self.id == "warm-graphite" {
+            t!("theme.warm_graphite")
+        } else {
+            std::borrow::Cow::Borrowed(self.name)
+        }
+    }
 }
 
 pub fn index(id: &str) -> usize {

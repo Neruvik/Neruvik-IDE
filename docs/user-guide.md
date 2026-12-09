@@ -1,6 +1,6 @@
 # User guide
 
-Neruvik is evolving quickly. The current UI labels are in Polish; names below describe their function in English. See the [README](../README.md) for setup and external dependencies.
+Neruvik is evolving quickly. The interface is in English by default. Polish is available under Preferences → Appearance → Language, where System follows the language of your operating system. See the [README](../README.md) for setup and external dependencies.
 
 ## Editing and navigation
 

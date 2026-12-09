@@ -86,7 +86,7 @@ pub fn write_json(path: &Path, data: &impl Serialize) -> io::Result<()> {
 pub fn write_atomic(path: &Path, data: &[u8]) -> io::Result<()> {
     let parent = path
         .parent()
-        .ok_or_else(|| io::Error::other("Brak katalogu nadrzędnego"))?;
+        .ok_or_else(|| io::Error::other(t!("workspace.no_parent").into_owned()))?;
     let mut temporary = tempfile::NamedTempFile::new_in(parent)?;
     if let Ok(metadata) = path.metadata() {
         temporary
@@ -275,7 +275,7 @@ const PLUGINS: &[Plugin] = &[
                     &["php", "bin/console", "debug:router", "--no-ansi"],
                 ),
                 Task::new(
-                    "Symfony · Kontener DI",
+                    t!("workspace.symfony_container"),
                     root,
                     &["php", "bin/console", "debug:container", "--no-ansi"],
                 ),
@@ -347,16 +347,24 @@ pub fn plugins(root: &Path) -> Vec<(&'static Plugin, PathBuf)> {
 pub fn tasks(root: &Path, frameworks: &[(&Plugin, PathBuf)], settings: &Settings) -> Vec<Task> {
     let mut tasks = Vec::new();
     if root.join("Cargo.toml").is_file() {
-        tasks.push(Task::new("Cargo · Testy", root, &["cargo", "test"]));
+        tasks.push(Task::new(
+            t!("workspace.cargo_tests"),
+            root,
+            &["cargo", "test"],
+        ));
     }
     if root.join("go.mod").is_file() {
-        tasks.push(Task::new("Go · Testy", root, &["go", "test", "./..."]));
+        tasks.push(Task::new(
+            t!("workspace.go_tests"),
+            root,
+            &["go", "test", "./..."],
+        ));
     }
     if root.join("vendor/bin/phpunit").is_file() {
         tasks.push(Task::new("PHPUnit", root, &["php", "vendor/bin/phpunit"]));
     }
     if root.join("Makefile").is_file() {
-        tasks.push(Task::new("Make · Domyślny cel", root, &["make"]));
+        tasks.push(Task::new(t!("workspace.make_default"), root, &["make"]));
     }
     for (plugin, dir) in frameworks {
         if !settings.disabled_plugins.iter().any(|id| id == plugin.id) {
@@ -741,7 +749,7 @@ mod tests {
                 "Symfony · Routing",
                 "_preview_error",
             ),
-            ("NERUVIK_TEST_SYMFONY", "Symfony · Kontener DI", "Symfony"),
+            ("NERUVIK_TEST_SYMFONY", "Symfony · DI Container", "Symfony"),
             ("NERUVIK_TEST_VERCUBE", "Vercube · test", "Vercube CLI"),
         ];
         for (variable, name, expected) in cases {

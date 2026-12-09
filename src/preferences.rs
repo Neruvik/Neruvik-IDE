@@ -120,68 +120,80 @@ pub enum Page {
 }
 
 const SHORTCUTS: [(&str, &str); 44] = [
-    (
-        "Enter w polu Agenta",
-        "Wyślij wiadomość (Shift+Enter: nowa linia)",
-    ),
-    ("Ctrl Alt H", "Ślad wykonania (drzewo wywołań)"),
-    ("⌘/Ctrl K, ⌘/Ctrl P", "Paleta plików i akcji"),
-    ("Shift Shift", "Szukaj wszędzie"),
-    ("⌘/Ctrl Shift F", "Szukaj w projekcie"),
-    ("⌘/Ctrl F", "Szukaj w pliku"),
-    ("⌘/Ctrl S", "Zapisz"),
-    ("⌘/Ctrl Shift S", "Półki: odłóż otwarte karty"),
-    ("⌘/Ctrl W", "Zamknij kartę"),
-    ("Ctrl Tab, Ctrl Shift Tab", "Następna, poprzednia karta"),
+    ("prefs.shortcut_keys.enter_in_agent", "prefs.shortcut.send"),
+    ("Ctrl Alt H", "prefs.shortcut.trace"),
+    ("⌘/Ctrl K, ⌘/Ctrl P", "prefs.shortcut.palette"),
+    ("Shift Shift", "prefs.shortcut.search_everywhere"),
+    ("⌘/Ctrl Shift F", "prefs.shortcut.search_project"),
+    ("⌘/Ctrl F", "prefs.shortcut.search_file"),
+    ("⌘/Ctrl S", "prefs.shortcut.save"),
+    ("⌘/Ctrl Shift S", "prefs.shortcut.shelves"),
+    ("⌘/Ctrl W", "prefs.shortcut.close_tab"),
+    ("Ctrl Tab, Ctrl Shift Tab", "prefs.shortcut.next_tab"),
     (
         "⌘/Ctrl Shift ], ⌘/Ctrl Shift [",
-        "Następna, poprzednia karta",
+        "prefs.shortcut.next_tab_bracket",
     ),
-    ("⌘/Ctrl 1…8, ⌘/Ctrl 9", "Karta o numerze, ostatnia karta"),
-    ("⌘/Ctrl /", "Zakomentuj lub odkomentuj wiersze"),
-    ("⌘/Ctrl D", "Powiel wiersze"),
-    ("Alt ↑, Alt ↓", "Przesuń wiersze w górę, w dół"),
-    ("⌘/Ctrl Shift K", "Usuń wiersze"),
-    ("Ctrl G, ⌘/Ctrl L", "Przejdź do wiersza"),
-    ("⌘/Ctrl [, ⌘/Ctrl ]", "Wstecz, dalej po miejscach skoków"),
-    ("F2", "Zmień nazwę symbolu (LSP)"),
-    ("⌘/Ctrl ,", "Ustawienia"),
-    ("F12", "Przejdź do definicji"),
-    ("Shift F12", "Pokaż użycia"),
-    ("Ctrl Spacja", "Podpowiedzi"),
-    ("Tab, Enter", "Wstaw podpowiedź"),
-    ("Shift F10", "Uruchom konfigurację"),
-    ("⌘/Ctrl J", "Pokaż lub ukryj dolny panel"),
-    ("⌘/Ctrl Enter", "Wykonaj żądanie .es, .http lub .sql"),
-    ("↑ ↓ w terminalu", "Historia poleceń"),
-    ("⌘/Ctrl klik", "Pokaż użycia symbolu"),
-    ("Tab w edytorze", "Wcięcie spacjami lub tabulatorem"),
-    ("Escape", "Zamknij paletę i wyszukiwanie"),
-    ("Alt Shift klik · ⌥⇧ klik", "Dodaj lub usuń kursor"),
+    ("⌘/Ctrl 1…8, ⌘/Ctrl 9", "prefs.shortcut.tab_number"),
+    ("⌘/Ctrl /", "prefs.shortcut.comment"),
+    ("⌘/Ctrl D", "prefs.shortcut.duplicate"),
+    ("Alt ↑, Alt ↓", "prefs.shortcut.move_lines"),
+    ("⌘/Ctrl Shift K", "prefs.shortcut.delete_lines"),
+    ("Ctrl G, ⌘/Ctrl L", "prefs.shortcut.go_to_line"),
+    ("⌘/Ctrl [, ⌘/Ctrl ]", "prefs.shortcut.navigate"),
+    ("F2", "prefs.shortcut.rename"),
+    ("⌘/Ctrl ,", "prefs.shortcut.settings"),
+    ("F12", "prefs.shortcut.definition"),
+    ("Shift F12", "prefs.shortcut.usages"),
     (
-        "Alt Shift przeciągnij · ⌥⇧ przeciągnij",
-        "Dodaj zaznaczenie",
+        "prefs.shortcut_keys.ctrl_space",
+        "prefs.shortcut.suggestions",
     ),
-    ("Alt Shift 2× klik · ⌥⇧ 2× klik", "Dodaj zaznaczenie słowa"),
-    ("Alt przeciągnij · ⌥ przeciągnij", "Zaznaczenie kolumnowe"),
+    ("Tab, Enter", "prefs.shortcut.accept_suggestion"),
+    ("Shift F10", "prefs.shortcut.run"),
+    ("⌘/Ctrl J", "prefs.shortcut.toggle_panel"),
+    ("⌘/Ctrl Enter", "prefs.shortcut.execute"),
     (
-        "Ctrl Alt Shift przeciągnij · ⌘⌥⇧ przeciągnij",
-        "Dodaj zaznaczenie kolumnowe",
+        "prefs.shortcut_keys.arrows_in_terminal",
+        "prefs.shortcut.history",
     ),
     (
-        "Ctrl Ctrl ↑↓ · ⌥⌥ ↑↓ (przytrzymaj)",
-        "Klonuj kursor wyżej, niżej",
+        "prefs.shortcut_keys.ctrl_click",
+        "prefs.shortcut.usages_click",
     ),
-    ("Alt J · ⌃G", "Zaznacz słowo, potem następne wystąpienie"),
-    ("Alt Shift J · ⌃⇧G", "Odznacz ostatnie wystąpienie"),
-    ("Ctrl Alt Shift J · ⌃⌘G", "Zaznacz wszystkie wystąpienia"),
+    ("prefs.shortcut_keys.tab_in_editor", "prefs.shortcut.indent"),
+    ("Escape", "prefs.shortcut.escape"),
     (
-        "Alt Shift G · ⌥⇧G",
-        "Kursory na końcach zaznaczonych wierszy",
+        "prefs.shortcut_keys.add_cursor_click",
+        "prefs.shortcut.add_cursor",
     ),
-    ("Alt Shift Insert · ⌘⇧8", "Tryb zaznaczania kolumnowego"),
-    ("Escape, klik", "Wróć do jednego kursora"),
-    ("⌘/Ctrl Z, ⌘/Ctrl Shift Z", "Cofnij, ponów"),
+    (
+        "prefs.shortcut_keys.add_selection_drag",
+        "prefs.shortcut.add_selection",
+    ),
+    (
+        "prefs.shortcut_keys.add_word_double_click",
+        "prefs.shortcut.add_word",
+    ),
+    ("prefs.shortcut_keys.column_drag", "prefs.shortcut.column"),
+    (
+        "prefs.shortcut_keys.column_add_drag",
+        "prefs.shortcut.column_add",
+    ),
+    (
+        "prefs.shortcut_keys.clone_cursor_hold",
+        "prefs.shortcut.clone_cursor",
+    ),
+    ("Alt J · ⌃G", "prefs.shortcut.next_occurrence"),
+    ("Alt Shift J · ⌃⇧G", "prefs.shortcut.undo_occurrence"),
+    ("Ctrl Alt Shift J · ⌃⌘G", "prefs.shortcut.all_occurrences"),
+    ("Alt Shift G · ⌥⇧G", "prefs.shortcut.line_ends"),
+    ("Alt Shift Insert · ⌘⇧8", "prefs.shortcut.column_mode"),
+    (
+        "prefs.shortcut_keys.escape_click",
+        "prefs.shortcut.single_cursor",
+    ),
+    ("⌘/Ctrl Z, ⌘/Ctrl Shift Z", "prefs.shortcut.undo"),
 ];
 
 impl App {
@@ -194,7 +206,7 @@ impl App {
                 .and_then(|()| workspace::write_json(path, &self.preferences))
                 .err()
             {
-                self.status = format!("Ustawienia: {error}");
+                self.status = t!("prefs.error", error = error).into_owned();
             }
         }
     }
@@ -259,10 +271,10 @@ impl App {
                 ui.vertical(|ui| {
                     ui.set_width(140.0);
                     for (page, title) in [
-                        (Page::Appearance, "Wygląd"),
-                        (Page::Editor, "Edytor"),
-                        (Page::Project, "Projekt"),
-                        (Page::Shortcuts, "Skróty"),
+                        (Page::Appearance, t!("prefs.page.appearance")),
+                        (Page::Editor, t!("prefs.page.editor")),
+                        (Page::Project, t!("prefs.page.project")),
+                        (Page::Shortcuts, t!("prefs.page.shortcuts")),
                     ] {
                         if ui
                             .add_sized(
@@ -329,7 +341,7 @@ impl App {
                 .color(pal().muted),
         );
         ui.add_space(16.0);
-        caption(ui, "MOTYW");
+        caption(ui, &t!("prefs.theme"));
         for palette in &theme::PALETTES {
             let selected = self.preferences.theme == palette.id;
             let response = Frame::new()
@@ -347,7 +359,7 @@ impl App {
                 .show(ui, |ui| {
                     ui.set_width(ui.available_width());
                     ui.horizontal(|ui| {
-                        ui.label(RichText::new(palette.name).strong().color(palette.ink));
+                        ui.label(RichText::new(palette.title()).strong().color(palette.ink));
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             for color in [
                                 palette.comment,
@@ -381,47 +393,45 @@ impl App {
     }
 
     fn editor_page(&mut self, ui: &mut Ui) {
-        caption(ui, "EDYTOR");
+        caption(ui, &t!("prefs.editor"));
         egui::Grid::new("editor-preferences")
             .num_columns(2)
             .spacing([18.0, 12.0])
             .show(ui, |ui| {
-                ui.label("Rozmiar czcionki");
+                ui.label(t!("prefs.font_size"));
                 ui.add(
                     egui::Slider::new(&mut self.preferences.font_size, FONT_SIZES)
                         .step_by(1.0)
                         .suffix(" px"),
                 );
                 ui.end_row();
-                ui.label("Wcięcie klawiszem Tab");
+                ui.label(t!("prefs.indent"));
                 ui.horizontal(|ui| {
                     for width in INDENTS {
                         ui.selectable_value(&mut self.preferences.indent, width, width.to_string());
                     }
-                    ui.label(RichText::new("spacje").color(pal().muted));
+                    ui.label(RichText::new(t!("prefs.indent.spaces")).color(pal().muted));
                 });
                 ui.end_row();
-                ui.label("Numery wierszy");
+                ui.label(t!("prefs.line_numbers"));
                 ui.checkbox(&mut self.preferences.line_numbers, "");
                 ui.end_row();
-                ui.label("Minimapa");
+                ui.label(t!("prefs.minimap"));
                 ui.checkbox(&mut self.preferences.minimap, "");
                 ui.end_row();
-                ui.label("Formatuj przy zapisie");
+                ui.label(t!("prefs.format_on_save"));
                 ui.checkbox(&mut self.preferences.format_on_save, "")
-                    .on_hover_text("Serwer językowy formatuje plik przed zapisem (rustfmt, prettier…); bez serwera plik zapisuje się bez zmian");
+                    .on_hover_text(t!("prefs.format_on_save.tooltip"));
                 ui.end_row();
             });
         ui.add_space(10.0);
         ui.label(
-            RichText::new(
-                "W plikach wcinanych tabulatorami, np. Makefile i Go, Tab dalej wstawia tabulator.",
-            )
-            .small()
-            .color(pal().muted),
+            RichText::new(t!("prefs.tab_note"))
+                .small()
+                .color(pal().muted),
         );
         ui.add_space(14.0);
-        caption(ui, "PODGLĄD");
+        caption(ui, &t!("prefs.preview"));
         let font = FontId::monospace(self.preferences.font_size);
         let row = self.preferences.row_height();
         let indent = " ".repeat(self.preferences.indent);
@@ -450,20 +460,20 @@ impl App {
                 }
             });
         ui.add_space(8.0);
-        if ui.button("Przywróć domyślne").clicked() {
+        if ui.button(t!("prefs.reset")).clicked() {
             self.preferences = Preferences::default();
         }
     }
 
     fn project_page(&mut self, ui: &mut Ui) -> (bool, bool, bool) {
         let Some(workspace) = &self.workspace else {
-            ui.label("Otwórz projekt, aby zmienić jego ustawienia.");
+            ui.label(t!("prefs.project.none"));
             return (false, false, false);
         };
         let mut session = false;
         let mut budget = workspace.settings.agent_budget;
         let mut budget_changed = false;
-        caption(ui, "PROJEKT");
+        caption(ui, &t!("prefs.project"));
         ui.label(
             RichText::new(welcome::display_path(workspace.root()))
                 .monospace()
@@ -474,7 +484,7 @@ impl App {
             .num_columns(2)
             .spacing([18.0, 12.0])
             .show(ui, |ui| {
-                ui.label("Środowisko");
+                ui.label(t!("prefs.environment"));
                 egui::ComboBox::from_id_salt("preferences-environment")
                     .selected_text(&self.environment)
                     .width(220.0)
@@ -486,13 +496,13 @@ impl App {
                         }
                     });
                 ui.end_row();
-                ui.label("Konfiguracja uruchamiania");
-                let current = workspace
-                    .runs
-                    .get(self.task)
-                    .map_or("Brak konfiguracji", |config| config.name.as_str());
+                ui.label(t!("prefs.run_config"));
+                let current = workspace.runs.get(self.task).map_or_else(
+                    || t!("prefs.run_config.none"),
+                    |config| config.name.as_str().into(),
+                );
                 egui::ComboBox::from_id_salt("preferences-run")
-                    .selected_text(current)
+                    .selected_text(&*current)
                     .width(220.0)
                     .show_ui(ui, |ui| {
                         for (index, config) in workspace.runs.iter().enumerate() {
@@ -502,7 +512,7 @@ impl App {
                         }
                     });
                 ui.end_row();
-                ui.label("Dzienny limit agenta");
+                ui.label(t!("prefs.agent_budget"));
                 ui.horizontal(|ui| {
                     let response = ui
                         .add(
@@ -512,21 +522,21 @@ impl App {
                                 .fixed_decimals(2)
                                 .suffix(" $"),
                         )
-                        .on_hover_text("0 to brak limitu. Po jego przekroczeniu Neruvik nie uruchomi agenta do końca dnia (UTC).");
+                        .on_hover_text(t!("prefs.agent_budget.tooltip"));
                     budget_changed = response.drag_stopped() || response.lost_focus();
                     ui.label(
-                        RichText::new(format!("dziś: {}", self.usage_today.label()))
+                        RichText::new(t!("prefs.agent_today", usage = self.usage_today.label()))
                             .color(pal().muted),
                     );
                 });
                 ui.end_row();
             });
         ui.add_space(14.0);
-        let edit = ui.button("Edytuj konfiguracje…").clicked();
+        let edit = ui.button(t!("prefs.edit_runs")).clicked();
         ui.add_space(6.0);
         let config = ui
-            .button("Otwórz .neruvik/config.json")
-            .on_hover_text("Środowiska, serwery językowe, Elasticsearch i agent")
+            .button(t!("prefs.open_config"))
+            .on_hover_text(t!("prefs.open_config.tooltip"))
             .clicked();
         let current = self
             .workspace
@@ -540,7 +550,7 @@ impl App {
 }
 
 fn shortcuts_page(ui: &mut Ui) {
-    caption(ui, "SKRÓTY KLAWISZOWE");
+    caption(ui, &t!("prefs.shortcuts"));
     egui::ScrollArea::vertical()
         .id_salt("shortcuts")
         .max_height(330.0)
@@ -550,9 +560,14 @@ fn shortcuts_page(ui: &mut Ui) {
                 .striped(true)
                 .spacing([24.0, 8.0])
                 .show(ui, |ui| {
-                    for (keys, action) in SHORTCUTS {
+                    for (combo, action) in SHORTCUTS {
+                        let keys = if combo.starts_with("prefs.") {
+                            t!(combo)
+                        } else {
+                            combo.into()
+                        };
                         ui.label(RichText::new(keys).monospace().color(pal().accent));
-                        ui.label(action);
+                        ui.label(t!(action));
                         ui.end_row();
                     }
                 });
@@ -562,6 +577,20 @@ fn shortcuts_page(ui: &mut Ui) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn shortcut_keys_resolve_in_every_locale() {
+        for (combo, action) in SHORTCUTS {
+            let keys = [action]
+                .into_iter()
+                .chain(combo.starts_with("prefs.").then_some(combo));
+            for key in keys {
+                for locale in ["en", "pl"] {
+                    assert_ne!(t!(key, locale = locale), key, "{key} missing in {locale}");
+                }
+            }
+        }
+    }
 
     #[test]
     fn indentation_reaches_the_next_stop_or_keeps_tabs() {
