@@ -73,9 +73,17 @@ Install a current stable Rust toolchain from [rustup](https://rustup.rs/) and Gi
 ```sh
 git clone https://github.com/Neruvik/Neruvik-IDE.git
 cd Neruvik-IDE
-cargo run --release --locked
+cargo run --locked
 # Or open a project directly:
-cargo run --release --locked -- /path/to/project
+cargo run --locked -- /path/to/project
+```
+
+For day-to-day development, the default Cargo profile reuses incremental build artifacts and keeps source locations in backtraces. For a debugger session that needs local variables, run `CARGO_PROFILE_DEV_DEBUG=2 cargo run --locked` in a POSIX shell, or set `CARGO_PROFILE_DEV_DEBUG` to `2` in your shell before running Cargo.
+
+To run a release build locally:
+
+```sh
+cargo run --release --locked
 ```
 
 On Windows, `cargo build --release --locked` produces `target\release\neruvik.exe`. On macOS, `sh scripts/package-macos.sh` builds `target/Neruvik.app` with an ad-hoc signature; pass `--universal` for Apple Silicon and Intel. On Linux, `sh scripts/install-linux.sh` builds and installs the binary and desktop entry under your user account.

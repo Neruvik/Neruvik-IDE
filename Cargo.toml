@@ -77,6 +77,10 @@ lto = "thin"
 codegen-units = 1
 strip = true
 
+# Keep source locations in backtraces with less debug data to generate and link.
+[profile.dev]
+debug = "line-tables-only"
+
 # egui and syntect crawl at opt-level 0; optimize dependencies in dev builds.
 [profile.dev.package."*"]
 opt-level = 2
