@@ -284,6 +284,9 @@ trace.node.too_deep:
 trace.error.server_down:
   en: "The language server is not running. Open the trace again."
   pl: "Serwer językowy nie działa. Otwórz ślad ponownie."
+trace.error.server_stopped:
+  en: "The language server stopped. Open the trace again."
+  pl: "Serwer językowy przestał działać. Otwórz ślad ponownie."
 map.age.now:
   en: "just now"
   pl: "przed chwilą"

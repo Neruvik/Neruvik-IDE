@@ -79,6 +79,8 @@ use theme::pal;
 use workspace::{Job, JobEvent, JobResult, Plugin, RunConfig, Session, Settings};
 
 const MAX_FILE: u64 = 512 * 1024;
+/// How many times quiet requests start a server again after it stopped on its own.
+const MAX_RESTARTS: u32 = 3;
 
 #[derive(Default)]
 struct Tree {
@@ -341,10 +343,21 @@ enum Operation {
 
 struct Request {
     id: u64,
+    /// The key of the server that was asked, as in `App::clients`.
+    server: String,
     operation: Operation,
     path: PathBuf,
     changes: u64,
     cursor: usize,
+}
+
+/// A request held until its server answers initialize.
+struct Waiting {
+    /// The key of the server, as in `App::clients`.
+    server: String,
+    operation: Operation,
+    /// Asked without the user, so it does not reset the server's crash count.
+    quiet: bool,
 }
 
 /// Closing the window while tabs have unsaved changes.
@@ -485,11 +498,17 @@ struct App {
     status: String,
     clients: HashMap<String, Client>,
     failed_servers: HashSet<String>,
+    /// How many times each server stopped on its own since the project opened; quiet
+    /// requests restart it up to [`MAX_RESTARTS`] times.
+    server_crashes: HashMap<String, u32>,
     requests: Vec<Request>,
-    queued: Option<Operation>,
+    /// A request waiting for its server to finish starting.
+    queued: Option<Waiting>,
     next_id: u64,
     usages: Vec<Location>,
     diagnostics: HashMap<url::Url, Vec<Value>>,
+    /// The server that published each file's diagnostics, which owns them.
+    diagnostics_from: HashMap<url::Url, String>,
     hover: Option<String>,
     jump: Option<usize>,
     jump_end: Option<usize>,
@@ -604,11 +623,13 @@ impl App {
             status: String::new(),
             clients: HashMap::new(),
             failed_servers: HashSet::new(),
+            server_crashes: HashMap::new(),
             requests: Vec::new(),
             queued: None,
             next_id: 1,
             usages: Vec::new(),
             diagnostics: HashMap::new(),
+            diagnostics_from: HashMap::new(),
             hover: None,
             jump: None,
             jump_end: None,
@@ -654,10 +675,12 @@ impl App {
         self.active = None;
         self.clients.clear();
         self.failed_servers.clear();
+        self.server_crashes.clear();
         self.custom_lsp = false;
         self.requests.clear();
         self.queued = None;
         self.diagnostics.clear();
+        self.diagnostics_from.clear();
         self.usages.clear();
         self.completion.items.clear();
         self.execution = Execution::default();
@@ -1177,18 +1200,27 @@ impl App {
                         dead.push(key.clone());
                         break;
                     }
-                    Err(TryRecvError::Empty) => break,
+                    Err(TryRecvError::Empty) => {
+                        // A helper process can keep the output open after a crash.
+                        if client.exited() {
+                            dead.push(key.clone());
+                        } else if client.exiting() {
+                            ctx.request_repaint_after(language::EXIT_GRACE);
+                        }
+                        break;
+                    }
                 }
             }
         }
         let mut retry = None;
+        let mut unusable = Vec::new();
         for (key, message) in messages {
             if let Some(method) = message["method"].as_str() {
                 self.server_message(&key, method, &message);
             } else if message["id"].as_u64() == Some(0) {
                 match self.server_initialized(&key, &message) {
                     Ok(queued) => retry = queued.or(retry),
-                    Err(()) => dead.push(key),
+                    Err(()) => unusable.push(key),
                 }
             } else if let Some(id) = message["id"].as_u64() {
                 if let Some(pending) = self.trace.pending.remove(&id) {
@@ -1201,23 +1233,93 @@ impl App {
                 }
             }
         }
+        for key in unusable {
+            self.forget_server(&key);
+            self.failed_servers.insert(key);
+        }
         for key in dead {
-            self.clients.remove(&key);
-            self.failed_servers.insert(key.clone());
-            self.status = t!("app.status.server_exited", key = key).into_owned();
+            if self.forget_server(&key).is_some() {
+                self.server_stopped(&key);
+            }
         }
-        if let Some(operation) = retry {
-            self.request(operation, ctx, false);
+        // A server that answered and then stopped in the same frame is gone: asking it
+        // again would start it outside the restart limit.
+        if let Some(waiting) = retry.filter(|waiting| self.clients.contains_key(&waiting.server)) {
+            self.request(waiting.operation, ctx, waiting.quiet);
         }
+    }
+
+    /// Drop a server and everything waiting for it: its requests, its call hierarchy
+    /// lookups, a request queued until it starts, and its diagnostics.
+    fn forget_server(&mut self, key: &str) -> Option<Client> {
+        let client = self.clients.remove(key)?;
+        self.requests.retain(|request| request.server != key);
+        if self.trace.server == key && !self.trace.pending.is_empty() {
+            self.trace.pending.clear();
+            self.trace.error = Some(t!("trace.error.server_stopped").into_owned());
+        }
+        if self
+            .queued
+            .as_ref()
+            .is_some_and(|waiting| waiting.server == key)
+        {
+            self.queued = None;
+        }
+        self.diagnostics_from.retain(|uri, server| {
+            let owned = server == key;
+            if owned {
+                self.diagnostics.remove(uri);
+            }
+            !owned
+        });
+        Some(client)
+    }
+
+    /// A server that stopped on its own: quiet requests start it again a few times, then
+    /// only an explicit one does.
+    fn server_stopped(&mut self, key: &str) {
+        let crashes = *self
+            .server_crashes
+            .entry(key.to_owned())
+            .and_modify(|count| *count += 1)
+            .or_insert(1);
+        let log = self
+            .workspace
+            .as_ref()
+            .map_or_else(String::new, |workspace| {
+                let path = language::log_path(workspace.root(), key);
+                let path = path.strip_prefix(workspace.root()).unwrap_or(&path);
+                t!("app.status.server_log", path = path.display()).into_owned()
+            });
+        self.status = if crashes > MAX_RESTARTS {
+            self.failed_servers.insert(key.to_owned());
+            t!(
+                "app.status.server_gave_up",
+                key = key,
+                max = MAX_RESTARTS,
+                log = log
+            )
+            .into_owned()
+        } else {
+            t!(
+                "app.status.server_crashed",
+                key = key,
+                count = crashes,
+                max = MAX_RESTARTS,
+                log = log
+            )
+            .into_owned()
+        };
     }
 
     /// A notification or request from a server: diagnostics are kept, requests answered.
     fn server_message(&mut self, key: &str, method: &str, message: &Value) {
         if method == "textDocument/publishDiagnostics" {
             if let (Ok(uri), Some(diagnostics)) = (
-                serde_json::from_value(message["params"]["uri"].clone()),
+                serde_json::from_value::<url::Url>(message["params"]["uri"].clone()),
                 message["params"]["diagnostics"].as_array(),
             ) {
+                self.diagnostics_from.insert(uri.clone(), key.to_owned());
                 self.diagnostics.insert(uri, diagnostics.clone());
             }
         } else if let Some(id) = message.get("id") {
@@ -1247,13 +1349,12 @@ impl App {
 
     /// The reply to initialize: the server is ready, and a request queued until then can
     /// go. An error means the server is unusable.
-    fn server_initialized(&mut self, key: &str, message: &Value) -> Result<Option<Operation>, ()> {
+    fn server_initialized(&mut self, key: &str, message: &Value) -> Result<Option<Waiting>, ()> {
         let Some(client) = self.clients.get_mut(key) else {
             return Ok(None);
         };
         if message.get("error").is_some() {
             self.status = format!("{key}: {}", message["error"]["message"]);
-            self.queued = None;
             return Err(());
         }
         client.capabilities = message["result"]["capabilities"].clone();
@@ -1265,11 +1366,18 @@ impl App {
         client.ready = client
             .send(json!({"method":"initialized","params":{}}))
             .is_ok();
-        Ok(if client.ready {
-            self.queued.take()
-        } else {
-            None
-        })
+        Ok(
+            if client.ready
+                && self
+                    .queued
+                    .as_ref()
+                    .is_some_and(|waiting| waiting.server == key)
+            {
+                self.queued.take()
+            } else {
+                None
+            },
+        )
     }
 
     /// Feed the agent's output to its turn and finish the turn when the CLI exits.
@@ -1341,9 +1449,12 @@ impl App {
                 .flatten()
                 .cloned()
                 .unwrap_or_else(|| default.iter().map(|arg| (*arg).into()).collect());
-            match Client::start(workspace.root(), &command, ctx.clone()) {
+            match Client::start(workspace.root(), &key, &command, ctx.clone()) {
                 Ok(client) => {
                     self.failed_servers.remove(&key);
+                    if !quiet {
+                        self.server_crashes.remove(&key);
+                    }
                     self.clients.insert(key.clone(), client);
                 }
                 Err(error) => {
@@ -1357,7 +1468,11 @@ impl App {
             return;
         };
         if !client.ready {
-            self.queued = Some(operation);
+            self.queued = Some(Waiting {
+                server: key.clone(),
+                operation,
+                quiet,
+            });
             if !quiet {
                 self.status = format!("Uruchamianie {key}…");
             }
@@ -1405,13 +1520,11 @@ impl App {
         })();
         match result {
             Ok(()) => {
-                if operation == Operation::CallHierarchy {
-                    self.trace.server.clone_from(&key);
-                }
                 self.requests
                     .retain(|request| request.operation != operation);
                 self.requests.push(Request {
                     id,
+                    server: key.clone(),
                     operation,
                     path: tab.relative.clone(),
                     changes: tab.changes,
@@ -1470,8 +1583,8 @@ impl App {
                 }
             }
             Operation::CallHierarchy => {
-                let server = self.trace.server.clone();
-                self.trace.start(server, result);
+                // Until now the trace shown, and its lookups, belonged to its own server.
+                self.trace.start(request.server.clone(), result);
                 self.show_tool(tools::Tool::Trace);
             }
             Operation::Rename => self.apply_rename(result),
@@ -1643,6 +1756,7 @@ impl eframe::App for App {
         if self.window_changed.is_some() {
             self.save_preferences();
         }
+        language::stop_all(self.clients.drain().map(|(_, client)| client));
     }
 
     fn update(&mut self, ctx: &Context, _: &mut eframe::Frame) {
@@ -1845,6 +1959,217 @@ mod tests {
         assert_eq!(fs::read_to_string(root.join("mixed.txt"))?, "a\r\nb\nc\n");
         Ok(())
     }
+    #[cfg(unix)]
+    #[test]
+    fn a_crashed_server_drops_its_requests_and_restarts_a_few_times() -> io::Result<()> {
+        use std::os::unix::fs::PermissionsExt;
+        let _serial = language::one_at_a_time();
+        let temp = tempfile::tempdir()?;
+        let root = temp.path().join("project");
+        fs::create_dir_all(&root)?;
+        fs::write(root.join("main.rs"), "fn main() {}\n")?;
+        // Its helper keeps the output open, so only the process ending tells.
+        let server = temp.path().join("crashing.sh");
+        let helpers = temp.path().join("helpers");
+        fs::write(
+            &server,
+            format!(
+                "#!/bin/sh\nsleep 1000 &\necho $! >> '{}'\nexit 1\n",
+                helpers.display()
+            ),
+        )?;
+        fs::set_permissions(&server, fs::Permissions::from_mode(0o755))?;
+        let ctx = Context::default();
+        let mut editor = App::new(&ctx, None);
+        editor.recent_path = None;
+        editor.open_project(&root, &ctx);
+        editor.custom_lsp = true;
+        if let Some(workspace) = &mut editor.workspace {
+            workspace.settings.language_servers.insert(
+                "rust".into(),
+                vec!["/bin/sh".into(), server.display().to_string()],
+            );
+        }
+        editor.open_tab(Path::new("main.rs"));
+        let root = dunce::canonicalize(&root)?;
+        let main = url::Url::from_file_path(root.join("main.rs")).expect("file url");
+        let notes = url::Url::from_file_path(root.join("notes.txt")).expect("file url");
+        let manifest = url::Url::from_file_path(root.join("Cargo.toml")).expect("file url");
+        let crash = |editor: &mut App| {
+            let deadline = std::time::Instant::now() + Duration::from_secs(3);
+            while editor.clients.contains_key("rust") && std::time::Instant::now() < deadline {
+                editor.poll_language_servers(&ctx);
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            assert!(
+                !editor.clients.contains_key("rust"),
+                "the server did not stop"
+            );
+        };
+
+        editor.request(Operation::Hover, &ctx, false);
+        assert!(editor.clients.contains_key("rust"));
+        assert!(editor.queued.is_some());
+        // Diagnostics belong to the server that published them, whatever the file.
+        let publish = |editor: &mut App, server: &str, uri: &url::Url| {
+            editor.server_message(
+                server,
+                "textDocument/publishDiagnostics",
+                &json!({"params": {"uri": uri, "diagnostics": [{"message": server}]}}),
+            );
+        };
+        publish(&mut editor, "rust", &main);
+        publish(&mut editor, "rust", &manifest);
+        publish(&mut editor, "go", &notes);
+        for (id, server) in [(90, "rust"), (91, "go")] {
+            editor.requests.push(Request {
+                id,
+                server: server.into(),
+                operation: Operation::Definition,
+                path: PathBuf::from("main.rs"),
+                changes: 0,
+                cursor: 0,
+            });
+        }
+        crash(&mut editor);
+        assert!(editor.queued.is_none());
+        assert_eq!(
+            editor.requests.iter().map(|r| r.id).collect::<Vec<_>>(),
+            [91]
+        );
+        assert!(!editor.diagnostics.contains_key(&main));
+        assert!(!editor.diagnostics.contains_key(&manifest));
+        assert!(editor.diagnostics.contains_key(&notes));
+        assert!(editor.status.contains("(1 of 3)"), "{}", editor.status);
+        assert!(
+            editor.status.contains(".neruvik/logs/lsp-rust.log"),
+            "{}",
+            editor.status
+        );
+
+        for _ in 0..MAX_RESTARTS {
+            editor.request(Operation::Hover, &ctx, true);
+            assert!(
+                editor.clients.contains_key("rust"),
+                "a quiet request restarts it"
+            );
+            crash(&mut editor);
+        }
+        assert!(editor.failed_servers.contains("rust"));
+        assert!(
+            editor.status.contains("will not come back"),
+            "{}",
+            editor.status
+        );
+        editor.request(Operation::Hover, &ctx, true);
+        assert!(!editor.clients.contains_key("rust"));
+
+        editor.request(Operation::Hover, &ctx, false);
+        assert!(
+            editor.clients.contains_key("rust"),
+            "an explicit request still starts it"
+        );
+        assert!(!editor.server_crashes.contains_key("rust"));
+        crash(&mut editor);
+
+        language::stop_all(std::iter::empty());
+        let pids = fs::read_to_string(&helpers)?;
+        assert_eq!(pids.lines().count(), 5);
+        for pid in pids.lines() {
+            let pid: libc::pid_t = pid.trim().parse().expect("a pid");
+            // SAFETY: signal 0 only checks that the process exists.
+            let alive = || unsafe { libc::kill(pid, 0) } == 0;
+            let deadline = std::time::Instant::now() + Duration::from_secs(3);
+            while alive() && std::time::Instant::now() < deadline {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            assert!(!alive(), "helper {pid} outlived its server");
+        }
+        Ok(())
+    }
+
+    /// A call hierarchy shown, and its lookups, stay with their server until the trace
+    /// that replaces them arrives from another.
+    #[test]
+    fn a_new_trace_belongs_to_the_server_that_sent_it() -> io::Result<()> {
+        let temp = tempfile::tempdir()?;
+        fs::write(temp.path().join("main.go"), "package main\n")?;
+        let ctx = Context::default();
+        let mut editor = App::new(&ctx, None);
+        editor.recent_path = None;
+        editor.open_project(temp.path(), &ctx);
+        editor.open_tab(Path::new("main.go"));
+        editor.trace.server = "rust".into();
+        let request = Request {
+            id: 7,
+            server: "go".into(),
+            operation: Operation::CallHierarchy,
+            path: PathBuf::from("main.go"),
+            changes: 0,
+            cursor: 0,
+        };
+        editor.response(&request, &json!({"id": 7, "result": [{"name": "main"}]}));
+        assert_eq!(editor.trace.server, "go");
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_server_that_answers_and_stops_in_one_frame_is_not_asked_again() -> io::Result<()> {
+        use std::os::unix::fs::PermissionsExt;
+        let _serial = language::one_at_a_time();
+        let temp = tempfile::tempdir()?;
+        let root = temp.path().join("project");
+        fs::create_dir_all(&root)?;
+        fs::write(root.join("main.rs"), "fn main() {}\n")?;
+        let server = temp.path().join("answers-and-stops.sh");
+        let reply = r#"{"jsonrpc":"2.0","id":0,"result":{"capabilities":{}}}"#;
+        fs::write(
+            &server,
+            format!(
+                "#!/bin/sh\nprintf 'Content-Length: {}\\r\\n\\r\\n%s' '{reply}'\nexit 1\n",
+                reply.len()
+            ),
+        )?;
+        fs::set_permissions(&server, fs::Permissions::from_mode(0o755))?;
+        let ctx = Context::default();
+        let mut editor = App::new(&ctx, None);
+        editor.recent_path = None;
+        editor.open_project(&root, &ctx);
+        editor.custom_lsp = true;
+        if let Some(workspace) = &mut editor.workspace {
+            workspace.settings.language_servers.insert(
+                "rust".into(),
+                vec!["/bin/sh".into(), server.display().to_string()],
+            );
+        }
+        editor.open_tab(Path::new("main.rs"));
+
+        editor.request(Operation::Hover, &ctx, false);
+        assert!(editor.queued.is_some());
+        // Hand the poll the reply and the end of the output together, as one frame
+        // would see them.
+        let client = editor.clients.get_mut("rust").expect("the started server");
+        let (sender, messages) = std::sync::mpsc::channel();
+        let output = std::mem::replace(&mut client.messages, messages);
+        let reply = output
+            .recv_timeout(Duration::from_secs(3))
+            .expect("the reply to initialize");
+        assert_eq!(reply["id"], 0);
+        sender.send(reply).expect("an open channel");
+        drop(sender);
+        editor.poll_language_servers(&ctx);
+
+        assert!(
+            !editor.clients.contains_key("rust"),
+            "the stopped server was started again"
+        );
+        assert_eq!(editor.server_crashes.get("rust"), Some(&1));
+        assert!(editor.queued.is_none());
+        language::stop_all(std::iter::empty());
+        Ok(())
+    }
+
     #[test]
     fn restoring_tabs_reports_every_missing_file() -> io::Result<()> {
         let temp = tempfile::tempdir()?;
