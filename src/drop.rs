@@ -206,6 +206,12 @@ impl App {
                 // An absolute path keeps a file outside the project out of it.
                 self.open_tab(&dunce::canonicalize(path).unwrap_or_else(|_| path.into()));
             }
+        } else if self
+            .single
+            .as_ref()
+            .is_some_and(crate::single::File::saving)
+        {
+            self.status = t!("app.status.saving").into_owned();
         } else if path.is_dir() {
             if self.single.as_ref().is_some_and(crate::single::File::dirty) {
                 self.status = t!("drop.status.save_before_project").into_owned();

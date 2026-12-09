@@ -412,13 +412,7 @@ impl App {
             .collect();
         for tab in &mut self.tabs {
             if paths.contains(&tab.relative) {
-                if let Ok((text, crlf)) = read_text(&root.join(&tab.relative)) {
-                    tab.text.clone_from(&text);
-                    tab.saved = text;
-                    tab.crlf = crlf;
-                    tab.changes += 1;
-                    tab.highlight = None;
-                }
+                let _ = tab.reload(&root.join(&tab.relative));
             }
         }
         self.proposal = None;

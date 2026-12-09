@@ -182,7 +182,6 @@ impl App {
         index: usize,
         mut request: Option<Operation>,
     ) {
-        let line_edit = std::mem::take(&mut self.line_edited);
         let id = editor_id(
             self.workspace.as_ref().map(Workspace::root),
             &self.tabs[index].relative,
@@ -192,7 +191,7 @@ impl App {
             ctx.memory_mut(|mem| mem.request_focus(id));
         }
         let carets = self.caret_input(ctx, id, index, jumped);
-        let indented = carets.changed || self.indent_on_tab(ctx, id, index) || line_edit;
+        let indented = carets.changed || self.indent_on_tab(ctx, id, index);
         let show_map = self.preferences.minimap && ui.available_width() > 425.0;
         let minimap = show_map.then(|| {
             let rect = ui.available_rect_before_wrap();
@@ -270,14 +269,10 @@ impl App {
         if edit.changed {
             tab.changes += 1;
         }
-        if edit.changed || previous_cursor != tab.cursor || request.is_some() {
-            self.reset_suggestions();
-        }
         if edit.changed {
-            self.completion.last_edit = Instant::now();
-            // Completion would only reach the primary caret.
-            self.completion.auto = !self.carets.is_multi();
-            ctx.request_repaint_after(Duration::from_millis(300));
+            self.editor_changed(ctx);
+        } else if previous_cursor != tab.cursor || request.is_some() {
+            self.reset_suggestions();
         }
         if let Some(operation) = request {
             self.request(operation, ctx, false);
@@ -302,13 +297,26 @@ impl App {
     /// Selects the place jumped to; true when there was a jump.
     fn take_jump(&mut self, ctx: &Context, id: egui::Id, index: usize) -> bool {
         let jump_end = self.jump_end.take();
-        let Some(jump) = self.jump.take() else {
+        let tab = &mut self.tabs[index];
+        let formatted_cursor = tab.formatted_cursor.take();
+        let (start, end) = if let Some(start) = self.jump.take() {
+            (start, jump_end.filter(|end| *end > start).unwrap_or(start))
+        } else if let Some(cursor) = formatted_cursor {
+            (cursor, cursor)
+        } else {
             return false;
         };
-        let end = jump_end.filter(|end| *end > jump).unwrap_or(jump);
-        select_range(ctx, id, jump, end);
-        self.tabs[index].cursor = end;
+        select_range(ctx, id, start, end);
+        tab.cursor = end;
         true
+    }
+
+    pub(super) fn editor_changed(&mut self, ctx: &Context) {
+        self.reset_suggestions();
+        self.completion.last_edit = Instant::now();
+        // Completion would only reach the primary caret.
+        self.completion.auto = !self.carets.is_multi();
+        ctx.request_repaint_after(Duration::from_millis(300));
     }
 
     /// Hands the frame's input to the carets before the text edit sees it: editing and
@@ -1365,6 +1373,42 @@ mod completion_tests {
     use super::*;
     use serde_json::json;
     use std::{fs, io};
+
+    #[test]
+    fn formatting_cursor_stays_with_its_tab_on_a_switch() -> io::Result<()> {
+        let project = tempfile::tempdir()?;
+        let root = dunce::canonicalize(project.path())?;
+        let first = Path::new("first.txt");
+        let second = Path::new("second.txt");
+        fs::write(root.join(first), "first document")?;
+        fs::write(root.join(second), "second document")?;
+        let ctx = Context::default();
+        let mut app = App::new(&ctx, None);
+        app.recent_path = None;
+        app.open_project(&root, &ctx);
+        app.open_tab(first);
+        app.open_tab(second);
+        app.select(0);
+        app.tabs[0].cursor = 8;
+        app.tabs[1].cursor = 2;
+
+        app.apply_formatted_text(0, "first document\n".into());
+        app.select(1);
+        assert!(!app.take_jump(&ctx, editor_id(Some(&root), second), 1));
+        assert_eq!(app.tabs[1].cursor, 2);
+
+        app.select(0);
+        let id = editor_id(Some(&root), first);
+        assert!(app.take_jump(&ctx, id, 0));
+        assert_eq!(app.tabs[0].cursor, 8);
+        let state = crate::text_edit::TextEditState::load(&ctx, id).expect("editor cursor");
+        assert_eq!(
+            state.cursor.char_range(),
+            Some(egui::text::CCursorRange::one(egui::text::CCursor::new(8)))
+        );
+        assert!(!app.take_jump(&ctx, id, 0));
+        Ok(())
+    }
 
     #[test]
     fn keyboard_can_choose_a_completion_beyond_the_visible_rows() -> io::Result<()> {

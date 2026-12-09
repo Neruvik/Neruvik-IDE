@@ -451,6 +451,7 @@ impl App {
             return false;
         };
         tab.text = edit.text;
+        tab.changes += 1;
         tab.cursor = edit.head;
         state.cursor.set_char_range(Some(CCursorRange::two(
             CCursor::new(edit.anchor),
@@ -615,6 +616,21 @@ impl App {
     /// Fails, changing nothing, when the edit creates, moves or deletes files, reaches
     /// outside the project, does not fit a file, or is empty.
     pub(super) fn apply_workspace_edit(&mut self, result: &Value) -> Result<Applied, String> {
+        self.apply_workspace_edit_from(result, EditOrigin::User)
+    }
+
+    pub(super) fn apply_server_workspace_edit(
+        &mut self,
+        result: &Value,
+    ) -> Result<Applied, String> {
+        self.apply_workspace_edit_from(result, EditOrigin::Server)
+    }
+
+    fn apply_workspace_edit_from(
+        &mut self,
+        result: &Value,
+        origin: EditOrigin,
+    ) -> Result<Applied, String> {
         let root = self
             .workspace
             .as_ref()
@@ -661,7 +677,7 @@ impl App {
             let open = self
                 .tabs
                 .iter()
-                .position(|tab| tab.relative == relative && tab.dirty());
+                .position(|tab| tab.relative == relative && (tab.dirty() || tab.saving()));
             let (text, crlf) = match open {
                 Some(index) => (self.tabs[index].text.clone(), false),
                 None => read_text(&root.join(&relative))
@@ -678,9 +694,12 @@ impl App {
         for (relative, open, text, crlf, edits) in planned {
             if let Some(index) = open {
                 let tab = &mut self.tabs[index];
-                tab.text = text;
-                tab.changes += 1;
-                tab.highlight = None;
+                if text != tab.text {
+                    tab.text = text;
+                    tab.changes += 1;
+                    tab.highlight = None;
+                    tab.server_edit_requires_save |= origin == EditOrigin::Server;
+                }
             } else {
                 let disk = with_line_endings(&text, crlf);
                 if let Err(error) = workspace::write_atomic(&root.join(&relative), disk.as_bytes())
@@ -691,11 +710,7 @@ impl App {
                     continue;
                 }
                 if let Some(tab) = self.tabs.iter_mut().find(|tab| tab.relative == relative) {
-                    tab.text.clone_from(&text);
-                    tab.saved = text;
-                    tab.crlf = crlf;
-                    tab.changes += 1;
-                    tab.highlight = None;
+                    tab.set_disk_text(text, crlf, disk);
                 }
             }
             applied.edits += edits;
@@ -708,6 +723,12 @@ impl App {
         self.git.wanted = true;
         Ok(applied)
     }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum EditOrigin {
+    User,
+    Server,
 }
 
 /// What a `WorkspaceEdit` changed.

@@ -2,10 +2,18 @@
 //! `.neruvik` and no project features.
 
 use super::{
-    pal, split_line_endings, ui::editor, with_line_endings, workspace, App, Closing, Context,
-    FontId, Frame, Key, Path, PathBuf, RichText, Stroke, MAX_FILE,
+    pal,
+    preferences::AutoSave,
+    save::{SaveSnapshot, SaveTrigger},
+    split_line_endings,
+    ui::editor,
+    with_line_endings, App, Closing, Context, FontId, Frame, Key, Path, PathBuf, RichText, Stroke,
+    MAX_FILE,
 };
-use std::{fs, io};
+use std::{
+    fs, io,
+    sync::mpsc::{Receiver, TryRecvError},
+};
 
 /// A file Neruvik was started with, edited on its own.
 pub struct File {
@@ -16,6 +24,15 @@ pub struct File {
     disk: String,
     crlf: bool,
     highlight: Option<editor::Highlight>,
+    changes: u64,
+    auto_save: crate::autosave::State,
+    pending_write: Option<PendingWrite>,
+}
+
+struct PendingWrite {
+    revision: u64,
+    result: Receiver<io::Result<SaveSnapshot>>,
+    follow_up: Option<(SaveTrigger, u64)>,
 }
 
 impl File {
@@ -42,6 +59,9 @@ impl File {
             text,
             crlf,
             highlight: None,
+            changes: 0,
+            auto_save: crate::autosave::State::default(),
+            pending_write: None,
         })
     }
 
@@ -49,8 +69,19 @@ impl File {
         self.text != self.saved
     }
 
-    fn on_disk(&self, text: &str) -> String {
-        with_line_endings(text, self.crlf)
+    pub(super) fn saving(&self) -> bool {
+        self.pending_write.is_some()
+    }
+
+    fn snapshot(&self) -> SaveSnapshot {
+        SaveSnapshot {
+            disk: with_line_endings(&self.text, self.crlf),
+            text: self.text.clone(),
+            previous_disk: self.disk.clone(),
+            formatted: false,
+            warning: None,
+            conflict: t!("single.error.changed_on_disk").into_owned(),
+        }
     }
 
     /// Write the text back, refusing when the file changed on disk since it was read.
@@ -59,13 +90,9 @@ impl File {
     ///
     /// Fails when the file changed on disk or cannot be written.
     pub fn save(&mut self) -> io::Result<()> {
-        if fs::read_to_string(&self.path)? != self.disk {
-            return Err(io::Error::other(t!("single.error.changed_on_disk")));
-        }
-        let disk = self.on_disk(&self.text);
-        workspace::write_atomic(&self.path, disk.as_bytes())?;
-        self.saved.clone_from(&self.text);
-        self.disk = disk;
+        let written = self.snapshot().write(&self.path)?;
+        self.saved = written.text;
+        self.disk = written.disk;
         Ok(())
     }
 }
@@ -80,6 +107,10 @@ enum Click {
 impl App {
     /// Open a file on its own, without treating its folder as a project.
     pub(super) fn open_single(&mut self, path: &Path) {
+        if self.single.as_ref().is_some_and(File::saving) {
+            self.status = t!("app.status.saving").into_owned();
+            return;
+        }
         match File::open(path) {
             Ok(file) => {
                 self.single = Some(file);
@@ -117,7 +148,7 @@ impl App {
             )
             .show(ctx, |ui| self.single_editor(ui));
         match click.or(save_key.then_some(Click::Save)) {
-            Some(Click::Save) => self.save_single(),
+            Some(Click::Save) => self.save_single(ctx, SaveTrigger::Manual),
             Some(Click::Reload) => {
                 if let Some(path) = self.single.as_ref().map(|file| file.path.clone()) {
                     self.open_single(&path);
@@ -127,19 +158,96 @@ impl App {
                 self.single = None;
                 self.status.clear();
             }
-            None => {}
+            None => self.auto_save_single(ctx),
         }
         self.single_closing(ctx);
     }
 
-    fn save_single(&mut self) {
+    fn auto_save_single(&mut self, ctx: &Context) {
+        let Some(file) = self.single.as_mut().filter(|_| self.closing == Closing::No) else {
+            return;
+        };
+        let focused = ctx.input(|input| input.focused)
+            && ctx.memory(|memory| memory.has_focus(egui::Id::new("single-file")));
+        let mode = self.preferences.auto_save;
+        let edited_during_write = file
+            .pending_write
+            .as_ref()
+            .is_some_and(|write| write.revision != file.changes);
+        let dirty = mode != AutoSave::Off && (file.dirty() || edited_during_write);
+        if file.auto_save.due(ctx, mode, file.changes, dirty, focused) {
+            self.save_single(ctx, SaveTrigger::Automatic);
+        }
+    }
+
+    fn save_single(&mut self, ctx: &Context, trigger: SaveTrigger) {
         let Some(file) = &mut self.single else {
             return;
         };
-        self.status = match file.save() {
+        file.auto_save
+            .attempted(self.preferences.auto_save, file.changes);
+        if let Some(write) = &mut file.pending_write {
+            if trigger == SaveTrigger::Manual
+                || !matches!(write.follow_up, Some((SaveTrigger::Manual, _)))
+            {
+                write.follow_up = Some((trigger, file.changes));
+            }
+            return;
+        }
+
+        let result = if trigger == SaveTrigger::Manual {
+            file.save()
+        } else {
+            self.save_writer
+                .queue(file.path.clone(), file.snapshot(), ctx)
+                .map(|result| {
+                    file.pending_write = Some(PendingWrite {
+                        revision: file.changes,
+                        result,
+                        follow_up: None,
+                    });
+                })
+        };
+        self.status = match result {
             Ok(()) => String::new(),
             Err(error) => t!("single.status.save_failed", error = error).into_owned(),
         };
+    }
+
+    pub(super) fn poll_single_save(&mut self, ctx: &Context) {
+        let Some(file) = &mut self.single else {
+            return;
+        };
+        let Some(write) = &file.pending_write else {
+            return;
+        };
+        let result = match write.result.try_recv() {
+            Ok(result) => result,
+            Err(TryRecvError::Empty) => return,
+            Err(error @ TryRecvError::Disconnected) => Err(io::Error::other(error)),
+        };
+        let follow_up = write.follow_up;
+        file.pending_write = None;
+        self.status = match result {
+            Ok(written) => {
+                file.saved = written.text;
+                file.disk = written.disk;
+                String::new()
+            }
+            Err(error) => t!("single.status.save_failed", error = error).into_owned(),
+        };
+        match follow_up {
+            Some((SaveTrigger::Manual, _)) => self.save_single(ctx, SaveTrigger::Manual),
+            Some((SaveTrigger::Automatic, revision))
+                if revision == file.changes
+                    && self.closing == Closing::No
+                    && self.preferences.auto_save != AutoSave::Off
+                    && file.dirty() =>
+            {
+                self.save_single(ctx, SaveTrigger::Automatic);
+            }
+            _ => {}
+        }
     }
 
     /// The path, whether it has changes, the last error, and the buttons.
@@ -156,14 +264,17 @@ impl App {
             );
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if ui
-                    .add_enabled(!file.dirty(), egui::Button::new(t!("common.close")))
+                    .add_enabled(
+                        !file.dirty() && !file.saving(),
+                        egui::Button::new(t!("common.close")),
+                    )
                     .on_disabled_hover_text(t!("single.close.tooltip"))
                     .clicked()
                 {
                     click = Some(Click::Close);
                 }
                 if ui
-                    .button(t!("single.reload"))
+                    .add_enabled(!file.saving(), egui::Button::new(t!("single.reload")))
                     .on_hover_text(t!("single.reload.tooltip"))
                     .clicked()
                 {
@@ -207,14 +318,19 @@ impl App {
                 .galley(ui, text, &source)
         };
         egui::ScrollArea::both().auto_shrink(false).show(ui, |ui| {
-            egui::TextEdit::multiline(&mut file.text)
+            if egui::TextEdit::multiline(&mut file.text)
                 .id(egui::Id::new("single-file"))
                 .code_editor()
                 .frame(false)
                 .desired_width(f32::INFINITY)
                 .font(font.clone())
                 .layouter(&mut layout)
-                .show(ui);
+                .show(ui)
+                .response
+                .changed()
+            {
+                file.changes += 1;
+            }
         });
     }
 
@@ -246,6 +362,41 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn background_save_keeps_newer_standalone_edits_dirty() -> io::Result<()> {
+        let temp = tempfile::tempdir()?;
+        let path = temp.path().join("notes.txt");
+        fs::write(&path, "original")?;
+        let ctx = Context::default();
+        let mut app = App::new(&ctx, None);
+        app.open_single(&path);
+        let file = app.single.as_mut().expect("standalone file");
+        file.text = "autosaved".into();
+        file.changes += 1;
+        app.save_single(&ctx, SaveTrigger::Automatic);
+
+        let file = app.single.as_mut().expect("standalone file");
+        let write = file.pending_write.as_mut().expect("autosave queued");
+        let written = write
+            .result
+            .recv_timeout(std::time::Duration::from_secs(5))
+            .map_err(io::Error::other)??;
+        let (sender, receiver) = std::sync::mpsc::channel();
+        sender.send(Ok(written)).expect("result receiver is open");
+        write.result = receiver;
+        file.text = "newer edit".into();
+        file.changes += 1;
+        app.poll_single_save(&ctx);
+
+        let file = app.single.as_ref().expect("standalone file");
+        assert_eq!(fs::read_to_string(&path)?, "autosaved");
+        assert_eq!(file.text, "newer edit");
+        assert!(file.dirty());
+        app.save_single(&ctx, SaveTrigger::Manual);
+        assert_eq!(fs::read_to_string(path)?, "newer edit");
+        Ok(())
+    }
 
     #[test]
     fn a_single_file_keeps_line_endings_and_creates_no_neruvik_folder() -> io::Result<()> {

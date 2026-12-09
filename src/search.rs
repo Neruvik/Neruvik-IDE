@@ -1,7 +1,7 @@
 use super::{
-    chrome, file_badge, fs, language, mpsc, name, pal, read_text, workspace, App, Context,
-    Duration, FontId, Frame, HashMap, Instant, Key, LayoutJob, Path, PathBuf, Receiver, RichText,
-    Stroke, TextFormat, TryRecvError, Ui, MAX_FILE,
+    chrome, file_badge, fs, language, mpsc, name, pal, workspace, App, Context, Duration, FontId,
+    Frame, HashMap, Instant, Key, LayoutJob, Path, PathBuf, Receiver, RichText, Stroke, TextFormat,
+    TryRecvError, Ui, MAX_FILE,
 };
 use regex::{Regex, RegexBuilder};
 use std::sync::{
@@ -477,13 +477,7 @@ impl App {
             total += count;
             files += 1;
             if let Some(tab) = self.tabs.iter_mut().find(|tab| &tab.relative == path) {
-                if let Ok((text, crlf)) = read_text(&full) {
-                    tab.text.clone_from(&text);
-                    tab.saved = text;
-                    tab.crlf = crlf;
-                    tab.changes += 1;
-                    tab.highlight = None;
-                }
+                let _ = tab.reload(&full);
             }
         }
         self.status = if failed.is_empty() {

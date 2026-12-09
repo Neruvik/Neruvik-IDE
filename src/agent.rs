@@ -1,7 +1,7 @@
 use super::{
-    byte_at, chrome, fixes, git, guard, hunks, language, map, name, pal, proposal, read_text, runs,
-    specs, tools, trust, ui, usage, workspace, AgentTurn, App, Context, Dock, Frame, Location,
-    Path, PathBuf, Range, RichText, RunConfig, Stream, Stroke, Ui, Value,
+    byte_at, chrome, fixes, git, guard, hunks, language, map, name, pal, proposal, runs, specs,
+    tools, trust, ui, usage, workspace, AgentTurn, App, Context, Dock, Frame, Location, Path,
+    PathBuf, Range, RichText, RunConfig, Stream, Stroke, Ui, Value,
 };
 use serde::{de::DeserializeOwned, Deserialize};
 use serde_json::json;
@@ -1020,13 +1020,7 @@ impl App {
             if tab.dirty() || !changes.iter().any(|change| change.path == tab.relative) {
                 continue;
             }
-            if let Ok((text, crlf)) = read_text(&root.join(&tab.relative)) {
-                tab.text.clone_from(&text);
-                tab.saved = text;
-                tab.crlf = crlf;
-                tab.changes += 1;
-                tab.highlight = None;
-            }
+            let _ = tab.reload(&root.join(&tab.relative));
         }
     }
 

@@ -84,16 +84,27 @@ pub fn write_json(path: &Path, data: &impl Serialize) -> io::Result<()> {
 }
 
 pub fn write_atomic(path: &Path, data: &[u8]) -> io::Result<()> {
+    write_atomic_checked(path, data, || Ok(()))
+}
+
+/// Check the destination after preparing the replacement, just before publishing it.
+pub fn write_atomic_checked(
+    path: &Path,
+    data: &[u8],
+    check: impl FnOnce() -> io::Result<()>,
+) -> io::Result<()> {
     let parent = path
         .parent()
         .ok_or_else(|| io::Error::other(t!("workspace.no_parent").into_owned()))?;
     let mut temporary = tempfile::NamedTempFile::new_in(parent)?;
+    temporary.write_all(data)?;
+    check()?;
+    // Keep the temporary file private and inherit the destination's latest permissions.
     if let Ok(metadata) = path.metadata() {
         temporary
             .as_file()
             .set_permissions(metadata.permissions())?;
     }
-    temporary.write_all(data)?;
     temporary.persist(path).map_err(|e| e.error)?;
     Ok(())
 }
@@ -651,6 +662,25 @@ fn stop_process_tree(child: &mut std::process::Child) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn atomic_replacement_preserves_permissions_changed_during_validation() -> io::Result<()> {
+        use std::os::unix::fs::PermissionsExt;
+
+        let temp = tempfile::tempdir()?;
+        let path = temp.path().join("notes.txt");
+        fs::write(&path, "original")?;
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o644))?;
+
+        write_atomic_checked(&path, b"edited", || {
+            fs::set_permissions(&path, fs::Permissions::from_mode(0o600))
+        })?;
+
+        assert_eq!(fs::read_to_string(&path)?, "edited");
+        assert_eq!(fs::metadata(path)?.permissions().mode() & 0o777, 0o600);
+        Ok(())
+    }
 
     #[test]
     fn settings_from_before_the_rename_move_to_the_new_folder() -> io::Result<()> {

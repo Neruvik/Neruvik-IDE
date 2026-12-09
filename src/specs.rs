@@ -182,7 +182,7 @@ impl App {
             return false;
         };
         if let Some(tab) = self.tabs.iter().find(|tab| tab.relative == spec) {
-            if tab.dirty() {
+            if tab.dirty() || tab.saving() {
                 self.status = t!("specs.save_first", name = name(spec)).into_owned();
                 return false;
             }
@@ -193,10 +193,9 @@ impl App {
         }
         self.specs.cache = None;
         if let Some(tab) = self.tabs.iter_mut().find(|tab| tab.relative == spec) {
-            text.clone_into(&mut tab.text);
-            text.clone_into(&mut tab.saved);
-            tab.changes += 1;
-            tab.highlight = None;
+            let disk = text.to_owned();
+            let (text, crlf) = crate::split_line_endings(disk.clone());
+            tab.set_disk_text(text, crlf, disk);
         }
         true
     }
@@ -546,6 +545,35 @@ mod tests {
     use super::*;
 
     const SPEC: &str = "# Rabaty\n\n## Cel\n\nRabat w koszyku.\n\n## Zadania\n\n- [x] Model rabatu\n- [ ] Suma koszyka\n  - [ ] Wcięte zadanie\n- [?] nie zadanie\n\n## Notatki\n\nkoniec\n";
+
+    #[test]
+    fn marking_an_open_spec_keeps_its_disk_snapshot_current() -> std::io::Result<()> {
+        let temp = tempfile::tempdir()?;
+        let root = dunce::canonicalize(temp.path())?;
+        let file = root.join("spec.md");
+        std::fs::write(&file, "## Tasks\r\n- [ ] test\r\n")?;
+        let ctx = egui::Context::default();
+        let mut app = crate::App::new(&ctx, None);
+        app.recent_path = None;
+        app.open_project(&root, &ctx);
+        app.open_tab(&file);
+        let task = super::TaskRef {
+            spec: "spec.md".into(),
+            line: 1,
+            text: "test".into(),
+        };
+        app.mark_spec_task(&task, true);
+        assert_eq!(app.tabs[0].text, "## Tasks\n- [x] test\n");
+        app.tabs[0].text.push_str("notes\n");
+        app.tabs[0].changes += 1;
+        app.save(&ctx);
+        assert_eq!(
+            std::fs::read_to_string(file)?,
+            "## Tasks\r\n- [x] test\r\nnotes\r\n"
+        );
+        assert!(!app.tabs[0].dirty());
+        Ok(())
+    }
 
     #[test]
     fn checklist_items_are_tasks() {

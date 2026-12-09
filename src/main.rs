@@ -6,6 +6,7 @@ extern crate rust_i18n;
 i18n!("locales", fallback = "en");
 
 mod agent;
+mod autosave;
 mod carets;
 mod chrome;
 mod code_actions;
@@ -21,6 +22,7 @@ mod elastic_workspace;
 mod elasticsearch;
 mod execution;
 mod fixes;
+mod formatting;
 mod git;
 mod gitlab;
 mod guard;
@@ -42,6 +44,7 @@ mod recipes;
 mod review;
 mod runs;
 mod runtime;
+mod save;
 mod search;
 mod shelves;
 mod single;
@@ -212,10 +215,17 @@ struct Document {
     relative: PathBuf,
     text: String,
     saved: String,
+    disk: String,
+    disk_generation: u64,
     changes: u64,
     cursor: usize,
+    formatted_cursor: Option<usize>,
     highlight: Option<ui::editor::Highlight>,
     crlf: bool,
+    auto_save: autosave::State,
+    pending_save: Option<save::PendingSave>,
+    pending_write: Option<save::PendingWrite>,
+    server_edit_requires_save: bool,
 }
 
 impl Document {
@@ -229,20 +239,40 @@ impl Document {
         self.text != self.saved
     }
 
+    fn saving(&self) -> bool {
+        self.pending_write.is_some()
+    }
+
     fn on_disk(&self, text: &str) -> String {
         with_line_endings(text, self.crlf)
     }
 
-    /// Whether `disk` is still the file this tab last read or wrote. As read, it keeps
-    /// a `\r` before a line end, as in files with doubled carriage returns; as written
-    /// by the tab, its line ends are made whole.
-    fn matches_disk(&self, disk: &str) -> bool {
-        let read = if self.crlf {
-            self.saved.replace('\n', "\r\n")
-        } else {
-            self.saved.clone()
-        };
-        disk == read || disk == self.on_disk(&self.saved)
+    /// Update the editor and its disk snapshot after a successful reload or edit.
+    fn set_disk_text(&mut self, text: String, crlf: bool, disk: String) {
+        self.text.clone_from(&text);
+        self.set_disk_baseline(text, crlf, disk);
+        self.server_edit_requires_save = false;
+        self.changes += 1;
+        self.formatted_cursor = None;
+        self.highlight = None;
+    }
+
+    fn set_disk_baseline(&mut self, text: String, crlf: bool, disk: String) {
+        self.saved = text;
+        self.disk = disk;
+        self.disk_generation += 1;
+        self.crlf = crlf;
+    }
+
+    fn reload(&mut self, path: &Path) -> io::Result<()> {
+        if let Some(write) = &mut self.pending_write {
+            write.reload_revision = Some(self.changes);
+            return Ok(());
+        }
+        let disk = fs::read_to_string(path)?;
+        let (text, crlf) = split_line_endings(disk.clone());
+        self.set_disk_text(text, crlf, disk);
+        Ok(())
     }
 }
 
@@ -337,8 +367,6 @@ enum Operation {
     /// Quick fixes and refactorings at the cursor (Ctrl+.).
     CodeActions,
     Format,
-    /// Formatting asked by a save; the save follows the reply.
-    FormatOnSave,
 }
 
 struct Request {
@@ -364,6 +392,8 @@ struct Waiting {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Closing {
     No,
+    /// Complete a close request after in-flight writes finish.
+    AfterSave,
     /// The window asks whether to close without saving.
     Asking,
     /// The user chose to close without saving.
@@ -412,6 +442,7 @@ struct App {
     recipe_library: recipes::Library,
     workspace: Option<Workspace>,
     tabs: Vec<Document>,
+    save_writer: save::Writer,
     active: Option<usize>,
     recent: Vec<PathBuf>,
     recent_path: Option<PathBuf>,
@@ -427,8 +458,6 @@ struct App {
     /// Places left by jumps, for ⌘/Ctrl+[ and ⌘/Ctrl+].
     back: Vec<(PathBuf, usize)>,
     forward: Vec<(PathBuf, usize)>,
-    /// A line shortcut changed the active tab this frame.
-    line_edited: bool,
     agent: bool,
     prompt: String,
     agent_turns: Vec<AgentTurn>,
@@ -445,9 +474,8 @@ struct App {
     permission: Option<permission::Ask>,
     /// Tasks working side by side in their own worktrees.
     tasks: tasks::Board,
-    /// The language server's quick fixes on offer, and a save waiting for the formatter.
+    /// The language server's quick fixes on offer.
     code_actions: code_actions::CodeActions,
-    pending_save: Option<code_actions::PendingSave>,
     /// The agent rewriting a fragment in the editor (Ctrl+I).
     inline: inline_agent::Inline,
     /// The project's tests and their last results.
@@ -553,6 +581,7 @@ impl App {
             recipe_library: recipes::Library::default(),
             workspace: None,
             tabs: Vec::new(),
+            save_writer: save::Writer::default(),
             active: None,
             recent: read_recent(recent_path.as_deref()),
             recent_path,
@@ -566,7 +595,6 @@ impl App {
             rename_to: String::new(),
             back: Vec::new(),
             forward: Vec::new(),
-            line_edited: false,
             agent: true,
             prompt: String::new(),
             agent_turns: Vec::new(),
@@ -579,7 +607,6 @@ impl App {
             permission: None,
             tasks: tasks::Board::default(),
             code_actions: code_actions::CodeActions::default(),
-            pending_save: None,
             inline: inline_agent::Inline::default(),
             tests: testing::Explorer::default(),
             conflict: None,
@@ -719,6 +746,10 @@ impl App {
         if self.workspace.is_none() {
             return;
         }
+        if self.tabs.iter().any(Document::saving) {
+            self.status = t!("app.status.saving").into_owned();
+            return;
+        }
         if self.tabs.iter().any(Document::dirty) {
             self.status = t!("app.status.save_before_close").into_owned();
             return;
@@ -742,6 +773,10 @@ impl App {
     }
 
     fn open_project(&mut self, path: &Path, ctx: &Context) {
+        if self.saving_files() {
+            self.status = t!("app.status.saving").into_owned();
+            return;
+        }
         if self.tabs.iter().any(Document::dirty) {
             self.status = t!("app.status.save_before_switch").into_owned();
             return;
@@ -945,7 +980,8 @@ impl App {
             if !metadata.is_file() || metadata.len() > MAX_FILE {
                 return Err(io::Error::other(t!("single.error.too_large")));
             }
-            let (text, crlf) = read_text(&full)?;
+            let disk = fs::read_to_string(&full)?;
+            let (text, crlf) = split_line_endings(disk.clone());
             if text.contains('\0') {
                 return Err(io::Error::other(t!("app.error.binary")));
             }
@@ -954,10 +990,17 @@ impl App {
                 relative,
                 text: text.clone(),
                 saved: text,
+                disk,
+                disk_generation: 0,
                 changes: 0,
                 cursor: 0,
+                formatted_cursor: None,
                 highlight: None,
                 crlf,
+                auto_save: autosave::State::default(),
+                pending_save: None,
+                pending_write: None,
+                server_edit_requires_save: false,
             });
             Ok(index)
         })();
@@ -992,6 +1035,10 @@ impl App {
     }
 
     fn close_tab(&mut self, index: usize) {
+        if self.tabs[index].saving() {
+            self.status = t!("app.status.saving").into_owned();
+            return;
+        }
         if self.tabs[index].dirty() {
             self.select(index);
             self.status = t!("app.status.dirty_tab").into_owned();
@@ -1019,63 +1066,15 @@ impl App {
         self.persist_session();
     }
 
-    /// Write the active tab to disk as it is.
-    fn save_now(&mut self) {
-        let (Some(workspace), Some(index)) = (&self.workspace, self.active) else {
-            return;
-        };
-        let tab = &mut self.tabs[index];
-        let full = workspace.root().join(&tab.relative);
-        let result = (|| -> io::Result<()> {
-            let physical = dunce::canonicalize(&full)?;
-            if physical != full || !tab.matches_disk(&fs::read_to_string(&full)?) {
-                return Err(io::Error::other(t!("app.error.changed_on_disk")));
-            }
-            workspace::write_atomic(&full, tab.on_disk(&tab.text).as_bytes())
-        })();
-        match result {
-            Ok(()) => {
-                tab.saved.clone_from(&tab.text);
-                let server = if tab.external() {
-                    None
-                } else {
-                    language::server(&tab.relative)
-                };
-                if let Some((lang, command)) = server {
-                    let key = if self.custom_lsp
-                        && workspace.settings.language_servers.contains_key(lang)
-                    {
-                        lang
-                    } else {
-                        command[0]
-                    };
-                    if let Some(client) = self.clients.get_mut(key).filter(|client| client.ready) {
-                        if let Ok(uri) = client.sync(&full, lang, &tab.text) {
-                            let _ = client.send(json!({"method":"textDocument/didSave","params":{"textDocument":{"uri":uri},"text":tab.text}}));
-                        }
-                    }
-                }
-                self.status = format!("Zapisano {}", name(&tab.relative));
-                self.git.wanted = true;
-                self.make = None;
-                self.http.collection = None;
-            }
-            Err(error) => self.status = error.to_string(),
-        }
-    }
-
     fn revert(&mut self) {
         if let (Some(workspace), Some(index)) = (&self.workspace, self.active) {
             let tab = &mut self.tabs[index];
-            match read_text(&workspace.root().join(&tab.relative)) {
-                Ok((text, crlf)) => {
-                    tab.crlf = crlf;
-                    tab.saved = text.clone();
-                    tab.text = text;
-                    tab.changes += 1;
-                    tab.highlight = None;
-                }
-                Err(error) => self.status = error.to_string(),
+            if tab.saving() {
+                self.status = t!("app.status.saving").into_owned();
+                return;
+            }
+            if let Err(error) = tab.reload(&workspace.root().join(&tab.relative)) {
+                self.status = error.to_string();
             }
         }
         self.reset_suggestions();
@@ -1093,6 +1092,19 @@ impl App {
         self.completion.auto = false;
         self.queued = None;
         self.code_actions = code_actions::CodeActions::default();
+    }
+
+    fn ready_server(&self, index: usize) -> Option<(&'static str, String)> {
+        let tab = &self.tabs[index];
+        if tab.external() {
+            return None;
+        }
+        let (lang, default) = language::server(&tab.relative)?;
+        let key = self.server_key(&tab.relative, default[0]);
+        self.clients
+            .get(&key)
+            .filter(|client| client.ready)
+            .map(|_| (lang, key))
     }
 
     fn server_key(&self, path: &Path, default: &str) -> String {
@@ -1153,7 +1165,8 @@ impl App {
         self.poll_agent(ctx);
         self.send_queued(ctx);
         self.poll_tasks(ctx);
-        self.poll_pending_save();
+        self.poll_pending_saves(ctx);
+        self.poll_single_save(ctx);
         self.poll_inline();
         self.poll_tests();
         self.poll_debugger(ctx);
@@ -1223,6 +1236,9 @@ impl App {
                     Err(()) => unusable.push(key),
                 }
             } else if let Some(id) = message["id"].as_u64() {
+                if self.finish_formatted_save(&key, id, &message, ctx) {
+                    continue;
+                }
                 if let Some(pending) = self.trace.pending.remove(&id) {
                     self.trace.receive(&pending, &message);
                 } else if let Some(index) =
@@ -1326,7 +1342,7 @@ impl App {
             let result = match method {
                 // A command the server ran changes files, such as a code action's.
                 "workspace/applyEdit" => {
-                    let applied = self.apply_workspace_edit(&message["params"]["edit"]);
+                    let applied = self.apply_server_workspace_edit(&message["params"]["edit"]);
                     if let Err(error) = &applied {
                         self.status = format!("Zmiana od serwera: {error}");
                     }
@@ -1492,7 +1508,6 @@ impl App {
             let uri = client.sync(&path, lang, &tab.text)?;
             let pos = language::position(&tab.text, tab.cursor);
             let mut params = json!({"textDocument":{"uri":uri},"position":{"line":pos.line,"character":pos.character}});
-            let tabs = tab.text.contains("\n\t") || tab.relative.ends_with("Makefile");
             let method = match operation {
                 Operation::Complete => "completion",
                 Operation::References => {
@@ -1511,8 +1526,8 @@ impl App {
                     params = code_actions::action_params(&uri, &tab.text, tab.cursor, diagnostics);
                     "codeAction"
                 }
-                Operation::Format | Operation::FormatOnSave => {
-                    params = code_actions::format_params(&uri, self.preferences.indent, tabs);
+                Operation::Format => {
+                    params = formatting::format_params(&uri, self.preferences.indent, tab);
                     "formatting"
                 }
             };
@@ -1589,8 +1604,7 @@ impl App {
             }
             Operation::Rename => self.apply_rename(result),
             Operation::CodeActions => self.code_actions_arrived(result),
-            Operation::Format => self.formatted(result, false),
-            Operation::FormatOnSave => self.formatted(result, true),
+            Operation::Format => self.formatted(result),
             Operation::Hover => {
                 let content = &result["contents"];
                 let items = content
@@ -1751,6 +1765,19 @@ fn caption(ui: &mut Ui, title: &str) {
     ui.label(RichText::new(title).color(pal().muted).size(11.0).strong());
 }
 
+impl App {
+    fn saving_files(&self) -> bool {
+        self.tabs.iter().any(Document::saving)
+            || self.single.as_ref().is_some_and(single::File::saving)
+    }
+
+    fn close_requires_confirmation(&self) -> bool {
+        self.tabs.iter().any(Document::dirty)
+            || self.single.as_ref().is_some_and(single::File::dirty)
+            || self.tasks.running() > 0
+    }
+}
+
 impl eframe::App for App {
     fn on_exit(&mut self, _: Option<&eframe::glow::Context>) {
         if self.window_changed.is_some() {
@@ -1761,16 +1788,27 @@ impl eframe::App for App {
 
     fn update(&mut self, ctx: &Context, _: &mut eframe::Frame) {
         self.track_window(ctx);
-        if self.closing != Closing::Allowed
-            && ctx.input(|input| input.viewport().close_requested())
-            && (self.tabs.iter().any(Document::dirty)
-                || self.single.as_ref().is_some_and(single::File::dirty)
-                || self.tasks.running() > 0)
+        if self.closing != Closing::Allowed && ctx.input(|input| input.viewport().close_requested())
         {
-            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
-            self.closing = Closing::Asking;
+            if self.saving_files() {
+                ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+                self.status = t!("app.status.saving").into_owned();
+                self.closing = Closing::AfterSave;
+            } else if self.close_requires_confirmation() {
+                ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+                self.closing = Closing::Asking;
+            }
         }
         self.poll(ctx);
+        if self.closing == Closing::AfterSave && !self.saving_files() {
+            if self.close_requires_confirmation() {
+                self.closing = Closing::Asking;
+            } else {
+                self.closing = Closing::No;
+                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                return;
+            }
+        }
         // Before drawing: the project tree's rows are the ones drawn last frame.
         self.handle_drops(ctx);
         if self.workspace.is_none() && self.single.is_some() {
@@ -1821,6 +1859,7 @@ impl eframe::App for App {
         self.permission_window(ctx);
         self.inline_window(ctx);
         self.poll_git(ctx);
+        self.auto_save_tabs(ctx);
         chrome::resize_edges(ctx);
     }
 }
@@ -1885,7 +1924,7 @@ mod tests {
         assert_eq!(editor.tabs[1].relative, PathBuf::from("main.rs"));
         editor.select(0);
         editor.tabs[0].text.push_str("edited\n");
-        editor.save_now();
+        editor.save(&ctx);
         assert_eq!(fs::read_to_string(&outside)?, "# notes\nedited\n");
         assert!(!root.join("notes.md").exists());
 
@@ -1909,7 +1948,7 @@ mod tests {
         let scratch = project.create_scratch("pomysł.php")?;
         editor.open_tab(&scratch);
         editor.tabs[1].text = "<?php echo 'test';\n".into();
-        editor.save_now();
+        editor.save(&ctx);
         assert_eq!(fs::read_to_string(scratch)?, "<?php echo 'test';\n");
         editor.open_project(root, &ctx);
         assert_eq!(editor.active, Some(1));
@@ -1921,7 +1960,7 @@ mod tests {
         fs::write(root.join("main.rs"), "// change outside Neruvik\n")?;
         editor.select(0);
         editor.tabs[0].text = "fn changed() {}\n".into();
-        editor.save_now();
+        editor.save(&ctx);
         assert_eq!(
             fs::read_to_string(root.join("main.rs"))?,
             "// change outside Neruvik\n"
@@ -1945,7 +1984,7 @@ mod tests {
         assert!(editor.tabs[0].crlf);
         assert_eq!(editor.tabs[0].text, "<?php\necho 1;\n");
         editor.tabs[0].text = "<?php\necho 1;\r\necho 2;\n".into();
-        editor.save_now();
+        editor.save(&ctx);
         assert_eq!(
             fs::read_to_string(root.join("windows.php"))?,
             "<?php\r\necho 1;\r\necho 2;\r\n"
@@ -1955,7 +1994,7 @@ mod tests {
         editor.open_tab(Path::new("mixed.txt"));
         assert!(!editor.tabs[1].crlf);
         editor.tabs[1].text.push_str("c\n");
-        editor.save_now();
+        editor.save(&ctx);
         assert_eq!(fs::read_to_string(root.join("mixed.txt"))?, "a\r\nb\nc\n");
         Ok(())
     }
@@ -2217,25 +2256,28 @@ mod tests {
         editor.open_tab(Path::new("notes.txt"));
 
         editor.tabs[0].text.push_str("b\n");
-        editor.save_now();
+        editor.save(&ctx);
         assert!(!editor.tabs[0].dirty(), "{}", editor.status);
         assert_eq!(fs::read_to_string(root.join("notes.txt"))?, "a\r\nb\r\n");
 
         editor.tabs[0].text.push_str("c\n");
-        editor.save_now();
+        editor.save(&ctx);
         assert!(!editor.tabs[0].dirty(), "{}", editor.status);
         assert_eq!(
             fs::read_to_string(root.join("notes.txt"))?,
             "a\r\nb\r\nc\r\n"
         );
 
-        fs::write(root.join("notes.txt"), "changed elsewhere\r\n")?;
+        // An external change can restore the old line endings without changing the text.
+        fs::write(root.join("notes.txt"), "a\r\r\nb\r\nc\r\n")?;
         editor.tabs[0].text.push_str("d\n");
-        editor.save_now();
+        editor.tabs[0].changes += 1;
+        editor.save_automatically(0, &ctx);
+        crate::save::wait_for_writes(&mut editor, &ctx);
         assert!(editor.tabs[0].dirty());
         assert_eq!(
             fs::read_to_string(root.join("notes.txt"))?,
-            "changed elsewhere\r\n"
+            "a\r\r\nb\r\nc\r\n"
         );
         Ok(())
     }
@@ -2263,7 +2305,7 @@ mod tests {
         assert_eq!(editor.tabs[0].relative, PathBuf::from("docs/real.txt"));
         assert!(editor.status.is_empty(), "{}", editor.status);
         editor.tabs[0].text.push_str("two\n");
-        editor.save_now();
+        editor.save(&ctx);
         assert!(!editor.tabs[0].dirty());
         assert_eq!(
             fs::read_to_string(root.join("docs/real.txt"))?,
