@@ -1139,16 +1139,22 @@ impl CodeView<'_> {
         let widget = (tab.cursor, edit.selection);
         let settled = view.settle(&mut tab.text, &edit.changes, &shown);
         edit.gutter_click = gutter_click;
-        let unfolded = matches!(settled, Settled::Unfolded);
+        let unfolded = matches!(settled, Settled::Unfolded { .. });
         let to_real = |display: usize| match &settled {
             Settled::Edited(held) => held.to_real(display),
             _ => view.to_real(display),
         };
-        if unfolded {
-            // The edit is dropped; the cursor stays where it was.
-            tab.cursor = cursor;
-            edit.selection = selection;
-            edit.changed = self.indented;
+        if let Settled::Unfolded { edited, at } = settled {
+            // The change is dropped; the cursor stays where it was, or where the dropped
+            // change was when earlier ones went through.
+            if edited {
+                tab.cursor = at;
+                edit.selection = Some((at, at));
+            } else {
+                tab.cursor = cursor;
+                edit.selection = selection;
+            }
+            edit.changed = edited || self.indented;
             ui.ctx().request_repaint();
         } else {
             tab.cursor = to_real(widget.0);
@@ -1158,7 +1164,7 @@ impl CodeView<'_> {
             });
         }
         let restore = if unfolded {
-            selection.or(Some((cursor, cursor)))
+            edit.selection.or(Some((cursor, cursor)))
         } else {
             edit.selection
                 .filter(|_| matches!(settled, Settled::Edited(_)))

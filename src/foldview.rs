@@ -55,9 +55,13 @@ pub enum Settled {
     /// Applied to the real text; the projection the edit was made in, for positions that
     /// the widget still holds in the text after the edit.
     Edited(Projection),
-    /// The edit would have glued hidden text to visible; the fold is open and the edit is
-    /// dropped.
-    Unfolded,
+    /// A change would have glued hidden text to visible; the fold is open and that change
+    /// and the ones after it are dropped. `edited` tells whether earlier changes reached
+    /// the real text, and `at` is the real offset where the dropped change was.
+    Unfolded {
+        edited: bool,
+        at: usize,
+    },
 }
 
 /// The display text the text edit changes, with every change noted in order. One frame can
@@ -102,12 +106,21 @@ impl TextBuffer for Recorder<'_> {
 
     fn insert_text(&mut self, text: &str, char_index: usize) -> usize {
         let inserted = self.text.insert_text(text, char_index);
-        if inserted > 0 {
-            self.changes.push(Change {
+        if inserted == 0 {
+            return 0;
+        }
+        let text: String = text.chars().take(inserted).collect();
+        // The text edit replaces a selection by deleting it and inserting where it began:
+        // one replacement, so that the new text takes the place of what was selected. At a
+        // collapse point a bare insertion goes on the header, and a selection of the
+        // closing bracket alone is after the hidden text.
+        match self.changes.last_mut() {
+            Some(last) if last.text.is_empty() && last.start == char_index => last.text = text,
+            _ => self.changes.push(Change {
                 start: char_index,
                 end: char_index,
-                text: text.chars().take(inserted).collect(),
-            });
+                text,
+            }),
         }
         inserted
     }
@@ -320,13 +333,13 @@ impl FoldView {
             match held.replace(change) {
                 Reconcile::Same => {}
                 Reconcile::Unfold(fold) => {
-                    // The changes before this one stay; this and the rest are dropped.
-                    if edited {
-                        self.finish(real);
-                    }
+                    // The changes before this one stay; this and the rest are dropped. The
+                    // index is one of `held`, so the fold opens before validation can drop
+                    // an earlier fold and move it.
+                    let at = held.to_real(change.start);
                     self.folds.unfold_index(fold);
-                    self.refresh(real);
-                    return Settled::Unfolded;
+                    self.finish(real);
+                    return Settled::Unfolded { edited, at };
                 }
                 Reconcile::Edit(edit) => {
                     edit.apply(real);
@@ -411,5 +424,88 @@ mod tests {
         let mut diffed = text.to_owned();
         view.settle(&mut diffed, &[], &shown);
         assert!(!diffed.contains("x();"), "{diffed:?}");
+    }
+
+    /// The display text of `text` with these headers folded, and the view showing it.
+    fn shown(text: &str, headers: &[usize]) -> (FoldView, String) {
+        let mut view = FoldView::default();
+        for header in headers {
+            assert!(view.toggle(text, *header), "fold {header}");
+        }
+        view.refresh(text);
+        let shown = view.display_text().expect("folded").to_owned();
+        (view, shown)
+    }
+
+    /// Review of #48: pasting over a selection of the closing bracket alone is a
+    /// deletion and an insertion at the collapse point; the pasted text replaces the
+    /// bracket, after the hidden text, not on the header.
+    #[test]
+    fn pasting_over_the_closing_bracket_replaces_the_bracket() {
+        let text = "fn f() {\n    body();\n}\n";
+        let (mut view, mut shown) = shown(text, &[0]);
+        assert_eq!(shown, "fn f() {}\n");
+        let mut recorder = Recorder::new(&mut shown);
+        recorder.delete_char_range(8..9);
+        recorder.insert_text("X", 8);
+        let changes = recorder.into_changes();
+        let mut real = text.to_owned();
+        view.settle(&mut real, &changes, &shown);
+        assert_eq!(real, "fn f() {\n    body();\nX\n");
+        // A bare insertion at the collapse point still goes on the header.
+        let (mut view, mut shown) = self::shown(text, &[0]);
+        let mut recorder = Recorder::new(&mut shown);
+        recorder.insert_text("X", 8);
+        let changes = recorder.into_changes();
+        let mut real = text.to_owned();
+        view.settle(&mut real, &changes, &shown);
+        assert_eq!(real, "fn f() {X\n    body();\n}\n");
+    }
+
+    /// Review of #48: with a closed fold above a plain one, deleting the closed fold's
+    /// bracket and then the line break after the plain fold in one frame opens the plain
+    /// fold, although dropping the closed one moves it to another index.
+    #[test]
+    fn the_fold_an_edit_would_glue_opens_after_an_earlier_fold_is_dropped() {
+        let text = "fn f() {\n    a();\n}\nif x:\n    b\nnext\n";
+        let (mut view, mut shown) = shown(text, &[0, 3]);
+        assert_eq!(shown, "fn f() {}\nif x:\nnext\n");
+        let mut recorder = Recorder::new(&mut shown);
+        recorder.delete_char_range(8..9);
+        let glue = "fn f() {\nif x:".chars().count();
+        recorder.delete_char_range(glue..glue + 1);
+        let changes = recorder.into_changes();
+        let mut real = text.to_owned();
+        let settled = view.settle(&mut real, &changes, &shown);
+        assert!(matches!(settled, Settled::Unfolded { .. }));
+        assert_eq!(real, "fn f() {\n    a();\n\nif x:\n    b\nnext\n");
+        assert!(view.display_text().is_none(), "both folds are open");
+    }
+
+    /// Review of #48: an edit applied before a later one is dropped for an unfold is
+    /// still reported, with where the dropped one was.
+    #[test]
+    fn an_unfold_after_an_applied_edit_reports_the_edit() {
+        let text = "if x:\n    b\nnext\n";
+        let (mut view, mut shown) = shown(text, &[0]);
+        assert_eq!(shown, "if x:\nnext\n");
+        let mut recorder = Recorder::new(&mut shown);
+        recorder.insert_text("z", 5);
+        recorder.delete_char_range(6..7);
+        let changes = recorder.into_changes();
+        let mut real = text.to_owned();
+        let settled = view.settle(&mut real, &changes, &shown);
+        assert_eq!(real, "if x:z\n    b\nnext\n");
+        assert!(
+            matches!(
+                settled,
+                Settled::Unfolded {
+                    edited: true,
+                    at: 6
+                }
+            ),
+            "the insertion was applied and the caret goes after it"
+        );
+        assert!(view.display_text().is_none());
     }
 }
