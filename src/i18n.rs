@@ -47,6 +47,20 @@ pub fn apply(language: Language) {
     rust_i18n::set_locale(language.locale());
 }
 
+/// The language name to put in a prompt so the model answers in the interface
+/// language.
+pub fn answer_language() -> &'static str {
+    answer_language_in(&rust_i18n::locale())
+}
+
+fn answer_language_in(locale: &str) -> &'static str {
+    if locale == "pl" {
+        "Polish"
+    } else {
+        "English"
+    }
+}
+
 /// Polish for a `pl` system locale such as `pl-PL` or `pl_PL.UTF-8`, English for
 /// anything else or none.
 fn system_locale(tag: Option<&str>) -> &'static str {
@@ -85,6 +99,13 @@ fn plural_in(locale: &str, key: &str, n: impl TryInto<u64> + std::fmt::Display +
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_answer_language_follows_the_locale() {
+        assert_eq!(answer_language_in("en"), "English");
+        assert_eq!(answer_language_in("pl"), "Polish");
+        assert_eq!(answer_language_in("de"), "English");
+    }
+
     use super::*;
     use std::collections::{BTreeMap, BTreeSet};
     use std::fs;
@@ -193,6 +214,44 @@ mod tests {
             }
         }
         assert!(missing.is_empty(), "missing keys:\n{}", missing.join("\n"));
+    }
+
+    /// User-visible text belongs in `locales/`: a string literal with Polish letters
+    /// outside tests and comments is almost always an untranslated text.
+    #[test]
+    fn no_polish_text_in_source_literals() {
+        let literal = regex::Regex::new(r#""(?:[^"\\]|\\.)*[ąćęłńóśźżĄĆĘŁŃÓŚŹŻ](?:[^"\\]|\\.)*""#)
+            .expect("regex");
+        let mut found = Vec::new();
+        let mut stack = vec![Path::new(env!("CARGO_MANIFEST_DIR")).join("src")];
+        while let Some(dir) = stack.pop() {
+            for entry in fs::read_dir(dir).expect("source directory") {
+                let path = entry.expect("source entry").path();
+                if path.is_dir() {
+                    if !path.ends_with("upstream") {
+                        stack.push(path);
+                    }
+                    continue;
+                }
+                let text = fs::read_to_string(&path).expect("source file");
+                let code = text.split("#[cfg(test)]").next().unwrap_or_default();
+                for (number, line) in code.lines().enumerate() {
+                    if !line.trim_start().starts_with("//") && literal.is_match(line) {
+                        found.push(format!(
+                            "{}:{}: {}",
+                            path.display(),
+                            number + 1,
+                            line.trim()
+                        ));
+                    }
+                }
+            }
+        }
+        assert!(
+            found.is_empty(),
+            "move these texts to locales/*.yml and use t!:\n{}",
+            found.join("\n")
+        );
     }
 
     #[test]

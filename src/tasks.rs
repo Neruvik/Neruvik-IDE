@@ -25,8 +25,8 @@ const FILE: &str = ".neruvik/tasks.json";
 /// Git keeps commit subjects short; the title is cut to this many characters.
 const SUBJECT: usize = 160;
 
-const WORKTREE_NOTE: &str = "Pracujesz w osobnej kopii repozytorium (git worktree), równolegle z innymi zadaniami. \
-Nie przełączaj gałęzi. Neruvik sam zapisze commit, a po przeglądzie scali zmiany albo otworzy pull request.";
+const WORKTREE_NOTE: &str = "You are working in a separate copy of the repository (a git worktree), in parallel with other tasks. \
+Do not switch branches. Neruvik will commit the work itself and, after review, merge the changes or open a pull request.";
 
 /// Where the task's work goes once the person has reviewed it.
 #[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq)]
@@ -272,9 +272,9 @@ pub fn request(task: &str) -> String {
 /// The request for a task from a spec, with the spec for context.
 pub fn spec_request(spec: &str, task: &str) -> String {
     agent::execute_prompt(&format!(
-        "Wykonaj w projekcie jedno zadanie ze specyfikacji: {task}\n\n\
-Zmieniaj tylko to, czego wymaga to zadanie, i nie zaczynaj kolejnych.\n\n{WORKTREE_NOTE}\n\n\
-Specyfikacja (odhaczone zadania są już zrobione):\n{spec}"
+        "Carry out one task from the specification in the project: {task}\n\n\
+Change only what this task requires, and do not start the next ones.\n\n{WORKTREE_NOTE}\n\n\
+Specification (checked tasks are already done):\n{spec}"
     ))
 }
 
@@ -296,7 +296,7 @@ fn background(ctx: &Context, work: impl FnOnce() -> Step + Send + 'static) -> Re
 /// Record the work as the branch's commit, and scan it, on a thread.
 fn commit_step(task: &mut Task, root: &Path, ctx: &Context) {
     let Some(place) = task.place.clone() else {
-        task.state = State::Failed("Zadanie nie ma swojej kopii repozytorium.".into());
+        task.state = State::Failed(t!("tasks.error.no_worktree").into_owned());
         return;
     };
     let root = root.to_path_buf();
@@ -360,7 +360,7 @@ fn poll_agent(task: &mut Task, root: &Path, dir: &Path, ctx: &Context, polled: &
         polled.usage = Some(run);
     }
     if !result.success() && !task.stopping {
-        task.error = Some(format!("Agent zakończył pracę z błędem ({result})."));
+        task.error = Some(t!("tasks.error.agent_failed", result = result).into_owned());
     }
     turn.result = Some(result);
     commit_step(task, root, ctx);
@@ -375,7 +375,7 @@ fn poll_step(task: &mut Task, polled: &mut Polled) {
         Err(TryRecvError::Empty) => return,
         Err(TryRecvError::Disconnected) => {
             task.step = None;
-            task.state = State::Failed("Praca w tle przerwała się bez wyniku.".into());
+            task.state = State::Failed(t!("tasks.error.background_lost").into_owned());
             return;
         }
     };
@@ -391,23 +391,24 @@ fn poll_step(task: &mut Task, polled: &mut Polled) {
             task.settled = true;
             task.state = if changed {
                 if task.stopping {
-                    task.error =
-                        Some("Zatrzymano: to, co agent zdążył zrobić, czeka na przegląd.".into());
+                    task.error = Some(t!("tasks.error.stopped_for_review").into_owned());
                 }
                 State::Review
             } else if task.stopping {
                 State::Stopped
             } else {
-                State::Failed(task.error.take().unwrap_or_else(|| {
-                    "Agent nie zmienił żadnego pliku. Zobacz jego odpowiedź.".into()
-                }))
+                State::Failed(
+                    task.error
+                        .take()
+                        .unwrap_or_else(|| t!("tasks.error.no_changes").into_owned()),
+                )
             };
             task.stopping = false;
         }
         Step::Committed(Err(error)) => {
             task.stopping = false;
             task.settled = true;
-            task.state = State::Failed(format!("Commit zadania: {error}"));
+            task.state = State::Failed(t!("tasks.error.commit", error = error).into_owned());
         }
         Step::Delivered(Ok(State::Conflicts(files))) => {
             task.state = State::Conflicts(files);
@@ -428,12 +429,12 @@ fn poll_step(task: &mut Task, polled: &mut Polled) {
             task.state = State::Review;
             task.error = result
                 .err()
-                .map(|error| format!("Przerwanie scalania: {error}"));
+                .map(|error| t!("tasks.error.abort_merge", error = error).into_owned());
         }
         Step::Discarded(Ok(())) => polled.remove = true,
         Step::Discarded(Err(error)) => {
             task.state = State::Stopped;
-            task.error = Some(format!("Usuwanie kopii: {error}"));
+            task.error = Some(t!("tasks.error.remove_copy", error = error).into_owned());
         }
     }
 }
@@ -508,7 +509,7 @@ impl App {
         self.start_queued(&root, ctx);
         if self.tasks.dirty {
             if let Err(error) = self.tasks.save(&root) {
-                self.status = format!("Zapis zadań: {error}");
+                self.status = t!("tasks.status.save_failed", error = error).into_owned();
             }
         }
     }
@@ -517,7 +518,9 @@ impl App {
         if let Some(run) = polled.usage {
             match usage::record(root, &run) {
                 Ok(total) => self.usage_today = total,
-                Err(error) => self.status = format!("Zapis zużycia agenta: {error}"),
+                Err(error) => {
+                    self.status = t!("tasks.status.usage_save_failed", error = error).into_owned();
+                }
             }
         }
         if polled.launch {
@@ -564,9 +567,8 @@ impl App {
                 match worktree::prefix(root) {
                     Ok(prefix) => self.tasks.prefix = Some(prefix),
                     Err(error) => {
-                        self.tasks.notice = Some(format!(
-                            "Zadania w tle potrzebują repozytorium git: {error}"
-                        ));
+                        self.tasks.notice =
+                            Some(t!("tasks.notice.needs_git", error = error).into_owned());
                         return;
                     }
                 }
@@ -622,7 +624,7 @@ impl App {
             Some(text) => (
                 text.clone(),
                 agent::execute_prompt(&format!(
-                    "Poprawka do zadania „{}”: {text}\n\n{WORKTREE_NOTE}",
+                    "Follow-up to the task \"{}\": {text}\n\n{WORKTREE_NOTE}",
                     task.title
                 )),
             ),
@@ -661,7 +663,7 @@ impl App {
             self.tasks.add(&title, request, source);
             added += 1;
         }
-        self.status = format!("Zadania w tle: dodano {added}");
+        self.status = t!("tasks.status.queued", count = added).into_owned();
     }
 
     pub(super) fn task_action(&mut self, id: u64, action: Action, ctx: &Context) {
@@ -720,7 +722,7 @@ impl App {
         match worktree::patch(root, place) {
             Ok(patch) => {
                 task.reviewed = true;
-                let title = format!("Zadanie: {}", task.title);
+                let title = t!("tasks.review.diff_title", title = task.title).into_owned();
                 self.git.diff = Some(git::patch_diff(&title, &patch));
                 self.show_tool(tools::Tool::Diff);
             }
@@ -735,16 +737,15 @@ impl App {
         };
         let left = worktree::conflicted(top);
         self.status = if left.is_empty() {
-            format!(
-                "Rozwiązano {}. Wszystkie konflikty zadania gotowe: „Dokończ scalanie” na karcie.",
-                crate::name(path)
-            )
+            t!("tasks.conflicts.all_resolved", file = crate::name(path)).into_owned()
         } else {
-            format!(
-                "Rozwiązano {}; zostało plików: {}.",
-                crate::name(path),
-                left.len()
+            let remaining = crate::i18n::plural("tasks.conflicts.files_left", left.len());
+            t!(
+                "tasks.conflicts.some_left",
+                file = crate::name(path),
+                left = remaining
             )
+            .into_owned()
         };
         task.state = State::Conflicts(left);
         self.tasks.dirty = true;
@@ -762,7 +763,7 @@ impl App {
             .as_ref()
             .is_some_and(|job| job.send(ask.reply(answer)));
         if !sent {
-            task.error = Some("Agent już nie czeka na odpowiedź.".into());
+            task.error = Some(t!("tasks.error.agent_not_waiting").into_owned());
         }
         if answer == permission::Answer::Always {
             self.remember_rules(&ask.rules);
@@ -788,7 +789,7 @@ fn change_task(task: &mut Task, action: Action, root: &Path, ctx: &Context) -> O
         Action::Outcome(outcome) if !task.state.running() => task.outcome = outcome,
         Action::Deliver if task.state == State::Review => {
             if !task.reviewed {
-                return Some("Najpierw przejrzyj zmiany zadania.".into());
+                return Some(t!("tasks.error.review_first").into_owned());
             }
             let place = task.place.clone()?;
             let root = root.to_path_buf();

@@ -78,7 +78,7 @@ impl App {
                 ui.label(RichText::new(runner.name()).strong());
             }
             if ui
-                .add_enabled(!busy, egui::Button::new("Uruchom wszystkie"))
+                .add_enabled(!busy, egui::Button::new(t!("tests_panel.run_all")))
                 .clicked()
             {
                 click = Some(Click::RunAll);
@@ -86,21 +86,21 @@ impl App {
             if ui
                 .add_enabled(
                     !busy && failed > 0,
-                    egui::Button::new(format!("Uruchom nieudane ({failed})")),
+                    egui::Button::new(t!("tests_panel.run_failed", count = failed)),
                 )
                 .clicked()
             {
                 click = Some(Click::RunFailed);
             }
             if ui
-                .add_enabled(!busy, egui::Button::new("Odśwież listę"))
+                .add_enabled(!busy, egui::Button::new(t!("tests_panel.refresh")))
                 .clicked()
             {
                 click = Some(Click::Discover);
             }
             if busy {
                 ui.spinner();
-                if ui.button("Zatrzymaj").clicked() {
+                if ui.button(t!("common.stop")).clicked() {
                     click = Some(Click::Stop);
                 }
             }
@@ -111,7 +111,7 @@ impl App {
             }
             ui.add(
                 crate::theme::input(&mut self.tests.filter)
-                    .hint_text("Filtruj testy")
+                    .hint_text(t!("tests_panel.filter.hint"))
                     .desired_width(180.0),
             );
         });
@@ -140,7 +140,7 @@ impl App {
             }
         }
         if self.tests.cases.is_empty() && !busy && self.tests.error.is_none() {
-            ui.label(RichText::new("Brak testów.").color(pal().muted));
+            ui.label(RichText::new(t!("tests_panel.empty")).color(pal().muted));
         }
         click
     }
@@ -163,39 +163,41 @@ fn test_row(ui: &mut Ui, case: &Case, busy: bool) -> Option<Click> {
         }
         if ui
             .link(RichText::new(case.name()).color(pal().ink))
-            .on_hover_text(format!("{}\nKliknij, aby otworzyć test", case.id))
+            .on_hover_text(t!("tests_panel.open.tooltip", id = case.id))
             .clicked()
         {
             click = Some(Click::Open(case.id.clone()));
         }
         if ui
             .add_enabled(!busy, egui::Button::new("▶").small())
-            .on_hover_text("Uruchom ten test")
+            .on_hover_text(t!("tests_panel.run_one.tooltip"))
             .clicked()
         {
             click = Some(Click::Run(case.id.clone()));
         }
         if case.status == Status::Failed
             && ui
-                .small_button("Napraw z agentem")
-                .on_hover_text(
-                    "Agent poprawia kod w trybie Wykonaj; zmiany przejrzysz przed zachowaniem",
-                )
+                .small_button(t!("tests_panel.fix"))
+                .on_hover_text(t!("tests_panel.fix.tooltip"))
                 .clicked()
         {
             click = Some(Click::Fix(case.id.clone()));
         }
     });
     if case.status == Status::Failed && !case.output.is_empty() {
-        egui::CollapsingHeader::new(RichText::new("Wynik").size(11.5).color(pal().muted))
-            .id_salt(("test-output", &case.id))
-            .show(ui, |ui| {
-                ui.add(
-                    egui::Label::new(RichText::new(&case.output).monospace().size(11.5))
-                        .selectable(true)
-                        .wrap(),
-                );
-            });
+        egui::CollapsingHeader::new(
+            RichText::new(t!("tests_panel.output"))
+                .size(11.5)
+                .color(pal().muted),
+        )
+        .id_salt(("test-output", &case.id))
+        .show(ui, |ui| {
+            ui.add(
+                egui::Label::new(RichText::new(&case.output).monospace().size(11.5))
+                    .selectable(true)
+                    .wrap(),
+            );
+        });
     }
     click
 }

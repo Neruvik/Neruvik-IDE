@@ -329,3 +329,6 @@ review.diff.comments.few:
 review.diff.comments.many:
   en: "%{n} comments"
   pl: "%{n} kom."
+proposal.new_file:
+  en: "(new file)"
+  pl: "(nowy plik)"

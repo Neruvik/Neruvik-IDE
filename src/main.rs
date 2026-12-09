@@ -1348,7 +1348,7 @@ impl App {
                 }
                 Err(error) => {
                     self.failed_servers.insert(key.clone());
-                    self.status = format!("{key}: {error}. Zainstaluj serwer lub ustaw polecenie w .neruvik/config.json.");
+                    self.status = t!("lsp.start_failed", key = key, error = error).into_owned();
                     return;
                 }
             }
