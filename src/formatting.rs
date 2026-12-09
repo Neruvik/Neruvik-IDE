@@ -72,7 +72,7 @@ impl App {
                 }
                 Err(error) => {
                     self.status =
-                        t!("code_actions.status.format_failed", error = error).into_owned()
+                        t!("code_actions.status.format_failed", error = error).into_owned();
                 }
             }
         }
