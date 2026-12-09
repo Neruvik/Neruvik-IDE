@@ -630,10 +630,10 @@ fn execute(
         }
     };
     if !drain_readers(readers, &sending) {
-        let _ = tx.send(JobEvent::Output(
-            "\n› Procesy uruchomione w tle nadal działają; ich dalsze wyjście nie jest pokazywane.\n"
-                .into(),
-        ));
+        let _ = tx.send(JobEvent::Output(format!(
+            "\n› {}\n",
+            t!("job.background_still_running")
+        )));
     }
     if !status.success() {
         if let Some(log) = &mut agent_stderr {
