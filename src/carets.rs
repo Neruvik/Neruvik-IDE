@@ -530,6 +530,8 @@ impl Carets {
         // are the ones before the carets' edits: a command of the carets after either
         // waits for the next frame, so that everything happens in the order it came.
         let mut behind = false;
+        // The text edit got an event that may change its text or move its selection.
+        let mut touched = false;
         for event in events {
             if !outcome.later.is_empty() {
                 outcome.later.push(event);
@@ -554,15 +556,17 @@ impl Carets {
             }
             match action {
                 Action::Pass => {
-                    let changes = changes_the_text_edit(&event);
-                    // While something is folded the text edit gets one such event per
-                    // frame: its edit is then read against the selection the frame began
+                    // While something is folded an edit of the text edit has to come
+                    // first in its frame, before any key, click or drag that could move
+                    // the selection: it is read against the selection the frame began
                     // with, which tells a replaced selection from a deletion and typing.
-                    if changes && behind && self.visible.is_some() {
+                    let edits = edits_the_text(&event);
+                    if edits && touched && self.visible.is_some() {
                         outcome.later.push(event);
                         continue;
                     }
-                    behind |= changes;
+                    touched |= edits || moves_the_selection(&event);
+                    behind |= changes_the_text_edit(&event);
                     outcome.rest.push(event);
                 }
                 Action::Drop => {}
@@ -1189,9 +1193,20 @@ impl crate::text_edit::Extension for Pointer<'_> {
 }
 
 /// Whether the text edit changes its text or selection on this event: typing, the
-/// clipboard, a click, and the keys that edit or move (with Ctrl or Cmd, not `AltGr`, which
-/// is Ctrl and Alt and only types a character).
+/// clipboard, a click, and the keys that edit or move.
 fn changes_the_text_edit(event: &Event) -> bool {
+    edits_the_text(event)
+        || matches!(
+            event,
+            Event::Copy | Event::PointerButton { pressed: true, .. }
+        )
+        || matches!(event, Event::Key { key, pressed: true, .. } if moving_key(*key))
+}
+
+/// Whether the text edit may change its text on this event: typing, pasting, cutting,
+/// the editing keys, and Ctrl or Cmd shortcuts (not `AltGr`, which is Ctrl and Alt and
+/// only types a character).
+fn edits_the_text(event: &Event) -> bool {
     match event {
         Event::Key {
             key,
@@ -1200,26 +1215,37 @@ fn changes_the_text_edit(event: &Event) -> bool {
             ..
         } => {
             (modifiers.command && !modifiers.alt)
-                || matches!(
-                    key,
-                    Key::ArrowDown
-                        | Key::ArrowLeft
-                        | Key::ArrowRight
-                        | Key::ArrowUp
-                        | Key::Home
-                        | Key::End
-                        | Key::PageUp
-                        | Key::PageDown
-                        | Key::Backspace
-                        | Key::Delete
-                        | Key::Enter
-                        | Key::Tab
-                )
+                || matches!(key, Key::Backspace | Key::Delete | Key::Enter | Key::Tab)
         }
-        Event::PointerButton { pressed, .. } => *pressed,
-        Event::Text(_) | Event::Paste(_) | Event::Cut | Event::Copy | Event::Ime(_) => true,
+        Event::Text(_) | Event::Paste(_) | Event::Cut | Event::Ime(_) => true,
         _ => false,
     }
+}
+
+/// Whether the text edit's selection may move on this event without its text changing:
+/// the moving keys, and the pointer, which selects while it drags.
+fn moves_the_selection(event: &Event) -> bool {
+    match event {
+        Event::Key {
+            key, pressed: true, ..
+        } => moving_key(*key),
+        Event::PointerMoved(_) | Event::PointerButton { .. } => true,
+        _ => false,
+    }
+}
+
+fn moving_key(key: Key) -> bool {
+    matches!(
+        key,
+        Key::ArrowDown
+            | Key::ArrowLeft
+            | Key::ArrowRight
+            | Key::ArrowUp
+            | Key::Home
+            | Key::End
+            | Key::PageUp
+            | Key::PageDown
+    )
 }
 
 /// The line above or below `line` that is on display, if there is one.

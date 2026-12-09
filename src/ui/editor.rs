@@ -3110,4 +3110,55 @@ mod caret_tests {
         assert_eq!(harness.text(), expected);
         Ok(())
     }
+
+    /// The x of a click on the first row of `BRACES`, folded, that puts the caret at the
+    /// real offset, looking from the left or from the right. Each try starts afresh,
+    /// since a click on the fold's marker opens it.
+    fn x_of(real: usize, from_right: bool) -> io::Result<Option<f32>> {
+        for step in 0..160 {
+            let mut harness = folded(BRACES)?;
+            harness.step = 0.05;
+            let (origin, _) = harness.origin();
+            let step = if from_right { 159 - step } else { step };
+            let x = origin.x + step as f32 * 2.0;
+            harness.click(egui::pos2(x, origin.y), Modifiers::NONE);
+            if display(&harness).is_some() && harness.app.tabs[0].cursor == real {
+                return Ok(Some(x));
+            }
+        }
+        Ok(None)
+    }
+
+    /// Review of #48: a drag that selects the closing bracket and a paste in the same
+    /// frame replace the bracket, as with the keyboard.
+    #[test]
+    fn dragging_over_the_bracket_and_pasting_in_one_frame_replaces_it() -> io::Result<()> {
+        let close = offset_of(BRACES, "}\nfn b");
+        // A caret at the collapse point is at the end of the header in the real text.
+        let header_end = offset_of(BRACES, "{\n") + 1;
+        let before = x_of(header_end, false)?.expect("the collapse point");
+        let after = x_of(close + 1, true)?.expect("after the bracket");
+        let mut harness = folded(BRACES)?;
+        harness.step = 0.05;
+        let (origin, _) = harness.origin();
+        let (from, to) = (egui::pos2(before, origin.y), egui::pos2(after, origin.y));
+        harness.frame(vec![Event::PointerMoved(from)], Modifiers::NONE);
+        harness.frame(
+            vec![button(PointerButton::Primary, from, true, Modifiers::NONE)],
+            Modifiers::NONE,
+        );
+        harness.frame(
+            vec![Event::PointerMoved(to), Event::Paste("X".into())],
+            Modifiers::NONE,
+        );
+        harness.frame(
+            vec![button(PointerButton::Primary, to, false, Modifiers::NONE)],
+            Modifiers::NONE,
+        );
+        for _ in 0..3 {
+            harness.frame(vec![], Modifiers::NONE);
+        }
+        assert_eq!(harness.text(), BRACES.replacen("}\nfn b", "X\nfn b", 1));
+        Ok(())
+    }
 }
