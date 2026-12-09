@@ -13,3 +13,18 @@ merge_queue:
   mode: serial
   # Comment only when a pull request is merged or leaves the queue.
   status_comments: outcomes
+
+pull_request_rules:
+  # Core team members may bypass the review on main (ruleset bypass list), but the
+  # merge queue still waits for an approving review, so Mergify gives it once CI passes.
+  - name: Approve pull requests from the core team
+    conditions:
+      - author=@Neruvik/core
+      - base=main
+      - -draft
+      - "check-success=checks (ubuntu-latest)"
+      - "check-success=checks (windows-latest)"
+    actions:
+      review:
+        type: APPROVE
+        message: Approved automatically for a core team member after CI passed.
