@@ -217,6 +217,7 @@ struct Document {
     disk_generation: u64,
     changes: u64,
     cursor: usize,
+    formatted_cursor: Option<usize>,
     highlight: Option<ui::editor::Highlight>,
     crlf: bool,
     auto_save: autosave::State,
@@ -253,6 +254,7 @@ impl Document {
         self.crlf = crlf;
         self.server_edit_requires_save = false;
         self.changes += 1;
+        self.formatted_cursor = None;
         self.highlight = None;
     }
 
@@ -961,6 +963,7 @@ impl App {
                 disk_generation: 0,
                 changes: 0,
                 cursor: 0,
+                formatted_cursor: None,
                 highlight: None,
                 crlf,
                 auto_save: autosave::State::default(),
@@ -1922,6 +1925,7 @@ mod tests {
         editor.tabs[0].text.push_str("d\n");
         editor.tabs[0].changes += 1;
         editor.save_automatically(0, &ctx);
+        crate::save::wait_for_writes(&mut editor, &ctx);
         assert!(editor.tabs[0].dirty());
         assert_eq!(
             fs::read_to_string(root.join("notes.txt"))?,

@@ -100,7 +100,7 @@ impl App {
         tab.highlight = None;
         tab.cursor = tab.cursor.min(tab.text.chars().count());
         if self.active == Some(index) {
-            self.jump = Some(tab.cursor);
+            tab.formatted_cursor = Some(tab.cursor);
             self.reset_suggestions();
         }
     }
