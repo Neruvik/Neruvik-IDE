@@ -71,13 +71,18 @@ pub enum Settled {
 pub struct Recorder<'a> {
     text: &'a mut String,
     changes: Vec<Change>,
+    /// The text edit's selection when the frame began, if it selects something.
+    selection: Option<Range<usize>>,
 }
 
 impl<'a> Recorder<'a> {
-    pub fn new(text: &'a mut String) -> Self {
+    /// Records the changes of `text`; `selection` is the text edit's selection in it
+    /// before the frame's input, which typing or pasting replaces.
+    pub fn new(text: &'a mut String, selection: Option<Range<usize>>) -> Self {
         Self {
             text,
             changes: Vec::new(),
+            selection: selection.filter(|selection| !selection.is_empty()),
         }
     }
 
@@ -113,9 +118,17 @@ impl TextBuffer for Recorder<'_> {
         // The text edit replaces a selection by deleting it and inserting where it began:
         // one replacement, so that the new text takes the place of what was selected. At a
         // collapse point a bare insertion goes on the header, and a selection of the
-        // closing bracket alone is after the hidden text.
-        match self.changes.last_mut() {
-            Some(last) if last.text.is_empty() && last.start == char_index => last.text = text,
+        // closing bracket alone is after the hidden text. Only the selection the frame
+        // began with is known to be one: a deletion by a key and typing after it stay two
+        // edits.
+        match self.changes.as_mut_slice() {
+            [only]
+                if only.text.is_empty()
+                    && only.start == char_index
+                    && self.selection == Some(only.start..only.end) =>
+            {
+                only.text = text;
+            }
             _ => self.changes.push(Change {
                 start: char_index,
                 end: char_index,
@@ -414,7 +427,7 @@ mod tests {
         assert!(view.refresh(text).is_some());
         let mut shown = view.display_text().expect("folded").to_owned();
         assert_eq!(shown, "fn a() {}\nfn b() {}\n");
-        let mut recorder = Recorder::new(&mut shown);
+        let mut recorder = Recorder::new(&mut shown, None);
         recorder.insert_text("X", 0);
         recorder.insert_text("Y", 11);
         let changes = recorder.into_changes();
@@ -454,7 +467,7 @@ mod tests {
         let text = "fn f() {\n    body();\n}\n";
         let (mut view, mut shown) = shown(text, &[0]);
         assert_eq!(shown, "fn f() {}\n");
-        let mut recorder = Recorder::new(&mut shown);
+        let mut recorder = Recorder::new(&mut shown, Some(8..9));
         recorder.delete_char_range(8..9);
         recorder.insert_text("X", 8);
         let changes = recorder.into_changes();
@@ -463,12 +476,28 @@ mod tests {
         assert_eq!(real, "fn f() {\n    body();\nX\n");
         // A bare insertion at the collapse point still goes on the header.
         let (mut view, mut shown) = self::shown(text, &[0]);
-        let mut recorder = Recorder::new(&mut shown);
+        let mut recorder = Recorder::new(&mut shown, None);
         recorder.insert_text("X", 8);
         let changes = recorder.into_changes();
         let mut real = text.to_owned();
         view.settle(&mut real, &changes, &shown);
         assert_eq!(real, "fn f() {X\n    body();\n}\n");
+    }
+
+    /// Review of #48: Delete at the collapse point and then typing, in one frame, are two
+    /// edits, not a replacement: the bracket goes and the typed text stays on the header,
+    /// where the caret was.
+    #[test]
+    fn delete_then_typing_at_the_collapse_point_is_not_a_replacement() {
+        let text = "fn f() {\n    body();\n}\n";
+        let (mut view, mut shown) = shown(text, &[0]);
+        let mut recorder = Recorder::new(&mut shown, None);
+        recorder.delete_char_range(8..9);
+        recorder.insert_text("X", 8);
+        let changes = recorder.into_changes();
+        let mut real = text.to_owned();
+        view.settle(&mut real, &changes, &shown);
+        assert_eq!(real, "fn f() {X\n    body();\n\n");
     }
 
     /// Review of #48: with a closed fold above a plain one, deleting the closed fold's
@@ -479,7 +508,7 @@ mod tests {
         let text = "fn f() {\n    a();\n}\nif x:\n    b\nnext\n";
         let (mut view, mut shown) = shown(text, &[0, 3]);
         assert_eq!(shown, "fn f() {}\nif x:\nnext\n");
-        let mut recorder = Recorder::new(&mut shown);
+        let mut recorder = Recorder::new(&mut shown, None);
         recorder.delete_char_range(8..9);
         let glue = "fn f() {\nif x:".chars().count();
         recorder.delete_char_range(glue..glue + 1);
@@ -498,7 +527,7 @@ mod tests {
         let text = "if x:\n    b\nnext\n";
         let (mut view, mut shown) = shown(text, &[0]);
         assert_eq!(shown, "if x:\nnext\n");
-        let mut recorder = Recorder::new(&mut shown);
+        let mut recorder = Recorder::new(&mut shown, None);
         recorder.insert_text("z", 5);
         recorder.delete_char_range(6..7);
         let changes = recorder.into_changes();

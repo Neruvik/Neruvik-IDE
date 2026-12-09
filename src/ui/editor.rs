@@ -1442,7 +1442,8 @@ impl CodeView<'_> {
             row_height,
             char_width: ui.fonts(|fonts| fonts.glyph_width(&self.font, ' ')),
         };
-        let mut recorder = crate::foldview::Recorder::new(&mut tab.text);
+        let selection = widget_selection(ui.ctx(), self.id);
+        let mut recorder = crate::foldview::Recorder::new(&mut tab.text, selection);
         let output = crate::text_edit::TextEdit::multiline(&mut recorder)
             .id(self.id)
             .code_editor()
@@ -1665,6 +1666,16 @@ impl DisplayLines<'_> {
 
 fn line_count(text: &str) -> usize {
     text.bytes().filter(|b| *b == b'\n').count() + 1
+}
+
+/// The selection the text edit with this id holds, in its own text: what typing or
+/// pasting in this frame would replace.
+fn widget_selection(ctx: &Context, id: egui::Id) -> Option<std::ops::Range<usize>> {
+    let range = crate::text_edit::TextEditState::load(ctx, id)?
+        .cursor
+        .char_range()?;
+    let [start, end] = range.sorted();
+    Some(start.index..end.index)
 }
 
 /// The selection of the editor with this id as `(anchor, head)` in characters of the real
@@ -3024,6 +3035,33 @@ mod caret_tests {
         harness.app.requests.push(folding_request("rust", long_ago));
         harness.app.ask_for_folding(&harness.ctx.clone(), 0);
         assert!(!folding_pending(&harness), "no answer for a minute");
+        Ok(())
+    }
+
+    /// Review of #48: pasting over a selection of the closing bracket alone replaces the
+    /// bracket, while Delete at the collapse point and typing in one frame leave the typed
+    /// text on the header.
+    #[test]
+    fn a_paste_replaces_a_selected_bracket_and_typing_after_delete_stays_on_the_header(
+    ) -> io::Result<()> {
+        let close = offset_of(BRACES, "}\nfn b");
+        let mut harness = folded(BRACES)?;
+        jump(&mut harness, close, close + 1);
+        harness.frame(vec![Event::Paste("X".into())], Modifiers::NONE);
+        harness.frame(vec![], Modifiers::NONE);
+        assert_eq!(harness.text(), BRACES.replacen("}\nfn b", "X\nfn b", 1));
+        let mut harness = folded(BRACES)?;
+        let header_end = offset_of(BRACES, "{\n") + 1;
+        jump(&mut harness, header_end, header_end);
+        harness.frame(
+            vec![key(Key::Delete, Modifiers::NONE), Event::Text("X".into())],
+            Modifiers::NONE,
+        );
+        harness.frame(vec![], Modifiers::NONE);
+        let expected = BRACES
+            .replacen("fn a() {\n", "fn a() {X\n", 1)
+            .replacen("}\nfn b", "\nfn b", 1);
+        assert_eq!(harness.text(), expected);
         Ok(())
     }
 }

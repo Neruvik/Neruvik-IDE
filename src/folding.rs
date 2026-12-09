@@ -185,6 +185,20 @@ struct Fold {
 }
 
 impl Fold {
+    /// The fold hiding `start..end` of the text with these characters.
+    fn new(chars: &[char], start: usize, end: usize, kind: Kind) -> Self {
+        Self {
+            start,
+            end,
+            kind,
+            hash: hash_chars(chars[start..end].iter().copied()),
+            closer: match kind {
+                Kind::Closed => chars.get(end).copied(),
+                Kind::Plain => None,
+            },
+        }
+    }
+
     /// Whether a caret at the real offset would sit inside the hidden text. The `end` of a
     /// plain fold is the end of its last hidden line, the `end` of a closed one is the
     /// start of the closing bracket, which stays visible.
@@ -368,24 +382,29 @@ impl Folds {
             if covered.is_some_and(|last| block.header <= last) {
                 continue;
             }
-            let Some(fold) = shape(&chars, lines, *block) else {
+            let Some((start, end, kind)) = bounds(&chars, lines, *block) else {
                 continue;
             };
             // The old folds are ordered and apart: only the last one starting at or before
             // the new fold can hold it, and only those up to its end can cross it.
-            let from = self.list.partition_point(|old| old.start <= fold.start);
-            let inside = from
-                .checked_sub(1)
-                .is_some_and(|at| fold.end <= self.list[at].end);
-            let until = self.list.partition_point(|old| old.start < fold.end);
-            let crossed = self.list[from.saturating_sub(1)..until]
+            let from = self.list.partition_point(|old| old.start <= start);
+            if let Some(old) = from.checked_sub(1).map(|at| self.list[at]) {
+                if end <= old.end {
+                    // Every block with its header before the old fold's last line starts
+                    // inside it too: skip them all, nothing of them is read.
+                    covered = lines.line(old.end).checked_sub(1);
+                    continue;
+                }
+            }
+            let until = self.list.partition_point(|old| old.start < end);
+            if self.list[from.saturating_sub(1)..until]
                 .iter()
-                .any(|old| old.crosses(fold.start, fold.end));
-            if inside || crossed {
+                .any(|old| old.crosses(start, end))
+            {
                 continue;
             }
             covered = Some(block.last);
-            added.push(fold);
+            added.push(Fold::new(&chars, start, end, kind));
         }
         if added.is_empty() {
             return false;
@@ -509,6 +528,12 @@ impl Folds {
 /// The fold a block would be in the text with these characters: `None` when it has no
 /// body.
 fn shape(chars: &[char], lines: &Lines, block: Block) -> Option<Fold> {
+    let (start, end, kind) = bounds(chars, lines, block)?;
+    Some(Fold::new(chars, start, end, kind))
+}
+
+/// Where a block's fold would start and end, and its kind, without reading its text.
+fn bounds(chars: &[char], lines: &Lines, block: Block) -> Option<(usize, usize, Kind)> {
     if block.last <= block.header || block.last >= lines.count() {
         return None;
     }
@@ -524,19 +549,7 @@ fn shape(chars: &[char], lines: &Lines, block: Block) -> Option<Fold> {
         }
         None => (lines.end(block.last), Kind::Plain),
     };
-    if end <= start || end > chars.len() {
-        return None;
-    }
-    Some(Fold {
-        start,
-        end,
-        kind,
-        hash: hash_chars(chars[start..end].iter().copied()),
-        closer: match kind {
-            Kind::Closed => chars.get(end).copied(),
-            Kind::Plain => None,
-        },
-    })
+    (start < end && end <= chars.len()).then_some((start, end, kind))
 }
 
 /// Where `fold` is in the new text: its header line and hidden text have to occur exactly
@@ -1051,6 +1064,27 @@ fn two() {
         for badge in badges {
             assert_eq!(badge.line, display_line_of(view.text(), badge.at));
         }
+    }
+
+    /// Review of #48: with an outer block already folded, Fold All skips the blocks
+    /// inside it without hashing their text, which nested deeply is quadratic.
+    #[test]
+    fn fold_all_skips_what_an_old_fold_holds_without_hashing_it() {
+        let text: String = (0..1200)
+            .map(|depth| format!("{}a\n", " ".repeat(depth)))
+            .collect();
+        let lines = Lines::new(&text);
+        let found = blocks(&text);
+        assert_eq!(found.len(), 1199);
+        let mut folds = folded(&text, &[0]);
+        let started = std::time::Instant::now();
+        assert!(
+            !folds.fold_all(&text, &lines, &found),
+            "everything is inside"
+        );
+        let took = started.elapsed();
+        assert_eq!(folds.list.len(), 1);
+        assert!(took < std::time::Duration::from_secs(1), "{took:?}");
     }
 
     fn folded(text: &str, headers: &[usize]) -> Folds {
