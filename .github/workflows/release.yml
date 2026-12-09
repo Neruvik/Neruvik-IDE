@@ -36,7 +36,7 @@ jobs:
         run: |
           echo "::error::Releases can only be built from the main branch."
           exit 1
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - id: read
         run: |
           version="$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n 1)"
@@ -51,14 +51,14 @@ jobs:
     if: inputs.platform != 'windows'
     runs-on: macos-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - run: rustup toolchain install stable --profile minimal --component clippy
       # CI on pull requests skips macOS, so the release checks it before packaging.
       - run: cargo clippy --locked --all-targets -- -D warnings
       - run: cargo test --locked
       - run: sh scripts/package-macos.sh --universal
       - run: ditto -c -k --keepParent "target/Neruvik.app" "Neruvik-${{ needs.version.outputs.version }}-macos-universal.zip"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: macos
           path: Neruvik-*.zip
@@ -69,7 +69,7 @@ jobs:
     if: inputs.platform != 'macos'
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - run: rustup toolchain install stable --profile minimal
       - run: cargo build --release --locked
       - name: Stage release licenses
@@ -79,7 +79,7 @@ jobs:
         run: |
           Copy-Item target/release/neruvik.exe target/windows-release/
           Compress-Archive -Path target/windows-release/* -DestinationPath "Neruvik-${{ needs.version.outputs.version }}-windows-x64.zip"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: windows
           path: Neruvik-*.zip
@@ -92,7 +92,7 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           path: dist
           merge-multiple: true

@@ -39,7 +39,7 @@ jobs:
     env:
       WORKDIR: ${{ github.workspace }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - if: runner.os == 'Windows'
         uses: samypr100/setup-dev-drive@v4
         with:
