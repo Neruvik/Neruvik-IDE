@@ -288,10 +288,7 @@ impl App {
         self.ask_for_folding(ctx, index);
         match edit.gutter_click {
             Some((line, true)) => self.run_test_at(line, ctx),
-            Some((line, false)) => {
-                let path = self.tabs[index].relative.clone();
-                self.toggle_breakpoint(&path, line);
-            }
+            Some((line, false)) => self.click_breakpoint(ctx, id, index, line),
             None => {}
         }
         if let Some(caret) = edit.caret.filter(|_| !self.carets.is_multi()) {
@@ -337,6 +334,29 @@ impl App {
         if changed {
             self.settle_folds(ctx, id, index);
         }
+    }
+
+    /// A click on the breakpoint strip of the real `line`. A dot there that stands for
+    /// breakpoints hidden in the line's fold opens the fold to show them; otherwise the
+    /// click sets or clears the line's own breakpoint.
+    fn click_breakpoint(&mut self, ctx: &Context, id: egui::Id, index: usize, line: usize) {
+        let tab = &self.tabs[index];
+        let path = tab.relative.clone();
+        let breakpoints = self.debugger.lines(&path);
+        let hidden = tab.view.projection().is_some_and(|projection| {
+            let row = projection.display_line(line);
+            breakpoints
+                .iter()
+                .any(|other| *other != line && projection.display_line(*other) == row)
+        });
+        if hidden && !breakpoints.contains(&line) {
+            let tab = &mut self.tabs[index];
+            if tab.view.toggle(&tab.text, line) {
+                self.settle_folds(ctx, id, index);
+                return;
+            }
+        }
+        self.toggle_breakpoint(&path, line);
     }
 
     fn run_fold_command(&mut self, index: usize, command: FoldCommand) -> bool {
@@ -986,6 +1006,22 @@ struct CodeView<'app> {
     blocks: &'app [Block],
 }
 
+/// Points from the gutter's left edge to the center of a breakpoint's dot.
+const BREAKPOINT_X: f32 = 15.0;
+
+/// Points at the gutter's right edge that a click on a header line folds or opens.
+const ARROW_WIDTH: f32 = 16.0;
+
+/// The gutter's width: line numbers, or the marks alone. Without numbers the fold arrow
+/// still gets its own strip, right of the breakpoint dot.
+fn gutter_width(line_numbers: bool, font_size: f32) -> f32 {
+    if line_numbers {
+        (font_size * 3.8).round() + 8.0
+    } else {
+        BREAKPOINT_X * 2.0 + ARROW_WIDTH
+    }
+}
+
 /// What happened in the code editor during a frame.
 #[derive(Default)]
 struct Edit {
@@ -1010,11 +1046,7 @@ struct Edit {
 
 impl CodeView<'_> {
     fn gutter_width(&self) -> f32 {
-        if self.line_numbers {
-            (self.font.size * 3.8).round() + 8.0
-        } else {
-            26.0
-        }
+        gutter_width(self.line_numbers, self.font.size)
     }
 
     /// Test marks at the gutter's left edge, breakpoints and the debugger's stop next to
@@ -1034,12 +1066,15 @@ impl CodeView<'_> {
             )
         };
         for &line in self.breakpoints {
-            ui.painter()
-                .circle_filled(center(line, 15.0), self.row_height * 0.22, pal().error);
+            ui.painter().circle_filled(
+                center(line, BREAKPOINT_X),
+                self.row_height * 0.22,
+                pal().error,
+            );
         }
         if let Some(line) = self.stopped {
             ui.painter().text(
-                center(line, 15.0),
+                center(line, BREAKPOINT_X),
                 egui::Align2::CENTER_CENTER,
                 "➜",
                 FontId::proportional(self.font.size * 0.9),
@@ -1227,11 +1262,13 @@ impl CodeView<'_> {
         let last = whole(((viewport.bottom() - text_top) / self.row_height).ceil()).min(lines);
         let hovered = response.hovered();
         for line in first..last {
-            let header = self
-                .blocks
-                .binary_search_by_key(&real(line), |block| block.header)
-                .is_ok();
             let closed = folded.contains(&line);
+            // A closed fold keeps its arrow even when the blocks found now leave it out.
+            let header = closed
+                || self
+                    .blocks
+                    .binary_search_by_key(&real(line), |block| block.header)
+                    .is_ok();
             if !header || !(closed || hovered) {
                 continue;
             }
@@ -1260,12 +1297,14 @@ impl CodeView<'_> {
         let pointer = response
             .interact_pointer_pos()
             .filter(|_| response.clicked())?;
-        let line = real(whole((pointer.y - text_top) / self.row_height));
-        let header = self
-            .blocks
-            .binary_search_by_key(&line, |block| block.header)
-            .is_ok();
-        (header && pointer.x > gutter.right() - 16.0).then_some(line)
+        let shown = whole((pointer.y - text_top) / self.row_height);
+        let line = real(shown);
+        let header = folded.contains(&shown)
+            || self
+                .blocks
+                .binary_search_by_key(&line, |block| block.header)
+                .is_ok();
+        (header && pointer.x > gutter.right() - ARROW_WIDTH).then_some(line)
     }
 
     /// The markers `… N linii` of the folds, on the lines they fold; the fold whose marker
@@ -1657,10 +1696,12 @@ pub(crate) fn refresh_folds(ctx: &Context, id: egui::Id, tab: &mut Document) {
         return;
     };
     if let Some(range) = state.cursor.char_range() {
-        let carry = |cursor: CCursor| CCursor::new(tab.view.shifted(&shift, cursor.index));
+        let (anchor, head) =
+            tab.view
+                .shifted_selection(&shift, range.secondary.index, range.primary.index);
         state.cursor.set_char_range(Some(CCursorRange::two(
-            carry(range.secondary),
-            carry(range.primary),
+            CCursor::new(anchor),
+            CCursor::new(head),
         )));
         state.store(ctx, id);
     }
@@ -2695,6 +2736,85 @@ mod caret_tests {
             }
             assert_eq!(harness.text(), expected, "cut: {cut}");
         }
+        Ok(())
+    }
+
+    /// Review of #48: with only the visible `}` of a fold selected, unfolding with the
+    /// keyboard keeps the selection on the bracket, so a cut afterwards takes the bracket
+    /// alone.
+    #[test]
+    fn unfolding_keeps_a_selection_of_the_closing_bracket() -> io::Result<()> {
+        let mut harness = folded(BRACES)?;
+        let close = offset_of(BRACES, "}\nfn b");
+        jump(&mut harness, close, close + 1);
+        let command = Modifiers::COMMAND | Modifiers::CTRL;
+        harness.frame(vec![key(Key::Plus, command)], command);
+        harness.frame(vec![], Modifiers::NONE);
+        assert!(display(&harness).is_none(), "unfolded");
+        assert_eq!(
+            super::editor_selection(&harness.ctx, harness.editor, &harness.app.tabs[0].view),
+            Some((close, close + 1))
+        );
+        harness.frame(vec![Event::Cut], Modifiers::NONE);
+        harness.frame(vec![], Modifiers::NONE);
+        assert_eq!(harness.copied, ["}".to_owned()]);
+        Ok(())
+    }
+
+    /// Review of #48: a fold closed before the language server reported blocks that
+    /// leave its header out keeps its arrow, and the arrow still opens it.
+    #[test]
+    fn a_closed_fold_keeps_its_arrow_when_the_server_omits_its_block() -> io::Result<()> {
+        let mut harness = folded(BRACES)?;
+        let tab = &mut harness.app.tabs[0];
+        let report = crate::folding::from_ranges(&tab.text, &[(4, 6)]);
+        tab.view.report(&tab.text, report);
+        harness.frame(vec![], Modifiers::NONE);
+        harness.step = 0.05;
+        let (origin, _) = harness.origin();
+        harness.click(origin + egui::vec2(-12.0, 0.0), Modifiers::NONE);
+        harness.frame(vec![], Modifiers::NONE);
+        assert!(display(&harness).is_none(), "the arrow opened the fold");
+        Ok(())
+    }
+
+    /// Review of #48: with line numbers off, a click on the breakpoint dot of a foldable
+    /// header sets the breakpoint and does not fold the block.
+    #[test]
+    fn the_breakpoint_dot_is_not_the_fold_arrow_without_line_numbers() -> io::Result<()> {
+        let mut harness = Harness::new(BRACES, egui::os::OperatingSystem::Nix)?;
+        harness.app.preferences.line_numbers = false;
+        harness.frame(vec![], Modifiers::NONE);
+        harness.step = 0.05;
+        let (origin, _) = harness.origin();
+        let width = super::gutter_width(false, harness.app.preferences.font_size);
+        // The origin is 4 points into the text, which starts 2 points and the item
+        // spacing right of the gutter; the dot is `BREAKPOINT_X` into the gutter.
+        let spacing = harness.ctx.style().spacing.item_spacing.x;
+        let dot = origin + egui::vec2(-4.0 - 2.0 - spacing - width + super::BREAKPOINT_X, 0.0);
+        harness.click(dot, Modifiers::NONE);
+        harness.frame(vec![], Modifiers::NONE);
+        assert!(display(&harness).is_none(), "nothing folded");
+        assert_eq!(harness.app.debugger.lines(Path::new("main.rs")), [0]);
+        Ok(())
+    }
+
+    /// Review of #48: a breakpoint hidden in a fold shows on the header; clicking that dot
+    /// opens the fold to show it instead of adding a breakpoint on the header.
+    #[test]
+    fn a_click_on_a_hidden_breakpoint_opens_its_fold() -> io::Result<()> {
+        let mut harness = Harness::new(BRACES, egui::os::OperatingSystem::Nix)?;
+        harness.app.toggle_breakpoint(Path::new("main.rs"), 1);
+        let tab = &mut harness.app.tabs[0];
+        assert!(tab.view.toggle(&tab.text, 0));
+        harness.frame(vec![], Modifiers::NONE);
+        harness.frame(vec![], Modifiers::NONE);
+        harness.step = 0.05;
+        let (origin, _) = harness.origin();
+        harness.click(origin + egui::vec2(-45.0, 0.0), Modifiers::NONE);
+        harness.frame(vec![], Modifiers::NONE);
+        assert_eq!(harness.app.debugger.lines(Path::new("main.rs")), [1]);
+        assert!(display(&harness).is_none(), "the fold opened");
         Ok(())
     }
 }

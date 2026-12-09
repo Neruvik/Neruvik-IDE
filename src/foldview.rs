@@ -184,13 +184,15 @@ impl FoldView {
         })
     }
 
-    /// A display offset of the projection before `shift` as one of the current one.
-    pub fn shifted(&self, shift: &Shift, display: usize) -> usize {
-        let real = shift
+    /// A display selection of the projection before `shift` as one of the current one:
+    /// a range keeps what it selected, an empty one is a caret that a fold puts after its
+    /// header.
+    pub fn shifted_selection(&self, shift: &Shift, anchor: usize, head: usize) -> (usize, usize) {
+        let (anchor, head) = shift
             .old
             .as_ref()
-            .map_or(display, |old| old.to_real(display));
-        self.to_display(real)
+            .map_or((anchor, head), |old| old.selection_to_real(anchor, head));
+        (self.to_display(anchor), self.to_display(head))
     }
 
     /// Brings the folds and the projection up to date with the real text, which may have
@@ -298,7 +300,14 @@ impl FoldView {
         let found = self.blocks(text);
         let lines = Lines::new(text);
         match command {
-            Command::Expand => self.folds.is_folded(&lines, line) && self.toggle(text, line),
+            Command::Expand => {
+                // The caret may be on the closing bracket's line, which shows on its
+                // header's row.
+                let header = self.projection().map_or(line, |projection| {
+                    projection.real_line(projection.display_line(line))
+                });
+                self.folds.is_folded(&lines, header) && self.toggle(text, header)
+            }
             Command::ExpandAll => self.folds.unfold_all(),
             Command::CollapseAll => self.folds.fold_all(text, &lines, &found),
             Command::Collapse => found
