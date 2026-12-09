@@ -2716,7 +2716,10 @@ mod caret_tests {
             ],
             Modifiers::NONE,
         );
-        harness.frame(vec![], Modifiers::NONE);
+        // While folded, the text edit takes one such event per frame; the rest follow.
+        for _ in 0..4 {
+            harness.frame(vec![], Modifiers::NONE);
+        }
         assert_eq!(
             harness.text(),
             "Xfn a() {\n    x();\n}\nYfn b() {\n    y();\n}\n"
@@ -3058,6 +3061,49 @@ mod caret_tests {
             Modifiers::NONE,
         );
         harness.frame(vec![], Modifiers::NONE);
+        let expected = BRACES
+            .replacen("fn a() {\n", "fn a() {X\n", 1)
+            .replacen("}\nfn b", "\nfn b", 1);
+        assert_eq!(harness.text(), expected);
+        Ok(())
+    }
+
+    /// Review of #48: selecting the closing bracket with Shift+Right and pasting in the
+    /// same frame replaces the bracket, after the hidden text.
+    #[test]
+    fn selecting_the_bracket_and_pasting_in_one_frame_replaces_it() -> io::Result<()> {
+        let close = offset_of(BRACES, "}\nfn b");
+        let mut harness = folded(BRACES)?;
+        jump(&mut harness, close, close);
+        harness.frame(
+            vec![
+                key(Key::ArrowRight, Modifiers::SHIFT),
+                Event::Paste("X".into()),
+            ],
+            Modifiers::SHIFT,
+        );
+        for _ in 0..3 {
+            harness.frame(vec![], Modifiers::NONE);
+        }
+        assert_eq!(harness.text(), BRACES.replacen("}\nfn b", "X\nfn b", 1));
+        Ok(())
+    }
+
+    /// Review of #48: with the closing bracket selected, Delete and typing in the same
+    /// frame are two edits: the bracket goes, and the typed text lands where the caret
+    /// then is, on the header.
+    #[test]
+    fn deleting_a_selected_bracket_and_typing_in_one_frame_types_on_the_header() -> io::Result<()> {
+        let close = offset_of(BRACES, "}\nfn b");
+        let mut harness = folded(BRACES)?;
+        jump(&mut harness, close, close + 1);
+        harness.frame(
+            vec![key(Key::Delete, Modifiers::NONE), Event::Text("X".into())],
+            Modifiers::NONE,
+        );
+        for _ in 0..3 {
+            harness.frame(vec![], Modifiers::NONE);
+        }
         let expected = BRACES
             .replacen("fn a() {\n", "fn a() {X\n", 1)
             .replacen("}\nfn b", "\nfn b", 1);

@@ -417,7 +417,8 @@ pub struct Outcome {
     pub rest: Vec<Event>,
     /// Events for the next frame, in their original order: the carets' own commands
     /// that came after input left for the text edit, or after the carets changed the
-    /// text while some of it is folded, and everything after them.
+    /// text while some of it is folded; while something is folded, also a second event
+    /// that changes the text edit's text or selection. Everything after them waits too.
     pub later: Vec<Event>,
     pub changed: bool,
     /// The carets changed and the text edit has to show the new primary caret.
@@ -553,7 +554,15 @@ impl Carets {
             }
             match action {
                 Action::Pass => {
-                    behind |= changes_the_text_edit(&event);
+                    let changes = changes_the_text_edit(&event);
+                    // While something is folded the text edit gets one such event per
+                    // frame: its edit is then read against the selection the frame began
+                    // with, which tells a replaced selection from a deletion and typing.
+                    if changes && behind && self.visible.is_some() {
+                        outcome.later.push(event);
+                        continue;
+                    }
+                    behind |= changes;
                     outcome.rest.push(event);
                 }
                 Action::Drop => {}
