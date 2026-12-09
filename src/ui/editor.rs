@@ -461,6 +461,11 @@ impl App {
     ) -> CaretFrame {
         let tab = &mut self.tabs[index];
         let carets = &mut self.carets;
+        if carets.owner.as_deref() != Some(tab.relative.as_path()) {
+            // Events held back from another document's frame are that document's: an
+            // undo or a cut there must not run here.
+            carets.later.clear();
+        }
         if jumped || carets.owner.as_deref() != Some(tab.relative.as_path()) {
             carets.reset();
             carets.owner = Some(tab.relative.clone());
@@ -3159,6 +3164,62 @@ mod caret_tests {
             harness.frame(vec![], Modifiers::NONE);
         }
         assert_eq!(harness.text(), BRACES.replacen("}\nfn b", "X\nfn b", 1));
+        Ok(())
+    }
+
+    /// Review of #48: events held back for the next frame belong to the document they
+    /// came in: an undo typed in one tab never runs in another one opened before the
+    /// next frame.
+    #[test]
+    fn held_back_events_stay_with_their_document() -> io::Result<()> {
+        let mut harness = Harness::new("a\n", egui::os::OperatingSystem::Nix)?;
+        let root = harness
+            .app
+            .workspace
+            .as_ref()
+            .expect("project")
+            .root()
+            .to_path_buf();
+        fs::write(root.join("b.rs"), "b\n")?;
+        harness.app.open_tab(Path::new("b.rs"));
+        let b = harness.app.active.expect("b is open");
+        harness.editor = editor_id(Some(&root), Path::new("b.rs"));
+        harness.frame(vec![], Modifiers::NONE);
+        type_text(&mut harness, "y");
+        for _ in 0..3 {
+            harness.frame(vec![], Modifiers::NONE);
+        }
+        let typed = harness.app.tabs[b].text.clone();
+        assert_ne!(typed, "b\n", "typed in b");
+        harness.app.select(0);
+        harness.editor = editor_id(Some(&root), Path::new("main.rs"));
+        harness.frame(vec![], Modifiers::NONE);
+        let command = Modifiers::COMMAND | Modifiers::CTRL;
+        harness.frame(vec![Event::Text("x".into()), key(Key::Z, command)], command);
+        // Ctrl+Z waits for the next frame; the user is in `b.rs` by then.
+        harness.app.select(b);
+        harness.editor = editor_id(Some(&root), Path::new("b.rs"));
+        for _ in 0..3 {
+            harness.frame(vec![], Modifiers::NONE);
+        }
+        assert_eq!(
+            harness.app.tabs[b].text, typed,
+            "b's own history is untouched"
+        );
+        Ok(())
+    }
+
+    /// Review of #48: select all and copy in the same frame copy the real text, hidden
+    /// bodies included, not the text on display.
+    #[test]
+    fn select_all_and_copy_in_one_frame_copy_the_real_text() -> io::Result<()> {
+        let mut harness = folded(BRACES)?;
+        let command = Modifiers::COMMAND | Modifiers::CTRL;
+        harness.frame(vec![key(Key::A, command), Event::Copy], command);
+        for _ in 0..3 {
+            harness.frame(vec![], Modifiers::NONE);
+        }
+        assert_eq!(harness.copied, [BRACES.to_owned()]);
         Ok(())
     }
 }

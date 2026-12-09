@@ -561,7 +561,10 @@ impl Carets {
                     // the selection: it is read against the selection the frame began
                     // with, which tells a replaced selection from a deletion and typing.
                     let edits = edits_the_text(&event);
-                    if edits && touched && self.visible.is_some() {
+                    // A copy too: the carets take it once they have the new selection,
+                    // with the hidden text, which the text edit's copy leaves out.
+                    let waits = edits || matches!(event, Event::Copy);
+                    if waits && touched && self.visible.is_some() {
                         outcome.later.push(event);
                         continue;
                     }
@@ -1254,8 +1257,11 @@ fn step_line(visible: Option<&[usize]>, count: usize, line: usize, up: bool) -> 
         (None, true) => line.checked_sub(1),
         (None, false) => (line + 1 < count).then_some(line + 1),
         (Some(visible), true) => {
-            let at = visible.partition_point(|shown| *shown < line);
-            at.checked_sub(1).map(|at| visible[at])
+            // The row `line` is on starts at the last line on display up to it: a hidden
+            // line, such as a fold's closer, is on its header's row. Up goes to the row
+            // before that one.
+            let row = visible.partition_point(|shown| *shown <= line);
+            row.checked_sub(2).map(|at| visible[at])
         }
         (Some(visible), false) => {
             let at = visible.partition_point(|shown| *shown <= line);
@@ -1379,6 +1385,23 @@ mod tests {
 
     /// Review of #48: a table of lines on display from before an edit never yields a
     /// line past the end of the text.
+    #[test]
+    fn up_from_a_folds_closer_leaves_its_row() {
+        // Line 2 is a header whose fold hides lines 3 to 5; the closer on line 5 shows on
+        // the header's row, and line 6 is the next row.
+        let visible = [0, 2, 6, 7];
+        let up = |line| step_line(Some(&visible), 9, line, true);
+        assert_eq!(
+            up(5),
+            Some(0),
+            "the closer's row is the header's: up leaves it"
+        );
+        assert_eq!(up(2), Some(0), "from the header");
+        assert_eq!(up(6), Some(2));
+        assert_eq!(up(0), None, "the first row");
+        assert_eq!(step_line(Some(&visible), 9, 5, false), Some(6));
+    }
+
     #[test]
     fn step_line_stays_inside_the_text() {
         assert_eq!(step_line(Some(&[0, 4, 5, 6]), 5, 4, false), None);
