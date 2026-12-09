@@ -377,15 +377,21 @@ impl Panel {
     /// interrupted, as the worker sees its channel close only between pages. Its open
     /// result keeps the rows read so far, but no more can be read or exported.
     fn unlink(&mut self, key: &str, ctx: &Context) {
-        if self
-            .pending
-            .as_ref()
-            .is_some_and(|pending| pending.key == key)
-        {
-            self.cancel(ctx);
+        let pending = self.pending.take_if(|pending| pending.key == key);
+        if let Some(link) = self.links.remove(key) {
+            // Closed first: a worker that has not started the request yet then never
+            // does, and one that has sent its cancel handle has it taken below.
+            link.worker.close();
+            if let Some(pending) = &pending {
+                if let Some(stop) = &pending.stop {
+                    stop.store(true, Ordering::Relaxed);
+                }
+                let cancel = link.cancel.or_else(|| link.worker.cancel_handle());
+                if let Some(cancel) = cancel {
+                    self.interrupt(cancel, pending.key.clone(), pending.id, ctx);
+                }
+            }
         }
-        self.pending.take_if(|pending| pending.key == key);
-        self.links.remove(key);
         if let Some(Ok(output)) = &mut self.result {
             if output.key == key && output.rest == Rest::Open {
                 output.close(
@@ -557,14 +563,18 @@ impl Panel {
             .get(&pending.key)
             .and_then(|link| link.cancel.clone())
         {
-            let (key, id) = (pending.key.clone(), pending.id);
-            let (notices, ctx) = (self.notices.sender.clone(), ctx.clone());
-            std::thread::spawn(move || {
-                if let Err(error) = cancel.cancel(id) {
-                    notify(&notices, &ctx, key, id, Notice::CancelFailed(error));
-                }
-            });
+            self.interrupt(cancel, pending.key.clone(), pending.id, ctx);
         }
+    }
+
+    /// Sends a cancel for request `id` on a thread of its own and reports a failure.
+    fn interrupt(&self, cancel: Cancel, key: String, id: u64, ctx: &Context) {
+        let (notices, ctx) = (self.notices.sender.clone(), ctx.clone());
+        std::thread::spawn(move || {
+            if let Err(error) = cancel.cancel(id) {
+                notify(&notices, &ctx, key, id, Notice::CancelFailed(error));
+            }
+        });
     }
 
     /// Whether the pending request can be interrupted yet: not while connecting.
@@ -1186,35 +1196,84 @@ mod tests {
         );
     }
 
+    /// A project with a `notes` table, two sources on its file, and a writer that sees
+    /// whether a query of theirs still holds SQLite's read lock.
+    fn locked_file(root: &Path, ctx: &Context) -> (App, Source, rusqlite::Connection) {
+        let file = root.join("app.db");
+        rusqlite::Connection::open(&file)
+            .and_then(|db| db.execute_batch("CREATE TABLE notes (id INTEGER);"))
+            .expect("database");
+        let (app, first, _) = app_with_two_sources(root, ctx);
+        let writer = rusqlite::Connection::open(&file).expect("writer");
+        writer.busy_timeout(Duration::ZERO).expect("busy timeout");
+        (app, first, writer)
+    }
+
+    /// Endless, and holding SQLite's read lock while it runs.
+    const ENDLESS_COUNT: &str = "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n) SELECT count(*) FROM n WHERE (SELECT count(*) FROM notes) >= 0";
+
+    /// Saves the source and checks that no query of it holds the file any more.
+    fn save_and_write(
+        app: &mut App,
+        ctx: &Context,
+        source: &Source,
+        writer: &rusqlite::Connection,
+    ) {
+        app.db.draft = source.clone();
+        app.save_source(false, ctx);
+        assert!(app.db.pending.is_none());
+        writer
+            .busy_timeout(Duration::from_secs(20))
+            .expect("busy timeout");
+        let written = writer.execute("INSERT INTO notes VALUES (1)", []);
+        assert!(written.is_ok(), "the query still runs: {written:?}");
+    }
+
     /// PR #45 review: saving a source while its query runs, before any page, must
     /// interrupt the query, as its worker reads commands only between pages.
     #[test]
     fn saving_a_source_interrupts_its_running_query() {
         let temp = tempfile::tempdir().expect("temporary directory");
-        let file = temp.path().join("app.db");
-        rusqlite::Connection::open(&file)
-            .and_then(|db| db.execute_batch("CREATE TABLE notes (id INTEGER);"))
-            .expect("database");
         let ctx = Context::default();
-        let (mut app, first, _) = app_with_two_sources(temp.path(), &ctx);
-        // Endless, and holding SQLite's read lock while it runs.
-        let endless = "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n) SELECT count(*) FROM n WHERE (SELECT count(*) FROM notes) >= 0";
-        app.start_query(&first, endless, Purpose::Query(String::new()), &ctx);
+        let (mut app, first, writer) = locked_file(temp.path(), &ctx);
+        app.start_query(&first, ENDLESS_COUNT, Purpose::Query(String::new()), &ctx);
         let deadline = Instant::now() + Duration::from_secs(20);
         while !app.db.cancellable() {
             assert!(Instant::now() < deadline, "the worker never connected");
             std::thread::sleep(Duration::from_millis(10));
             app.poll_database();
         }
-        app.db.draft = first.clone();
-        app.save_source(false, &ctx);
-        assert!(app.db.pending.is_none());
-        let writer = rusqlite::Connection::open(&file).expect("writer");
-        writer
-            .busy_timeout(Duration::from_secs(20))
-            .expect("busy timeout");
-        let written = writer.execute("INSERT INTO notes VALUES (1)", []);
-        assert!(written.is_ok(), "the query still runs: {written:?}");
+        save_and_write(&mut app, &ctx, &first, &writer);
+    }
+
+    /// PR #45 review: the same before the panel has read `Event::Connected`, once the
+    /// query runs: the cancel handle is taken from the worker's events.
+    #[test]
+    fn saving_a_source_before_its_connection_is_known_interrupts_the_query() {
+        let temp = tempfile::tempdir().expect("temporary directory");
+        let ctx = Context::default();
+        let (mut app, first, writer) = locked_file(temp.path(), &ctx);
+        app.start_query(&first, ENDLESS_COUNT, Purpose::Query(String::new()), &ctx);
+        // No poll: the panel never hears of the connection. A write that finds the
+        // file busy shows that the query runs.
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while writer.execute("INSERT INTO notes VALUES (0)", []).is_ok() {
+            assert!(Instant::now() < deadline, "the query never started");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(!app.db.cancellable(), "the panel has no cancel handle");
+        save_and_write(&mut app, &ctx, &first, &writer);
+    }
+
+    /// PR #45 review: saving a source right after the query was sent, while the worker
+    /// may still be connecting, leaves nothing running.
+    #[test]
+    fn saving_a_source_while_it_connects_runs_nothing() {
+        let temp = tempfile::tempdir().expect("temporary directory");
+        let ctx = Context::default();
+        let (mut app, first, writer) = locked_file(temp.path(), &ctx);
+        app.start_query(&first, ENDLESS_COUNT, Purpose::Query(String::new()), &ctx);
+        save_and_write(&mut app, &ctx, &first, &writer);
     }
 
     /// PR #45 review: a query refused while a page loads must not relabel the result.
