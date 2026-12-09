@@ -310,6 +310,12 @@ impl FoldView {
         due
     }
 
+    /// Forgets what a server reported, so that the next server is asked.
+    pub fn forget_reports(&mut self) {
+        self.reported = None;
+        self.asked = None;
+    }
+
     /// The blocks the server reported for `text`; none leaves the indentation's.
     pub fn report(&mut self, text: &str, found: Vec<Block>) {
         let mut hasher = DefaultHasher::new();

@@ -253,6 +253,17 @@ impl Document {
 /// Send the unsaved text of the other project tabs that `key`'s server handles, so it
 /// answers project-wide questions from what is on screen. `custom` is the project's
 /// settings when it configures its own servers.
+/// Whether a server in this state can be asked for folding ranges: one that is not told
+/// about edits (`sync_kind` 0) would answer for the text it last saw.
+fn reports_folding_with(ready: bool, capabilities: &Value, sync_kind: u64) -> bool {
+    ready
+        && sync_kind != 0
+        && !matches!(
+            capabilities["foldingRangeProvider"],
+            Value::Null | Value::Bool(false)
+        )
+}
+
 fn sync_others(
     client: &mut Client,
     tabs: &[Document],
@@ -1210,11 +1221,8 @@ impl App {
             } else if let Some(id) = message["id"].as_u64() {
                 if let Some(pending) = self.trace.pending.remove(&id) {
                     self.trace.receive(&pending, &message);
-                } else if let Some(index) =
-                    self.requests.iter().position(|request| request.id == id)
-                {
-                    let request = self.requests.remove(index);
-                    self.response(&request, &message);
+                } else {
+                    self.reply(&key, id, &message);
                 }
             }
         }
@@ -1224,6 +1232,32 @@ impl App {
         if let Some(operation) = retry {
             self.request(operation, ctx, false);
         }
+    }
+
+    /// The answer `message` of server `key` to request `id`.
+    fn reply(&mut self, key: &str, id: u64, message: &Value) {
+        // Only the server that was asked answers: another one's ids mean nothing here.
+        if let Some(index) = self
+            .requests
+            .iter()
+            .position(|request| request.id == id && request.server == key)
+        {
+            let request = self.requests.remove(index);
+            self.response(&request, message);
+        }
+    }
+
+    /// The project's language servers were turned on or off: the running ones stop.
+    fn servers_changed(&mut self) {
+        // What the earlier servers reported must not decide what folds now.
+        for tab in &mut self.tabs {
+            tab.view.forget_reports();
+        }
+        self.clients.clear();
+        self.failed_servers.clear();
+        self.diagnostics.clear();
+        self.requests.clear();
+        self.queued = None;
     }
 
     /// The server `key` is gone.
@@ -1461,17 +1495,18 @@ impl App {
     /// Whether the running server `key` is ready and can report folding ranges.
     fn reports_folding(&self, key: &str) -> bool {
         self.clients.get(key).is_some_and(|client| {
-            client.ready
-                && !matches!(
-                    client.capabilities["foldingRangeProvider"],
-                    Value::Null | Value::Bool(false)
-                )
+            reports_folding_with(client.ready, &client.capabilities, client.sync_kind)
         })
     }
 
     /// The blocks a server reported: kept for the file whatever else happened since, as
     /// long as its text is the one they were asked for.
     fn folding_arrived(&mut self, request: &Request, message: &Value) {
+        // An error, such as a server still busy with the text, is no answer: the text
+        // stays to be asked about again.
+        if message.get("error").is_some() {
+            return;
+        }
         let Some(tab) = self
             .tabs
             .iter_mut()

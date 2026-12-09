@@ -304,10 +304,17 @@ impl App {
         self.requests.retain(|request| {
             request.operation != Operation::FoldingRange || request.sent.elapsed() < patience
         });
-        let pending = self
+        let waiting = self
             .requests
             .iter()
-            .any(|request| request.operation == Operation::FoldingRange);
+            .filter(|request| request.operation == Operation::FoldingRange)
+            .map(|request| patience.saturating_sub(request.sent.elapsed()))
+            .min();
+        if let Some(left) = waiting {
+            // Without other input no frame would come to let the request expire.
+            ctx.request_repaint_after(left);
+        }
+        let pending = waiting.is_some();
         let view = &mut self.tabs[index].view;
         if pending || !view.report_pending() {
             return;
@@ -3261,5 +3268,115 @@ mod caret_tests {
         assert_eq!(shown.matches("{}").count(), 3000, "every fold is kept");
         assert!(took < Duration::from_secs(2), "{took:?}");
         Ok(())
+    }
+
+    /// Review of #48: on macOS Ctrl+H deletes like Backspace; with only the visible `}`
+    /// selected, Ctrl+H and typing in one frame are two edits, and the typed text lands on
+    /// the header where the caret then is.
+    #[test]
+    fn ctrl_h_and_typing_in_one_frame_stay_two_edits_on_macos() -> io::Result<()> {
+        let close = offset_of(BRACES, "}\nfn b");
+        let mut harness = Harness::new(BRACES, egui::os::OperatingSystem::Mac)?;
+        let tab = &mut harness.app.tabs[0];
+        assert!(tab.view.toggle(&tab.text, 0));
+        harness.frame(vec![], Modifiers::NONE);
+        jump(&mut harness, close, close + 1);
+        harness.frame(
+            vec![key(Key::H, Modifiers::CTRL), Event::Text("X".into())],
+            Modifiers::CTRL,
+        );
+        for _ in 0..3 {
+            harness.frame(vec![], Modifiers::NONE);
+        }
+        let expected = BRACES
+            .replacen("fn a() {\n", "fn a() {X\n", 1)
+            .replacen("}\nfn b", "\nfn b", 1);
+        assert_eq!(harness.text(), expected);
+        Ok(())
+    }
+
+    /// Review of #48: an error answer to a folding request leaves the text to be asked
+    /// about again; only a result, even an empty one, ends the asking.
+    #[test]
+    fn a_folding_error_is_asked_again() -> io::Result<()> {
+        let mut harness = Harness::new(BRACES, egui::os::OperatingSystem::Nix)?;
+        let tab = &mut harness.app.tabs[0];
+        tab.view.blocks(&tab.text);
+        assert!(tab.view.report_pending());
+        let request = folding_request("rust", Instant::now());
+        let error = serde_json::json!({"id": 7, "error": {"code": -32801, "message": "busy"}});
+        harness.app.folding_arrived(&request, &error);
+        assert!(harness.app.tabs[0].view.report_pending(), "still to ask");
+        let empty = serde_json::json!({"id": 7, "result": []});
+        harness.app.folding_arrived(&request, &empty);
+        assert!(!harness.app.tabs[0].view.report_pending(), "answered");
+        Ok(())
+    }
+
+    /// Review of #48: while a folding request waits, a frame is due when it expires, so
+    /// it is asked again even if nothing else happens.
+    #[test]
+    fn a_waiting_folding_request_wakes_the_app_when_it_expires() -> io::Result<()> {
+        let mut harness = Harness::new(BRACES, egui::os::OperatingSystem::Nix)?;
+        harness
+            .app
+            .requests
+            .push(folding_request("rust", Instant::now()));
+        let app = &mut harness.app;
+        let output = harness.ctx.run(egui::RawInput::default(), |ctx| {
+            app.ask_for_folding(ctx, 0);
+        });
+        let delay = output.viewport_output[&egui::ViewportId::ROOT].repaint_delay;
+        assert!(delay <= Duration::from_secs(10), "{delay:?}");
+        assert!(delay > Duration::from_secs(8), "{delay:?}");
+        Ok(())
+    }
+
+    /// Review of #48: turning the project's language servers on or off forgets the
+    /// ranges the earlier servers reported, so the next ones are asked.
+    #[test]
+    fn changing_the_servers_forgets_their_folding_ranges() -> io::Result<()> {
+        let mut harness = Harness::new(BRACES, egui::os::OperatingSystem::Nix)?;
+        let tab = &mut harness.app.tabs[0];
+        tab.view.blocks(&tab.text);
+        let ranges = crate::folding::from_ranges(&tab.text, &[(4, 6)]);
+        tab.view.report(&tab.text, ranges);
+        assert!(!tab.view.report_pending());
+        harness.app.servers_changed();
+        assert!(harness.app.tabs[0].view.report_pending());
+        Ok(())
+    }
+
+    /// Review of #48: a reply settles a request only when the server that was asked
+    /// sends it.
+    #[test]
+    fn a_reply_from_another_server_does_not_settle_a_request() -> io::Result<()> {
+        let mut harness = Harness::new(BRACES, egui::os::OperatingSystem::Nix)?;
+        let tab = &mut harness.app.tabs[0];
+        tab.view.blocks(&tab.text);
+        harness
+            .app
+            .requests
+            .push(folding_request("rust", Instant::now()));
+        let reply = serde_json::json!({"id": 7, "result": [{"startLine": 4, "endLine": 6}]});
+        harness.app.reply("other", 7, &reply);
+        assert!(folding_pending(&harness), "still waiting for rust");
+        assert!(harness.app.tabs[0].view.report_pending());
+        harness.app.reply("rust", 7, &reply);
+        assert!(!folding_pending(&harness));
+        assert!(!harness.app.tabs[0].view.report_pending());
+        Ok(())
+    }
+
+    /// Review of #48: a server that is not told about edits answers for an old text, so
+    /// it is not asked for folding ranges.
+    #[test]
+    fn a_server_without_edits_is_not_asked_for_folding() {
+        let capabilities = serde_json::json!({"foldingRangeProvider": true});
+        assert!(crate::reports_folding_with(true, &capabilities, 1));
+        assert!(!crate::reports_folding_with(true, &capabilities, 0));
+        assert!(!crate::reports_folding_with(false, &capabilities, 2));
+        let none = serde_json::json!({"foldingRangeProvider": false});
+        assert!(!crate::reports_folding_with(true, &none, 2));
     }
 }

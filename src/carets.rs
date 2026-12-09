@@ -1225,8 +1225,8 @@ fn changes_the_text_edit(event: &Event) -> bool {
 }
 
 /// Whether the text edit may change its text on this event: typing, pasting, cutting,
-/// the editing keys, and Ctrl or Cmd shortcuts (not `AltGr`, which is Ctrl and Alt and
-/// only types a character).
+/// the editing keys, and Ctrl or Cmd shortcuts, such as Ctrl+H, K, U and W, which delete
+/// on macOS too (not `AltGr`, which is Ctrl and Alt and only types a character).
 fn edits_the_text(event: &Event) -> bool {
     match event {
         Event::Key {
@@ -1235,7 +1235,7 @@ fn edits_the_text(event: &Event) -> bool {
             modifiers,
             ..
         } => {
-            (modifiers.command && !modifiers.alt)
+            ((modifiers.command || modifiers.ctrl) && !modifiers.alt)
                 || matches!(key, Key::Backspace | Key::Delete | Key::Enter | Key::Tab)
         }
         Event::Text(_) | Event::Paste(_) | Event::Cut | Event::Ime(_) => true,
