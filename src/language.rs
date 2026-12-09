@@ -100,7 +100,7 @@ fn uri(path: &Path) -> io::Result<Url> {
             _ => path.to_path_buf(),
         }
     };
-    Url::from_file_path(path).map_err(|()| io::Error::other("Nieprawidłowa ścieżka LSP"))
+    Url::from_file_path(path).map_err(|()| io::Error::other(t!("language.error.bad_path")))
 }
 
 pub struct Client {
@@ -119,7 +119,7 @@ impl Client {
         let root_uri = uri(root)?;
         let (program, args) = command
             .split_first()
-            .ok_or_else(|| io::Error::other("Brak polecenia LSP"))?;
+            .ok_or_else(|| io::Error::other(t!("language.error.no_command")))?;
         let mut child = crate::workspace::tool(program)
             .args(args)
             .current_dir(root)
@@ -130,12 +130,12 @@ impl Client {
         let mut stdin = child
             .stdin
             .take()
-            .ok_or_else(|| io::Error::other("Brak stdin LSP"))?;
+            .ok_or_else(|| io::Error::other(t!("language.error.no_stdin")))?;
         let mut reader = BufReader::new(
             child
                 .stdout
                 .take()
-                .ok_or_else(|| io::Error::other("Brak stdout LSP"))?,
+                .ok_or_else(|| io::Error::other(t!("language.error.no_stdout")))?,
         );
         let (tx, messages) = mpsc::channel();
         std::thread::spawn(move || {
@@ -245,7 +245,7 @@ pub(crate) fn read_message(reader: &mut impl BufRead) -> io::Result<Value> {
     }
     let size = length
         .filter(|n| *n <= 32 * 1024 * 1024)
-        .ok_or_else(|| io::Error::other("Nieprawidłowa ramka LSP"))?;
+        .ok_or_else(|| io::Error::other(t!("language.error.bad_frame")))?;
     let mut body = vec![0; size];
     reader.read_exact(&mut body)?;
     Ok(serde_json::from_slice(&body)?)

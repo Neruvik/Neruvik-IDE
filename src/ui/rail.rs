@@ -1,3 +1,5 @@
+use std::borrow::Cow;
+
 use crate::chrome::paint_icon;
 use crate::{
     pal, panel, preferences, search, tools, App, Color32, Context, Dock, FontId, Sidebar, Stream,
@@ -16,36 +18,36 @@ impl App {
                 let atlas = self.icon_atlas.as_ref();
                 ui.with_layout(egui::Layout::bottom_up(egui::Align::Center), |ui| {
                     ui.add_space(4.0);
-                    if rail_button(ui, atlas, None, "Ustawienia", false, false) {
+                    if rail_button(ui, atlas, None, &t!("rail.settings"), false, false) {
                         clicked = Some(RailAction::Settings);
                     }
                     ui.with_layout(egui::Layout::top_down(egui::Align::Center), |ui| {
                         let sidebar = |page| self.sidebar_open && self.sidebar == page;
-                        let groups: [&[(RailAction, usize, &str, bool)]; 3] = [
+                        let groups: [&[RailButton<'_>]; 3] = [
                             &[
                                 (
                                     RailAction::Side(Sidebar::Project),
                                     0,
-                                    "Projekt",
+                                    t!("rail.project"),
                                     sidebar(Sidebar::Project),
                                 ),
-                                (RailAction::Search, 1, "Szukaj", self.search.open),
+                                (RailAction::Search, 1, t!("rail.search"), self.search.open),
                                 (
                                     RailAction::Side(Sidebar::Git),
                                     2,
-                                    "Git",
+                                    Cow::Borrowed("Git"),
                                     sidebar(Sidebar::Git),
                                 ),
                                 (
                                     RailAction::Side(Sidebar::Reviews),
                                     6,
-                                    "PR",
+                                    Cow::Borrowed("PR"),
                                     sidebar(Sidebar::Reviews),
                                 ),
                                 (
                                     RailAction::Side(Sidebar::Specs),
                                     7,
-                                    "Zadania",
+                                    t!("rail.tasks"),
                                     sidebar(Sidebar::Specs),
                                 ),
                             ],
@@ -53,26 +55,26 @@ impl App {
                                 (
                                     RailAction::Elastic,
                                     3,
-                                    "Elastic",
+                                    Cow::Borrowed("Elastic"),
                                     self.tool == Some(tools::Tool::Elasticsearch),
                                 ),
                                 (
                                     RailAction::Side(Sidebar::Databases),
                                     8,
-                                    "Bazy",
+                                    t!("rail.databases"),
                                     sidebar(Sidebar::Databases),
                                 ),
                                 (
                                     RailAction::Side(Sidebar::Http),
                                     5,
-                                    "HTTP",
+                                    Cow::Borrowed("HTTP"),
                                     sidebar(Sidebar::Http),
                                 ),
                             ],
                             &[(
                                 RailAction::Terminal,
                                 4,
-                                "Terminal",
+                                t!("rail.terminal"),
                                 self.dock == Some(Dock::Process(Stream::Terminal)),
                             )],
                         ];
@@ -80,10 +82,10 @@ impl App {
                             if group > 0 {
                                 rail_separator(ui);
                             }
-                            for &(action, icon, label, selected) in buttons {
-                                let dot = action == RailAction::Side(Sidebar::Git) && changes;
-                                if rail_button(ui, atlas, Some(icon), label, selected, dot) {
-                                    clicked = Some(action);
+                            for (action, icon, label, selected) in buttons {
+                                let dot = *action == RailAction::Side(Sidebar::Git) && changes;
+                                if rail_button(ui, atlas, Some(*icon), label, *selected, dot) {
+                                    clicked = Some(*action);
                                 }
                             }
                         }
@@ -115,6 +117,9 @@ impl App {
         }
     }
 }
+
+/// An action, its icon, label and whether it is selected.
+type RailButton<'a> = (RailAction, usize, Cow<'a, str>, bool);
 
 #[derive(Clone, Copy, PartialEq)]
 enum RailAction {

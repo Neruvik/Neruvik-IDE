@@ -5,7 +5,8 @@ use super::{
 use std::time::SystemTime;
 
 const DIR: &str = ".neruvik/specs";
-const HEADING: &str = "## Zadania";
+/// The heading of the tasks section, in either interface language, as it is parsed.
+const HEADINGS: [&str; 2] = ["## Tasks", "## Zadania"];
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Task {
@@ -63,15 +64,16 @@ pub fn add_tasks(text: &str, new: &[String]) -> String {
         .map(|task| format!("- [ ] {}\n", task.trim()))
         .collect();
     let lines: Vec<&str> = text.split_inclusive('\n').collect();
-    let Some(heading) = lines
-        .iter()
-        .position(|line| line.trim().eq_ignore_ascii_case(HEADING))
-    else {
+    let Some(heading) = lines.iter().position(|line| {
+        HEADINGS
+            .iter()
+            .any(|heading| line.trim().eq_ignore_ascii_case(heading))
+    }) else {
         let mut result = text.trim_end().to_owned();
         if !result.is_empty() {
             result.push_str("\n\n");
         }
-        return format!("{result}{HEADING}\n\n{items}");
+        return format!("{result}{}\n\n{items}", t!("specs.heading"));
     };
     let mut end = lines[heading + 1..]
         .iter()
@@ -100,9 +102,7 @@ pub fn add_tasks(text: &str, new: &[String]) -> String {
 }
 
 pub fn template(title: &str) -> String {
-    format!(
-        "# {title}\n\n## Cel\n\nOpisz, co ma powstać i dlaczego.\n\n## Wymagania\n\n- \n\n{HEADING}\n\n"
-    )
+    t!("specs.template", title = title).into_owned()
 }
 
 fn file_name(title: &str) -> String {
@@ -120,26 +120,28 @@ fn file_name(title: &str) -> String {
     format!(
         "{}.md",
         if slug.is_empty() {
-            "specyfikacja"
+            t!("specs.file_name")
         } else {
-            &slug
+            std::borrow::Cow::Borrowed(slug.as_str())
         }
     )
 }
 
 pub fn plan_prompt(spec: &str) -> String {
     format!(
-        "Na podstawie specyfikacji poniżej przygotuj plan implementacji w tym projekcie. Przejrzyj kod, żeby kroki pasowały do istniejącej struktury. \
-Odpowiedz wyłącznie tablicą JSON z 3–10 krótkimi zadaniami po polsku, w kolejności wykonania. Każde zadanie ma dać się wykonać i sprawdzić osobno, \
-np. [\"Dodaj model Rabat w src/rabat.rs\", \"Uwzględnij rabat w sumie koszyka\"]. Pomiń zadania, które są już na liście.\n\nSpecyfikacja:\n{spec}"
+        "Based on the specification below, prepare an implementation plan for this project. Look through the code so that the steps fit the existing structure. \
+Answer only with a JSON array of 3-10 short tasks written in {language}, in the order of execution. Each task must be possible to carry out and check on its own, \
+e.g. [\"Add a Discount model in src/discount.rs\", \"Include the discount in the cart total\"]. Skip tasks that are already on the list.\n\nSpecification:\n{spec}",
+        language = crate::i18n::answer_language()
     )
 }
 
 pub fn task_prompt(spec: &str, task: &str) -> String {
     format!(
-        "Wykonaj w projekcie jedno zadanie ze specyfikacji: {task}\n\n\
-Zmieniaj tylko to, czego wymaga to zadanie, i nie zaczynaj kolejnych. Nie uruchamiaj poleceń: Neruvik sam uruchomi testy. \
-Na końcu w 1–3 zdaniach podsumuj zmiany.\n\nSpecyfikacja (odhaczone zadania są już zrobione):\n{spec}"
+        "Carry out one task from the specification in the project: {task}\n\n\
+Change only what this task requires, and do not start the next ones. Do not run commands: Neruvik will run the tests itself. \
+At the end, summarize the changes in 1-3 sentences in {language}.\n\nSpecification (checked tasks are already done):\n{spec}",
+        language = crate::i18n::answer_language()
     )
 }
 
@@ -181,7 +183,7 @@ impl App {
         };
         if let Some(tab) = self.tabs.iter().find(|tab| tab.relative == spec) {
             if tab.dirty() {
-                self.status = format!("Zapisz najpierw zmiany w {}.", name(spec));
+                self.status = t!("specs.save_first", name = name(spec)).into_owned();
                 return false;
             }
         }
@@ -220,10 +222,10 @@ impl App {
         match line {
             Some(line) => {
                 if self.write_spec(&task.spec, &mark(&text, line, done)) && done {
-                    self.status = format!("Zrobione: {}", task.text);
+                    self.status = t!("specs.task_done", text = task.text).into_owned();
                 }
             }
-            None => self.status = format!("Nie znaleziono zadania „{}” w specyfikacji.", task.text),
+            None => self.status = t!("specs.task_missing", text = task.text).into_owned(),
         }
     }
 
@@ -261,7 +263,7 @@ impl App {
         let relative = Path::new(DIR).join(file_name(&title));
         let full = root.join(&relative);
         if full.exists() {
-            self.status = format!("{} już istnieje.", relative.display());
+            self.status = t!("specs.exists", path = relative.display()).into_owned();
         } else if let Err(error) = fs::create_dir_all(root.join(DIR))
             .and_then(|()| workspace::write_atomic(&full, template(&title).as_bytes()))
         {
@@ -274,9 +276,9 @@ impl App {
     }
 
     pub(super) fn specs_panel(&mut self, ui: &mut Ui, ctx: &Context) {
-        self.sidebar_header(ui, "Zadania");
+        self.sidebar_header(ui, &t!("specs.panel.title"));
         if self.workspace.is_none() {
-            ui.label("Otwórz projekt.");
+            ui.label(t!("specs.panel.open_project"));
             return;
         }
         self.background_tasks(ui, ctx);
@@ -293,16 +295,16 @@ impl App {
         let idle = self.agent_job.is_none() && self.fix.is_none();
         ui.add_space(8.0);
         ui.horizontal(|ui| {
-            if ui.button("Edytuj").clicked() {
+            if ui.button(t!("specs.edit")).clicked() {
                 self.open_tab(&spec);
             }
             if ui
-                .add_enabled(idle, egui::Button::new("Zaplanuj"))
-                .on_hover_text("Agent czyta specyfikację i kod, a potem dopisuje listę zadań")
+                .add_enabled(idle, egui::Button::new(t!("specs.plan")))
+                .on_hover_text(t!("specs.plan.tooltip"))
                 .clicked()
             {
                 self.start_agent(
-                    format!("Zaplanuj: {}", name(&spec)),
+                    t!("specs.plan.label", name = name(&spec)).into_owned(),
                     plan_prompt(&text),
                     agent::Access::Read,
                     agent::Purpose::Plan(spec.clone()),
@@ -311,8 +313,8 @@ impl App {
             }
             let open = list.iter().filter(|task| !task.done).count();
             if ui
-                .add_enabled(open > 0, egui::Button::new("Wszystkie w tle"))
-                .on_hover_text("Każde niezrobione zadanie dostaje własny worktree i agenta; pracują równolegle")
+                .add_enabled(open > 0, egui::Button::new(t!("specs.all_background")))
+                .on_hover_text(t!("specs.all_background.tooltip"))
                 .clicked()
             {
                 let all = list
@@ -327,19 +329,17 @@ impl App {
         ui.add_space(6.0);
         caption(
             ui,
-            &format!(
-                "ZADANIA · {}/{}",
-                list.iter().filter(|task| task.done).count(),
-                list.len()
+            &t!(
+                "specs.tasks.caption",
+                done = list.iter().filter(|task| task.done).count(),
+                total = list.len()
             ),
         );
         if list.is_empty() {
             ui.label(
-                RichText::new(
-                    "Brak zadań. Użyj „Zaplanuj” albo dopisz „- [ ] zadanie” w sekcji Zadania.",
-                )
-                .color(pal().muted)
-                .size(12.0),
+                RichText::new(t!("specs.tasks.empty"))
+                    .color(pal().muted)
+                    .size(12.0),
             );
         }
         let mut click = None;
@@ -371,7 +371,7 @@ impl App {
             TaskClick::Mark(done) => self.mark_spec_task(&reference, done),
             TaskClick::Execute => {
                 self.start_agent(
-                    format!("Zadanie: {}", task.text),
+                    t!("specs.task.label", task = task.text).into_owned(),
                     task_prompt(&text, &task.text),
                     agent::Access::Edit,
                     agent::Purpose::Task(reference),
@@ -387,16 +387,14 @@ impl App {
 
     fn new_spec_form(&mut self, ui: &mut Ui) {
         ui.label(
-            RichText::new(
-                "Opisz, co ma powstać, a agent rozpisze to na zadania i wykona je po kolei.",
-            )
-            .color(pal().muted)
-            .size(12.0),
+            RichText::new(t!("specs.new.intro"))
+                .color(pal().muted)
+                .size(12.0),
         );
         ui.add_space(6.0);
         let input = ui.add(
             crate::theme::input(&mut self.specs.title)
-                .hint_text("Nazwa nowej specyfikacji")
+                .hint_text(t!("specs.new.hint"))
                 .desired_width(f32::INFINITY),
         );
         let submit = input.lost_focus() && ui.input(|input| input.key_pressed(Key::Enter));
@@ -404,7 +402,7 @@ impl App {
         if (ui
             .add_enabled(
                 named,
-                crate::theme::primary(egui::Button::new("Nowa specyfikacja")),
+                crate::theme::primary(egui::Button::new(t!("specs.new.button"))),
             )
             .clicked()
             || submit)
@@ -418,7 +416,7 @@ impl App {
     fn spec_list(&mut self, ui: &mut Ui) -> Option<PathBuf> {
         let files = self.spec_files();
         if files.is_empty() {
-            ui.label(RichText::new("Brak specyfikacji w .neruvik/specs.").color(pal().muted));
+            ui.label(RichText::new(t!("specs.list.empty")).color(pal().muted));
             return None;
         }
         if self
@@ -455,12 +453,12 @@ impl App {
             .map(|config| config.name.clone());
         match &run {
             Some(run) => {
-                ui.checkbox(&mut self.specs.verify, format!("Sprawdzaj przez „{run}”"))
-                    .on_hover_text("Po zadaniu Neruvik uruchamia konfigurację, a przy błędzie agent poprawia kod (do 3 prób)");
+                ui.checkbox(&mut self.specs.verify, t!("specs.verify", run = run))
+                    .on_hover_text(t!("specs.verify.tooltip"));
             }
             None => {
                 ui.label(
-                    RichText::new("Bez konfiguracji Run zadania nie są sprawdzane testami.")
+                    RichText::new(t!("specs.verify.none"))
                         .color(pal().muted)
                         .size(11.5),
                 );
@@ -517,7 +515,7 @@ fn task_row(ui: &mut Ui, task: &Task, working: bool, idle: bool) -> Option<TaskC
             } else if !task.done
                 && ui
                     .add_enabled(idle, egui::Button::new("▶").small())
-                    .on_hover_text("Wykonaj to zadanie (agent zmienia pliki)")
+                    .on_hover_text(t!("specs.task.execute.tooltip"))
                     .clicked()
             {
                 click = Some(TaskClick::Execute);
@@ -526,7 +524,7 @@ fn task_row(ui: &mut Ui, task: &Task, working: bool, idle: bool) -> Option<TaskC
                 && !task.done
                 && ui
                     .add(egui::Button::new("⇉").small())
-                    .on_hover_text("Wykonaj w tle: własny worktree i agent, obok innych zadań")
+                    .on_hover_text(t!("specs.task.background.tooltip"))
                     .clicked()
             {
                 click = Some(TaskClick::Background);
@@ -579,14 +577,25 @@ mod tests {
         let result = add_tasks(SPEC, &["Testy rabatu".into()]);
         assert!(result.contains("- [?] nie zadanie\n- [ ] Testy rabatu\n\n## Notatki"));
         let empty = add_tasks(&template("Nowa"), &["Pierwsze".into()]);
-        assert!(empty.ends_with("## Zadania\n\n- [ ] Pierwsze\n"));
+        assert!(empty.ends_with("## Tasks\n\n- [ ] Pierwsze\n"));
         let missing = add_tasks("# Bez sekcji\n", &["A".into()]);
-        assert_eq!(missing, "# Bez sekcji\n\n## Zadania\n\n- [ ] A\n");
+        assert_eq!(missing, "# Bez sekcji\n\n## Tasks\n\n- [ ] A\n");
+    }
+
+    #[test]
+    fn both_task_headings_are_recognized() {
+        let english = SPEC.replace("## Zadania", "## Tasks");
+        let result = add_tasks(&english, &["Nowe".into()]);
+        assert!(result.contains("- [?] nie zadanie\n- [ ] Nowe\n\n## Notatki"));
+        assert!(!result.contains("## Zadania"));
+        assert_eq!(result.matches("## Tasks").count(), 1);
+        let polish = add_tasks("## zadania\n\n- [ ] A\n", &["B".into()]);
+        assert_eq!(polish, "## zadania\n\n- [ ] A\n- [ ] B\n");
     }
 
     #[test]
     fn spec_names_become_file_names() {
         assert_eq!(file_name("Rabaty w koszyku!"), "rabaty-w-koszyku.md");
-        assert_eq!(file_name("  "), "specyfikacja.md");
+        assert_eq!(file_name("  "), "spec.md");
     }
 }

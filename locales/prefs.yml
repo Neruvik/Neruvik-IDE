@@ -1,0 +1,265 @@
+_version: 2
+prefs.language:
+  en: "LANGUAGE"
+  pl: "JĘZYK"
+prefs.language.system:
+  en: "System"
+  pl: "Systemowy"
+prefs.language.hint:
+  en: "System follows the language of your operating system."
+  pl: "Systemowy podąża za językiem systemu operacyjnego."
+prefs.page.appearance:
+  en: "Appearance"
+  pl: "Wygląd"
+prefs.page.editor:
+  en: "Editor"
+  pl: "Edytor"
+prefs.page.project:
+  en: "Project"
+  pl: "Projekt"
+prefs.page.shortcuts:
+  en: "Shortcuts"
+  pl: "Skróty"
+prefs.theme:
+  en: "THEME"
+  pl: "MOTYW"
+prefs.editor:
+  en: "EDITOR"
+  pl: "EDYTOR"
+prefs.preview:
+  en: "PREVIEW"
+  pl: "PODGLĄD"
+prefs.project:
+  en: "PROJECT"
+  pl: "PROJEKT"
+prefs.shortcuts:
+  en: "KEYBOARD SHORTCUTS"
+  pl: "SKRÓTY KLAWISZOWE"
+prefs.font_size:
+  en: "Font size"
+  pl: "Rozmiar czcionki"
+prefs.indent:
+  en: "Tab key indentation"
+  pl: "Wcięcie klawiszem Tab"
+prefs.indent.spaces:
+  en: "spaces"
+  pl: "spacje"
+prefs.line_numbers:
+  en: "Line numbers"
+  pl: "Numery wierszy"
+prefs.minimap:
+  en: "Minimap"
+  pl: "Minimapa"
+prefs.format_on_save:
+  en: "Format on save"
+  pl: "Formatuj przy zapisie"
+prefs.format_on_save.tooltip:
+  en: "The language server formats the file before saving (rustfmt, prettier…); without a server the file is saved unchanged"
+  pl: "Serwer językowy formatuje plik przed zapisem (rustfmt, prettier…); bez serwera plik zapisuje się bez zmian"
+prefs.tab_note:
+  en: "In files indented with tabs, such as Makefile and Go, Tab still inserts a tab."
+  pl: "W plikach wcinanych tabulatorami, np. Makefile i Go, Tab dalej wstawia tabulator."
+prefs.reset:
+  en: "Restore Defaults"
+  pl: "Przywróć domyślne"
+prefs.project.none:
+  en: "Open a project to change its settings."
+  pl: "Otwórz projekt, aby zmienić jego ustawienia."
+prefs.environment:
+  en: "Environment"
+  pl: "Środowisko"
+prefs.run_config:
+  en: "Run configuration"
+  pl: "Konfiguracja uruchamiania"
+prefs.agent_budget:
+  en: "Daily agent limit"
+  pl: "Dzienny limit agenta"
+prefs.agent_budget.tooltip:
+  en: "0 means no limit. Once it is exceeded, Neruvik will not start the agent until the end of the day (UTC)."
+  pl: "0 to brak limitu. Po jego przekroczeniu Neruvik nie uruchomi agenta do końca dnia (UTC)."
+prefs.agent_today:
+  en: "today: %{usage}"
+  pl: "dziś: %{usage}"
+prefs.edit_runs:
+  en: "Edit Configurations…"
+  pl: "Edytuj konfiguracje…"
+prefs.open_config.tooltip:
+  en: "Environments, language servers, Elasticsearch and the agent"
+  pl: "Środowiska, serwery językowe, Elasticsearch i agent"
+prefs.error:
+  en: "Settings: %{error}"
+  pl: "Ustawienia: %{error}"
+prefs.run_config.none:
+  en: "No configuration"
+  pl: "Brak konfiguracji"
+prefs.open_config:
+  en: "Open .neruvik/config.json"
+  pl: "Otwórz .neruvik/config.json"
+prefs.shortcut.send:
+  en: "Send the message (Shift+Enter: new line)"
+  pl: "Wyślij wiadomość (Shift+Enter: nowa linia)"
+prefs.shortcut.trace:
+  en: "Execution Trace (call tree)"
+  pl: "Ślad wykonania (drzewo wywołań)"
+prefs.shortcut.palette:
+  en: "File and action palette"
+  pl: "Paleta plików i akcji"
+prefs.shortcut.search_everywhere:
+  en: "Search everywhere"
+  pl: "Szukaj wszędzie"
+prefs.shortcut.search_project:
+  en: "Search in project"
+  pl: "Szukaj w projekcie"
+prefs.shortcut.search_file:
+  en: "Search in file"
+  pl: "Szukaj w pliku"
+prefs.shortcut.save:
+  en: "Save"
+  pl: "Zapisz"
+prefs.shortcut.shelves:
+  en: "Shelves: put open tabs aside"
+  pl: "Półki: odłóż otwarte karty"
+prefs.shortcut.close_tab:
+  en: "Close tab"
+  pl: "Zamknij kartę"
+prefs.shortcut.next_tab:
+  en: "Next, previous tab"
+  pl: "Następna, poprzednia karta"
+prefs.shortcut.next_tab_bracket:
+  en: "Next, previous tab"
+  pl: "Następna, poprzednia karta"
+prefs.shortcut.tab_number:
+  en: "Tab by number, last tab"
+  pl: "Karta o numerze, ostatnia karta"
+prefs.shortcut.comment:
+  en: "Comment or uncomment lines"
+  pl: "Zakomentuj lub odkomentuj wiersze"
+prefs.shortcut.duplicate:
+  en: "Duplicate lines"
+  pl: "Powiel wiersze"
+prefs.shortcut.move_lines:
+  en: "Move lines up, down"
+  pl: "Przesuń wiersze w górę, w dół"
+prefs.shortcut.delete_lines:
+  en: "Delete lines"
+  pl: "Usuń wiersze"
+prefs.shortcut.go_to_line:
+  en: "Go to line"
+  pl: "Przejdź do wiersza"
+prefs.shortcut.navigate:
+  en: "Back, forward through jump locations"
+  pl: "Wstecz, dalej po miejscach skoków"
+prefs.shortcut.rename:
+  en: "Rename symbol (LSP)"
+  pl: "Zmień nazwę symbolu (LSP)"
+prefs.shortcut.settings:
+  en: "Settings"
+  pl: "Ustawienia"
+prefs.shortcut.definition:
+  en: "Go to definition"
+  pl: "Przejdź do definicji"
+prefs.shortcut.usages:
+  en: "Show usages"
+  pl: "Pokaż użycia"
+prefs.shortcut.suggestions:
+  en: "Suggestions"
+  pl: "Podpowiedzi"
+prefs.shortcut.accept_suggestion:
+  en: "Insert suggestion"
+  pl: "Wstaw podpowiedź"
+prefs.shortcut.run:
+  en: "Run configuration"
+  pl: "Uruchom konfigurację"
+prefs.shortcut.toggle_panel:
+  en: "Show or hide the bottom panel"
+  pl: "Pokaż lub ukryj dolny panel"
+prefs.shortcut.execute:
+  en: "Run an .es, .http or .sql request"
+  pl: "Wykonaj żądanie .es, .http lub .sql"
+prefs.shortcut.history:
+  en: "Command history"
+  pl: "Historia poleceń"
+prefs.shortcut.usages_click:
+  en: "Show symbol usages"
+  pl: "Pokaż użycia symbolu"
+prefs.shortcut.indent:
+  en: "Indent with spaces or a tab"
+  pl: "Wcięcie spacjami lub tabulatorem"
+prefs.shortcut.escape:
+  en: "Close the palette and search"
+  pl: "Zamknij paletę i wyszukiwanie"
+prefs.shortcut.add_cursor:
+  en: "Add or remove a cursor"
+  pl: "Dodaj lub usuń kursor"
+prefs.shortcut.add_selection:
+  en: "Add a selection"
+  pl: "Dodaj zaznaczenie"
+prefs.shortcut.add_word:
+  en: "Add a word selection"
+  pl: "Dodaj zaznaczenie słowa"
+prefs.shortcut.column:
+  en: "Column selection"
+  pl: "Zaznaczenie kolumnowe"
+prefs.shortcut.column_add:
+  en: "Add a column selection"
+  pl: "Dodaj zaznaczenie kolumnowe"
+prefs.shortcut.clone_cursor:
+  en: "Clone cursor above, below"
+  pl: "Klonuj kursor wyżej, niżej"
+prefs.shortcut.next_occurrence:
+  en: "Select word, then the next occurrence"
+  pl: "Zaznacz słowo, potem następne wystąpienie"
+prefs.shortcut.undo_occurrence:
+  en: "Deselect the last occurrence"
+  pl: "Odznacz ostatnie wystąpienie"
+prefs.shortcut.all_occurrences:
+  en: "Select all occurrences"
+  pl: "Zaznacz wszystkie wystąpienia"
+prefs.shortcut.line_ends:
+  en: "Cursors at the ends of the selected lines"
+  pl: "Kursory na końcach zaznaczonych wierszy"
+prefs.shortcut.column_mode:
+  en: "Column selection mode"
+  pl: "Tryb zaznaczania kolumnowego"
+prefs.shortcut.single_cursor:
+  en: "Back to a single cursor"
+  pl: "Wróć do jednego kursora"
+prefs.shortcut.undo:
+  en: "Undo, redo"
+  pl: "Cofnij, ponów"
+prefs.shortcut_keys.enter_in_agent:
+  en: "Enter in the Agent field"
+  pl: "Enter w polu Agenta"
+prefs.shortcut_keys.ctrl_space:
+  en: "Ctrl Space"
+  pl: "Ctrl Spacja"
+prefs.shortcut_keys.arrows_in_terminal:
+  en: "↑ ↓ in the terminal"
+  pl: "↑ ↓ w terminalu"
+prefs.shortcut_keys.ctrl_click:
+  en: "⌘/Ctrl click"
+  pl: "⌘/Ctrl klik"
+prefs.shortcut_keys.tab_in_editor:
+  en: "Tab in the editor"
+  pl: "Tab w edytorze"
+prefs.shortcut_keys.escape_click:
+  en: "Escape, click"
+  pl: "Escape, klik"
+prefs.shortcut_keys.add_cursor_click:
+  en: "Alt Shift click · ⌥⇧ click"
+  pl: "Alt Shift klik · ⌥⇧ klik"
+prefs.shortcut_keys.add_selection_drag:
+  en: "Alt Shift drag · ⌥⇧ drag"
+  pl: "Alt Shift przeciągnij · ⌥⇧ przeciągnij"
+prefs.shortcut_keys.add_word_double_click:
+  en: "Alt Shift 2× click · ⌥⇧ 2× click"
+  pl: "Alt Shift 2× klik · ⌥⇧ 2× klik"
+prefs.shortcut_keys.column_drag:
+  en: "Alt drag · ⌥ drag"
+  pl: "Alt przeciągnij · ⌥ przeciągnij"
+prefs.shortcut_keys.column_add_drag:
+  en: "Ctrl Alt Shift drag · ⌘⌥⇧ drag"
+  pl: "Ctrl Alt Shift przeciągnij · ⌘⌥⇧ przeciągnij"
+prefs.shortcut_keys.clone_cursor_hold:
+  en: "Ctrl Ctrl ↑↓ · ⌥⌥ ↑↓ (hold)"
+  pl: "Ctrl Ctrl ↑↓ · ⌥⌥ ↑↓ (przytrzymaj)"

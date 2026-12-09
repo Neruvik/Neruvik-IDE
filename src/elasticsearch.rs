@@ -29,8 +29,8 @@ pub struct Panel {
 }
 
 pub(super) fn endpoint(base: &str, path: &str) -> Result<url::Url, String> {
-    let mut url =
-        url::Url::parse(base.trim()).map_err(|_| "Nieprawidłowy adres klastra".to_owned())?;
+    let mut url = url::Url::parse(base.trim())
+        .map_err(|_| t!("elasticsearch.error.invalid_url").into_owned())?;
     if !matches!(url.scheme(), "http" | "https")
         || url.host_str().is_none()
         || !url.username().is_empty()
@@ -38,11 +38,11 @@ pub(super) fn endpoint(base: &str, path: &str) -> Result<url::Url, String> {
         || url.query().is_some()
         || url.fragment().is_some()
     {
-        return Err("Podaj adres HTTP(S) bez loginu, hasła, parametrów i fragmentu".into());
+        return Err(t!("elasticsearch.error.url_shape").into_owned());
     }
     if !path.starts_with('/') || path.starts_with("//") || path.contains('#') || path.contains('\\')
     {
-        return Err("Ścieżka zapytania musi zaczynać się od /".into());
+        return Err(t!("elasticsearch.error.path_slash").into_owned());
     }
     let prefix = url.path().trim_end_matches('/').to_owned();
     let (path, query) = path
@@ -52,7 +52,7 @@ pub(super) fn endpoint(base: &str, path: &str) -> Result<url::Url, String> {
         .split('/')
         .any(|part| matches!(part, "." | "..") || part.to_ascii_lowercase().contains("%2e"))
     {
-        return Err("Niedozwolony segment ścieżki".into());
+        return Err(t!("elasticsearch.error.path_segment").into_owned());
     }
     url.set_path(&format!("{prefix}{path}"));
     url.set_query(query);
@@ -65,7 +65,7 @@ pub(super) fn parse_query(text: &str) -> Result<(reqwest::Method, String, String
         .by_ref()
         .map(str::trim)
         .find(|line| !line.is_empty() && !line.starts_with('#'))
-        .ok_or("Wpisz np. GET /_cluster/health")?;
+        .ok_or_else(|| t!("elasticsearch.error.query_example").into_owned())?;
     let mut parts = header.split_whitespace();
     let method = match parts.next().unwrap_or_default() {
         "GET" => reqwest::Method::GET,
@@ -73,18 +73,20 @@ pub(super) fn parse_query(text: &str) -> Result<(reqwest::Method, String, String
         "PUT" => reqwest::Method::PUT,
         "DELETE" => reqwest::Method::DELETE,
         "HEAD" => reqwest::Method::HEAD,
-        _ => return Err("Obsługiwane metody: GET, POST, PUT, DELETE, HEAD".into()),
+        _ => return Err(t!("elasticsearch.error.methods").into_owned()),
     };
-    let path = parts.next().ok_or("Brak ścieżki zapytania")?;
+    let path = parts
+        .next()
+        .ok_or_else(|| t!("elasticsearch.error.no_path").into_owned())?;
     if parts.next().is_some() {
-        return Err("Pierwszy wiersz powinien mieć postać METODA /ścieżka".into());
+        return Err(t!("elasticsearch.error.first_line").into_owned());
     }
     let body = lines.collect::<Vec<_>>().join("\n");
     if body
         .lines()
         .any(|line| line.trim_start().starts_with("###"))
     {
-        return Err("Plik .es może zawierać tylko jedno zapytanie".into());
+        return Err(t!("elasticsearch.error.one_query").into_owned());
     }
     Ok((method, path.to_owned(), body))
 }
@@ -133,18 +135,10 @@ pub(super) fn save_secret(
 /// The secret from a stored value, when it was saved for the origin of `url`.
 fn unbind_secret(stored: &str, url: &str) -> Result<String, String> {
     let Ok(bound) = serde_json::from_str::<BoundSecret>(stored) else {
-        return Err(
-            "Zapisane poświadczenia nie są przypisane do adresu klastra. \
-                    Wpisz je ponownie w karcie Elasticsearch."
-                .into(),
-        );
+        return Err(t!("elasticsearch.error.unbound").into_owned());
     };
     if bound.origin != origin(url)? {
-        return Err(format!(
-            "Adres klastra zmienił się od zapisania poświadczeń (zapisano dla {}). \
-             Wpisz poświadczenia ponownie w karcie Elasticsearch.",
-            bound.origin
-        ));
+        return Err(t!("elasticsearch.error.origin_changed", origin = bound.origin).into_owned());
     }
     Ok(bound.secret)
 }
@@ -158,11 +152,7 @@ fn check_transport(url: &url::Url) -> Result<(), String> {
         None => false,
     };
     if url.scheme() == "http" && !loopback {
-        return Err(
-            "Poświadczenia nie zostaną wysłane przez zwykłe HTTP do zdalnego hosta. \
-                    Użyj adresu https://."
-                .into(),
-        );
+        return Err(t!("elasticsearch.error.plain_http").into_owned());
     }
     Ok(())
 }
@@ -182,7 +172,7 @@ pub(super) fn request(
         .timeout(Duration::from_secs(30))
         .redirect(reqwest::redirect::Policy::none())
         .build()
-        .map_err(|e| format!("Klient HTTP: {e}"))?;
+        .map_err(|e| t!("elasticsearch.error.client", error = e).into_owned())?;
     let mut request = client
         .request(method, url)
         .header(reqwest::header::ACCEPT, "application/json");
@@ -203,15 +193,15 @@ pub(super) fn request(
     }
     let response = request
         .send()
-        .map_err(|e| format!("Połączenie: {}", e.without_url()))?;
+        .map_err(|e| t!("elasticsearch.error.connection", error = e.without_url()).into_owned())?;
     let status = response.status().as_u16();
     let mut bytes = Vec::new();
     response
         .take(MAX_RESPONSE + 1)
         .read_to_end(&mut bytes)
-        .map_err(|e| format!("Odczyt odpowiedzi: {e}"))?;
+        .map_err(|e| t!("elasticsearch.error.read", error = e).into_owned())?;
     if bytes.len() as u64 > MAX_RESPONSE {
-        return Err("Odpowiedź przekracza limit 2 MiB".into());
+        return Err(t!("elasticsearch.error.too_large").into_owned());
     }
     let text = String::from_utf8_lossy(&bytes).into_owned();
     let formatted = serde_json::from_str::<Value>(&text)
@@ -230,7 +220,7 @@ pub(super) fn read_secret(
         return Ok(None);
     }
     let stored = credentials::password(SERVICE, LEGACY_SERVICE, &account(root, environment))
-        .map_err(|_| "Brak dostępu do poświadczeń. Zapisz je w karcie Elasticsearch.".to_owned())?;
+        .map_err(|_| t!("elasticsearch.error.no_credentials").into_owned())?;
     unbind_secret(&stored, &config.url).map(Some)
 }
 
@@ -289,7 +279,7 @@ impl App {
             .and_then(|rx| match rx.try_recv() {
                 Ok(value) => Some(value),
                 Err(TryRecvError::Disconnected) => {
-                    Some(Err("Zadanie Elasticsearch zakończyło się bez wyniku".into()))
+                    Some(Err(t!("elasticsearch.error.job_lost").into_owned()))
                 }
                 Err(TryRecvError::Empty) => None,
             })
@@ -297,7 +287,8 @@ impl App {
             return;
         };
         self.elastic.job = None;
-        self.elastic.result = result.unwrap_or_else(|error| format!("Elasticsearch: {error}"));
+        self.elastic.result = result
+            .unwrap_or_else(|error| t!("elasticsearch.error.prefixed", error = error).into_owned());
         self.dock = Some(Dock::Elasticsearch);
     }
 
@@ -334,11 +325,11 @@ mod tests {
         );
         assert!(unbind_secret(&stored, "https://evil.example.com:9200")
             .unwrap_err()
-            .contains("zmienił"));
+            .contains("changed"));
         assert!(unbind_secret(&stored, "http://es.example.com:9200").is_err());
         assert!(unbind_secret("plain-old-secret", "https://es.example.com")
             .unwrap_err()
-            .contains("ponownie"));
+            .contains("again"));
     }
 
     #[test]

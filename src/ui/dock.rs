@@ -1,3 +1,5 @@
+use std::borrow::Cow;
+
 use crate::chrome::paint_icon;
 use crate::{
     chrome, fixes, git, language, make, pal, workspace, App, CCursor, CCursorRange, Context, Dock,
@@ -71,7 +73,7 @@ impl App {
                         .show(ui, |ui| {
                             ui.horizontal(|ui| {
                                 ui.add_space(7.0);
-                                for (dock, icon, label) in DOCK_TABS {
+                                for (dock, icon) in DOCK_TABS {
                                     if dock == Dock::Make && !has_make {
                                         continue;
                                     }
@@ -85,7 +87,7 @@ impl App {
                                         ui,
                                         atlas,
                                         Some(icon),
-                                        label,
+                                        &dock_title(dock),
                                         self.dock == Some(dock),
                                         count,
                                     )
@@ -100,7 +102,7 @@ impl App {
                 });
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     ui.add_space(7.0);
-                    if chrome::icon_button(ui, atlas, 11, "Ukryj panel (⌘/Ctrl+J)", false).clicked()
+                    if chrome::icon_button(ui, atlas, 11, &t!("dock.hide_tooltip"), false).clicked()
                     {
                         self.dock = None;
                     }
@@ -131,11 +133,9 @@ impl App {
                     && ui
                         .add_enabled(
                             self.agent_job.is_none(),
-                            egui::Button::new("Napraw błędy z agentem"),
+                            egui::Button::new(t!("dock.problems.fix")),
                         )
-                        .on_hover_text(
-                            "Agent poprawia kod na podstawie błędów z serwerów językowych",
-                        )
+                        .on_hover_text(t!("dock.problems.fix_tooltip"))
                         .clicked()
                 {
                     self.fix_problems(ctx);
@@ -168,16 +168,16 @@ impl App {
         let mut fix = None;
         ui.horizontal(|ui| {
             if ui
-                .selectable_label(self.shell.interactive, "Powłoka")
-                .on_hover_text("Interaktywna powłoka w pseudoterminalu")
+                .selectable_label(self.shell.interactive, t!("dock.terminal.shell"))
+                .on_hover_text(t!("dock.terminal.shell_tooltip"))
                 .clicked()
             {
                 self.shell.interactive = true;
                 self.shell.focus = true;
             }
             if ui
-                .selectable_label(!self.shell.interactive, "Polecenia")
-                .on_hover_text("Pojedyncze polecenia z historią (sh -c)")
+                .selectable_label(!self.shell.interactive, t!("dock.terminal.commands"))
+                .on_hover_text(t!("dock.terminal.commands_tooltip"))
                 .clicked()
             {
                 self.shell.interactive = false;
@@ -187,20 +187,26 @@ impl App {
             }
             if let Some(shell) = &self.shell.terminal {
                 if ui
-                    .add(crate::theme::compact("Kopiuj ekran"))
-                    .on_hover_text("Ctrl+C w powłoce przerywa polecenie")
+                    .add(crate::theme::compact(t!("dock.terminal.copy_screen")))
+                    .on_hover_text(t!("dock.terminal.copy_screen_tooltip"))
                     .clicked()
                 {
                     ui.ctx().copy_text(shell.contents());
                 }
                 if ui
-                    .add_enabled(self.agent_job.is_none(), egui::Button::new("Napraw z agentem").small())
-                    .on_hover_text("Agent dostaje ekran terminala, szuka przyczyny błędu w kodzie i ją poprawia")
+                    .add_enabled(
+                        self.agent_job.is_none(),
+                        egui::Button::new(t!("dock.fix_with_agent")).small(),
+                    )
+                    .on_hover_text(t!("dock.terminal.fix_tooltip"))
                     .clicked()
                 {
                     fix = Some(shell.contents());
                 }
-                if ui.add(crate::theme::compact("Nowa powłoka")).clicked() {
+                if ui
+                    .add(crate::theme::compact(t!("dock.terminal.new_shell")))
+                    .clicked()
+                {
                     self.shell.terminal = None;
                     self.shell.error = None;
                     self.shell.focus = true;
@@ -218,10 +224,7 @@ impl App {
             Dock::Process(stream) => {
                 let log = self.execution.log(stream);
                 if log.is_empty() && stream == Stream::Output {
-                    ui.label(
-                        RichText::new("Wynik pojawi się po uruchomieniu zadania.")
-                            .color(pal().muted),
-                    );
+                    ui.label(RichText::new(t!("dock.output.empty")).color(pal().muted));
                 }
                 if !log.is_empty() {
                     text_rows(ui, "dock-log", log);
@@ -238,7 +241,7 @@ impl App {
             }
             Dock::Usages => {
                 if self.usages.is_empty() {
-                    ui.label("Brak lokalizacji. Kliknij symbol i wybierz Pokaż użycia.");
+                    ui.label(t!("dock.usages.empty"));
                 }
                 let mut open = None;
                 for location in &self.usages {
@@ -258,10 +261,7 @@ impl App {
             }
             Dock::Http => {
                 if self.http.result.is_empty() {
-                    ui.label(
-                        RichText::new("Odpowiedź pojawi się po wysłaniu żądania z pliku .http.")
-                            .color(pal().muted),
-                    );
+                    ui.label(RichText::new(t!("dock.http.empty")).color(pal().muted));
                 }
                 text_rows(ui, "dock-http", &self.http.result);
                 if self.http.job.is_some() {
@@ -277,7 +277,7 @@ impl App {
 
     fn problem_list(&self, ui: &mut Ui) -> Option<DockClick> {
         if self.diagnostics.values().all(Vec::is_empty) {
-            ui.label("Serwery językowe nie zgłosiły problemów.");
+            ui.label(t!("dock.problems.empty"));
         }
         let mut open = None;
         for (uri, diagnostics) in &self.diagnostics {
@@ -293,7 +293,7 @@ impl App {
                         open = Some(DockClick::Open(location));
                     }
                     row.context_menu(|ui| {
-                        if ui.button("Napraw z agentem").clicked() {
+                        if ui.button(t!("dock.fix_with_agent")).clicked() {
                             if let Some(workspace) = &self.workspace {
                                 open = Some(DockClick::Fix(fixes::problem_line(
                                     workspace.root(),
@@ -389,18 +389,23 @@ impl App {
                             .frame(false)
                             .margin(egui::Margin::symmetric(3, 0))
                             .font(egui::TextStyle::Monospace)
-                            .hint_text("Wpisz polecenie…")
+                            .hint_text(t!("dock.terminal.input_hint"))
                             .desired_width((ui.available_width() - 90.0).max(24.0)),
                     );
                     let enter =
                         input.lost_focus() && ui.input(|input| input.key_pressed(Key::Enter));
                     if busy {
-                        if ui.add(crate::theme::compact("Zatrzymaj")).clicked() {
+                        if ui.add(crate::theme::compact(t!("common.stop"))).clicked() {
                             self.execution.stop();
                         }
                     } else {
                         let clean = self.command_line.trim().is_empty();
-                        if !clean && (ui.add(crate::theme::compact("Uruchom")).clicked() || enter) {
+                        if !clean
+                            && (ui
+                                .add(crate::theme::compact(t!("dock.terminal.run")))
+                                .clicked()
+                                || enter)
+                        {
                             let line = std::mem::take(&mut self.command_line);
                             self.command_history.push(&line);
                             remember = true;
@@ -415,7 +420,11 @@ impl App {
                                 &line,
                             );
                             input.request_focus();
-                        } else if clean && ui.add(crate::theme::compact("Wyczyść")).clicked() {
+                        } else if clean
+                            && ui
+                                .add(crate::theme::compact(t!("dock.terminal.clear")))
+                                .clicked()
+                        {
                             self.execution.clear(Stream::Terminal);
                         }
                     }
@@ -460,20 +469,37 @@ enum DockClick {
     Make(MakeAction),
 }
 
-/// The dock's tabs in order: what each shows, its icon and title.
-const DOCK_TABS: [(Dock, usize, &str); 11] = [
-    (Dock::Process(Stream::Terminal), 4, "Terminal"),
-    (Dock::Problems, 6, "Problemy"),
-    (Dock::Tests, 7, "Testy"),
-    (Dock::Debug, 3, "Debugowanie"),
-    (Dock::Git, 2, "Git"),
-    (Dock::Process(Stream::Output), 3, "Wynik"),
-    (Dock::Make, 10, "Make"),
-    (Dock::Elasticsearch, 3, "Wynik ES"),
-    (Dock::Http, 5, "Wynik HTTP"),
-    (Dock::Sql, 8, "Wynik SQL"),
-    (Dock::Usages, 5, "Użycia"),
+/// The dock's tabs in order: what each shows and its icon.
+const DOCK_TABS: [(Dock, usize); 11] = [
+    (Dock::Process(Stream::Terminal), 4),
+    (Dock::Problems, 6),
+    (Dock::Tests, 7),
+    (Dock::Debug, 3),
+    (Dock::Git, 2),
+    (Dock::Process(Stream::Output), 3),
+    (Dock::Make, 10),
+    (Dock::Elasticsearch, 3),
+    (Dock::Http, 5),
+    (Dock::Sql, 8),
+    (Dock::Usages, 5),
 ];
+
+/// The title of a dock tab.
+fn dock_title(dock: Dock) -> Cow<'static, str> {
+    match dock {
+        Dock::Process(Stream::Terminal) => t!("rail.terminal"),
+        Dock::Problems => t!("dock.tab.problems"),
+        Dock::Tests => t!("dock.tab.tests"),
+        Dock::Debug => t!("dock.tab.debug"),
+        Dock::Git => Cow::Borrowed("Git"),
+        Dock::Process(Stream::Output) => t!("dock.tab.output"),
+        Dock::Make => Cow::Borrowed("Make"),
+        Dock::Elasticsearch => t!("dock.tab.elastic"),
+        Dock::Http => t!("dock.tab.http"),
+        Dock::Sql => t!("dock.tab.sql"),
+        Dock::Usages => t!("dock.tab.usages"),
+    }
+}
 
 /// Line starts of a text, remembered while the text stays the same.
 #[derive(Clone)]
@@ -496,7 +522,7 @@ fn text_key(text: &str) -> (usize, u64) {
 /// Long output as one monospace label per line, drawing only the lines in view, with a
 /// button that copies all of it. Lines are split once per change of the text.
 fn text_rows(ui: &mut Ui, id: &str, text: &str) {
-    if ui.add(crate::theme::compact("Kopiuj")).clicked() {
+    if ui.add(crate::theme::compact(t!("common.copy"))).clicked() {
         ui.ctx().copy_text(text.to_owned());
     }
     let key = text_key(text);

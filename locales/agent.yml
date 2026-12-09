@@ -1,0 +1,574 @@
+_version: 2
+usage.tokens.one:
+  en: "%{n} token"
+  pl: "%{n} token"
+usage.tokens.few:
+  en: "%{n} tokens"
+  pl: "%{n} tokeny"
+usage.tokens.many:
+  en: "%{n} tokens"
+  pl: "%{n} tokenów"
+usage.tokens_thousands:
+  en: "%{n}k tokens"
+  pl: "%{n} tys. tokenów"
+usage.tokens_millions:
+  en: "%{n}M tokens"
+  pl: "%{n} mln tokenów"
+usage.over_budget:
+  en: "Daily agent limit reached: %{spent} of %{budget}. Change it in Project Settings."
+  pl: "Dzienny limit agenta wyczerpany: %{spent} z %{budget}. Zmień go w Ustawieniach projektu."
+guard.rule.private_key:
+  en: "Private key"
+  pl: "Klucz prywatny"
+guard.rule.aws_key:
+  en: "AWS key"
+  pl: "Klucz AWS"
+guard.rule.github_token:
+  en: "GitHub token"
+  pl: "Token GitHub"
+guard.rule.gitlab_token:
+  en: "GitLab token"
+  pl: "Token GitLab"
+guard.rule.anthropic_key:
+  en: "Anthropic key"
+  pl: "Klucz Anthropic"
+guard.rule.openai_key:
+  en: "OpenAI key"
+  pl: "Klucz OpenAI"
+guard.rule.slack_token:
+  en: "Slack token"
+  pl: "Token Slack"
+guard.rule.google_key:
+  en: "Google key"
+  pl: "Klucz Google"
+guard.rule.stripe_key:
+  en: "Stripe key"
+  pl: "Klucz Stripe"
+guard.rule.url_password:
+  en: "Password in URL"
+  pl: "Hasło w adresie"
+guard.rule.hardcoded_secret:
+  en: "Hardcoded secret"
+  pl: "Wpisany sekret"
+guard.rule.rm_root:
+  en: "Deleting the home or root directory"
+  pl: "Usuwanie katalogu domowego lub głównego"
+guard.rule.drop_table:
+  en: "Dropping a table or database"
+  pl: "Usuwanie tabeli lub bazy"
+guard.rule.truncate:
+  en: "Truncating a table"
+  pl: "Czyszczenie tabeli"
+guard.rule.delete_all:
+  en: "DELETE without WHERE"
+  pl: "DELETE bez WHERE"
+guard.rule.skipped_test:
+  en: "Disabled test"
+  pl: "Wyłączony test"
+guard.rule.no_verify:
+  en: "Skipped Git hooks"
+  pl: "Pominięte hooki Gita"
+guard.rule.force_push:
+  en: "Forced push"
+  pl: "Wymuszone wypchnięcie"
+guard.rule.chmod_777:
+  en: "Full permissions"
+  pl: "Pełne uprawnienia"
+guard.rule.curl_sh:
+  en: "Remote script piped into a shell"
+  pl: "Skrypt z sieci prosto do powłoki"
+guard.rule.tls_off:
+  en: "Disabled TLS verification"
+  pl: "Wyłączona weryfikacja TLS"
+guard.secret_file:
+  en: "File that usually holds passwords or keys"
+  pl: "Plik, który zwykle zawiera hasła lub klucze"
+guard.badge_secret:
+  en: "SECRET"
+  pl: "SEKRET"
+guard.badge_risk:
+  en: "RISK"
+  pl: "RYZYKO"
+guard.more:
+  en: "and %{n} more"
+  pl: "i %{n} więcej"
+recipes.title.tests:
+  en: "Write Tests"
+  pl: "Napisz testy"
+recipes.title.review:
+  en: "Review Changes"
+  pl: "Przegląd zmian"
+recipes.title.commit:
+  en: "Commit Message"
+  pl: "Wiadomość commita"
+recipes.title.explain:
+  en: "Explain File"
+  pl: "Wyjaśnij plik"
+recipes.title.tidy:
+  en: "Tidy Up Code"
+  pl: "Uporządkuj kod"
+recipes.title.docs:
+  en: "Write Documentation"
+  pl: "Dopisz dokumentację"
+recipes.unknown:
+  en: "There is no recipe /%{name}. Recipes live in .neruvik/prompts; type / to list them."
+  pl: "Nie ma przepisu /%{name}. Przepisy są w .neruvik/prompts; lista po wpisaniu /."
+recipes.created:
+  en: "New recipe: call it in the Agent panel as /%{name}"
+  pl: "Nowy przepis: wywołasz go w panelu Agenta jako /%{name}"
+recipes.new_failed:
+  en: "New recipe: %{error}"
+  pl: "Nowy przepis: %{error}"
+permission.wants.bash:
+  en: "The agent wants to run a command:"
+  pl: "Agent chce uruchomić polecenie:"
+permission.wants.web_fetch:
+  en: "The agent wants to fetch a web page:"
+  pl: "Agent chce pobrać stronę:"
+permission.wants.edit:
+  en: "The agent wants to change a file:"
+  pl: "Agent chce zmienić plik:"
+permission.wants.tool:
+  en: "The agent wants to use the tool %{tool}:"
+  pl: "Agent chce użyć narzędzia %{tool}:"
+permission.guard_found:
+  en: "The guard found this in what would leave the repository:"
+  pl: "Strażnik znalazł w tym, co wyjdzie z repozytorium:"
+permission.allow:
+  en: "Allow"
+  pl: "Zezwól"
+permission.always:
+  en: "Always: %{rules}"
+  pl: "Zawsze: %{rules}"
+permission.always.tooltip:
+  en: "No prompt in later conversations either; the rule goes to .neruvik/config.json"
+  pl: "Bez pytania także w kolejnych rozmowach; reguła trafi do .neruvik/config.json"
+permission.deny:
+  en: "Deny"
+  pl: "Odmów"
+permission.window:
+  en: "Agent Needs Permission"
+  pl: "Agent prosi o zgodę"
+permission.not_waiting:
+  en: "The agent is no longer waiting for an answer."
+  pl: "Agent już nie czeka na odpowiedź."
+permission.no_settings_folder:
+  en: "no settings folder"
+  pl: "brak folderu ustawień"
+permission.save_failed:
+  en: "Could not save the agent's permissions: %{error}"
+  pl: "Zapis zgód agenta: %{error}"
+agent_inputs.no_image:
+  en: "There is no image on the clipboard."
+  pl: "W schowku nie ma obrazu."
+agent_inputs.clipboard_error:
+  en: "Clipboard: %{error}"
+  pl: "Schowek: %{error}"
+agent_inputs.images_filter:
+  en: "Images"
+  pl: "Obrazy"
+agent_inputs.remove_image:
+  en: "Remove image"
+  pl: "Usuń obraz"
+agent_inputs.queue_paused:
+  en: "Queued (paused):"
+  pl: "W kolejce (wstrzymana):"
+agent_inputs.queue:
+  en: "Queued:"
+  pl: "W kolejce:"
+agent_inputs.resume:
+  en: "Resume"
+  pl: "Wznów"
+agent_inputs.remove_queued:
+  en: "Remove from queue"
+  pl: "Usuń z kolejki"
+agent_panel.hide:
+  en: "Hide Agent panel"
+  pl: "Ukryj panel Agenta"
+agent_panel.new_chat:
+  en: "New Conversation"
+  pl: "Nowa rozmowa"
+agent_panel.tab_chat:
+  en: "Chat"
+  pl: "Rozmowa"
+agent_panel.tab_activity:
+  en: "Activity"
+  pl: "Aktywność"
+agent_panel.intro:
+  en: "Ask about code, draft a plan or request a proposed change. Follow-up questions in this conversation remember the earlier ones. Type / to use a recipe."
+  pl: "Zapytaj o kod, rozpisz plan albo poproś o propozycję zmiany. Kolejne pytania w tej rozmowie pamiętają poprzednie. Wpisz /, żeby użyć przepisu."
+agent_panel.first_time:
+  en: "First time in this project?"
+  pl: "Pierwszy raz w tym projekcie?"
+agent_panel.generate_map:
+  en: "Generate Project Map"
+  pl: "Wygeneruj mapę projektu"
+agent_panel.generate_map.tooltip:
+  en: "The agent describes the modules and how they depend on each other (read-only)"
+  pl: "Agent opisze moduły i zależności między nimi (tylko odczyt)"
+agent_panel.trust_notice:
+  en: "The agent ignores this project's Claude settings (.claude/settings.json, .mcp.json): they may allow commands or add MCP servers."
+  pl: "Agent pomija ustawienia Claude z tego projektu (.claude/settings.json, .mcp.json): mogą zezwalać na komendy albo dodawać serwery MCP."
+agent_panel.trust_button:
+  en: "Trust This Project"
+  pl: "Ufaj temu projektowi"
+agent_panel.trust_button.tooltip:
+  en: "Load permissions, MCP servers and variables from the project files"
+  pl: "Wczytuj uprawnienia, serwery MCP i zmienne z plików projektu"
+agent_panel.today_cost:
+  en: " · today %{cost}"
+  pl: " · dziś %{cost}"
+agent_panel.detach:
+  en: "Detach fragment"
+  pl: "Odłącz fragment"
+agent_panel.no_recipe:
+  en: "No such recipe."
+  pl: "Brak takiego przepisu."
+agent_panel.recipes:
+  en: "Recipes"
+  pl: "Przepisy"
+agent_panel.new_recipe:
+  en: "New Recipe…"
+  pl: "Nowy przepis…"
+agent_panel.new_recipe.tooltip:
+  en: "A file in .neruvik/prompts; the team gets it with the repository"
+  pl: "Plik w .neruvik/prompts; zespół dostanie go z repozytorium"
+agent_panel.recipes.tooltip:
+  en: "Saved prompts: type / in the box to call one"
+  pl: "Zapisane prompty: wpisz / w polu, żeby je wywołać"
+agent_panel.context:
+  en: "+ Context"
+  pl: "+ Kontekst"
+agent_panel.paste_image:
+  en: "Paste Image from Clipboard"
+  pl: "Wklej obraz ze schowka"
+agent_panel.paste_image.tooltip:
+  en: "A screenshot for the agent (Ctrl+V in the box works too)"
+  pl: "Zrzut ekranu dla agenta (też Ctrl+V w polu)"
+agent_panel.attach_image:
+  en: "Attach Image…"
+  pl: "Dołącz obraz…"
+agent_panel.attach_selection:
+  en: "Attach Selection"
+  pl: "Dołącz zaznaczenie"
+agent_panel.attach_file:
+  en: "Attach Active File"
+  pl: "Dołącz aktywny plik"
+agent_panel.attach_output:
+  en: "Attach Last Output"
+  pl: "Dołącz ostatni wynik"
+agent_panel.queue:
+  en: "Queue"
+  pl: "Do kolejki"
+agent_panel.queue.tooltip:
+  en: "The agent gets this message when it finishes (Enter)"
+  pl: "Agent dostanie tę wiadomość, gdy skończy (Enter)"
+agent_panel.send.tooltip:
+  en: "Send to the agent (Enter, new line: Shift+Enter)"
+  pl: "Wyślij do agenta (Enter, nowa linia: Shift+Enter)"
+agent_panel.select_code:
+  en: "Select the code you want to attach to the Agent."
+  pl: "Zaznacz kod, który chcesz dołączyć do Agenta."
+agent_panel.today_in_project:
+  en: "Today in this project: %{usage}"
+  pl: "Dziś w tym projekcie: %{usage}"
+agent_panel.no_runs:
+  en: "The agent has not run yet."
+  pl: "Brak uruchomień agenta."
+agent_panel.access_edit:
+  en: "changes files"
+  pl: "zmienia pliki"
+agent_panel.access_execute:
+  en: "changes files and runs the build"
+  pl: "zmienia pliki i uruchamia build"
+agent_panel.access_read:
+  en: "read-only"
+  pl: "tylko odczyt"
+agent_panel.running:
+  en: "In progress"
+  pl: "W trakcie"
+agent_panel.finished:
+  en: "Finished"
+  pl: "Zakończono"
+agent_panel.images:
+  en: "🖼 images: %{n}"
+  pl: "🖼 obrazy: %{n}"
+agent_panel.annotating:
+  en: "Describing the changed fragments…"
+  pl: "Opisuje fragmenty zmian…"
+agent_panel.proposing:
+  en: "Preparing a proposed change…"
+  pl: "Przygotowuje propozycję zmiany…"
+agent_panel.descriptions_in_review:
+  en: "The descriptions are in the Review Changes tab."
+  pl: "Opisy są w karcie Przegląd zmian."
+agent_panel.tokens_in_out:
+  en: "%{input} input tokens, %{output} output tokens"
+  pl: "%{input} tokenów wejścia, %{output} wyjścia"
+agent_panel.codex_login:
+  en: "Codex is not logged in. Open a terminal, run “codex login”, then send the question again."
+  pl: "Codex nie jest zalogowany. Otwórz terminal, uruchom „codex login”, potem wyślij pytanie jeszcze raz."
+agent_panel.claude_login:
+  en: "%{engine} is not logged in. Open a terminal, run “claude” and type /login, then send the question again."
+  pl: "%{engine} nie jest zalogowany. Otwórz terminal, uruchom „claude” i wpisz /login, potem wyślij pytanie jeszcze raz."
+agent_panel.steps:
+  en: "Steps · %{n}"
+  pl: "Kroki · %{n}"
+agent_panel.last_output:
+  en: "Last output"
+  pl: "Ostatni wynik"
+agent_panel.remove_context:
+  en: "Remove from context"
+  pl: "Usuń z kontekstu"
+agent_panel.stop:
+  en: "Stop"
+  pl: "Przerwij"
+agent.install_hint.claude:
+  en: "Install: claude.ai/install (native installer), then run “claude” and /login in a terminal"
+  pl: "Instalacja: claude.ai/install (natywny instalator), potem „claude” i /login w terminalu"
+agent.install_hint.codex:
+  en: "Install: npm install -g @openai/codex, then run “codex login” in a terminal"
+  pl: "Instalacja: npm install -g @openai/codex, potem „codex login” w terminalu"
+agent.auto:
+  en: "Automatic"
+  pl: "Automatycznie"
+agent.auto.tooltip:
+  en: "The first one installed: Claude Code, then Codex"
+  pl: "Pierwszy zainstalowany: Claude Code, potem Codex"
+agent.not_installed:
+  en: "%{engine} · not installed"
+  pl: "%{engine} · nie zainstalowano"
+agent.picker.tooltip:
+  en: "The AI agent Neruvik uses"
+  pl: "Agent AI używany przez Neruvik"
+agent.budget_set:
+  en: "Daily agent limit: %{budget}"
+  pl: "Dzienny limit agenta: %{budget}"
+agent.budget_none:
+  en: "Agent without a daily limit"
+  pl: "Agent bez dziennego limitu"
+agent.config_save_failed:
+  en: "Could not save the configuration: %{error}"
+  pl: "Zapis konfiguracji: %{error}"
+agent.none:
+  en: "No agent"
+  pl: "Brak agenta"
+agent.selected:
+  en: "Agent: %{engine}"
+  pl: "Agent: %{engine}"
+agent.program_missing:
+  en: "Program %{program} (%{engine}) was not found. Install it or change \"agent\" in .neruvik/config.json."
+  pl: "Nie znaleziono programu %{program} (%{engine}). Zainstaluj go albo zmień \"agent\" w .neruvik/config.json."
+agent.not_found:
+  en: "No agent found. Install Claude Code (claude) or Codex (codex)."
+  pl: "Nie znaleziono agenta. Zainstaluj Claude Code (claude) albo Codex (codex)."
+agent.step.read:
+  en: "Reading %{path}"
+  pl: "Czyta %{path}"
+agent.step.edit:
+  en: "Changing %{path}"
+  pl: "Zmienia %{path}"
+agent.step.write:
+  en: "Writing %{path}"
+  pl: "Zapisuje %{path}"
+agent.step.grep:
+  en: "Searching for “%{pattern}”"
+  pl: "Szuka „%{pattern}”"
+agent.step.glob:
+  en: "Searching for files %{pattern}"
+  pl: "Szuka plików %{pattern}"
+agent.step.run:
+  en: "Running: %{command}"
+  pl: "Uruchamia: %{command}"
+agent.step.todo:
+  en: "Updating the step list"
+  pl: "Aktualizuje listę kroków"
+agent.step.exit_code:
+  en: "  exit code %{code}"
+  pl: "  kod wyjścia %{code}"
+agent.error:
+  en: "Agent error"
+  pl: "Błąd agenta"
+agent.no_json:
+  en: "The agent did not return data in JSON format."
+  pl: "Agent nie zwrócił danych w formacie JSON."
+agent.unreadable_reply:
+  en: "Could not read the agent's reply: %{error}"
+  pl: "Nie udało się odczytać odpowiedzi agenta: %{error}"
+agent.mode.ask:
+  en: "Ask"
+  pl: "Zapytaj"
+agent.mode.plan:
+  en: "Plan"
+  pl: "Zaplanuj"
+agent.mode.propose:
+  en: "Propose Change"
+  pl: "Zaproponuj zmianę"
+agent.mode.execute:
+  en: "Execute"
+  pl: "Wykonaj"
+agent.hint.ask:
+  en: "Ask about the code…"
+  pl: "Zapytaj o kod…"
+agent.hint.plan:
+  en: "Describe what you want to do and the agent will lay out the steps…"
+  pl: "Opisz, co chcesz zrobić, a agent rozpisze kroki…"
+agent.hint.propose:
+  en: "Describe the change; you will see a diff before anything is saved…"
+  pl: "Opisz zmianę; zobaczysz diff przed zapisem…"
+agent.hint.execute:
+  en: "Describe the task; the agent changes files and runs the build and tests…"
+  pl: "Opisz zadanie; agent zmieni pliki i uruchomi build i testy…"
+agent.footer.read:
+  en: "read-only"
+  pl: "tylko do odczytu"
+agent.footer.propose:
+  en: "files change after you accept"
+  pl: "pliki zmienią się po akceptacji"
+agent.footer.execute:
+  en: "changes files and runs the build; changes can be undone"
+  pl: "zmienia pliki i uruchamia build; zmiany można cofnąć"
+agent.busy:
+  en: "The agent is busy. Wait for the current task to finish."
+  pl: "Agent jest zajęty. Poczekaj na koniec bieżącego zadania."
+agent.codex_no_images:
+  en: "Codex in Neruvik does not accept images yet: remove them or choose Claude Code."
+  pl: "Codex w Neruviku nie przyjmuje jeszcze obrazów: usuń je albo wybierz Claude Code."
+agent.no_tasks:
+  en: "The agent did not suggest any tasks."
+  pl: "Agent nie zaproponował zadań."
+agent.failed:
+  en: "The agent ended with an error. See the Agent panel for details."
+  pl: "Agent zakończył się błędem. Szczegóły w panelu Agenta."
+agent.save_first:
+  en: "Save %{file} before Execute mode so the agent works on current files."
+  pl: "Zapisz %{file} przed trybem Wykonaj, żeby agent pracował na aktualnych plikach."
+agent.git_busy:
+  en: "Wait for the previous Git operation to finish."
+  pl: "Poczekaj na zakończenie poprzedniej operacji Git."
+agent.keep_or_undo_first:
+  en: "First keep or undo the agent's previous changes."
+  pl: "Najpierw zachowaj albo cofnij poprzednie zmiany agenta."
+agent.needs_git:
+  en: "Execute mode needs a Git repository to show and undo changes: %{error}"
+  pl: "Tryb Wykonaj wymaga repozytorium Git, żeby pokazać i cofnąć zmiany: %{error}"
+agent.undone.one:
+  en: "Reverted the agent's changes (%{n} file)."
+  pl: "Cofnięto zmiany agenta (%{n} plik)."
+agent.undone.few:
+  en: "Reverted the agent's changes (%{n} files)."
+  pl: "Cofnięto zmiany agenta (%{n} pliki)."
+agent.undone.many:
+  en: "Reverted the agent's changes (%{n} files)."
+  pl: "Cofnięto zmiany agenta (%{n} plików)."
+agent.undo_failed:
+  en: "Undo: %{error}"
+  pl: "Cofanie: %{error}"
+agent.unsaved_before_undo:
+  en: "%{file} has unsaved changes. Save or discard them before undoing."
+  pl: "%{file} ma niezapisane zmiany. Zapisz albo odrzuć je przed cofnięciem."
+agent.stop_run_first:
+  en: "Stop the current run before fixing."
+  pl: "Zatrzymaj bieżące uruchomienie przed naprawą."
+agent.fix.label:
+  en: "Fix “%{name}” · attempt %{attempt}/%{max}"
+  pl: "Napraw „%{name}” · próba %{attempt}/%{max}"
+agent.fix.passes:
+  en: "“%{name}” passes."
+  pl: "„%{name}” przechodzi."
+agent.fix.passes_after:
+  en: "“%{name}” passes after the agent's fixes (%{attempts})."
+  pl: "„%{name}” przechodzi po poprawkach agenta (%{attempts})."
+agent.fix.gave_up:
+  en: "The agent did not fix “%{name}” in %{max} attempts. See Output and the Agent panel."
+  pl: "Agent nie naprawił „%{name}” w %{max} próbach. Zobacz Wynik i panel Agenta."
+agent.fix.no_config:
+  en: "There is no run configuration to fix."
+  pl: "Brak konfiguracji uruchomienia do naprawy."
+agent.fix.running:
+  en: "Neruvik is running “%{name}”"
+  pl: "Neruvik uruchamia „%{name}”"
+agent.fix.fixing:
+  en: "The agent is fixing the code · attempt %{attempt}/%{max}"
+  pl: "Agent poprawia kod · próba %{attempt}/%{max}"
+agent.fix.stop:
+  en: "Stop Fixing"
+  pl: "Przerwij naprawę"
+agent.fix.run_failed:
+  en: "“%{name}” ended with an error."
+  pl: "„%{name}” zakończyło się błędem."
+agent.fix.button:
+  en: "Fix with Agent"
+  pl: "Napraw z agentem"
+agent.fix.button.tooltip:
+  en: "The agent fixes the code and Neruvik runs it again, up to 3 attempts"
+  pl: "Agent poprawia kod, a Neruvik uruchamia ponownie, do 3 prób"
+agent.fix.no_errors:
+  en: "There are no errors to fix."
+  pl: "Brak błędów do naprawienia."
+agent.explain.selection:
+  en: "Explain selection: %{name} %{first}–%{last}"
+  pl: "Wyjaśnij zaznaczenie: %{name} %{first}–%{last}"
+agent.explain.file:
+  en: "Explain file: %{name} %{first}–%{last}"
+  pl: "Wyjaśnij plik: %{name} %{first}–%{last}"
+agent.meaning.label:
+  en: "Search by meaning: %{query}"
+  pl: "Szukaj po znaczeniu: %{query}"
+agent.meaning.window:
+  en: "By Meaning: %{query}"
+  pl: "Po znaczeniu: %{query}"
+agent.meaning.searching:
+  en: "The agent is searching the project…"
+  pl: "Agent szuka w projekcie…"
+agent.meaning.none:
+  en: "Nothing matches."
+  pl: "Nic nie pasuje."
+agent.explain.window:
+  en: "Explanation"
+  pl: "Wyjaśnienie"
+agent.work.no_changes:
+  en: "The agent did not change any files."
+  pl: "Agent nie zmienił plików."
+agent.work.title.one:
+  en: "Agent changes · %{n} file"
+  pl: "Zmiany agenta · %{n} plik"
+agent.work.title.few:
+  en: "Agent changes · %{n} files"
+  pl: "Zmiany agenta · %{n} pliki"
+agent.work.title.many:
+  en: "Agent changes · %{n} files"
+  pl: "Zmiany agenta · %{n} plików"
+agent.work.more:
+  en: "and %{n} more"
+  pl: "i %{n} więcej"
+agent.work.guard:
+  en: "Guard: %{n} to review"
+  pl: "Strażnik: %{n} do sprawdzenia"
+agent.work.review_hunks:
+  en: "Review Hunks (%{n})"
+  pl: "Przejrzyj fragmenty (%{n})"
+agent.work.review_hunks.tooltip:
+  en: "Each hunk with the agent's description; keep or undo them one by one"
+  pl: "Każdy fragment z opisem agenta; zostaw albo cofnij pojedynczo"
+agent.work.show_diff:
+  en: "Show Diff"
+  pl: "Pokaż diff"
+agent.work.keep:
+  en: "Keep"
+  pl: "Zachowaj"
+agent.work.keep.tooltip:
+  en: "The changes stay in the files; commit them in the Git panel"
+  pl: "Zmiany zostają w plikach; commit zrobisz w panelu Git"
+agent.work.undo_all:
+  en: "Undo All"
+  pl: "Cofnij wszystko"
+agent.work.undo_all.tooltip:
+  en: "Restores the files as they were before the agent worked"
+  pl: "Przywraca pliki sprzed pracy agenta"
+recipes.file_name:
+  en: "recipe"
+  pl: "przepis"
+recipes.template:
+  en: "---\ntitle: My Recipe\nmode: ask\n---\nDescribe what the agent should do. You can use {file} (active file), {selection} (selection), {diff} (uncommitted changes) and {input} (text after the recipe name).\n"
+  pl: "---\ntitle: Mój przepis\nmode: zapytaj\n---\nOpisz, co agent ma zrobić. Możesz użyć {file} (aktywny plik), {selection} (zaznaczenie), {diff} (niezacommitowane zmiany) i {input} (tekst po nazwie przepisu).\n"

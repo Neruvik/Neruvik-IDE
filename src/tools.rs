@@ -1,3 +1,5 @@
+use std::borrow::Cow;
+
 use super::{elastic_workspace, pal, App, Frame};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -15,18 +17,34 @@ pub enum Tool {
 }
 
 impl Tool {
-    pub fn title(self) -> &'static str {
+    /// Identifier for egui state that does not depend on the displayed title.
+    pub fn id(self) -> &'static str {
         match self {
-            Self::Settings => "Ustawienia",
-            Self::Runs => "Konfiguracje Run",
-            Self::Review => "Przegląd",
-            Self::Trace => "Ślad",
-            Self::Proposal => "Propozycja",
-            Self::Commit => "Commit",
-            Self::Diff => "Zmiany",
-            Self::Hunks => "Przegląd zmian",
-            Self::Conflicts => "Konflikty",
-            Self::Elasticsearch => "Elasticsearch",
+            Self::Settings => "settings",
+            Self::Runs => "runs",
+            Self::Review => "review",
+            Self::Trace => "trace",
+            Self::Proposal => "proposal",
+            Self::Commit => "commit",
+            Self::Diff => "diff",
+            Self::Hunks => "hunks",
+            Self::Conflicts => "conflicts",
+            Self::Elasticsearch => "elasticsearch",
+        }
+    }
+
+    pub fn title(self) -> Cow<'static, str> {
+        match self {
+            Self::Settings => t!("rail.settings"),
+            Self::Runs => t!("tools.runs"),
+            Self::Review => t!("tools.review"),
+            Self::Trace => t!("tools.trace"),
+            Self::Proposal => t!("tools.proposal"),
+            Self::Commit => Cow::Borrowed("Commit"),
+            Self::Diff => t!("tools.diff"),
+            Self::Hunks => t!("tools.hunks"),
+            Self::Conflicts => t!("tools.conflicts"),
+            Self::Elasticsearch => Cow::Borrowed("Elasticsearch"),
         }
     }
 }
@@ -96,7 +114,7 @@ impl App {
         let margin = 16.0;
         Some(
             egui::Window::new(tool.title())
-                .id(egui::Id::new(("tool", tool.title())))
+                .id(egui::Id::new(("tool", tool.id())))
                 .title_bar(false)
                 .fixed_pos(rect.min)
                 .fixed_size(

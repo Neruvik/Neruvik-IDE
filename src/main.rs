@@ -1,5 +1,10 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
+#[macro_use]
+extern crate rust_i18n;
+
+i18n!("locales", fallback = "en");
+
 mod agent;
 mod carets;
 mod chrome;
@@ -22,6 +27,7 @@ mod guard;
 mod history;
 mod http;
 mod hunks;
+mod i18n;
 mod images;
 mod inline_agent;
 mod language;
@@ -70,7 +76,7 @@ use std::{
 };
 use syntect::{highlighting::ThemeSet, parsing::SyntaxSet, util::LinesWithEndings};
 use theme::pal;
-use workspace::{Job, JobEvent, Plugin, RunConfig, Session, Settings};
+use workspace::{Job, JobEvent, JobResult, Plugin, RunConfig, Session, Settings};
 
 const MAX_FILE: u64 = 512 * 1024;
 
@@ -691,7 +697,7 @@ impl App {
             return;
         }
         if self.tabs.iter().any(Document::dirty) {
-            self.status = "Zapisz lub odrzuć zmiany przed zamknięciem projektu.".into();
+            self.status = t!("app.status.save_before_close").into_owned();
             return;
         }
         self.persist_session();
@@ -714,12 +720,11 @@ impl App {
 
     fn open_project(&mut self, path: &Path, ctx: &Context) {
         if self.tabs.iter().any(Document::dirty) {
-            self.status = "Zapisz lub odrzuć zmiany przed przełączeniem projektu.".into();
+            self.status = t!("app.status.save_before_switch").into_owned();
             return;
         }
         if self.tasks.running() > 0 {
-            self.status =
-                "Zadania w tle wciąż pracują: zatrzymaj je przed przełączeniem projektu.".into();
+            self.status = t!("app.status.tasks_running").into_owned();
             return;
         }
         self.make = None;
@@ -742,7 +747,7 @@ impl App {
         let (project, settings, session, moved) = match result {
             Ok(project) => project,
             Err(error) => {
-                self.status = format!("Nie można otworzyć projektu: {error}");
+                self.status = t!("app.status.open_failed", error = error).into_owned();
                 return;
             }
         };
@@ -750,10 +755,8 @@ impl App {
         self.dock = Some(Dock::Process(Stream::Terminal));
         self.status = match moved {
             None => String::new(),
-            Some(Ok(())) => "Folder .kern przeniesiono do .neruvik.".into(),
-            Some(Err(error)) => format!(
-                "Folder .kern przeniesiono do .neruvik, ale zadań w tle nie podłączono: {error}"
-            ),
+            Some(Ok(())) => t!("app.status.kern_moved").into_owned(),
+            Some(Err(error)) => t!("app.status.kern_moved_tasks", error = error).into_owned(),
         };
         let root = project.root().to_path_buf();
         self.usage_today = usage::load_today(&root);
@@ -775,8 +778,10 @@ impl App {
             branch: None,
         };
         opened.refresh(ctx);
-        self.engine_label = agent::choose(&opened.settings.agent)
-            .map_or_else(|_| "Brak agenta".into(), |engine| engine.name().into());
+        self.engine_label = agent::choose(&opened.settings.agent).map_or_else(
+            |_| t!("app.agent.none").into_owned(),
+            |engine| engine.name().into(),
+        );
         let environments = opened.settings.environment_names();
         self.environment = session
             .environment
@@ -908,20 +913,18 @@ impl App {
             let relative = match full.strip_prefix(workspace.root()) {
                 Ok(relative) => relative.to_path_buf(),
                 Err(_) if path.is_absolute() => full.clone(),
-                Err(_) => return Err(io::Error::other("Plik jest poza projektem")),
+                Err(_) => return Err(io::Error::other(t!("app.error.outside_project"))),
             };
             if let Some(index) = self.tabs.iter().position(|tab| tab.relative == relative) {
                 return Ok(index);
             }
             let metadata = full.metadata()?;
             if !metadata.is_file() || metadata.len() > MAX_FILE {
-                return Err(io::Error::other(
-                    "Edytor obsługuje pliki tekstowe do 512 KiB",
-                ));
+                return Err(io::Error::other(t!("single.error.too_large")));
             }
             let (text, crlf) = read_text(&full)?;
             if text.contains('\0') {
-                return Err(io::Error::other("Plik binarny"));
+                return Err(io::Error::other(t!("app.error.binary")));
             }
             let index = self.tabs.len();
             self.tabs.push(Document {
@@ -968,7 +971,7 @@ impl App {
     fn close_tab(&mut self, index: usize) {
         if self.tabs[index].dirty() {
             self.select(index);
-            self.status = "Plik ma zmiany. Zapisz go albo użyj opcji Odrzuć zmiany.".into();
+            self.status = t!("app.status.dirty_tab").into_owned();
             return;
         }
         let tab = self.tabs.remove(index);
@@ -1003,9 +1006,7 @@ impl App {
         let result = (|| -> io::Result<()> {
             let physical = dunce::canonicalize(&full)?;
             if physical != full || !tab.matches_disk(&fs::read_to_string(&full)?) {
-                return Err(io::Error::other(
-                    "Plik zmienił się na dysku. Użyj Odrzuć zmiany, aby wczytać aktualną wersję.",
-                ));
+                return Err(io::Error::other(t!("app.error.changed_on_disk")));
             }
             workspace::write_atomic(&full, tab.on_disk(&tab.text).as_bytes())
         })();
@@ -1121,7 +1122,7 @@ impl App {
                         .command_history
                         .entries()
                         .last()
-                        .filter(|_| !result.ends_with(": 0"))
+                        .filter(|_| !result.success())
                         .cloned();
                 }
             }
@@ -1160,7 +1161,7 @@ impl App {
                     self.restart_search(ctx);
                 }
             }
-            Err(error) => self.status = format!("Indeks plików: {error}"),
+            Err(error) => self.status = t!("app.status.index_failed", error = error).into_owned(),
         }
     }
 
@@ -1203,8 +1204,7 @@ impl App {
         for key in dead {
             self.clients.remove(&key);
             self.failed_servers.insert(key.clone());
-            self.status =
-                format!("Serwer {key} zakończył pracę. Sprawdź instalację i konfigurację LSP.");
+            self.status = t!("app.status.server_exited", key = key).into_owned();
         }
         if let Some(operation) = retry {
             self.request(operation, ctx, false);
@@ -1300,7 +1300,9 @@ impl App {
         if let Some(run) = turn.usage {
             match usage::record(&root, &run) {
                 Ok(total) => self.usage_today = total,
-                Err(error) => self.status = format!("Zapis zużycia agenta: {error}"),
+                Err(error) => {
+                    self.status = t!("app.status.usage_save_failed", error = error).into_owned();
+                }
             }
         }
         if let (Some(thread), true) = (&turn.thread, agent::resumable(&turn.purpose)) {
@@ -1321,11 +1323,10 @@ impl App {
         let Some((lang, default)) = server.flatten() else {
             if !quiet {
                 self.status = if tab.external() {
-                    "Plik spoza projektu: bez serwera językowego."
+                    t!("app.status.no_server_external").into_owned()
                 } else {
-                    "Dla tego pliku nie skonfigurowano LSP."
-                }
-                .into();
+                    t!("app.status.no_server").into_owned()
+                };
             }
             return;
         };
@@ -1347,7 +1348,7 @@ impl App {
                 }
                 Err(error) => {
                     self.failed_servers.insert(key.clone());
-                    self.status = format!("{key}: {error}. Zainstaluj serwer lub ustaw polecenie w .neruvik/config.json.");
+                    self.status = t!("lsp.start_failed", key = key, error = error).into_owned();
                     return;
                 }
             }
@@ -1437,8 +1438,7 @@ impl App {
         if let Some(error) = message.get("error") {
             self.status = error["message"]
                 .as_str()
-                .unwrap_or("Błąd serwera językowego")
-                .into();
+                .map_or_else(|| t!("app.status.server_error").into_owned(), str::to_owned);
             return;
         }
         let result = &message["result"];
@@ -1600,7 +1600,7 @@ impl App {
                 self.jump = Some(tab.text[..next].chars().count());
                 self.focus_editor = true;
             } else {
-                self.status = "Brak dopasowań w pliku.".into();
+                self.status = t!("app.status.no_matches").into_owned();
             }
         }
     }
@@ -1714,6 +1714,7 @@ impl eframe::App for App {
 fn main() -> eframe::Result {
     let initial = std::env::args_os().nth(1).map(PathBuf::from);
     let saved = preferences::Preferences::load(preferences::path().as_deref());
+    i18n::apply(saved.language);
     eframe::run_native(
         "Neruvik",
         eframe::NativeOptions {
@@ -1931,7 +1932,7 @@ mod tests {
 
         editor.open_tab(Path::new("outside.txt"));
         assert!(editor.tabs.is_empty());
-        assert!(editor.status.contains("poza projektem"));
+        assert!(editor.status.contains("outside the project"));
 
         editor.open_tab(Path::new("link.txt"));
         assert_eq!(editor.tabs[0].relative, PathBuf::from("docs/real.txt"));
