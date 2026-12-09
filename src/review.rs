@@ -1423,11 +1423,14 @@ pub fn symbol_on_line(text: &str, line: usize) -> Option<usize> {
 }
 
 pub fn review_prompt(change: &str, path: &str, line: u32, notes: &[String]) -> String {
-    let mut prompt = format!("Przegląd {change}: popraw kod w {path} w okolicy wiersza {line}.");
+    let mut prompt = format!(
+        "Review of {change}: fix the code in {path} around line {line}. Write your answer in {}.",
+        crate::i18n::answer_language()
+    );
     if notes.is_empty() {
-        prompt.push_str(" Zaproponuj poprawkę tego miejsca.");
+        prompt.push_str(" Suggest a fix for this spot.");
     } else {
-        prompt.push_str(" Uwzględnij uwagi z wątku przeglądu:\n");
+        prompt.push_str(" Take into account the notes from the review thread:\n");
         for note in notes {
             prompt.push_str(&format!("- {note}\n"));
         }

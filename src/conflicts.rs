@@ -326,10 +326,10 @@ impl App {
         };
         let path = view.path.display().to_string();
         let request = format!(
-            "Plik {path} ma konflikty scalania (znaczniki <<<<<<<, =======, >>>>>>>). Rozwiąż wszystkie: \
-przeczytaj obie strony i kod wokół, zachowaj intencję obu zmian i usuń znaczniki. \
-Nie uruchamiaj git add ani git commit; zmień tylko ten plik, chyba że rozwiązanie wymaga drobnej zmiany obok. \
-Jeśli możesz, uruchom build lub testy, żeby sprawdzić wynik."
+            "The file {path} has merge conflicts (markers <<<<<<<, =======, >>>>>>>). Resolve all of them: \
+read both sides and the code around them, keep the intent of both changes and remove the markers. \
+Do not run git add or git commit; change only this file, unless the resolution needs a small change nearby. \
+If you can, run a build or the tests to check the result."
         );
         if self.start_work(
             t!("conflicts.work_label", name = name(&view.path)).into_owned(),

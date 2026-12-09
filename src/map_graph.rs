@@ -643,8 +643,10 @@ impl Graph {
                     }
                     if ui.button(t!("map.ask")).clicked() {
                         action = Some(Action::Ask(format!(
-                            "Opisz moduł {} ({}): jak działa, z czego korzysta i kto go używa.",
-                            module.name, module.path
+                            "Describe the module {} ({}): how it works, what it uses and what uses it. Write your answer in {}.",
+                            module.name,
+                            module.path,
+                            crate::i18n::answer_language()
                         )));
                     }
                 });

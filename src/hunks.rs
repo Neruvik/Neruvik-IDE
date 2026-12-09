@@ -96,12 +96,15 @@ const NOTE_LIMIT: usize = 24_000;
 /// Ask the agent, in the session where it made the changes, why it made each hunk.
 pub fn note_prompt(hunks: &[Hunk]) -> String {
     let mut text = String::from(
-        "Opisz po polsku każdy fragment zmian, które właśnie wprowadziłeś: w 1–2 zdaniach co zmienia i po co. \
-Nie zmieniaj plików. Odpowiedz wyłącznie tablicą JSON: [{\"hunk\": numer fragmentu, \"why\": \"opis\"}].\n",
+        &format!(
+            "Describe in {} each hunk of the changes you just made: in 1-2 sentences what it changes and why. \
+Do not change any files. Answer only with a JSON array: [{{\"hunk\": hunk number, \"why\": \"description\"}}].\n",
+            crate::i18n::answer_language()
+        ),
     );
     for (index, hunk) in hunks.iter().enumerate() {
         let mut block = format!(
-            "\nFragment {}: {} {}\n```diff\n",
+            "\nHunk {}: {} {}\n```diff\n",
             index + 1,
             hunk.path.display(),
             hunk.header
@@ -115,7 +118,7 @@ Nie zmieniaj plików. Odpowiedz wyłącznie tablicą JSON: [{\"hunk\": numer fra
         }
         block.push_str("```\n");
         if text.len() + block.len() > NOTE_LIMIT {
-            text.push_str("\n(Dalsze fragmenty pominięto.)\n");
+            text.push_str("\n(The remaining hunks were left out.)\n");
             break;
         }
         text.push_str(&block);
@@ -488,10 +491,7 @@ index 0000000..3
         assert_eq!(hunks[1].note.as_deref(), Some("Dodaje wiersz."));
         assert!(hunks[0].note.is_none());
         let prompt = note_prompt(&hunks);
-        assert!(
-            prompt.contains("Fragment 3: new.txt @@ -0,0 +1 @@"),
-            "{prompt}"
-        );
+        assert!(prompt.contains("Hunk 3: new.txt @@ -0,0 +1 @@"), "{prompt}");
     }
 
     fn git(root: &Path, args: &[&str]) {
