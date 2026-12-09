@@ -110,7 +110,8 @@ fn uri(path: &Path) -> io::Result<Url> {
     Url::from_file_path(path).map_err(|()| io::Error::other(t!("language.error.bad_path")))
 }
 
-/// How long a server gets to answer `shutdown`, and then to exit after `exit`.
+/// How long a server gets to answer `shutdown`, and then to exit after `exit`; also
+/// how long stopping waits for the rest of its stderr to reach its log.
 const STOP_WAIT: Duration = Duration::from_millis(500);
 /// How long after a server's process ended its replies already written are still read,
 /// such as an error to initialize.
@@ -179,9 +180,14 @@ impl Client {
         let (mut child, job) = windows::spawn(&mut command)?;
         #[cfg(not(windows))]
         let mut child = command.spawn()?;
+        // Disconnected once everything the server wrote to stderr is in its log.
+        let (writing, logged) = mpsc::channel::<()>();
         if let Some(stderr) = child.stderr.take() {
             let log = log_path(root, name);
-            thread::spawn(move || keep_log(stderr, &log));
+            thread::spawn(move || {
+                keep_log(stderr, &log);
+                drop(writing);
+            });
         }
         let mut stdin = child
             .stdin
@@ -231,6 +237,7 @@ impl Client {
             #[cfg(unix)]
             id: child.id(),
             exited,
+            logged,
             child,
             #[cfg(windows)]
             job,
@@ -372,6 +379,8 @@ struct Process {
     id: u32,
     /// Disconnected once the process ended.
     exited: Receiver<()>,
+    /// Disconnected once the server's stderr is all in its log.
+    logged: Receiver<()>,
     /// Kept until the server's processes were ended, so its id cannot be given to
     /// another process before: on Unix it is not reaped, on Windows its handle stays
     /// open.
@@ -486,6 +495,9 @@ fn end_all(mut process: Process) {
     // process that gets it.
     let _ = process.exited.recv_timeout(STOP_WAIT);
     let _ = process.child.wait();
+    // The last of a crash can still be in the pipe. A helper started outside the group
+    // or job may hold stderr open, so this waits only so long.
+    let _ = process.logged.recv_timeout(STOP_WAIT);
     drop(process);
 }
 
@@ -639,13 +651,15 @@ fn keep_log(mut stderr: impl Read, path: &Path) {
     }
 }
 
+/// Held while a log is written to, by one server at a time.
+static LOG_WRITING: Mutex<()> = Mutex::new(());
+
 /// Add `bytes` to a log. The log is opened, checked and rotated each time, one writer at
 /// a time: a server that stopped can still be writing what it left in its pipe while
 /// the one that replaced it writes too, and the size is that of the file now, not what
 /// one of them wrote. While a full log cannot be moved aside, nothing is added to it.
 fn append_log(path: &Path, bytes: &[u8]) {
-    static WRITING: Mutex<()> = Mutex::new(());
-    let _one = WRITING.lock().unwrap_or_else(PoisonError::into_inner);
+    let _one = LOG_WRITING.lock().unwrap_or_else(PoisonError::into_inner);
     let Some(mut file) = open_log(path) else {
         return;
     };
@@ -1065,6 +1079,37 @@ done
             &log_path(&linked_data, "rust-analyzer"),
         );
         assert!(!outside.join("logs").exists());
+        Ok(())
+    }
+
+    /// What a server wrote to stderr just before it ended is in its log once it was
+    /// stopped, also when writing the log is slow.
+    #[cfg(unix)]
+    #[test]
+    fn stopping_a_server_waits_for_the_end_of_its_log() -> io::Result<()> {
+        let _serial = one_at_a_time();
+        let temp = tempfile::tempdir()?;
+        let root = temp.path();
+        let script = root.join("crashing.sh");
+        fs::write(&script, "#!/bin/sh\necho last words >&2\nexit 1\n")?;
+        let command = vec!["/bin/sh".into(), script.display().to_string()];
+        // A slow disk: the log cannot be written for longer than stopping takes without
+        // waiting for it (EXIT_GRACE and the signals), but less than STOP_WAIT more.
+        let (locked, is_locked) = mpsc::channel();
+        let slow = thread::spawn(move || {
+            let _writing = LOG_WRITING.lock().unwrap_or_else(PoisonError::into_inner);
+            let _ = locked.send(());
+            thread::sleep(Duration::from_millis(450));
+        });
+        is_locked.recv().expect("the log lock");
+        let client = Client::start(root, "crashing", &command, egui::Context::default())?;
+        assert!(wait_for(|| client.exited()));
+        stop_all([client]);
+        slow.join().expect("slow disk");
+        assert_eq!(
+            fs::read_to_string(log_path(root, "crashing"))?,
+            "last words\n"
+        );
         Ok(())
     }
 
