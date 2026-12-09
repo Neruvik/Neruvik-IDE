@@ -248,17 +248,25 @@ impl Document {
     /// Update the editor and its disk snapshot after a successful reload or edit.
     fn set_disk_text(&mut self, text: String, crlf: bool, disk: String) {
         self.text.clone_from(&text);
-        self.saved = text;
-        self.disk = disk;
-        self.disk_generation += 1;
-        self.crlf = crlf;
+        self.set_disk_baseline(text, crlf, disk);
         self.server_edit_requires_save = false;
         self.changes += 1;
         self.formatted_cursor = None;
         self.highlight = None;
     }
 
+    fn set_disk_baseline(&mut self, text: String, crlf: bool, disk: String) {
+        self.saved = text;
+        self.disk = disk;
+        self.disk_generation += 1;
+        self.crlf = crlf;
+    }
+
     fn reload(&mut self, path: &Path) -> io::Result<()> {
+        if let Some(write) = &mut self.pending_write {
+            write.reload_revision = Some(self.changes);
+            return Ok(());
+        }
         let disk = fs::read_to_string(path)?;
         let (text, crlf) = split_line_endings(disk.clone());
         self.set_disk_text(text, crlf, disk);
@@ -742,7 +750,7 @@ impl App {
     }
 
     fn open_project(&mut self, path: &Path, ctx: &Context) {
-        if self.tabs.iter().any(Document::saving) {
+        if self.saving_files() {
             self.status = t!("app.status.saving").into_owned();
             return;
         }
@@ -1135,6 +1143,7 @@ impl App {
         self.send_queued(ctx);
         self.poll_tasks(ctx);
         self.poll_pending_saves(ctx);
+        self.poll_single_save(ctx);
         self.poll_inline();
         self.poll_tests();
         self.poll_debugger(ctx);
@@ -1643,6 +1652,19 @@ fn caption(ui: &mut Ui, title: &str) {
     ui.label(RichText::new(title).color(pal().muted).size(11.0).strong());
 }
 
+impl App {
+    fn saving_files(&self) -> bool {
+        self.tabs.iter().any(Document::saving)
+            || self.single.as_ref().is_some_and(single::File::saving)
+    }
+
+    fn close_requires_confirmation(&self) -> bool {
+        self.tabs.iter().any(Document::dirty)
+            || self.single.as_ref().is_some_and(single::File::dirty)
+            || self.tasks.running() > 0
+    }
+}
+
 impl eframe::App for App {
     fn on_exit(&mut self, _: Option<&eframe::glow::Context>) {
         if self.window_changed.is_some() {
@@ -1654,23 +1676,24 @@ impl eframe::App for App {
         self.track_window(ctx);
         if self.closing != Closing::Allowed && ctx.input(|input| input.viewport().close_requested())
         {
-            if self.tabs.iter().any(Document::saving) {
+            if self.saving_files() {
                 ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
                 self.status = t!("app.status.saving").into_owned();
                 self.closing = Closing::AfterSave;
-            } else if self.tabs.iter().any(Document::dirty)
-                || self.single.as_ref().is_some_and(single::File::dirty)
-                || self.tasks.running() > 0
-            {
+            } else if self.close_requires_confirmation() {
                 ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
                 self.closing = Closing::Asking;
             }
         }
         self.poll(ctx);
-        if self.closing == Closing::AfterSave && !self.tabs.iter().any(Document::saving) {
-            self.closing = Closing::No;
-            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
-            return;
+        if self.closing == Closing::AfterSave && !self.saving_files() {
+            if self.close_requires_confirmation() {
+                self.closing = Closing::Asking;
+            } else {
+                self.closing = Closing::No;
+                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                return;
+            }
         }
         // Before drawing: the project tree's rows are the ones drawn last frame.
         self.handle_drops(ctx);

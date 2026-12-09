@@ -15,7 +15,7 @@ use std::{
 const FORMAT_WAIT: Duration = Duration::from_millis(2500);
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum SaveTrigger {
+pub(super) enum SaveTrigger {
     Manual,
     Automatic,
 }
@@ -33,16 +33,18 @@ pub(super) struct PendingSave {
 pub(super) struct PendingWrite {
     pub(super) changes: u64,
     disk_generation: u64,
+    pub(super) reload_revision: Option<u64>,
     result: Receiver<io::Result<SaveSnapshot>>,
     follow_up: Option<(SaveTrigger, u64)>,
 }
 
-struct SaveSnapshot {
-    text: String,
-    disk: String,
-    previous_disk: String,
-    formatted: bool,
-    warning: Option<String>,
+pub(super) struct SaveSnapshot {
+    pub(super) text: String,
+    pub(super) disk: String,
+    pub(super) previous_disk: String,
+    pub(super) formatted: bool,
+    pub(super) warning: Option<String>,
+    pub(super) conflict: String,
 }
 
 struct WriteJob {
@@ -57,6 +59,22 @@ struct WriteJob {
 pub(super) struct Writer(Option<Sender<WriteJob>>);
 
 impl Writer {
+    pub(super) fn queue(
+        &mut self,
+        path: PathBuf,
+        snapshot: SaveSnapshot,
+        ctx: &Context,
+    ) -> io::Result<Receiver<io::Result<SaveSnapshot>>> {
+        let (sender, receiver) = mpsc::channel();
+        self.enqueue(WriteJob {
+            path,
+            snapshot,
+            result: sender,
+            ctx: ctx.clone(),
+        })?;
+        Ok(receiver)
+    }
+
     fn enqueue(&mut self, job: WriteJob) -> io::Result<()> {
         if self.0.is_none() {
             let (sender, jobs) = mpsc::channel::<WriteJob>();
@@ -80,10 +98,10 @@ impl Writer {
 }
 
 impl SaveSnapshot {
-    fn write(self, full: &Path) -> io::Result<Self> {
+    pub(super) fn write(self, full: &Path) -> io::Result<Self> {
         let check_path = || {
             if dunce::canonicalize(full)? != full {
-                return Err(io::Error::other(t!("app.error.changed_on_disk")));
+                return Err(io::Error::other(self.conflict.clone()));
             }
             Ok(())
         };
@@ -91,7 +109,7 @@ impl SaveSnapshot {
         workspace::write_atomic_checked(full, self.disk.as_bytes(), || {
             check_path()?;
             if fs::read_to_string(full)? != self.previous_disk {
-                return Err(io::Error::other(t!("app.error.changed_on_disk")));
+                return Err(io::Error::other(self.conflict.clone()));
             }
             Ok(())
         })?;
@@ -141,23 +159,25 @@ impl App {
                 trigger
             }
         });
-        let format_request = self
-            .preferences
-            .format_on_save
-            .then(|| self.request_save_formatting(index))
-            .flatten();
-        if let Some((server, id)) = format_request {
-            let tab = &mut self.tabs[index];
-            tab.pending_save = Some(PendingSave {
-                id,
-                server,
-                changes: tab.changes,
-                deadline: Instant::now() + FORMAT_WAIT,
-                trigger,
-            });
-            ctx.request_repaint_after(FORMAT_WAIT);
+        let format_request = if self.preferences.format_on_save {
+            self.request_save_formatting(index)
         } else {
-            self.save_now(index, ctx, trigger, None, None);
+            Ok(None)
+        };
+        match format_request {
+            Ok(Some((server, id))) => {
+                let tab = &mut self.tabs[index];
+                tab.pending_save = Some(PendingSave {
+                    id,
+                    server,
+                    changes: tab.changes,
+                    deadline: Instant::now() + FORMAT_WAIT,
+                    trigger,
+                });
+                ctx.request_repaint_after(FORMAT_WAIT);
+            }
+            Ok(None) => self.save_now(index, ctx, trigger, None, None),
+            Err(error) => self.save_now(index, ctx, trigger, None, Some(error.to_string())),
         }
     }
 
@@ -261,6 +281,7 @@ impl App {
             previous_disk: tab.disk.clone(),
             formatted: is_formatted,
             warning,
+            conflict: t!("app.error.changed_on_disk").into_owned(),
         };
         if trigger == SaveTrigger::Manual {
             let result = snapshot.write(&full);
@@ -268,18 +289,12 @@ impl App {
             return;
         }
 
-        let (sender, result) = mpsc::channel();
-        let job = WriteJob {
-            path: full,
-            snapshot,
-            result: sender,
-            ctx: ctx.clone(),
-        };
-        match self.save_writer.enqueue(job) {
-            Ok(()) => {
+        match self.save_writer.queue(full, snapshot, ctx) {
+            Ok(result) => {
                 self.tabs[index].pending_write = Some(PendingWrite {
                     changes,
                     disk_generation,
+                    reload_revision: None,
                     result,
                     follow_up: None,
                 });
@@ -300,9 +315,13 @@ impl App {
         let changes = write.changes;
         let disk_generation = write.disk_generation;
         let follow_up = write.follow_up;
+        let reload_revision = write.reload_revision;
         self.tabs[index].pending_write = None;
-        // A reload can establish a newer baseline with the same bytes.
-        if self.tabs[index].disk_generation == disk_generation {
+        // A deferred reload reads the disk after the worker finishes, so an external
+        // change after the write takes precedence over that write's result.
+        let reloaded = reload_revision
+            .is_some_and(|revision| self.reconcile_save_reload(index, revision, &result));
+        if !reloaded && self.tabs[index].disk_generation == disk_generation {
             self.complete_write(index, changes, result);
         }
         let tab = &self.tabs[index];
@@ -319,6 +338,40 @@ impl App {
             }
             _ => {}
         }
+    }
+
+    fn reconcile_save_reload(
+        &mut self,
+        index: usize,
+        revision: u64,
+        result: &io::Result<SaveSnapshot>,
+    ) -> bool {
+        let Some(workspace) = &self.workspace else {
+            return false;
+        };
+        let tab = &mut self.tabs[index];
+        let disk = match fs::read_to_string(workspace.root().join(&tab.relative)) {
+            Ok(disk) => disk,
+            Err(error) => {
+                self.status = format!("{} · {error}", name(&tab.relative));
+                return true;
+            }
+        };
+        if result.as_ref().is_ok_and(|written| written.disk == disk)
+            || (result.is_err() && tab.disk == disk)
+        {
+            return false;
+        }
+        let (text, crlf) = crate::split_line_endings(disk.clone());
+        if tab.changes == revision {
+            tab.set_disk_text(text, crlf, disk);
+            if self.active == Some(index) {
+                self.reset_suggestions();
+            }
+        } else {
+            tab.set_disk_baseline(text, crlf, disk);
+        }
+        true
     }
 
     fn complete_write(&mut self, index: usize, changes: u64, result: io::Result<SaveSnapshot>) {
@@ -341,9 +394,7 @@ impl App {
 
         let server = self.ready_server(index);
         let tab = &mut self.tabs[index];
-        tab.saved = written.text;
-        tab.disk = written.disk;
-        tab.disk_generation += 1;
+        tab.set_disk_baseline(written.text, tab.crlf, written.disk);
         if let (Some((lang, key)), Some(workspace)) = (server, &self.workspace) {
             let full = workspace.root().join(&tab.relative);
             if let Some(client) = self.clients.get_mut(&key) {
@@ -572,6 +623,52 @@ mod tests {
         app.save(&ctx);
         assert_eq!(std::fs::read_to_string(&file)?, "edited");
         assert!(!app.tabs[0].dirty());
+        Ok(())
+    }
+
+    #[test]
+    fn reload_waits_for_a_queued_save_and_keeps_the_undo_dirty() -> std::io::Result<()> {
+        let temp = tempfile::tempdir()?;
+        let root = dunce::canonicalize(temp.path())?;
+        let file = root.join("notes.txt");
+        std::fs::write(&file, "original")?;
+        let ctx = Context::default();
+        let mut app = App::new(&ctx, None);
+        app.recent_path = None;
+        app.open_project(&root, &ctx);
+        app.open_tab(&file);
+        let tab = &mut app.tabs[0];
+        let (sender, result) = std::sync::mpsc::channel();
+        tab.pending_write = Some(super::PendingWrite {
+            changes: 1,
+            disk_generation: tab.disk_generation,
+            reload_revision: None,
+            result,
+            follow_up: None,
+        });
+        // The user undoes an edit while its autosave is queued.
+        tab.changes = 2;
+        tab.reload(&file)?;
+        let written = super::SaveSnapshot {
+            text: "edited".into(),
+            disk: "edited".into(),
+            previous_disk: "original".into(),
+            formatted: false,
+            warning: None,
+            conflict: t!("app.error.changed_on_disk").into_owned(),
+        }
+        .write(&file)?;
+        sender.send(Ok(written)).expect("result receiver is open");
+        app.poll_pending_saves(&ctx);
+
+        let tab = &app.tabs[0];
+        assert!(!tab.saving());
+        assert_eq!(tab.disk, "edited");
+        assert_eq!(tab.saved, "edited");
+        assert_eq!(tab.text, "original");
+        assert!(tab.dirty());
+        app.save(&ctx);
+        assert_eq!(std::fs::read_to_string(file)?, "original");
         Ok(())
     }
 

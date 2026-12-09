@@ -36,25 +36,30 @@ fn text_edits(result: &Value) -> Result<Vec<(Range, String)>, String> {
 
 impl App {
     /// Send formatting to the tab's running server and return the sender key and request ID.
-    pub(super) fn request_save_formatting(&mut self, index: usize) -> Option<(String, u64)> {
-        let (lang, key) = self.ready_server(index)?;
-        let root = self.workspace.as_ref()?.root();
+    pub(super) fn request_save_formatting(
+        &mut self,
+        index: usize,
+    ) -> std::io::Result<Option<(String, u64)>> {
+        let Some((lang, key)) = self.ready_server(index) else {
+            return Ok(None);
+        };
+        let Some(workspace) = &self.workspace else {
+            return Ok(None);
+        };
         let tab = &self.tabs[index];
-        let client = self.clients.get_mut(&key)?;
+        let Some(client) = self.clients.get_mut(&key) else {
+            return Ok(None);
+        };
         let provider = &client.capabilities["documentFormattingProvider"];
         if !provider.as_bool().unwrap_or(provider.is_object()) {
-            return None;
+            return Ok(None);
         }
-        let uri = client
-            .sync(&root.join(&tab.relative), lang, &tab.text)
-            .ok()?;
+        let uri = client.sync(&workspace.root().join(&tab.relative), lang, &tab.text)?;
         let params = format_params(&uri, self.preferences.indent, tab);
         let id = self.next_id;
         self.next_id += 1;
-        client
-            .send(json!({"id": id, "method": "textDocument/formatting", "params": params}))
-            .ok()?;
-        Some((key, id))
+        client.send(json!({"id": id, "method": "textDocument/formatting", "params": params}))?;
+        Ok(Some((key, id)))
     }
 
     pub(super) fn formatted(&mut self, result: &Value) {
