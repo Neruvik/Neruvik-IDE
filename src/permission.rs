@@ -75,16 +75,17 @@ impl Ask {
             .unwrap_or_else(|| serde_json::to_string_pretty(&self.input).unwrap_or_default())
     }
 
-    /// What the agent asks for, in words.
-    fn title(&self) -> String {
+    /// What the agent asks for, as a sentence.
+    fn wants(&self) -> String {
         match self.tool.as_str() {
-            "Bash" => "uruchomić polecenie".into(),
-            "WebFetch" => "pobrać stronę".into(),
-            "Edit" | "Write" | "NotebookEdit" => "zmienić plik".into(),
-            tool if tool.starts_with("mcp__") => {
-                format!("użyć narzędzia {}", tool.trim_start_matches("mcp__"))
-            }
-            tool => format!("użyć narzędzia {tool}"),
+            "Bash" => t!("permission.wants.bash").into_owned(),
+            "WebFetch" => t!("permission.wants.web_fetch").into_owned(),
+            "Edit" | "Write" | "NotebookEdit" => t!("permission.wants.edit").into_owned(),
+            tool => t!(
+                "permission.wants.tool",
+                tool = tool.trim_start_matches("mcp__")
+            )
+            .into_owned(),
         }
     }
 
@@ -249,7 +250,7 @@ pub fn allow(ask: &Ask, always: bool) -> String {
 pub fn deny(ask: &Ask) -> String {
     reply(
         &ask.id,
-        &json!({"behavior": "deny", "message": "Użytkownik nie zgodził się na to w Neruviku."}),
+        &json!({"behavior": "deny", "message": "The user did not approve this in Neruvik."}),
     )
 }
 
@@ -297,7 +298,7 @@ impl Ask {
 /// What the agent wants, the guard's findings, and the answers; the chosen answer.
 pub fn view(ui: &mut Ui, ask: &Ask, subject_height: f32) -> Option<Answer> {
     let mut answer = None;
-    ui.label(RichText::new(format!("Agent chce {}:", ask.title())).strong());
+    ui.label(RichText::new(ask.wants()).strong());
     if !ask.description.is_empty() {
         ui.label(RichText::new(&ask.description).color(pal().muted));
     }
@@ -316,15 +317,15 @@ pub fn view(ui: &mut Ui, ask: &Ask, subject_height: f32) -> Option<Answer> {
         });
     if !ask.findings.is_empty() {
         ui.add_space(6.0);
-        ui.label(
-            RichText::new("Strażnik znalazł w tym, co wyjdzie z repozytorium:").color(pal().amber),
-        );
+        ui.label(RichText::new(t!("permission.guard_found")).color(pal().amber));
         guard::list(ui, &ask.findings);
     }
     ui.add_space(8.0);
     ui.horizontal_wrapped(|ui| {
         if ui
-            .add(crate::theme::primary(egui::Button::new("Zezwól")))
+            .add(crate::theme::primary(egui::Button::new(t!(
+                "permission.allow"
+            ))))
             .clicked()
         {
             answer = Some(Answer::Allow);
@@ -333,15 +334,13 @@ pub fn view(ui: &mut Ui, ask: &Ask, subject_height: f32) -> Option<Answer> {
         if !ask.rules.is_empty()
             && ask.git_action().is_none()
             && ui
-                .button(format!("Zawsze: {}", ask.rules.join(", ")))
-                .on_hover_text(
-                    "Bez pytania także w kolejnych rozmowach; reguła trafi do .neruvik/config.json",
-                )
+                .button(t!("permission.always", rules = ask.rules.join(", ")))
+                .on_hover_text(t!("permission.always.tooltip"))
                 .clicked()
         {
             answer = Some(Answer::Always);
         }
-        if ui.button("Odmów").clicked() {
+        if ui.button(t!("permission.deny")).clicked() {
             answer = Some(Answer::Deny);
         }
     });
@@ -374,7 +373,7 @@ impl App {
             return;
         };
         let mut answer = None;
-        egui::Window::new("Agent prosi o zgodę")
+        egui::Window::new(t!("permission.window"))
             .id(egui::Id::new("agent_permission"))
             .collapsible(false)
             .resizable(false)
@@ -398,7 +397,7 @@ impl App {
             .as_ref()
             .is_some_and(|job| job.send(ask.reply(answer)))
         {
-            self.status = "Agent już nie czeka na odpowiedź.".into();
+            self.status = t!("permission.not_waiting").into_owned();
         }
         self.next_permission();
     }
@@ -423,11 +422,15 @@ impl App {
             return;
         };
         let saved = trust::path().map_or_else(
-            || Err(io::Error::other("brak folderu ustawień")),
+            || {
+                Err(io::Error::other(
+                    t!("permission.no_settings_folder").into_owned(),
+                ))
+            },
             |store| trust::save(&store, workspace.root(), &workspace.trust),
         );
         if let Err(error) = saved {
-            self.status = format!("Zapis zgód agenta: {error}");
+            self.status = t!("permission.save_failed", error = error).into_owned();
         }
     }
 }

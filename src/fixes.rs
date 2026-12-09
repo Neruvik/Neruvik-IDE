@@ -19,10 +19,12 @@ pub enum Source {
 impl Source {
     fn label(&self) -> String {
         match self {
-            Self::Command(command) => format!("Napraw: {command}"),
-            Self::Shell => "Napraw błąd z terminala".into(),
-            Self::Problems(lines) if lines.len() == 1 => format!("Napraw: {}", lines[0]),
-            Self::Problems(lines) => format!("Napraw problemy ({})", lines.len()),
+            Self::Command(command) => t!("fixes.label.command", command = command).into_owned(),
+            Self::Shell => t!("fixes.label.shell").into_owned(),
+            Self::Problems(lines) if lines.len() == 1 => {
+                t!("fixes.label.command", command = lines[0]).into_owned()
+            }
+            Self::Problems(lines) => t!("fixes.label.problems", count = lines.len()).into_owned(),
         }
     }
 }
@@ -32,18 +34,19 @@ pub fn prompt(source: &Source, output: &str) -> String {
     let output = tail(output.trim(), OUTPUT_TAIL);
     match source {
         Source::Command(command) => format!(
-            "Polecenie `{command}` uruchomione w katalogu projektu kończy się błędem. Znajdź przyczynę i popraw kod tak, \
-aby przechodziło, bez zmiany zamierzonego działania. Zmieniaj testy lub konfigurację tylko wtedy, gdy są ewidentnie błędne. \
-Jeśli to polecenie budowania lub testów, uruchom je ponownie, żeby sprawdzić poprawkę.\n\nKoniec wyniku:\n```\n{output}\n```"
+            "The command `{command}`, run in the project directory, fails. Find the cause and fix the code \
+so that it passes, without changing the intended behavior. Change tests or configuration only when they are clearly wrong. \
+If this is a build or test command, run it again to check the fix.\n\nEnd of the output:\n```\n{output}\n```"
         ),
         Source::Shell => format!(
-            "To jest ekran terminala w katalogu projektu. Ostatnie polecenie zakończyło się błędem. Znajdź przyczynę \
-w kodzie projektu i popraw ją, bez zmiany zamierzonego działania. Jeśli błąd nie wynika z kodu (np. brak programu, \
-zła konfiguracja środowiska), nie zmieniaj plików, tylko wyjaśnij, co trzeba zrobić.\n\nEkran:\n```\n{output}\n```"
+            "This is a terminal screen in the project directory. The last command ended with an error. Find the cause \
+in the project code and fix it, without changing the intended behavior. If the error does not come from the code (e.g. a missing program, \
+a misconfigured environment), do not change any files, only explain in {language} what needs to be done.\n\nScreen:\n```\n{output}\n```",
+            language = crate::i18n::answer_language()
         ),
         Source::Problems(lines) => format!(
-            "Serwery językowe zgłaszają w projekcie te błędy. Popraw kod tak, aby zniknęły, bez zmiany zamierzonego \
-działania. Sprawdź poprawkę buildem.\n\n{}",
+            "Language servers report these errors in the project. Fix the code so that they go away, without changing the intended \
+behavior. Check the fix with a build.\n\n{}",
             lines.join("\n")
         ),
     }
@@ -88,14 +91,19 @@ impl App {
         };
         let mut fix = false;
         ui.horizontal(|ui| {
-            ui.label(
-                RichText::new(format!("„{command}” zakończyło się błędem.")).color(pal().amber),
-            );
+            ui.label(RichText::new(t!("fixes.bar.failed", command = command)).color(pal().amber));
             fix = ui
-                .add_enabled(self.agent_job.is_none(), egui::Button::new("Napraw z agentem"))
-                .on_hover_text("Agent szuka przyczyny w kodzie i ją poprawia; zmiany przejrzysz i możesz cofnąć")
+                .add_enabled(
+                    self.agent_job.is_none(),
+                    egui::Button::new(t!("fixes.bar.fix")),
+                )
+                .on_hover_text(t!("fixes.bar.fix.tooltip"))
                 .clicked();
-            if ui.small_button("×").on_hover_text("Ukryj").clicked() {
+            if ui
+                .small_button("×")
+                .on_hover_text(t!("fixes.bar.hide.tooltip"))
+                .clicked()
+            {
                 self.views.failed_command = None;
             }
         });
@@ -123,9 +131,9 @@ mod tests {
             "{text}"
         );
         assert!(text.len() < OUTPUT_TAIL + 1000, "{}", text.len());
-        assert_eq!(Source::Command("make".into()).label(), "Napraw: make");
+        assert_eq!(Source::Command("make".into()).label(), "Fix: make");
         let problems = Source::Problems(vec!["src/a.rs:3: expected `;`".into()]);
-        assert_eq!(problems.label(), "Napraw: src/a.rs:3: expected `;`");
+        assert_eq!(problems.label(), "Fix: src/a.rs:3: expected `;`");
         assert!(prompt(&problems, "").contains("src/a.rs:3"));
     }
 

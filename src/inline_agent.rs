@@ -68,10 +68,10 @@ fn fit(original: &str, new: &str) -> String {
 fn request(path: &str, file: &str, lines: (usize, usize), fragment: &str, ask: &str) -> String {
     let file: String = file.chars().take(FILE_LIMIT).collect();
     format!(
-        "Przepisz fragment pliku {path} (wiersze {}–{}) zgodnie z poleceniem: {ask}\n\n\
-Odpowiedz wyłącznie nowym kodem tego fragmentu w jednym bloku ```, bez wyjaśnień przed ani po. \
-Zachowaj wcięcie i styl pliku. Nie zmieniaj niczego poza fragmentem; możesz czytać inne pliki projektu, jeśli to pomoże.\n\n\
-Fragment:\n```\n{fragment}\n```\n\nCały plik dla kontekstu:\n```\n{file}\n```",
+        "Rewrite the fragment of the file {path} (lines {}-{}) according to the instruction: {ask}\n\n\
+Answer only with the new code of this fragment in a single ``` block, with no explanations before or after. \
+Keep the indentation and style of the file. Do not change anything outside the fragment; you may read other project files if it helps.\n\n\
+Fragment:\n```\n{fragment}\n```\n\nThe whole file for context:\n```\n{file}\n```",
         lines.0, lines.1
     )
 }

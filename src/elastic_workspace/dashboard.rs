@@ -3,6 +3,7 @@ use crate::{elasticsearch, pal};
 use egui::{Align2, Color32, Context, FontId, Pos2, RichText, Sense, Shape, Stroke, Ui};
 use serde::Deserialize;
 use serde_json::Value;
+use std::borrow::Cow;
 use std::collections::{BTreeMap, VecDeque};
 use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver, TryRecvError};
@@ -77,11 +78,11 @@ enum Measure {
 }
 
 impl Measure {
-    fn title(self) -> &'static str {
+    fn title(self) -> Cow<'static, str> {
         match self {
-            Self::Cpu => "CPU",
-            Self::Heap => "Pamięć JVM",
-            Self::Disk => "Dysk",
+            Self::Cpu => "CPU".into(),
+            Self::Heap => t!("es_dashboard.jvm_memory"),
+            Self::Disk => t!("es_dashboard.disk"),
         }
     }
 
@@ -132,7 +133,7 @@ impl Dashboard {
         let Some(result) = self.job.as_ref().and_then(|job| match job.try_recv() {
             Ok(result) => Some(result),
             Err(TryRecvError::Disconnected) => {
-                Some(Err("Pobieranie danych zostało przerwane.".into()))
+                Some(Err(t!("es_dashboard.fetch_interrupted").into_owned()))
             }
             Err(TryRecvError::Empty) => None,
         }) else {
@@ -158,7 +159,7 @@ impl Dashboard {
         match reading.stats {
             Ok(sample) => {
                 self.stats_warning = (sample.failed_nodes > 0)
-                    .then(|| format!("Brak odpowiedzi z {} węzłów.", sample.failed_nodes));
+                    .then(|| crate::i18n::plural("es_dashboard.no_response", sample.failed_nodes));
                 self.stats_error = None;
                 self.history.push_back(sample);
             }
@@ -184,11 +185,11 @@ impl Dashboard {
         self.trends(ui);
         let shards = self.node_table(ui);
         if self.job.is_some() {
-            ui.label(RichText::new("Pobieranie danych klastra…").color(pal().muted));
+            ui.label(RichText::new(t!("es_dashboard.fetching")).color(pal().muted));
         }
         if let Some(sample) = self.history.back() {
             let age = sample.time.elapsed().as_secs();
-            ui.label(RichText::new(format!("Ostatnia próbka: {age} s temu")).color(pal().muted));
+            ui.label(RichText::new(t!("es_dashboard.last_sample", age = age)).color(pal().muted));
         }
         DashboardAction { refresh, shards }
     }
@@ -202,43 +203,61 @@ impl Dashboard {
         });
         let status_label = status.to_uppercase();
         let metrics = [
-            ("Stan klastra", status_label.as_str(), health_color(status)),
-            ("Węzły", counters[0].as_str(), pal().ink),
-            ("Aktywne shardy", counters[1].as_str(), pal().ink),
-            ("Nieprzydzielone", counters[2].as_str(), pal().ink),
+            (
+                t!("es_dashboard.cluster_health"),
+                status_label.as_str(),
+                health_color(status),
+            ),
+            (t!("es_dashboard.nodes"), counters[0].as_str(), pal().ink),
+            (
+                t!("es_dashboard.active_shards"),
+                counters[1].as_str(),
+                pal().ink,
+            ),
+            (
+                t!("es_dashboard.unassigned"),
+                counters[2].as_str(),
+                pal().ink,
+            ),
         ];
         let columns = if ui.available_width() >= 650.0 { 4 } else { 2 };
         for row in metrics.chunks(columns) {
             ui.columns(columns, |areas| {
-                for (area, &(title, value, color)) in areas.iter_mut().zip(row) {
-                    metric(area, title, value, color);
+                for (area, (title, value, color)) in areas.iter_mut().zip(row) {
+                    metric(area, title, value, *color);
                 }
             });
         }
         if let Some(error) = &self.health_error {
-            ui.colored_label(pal().error, format!("Stan klastra: {error}"));
+            ui.colored_label(pal().error, t!("es_dashboard.health_error", error = error));
         }
     }
 
     fn trends_header(&mut self, ui: &mut Ui) -> bool {
         ui.add_space(8.0);
         ui.horizontal(|ui| {
-            section_title(ui, "Trendy klastra");
+            section_title(ui, &t!("es_dashboard.trends"));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 let refresh = ui
-                    .add_enabled(self.job.is_none(), egui::Button::new("Odśwież"))
+                    .add_enabled(
+                        self.job.is_none(),
+                        egui::Button::new(t!("es_dashboard.refresh")),
+                    )
                     .clicked();
                 if self.window_minutes == 0 {
                     self.window_minutes = 30;
                 }
                 egui::ComboBox::from_id_salt("elastic-trends-range")
-                    .selected_text(format!("Ostatnie {} min", self.window_minutes))
+                    .selected_text(t!(
+                        "es_dashboard.last_minutes",
+                        minutes = self.window_minutes
+                    ))
                     .show_ui(ui, |ui| {
                         for minutes in [5, 15, 30] {
                             ui.selectable_value(
                                 &mut self.window_minutes,
                                 minutes,
-                                format!("Ostatnie {minutes} min"),
+                                t!("es_dashboard.last_minutes", minutes = minutes).into_owned(),
                             );
                         }
                     });
@@ -251,7 +270,7 @@ impl Dashboard {
 
     fn trends(&self, ui: &mut Ui) {
         if let Some(error) = &self.stats_error {
-            ui.colored_label(pal().error, format!("Statystyki węzłów: {error}"));
+            ui.colored_label(pal().error, t!("es_dashboard.stats_error", error = error));
         }
         if let Some(warning) = &self.stats_warning {
             ui.colored_label(pal().amber, warning);
@@ -272,10 +291,7 @@ impl Dashboard {
             }
         }
         if series.is_empty() || self.history.len() < 2 {
-            ui.label(
-                RichText::new("Historia zaczyna się od otwarcia przeglądu. Próbki co 30 s.")
-                    .color(pal().muted),
-            );
+            ui.label(RichText::new(t!("es_dashboard.history_hint")).color(pal().muted));
         }
         if self.selected_node.is_none()
             && self
@@ -283,7 +299,7 @@ impl Dashboard {
                 .back()
                 .is_some_and(|sample| sample.nodes.len() > 3)
         {
-            ui.label(RichText::new("Na wykresach są trzy węzły. Wybierz dowolny w tabeli, aby zobaczyć jego przebieg.").color(pal().muted));
+            ui.label(RichText::new(t!("es_dashboard.three_nodes_hint")).color(pal().muted));
         }
     }
 
@@ -372,7 +388,7 @@ impl Dashboard {
             }
             ui.horizontal_wrapped(|ui| {
                 if series.is_empty() {
-                    ui.label(RichText::new("Brak pomiarów").color(pal().muted));
+                    ui.label(RichText::new(t!("es_dashboard.no_measurements")).color(pal().muted));
                 }
                 for &(_, name, color) in series {
                     ui.label(RichText::new(name).color(color).size(12.0));
@@ -385,9 +401,9 @@ impl Dashboard {
         ui.add_space(8.0);
         let shards = ui
             .horizontal(|ui| {
-                section_title(ui, "Węzły");
+                section_title(ui, &t!("es_dashboard.nodes"));
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    ui.link("Zobacz shardy →").clicked()
+                    ui.link(t!("es_dashboard.see_shards")).clicked()
                 })
                 .inner
             })
@@ -396,7 +412,15 @@ impl Dashboard {
             table(
                 ui,
                 "elastic-dashboard-nodes",
-                &["Węzeł", "Role", "CPU", "JVM", "Dysk", "RAM", "Shardy"],
+                &[
+                    t!("es_dashboard.col_node"),
+                    t!("es_dashboard.col_roles"),
+                    "CPU".into(),
+                    "JVM".into(),
+                    t!("es_dashboard.disk"),
+                    "RAM".into(),
+                    t!("es_dashboard.col_shards"),
+                ],
                 |ui| {
                     for (id, node) in &sample.nodes {
                         let selected = self.selected_node.as_ref() == Some(id);
@@ -450,13 +474,17 @@ fn draw_grid(painter: &egui::Painter, plot: egui::Rect, minutes: u16) {
         );
     }
     for (fraction, label, align) in [
-        (0.0, format!("−{minutes} min"), Align2::LEFT_TOP),
+        (
+            0.0,
+            t!("es_dashboard.minutes_ago", minutes = minutes).into_owned(),
+            Align2::LEFT_TOP,
+        ),
         (
             0.5,
             format!("−{}:{:02}", minutes / 2, minutes % 2 * 30),
             Align2::CENTER_TOP,
         ),
-        (1.0, "teraz".into(), Align2::RIGHT_TOP),
+        (1.0, t!("es_dashboard.now").into_owned(), Align2::RIGHT_TOP),
     ] {
         let x = plot.left() + fraction * plot.width();
         painter.vline(x, plot.y_range(), line);
@@ -485,8 +513,12 @@ fn read_cluster(
         if !(200..300).contains(&code) {
             return Err((code, format!("HTTP {code}")));
         }
-        serde_json::from_str(&response)
-            .map_err(|error| (code, format!("Nieprawidłowa odpowiedź JSON: {error}")))
+        serde_json::from_str(&response).map_err(|error| {
+            (
+                code,
+                t!("es_dashboard.invalid_json", error = error).into_owned(),
+            )
+        })
     };
     let health = get("/_cluster/health").map_err(|(_, error)| error);
     let stats = if without_shard_stats {
@@ -520,7 +552,7 @@ fn parse_stats(data: Value) -> Result<Sample, String> {
     let stats: NodeStats = serde_json::from_value(data).map_err(|error| error.to_string())?;
     let failed_nodes = stats.summary["failed"].as_u64().unwrap_or_default();
     if stats.nodes.is_empty() {
-        return Err("Brak dostępnych statystyk węzłów.".into());
+        return Err(t!("es_dashboard.no_stats").into_owned());
     }
     let nodes = stats
         .nodes
