@@ -494,7 +494,8 @@ impl App {
             carets.sync(anchor, head);
         }
         tab.undo.feed(now, &Snapshot::new(&tab.text, carets.list()));
-        let events = ctx.input_mut(|input| std::mem::take(&mut input.events));
+        let mut events = std::mem::take(&mut carets.later);
+        events.extend(ctx.input_mut(|input| std::mem::take(&mut input.events)));
         let outcome = carets.handle(
             &mut tab.text,
             events,
@@ -503,6 +504,10 @@ impl App {
             &mut tab.undo,
         );
         ctx.input_mut(|input| input.events = outcome.rest);
+        if !outcome.later.is_empty() {
+            carets.later = outcome.later;
+            ctx.request_repaint();
+        }
 
         if let Some(copied) = outcome.copy {
             ctx.copy_text(copied);
@@ -2815,6 +2820,72 @@ mod caret_tests {
         harness.frame(vec![], Modifiers::NONE);
         assert_eq!(harness.app.debugger.lines(Path::new("main.rs")), [1]);
         assert!(display(&harness).is_none(), "the fold opened");
+        Ok(())
+    }
+
+    /// Review of #48: typing and undo in one frame of a freshly focused document undo the
+    /// typing, in the order they came.
+    #[test]
+    fn typing_then_undo_in_one_frame_undoes_the_typing() -> io::Result<()> {
+        let text = "fn a() {}\n";
+        let mut harness = Harness::new(text, egui::os::OperatingSystem::Nix)?;
+        let command = Modifiers::COMMAND | Modifiers::CTRL;
+        harness.frame(vec![Event::Text("x".into()), key(Key::Z, command)], command);
+        for _ in 0..3 {
+            harness.frame(vec![], Modifiers::NONE);
+        }
+        assert_eq!(harness.text(), text);
+        Ok(())
+    }
+
+    /// Review of #48: with a word selected below a fold, typing and then Cut in one frame
+    /// replace the word, and the cut finds nothing selected, as without a fold.
+    #[test]
+    fn typing_then_cut_in_one_frame_cuts_after_the_typing() -> io::Result<()> {
+        let mut harness = folded(BRACES)?;
+        let word = offset_of(BRACES, "b()");
+        jump(&mut harness, word, word + 1);
+        harness.frame(vec![Event::Text("x".into()), Event::Cut], Modifiers::NONE);
+        for _ in 0..3 {
+            harness.frame(vec![], Modifiers::NONE);
+        }
+        assert!(harness.copied.is_empty(), "{:?}", harness.copied);
+        assert_eq!(harness.text(), BRACES.replace("fn b()", "fn x()"));
+        Ok(())
+    }
+
+    /// Review of #48: carets that move in the frame that changed the text (an edit or an
+    /// undo) move over the lines on display after the change, not the ones before it.
+    #[test]
+    fn an_edit_and_a_move_in_one_frame_use_the_lines_after_the_edit() -> io::Result<()> {
+        let text = "p\nq\nfn a() {\n    x();\n}\nr\n";
+        let mut harness = Harness::new(text, egui::os::OperatingSystem::Nix)?;
+        let tab = &mut harness.app.tabs[0];
+        assert!(tab.view.toggle(&tab.text, 2));
+        harness.frame(vec![], Modifiers::NONE);
+        jump(&mut harness, 0, 0);
+        assert!(harness.app.carets.toggle_caret(2));
+        // The added caret is the primary one, and the text edit shows it, as after a click.
+        let view = &harness.app.tabs[0].view;
+        super::set_editor_selection(&harness.ctx, harness.editor, view, 2, 2);
+        harness.app.carets.saw(text);
+        // A line break at both carets moves the fold two lines down; the caret on `q`
+        // then steps down to the header, which is on display, not into the body.
+        harness.frame(
+            vec![
+                Event::Paste("\n".into()),
+                key(Key::ArrowDown, Modifiers::NONE),
+            ],
+            Modifiers::NONE,
+        );
+        for _ in 0..3 {
+            harness.frame(vec![], Modifiers::NONE);
+        }
+        assert_eq!(harness.text(), "\np\n\nq\nfn a() {\n    x();\n}\nr\n");
+        assert!(display(&harness).is_some(), "still folded");
+        let header = offset_of(harness.text(), "fn a");
+        let heads: Vec<usize> = harness.app.carets.list().iter().map(|c| c.head).collect();
+        assert!(heads.contains(&header), "{heads:?}");
         Ok(())
     }
 }

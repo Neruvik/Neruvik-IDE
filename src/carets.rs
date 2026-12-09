@@ -415,6 +415,10 @@ enum Gesture {
 pub struct Outcome {
     /// Events left for the text edit, in their original order.
     pub rest: Vec<Event>,
+    /// Events for the next frame, in their original order: the carets' own commands
+    /// that came after input left for the text edit, or after the carets changed the
+    /// text while some of it is folded, and everything after them.
+    pub later: Vec<Event>,
     pub changed: bool,
     /// The carets changed and the text edit has to show the new primary caret.
     pub moved: bool,
@@ -441,6 +445,8 @@ pub struct Carets {
     /// While some of the text is folded away: the real lines that are on display. The
     /// text edit holds less than the carets do, and they stay on these lines.
     pub visible: Option<Vec<usize>>,
+    /// Events held back from the last frame, to handle first in the next one.
+    pub later: Vec<Event>,
 }
 
 impl Carets {
@@ -519,7 +525,15 @@ impl Carets {
         // Ctrl or Cmd is held: Alt+J also brings "j", and ⌥⇧G on macOS "˝".
         // A shortcut owns that character, so it is neither typed nor passed on.
         let mut swallow = false;
+        // Input left for the text edit runs after this loop, and the lines on display
+        // are the ones before the carets' edits: a command of the carets after either
+        // waits for the next frame, so that everything happens in the order it came.
+        let mut behind = false;
         for event in events {
+            if !outcome.later.is_empty() {
+                outcome.later.push(event);
+                continue;
+            }
             if std::mem::take(&mut swallow) && matches!(event, Event::Text(_)) {
                 continue;
             }
@@ -530,8 +544,18 @@ impl Carets {
                 clipboard: self.is_multi()
                     || (self.visible.is_some() && self.list.iter().any(|c| !c.is_empty())),
             };
-            match action(&event, mac, mode) {
-                Action::Pass => outcome.rest.push(event),
+            let action = action(&event, mac, mode);
+            if (behind || (outcome.changed && self.visible.is_some()))
+                && !matches!(action, Action::Pass | Action::Drop)
+            {
+                outcome.later.push(event);
+                continue;
+            }
+            match action {
+                Action::Pass => {
+                    behind |= changes_the_text_edit(&event);
+                    outcome.rest.push(event);
+                }
                 Action::Drop => {}
                 Action::Collapse => {
                     self.collapse();
@@ -1155,9 +1179,43 @@ impl crate::text_edit::Extension for Pointer<'_> {
     }
 }
 
+/// Whether the text edit changes its text or selection on this event: typing, the
+/// clipboard, a click, and the keys that edit or move (with Ctrl or Cmd, not `AltGr`, which
+/// is Ctrl and Alt and only types a character).
+fn changes_the_text_edit(event: &Event) -> bool {
+    match event {
+        Event::Key {
+            key,
+            pressed: true,
+            modifiers,
+            ..
+        } => {
+            (modifiers.command && !modifiers.alt)
+                || matches!(
+                    key,
+                    Key::ArrowDown
+                        | Key::ArrowLeft
+                        | Key::ArrowRight
+                        | Key::ArrowUp
+                        | Key::Home
+                        | Key::End
+                        | Key::PageUp
+                        | Key::PageDown
+                        | Key::Backspace
+                        | Key::Delete
+                        | Key::Enter
+                        | Key::Tab
+                )
+        }
+        Event::PointerButton { pressed, .. } => *pressed,
+        Event::Text(_) | Event::Paste(_) | Event::Cut | Event::Copy | Event::Ime(_) => true,
+        _ => false,
+    }
+}
+
 /// The line above or below `line` that is on display, if there is one.
 fn step_line(visible: Option<&[usize]>, count: usize, line: usize, up: bool) -> Option<usize> {
-    match (visible, up) {
+    let next = match (visible, up) {
         (None, true) => line.checked_sub(1),
         (None, false) => (line + 1 < count).then_some(line + 1),
         (Some(visible), true) => {
@@ -1168,7 +1226,8 @@ fn step_line(visible: Option<&[usize]>, count: usize, line: usize, up: bool) -> 
             let at = visible.partition_point(|shown| *shown <= line);
             visible.get(at).copied()
         }
-    }
+    };
+    next.filter(|next| *next < count)
 }
 
 fn order(a: usize, b: usize) -> (usize, usize) {
@@ -1281,6 +1340,15 @@ mod tests {
             repeat: false,
             modifiers,
         }
+    }
+
+    /// Review of #48: a table of lines on display from before an edit never yields a
+    /// line past the end of the text.
+    #[test]
+    fn step_line_stays_inside_the_text() {
+        assert_eq!(step_line(Some(&[0, 4, 5, 6]), 5, 4, false), None);
+        assert_eq!(step_line(Some(&[0, 4, 5, 6]), 7, 4, false), Some(5));
+        assert_eq!(step_line(None, 5, 4, false), None);
     }
 
     #[test]
