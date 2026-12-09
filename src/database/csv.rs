@@ -10,7 +10,8 @@ fn field(out: &mut impl Write, value: Option<&str>) -> io::Result<()> {
     let Some(text) = value else {
         return Ok(());
     };
-    let quoted = text.is_empty() || text.contains([',', '"', '\n', '\r']);
+    // A bare `\.` line ends the data of PostgreSQL's CSV import, so psql quotes it.
+    let quoted = text.is_empty() || text == "\\." || text.contains([',', '"', '\n', '\r']);
     if !quoted {
         return out.write_all(text.as_bytes());
     }
@@ -121,6 +122,28 @@ mod tests {
         assert_eq!(
             std::fs::read_to_string(&path).expect("file"),
             "id,note\r\n1,\r\n2,\"\"\r\n3,\"a, \"\"b\"\"\nc\"\r\n"
+        );
+    }
+
+    /// PR #45 review: a lone `\.` would end a PostgreSQL CSV import early.
+    #[test]
+    fn the_end_of_data_marker_is_quoted() {
+        let temp = tempfile::tempdir().expect("temporary directory");
+        let path = temp.path().join("out.csv");
+        let mut export = Export::create(&path, &["value".into()]).expect("create");
+        let text = |value: &str| Some(value.to_owned());
+        export
+            .rows(&[
+                vec![text("\\.")],
+                vec![text("next")],
+                vec![None],
+                vec![text("")],
+            ])
+            .expect("rows");
+        assert_eq!(export.finish(), Ok(4));
+        assert_eq!(
+            std::fs::read_to_string(&path).expect("file"),
+            "value\r\n\"\\.\"\r\nnext\r\n\r\n\"\"\r\n"
         );
     }
 

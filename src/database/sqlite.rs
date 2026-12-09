@@ -5,14 +5,20 @@ use rusqlite::fallible_iterator::FallibleIterator;
 use rusqlite::types::ValueRef;
 use rusqlite::{Batch, ErrorCode};
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
 /// The name SQLite gives a database held in memory instead of a file.
 const MEMORY: &str = ":memory:";
+/// Virtual machine steps between two checks for a cancel request.
+const PROGRESS_STEPS: i32 = 1000;
 
 pub struct Sqlite {
     connection: rusqlite::Connection,
+    /// Set by the canceller, cleared when the next operation begins. `sqlite3_interrupt`
+    /// alone misses a statement that had not started when it was called.
+    cancelled: Arc<AtomicBool>,
 }
 
 impl Sqlite {
@@ -31,10 +37,19 @@ impl Sqlite {
         let connection = opened.map_err(|error| {
             t!("database.error.sqlite_open", path = path, error = error).into_owned()
         })?;
+        let mut connection = connection;
         connection
             .busy_timeout(Duration::from_secs(5))
             .map_err(|error| error.to_string())?;
-        Ok(Self { connection })
+        let cancelled = Arc::new(AtomicBool::new(false));
+        let flag = Arc::clone(&cancelled);
+        connection
+            .progress_handler(PROGRESS_STEPS, Some(move || flag.load(Ordering::Relaxed)))
+            .map_err(|error| error.to_string())?;
+        Ok(Self {
+            connection,
+            cancelled,
+        })
     }
 }
 
@@ -70,10 +85,16 @@ impl Connection for Sqlite {
 
     fn canceller(&self) -> Canceller {
         let handle = self.connection.get_interrupt_handle();
+        let cancelled = Arc::clone(&self.cancelled);
         Arc::new(move || {
+            cancelled.store(true, Ordering::Relaxed);
             handle.interrupt();
             Ok(())
         })
+    }
+
+    fn begin(&mut self) {
+        self.cancelled.store(false, Ordering::Relaxed);
     }
 
     fn stream(&mut self, sql: &str, pager: &mut Pager<'_>) -> Result<(), String> {
@@ -104,6 +125,12 @@ impl Connection for Sqlite {
     }
 
     fn alive(&mut self) -> bool {
+        true
+    }
+
+    /// `sqlite3_interrupt` acts in this process and only on statements that run when it
+    /// is called; the next statement starts with the interruption cleared.
+    fn reusable_after_cancel(&self) -> bool {
         true
     }
 }
@@ -204,6 +231,21 @@ mod tests {
             result.expect_err("interrupted"),
             t!("database.error.interrupted")
         );
+    }
+
+    /// PR #45 review: a cancel that arrives before the statement starts still stops it,
+    /// and the next operation starts clear.
+    #[test]
+    fn a_cancel_before_the_statement_starts_stops_it() {
+        let temp = tempfile::tempdir().expect("temporary directory");
+        let mut sqlite = Sqlite::open(temp.path(), "app.db").expect("open");
+        assert_eq!(sqlite.canceller()(), Ok(()));
+        let sql = "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n) SELECT count(*) FROM n";
+        let error = collect(&mut sqlite, sql).expect_err("interrupted");
+        assert_eq!(error, t!("database.error.interrupted"));
+        sqlite.begin();
+        let (_, rows) = collect(&mut sqlite, "SELECT 1").expect("next operation");
+        assert_eq!(rows, [vec![Some("1".to_owned())]]);
     }
 
     /// PR #45 review: `:memory:` is a database in memory, not a file in the project.

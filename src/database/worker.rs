@@ -4,6 +4,7 @@
 use super::csv::Export;
 use super::driver::{Canceller, Connection, Next, Page, Pager, Row};
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -17,7 +18,12 @@ pub enum Command {
     /// Send the next page of up to `count` rows of the open result.
     More { id: u64, count: usize },
     /// Write the rest of the open result to a file that already holds the rows shown.
-    Export { id: u64, export: Export },
+    /// Setting `stop` before the file is put in place abandons the export.
+    Export {
+        id: u64,
+        export: Export,
+        stop: Arc<AtomicBool>,
+    },
     /// Close the open result.
     Stop,
 }
@@ -45,11 +51,48 @@ pub enum Event {
     },
 }
 
-/// The operation a worker's connection runs: a query with its pages and export.
-type Running = Arc<Mutex<Option<u64>>>;
+/// The operations of a worker, shared with its cancel handle. An operation is a query
+/// with its pages and export; ids grow with every query.
+#[derive(Default)]
+struct Operations {
+    /// The operation the connection runs.
+    running: Option<u64>,
+    /// The newest operation the worker has started.
+    started: u64,
+    /// A cancel that arrived before its operation started.
+    queued: Option<u64>,
+    /// The driver was asked to interrupt the running operation.
+    dispatched: bool,
+}
 
-fn set_running(running: &Running, id: Option<u64>) {
-    *running.lock().unwrap_or_else(PoisonError::into_inner) = id;
+type Running = Arc<Mutex<Operations>>;
+
+fn operations(running: &Running) -> std::sync::MutexGuard<'_, Operations> {
+    running.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Marks operation `id` as running, or gives false when it was cancelled while queued.
+fn start(running: &Running, id: u64) -> bool {
+    let mut ops = operations(running);
+    ops.started = ops.started.max(id);
+    match ops.queued {
+        Some(queued) if queued == id => {
+            ops.queued = None;
+            return false;
+        }
+        Some(queued) if queued < id => ops.queued = None,
+        _ => {}
+    }
+    ops.running = Some(id);
+    ops.dispatched = false;
+    true
+}
+
+/// Marks the running operation as ended; true when the driver was asked to interrupt it.
+fn end(running: &Running) -> bool {
+    let mut ops = operations(running);
+    ops.running = None;
+    std::mem::take(&mut ops.dispatched)
 }
 
 /// Interrupts one operation of a worker, never the one after it.
@@ -60,18 +103,23 @@ pub struct Cancel {
 }
 
 impl Cancel {
-    /// Interrupts operation `id` if the connection still runs it, and does nothing
-    /// once it has ended. The worker starts no other operation until this returns,
-    /// so a request that arrives late cannot stop the next query.
+    /// Interrupts operation `id` if the connection runs it, cancels it before it starts
+    /// if it is still queued, and does nothing once it has ended. The worker starts no
+    /// other operation until this returns, so a request that arrives late cannot stop
+    /// the next query.
     ///
     /// # Errors
     ///
     /// Why the driver could not send the interruption.
     pub fn cancel(&self, id: u64) -> Result<(), String> {
-        let running = self.running.lock().unwrap_or_else(PoisonError::into_inner);
-        if *running == Some(id) {
+        let mut ops = operations(&self.running);
+        if ops.running == Some(id) {
+            ops.dispatched = true;
             (self.cancel)()
         } else {
+            if id > ops.started {
+                ops.queued = Some(id);
+            }
             Ok(())
         }
     }
@@ -158,12 +206,21 @@ fn serve(connect: &Connect, inbox: &Receiver<Command>, send: &dyn Fn(Event) -> b
             export: None,
             error: None,
         };
+        open.begin();
         // Waits for a cancel request in flight, which then sees the new operation.
-        set_running(&running, Some(id));
+        if !start(&running, id) {
+            send(Event::Failed {
+                id,
+                error: t!("database.error.interrupted").into_owned(),
+            });
+            continue;
+        }
         let result = open.stream(&sql, &mut Pager::new(want, &mut |page| session.page(page)));
-        set_running(&running, None);
+        // A server may act on an interruption after the statement it was meant for has
+        // ended, and stop the next one: a connection asked to interrupt is not reused.
+        let interrupted = end(&running) && !open.reusable_after_cancel();
         let Session { export, error, .. } = session;
-        if result.is_err() && !open.alive() {
+        if interrupted || open.retired() || (result.is_err() && !open.alive()) {
             connection = None;
         }
         match (result, export) {
@@ -193,14 +250,21 @@ struct Session<'a> {
     inbox: &'a Receiver<Command>,
     send: &'a dyn Fn(Event) -> bool,
     pending: &'a mut Option<Command>,
-    export: Option<Export>,
+    /// The export file and the flag that abandons it.
+    export: Option<(Export, Arc<AtomicBool>)>,
     /// Why the export stopped the query.
     error: Option<String>,
 }
 
 impl Session<'_> {
     fn page(&mut self, page: Page<'_>) -> Next {
-        if let Some(export) = self.export.as_mut() {
+        if let Some((export, stop)) = self.export.as_mut() {
+            // Checked before every page, the last one too: a cancel before the file is
+            // put in place abandons it, a later one finds the export done.
+            if stop.load(Ordering::Relaxed) {
+                self.error = Some(t!("database.error.interrupted").into_owned());
+                return Next::Stop;
+            }
             if let Err(error) = export.rows(&page.rows) {
                 self.error = Some(error);
                 return Next::Stop;
@@ -208,7 +272,7 @@ impl Session<'_> {
             if !page.last {
                 return Next::More(EXPORT_PAGE);
             }
-            if let Some(export) = self.export.take() {
+            if let Some((export, _)) = self.export.take() {
                 let path = export.path().to_path_buf();
                 let result = export.finish().map(|rows| (path, rows));
                 (self.send)(Event::Exported {
@@ -230,8 +294,8 @@ impl Session<'_> {
         }
         match self.inbox.recv() {
             Ok(Command::More { id, count }) if id == self.id => Next::More(count),
-            Ok(Command::Export { id, export }) if id == self.id => {
-                self.export = Some(export);
+            Ok(Command::Export { id, export, stop }) if id == self.id => {
+                self.export = Some((export, stop));
                 Next::More(EXPORT_PAGE)
             }
             Ok(Command::Stop) | Err(_) => Next::Stop,
@@ -335,7 +399,11 @@ mod tests {
         let path = temp.path().join("all.csv");
         let mut export = Export::create(&path, &shown.0).expect("create");
         export.rows(&shown.1).expect("shown rows");
-        assert!(send(Command::Export { id: 1, export }));
+        assert!(send(Command::Export {
+            id: 1,
+            export,
+            stop: Arc::default()
+        }));
         match worker.events.recv_timeout(Duration::from_secs(10)) {
             Ok(Event::Exported {
                 id: 1,
@@ -388,7 +456,11 @@ mod tests {
         };
         let path = temp.path().join("endless.csv");
         let export = Export::create(&path, &columns).expect("create");
-        assert!(send(Command::Export { id: 1, export }));
+        assert!(send(Command::Export {
+            id: 1,
+            export,
+            stop: Arc::default()
+        }));
         std::thread::sleep(Duration::from_millis(200));
         assert_eq!(cancel.map(|cancel| cancel.cancel(1)), Some(Ok(())));
         match worker.events.recv_timeout(Duration::from_secs(10)) {
@@ -401,6 +473,93 @@ mod tests {
             _ => panic!("the export reports the interruption"),
         }
         assert!(!path.exists());
+    }
+
+    /// PR #45 review: a cancel after the rows were read, before the file is put in
+    /// place, abandons the export and leaves the destination as it was.
+    #[test]
+    fn a_stopped_export_is_not_put_in_place() {
+        let temp = tempfile::tempdir().expect("temporary directory");
+        let root = temp.path().to_path_buf();
+        let worker = spawn(
+            Box::new(move || Ok(Box::new(Sqlite::open(&root, "app.db")?) as Box<dyn Connection>)),
+            || {},
+        );
+        let sql = "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 10) SELECT i FROM n";
+        let send = |command| worker.commands.send(command).is_ok();
+        assert!(send(Command::Query {
+            id: 1,
+            sql: sql.into(),
+            want: 3
+        }));
+        assert_eq!(page(&worker), (1, 3, false));
+        let path = temp.path().join("kept.csv");
+        std::fs::write(&path, "before").expect("existing file");
+        let export = Export::create(&path, &["i".to_owned()]).expect("create");
+        assert!(send(Command::Export {
+            id: 1,
+            export,
+            stop: Arc::new(AtomicBool::new(true)),
+        }));
+        match worker.events.recv_timeout(Duration::from_secs(10)) {
+            Ok(Event::Exported {
+                id: 1,
+                result: Err(error),
+            }) => assert_eq!(error, t!("database.error.interrupted")),
+            _ => panic!("the export reports the interruption"),
+        }
+        assert_eq!(
+            std::fs::read_to_string(&path).ok().as_deref(),
+            Some("before")
+        );
+    }
+
+    /// PR #45 review: a cancel for a query the worker has not started yet stops it
+    /// when it starts, instead of succeeding without effect.
+    #[test]
+    fn a_cancel_for_a_queued_query_stops_it() {
+        let temp = tempfile::tempdir().expect("temporary directory");
+        let root = temp.path().to_path_buf();
+        let worker = spawn(
+            Box::new(move || Ok(Box::new(Sqlite::open(&root, "app.db")?) as Box<dyn Connection>)),
+            || {},
+        );
+        let send = |command| worker.commands.send(command).is_ok();
+        assert!(send(Command::Query {
+            id: 1,
+            sql: "SELECT 1".into(),
+            want: 1
+        }));
+        let mut cancel = None;
+        loop {
+            match worker.events.recv_timeout(Duration::from_secs(10)) {
+                Ok(Event::Connected { cancel: handle, .. }) => cancel = Some(handle),
+                Ok(Event::Page {
+                    id: 1, last: true, ..
+                }) => break,
+                _ => panic!("the first query ends"),
+            }
+        }
+        let cancel = cancel.expect("connected");
+        assert_eq!(cancel.cancel(1), Ok(()), "an ended query is left alone");
+        assert_eq!(cancel.cancel(2), Ok(()));
+        assert!(send(Command::Query {
+            id: 2,
+            sql: "SELECT 2".into(),
+            want: 1
+        }));
+        match worker.events.recv_timeout(Duration::from_secs(10)) {
+            Ok(Event::Failed { id: 2, error }) => {
+                assert_eq!(error, t!("database.error.interrupted"));
+            }
+            _ => panic!("the queued query is cancelled"),
+        }
+        assert!(send(Command::Query {
+            id: 3,
+            sql: "SELECT 3".into(),
+            want: 1
+        }));
+        assert_eq!(page(&worker), (3, 1, true), "the next query runs");
     }
 
     #[test]

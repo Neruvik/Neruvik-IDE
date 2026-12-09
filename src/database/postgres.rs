@@ -11,6 +11,7 @@ use rustls::{ClientConfig, DigitallySignedStruct, RootCertStore, SignatureScheme
 use std::sync::Arc;
 use tokio::runtime::Runtime;
 use tokio_postgres::config::SslMode;
+use tokio_postgres::error::SqlState;
 use tokio_postgres::{Client, SimpleQueryMessage};
 use tokio_postgres_rustls::MakeRustlsConnect;
 
@@ -18,6 +19,7 @@ pub struct Postgres {
     runtime: Runtime,
     client: Client,
     tls: MakeRustlsConnect,
+    version: Option<String>,
     /// The server sent a message the simple query protocol does not expect, such as
     /// the start of `COPY` data, and still waits for its end: run nothing more here.
     broken: bool,
@@ -125,7 +127,7 @@ impl Postgres {
             })
             .application_name("Neruvik")
             .connect_timeout(driver::CONNECT_TIMEOUT)
-            .ssl_mode(match source.tls {
+            .ssl_mode(match source.encryption() {
                 Tls::Disable => SslMode::Disable,
                 Tls::Prefer => SslMode::Prefer,
                 Tls::Require | Tls::VerifyFull => SslMode::Require,
@@ -136,32 +138,78 @@ impl Postgres {
         if let Some(password) = password {
             config.password(password);
         }
-        let tls = tls_connector(source.tls)?;
+        let tls = tls_connector(source.encryption())?;
+        // `connect_timeout` covers only the TCP connection: bound TLS, authentication
+        // and the first answer too, as the interface cannot cancel them.
+        let timeout = || {
+            t!(
+                "database.error.setup_timeout",
+                seconds = driver::SETUP_TIMEOUT.as_secs()
+            )
+            .into_owned()
+        };
         let (client, connection) = runtime
-            .block_on(config.connect(tls.clone()))
+            .block_on(async {
+                tokio::time::timeout(driver::SETUP_TIMEOUT, config.connect(tls.clone())).await
+            })
+            .map_err(|_| timeout())?
             .map_err(|error| message(&error))?;
         // A current-thread runtime drives the connection only inside `block_on`, so
         // rows stay on the server's side until a page asks for them.
         runtime.spawn(connection);
+        let shown = runtime
+            .block_on(async {
+                tokio::time::timeout(
+                    driver::SETUP_TIMEOUT,
+                    client.simple_query("SHOW server_version"),
+                )
+                .await
+            })
+            .map_err(|_| timeout())?;
+        let version = shown.ok().and_then(|messages| {
+            messages.into_iter().find_map(|message| match message {
+                SimpleQueryMessage::Row(row) => row.try_get(0).ok()?.and_then(super::short_version),
+                _ => None,
+            })
+        });
         Ok(Self {
             runtime,
             client,
             tls,
+            version,
             broken: false,
         })
     }
 }
 
+impl Postgres {
+    /// Stops a result the pager no longer wants. The session is kept only when the
+    /// server confirms the cancel by ending the statement with `query_canceled`: a
+    /// cancel it has not acted on yet could stop the next statement instead.
+    fn abandon(
+        &mut self,
+        mut stream: std::pin::Pin<&mut tokio_postgres::SimpleQueryStream>,
+    ) -> Result<(), String> {
+        if let Err(error) = self.canceller()() {
+            // Reading the rest would wait for the whole script: leave it unread.
+            self.broken = true;
+            return Err(t!("database.error.cancel_failed", error = error).into_owned());
+        }
+        let mut confirmed = false;
+        while let Some(received) = self.runtime.block_on(stream.next()) {
+            if let Err(error) = received {
+                confirmed = error.code() == Some(&SqlState::QUERY_CANCELED);
+                break;
+            }
+        }
+        self.broken = !confirmed;
+        Ok(())
+    }
+}
+
 impl Connection for Postgres {
     fn version(&mut self) -> Option<String> {
-        let messages = self
-            .runtime
-            .block_on(self.client.simple_query("SHOW server_version"))
-            .ok()?;
-        messages.into_iter().find_map(|message| match message {
-            SimpleQueryMessage::Row(row) => row.try_get(0).ok()?.and_then(super::short_version),
-            _ => None,
-        })
+        self.version.clone()
     }
 
     fn canceller(&self) -> Canceller {
@@ -221,10 +269,7 @@ impl Connection for Postgres {
                         }
                     };
                     if !pager.row(values) {
-                        // Stop the server sending the rest, then read what is on the way.
-                        let _ = self.canceller()();
-                        while let Some(Ok(_)) = self.runtime.block_on(stream.next()) {}
-                        return Ok(());
+                        return self.abandon(stream.as_mut());
                     }
                 }
                 SimpleQueryMessage::CommandComplete(_) if shown => {
@@ -240,6 +285,10 @@ impl Connection for Postgres {
 
     fn alive(&mut self) -> bool {
         !self.broken && !self.client.is_closed()
+    }
+
+    fn retired(&self) -> bool {
+        self.broken
     }
 }
 
@@ -283,7 +332,7 @@ mod tests {
             kind: Kind::Postgres,
             host: "127.0.0.1".into(),
             port: "1".into(),
-            tls: Tls::Disable,
+            tls: Some(Tls::Disable),
             ..Source::default()
         };
         assert!(Postgres::connect(&source, None).is_err());
@@ -317,12 +366,33 @@ mod tests {
             )
             .expect("stopped");
         assert_eq!(pages, 1);
+        assert!(
+            !postgres.retired(),
+            "a cancel the server confirmed keeps the session"
+        );
         assert_eq!(
             collect(&mut postgres, "SELECT 2", 1).expect("next query"),
             [vec![text("2")]]
         );
         let error = collect(&mut postgres, "SELECT * FROM missing", 1).expect_err("missing");
         assert!(error.contains("missing"), "{error}");
+        assert!(postgres.alive(), "a server error keeps the session");
+        // PR #45 review: text the client cannot decode is an error, not a panic.
+        let error = collect(
+            &mut postgres,
+            "SET client_encoding = 'LATIN1'; SELECT 'café'",
+            1,
+        )
+        .expect_err("not UTF-8");
+        assert!(
+            error.contains("UTF-8") || error.contains("utf-8"),
+            "{error}"
+        );
+        // PR #45 review: COPY leaves the session waiting for data it cannot send.
+        let mut postgres = Postgres::connect(&source, Some(&password)).expect("connect");
+        let error = collect(&mut postgres, "COPY (SELECT 1) TO STDOUT", 1).expect_err("copy");
+        assert!(error.contains("COPY"), "{error}");
+        assert!(!postgres.alive() && postgres.retired());
     }
 
     /// With `NERUVIK_TEST_POSTGRES_SELF_SIGNED=1` the server presents a self-signed certificate.
@@ -335,7 +405,7 @@ mod tests {
             return;
         };
         let require = Source {
-            tls: Tls::Require,
+            tls: Some(Tls::Require),
             ..source.clone()
         };
         let mut postgres = Postgres::connect(&require, Some(&password)).expect("connect");
@@ -347,7 +417,7 @@ mod tests {
         .expect("ssl state");
         assert_eq!(ssl, [vec![Some("t".to_owned())]]);
         let verify = Source {
-            tls: Tls::VerifyFull,
+            tls: Some(Tls::VerifyFull),
             ..source
         };
         let error = Postgres::connect(&verify, Some(&password))
