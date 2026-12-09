@@ -49,7 +49,7 @@ impl Commit {
     pub fn parse(meta: &str, patch: &str) -> Result<Self, String> {
         let fields: Vec<&str> = meta.trim_end_matches('\n').splitn(8, '\u{1f}').collect();
         if fields.len() < 7 {
-            return Err("Nie udało się odczytać commita".into());
+            return Err(t!("commit.error.read").into_owned());
         }
         Ok(Self {
             hash: fields[0].trim().to_owned(),
@@ -227,12 +227,12 @@ fn initials(name: &str) -> String {
         .to_uppercase()
 }
 
-fn status_label(status: char) -> (&'static str, Color32) {
+fn status_label(status: char) -> (std::borrow::Cow<'static, str>, Color32) {
     match status {
-        'A' => ("Dodany", pal().green),
-        'D' => ("Usunięty", pal().error),
-        'R' => ("Przemianowany", pal().blue),
-        _ => ("Zmieniony", pal().amber),
+        'A' => (t!("commit.status.added"), pal().green),
+        'D' => (t!("commit.status.deleted"), pal().error),
+        'R' => (t!("commit.status.renamed"), pal().blue),
+        _ => (t!("commit.status.modified"), pal().amber),
     }
 }
 
@@ -327,9 +327,7 @@ impl App {
                         if let Some(file) = commit.files.get(view.selected) {
                             file_diff(ui, file, view.split, &mut clicks);
                         } else {
-                            ui.label(
-                                RichText::new("Commit nie zmienia plików.").color(pal().muted),
-                            );
+                            ui.label(RichText::new(t!("commit.no_files")).color(pal().muted));
                         }
                     });
                 });
@@ -339,7 +337,7 @@ impl App {
             match click {
                 Click::Copy(hash) => {
                     ctx.copy_text(hash);
-                    self.status = "Skopiowano hash commita".into();
+                    self.status = t!("commit.hash_copied").into_owned();
                 }
                 Click::Parent(hash) => self.show_commit(&hash, ctx),
                 Click::Select(index) => {
@@ -408,7 +406,7 @@ fn commit_header(ui: &mut Ui, commit: &Commit, clicks: &mut Vec<Click>) {
                     .monospace()
                     .color(pal().accent),
             ))
-            .on_hover_text("Kopiuj pełny hash")
+            .on_hover_text(t!("commit.copy_hash.tooltip"))
             .clicked()
         {
             clicks.push(Click::Copy(commit.hash.clone()));
@@ -418,7 +416,7 @@ fn commit_header(ui: &mut Ui, commit: &Commit, clicks: &mut Vec<Click>) {
                 .add(egui::Button::new(
                     RichText::new(format!("← {}", &parent[..parent.len().min(7)])).monospace(),
                 ))
-                .on_hover_text("Pokaż commit nadrzędny")
+                .on_hover_text(t!("commit.parent.tooltip"))
                 .clicked()
             {
                 clicks.push(Click::Parent(parent.clone()));
@@ -548,28 +546,31 @@ fn file_diff(ui: &mut Ui, file: &FileDiff, split: bool, clicks: &mut Vec<Click>)
                     .or_else(|| file.lines.iter().find(|line| line.new.is_some()))
                     .and_then(|line| line.new)
                     .unwrap_or(1);
-                if ui.button("Otwórz plik").clicked() {
+                if ui.button(t!("commit.open_file")).clicked() {
                     clicks.push(Click::Open(file.path.clone(), first));
                 }
             }
-            if ui.selectable_label(split, "Obok siebie").clicked() {
+            if ui
+                .selectable_label(split, t!("commit.view.split"))
+                .clicked()
+            {
                 clicks.push(Click::Split(true));
             }
-            if ui.selectable_label(!split, "Jednolity").clicked() {
+            if ui
+                .selectable_label(!split, t!("commit.view.unified"))
+                .clicked()
+            {
                 clicks.push(Click::Split(false));
             }
         });
     });
     ui.add_space(6.0);
     if file.binary {
-        ui.label(RichText::new("Plik binarny").color(pal().muted));
+        ui.label(RichText::new(t!("commit.binary")).color(pal().muted));
         return;
     }
     if file.lines.is_empty() {
-        ui.label(
-            RichText::new("Bez zmian w treści (np. tylko zmiana nazwy lub uprawnień)")
-                .color(pal().muted),
-        );
+        ui.label(RichText::new(t!("commit.no_content_changes")).color(pal().muted));
         return;
     }
     let font = FontId::monospace(12.5);

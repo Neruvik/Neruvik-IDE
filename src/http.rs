@@ -7,18 +7,25 @@ use std::io::Read;
 const MAX_RESPONSE: u64 = 2 * 1024 * 1024;
 const DIR: &str = ".neruvik/http";
 const METHODS: [&str; 7] = ["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"];
-const SAMPLE: &str = "@host = https://httpbin.org
+/// The starter `.http` file; only the request names are translated.
+fn sample() -> String {
+    format!(
+        "@host = https://httpbin.org
 
-### Przykład GET
-GET {{host}}/get?neruvik=1
+### {}
+GET {{{{host}}}}/get?neruvik=1
 Accept: application/json
 
-### Przykład POST z JSON
-POST {{host}}/post
+### {}
+POST {{{{host}}}}/post
 Content-Type: application/json
 
-{\"hello\": \"neruvik\"}
-";
+{{\"hello\": \"neruvik\"}}
+",
+        t!("http.sample.get"),
+        t!("http.sample.post")
+    )
+}
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Summary {
@@ -166,14 +173,12 @@ fn substitute(text: &str, variables: &BTreeMap<String, String>) -> Result<String
     while let Some(start) = rest.find("{{") {
         out.push_str(&rest[..start]);
         let Some(end) = rest[start..].find("}}") else {
-            return Err("Niezamknięte {{ w żądaniu".into());
+            return Err(t!("http.error.unclosed").into_owned());
         };
         let name = rest[start + 2..start + end].trim();
-        let value = variables.get(name).ok_or_else(|| {
-            format!(
-                "Brak zmiennej {{{{{name}}}}}: dodaj @{name} = … w pliku albo zmienną w środowisku"
-            )
-        })?;
+        let value = variables
+            .get(name)
+            .ok_or_else(|| t!("http.error.variable", name = name).into_owned())?;
         out.push_str(value);
         rest = &rest[start + end + 2..];
     }
@@ -192,14 +197,14 @@ pub fn request_at(
         .rev()
         .find(|block| block.start <= line && split(block).is_some())
         .or_else(|| all.iter().find(|block| split(block).is_some()))
-        .ok_or("Plik nie zawiera żądania. Pierwszy wiersz żądania to np. GET https://…")?;
+        .ok_or_else(|| t!("http.error.no_request_in_file").into_owned())?;
     let Parts {
         method,
         target,
         headers,
         body,
         ..
-    } = split(block).ok_or("Brak żądania")?;
+    } = split(block).ok_or_else(|| t!("http.error.no_request").into_owned())?;
     let mut scope = variables(text);
     scope.extend(environment.iter().map(|(k, v)| (k.clone(), v.clone())));
     let url = substitute(&target, &scope)?;
@@ -208,7 +213,7 @@ pub fn request_at(
         .map(|line| {
             let (name, value) = line
                 .split_once(':')
-                .ok_or_else(|| format!("Nagłówek bez dwukropka: {line}"))?;
+                .ok_or_else(|| t!("http.error.header_colon", line = line).into_owned())?;
             Ok((name.trim().to_owned(), substitute(value.trim(), &scope)?))
         })
         .collect::<Result<Vec<_>, String>>()?;
@@ -230,17 +235,18 @@ pub fn request_at(
 }
 
 pub fn send(request: &Request) -> Result<String, String> {
-    let url = url::Url::parse(&request.url).map_err(|e| format!("Adres {}: {e}", request.url))?;
+    let url = url::Url::parse(&request.url)
+        .map_err(|e| t!("http.error.url", url = request.url, error = e).into_owned())?;
     if !matches!(url.scheme(), "http" | "https") {
-        return Err("Obsługiwane są adresy http:// i https://".into());
+        return Err(t!("http.error.scheme").into_owned());
     }
     let method = reqwest::Method::from_bytes(request.method.as_bytes())
-        .map_err(|e| format!("Metoda: {e}"))?;
+        .map_err(|e| t!("http.error.method", error = e).into_owned())?;
     let client = reqwest::blocking::Client::builder()
         .timeout(Duration::from_secs(30))
         .redirect(reqwest::redirect::Policy::none())
         .build()
-        .map_err(|e| format!("Klient HTTP: {e}"))?;
+        .map_err(|e| t!("http.error.client", error = e).into_owned())?;
     let mut builder = client.request(method, url);
     for (name, value) in &request.headers {
         builder = builder.header(name, value);
@@ -251,7 +257,7 @@ pub fn send(request: &Request) -> Result<String, String> {
     let started = Instant::now();
     let response = builder
         .send()
-        .map_err(|e| format!("Połączenie: {}", e.without_url()))?;
+        .map_err(|e| t!("http.error.connection", error = e.without_url()).into_owned())?;
     let status = response.status();
     let headers: Vec<String> = response
         .headers()
@@ -262,9 +268,9 @@ pub fn send(request: &Request) -> Result<String, String> {
     response
         .take(MAX_RESPONSE + 1)
         .read_to_end(&mut bytes)
-        .map_err(|e| format!("Odczyt odpowiedzi: {e}"))?;
+        .map_err(|e| t!("http.error.read", error = e).into_owned())?;
     if bytes.len() as u64 > MAX_RESPONSE {
-        return Err("Odpowiedź przekracza limit 2 MiB".into());
+        return Err(t!("http.error.too_large").into_owned());
     }
     let elapsed = started.elapsed().as_millis();
     let text = String::from_utf8_lossy(&bytes).into_owned();
@@ -349,7 +355,7 @@ impl App {
         };
         let (tx, rx) = mpsc::channel();
         let ctx = ctx.clone();
-        self.http.result = format!("{name}\nWysyłanie…");
+        self.http.result = format!("{name}\n{}", t!("http.sending"));
         std::thread::spawn(move || {
             let result = send(&request);
             let _ = tx.send((name, result));
@@ -365,10 +371,9 @@ impl App {
         let (name, result) = match received {
             Ok(value) => value,
             Err(TryRecvError::Empty) => return,
-            Err(TryRecvError::Disconnected) => (
-                String::new(),
-                Err("Żądanie zakończyło się bez wyniku".into()),
-            ),
+            Err(TryRecvError::Disconnected) => {
+                (String::new(), Err(t!("http.error.no_result").into_owned()))
+            }
         };
         self.http.job = None;
         self.http.result = match result {
@@ -385,17 +390,14 @@ impl App {
         let mut create = false;
         Frame::new().inner_margin(12.0).show(ui, |ui| {
             ui.label(
-                RichText::new(format!(
-                    "Żądania z plików .http · zmienne środowiska {}",
-                    self.environment
-                ))
-                .size(12.0)
-                .color(pal().muted),
+                RichText::new(t!("http.panel.intro", environment = self.environment))
+                    .size(12.0)
+                    .color(pal().muted),
             );
             ui.add_space(8.0);
             let collection = self.http.collection.as_deref().unwrap_or_default();
             if collection.is_empty() {
-                ui.label(RichText::new("Brak plików .http w projekcie.").color(pal().muted));
+                ui.label(RichText::new(t!("http.panel.empty")).color(pal().muted));
             }
             egui::ScrollArea::vertical()
                 .id_salt("http-collection")
@@ -428,13 +430,11 @@ impl App {
                     }
                 });
             ui.add_space(10.0);
-            create = ui.button("Nowy plik żądań").clicked();
+            create = ui.button(t!("http.panel.new_file")).clicked();
             ui.label(
-                RichText::new(
-                    "Otwórz żądanie i wyślij je przyciskiem nad edytorem albo ⌘/Ctrl+Enter.",
-                )
-                .size(11.5)
-                .color(pal().muted),
+                RichText::new(t!("http.panel.hint"))
+                    .size(11.5)
+                    .color(pal().muted),
             );
         });
         if let Some((path, line)) = open {
@@ -456,14 +456,14 @@ impl App {
             index += 1;
             path = dir.join(format!("requests-{index}.http"));
         }
-        match fs::create_dir_all(&dir).and_then(|()| fs::write(&path, SAMPLE)) {
+        match fs::create_dir_all(&dir).and_then(|()| fs::write(&path, sample())) {
             Ok(()) => {
                 self.http.collection = None;
                 if let Ok(relative) = path.strip_prefix(&root) {
                     self.open_tab(relative);
                 }
             }
-            Err(error) => self.status = format!("Plik żądań: {error}"),
+            Err(error) => self.status = t!("http.error.file", error = error).into_owned(),
         }
     }
 }

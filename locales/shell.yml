@@ -365,3 +365,6 @@ workspace.go_tests:
 workspace.make_default:
   en: "Make · Default Target"
   pl: "Make · Domyślny cel"
+lsp.start_failed:
+  en: "%{key}: %{error}. Install the server or set the command in .neruvik/config.json."
+  pl: "%{key}: %{error}. Zainstaluj serwer lub ustaw polecenie w .neruvik/config.json."

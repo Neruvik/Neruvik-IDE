@@ -99,7 +99,7 @@ impl App {
     pub(super) fn code_actions_arrived(&mut self, result: &Value) {
         let list = sorted(result.as_array().map_or(&[][..], Vec::as_slice));
         if list.is_empty() {
-            self.status = "Brak szybkich poprawek w tym miejscu.".into();
+            self.status = t!("code_actions.status.none").into_owned();
         }
         self.code_actions = CodeActions {
             items: list,
@@ -117,10 +117,13 @@ impl App {
         if action.get("edit").is_some() {
             match self.apply_workspace_edit(&action["edit"]) {
                 Ok(applied) => {
-                    self.status = format!(
-                        "{label}: {} zmian w {} plikach",
-                        applied.edits, applied.files
-                    );
+                    self.status = t!(
+                        "code_actions.status.applied",
+                        label = label,
+                        edits = crate::i18n::plural("editing.edits", applied.edits),
+                        files = crate::i18n::plural("editing.in_files", applied.files)
+                    )
+                    .into_owned();
                 }
                 Err(error) => {
                     self.status = format!("{label}: {error}");
@@ -137,7 +140,7 @@ impl App {
         if let Some(name) = command["command"].as_str() {
             self.execute_command(name, &command["arguments"]);
         } else if action.get("edit").is_none() {
-            self.status = format!("{label}: serwer nie podał, co zmienić.");
+            self.status = t!("code_actions.status.no_change", label = label).into_owned();
         }
     }
 
@@ -218,11 +221,18 @@ impl App {
                         self.jump = Some(tab.cursor.min(tab.text.chars().count()));
                     }
                     Ok(_) => {}
-                    Err(error) => self.status = format!("Formatowanie: {error}"),
+                    Err(error) => {
+                        self.status =
+                            t!("code_actions.status.format_failed", error = error).into_owned();
+                    }
                 }
             }
             if !then_save {
-                self.status = format!("Sformatowano {}", name(&self.tabs[index].relative));
+                self.status = t!(
+                    "code_actions.status.formatted",
+                    name = name(&self.tabs[index].relative)
+                )
+                .into_owned();
             }
         }
         if then_save && self.pending_save.take().is_some() {
@@ -242,7 +252,7 @@ impl App {
         } else if pending.since.elapsed() > FORMAT_WAIT {
             self.pending_save = None;
             self.save_now();
-            self.status += " (bez formatowania: serwer nie odpowiedział)";
+            self.status += &t!("code_actions.status.unformatted");
         }
     }
 
@@ -280,7 +290,7 @@ impl App {
             return;
         }
         let mut choose = None;
-        egui::Window::new("Szybkie poprawki")
+        egui::Window::new(t!("code_actions.title"))
             .id(egui::Id::new("code-actions"))
             .fixed_pos(caret + egui::vec2(0.0, 4.0))
             .constrain(true)
@@ -302,7 +312,7 @@ impl App {
             )
             .show(ctx, |ui| {
                 ui.label(
-                    RichText::new("💡 Szybkie poprawki")
+                    RichText::new(t!("code_actions.header"))
                         .size(11.5)
                         .color(pal().muted),
                 );

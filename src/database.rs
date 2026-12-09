@@ -208,7 +208,7 @@ fn wait(mut command: Command) -> Result<(String, String, bool), String> {
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
-        .map_err(|error| format!("Nie można uruchomić klienta bazy: {error}"))?;
+        .map_err(|error| t!("database.error.client_start", error = error).into_owned())?;
     let stdout = child.stdout.take();
     let stderr = child.stderr.take();
     let read = |pipe: Option<std::process::ChildStdout>| {
@@ -236,7 +236,7 @@ fn wait(mut command: Command) -> Result<(String, String, bool), String> {
         if started.elapsed() > TIMEOUT {
             let _ = child.kill();
             let _ = child.wait();
-            return Err("Zapytanie przekroczyło limit 60 sekund i zostało przerwane".into());
+            return Err(t!("database.error.timeout").into_owned());
         }
         std::thread::sleep(Duration::from_millis(20));
     };
@@ -252,20 +252,20 @@ fn check_input(source: &Source, sql: &str) -> Result<(), String> {
     let first = sql.trim_start().chars().next();
     match source.kind {
         Kind::Postgres if first == Some('\\') => {
-            return Err("Polecenia psql zaczynające się od \\ są zablokowane".into());
+            return Err(t!("database.error.psql_meta").into_owned());
         }
         Kind::Sqlite if first == Some('.') => {
-            return Err("Polecenia sqlite3 zaczynające się od kropki są zablokowane".into());
+            return Err(t!("database.error.sqlite_dot").into_owned());
         }
         _ => {}
     }
-    let (name, label) = match source.kind {
-        Kind::Mysql => (source.database.trim(), "Nazwa bazy"),
-        Kind::Sqlite => (source.path.trim(), "Ścieżka bazy"),
+    let (name, error) = match source.kind {
+        Kind::Mysql => (source.database.trim(), "database.error.name_dash"),
+        Kind::Sqlite => (source.path.trim(), "database.error.path_dash"),
         Kind::Postgres => return Ok(()),
     };
     if name.starts_with('-') {
-        return Err(format!("{label} nie może zaczynać się od „-”"));
+        return Err(t!(error).into_owned());
     }
     Ok(())
 }
@@ -277,14 +277,14 @@ pub fn run(
     password: Option<&str>,
 ) -> Result<Table, String> {
     if source.kind == Kind::Sqlite && source.path.trim().is_empty() {
-        return Err("Podaj ścieżkę do pliku bazy SQLite".into());
+        return Err(t!("database.error.sqlite_path_missing").into_owned());
     }
     check_input(source, sql)?;
     let (stdout, stderr, success) = wait(command(root, source, sql, password))?;
     if !success {
         let error = stderr.trim();
         return Err(if error.is_empty() {
-            "Klient bazy zakończył się błędem".into()
+            t!("database.error.client_failed").into_owned()
         } else {
             error.to_owned()
         });
@@ -401,14 +401,15 @@ impl App {
         let sql = selection.unwrap_or_else(|| statement_at(&tab.text, tab.cursor));
         self.dock = Some(Dock::Sql);
         if sql.trim().is_empty() {
-            self.db.result = Some(Err("Brak zapytania pod kursorem".into()));
+            self.db.result = Some(Err(t!("database.error.no_query").into_owned()));
             return;
         }
         let Some(source) = self.selected_source() else {
-            self.db.result = Some(Err(format!(
-                "Brak źródła danych dla środowiska {}. Dodaj je w panelu Bazy.",
-                self.environment
-            )));
+            self.db.result = Some(Err(t!(
+                "database.error.no_source",
+                environment = self.environment
+            )
+            .into_owned()));
             self.sidebar = Sidebar::Databases;
             self.sidebar_open = true;
             return;
@@ -430,7 +431,7 @@ impl App {
             Err(TryRecvError::Empty) => return,
             Err(TryRecvError::Disconnected) => (
                 Purpose::Query,
-                Err("Zapytanie zakończyło się bez wyniku".into()),
+                Err(t!("database.error.no_result").into_owned()),
                 Duration::ZERO,
                 None,
             ),
@@ -457,9 +458,9 @@ impl App {
             Purpose::Query => {
                 if let Ok(table) = &result {
                     self.db.summary = format!(
-                        "{} · {} wierszy · {} ms",
+                        "{} · {} · {} ms",
                         self.db.summary.split(" · ").next().unwrap_or_default(),
-                        table.rows.len(),
+                        crate::i18n::plural("database.rows", table.rows.len()),
                         elapsed.as_millis()
                     );
                 }
@@ -474,9 +475,10 @@ impl App {
         let mut run = false;
         ui.horizontal(|ui| {
             ui.label(format!("SQL · {}", self.environment));
-            let current = self
-                .selected_source()
-                .map_or("Brak źródła".to_owned(), |source| source.name);
+            let current = self.selected_source().map_or_else(
+                || t!("database.sql.no_source").into_owned(),
+                |source| source.name,
+            );
             egui::ComboBox::from_id_salt("sql-source")
                 .selected_text(current)
                 .show_ui(ui, |ui| {
@@ -495,9 +497,9 @@ impl App {
             run = ui
                 .add_enabled(
                     self.db.job.is_none(),
-                    crate::theme::primary(egui::Button::new("Wykonaj ⌘/Ctrl+Enter")),
+                    crate::theme::primary(egui::Button::new(t!("database.sql.run"))),
                 )
-                .on_hover_text("Wykonuje zaznaczenie albo instrukcję, w której stoi kursor")
+                .on_hover_text(t!("database.sql.run.tooltip"))
                 .clicked();
             if self.db.job.is_some() {
                 ui.spinner();
@@ -511,10 +513,7 @@ impl App {
     pub(super) fn sql_result(&self, ui: &mut Ui) {
         match &self.db.result {
             None => {
-                ui.label(
-                    RichText::new("Wynik pojawi się po wykonaniu zapytania z pliku .sql.")
-                        .color(pal().muted),
-                );
+                ui.label(RichText::new(t!("database.sql.empty")).color(pal().muted));
             }
             Some(Err(error)) => {
                 ui.add(
@@ -524,7 +523,7 @@ impl App {
             Some(Ok(table)) => {
                 ui.label(RichText::new(&self.db.summary).color(pal().muted));
                 if table.columns.is_empty() {
-                    ui.label("Zapytanie wykonane.");
+                    ui.label(t!("database.sql.done"));
                     return;
                 }
                 egui::Grid::new("sql-grid").striped(true).show(ui, |ui| {
@@ -541,9 +540,10 @@ impl App {
                 });
                 if table.rows.len() > SHOWN_ROWS {
                     ui.label(
-                        RichText::new(format!(
-                            "Pokazano {SHOWN_ROWS} z {} wierszy",
-                            table.rows.len()
+                        RichText::new(t!(
+                            "database.sql.shown",
+                            shown = SHOWN_ROWS,
+                            total = table.rows.len()
                         ))
                         .color(pal().muted),
                     );
@@ -553,18 +553,21 @@ impl App {
     }
 
     pub(super) fn database_panel(&mut self, ui: &mut Ui, ctx: &Context) {
-        self.sidebar_header(ui, "Bazy danych");
+        self.sidebar_header(ui, &t!("database.panel.title"));
         let sources = self.database_sources();
         let mut action = None;
         Frame::new().inner_margin(12.0).show(ui, |ui| {
             ui.label(
-                RichText::new(format!("Środowisko {}", self.environment))
-                    .size(12.0)
-                    .color(pal().muted),
+                RichText::new(t!(
+                    "database.panel.environment",
+                    environment = self.environment
+                ))
+                .size(12.0)
+                .color(pal().muted),
             );
             ui.add_space(6.0);
             if sources.is_empty() {
-                ui.label(RichText::new("Brak źródeł danych.").color(pal().muted));
+                ui.label(RichText::new(t!("database.panel.no_sources")).color(pal().muted));
             }
             for source in &sources {
                 if let Some(clicked) = self.db.source_row(ui, source) {
@@ -573,24 +576,38 @@ impl App {
             }
             ui.add_space(8.0);
             if !self.db.message.is_empty() {
-                ui.add(egui::Label::new(RichText::new(&self.db.message).color(pal().amber).size(12.0)).wrap());
+                ui.add(
+                    egui::Label::new(
+                        RichText::new(&self.db.message)
+                            .color(pal().amber)
+                            .size(12.0),
+                    )
+                    .wrap(),
+                );
             }
-            if ui.button("Nowy plik .sql").clicked() {
+            if ui.button(t!("database.panel.new_file")).clicked() {
                 action = Some(Action::NewFile);
             }
             ui.separator();
-            caption(ui, "ŹRÓDŁO DANYCH");
+            caption(ui, &t!("database.panel.source_caption"));
             self.db.source_form(ui);
             ui.horizontal(|ui| {
-                if ui.add(crate::theme::primary(egui::Button::new("Zapisz źródło"))).clicked() {
+                if ui
+                    .add(crate::theme::primary(egui::Button::new(t!(
+                        "database.panel.save_source"
+                    ))))
+                    .clicked()
+                {
                     action = Some(Action::Save);
                 }
-                if sources.iter().any(|s| s.name == self.db.draft.name) && ui.button("Usuń").clicked() {
+                if sources.iter().any(|s| s.name == self.db.draft.name)
+                    && ui.button(t!("database.panel.remove")).clicked()
+                {
                     action = Some(Action::Remove);
                 }
             });
             ui.label(
-                RichText::new("Neruvik używa psql, mysql albo sqlite3 z PATH. Hasła trafiają do pęku kluczy systemu (Pęk kluczy macOS, Menedżer poświadczeń Windows, Secret Service na Linuksie).")
+                RichText::new(t!("database.panel.note"))
                     .size(11.0)
                     .color(pal().muted),
             );
@@ -622,13 +639,16 @@ impl App {
         let result = (|| -> Result<(), String> {
             let draft = self.db.draft.clone();
             if draft.name.trim().is_empty() {
-                return Err("Podaj nazwę źródła".into());
+                return Err(t!("database.error.name_missing").into_owned());
             }
-            let workspace = self.workspace.as_mut().ok_or("Otwórz projekt")?;
+            let workspace = self
+                .workspace
+                .as_mut()
+                .ok_or_else(|| t!("database.error.no_project").into_owned())?;
             if !remove && !self.db.secret.is_empty() {
                 entry(workspace.root(), &self.environment, &draft.name)?
                     .set_password(&self.db.secret)
-                    .map_err(|e| format!("Magazyn poświadczeń: {e}"))?;
+                    .map_err(|e| t!("database.error.credentials", error = e).into_owned())?;
                 self.db.secret.clear();
             }
             let mut settings = workspace.settings.clone();
@@ -641,15 +661,15 @@ impl App {
                 sources.push(draft);
             }
             workspace::write_json(&workspace.root().join(".neruvik/config.json"), &settings)
-                .map_err(|e| format!("Zapis konfiguracji: {e}"))?;
+                .map_err(|e| t!("database.error.settings", error = e).into_owned())?;
             workspace.settings = settings;
             Ok(())
         })();
         self.db.message = result.err().unwrap_or_else(|| {
             if remove {
-                "Usunięto źródło.".into()
+                t!("database.message.removed").into_owned()
             } else {
-                "Zapisano źródło.".into()
+                t!("database.message.saved").into_owned()
             }
         });
     }
@@ -686,7 +706,9 @@ impl App {
                     self.open_tab(relative);
                 }
             }
-            Err(error) => self.db.message = format!("Plik SQL: {error}"),
+            Err(error) => {
+                self.db.message = t!("database.error.sql_file", error = error).into_owned();
+            }
         }
     }
 }
@@ -707,7 +729,7 @@ impl Panel {
         ui.horizontal(|ui| {
             if ui
                 .link(RichText::new(&source.name).strong().color(pal().ink))
-                .on_hover_text("Pokaż tabele")
+                .on_hover_text(t!("database.source.tables.tooltip"))
                 .clicked()
             {
                 action = Some(Action::Tables(source.clone()));
@@ -717,7 +739,10 @@ impl Panel {
                 None => source.kind.title().to_owned(),
             };
             ui.label(RichText::new(kind).size(11.5).color(pal().muted));
-            if ui.add(crate::theme::compact("Edytuj")).clicked() {
+            if ui
+                .add(crate::theme::compact(t!("database.source.edit")))
+                .clicked()
+            {
                 action = Some(Action::Edit(source.clone()));
             }
         });
@@ -743,10 +768,10 @@ impl Panel {
             .num_columns(2)
             .spacing([8.0, 6.0])
             .show(ui, |ui| {
-                ui.label("Nazwa");
+                ui.label(t!("database.form.name"));
                 ui.add(crate::theme::input(&mut draft.name));
                 ui.end_row();
-                ui.label("Rodzaj");
+                ui.label(t!("database.form.kind"));
                 egui::ComboBox::from_id_salt("db-kind")
                     .selected_text(draft.kind.title())
                     .show_ui(ui, |ui| {
@@ -756,26 +781,26 @@ impl Panel {
                     });
                 ui.end_row();
                 if draft.kind == Kind::Sqlite {
-                    ui.label("Plik");
+                    ui.label(t!("database.form.file"));
                     ui.add(crate::theme::input(&mut draft.path).hint_text("data/app.db"));
                     ui.end_row();
                     return;
                 }
                 for (label, value, hint) in [
-                    ("Host", &mut draft.host, "localhost"),
-                    ("Port", &mut draft.port, ""),
-                    ("Login", &mut draft.user, ""),
-                    ("Baza", &mut draft.database, ""),
+                    ("Host".into(), &mut draft.host, "localhost"),
+                    ("Port".into(), &mut draft.port, ""),
+                    (t!("database.form.user"), &mut draft.user, ""),
+                    (t!("database.form.database"), &mut draft.database, ""),
                 ] {
                     ui.label(label);
                     ui.add(crate::theme::input(value).hint_text(hint));
                     ui.end_row();
                 }
-                ui.label("Hasło");
+                ui.label(t!("database.form.password"));
                 ui.add(
                     crate::theme::input(&mut self.secret)
                         .password(true)
-                        .hint_text("puste: bez zmian"),
+                        .hint_text(t!("database.form.password.hint")),
                 );
                 ui.end_row();
             });
