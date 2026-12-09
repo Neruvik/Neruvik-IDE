@@ -54,22 +54,22 @@ impl App {
     }
 
     fn project_menu(&mut self, ui: &mut Ui, ctx: &Context) {
-        let title = self
-            .workspace
-            .as_ref()
-            .map_or_else(|| "Projekt".into(), |w| name(w.root()));
+        let title = self.workspace.as_ref().map_or_else(
+            || t!("titlebar.project.default").into_owned(),
+            |w| name(w.root()),
+        );
         ui.menu_button(title, |ui| {
-            if ui.button("Otwórz katalog…").clicked() {
+            if ui.button(t!("titlebar.project.open_folder")).clicked() {
                 ui.close_menu();
                 self.pick_project(ctx);
             }
-            if ui.button("Zamknij projekt").clicked() {
+            if ui.button(t!("titlebar.project.close")).clicked() {
                 ui.close_menu();
                 self.close_project();
             }
             if !self.recent.is_empty() {
                 ui.separator();
-                caption(ui, "OSTATNIE PROJEKTY");
+                caption(ui, &t!("titlebar.project.recent"));
             }
             for path in self.recent.clone() {
                 if ui.button(welcome::display_path(&path)).clicked() {
@@ -78,7 +78,7 @@ impl App {
                 }
             }
             ui.separator();
-            ui.hyperlink_to("Społeczność na Discordzie", welcome::COMMUNITY_URL);
+            ui.hyperlink_to(t!("titlebar.project.community"), welcome::COMMUNITY_URL);
         });
     }
 
@@ -90,19 +90,19 @@ impl App {
             action = Some(TopAction::ToggleAgent);
         }
         let workspace = self.workspace.as_ref()?;
-        if chrome::shelf_button(ui, "Półki (⌘/Ctrl+Shift+S)").clicked() {
+        if chrome::shelf_button(ui, &t!("titlebar.shelves.tooltip")).clicked() {
             action = Some(TopAction::Shelves);
         }
-        if chrome::settings_button(ui, "Edytuj konfiguracje uruchamiania").clicked() {
+        if chrome::settings_button(ui, &t!("titlebar.run.edit_tooltip")).clicked() {
             action = Some(TopAction::EditRuns);
         }
         if self.execution.active.is_some() {
-            if chrome::stop_button(ui, "Zatrzymaj").clicked() {
+            if chrome::stop_button(ui, &t!("common.stop")).clicked() {
                 action = Some(TopAction::Stop);
             }
         } else if chrome::run_button(
             ui,
-            "Uruchom konfigurację (Shift+F10)",
+            &t!("titlebar.run.tooltip"),
             workspace.runs.get(self.task).is_some(),
         )
         .clicked()
@@ -177,7 +177,7 @@ fn drag_area(ui: &mut Ui, ctx: &Context, width: f32) {
 fn search_box(ui: &mut Ui, atlas: Option<&egui::TextureHandle>, width: f32) -> bool {
     let (rect, response) = ui.allocate_exact_size(egui::vec2(width, 33.0), egui::Sense::click());
     response.widget_info(|| {
-        egui::WidgetInfo::labeled(egui::WidgetType::Button, true, "Szukaj wszędzie")
+        egui::WidgetInfo::labeled(egui::WidgetType::Button, true, t!("titlebar.search"))
     });
     let hovered = response.hovered();
     let border = if response.has_focus() {
@@ -206,7 +206,7 @@ fn search_box(ui: &mut Ui, atlas: Option<&egui::TextureHandle>, width: f32) -> b
         ui.painter().text(
             egui::pos2(rect.left() + 36.0, rect.center().y),
             egui::Align2::LEFT_CENTER,
-            "Szukaj wszędzie",
+            t!("titlebar.search"),
             FontId::proportional(13.0),
             pal().muted,
         );
@@ -222,15 +222,16 @@ fn search_box(ui: &mut Ui, atlas: Option<&egui::TextureHandle>, width: f32) -> b
             pal().muted,
         );
     }
-    response.on_hover_text("Szukaj wszędzie").clicked()
+    response.on_hover_text(t!("titlebar.search")).clicked()
 }
 
 fn run_picker(ui: &mut Ui, workspace: &Workspace, task: usize) -> Option<TopAction> {
     let mut action = None;
+    let none = t!("titlebar.run.none");
     let selected = workspace
         .runs
         .get(task)
-        .map_or("Brak konfiguracji", |config| config.name.as_str());
+        .map_or(&*none, |config| config.name.as_str());
     chrome::picker(ui, "run-configuration", 160.0, selected, None, |ui| {
         for (index, config) in workspace.runs.iter().enumerate() {
             if ui.selectable_label(task == index, &config.name).clicked() {
@@ -240,20 +241,21 @@ fn run_picker(ui: &mut Ui, workspace: &Workspace, task: usize) -> Option<TopActi
         if !workspace.runs.is_empty() {
             ui.separator();
             if ui
-                .selectable_label(false, "Uruchom i napraw (agent)")
-                .on_hover_text(
-                    "Przy błędzie agent poprawia kod i Neruvik uruchamia ponownie, do 3 prób",
-                )
+                .selectable_label(false, t!("titlebar.run.fix"))
+                .on_hover_text(t!("titlebar.run.fix_tooltip"))
                 .clicked()
             {
                 action = Some(TopAction::RunAndFix);
             }
         }
-        if ui.selectable_label(false, "Edytuj konfiguracje…").clicked() {
+        if ui
+            .selectable_label(false, t!("titlebar.run.edit"))
+            .clicked()
+        {
             action = Some(TopAction::EditRuns);
         }
     })
-    .on_hover_text("Konfiguracja uruchomienia");
+    .on_hover_text(t!("titlebar.run.config_tooltip"));
     action
 }
 
@@ -280,6 +282,6 @@ fn environment_picker(ui: &mut Ui, workspace: &Workspace, current: &str) -> Opti
             }
         },
     )
-    .on_hover_text("Środowisko projektu (zmienne dla zadań i terminala)");
+    .on_hover_text(t!("titlebar.environment.tooltip"));
     action
 }

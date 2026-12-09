@@ -51,7 +51,8 @@ impl App {
     pub(super) fn dialogs(&mut self, ctx: &Context) {
         if self.palette.open {
             let mut visible = true;
-            egui::Window::new("Szukaj wszędzie")
+            egui::Window::new(t!("titlebar.search"))
+                .id(egui::Id::new("search_everywhere"))
                 .open(&mut visible)
                 .anchor(egui::Align2::CENTER_TOP, [0.0, 98.0])
                 .default_width(550.0)
@@ -73,15 +74,18 @@ impl App {
         }
         if self.scratch.open {
             let mut visible = true;
-            egui::Window::new("Nowy scratch")
+            egui::Window::new(t!("shell.scratch.title"))
+                .id(egui::Id::new("new_scratch"))
                 .open(&mut visible)
                 .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
                 .collapsible(false)
                 .show(ctx, |ui| {
-                    ui.label("Nazwa z rozszerzeniem języka");
+                    ui.label(t!("shell.scratch.name"));
                     let input = ui.add(crate::theme::input(&mut self.scratch.text));
                     if ui
-                        .add(crate::theme::primary(egui::Button::new("Utwórz")))
+                        .add(crate::theme::primary(egui::Button::new(t!(
+                            "shell.scratch.create"
+                        ))))
                         .clicked()
                         || (input.lost_focus() && ui.input(|input| input.key_pressed(Key::Enter)))
                     {
@@ -92,7 +96,8 @@ impl App {
                                     self.scratch.open = false;
                                 }
                                 Err(error) => {
-                                    self.status = format!("Scratch: {error}");
+                                    self.status =
+                                        t!("shell.scratch.error", error = error).into_owned();
                                 }
                             }
                         }
@@ -111,33 +116,31 @@ impl App {
         let unsaved = self.tabs.iter().any(crate::Document::dirty);
         let running = self.tasks.running();
         let title = if running > 0 {
-            "Zadania w tle pracują"
+            t!("shell.closing.tasks_title")
         } else {
-            "Niezapisane zmiany"
+            t!("shell.closing.unsaved_title")
         };
         egui::Window::new(title)
+            .id(egui::Id::new("closing_confirm"))
             .collapsible(false)
             .resizable(false)
             .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
             .show(ctx, |ui| {
                 if unsaved {
-                    ui.label("Otwarte pliki zawierają niezapisane zmiany.");
+                    ui.label(t!("shell.closing.unsaved"));
                 }
                 if running > 0 {
-                    ui.label(format!(
-                        "Agenci w tle wciąż pracują ({running}). Zamknięcie Neruvika przerwie ich pracę; \
-                         to, co zdążyli zrobić, zostanie w .neruvik/worktrees i wróci po ponownym otwarciu projektu."
-                    ));
+                    ui.label(t!("shell.closing.running", running = running));
                 }
                 ui.add_space(6.0);
                 ui.horizontal(|ui| {
-                    if ui.button("Wróć do Neruvika").clicked() {
+                    if ui.button(t!("shell.closing.back")).clicked() {
                         self.closing = Closing::No;
                     }
                     let label = match (unsaved, running > 0) {
-                        (true, true) => "Zamknij bez zapisu i przerwij zadania",
-                        (false, true) => "Zamknij i przerwij zadania",
-                        _ => "Zamknij bez zapisu",
+                        (true, true) => t!("shell.closing.discard_and_stop"),
+                        (false, true) => t!("shell.closing.stop"),
+                        _ => t!("shell.closing.discard"),
                     };
                     if ui.button(RichText::new(label).color(pal().error)).clicked() {
                         self.closing = Closing::Allowed;

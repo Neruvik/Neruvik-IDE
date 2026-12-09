@@ -40,13 +40,7 @@ impl App {
                 output_column(&mut columns[2], session);
             });
         } else if !self.debugger.building && self.debugger.error.is_none() {
-            ui.label(
-                RichText::new(
-                    "Kliknij margines obok numeru wiersza, żeby postawić pułapkę, potem F5. \
-Python: debugpy; Rust/C/C++: lldb-dap albo gdb.",
-                )
-                .color(pal().muted),
-            );
+            ui.label(RichText::new(t!("debug_panel.hint")).color(pal().muted));
         }
         let session = self.debugger.session.as_mut();
         match (click, session) {
@@ -69,9 +63,9 @@ Python: debugpy; Rust/C/C++: lldb-dap albo gdb.",
         let live = self.debugger.active();
         ui.horizontal(|ui| {
             let start = if stopped {
-                "▶ Dalej (F5)"
+                t!("debug_panel.continue")
             } else {
-                "▶ Debuguj (F5)"
+                t!("debug_panel.debug")
             };
             if ui
                 .add_enabled(!live || stopped, egui::Button::new(start))
@@ -80,9 +74,9 @@ Python: debugpy; Rust/C/C++: lldb-dap albo gdb.",
                 click = Some(Click::Start);
             }
             for (command, label, key) in [
-                ("next", "Przeskocz", "F10"),
-                ("stepIn", "Wejdź", "F11"),
-                ("stepOut", "Wyjdź", "Shift+F11"),
+                ("next", t!("debug_panel.step_over"), "F10"),
+                ("stepIn", t!("debug_panel.step_into"), "F11"),
+                ("stepOut", t!("debug_panel.step_out"), "Shift+F11"),
             ] {
                 if ui
                     .add_enabled(stopped, egui::Button::new(label))
@@ -95,7 +89,7 @@ Python: debugpy; Rust/C/C++: lldb-dap albo gdb.",
             if ui
                 .add_enabled(
                     matches!(state, Some(State::Running)),
-                    egui::Button::new("Pauza"),
+                    egui::Button::new(t!("debug_panel.pause")),
                 )
                 .clicked()
             {
@@ -104,7 +98,7 @@ Python: debugpy; Rust/C/C++: lldb-dap albo gdb.",
             if ui
                 .add_enabled(
                     live && !self.debugger.building,
-                    egui::Button::new("■ Zatrzymaj"),
+                    egui::Button::new(t!("debug_panel.stop")),
                 )
                 .on_hover_text("Shift+F5")
                 .clicked()
@@ -112,10 +106,12 @@ Python: debugpy; Rust/C/C++: lldb-dap albo gdb.",
                 click = Some(Click::Stop);
             }
             let status = match (self.debugger.building, state) {
-                (true, _) => "Buduje program…".to_owned(),
-                (_, Some(State::Starting)) => "Uruchamia adapter…".to_owned(),
-                (_, Some(State::Running)) => "Program działa".to_owned(),
-                (_, Some(State::Stopped { reason, .. })) => format!("Zatrzymany ({reason})"),
+                (true, _) => t!("debug_panel.status.building").into_owned(),
+                (_, Some(State::Starting)) => t!("debug_panel.status.starting").into_owned(),
+                (_, Some(State::Running)) => t!("debug_panel.status.running").into_owned(),
+                (_, Some(State::Stopped { reason, .. })) => {
+                    t!("debug_panel.status.stopped", reason = reason).into_owned()
+                }
                 (_, Some(State::Ended(why))) => why.clone(),
                 (_, None) => String::new(),
             };
@@ -132,7 +128,7 @@ Python: debugpy; Rust/C/C++: lldb-dap albo gdb.",
 fn stack_column(ui: &mut Ui, session: &Session) -> Option<Click> {
     let mut click = None;
     ui.label(
-        RichText::new("STOS WYWOŁAŃ")
+        RichText::new(t!("debug_panel.call_stack"))
             .size(11.0)
             .strong()
             .color(pal().muted),
@@ -163,7 +159,7 @@ fn stack_column(ui: &mut Ui, session: &Session) -> Option<Click> {
 fn variables_column(ui: &mut Ui, session: &Session) -> Option<Click> {
     let mut click = None;
     ui.label(
-        RichText::new("ZMIENNE")
+        RichText::new(t!("debug_panel.variables"))
             .size(11.0)
             .strong()
             .color(pal().muted),
@@ -209,7 +205,7 @@ fn variables_column(ui: &mut Ui, session: &Session) -> Option<Click> {
 
 fn output_column(ui: &mut Ui, session: &Session) {
     ui.label(
-        RichText::new(format!("WYJŚCIE · {}", session.program))
+        RichText::new(t!("debug_panel.output", program = session.program))
             .size(11.0)
             .strong()
             .color(pal().muted),

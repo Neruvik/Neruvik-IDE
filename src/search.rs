@@ -286,19 +286,19 @@ impl Panel {
         }
         if self.query.trim().is_empty() {
             return if self.kind == Kind::Files {
-                "Wpisz część nazwy lub ścieżki".into()
+                t!("search.status.type_name").into_owned()
             } else {
-                "Wpisz fragment kodu".into()
+                t!("search.status.type_code").into_owned()
             };
         }
         if indexing {
-            return "Indeksowanie plików…".into();
+            return t!("search.status.indexing").into_owned();
         }
         if self.running.is_some() {
-            return format!("Wyszukiwanie… {}", self.count());
+            return t!("search.status.searching", count = self.count()).into_owned();
         }
         match self.finished {
-            _ if self.count() == 0 => "Brak wyników".into(),
+            _ if self.count() == 0 => t!("search.status.no_results").into_owned(),
             Some((truncated, elapsed)) => format!(
                 "{}{} · {} ms",
                 self.count(),
@@ -380,7 +380,7 @@ impl App {
                     ctx.clone(),
                 ));
             }
-            Err(_) => panel.error = Some("Nieprawidłowe wyrażenie regularne".into()),
+            Err(_) => panel.error = Some(t!("search.error.invalid_regex").into_owned()),
         }
     }
 
@@ -434,7 +434,7 @@ impl App {
             return;
         }
         let Ok(regex) = pattern(&panel.query, panel.options) else {
-            self.search.error = Some("Nieprawidłowe wyrażenie regularne".into());
+            self.search.error = Some(t!("search.error.invalid_regex").into_owned());
             return;
         };
         let masks = masks(&panel.masks);
@@ -487,12 +487,20 @@ impl App {
             }
         }
         self.status = if failed.is_empty() {
-            format!("Zamieniono {total} wystąpień w {files} plikach")
-        } else {
-            format!(
-                "Zamieniono {total} wystąpień w {files} plikach; błędy: {}",
-                failed.join(", ")
+            t!(
+                "search.replaced",
+                occurrences = crate::i18n::plural("search.occurrences", total),
+                files = crate::i18n::plural("search.in_files", files)
             )
+            .into_owned()
+        } else {
+            t!(
+                "search.replaced_errors",
+                occurrences = crate::i18n::plural("search.occurrences", total),
+                files = crate::i18n::plural("search.in_files", files),
+                errors = failed.join(", ")
+            )
+            .into_owned()
         };
         self.git.wanted = true;
         self.make = None;
@@ -507,7 +515,8 @@ impl App {
         self.poll_search();
         let mut visible = true;
         let mut chosen = None;
-        egui::Window::new("Wyszukiwanie w projekcie")
+        egui::Window::new(t!("search.window.title"))
+            .id(egui::Id::new("project_search"))
             .open(&mut visible)
             .anchor(egui::Align2::CENTER_TOP, [0.0, 98.0])
             .default_width(720.0)
@@ -567,7 +576,7 @@ impl App {
             );
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 ui.label(
-                    RichText::new("Enter otwiera wynik")
+                    RichText::new(t!("search.footer.enter_opens"))
                         .size(11.0)
                         .color(pal().muted),
                 );
@@ -582,7 +591,10 @@ impl Panel {
     fn kind_row(&mut self, ui: &mut Ui) -> bool {
         let mut changed = false;
         ui.horizontal(|ui| {
-            for (kind, label) in [(Kind::Code, "Kod"), (Kind::Files, "Pliki")] {
+            for (kind, label) in [
+                (Kind::Code, t!("search.kind.code")),
+                (Kind::Files, t!("search.kind.files")),
+            ] {
                 if ui
                     .add(crate::theme::toggle(
                         RichText::new(label),
@@ -619,9 +631,9 @@ impl Panel {
             atlas,
             egui::TextEdit::singleline(&mut self.query)
                 .hint_text(if files {
-                    "Nazwa pliku lub ścieżka"
+                    t!("search.query.files_hint")
                 } else {
-                    "Szukany fragment kodu"
+                    t!("search.query.code_hint")
                 })
                 .font(if files {
                     FontId::proportional(14.0)
@@ -641,9 +653,10 @@ impl Panel {
         let regex = self.options.regex;
         let count = self.hits.len().min(LIMIT);
         let enabled = count > 0 && self.running.is_none();
-        let label = match self.finished {
-            Some((true, _)) => format!("Zamień wszystko ({count}+)"),
-            _ => format!("Zamień wszystko ({count})"),
+        let label = if matches!(self.finished, Some((true, _))) {
+            t!("search.replace.all_truncated", count = count)
+        } else {
+            t!("search.replace.all", count = count)
         };
         let Some(replacement) = &mut self.replace else {
             return false;
@@ -654,18 +667,16 @@ impl Panel {
             let field = ui.add(
                 crate::theme::input(replacement)
                     .hint_text(if regex {
-                        "Zamień na ($1 wstawia grupę)"
+                        t!("search.replace.hint_regex")
                     } else {
-                        "Zamień na"
+                        t!("search.replace.hint")
                     })
                     .desired_width(ui.available_width() - 192.0)
                     .font(FontId::monospace(13.0)),
             );
             let button = ui
                 .add_enabled(enabled, egui::Button::new(label))
-                .on_hover_text(
-                    "Zmienia pliki na dysku; karty z niezapisanymi zmianami zmieniają się tylko w edytorze",
-                );
+                .on_hover_text(t!("search.replace.tooltip"));
             let entered = field.lost_focus() && ui.input(|input| input.key_pressed(Key::Enter));
             replace_now = button.clicked() || (entered && enabled);
         });
@@ -680,21 +691,29 @@ impl Panel {
             egui::ComboBox::from_id_salt("search-scope")
                 .width(130.0)
                 .selected_text(match self.scope {
-                    Scope::Project => "Cały projekt",
-                    Scope::OpenTabs => "Otwarte karty",
+                    Scope::Project => t!("search.scope.project"),
+                    Scope::OpenTabs => t!("search.scope.open_tabs"),
                 })
                 .show_ui(ui, |ui| {
-                    ui.selectable_value(&mut self.scope, Scope::Project, "Cały projekt");
-                    ui.selectable_value(&mut self.scope, Scope::OpenTabs, "Otwarte karty");
+                    ui.selectable_value(
+                        &mut self.scope,
+                        Scope::Project,
+                        t!("search.scope.project"),
+                    );
+                    ui.selectable_value(
+                        &mut self.scope,
+                        Scope::OpenTabs,
+                        t!("search.scope.open_tabs"),
+                    );
                 });
             changed |= scope != self.scope;
             changed |= ui
                 .add(
                     crate::theme::input(&mut self.masks)
-                        .hint_text("np. *.php")
+                        .hint_text(t!("search.masks.hint"))
                         .desired_width(150.0),
                 )
-                .on_hover_text("Maski plików po przecinku, np. *.php,*.rs")
+                .on_hover_text(t!("search.masks.tooltip"))
                 .changed();
             if self.kind == Kind::Code {
                 changed |= self.match_options(ui);
@@ -710,10 +729,14 @@ impl Panel {
             (
                 &mut options.case_sensitive,
                 "Aa",
-                "Uwzględnij wielkość liter",
+                t!("search.option.case.tooltip"),
             ),
-            (&mut options.whole_word, "W", "Całe słowo"),
-            (&mut options.regex, ".*", "Wyrażenie regularne"),
+            (
+                &mut options.whole_word,
+                "W",
+                t!("search.option.word.tooltip"),
+            ),
+            (&mut options.regex, ".*", t!("search.option.regex.tooltip")),
         ] {
             if ui
                 .add(crate::theme::toggle(
@@ -734,7 +757,7 @@ impl Panel {
                 self.replace.is_some(),
                 8,
             ))
-            .on_hover_text("Zamień w plikach")
+            .on_hover_text(t!("search.replace.toggle.tooltip"))
             .clicked()
         {
             self.replace = match self.replace {
@@ -1101,7 +1124,7 @@ mod tests {
         assert_eq!(fs::read_to_string(root.join("b.php"))?, "old\n");
         assert_eq!(editor.tabs[tab].text, "new new\n");
         assert_eq!(fs::read_to_string(root.join("c.txt"))?, "old\n");
-        assert_eq!(editor.status, "Zamieniono 4 wystąpień w 2 plikach");
+        assert_eq!(editor.status, "Replaced 4 occurrences in 2 files");
         Ok(())
     }
 

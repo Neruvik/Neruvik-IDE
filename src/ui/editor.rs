@@ -73,9 +73,12 @@ impl App {
             ui.add_space(14.0);
             let project = self.workspace.is_some();
             let (hint, action) = if project {
-                ("Otwórz plik z projektu", "Szukaj pliku")
+                (t!("editor.empty.open_file"), t!("editor.empty.find_file"))
             } else {
-                ("Otwórz katalog, aby zacząć", "Otwórz projekt")
+                (
+                    t!("editor.empty.open_folder"),
+                    t!("editor.empty.open_project"),
+                )
             };
             ui.label(RichText::new(hint).size(15.0).color(pal().muted));
             ui.add_space(12.0);
@@ -142,9 +145,9 @@ impl App {
                 ui.horizontal(|ui| {
                     ui.label(format!("Elasticsearch · {}", self.environment));
                     if ui
-                        .add(crate::theme::primary(egui::Button::new(
-                            "Wykonaj ⌘/Ctrl+Enter",
-                        )))
+                        .add(crate::theme::primary(egui::Button::new(t!(
+                            "editor.run.execute"
+                        ))))
                         .clicked()
                     {
                         self.execute_elastic_tab(ctx);
@@ -154,13 +157,13 @@ impl App {
             "sql" => self.sql_bar(ui, ctx),
             "http" => {
                 ui.horizontal(|ui| {
-                    ui.label(format!("HTTP · zmienne środowiska {}", self.environment));
+                    ui.label(t!("editor.http.environment", name = self.environment));
                     if ui
                         .add_enabled(
                             self.http.job.is_none(),
-                            crate::theme::primary(egui::Button::new("Wyślij ⌘/Ctrl+Enter")),
+                            crate::theme::primary(egui::Button::new(t!("editor.http.send"))),
                         )
-                        .on_hover_text("Wysyła żądanie, w którym stoi kursor")
+                        .on_hover_text(t!("editor.http.send.tooltip"))
                         .clicked()
                     {
                         self.execute_http_tab(ctx);
@@ -442,7 +445,7 @@ impl App {
                                 ui,
                                 None,
                                 None,
-                                tool.title(),
+                                &tool.title(),
                                 self.tool == Some(tool),
                                 None,
                             );
@@ -450,21 +453,22 @@ impl App {
                                 tool_select = Some(tool);
                             }
                             if tab.middle_clicked()
-                                || chrome::icon_button(ui, atlas, 11, "Zamknij kartę", false)
-                                    .clicked()
+                                || chrome::icon_button(
+                                    ui,
+                                    atlas,
+                                    11,
+                                    &t!("editor.tab.close"),
+                                    false,
+                                )
+                                .clicked()
                             {
                                 tool_close = Some(tool);
                             }
                         }
                         ui.add_space(5.0);
-                        search = chrome::icon_button(
-                            ui,
-                            atlas,
-                            9,
-                            "Otwórz plik (szukaj po nazwie)",
-                            false,
-                        )
-                        .clicked();
+                        search =
+                            chrome::icon_button(ui, atlas, 9, &t!("editor.tab.find_file"), false)
+                                .clicked();
                     });
                 });
         });
@@ -489,10 +493,11 @@ impl App {
             .collect::<Vec<_>>()
             .join("   ›   ");
         let crumbs = if tab.external() {
-            format!(
-                "Poza projektem   ›   {}",
-                crate::welcome::display_path(&tab.relative)
+            t!(
+                "editor.crumbs.external",
+                path = crate::welcome::display_path(&tab.relative)
             )
+            .into_owned()
         } else {
             self.workspace.as_ref().map_or_else(
                 || path.clone(),
@@ -534,7 +539,7 @@ impl App {
         Frame::new().inner_margin(8.0).show(ui, |ui| {
             ui.horizontal(|ui| {
                 let input = ui.add(crate::theme::input(&mut self.find.text));
-                if ui.button("Następne").clicked()
+                if ui.button(t!("editor.find.next")).clicked()
                     || (input.lost_focus() && ui.input(|input| input.key_pressed(Key::Enter)))
                 {
                     self.find_next();
@@ -552,7 +557,7 @@ impl App {
         }
         if self.completion.items.is_empty() {
             let mut visible = true;
-            egui::Window::new("Dokumentacja")
+            egui::Window::new(t!("editor.docs.title"))
                 .open(&mut visible)
                 .id(egui::Id::new("language-popup"))
                 .fixed_pos(caret + egui::vec2(0.0, 4.0))
@@ -576,7 +581,7 @@ impl App {
 
         let mut choose = None;
         let scroll_to_selection = std::mem::take(&mut self.completion.scroll_to_selection);
-        egui::Window::new("Podpowiedzi")
+        egui::Window::new(t!("editor.completion.title"))
             .id(egui::Id::new("completion-popup"))
             .fixed_pos(caret + egui::vec2(0.0, 4.0))
             .constrain(true)
@@ -1067,12 +1072,12 @@ impl CodeView<'_> {
 /// The editor's context menu: language server operations and the inline agent.
 fn editor_menu(ui: &mut Ui, edit: &mut Edit) {
     for (operation, title) in [
-        (Operation::References, "Pokaż użycia"),
-        (Operation::Definition, "Przejdź do definicji"),
-        (Operation::Hover, "Typ i dokumentacja"),
-        (Operation::CallHierarchy, "Ślad wykonania"),
-        (Operation::CodeActions, "💡 Szybkie poprawki (Ctrl+.)"),
-        (Operation::Format, "Formatuj dokument (Shift+Alt+F)"),
+        (Operation::References, t!("editor.menu.usages")),
+        (Operation::Definition, t!("editor.menu.definition")),
+        (Operation::Hover, t!("editor.menu.hover")),
+        (Operation::CallHierarchy, t!("editor.menu.call_hierarchy")),
+        (Operation::CodeActions, t!("editor.menu.quick_fixes")),
+        (Operation::Format, t!("editor.menu.format")),
     ] {
         if ui.button(title).clicked() {
             edit.request = Some(operation);
@@ -1080,7 +1085,7 @@ fn editor_menu(ui: &mut Ui, edit: &mut Edit) {
         }
     }
     ui.separator();
-    if ui.button("✦ Agent: zmień fragment (Ctrl+I)").clicked() {
+    if ui.button(t!("editor.menu.inline_agent")).clicked() {
         edit.inline = true;
         ui.close_menu();
     }
@@ -1214,15 +1219,16 @@ fn file_tab(
             ui.id().with(("close", index)),
             egui::Sense::click(),
         )
-        .on_hover_text("Zamknij kartę");
+        .on_hover_text(t!("editor.tab.close"));
     if active || open.hovered() || dismiss.hovered() {
         ui.painter().rect_filled(rect, 0.0, pal().card);
     }
     open.widget_info(|| {
         egui::WidgetInfo::selected(egui::WidgetType::SelectableLabel, true, active, &label)
     });
-    dismiss
-        .widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, "Zamknij kartę"));
+    dismiss.widget_info(|| {
+        egui::WidgetInfo::labeled(egui::WidgetType::Button, true, t!("editor.tab.close"))
+    });
     if dismiss.hovered() {
         ui.painter().rect_filled(close_rect, 5.0, pal().hover);
     }
@@ -1278,47 +1284,64 @@ fn toolbar_buttons(
     crumbs: &str,
 ) -> Option<ToolbarAction> {
     let mut action = None;
-    if toolbar_text(ui, "Do agenta", "Dołącz zaznaczenie do rozmowy z agentem") {
+    if toolbar_text(
+        ui,
+        &t!("editor.toolbar.to_agent"),
+        &t!("editor.toolbar.to_agent.tooltip"),
+    ) {
         action = Some(ToolbarAction::Attach);
     }
     if toolbar_text(
         ui,
-        "Wyjaśnij",
-        "Agent wyjaśnia zaznaczenie (albo cały plik)",
+        &t!("editor.toolbar.explain"),
+        &t!("editor.toolbar.explain.tooltip"),
     ) {
         action = Some(ToolbarAction::Explain);
     }
     if toolbar_text(
         ui,
-        "Ślad",
-        "Drzewo wywołań funkcji pod kursorem (Ctrl+Alt+H)",
+        &t!("editor.toolbar.calls"),
+        &t!("editor.toolbar.calls.tooltip"),
     ) {
         action = Some(ToolbarAction::Request(Operation::CallHierarchy));
     }
-    if changed && chrome::icon_button(ui, atlas, 2, "Porównaj z HEAD", false).clicked() {
+    if changed && chrome::icon_button(ui, atlas, 2, &t!("editor.toolbar.compare"), false).clicked()
+    {
         action = Some(ToolbarAction::Compare);
     }
-    if chrome::tab(ui, atlas, Some(5), "Użycia", false, None).clicked() {
+    if chrome::tab(
+        ui,
+        atlas,
+        Some(5),
+        &t!("editor.toolbar.usages"),
+        false,
+        None,
+    )
+    .clicked()
+    {
         action = Some(ToolbarAction::Request(Operation::References));
     }
-    ui.menu_button("Kod", |ui| {
+    ui.menu_button(t!("editor.toolbar.code"), |ui| {
         for (operation, title) in [
-            (Operation::Complete, "Podpowiedzi"),
-            (Operation::References, "Pokaż użycia"),
-            (Operation::Definition, "Przejdź do definicji"),
-            (Operation::Hover, "Typ i dokumentacja"),
-            (Operation::CallHierarchy, "Ślad wykonania (Ctrl+Alt+H)"),
+            (Operation::Complete, t!("editor.menu.completions")),
+            (Operation::References, t!("editor.menu.usages")),
+            (Operation::Definition, t!("editor.menu.definition")),
+            (Operation::Hover, t!("editor.menu.hover")),
+            (
+                Operation::CallHierarchy,
+                t!("editor.menu.call_hierarchy_keys"),
+            ),
         ] {
             if ui.button(title).clicked() {
                 action = Some(ToolbarAction::Request(operation));
                 ui.close_menu();
             }
         }
-        if ui.button("Zapisz plik").clicked() {
+        if ui.button(t!("editor.menu.save_file")).clicked() {
             action = Some(ToolbarAction::Save);
             ui.close_menu();
         }
-        if ui.button("Wczytaj plik ponownie").clicked() {
+        if ui.button(t!("editor.menu.reload_file")).clicked() {
             action = Some(ToolbarAction::Revert);
             ui.close_menu();
         }

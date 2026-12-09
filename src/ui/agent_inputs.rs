@@ -10,8 +10,10 @@ impl App {
     pub(crate) fn paste_image(&mut self) {
         match Image::from_clipboard() {
             Ok(Some(image)) => self.attach_image(image),
-            Ok(None) => self.status = "W schowku nie ma obrazu.".into(),
-            Err(error) => self.status = format!("Schowek: {error}"),
+            Ok(None) => self.status = t!("agent_inputs.no_image").into_owned(),
+            Err(error) => {
+                self.status = t!("agent_inputs.clipboard_error", error = error).into_owned();
+            }
         }
     }
 
@@ -21,14 +23,19 @@ impl App {
         match Image::from_clipboard() {
             Ok(Some(image)) => self.attach_image(image),
             Ok(None) => {}
-            Err(error) => self.status = format!("Schowek: {error}"),
+            Err(error) => {
+                self.status = t!("agent_inputs.clipboard_error", error = error).into_owned();
+            }
         }
     }
 
     /// Picture files chosen in a dialog.
     pub(crate) fn pick_images(&mut self) {
         let Some(paths) = rfd::FileDialog::new()
-            .add_filter("Obrazy", &["png", "jpg", "jpeg", "gif", "webp"])
+            .add_filter(
+                t!("agent_inputs.images_filter"),
+                &["png", "jpg", "jpeg", "gif", "webp"],
+            )
             .pick_files()
         else {
             return;
@@ -60,7 +67,11 @@ impl App {
         let mut remove = None;
         ui.horizontal_wrapped(|ui| {
             for (index, image) in self.agent_images.iter().enumerate() {
-                if chip(ui, &format!("🖼 {}", image.name), "Usuń obraz") {
+                if chip(
+                    ui,
+                    &format!("🖼 {}", image.name),
+                    &t!("agent_inputs.remove_image"),
+                ) {
                     remove = Some(index);
                 }
             }
@@ -80,13 +91,13 @@ impl App {
         let mut resume = false;
         ui.horizontal(|ui| {
             let title = if self.queue_paused {
-                "W kolejce (wstrzymana):"
+                t!("agent_inputs.queue_paused")
             } else {
-                "W kolejce:"
+                t!("agent_inputs.queue")
             };
             ui.label(RichText::new(title).size(11.5).color(pal().muted));
             if self.queue_paused {
-                resume = ui.small_button("Wznów").clicked();
+                resume = ui.small_button(t!("agent_inputs.resume")).clicked();
             }
         });
         for (index, item) in self.agent_queue.iter().enumerate() {
@@ -101,7 +112,11 @@ impl App {
             if !item.images.is_empty() {
                 text.push_str(&format!(" · 🖼 {}", item.images.len()));
             }
-            if chip(ui, &format!("{}. {text}", index + 1), "Usuń z kolejki") {
+            if chip(
+                ui,
+                &format!("{}. {text}", index + 1),
+                &t!("agent_inputs.remove_queued"),
+            ) {
                 remove = Some(index);
             }
         }

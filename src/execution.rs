@@ -1,4 +1,4 @@
-use super::{Job, JobEvent, PathBuf, TryRecvError};
+use super::{Job, JobEvent, JobResult, PathBuf, TryRecvError};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Stream {
@@ -9,7 +9,7 @@ pub enum Stream {
 #[derive(Default)]
 pub struct Execution {
     pub active: Option<(Stream, Job)>,
-    pub finished: Option<(Stream, String)>,
+    pub finished: Option<(Stream, JobResult)>,
     terminal: String,
     output: String,
 }
@@ -46,7 +46,8 @@ impl Execution {
 
     pub fn stop(&mut self) {
         if let Some((stream, _job)) = self.active.take() {
-            self.log_mut(stream).push_str("\nPrzerwano.\n");
+            self.log_mut(stream)
+                .push_str(&format!("\n{}\n", t!("job.stopped_sentence")));
         }
     }
 
@@ -55,7 +56,7 @@ impl Execution {
             let mut active = Some(job);
             let log = self.log_mut(stream);
             if let Some(result) = poll_job(&mut active, log) {
-                if !result.ends_with(": 0") {
+                if !result.success() {
                     append_log(log, &format!("\n{result}\n"));
                 }
                 self.finished = Some((stream, result));
@@ -141,7 +142,7 @@ pub struct AgentTurn {
     pub engine: &'static str,
     pub access: crate::agent::Access,
     pub answer: String,
-    pub result: Option<String>,
+    pub result: Option<JobResult>,
     /// Unfinished line of the agent's JSON event stream.
     pub pending: String,
     /// What the agent did so far: files read and changed, commands run.
@@ -186,7 +187,7 @@ impl AgentTurn {
     }
 }
 
-pub fn poll_job(job: &mut Option<Job>, log: &mut String) -> Option<String> {
+pub fn poll_job(job: &mut Option<Job>, log: &mut String) -> Option<JobResult> {
     let events = &job.as_ref()?.events;
     for _ in 0..64 {
         match events.try_recv() {
@@ -197,7 +198,7 @@ pub fn poll_job(job: &mut Option<Job>, log: &mut String) -> Option<String> {
             }
             Err(TryRecvError::Disconnected) => {
                 *job = None;
-                return Some("Proces zakończył się bez wyniku.".into());
+                return Some(JobResult::NoResult);
             }
             Err(TryRecvError::Empty) => break,
         }
