@@ -92,7 +92,11 @@ pub fn plural(key: &str, n: impl TryInto<u64> + std::fmt::Display + Copy) -> Str
     plural_in(&rust_i18n::locale(), key, n)
 }
 
-fn plural_in(locale: &str, key: &str, n: impl TryInto<u64> + std::fmt::Display + Copy) -> String {
+pub(crate) fn plural_in(
+    locale: &str,
+    key: &str,
+    n: impl TryInto<u64> + std::fmt::Display + Copy,
+) -> String {
     let form = plural_form(locale, n.try_into().unwrap_or(u64::MAX));
     t!(format!("{key}.{form}"), locale = locale, n = n).into_owned()
 }

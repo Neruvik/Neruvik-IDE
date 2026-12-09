@@ -953,15 +953,9 @@ enum Scroll {
 /// Space on each side of a fold's marker text.
 const BADGE_PADDING: f32 = 6.0;
 
-/// `… 3 linie`: what a fold hides.
+/// `… 3 lines`: what a fold hides.
 fn lines_label(hidden: usize) -> String {
-    let noun = match (hidden % 10, hidden % 100) {
-        (1, 11) | (_, 11..=14) => "linii",
-        (1, _) if hidden == 1 => "linia",
-        (2..=4, _) => "linie",
-        _ => "linii",
-    };
-    format!("… {hidden} {noun}")
+    crate::i18n::plural("editor.fold.hidden_lines", hidden)
 }
 
 /// The tab's folds while the text edit holds the display text instead of the real one.
@@ -2599,12 +2593,15 @@ mod caret_tests {
     }
 
     #[test]
-    fn the_marker_counts_lines_in_polish() {
-        assert_eq!(lines_label(1), "… 1 linia");
-        assert_eq!(lines_label(2), "… 2 linie");
-        assert_eq!(lines_label(5), "… 5 linii");
-        assert_eq!(lines_label(12), "… 12 linii");
-        assert_eq!(lines_label(22), "… 22 linie");
+    fn the_marker_counts_lines_in_both_languages() {
+        let label = |locale, n| crate::i18n::plural_in(locale, "editor.fold.hidden_lines", n);
+        assert_eq!(label("pl", 1), "… 1 linia");
+        assert_eq!(label("pl", 2), "… 2 linie");
+        assert_eq!(label("pl", 5), "… 5 linii");
+        assert_eq!(label("pl", 12), "… 12 linii");
+        assert_eq!(label("pl", 22), "… 22 linie");
+        assert_eq!(label("en", 1), "… 1 line");
+        assert_eq!(label("en", 3), "… 3 lines");
     }
 
     #[test]
