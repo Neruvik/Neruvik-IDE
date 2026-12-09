@@ -32,6 +32,7 @@ pub(super) struct PendingSave {
 /// A write in progress for this tab, with any save requested while it runs.
 pub(super) struct PendingWrite {
     pub(super) changes: u64,
+    disk_generation: u64,
     result: Receiver<io::Result<SaveSnapshot>>,
     follow_up: Option<(SaveTrigger, u64)>,
 }
@@ -251,6 +252,7 @@ impl App {
         let tab = &self.tabs[index];
         let full = workspace.root().join(&tab.relative);
         let changes = tab.changes;
+        let disk_generation = tab.disk_generation;
         let is_formatted = formatted.is_some();
         let text = formatted.unwrap_or_else(|| tab.text.clone());
         let snapshot = SaveSnapshot {
@@ -277,6 +279,7 @@ impl App {
             Ok(()) => {
                 self.tabs[index].pending_write = Some(PendingWrite {
                     changes,
+                    disk_generation,
                     result,
                     follow_up: None,
                 });
@@ -295,9 +298,13 @@ impl App {
             Err(error @ TryRecvError::Disconnected) => Err(io::Error::other(error)),
         };
         let changes = write.changes;
+        let disk_generation = write.disk_generation;
         let follow_up = write.follow_up;
         self.tabs[index].pending_write = None;
-        self.complete_write(index, changes, result);
+        // A reload can establish a newer baseline with the same bytes.
+        if self.tabs[index].disk_generation == disk_generation {
+            self.complete_write(index, changes, result);
+        }
         let tab = &self.tabs[index];
         match follow_up {
             Some((SaveTrigger::Manual, _)) => self.save_tab(index, ctx, SaveTrigger::Manual),
@@ -322,12 +329,7 @@ impl App {
                 return;
             }
         };
-        let tab = &self.tabs[index];
-        // A reload can already have established a newer disk snapshot.
-        if tab.disk != written.previous_disk {
-            return;
-        }
-        if tab.changes == changes {
+        if self.tabs[index].changes == changes {
             if written.formatted {
                 self.apply_formatted_text(index, written.text.clone());
             }
@@ -341,6 +343,7 @@ impl App {
         let tab = &mut self.tabs[index];
         tab.saved = written.text;
         tab.disk = written.disk;
+        tab.disk_generation += 1;
         if let (Some((lang, key)), Some(workspace)) = (server, &self.workspace) {
             let full = workspace.root().join(&tab.relative);
             if let Some(client) = self.clients.get_mut(&key) {
@@ -521,6 +524,54 @@ mod tests {
 
         app.save(&ctx);
         assert_eq!(std::fs::read_to_string(&file)?, "formatted! newer edit");
+        Ok(())
+    }
+
+    #[test]
+    fn delayed_autosave_completion_preserves_a_reloaded_disk_snapshot() -> std::io::Result<()> {
+        let temp = tempfile::tempdir()?;
+        let root = dunce::canonicalize(temp.path())?;
+        let file = root.join("notes.txt");
+        std::fs::write(&file, "original")?;
+        let ctx = Context::default();
+        let mut app = App::new(&ctx, None);
+        app.recent_path = None;
+        app.open_project(&root, &ctx);
+        app.open_tab(&file);
+        app.preferences.auto_save = AutoSave::AfterDelay;
+        app.tabs[0].text = "edited".into();
+        app.tabs[0].changes += 1;
+        app.save_automatically(0, &ctx);
+
+        // Hold the worker's result until the editor has reloaded and edited the file.
+        let write = app.tabs[0].pending_write.as_mut().expect("autosave queued");
+        let written = write
+            .result
+            .recv_timeout(std::time::Duration::from_secs(5))
+            .map_err(std::io::Error::other)??;
+        let (sender, receiver) = std::sync::mpsc::channel();
+        sender.send(Ok(written)).expect("result receiver is open");
+        write.result = receiver;
+        assert_eq!(std::fs::read_to_string(&file)?, "edited");
+
+        // A Git discard can reload the same bytes as the original disk snapshot.
+        let tab = &mut app.tabs[0];
+        tab.text = "original".into();
+        tab.changes += 1;
+        std::fs::write(&file, "original")?;
+        tab.reload(&file)?;
+        tab.text = "edited".into();
+        tab.changes += 1;
+        app.poll_pending_saves(&ctx);
+
+        assert!(!app.tabs[0].saving());
+        assert_eq!(app.tabs[0].disk, "original");
+        assert_eq!(app.tabs[0].saved, "original");
+        assert_eq!(app.tabs[0].text, "edited");
+        assert!(app.tabs[0].dirty());
+        app.save(&ctx);
+        assert_eq!(std::fs::read_to_string(&file)?, "edited");
+        assert!(!app.tabs[0].dirty());
         Ok(())
     }
 

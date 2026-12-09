@@ -214,6 +214,7 @@ struct Document {
     text: String,
     saved: String,
     disk: String,
+    disk_generation: u64,
     changes: u64,
     cursor: usize,
     highlight: Option<ui::editor::Highlight>,
@@ -248,6 +249,7 @@ impl Document {
         self.text.clone_from(&text);
         self.saved = text;
         self.disk = disk;
+        self.disk_generation += 1;
         self.crlf = crlf;
         self.server_edit_requires_save = false;
         self.changes += 1;
@@ -956,6 +958,7 @@ impl App {
                 text: text.clone(),
                 saved: text,
                 disk,
+                disk_generation: 0,
                 changes: 0,
                 cursor: 0,
                 highlight: None,
