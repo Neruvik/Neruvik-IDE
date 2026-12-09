@@ -84,6 +84,15 @@ pub fn write_json(path: &Path, data: &impl Serialize) -> io::Result<()> {
 }
 
 pub fn write_atomic(path: &Path, data: &[u8]) -> io::Result<()> {
+    write_atomic_checked(path, data, || Ok(()))
+}
+
+/// Check the destination after preparing the replacement, just before publishing it.
+pub fn write_atomic_checked(
+    path: &Path,
+    data: &[u8],
+    check: impl FnOnce() -> io::Result<()>,
+) -> io::Result<()> {
     let parent = path
         .parent()
         .ok_or_else(|| io::Error::other(t!("workspace.no_parent").into_owned()))?;
@@ -94,6 +103,7 @@ pub fn write_atomic(path: &Path, data: &[u8]) -> io::Result<()> {
             .set_permissions(metadata.permissions())?;
     }
     temporary.write_all(data)?;
+    check()?;
     temporary.persist(path).map_err(|e| e.error)?;
     Ok(())
 }

@@ -182,7 +182,6 @@ impl App {
         index: usize,
         mut request: Option<Operation>,
     ) {
-        let line_edit = std::mem::take(&mut self.line_edited);
         let id = editor_id(
             self.workspace.as_ref().map(Workspace::root),
             &self.tabs[index].relative,
@@ -192,7 +191,7 @@ impl App {
             ctx.memory_mut(|mem| mem.request_focus(id));
         }
         let carets = self.caret_input(ctx, id, index, jumped);
-        let indented = carets.changed || self.indent_on_tab(ctx, id, index) || line_edit;
+        let indented = carets.changed || self.indent_on_tab(ctx, id, index);
         let show_map = self.preferences.minimap && ui.available_width() > 425.0;
         let minimap = show_map.then(|| {
             let rect = ui.available_rect_before_wrap();
@@ -270,14 +269,10 @@ impl App {
         if edit.changed {
             tab.changes += 1;
         }
-        if edit.changed || previous_cursor != tab.cursor || request.is_some() {
-            self.reset_suggestions();
-        }
         if edit.changed {
-            self.completion.last_edit = Instant::now();
-            // Completion would only reach the primary caret.
-            self.completion.auto = !self.carets.is_multi();
-            ctx.request_repaint_after(Duration::from_millis(300));
+            self.editor_changed(ctx);
+        } else if previous_cursor != tab.cursor || request.is_some() {
+            self.reset_suggestions();
         }
         if let Some(operation) = request {
             self.request(operation, ctx, false);
@@ -309,6 +304,14 @@ impl App {
         select_range(ctx, id, jump, end);
         self.tabs[index].cursor = end;
         true
+    }
+
+    pub(super) fn editor_changed(&mut self, ctx: &Context) {
+        self.reset_suggestions();
+        self.completion.last_edit = Instant::now();
+        // Completion would only reach the primary caret.
+        self.completion.auto = !self.carets.is_multi();
+        ctx.request_repaint_after(Duration::from_millis(300));
     }
 
     /// Hands the frame's input to the carets before the text edit sees it: editing and

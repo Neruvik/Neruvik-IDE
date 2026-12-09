@@ -62,10 +62,18 @@ impl App {
         let mode = self.preferences.auto_save;
         for index in 0..self.tabs.len() {
             let tab = &mut self.tabs[index];
-            let dirty = mode != AutoSave::Off && tab.dirty();
+            let edited_during_write = tab
+                .pending_write
+                .as_ref()
+                .is_some_and(|write| write.changes != tab.changes);
+            let dirty = tab.dirty() || edited_during_write;
+            if !dirty && !tab.saving() {
+                tab.server_edit_requires_save = false;
+            }
+            let eligible = mode != AutoSave::Off && !tab.server_edit_requires_save && dirty;
             if tab
                 .auto_save
-                .due(ctx, mode, tab.changes, dirty, focused_tab == Some(index))
+                .due(ctx, mode, tab.changes, eligible, focused_tab == Some(index))
             {
                 self.save_automatically(index, ctx);
                 ctx.request_repaint();
@@ -103,6 +111,93 @@ mod tests {
     }
 
     #[test]
+    fn line_edit_and_tab_switch_in_one_frame_autosaves_the_edited_tab() -> io::Result<()> {
+        let temp = tempfile::tempdir()?;
+        let root = dunce::canonicalize(temp.path())?;
+        let first = root.join("a.txt");
+        fs::write(&first, "a\n")?;
+        fs::write(root.join("b.txt"), "b\n")?;
+        let ctx = Context::default();
+        let mut app = App::new(&ctx, None);
+        app.recent_path = None;
+        app.open_project(&root, &ctx);
+        app.open_tab(Path::new("a.txt"));
+        app.open_tab(Path::new("b.txt"));
+        app.select(0);
+        app.preferences.auto_save = AutoSave::AfterDelay;
+        app.auto_save_tabs(&ctx);
+
+        let input = egui::RawInput {
+            events: [
+                (egui::Key::D, egui::Modifiers::COMMAND),
+                (egui::Key::Tab, egui::Modifiers::CTRL),
+            ]
+            .into_iter()
+            .map(|(key, modifiers)| egui::Event::Key {
+                key,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers,
+            })
+            .collect(),
+            ..Default::default()
+        };
+        let _ = ctx.run(input, |ctx| {
+            let editor = editor_id(Some(&root), Path::new("a.txt"));
+            ctx.memory_mut(|memory| memory.request_focus(editor));
+            app.shortcuts(ctx);
+            app.auto_save_tabs(ctx);
+        });
+        assert_eq!(app.active, Some(1));
+        assert_eq!(app.tabs[0].text, "a\na\n");
+        assert_eq!(app.tabs[0].changes, 1);
+        assert_eq!(app.tabs[1].changes, 0);
+        assert_eq!(fs::read_to_string(&first)?, "a\n");
+        assert!(app.tabs[0].auto_save.deadline.is_some());
+        app.tabs[0].auto_save.deadline = Some(Instant::now());
+        app.auto_save_tabs(&ctx);
+        crate::save::wait_for_writes(&mut app, &ctx);
+        assert_eq!(fs::read_to_string(first)?, "a\na\n");
+        Ok(())
+    }
+
+    #[test]
+    fn server_edits_to_dirty_tabs_require_a_manual_save() -> Result<(), Box<dyn std::error::Error>>
+    {
+        let temp = tempfile::tempdir()?;
+        let root = dunce::canonicalize(temp.path())?;
+        let file = root.join("a.txt");
+        fs::write(&file, "a")?;
+        let ctx = Context::default();
+        let mut app = App::new(&ctx, None);
+        app.recent_path = None;
+        app.open_project(&root, &ctx);
+        app.open_tab(&file);
+        app.preferences.auto_save = AutoSave::AfterDelay;
+        app.tabs[0].text.push('1');
+        app.tabs[0].changes += 1;
+        app.auto_save_tabs(&ctx);
+
+        let uri = url::Url::from_file_path(&file).map_err(|()| "invalid test file URL")?;
+        let edit = serde_json::json!({"changes": {(uri.as_str()): [{
+            "range":{"start":{"line":0,"character":0},"end":{"line":0,"character":1}},
+            "newText":"b"
+        }]}});
+        app.apply_server_workspace_edit(&edit)?;
+        app.tabs[0].auto_save.deadline = Some(Instant::now());
+        app.auto_save_tabs(&ctx);
+        assert!(!app.tabs[0].saving());
+        assert_eq!(app.tabs[0].text, "b1");
+        assert_eq!(fs::read_to_string(&file)?, "a");
+
+        app.save(&ctx);
+        assert!(!app.tabs[0].server_edit_requires_save);
+        assert_eq!(fs::read_to_string(&file)?, "b1");
+        Ok(())
+    }
+
+    #[test]
     fn focus_loss_saves_previous_tab_but_preserves_external_changes() -> io::Result<()> {
         let temp = tempfile::tempdir()?;
         let root = dunce::canonicalize(temp.path())?;
@@ -125,6 +220,7 @@ mod tests {
 
         app.open_tab(Path::new("b.txt"));
         app.auto_save_tabs(&ctx);
+        crate::save::wait_for_writes(&mut app, &ctx);
         assert_eq!(fs::read_to_string(root.join("a.txt"))?, "a1");
         assert_eq!(app.active, Some(1));
 
@@ -136,6 +232,7 @@ mod tests {
         fs::write(root.join("a.txt"), "external edit")?;
         ctx.input_mut(|input| input.focused = false);
         app.auto_save_tabs(&ctx);
+        crate::save::wait_for_writes(&mut app, &ctx);
         assert_eq!(fs::read_to_string(root.join("a.txt"))?, "external edit");
         assert_eq!(app.tabs[0].text, "a12");
         assert!(app.tabs[0].dirty());

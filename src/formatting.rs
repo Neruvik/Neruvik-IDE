@@ -35,8 +35,8 @@ fn text_edits(result: &Value) -> Result<Vec<(Range, String)>, String> {
 }
 
 impl App {
-    /// Send formatting to the tab's running server and return the request ID.
-    pub(super) fn request_save_formatting(&mut self, index: usize) -> Option<u64> {
+    /// Send formatting to the tab's running server and return the sender key and request ID.
+    pub(super) fn request_save_formatting(&mut self, index: usize) -> Option<(String, u64)> {
         let (lang, key) = self.ready_server(index)?;
         let root = self.workspace.as_ref()?.root();
         let tab = &self.tabs[index];
@@ -54,7 +54,7 @@ impl App {
         client
             .send(json!({"id": id, "method": "textDocument/formatting", "params": params}))
             .ok()?;
-        Some(id)
+        Some((key, id))
     }
 
     pub(super) fn formatted(&mut self, result: &Value) {
@@ -101,6 +101,7 @@ impl App {
         tab.cursor = tab.cursor.min(tab.text.chars().count());
         if self.active == Some(index) {
             self.jump = Some(tab.cursor);
+            self.reset_suggestions();
         }
     }
 }

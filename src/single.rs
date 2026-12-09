@@ -63,11 +63,15 @@ impl File {
     ///
     /// Fails when the file changed on disk or cannot be written.
     pub fn save(&mut self) -> io::Result<()> {
-        if fs::read_to_string(&self.path)? != self.disk {
-            return Err(io::Error::other(t!("single.error.changed_on_disk")));
-        }
         let disk = self.on_disk(&self.text);
-        workspace::write_atomic(&self.path, disk.as_bytes())?;
+        workspace::write_atomic_checked(&self.path, disk.as_bytes(), || {
+            if dunce::canonicalize(&self.path)? != self.path
+                || fs::read_to_string(&self.path)? != self.disk
+            {
+                return Err(io::Error::other(t!("single.error.changed_on_disk")));
+            }
+            Ok(())
+        })?;
         self.saved.clone_from(&self.text);
         self.disk = disk;
         Ok(())

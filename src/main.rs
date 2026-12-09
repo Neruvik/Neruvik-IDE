@@ -220,6 +220,8 @@ struct Document {
     crlf: bool,
     auto_save: autosave::State,
     pending_save: Option<save::PendingSave>,
+    pending_write: Option<save::PendingWrite>,
+    server_edit_requires_save: bool,
 }
 
 impl Document {
@@ -233,6 +235,10 @@ impl Document {
         self.text != self.saved
     }
 
+    fn saving(&self) -> bool {
+        self.pending_write.is_some()
+    }
+
     fn on_disk(&self, text: &str) -> String {
         with_line_endings(text, self.crlf)
     }
@@ -243,6 +249,7 @@ impl Document {
         self.saved = text;
         self.disk = disk;
         self.crlf = crlf;
+        self.server_edit_requires_save = false;
         self.changes += 1;
         self.highlight = None;
     }
@@ -360,6 +367,8 @@ struct Request {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Closing {
     No,
+    /// Complete a close request after in-flight writes finish.
+    AfterSave,
     /// The window asks whether to close without saving.
     Asking,
     /// The user chose to close without saving.
@@ -408,6 +417,7 @@ struct App {
     recipe_library: recipes::Library,
     workspace: Option<Workspace>,
     tabs: Vec<Document>,
+    save_writer: save::Writer,
     active: Option<usize>,
     recent: Vec<PathBuf>,
     recent_path: Option<PathBuf>,
@@ -423,8 +433,6 @@ struct App {
     /// Places left by jumps, for ⌘/Ctrl+[ and ⌘/Ctrl+].
     back: Vec<(PathBuf, usize)>,
     forward: Vec<(PathBuf, usize)>,
-    /// A line shortcut changed the active tab this frame.
-    line_edited: bool,
     agent: bool,
     prompt: String,
     agent_turns: Vec<AgentTurn>,
@@ -542,6 +550,7 @@ impl App {
             recipe_library: recipes::Library::default(),
             workspace: None,
             tabs: Vec::new(),
+            save_writer: save::Writer::default(),
             active: None,
             recent: read_recent(recent_path.as_deref()),
             recent_path,
@@ -555,7 +564,6 @@ impl App {
             rename_to: String::new(),
             back: Vec::new(),
             forward: Vec::new(),
-            line_edited: false,
             agent: true,
             prompt: String::new(),
             agent_turns: Vec::new(),
@@ -703,6 +711,10 @@ impl App {
         if self.workspace.is_none() {
             return;
         }
+        if self.tabs.iter().any(Document::saving) {
+            self.status = t!("app.status.saving").into_owned();
+            return;
+        }
         if self.tabs.iter().any(Document::dirty) {
             self.status = t!("app.status.save_before_close").into_owned();
             return;
@@ -726,6 +738,10 @@ impl App {
     }
 
     fn open_project(&mut self, path: &Path, ctx: &Context) {
+        if self.tabs.iter().any(Document::saving) {
+            self.status = t!("app.status.saving").into_owned();
+            return;
+        }
         if self.tabs.iter().any(Document::dirty) {
             self.status = t!("app.status.save_before_switch").into_owned();
             return;
@@ -946,6 +962,8 @@ impl App {
                 crlf,
                 auto_save: autosave::State::default(),
                 pending_save: None,
+                pending_write: None,
+                server_edit_requires_save: false,
             });
             Ok(index)
         })();
@@ -980,6 +998,10 @@ impl App {
     }
 
     fn close_tab(&mut self, index: usize) {
+        if self.tabs[index].saving() {
+            self.status = t!("app.status.saving").into_owned();
+            return;
+        }
         if self.tabs[index].dirty() {
             self.select(index);
             self.status = t!("app.status.dirty_tab").into_owned();
@@ -1010,6 +1032,10 @@ impl App {
     fn revert(&mut self) {
         if let (Some(workspace), Some(index)) = (&self.workspace, self.active) {
             let tab = &mut self.tabs[index];
+            if tab.saving() {
+                self.status = t!("app.status.saving").into_owned();
+                return;
+            }
             if let Err(error) = tab.reload(&workspace.root().join(&tab.relative)) {
                 self.status = error.to_string();
             }
@@ -1163,7 +1189,7 @@ impl App {
                     Err(()) => dead.push(key),
                 }
             } else if let Some(id) = message["id"].as_u64() {
-                if self.finish_formatted_save(id, &message) {
+                if self.finish_formatted_save(&key, id, &message, ctx) {
                     continue;
                 }
                 if let Some(pending) = self.trace.pending.remove(&id) {
@@ -1199,7 +1225,7 @@ impl App {
             let result = match method {
                 // A command the server ran changes files, such as a code action's.
                 "workspace/applyEdit" => {
-                    let applied = self.apply_workspace_edit(&message["params"]["edit"]);
+                    let applied = self.apply_server_workspace_edit(&message["params"]["edit"]);
                     if let Err(error) = &applied {
                         self.status = format!("Zmiana od serwera: {error}");
                     }
@@ -1620,16 +1646,26 @@ impl eframe::App for App {
 
     fn update(&mut self, ctx: &Context, _: &mut eframe::Frame) {
         self.track_window(ctx);
-        if self.closing != Closing::Allowed
-            && ctx.input(|input| input.viewport().close_requested())
-            && (self.tabs.iter().any(Document::dirty)
-                || self.single.as_ref().is_some_and(single::File::dirty)
-                || self.tasks.running() > 0)
+        if self.closing != Closing::Allowed && ctx.input(|input| input.viewport().close_requested())
         {
-            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
-            self.closing = Closing::Asking;
+            if self.tabs.iter().any(Document::saving) {
+                ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+                self.status = t!("app.status.saving").into_owned();
+                self.closing = Closing::AfterSave;
+            } else if self.tabs.iter().any(Document::dirty)
+                || self.single.as_ref().is_some_and(single::File::dirty)
+                || self.tasks.running() > 0
+            {
+                ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+                self.closing = Closing::Asking;
+            }
         }
         self.poll(ctx);
+        if self.closing == Closing::AfterSave && !self.tabs.iter().any(Document::saving) {
+            self.closing = Closing::No;
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            return;
+        }
         // Before drawing: the project tree's rows are the ones drawn last frame.
         self.handle_drops(ctx);
         if self.workspace.is_none() && self.single.is_some() {

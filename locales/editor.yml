@@ -281,6 +281,9 @@ app.status.dirty_tab:
 app.error.changed_on_disk:
   en: "The file changed on disk. Use Discard Changes to load the current version."
   pl: "Plik zmienił się na dysku. Użyj Odrzuć zmiany, aby wczytać aktualną wersję."
+app.status.saving:
+  en: "A file is still being saved."
+  pl: "Trwa zapisywanie pliku."
 app.status.saved:
   en: "Saved %{name}"
   pl: "Zapisano %{name}"

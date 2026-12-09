@@ -66,9 +66,9 @@ fn rust_analyzer_formats_on_save_and_offers_fixes() -> io::Result<()> {
     app.tabs[0].changes += 1;
     app.save_automatically(0, &ctx);
     assert!(app.tabs[0].pending_save.is_some());
-    assert!(until(&mut app, &ctx, |app| app.tabs[0]
-        .pending_save
-        .is_none()));
+    assert!(until(&mut app, &ctx, |app| {
+        app.tabs[0].pending_save.is_none() && !app.tabs[0].saving()
+    }));
     assert_eq!(
         fs::read_to_string(&main)?,
         "fn main() {\n    let value = 2;\n    println!(\"{value}\");\n}\n",
