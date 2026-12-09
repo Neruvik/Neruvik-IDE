@@ -947,7 +947,7 @@ mod tests {
 
     /// Collects a job's output until it reports `Done`, failing after `limit`.
     #[cfg(unix)]
-    fn finish(job: &Job, limit: std::time::Duration) -> (String, String) {
+    fn finish(job: &Job, limit: std::time::Duration) -> (JobResult, String) {
         let deadline = std::time::Instant::now() + limit;
         let mut output = String::new();
         loop {
@@ -1003,7 +1003,7 @@ mod tests {
         cat.arg(&file);
         let job = run_steps(vec![(None, cat)], None, &egui::Context::default());
         let (status, output) = finish(&job, std::time::Duration::from_secs(20));
-        assert!(status.ends_with(": 0"), "{status}");
+        assert!(status.success(), "{status}");
         assert!(!output.contains('\u{FFFD}'), "a character was cut in two");
         assert_eq!(output, text);
         Ok(())
@@ -1018,7 +1018,7 @@ mod tests {
             &egui::Context::default(),
         );
         let (status, output) = finish(&job, std::time::Duration::from_secs(5));
-        assert!(status.ends_with(": 0"), "{status}");
+        assert!(status.success(), "{status}");
         let pid = output.lines().next().unwrap_or_default().trim().to_owned();
         assert!(!pid.is_empty(), "{output}");
         let _ = Command::new("kill").arg(&pid).status();
@@ -1038,7 +1038,7 @@ mod tests {
         let job = run_steps(vec![(None, cat)], None, &egui::Context::default());
         std::thread::sleep(READER_GRACE * 3);
         let (status, output) = finish(&job, std::time::Duration::from_secs(20));
-        assert!(status.ends_with(": 0"), "{status}");
+        assert!(status.success(), "{status}");
         assert_eq!(output.len(), text.len());
         Ok(())
     }
@@ -1058,7 +1058,7 @@ mod tests {
         assert!(matches!(ready, Ok(JobEvent::Output(text)) if text.contains("ready")));
         let _ = job.cancel.send(());
         let (status, _) = finish(&job, std::time::Duration::from_secs(10));
-        assert_eq!(status, "Przerwano");
+        assert_eq!(status, JobResult::Stopped);
         assert!(marker.exists(), "the task got no time to handle SIGTERM");
         Ok(())
     }
@@ -1079,7 +1079,7 @@ mod tests {
         assert!(running(&pid), "sleep {pid} did not start");
         let _ = job.cancel.send(());
         let (status, _) = finish(&job, std::time::Duration::from_secs(10));
-        assert_eq!(status, "Przerwano");
+        assert_eq!(status, JobResult::Stopped);
         let gone = wait_until(std::time::Duration::from_secs(5), || !running(&pid));
         if !gone {
             let _ = Command::new("kill").args(["-KILL", &pid]).status();
