@@ -8,18 +8,27 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
+/// The name SQLite gives a database held in memory instead of a file.
+const MEMORY: &str = ":memory:";
+
 pub struct Sqlite {
     connection: rusqlite::Connection,
 }
 
 impl Sqlite {
-    /// Opens the database file, relative to the project root, creating it like `sqlite3` does.
+    /// Opens the database file, relative to the project root, creating it like `sqlite3` does;
+    /// `:memory:` opens a database that lives only as long as the connection.
     pub fn open(root: &Path, path: &str) -> Result<Self, String> {
         let path = path.trim();
         if path.is_empty() {
             return Err(t!("database.error.sqlite_path_missing").into_owned());
         }
-        let connection = rusqlite::Connection::open(root.join(path)).map_err(|error| {
+        let opened = if path == MEMORY {
+            rusqlite::Connection::open_in_memory()
+        } else {
+            rusqlite::Connection::open(root.join(path))
+        };
+        let connection = opened.map_err(|error| {
             t!("database.error.sqlite_open", path = path, error = error).into_owned()
         })?;
         connection
@@ -170,14 +179,46 @@ mod tests {
         let temp = tempfile::tempdir().expect("temporary directory");
         let mut sqlite = Sqlite::open(temp.path(), "app.db").expect("open");
         let cancel = sqlite.canceller();
-        let stopper = std::thread::spawn(move || {
-            std::thread::sleep(Duration::from_millis(200));
-            cancel()
+        let (done, outcome) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let sql = "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n) SELECT count(*) FROM n";
+            let _ = done.send(collect(&mut sqlite, sql));
         });
-        let sql = "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n) SELECT count(*) FROM n";
-        let error = collect(&mut sqlite, sql).expect_err("interrupted");
-        assert_eq!(error, t!("database.error.interrupted"));
-        assert_eq!(stopper.join().ok(), Some(Ok(())));
+        // SQLite ignores an interruption that arrives before the statement starts, so
+        // keep interrupting until the query ends, and give up if it never does.
+        let deadline = std::time::Instant::now() + Duration::from_secs(30);
+        let result = loop {
+            assert_eq!(cancel(), Ok(()));
+            match outcome.recv_timeout(Duration::from_millis(20)) {
+                Ok(result) => break result,
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+                    assert!(
+                        std::time::Instant::now() < deadline,
+                        "the query was not interrupted"
+                    );
+                }
+                Err(error) => panic!("{error}"),
+            }
+        };
+        assert_eq!(
+            result.expect_err("interrupted"),
+            t!("database.error.interrupted")
+        );
+    }
+
+    /// PR #45 review: `:memory:` is a database in memory, not a file in the project.
+    #[test]
+    fn memory_opens_no_file() {
+        let temp = tempfile::tempdir().expect("temporary directory");
+        let mut sqlite = Sqlite::open(temp.path(), " :memory: ").expect("open");
+        let (_, rows) = collect(
+            &mut sqlite,
+            "CREATE TABLE t(x); INSERT INTO t VALUES (1); SELECT x FROM t",
+        )
+        .expect("script");
+        assert_eq!(rows, [vec![Some("1".to_owned())]]);
+        let files = std::fs::read_dir(temp.path()).expect("project").count();
+        assert_eq!(files, 0, "no file is created in the project");
     }
 
     #[test]

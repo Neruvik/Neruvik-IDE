@@ -18,6 +18,9 @@ pub struct Postgres {
     runtime: Runtime,
     client: Client,
     tls: MakeRustlsConnect,
+    /// The server sent a message the simple query protocol does not expect, such as
+    /// the start of `COPY` data, and still waits for its end: run nothing more here.
+    broken: bool,
 }
 
 /// Accepts any server certificate, as `psql` does with `sslmode` `prefer` and `require`:
@@ -144,6 +147,7 @@ impl Postgres {
             runtime,
             client,
             tls,
+            broken: false,
         })
     }
 }
@@ -155,7 +159,7 @@ impl Connection for Postgres {
             .block_on(self.client.simple_query("SHOW server_version"))
             .ok()?;
         messages.into_iter().find_map(|message| match message {
-            SimpleQueryMessage::Row(row) => row.get(0).and_then(super::short_version),
+            SimpleQueryMessage::Row(row) => row.try_get(0).ok()?.and_then(super::short_version),
             _ => None,
         })
     }
@@ -182,15 +186,40 @@ impl Connection for Postgres {
         let mut stream = std::pin::pin!(stream);
         let mut shown = false;
         while let Some(received) = self.runtime.block_on(stream.next()) {
-            match received.map_err(|error| message(&error))? {
+            let received = match received {
+                Ok(received) => received,
+                // The server reported an error and is ready for the next query.
+                Err(error) if error.as_db_error().is_some() => return Err(message(&error)),
+                Err(error) => {
+                    // A message outside the simple query protocol, which is what
+                    // `COPY ... FROM STDIN` and `TO STDOUT` start; the server keeps
+                    // waiting for the copy to end, which this protocol cannot send.
+                    self.broken = true;
+                    return Err(if error.is_closed() {
+                        message(&error)
+                    } else {
+                        t!("database.error.copy_unsupported", error = message(&error)).into_owned()
+                    });
+                }
+            };
+            match received {
                 SimpleQueryMessage::RowDescription(columns) => {
                     let names = columns.iter().map(|c| c.name().to_owned()).collect();
                     shown = pager.begin(names);
                 }
                 SimpleQueryMessage::Row(row) if shown => {
-                    let values = (0..row.len())
-                        .map(|index| row.get(index).map(str::to_owned))
-                        .collect();
+                    // A value that is not UTF-8, after a script changed `client_encoding`,
+                    // is an error to show, not a reason to stop the worker.
+                    let values = match (0..row.len())
+                        .map(|index| row.try_get(index).map(|value| value.map(str::to_owned)))
+                        .collect::<Result<_, _>>()
+                    {
+                        Ok(values) => values,
+                        Err(error) => {
+                            let _ = self.canceller()();
+                            return Err(message(&error));
+                        }
+                    };
                     if !pager.row(values) {
                         // Stop the server sending the rest, then read what is on the way.
                         let _ = self.canceller()();
@@ -210,7 +239,7 @@ impl Connection for Postgres {
     }
 
     fn alive(&mut self) -> bool {
-        !self.client.is_closed()
+        !self.broken && !self.client.is_closed()
     }
 }
 

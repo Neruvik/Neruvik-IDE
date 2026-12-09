@@ -14,6 +14,9 @@ use driver::{Connection, Row};
 use result::{Output, Rest};
 use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
 use worker::{Cancel, Command, Event, Worker};
 
 /// Rows read per page of a result.
@@ -44,7 +47,7 @@ impl Kind {
 
     fn tables(self) -> &'static str {
         match self {
-            Self::Postgres => "SELECT table_schema || '.' || table_name AS name FROM information_schema.tables WHERE table_schema NOT IN ('pg_catalog', 'information_schema') ORDER BY 1",
+            Self::Postgres => "SELECT table_schema, table_name FROM information_schema.tables WHERE table_schema NOT IN ('pg_catalog', 'information_schema') ORDER BY 1, 2",
             Self::Mysql => "SELECT table_name AS name FROM information_schema.tables WHERE table_schema = DATABASE() ORDER BY 1",
             Self::Sqlite => "SELECT name FROM sqlite_master WHERE type IN ('table', 'view') AND name NOT LIKE 'sqlite_%' ORDER BY 1",
         }
@@ -97,20 +100,49 @@ pub struct Table {
     pub rows: Vec<Row>,
 }
 
-/// A table name from the source's listing, quoted for its SQL dialect.
-fn quoted(kind: Kind, name: &str) -> String {
-    let quote = |part: &str, mark: char| {
-        let doubled = part.replace(mark, &format!("{mark}{mark}"));
-        format!("{mark}{doubled}{mark}")
-    };
-    match kind {
-        // The listing joins schema and table with the first dot.
-        Kind::Postgres => match name.split_once('.') {
-            Some((schema, table)) => format!("{}.{}", quote(schema, '"'), quote(table, '"')),
-            None => quote(name, '"'),
-        },
-        Kind::Mysql => quote(name, '`'),
-        Kind::Sqlite => quote(name, '"'),
+/// A table from a source's listing; PostgreSQL lists its schema in a column of its own.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct TableName {
+    schema: Option<String>,
+    name: String,
+}
+
+impl TableName {
+    /// A row of the listing: the table name, or the schema and the table name.
+    fn from_row(row: Row) -> Option<Self> {
+        let mut values = row.into_iter();
+        let first = values.next().flatten()?;
+        Some(match values.next().flatten() {
+            Some(name) => Self {
+                schema: Some(first),
+                name,
+            },
+            None => Self {
+                schema: None,
+                name: first,
+            },
+        })
+    }
+
+    /// The name as the panel shows it; only the display joins schema and table.
+    fn display(&self) -> String {
+        match &self.schema {
+            Some(schema) => format!("{schema}.{}", self.name),
+            None => self.name.clone(),
+        }
+    }
+
+    /// The name quoted for the SQL dialect of the source.
+    fn quoted(&self, kind: Kind) -> String {
+        let quote = |part: &str, mark: char| {
+            let doubled = part.replace(mark, &format!("{mark}{mark}"));
+            format!("{mark}{doubled}{mark}")
+        };
+        let mark = if kind == Kind::Mysql { '`' } else { '"' };
+        match &self.schema {
+            Some(schema) => format!("{}.{}", quote(schema, mark), quote(&self.name, mark)),
+            None => quote(&self.name, mark),
+        }
     }
 }
 
@@ -184,6 +216,42 @@ struct Pending {
     id: u64,
     started: Instant,
     wait: Wait,
+    /// Why a cancel request did not reach the server; the request keeps running.
+    note: Option<String>,
+    /// Stops work the panel runs on a thread of its own, such as writing a CSV file.
+    stop: Option<Arc<AtomicBool>>,
+}
+
+impl Pending {
+    fn new(key: String, id: u64, wait: Wait) -> Self {
+        Self {
+            key,
+            id,
+            started: Instant::now(),
+            wait,
+            note: None,
+            stop: None,
+        }
+    }
+}
+
+/// What a background thread of the panel reports about request `id` of a source.
+enum Notice {
+    /// The cancel request did not reach the server.
+    CancelFailed(String),
+    /// A CSV export written without the worker ended.
+    Exported(Result<(PathBuf, u64), String>),
+}
+
+/// Reports from background threads, read on the next frame: source key, request id, notice.
+type Notices = Arc<Mutex<Vec<(String, u64, Notice)>>>;
+
+fn notify(notices: &Notices, ctx: &Context, key: String, id: u64, notice: Notice) {
+    notices
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .push((key, id, notice));
+    ctx.request_repaint();
 }
 
 /// A version string shortened to its number.
@@ -213,7 +281,8 @@ pub struct Panel {
     /// The source and the first line of the query shown.
     summary: String,
     selected: Option<String>,
-    tables: BTreeMap<String, Vec<String>>,
+    tables: BTreeMap<String, Vec<TableName>>,
+    notices: Notices,
     versions: BTreeMap<String, String>,
     draft: Source,
     secret: String,
@@ -247,7 +316,7 @@ impl Panel {
             .get(key)
             .is_some_and(|link| &link.source != source)
         {
-            self.links.remove(key);
+            self.unlink(key);
         }
         self.links.entry(key.to_owned()).or_insert_with(|| {
             let (root, environment, settings) =
@@ -266,6 +335,48 @@ impl Panel {
                 cancel: None,
             }
         })
+    }
+
+    /// Ends the worker of a source and what waits for it. Its open result keeps the
+    /// rows read so far, but no more can be read or exported from the server.
+    fn unlink(&mut self, key: &str) {
+        self.links.remove(key);
+        if let Some(pending) = self.pending.take_if(|pending| pending.key == key) {
+            if let Some(stop) = pending.stop {
+                stop.store(true, Ordering::Relaxed);
+            }
+        }
+        if let Some(Ok(output)) = &mut self.result {
+            if output.key == key && output.rest == Rest::Open {
+                output.close(
+                    Some(t!("database.result.connection_closed").into_owned()),
+                    false,
+                );
+            }
+        }
+    }
+
+    /// Handles what the panel's own threads reported; exports become worker events.
+    fn take_notices(&mut self) -> Vec<(String, Event)> {
+        let notices =
+            std::mem::take(&mut *self.notices.lock().unwrap_or_else(PoisonError::into_inner));
+        let mut events = Vec::new();
+        for (key, id, notice) in notices {
+            match notice {
+                Notice::CancelFailed(error) => {
+                    let pending = self
+                        .pending
+                        .as_mut()
+                        .filter(|pending| pending.key == key && pending.id == id);
+                    if let Some(pending) = pending {
+                        pending.note =
+                            Some(t!("database.error.cancel_request", error = error).into_owned());
+                    }
+                }
+                Notice::Exported(result) => events.push((key, Event::Exported { id, result })),
+            }
+        }
+        events
     }
 
     /// Takes the pending request this event answers.
@@ -313,9 +424,7 @@ impl Panel {
                         } else {
                             t!("database.message.tables_shown", count = rows.len()).into_owned()
                         };
-                        let names = rows
-                            .into_iter()
-                            .filter_map(|row| row.into_iter().next().flatten());
+                        let names = rows.into_iter().filter_map(TableName::from_row);
                         self.tables.insert(source, names.collect());
                     }
                     Wait::Query(Purpose::Query) => {
@@ -333,6 +442,11 @@ impl Panel {
             }
             Event::Failed { id, error } => {
                 let Some(pending) = self.answered(key, id) else {
+                    // Nothing waits for it, such as a result closed by a new query:
+                    // tell it on the result it concerns.
+                    if let Some(output) = self.output(id).filter(|output| output.key == key) {
+                        output.close(Some(error), true);
+                    }
                     return;
                 };
                 match pending.wait {
@@ -374,27 +488,39 @@ impl Panel {
         }
     }
 
-    /// Interrupts what the worker of the pending request is running.
-    fn cancel(&self) {
+    /// Interrupts what the worker of the pending request is running, and the panel's
+    /// own work for it; a cancel request that fails is shown with the request.
+    fn cancel(&self, ctx: &Context) {
         let Some(pending) = &self.pending else {
             return;
         };
+        if let Some(stop) = &pending.stop {
+            stop.store(true, Ordering::Relaxed);
+        }
         if let Some(cancel) = self
             .links
             .get(&pending.key)
             .and_then(|link| link.cancel.clone())
         {
-            let id = pending.id;
-            std::thread::spawn(move || cancel.cancel(id));
+            let (key, id) = (pending.key.clone(), pending.id);
+            let (notices, ctx) = (Arc::clone(&self.notices), ctx.clone());
+            std::thread::spawn(move || {
+                if let Err(error) = cancel.cancel(id) {
+                    notify(&notices, &ctx, key, id, Notice::CancelFailed(error));
+                }
+            });
         }
     }
 
     /// Whether the pending request can be interrupted yet: not while connecting.
     fn cancellable(&self) -> bool {
-        self.pending
-            .as_ref()
-            .and_then(|pending| self.links.get(&pending.key))
-            .is_some_and(|link| link.cancel.is_some())
+        self.pending.as_ref().is_some_and(|pending| {
+            pending.stop.is_some()
+                || self
+                    .links
+                    .get(&pending.key)
+                    .is_some_and(|link| link.cancel.is_some())
+        })
     }
 }
 
@@ -438,7 +564,7 @@ impl App {
         let link = self.db.link(&key, source, &root, &self.environment, ctx);
         if link.worker.commands.send(command()).is_err() {
             // The worker thread ended; start a new one.
-            self.db.links.remove(&key);
+            self.db.unlink(&key);
             let link = self.db.link(&key, source, &root, &self.environment, ctx);
             if link.worker.commands.send(command()).is_err() {
                 self.db.message = t!("database.error.worker_start").into_owned();
@@ -459,12 +585,7 @@ impl App {
                 output.close(Some(t!("database.result.replaced").into_owned()), false);
             }
         }
-        self.db.pending = Some(Pending {
-            key,
-            id,
-            started: Instant::now(),
-            wait: Wait::Query(purpose),
-        });
+        self.db.pending = Some(Pending::new(key, id, Wait::Query(purpose)));
     }
 
     pub(super) fn execute_sql_tab(&mut self, ctx: &Context) {
@@ -500,7 +621,7 @@ impl App {
     }
 
     pub(super) fn poll_database(&mut self) {
-        let mut events = Vec::new();
+        let mut events = self.db.take_notices();
         for (key, link) in &self.db.links {
             loop {
                 match link.worker.events.try_recv() {
@@ -582,7 +703,7 @@ impl App {
             self.execute_sql_tab(ctx);
         }
         if cancel {
-            self.db.cancel();
+            self.db.cancel(ctx);
         }
     }
 
@@ -653,8 +774,8 @@ impl App {
                 self.start_query(&source, source.kind.tables(), Purpose::Tables(name), ctx);
             }
             Some(Action::Preview(source, table)) => {
-                self.db.summary = format!("{} · {table}", source.name);
-                let sql = format!("SELECT * FROM {}", quoted(source.kind, &table));
+                self.db.summary = format!("{} · {}", source.name, table.display());
+                let sql = format!("SELECT * FROM {}", table.quoted(source.kind));
                 self.start_query(&source, &sql, Purpose::Query, ctx);
             }
             Some(Action::Edit(source)) => {
@@ -698,15 +819,7 @@ impl App {
                 .map_err(|e| t!("database.error.settings", error = e).into_owned())?;
             workspace.settings = settings;
             // The password may have changed: connect again on the next query.
-            self.db.links.remove(&key);
-            if self
-                .db
-                .pending
-                .as_ref()
-                .is_some_and(|pending| pending.key == key)
-            {
-                self.db.pending = None;
-            }
+            self.db.unlink(&key);
             Ok(())
         })();
         self.db.message = result.err().unwrap_or_else(|| {
@@ -759,7 +872,7 @@ impl App {
 
 enum Action {
     Tables(Source),
-    Preview(Source, String),
+    Preview(Source, TableName),
     Edit(Source),
     Save,
     Remove,
@@ -794,8 +907,8 @@ impl Panel {
             ui.horizontal(|ui| {
                 ui.add_space(12.0);
                 if ui
-                    .link(RichText::new(table).monospace().size(12.0))
-                    .on_hover_text("SELECT * FROM … — wiersze wczytywane stronami")
+                    .link(RichText::new(table.display()).monospace().size(12.0))
+                    .on_hover_text(t!("database.source.preview.tooltip"))
                     .clicked()
                 {
                     action = Some(Action::Preview(source.clone(), table.clone()));
@@ -954,26 +1067,58 @@ mod tests {
             .get(&format!("{}/{}", app.environment, first.name))
             .and_then(|link| link.cancel.clone())
             .expect("the first query connected");
-        let slow = "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 5000000) SELECT count(*) FROM n";
-        app.start_query(&first, slow, Purpose::Query, &ctx);
-        std::thread::sleep(Duration::from_millis(200));
-        app.poll_database();
-        assert!(
-            app.db.pending.is_some(),
-            "the second query ended before the late cancel, so nothing was checked"
-        );
+        // The second query stays open after its first page: the worker keeps its
+        // cursor, so the connection still runs it when the late cancel arrives.
+        let endless =
+            "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n) SELECT i FROM n";
+        query(&mut app, &ctx, &first, endless);
+        let open = |app: &App| {
+            app.db
+                .result
+                .as_ref()
+                .and_then(|result| result.as_ref().ok())
+                .map(|output| (output.id, output.table.rows.len(), output.rest))
+        };
+        let second_query = app.db.next_id;
+        assert_eq!(open(&app), Some((second_query, PAGE_ROWS, Rest::Open)));
         assert_eq!(late.cancel(first_query), Ok(()));
-        let deadline = Instant::now() + Duration::from_secs(60);
+        // Had the cancel reached SQLite, the next step of the open cursor would fail.
+        app.more_rows(PAGE_ROWS);
+        let deadline = Instant::now() + Duration::from_secs(20);
         while app.db.pending.is_some() {
-            assert!(Instant::now() < deadline, "no answer to the second query");
+            assert!(Instant::now() < deadline, "no answer to the next page");
             std::thread::sleep(Duration::from_millis(10));
             app.poll_database();
         }
-        let result = app.db.result.as_ref().map(|result| result.as_ref().err());
         assert_eq!(
-            result,
-            Some(None),
+            open(&app),
+            Some((second_query, 2 * PAGE_ROWS, Rest::Open)),
             "the cancel of the first query stopped the second one"
+        );
+        app.db.stop(&format!("{}/{}", app.environment, first.name));
+    }
+
+    /// PR #45 review: saving a source with an open result ends its worker, so the
+    /// result must stop offering what only the worker can do.
+    #[test]
+    fn saving_a_source_closes_its_open_result() {
+        let temp = tempfile::tempdir().expect("temporary directory");
+        let ctx = Context::default();
+        let (mut app, first, _) = app_with_two_sources(temp.path(), &ctx);
+        let endless =
+            "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n) SELECT i FROM n";
+        query(&mut app, &ctx, &first, endless);
+        app.db.draft = first.clone();
+        app.save_source(false);
+        let output = app
+            .db
+            .result
+            .as_ref()
+            .and_then(|result| result.as_ref().ok())
+            .expect("the result stays");
+        assert_eq!(
+            (output.rest, output.table.rows.len()),
+            (Rest::Closed, PAGE_ROWS)
         );
     }
 
@@ -988,13 +1133,25 @@ mod tests {
 
     #[test]
     fn table_names_are_quoted_for_each_dialect() {
+        let name = |values: &[&str]| {
+            TableName::from_row(values.iter().map(|v| Some((*v).to_owned())).collect())
+                .expect("a name")
+        };
         assert_eq!(
-            quoted(Kind::Postgres, "public.order items"),
+            name(&["public", "order items"]).quoted(Kind::Postgres),
             r#""public"."order items""#
         );
-        assert_eq!(quoted(Kind::Postgres, r#"we"ird"#), r#""we""ird""#);
-        assert_eq!(quoted(Kind::Mysql, "a`b"), "`a``b`");
-        assert_eq!(quoted(Kind::Sqlite, "items"), r#""items""#);
+        // PR #45 review: a dot in the schema stays in the schema.
+        let dotted = name(&["sales.eu", "orders"]);
+        assert_eq!(dotted.quoted(Kind::Postgres), r#""sales.eu"."orders""#);
+        assert_eq!(dotted.display(), "sales.eu.orders");
+        assert_eq!(
+            name(&["public", r#"we"ird"#]).quoted(Kind::Postgres),
+            r#""public"."we""ird""#
+        );
+        assert_eq!(name(&["a`b"]).quoted(Kind::Mysql), "`a``b`");
+        assert_eq!(name(&["items"]).quoted(Kind::Sqlite), r#""items""#);
+        assert_eq!(TableName::from_row(vec![None]), None);
     }
 
     #[test]

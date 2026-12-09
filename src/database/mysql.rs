@@ -9,6 +9,9 @@ use std::sync::Arc;
 pub struct Mysql {
     connection: Conn,
     opts: Opts,
+    /// A stopped result could not be cancelled and was abandoned unread: the
+    /// session is mid-response and must not run another statement.
+    broken: bool,
 }
 
 fn message(error: &Error) -> String {
@@ -46,7 +49,10 @@ impl Mysql {
             .user(Some(user))
             .pass(password)
             .db_name((!database.is_empty()).then_some(database))
-            .tcp_connect_timeout(Some(driver::CONNECT_TIMEOUT));
+            .tcp_connect_timeout(Some(driver::CONNECT_TIMEOUT))
+            // The driver may move a session that started on TCP to a local socket,
+            // where `SslOpts` no longer applies: keep required encryption on TCP.
+            .prefer_socket(matches!(source.tls, Tls::Disable | Tls::Prefer));
         // `prefer` and `require` encrypt without checking the certificate, like the
         // `mysql` client's default `ssl-mode=PREFERRED`.
         let unverified = SslOpts::default()
@@ -66,7 +72,11 @@ impl Mysql {
             }
             Err(error) => return Err(message(&error)),
         };
-        Ok(Self { connection, opts })
+        Ok(Self {
+            connection,
+            opts,
+            broken: false,
+        })
     }
 }
 
@@ -90,7 +100,10 @@ impl Connection for Mysql {
     fn stream(&mut self, sql: &str, pager: &mut Pager<'_>) -> Result<(), String> {
         let cancel = self.canceller();
         let mut result = self.connection.query_iter(sql).map_err(|e| message(&e))?;
-        while let Some(mut set) = result.iter() {
+        let stopped = 'sets: loop {
+            let Some(mut set) = result.iter() else {
+                break 'sets None;
+            };
             let columns = set
                 .columns()
                 .as_ref()
@@ -106,21 +119,33 @@ impl Connection for Mysql {
                 let values: Row = row.unwrap().into_iter().map(text).collect();
                 if !pager.row(values) {
                     // Dropping the result reads every row left; stop the server first.
-                    let _ = cancel();
-                    return Ok(());
+                    break 'sets Some(cancel());
                 }
             }
             if shown {
                 pager.end();
             }
+        };
+        match stopped {
+            None => {
+                drop(result);
+                pager.finish();
+                Ok(())
+            }
+            Some(Ok(())) => Ok(()),
+            Some(Err(error)) => {
+                // The server goes on with the query and the rest of the script. Reading
+                // the rest would wait for all of it, so leave it unread: the worker drops
+                // this connection, which closes its socket, and opens a new one.
+                std::mem::forget(result);
+                self.broken = true;
+                Err(t!("database.error.cancel_failed", error = error).into_owned())
+            }
         }
-        drop(result);
-        pager.finish();
-        Ok(())
     }
 
     fn alive(&mut self) -> bool {
-        self.connection.ping().is_ok()
+        !self.broken && self.connection.ping().is_ok()
     }
 }
 

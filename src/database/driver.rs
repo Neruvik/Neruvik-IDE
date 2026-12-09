@@ -38,7 +38,8 @@ pub trait Connection {
 
     /// Runs every statement of `sql` and gives the rows of the first statement that
     /// returns columns to `pager`. The statements after it run once those rows are
-    /// read to the end; when the pager stops, the driver abandons the script.
+    /// read to the end; when the pager stops, the driver abandons the script. A page
+    /// that is not the last one goes out once the row after it has been read.
     ///
     /// # Errors
     ///
@@ -95,7 +96,9 @@ impl<'s> Pager<'s> {
         if self.state != State::Reading {
             return self.state != State::Stopped;
         }
-        self.rows.push(row);
+        // A full page goes out only when a row after it shows that the result goes on,
+        // so a result that ends exactly at a page boundary arrives with `last` set. The
+        // row read ahead opens the next page.
         if self.rows.len() >= self.want {
             let page = Page {
                 columns: &self.columns,
@@ -104,10 +107,14 @@ impl<'s> Pager<'s> {
             };
             match (self.sink)(page) {
                 Next::More(count) => self.want = count.max(1),
-                Next::Stop => self.state = State::Stopped,
+                Next::Stop => {
+                    self.state = State::Stopped;
+                    return false;
+                }
             }
         }
-        self.state != State::Stopped
+        self.rows.push(row);
+        true
     }
 
     /// The shown result set has no more rows.
@@ -197,10 +204,33 @@ mod tests {
         };
         let mut pager = Pager::new(1, &mut sink);
         pager.begin(vec!["id".into()]);
-        assert!(!pager.row(row("1")));
-        assert!(!pager.row(row("2")), "stays stopped");
+        assert!(
+            pager.row(row("1")),
+            "a full page waits for the row after it"
+        );
+        assert!(!pager.row(row("2")));
+        assert!(!pager.row(row("3")), "stays stopped");
         pager.finish();
         assert_eq!(calls, 1);
+    }
+
+    /// PR #45 review: a result of exactly one page must arrive as the last one, or
+    /// the grid offers no way to find out that nothing is left.
+    #[test]
+    fn a_result_ending_at_a_page_boundary_is_the_last_page() {
+        let mut pages = Vec::new();
+        let mut sink = |page: Page<'_>| {
+            pages.push((page.rows.len(), page.last));
+            Next::More(2)
+        };
+        let mut pager = Pager::new(2, &mut sink);
+        pager.begin(vec!["id".into()]);
+        for value in ["1", "2", "3", "4"] {
+            assert!(pager.row(row(value)));
+        }
+        pager.end();
+        pager.finish();
+        assert_eq!(pages, [(2, false), (2, true)]);
     }
 
     #[test]

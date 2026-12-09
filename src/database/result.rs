@@ -1,13 +1,21 @@
 //! The result card: the rows read so far, how to read more, export them or stop.
 
 use super::csv::Export;
+use super::driver::Row;
 use super::worker::Command;
-use super::{Pending, Table, Wait, MAX_ROWS, PAGE_ROWS};
+use super::{notify, Notice, Pending, Table, Wait, MAX_ROWS, PAGE_ROWS};
 use crate::theme::pal;
 use crate::App;
-use egui::{Align, Layout, RichText, Ui};
+use egui::{Align, Context, Layout, RichText, Ui};
 use egui_extras::{Column, TableBuilder};
-use std::time::{Duration, Instant};
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::Sender;
+use std::sync::Arc;
+use std::time::Duration;
+
+/// Loaded rows written between two checks for a cancel request.
+const EXPORT_CHUNK: usize = 1000;
 
 /// Whether the rows of a result not read yet can still be read.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -129,10 +137,11 @@ impl App {
                 grid(ui, &output.table);
             }
         }
+        let ctx = ui.ctx().clone();
         match action {
             Some(Action::More(count)) => self.more_rows(count),
-            Some(Action::Export) => self.export_result(),
-            Some(Action::Cancel) => self.db.cancel(),
+            Some(Action::Export) => self.export_result(&ctx),
+            Some(Action::Cancel) => self.db.cancel(&ctx),
             None => {}
         }
     }
@@ -164,6 +173,9 @@ impl App {
                     action = Some(Action::Cancel);
                 }
             });
+            if let Some(note) = self.db.pending.as_ref().and_then(|p| p.note.as_ref()) {
+                ui.add(egui::Label::new(RichText::new(note).color(pal().error)).wrap());
+            }
             ui.ctx().request_repaint_after(Duration::from_secs(1));
         }
         let output = match &self.db.result {
@@ -193,7 +205,7 @@ impl App {
         action
     }
 
-    fn more_rows(&mut self, count: usize) {
+    pub(super) fn more_rows(&mut self, count: usize) {
         let Some(Ok(output)) = &self.db.result else {
             return;
         };
@@ -217,16 +229,12 @@ impl App {
             }
             return;
         }
-        self.db.pending = Some(Pending {
-            key,
-            id,
-            started: Instant::now(),
-            wait,
-        });
+        self.db.pending = Some(Pending::new(key, id, wait));
     }
 
     /// Writes the rows read so far to a chosen file, and lets the worker add the rest.
-    fn export_result(&mut self) {
+    /// The file is written on a thread of its own, which the cancel button stops.
+    fn export_result(&mut self, ctx: &Context) {
         let Some(Ok(output)) = &mut self.db.result else {
             return;
         };
@@ -239,32 +247,81 @@ impl App {
         let Some(path) = dialog.save_file() else {
             return;
         };
-        let export = Export::create(&path, &output.table.columns)
-            .and_then(|mut export| export.rows(&output.table.rows).map(|()| export));
-        let export = match export {
-            Ok(export) => export,
-            Err(error) => {
-                output.note = Some((error, true));
-                return;
-            }
-        };
-        if output.rest != Rest::Open {
-            output.note = Some(match export.finish() {
-                Ok(rows) => (
-                    t!(
-                        "database.result.exported",
-                        rows = crate::i18n::plural("database.rows", rows),
-                        path = path.display()
-                    )
-                    .into_owned(),
-                    false,
-                ),
-                Err(error) => (error, true),
-            });
-            return;
-        }
         let (key, id) = (output.key.clone(), output.id);
-        self.send_for_result(key, id, Command::Export { id, export }, Wait::Export);
+        let worker = match output.rest {
+            Rest::Open => {
+                let Some(link) = self.db.links.get(&key) else {
+                    output.close(
+                        Some(t!("database.result.connection_closed").into_owned()),
+                        true,
+                    );
+                    return;
+                };
+                Some(link.worker.commands.clone())
+            }
+            Rest::Complete | Rest::Closed => None,
+        };
+        let (columns, rows) = (output.table.columns.clone(), output.table.rows.clone());
+        let stop = Arc::new(AtomicBool::new(false));
+        let mut pending = Pending::new(key.clone(), id, Wait::Export);
+        pending.stop = Some(Arc::clone(&stop));
+        self.db.pending = Some(pending);
+        let (notices, ctx) = (Arc::clone(&self.db.notices), ctx.clone());
+        std::thread::spawn(move || {
+            let job = ExportJob {
+                path,
+                id,
+                worker,
+                stop,
+            };
+            // `None`: the worker took the file and reports the end itself.
+            if let Some(result) = job.write(&columns, &rows).transpose() {
+                notify(&notices, &ctx, key, id, Notice::Exported(result));
+            }
+        });
+    }
+}
+
+/// A CSV export of result `id` running away from the interface thread.
+struct ExportJob {
+    path: PathBuf,
+    id: u64,
+    /// The worker that adds the unread rows of an open result.
+    worker: Option<Sender<Command>>,
+    stop: Arc<AtomicBool>,
+}
+
+impl ExportJob {
+    /// Writes the loaded rows, then finishes the file, or hands it to the worker and
+    /// gives `None`. An unfinished file is removed, leaving `path` as it was.
+    fn write(self, columns: &[String], rows: &[Row]) -> Result<Option<(PathBuf, u64)>, String> {
+        let stopped = || {
+            self.stop
+                .load(Ordering::Relaxed)
+                .then(|| t!("database.error.interrupted").into_owned())
+        };
+        let mut export = Export::create(&self.path, columns)?;
+        for chunk in rows.chunks(EXPORT_CHUNK) {
+            if let Some(error) = stopped() {
+                return Err(error);
+            }
+            export.rows(chunk)?;
+        }
+        if let Some(error) = stopped() {
+            return Err(error);
+        }
+        match &self.worker {
+            Some(worker) => worker
+                .send(Command::Export {
+                    id: self.id,
+                    export,
+                })
+                .map(|()| None)
+                .map_err(|_| t!("database.result.connection_closed").into_owned()),
+            None => export
+                .finish()
+                .map(|count| Some((self.path.clone(), count))),
+        }
     }
 }
 
