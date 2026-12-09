@@ -72,14 +72,17 @@ pub enum Tls {
 impl Tls {
     const ALL: [Self; 4] = [Self::Disable, Self::Prefer, Self::Require, Self::VerifyFull];
 
-    /// The mode a libpq `sslmode` asks for. `verify-ca` checks more here, against the
-    /// public authorities and the host name, so a private CA fails instead of passing.
-    fn from_pgsslmode(mode: Option<&str>) -> Self {
-        match mode.map(str::trim) {
-            Some("disable") => Self::Disable,
-            Some("require") => Self::Require,
-            Some("verify-ca" | "verify-full") => Self::VerifyFull,
-            _ => Self::Prefer,
+    /// The mode for a PostgreSQL source saved before the setting existed, from the
+    /// `PGSSLMODE` and `PGSSLROOTCERT` that `psql` read for it. A check of the
+    /// certificate (`verify-*`, or `require` with a root CA file) used the root CA
+    /// file, which the driver does not read: the user chooses a mode instead.
+    fn legacy(mode: Option<&str>, root_certificate: bool) -> Result<Self, String> {
+        let mode = mode.map_or("prefer", str::trim);
+        match mode {
+            "disable" => Ok(Self::Disable),
+            "allow" | "prefer" | "" => Ok(Self::Prefer),
+            "require" if !root_certificate => Ok(Self::Require),
+            _ => Err(t!("database.error.tls_choice", mode = mode).into_owned()),
         }
     }
 
@@ -108,14 +111,37 @@ pub struct Source {
     pub tls: Option<Tls>,
 }
 
+/// Whether libpq would find a root CA file: `PGSSLROOTCERT`, or its default
+/// `~/.postgresql/root.crt` (`%APPDATA%\\postgresql\\root.crt` on Windows).
+fn libpq_root_certificate() -> bool {
+    if std::env::var_os("PGSSLROOTCERT").is_some() {
+        return true;
+    }
+    let default = if cfg!(windows) {
+        std::env::var_os("APPDATA").map(|dir| Path::new(&dir).join("postgresql").join("root.crt"))
+    } else {
+        std::env::var_os("HOME").map(|dir| Path::new(&dir).join(".postgresql").join("root.crt"))
+    };
+    default.is_some_and(|path| path.exists())
+}
+
 impl Source {
-    /// The encryption of the connection. A PostgreSQL source saved without one keeps
-    /// following `PGSSLMODE`, which `psql` read for it, and `prefer` without it.
-    pub fn encryption(&self) -> Tls {
-        self.tls.unwrap_or_else(|| match self.kind {
-            Kind::Postgres => Tls::from_pgsslmode(std::env::var("PGSSLMODE").ok().as_deref()),
-            Kind::Mysql | Kind::Sqlite => Tls::Prefer,
-        })
+    /// The encryption of the connection. A saved mode always wins; a PostgreSQL source
+    /// saved without one goes on as `psql` did for it, as far as the driver can.
+    ///
+    /// # Errors
+    ///
+    /// The user must choose a mode for the source, as its environment asked `psql` for
+    /// a check this driver cannot repeat.
+    pub fn encryption(&self) -> Result<Tls, String> {
+        match (self.tls, self.kind) {
+            (Some(tls), _) => Ok(tls),
+            (None, Kind::Postgres) => Tls::legacy(
+                std::env::var("PGSSLMODE").ok().as_deref(),
+                libpq_root_certificate(),
+            ),
+            (None, Kind::Mysql | Kind::Sqlite) => Ok(Tls::Prefer),
+        }
     }
 }
 
@@ -1019,7 +1045,8 @@ impl Panel {
                 ui.label(t!("database.form.tls"));
                 // Saving the form keeps the mode shown, so it no longer depends on the
                 // environment.
-                let mut tls = draft.encryption();
+                // A source that must choose starts from the mode that checks the most.
+                let mut tls = draft.encryption().unwrap_or(Tls::VerifyFull);
                 egui::ComboBox::from_id_salt("db-tls")
                     .selected_text(tls.title())
                     .show_ui(ui, |ui| {
@@ -1383,17 +1410,27 @@ mod tests {
         let source: Source =
             serde_json::from_str(r#"{"name":"app","kind":"postgres"}"#).expect("source");
         assert_eq!(source.tls, None);
-        assert_eq!(Tls::from_pgsslmode(None), Tls::Prefer);
-        assert_eq!(Tls::from_pgsslmode(Some("verify-full")), Tls::VerifyFull);
-        assert_eq!(Tls::from_pgsslmode(Some("verify-ca")), Tls::VerifyFull);
-        assert_eq!(Tls::from_pgsslmode(Some("require")), Tls::Require);
-        assert_eq!(Tls::from_pgsslmode(Some("disable")), Tls::Disable);
-        assert_eq!(Tls::from_pgsslmode(Some("allow")), Tls::Prefer);
+        assert_eq!(Tls::legacy(None, false), Ok(Tls::Prefer));
+        assert_eq!(Tls::legacy(Some("allow"), false), Ok(Tls::Prefer));
+        assert_eq!(Tls::legacy(Some("disable"), true), Ok(Tls::Disable));
+        assert_eq!(Tls::legacy(Some("require"), false), Ok(Tls::Require));
+        // PR #45 review: these checked the certificate against PGSSLROOTCERT or
+        // ~/.postgresql/root.crt, which the driver does not read.
+        assert!(Tls::legacy(Some("require"), true).is_err());
+        assert!(Tls::legacy(Some("verify-ca"), false).is_err());
+        assert!(Tls::legacy(Some("verify-full"), false).is_err());
+        assert!(Tls::legacy(Some("unknown"), false).is_err());
         let saved = Source {
             tls: Some(Tls::Disable),
             ..source
         };
-        assert_eq!(saved.encryption(), Tls::Disable, "a saved mode wins");
+        assert_eq!(saved.encryption(), Ok(Tls::Disable), "a saved mode wins");
+        let mysql = Source {
+            kind: Kind::Mysql,
+            tls: None,
+            ..saved.clone()
+        };
+        assert_eq!(mysql.encryption(), Ok(Tls::Prefer));
         let json = serde_json::to_string(&Source {
             tls: Some(Tls::VerifyFull),
             ..saved

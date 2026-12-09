@@ -112,10 +112,20 @@ fn message(error: &tokio_postgres::Error) -> String {
 
 impl Postgres {
     pub fn connect(source: &Source, password: Option<&str>) -> Result<Self, String> {
+        Self::connect_within(source, password, driver::SETUP_TIMEOUT)
+    }
+
+    /// Connects, giving TLS, authentication and the version probe `setup` each.
+    fn connect_within(
+        source: &Source,
+        password: Option<&str>,
+        setup: std::time::Duration,
+    ) -> Result<Self, String> {
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()
             .map_err(|error| error.to_string())?;
+        let encryption = source.encryption()?;
         let mut config = tokio_postgres::Config::new();
         let host = source.host.trim();
         config
@@ -127,7 +137,7 @@ impl Postgres {
             })
             .application_name("Neruvik")
             .connect_timeout(driver::CONNECT_TIMEOUT)
-            .ssl_mode(match source.encryption() {
+            .ssl_mode(match encryption {
                 Tls::Disable => SslMode::Disable,
                 Tls::Prefer => SslMode::Prefer,
                 Tls::Require | Tls::VerifyFull => SslMode::Require,
@@ -138,20 +148,12 @@ impl Postgres {
         if let Some(password) = password {
             config.password(password);
         }
-        let tls = tls_connector(source.encryption())?;
+        let tls = tls_connector(encryption)?;
         // `connect_timeout` covers only the TCP connection: bound TLS, authentication
         // and the first answer too, as the interface cannot cancel them.
-        let timeout = || {
-            t!(
-                "database.error.setup_timeout",
-                seconds = driver::SETUP_TIMEOUT.as_secs()
-            )
-            .into_owned()
-        };
+        let timeout = || t!("database.error.setup_timeout", seconds = setup.as_secs()).into_owned();
         let (client, connection) = runtime
-            .block_on(async {
-                tokio::time::timeout(driver::SETUP_TIMEOUT, config.connect(tls.clone())).await
-            })
+            .block_on(async { tokio::time::timeout(setup, config.connect(tls.clone())).await })
             .map_err(|_| timeout())?
             .map_err(|error| message(&error))?;
         // A current-thread runtime drives the connection only inside `block_on`, so
@@ -159,11 +161,7 @@ impl Postgres {
         runtime.spawn(connection);
         let shown = runtime
             .block_on(async {
-                tokio::time::timeout(
-                    driver::SETUP_TIMEOUT,
-                    client.simple_query("SHOW server_version"),
-                )
-                .await
+                tokio::time::timeout(setup, client.simple_query("SHOW server_version")).await
             })
             .map_err(|_| timeout())?;
         let version = shown.ok().and_then(|messages| {
@@ -195,15 +193,26 @@ impl Postgres {
             self.broken = true;
             return Err(t!("database.error.cancel_failed", error = error).into_owned());
         }
-        let mut confirmed = false;
+        let mut failure = None;
         while let Some(received) = self.runtime.block_on(stream.next()) {
             if let Err(error) = received {
-                confirmed = error.code() == Some(&SqlState::QUERY_CANCELED);
+                failure = Some(error);
                 break;
             }
         }
-        self.broken = !confirmed;
-        Ok(())
+        match failure {
+            Some(error) if error.code() == Some(&SqlState::QUERY_CANCELED) => Ok(()),
+            // The script ended without the cancel, which may still reach the next one.
+            None => {
+                self.broken = true;
+                Ok(())
+            }
+            // A later statement failed before the cancel arrived: tell the user.
+            Some(error) => {
+                self.broken = true;
+                Err(message(&error))
+            }
+        }
     }
 }
 
@@ -338,6 +347,29 @@ mod tests {
         assert!(Postgres::connect(&source, None).is_err());
     }
 
+    /// PR #45 review: a server that accepts the connection but never answers the TLS
+    /// request is given up after the setup time, not waited for.
+    #[test]
+    fn a_silent_server_times_out_during_setup() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("listener");
+        let port = listener.local_addr().expect("address").port();
+        let silent = std::thread::spawn(move || listener.accept().map(|(stream, _)| stream));
+        let source = Source {
+            kind: Kind::Postgres,
+            host: "127.0.0.1".into(),
+            port: port.to_string(),
+            tls: Some(Tls::Require),
+            ..Source::default()
+        };
+        let started = std::time::Instant::now();
+        let error = Postgres::connect_within(&source, None, std::time::Duration::from_secs(1))
+            .err()
+            .expect("timed out");
+        assert_eq!(error, t!("database.error.setup_timeout", seconds = 1));
+        assert!(started.elapsed() < std::time::Duration::from_secs(10));
+        drop(silent.join());
+    }
+
     #[test]
     fn runs_for_real_against_a_test_server() {
         let Some((source, password)) = server() else {
@@ -370,6 +402,19 @@ mod tests {
             !postgres.retired(),
             "a cancel the server confirmed keeps the session"
         );
+        // PR #45 review: a statement that fails while the stopped result is read to
+        // its end is reported, and the session is not kept.
+        let mut postgres = Postgres::connect(&source, Some(&password)).expect("connect");
+        let mut stop = |_: Page<'_>| Next::Stop;
+        let error = postgres
+            .stream(
+                "SELECT generate_series(1, 200); SELECT 1 / 0",
+                &mut Pager::new(100, &mut stop),
+            )
+            .expect_err("the later error is reported");
+        assert!(error.contains("division by zero"), "{error}");
+        assert!(postgres.retired());
+        let mut postgres = Postgres::connect(&source, Some(&password)).expect("connect");
         assert_eq!(
             collect(&mut postgres, "SELECT 2", 1).expect("next query"),
             [vec![text("2")]]

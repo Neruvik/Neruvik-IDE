@@ -72,8 +72,8 @@ database.panel.remove:
   en: "Delete"
   pl: "Usuń"
 database.panel.note:
-  en: "Neruvik connects to the database directly, without psql, mysql or sqlite3, and keeps the connection open until the source settings change. ~/.pgpass, ~/.my.cnf and libpq environment variables such as PGHOST or PGSSLROOTCERT are not read; only a source saved without an encryption setting follows PGSSLMODE. Passwords go to the system keychain (macOS Keychain, Windows Credential Manager, Secret Service on Linux)."
-  pl: "Neruvik łączy się z bazą bezpośrednio, bez psql, mysql ani sqlite3, i trzyma połączenie otwarte do zmiany ustawień źródła. Pliki ~/.pgpass i ~/.my.cnf oraz zmienne środowiskowe libpq, takie jak PGHOST czy PGSSLROOTCERT, nie są czytane; tylko źródło zapisane bez ustawienia szyfrowania kieruje się PGSSLMODE. Hasła trafiają do pęku kluczy systemu (Pęk kluczy macOS, Menedżer poświadczeń Windows, Secret Service na Linuksie)."
+  en: "Neruvik connects to the database directly, without psql, mysql or sqlite3, and keeps the connection open until the source settings change. ~/.pgpass, ~/.my.cnf and libpq environment variables such as PGHOST or PGSSLROOTCERT are not read; a source saved without an encryption setting follows PGSSLMODE only where no root CA file was used. Passwords go to the system keychain (macOS Keychain, Windows Credential Manager, Secret Service on Linux)."
+  pl: "Neruvik łączy się z bazą bezpośrednio, bez psql, mysql ani sqlite3, i trzyma połączenie otwarte do zmiany ustawień źródła. Pliki ~/.pgpass i ~/.my.cnf oraz zmienne środowiskowe libpq, takie jak PGHOST czy PGSSLROOTCERT, nie są czytane; źródło zapisane bez ustawienia szyfrowania kieruje się PGSSLMODE tylko wtedy, gdy nie używało pliku głównego CA. Hasła trafiają do pęku kluczy systemu (Pęk kluczy macOS, Menedżer poświadczeń Windows, Secret Service na Linuksie)."
 database.message.removed:
   en: "Source removed."
   pl: "Usunięto źródło."
@@ -197,6 +197,9 @@ database.error.copy_unsupported:
 database.error.setup_timeout:
   en: "The server did not finish setting up the connection within %{seconds} s"
   pl: "Serwer nie dokończył nawiązywania połączenia w ciągu %{seconds} s"
+database.error.tls_choice:
+  en: "Choose the encryption of this source in the Databases panel and save it. It was saved without one, and PGSSLMODE=%{mode} asked psql to check the certificate against a root CA file, which Neruvik does not read."
+  pl: "Wybierz szyfrowanie tego źródła w panelu Bazy danych i zapisz je. Źródło zapisano bez tego ustawienia, a PGSSLMODE=%{mode} kazało psql sprawdzać certyfikat względem pliku głównego CA, którego Neruvik nie czyta."
 database.form.tls:
   en: "Encryption"
   pl: "Szyfrowanie"

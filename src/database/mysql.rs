@@ -43,7 +43,7 @@ impl Mysql {
             user => user.to_owned(),
         };
         let database = source.database.trim();
-        let tls = source.encryption();
+        let tls = source.encryption()?;
         let builder = OptsBuilder::new()
             .ip_or_hostname(Some(if host.is_empty() { "localhost" } else { host }))
             .tcp_port(driver::port(&source.port, 3306)?)
