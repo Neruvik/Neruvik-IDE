@@ -1,0 +1,70 @@
+name: Approve core team
+# Core team members may bypass the review on main (ruleset bypass list), but the
+# Mergify merge queue still waits for an approving review, so a pull request from
+# the core team is approved once CI passes on its latest commit. This replaces the
+# Mergify review rule, as Mergify is retiring Workflow Automation.
+#
+# workflow_run runs the copy of this file on main and never checks out the pull
+# request, so fork pull requests cannot change what it does.
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+
+permissions:
+  pull-requests: write
+
+jobs:
+  approve:
+    if: >-
+      github.event.workflow_run.event == 'pull_request' &&
+      github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Approve if the author is in the core team
+        env:
+          # Approving needs the repository setting "Allow GitHub Actions to create
+          # and approve pull requests".
+          GH_TOKEN: ${{ github.token }}
+          # GITHUB_TOKEN cannot read team membership; this token needs read access
+          # to the organization's members.
+          ORG_TOKEN: ${{ secrets.CORE_TEAM_READ_TOKEN }}
+          REPO: ${{ github.repository }}
+          ORG: ${{ github.repository_owner }}
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          if [ -z "$ORG_TOKEN" ]; then
+            echo "::error::The CORE_TEAM_READ_TOKEN secret is not set."
+            exit 1
+          fi
+
+          pr=$(gh pr list --repo "$REPO" --state open --base main --search "$HEAD_SHA" \
+            --json number,author,headRefOid,isDraft \
+            --jq "[.[] | select(.headRefOid == \"$HEAD_SHA\")][0]")
+          if [ -z "$pr" ] || [ "$pr" = "null" ]; then
+            echo "No open pull request against main has $HEAD_SHA as its latest commit."
+            exit 0
+          fi
+          number=$(jq -r .number <<< "$pr")
+          author=$(jq -r .author.login <<< "$pr")
+          if [ "$(jq -r .isDraft <<< "$pr")" = true ]; then
+            echo "#$number is a draft."
+            exit 0
+          fi
+
+          state=$(GH_TOKEN="$ORG_TOKEN" gh api "orgs/$ORG/teams/core/memberships/$author" \
+            --jq .state 2>/dev/null || true)
+          if [ "$state" != active ]; then
+            echo "$author is not an active member of $ORG/core."
+            exit 0
+          fi
+
+          approved=$(gh pr view "$number" --repo "$REPO" --json reviews \
+            --jq '[.reviews[] | select(.author.login == "github-actions" and .state == "APPROVED")] | length')
+          if [ "$approved" != 0 ]; then
+            echo "#$number is already approved by this workflow."
+            exit 0
+          fi
+
+          gh pr review "$number" --repo "$REPO" --approve \
+            --body "Approved automatically: $author is in the core team and CI passed."
