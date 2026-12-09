@@ -5,6 +5,7 @@ use super::csv::Export;
 use super::driver::{Canceller, Connection, Next, Page, Pager, Row};
 use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::{Arc, Mutex, PoisonError};
 
 /// Rows read at a time while an export streams to its file.
 const EXPORT_PAGE: usize = 5000;
@@ -25,7 +26,7 @@ pub enum Command {
 pub enum Event {
     Connected {
         version: Option<String>,
-        cancel: Canceller,
+        cancel: Cancel,
     },
     Page {
         id: u64,
@@ -42,6 +43,38 @@ pub enum Event {
         id: u64,
         result: Result<(PathBuf, u64), String>,
     },
+}
+
+/// The operation a worker's connection runs: a query with its pages and export.
+type Running = Arc<Mutex<Option<u64>>>;
+
+fn set_running(running: &Running, id: Option<u64>) {
+    *running.lock().unwrap_or_else(PoisonError::into_inner) = id;
+}
+
+/// Interrupts one operation of a worker, never the one after it.
+#[derive(Clone)]
+pub struct Cancel {
+    cancel: Canceller,
+    running: Running,
+}
+
+impl Cancel {
+    /// Interrupts operation `id` if the connection still runs it, and does nothing
+    /// once it has ended. The worker starts no other operation until this returns,
+    /// so a request that arrives late cannot stop the next query.
+    ///
+    /// # Errors
+    ///
+    /// Why the driver could not send the interruption.
+    pub fn cancel(&self, id: u64) -> Result<(), String> {
+        let running = self.running.lock().unwrap_or_else(PoisonError::into_inner);
+        if *running == Some(id) {
+            (self.cancel)()
+        } else {
+            Ok(())
+        }
+    }
 }
 
 /// Opens a connection; called again after the previous one broke.
@@ -70,6 +103,7 @@ pub fn spawn(connect: Connect, wake: impl Fn() + Send + 'static) -> Worker {
 fn serve(connect: &Connect, inbox: &Receiver<Command>, send: &dyn Fn(Event) -> bool) {
     let mut connection: Option<Box<dyn Connection>> = None;
     let mut pending = None;
+    let running = Running::default();
     loop {
         let command = match pending.take() {
             Some(command) => command,
@@ -103,7 +137,10 @@ fn serve(connect: &Connect, inbox: &Receiver<Command>, send: &dyn Fn(Event) -> b
                 Ok(mut opened) => {
                     send(Event::Connected {
                         version: opened.version(),
-                        cancel: opened.canceller(),
+                        cancel: Cancel {
+                            cancel: opened.canceller(),
+                            running: Arc::clone(&running),
+                        },
                     });
                     connection.insert(opened)
                 }
@@ -121,7 +158,10 @@ fn serve(connect: &Connect, inbox: &Receiver<Command>, send: &dyn Fn(Event) -> b
             export: None,
             error: None,
         };
+        // Waits for a cancel request in flight, which then sees the new operation.
+        set_running(&running, Some(id));
         let result = open.stream(&sql, &mut Pager::new(want, &mut |page| session.page(page)));
+        set_running(&running, None);
         let Session { export, error, .. } = session;
         if result.is_err() && !open.alive() {
             connection = None;
@@ -350,7 +390,7 @@ mod tests {
         let export = Export::create(&path, &columns).expect("create");
         assert!(send(Command::Export { id: 1, export }));
         std::thread::sleep(Duration::from_millis(200));
-        assert_eq!(cancel.map(|cancel| cancel()), Some(Ok(())));
+        assert_eq!(cancel.map(|cancel| cancel.cancel(1)), Some(Ok(())));
         match worker.events.recv_timeout(Duration::from_secs(10)) {
             Ok(Event::Exported {
                 id: 1,

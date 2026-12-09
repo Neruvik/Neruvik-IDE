@@ -2,9 +2,9 @@
 //! is `""`, so the two stay apart after a round trip.
 
 use super::driver::Row;
-use std::fs::File;
 use std::io::{self, BufWriter, Write};
 use std::path::{Path, PathBuf};
+use tempfile::NamedTempFile;
 
 fn field(out: &mut impl Write, value: Option<&str>) -> io::Result<()> {
     let Some(text) = value else {
@@ -32,17 +32,28 @@ fn record<'a>(
     out.write_all(b"\r\n")
 }
 
-/// A CSV file being written, removed again unless it is finished.
+/// A CSV file being written. The rows go to a temporary file next to `path`, which
+/// takes the place of `path` only when the export finishes; an unfinished export
+/// leaves `path`, and whatever file was there before, untouched.
 pub struct Export {
-    out: Option<BufWriter<File>>,
+    out: Option<BufWriter<NamedTempFile>>,
     path: PathBuf,
     rows: u64,
 }
 
 impl Export {
-    /// Creates the file and writes the header.
+    /// Creates the temporary file and writes the header.
     pub fn create(path: &Path, columns: &[String]) -> Result<Self, String> {
-        let file = File::create(path).map_err(|error| format!("{}: {error}", path.display()))?;
+        let error = |error: io::Error| format!("{}: {error}", path.display());
+        let dir = match path.parent() {
+            Some(dir) if !dir.as_os_str().is_empty() => dir,
+            _ => Path::new("."),
+        };
+        let file = tempfile::Builder::new()
+            .prefix(".neruvik-export-")
+            .suffix(".csv.part")
+            .tempfile_in(dir)
+            .map_err(error)?;
         let mut export = Self {
             out: Some(BufWriter::new(file)),
             path: path.to_path_buf(),
@@ -74,26 +85,18 @@ impl Export {
         &self.path
     }
 
-    /// Flushes the file; gives the number of rows written.
+    /// Flushes the file and puts it in place of `path`; gives the number of rows written.
     pub fn finish(mut self) -> Result<u64, String> {
         let out = self
             .out
             .take()
             .ok_or_else(|| t!("database.error.csv_closed").into_owned())?;
-        out.into_inner()
-            .map_err(|error| error.to_string())?
-            .sync_all()
-            .map_err(|error| format!("{}: {error}", self.path.display()))?;
+        let error = |error: io::Error| format!("{}: {error}", self.path.display());
+        let file = out.into_inner().map_err(|error| error.to_string())?;
+        file.as_file().sync_all().map_err(error)?;
+        file.persist(&self.path)
+            .map_err(|persist| error(persist.error))?;
         Ok(self.rows)
-    }
-}
-
-impl Drop for Export {
-    fn drop(&mut self) {
-        if self.out.take().is_some() {
-            // An unfinished export would pass for the whole result.
-            let _ = std::fs::remove_file(&self.path);
-        }
     }
 }
 
@@ -121,13 +124,34 @@ mod tests {
         );
     }
 
+    /// The temporary file of an unfinished export is removed with it.
     #[test]
     fn an_unfinished_export_leaves_no_file() {
         let temp = tempfile::tempdir().expect("temporary directory");
         let path = temp.path().join("out.csv");
         let export = Export::create(&path, &["id".into()]).expect("create");
-        assert!(path.exists());
+        assert!(
+            !path.exists(),
+            "the file appears only when the export finishes"
+        );
         drop(export);
-        assert!(!path.exists());
+        let left = std::fs::read_dir(temp.path()).expect("directory").count();
+        assert_eq!(left, 0);
+    }
+
+    /// PR #45 review: an interrupted export must not destroy a file that was
+    /// there before it started.
+    #[test]
+    fn an_unfinished_export_keeps_the_file_it_would_replace() {
+        let temp = tempfile::tempdir().expect("temporary directory");
+        let path = temp.path().join("out.csv");
+        std::fs::write(&path, "kept\r\n").expect("existing file");
+        let export = Export::create(&path, &["id".into()]).expect("create");
+        drop(export);
+        assert_eq!(
+            std::fs::read_to_string(&path).ok().as_deref(),
+            Some("kept\r\n"),
+            "the file from before the export is gone or overwritten"
+        );
     }
 }

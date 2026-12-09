@@ -10,11 +10,11 @@ use super::{
     caption, credentials, fs, pal, workspace, App, BTreeMap, Context, Dock, Frame, Instant, Path,
     RichText, Sidebar, TryRecvError, Ui,
 };
-use driver::{Canceller, Connection, Row};
+use driver::{Connection, Row};
 use result::{Output, Rest};
 use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
-use worker::{Command, Event, Worker};
+use worker::{Cancel, Command, Event, Worker};
 
 /// Rows read per page of a result.
 const PAGE_ROWS: usize = 500;
@@ -201,7 +201,7 @@ pub fn short_version(value: &str) -> Option<String> {
 struct Link {
     source: Source,
     worker: Worker,
-    cancel: Option<Canceller>,
+    cancel: Option<Cancel>,
 }
 
 #[derive(Default)]
@@ -384,7 +384,8 @@ impl Panel {
             .get(&pending.key)
             .and_then(|link| link.cancel.clone())
         {
-            std::thread::spawn(move || cancel());
+            let id = pending.id;
+            std::thread::spawn(move || cancel.cancel(id));
         }
     }
 
@@ -444,9 +445,17 @@ impl App {
                 return;
             }
         }
-        // The worker closes the open result of this source before the new query.
+        // The worker closes the open result of this source before the new query. A new
+        // query replaces the result of another source too: close it, or its cursor
+        // keeps holding the connection, and SQLite's lock on the file, until then.
+        let replaces = matches!(purpose, Purpose::Query);
         if let Some(Ok(output)) = &mut self.db.result {
-            if output.key == key && output.rest == Rest::Open {
+            if output.rest == Rest::Open && (output.key == key || replaces) {
+                if output.key != key {
+                    if let Some(link) = self.db.links.get(&output.key) {
+                        let _ = link.worker.commands.send(Command::Stop);
+                    }
+                }
                 output.close(Some(t!("database.result.replaced").into_owned()), false);
             }
         }
@@ -854,6 +863,119 @@ impl Panel {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::time::Duration;
+
+    /// An app with a project whose two sources open the same SQLite file.
+    fn app_with_two_sources(root: &Path, ctx: &Context) -> (App, Source, Source) {
+        let mut app = App::new(ctx, None);
+        app.recent_path = None;
+        app.open_project(root, ctx);
+        let first = Source {
+            name: "first".into(),
+            kind: Kind::Sqlite,
+            path: "app.db".into(),
+            ..Source::default()
+        };
+        let second = Source {
+            name: "second".into(),
+            ..first.clone()
+        };
+        let environment = app.environment.clone();
+        app.workspace
+            .as_mut()
+            .expect("project opened")
+            .settings
+            .databases
+            .insert(environment, vec![first.clone(), second.clone()]);
+        (app, first, second)
+    }
+
+    /// Runs a query the way the SQL bar does and waits for its answer.
+    fn query(app: &mut App, ctx: &Context, source: &Source, sql: &str) {
+        app.start_query(source, sql, Purpose::Query, ctx);
+        assert!(app.db.pending.is_some(), "{}", app.db.message);
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while app.db.pending.is_some() {
+            assert!(Instant::now() < deadline, "no answer to {sql}");
+            std::thread::sleep(Duration::from_millis(10));
+            app.poll_database();
+        }
+    }
+
+    /// PR #45 review, P1: a result of source A replaced by a result of source B
+    /// keeps A's cursor open, and with it SQLite's read lock on the file.
+    #[test]
+    fn a_replaced_result_of_another_source_releases_its_lock() {
+        let temp = tempfile::tempdir().expect("temporary directory");
+        let file = temp.path().join("app.db");
+        rusqlite::Connection::open(&file)
+            .and_then(|db| {
+                db.execute_batch(
+                    "CREATE TABLE items (id INTEGER);
+                     WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 500)
+                     INSERT INTO items SELECT i FROM n;
+                     CREATE TABLE notes (id INTEGER);",
+                )
+            })
+            .expect("database");
+        let ctx = Context::default();
+        let (mut app, first, second) = app_with_two_sources(temp.path(), &ctx);
+        query(&mut app, &ctx, &first, "SELECT id FROM items");
+        query(&mut app, &ctx, &second, "SELECT 1");
+        let shown = app
+            .db
+            .result
+            .as_ref()
+            .and_then(|result| result.as_ref().ok());
+        let second_key = format!("{}/{}", app.environment, second.name);
+        assert_eq!(shown.map(|output| output.key.clone()), Some(second_key));
+        let writer = rusqlite::Connection::open(&file).expect("writer");
+        let written = writer.execute("INSERT INTO notes VALUES (1)", []);
+        assert!(
+            written.is_ok(),
+            "the replaced result still locks the file: {written:?}"
+        );
+    }
+
+    /// PR #45 review, P2: "Cancel" interrupts whatever the connection runs when the
+    /// request lands, so a cancel meant for a query that already ended stops the next one.
+    #[test]
+    fn a_late_cancel_does_not_stop_the_next_query() {
+        let temp = tempfile::tempdir().expect("temporary directory");
+        let ctx = Context::default();
+        let (mut app, first, _) = app_with_two_sources(temp.path(), &ctx);
+        query(&mut app, &ctx, &first, "SELECT 1");
+        let first_query = app.db.next_id;
+        // What `Panel::cancel` hands to its thread for the first query; the thread
+        // may run only after that query ended and the next one began.
+        let late = app
+            .db
+            .links
+            .get(&format!("{}/{}", app.environment, first.name))
+            .and_then(|link| link.cancel.clone())
+            .expect("the first query connected");
+        let slow = "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 5000000) SELECT count(*) FROM n";
+        app.start_query(&first, slow, Purpose::Query, &ctx);
+        std::thread::sleep(Duration::from_millis(200));
+        app.poll_database();
+        assert!(
+            app.db.pending.is_some(),
+            "the second query ended before the late cancel, so nothing was checked"
+        );
+        assert_eq!(late.cancel(first_query), Ok(()));
+        let deadline = Instant::now() + Duration::from_secs(60);
+        while app.db.pending.is_some() {
+            assert!(Instant::now() < deadline, "no answer to the second query");
+            std::thread::sleep(Duration::from_millis(10));
+            app.poll_database();
+        }
+        let result = app.db.result.as_ref().map(|result| result.as_ref().err());
+        assert_eq!(
+            result,
+            Some(None),
+            "the cancel of the first query stopped the second one"
+        );
+    }
 
     #[test]
     fn statement_under_cursor() {
