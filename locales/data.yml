@@ -1,0 +1,196 @@
+_version: 2
+database.error.client_start:
+  en: "Could not start the database client: %{error}"
+  pl: "Nie można uruchomić klienta bazy: %{error}"
+database.error.timeout:
+  en: "The query exceeded the 60 second limit and was stopped"
+  pl: "Zapytanie przekroczyło limit 60 sekund i zostało przerwane"
+database.error.psql_meta:
+  en: "psql commands starting with \\ are blocked"
+  pl: "Polecenia psql zaczynające się od \\ są zablokowane"
+database.error.sqlite_dot:
+  en: "sqlite3 commands starting with a dot are blocked"
+  pl: "Polecenia sqlite3 zaczynające się od kropki są zablokowane"
+database.error.name_dash:
+  en: "The database name cannot start with “-”"
+  pl: "Nazwa bazy nie może zaczynać się od „-”"
+database.error.path_dash:
+  en: "The database path cannot start with “-”"
+  pl: "Ścieżka bazy nie może zaczynać się od „-”"
+database.error.sqlite_path_missing:
+  en: "Enter the path to the SQLite database file"
+  pl: "Podaj ścieżkę do pliku bazy SQLite"
+database.error.client_failed:
+  en: "The database client exited with an error"
+  pl: "Klient bazy zakończył się błędem"
+database.error.no_query:
+  en: "No query under the cursor"
+  pl: "Brak zapytania pod kursorem"
+database.error.no_source:
+  en: "No data source for the %{environment} environment. Add one in the Databases panel."
+  pl: "Brak źródła danych dla środowiska %{environment}. Dodaj je w panelu Bazy."
+database.error.no_result:
+  en: "The query finished without a result"
+  pl: "Zapytanie zakończyło się bez wyniku"
+database.error.name_missing:
+  en: "Enter a source name"
+  pl: "Podaj nazwę źródła"
+database.error.no_project:
+  en: "Open a project"
+  pl: "Otwórz projekt"
+database.error.credentials:
+  en: "Credential store: %{error}"
+  pl: "Magazyn poświadczeń: %{error}"
+database.error.settings:
+  en: "Saving settings: %{error}"
+  pl: "Zapis konfiguracji: %{error}"
+database.error.sql_file:
+  en: "SQL file: %{error}"
+  pl: "Plik SQL: %{error}"
+database.rows.one:
+  en: "%{n} row"
+  pl: "%{n} wiersz"
+database.rows.few:
+  en: "%{n} rows"
+  pl: "%{n} wiersze"
+database.rows.many:
+  en: "%{n} rows"
+  pl: "%{n} wierszy"
+database.sql.no_source:
+  en: "No source"
+  pl: "Brak źródła"
+database.sql.run:
+  en: "Run ⌘/Ctrl+Enter"
+  pl: "Wykonaj ⌘/Ctrl+Enter"
+database.sql.run.tooltip:
+  en: "Runs the selection or the statement under the cursor"
+  pl: "Wykonuje zaznaczenie albo instrukcję, w której stoi kursor"
+database.sql.empty:
+  en: "The result appears after you run a query from a .sql file."
+  pl: "Wynik pojawi się po wykonaniu zapytania z pliku .sql."
+database.sql.done:
+  en: "Query executed."
+  pl: "Zapytanie wykonane."
+database.sql.shown:
+  en: "Showing %{shown} of %{total} rows"
+  pl: "Pokazano %{shown} z %{total} wierszy"
+database.panel.title:
+  en: "Databases"
+  pl: "Bazy danych"
+database.panel.environment:
+  en: "Environment %{environment}"
+  pl: "Środowisko %{environment}"
+database.panel.no_sources:
+  en: "No data sources."
+  pl: "Brak źródeł danych."
+database.panel.new_file:
+  en: "New .sql File"
+  pl: "Nowy plik .sql"
+database.panel.source_caption:
+  en: "DATA SOURCE"
+  pl: "ŹRÓDŁO DANYCH"
+database.panel.save_source:
+  en: "Save Source"
+  pl: "Zapisz źródło"
+database.panel.remove:
+  en: "Delete"
+  pl: "Usuń"
+database.panel.note:
+  en: "Neruvik uses psql, mysql or sqlite3 from PATH. Passwords go to the system keychain (macOS Keychain, Windows Credential Manager, Secret Service on Linux)."
+  pl: "Neruvik używa psql, mysql albo sqlite3 z PATH. Hasła trafiają do pęku kluczy systemu (Pęk kluczy macOS, Menedżer poświadczeń Windows, Secret Service na Linuksie)."
+database.message.removed:
+  en: "Source removed."
+  pl: "Usunięto źródło."
+database.message.saved:
+  en: "Source saved."
+  pl: "Zapisano źródło."
+database.source.tables.tooltip:
+  en: "Show tables"
+  pl: "Pokaż tabele"
+database.source.edit:
+  en: "Edit"
+  pl: "Edytuj"
+database.form.name:
+  en: "Name"
+  pl: "Nazwa"
+database.form.kind:
+  en: "Type"
+  pl: "Rodzaj"
+database.form.file:
+  en: "File"
+  pl: "Plik"
+database.form.user:
+  en: "User"
+  pl: "Login"
+database.form.database:
+  en: "Database"
+  pl: "Baza"
+database.form.password:
+  en: "Password"
+  pl: "Hasło"
+database.form.password.hint:
+  en: "empty: unchanged"
+  pl: "puste: bez zmian"
+http.error.unclosed:
+  en: "Unclosed {{ in the request"
+  pl: "Niezamknięte {{ w żądaniu"
+http.error.variable:
+  en: "Missing variable {{%{name}}}: add @%{name} = … in the file or a variable in the environment"
+  pl: "Brak zmiennej {{%{name}}}: dodaj @%{name} = … w pliku albo zmienną w środowisku"
+http.error.no_request_in_file:
+  en: "The file has no request. A request starts with a line such as GET https://…"
+  pl: "Plik nie zawiera żądania. Pierwszy wiersz żądania to np. GET https://…"
+http.error.no_request:
+  en: "No request"
+  pl: "Brak żądania"
+http.error.header_colon:
+  en: "Header without a colon: %{line}"
+  pl: "Nagłówek bez dwukropka: %{line}"
+http.error.url:
+  en: "URL %{url}: %{error}"
+  pl: "Adres %{url}: %{error}"
+http.error.scheme:
+  en: "Only http:// and https:// URLs are supported"
+  pl: "Obsługiwane są adresy http:// i https://"
+http.error.method:
+  en: "Method: %{error}"
+  pl: "Metoda: %{error}"
+http.error.client:
+  en: "HTTP client: %{error}"
+  pl: "Klient HTTP: %{error}"
+http.error.connection:
+  en: "Connection: %{error}"
+  pl: "Połączenie: %{error}"
+http.error.read:
+  en: "Reading the response: %{error}"
+  pl: "Odczyt odpowiedzi: %{error}"
+http.error.too_large:
+  en: "The response exceeds the 2 MiB limit"
+  pl: "Odpowiedź przekracza limit 2 MiB"
+http.error.no_result:
+  en: "The request finished without a result"
+  pl: "Żądanie zakończyło się bez wyniku"
+http.error.file:
+  en: "Request file: %{error}"
+  pl: "Plik żądań: %{error}"
+http.sending:
+  en: "Sending…"
+  pl: "Wysyłanie…"
+http.panel.intro:
+  en: "Requests from .http files · environment variables %{environment}"
+  pl: "Żądania z plików .http · zmienne środowiska %{environment}"
+http.panel.empty:
+  en: "No .http files in the project."
+  pl: "Brak plików .http w projekcie."
+http.panel.new_file:
+  en: "New Request File"
+  pl: "Nowy plik żądań"
+http.panel.hint:
+  en: "Open a request and send it with the button above the editor or ⌘/Ctrl+Enter."
+  pl: "Otwórz żądanie i wyślij je przyciskiem nad edytorem albo ⌘/Ctrl+Enter."
+http.sample.get:
+  en: "GET example"
+  pl: "Przykład GET"
+http.sample.post:
+  en: "POST with JSON example"
+  pl: "Przykład POST z JSON"

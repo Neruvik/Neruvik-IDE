@@ -33,7 +33,7 @@ impl File {
         let disk = fs::read_to_string(&path)?;
         let (text, crlf) = split_line_endings(disk.clone());
         if text.contains('\0') {
-            return Err(io::Error::other("Plik binarny"));
+            return Err(io::Error::other(t!("single.error.binary")));
         }
         Ok(Self {
             path,

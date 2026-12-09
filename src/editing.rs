@@ -438,10 +438,8 @@ impl App {
                 if let Some(prefix) = comment_prefix(&tab.relative) {
                     Some(toggle_comment(&tab.text, anchor, head, prefix))
                 } else {
-                    self.status = format!(
-                        "{}: ten typ pliku nie ma komentarza wierszowego",
-                        name(&tab.relative)
-                    );
+                    self.status =
+                        t!("editing.no_line_comment", name = name(&tab.relative)).into_owned();
                     return false;
                 }
             }
