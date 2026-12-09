@@ -83,6 +83,9 @@ database.message.saved:
 database.source.tables.tooltip:
   en: "Show tables"
   pl: "Pokaż tabele"
+database.source.preview.tooltip:
+  en: "SELECT * FROM … — rows load in pages"
+  pl: "SELECT * FROM … — wiersze wczytywane stronami"
 database.source.edit:
   en: "Edit"
   pl: "Edytuj"
@@ -182,6 +185,15 @@ database.error.sqlite_open:
 database.error.interrupted:
   en: "Query interrupted"
   pl: "Zapytanie przerwane"
+database.error.cancel_failed:
+  en: "Could not stop the query on the server: %{error}. The connection will be opened again for the next query."
+  pl: "Nie udało się zatrzymać zapytania na serwerze: %{error}. Przy następnym zapytaniu połączenie zostanie otwarte ponownie."
+database.error.cancel_request:
+  en: "Could not send the cancel request: %{error}. The request keeps running."
+  pl: "Nie udało się wysłać prośby o przerwanie: %{error}. Żądanie nadal trwa."
+database.error.copy_unsupported:
+  en: "COPY FROM STDIN and COPY TO STDOUT are not supported (%{error}). The connection will be opened again for the next query."
+  pl: "COPY FROM STDIN i COPY TO STDOUT nie są obsługiwane (%{error}). Przy następnym zapytaniu połączenie zostanie otwarte ponownie."
 database.form.tls:
   en: "Encryption"
   pl: "Szyfrowanie"
