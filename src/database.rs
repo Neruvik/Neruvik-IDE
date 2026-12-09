@@ -16,7 +16,8 @@ use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::Arc;
 use worker::{Cancel, Command, Event, Worker};
 
 /// Rows read per page of a result.
@@ -71,6 +72,17 @@ pub enum Tls {
 impl Tls {
     const ALL: [Self; 4] = [Self::Disable, Self::Prefer, Self::Require, Self::VerifyFull];
 
+    /// The mode a libpq `sslmode` asks for. `verify-ca` checks more here, against the
+    /// public authorities and the host name, so a private CA fails instead of passing.
+    fn from_pgsslmode(mode: Option<&str>) -> Self {
+        match mode.map(str::trim) {
+            Some("disable") => Self::Disable,
+            Some("require") => Self::Require,
+            Some("verify-ca" | "verify-full") => Self::VerifyFull,
+            _ => Self::Prefer,
+        }
+    }
+
     fn title(self) -> Cow<'static, str> {
         match self {
             Self::Disable => t!("database.tls.disable"),
@@ -91,7 +103,20 @@ pub struct Source {
     pub user: String,
     pub database: String,
     pub path: String,
-    pub tls: Tls,
+    /// Missing in sources saved before the encryption setting existed.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tls: Option<Tls>,
+}
+
+impl Source {
+    /// The encryption of the connection. A PostgreSQL source saved without one keeps
+    /// following `PGSSLMODE`, which `psql` read for it, and `prefer` without it.
+    pub fn encryption(&self) -> Tls {
+        self.tls.unwrap_or_else(|| match self.kind {
+            Kind::Postgres => Tls::from_pgsslmode(std::env::var("PGSSLMODE").ok().as_deref()),
+            Kind::Mysql | Kind::Sqlite => Tls::Prefer,
+        })
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -200,7 +225,9 @@ fn password(root: &Path, environment: &str, name: &str) -> Option<String> {
 }
 
 enum Purpose {
-    Query,
+    /// A query whose result the dock shows under this summary: the source and the
+    /// first line of the SQL.
+    Query(String),
     Tables(String),
 }
 
@@ -243,14 +270,25 @@ enum Notice {
     Exported(Result<(PathBuf, u64), String>),
 }
 
-/// Reports from background threads, read on the next frame: source key, request id, notice.
-type Notices = Arc<Mutex<Vec<(String, u64, Notice)>>>;
+/// A report from a background thread: source key, request id, notice.
+type Report = (String, u64, Notice);
 
-fn notify(notices: &Notices, ctx: &Context, key: String, id: u64, notice: Notice) {
-    notices
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .push((key, id, notice));
+/// Reports from background threads, read on the next frame.
+struct Notices {
+    sender: Sender<Report>,
+    inbox: Receiver<Report>,
+}
+
+impl Default for Notices {
+    fn default() -> Self {
+        let (sender, inbox) = mpsc::channel();
+        Self { sender, inbox }
+    }
+}
+
+fn notify(notices: &Sender<Report>, ctx: &Context, key: String, id: u64, notice: Notice) {
+    // A send fails only once the panel is gone, and nobody is left to tell.
+    let _ = notices.send((key, id, notice));
     ctx.request_repaint();
 }
 
@@ -278,8 +316,6 @@ pub struct Panel {
     pending: Option<Pending>,
     next_id: u64,
     result: Option<Result<Output, String>>,
-    /// The source and the first line of the query shown.
-    summary: String,
     selected: Option<String>,
     tables: BTreeMap<String, Vec<TableName>>,
     notices: Notices,
@@ -316,7 +352,7 @@ impl Panel {
             .get(key)
             .is_some_and(|link| &link.source != source)
         {
-            self.unlink(key);
+            self.unlink(key, ctx);
         }
         self.links.entry(key.to_owned()).or_insert_with(|| {
             let (root, environment, settings) =
@@ -337,15 +373,19 @@ impl Panel {
         })
     }
 
-    /// Ends the worker of a source and what waits for it. Its open result keeps the
-    /// rows read so far, but no more can be read or exported from the server.
-    fn unlink(&mut self, key: &str) {
-        self.links.remove(key);
-        if let Some(pending) = self.pending.take_if(|pending| pending.key == key) {
-            if let Some(stop) = pending.stop {
-                stop.store(true, Ordering::Relaxed);
-            }
+    /// Ends the worker of a source and what waits for it. A statement it runs is
+    /// interrupted, as the worker sees its channel close only between pages. Its open
+    /// result keeps the rows read so far, but no more can be read or exported.
+    fn unlink(&mut self, key: &str, ctx: &Context) {
+        if self
+            .pending
+            .as_ref()
+            .is_some_and(|pending| pending.key == key)
+        {
+            self.cancel(ctx);
         }
+        self.pending.take_if(|pending| pending.key == key);
+        self.links.remove(key);
         if let Some(Ok(output)) = &mut self.result {
             if output.key == key && output.rest == Rest::Open {
                 output.close(
@@ -358,19 +398,20 @@ impl Panel {
 
     /// Handles what the panel's own threads reported; exports become worker events.
     fn take_notices(&mut self) -> Vec<(String, Event)> {
-        let notices =
-            std::mem::take(&mut *self.notices.lock().unwrap_or_else(PoisonError::into_inner));
+        let notices: Vec<Report> = self.notices.inbox.try_iter().collect();
         let mut events = Vec::new();
         for (key, id, notice) in notices {
             match notice {
                 Notice::CancelFailed(error) => {
+                    let error = t!("database.error.cancel_request", error = error).into_owned();
                     let pending = self
                         .pending
                         .as_mut()
                         .filter(|pending| pending.key == key && pending.id == id);
-                    if let Some(pending) = pending {
-                        pending.note =
-                            Some(t!("database.error.cancel_request", error = error).into_owned());
+                    match pending {
+                        Some(pending) => pending.note = Some(error),
+                        // The request was dropped with its source's worker.
+                        None => self.message = error,
                     }
                 }
                 Notice::Exported(result) => events.push((key, Event::Exported { id, result })),
@@ -427,10 +468,12 @@ impl Panel {
                         let names = rows.into_iter().filter_map(TableName::from_row);
                         self.tables.insert(source, names.collect());
                     }
-                    Wait::Query(Purpose::Query) => {
+                    Wait::Query(Purpose::Query(summary)) => {
                         let table = Table { columns, rows };
                         let elapsed = pending.started.elapsed();
-                        self.result = Some(Ok(Output::new(key, id, table, rest, elapsed)));
+                        let mut output = Output::new(key, id, table, rest, elapsed);
+                        output.summary = summary;
+                        self.result = Some(Ok(output));
                     }
                     Wait::Page | Wait::Export => {
                         if let Some(output) = self.output(id) {
@@ -451,7 +494,7 @@ impl Panel {
                 };
                 match pending.wait {
                     Wait::Query(Purpose::Tables(_)) => self.message = error,
-                    Wait::Query(Purpose::Query) => self.result = Some(Err(error)),
+                    Wait::Query(Purpose::Query(_)) => self.result = Some(Err(error)),
                     Wait::Page | Wait::Export => {
                         if let Some(output) = self.output(id) {
                             output.close(Some(error), true);
@@ -481,6 +524,17 @@ impl Panel {
         }
     }
 
+    /// Shows an error in place of the result, closing an open one first so that its
+    /// cursor does not keep holding the connection.
+    fn show_error(&mut self, error: String) {
+        if let Some(Ok(output)) = &self.result {
+            if output.rest == Rest::Open {
+                self.stop(&output.key);
+            }
+        }
+        self.result = Some(Err(error));
+    }
+
     /// Closes the open result of a source, freeing its connection.
     fn stop(&self, key: &str) {
         if let Some(link) = self.links.get(key) {
@@ -489,7 +543,8 @@ impl Panel {
     }
 
     /// Interrupts what the worker of the pending request is running, and the panel's
-    /// own work for it; a cancel request that fails is shown with the request.
+    /// own work for it; a cancel request that fails is shown with the request. Never
+    /// waits for the driver.
     fn cancel(&self, ctx: &Context) {
         let Some(pending) = &self.pending else {
             return;
@@ -503,7 +558,7 @@ impl Panel {
             .and_then(|link| link.cancel.clone())
         {
             let (key, id) = (pending.key.clone(), pending.id);
-            let (notices, ctx) = (Arc::clone(&self.notices), ctx.clone());
+            let (notices, ctx) = (self.notices.sender.clone(), ctx.clone());
             std::thread::spawn(move || {
                 if let Err(error) = cancel.cancel(id) {
                     notify(&notices, &ctx, key, id, Notice::CancelFailed(error));
@@ -551,7 +606,7 @@ impl App {
         };
         let key = format!("{}/{}", self.environment, source.name);
         let want = match purpose {
-            Purpose::Query => PAGE_ROWS,
+            Purpose::Query(_) => PAGE_ROWS,
             Purpose::Tables(_) => LISTED_TABLES,
         };
         self.db.next_id += 1;
@@ -564,7 +619,7 @@ impl App {
         let link = self.db.link(&key, source, &root, &self.environment, ctx);
         if link.worker.commands.send(command()).is_err() {
             // The worker thread ended; start a new one.
-            self.db.unlink(&key);
+            self.db.unlink(&key, ctx);
             let link = self.db.link(&key, source, &root, &self.environment, ctx);
             if link.worker.commands.send(command()).is_err() {
                 self.db.message = t!("database.error.worker_start").into_owned();
@@ -574,7 +629,7 @@ impl App {
         // The worker closes the open result of this source before the new query. A new
         // query replaces the result of another source too: close it, or its cursor
         // keeps holding the connection, and SQLite's lock on the file, until then.
-        let replaces = matches!(purpose, Purpose::Query);
+        let replaces = matches!(purpose, Purpose::Query(_));
         if let Some(Ok(output)) = &mut self.db.result {
             if output.rest == Rest::Open && (output.key == key || replaces) {
                 if output.key != key {
@@ -599,25 +654,23 @@ impl App {
         let sql = selection.unwrap_or_else(|| statement_at(&tab.text, tab.cursor));
         self.dock = Some(Dock::Sql);
         if sql.trim().is_empty() {
-            self.db.result = Some(Err(t!("database.error.no_query").into_owned()));
+            self.db
+                .show_error(t!("database.error.no_query").into_owned());
             return;
         }
         let Some(source) = self.selected_source() else {
-            self.db.result = Some(Err(t!(
-                "database.error.no_source",
-                environment = self.environment
-            )
-            .into_owned()));
+            let error = t!("database.error.no_source", environment = self.environment);
+            self.db.show_error(error.into_owned());
             self.sidebar = Sidebar::Databases;
             self.sidebar_open = true;
             return;
         };
-        self.db.summary = format!(
+        let summary = format!(
             "{} · {}",
             source.name,
             sql.lines().next().unwrap_or_default()
         );
-        self.start_query(&source, &sql, Purpose::Query, ctx);
+        self.start_query(&source, &sql, Purpose::Query(summary), ctx);
     }
 
     pub(super) fn poll_database(&mut self) {
@@ -644,12 +697,11 @@ impl App {
             }
         }
         for (key, event) in events {
-            let query = matches!(event, Event::Page { .. } | Event::Failed { .. })
-                && self
-                    .db
-                    .pending
-                    .as_ref()
-                    .is_some_and(|pending| matches!(pending.wait, Wait::Query(Purpose::Query)));
+            let query =
+                matches!(event, Event::Page { .. } | Event::Failed { .. })
+                    && self.db.pending.as_ref().is_some_and(|pending| {
+                        matches!(pending.wait, Wait::Query(Purpose::Query(_)))
+                    });
             self.db.receive(&key, event);
             if query && self.db.pending.is_none() {
                 self.dock = Some(Dock::Sql);
@@ -774,22 +826,22 @@ impl App {
                 self.start_query(&source, source.kind.tables(), Purpose::Tables(name), ctx);
             }
             Some(Action::Preview(source, table)) => {
-                self.db.summary = format!("{} · {}", source.name, table.display());
+                let summary = format!("{} · {}", source.name, table.display());
                 let sql = format!("SELECT * FROM {}", table.quoted(source.kind));
-                self.start_query(&source, &sql, Purpose::Query, ctx);
+                self.start_query(&source, &sql, Purpose::Query(summary), ctx);
             }
             Some(Action::Edit(source)) => {
                 self.db.draft = source;
                 self.db.secret.clear();
             }
-            Some(Action::Save) => self.save_source(false),
-            Some(Action::Remove) => self.save_source(true),
+            Some(Action::Save) => self.save_source(false, ctx),
+            Some(Action::Remove) => self.save_source(true, ctx),
             Some(Action::NewFile) => self.new_sql_file(),
             None => {}
         }
     }
 
-    fn save_source(&mut self, remove: bool) {
+    fn save_source(&mut self, remove: bool, ctx: &Context) {
         let result = (|| -> Result<(), String> {
             let draft = self.db.draft.clone();
             let key = format!("{}/{}", self.environment, draft.name);
@@ -806,6 +858,9 @@ impl App {
                     .map_err(|e| t!("database.error.credentials", error = e).into_owned())?;
                 self.db.secret.clear();
             }
+            // The password may have changed: connect again on the next query, also
+            // when the settings below cannot be saved.
+            self.db.unlink(&key, ctx);
             let mut settings = workspace.settings.clone();
             let sources = settings
                 .databases
@@ -818,8 +873,6 @@ impl App {
             workspace::write_json(&workspace.root().join(".neruvik/config.json"), &settings)
                 .map_err(|e| t!("database.error.settings", error = e).into_owned())?;
             workspace.settings = settings;
-            // The password may have changed: connect again on the next query.
-            self.db.unlink(&key);
             Ok(())
         })();
         self.db.message = result.err().unwrap_or_else(|| {
@@ -954,13 +1007,17 @@ impl Panel {
                     ui.end_row();
                 }
                 ui.label(t!("database.form.tls"));
+                // Saving the form keeps the mode shown, so it no longer depends on the
+                // environment.
+                let mut tls = draft.encryption();
                 egui::ComboBox::from_id_salt("db-tls")
-                    .selected_text(draft.tls.title())
+                    .selected_text(tls.title())
                     .show_ui(ui, |ui| {
-                        for tls in Tls::ALL {
-                            ui.selectable_value(&mut draft.tls, tls, tls.title());
+                        for mode in Tls::ALL {
+                            ui.selectable_value(&mut tls, mode, mode.title());
                         }
                     });
+                draft.tls = Some(tls);
                 ui.end_row();
                 ui.label(t!("database.form.password"));
                 ui.add(
@@ -1005,7 +1062,7 @@ mod tests {
 
     /// Runs a query the way the SQL bar does and waits for its answer.
     fn query(app: &mut App, ctx: &Context, source: &Source, sql: &str) {
-        app.start_query(source, sql, Purpose::Query, ctx);
+        app.start_query(source, sql, Purpose::Query(sql.to_owned()), ctx);
         assert!(app.db.pending.is_some(), "{}", app.db.message);
         let deadline = Instant::now() + Duration::from_secs(20);
         while app.db.pending.is_some() {
@@ -1025,7 +1082,7 @@ mod tests {
             .and_then(|db| {
                 db.execute_batch(
                     "CREATE TABLE items (id INTEGER);
-                     WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 500)
+                     WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 501)
                      INSERT INTO items SELECT i FROM n;
                      CREATE TABLE notes (id INTEGER);",
                 )
@@ -1034,6 +1091,13 @@ mod tests {
         let ctx = Context::default();
         let (mut app, first, second) = app_with_two_sources(temp.path(), &ctx);
         query(&mut app, &ctx, &first, "SELECT id FROM items");
+        let first_open = app
+            .db
+            .result
+            .as_ref()
+            .and_then(|result| result.as_ref().ok())
+            .map(|output| output.rest);
+        assert_eq!(first_open, Some(Rest::Open), "the first cursor stays open");
         query(&mut app, &ctx, &second, "SELECT 1");
         let shown = app
             .db
@@ -1109,7 +1173,7 @@ mod tests {
             "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n) SELECT i FROM n";
         query(&mut app, &ctx, &first, endless);
         app.db.draft = first.clone();
-        app.save_source(false);
+        app.save_source(false, &ctx);
         let output = app
             .db
             .result
@@ -1119,6 +1183,93 @@ mod tests {
         assert_eq!(
             (output.rest, output.table.rows.len()),
             (Rest::Closed, PAGE_ROWS)
+        );
+    }
+
+    /// PR #45 review: saving a source while its query runs, before any page, must
+    /// interrupt the query, as its worker reads commands only between pages.
+    #[test]
+    fn saving_a_source_interrupts_its_running_query() {
+        let temp = tempfile::tempdir().expect("temporary directory");
+        let file = temp.path().join("app.db");
+        rusqlite::Connection::open(&file)
+            .and_then(|db| db.execute_batch("CREATE TABLE notes (id INTEGER);"))
+            .expect("database");
+        let ctx = Context::default();
+        let (mut app, first, _) = app_with_two_sources(temp.path(), &ctx);
+        // Endless, and holding SQLite's read lock while it runs.
+        let endless = "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n) SELECT count(*) FROM n WHERE (SELECT count(*) FROM notes) >= 0";
+        app.start_query(&first, endless, Purpose::Query(String::new()), &ctx);
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while !app.db.cancellable() {
+            assert!(Instant::now() < deadline, "the worker never connected");
+            std::thread::sleep(Duration::from_millis(10));
+            app.poll_database();
+        }
+        app.db.draft = first.clone();
+        app.save_source(false, &ctx);
+        assert!(app.db.pending.is_none());
+        let writer = rusqlite::Connection::open(&file).expect("writer");
+        writer
+            .busy_timeout(Duration::from_secs(20))
+            .expect("busy timeout");
+        let written = writer.execute("INSERT INTO notes VALUES (1)", []);
+        assert!(written.is_ok(), "the query still runs: {written:?}");
+    }
+
+    /// PR #45 review: a query refused while a page loads must not relabel the result.
+    #[test]
+    fn a_refused_query_keeps_the_summary_of_the_result() {
+        let temp = tempfile::tempdir().expect("temporary directory");
+        let ctx = Context::default();
+        let (mut app, first, _) = app_with_two_sources(temp.path(), &ctx);
+        let endless =
+            "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n) SELECT i FROM n";
+        query(&mut app, &ctx, &first, endless);
+        app.more_rows(PAGE_ROWS);
+        app.start_query(&first, "SELECT 2", Purpose::Query("other".into()), &ctx);
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while app.db.pending.is_some() {
+            assert!(Instant::now() < deadline, "no answer to the next page");
+            std::thread::sleep(Duration::from_millis(10));
+            app.poll_database();
+        }
+        let summary = app
+            .db
+            .result
+            .as_ref()
+            .and_then(|result| result.as_ref().ok())
+            .map(|output| output.summary.clone());
+        assert_eq!(summary.as_deref(), Some(endless));
+    }
+
+    /// PR #45 review: an error shown in place of an open result closes its cursor.
+    #[test]
+    fn an_error_in_place_of_an_open_result_releases_its_lock() {
+        let temp = tempfile::tempdir().expect("temporary directory");
+        let file = temp.path().join("app.db");
+        rusqlite::Connection::open(&file)
+            .and_then(|db| {
+                db.execute_batch(
+                    "CREATE TABLE items (id INTEGER);
+                     WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 501)
+                     INSERT INTO items SELECT i FROM n;
+                     CREATE TABLE notes (id INTEGER);",
+                )
+            })
+            .expect("database");
+        let ctx = Context::default();
+        let (mut app, first, _) = app_with_two_sources(temp.path(), &ctx);
+        query(&mut app, &ctx, &first, "SELECT id FROM items");
+        app.db.show_error("no query".into());
+        let writer = rusqlite::Connection::open(&file).expect("writer");
+        writer
+            .busy_timeout(Duration::from_secs(10))
+            .expect("busy timeout");
+        let written = writer.execute("INSERT INTO notes VALUES (1)", []);
+        assert!(
+            written.is_ok(),
+            "the cursor still locks the file: {written:?}"
         );
     }
 
@@ -1169,13 +1320,24 @@ mod tests {
     }
 
     #[test]
-    fn sources_saved_before_encryption_settings_prefer_tls() {
+    fn sources_saved_before_encryption_settings_follow_pgsslmode() {
         let source: Source =
             serde_json::from_str(r#"{"name":"app","kind":"postgres"}"#).expect("source");
-        assert_eq!(source.tls, Tls::Prefer);
-        let json = serde_json::to_string(&Source {
-            tls: Tls::VerifyFull,
+        assert_eq!(source.tls, None);
+        assert_eq!(Tls::from_pgsslmode(None), Tls::Prefer);
+        assert_eq!(Tls::from_pgsslmode(Some("verify-full")), Tls::VerifyFull);
+        assert_eq!(Tls::from_pgsslmode(Some("verify-ca")), Tls::VerifyFull);
+        assert_eq!(Tls::from_pgsslmode(Some("require")), Tls::Require);
+        assert_eq!(Tls::from_pgsslmode(Some("disable")), Tls::Disable);
+        assert_eq!(Tls::from_pgsslmode(Some("allow")), Tls::Prefer);
+        let saved = Source {
+            tls: Some(Tls::Disable),
             ..source
+        };
+        assert_eq!(saved.encryption(), Tls::Disable, "a saved mode wins");
+        let json = serde_json::to_string(&Source {
+            tls: Some(Tls::VerifyFull),
+            ..saved
         })
         .expect("json");
         assert!(json.contains(r#""tls":"verify-full""#), "{json}");

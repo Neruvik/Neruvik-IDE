@@ -72,8 +72,8 @@ database.panel.remove:
   en: "Delete"
   pl: "Usuń"
 database.panel.note:
-  en: "Neruvik connects to the database directly, without psql, mysql or sqlite3, and keeps the connection open until the source settings change. ~/.pgpass and ~/.my.cnf are not read. Passwords go to the system keychain (macOS Keychain, Windows Credential Manager, Secret Service on Linux)."
-  pl: "Neruvik łączy się z bazą bezpośrednio, bez psql, mysql ani sqlite3, i trzyma połączenie otwarte do zmiany ustawień źródła. Pliki ~/.pgpass i ~/.my.cnf nie są czytane. Hasła trafiają do pęku kluczy systemu (Pęk kluczy macOS, Menedżer poświadczeń Windows, Secret Service na Linuksie)."
+  en: "Neruvik connects to the database directly, without psql, mysql or sqlite3, and keeps the connection open until the source settings change. ~/.pgpass, ~/.my.cnf and libpq environment variables such as PGHOST or PGSSLROOTCERT are not read; only a source saved without an encryption setting follows PGSSLMODE. Passwords go to the system keychain (macOS Keychain, Windows Credential Manager, Secret Service on Linux)."
+  pl: "Neruvik łączy się z bazą bezpośrednio, bez psql, mysql ani sqlite3, i trzyma połączenie otwarte do zmiany ustawień źródła. Pliki ~/.pgpass i ~/.my.cnf oraz zmienne środowiskowe libpq, takie jak PGHOST czy PGSSLROOTCERT, nie są czytane; tylko źródło zapisane bez ustawienia szyfrowania kieruje się PGSSLMODE. Hasła trafiają do pęku kluczy systemu (Pęk kluczy macOS, Menedżer poświadczeń Windows, Secret Service na Linuksie)."
 database.message.removed:
   en: "Source removed."
   pl: "Usunięto źródło."
@@ -194,6 +194,9 @@ database.error.cancel_request:
 database.error.copy_unsupported:
   en: "COPY FROM STDIN and COPY TO STDOUT are not supported (%{error}). The connection will be opened again for the next query."
   pl: "COPY FROM STDIN i COPY TO STDOUT nie są obsługiwane (%{error}). Przy następnym zapytaniu połączenie zostanie otwarte ponownie."
+database.error.setup_timeout:
+  en: "The server did not finish setting up the connection within %{seconds} s"
+  pl: "Serwer nie dokończył nawiązywania połączenia w ciągu %{seconds} s"
 database.form.tls:
   en: "Encryption"
   pl: "Szyfrowanie"

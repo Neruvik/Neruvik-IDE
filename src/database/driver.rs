@@ -7,6 +7,10 @@ use std::time::Duration;
 /// How long a driver waits for the server to accept a connection.
 pub const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 
+/// How long a driver waits for TLS, authentication and the first answer of a new
+/// connection, which the interface cannot cancel. Queries have no time limit.
+pub const SETUP_TIMEOUT: Duration = Duration::from_secs(30);
+
 /// One row of a result; `None` is SQL `NULL`.
 pub type Row = Vec<Option<String>>;
 
@@ -48,6 +52,21 @@ pub trait Connection {
 
     /// Whether the connection can still run statements after an error.
     fn alive(&mut self) -> bool;
+
+    /// Called before each operation, ahead of any cancel request meant for it: clears
+    /// what a request for an earlier operation left behind.
+    fn begin(&mut self) {}
+
+    /// Whether the connection may run the next statement after it was asked to
+    /// interrupt one: true only when a late interruption cannot reach that statement.
+    fn reusable_after_cancel(&self) -> bool {
+        false
+    }
+
+    /// The connection abandoned a statement midway and must not be reused.
+    fn retired(&self) -> bool {
+        false
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

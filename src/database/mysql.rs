@@ -43,6 +43,7 @@ impl Mysql {
             user => user.to_owned(),
         };
         let database = source.database.trim();
+        let tls = source.encryption();
         let builder = OptsBuilder::new()
             .ip_or_hostname(Some(if host.is_empty() { "localhost" } else { host }))
             .tcp_port(driver::port(&source.port, 3306)?)
@@ -52,13 +53,13 @@ impl Mysql {
             .tcp_connect_timeout(Some(driver::CONNECT_TIMEOUT))
             // The driver may move a session that started on TCP to a local socket,
             // where `SslOpts` no longer applies: keep required encryption on TCP.
-            .prefer_socket(matches!(source.tls, Tls::Disable | Tls::Prefer));
+            .prefer_socket(matches!(tls, Tls::Disable | Tls::Prefer));
         // `prefer` and `require` encrypt without checking the certificate, like the
         // `mysql` client's default `ssl-mode=PREFERRED`.
         let unverified = SslOpts::default()
             .with_danger_accept_invalid_certs(true)
             .with_danger_skip_domain_validation(true);
-        let ssl = match source.tls {
+        let ssl = match tls {
             Tls::Disable => None,
             Tls::Prefer | Tls::Require => Some(unverified),
             Tls::VerifyFull => Some(SslOpts::default()),
@@ -66,7 +67,7 @@ impl Mysql {
         let opts = Opts::from(builder.clone().ssl_opts(ssl));
         let (connection, opts) = match Conn::new(opts.clone()) {
             Ok(connection) => (connection, opts),
-            Err(Error::DriverError(DriverError::TlsNotSupported)) if source.tls == Tls::Prefer => {
+            Err(Error::DriverError(DriverError::TlsNotSupported)) if tls == Tls::Prefer => {
                 let plain = Opts::from(builder.ssl_opts(None));
                 (Conn::new(plain.clone()).map_err(|e| message(&e))?, plain)
             }
@@ -119,7 +120,12 @@ impl Connection for Mysql {
                 let values: Row = row.unwrap().into_iter().map(text).collect();
                 if !pager.row(values) {
                     // Dropping the result reads every row left; stop the server first.
-                    break 'sets Some(cancel());
+                    let cancelled = cancel();
+                    if cancelled.is_err() {
+                        // Dropping the set would read its rows too.
+                        std::mem::forget(set);
+                    }
+                    break 'sets Some(cancelled);
                 }
             }
             if shown {
@@ -135,8 +141,9 @@ impl Connection for Mysql {
             Some(Ok(())) => Ok(()),
             Some(Err(error)) => {
                 // The server goes on with the query and the rest of the script. Reading
-                // the rest would wait for all of it, so leave it unread: the worker drops
-                // this connection, which closes its socket, and opens a new one.
+                // the rest would wait for all of it, so leave the set and the result
+                // unread: the worker drops this connection, which closes its socket
+                // without reading, and opens a new one.
                 std::mem::forget(result);
                 self.broken = true;
                 Err(t!("database.error.cancel_failed", error = error).into_owned())
@@ -146,6 +153,10 @@ impl Connection for Mysql {
 
     fn alive(&mut self) -> bool {
         !self.broken && self.connection.ping().is_ok()
+    }
+
+    fn retired(&self) -> bool {
+        self.broken
     }
 }
 
@@ -237,5 +248,22 @@ mod tests {
             .stream("SELECT 2", &mut Pager::new(1, &mut sink))
             .expect("next query");
         assert_eq!(rows, [vec![Some("2".to_owned())]]);
+        // PR #45 review: when `KILL QUERY` cannot be sent, the rows left are not read.
+        mysql.opts = Opts::from(OptsBuilder::from_opts(mysql.opts.clone()).tcp_port(1));
+        let started = std::time::Instant::now();
+        let mut stop = |_: Page<'_>| Next::Stop;
+        let error = mysql
+            .stream(&sql, &mut Pager::new(100, &mut stop))
+            .expect_err("the failed cancel is reported");
+        assert!(
+            started.elapsed() < std::time::Duration::from_secs(15),
+            "{:?}",
+            started.elapsed()
+        );
+        assert_ne!(error, "");
+        assert!(
+            mysql.retired() && !mysql.alive(),
+            "the session is not reused"
+        );
     }
 }
