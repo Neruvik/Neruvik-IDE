@@ -23,6 +23,36 @@ search.status.searching:
 search.status.no_results:
   en: "No results"
   pl: "Brak wyników"
+search.status.no_results_skipped:
+  en: "No results · skipped: %{files}"
+  pl: "Brak wyników · pominięto: %{files}"
+search.status.skipped:
+  en: " · skipped: %{files}"
+  pl: " · pominięto: %{files}"
+search.skipped_files.one:
+  en: "%{n} file"
+  pl: "%{n} plik"
+search.skipped_files.few:
+  en: "%{n} files"
+  pl: "%{n} pliki"
+search.skipped_files.many:
+  en: "%{n} files"
+  pl: "%{n} plików"
+search.skip.too_large:
+  en: "larger than 512 KiB"
+  pl: "większy niż 512 KiB"
+search.skip.not_utf8:
+  en: "not UTF-8"
+  pl: "nie jest w UTF-8"
+search.skip.unreadable:
+  en: "cannot be read"
+  pl: "nie da się odczytać"
+search.skipped.title:
+  en: "Skipped files:"
+  pl: "Pominięte pliki:"
+search.skipped.more:
+  en: "and %{count} more"
+  pl: "i %{count} więcej"
 search.error.invalid_regex:
   en: "Invalid regular expression"
   pl: "Nieprawidłowe wyrażenie regularne"
@@ -50,6 +80,9 @@ search.replaced:
 search.replaced_errors:
   en: "Replaced %{occurrences} in %{files}; errors: %{errors}"
   pl: "Zamieniono %{occurrences} w %{files}; błędy: %{errors}"
+search.replaced_skipped:
+  en: "; skipped: %{files}"
+  pl: "; pominięto: %{files}"
 search.footer.enter_opens:
   en: "Enter opens the result"
   pl: "Enter otwiera wynik"

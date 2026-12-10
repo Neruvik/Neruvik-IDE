@@ -4,6 +4,7 @@ use super::{
     TryRecvError, Ui, MAX_FILE,
 };
 use regex::{Regex, RegexBuilder};
+use std::io::Read as _;
 use std::sync::{
     atomic::{AtomicBool, Ordering},
     Arc,
@@ -31,7 +32,67 @@ pub struct Hit {
 
 pub enum Event {
     Hits(Vec<Hit>),
-    Done { truncated: bool, elapsed: Duration },
+    Done {
+        truncated: bool,
+        elapsed: Duration,
+        /// Files the search had to leave out.
+        skipped: Skipped,
+    },
+}
+
+/// Why a file was left out of a search or a replacement.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Skip {
+    TooLarge,
+    NotUtf8,
+    Unreadable,
+}
+
+impl std::fmt::Display for Skip {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&match self {
+            Self::TooLarge => t!("search.skip.too_large"),
+            Self::NotUtf8 => t!("search.skip.not_utf8"),
+            Self::Unreadable => t!("search.skip.unreadable"),
+        })
+    }
+}
+
+/// Files left out of a search or a replacement: an exact count plus the first
+/// few paths, so a project full of unreadable files does not pile up memory.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Skipped {
+    total: usize,
+    sample: Vec<(PathBuf, Skip)>,
+}
+
+impl Skipped {
+    /// Most paths kept; the tooltip shows these and the status line names fewer.
+    const SAMPLE: usize = 20;
+
+    fn push(&mut self, path: PathBuf, why: Skip) {
+        self.total += 1;
+        if self.sample.len() < Self::SAMPLE {
+            self.sample.push((path, why));
+        }
+    }
+
+    fn is_empty(&self) -> bool {
+        self.total == 0
+    }
+
+    fn clear(&mut self) {
+        self.total = 0;
+        self.sample.clear();
+    }
+}
+
+/// A file as the search and the replacement see it.
+enum Contents {
+    Text(String),
+    /// Has a NUL byte: an image, an archive, a compiled file. Left out silently.
+    Binary,
+    Skipped(Skip),
 }
 
 pub struct Search {
@@ -80,18 +141,40 @@ pub fn matches_mask(masks: &[String], path: &Path) -> bool {
     let file = full.rsplit('/').next().unwrap_or(&full);
     masks.iter().any(|mask| {
         let target = if mask.contains('/') { &full } else { file };
-        glob(mask.as_bytes(), target.as_bytes())
+        glob(mask, target)
     })
 }
 
-fn glob(pattern: &[u8], text: &[u8]) -> bool {
-    match pattern.split_first() {
-        None => text.is_empty(),
-        Some((b'*', rest)) => (0..=text.len()).any(|skip| glob(rest, &text[skip..])),
-        Some((&head, rest)) => text
-            .split_first()
-            .is_some_and(|(&c, tail)| (head == b'?' || head == c) && glob(rest, tail)),
+/// Whether `text` matches a mask where `*` stands for any run of characters and `?`
+/// for one character. A mismatch after a star retries from that star one character
+/// further, so the time is O(mask × text) however many stars the mask has.
+fn glob(mask: &str, text: &str) -> bool {
+    let mask: Vec<char> = mask.chars().collect();
+    let text: Vec<char> = text.chars().collect();
+    let (mut m, mut t) = (0, 0);
+    // The mask position after the last star, and where in the text it matched from.
+    let mut star: Option<(usize, usize)> = None;
+    while t < text.len() {
+        match mask.get(m) {
+            Some('*') => {
+                m += 1;
+                star = Some((m, t));
+            }
+            Some(&c) if c == '?' || c == text[t] => {
+                m += 1;
+                t += 1;
+            }
+            _ => {
+                let Some((after, from)) = star else {
+                    return false;
+                };
+                m = after;
+                t = from + 1;
+                star = Some((after, t));
+            }
+        }
     }
+    mask[m..].iter().all(|&c| c == '*')
 }
 
 fn search_text(pattern: &Regex, path: &Path, text: &str, hits: &mut Vec<Hit>, room: usize) {
@@ -162,13 +245,39 @@ pub fn replace_text(
     (replaced.into_owned(), count)
 }
 
-fn read(path: &Path) -> Option<String> {
-    if path.metadata().ok()?.len() > MAX_FILE {
-        return None;
+/// How much of a file too large to search is checked for a NUL byte.
+const BINARY_PREFIX: u64 = 8192;
+
+/// Whether the start of the file has a NUL byte, as in an image or an archive.
+fn starts_binary(path: &Path) -> Option<bool> {
+    let mut prefix = Vec::new();
+    fs::File::open(path)
+        .ok()?
+        .take(BINARY_PREFIX)
+        .read_to_end(&mut prefix)
+        .ok()?;
+    Some(prefix.contains(&0))
+}
+
+fn read(path: &Path) -> Contents {
+    match path.metadata() {
+        Ok(metadata) if metadata.len() > MAX_FILE => {
+            return match starts_binary(path) {
+                Some(true) => Contents::Binary,
+                Some(false) => Contents::Skipped(Skip::TooLarge),
+                None => Contents::Skipped(Skip::Unreadable),
+            };
+        }
+        Ok(_) => {}
+        Err(_) => return Contents::Skipped(Skip::Unreadable),
     }
-    fs::read_to_string(path)
-        .ok()
-        .filter(|text| !text.contains('\0'))
+    let Ok(bytes) = fs::read(path) else {
+        return Contents::Skipped(Skip::Unreadable);
+    };
+    if bytes.contains(&0) {
+        return Contents::Binary;
+    }
+    String::from_utf8(bytes).map_or(Contents::Skipped(Skip::NotUtf8), Contents::Text)
 }
 
 /// Wake the UI at most this often while a search streams results.
@@ -188,6 +297,7 @@ pub fn start(
     std::thread::spawn(move || {
         let started = Instant::now();
         let mut total = 0;
+        let mut skipped = Skipped::default();
         let mut repainted = started;
         for path in files {
             if stop.load(Ordering::Relaxed) {
@@ -200,11 +310,15 @@ pub fn start(
             let text = match open.get(&path) {
                 Some(text) => text,
                 None => match read(&root.join(&path)) {
-                    Some(text) => {
+                    Contents::Text(text) => {
                         owned = text;
                         &owned
                     }
-                    None => continue,
+                    Contents::Binary => continue,
+                    Contents::Skipped(why) => {
+                        skipped.push(path, why);
+                        continue;
+                    }
                 },
             };
             let mut hits = Vec::new();
@@ -224,6 +338,7 @@ pub fn start(
         let _ = sender.send(Event::Done {
             truncated: total > LIMIT,
             elapsed: started.elapsed(),
+            skipped,
         });
         ctx.request_repaint();
     });
@@ -269,6 +384,8 @@ pub struct Panel {
     pub running: Option<Search>,
     pub error: Option<String>,
     pub finished: Option<(bool, Duration)>,
+    /// Files the last search could not look into.
+    pub skipped: Skipped,
 }
 
 impl Panel {
@@ -298,12 +415,28 @@ impl Panel {
             return t!("search.status.searching", count = self.count()).into_owned();
         }
         match self.finished {
-            _ if self.count() == 0 => t!("search.status.no_results").into_owned(),
+            _ if self.count() == 0 && self.skipped.is_empty() => {
+                t!("search.status.no_results").into_owned()
+            }
+            Some(_) if self.count() == 0 => t!(
+                "search.status.no_results_skipped",
+                files = crate::i18n::plural("search.skipped_files", self.skipped.total)
+            )
+            .into_owned(),
             Some((truncated, elapsed)) => format!(
-                "{}{} · {} ms",
+                "{}{} · {} ms{}",
                 self.count(),
                 if truncated { "+" } else { "" },
-                elapsed.as_millis()
+                elapsed.as_millis(),
+                if self.skipped.is_empty() {
+                    String::new()
+                } else {
+                    t!(
+                        "search.status.skipped",
+                        files = crate::i18n::plural("search.skipped_files", self.skipped.total)
+                    )
+                    .into_owned()
+                }
             ),
             None => self.count().to_string(),
         }
@@ -328,6 +461,7 @@ impl App {
         panel.paths.clear();
         panel.error = None;
         panel.finished = None;
+        panel.skipped.clear();
         panel.selected = 0;
         let Some(workspace) = &self.workspace else {
             return;
@@ -392,8 +526,13 @@ impl App {
         loop {
             match running.events.try_recv() {
                 Ok(Event::Hits(hits)) => panel.hits.extend(hits),
-                Ok(Event::Done { truncated, elapsed }) => {
+                Ok(Event::Done {
+                    truncated,
+                    elapsed,
+                    skipped,
+                }) => {
                     panel.finished = Some((truncated, elapsed));
+                    panel.skipped = skipped;
                     panel.running = None;
                     return;
                 }
@@ -445,6 +584,7 @@ impl App {
             workspace.files.clone()
         };
         let (mut total, mut files, mut failed) = (0, 0, Vec::new());
+        let mut skipped = Skipped::default();
         for path in candidates.iter().filter(|path| matches_mask(&masks, path)) {
             if let Some(tab) = self
                 .tabs
@@ -463,8 +603,13 @@ impl App {
                 continue;
             }
             let full = root.join(path);
-            let Some(text) = read(&full) else {
-                continue;
+            let text = match read(&full) {
+                Contents::Text(text) => text,
+                Contents::Binary => continue,
+                Contents::Skipped(why) => {
+                    skipped.push(path.clone(), why);
+                    continue;
+                }
             };
             let (text, count) = replace_text(&regex, &text, &replacement, panel.options.regex);
             if count == 0 {
@@ -480,7 +625,7 @@ impl App {
                 let _ = tab.reload(&full);
             }
         }
-        self.status = if failed.is_empty() {
+        let mut status = if failed.is_empty() {
             t!(
                 "search.replaced",
                 occurrences = crate::i18n::plural("search.occurrences", total),
@@ -496,6 +641,13 @@ impl App {
             )
             .into_owned()
         };
+        if !skipped.is_empty() {
+            status.push_str(&t!(
+                "search.replaced_skipped",
+                files = skipped_names(&skipped)
+            ));
+        }
+        self.status = status;
         self.git.wanted = true;
         self.make = None;
         self.http.collection = None;
@@ -563,11 +715,14 @@ impl App {
         };
         ui.add_space(4.0);
         ui.horizontal(|ui| {
-            ui.label(
+            let status = ui.label(
                 RichText::new(panel.status(indexing))
                     .size(11.0)
                     .color(pal().muted),
             );
+            if !panel.skipped.is_empty() {
+                status.on_hover_text(skipped_list(&panel.skipped));
+            }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 ui.label(
                     RichText::new(t!("search.footer.enter_opens"))
@@ -579,6 +734,45 @@ impl App {
         chosen
     }
 }
+
+/// One line per skipped file with the reason, at most [`SKIPPED_SHOWN`] of them.
+fn skipped_list(skipped: &Skipped) -> String {
+    let mut lines: Vec<String> = skipped
+        .sample
+        .iter()
+        .take(SKIPPED_SHOWN)
+        .map(|(path, why)| format!("{} ({why})", path.display()))
+        .collect();
+    if skipped.total > SKIPPED_SHOWN {
+        lines.push(t!("search.skipped.more", count = skipped.total - SKIPPED_SHOWN).into_owned());
+    }
+    format!("{}\n{}", t!("search.skipped.title"), lines.join("\n"))
+}
+
+/// The first few skipped files with reasons, on one line for the status bar.
+fn skipped_names(skipped: &Skipped) -> String {
+    let named: Vec<String> = skipped
+        .sample
+        .iter()
+        .take(SKIPPED_NAMED)
+        .map(|(path, why)| format!("{} ({why})", path.display()))
+        .collect();
+    let mut line = named.join(", ");
+    if skipped.total > SKIPPED_NAMED {
+        line.push(' ');
+        line.push_str(&t!(
+            "search.skipped.more",
+            count = skipped.total - SKIPPED_NAMED
+        ));
+    }
+    line
+}
+
+/// Skipped files listed in the search status tooltip.
+const SKIPPED_SHOWN: usize = Skipped::SAMPLE;
+
+/// Skipped files named in the one-line replacement status.
+const SKIPPED_NAMED: usize = 5;
 
 impl Panel {
     /// Code or Files, with the shortcut on the right; true when the kind changed.
@@ -1138,5 +1332,167 @@ mod tests {
         assert!(truncated);
         assert_eq!(hits.len(), LIMIT + 1);
         Ok(())
+    }
+
+    #[test]
+    fn masks_with_many_stars_finish_quickly() {
+        let (done, finished) = mpsc::channel();
+        std::thread::spawn(move || {
+            let name = format!("{}.txt", "a".repeat(64));
+            let found = matches_mask(&masks("*a*a*a*a*a*a*a*a*a*a*a*a*b"), Path::new(&name));
+            let _ = done.send(found);
+        });
+        let found = finished.recv_timeout(Duration::from_secs(2));
+        assert_eq!(found, Ok(false), "the mask took longer than 2 s");
+    }
+
+    fn open_indexed(root: &Path, ctx: &Context) -> App {
+        let mut editor = App::new(ctx, None);
+        editor.recent_path = None;
+        editor.open_project(root, ctx);
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while editor
+            .workspace
+            .as_ref()
+            .is_some_and(|workspace| workspace.indexing.is_some())
+        {
+            assert!(Instant::now() < deadline);
+            editor.poll(ctx);
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        editor
+    }
+
+    #[test]
+    fn replace_reports_files_that_are_not_utf8() -> io::Result<()> {
+        let temp = tempfile::tempdir()?;
+        let root = temp.path();
+        fs::write(root.join("a.php"), "old\n")?;
+        // "old" and "ą" in Windows-1250.
+        let latin = b"old \xb9\n";
+        fs::write(root.join("latin.php"), latin)?;
+        let ctx = Context::default();
+        let mut editor = open_indexed(root, &ctx);
+        editor.search.query = "old".into();
+        editor.search.replace = Some("new".into());
+        editor.replace_in_project(&ctx);
+        assert_eq!(fs::read_to_string(root.join("a.php"))?, "new\n");
+        assert_eq!(fs::read(root.join("latin.php"))?, latin);
+        assert!(
+            editor.status.contains("latin.php"),
+            "the skipped file is not reported: {}",
+            editor.status
+        );
+        assert_eq!(
+            editor.status,
+            "Replaced 1 occurrence in 1 file; skipped: latin.php (not UTF-8)"
+        );
+        Ok(())
+    }
+
+    /// The recursive matcher the linear one replaced, as the reference for small inputs.
+    fn reference_glob(mask: &[char], text: &[char]) -> bool {
+        match mask.split_first() {
+            None => text.is_empty(),
+            Some(('*', rest)) => (0..=text.len()).any(|skip| reference_glob(rest, &text[skip..])),
+            Some((&head, rest)) => text
+                .split_first()
+                .is_some_and(|(&c, tail)| (head == '?' || head == c) && reference_glob(rest, tail)),
+        }
+    }
+
+    /// Every string up to `max` characters long over `alphabet`.
+    fn strings(alphabet: &[char], max: usize) -> Vec<String> {
+        let mut all = vec![String::new()];
+        let mut last = vec![String::new()];
+        for _ in 0..max {
+            last = last
+                .iter()
+                .flat_map(|prefix| alphabet.iter().map(move |c| format!("{prefix}{c}")))
+                .collect();
+            all.extend(last.iter().cloned());
+        }
+        all
+    }
+
+    #[test]
+    fn glob_agrees_with_the_recursive_matcher() {
+        let texts = strings(&['a', 'b', 'ą'], 5);
+        for mask in strings(&['a', 'b', '*', '?'], 5) {
+            let mask_chars: Vec<char> = mask.chars().collect();
+            for text in &texts {
+                let text_chars: Vec<char> = text.chars().collect();
+                assert_eq!(
+                    glob(&mask, text),
+                    reference_glob(&mask_chars, &text_chars),
+                    "mask {mask:?} on {text:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn search_reports_the_files_it_cannot_read() -> io::Result<()> {
+        let temp = tempfile::tempdir()?;
+        let root = temp.path();
+        fs::write(root.join("a.txt"), "needle\n")?;
+        fs::write(root.join("latin.txt"), b"needle \xb9\n")?;
+        fs::write(root.join("big.txt"), "needle\n".repeat(80_000))?;
+        fs::write(root.join("image.png"), b"\x89PNG\0\0needle")?;
+        let mut big_binary = vec![0_u8; usize::try_from(MAX_FILE).unwrap() + 1];
+        big_binary.extend_from_slice(b"needle");
+        fs::write(root.join("big.bin"), big_binary)?;
+        let files = ["a.txt", "latin.txt", "big.txt", "image.png", "big.bin"].map(PathBuf::from);
+        let search = start(
+            root.to_path_buf(),
+            files.to_vec(),
+            HashMap::new(),
+            pattern("needle", Options::default()).unwrap(),
+            Vec::new(),
+            Context::default(),
+        );
+        let mut hits = 0;
+        let skipped = loop {
+            match search.events.recv_timeout(Duration::from_secs(10)).unwrap() {
+                Event::Hits(batch) => hits += batch.len(),
+                Event::Done { skipped, .. } => break skipped,
+            }
+        };
+        assert_eq!(hits, 1);
+        assert_eq!(skipped.total, 2);
+        assert_eq!(
+            skipped.sample,
+            [
+                (PathBuf::from("latin.txt"), Skip::NotUtf8),
+                (PathBuf::from("big.txt"), Skip::TooLarge),
+            ]
+        );
+        let mut panel = Panel {
+            query: "needle".into(),
+            hits: Vec::new(),
+            finished: Some((false, Duration::from_millis(3))),
+            skipped,
+            ..Panel::default()
+        };
+        assert_eq!(panel.status(false), "No results · skipped: 2 files");
+        panel.skipped.sample.truncate(1);
+        panel.skipped.total = 1;
+        assert_eq!(
+            skipped_list(&panel.skipped),
+            "Skipped files:\nlatin.txt (not UTF-8)"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn skipped_files_keep_an_exact_count_and_a_bounded_sample() {
+        let mut skipped = Skipped::default();
+        for n in 0..Skipped::SAMPLE + 30 {
+            skipped.push(PathBuf::from(format!("f{n}")), Skip::NotUtf8);
+        }
+        assert_eq!(skipped.total, Skipped::SAMPLE + 30);
+        assert_eq!(skipped.sample.len(), Skipped::SAMPLE);
+        assert_eq!(skipped.sample[0].0, PathBuf::from("f0"));
+        assert!(skipped_list(&skipped).ends_with("30 more"));
     }
 }
