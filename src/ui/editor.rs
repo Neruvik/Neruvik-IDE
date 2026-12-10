@@ -297,24 +297,28 @@ impl App {
         }
     }
 
-    /// Asks the language server for the file's blocks once the text has rested.
-    fn ask_for_folding(&mut self, ctx: &Context, index: usize) {
-        // A server that has not answered in this time is not going to: ask again later.
-        let patience = Duration::from_secs(10);
-        self.requests.retain(|request| {
-            request.operation != Operation::FoldingRange || request.sent.elapsed() < patience
-        });
+    /// Schedules a frame for when the oldest waiting folding request expires, because
+    /// without other input none would come to retire it. Whether one is waiting.
+    fn wake_for_folding(&self, ctx: &Context) -> bool {
         let waiting = self
             .requests
             .iter()
             .filter(|request| request.operation == Operation::FoldingRange)
-            .map(|request| patience.saturating_sub(request.sent.elapsed()))
+            .map(|request| FOLDING_PATIENCE.saturating_sub(request.sent.elapsed()))
             .min();
         if let Some(left) = waiting {
-            // Without other input no frame would come to let the request expire.
             ctx.request_repaint_after(left);
         }
-        let pending = waiting.is_some();
+        waiting.is_some()
+    }
+
+    /// Asks the language server for the file's blocks once the text has rested.
+    fn ask_for_folding(&mut self, ctx: &Context, index: usize) {
+        self.requests.retain(|request| {
+            request.operation != Operation::FoldingRange
+                || request.sent.elapsed() < FOLDING_PATIENCE
+        });
+        let pending = self.wake_for_folding(ctx);
         let view = &mut self.tabs[index].view;
         if pending || !view.report_pending() {
             return;
@@ -327,6 +331,8 @@ impl App {
         }
         if self.tabs[index].view.ask_due() {
             self.request(Operation::FoldingRange, ctx, true);
+            // The request just sent may stay unanswered: wake up when it expires.
+            self.wake_for_folding(ctx);
         }
     }
 
@@ -1000,6 +1006,9 @@ enum Scroll {
 }
 
 /// Space on each side of a fold's marker text.
+/// A server that has not answered a folding request in this time is not going to: ask again.
+const FOLDING_PATIENCE: Duration = Duration::from_secs(10);
+
 const BADGE_PADDING: f32 = 6.0;
 
 /// `… 3 lines`: what a fold hides.
@@ -3325,6 +3334,26 @@ mod caret_tests {
         let app = &mut harness.app;
         let output = harness.ctx.run(egui::RawInput::default(), |ctx| {
             app.ask_for_folding(ctx, 0);
+        });
+        let delay = output.viewport_output[&egui::ViewportId::ROOT].repaint_delay;
+        assert!(delay <= Duration::from_secs(10), "{delay:?}");
+        assert!(delay > Duration::from_secs(8), "{delay:?}");
+        Ok(())
+    }
+
+    /// Review of #48: a folding request sent in this very pass also wakes the app when
+    /// it expires, not only one that was already waiting.
+    #[test]
+    fn a_folding_request_just_sent_wakes_the_app_when_it_expires() -> io::Result<()> {
+        let mut harness = Harness::new(BRACES, egui::os::OperatingSystem::Nix)?;
+        let app = &mut harness.app;
+        app.completion.last_edit = Instant::now()
+            .checked_sub(Duration::from_secs(5))
+            .expect("five seconds ago");
+        let output = harness.ctx.run(egui::RawInput::default(), |ctx| {
+            // The test app has no language server, so stand in for the send.
+            app.requests.push(folding_request("rust", Instant::now()));
+            app.wake_for_folding(ctx);
         });
         let delay = output.viewport_output[&egui::ViewportId::ROOT].repaint_delay;
         assert!(delay <= Duration::from_secs(10), "{delay:?}");
