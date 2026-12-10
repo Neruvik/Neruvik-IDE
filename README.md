@@ -66,7 +66,7 @@ Download the latest build from the [releases page](https://github.com/Neruvik/Ne
 
 - **macOS** (Apple Silicon and Intel): unzip `Neruvik-*-macos-universal.zip` and move `Neruvik.app` to Applications. The app is not yet signed with an Apple Developer certificate, so on first launch right-click it and choose *Open*, or run `xattr -dr com.apple.quarantine /Applications/Neruvik.app`.
 - **Windows** (x64): unzip `Neruvik-*-windows-x64.zip` and run `neruvik.exe`. The binary is not yet code-signed, so SmartScreen may ask you to confirm.
-- **Linux**: build from source with `sh scripts/install-linux.sh` (see below). Packages are planned ([#41](https://github.com/Neruvik/Neruvik-IDE/issues/41)).
+- **Linux** (x86_64 and aarch64): download `neruvik-*.AppImage` for your architecture, make it executable with `chmod +x` and run it, or run `sh scripts/install-appimage.sh` from a checkout to install it with a menu entry (needs `curl` and `jq`). Releases without an AppImage need a [build from source](#building-from-source).
 
 ## Features
 
@@ -98,7 +98,7 @@ To run a release build locally:
 cargo run --release --locked
 ```
 
-On Windows, `cargo build --release --locked` produces `target\release\neruvik.exe`. On macOS, `sh scripts/package-macos.sh` builds `target/Neruvik.app` with an ad-hoc signature; pass `--universal` for Apple Silicon and Intel. On Linux, `sh scripts/install-linux.sh` builds and installs the binary and desktop entry under your user account.
+On Windows, `cargo build --release --locked` produces `target\release\neruvik.exe`. On macOS, `sh scripts/package-macos.sh` builds `target/Neruvik.app` with an ad-hoc signature; pass `--universal` for Apple Silicon and Intel. On Linux, `sh scripts/install-linux.sh` builds and installs the binary and desktop entry under your user account, and `sh scripts/package-linux.sh` builds an AppImage.
 
 ## Language tools and integrations
 
@@ -126,7 +126,6 @@ Project configuration is stored in `.neruvik/config.json`, with session data and
 
 The near-term priorities are tracked as issues:
 
-- Linux packages in the release workflow ([#41](https://github.com/Neruvik/Neruvik-IDE/issues/41))
 - Language server installer for Linux and Windows ([#42](https://github.com/Neruvik/Neruvik-IDE/issues/42))
 - Editor essentials: code folding, split view, auto-save, Git blame ([#31](https://github.com/Neruvik/Neruvik-IDE/issues/31), [#33](https://github.com/Neruvik/Neruvik-IDE/issues/33), [#36](https://github.com/Neruvik/Neruvik-IDE/issues/36), [#37](https://github.com/Neruvik/Neruvik-IDE/issues/37))
 - Accessibility: screen readers, UI scaling, high contrast ([#43](https://github.com/Neruvik/Neruvik-IDE/issues/43))
