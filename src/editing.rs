@@ -3,8 +3,8 @@
 //!
 //! Offsets are char indices, as in the editor; a selection is an anchor and a head.
 use super::{
-    language, name, pal, read_text, tools, ui, with_line_endings, workspace, App, CCursor,
-    CCursorRange, Context, Key, Operation, Path, PathBuf, RichText, Value, Workspace,
+    language, name, pal, read_text, tools, ui, with_line_endings, workspace, App, Context, Key,
+    Operation, Path, PathBuf, RichText, Value, Workspace,
 };
 use crate::language::Range;
 
@@ -440,14 +440,9 @@ impl App {
         let Some(action) = action else {
             return false;
         };
-        let mut state = crate::text_edit::TextEditState::load(ctx, id).unwrap_or_default();
         let tab = &mut self.tabs[index];
-        let (anchor, head) = state
-            .cursor
-            .char_range()
-            .map_or((tab.cursor, tab.cursor), |range| {
-                (range.secondary.index, range.primary.index)
-            });
+        let (anchor, head) =
+            ui::editor::editor_selection(ctx, id, &tab.view).unwrap_or((tab.cursor, tab.cursor));
         let edit = match action {
             LineAction::Comment => {
                 if let Some(prefix) = comment_prefix(&tab.relative) {
@@ -468,11 +463,10 @@ impl App {
         tab.text = edit.text;
         tab.changes += 1;
         tab.cursor = edit.head;
-        state.cursor.set_char_range(Some(CCursorRange::two(
-            CCursor::new(edit.anchor),
-            CCursor::new(edit.head),
-        )));
-        state.store(ctx, id);
+        ui::editor::refresh_folds(ctx, id, tab);
+        // The folds followed the text; the caret of the edit may be in one now.
+        ui::editor::reveal_offsets(ctx, id, tab, &[edit.anchor, edit.head]);
+        ui::editor::set_editor_selection(ctx, id, &tab.view, edit.anchor, edit.head);
         true
     }
 

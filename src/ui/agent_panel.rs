@@ -1,4 +1,4 @@
-use super::editor::editor_id;
+use super::editor::{editor_id, editor_selection};
 use crate::chrome::paint_icon;
 use crate::{
     agent, byte_at, chrome, language, name, pal, proposal, usage, AgentTurn, App, Attachment,
@@ -480,18 +480,16 @@ impl App {
         };
         let tab = &self.tabs[index];
         let id = editor_id(Some(workspace.root()), &tab.relative);
-        let state = crate::text_edit::TextEditState::load(ctx, id);
-        let selection = state
-            .and_then(|state| state.cursor.char_range())
-            .filter(|range| range.primary.index != range.secondary.index);
-        let Some(range) = selection else {
+        let selection =
+            editor_selection(ctx, id, &tab.view).filter(|(anchor, head)| anchor != head);
+        let Some((anchor, head)) = selection else {
             self.status = t!("agent_panel.select_code").into_owned();
             return;
         };
-        let [start, end] = range.sorted();
-        let fragment = &tab.text[byte_at(&tab.text, start.index)..byte_at(&tab.text, end.index)];
+        let (start, end) = (anchor.min(head), anchor.max(head));
+        let fragment = &tab.text[byte_at(&tab.text, start)..byte_at(&tab.text, end)];
         let text: String = fragment.chars().take(12_000).collect();
-        let first_line = language::position(&tab.text, start.index).line + 1;
+        let first_line = language::position(&tab.text, start).line + 1;
         let last_line = first_line + text.bytes().filter(|byte| *byte == b'\n').count();
         self.attachment = Some(Attachment {
             path: tab.relative.clone(),

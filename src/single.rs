@@ -312,6 +312,7 @@ impl App {
                 theme,
                 font: &font,
                 row_height,
+                gaps: &[],
             };
             highlight
                 .get_or_insert_with(editor::Highlight::default)

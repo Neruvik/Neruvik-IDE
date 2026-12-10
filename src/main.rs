@@ -22,6 +22,8 @@ mod elastic_workspace;
 mod elasticsearch;
 mod execution;
 mod fixes;
+mod folding;
+mod foldview;
 mod formatting;
 mod git;
 mod gitlab;
@@ -57,6 +59,7 @@ mod tools;
 mod trace;
 mod trust;
 mod ui;
+mod undo;
 mod usage;
 mod welcome;
 mod workspace;
@@ -222,6 +225,9 @@ struct Document {
     formatted_cursor: Option<usize>,
     highlight: Option<ui::editor::Highlight>,
     crlf: bool,
+    undo: undo::Undo,
+    /// What is folded, and the text the editor shows for it.
+    view: foldview::FoldView,
     auto_save: autosave::State,
     pending_save: Option<save::PendingSave>,
     pending_write: Option<save::PendingWrite>,
@@ -279,6 +285,17 @@ impl Document {
 /// Send the unsaved text of the other project tabs that `key`'s server handles, so it
 /// answers project-wide questions from what is on screen. `custom` is the project's
 /// settings when it configures its own servers.
+/// Whether a server in this state can be asked for folding ranges: one that is not told
+/// about edits (`sync_kind` 0) would answer for the text it last saw.
+fn reports_folding_with(ready: bool, capabilities: &Value, sync_kind: u64) -> bool {
+    ready
+        && sync_kind != 0
+        && !matches!(
+            capabilities["foldingRangeProvider"],
+            Value::Null | Value::Bool(false)
+        )
+}
+
 fn sync_others(
     client: &mut Client,
     tabs: &[Document],
@@ -367,6 +384,8 @@ enum Operation {
     /// Quick fixes and refactorings at the cursor (Ctrl+.).
     CodeActions,
     Format,
+    /// The blocks of the file that can fold, asked for in the background.
+    FoldingRange,
 }
 
 struct Request {
@@ -377,6 +396,7 @@ struct Request {
     path: PathBuf,
     changes: u64,
     cursor: usize,
+    sent: Instant,
 }
 
 /// A request held until its server answers initialize.
@@ -997,6 +1017,8 @@ impl App {
                 formatted_cursor: None,
                 highlight: None,
                 crlf,
+                undo: undo::Undo::default(),
+                view: foldview::FoldView::default(),
                 auto_save: autosave::State::default(),
                 pending_save: None,
                 pending_write: None,
@@ -1045,6 +1067,10 @@ impl App {
             return;
         }
         let tab = self.tabs.remove(index);
+        // Its folding ranges would come for a text a tab opened again may not have.
+        self.requests.retain(|request| {
+            request.operation != Operation::FoldingRange || request.path != tab.relative
+        });
         if let Some(workspace) = &self.workspace {
             if let Some((_, cmd)) = language::server(&tab.relative) {
                 let key = self.server_key(&tab.relative, cmd[0]);
@@ -1241,11 +1267,8 @@ impl App {
                 }
                 if let Some(pending) = self.trace.pending.remove(&id) {
                     self.trace.receive(&pending, &message);
-                } else if let Some(index) =
-                    self.requests.iter().position(|request| request.id == id)
-                {
-                    let request = self.requests.remove(index);
-                    self.response(&request, &message);
+                } else {
+                    self.reply(&key, id, &message);
                 }
             }
         }
@@ -1263,6 +1286,34 @@ impl App {
         if let Some(waiting) = retry.filter(|waiting| self.clients.contains_key(&waiting.server)) {
             self.request(waiting.operation, ctx, waiting.quiet);
         }
+    }
+
+    /// The answer `message` of server `key` to request `id`.
+    fn reply(&mut self, key: &str, id: u64, message: &Value) {
+        // Only the server that was asked answers: another one's ids mean nothing here.
+        if let Some(index) = self
+            .requests
+            .iter()
+            .position(|request| request.id == id && request.server == key)
+        {
+            let request = self.requests.remove(index);
+            self.response(&request, message);
+        }
+    }
+
+    /// The project's language servers were turned on or off: the running ones stop.
+    fn servers_changed(&mut self) {
+        // What the earlier servers reported must not decide what folds now.
+        for tab in &mut self.tabs {
+            tab.view.forget_reports();
+        }
+        self.clients.clear();
+        self.failed_servers.clear();
+        self.server_crashes.clear();
+        self.diagnostics.clear();
+        self.diagnostics_from.clear();
+        self.requests.clear();
+        self.queued = None;
     }
 
     /// Drop a server and everything waiting for it: its requests, its call hierarchy
@@ -1455,6 +1506,10 @@ impl App {
             return;
         };
         let key = self.server_key(&tab.relative, default[0]);
+        // Never worth starting a server or queueing behind one.
+        if operation == Operation::FoldingRange && !self.reports_folding(&key) {
+            return;
+        }
         if !self.clients.contains_key(&key) {
             if quiet && self.failed_servers.contains(&key) {
                 return;
@@ -1530,6 +1585,10 @@ impl App {
                     params = formatting::format_params(&uri, self.preferences.indent, tab);
                     "formatting"
                 }
+                Operation::FoldingRange => {
+                    params = json!({"textDocument":{"uri":uri}});
+                    "foldingRange"
+                }
             };
             client.send(json!({"id":id,"method":format!("textDocument/{method}"),"params":params}))
         })();
@@ -1544,6 +1603,7 @@ impl App {
                     path: tab.relative.clone(),
                     changes: tab.changes,
                     cursor: tab.cursor,
+                    sent: Instant::now(),
                 });
                 if !quiet {
                     self.status = format!("Zapytanie do {key}…");
@@ -1553,7 +1613,59 @@ impl App {
         }
     }
 
+    /// Whether the server of the tab is running, ready and reports folding ranges.
+    fn folding_server_ready(&self, index: usize) -> bool {
+        let tab = &self.tabs[index];
+        let server = (!tab.external()).then(|| language::server(&tab.relative));
+        server.flatten().is_some_and(|(_, default)| {
+            self.reports_folding(&self.server_key(&tab.relative, default[0]))
+        })
+    }
+
+    /// Whether the running server `key` is ready and can report folding ranges.
+    fn reports_folding(&self, key: &str) -> bool {
+        self.clients.get(key).is_some_and(|client| {
+            reports_folding_with(client.ready, &client.capabilities, client.sync_kind)
+        })
+    }
+
+    /// The blocks a server reported: kept for the file whatever else happened since, as
+    /// long as its text is the one they were asked for.
+    fn folding_arrived(&mut self, request: &Request, message: &Value) {
+        // An error, such as a server still busy with the text, is no answer: the text
+        // stays to be asked about again.
+        if message.get("error").is_some() {
+            return;
+        }
+        let Some(tab) = self
+            .tabs
+            .iter_mut()
+            .find(|tab| tab.relative == request.path && tab.changes == request.changes)
+        else {
+            return;
+        };
+        let ranges: Vec<(usize, usize)> =
+            message["result"]
+                .as_array()
+                .map_or_else(Vec::new, |ranges| {
+                    ranges
+                        .iter()
+                        .filter_map(|range| {
+                            let line = |key: &str| usize::try_from(range[key].as_u64()?).ok();
+                            Some((line("startLine")?, line("endLine")?))
+                        })
+                        .collect()
+                });
+        // An answer without ranges still ends the asking for this text.
+        tab.view
+            .report(&tab.text, folding::from_ranges(&tab.text, &ranges));
+    }
+
     fn response(&mut self, request: &Request, message: &Value) {
+        if request.operation == Operation::FoldingRange {
+            self.folding_arrived(request, message);
+            return;
+        }
         let Some(tab) = self.active.map(|index| &self.tabs[index]) else {
             return;
         };
@@ -1605,6 +1717,7 @@ impl App {
             Operation::Rename => self.apply_rename(result),
             Operation::CodeActions => self.code_actions_arrived(result),
             Operation::Format => self.formatted(result),
+            Operation::FoldingRange => {}
             Operation::Hover => {
                 let content = &result["contents"];
                 let items = content
@@ -2068,6 +2181,7 @@ mod tests {
                 path: PathBuf::from("main.rs"),
                 changes: 0,
                 cursor: 0,
+                sent: Instant::now(),
             });
         }
         crash(&mut editor);
@@ -2146,6 +2260,7 @@ mod tests {
             path: PathBuf::from("main.go"),
             changes: 0,
             cursor: 0,
+            sent: Instant::now(),
         };
         editor.response(&request, &json!({"id": 7, "result": [{"name": "main"}]}));
         assert_eq!(editor.trace.server, "go");

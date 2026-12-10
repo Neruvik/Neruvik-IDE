@@ -380,6 +380,27 @@ editor.menu.quick_fixes:
 editor.menu.format:
   en: "Format Document (Shift+Alt+F)"
   pl: "Formatuj dokument (Shift+Alt+F)"
+editor.fold.hidden_lines.one:
+  en: "… %{n} line"
+  pl: "… %{n} linia"
+editor.fold.hidden_lines.few:
+  en: "… %{n} lines"
+  pl: "… %{n} linie"
+editor.fold.hidden_lines.many:
+  en: "… %{n} lines"
+  pl: "… %{n} linii"
+editor.menu.fold.collapse:
+  en: "Fold Block (Ctrl+−)"
+  pl: "Zwiń blok (Ctrl+−)"
+editor.menu.fold.expand:
+  en: "Unfold Block (Ctrl+=)"
+  pl: "Rozwiń blok (Ctrl+=)"
+editor.menu.fold.collapse_all:
+  en: "Fold All (Ctrl+Shift+−)"
+  pl: "Zwiń wszystkie (Ctrl+Shift+−)"
+editor.menu.fold.expand_all:
+  en: "Unfold All (Ctrl+Shift+=)"
+  pl: "Rozwiń wszystkie (Ctrl+Shift+=)"
 editor.menu.inline_agent:
   en: "✦ Agent: Rewrite Fragment (Ctrl+I)"
   pl: "✦ Agent: zmień fragment (Ctrl+I)"

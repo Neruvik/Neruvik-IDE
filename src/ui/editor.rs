@@ -1,23 +1,24 @@
 use super::highlight::MapRun;
 pub(crate) use super::highlight::{Highlight, Source};
 use crate::chrome::{paint_clipped, paint_icon, whole};
+use crate::folding::{Block, Kind, Projection};
+use crate::foldview::{Command as FoldCommand, FoldView, Settled};
+use crate::undo::Snapshot;
 use crate::{
-    byte_at, carets::Carets, chrome, file_badge, language, name, pal, preferences, search, tools,
-    App, CCursor, CCursorRange, Color32, Context, Document, Duration, FontId, Frame, Instant, Key,
-    Operation, Path, RichText, Stroke, SyntaxSet, Ui, Value, Workspace,
+    byte_at,
+    carets::{Caret, Carets},
+    chrome, file_badge, language, name, pal, preferences, search, tools, App, CCursor,
+    CCursorRange, Color32, Context, Document, Duration, FontId, Frame, Instant, Key, Operation,
+    Path, RichText, Stroke, SyntaxSet, Ui, Value, Workspace,
 };
+use std::sync::Arc;
 
 impl App {
     pub(crate) fn selected_text(&self, ctx: &Context) -> Option<String> {
         let tab = self.active.and_then(|index| self.tabs.get(index))?;
         let id = editor_id(self.workspace.as_ref().map(Workspace::root), &tab.relative);
-        let range = crate::text_edit::TextEditState::load(ctx, id)?
-            .cursor
-            .char_range()?;
-        let (a, b) = (
-            range.primary.index.min(range.secondary.index),
-            range.primary.index.max(range.secondary.index),
-        );
+        let (anchor, head) = editor_selection(ctx, id, &tab.view)?;
+        let (a, b) = (anchor.min(head), anchor.max(head));
         (a != b).then(|| tab.text.chars().skip(a).take(b - a).collect())
     }
 
@@ -186,6 +187,7 @@ impl App {
             self.workspace.as_ref().map(Workspace::root),
             &self.tabs[index].relative,
         );
+        refresh_folds(ctx, id, &mut self.tabs[index]);
         let jumped = self.take_jump(ctx, id, index);
         if std::mem::take(&mut self.focus_editor) {
             ctx.memory_mut(|mem| mem.request_focus(id));
@@ -201,28 +203,19 @@ impl App {
             )
         });
         let editor_right = minimap.map_or(ui.max_rect().right(), |rect| rect.left());
+        let GutterLines {
+            test_marks,
+            breakpoints,
+            stopped,
+        } = self.gutter_lines(&self.tabs[index]);
         let tab = &mut self.tabs[index];
+        let blocks = tab.view.blocks(&tab.text);
         let previous_cursor = tab.cursor;
-        let test_marks: Vec<(usize, crate::testing::Status)> =
-            crate::testing::functions(&tab.relative, &tab.text)
-                .into_iter()
-                .map(|(line, name)| {
-                    let status = self
-                        .tests
-                        .status_of(&tab.relative, &name)
-                        .unwrap_or_default();
-                    (line, status)
-                })
-                .collect();
-        let breakpoints = self.debugger.lines(&tab.relative);
-        let stopped = self
-            .workspace
-            .as_ref()
-            .and_then(|workspace| self.debugger.stopped_at(workspace.root(), &tab.relative));
         let view = CodeView {
             test_marks: &test_marks,
             breakpoints: &breakpoints,
             stopped,
+            blocks: &blocks,
             id,
             syntax: syntax_for(&self.syntax, &tab.relative),
             syntax_set: &self.syntax,
@@ -247,20 +240,26 @@ impl App {
                 .auto_shrink([false, false])
                 .show(ui, |ui| {
                     ui.add_space(12.0);
-                    ui.horizontal_top(|ui| edit = view.show(ui, tab, &mut self.carets));
+                    ui.horizontal_top(|ui| edit = view.show_folded(ui, tab, &mut self.carets));
                 });
         });
         request = edit.request.or(request);
+        settle_history(ctx, id, tab, &self.carets, edit.selection);
         if let Some(rect) = minimap {
             let rows = tab
                 .highlight
                 .as_ref()
                 .map_or(&[][..], |highlight| highlight.rows.as_slice());
-            let current = language::position(&tab.text, tab.cursor).line;
-            if let Some(line) = minimap_view(ui, rect, rows, line_count(&tab.text), current) {
+            let lines = DisplayLines(tab.view.projection());
+            let current = lines.display(language::position(&tab.text, tab.cursor).line);
+            let total = lines.count().unwrap_or_else(|| line_count(&tab.text));
+            if let Some(line) = minimap_view(ui, rect, rows, total, current) {
                 self.jump = Some(language::offset(
                     &tab.text,
-                    language::Position { line, character: 0 },
+                    language::Position {
+                        line: lines.real(line),
+                        character: 0,
+                    },
                 ));
                 self.focus_editor = true;
                 ctx.request_repaint();
@@ -280,17 +279,175 @@ impl App {
         if edit.inline {
             self.open_inline(ctx);
         }
+        self.apply_folding(ctx, id, index, &edit);
+        self.ask_for_folding(ctx, index);
         match edit.gutter_click {
             Some((line, true)) => self.run_test_at(line, ctx),
-            Some((line, false)) => {
-                let path = self.tabs[index].relative.clone();
-                self.toggle_breakpoint(&path, line);
-            }
+            Some((line, false)) => self.click_breakpoint(ctx, id, index, line),
             None => {}
         }
         if let Some(caret) = edit.caret.filter(|_| !self.carets.is_multi()) {
             self.language_popup(ctx, caret);
             self.code_actions_popup(ctx, caret);
+        }
+    }
+
+    /// Schedules a frame for when the oldest waiting folding request expires, because
+    /// without other input none would come to retire it. Whether one is waiting.
+    fn wake_for_folding(&self, ctx: &Context) -> bool {
+        let waiting = self
+            .requests
+            .iter()
+            .filter(|request| request.operation == Operation::FoldingRange)
+            .map(|request| FOLDING_PATIENCE.saturating_sub(request.sent.elapsed()))
+            .min();
+        if let Some(left) = waiting {
+            ctx.request_repaint_after(left);
+        }
+        waiting.is_some()
+    }
+
+    /// Asks the language server for the file's blocks once the text has rested.
+    fn ask_for_folding(&mut self, ctx: &Context, index: usize) {
+        self.requests.retain(|request| {
+            request.operation != Operation::FoldingRange
+                || request.sent.elapsed() < FOLDING_PATIENCE
+        });
+        let pending = self.wake_for_folding(ctx);
+        let view = &mut self.tabs[index].view;
+        if pending || !view.report_pending() {
+            return;
+        }
+        let rest = Duration::from_millis(600);
+        let idle = self.completion.last_edit.elapsed();
+        if idle < rest {
+            ctx.request_repaint_after(rest.saturating_sub(idle));
+            return;
+        }
+        let wait = self.tabs[index].view.ask_wait();
+        if !wait.is_zero() {
+            // Asked a moment ago, for example before an error came back: wake up when
+            // it may be asked again, if a server is there to ask.
+            if self.folding_server_ready(index) {
+                ctx.request_repaint_after(wait);
+            }
+            return;
+        }
+        if self.tabs[index].view.ask_due() {
+            self.request(Operation::FoldingRange, ctx, true);
+            // The request just sent may stay unanswered: wake up when it expires.
+            self.wake_for_folding(ctx);
+        }
+    }
+
+    /// Folds, opens or toggles what the frame's clicks and the menu asked for.
+    fn apply_folding(&mut self, ctx: &Context, id: egui::Id, index: usize, edit: &Edit) {
+        let tab = &mut self.tabs[index];
+        let mut changed = false;
+        if let Some(header) = edit.toggle {
+            changed |= tab.view.toggle(&tab.text, header);
+        }
+        if let Some(fold) = edit.unfold {
+            changed |= tab.view.unfold_index(fold);
+        }
+        if let Some(command) = edit.fold_command {
+            changed |= self.run_fold_command(index, command);
+        }
+        if changed {
+            self.settle_folds(ctx, id, index);
+        }
+    }
+
+    /// A click on the breakpoint strip of the real `line`. A dot there that stands for
+    /// breakpoints hidden in the line's fold opens the fold to show them; otherwise the
+    /// click sets or clears the line's own breakpoint.
+    fn click_breakpoint(&mut self, ctx: &Context, id: egui::Id, index: usize, line: usize) {
+        let tab = &self.tabs[index];
+        let path = tab.relative.clone();
+        let breakpoints = self.debugger.lines(&path);
+        let hidden = tab.view.projection().is_some_and(|projection| {
+            let row = projection.display_line(line);
+            breakpoints
+                .iter()
+                .any(|other| *other != line && projection.display_line(*other) == row)
+        });
+        if hidden && !breakpoints.contains(&line) {
+            let tab = &mut self.tabs[index];
+            if tab.view.toggle(&tab.text, line) {
+                self.settle_folds(ctx, id, index);
+                return;
+            }
+        }
+        self.toggle_breakpoint(&path, line);
+    }
+
+    fn run_fold_command(&mut self, index: usize, command: FoldCommand) -> bool {
+        let tab = &mut self.tabs[index];
+        let line = language::position(&tab.text, tab.cursor).line;
+        tab.view.run(&tab.text, line, command)
+    }
+
+    /// Folds or opens at the caret (⌘/Ctrl −, + and with Shift all of them).
+    pub(crate) fn fold_command(&mut self, ctx: &Context, command: FoldCommand) {
+        let Some(index) = self.active.filter(|_| self.tool.is_none()) else {
+            return;
+        };
+        let id = editor_id(
+            self.workspace.as_ref().map(Workspace::root),
+            &self.tabs[index].relative,
+        );
+        if self.run_fold_command(index, command) {
+            self.settle_folds(ctx, id, index);
+        }
+    }
+
+    /// After folds changed: the display text and the editor's selection follow, a caret
+    /// that was inside a block that folded goes to the end of its header, and carets that
+    /// would stay hidden open their folds again.
+    fn settle_folds(&mut self, ctx: &Context, id: egui::Id, index: usize) {
+        let ends: Vec<usize> = self
+            .carets
+            .list()
+            .iter()
+            .flat_map(|caret| [caret.anchor, caret.head])
+            .filter(|_| self.carets.is_multi())
+            .collect();
+        let tab = &mut self.tabs[index];
+        refresh_folds(ctx, id, tab);
+        tab.cursor = tab.view.to_real(tab.view.to_display(tab.cursor));
+        reveal_offsets(ctx, id, tab, &ends);
+        ctx.request_repaint();
+    }
+
+    /// The gutter's marks on the lines of the display text: a test's mark is only there
+    /// while its line is, a breakpoint folds into the header of the block that hides it.
+    fn gutter_lines(&self, tab: &Document) -> GutterLines {
+        let lines = DisplayLines(tab.view.projection());
+        let test_marks = crate::testing::functions(&tab.relative, &tab.text)
+            .into_iter()
+            .filter_map(|(line, name)| {
+                let status = self
+                    .tests
+                    .status_of(&tab.relative, &name)
+                    .unwrap_or_default();
+                Some((lines.visible(line)?, status))
+            })
+            .collect();
+        let breakpoints = self
+            .debugger
+            .lines(&tab.relative)
+            .into_iter()
+            .map(|line| lines.display(line))
+            .collect();
+        let stopped = self
+            .workspace
+            .as_ref()
+            .and_then(|workspace| self.debugger.stopped_at(workspace.root(), &tab.relative))
+            .map(|line| lines.display(line));
+        GutterLines {
+            test_marks,
+            breakpoints,
+            stopped,
         }
     }
 
@@ -306,7 +463,9 @@ impl App {
         } else {
             return false;
         };
-        select_range(ctx, id, start, end);
+        refresh_folds(ctx, id, tab);
+        reveal_offsets(ctx, id, tab, &[start, end]);
+        set_editor_selection(ctx, id, &tab.view, start, end);
         tab.cursor = end;
         true
     }
@@ -331,6 +490,11 @@ impl App {
     ) -> CaretFrame {
         let tab = &mut self.tabs[index];
         let carets = &mut self.carets;
+        if carets.owner.as_deref() != Some(tab.relative.as_path()) {
+            // Events held back from another document's frame are that document's: an
+            // undo or a cut there must not run here.
+            carets.later.clear();
+        }
         if jumped || carets.owner.as_deref() != Some(tab.relative.as_path()) {
             carets.reset();
             carets.owner = Some(tab.relative.clone());
@@ -359,28 +523,54 @@ impl App {
         if !ctx.memory(|memory| memory.has_focus(id)) {
             return CaretFrame::default();
         }
-        let mut state = crate::text_edit::TextEditState::load(ctx, id).unwrap_or_default();
+        carets.visible = tab
+            .view
+            .projection()
+            .map(|projection| projection.visible_lines().to_vec());
         if !carets.is_multi() {
-            let (anchor, head) = state
-                .cursor
-                .char_range()
-                .map_or((tab.cursor, tab.cursor), |range| {
-                    (range.secondary.index, range.primary.index)
-                });
+            let (anchor, head) =
+                editor_selection(ctx, id, &tab.view).unwrap_or((tab.cursor, tab.cursor));
             carets.sync(anchor, head);
         }
-        let events = ctx.input_mut(|input| std::mem::take(&mut input.events));
-        let outcome = carets.handle(&mut tab.text, events, mac, self.preferences.indent);
+        tab.undo.feed(now, &Snapshot::new(&tab.text, carets.list()));
+        let mut events = std::mem::take(&mut carets.later);
+        events.extend(ctx.input_mut(|input| std::mem::take(&mut input.events)));
+        let outcome = carets.handle(
+            &mut tab.text,
+            events,
+            mac,
+            self.preferences.indent,
+            &mut tab.undo,
+        );
         ctx.input_mut(|input| input.events = outcome.rest);
+        if !outcome.later.is_empty() {
+            carets.later = outcome.later;
+            ctx.request_repaint();
+        }
+
         if let Some(copied) = outcome.copy {
             ctx.copy_text(copied);
         }
+        if outcome.changed || outcome.moved {
+            // The carets edited the real text: the folds follow it, exactly when the
+            // carets know their edits, and open where a caret now is inside one.
+            let exact = carets
+                .edits
+                .take()
+                .and_then(|edits| tab.view.follow_edits(&edits, &tab.text));
+            match exact {
+                Some(shift) => carry_selection(ctx, id, tab, &shift),
+                None => refresh_folds(ctx, id, tab),
+            }
+            let ends: Vec<usize> = carets
+                .list()
+                .iter()
+                .flat_map(|caret| [caret.anchor, caret.head])
+                .collect();
+            reveal_offsets(ctx, id, tab, &ends);
+        }
         if let Some(primary) = carets.primary().filter(|_| outcome.moved) {
-            state.cursor.set_char_range(Some(CCursorRange::two(
-                CCursor::new(primary.anchor),
-                CCursor::new(primary.head),
-            )));
-            state.store(ctx, id);
+            set_editor_selection(ctx, id, &tab.view, primary.anchor, primary.head);
             tab.cursor = primary.head;
         }
         CaretFrame {
@@ -394,11 +584,8 @@ impl App {
         if !ctx.memory(|memory| memory.has_focus(id)) {
             return false;
         }
-        let mut state = crate::text_edit::TextEditState::load(ctx, id).unwrap_or_default();
-        let single = state
-            .cursor
-            .char_range()
-            .is_none_or(|range| range.primary == range.secondary);
+        let single = editor_selection(ctx, id, &self.tabs[index].view)
+            .is_none_or(|(anchor, head)| anchor == head);
         if !single || !ctx.input_mut(|input| input.consume_key(egui::Modifiers::NONE, Key::Tab)) {
             return false;
         }
@@ -416,10 +603,8 @@ impl App {
             .map_or(tab.text.len(), |(byte, _)| byte);
         tab.text.insert_str(byte, &insert);
         tab.cursor += insert.chars().count();
-        state
-            .cursor
-            .set_char_range(Some(CCursorRange::one(CCursor::new(tab.cursor))));
-        state.store(ctx, id);
+        refresh_folds(ctx, id, tab);
+        set_editor_selection(ctx, id, &tab.view, tab.cursor, tab.cursor);
         true
     }
 
@@ -836,6 +1021,24 @@ enum Scroll {
     Caret,
 }
 
+/// A server that has not answered a folding request in this time is not going to: ask again.
+const FOLDING_PATIENCE: Duration = Duration::from_secs(10);
+
+/// Space on each side of a fold's marker text.
+const BADGE_PADDING: f32 = 6.0;
+
+/// `… 3 lines`: what a fold hides.
+fn lines_label(hidden: usize) -> String {
+    crate::i18n::plural("editor.fold.hidden_lines", hidden)
+}
+
+/// The tab's folds while the text edit holds the display text instead of the real one.
+#[derive(Clone, Copy)]
+struct Folded<'a> {
+    projection: &'a Projection,
+    real: &'a str,
+}
+
 /// What the code editor needs to draw one tab, borrowed from the app for a frame.
 struct CodeView<'app> {
     id: egui::Id,
@@ -853,6 +1056,24 @@ struct CodeView<'app> {
     /// Lines with a breakpoint, and the line where the debugged program stopped.
     breakpoints: &'app [usize],
     stopped: Option<usize>,
+    /// The blocks of the real text that can be folded.
+    blocks: &'app [Block],
+}
+
+/// Points from the gutter's left edge to the center of a breakpoint's dot.
+const BREAKPOINT_X: f32 = 15.0;
+
+/// Points at the gutter's right edge that a click on a header line folds or opens.
+const ARROW_WIDTH: f32 = 16.0;
+
+/// The gutter's width: line numbers, or the marks alone. Without numbers the fold arrow
+/// still gets its own strip, right of the breakpoint dot.
+fn gutter_width(line_numbers: bool, font_size: f32) -> f32 {
+    if line_numbers {
+        (font_size * 3.8).round() + 8.0
+    } else {
+        BREAKPOINT_X * 2.0 + ARROW_WIDTH
+    }
 }
 
 /// What happened in the code editor during a frame.
@@ -866,15 +1087,20 @@ struct Edit {
     /// The gutter was clicked on this line: on a test's mark (true) or elsewhere,
     /// which sets or clears a breakpoint.
     gutter_click: Option<(usize, bool)>,
+    /// The primary selection after the text edit ran: anchor and head.
+    selection: Option<(usize, usize)>,
+    /// A block's arrow in the gutter was clicked: the real line of its header.
+    toggle: Option<usize>,
+    /// A fold's marker was clicked: the fold to open.
+    unfold: Option<usize>,
+    fold_command: Option<FoldCommand>,
+    /// The text edit's changes of its text, in order.
+    changes: Vec<crate::folding::Change>,
 }
 
 impl CodeView<'_> {
     fn gutter_width(&self) -> f32 {
-        if self.line_numbers {
-            (self.font.size * 3.8).round()
-        } else {
-            18.0
-        }
+        gutter_width(self.line_numbers, self.font.size)
     }
 
     /// Test marks at the gutter's left edge, breakpoints and the debugger's stop next to
@@ -894,12 +1120,15 @@ impl CodeView<'_> {
             )
         };
         for &line in self.breakpoints {
-            ui.painter()
-                .circle_filled(center(line, 15.0), self.row_height * 0.22, pal().error);
+            ui.painter().circle_filled(
+                center(line, BREAKPOINT_X),
+                self.row_height * 0.22,
+                pal().error,
+            );
         }
         if let Some(line) = self.stopped {
             ui.painter().text(
-                center(line, 15.0),
+                center(line, BREAKPOINT_X),
                 egui::Align2::CENTER_CENTER,
                 "➜",
                 FontId::proportional(self.font.size * 0.9),
@@ -941,8 +1170,8 @@ impl CodeView<'_> {
         ui: &Ui,
         gutter: egui::Rect,
         text_top: f32,
-        lines: usize,
-        active_line: usize,
+        (lines, active_line): (usize, usize),
+        fold: Option<&Projection>,
     ) {
         let viewport = ui.clip_rect();
         let start = whole((viewport.top() - text_top) / self.row_height);
@@ -950,11 +1179,11 @@ impl CodeView<'_> {
         for line in start..end {
             ui.painter().text(
                 egui::pos2(
-                    gutter.right() - 9.0,
+                    gutter.right() - 18.0,
                     text_top + self.row_height * (line as f32 + 0.5),
                 ),
                 egui::Align2::RIGHT_CENTER,
-                line + 1,
+                fold.map_or(line, |projection| projection.real_line(line)) + 1,
                 self.font.clone(),
                 if line == active_line {
                     pal().accent
@@ -965,7 +1194,261 @@ impl CodeView<'_> {
         }
     }
 
-    fn show(&self, ui: &mut Ui, tab: &mut Document, carets: &mut Carets) -> Edit {
+    /// Draws the tab. While something is folded, the text edit gets the display text in
+    /// the tab's place, and its edit is carried over to the real text afterwards.
+    fn show_folded(&self, ui: &mut Ui, tab: &mut Document, carets: &mut Carets) -> Edit {
+        let ctx = ui.ctx().clone();
+        // Whatever changed the text since the frame began (a completion, a code action)
+        // must not leave the display text behind: its edit would land in the wrong place.
+        refresh_folds(&ctx, self.id, tab);
+        let Some(display) = tab.view.display_text().map(str::to_owned) else {
+            return self.show(ui, tab, carets, None);
+        };
+        let mut view = std::mem::take(&mut tab.view);
+        let real = std::mem::replace(&mut tab.text, display);
+        let cursor = tab.cursor;
+        let selection = editor_selection(&ctx, self.id, &view);
+        tab.cursor = view.to_display(cursor);
+        let Some(projection) = view.projection() else {
+            unreachable!("the display text came from it");
+        };
+        let mut edit = self.show(
+            ui,
+            tab,
+            carets,
+            Some(Folded {
+                projection,
+                real: &real,
+            }),
+        );
+        let gutter_click = edit
+            .gutter_click
+            .map(|(line, test)| (projection.real_line(line), test));
+        let shown = std::mem::replace(&mut tab.text, real);
+        let widget = (tab.cursor, edit.selection);
+        let settled = view.settle(&mut tab.text, &edit.changes, &shown);
+        edit.gutter_click = gutter_click;
+        let unfolded = matches!(settled, Settled::Unfolded { .. });
+        let to_real = |display: usize| match &settled {
+            Settled::Edited(held) => held.to_real(display),
+            _ => view.to_real(display),
+        };
+        if let Settled::Unfolded { edited, at } = settled {
+            // The change is dropped; the cursor stays where it was, or where the dropped
+            // change was when earlier ones went through.
+            if edited {
+                tab.cursor = at;
+                edit.selection = Some((at, at));
+            } else {
+                tab.cursor = cursor;
+                edit.selection = selection;
+            }
+            edit.changed = edited || self.indented;
+            ui.ctx().request_repaint();
+        } else {
+            tab.cursor = to_real(widget.0);
+            edit.selection = widget.1.map(|(anchor, head)| match &settled {
+                Settled::Edited(held) => held.selection_to_real(anchor, head),
+                _ => view.selection_to_real(anchor, head),
+            });
+        }
+        let restore = if unfolded {
+            edit.selection.or(Some((cursor, cursor)))
+        } else {
+            edit.selection
+                .filter(|_| matches!(settled, Settled::Edited(_)))
+        };
+        tab.view = view;
+        if let Some((anchor, head)) = restore {
+            set_editor_selection(&ctx, self.id, &tab.view, anchor, head);
+        }
+        edit
+    }
+
+    /// Scrolls so that the row at `at` comes to the middle.
+    fn center_row(&self, ui: &Ui, at: egui::Pos2) {
+        ui.scroll_to_rect(
+            egui::Rect::from_min_size(at, egui::vec2(1.0, self.row_height)),
+            Some(egui::Align::Center),
+        );
+    }
+
+    /// The band behind the caret's line and its marker in the gutter.
+    fn paint_active_row(
+        &self,
+        ui: &Ui,
+        gutter: egui::Rect,
+        shape: egui::layers::ShapeIdx,
+        top: f32,
+    ) {
+        let row = egui::Rect::from_min_max(
+            egui::pos2(gutter.left(), top),
+            egui::pos2(ui.clip_rect().right(), top + self.row_height),
+        );
+        ui.painter().set(
+            shape,
+            egui::Shape::rect_filled(row, 0.0, pal().current_line),
+        );
+        ui.painter().vline(
+            gutter.left() + 9.0,
+            (top + 4.0)..=(top + self.row_height - 4.0),
+            Stroke::new(2.0_f32, pal().accent),
+        );
+    }
+
+    /// Arrows of the blocks that can fold, at the gutter's right edge: those that are
+    /// folded always, the others while the pointer is over the gutter. The real line of
+    /// the header whose arrow was clicked.
+    fn fold_arrows(
+        &self,
+        ui: &Ui,
+        (gutter, response): (egui::Rect, &egui::Response),
+        text_top: f32,
+        fold: Option<&Projection>,
+    ) -> Option<usize> {
+        let folded: Vec<usize> = fold.map_or_else(Vec::new, |projection| {
+            projection.badges().iter().map(|badge| badge.line).collect()
+        });
+        let real = |line: usize| fold.map_or(line, |projection| projection.real_line(line));
+        let lines = fold.map_or(usize::MAX, Projection::line_count);
+        let viewport = ui.clip_rect();
+        let first = whole((viewport.top() - text_top) / self.row_height);
+        let last = whole(((viewport.bottom() - text_top) / self.row_height).ceil()).min(lines);
+        let hovered = response.hovered();
+        for line in first..last {
+            let closed = folded.contains(&line);
+            // A closed fold keeps its arrow even when the blocks found now leave it out.
+            let header = closed
+                || self
+                    .blocks
+                    .binary_search_by_key(&real(line), |block| block.header)
+                    .is_ok();
+            if !header || !(closed || hovered) {
+                continue;
+            }
+            let center = egui::pos2(
+                gutter.right() - 8.0,
+                text_top + self.row_height * (line as f32 + 0.5),
+            );
+            let size = 3.5;
+            let points = if closed {
+                vec![
+                    center + egui::vec2(-size * 0.6, -size),
+                    center + egui::vec2(size, 0.0),
+                    center + egui::vec2(-size * 0.6, size),
+                ]
+            } else {
+                vec![
+                    center + egui::vec2(-size, -size * 0.6),
+                    center + egui::vec2(size, -size * 0.6),
+                    center + egui::vec2(0.0, size),
+                ]
+            };
+            let color = if closed { pal().accent } else { pal().muted };
+            ui.painter()
+                .add(egui::Shape::convex_polygon(points, color, Stroke::NONE));
+        }
+        let pointer = response
+            .interact_pointer_pos()
+            .filter(|_| response.clicked())?;
+        let shown = whole((pointer.y - text_top) / self.row_height);
+        let line = real(shown);
+        let header = folded.contains(&shown)
+            || self
+                .blocks
+                .binary_search_by_key(&line, |block| block.header)
+                .is_ok();
+        (header && pointer.x > gutter.right() - ARROW_WIDTH).then_some(line)
+    }
+
+    /// The markers `… N linii` of the folds, on the lines they fold; the fold whose marker
+    /// was clicked.
+    fn paint_badges(
+        &self,
+        ui: &Ui,
+        output: &crate::text_edit::TextEditOutput,
+        projection: &Projection,
+    ) -> Option<usize> {
+        let mut clicked = None;
+        for badge in projection.badges() {
+            let caret = output
+                .galley
+                .pos_from_ccursor(CCursor::new(badge.at))
+                .translate(output.galley_pos.to_vec2());
+            let label = self.badge_galley(ui, badge.hidden);
+            let left = match badge.kind {
+                // The layout left a gap before the closing bracket; the marker fills it.
+                Kind::Closed => caret.left() - label.size().x - BADGE_PADDING * 2.0 + 2.0,
+                Kind::Plain => caret.left() + 8.0,
+            };
+            let rect = egui::Rect::from_min_size(
+                egui::pos2(left, caret.top() + 2.0),
+                egui::vec2(
+                    label.size().x + BADGE_PADDING * 2.0 - 4.0,
+                    self.row_height - 4.0,
+                ),
+            );
+            let response = ui.interact(
+                rect,
+                egui::Id::new((self.id, "fold-badge", badge.fold)),
+                egui::Sense::click(),
+            );
+            let fill = if response.hovered() {
+                pal().soft_line.gamma_multiply(1.6)
+            } else {
+                pal().soft_line
+            };
+            ui.painter().rect_filled(rect, 3.0, fill);
+            ui.painter().galley(
+                egui::pos2(
+                    rect.left() + BADGE_PADDING - 2.0,
+                    rect.center().y - label.size().y / 2.0,
+                ),
+                label,
+                pal().muted,
+            );
+            if response.hovered() {
+                ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+            }
+            if response.clicked() {
+                clicked = Some(badge.fold);
+            }
+        }
+        clicked
+    }
+
+    fn badge_galley(&self, ui: &Ui, hidden: usize) -> Arc<egui::Galley> {
+        ui.fonts(|fonts| {
+            fonts.layout_no_wrap(
+                lines_label(hidden),
+                FontId::proportional(self.font.size * 0.8),
+                pal().muted,
+            )
+        })
+    }
+
+    /// Where the layout leaves room for the marker of each closed fold.
+    fn badge_gaps(&self, ui: &Ui, projection: Option<&Projection>) -> Vec<(usize, f32)> {
+        projection.map_or_else(Vec::new, |projection| {
+            projection
+                .badges()
+                .iter()
+                .filter(|badge| badge.kind == Kind::Closed)
+                .map(|badge| {
+                    let width = self.badge_galley(ui, badge.hidden).size().x;
+                    (badge.at, width + BADGE_PADDING * 2.0)
+                })
+                .collect()
+        })
+    }
+
+    fn show(
+        &self,
+        ui: &mut Ui,
+        tab: &mut Document,
+        carets: &mut Carets,
+        fold: Option<Folded<'_>>,
+    ) -> Edit {
         let row_height = self.row_height;
         let lines = line_count(&tab.text);
         let width = ui.available_width();
@@ -982,12 +1465,14 @@ impl CodeView<'_> {
         let active_row = ui.painter().add(egui::Shape::Noop);
         ui.add_space(2.0);
         let highlight = &mut tab.highlight;
+        let gaps = self.badge_gaps(ui, fold.map(|fold| fold.projection));
         let source = Source {
             syntax: self.syntax,
             syntax_set: self.syntax_set,
             theme: self.theme,
             font: &self.font,
             row_height,
+            gaps: &gaps,
         };
         let mut layout = |ui: &Ui, text: &str, _: f32| {
             highlight
@@ -995,12 +1480,15 @@ impl CodeView<'_> {
                 .galley(ui, text, &source)
         };
         let mut pointer = crate::carets::Pointer {
+            fold: fold.map(|fold| (fold.projection, fold.real)),
             carets: &mut *carets,
             mac: ui.ctx().os() == egui::os::OperatingSystem::Mac,
             row_height,
             char_width: ui.fonts(|fonts| fonts.glyph_width(&self.font, ' ')),
         };
-        let output = crate::text_edit::TextEdit::multiline(&mut tab.text)
+        let selection = widget_selection(ui.ctx(), self.id);
+        let mut recorder = crate::foldview::Recorder::new(&mut tab.text, selection);
+        let output = crate::text_edit::TextEdit::multiline(&mut recorder)
             .id(self.id)
             .code_editor()
             .desired_rows(1)
@@ -1010,41 +1498,48 @@ impl CodeView<'_> {
             .layouter(&mut layout)
             .extension(&mut pointer)
             .show(ui);
+        let changes = recorder.into_changes();
         let reveal = (self.scroll == Scroll::Caret).then_some(row_height);
-        follow_carets(ui, self.id, carets, &output, tab, reveal);
+        let real = fold.map_or(tab.text.as_str(), |fold| fold.real);
+        follow_carets(
+            ui,
+            carets,
+            &output,
+            (fold.map(|fold| fold.projection), real),
+            reveal,
+        );
         let active_line = language::position(&tab.text, tab.cursor).line;
         let top = output.galley_pos.y + row_height * active_line as f32;
-        let row = egui::Rect::from_min_max(
-            egui::pos2(gutter.left(), top),
-            egui::pos2(viewport.right(), top + row_height),
-        );
-        ui.painter().set(
-            active_row,
-            egui::Shape::rect_filled(row, 0.0, pal().current_line),
-        );
-        ui.painter().vline(
-            gutter.left() + 9.0,
-            (top + 4.0)..=(top + row_height - 4.0),
-            Stroke::new(2.0_f32, pal().accent),
-        );
+        self.paint_active_row(ui, gutter, active_row, top);
         if self.scroll == Scroll::Line {
-            ui.scroll_to_rect(
-                egui::Rect::from_min_size(
-                    egui::pos2(output.galley_pos.x, top),
-                    egui::vec2(1.0, row_height),
-                ),
-                Some(egui::Align::Center),
-            );
+            self.center_row(ui, egui::pos2(output.galley_pos.x, top));
         }
         if self.line_numbers {
-            self.paint_line_numbers(ui, gutter, output.galley_pos.y, lines, active_line);
+            self.paint_line_numbers(
+                ui,
+                gutter,
+                output.galley_pos.y,
+                (lines, active_line),
+                fold.map(|fold| fold.projection),
+            );
         }
+        let toggle = self.fold_arrows(
+            ui,
+            (gutter, &gutter_response),
+            output.galley_pos.y,
+            fold.map(|fold| fold.projection),
+        );
+        let click = self.gutter_marks(ui, gutter, &gutter_response, output.galley_pos.y);
         let mut edit = Edit {
-            gutter_click: self.gutter_marks(ui, gutter, &gutter_response, output.galley_pos.y),
+            gutter_click: click.filter(|_| toggle.is_none()),
+            toggle,
+            unfold: fold.and_then(|fold| self.paint_badges(ui, &output, fold.projection)),
+            changes,
             ..Edit::default()
         };
         if let Some(cursor) = output.cursor_range {
             tab.cursor = cursor.primary.ccursor.index;
+            edit.selection = Some((cursor.secondary.ccursor.index, tab.cursor));
             let scene = output
                 .galley
                 .pos_from_cursor(&cursor.primary)
@@ -1093,39 +1588,38 @@ fn editor_menu(ui: &mut Ui, edit: &mut Edit) {
         }
     }
     ui.separator();
+    for (command, title) in [
+        (FoldCommand::Collapse, "editor.menu.fold.collapse"),
+        (FoldCommand::Expand, "editor.menu.fold.expand"),
+        (FoldCommand::CollapseAll, "editor.menu.fold.collapse_all"),
+        (FoldCommand::ExpandAll, "editor.menu.fold.expand_all"),
+    ] {
+        if ui.button(t!(title)).clicked() {
+            edit.fold_command = Some(command);
+            ui.close_menu();
+        }
+    }
+    ui.separator();
     if ui.button(t!("editor.menu.inline_agent")).clicked() {
         edit.inline = true;
         ui.close_menu();
     }
 }
 
-/// After the text edit ran: undo and redo bring back the carets the text had, a plain
-/// click leaves one caret, Alt shows the column cursor, and `reveal` (a row height)
-/// scrolls to the primary caret.
+/// After the text edit ran: a plain click leaves one caret, Alt shows the column cursor,
+/// and `reveal` (a row height) scrolls to the primary caret.
 fn follow_carets(
     ui: &Ui,
-    id: egui::Id,
     carets: &mut Carets,
     output: &crate::text_edit::TextEditOutput,
-    tab: &mut Document,
+    (fold, text): (Option<&Projection>, &str),
     reveal: Option<f32>,
 ) {
-    if carets.take_restore() {
-        if carets.recall(&tab.text) {
-            if let Some(primary) = carets.primary() {
-                let mut state =
-                    crate::text_edit::TextEditState::load(ui.ctx(), id).unwrap_or_default();
-                state.cursor.set_char_range(Some(CCursorRange::two(
-                    CCursor::new(primary.anchor),
-                    CCursor::new(primary.head),
-                )));
-                state.store(ui.ctx(), id);
-                tab.cursor = primary.head;
-            }
-            ui.ctx().request_repaint();
-        }
-    } else if let Some(range) = output.cursor_range {
+    if let Some(range) = output.cursor_range {
         let (anchor, head) = (range.secondary.ccursor.index, range.primary.ccursor.index);
+        let (anchor, head) = fold.map_or((anchor, head), |projection| {
+            projection.selection_to_real(anchor, head)
+        });
         if carets.is_multi()
             && !carets.dragging()
             && carets
@@ -1145,25 +1639,152 @@ fn follow_carets(
     if let (Some(primary), Some(row_height)) = (carets.primary(), reveal) {
         let place = output
             .galley
-            .pos_from_ccursor(CCursor::new(primary.head))
+            .pos_from_ccursor(CCursor::new(fold.map_or(primary.head, |projection| {
+                projection.to_display(primary.head)
+            })))
             .translate(output.galley_pos.to_vec2());
         ui.scroll_to_rect(place.expand(row_height), None);
     }
-    carets.saw(&tab.text);
+    carets.saw(text);
+}
+
+/// Ends the frame's part of the history: the document keeps it, so the text edit's own
+/// copy goes, and the focused editor's state is noted for undo and redo.
+///
+/// The text edit gets no undo keys while the editor is focused, but a click can focus it
+/// in the middle of a frame together with Cmd+Z. Cleared after every frame, its history
+/// holds nothing from an earlier one that it could put back over a text changed since.
+fn settle_history(
+    ctx: &Context,
+    id: egui::Id,
+    tab: &mut Document,
+    carets: &Carets,
+    selection: Option<(usize, usize)>,
+) {
+    if let Some(mut state) = crate::text_edit::TextEditState::load(ctx, id) {
+        state.clear_undoer();
+    }
+    if !ctx.memory(|memory| memory.has_focus(id)) {
+        return;
+    }
+    let state = match (carets.is_multi(), selection) {
+        (true, _) => carets.list().to_vec(),
+        (false, Some((anchor, head))) => vec![Caret::range(anchor, head)],
+        (false, None) => return,
+    };
+    let time = ctx.input(|input| input.time);
+    tab.undo.feed(time, &Snapshot::new(&tab.text, &state));
+}
+
+/// The gutter's marks, on lines of the display text.
+struct GutterLines {
+    test_marks: Vec<(usize, crate::testing::Status)>,
+    breakpoints: Vec<usize>,
+    stopped: Option<usize>,
+}
+
+/// Lines of the real text and of the display text, which leaves out the folded ones.
+struct DisplayLines<'a>(Option<&'a Projection>);
+
+impl DisplayLines<'_> {
+    /// The display line of a real one; a hidden line gives its fold's header.
+    fn display(&self, line: usize) -> usize {
+        self.0
+            .map_or(line, |projection| projection.display_line(line))
+    }
+
+    /// The display line of a real one, unless the line is hidden.
+    fn visible(&self, line: usize) -> Option<usize> {
+        let shown = self.display(line);
+        (self.real(shown) == line).then_some(shown)
+    }
+
+    fn real(&self, line: usize) -> usize {
+        self.0.map_or(line, |projection| projection.real_line(line))
+    }
+
+    fn count(&self) -> Option<usize> {
+        self.0.map(Projection::line_count)
+    }
 }
 
 fn line_count(text: &str) -> usize {
     text.bytes().filter(|b| *b == b'\n').count() + 1
 }
 
-/// Select characters `start..end` in the editor with this id.
-fn select_range(ctx: &Context, id: egui::Id, start: usize, end: usize) {
+/// The selection the text edit with this id holds, in its own text: what typing or
+/// pasting in this frame would replace.
+fn widget_selection(ctx: &Context, id: egui::Id) -> Option<std::ops::Range<usize>> {
+    let range = crate::text_edit::TextEditState::load(ctx, id)?
+        .cursor
+        .char_range()?;
+    let [start, end] = range.sorted();
+    Some(start.index..end.index)
+}
+
+/// The selection of the editor with this id as `(anchor, head)` in characters of the real
+/// text: the widget holds it in the display text, which leaves out what is folded.
+pub(crate) fn editor_selection(
+    ctx: &Context,
+    id: egui::Id,
+    view: &FoldView,
+) -> Option<(usize, usize)> {
+    let range = crate::text_edit::TextEditState::load(ctx, id)?
+        .cursor
+        .char_range()?;
+    Some(view.selection_to_real(range.secondary.index, range.primary.index))
+}
+
+/// Select characters of the real text from `anchor` to `head` in the editor with this id.
+pub(crate) fn set_editor_selection(
+    ctx: &Context,
+    id: egui::Id,
+    view: &FoldView,
+    anchor: usize,
+    head: usize,
+) {
     let mut state = crate::text_edit::TextEditState::load(ctx, id).unwrap_or_default();
     state.cursor.set_char_range(Some(CCursorRange::two(
-        CCursor::new(start),
-        CCursor::new(end),
+        CCursor::new(view.to_display(anchor)),
+        CCursor::new(view.to_display(head)),
     )));
     state.store(ctx, id);
+}
+
+/// Brings the document's folds up to date with its text, and the editor's selection with
+/// the display text that results.
+pub(crate) fn refresh_folds(ctx: &Context, id: egui::Id, tab: &mut Document) {
+    if let Some(shift) = tab.view.refresh(&tab.text) {
+        carry_selection(ctx, id, tab, &shift);
+    }
+}
+
+/// Carries the editor's selection over to the display text after `shift`.
+fn carry_selection(ctx: &Context, id: egui::Id, tab: &Document, shift: &crate::foldview::Shift) {
+    let Some(mut state) = crate::text_edit::TextEditState::load(ctx, id) else {
+        return;
+    };
+    if let Some(range) = state.cursor.char_range() {
+        let (anchor, head) =
+            tab.view
+                .shifted_selection(shift, range.secondary.index, range.primary.index);
+        state.cursor.set_char_range(Some(CCursorRange::two(
+            CCursor::new(anchor),
+            CCursor::new(head),
+        )));
+        state.store(ctx, id);
+    }
+}
+
+/// Opens the folds that hide any of these offsets of the real text.
+pub(crate) fn reveal_offsets(ctx: &Context, id: egui::Id, tab: &mut Document, offsets: &[usize]) {
+    let mut opened = false;
+    for &offset in offsets {
+        opened |= tab.view.unfold_at(offset);
+    }
+    if opened {
+        refresh_folds(ctx, id, tab);
+    }
 }
 
 /// The syntax for a file: by its name, its extension, or a close relative of it.
@@ -1477,6 +2098,8 @@ mod caret_tests {
         time: f64,
         /// Seconds between frames.
         step: f64,
+        /// Texts the app put on the clipboard, oldest first.
+        copied: Vec<String>,
         _project: tempfile::TempDir,
     }
 
@@ -1500,6 +2123,7 @@ mod caret_tests {
                 editor,
                 time: 0.0,
                 step: 1.0,
+                copied: Vec::new(),
                 _project: project,
             };
             harness.app.jump = Some(0);
@@ -1509,6 +2133,11 @@ mod caret_tests {
         }
 
         fn frame(&mut self, events: Vec<Event>, modifiers: Modifiers) {
+            self.frame_focused(events, modifiers, true);
+        }
+
+        /// A frame in which the editor is only focused when `focus` is set.
+        fn frame_focused(&mut self, events: Vec<Event>, modifiers: Modifiers, focus: bool) {
             self.time += self.step;
             let input = egui::RawInput {
                 screen_rect: Some(egui::Rect::from_min_size(
@@ -1521,13 +2150,18 @@ mod caret_tests {
                 ..Default::default()
             };
             let (app, editor) = (&mut self.app, self.editor);
-            let _ = self.ctx.run(input, |ctx| {
-                if !ctx.memory(|memory| memory.has_focus(editor)) {
+            let output = self.ctx.run(input, |ctx| {
+                if focus && !ctx.memory(|memory| memory.has_focus(editor)) {
                     ctx.memory_mut(|memory| memory.request_focus(editor));
                 }
                 app.shortcuts(ctx);
                 app.workbench(ctx);
             });
+            for command in output.platform_output.commands {
+                if let egui::OutputCommand::CopyText(text) = command {
+                    self.copied.push(text);
+                }
+            }
         }
 
         fn text(&self) -> &str {
@@ -1712,6 +2346,1227 @@ mod caret_tests {
         assert!(!harness.app.carets.is_multi());
         type_text(&mut harness, "x");
         assert_eq!(harness.text().matches('x').count(), 1);
+        Ok(())
+    }
+
+    /// Undo and redo walk through the text and the caret together, one step per state
+    /// that stayed put for a second, as they did when the text edit kept the history.
+    #[test]
+    fn undo_and_redo_step_through_typing_and_caret_moves() -> io::Result<()> {
+        let mut harness = Harness::new("ab\ncd\n", egui::os::OperatingSystem::Nix)?;
+        let command = Modifiers::COMMAND | Modifiers::CTRL;
+        let none = Modifiers::NONE;
+        let state = |harness: &Harness| (harness.text().to_owned(), harness.app.tabs[0].cursor);
+        let press = |harness: &mut Harness, key_: Key, modifiers: Modifiers| {
+            harness.frame(vec![key(key_, modifiers)], modifiers);
+            harness.frame(vec![], none);
+            state(harness)
+        };
+        type_text(&mut harness, "x");
+        harness.frame(vec![], none);
+        type_text(&mut harness, "y");
+        harness.frame(vec![], none);
+        assert_eq!(state(&harness), ("xyab\ncd\n".into(), 2));
+        assert_eq!(press(&mut harness, Key::ArrowRight, none).1, 3);
+        // The move is a step of its own.
+        assert_eq!(
+            press(&mut harness, Key::Z, command),
+            ("xyab\ncd\n".into(), 2)
+        );
+        assert_eq!(
+            press(&mut harness, Key::Z, command),
+            ("xab\ncd\n".into(), 1)
+        );
+        assert_eq!(press(&mut harness, Key::Z, command), ("ab\ncd\n".into(), 0));
+        let shift = command | Modifiers::SHIFT;
+        assert_eq!(press(&mut harness, Key::Z, shift), ("xab\ncd\n".into(), 1));
+        assert_eq!(
+            press(&mut harness, Key::Y, command),
+            ("xyab\ncd\n".into(), 2)
+        );
+        assert_eq!(
+            press(&mut harness, Key::Y, command),
+            ("xyab\ncd\n".into(), 3)
+        );
+        assert_eq!(
+            press(&mut harness, Key::Y, command),
+            ("xyab\ncd\n".into(), 3)
+        );
+        // Typing after an undo drops what could have been redone.
+        for _ in 0..4 {
+            press(&mut harness, Key::Z, command);
+        }
+        type_text(&mut harness, "z");
+        harness.frame(vec![], none);
+        assert_eq!(state(&harness), ("zab\ncd\n".into(), 1));
+        assert_eq!(
+            press(&mut harness, Key::Y, command),
+            ("zab\ncd\n".into(), 1)
+        );
+        Ok(())
+    }
+
+    /// Edits made outside the text edit, such as indenting with Tab or a line edit, are
+    /// steps too.
+    #[test]
+    fn undo_reaches_edits_made_outside_the_text_edit() -> io::Result<()> {
+        let mut harness = Harness::new("ab\ncd\n", egui::os::OperatingSystem::Nix)?;
+        let command = Modifiers::COMMAND | Modifiers::CTRL;
+        let none = Modifiers::NONE;
+        harness.frame(vec![key(Key::Tab, none)], none);
+        harness.frame(vec![], none);
+        let indented = harness.text().to_owned();
+        assert_ne!(indented, "ab\ncd\n");
+        type_text(&mut harness, "x");
+        harness.frame(vec![], none);
+        harness.frame(vec![key(Key::Z, command)], command);
+        harness.frame(vec![], none);
+        assert_eq!(harness.text(), indented);
+        harness.frame(vec![key(Key::Z, command)], command);
+        harness.frame(vec![], none);
+        assert_eq!(harness.text(), "ab\ncd\n");
+        Ok(())
+    }
+
+    /// A click that focuses the editor in the same frame as Cmd+Z, after the text changed
+    /// behind the editor (formatting, the agent): the text edit must not put back the text
+    /// it remembers from the last frame it was focused.
+    #[test]
+    fn undo_in_the_frame_that_focuses_the_editor_leaves_a_text_changed_behind_it() -> io::Result<()>
+    {
+        let mut harness = Harness::new("ab\ncd\n", egui::os::OperatingSystem::Nix)?;
+        let (none, command) = (Modifiers::NONE, Modifiers::COMMAND | Modifiers::CTRL);
+        type_text(&mut harness, "x");
+        harness.frame(vec![], none);
+        let (start, _) = harness.origin();
+        // The editor loses focus, and something else rewrites the text.
+        harness
+            .ctx
+            .memory_mut(|memory| memory.surrender_focus(harness.editor));
+        harness.frame_focused(vec![], none, false);
+        harness.app.tabs[0].text = "rewritten\n".into();
+        harness.frame_focused(vec![], none, false);
+        let events = vec![
+            Event::PointerMoved(start),
+            button(PointerButton::Primary, start, true, command),
+            button(PointerButton::Primary, start, false, command),
+            key(Key::Z, command),
+        ];
+        harness.frame_focused(events, command, false);
+        harness.frame_focused(vec![], none, false);
+        assert_eq!(harness.text(), "rewritten\n");
+        Ok(())
+    }
+
+    const BRACES: &str = "fn a() {\n    let x = 1;\n    let y = 2;\n}\nfn b() {\n    1\n}\n";
+
+    /// A harness whose first block is folded.
+    fn folded(text: &str) -> io::Result<Harness> {
+        let mut harness = Harness::new(text, egui::os::OperatingSystem::Nix)?;
+        let tab = &mut harness.app.tabs[0];
+        assert!(tab.view.toggle(&tab.text, 0));
+        harness.frame(vec![], Modifiers::NONE);
+        harness.frame(vec![], Modifiers::NONE);
+        Ok(harness)
+    }
+
+    fn display(harness: &Harness) -> Option<String> {
+        harness.app.tabs[0].view.display_text().map(str::to_owned)
+    }
+
+    fn jump(harness: &mut Harness, from: usize, to: usize) {
+        harness.app.jump = Some(from);
+        harness.app.jump_end = Some(to);
+        harness.frame(vec![], Modifiers::NONE);
+        harness.frame(vec![], Modifiers::NONE);
+    }
+
+    fn offset_of(text: &str, needle: &str) -> usize {
+        let byte = text.find(needle).expect("in the text");
+        text[..byte].chars().count()
+    }
+
+    #[test]
+    fn a_fold_shows_one_line_and_typing_below_it_edits_the_real_text() -> io::Result<()> {
+        let mut harness = folded(BRACES)?;
+        assert_eq!(
+            display(&harness).as_deref(),
+            Some("fn a() {}\nfn b() {\n    1\n}\n")
+        );
+        let one = offset_of(BRACES, "    1") + 5;
+        jump(&mut harness, one, one);
+        type_text(&mut harness, "0");
+        harness.frame(vec![], Modifiers::NONE);
+        assert_eq!(harness.text(), BRACES.replace("    1", "    10"));
+        assert_eq!(
+            display(&harness).as_deref(),
+            Some("fn a() {}\nfn b() {\n    10\n}\n")
+        );
+        assert_eq!(harness.app.tabs[0].cursor, one + 1);
+        Ok(())
+    }
+
+    #[test]
+    fn enter_and_typing_at_the_header_stay_outside_the_fold() -> io::Result<()> {
+        let mut harness = folded(BRACES)?;
+        let end = offset_of(BRACES, "{\n") + 1;
+        jump(&mut harness, end, end);
+        type_text(&mut harness, "x");
+        harness.frame(vec![], Modifiers::NONE);
+        assert_eq!(harness.text(), BRACES.replacen("fn a() {", "fn a() {x", 1));
+        assert!(display(&harness).is_some(), "still folded");
+        assert_eq!(harness.app.tabs[0].cursor, end + 1);
+        harness.frame(vec![key(Key::Enter, Modifiers::NONE)], Modifiers::NONE);
+        harness.frame(vec![], Modifiers::NONE);
+        assert_eq!(harness.text().matches("let x = 1;").count(), 1);
+        assert!(display(&harness).is_some(), "still folded");
+        assert!(harness.text().starts_with("fn a() {x\n"));
+        Ok(())
+    }
+
+    #[test]
+    fn a_selection_across_a_fold_takes_the_hidden_text_with_it() -> io::Result<()> {
+        let mut harness = folded(BRACES)?;
+        let from = offset_of(BRACES, "a()");
+        let to = offset_of(BRACES, "b()");
+        jump(&mut harness, from, to);
+        harness.frame(vec![key(Key::Delete, Modifiers::NONE)], Modifiers::NONE);
+        harness.frame(vec![], Modifiers::NONE);
+        assert_eq!(harness.text(), "fn b() {\n    1\n}\n");
+        assert!(display(&harness).is_none());
+        Ok(())
+    }
+
+    #[test]
+    fn backspace_that_would_glue_a_plain_fold_opens_it() -> io::Result<()> {
+        let text = "if x:\n    a\n    b\nnext\n";
+        let mut harness = folded(text)?;
+        assert_eq!(display(&harness).as_deref(), Some("if x:\nnext\n"));
+        let next = offset_of(text, "next");
+        jump(&mut harness, next, next);
+        assert!(display(&harness).is_some());
+        harness.frame(vec![key(Key::Backspace, Modifiers::NONE)], Modifiers::NONE);
+        harness.frame(vec![], Modifiers::NONE);
+        assert_eq!(harness.text(), text);
+        assert!(display(&harness).is_none(), "the fold is open");
+        Ok(())
+    }
+
+    #[test]
+    fn a_jump_into_hidden_text_opens_the_fold() -> io::Result<()> {
+        let mut harness = folded(BRACES)?;
+        let hidden = offset_of(BRACES, "let y");
+        jump(&mut harness, hidden, hidden + 3);
+        assert!(display(&harness).is_none());
+        assert_eq!(harness.app.tabs[0].cursor, hidden + 3);
+        assert_eq!(
+            super::editor_selection(&harness.ctx, harness.editor, &harness.app.tabs[0].view),
+            Some((hidden, hidden + 3))
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn undo_and_redo_keep_a_fold_closed() -> io::Result<()> {
+        let mut harness = folded(BRACES)?;
+        let command = Modifiers::COMMAND | Modifiers::CTRL;
+        let one = offset_of(BRACES, "    1") + 5;
+        jump(&mut harness, one, one);
+        type_text(&mut harness, "0");
+        harness.frame(vec![], Modifiers::NONE);
+        harness.frame(vec![key(Key::Z, command)], command);
+        harness.frame(vec![], Modifiers::NONE);
+        assert_eq!(harness.text(), BRACES);
+        assert!(display(&harness).is_some());
+        harness.frame(vec![key(Key::Y, command)], command);
+        harness.frame(vec![], Modifiers::NONE);
+        assert_eq!(harness.text(), BRACES.replace("    1", "    10"));
+        assert!(display(&harness).is_some());
+        Ok(())
+    }
+
+    #[test]
+    fn carets_survive_frames_while_something_is_folded() -> io::Result<()> {
+        let text = "foo\nfn a() {\n    bar\n}\nfoo\n";
+        let mut harness = Harness::new(text, egui::os::OperatingSystem::Nix)?;
+        let tab = &mut harness.app.tabs[0];
+        assert!(tab.view.toggle(&tab.text, 1));
+        harness.frame(vec![], Modifiers::NONE);
+        let alt = Modifiers::ALT;
+        for _ in 0..2 {
+            harness.frame(vec![key(Key::J, alt), Event::Text("j".into())], alt);
+        }
+        for _ in 0..3 {
+            harness.frame(vec![], Modifiers::NONE);
+        }
+        assert!(
+            harness.app.carets.is_multi(),
+            "{:?}",
+            harness.app.carets.list()
+        );
+        type_text(&mut harness, "!");
+        harness.frame(vec![], Modifiers::NONE);
+        // The typed text replaced both selected words, the one hidden-text-free line apart.
+        assert_eq!(harness.text(), "!\nfn a() {\n    bar\n}\n!\n");
+        assert!(display(&harness).is_some(), "still folded");
+        assert!(harness.app.carets.is_multi());
+        Ok(())
+    }
+
+    #[test]
+    fn clicks_below_a_fold_land_in_the_real_text() -> io::Result<()> {
+        let mut harness = folded(BRACES)?;
+        let (origin, row) = harness.origin();
+        let second = origin + egui::vec2(harness.char_width() * 3.2, row);
+        harness.click(second, Modifiers::NONE);
+        harness.frame(vec![], Modifiers::NONE);
+        assert_eq!(harness.app.tabs[0].cursor, offset_of(BRACES, "fn b") + 3);
+        // Alt+Shift adds a caret there, and the first one stays where it was.
+        let first = origin + egui::vec2(harness.char_width() * 2.2, 0.0);
+        harness.click(first, Modifiers::NONE);
+        let add = Modifiers::ALT | Modifiers::SHIFT;
+        harness.click(second, add);
+        harness.frame(vec![], Modifiers::NONE);
+        let heads: Vec<usize> = harness.app.carets.list().iter().map(|c| c.head).collect();
+        assert_eq!(heads, [2, offset_of(BRACES, "fn b") + 3]);
+        type_text(&mut harness, "_");
+        harness.frame(vec![], Modifiers::NONE);
+        assert!(harness.text().starts_with("fn_ a() {\n"));
+        assert!(harness.text().contains("fn _b()") || harness.text().contains("fn b_"));
+        Ok(())
+    }
+
+    #[test]
+    fn the_selection_across_a_fold_is_the_real_text() -> io::Result<()> {
+        let mut harness = folded(BRACES)?;
+        let from = offset_of(BRACES, "a()");
+        let to = offset_of(BRACES, "b()");
+        jump(&mut harness, from, to);
+        let selected = harness.app.selected_text(&harness.ctx);
+        let expected: String = BRACES.chars().skip(from).take(to - from).collect();
+        assert_eq!(selected, Some(expected));
+        Ok(())
+    }
+
+    #[test]
+    fn delete_and_backspace_at_a_closed_folds_collapse_point_keep_the_text_whole() -> io::Result<()>
+    {
+        for (key_, caret) in [(Key::Delete, "{"), (Key::Backspace, "{")] {
+            let mut harness = folded(BRACES)?;
+            let at = offset_of(BRACES, caret) + 1;
+            jump(&mut harness, at, at);
+            harness.frame(vec![key(key_, Modifiers::NONE)], Modifiers::NONE);
+            harness.frame(vec![], Modifiers::NONE);
+            // Whatever it did, no line of the body was lost without being seen.
+            let text = harness.text().to_owned();
+            assert!(
+                text.contains("let x = 1;") && text.contains("let y = 2;"),
+                "{text:?}"
+            );
+            assert!(text.contains("fn b() {\n    1\n}\n"), "{text:?}");
+            // And the next frames agree with the text.
+            harness.frame(vec![], Modifiers::NONE);
+            if let Some(display) = display(&harness) {
+                assert!(display.lines().count() < text.lines().count());
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_gutter_click_below_a_fold_sets_the_breakpoint_on_the_real_line() -> io::Result<()> {
+        let mut harness = folded(BRACES)?;
+        // A click is a press and a release within a moment.
+        harness.step = 0.05;
+        let (origin, row) = harness.origin();
+        let at = origin + egui::vec2(-45.0, row);
+        harness.click(at, Modifiers::NONE);
+        harness.frame(vec![], Modifiers::NONE);
+        let lines = harness.app.debugger.lines(Path::new("main.rs"));
+        assert_eq!(lines, [4]);
+        Ok(())
+    }
+
+    #[test]
+    fn cutting_a_selection_across_a_fold_copies_what_it_removes() -> io::Result<()> {
+        let mut harness = folded(BRACES)?;
+        let from = offset_of(BRACES, "a()");
+        let to = offset_of(BRACES, "b()");
+        jump(&mut harness, from, to);
+        harness.frame(vec![Event::Cut], Modifiers::NONE);
+        harness.frame(vec![], Modifiers::NONE);
+        let removed: String = BRACES.chars().skip(from).take(to - from).collect();
+        assert_eq!(harness.copied, [removed]);
+        assert_eq!(harness.text(), "fn b() {\n    1\n}\n");
+        Ok(())
+    }
+
+    #[test]
+    fn the_keyboard_folds_and_opens_at_the_caret() -> io::Result<()> {
+        let mut harness = Harness::new(BRACES, egui::os::OperatingSystem::Nix)?;
+        let command = Modifiers::COMMAND | Modifiers::CTRL;
+        let inside = offset_of(BRACES, "let y");
+        jump(&mut harness, inside, inside);
+        harness.frame(vec![key(Key::Minus, command)], command);
+        harness.frame(vec![], Modifiers::NONE);
+        assert_eq!(
+            display(&harness).as_deref(),
+            Some("fn a() {}\nfn b() {\n    1\n}\n")
+        );
+        // The caret that was inside went to the end of the header.
+        assert_eq!(harness.app.tabs[0].cursor, offset_of(BRACES, "{\n") + 1);
+        harness.frame(vec![key(Key::Plus, command)], command);
+        harness.frame(vec![], Modifiers::NONE);
+        assert!(display(&harness).is_none());
+        let all = command | Modifiers::SHIFT;
+        harness.frame(vec![key(Key::Minus, all)], all);
+        harness.frame(vec![], Modifiers::NONE);
+        assert_eq!(display(&harness).as_deref(), Some("fn a() {}\nfn b() {}\n"));
+        harness.frame(vec![key(Key::Plus, all)], all);
+        harness.frame(vec![], Modifiers::NONE);
+        assert!(display(&harness).is_none());
+        assert_eq!(harness.text(), BRACES);
+        Ok(())
+    }
+
+    #[test]
+    fn the_gutter_arrow_and_the_marker_fold_and_open() -> io::Result<()> {
+        let mut harness = Harness::new(BRACES, egui::os::OperatingSystem::Nix)?;
+        harness.step = 0.05;
+        let (origin, _) = harness.origin();
+        harness.click(origin + egui::vec2(-12.0, 0.0), Modifiers::NONE);
+        harness.frame(vec![], Modifiers::NONE);
+        assert!(display(&harness).is_some(), "the arrow folded the block");
+        // The marker sits where the closing bracket would have been.
+        let marker = origin + egui::vec2(harness.char_width() * 8.0 + 12.0, 0.0);
+        harness.click(marker, Modifiers::NONE);
+        harness.frame(vec![], Modifiers::NONE);
+        assert!(display(&harness).is_none(), "the marker opened it");
+        assert_eq!(harness.text(), BRACES);
+        Ok(())
+    }
+
+    #[test]
+    fn the_marker_counts_lines_in_both_languages() {
+        let label = |locale, n| crate::i18n::plural_in(locale, "editor.fold.hidden_lines", n);
+        assert_eq!(label("pl", 1), "… 1 linia");
+        assert_eq!(label("pl", 2), "… 2 linie");
+        assert_eq!(label("pl", 5), "… 5 linii");
+        assert_eq!(label("pl", 12), "… 12 linii");
+        assert_eq!(label("pl", 22), "… 22 linie");
+        assert_eq!(label("en", 1), "… 1 line");
+        assert_eq!(label("en", 3), "… 3 lines");
+    }
+
+    #[test]
+    fn an_occurrence_inside_a_fold_opens_it() -> io::Result<()> {
+        let text = "foo\nfn a() {\n    foo\n}\n";
+        let mut harness = Harness::new(text, egui::os::OperatingSystem::Nix)?;
+        let tab = &mut harness.app.tabs[0];
+        assert!(tab.view.toggle(&tab.text, 1));
+        harness.frame(vec![], Modifiers::NONE);
+        let alt = Modifiers::ALT;
+        for _ in 0..2 {
+            harness.frame(vec![key(Key::J, alt), Event::Text("j".into())], alt);
+        }
+        harness.frame(vec![], Modifiers::NONE);
+        assert_eq!(harness.app.carets.len(), 2);
+        assert!(
+            display(&harness).is_none(),
+            "the hidden occurrence is shown"
+        );
+        Ok(())
+    }
+
+    /// Review of #48: with `fn a() {}\nfn b() {}\n` on display, typing at the start of the
+    /// first line, moving down and typing at the start of the next one in a single frame
+    /// is two edits, one on each side of a fold, and neither may take its hidden text.
+    #[test]
+    fn two_edits_around_a_fold_in_one_frame_keep_the_hidden_text() -> io::Result<()> {
+        let text = "fn a() {\n    x();\n}\nfn b() {\n    y();\n}\n";
+        let mut harness = Harness::new(text, egui::os::OperatingSystem::Nix)?;
+        let tab = &mut harness.app.tabs[0];
+        assert!(tab.view.run(&tab.text, 0, FoldCommand::CollapseAll));
+        harness.frame(vec![], Modifiers::NONE);
+        harness.frame(vec![], Modifiers::NONE);
+        assert_eq!(display(&harness).as_deref(), Some("fn a() {}\nfn b() {}\n"));
+        jump(&mut harness, 0, 0);
+        harness.frame(
+            vec![
+                Event::Text("X".into()),
+                key(Key::ArrowDown, Modifiers::NONE),
+                key(Key::Home, Modifiers::NONE),
+                Event::Text("Y".into()),
+            ],
+            Modifiers::NONE,
+        );
+        // While folded, the text edit takes one such event per frame; the rest follow.
+        for _ in 0..4 {
+            harness.frame(vec![], Modifiers::NONE);
+        }
+        assert_eq!(
+            harness.text(),
+            "Xfn a() {\n    x();\n}\nYfn b() {\n    y();\n}\n"
+        );
+        assert_eq!(
+            display(&harness).as_deref(),
+            Some("Xfn a() {}\nYfn b() {}\n")
+        );
+        Ok(())
+    }
+
+    /// Review of #48: in a folded `fn a() {…}`, the caret before `}`, Shift+Right selects
+    /// the bracket alone, and copying or cutting it in the next frame takes only the
+    /// bracket, never the hidden body.
+    #[test]
+    fn copying_or_cutting_only_the_closing_bracket_keeps_the_hidden_body() -> io::Result<()> {
+        let close = offset_of(BRACES, "}\nfn b");
+        for event in [Event::Copy, Event::Cut] {
+            let mut harness = folded(BRACES)?;
+            jump(&mut harness, close, close);
+            harness.frame(
+                vec![key(Key::ArrowRight, Modifiers::SHIFT)],
+                Modifiers::SHIFT,
+            );
+            harness.frame(vec![], Modifiers::NONE);
+            assert_eq!(
+                super::editor_selection(&harness.ctx, harness.editor, &harness.app.tabs[0].view),
+                Some((close, close + 1)),
+                "{event:?}: the selection is the bracket"
+            );
+            let cut = event == Event::Cut;
+            harness.frame(vec![event], Modifiers::NONE);
+            harness.frame(vec![], Modifiers::NONE);
+            assert_eq!(harness.copied, ["}".to_owned()], "cut: {cut}");
+            let mut expected = BRACES.to_owned();
+            if cut {
+                expected.remove(BRACES.find("}\nfn b").expect("bracket"));
+            }
+            assert_eq!(harness.text(), expected, "cut: {cut}");
+        }
+        Ok(())
+    }
+
+    /// Review of #48: with only the visible `}` of a fold selected, unfolding with the
+    /// keyboard keeps the selection on the bracket, so a cut afterwards takes the bracket
+    /// alone.
+    #[test]
+    fn unfolding_keeps_a_selection_of_the_closing_bracket() -> io::Result<()> {
+        let mut harness = folded(BRACES)?;
+        let close = offset_of(BRACES, "}\nfn b");
+        jump(&mut harness, close, close + 1);
+        let command = Modifiers::COMMAND | Modifiers::CTRL;
+        harness.frame(vec![key(Key::Plus, command)], command);
+        harness.frame(vec![], Modifiers::NONE);
+        assert!(display(&harness).is_none(), "unfolded");
+        assert_eq!(
+            super::editor_selection(&harness.ctx, harness.editor, &harness.app.tabs[0].view),
+            Some((close, close + 1))
+        );
+        harness.frame(vec![Event::Cut], Modifiers::NONE);
+        harness.frame(vec![], Modifiers::NONE);
+        assert_eq!(harness.copied, ["}".to_owned()]);
+        Ok(())
+    }
+
+    /// Review of #48: a fold closed before the language server reported blocks that
+    /// leave its header out keeps its arrow, and the arrow still opens it.
+    #[test]
+    fn a_closed_fold_keeps_its_arrow_when_the_server_omits_its_block() -> io::Result<()> {
+        let mut harness = folded(BRACES)?;
+        let tab = &mut harness.app.tabs[0];
+        let report = crate::folding::from_ranges(&tab.text, &[(4, 6)]);
+        tab.view.report(&tab.text, report);
+        harness.frame(vec![], Modifiers::NONE);
+        harness.step = 0.05;
+        let (origin, _) = harness.origin();
+        harness.click(origin + egui::vec2(-12.0, 0.0), Modifiers::NONE);
+        harness.frame(vec![], Modifiers::NONE);
+        assert!(display(&harness).is_none(), "the arrow opened the fold");
+        Ok(())
+    }
+
+    /// Review of #48: with line numbers off, a click on the breakpoint dot of a foldable
+    /// header sets the breakpoint and does not fold the block.
+    #[test]
+    fn the_breakpoint_dot_is_not_the_fold_arrow_without_line_numbers() -> io::Result<()> {
+        let mut harness = Harness::new(BRACES, egui::os::OperatingSystem::Nix)?;
+        harness.app.preferences.line_numbers = false;
+        harness.frame(vec![], Modifiers::NONE);
+        harness.step = 0.05;
+        let (origin, _) = harness.origin();
+        let width = super::gutter_width(false, harness.app.preferences.font_size);
+        // The origin is 4 points into the text, which starts 2 points and the item
+        // spacing right of the gutter; the dot is `BREAKPOINT_X` into the gutter.
+        let spacing = harness.ctx.style().spacing.item_spacing.x;
+        let dot = origin + egui::vec2(-4.0 - 2.0 - spacing - width + super::BREAKPOINT_X, 0.0);
+        harness.click(dot, Modifiers::NONE);
+        harness.frame(vec![], Modifiers::NONE);
+        assert!(display(&harness).is_none(), "nothing folded");
+        assert_eq!(harness.app.debugger.lines(Path::new("main.rs")), [0]);
+        Ok(())
+    }
+
+    /// Review of #48: a breakpoint hidden in a fold shows on the header; clicking that dot
+    /// opens the fold to show it instead of adding a breakpoint on the header.
+    #[test]
+    fn a_click_on_a_hidden_breakpoint_opens_its_fold() -> io::Result<()> {
+        let mut harness = Harness::new(BRACES, egui::os::OperatingSystem::Nix)?;
+        harness.app.toggle_breakpoint(Path::new("main.rs"), 1);
+        let tab = &mut harness.app.tabs[0];
+        assert!(tab.view.toggle(&tab.text, 0));
+        harness.frame(vec![], Modifiers::NONE);
+        harness.frame(vec![], Modifiers::NONE);
+        harness.step = 0.05;
+        let (origin, _) = harness.origin();
+        harness.click(origin + egui::vec2(-45.0, 0.0), Modifiers::NONE);
+        harness.frame(vec![], Modifiers::NONE);
+        assert_eq!(harness.app.debugger.lines(Path::new("main.rs")), [1]);
+        assert!(display(&harness).is_none(), "the fold opened");
+        Ok(())
+    }
+
+    /// Review of #48: typing and undo in one frame of a freshly focused document undo the
+    /// typing, in the order they came.
+    #[test]
+    fn typing_then_undo_in_one_frame_undoes_the_typing() -> io::Result<()> {
+        let text = "fn a() {}\n";
+        let mut harness = Harness::new(text, egui::os::OperatingSystem::Nix)?;
+        let command = Modifiers::COMMAND | Modifiers::CTRL;
+        harness.frame(vec![Event::Text("x".into()), key(Key::Z, command)], command);
+        for _ in 0..3 {
+            harness.frame(vec![], Modifiers::NONE);
+        }
+        assert_eq!(harness.text(), text);
+        Ok(())
+    }
+
+    /// Review of #48: with a word selected below a fold, typing and then Cut in one frame
+    /// replace the word, and the cut finds nothing selected, as without a fold.
+    #[test]
+    fn typing_then_cut_in_one_frame_cuts_after_the_typing() -> io::Result<()> {
+        let mut harness = folded(BRACES)?;
+        let word = offset_of(BRACES, "b()");
+        jump(&mut harness, word, word + 1);
+        harness.frame(vec![Event::Text("x".into()), Event::Cut], Modifiers::NONE);
+        for _ in 0..3 {
+            harness.frame(vec![], Modifiers::NONE);
+        }
+        assert!(harness.copied.is_empty(), "{:?}", harness.copied);
+        assert_eq!(harness.text(), BRACES.replace("fn b()", "fn x()"));
+        Ok(())
+    }
+
+    /// Review of #48: carets that move in the frame that changed the text (an edit or an
+    /// undo) move over the lines on display after the change, not the ones before it.
+    #[test]
+    fn an_edit_and_a_move_in_one_frame_use_the_lines_after_the_edit() -> io::Result<()> {
+        let text = "p\nq\nfn a() {\n    x();\n}\nr\n";
+        let mut harness = Harness::new(text, egui::os::OperatingSystem::Nix)?;
+        let tab = &mut harness.app.tabs[0];
+        assert!(tab.view.toggle(&tab.text, 2));
+        harness.frame(vec![], Modifiers::NONE);
+        jump(&mut harness, 0, 0);
+        assert!(harness.app.carets.toggle_caret(2));
+        // The added caret is the primary one, and the text edit shows it, as after a click.
+        let view = &harness.app.tabs[0].view;
+        super::set_editor_selection(&harness.ctx, harness.editor, view, 2, 2);
+        harness.app.carets.saw(text);
+        // A line break at both carets moves the fold two lines down; the caret on `q`
+        // then steps down to the header, which is on display, not into the body.
+        harness.frame(
+            vec![
+                Event::Paste("\n".into()),
+                key(Key::ArrowDown, Modifiers::NONE),
+            ],
+            Modifiers::NONE,
+        );
+        for _ in 0..3 {
+            harness.frame(vec![], Modifiers::NONE);
+        }
+        assert_eq!(harness.text(), "\np\n\nq\nfn a() {\n    x();\n}\nr\n");
+        assert!(display(&harness).is_some(), "still folded");
+        let header = offset_of(harness.text(), "fn a");
+        let heads: Vec<usize> = harness.app.carets.list().iter().map(|c| c.head).collect();
+        assert!(heads.contains(&header), "{heads:?}");
+        Ok(())
+    }
+
+    /// Review of #48: the folding shortcuts take ⌘/Ctrl − and = only in the focused
+    /// editor; elsewhere they still zoom, and ⌘/Ctrl 0 resets the zoom.
+    #[test]
+    fn keyboard_zoom_works_outside_the_editor() -> io::Result<()> {
+        let mut harness = Harness::new(BRACES, egui::os::OperatingSystem::Nix)?;
+        let command = Modifiers::COMMAND | Modifiers::CTRL;
+        harness.frame(vec![key(Key::Minus, command)], command);
+        harness.frame(vec![], Modifiers::NONE);
+        assert!(display(&harness).is_some(), "the editor folds");
+        assert!((harness.ctx.zoom_factor() - 1.0).abs() < 1e-3);
+        let editor = harness.editor;
+        harness
+            .ctx
+            .memory_mut(|memory| memory.surrender_focus(editor));
+        harness.frame_focused(vec![key(Key::Equals, command)], command, false);
+        // The zoom takes effect in the next frame.
+        harness.frame_focused(vec![], Modifiers::NONE, false);
+        assert!((harness.ctx.zoom_factor() - 1.1).abs() < 1e-3);
+        harness.frame_focused(vec![key(Key::Num0, command)], command, false);
+        // The zoom takes effect in the next frame.
+        harness.frame_focused(vec![], Modifiers::NONE, false);
+        assert!((harness.ctx.zoom_factor() - 1.0).abs() < 1e-3);
+        assert!(display(&harness).is_some(), "the folds stay");
+        Ok(())
+    }
+
+    /// Review of #48: ⌘/Ctrl = opens the block at the caret and, as Shift makes `+` on
+    /// many keyboards, ⌘/Ctrl ⇧ = (or a `+` typed with Shift) opens all; the labels say so.
+    #[test]
+    fn the_unfold_shortcuts_do_what_their_labels_say() -> io::Result<()> {
+        for locale in ["en", "pl"] {
+            let one = t!("editor.menu.fold.expand", locale = locale);
+            let all = t!("editor.menu.fold.expand_all", locale = locale);
+            assert!(one.contains("Ctrl+=)"), "{one}");
+            assert!(all.contains("Ctrl+Shift+=)"), "{all}");
+        }
+        let text = "fn a() {\n    1\n}\nfn b() {\n    2\n}\n";
+        let command = Modifiers::COMMAND | Modifiers::CTRL;
+        let mut harness = Harness::new(text, egui::os::OperatingSystem::Nix)?;
+        let tab = &mut harness.app.tabs[0];
+        assert!(tab.view.run(&tab.text, 0, FoldCommand::CollapseAll));
+        harness.frame(vec![], Modifiers::NONE);
+        jump(&mut harness, 0, 0);
+        harness.frame(vec![key(Key::Equals, command)], command);
+        harness.frame(vec![], Modifiers::NONE);
+        assert_eq!(
+            display(&harness).as_deref(),
+            Some("fn a() {\n    1\n}\nfn b() {}\n")
+        );
+        let shifted = command | Modifiers::SHIFT;
+        let tab = &mut harness.app.tabs[0];
+        assert!(tab.view.run(&tab.text, 0, FoldCommand::CollapseAll));
+        harness.frame(vec![key(Key::Plus, shifted)], shifted);
+        harness.frame(vec![], Modifiers::NONE);
+        assert!(display(&harness).is_none(), "all open");
+        Ok(())
+    }
+
+    /// Review of #48: deleting the folded header's line leaves the caret where
+    /// `delete_lines` put it, opening what hides it, so typing goes there.
+    #[test]
+    fn deleting_a_folded_header_line_keeps_the_caret_of_the_edit() -> io::Result<()> {
+        let text = "before\nfn f() {\n    body();\n}\nafter\n";
+        let mut harness = Harness::new(text, egui::os::OperatingSystem::Nix)?;
+        let tab = &mut harness.app.tabs[0];
+        assert!(tab.view.toggle(&tab.text, 1));
+        harness.frame(vec![], Modifiers::NONE);
+        let header = offset_of(text, "fn f");
+        jump(&mut harness, header, header);
+        let delete = Modifiers::COMMAND | Modifiers::CTRL | Modifiers::SHIFT;
+        harness.frame(vec![key(Key::K, delete)], delete);
+        harness.frame(vec![], Modifiers::NONE);
+        assert_eq!(harness.text(), "before\n    body();\n}\nafter\n");
+        type_text(&mut harness, "Z");
+        harness.frame(vec![], Modifiers::NONE);
+        assert_eq!(harness.text(), "before\nZ    body();\n}\nafter\n");
+        Ok(())
+    }
+
+    fn folding_request(server: &str, sent: Instant) -> crate::Request {
+        crate::Request {
+            id: 7,
+            operation: Operation::FoldingRange,
+            path: Path::new("main.rs").to_path_buf(),
+            changes: 0,
+            cursor: 0,
+            server: server.to_owned(),
+            sent,
+        }
+    }
+
+    #[cfg(unix)]
+    fn folding_pending_in(app: &App) -> bool {
+        app.requests
+            .iter()
+            .any(|request| request.operation == Operation::FoldingRange)
+    }
+
+    fn folding_pending(harness: &Harness) -> bool {
+        harness
+            .app
+            .requests
+            .iter()
+            .any(|request| request.operation == Operation::FoldingRange)
+    }
+
+    /// Review of #48: a folding request of a closed tab is forgotten, so its answer
+    /// cannot land in a tab opened again for the same file with a new text.
+    #[test]
+    fn closing_a_tab_forgets_its_folding_request() -> io::Result<()> {
+        let mut harness = Harness::new(BRACES, egui::os::OperatingSystem::Nix)?;
+        harness
+            .app
+            .requests
+            .push(folding_request("rust", Instant::now()));
+        harness.app.close_tab(0);
+        assert!(!folding_pending(&harness));
+        Ok(())
+    }
+
+    /// Review of #48: a folding request does not wait forever for a server that never
+    /// answers.
+    #[test]
+    fn a_folding_request_without_an_answer_expires() -> io::Result<()> {
+        let mut harness = Harness::new(BRACES, egui::os::OperatingSystem::Nix)?;
+        let long_ago = Instant::now()
+            .checked_sub(Duration::from_secs(60))
+            .expect("a minute ago");
+        harness.app.requests.push(folding_request("rust", long_ago));
+        harness.app.ask_for_folding(&harness.ctx.clone(), 0);
+        assert!(!folding_pending(&harness), "no answer for a minute");
+        Ok(())
+    }
+
+    /// Review of #48: a folding request ends with its server: one that is forgotten takes
+    /// its requests along.
+    #[cfg(unix)]
+    #[test]
+    fn a_folding_request_ends_with_its_server() -> io::Result<()> {
+        let mut harness = with_silent_server()?;
+        let key = harness
+            .app
+            .clients
+            .keys()
+            .next()
+            .cloned()
+            .expect("the server");
+        harness
+            .app
+            .requests
+            .push(folding_request(&key, Instant::now()));
+        assert!(harness.app.forget_server(&key).is_some());
+        assert!(!folding_pending(&harness), "the server is gone");
+        Ok(())
+    }
+
+    /// Review of #48: pasting over a selection of the closing bracket alone replaces the
+    /// bracket, while Delete at the collapse point and typing in one frame leave the typed
+    /// text on the header.
+    #[test]
+    fn a_paste_replaces_a_selected_bracket_and_typing_after_delete_stays_on_the_header(
+    ) -> io::Result<()> {
+        let close = offset_of(BRACES, "}\nfn b");
+        let mut harness = folded(BRACES)?;
+        jump(&mut harness, close, close + 1);
+        harness.frame(vec![Event::Paste("X".into())], Modifiers::NONE);
+        harness.frame(vec![], Modifiers::NONE);
+        assert_eq!(harness.text(), BRACES.replacen("}\nfn b", "X\nfn b", 1));
+        let mut harness = folded(BRACES)?;
+        let header_end = offset_of(BRACES, "{\n") + 1;
+        jump(&mut harness, header_end, header_end);
+        harness.frame(
+            vec![key(Key::Delete, Modifiers::NONE), Event::Text("X".into())],
+            Modifiers::NONE,
+        );
+        harness.frame(vec![], Modifiers::NONE);
+        let expected = BRACES
+            .replacen("fn a() {\n", "fn a() {X\n", 1)
+            .replacen("}\nfn b", "\nfn b", 1);
+        assert_eq!(harness.text(), expected);
+        Ok(())
+    }
+
+    /// Review of #48: selecting the closing bracket with Shift+Right and pasting in the
+    /// same frame replaces the bracket, after the hidden text.
+    #[test]
+    fn selecting_the_bracket_and_pasting_in_one_frame_replaces_it() -> io::Result<()> {
+        let close = offset_of(BRACES, "}\nfn b");
+        let mut harness = folded(BRACES)?;
+        jump(&mut harness, close, close);
+        harness.frame(
+            vec![
+                key(Key::ArrowRight, Modifiers::SHIFT),
+                Event::Paste("X".into()),
+            ],
+            Modifiers::SHIFT,
+        );
+        for _ in 0..3 {
+            harness.frame(vec![], Modifiers::NONE);
+        }
+        assert_eq!(harness.text(), BRACES.replacen("}\nfn b", "X\nfn b", 1));
+        Ok(())
+    }
+
+    /// Review of #48: with the closing bracket selected, Delete and typing in the same
+    /// frame are two edits: the bracket goes, and the typed text lands where the caret
+    /// then is, on the header.
+    #[test]
+    fn deleting_a_selected_bracket_and_typing_in_one_frame_types_on_the_header() -> io::Result<()> {
+        let close = offset_of(BRACES, "}\nfn b");
+        let mut harness = folded(BRACES)?;
+        jump(&mut harness, close, close + 1);
+        harness.frame(
+            vec![key(Key::Delete, Modifiers::NONE), Event::Text("X".into())],
+            Modifiers::NONE,
+        );
+        for _ in 0..3 {
+            harness.frame(vec![], Modifiers::NONE);
+        }
+        let expected = BRACES
+            .replacen("fn a() {\n", "fn a() {X\n", 1)
+            .replacen("}\nfn b", "\nfn b", 1);
+        assert_eq!(harness.text(), expected);
+        Ok(())
+    }
+
+    /// The x of a click on the first row of `BRACES`, folded, that puts the caret at the
+    /// real offset, looking from the left or from the right. Each try starts afresh,
+    /// since a click on the fold's marker opens it.
+    fn x_of(real: usize, from_right: bool) -> io::Result<Option<f32>> {
+        for step in 0..160 {
+            let mut harness = folded(BRACES)?;
+            harness.step = 0.05;
+            let (origin, _) = harness.origin();
+            let step = if from_right { 159 - step } else { step };
+            let x = origin.x + step as f32 * 2.0;
+            harness.click(egui::pos2(x, origin.y), Modifiers::NONE);
+            if display(&harness).is_some() && harness.app.tabs[0].cursor == real {
+                return Ok(Some(x));
+            }
+        }
+        Ok(None)
+    }
+
+    /// Review of #48: a drag that selects the closing bracket and a paste in the same
+    /// frame replace the bracket, as with the keyboard.
+    #[test]
+    fn dragging_over_the_bracket_and_pasting_in_one_frame_replaces_it() -> io::Result<()> {
+        let close = offset_of(BRACES, "}\nfn b");
+        // A caret at the collapse point is at the end of the header in the real text.
+        let header_end = offset_of(BRACES, "{\n") + 1;
+        let before = x_of(header_end, false)?.expect("the collapse point");
+        let after = x_of(close + 1, true)?.expect("after the bracket");
+        let mut harness = folded(BRACES)?;
+        harness.step = 0.05;
+        let (origin, _) = harness.origin();
+        let (from, to) = (egui::pos2(before, origin.y), egui::pos2(after, origin.y));
+        harness.frame(vec![Event::PointerMoved(from)], Modifiers::NONE);
+        harness.frame(
+            vec![button(PointerButton::Primary, from, true, Modifiers::NONE)],
+            Modifiers::NONE,
+        );
+        harness.frame(
+            vec![Event::PointerMoved(to), Event::Paste("X".into())],
+            Modifiers::NONE,
+        );
+        harness.frame(
+            vec![button(PointerButton::Primary, to, false, Modifiers::NONE)],
+            Modifiers::NONE,
+        );
+        for _ in 0..3 {
+            harness.frame(vec![], Modifiers::NONE);
+        }
+        assert_eq!(harness.text(), BRACES.replacen("}\nfn b", "X\nfn b", 1));
+        Ok(())
+    }
+
+    /// Review of #48: events held back for the next frame belong to the document they
+    /// came in: an undo typed in one tab never runs in another one opened before the
+    /// next frame.
+    #[test]
+    fn held_back_events_stay_with_their_document() -> io::Result<()> {
+        let mut harness = Harness::new("a\n", egui::os::OperatingSystem::Nix)?;
+        let root = harness
+            .app
+            .workspace
+            .as_ref()
+            .expect("project")
+            .root()
+            .to_path_buf();
+        fs::write(root.join("b.rs"), "b\n")?;
+        harness.app.open_tab(Path::new("b.rs"));
+        let b = harness.app.active.expect("b is open");
+        harness.editor = editor_id(Some(&root), Path::new("b.rs"));
+        harness.frame(vec![], Modifiers::NONE);
+        type_text(&mut harness, "y");
+        for _ in 0..3 {
+            harness.frame(vec![], Modifiers::NONE);
+        }
+        let typed = harness.app.tabs[b].text.clone();
+        assert_ne!(typed, "b\n", "typed in b");
+        harness.app.select(0);
+        harness.editor = editor_id(Some(&root), Path::new("main.rs"));
+        harness.frame(vec![], Modifiers::NONE);
+        let command = Modifiers::COMMAND | Modifiers::CTRL;
+        harness.frame(vec![Event::Text("x".into()), key(Key::Z, command)], command);
+        // Ctrl+Z waits for the next frame; the user is in `b.rs` by then.
+        harness.app.select(b);
+        harness.editor = editor_id(Some(&root), Path::new("b.rs"));
+        for _ in 0..3 {
+            harness.frame(vec![], Modifiers::NONE);
+        }
+        assert_eq!(
+            harness.app.tabs[b].text, typed,
+            "b's own history is untouched"
+        );
+        Ok(())
+    }
+
+    /// Review of #48: select all and copy in the same frame copy the real text, hidden
+    /// bodies included, not the text on display.
+    #[test]
+    fn select_all_and_copy_in_one_frame_copy_the_real_text() -> io::Result<()> {
+        let mut harness = folded(BRACES)?;
+        let command = Modifiers::COMMAND | Modifiers::CTRL;
+        harness.frame(vec![key(Key::A, command), Event::Copy], command);
+        for _ in 0..3 {
+            harness.frame(vec![], Modifiers::NONE);
+        }
+        assert_eq!(harness.copied, [BRACES.to_owned()]);
+        Ok(())
+    }
+
+    /// Review of #48: a paste at carets on the first and last lines of a file with many
+    /// folds keeps every fold without looking each one up again in the whole text.
+    #[test]
+    fn carets_far_apart_keep_many_folds_without_relocating_them() -> io::Result<()> {
+        let text: String = (0..3000)
+            .map(|i| format!("fn f{i}() {{\n    {i};\n}}\n"))
+            .collect();
+        let text = format!("top\n{text}end");
+        let mut harness = Harness::new(&text, egui::os::OperatingSystem::Nix)?;
+        let tab = &mut harness.app.tabs[0];
+        assert!(tab.view.run(&tab.text, 0, FoldCommand::CollapseAll));
+        harness.frame(vec![], Modifiers::NONE);
+        jump(&mut harness, 0, 0);
+        let end = text.chars().count();
+        assert!(harness.app.carets.toggle_caret(end));
+        let view = &harness.app.tabs[0].view;
+        super::set_editor_selection(&harness.ctx, harness.editor, view, end, end);
+        harness.app.carets.saw(&text);
+        let started = Instant::now();
+        harness.frame(vec![Event::Paste("\n".into())], Modifiers::NONE);
+        let took = started.elapsed();
+        harness.frame(vec![], Modifiers::NONE);
+        assert_eq!(harness.text(), format!("\n{text}\n"));
+        let shown = display(&harness).expect("still folded");
+        assert_eq!(shown.matches("{}").count(), 3000, "every fold is kept");
+        assert!(took < Duration::from_secs(2), "{took:?}");
+        Ok(())
+    }
+
+    /// Review of #48: on macOS Ctrl+H deletes like Backspace; with only the visible `}`
+    /// selected, Ctrl+H and typing in one frame are two edits, and the typed text lands on
+    /// the header where the caret then is.
+    #[test]
+    fn ctrl_h_and_typing_in_one_frame_stay_two_edits_on_macos() -> io::Result<()> {
+        let close = offset_of(BRACES, "}\nfn b");
+        let mut harness = Harness::new(BRACES, egui::os::OperatingSystem::Mac)?;
+        let tab = &mut harness.app.tabs[0];
+        assert!(tab.view.toggle(&tab.text, 0));
+        harness.frame(vec![], Modifiers::NONE);
+        jump(&mut harness, close, close + 1);
+        harness.frame(
+            vec![key(Key::H, Modifiers::CTRL), Event::Text("X".into())],
+            Modifiers::CTRL,
+        );
+        for _ in 0..3 {
+            harness.frame(vec![], Modifiers::NONE);
+        }
+        let expected = BRACES
+            .replacen("fn a() {\n", "fn a() {X\n", 1)
+            .replacen("}\nfn b", "\nfn b", 1);
+        assert_eq!(harness.text(), expected);
+        Ok(())
+    }
+
+    /// Review of #48: an error answer to a folding request leaves the text to be asked
+    /// about again; only a result, even an empty one, ends the asking.
+    #[test]
+    fn a_folding_error_is_asked_again() -> io::Result<()> {
+        let mut harness = Harness::new(BRACES, egui::os::OperatingSystem::Nix)?;
+        let tab = &mut harness.app.tabs[0];
+        tab.view.blocks(&tab.text);
+        assert!(tab.view.report_pending());
+        let request = folding_request("rust", Instant::now());
+        let error = serde_json::json!({"id": 7, "error": {"code": -32801, "message": "busy"}});
+        harness.app.folding_arrived(&request, &error);
+        assert!(harness.app.tabs[0].view.report_pending(), "still to ask");
+        let empty = serde_json::json!({"id": 7, "result": []});
+        harness.app.folding_arrived(&request, &empty);
+        assert!(!harness.app.tabs[0].view.report_pending(), "answered");
+        Ok(())
+    }
+
+    /// Review of #48: while a folding request waits, a frame is due when it expires, so
+    /// it is asked again even if nothing else happens.
+    #[test]
+    fn a_waiting_folding_request_wakes_the_app_when_it_expires() -> io::Result<()> {
+        let mut harness = Harness::new(BRACES, egui::os::OperatingSystem::Nix)?;
+        harness
+            .app
+            .requests
+            .push(folding_request("rust", Instant::now()));
+        let app = &mut harness.app;
+        let output = harness.ctx.run(egui::RawInput::default(), |ctx| {
+            app.ask_for_folding(ctx, 0);
+        });
+        let delay = output.viewport_output[&egui::ViewportId::ROOT].repaint_delay;
+        assert!(delay <= Duration::from_secs(10), "{delay:?}");
+        assert!(delay > Duration::from_secs(8), "{delay:?}");
+        Ok(())
+    }
+
+    /// Review of #48: a folding request sent in this very pass also wakes the app when
+    /// it expires, not only one that was already waiting. A server that never answers
+    /// (`sleep`, so Unix only) stands in for a silent one.
+    #[cfg(unix)]
+    #[test]
+    fn a_folding_request_just_sent_wakes_the_app_when_it_expires() -> io::Result<()> {
+        let mut harness = Harness::new(BRACES, egui::os::OperatingSystem::Nix)?;
+        let app = &mut harness.app;
+        app.custom_lsp = true;
+        let root = app.workspace.as_ref().map(|w| w.root().to_path_buf());
+        let root = root.expect("a project");
+        let command = vec!["sleep".to_owned(), "60".to_owned()];
+        if let Some(workspace) = app.workspace.as_mut() {
+            workspace
+                .settings
+                .language_servers
+                .insert("rust".to_owned(), command.clone());
+        }
+        let mut client =
+            crate::language::Client::start(&root, "rust", &command, harness.ctx.clone())?;
+        client.ready = true;
+        client.capabilities = serde_json::json!({"foldingRangeProvider": true});
+        app.clients.insert("rust".to_owned(), client);
+        let tab = &mut app.tabs[0];
+        tab.view.blocks(&tab.text);
+        app.completion.last_edit = Instant::now()
+            .checked_sub(Duration::from_secs(5))
+            .expect("five seconds ago");
+        assert!(!folding_pending_in(app), "nothing is waiting yet");
+        let output = harness.ctx.run(egui::RawInput::default(), |ctx| {
+            app.ask_for_folding(ctx, 0);
+        });
+        assert!(folding_pending_in(app), "the request was sent");
+        let delay = output.viewport_output[&egui::ViewportId::ROOT].repaint_delay;
+        assert!(delay <= Duration::from_secs(10), "{delay:?}");
+        assert!(delay > Duration::from_secs(8), "{delay:?}");
+        app.clients.clear();
+        Ok(())
+    }
+
+    /// Review of #48: turning the project's language servers on or off forgets the
+    /// ranges the earlier servers reported, so the next ones are asked.
+    #[test]
+    fn changing_the_servers_forgets_their_folding_ranges() -> io::Result<()> {
+        let mut harness = Harness::new(BRACES, egui::os::OperatingSystem::Nix)?;
+        let tab = &mut harness.app.tabs[0];
+        tab.view.blocks(&tab.text);
+        let ranges = crate::folding::from_ranges(&tab.text, &[(4, 6)]);
+        tab.view.report(&tab.text, ranges);
+        assert!(!tab.view.report_pending());
+        harness.app.servers_changed();
+        assert!(harness.app.tabs[0].view.report_pending());
+        Ok(())
+    }
+
+    /// Review of #48: a reply settles a request only when the server that was asked
+    /// sends it.
+    #[test]
+    fn a_reply_from_another_server_does_not_settle_a_request() -> io::Result<()> {
+        let mut harness = Harness::new(BRACES, egui::os::OperatingSystem::Nix)?;
+        let tab = &mut harness.app.tabs[0];
+        tab.view.blocks(&tab.text);
+        harness
+            .app
+            .requests
+            .push(folding_request("rust", Instant::now()));
+        let reply = serde_json::json!({"id": 7, "result": [{"startLine": 4, "endLine": 6}]});
+        harness.app.reply("other", 7, &reply);
+        assert!(folding_pending(&harness), "still waiting for rust");
+        assert!(harness.app.tabs[0].view.report_pending());
+        harness.app.reply("rust", 7, &reply);
+        assert!(!folding_pending(&harness));
+        assert!(!harness.app.tabs[0].view.report_pending());
+        Ok(())
+    }
+
+    /// Review of #48: a server that is not told about edits answers for an old text, so
+    /// it is not asked for folding ranges.
+    #[test]
+    fn a_server_without_edits_is_not_asked_for_folding() {
+        let capabilities = serde_json::json!({"foldingRangeProvider": true});
+        assert!(crate::reports_folding_with(true, &capabilities, 1));
+        assert!(!crate::reports_folding_with(true, &capabilities, 0));
+        assert!(!crate::reports_folding_with(false, &capabilities, 2));
+        let none = serde_json::json!({"foldingRangeProvider": false});
+        assert!(!crate::reports_folding_with(true, &none, 2));
+    }
+
+    /// One pass of `ask_for_folding` on the first tab, and the delay of the next frame
+    /// it asks for.
+    #[cfg(unix)]
+    fn folding_pass(harness: &mut Harness) -> Duration {
+        let app = &mut harness.app;
+        let output = harness.ctx.run(egui::RawInput::default(), |ctx| {
+            app.ask_for_folding(ctx, 0);
+        });
+        output.viewport_output[&egui::ViewportId::ROOT].repaint_delay
+    }
+
+    /// A harness whose language server for `main.rs` is `cat`: ready, reporting folding
+    /// ranges, and never answering.
+    #[cfg(unix)]
+    fn with_silent_server() -> io::Result<Harness> {
+        let mut harness = Harness::new(BRACES, egui::os::OperatingSystem::Nix)?;
+        harness.app.completion.last_edit = Instant::now()
+            .checked_sub(Duration::from_secs(5))
+            .expect("a moment ago");
+        let root = harness
+            .app
+            .workspace
+            .as_ref()
+            .expect("project")
+            .root()
+            .to_path_buf();
+        let (_, default) = language::server(Path::new("main.rs")).expect("rust has a server");
+        let key = harness.app.server_key(Path::new("main.rs"), default[0]);
+        let mut client =
+            crate::language::Client::start(&root, &key, &["cat".to_owned()], harness.ctx.clone())?;
+        client.ready = true;
+        client.sync_kind = 1;
+        client.capabilities = serde_json::json!({"foldingRangeProvider": true});
+        harness.app.clients.insert(key, client);
+        Ok(harness)
+    }
+
+    /// Review of #48: when the text was asked about a moment ago (an error came back),
+    /// the next question waits a while, and a frame is due when it may be asked; without
+    /// a server to ask, nothing wakes the app.
+    #[cfg(unix)]
+    #[test]
+    fn a_folding_retry_wakes_the_app_when_it_is_due() -> io::Result<()> {
+        let mut alone = Harness::new(BRACES, egui::os::OperatingSystem::Nix)?;
+        alone.app.completion.last_edit = Instant::now()
+            .checked_sub(Duration::from_secs(5))
+            .expect("a moment ago");
+        let tab = &mut alone.app.tabs[0];
+        tab.view.blocks(&tab.text);
+        assert!(tab.view.ask_due());
+        assert_eq!(
+            folding_pass(&mut alone),
+            Duration::MAX,
+            "no server, no wakeups"
+        );
+        let mut harness = with_silent_server()?;
+        let tab = &mut harness.app.tabs[0];
+        tab.view.blocks(&tab.text);
+        assert!(tab.view.ask_due(), "asked now");
+        assert!(tab.view.report_pending());
+        let delay = folding_pass(&mut harness);
+        assert!(delay <= Duration::from_secs(3), "{delay:?}");
+        assert!(delay > Duration::from_secs(2), "{delay:?}");
         Ok(())
     }
 }

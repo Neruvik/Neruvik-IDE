@@ -90,10 +90,8 @@ impl App {
             self.workspace.as_ref().map(crate::Workspace::root),
             &tab.relative,
         );
-        let range = crate::text_edit::TextEditState::load(ctx, id)
-            .and_then(|state| state.cursor.char_range())
-            .map(|range| range.sorted())
-            .map(|[a, b]| (a.index, b.index));
+        let range =
+            ui::editor::editor_selection(ctx, id, &tab.view).map(|(a, b)| (a.min(b), a.max(b)));
         let (start, end) = match range {
             Some((a, b)) if a != b => (a, b),
             _ => line_at(&tab.text, tab.cursor),

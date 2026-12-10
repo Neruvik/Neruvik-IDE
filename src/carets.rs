@@ -5,9 +5,9 @@
 //! text edit sees them; editing and movement keys are applied to every caret and
 //! removed, everything else goes back to the queue.
 
+use crate::undo::{Snapshot, Undo};
 use egui::text::{CCursor, CCursorRange};
 use egui::{Event, Galley, Key, Modifiers, PointerButton, Response, Ui, Vec2};
-use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
 use std::path::PathBuf;
 
@@ -154,7 +154,7 @@ pub enum Action {
     Run(Command),
     /// Return to a single caret and let the text edit handle the event (select all).
     Collapse,
-    /// Undo or redo in the text edit, then bring back the carets of the restored text.
+    /// Undo or redo from the document's own history.
     History,
     /// Leave the event to the text edit.
     Pass,
@@ -164,6 +164,10 @@ pub enum Action {
 
 /// The caret state an input event is read in.
 #[derive(Clone, Copy, Debug, Default)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "independent facts about the caret state, read together by one function"
+)]
 pub struct Mode {
     /// More than one caret: editing keys apply at all of them.
     pub multi: bool,
@@ -171,6 +175,9 @@ pub struct Mode {
     pub column: bool,
     /// The clone modifier was pressed twice and is held.
     pub clone: bool,
+    /// Copy and cut are the carets' to run: several carets, or a selection while code is
+    /// folded, which the text edit would copy without the hidden text.
+    pub clipboard: bool,
 }
 
 /// Map an input event to a caret command, following the PhpStorm keymaps.
@@ -179,6 +186,7 @@ pub fn action(event: &Event, mac: bool, mode: Mode) -> Action {
         multi,
         column,
         clone,
+        clipboard,
     } = mode;
     let Event::Key {
         key,
@@ -191,8 +199,8 @@ pub fn action(event: &Event, mac: bool, mode: Mode) -> Action {
         return match event {
             Event::Text(text) if multi => Action::Run(Command::Insert(text.clone())),
             Event::Paste(text) if multi => Action::Run(Command::Paste(text.clone())),
-            Event::Copy if multi => Action::Run(Command::Copy),
-            Event::Cut if multi => Action::Run(Command::Cut),
+            Event::Copy if clipboard => Action::Run(Command::Copy),
+            Event::Cut if clipboard => Action::Run(Command::Cut),
             Event::Ime(egui::ImeEvent::Commit(text)) if multi => {
                 Action::Run(Command::Insert(text.clone()))
             }
@@ -407,6 +415,11 @@ enum Gesture {
 pub struct Outcome {
     /// Events left for the text edit, in their original order.
     pub rest: Vec<Event>,
+    /// Events for the next frame, in their original order: the carets' own commands
+    /// that came after input left for the text edit, or after the carets changed the
+    /// text while some of it is folded; while something is folded, also a second event
+    /// that changes the text edit's text or selection. Everything after them waits too.
+    pub later: Vec<Event>,
     pub changed: bool,
     /// The carets changed and the text edit has to show the new primary caret.
     pub moved: bool,
@@ -428,11 +441,16 @@ pub struct Carets {
     /// The file the carets belong to.
     pub owner: Option<PathBuf>,
     pub tap: DoubleTap,
-    /// Carets by text hash, so undo and redo restore them with the text.
-    history: HashMap<u64, Vec<Caret>>,
-    restore: bool,
     /// Hash of the text the carets were last placed in, while there are several.
     seen: Option<u64>,
+    /// While some of the text is folded away: the real lines that are on display. The
+    /// text edit holds less than the carets do, and they stay on these lines.
+    pub visible: Option<Vec<usize>>,
+    /// Events held back from the last frame, to handle first in the next one.
+    pub later: Vec<Event>,
+    /// The exact edits of the last batch, in order and in the text before it, when one
+    /// command made them all; `None` when the batch changed the text otherwise.
+    pub edits: Option<Vec<crate::folding::Edit>>,
 }
 
 impl Carets {
@@ -504,13 +522,25 @@ impl Carets {
         events: Vec<Event>,
         mac: bool,
         indent: usize,
+        undo: &mut Undo,
     ) -> Outcome {
         let mut outcome = Outcome::default();
         // egui-winit sends the character of a key right after the key itself, unless
         // Ctrl or Cmd is held: Alt+J also brings "j", and ⌥⇧G on macOS "˝".
         // A shortcut owns that character, so it is neither typed nor passed on.
         let mut swallow = false;
+        // Input left for the text edit runs after this loop, and the lines on display
+        // are the ones before the carets' edits: a command of the carets after either
+        // waits for the next frame, so that everything happens in the order it came.
+        let mut behind = false;
+        // The text edit got an event that may change its text or move its selection.
+        let mut touched = false;
+        self.edits = Some(Vec::new());
         for event in events {
+            if !outcome.later.is_empty() {
+                outcome.later.push(event);
+                continue;
+            }
             if std::mem::take(&mut swallow) && matches!(event, Event::Text(_)) {
                 continue;
             }
@@ -518,9 +548,34 @@ impl Carets {
                 multi: self.is_multi(),
                 column: self.column,
                 clone: self.tap.armed,
+                clipboard: self.is_multi()
+                    || (self.visible.is_some() && self.list.iter().any(|c| !c.is_empty())),
             };
-            match action(&event, mac, mode) {
-                Action::Pass => outcome.rest.push(event),
+            let action = action(&event, mac, mode);
+            if (behind || (outcome.changed && self.visible.is_some()))
+                && !matches!(action, Action::Pass | Action::Drop)
+            {
+                outcome.later.push(event);
+                continue;
+            }
+            match action {
+                Action::Pass => {
+                    // While something is folded an edit of the text edit has to come
+                    // first in its frame, before any key, click or drag that could move
+                    // the selection: it is read against the selection the frame began
+                    // with, which tells a replaced selection from a deletion and typing.
+                    let edits = edits_the_text(&event);
+                    // A copy too: the carets take it once they have the new selection,
+                    // with the hidden text, which the text edit's copy leaves out.
+                    let waits = edits || matches!(event, Event::Copy);
+                    if waits && touched && self.visible.is_some() {
+                        outcome.later.push(event);
+                        continue;
+                    }
+                    touched |= edits || moves_the_selection(&event);
+                    behind |= changes_the_text_edit(&event);
+                    outcome.rest.push(event);
+                }
                 Action::Drop => {}
                 Action::Collapse => {
                     self.collapse();
@@ -528,11 +583,16 @@ impl Carets {
                     outcome.rest.push(event);
                 }
                 Action::History => {
-                    self.remember(text);
-                    self.collapse();
-                    self.restore = true;
-                    outcome.moved = true;
-                    outcome.rest.push(event);
+                    let redo = matches!(
+                        event,
+                        Event::Key { key: Key::Y, .. }
+                            | Event::Key {
+                                key: Key::Z,
+                                modifiers: Modifiers { shift: true, .. },
+                                ..
+                            }
+                    );
+                    self.step_history(text, redo, undo, &mut outcome);
                 }
                 Action::Run(command) => {
                     swallow = command.is_shortcut();
@@ -548,26 +608,7 @@ impl Carets {
             return;
         }
         out.moved = true;
-        let edits = matches!(
-            command,
-            Command::Insert(_)
-                | Command::Paste(_)
-                | Command::Backspace
-                | Command::Delete
-                | Command::WordBackspace
-                | Command::WordDelete
-                | Command::LineBackspace
-                | Command::Enter
-                | Command::Tab
-                | Command::Cut
-        );
-        if edits {
-            self.remember(text);
-        }
         self.run(text, command, indent, out);
-        if edits {
-            self.remember(text);
-        }
     }
 
     fn run(&mut self, text: &mut String, command: Command, indent: usize, out: &mut Outcome) {
@@ -697,10 +738,18 @@ impl Carets {
         let mut position = 0;
         let mut written = 0;
         let mut heads = vec![0; edits.len()];
+        let mut made = Vec::with_capacity(edits.len());
         for index in order {
             let (start, end, insert) = &edits[index];
             let start = (*start).clamp(position, chars.len());
             let end = (*end).clamp(start, chars.len());
+            if start < end || !insert.is_empty() {
+                made.push(crate::folding::Edit {
+                    start,
+                    end,
+                    text: insert.clone(),
+                });
+            }
             output.extend(&chars[position..start]);
             written += start - position;
             output.push_str(insert);
@@ -710,6 +759,11 @@ impl Carets {
         }
         output.extend(&chars[position..]);
         *text = output;
+        // One command's edits are exact; a second one in the batch would need its own.
+        self.edits = match self.edits.take() {
+            Some(earlier) if earlier.is_empty() => Some(made),
+            _ => None,
+        };
         for (caret, head) in self.list.iter_mut().zip(heads) {
             *caret = Caret::at(head);
         }
@@ -774,6 +828,7 @@ impl Carets {
             return;
         }
         self.block = None;
+        let visible = self.visible.as_deref();
         let chars: Vec<char> = text.chars().collect();
         for caret in &mut self.list {
             let collapse = !select && !caret.is_empty();
@@ -789,10 +844,9 @@ impl Carets {
                     let line = lines.line(caret.head);
                     let column = caret.goal.unwrap_or_else(|| lines.column(caret.head));
                     goal = Some(column);
-                    match motion {
-                        Motion::Up if line > 0 => lines.at(line - 1, column),
-                        Motion::Down if line + 1 < lines.count() => lines.at(line + 1, column),
-                        _ => caret.head,
+                    match step_line(visible, lines.count(), line, motion == Motion::Up) {
+                        Some(next) => lines.at(next, column),
+                        None => caret.head,
                     }
                 }
                 Motion::LineStart => lines.start(lines.line(caret.head)),
@@ -827,11 +881,15 @@ impl Carets {
                     .unwrap_or(0);
                 block.head.1 = (block.head.1 + 1).min(widest.max(block.anchor.1));
             }
-            Motion::Up => block.head.0 = block.head.0.saturating_sub(1),
-            _ => block.head.0 = (block.head.0 + 1).min(lines.count() - 1),
+            Motion::Up | Motion::Down => {
+                let up = motion == Motion::Up;
+                let next = step_line(self.visible.as_deref(), lines.count(), block.head.0, up);
+                block.head.0 = next.unwrap_or(block.head.0);
+            }
+            _ => {}
         }
         self.block = Some(block);
-        self.list = materialize(block, lines);
+        self.list = materialize(block, lines, self.visible.as_deref());
     }
 
     fn next_occurrence(&mut self, text: &str) -> bool {
@@ -982,7 +1040,7 @@ impl Carets {
         };
         block.head = (to.0.min(lines.count() - 1), to.1);
         let mut carets = base.clone();
-        carets.extend(materialize(*block, &lines));
+        carets.extend(materialize(*block, &lines, self.visible.as_deref()));
         self.list = carets;
         self.normalize(lines.len);
     }
@@ -1031,33 +1089,34 @@ impl Carets {
         self.gesture = None;
     }
 
-    /// Remember the carets of this text while there are several of them.
-    pub fn remember(&mut self, text: &str) {
-        if !self.is_multi() {
+    /// Goes one step back or forward in the document's history, bringing back the text
+    /// and all its carets.
+    fn step_history(&mut self, text: &mut String, redo: bool, undo: &mut Undo, out: &mut Outcome) {
+        let carets = if self.list.is_empty() {
+            vec![Caret::at(0)]
+        } else {
+            self.list.clone()
+        };
+        let current = Snapshot::new(text, &carets);
+        let step = if redo {
+            undo.redo(&current)
+        } else {
+            undo.undo(&current)
+        };
+        let Some(step) = step else {
             return;
-        }
-        if self.history.len() >= 512 {
-            self.history.clear();
-        }
-        self.history.insert(text_hash(text), self.list.clone());
-    }
-
-    /// After undo or redo: whether the text edit just ran one and the carets should follow.
-    pub fn take_restore(&mut self) -> bool {
-        std::mem::take(&mut self.restore)
-    }
-
-    /// Bring back the carets remembered for this text.
-    pub fn recall(&mut self, text: &str) -> bool {
-        match self.history.get(&text_hash(text)) {
-            Some(list) if list.len() > 1 => {
-                self.list = list.clone();
-                self.block = None;
-                self.normalize(text.chars().count());
-                true
-            }
-            _ => false,
-        }
+        };
+        let (list, restored) = step.into_parts();
+        *text = restored;
+        self.edits = None;
+        self.list = list;
+        self.block = None;
+        self.gesture = None;
+        self.whole_words = false;
+        self.normalize(text.chars().count());
+        out.changed = true;
+        out.moved = true;
+        out.reveal = true;
     }
 }
 
@@ -1073,10 +1132,26 @@ fn ccursor_range(caret: Caret) -> CCursorRange {
 
 /// The mouse gestures, run by the text edit before its own selection handling.
 pub struct Pointer<'a> {
+    /// While something is folded, the galley shows the display text: its projection and
+    /// the real text the carets are in.
+    pub fold: Option<(&'a crate::folding::Projection, &'a str)>,
     pub carets: &'a mut Carets,
     pub mac: bool,
     pub row_height: f32,
     pub char_width: f32,
+}
+
+impl Pointer<'_> {
+    /// The caret as the text edit shows it: in the display text while something is folded.
+    fn shown(&self, caret: Caret) -> CCursorRange {
+        match self.fold {
+            Some((projection, _)) => CCursorRange::two(
+                CCursor::new(projection.to_display(caret.anchor)),
+                CCursor::new(projection.to_display(caret.head)),
+            ),
+            None => ccursor_range(caret),
+        }
+    }
 }
 
 impl crate::text_edit::Extension for Pointer<'_> {
@@ -1094,12 +1169,15 @@ impl crate::text_edit::Extension for Pointer<'_> {
                 input.pointer.button_pressed(PointerButton::Middle),
             )
         });
-        let text = galley.text();
         let index = galley.cursor_from_pos(pos).ccursor.index;
-        let cell = (
-            crate::chrome::whole((pos.y / self.row_height).floor()),
-            crate::chrome::whole((pos.x / self.char_width).round()),
-        );
+        let row = crate::chrome::whole((pos.y / self.row_height).floor());
+        let (text, index, row) = match self.fold {
+            Some((projection, real)) => {
+                (real, projection.to_real(index), projection.real_line(row))
+            }
+            None => (galley.text(), index, row),
+        };
+        let cell = (row, crate::chrome::whole((pos.x / self.char_width).round()));
         let command = if self.mac { m.mac_cmd } else { m.ctrl };
         let add = m.alt && m.shift;
         let carets = &mut *self.carets;
@@ -1123,17 +1201,92 @@ impl crate::text_edit::Extension for Pointer<'_> {
         } else {
             return None;
         }
-        carets.primary().map(ccursor_range)
+        carets.primary().map(|caret| self.shown(caret))
     }
 
     fn cursors(&self) -> Vec<CCursorRange> {
         let list = self.carets.list();
         list[..list.len().saturating_sub(1)]
             .iter()
-            .copied()
-            .map(ccursor_range)
+            .map(|caret| self.shown(*caret))
             .collect()
     }
+}
+
+/// Whether the text edit changes its text or selection on this event: typing, the
+/// clipboard, a click, and the keys that edit or move.
+fn changes_the_text_edit(event: &Event) -> bool {
+    edits_the_text(event)
+        || matches!(
+            event,
+            Event::Copy | Event::PointerButton { pressed: true, .. }
+        )
+        || matches!(event, Event::Key { key, pressed: true, .. } if moving_key(*key))
+}
+
+/// Whether the text edit may change its text on this event: typing, pasting, cutting,
+/// the editing keys, and Ctrl or Cmd shortcuts, such as Ctrl+H, K, U and W, which delete
+/// on macOS too (not `AltGr`, which is Ctrl and Alt and only types a character).
+fn edits_the_text(event: &Event) -> bool {
+    match event {
+        Event::Key {
+            key,
+            pressed: true,
+            modifiers,
+            ..
+        } => {
+            ((modifiers.command || modifiers.ctrl) && !modifiers.alt)
+                || matches!(key, Key::Backspace | Key::Delete | Key::Enter | Key::Tab)
+        }
+        Event::Text(_) | Event::Paste(_) | Event::Cut | Event::Ime(_) => true,
+        _ => false,
+    }
+}
+
+/// Whether the text edit's selection may move on this event without its text changing:
+/// the moving keys, and the pointer, which selects while it drags.
+fn moves_the_selection(event: &Event) -> bool {
+    match event {
+        Event::Key {
+            key, pressed: true, ..
+        } => moving_key(*key),
+        Event::PointerMoved(_) | Event::PointerButton { .. } => true,
+        _ => false,
+    }
+}
+
+fn moving_key(key: Key) -> bool {
+    matches!(
+        key,
+        Key::ArrowDown
+            | Key::ArrowLeft
+            | Key::ArrowRight
+            | Key::ArrowUp
+            | Key::Home
+            | Key::End
+            | Key::PageUp
+            | Key::PageDown
+    )
+}
+
+/// The line above or below `line` that is on display, if there is one.
+fn step_line(visible: Option<&[usize]>, count: usize, line: usize, up: bool) -> Option<usize> {
+    let next = match (visible, up) {
+        (None, true) => line.checked_sub(1),
+        (None, false) => (line + 1 < count).then_some(line + 1),
+        (Some(visible), true) => {
+            // The row `line` is on starts at the last line on display up to it: a hidden
+            // line, such as a fold's closer, is on its header's row. Up goes to the row
+            // before that one.
+            let row = visible.partition_point(|shown| *shown <= line);
+            row.checked_sub(2).map(|at| visible[at])
+        }
+        (Some(visible), false) => {
+            let at = visible.partition_point(|shown| *shown <= line);
+            visible.get(at).copied()
+        }
+    };
+    next.filter(|next| *next < count)
 }
 
 fn order(a: usize, b: usize) -> (usize, usize) {
@@ -1141,7 +1294,7 @@ fn order(a: usize, b: usize) -> (usize, usize) {
 }
 
 /// One caret per line of the rectangle; the head line's caret is the primary one.
-fn materialize(block: Block, lines: &Lines) -> Vec<Caret> {
+fn materialize(block: Block, lines: &Lines, visible: Option<&[usize]>) -> Vec<Caret> {
     let line_range: Vec<usize> = if block.head.0 >= block.anchor.0 {
         (block.anchor.0..=block.head.0).collect()
     } else {
@@ -1149,6 +1302,7 @@ fn materialize(block: Block, lines: &Lines) -> Vec<Caret> {
     };
     line_range
         .into_iter()
+        .filter(|line| visible.is_none_or(|visible| visible.binary_search(line).is_ok()))
         .map(|line| Caret::range(lines.at(line, block.anchor.1), lines.at(line, block.head.1)))
         .collect()
 }
@@ -1217,6 +1371,7 @@ mod tests {
         multi: true,
         column: false,
         clone: false,
+        clipboard: true,
     };
 
     fn carets(list: &[(usize, usize)]) -> Carets {
@@ -1244,6 +1399,56 @@ mod tests {
             repeat: false,
             modifiers,
         }
+    }
+
+    /// Review of #48: a table of lines on display from before an edit never yields a
+    /// line past the end of the text.
+    #[test]
+    fn up_from_a_folds_closer_leaves_its_row() {
+        // Line 2 is a header whose fold hides lines 3 to 5; the closer on line 5 shows on
+        // the header's row, and line 6 is the next row.
+        let visible = [0, 2, 6, 7];
+        let up = |line| step_line(Some(&visible), 9, line, true);
+        assert_eq!(
+            up(5),
+            Some(0),
+            "the closer's row is the header's: up leaves it"
+        );
+        assert_eq!(up(2), Some(0), "from the header");
+        assert_eq!(up(6), Some(2));
+        assert_eq!(up(0), None, "the first row");
+        assert_eq!(step_line(Some(&visible), 9, 5, false), Some(6));
+    }
+
+    #[test]
+    fn step_line_stays_inside_the_text() {
+        assert_eq!(step_line(Some(&[0, 4, 5, 6]), 5, 4, false), None);
+        assert_eq!(step_line(Some(&[0, 4, 5, 6]), 7, 4, false), Some(5));
+        assert_eq!(step_line(None, 5, 4, false), None);
+    }
+
+    #[test]
+    fn carets_move_and_select_columns_over_the_lines_on_display_only() {
+        // Lines 1 and 2 are folded away.
+        let mut text = "aa\nbb\ncc\ndd\n".to_owned();
+        let mut set = carets(&[(0, 0), (1, 1)]);
+        set.visible = Some(vec![0, 3, 4]);
+        run(&mut set, &mut text, Command::Move(Motion::Down, false));
+        let heads: Vec<usize> = set.list().iter().map(|caret| caret.head).collect();
+        assert_eq!(heads, [9, 10]);
+        run(&mut set, &mut text, Command::Move(Motion::Up, false));
+        let heads: Vec<usize> = set.list().iter().map(|caret| caret.head).collect();
+        assert_eq!(heads, [0, 1]);
+        // A rectangle from line 0 to line 3 leaves the hidden lines out.
+        let mut rect = carets(&[(0, 0)]);
+        rect.visible = Some(vec![0, 3, 4]);
+        let lines = Lines::new(&text);
+        let block = Block {
+            anchor: (0, 0),
+            head: (3, 1),
+        };
+        let made = materialize(block, &lines, rect.visible.as_deref());
+        assert_eq!(made.len(), 2);
     }
 
     #[test]
@@ -1436,7 +1641,13 @@ mod tests {
         assert_eq!(run(option_g.clone(), true), Some(Command::LineEnds));
         let mut set = carets(&[(0, 0)]);
         let mut text = "a\nb".to_owned();
-        let out = set.handle(&mut text, vec![option_g, Event::Text("˝".into())], true, 4);
+        let out = set.handle(
+            &mut text,
+            vec![option_g, Event::Text("˝".into())],
+            true,
+            4,
+            &mut Undo::default(),
+        );
         assert_eq!(out.rest, Vec::<Event>::new());
         assert_eq!(text, "a\nb");
         // Doubled Ctrl held with an arrow clones the caret; a single caret passes plain keys on.
@@ -1470,22 +1681,44 @@ mod tests {
     }
 
     #[test]
-    fn undo_brings_back_the_carets_of_the_text() {
+    fn undo_and_redo_bring_back_the_text_with_all_its_carets() {
+        let mut undo = Undo::default();
         let mut text = "ab\ncd".to_owned();
         let mut set = carets(&[(0, 0), (3, 3)]);
+        undo.feed(0.0, &Snapshot::new(&text, set.list()));
         run(&mut set, &mut text, Command::Insert("x".into()));
         assert_eq!(text, "xab\nxcd");
-        let undo = key(Key::Z, Modifiers::COMMAND);
-        let out = set.handle(&mut text, vec![undo], false, 4);
-        assert_eq!(out.rest.len(), 1, "the text edit runs the undo itself");
-        assert!(!set.is_multi());
-        assert!(set.take_restore());
-        // The text edit has restored the text by now.
-        assert!(set.recall("ab\ncd"));
+        undo.feed(2.0, &Snapshot::new(&text, set.list()));
+        undo.feed(4.0, &Snapshot::new(&text, set.list()));
+        let step =
+            |set: &mut Carets, text: &mut String, undo: &mut Undo, key_: Key, shift: bool| {
+                let modifiers = Modifiers {
+                    shift,
+                    ..Modifiers::COMMAND
+                };
+                let out = set.handle(text, vec![key(key_, modifiers)], false, 4, undo);
+                assert!(out.rest.is_empty(), "the text edit never sees the key");
+                assert!(out.changed && out.moved);
+            };
+        step(&mut set, &mut text, &mut undo, Key::Z, false);
+        assert_eq!(text, "ab\ncd");
         assert_eq!(spans(&set), [(0, 0), (3, 3)]);
-        assert!(set.recall("xab\nxcd"), "redo");
+        step(&mut set, &mut text, &mut undo, Key::Y, false);
+        assert_eq!(text, "xab\nxcd");
         assert_eq!(spans(&set), [(1, 1), (5, 5)]);
-        assert!(!set.recall("unknown"));
+        step(&mut set, &mut text, &mut undo, Key::Z, false);
+        step(&mut set, &mut text, &mut undo, Key::Z, true);
+        assert_eq!(text, "xab\nxcd", "Shift+Z redoes");
+        // Nothing left to redo: the text and the carets stay.
+        let out = set.handle(
+            &mut text,
+            vec![key(Key::Y, Modifiers::COMMAND)],
+            false,
+            4,
+            &mut undo,
+        );
+        assert!(!out.changed && out.rest.is_empty());
+        assert_eq!(text, "xab\nxcd");
     }
 
     #[test]
@@ -1497,7 +1730,7 @@ mod tests {
         let mut set = carets(&[(0, 0), (2, 2)]);
         let mut text = "ab".to_owned();
         let events = vec![key(Key::Z, altgr), Event::Text("ż".into())];
-        let out = set.handle(&mut text, events, false, 4);
+        let out = set.handle(&mut text, events, false, 4, &mut Undo::default());
         assert_eq!(text, "żabż");
         assert_eq!(set.len(), 2);
         assert_eq!(out.rest.len(), 1, "the key itself goes on to the text edit");
@@ -1551,7 +1784,7 @@ mod tests {
             let mut set = carets(&[(0, 3), (4, 7)]);
             let mut text = source.to_owned();
             for _ in 0..3 {
-                let out = set.handle(&mut text, events.clone(), mac, 4);
+                let out = set.handle(&mut text, events.clone(), mac, 4, &mut Undo::default());
                 assert!(out.rest.is_empty(), "{events:?} leaked {:?}", out.rest);
             }
             assert_eq!(text, source, "{events:?} typed its character");
@@ -1565,6 +1798,7 @@ mod tests {
             typed(Key::ArrowDown, Key::ArrowDown, ctrl, ""),
             false,
             4,
+            &mut Undo::default(),
         );
         assert_eq!(out.rest, Vec::<Event>::new());
         assert_eq!((text.as_str(), set.len()), (source, 2));
@@ -1573,6 +1807,7 @@ mod tests {
             typed(Key::ArrowUp, Key::ArrowUp, alt, ""),
             true,
             4,
+            &mut Undo::default(),
         );
         assert_eq!(out.rest, Vec::<Event>::new());
         set.column = true;
@@ -1582,6 +1817,7 @@ mod tests {
             typed(Key::ArrowRight, Key::ArrowRight, shift, ""),
             false,
             4,
+            &mut Undo::default(),
         );
         assert_eq!(out.rest, Vec::<Event>::new());
         assert_eq!(text, source);
@@ -1589,7 +1825,7 @@ mod tests {
         let mut set = carets(&[(0, 0), (4, 4)]);
         let mut events = typed(Key::J, Key::J, shift_alt, "J");
         events.push(Event::Text("x".into()));
-        let out = set.handle(&mut text, events, false, 4);
+        let out = set.handle(&mut text, events, false, 4, &mut Undo::default());
         assert_eq!(set.len(), 1);
         assert_eq!(out.rest, [Event::Text("x".into())], "left to the text edit");
     }

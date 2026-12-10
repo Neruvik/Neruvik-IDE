@@ -141,7 +141,9 @@ pub enum Page {
     Shortcuts,
 }
 
-const SHORTCUTS: [(&str, &str); 44] = [
+const SHORTCUTS: [(&str, &str); 46] = [
+    ("⌘/Ctrl −  /  =", "prefs.shortcut.fold"),
+    ("⌘/Ctrl ⇧ −  /  =", "prefs.shortcut.fold_all"),
     ("prefs.shortcut_keys.enter_in_agent", "prefs.shortcut.send"),
     ("Ctrl Alt H", "prefs.shortcut.trace"),
     ("⌘/Ctrl K, ⌘/Ctrl P", "prefs.shortcut.palette"),

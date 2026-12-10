@@ -166,9 +166,15 @@ impl App {
         }
         // The shell owns Ctrl keys and Escape; on macOS the Command shortcuts still work.
         let shell = ctx.memory(|memory| memory.has_focus(egui::Id::new("neruvik-shell")));
+        // ⌘/Ctrl − and = fold code in the editor; elsewhere they are egui's zoom, which
+        // runs at the end of the frame on the keys left over.
+        let editor = self.editor_focused(ctx);
         for (modifiers, key) in shortcut_keys() {
             let mac_command = cfg!(target_os = "macos") && modifiers.command;
             if (shell && !mac_command && key != Key::F10) || claimed.contains(&key) {
+                continue;
+            }
+            if matches!(key, Key::Minus | Key::Plus | Key::Equals) && !editor {
                 continue;
             }
             if ctx.input_mut(|input| input.consume_key(modifiers, key)) {
@@ -231,6 +237,18 @@ impl App {
             }
             Key::F if modifiers.alt => self.request(Operation::Format, ctx, false),
             Key::Period => self.request(Operation::CodeActions, ctx, false),
+            Key::Minus | Key::Plus | Key::Equals => {
+                let all = modifiers.shift;
+                self.fold_command(
+                    ctx,
+                    match (key == Key::Minus, all) {
+                        (true, false) => crate::foldview::Command::Collapse,
+                        (true, true) => crate::foldview::Command::CollapseAll,
+                        (false, false) => crate::foldview::Command::Expand,
+                        (false, true) => crate::foldview::Command::ExpandAll,
+                    },
+                );
+            }
             Key::I => self.open_inline(ctx),
             Key::F if modifiers.shift => {
                 if self.search.open {
@@ -349,6 +367,13 @@ fn shortcut_keys() -> Vec<(egui::Modifiers, Key)> {
         (command_shift, Key::CloseCurlyBracket),
         (M::COMMAND, Key::OpenBracket),
         (M::COMMAND, Key::CloseBracket),
+        // With Shift first: ⌘− would otherwise take ⌘⇧− as well.
+        (command_shift, Key::Minus),
+        (command_shift, Key::Plus),
+        (command_shift, Key::Equals),
+        (M::COMMAND, Key::Minus),
+        (M::COMMAND, Key::Plus),
+        (M::COMMAND, Key::Equals),
     ];
     keys.extend(DIGITS.iter().map(|&key| (M::COMMAND, key)));
     keys.extend([

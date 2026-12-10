@@ -428,19 +428,10 @@ impl App {
             ui.label(t!("sidebar.plugins.open_folder"));
             return;
         };
-        if !workspace.settings.language_servers.is_empty()
+        let servers_changed = !workspace.settings.language_servers.is_empty()
             && ui
                 .checkbox(&mut self.custom_lsp, t!("sidebar.plugins.allow_lsp"))
-                .changed()
-        {
-            self.clients.clear();
-            self.failed_servers.clear();
-            self.server_crashes.clear();
-            self.diagnostics.clear();
-            self.diagnostics_from.clear();
-            self.requests.clear();
-            self.queued = None;
-        }
+                .changed();
         let mut changed = false;
         for (plugin, _) in &workspace.plugins {
             let mut enabled = !workspace
@@ -473,6 +464,9 @@ impl App {
             workspace.runs =
                 runs::configurations(workspace.root(), &workspace.plugins, &workspace.settings);
             self.task = 0;
+        }
+        if servers_changed {
+            self.servers_changed();
         }
     }
 }

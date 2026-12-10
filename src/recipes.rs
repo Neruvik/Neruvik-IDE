@@ -292,12 +292,10 @@ impl App {
             .or_else(|| {
                 let tab = tab?;
                 let id = ui::editor::editor_id(root.as_deref(), &tab.relative);
-                let range = crate::text_edit::TextEditState::load(ctx, id)?
-                    .cursor
-                    .char_range()?;
-                let [start, end] = range.sorted();
-                (start.index != end.index).then(|| {
-                    tab.text[byte_at(&tab.text, start.index)..byte_at(&tab.text, end.index)]
+                let (anchor, head) = ui::editor::editor_selection(ctx, id, &tab.view)?;
+                let (start, end) = (anchor.min(head), anchor.max(head));
+                (start != end).then(|| {
+                    tab.text[byte_at(&tab.text, start)..byte_at(&tab.text, end)]
                         .chars()
                         .take(12_000)
                         .collect()
