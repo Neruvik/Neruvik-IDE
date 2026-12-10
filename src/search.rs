@@ -4,6 +4,7 @@ use super::{
     TryRecvError, Ui, MAX_FILE,
 };
 use regex::{Regex, RegexBuilder};
+use std::io::Read as _;
 use std::sync::{
     atomic::{AtomicBool, Ordering},
     Arc,
@@ -244,9 +245,29 @@ pub fn replace_text(
     (replaced.into_owned(), count)
 }
 
+/// How much of a file too large to search is checked for a NUL byte.
+const BINARY_PREFIX: u64 = 8192;
+
+/// Whether the start of the file has a NUL byte, as in an image or an archive.
+fn starts_binary(path: &Path) -> Option<bool> {
+    let mut prefix = Vec::new();
+    fs::File::open(path)
+        .ok()?
+        .take(BINARY_PREFIX)
+        .read_to_end(&mut prefix)
+        .ok()?;
+    Some(prefix.contains(&0))
+}
+
 fn read(path: &Path) -> Contents {
     match path.metadata() {
-        Ok(metadata) if metadata.len() > MAX_FILE => return Contents::Skipped(Skip::TooLarge),
+        Ok(metadata) if metadata.len() > MAX_FILE => {
+            return match starts_binary(path) {
+                Some(true) => Contents::Binary,
+                Some(false) => Contents::Skipped(Skip::TooLarge),
+                None => Contents::Skipped(Skip::Unreadable),
+            };
+        }
         Ok(_) => {}
         Err(_) => return Contents::Skipped(Skip::Unreadable),
     }
@@ -399,7 +420,7 @@ impl Panel {
             }
             Some(_) if self.count() == 0 => t!(
                 "search.status.no_results_skipped",
-                count = self.skipped.total
+                files = crate::i18n::plural("search.skipped_files", self.skipped.total)
             )
             .into_owned(),
             Some((truncated, elapsed)) => format!(
@@ -410,7 +431,11 @@ impl Panel {
                 if self.skipped.is_empty() {
                     String::new()
                 } else {
-                    t!("search.status.skipped", count = self.skipped.total).into_owned()
+                    t!(
+                        "search.status.skipped",
+                        files = crate::i18n::plural("search.skipped_files", self.skipped.total)
+                    )
+                    .into_owned()
                 }
             ),
             None => self.count().to_string(),
@@ -1414,7 +1439,10 @@ mod tests {
         fs::write(root.join("latin.txt"), b"needle \xb9\n")?;
         fs::write(root.join("big.txt"), "needle\n".repeat(80_000))?;
         fs::write(root.join("image.png"), b"\x89PNG\0\0needle")?;
-        let files = ["a.txt", "latin.txt", "big.txt", "image.png"].map(PathBuf::from);
+        let mut big_binary = vec![0_u8; usize::try_from(MAX_FILE).unwrap() + 1];
+        big_binary.extend_from_slice(b"needle");
+        fs::write(root.join("big.bin"), big_binary)?;
+        let files = ["a.txt", "latin.txt", "big.txt", "image.png", "big.bin"].map(PathBuf::from);
         let search = start(
             root.to_path_buf(),
             files.to_vec(),
@@ -1446,7 +1474,7 @@ mod tests {
             skipped,
             ..Panel::default()
         };
-        assert_eq!(panel.status(false), "No results · skipped files: 2");
+        assert_eq!(panel.status(false), "No results · skipped: 2 files");
         panel.skipped.sample.truncate(1);
         panel.skipped.total = 1;
         assert_eq!(

@@ -24,11 +24,20 @@ search.status.no_results:
   en: "No results"
   pl: "Brak wyników"
 search.status.no_results_skipped:
-  en: "No results · skipped files: %{count}"
-  pl: "Brak wyników · pominięte pliki: %{count}"
+  en: "No results · skipped: %{files}"
+  pl: "Brak wyników · pominięto: %{files}"
 search.status.skipped:
-  en: " · skipped files: %{count}"
-  pl: " · pominięte pliki: %{count}"
+  en: " · skipped: %{files}"
+  pl: " · pominięto: %{files}"
+search.skipped_files.one:
+  en: "%{n} file"
+  pl: "%{n} plik"
+search.skipped_files.few:
+  en: "%{n} files"
+  pl: "%{n} pliki"
+search.skipped_files.many:
+  en: "%{n} files"
+  pl: "%{n} plików"
 search.skip.too_large:
   en: "larger than 512 KiB"
   pl: "większy niż 512 KiB"
