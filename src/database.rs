@@ -325,6 +325,17 @@ pub struct Panel {
     message: String,
 }
 
+impl Panel {
+    /// Starts the panel over for another project. Workers of the old panel shut down as
+    /// it is dropped and may report a failed shutdown afterwards, so the new panel
+    /// keeps the channel those reports go to.
+    pub fn reset(&mut self) {
+        let notices = std::mem::take(&mut self.notices);
+        *self = Self::default();
+        self.notices = notices;
+    }
+}
+
 impl Drop for Panel {
     /// Closing or switching the project stops the export the panel writes on a thread
     /// of its own; each link's worker interrupts its statement as it is dropped.
@@ -1093,6 +1104,23 @@ mod tests {
 
     /// PR #45 review, P1: a result of source A replaced by a result of source B
     /// keeps A's cursor open, and with it SQLite's read lock on the file.
+    /// PR #45 review: a shutdown that fails after the project was reset still reaches
+    /// the user, through the panel that replaced the old one.
+    #[test]
+    fn a_shutdown_failure_survives_a_project_reset() {
+        let mut panel = Panel::default();
+        let sender = panel.notices.sender.clone();
+        panel.reset();
+        let report = (
+            "source".to_owned(),
+            0,
+            Notice::CancelFailed("no answer".into()),
+        );
+        assert!(sender.send(report).is_ok());
+        assert!(panel.take_notices().is_empty());
+        assert!(panel.message.contains("no answer"), "{}", panel.message);
+    }
+
     #[test]
     fn a_replaced_result_of_another_source_releases_its_lock() {
         let temp = tempfile::tempdir().expect("temporary directory");

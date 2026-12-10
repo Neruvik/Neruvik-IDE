@@ -754,7 +754,7 @@ impl App {
         self.specs = specs::Panel::new();
         self.reviews = review::Panel::default();
         self.http = http::Panel::default();
-        self.db = database::Panel::default();
+        self.db.reset();
         self.trace = trace::Trace::default();
         self.proposal = None;
         self.proposal_open = false;

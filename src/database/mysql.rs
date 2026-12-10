@@ -135,6 +135,36 @@ fn mentions_local_infile(sql: &str) -> bool {
     while let Some(c) = chars.next() {
         let skipped = match c {
             '/' if chars.peek() == Some(&'*') => {
+                chars.next();
+                // `/*! ... */` and `/*M! ... */` are run by MySQL and MariaDB: the
+                // words inside count. Any other block comment is skipped.
+                let executed = match chars.peek() {
+                    Some('!') => {
+                        chars.next();
+                        true
+                    }
+                    Some('M') => {
+                        let mut ahead = chars.clone();
+                        ahead.next();
+                        let marked = ahead.peek() == Some(&'!');
+                        if marked {
+                            chars = ahead;
+                            chars.next();
+                        }
+                        marked
+                    }
+                    _ => false,
+                };
+                if executed {
+                    // Digits of a version limit, as in `/*!80000 ... */`, are not words.
+                    while chars.peek().is_some_and(char::is_ascii_digit) {
+                        chars.next();
+                    }
+                    if !word.is_empty() {
+                        words.push(std::mem::take(&mut word));
+                    }
+                    continue;
+                }
                 let mut previous = ' ';
                 for next in chars.by_ref() {
                     if previous == '*' && next == '/' {
@@ -148,7 +178,13 @@ fn mentions_local_infile(sql: &str) -> bool {
                 chars.by_ref().find(|next| *next == '\n');
                 true
             }
-            '-' if chars.peek() == Some(&'-') => {
+            // A comment needs a blank or control character after the dashes.
+            '-' if chars.peek() == Some(&'-')
+                && chars
+                    .clone()
+                    .nth(1)
+                    .is_none_or(|next| next.is_whitespace() || next.is_control()) =>
+            {
                 chars.by_ref().find(|next| *next == '\n');
                 true
             }
@@ -581,6 +617,10 @@ mod tests {
             "LOAD DATA LOCAL INFILE '/etc/passwd' INTO TABLE t",
             "SELECT 1; load  data\nlocal /* x */ infile 'f' into table t",
             "LOAD XML LOCAL INFILE 'f' INTO TABLE t",
+            "SELECT 1; LOAD DATA /*! LOCAL */ INFILE '/nonexistent' INTO TABLE t",
+            "LOAD DATA /*!80000 LOCAL INFILE */ 'f' INTO TABLE t",
+            "LOAD DATA /*M! LOCAL */ INFILE 'f' INTO TABLE t",
+            "LOAD DATA --LOCAL INFILE 'f' INTO TABLE t",
         ] {
             assert!(mentions_local_infile(sql), "{sql}");
         }
@@ -588,6 +628,8 @@ mod tests {
             "LOAD DATA INFILE '/var/f' INTO TABLE t",
             "SELECT 'local infile', `local infile` FROM t -- local infile\n",
             "SELECT 1 /* local infile */",
+            "SELECT 1 /*x! local infile */",
+            "SELECT 1 /*! 1 */ -- local infile",
         ] {
             assert!(!mentions_local_infile(sql), "{sql}");
         }
