@@ -40,7 +40,8 @@ pub struct Terminal {
     parser: Arc<Mutex<vt100::Parser>>,
     writer: Box<dyn Write + Send>,
     master: Box<dyn MasterPty + Send>,
-    child: Box<dyn Child + Send + Sync>,
+    /// Taken only when the terminal is dropped.
+    child: Option<Box<dyn Child + Send + Sync>>,
     exited: Arc<AtomicBool>,
     size: (u16, u16),
     /// Lines scrolled back from the bottom.
@@ -49,7 +50,19 @@ pub struct Terminal {
 
 impl Drop for Terminal {
     fn drop(&mut self) {
-        let _ = self.child.kill();
+        // Killing waits up to a moment for SIGHUP before SIGKILL, and the process must
+        // be reaped afterwards, so both happen off the UI thread.
+        if let Some(mut child) = self.child.take() {
+            // The writer's destructor sends a newline and EOF to the shell, which
+            // would run a command the user typed but did not submit. It goes to the
+            // cleanup thread so it is dropped only after the shell is gone.
+            let writer = std::mem::replace(&mut self.writer, Box::new(io::sink()));
+            std::thread::spawn(move || {
+                let _ = child.kill();
+                let _ = child.wait();
+                drop(writer);
+            });
+        }
     }
 }
 
@@ -134,7 +147,7 @@ impl Terminal {
             parser,
             writer,
             master: pair.master,
-            child,
+            child: Some(child),
             exited,
             size,
             scroll: 0,
@@ -142,7 +155,11 @@ impl Terminal {
     }
 
     pub fn alive(&mut self) -> bool {
-        !self.exited.load(Ordering::Relaxed) && matches!(self.child.try_wait(), Ok(None))
+        !self.exited.load(Ordering::Relaxed)
+            && self
+                .child
+                .as_mut()
+                .is_some_and(|child| matches!(child.try_wait(), Ok(None)))
     }
 
     pub fn write(&mut self, bytes: &[u8]) {
@@ -334,7 +351,7 @@ impl App {
         }
         if let Some(error) = &self.shell.error {
             ui.label(RichText::new(error).color(pal().error));
-            if ui.button("Spróbuj ponownie").clicked() {
+            if ui.button(t!("pty.retry")).clicked() {
                 self.shell.error = None;
             }
             return;
@@ -410,7 +427,7 @@ impl App {
             painter.text(
                 area.right_bottom() - egui::vec2(8.0, 6.0),
                 egui::Align2::RIGHT_BOTTOM,
-                "Powłoka zakończyła działanie · Enter uruchamia nową",
+                t!("pty.exited"),
                 FontId::proportional(11.5),
                 pal().muted,
             );
@@ -639,6 +656,7 @@ fn cell_colors(cell: &vt100::Cell, foreground: Color32, background: Color32) -> 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(unix)]
     use std::time::{Duration, Instant};
 
     #[test]
@@ -695,7 +713,7 @@ mod tests {
             Terminal::spawn(temp.path(), "/bin/sh", &[], &variables, (10, 60), &ctx).unwrap();
         terminal.write(b"printf '%s|' \"$NERUVIK_TEST\"; pwd\r");
         let deadline = Instant::now() + Duration::from_secs(10);
-        let expected = temp.path().canonicalize().unwrap();
+        let expected = dunce::canonicalize(temp.path()).unwrap();
         loop {
             let text = terminal.contents();
             if text.contains("zażółć|") && text.contains(&*expected.to_string_lossy()) {
@@ -712,5 +730,45 @@ mod tests {
             assert!(Instant::now() < deadline);
             std::thread::sleep(Duration::from_millis(20));
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_closed_terminal_leaves_no_zombie() {
+        let temp = tempfile::tempdir().unwrap();
+        let ctx = Context::default();
+        // A shell that ignores SIGHUP is killed with SIGKILL and needs reaping afterwards.
+        let terminal = Terminal::spawn(
+            temp.path(),
+            "/bin/sh",
+            &["-c", "trap '' HUP; echo ready; sleep 30"],
+            &BTreeMap::new(),
+            (10, 60),
+            &ctx,
+        )
+        .unwrap();
+        let pid = terminal
+            .child
+            .as_ref()
+            .and_then(|child| child.process_id())
+            .unwrap()
+            .to_string();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !terminal.contents().contains("ready") {
+            assert!(Instant::now() < deadline, "the shell did not start");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        drop(terminal);
+        let exists = || {
+            std::process::Command::new("ps")
+                .args(["-o", "stat=", "-p", &pid])
+                .output()
+                .is_ok_and(|out| !out.stdout.trim_ascii().is_empty())
+        };
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while exists() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(!exists(), "process {pid} is still in the process table");
     }
 }

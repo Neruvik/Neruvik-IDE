@@ -1,12 +1,17 @@
-use super::editor::editor_id;
+use super::editor::{editor_id, editor_selection};
 use crate::chrome::paint_icon;
 use crate::{
-    agent, byte_at, chrome, language, name, pal, proposal, usage, AgentTurn, App, Attachment,
-    Context, Frame, Key, RichText, Stream, Stroke, Ui,
+    agent, byte_at, chrome, language, name, pal, proposal, recipes, usage, AgentTurn, App,
+    Attachment, Context, Frame, Key, RichText, Stream, Stroke, Ui,
 };
 
 /// What the Plan mode adds to the request.
-const PLAN_REQUEST: &str = "Rozpisz plan pracy jako listę numerowanych kroków: co i w których plikach trzeba zmienić oraz jak to sprawdzić. Nie zmieniaj plików.";
+fn plan_request() -> String {
+    format!(
+        "Lay out the work plan as a numbered list of steps: what to change and in which files, and how to check it. Do not change any files. Write the plan in {}.",
+        crate::i18n::answer_language()
+    )
+}
 
 impl App {
     pub(crate) fn agent_panel(&mut self, ctx: &Context) {
@@ -61,11 +66,14 @@ impl App {
                     let picker_width = (ui.available_width() - 75.0).clamp(75.0, 150.0);
                     self.agent_picker(ui, picker_width);
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if chrome::icon_button(ui, atlas, 11, "Ukryj panel Agenta", false).clicked()
+                        if chrome::icon_button(ui, atlas, 11, &t!("agent_panel.hide"), false)
+                            .clicked()
                         {
                             self.agent = false;
                         }
-                        if chrome::icon_button(ui, atlas, 9, "Nowa rozmowa", false).clicked() {
+                        if chrome::icon_button(ui, atlas, 9, &t!("agent_panel.new_chat"), false)
+                            .clicked()
+                        {
                             self.agent_session += 1;
                             self.agent_chips.clear();
                             self.attachment = None;
@@ -75,11 +83,27 @@ impl App {
                 });
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 0.0;
-                    if chrome::tab(ui, None, None, "Rozmowa", !self.agent_activity, None).clicked()
+                    if chrome::tab(
+                        ui,
+                        None,
+                        None,
+                        &t!("agent_panel.tab_chat"),
+                        !self.agent_activity,
+                        None,
+                    )
+                    .clicked()
                     {
                         self.agent_activity = false;
                     }
-                    if chrome::tab(ui, None, None, "Aktywność", self.agent_activity, None).clicked()
+                    if chrome::tab(
+                        ui,
+                        None,
+                        None,
+                        &t!("agent_panel.tab_activity"),
+                        self.agent_activity,
+                        None,
+                    )
+                    .clicked()
                     {
                         self.agent_activity = true;
                     }
@@ -93,22 +117,17 @@ impl App {
         let session = self.agent_session;
         if self.agent_turns.iter().all(|turn| turn.session != session) && self.proposal.is_none() {
             ui.add_space(7.0);
-            ui.label(
-                RichText::new(
-                    "Zapytaj o kod, rozpisz plan albo poproś o propozycję zmiany. Kolejne pytania w tej rozmowie pamiętają poprzednie. Wpisz /, żeby użyć przepisu.",
-                )
-                .color(pal().muted),
-            );
+            ui.label(RichText::new(t!("agent_panel.intro")).color(pal().muted));
             self.trust_notice(ui);
             if self.workspace.is_some() && self.views.map.is_none() {
                 ui.add_space(10.0);
-                ui.label(RichText::new("Pierwszy raz w tym projekcie?").strong());
+                ui.label(RichText::new(t!("agent_panel.first_time")).strong());
                 if ui
                     .add_enabled(
                         self.agent_job.is_none(),
-                        egui::Button::new("Wygeneruj mapę projektu"),
+                        egui::Button::new(t!("agent_panel.generate_map")),
                     )
-                    .on_hover_text("Agent opisze moduły i zależności między nimi (tylko odczyt)")
+                    .on_hover_text(t!("agent_panel.generate_map.tooltip"))
                     .clicked()
                 {
                     self.views.map_open = true;
@@ -148,15 +167,10 @@ impl App {
             return;
         }
         ui.add_space(10.0);
-        ui.label(
-            RichText::new(
-                "Agent pomija ustawienia Claude z tego projektu (.claude/settings.json, .mcp.json): mogą zezwalać na komendy albo dodawać serwery MCP.",
-            )
-            .color(pal().muted),
-        );
+        ui.label(RichText::new(t!("agent_panel.trust_notice")).color(pal().muted));
         if ui
-            .button("Ufaj temu projektowi")
-            .on_hover_text("Wczytuj uprawnienia, serwery MCP i zmienne z plików projektu")
+            .button(t!("agent_panel.trust_button"))
+            .on_hover_text(t!("agent_panel.trust_button.tooltip"))
             .clicked()
         {
             if let Some(workspace) = &mut self.workspace {
@@ -219,7 +233,11 @@ impl App {
                             self.engine_label,
                             self.agent_mode.footer(),
                             if self.usage_today.runs > 0 {
-                                format!(" · dziś {}", usage::dollars(self.usage_today.cost))
+                                t!(
+                                    "agent_panel.today_cost",
+                                    cost = usage::dollars(self.usage_today.cost)
+                                )
+                                .into_owned()
                             } else {
                                 String::new()
                             }
@@ -244,7 +262,7 @@ impl App {
                 ui.label(RichText::new(summary).color(pal().accent).size(12.0));
                 if ui
                     .add(crate::theme::compact("×"))
-                    .on_hover_text("Odłącz fragment")
+                    .on_hover_text(t!("agent_panel.detach"))
                     .clicked()
                 {
                     self.attachment = None;
@@ -269,22 +287,15 @@ impl App {
     /// While the prompt is `/` and part of a name, the recipes that match; a click
     /// puts the call in the prompt.
     fn recipe_suggestions(&mut self, ui: &mut Ui, prompt_id: egui::Id) {
-        let typed = match self.prompt.strip_prefix('/') {
-            Some(name) if !name.contains(char::is_whitespace) => name.to_lowercase(),
-            _ => return,
+        let Some(typed) = typed_recipe(&self.prompt) else {
+            return;
         };
-        let matches: Vec<(String, String, agent::Mode)> = self
-            .recipes()
-            .iter()
-            .filter(|recipe| {
-                recipe.name.starts_with(&typed) || recipe.title.to_lowercase().contains(&typed)
-            })
-            .take(8)
+        let matches: Vec<(String, String, agent::Mode)> = matching_recipes(self.recipes(), &typed)
             .map(|recipe| (recipe.name.clone(), recipe.title.clone(), recipe.mode))
             .collect();
         if matches.is_empty() {
             ui.label(
-                RichText::new("Brak takiego przepisu.")
+                RichText::new(t!("agent_panel.no_recipe"))
                     .size(12.0)
                     .color(pal().muted),
             );
@@ -323,7 +334,7 @@ impl App {
             .collect();
         let mut chosen = None;
         let mut create = false;
-        ui.menu_button("Przepisy", |ui| {
+        ui.menu_button(t!("agent_panel.recipes"), |ui| {
             for (name, title) in &recipes {
                 if ui.button(format!("/{name} · {title}")).clicked() {
                     chosen = Some(name.clone());
@@ -332,8 +343,8 @@ impl App {
             }
             ui.separator();
             if ui
-                .button("Nowy przepis…")
-                .on_hover_text("Plik w .neruvik/prompts; zespół dostanie go z repozytorium")
+                .button(t!("agent_panel.new_recipe"))
+                .on_hover_text(t!("agent_panel.new_recipe.tooltip"))
                 .clicked()
             {
                 create = true;
@@ -341,7 +352,7 @@ impl App {
             }
         })
         .response
-        .on_hover_text("Zapisane prompty: wpisz / w polu, żeby je wywołać");
+        .on_hover_text(t!("agent_panel.recipes.tooltip"));
         if let Some(name) = chosen {
             self.prompt = format!("/{name} ");
             ui.memory_mut(|memory| memory.request_focus(egui::Id::new("agent-prompt")));
@@ -377,33 +388,33 @@ impl App {
         let output = !self.execution.log(Stream::Output).trim().is_empty()
             && !self.agent_chips.contains(&agent::Chip::Output);
         ui.add_enabled_ui(self.workspace.is_some(), |ui| {
-            ui.menu_button("+ Kontekst", |ui| {
+            ui.menu_button(t!("agent_panel.context"), |ui| {
                 if ui
-                    .button("Wklej obraz ze schowka")
-                    .on_hover_text("Zrzut ekranu dla agenta (też Ctrl+V w polu)")
+                    .button(t!("agent_panel.paste_image"))
+                    .on_hover_text(t!("agent_panel.paste_image.tooltip"))
                     .clicked()
                 {
                     self.paste_image();
                     ui.close_menu();
                 }
-                if ui.button("Dołącz obraz…").clicked() {
+                if ui.button(t!("agent_panel.attach_image")).clicked() {
                     self.pick_images();
                     ui.close_menu();
                 }
                 if let Some(index) = self.active {
-                    if ui.button("Dołącz zaznaczenie").clicked() {
+                    if ui.button(t!("agent_panel.attach_selection")).clicked() {
                         self.attach_editor(ctx, index);
                         ui.close_menu();
                     }
                     let file = agent::Chip::File(self.tabs[index].relative.clone());
                     if !self.agent_chips.contains(&file)
-                        && ui.button("Dołącz aktywny plik").clicked()
+                        && ui.button(t!("agent_panel.attach_file")).clicked()
                     {
                         self.agent_chips.push(file);
                         ui.close_menu();
                     }
                 }
-                if output && ui.button("Dołącz ostatni wynik").clicked() {
+                if output && ui.button(t!("agent_panel.attach_output")).clicked() {
                     self.agent_chips.push(agent::Chip::Output);
                     ui.close_menu();
                 }
@@ -413,15 +424,15 @@ impl App {
 
     fn composer_submit(&mut self, ui: &mut Ui, ctx: &Context) {
         if self.agent_job.is_some() {
-            if ui.button("Przerwij").clicked() {
+            if ui.button(t!("agent_panel.stop")).clicked() {
                 self.stop_agent(ctx);
             }
             if ui
                 .add_enabled(
                     !self.prompt.trim().is_empty(),
-                    egui::Button::new("Do kolejki"),
+                    egui::Button::new(t!("agent_panel.queue")),
                 )
-                .on_hover_text("Agent dostanie tę wiadomość, gdy skończy (Enter)")
+                .on_hover_text(t!("agent_panel.queue.tooltip"))
                 .clicked()
             {
                 self.send_agent(ctx);
@@ -436,7 +447,7 @@ impl App {
                         .min_size(egui::vec2(29.0, 29.0)),
                 ),
             )
-            .on_hover_text("Wyślij do agenta (Enter, nowa linia: Shift+Enter)")
+            .on_hover_text(t!("agent_panel.send.tooltip"))
             .clicked()
         {
             self.send_agent(ctx);
@@ -449,7 +460,9 @@ impl App {
         self.permission = None;
         self.queue_paused = !self.agent_queue.is_empty();
         if let Some(turn) = self.agent_turns.last_mut() {
-            turn.result = Some("Przerwano.".into());
+            turn.result = Some(crate::workspace::JobResult::Failed(
+                t!("job.stopped_sentence").into_owned(),
+            ));
         }
         self.review_work(ctx, false);
     }
@@ -460,18 +473,16 @@ impl App {
         };
         let tab = &self.tabs[index];
         let id = editor_id(Some(workspace.root()), &tab.relative);
-        let state = crate::text_edit::TextEditState::load(ctx, id);
-        let selection = state
-            .and_then(|state| state.cursor.char_range())
-            .filter(|range| range.primary.index != range.secondary.index);
-        let Some(range) = selection else {
-            self.status = "Zaznacz kod, który chcesz dołączyć do Agenta.".into();
+        let selection =
+            editor_selection(ctx, id, &tab.view).filter(|(anchor, head)| anchor != head);
+        let Some((anchor, head)) = selection else {
+            self.status = t!("agent_panel.select_code").into_owned();
             return;
         };
-        let [start, end] = range.sorted();
-        let fragment = &tab.text[byte_at(&tab.text, start.index)..byte_at(&tab.text, end.index)];
+        let (start, end) = (anchor.min(head), anchor.max(head));
+        let fragment = &tab.text[byte_at(&tab.text, start)..byte_at(&tab.text, end)];
         let text: String = fragment.chars().take(12_000).collect();
-        let first_line = language::position(&tab.text, start.index).line + 1;
+        let first_line = language::position(&tab.text, start).line + 1;
         let last_line = first_line + text.bytes().filter(|byte| *byte == b'\n').count();
         self.attachment = Some(Attachment {
             path: tab.relative.clone(),
@@ -563,7 +574,7 @@ impl App {
             || body.clone(),
             |attachment| {
                 format!(
-                    "{body}\n\nZaznaczenie z {} (wiersze {}–{}):\n{}",
+                    "{body}\n\nSelection from {} (lines {}-{}):\n{}",
                     attachment.path.display(),
                     attachment.first_line,
                     attachment.last_line,
@@ -584,7 +595,7 @@ impl App {
             ),
             agent::Mode::Plan => self.start_agent(
                 item.prompt.clone(),
-                format!("{request}\n\n{PLAN_REQUEST}"),
+                format!("{request}\n\n{}", plan_request()),
                 agent::Access::Read,
                 agent::Purpose::Steps,
                 ctx,
@@ -609,25 +620,49 @@ impl App {
     }
 }
 
+/// The part of a recipe name typed after the slash, lowercase, while the prompt is
+/// only `/` and that part.
+fn typed_recipe(prompt: &str) -> Option<String> {
+    prompt
+        .strip_prefix('/')
+        .filter(|name| !name.contains(char::is_whitespace))
+        .map(str::to_lowercase)
+}
+
+/// At most eight recipes whose name starts with `typed` (lowercase) or whose title
+/// contains it, ignoring case.
+fn matching_recipes<'a>(
+    recipes: &'a [recipes::Recipe],
+    typed: &'a str,
+) -> impl Iterator<Item = &'a recipes::Recipe> {
+    recipes
+        .iter()
+        .filter(move |recipe| {
+            recipe.name.to_lowercase().starts_with(typed)
+                || recipe.title.to_lowercase().contains(typed)
+        })
+        .take(8)
+}
+
 /// Every agent run, newest first: prompt, engine, access and outcome.
 fn activity(ui: &mut Ui, turns: &[AgentTurn], today: &usage::Usage) {
     if today.runs > 0 {
         ui.label(
-            RichText::new(format!("Dziś w tym projekcie: {}", today.label()))
+            RichText::new(t!("agent_panel.today_in_project", usage = today.label()))
                 .strong()
                 .color(pal().accent),
         );
         ui.add_space(10.0);
     }
     if turns.is_empty() {
-        ui.label(RichText::new("Brak uruchomień agenta.").color(pal().muted));
+        ui.label(RichText::new(t!("agent_panel.no_runs")).color(pal().muted));
     }
     for turn in turns.iter().rev() {
         ui.label(RichText::new(&turn.prompt).strong());
         let access = match turn.access {
-            agent::Access::Edit => "zmienia pliki",
-            agent::Access::Execute => "zmienia pliki i uruchamia build",
-            agent::Access::Read => "tylko odczyt",
+            agent::Access::Edit => t!("agent_panel.access_edit"),
+            agent::Access::Execute => t!("agent_panel.access_execute"),
+            agent::Access::Read => t!("agent_panel.access_read"),
         };
         let cost = turn
             .usage
@@ -637,13 +672,16 @@ fn activity(ui: &mut Ui, turns: &[AgentTurn], today: &usage::Usage) {
                 .size(11.5)
                 .color(pal().muted),
         );
-        let outcome = turn.result.as_deref().map_or("W trakcie", |status| {
-            if status.ends_with(": 0") {
-                "Zakończono"
-            } else {
-                status
-            }
-        });
+        let outcome = turn.result.as_ref().map_or_else(
+            || t!("agent_panel.running").into_owned(),
+            |status| {
+                if status.success() {
+                    t!("agent_panel.finished").into_owned()
+                } else {
+                    status.to_string()
+                }
+            },
+        );
         ui.label(RichText::new(outcome).color(pal().muted));
         if let Some(path) = &turn.attachment {
             ui.label(
@@ -675,7 +713,7 @@ fn chat_turn(ui: &mut Ui, turn: &AgentTurn) {
             ui.add(egui::Label::new(&turn.prompt).selectable(true).wrap());
             if turn.images > 0 {
                 ui.label(
-                    RichText::new(format!("🖼 obrazy: {}", turn.images))
+                    RichText::new(t!("agent_panel.images", n = turn.images))
                         .size(11.5)
                         .color(pal().muted),
                 );
@@ -692,13 +730,13 @@ fn chat_turn(ui: &mut Ui, turn: &AgentTurn) {
         // The proposal card below shows the result.
         if turn.result.is_none() {
             let text = if turn.purpose == agent::Purpose::Annotate {
-                "Opisuje fragmenty zmian…"
+                t!("agent_panel.annotating")
             } else {
-                "Przygotowuje propozycję zmiany…"
+                t!("agent_panel.proposing")
             };
             ui.label(RichText::new(text).color(pal().muted));
         } else if turn.purpose == agent::Purpose::Annotate {
-            ui.label(RichText::new("Opisy są w karcie Przegląd zmian.").color(pal().muted));
+            ui.label(RichText::new(t!("agent_panel.descriptions_in_review")).color(pal().muted));
         }
     } else if !turn.answer.is_empty() {
         ui.add(egui::Label::new(turn.answer.trim()).selectable(true).wrap());
@@ -709,25 +747,19 @@ fn chat_turn(ui: &mut Ui, turn: &AgentTurn) {
     if let Some(usage) = turn.usage {
         ui.add_space(4.0);
         ui.label(RichText::new(usage.label()).size(11.0).color(pal().muted))
-            .on_hover_text(format!(
-                "{} tokenów wejścia, {} wyjścia",
-                usage.input, usage.output
+            .on_hover_text(t!(
+                "agent_panel.tokens_in_out",
+                input = usage.input,
+                output = usage.output
             ));
     }
-    if let Some(status) = turn
-        .result
-        .as_deref()
-        .filter(|status| !status.ends_with(": 0"))
-    {
-        ui.label(RichText::new(status).color(pal().amber));
+    if let Some(status) = turn.result.as_ref().filter(|status| !status.success()) {
+        ui.label(RichText::new(status.to_string()).color(pal().amber));
         if turn.answer.contains("Not logged in") {
             let help = if turn.engine == "Codex" {
-                "Codex nie jest zalogowany. Otwórz terminal, uruchom „codex login”, potem wyślij pytanie jeszcze raz.".to_owned()
+                t!("agent_panel.codex_login").into_owned()
             } else {
-                format!(
-                    "{} nie jest zalogowany. Otwórz terminal, uruchom „claude” i wpisz /login, potem wyślij pytanie jeszcze raz.",
-                    turn.engine
-                )
+                t!("agent_panel.claude_login", engine = turn.engine).into_owned()
             };
             ui.label(RichText::new(help).size(12.0).color(pal().muted));
         }
@@ -748,7 +780,7 @@ fn steps(ui: &mut Ui, turn: &AgentTurn) {
     egui::collapsing_header::CollapsingState::load_with_default_open(ui.ctx(), id, running)
         .show_header(ui, |ui| {
             ui.label(
-                RichText::new(format!("Kroki · {}", turn.steps.len()))
+                RichText::new(t!("agent_panel.steps", n = turn.steps.len()))
                     .size(12.0)
                     .color(pal().muted),
             );
@@ -772,7 +804,7 @@ fn steps(ui: &mut Ui, turn: &AgentTurn) {
 fn context_chip(ui: &mut Ui, chip: &agent::Chip) -> bool {
     let label = match chip {
         agent::Chip::File(path) => name(path),
-        agent::Chip::Output => "Ostatni wynik".into(),
+        agent::Chip::Output => t!("agent_panel.last_output").into_owned(),
     };
     let mut remove = false;
     Frame::new()
@@ -788,8 +820,61 @@ fn context_chip(ui: &mut Ui, chip: &agent::Chip) -> bool {
                         .small()
                         .frame(false),
                 )
-                .on_hover_text("Usuń z kontekstu")
+                .on_hover_text(t!("agent_panel.remove_context"))
                 .clicked();
         });
     remove
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn recipe(name: &str, title: &str) -> recipes::Recipe {
+        recipes::Recipe {
+            name: name.into(),
+            title: title.into(),
+            mode: agent::Mode::Ask,
+            body: String::new(),
+            path: None,
+        }
+    }
+
+    #[test]
+    fn a_recipe_is_typed_only_while_the_prompt_is_a_bare_call() {
+        assert_eq!(typed_recipe("/Rev").as_deref(), Some("rev"));
+        assert_eq!(typed_recipe("/").as_deref(), Some(""));
+        assert_eq!(typed_recipe("/review src/lib.rs"), None);
+        assert_eq!(typed_recipe("review"), None);
+        assert_eq!(typed_recipe(""), None);
+    }
+
+    #[test]
+    fn recipes_match_by_name_prefix_or_title() {
+        let list = [
+            recipe("review", "Review the changes"),
+            recipe("tests", "Write tests"),
+            recipe("explain", "Explain a review comment"),
+            recipe("Deploy", "Ship the build"),
+        ];
+        let names = |typed: &str| -> Vec<String> {
+            matching_recipes(&list, typed)
+                .map(|recipe| recipe.name.clone())
+                .collect()
+        };
+        assert_eq!(names("rev"), ["review", "explain"]);
+        assert_eq!(names("write"), ["tests"]);
+        assert_eq!(names("view"), ["review", "explain"]);
+        assert_eq!(names("dep"), ["Deploy"]);
+        assert_eq!(names(""), ["review", "tests", "explain", "Deploy"]);
+        assert_eq!(names("release"), Vec::<String>::new());
+    }
+
+    #[test]
+    fn at_most_eight_recipes_are_suggested() {
+        let list: Vec<_> = (0..12)
+            .map(|index| recipe(&format!("task{index}"), "A task"))
+            .collect();
+        assert_eq!(matching_recipes(&list, "task").count(), 8);
+    }
 }

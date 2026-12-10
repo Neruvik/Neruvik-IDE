@@ -1,3 +1,5 @@
+use std::borrow::Cow;
+
 use crate::chrome::{paint_clipped, paint_icon, search_field, TreeStyle};
 use crate::{
     caption, chrome, fs, name, pal, preferences, runs, search, workspace, App, BTreeMap, Context,
@@ -11,7 +13,7 @@ impl App {
             ui.add_space(6.0);
             ui.label(RichText::new(title).strong().size(14.0));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if chrome::icon_button(ui, self.icon_atlas.as_ref(), 0, "Ukryj boczny panel", false)
+                if chrome::icon_button(ui, self.icon_atlas.as_ref(), 0, &t!("sidebar.hide"), false)
                     .clicked()
                 {
                     self.sidebar_open = false;
@@ -21,7 +23,7 @@ impl App {
                         ui,
                         self.icon_atlas.as_ref(),
                         1,
-                        "Szukaj w projekcie",
+                        &t!("sidebar.search_project"),
                         false,
                     )
                     .clicked();
@@ -60,15 +62,15 @@ impl App {
     }
 
     fn project_tree(&mut self, ui: &mut Ui, ctx: &Context) {
-        self.sidebar_header(ui, "Projekt");
+        self.sidebar_header(ui, &t!("sidebar.project.title"));
         let Some(workspace) = &self.workspace else {
             ui.add_space(8.0);
-            if ui.button("Otwórz projekt…").clicked() {
+            if ui.button(t!("sidebar.project.open")).clicked() {
                 self.pick_project(ctx);
             }
             if !self.recent.is_empty() {
                 ui.add_space(9.0);
-                caption(ui, "OSTATNIE PROJEKTY");
+                caption(ui, &t!("titlebar.project.recent"));
                 for path in self.recent.clone() {
                     if ui
                         .button(name(&path))
@@ -115,15 +117,15 @@ impl App {
         let mut refresh = false;
         let mut close = false;
         response.context_menu(|ui| {
-            if ui.button("Odśwież pliki").clicked() {
+            if ui.button(t!("sidebar.project.refresh")).clicked() {
                 refresh = true;
                 ui.close_menu();
             }
-            if ui.button("Przejdź do scratchy").clicked() {
+            if ui.button(t!("sidebar.project.go_scratches")).clicked() {
                 self.sidebar = Sidebar::Scratches;
                 ui.close_menu();
             }
-            if ui.button("Zamknij projekt").clicked() {
+            if ui.button(t!("titlebar.project.close")).clicked() {
                 close = true;
                 ui.close_menu();
             }
@@ -134,8 +136,8 @@ impl App {
         ui.horizontal_wrapped(|ui| {
             elastic = ui.button("Elasticsearch").clicked();
             map = ui
-                .button("Mapa projektu")
-                .on_hover_text("Opis modułów projektu przygotowany przez agenta")
+                .button(t!("sidebar.project.map"))
+                .on_hover_text(t!("sidebar.project.map_tooltip"))
                 .clicked();
         });
         let current = self.active.map(|index| self.tabs[index].relative.as_path());
@@ -179,12 +181,12 @@ impl App {
     }
 
     fn scratch_panel(&mut self, ui: &mut Ui) {
-        self.sidebar_header(ui, "Scratche");
-        if self.workspace.is_some() && ui.button("Nowy scratch…").clicked() {
+        self.sidebar_header(ui, &t!("sidebar.scratches.title"));
+        if self.workspace.is_some() && ui.button(t!("sidebar.scratches.new")).clicked() {
             self.scratch.open = true;
         }
         let Some(workspace) = &self.workspace else {
-            ui.label("Otwórz projekt, aby utworzyć scratch.");
+            ui.label(t!("sidebar.scratches.open_project"));
             return;
         };
         let current = self.active.map(|index| self.tabs[index].relative.as_path());
@@ -233,7 +235,7 @@ impl App {
             ui,
             atlas,
             egui::TextEdit::singleline(&mut self.palette.query)
-                .hint_text("Szukaj pliku lub akcji…")
+                .hint_text(t!("sidebar.palette.hint"))
                 .font(FontId::proportional(14.0)),
             egui::vec2(f32::INFINITY, 38.0),
         );
@@ -277,9 +279,9 @@ impl App {
                         .as_ref()
                         .is_some_and(|workspace| workspace.indexing.is_some())
                     {
-                        "Indeksowanie plików…"
+                        t!("sidebar.palette.indexing")
                     } else {
-                        "Brak wyników"
+                        t!("sidebar.palette.no_results")
                     };
                     ui.label(RichText::new(message).color(pal().muted));
                 }
@@ -327,22 +329,12 @@ impl App {
     /// Files whose path contains the query, name matches first, then search and actions.
     fn search_results(&self) -> Vec<SearchItem> {
         let query = self.palette.query.trim().to_lowercase();
-        let mut files: Vec<_> = self.workspace.as_ref().map_or_default(|workspace| {
-            workspace
-                .files
-                .iter()
-                .filter(|path| path.to_string_lossy().to_lowercase().contains(&query))
-                .collect()
-        });
-        files.sort_by_cached_key(|path| {
-            (
-                !name(path).to_lowercase().starts_with(&query),
-                path.components().count(),
-            )
-        });
+        let files = self
+            .workspace
+            .as_ref()
+            .map_or_default(|workspace| matching_files(&workspace.files, &query));
         let mut results: Vec<_> = files
             .into_iter()
-            .take(100)
             .map(|path| SearchItem::File(path.clone()))
             .collect();
         if self.workspace.is_some() {
@@ -353,7 +345,7 @@ impl App {
                     .iter()
                     .filter(|recipe| {
                         query.starts_with('/')
-                            && (recipe.name.starts_with(typed)
+                            && (recipe.name.to_lowercase().starts_with(typed)
                                 || recipe.title.to_lowercase().contains(typed))
                     })
                     .map(|recipe| SearchItem::Recipe(recipe.name.clone(), recipe.title.clone())),
@@ -421,25 +413,15 @@ impl App {
     }
 
     fn plugin_panel(&mut self, ui: &mut Ui) {
-        self.sidebar_header(ui, "Wtyczki");
+        self.sidebar_header(ui, &t!("sidebar.plugins.title"));
         let Some(workspace) = &mut self.workspace else {
-            ui.label("Otwórz katalog projektu.");
+            ui.label(t!("sidebar.plugins.open_folder"));
             return;
         };
-        if !workspace.settings.language_servers.is_empty()
+        let servers_changed = !workspace.settings.language_servers.is_empty()
             && ui
-                .checkbox(
-                    &mut self.custom_lsp,
-                    "Zezwól na polecenia LSP z tego projektu",
-                )
-                .changed()
-        {
-            self.clients.clear();
-            self.failed_servers.clear();
-            self.diagnostics.clear();
-            self.requests.clear();
-            self.queued = None;
-        }
+                .checkbox(&mut self.custom_lsp, t!("sidebar.plugins.allow_lsp"))
+                .changed();
         let mut changed = false;
         for (plugin, _) in &workspace.plugins {
             let mut enabled = !workspace
@@ -460,7 +442,7 @@ impl App {
             }
         }
         if workspace.plugins.is_empty() {
-            ui.label("Nie wykryto Symfony ani Vercube.");
+            ui.label(t!("sidebar.plugins.none_detected"));
         }
         if changed {
             if let Err(error) = workspace::write_json(
@@ -473,7 +455,27 @@ impl App {
                 runs::configurations(workspace.root(), &workspace.plugins, &workspace.settings);
             self.task = 0;
         }
+        if servers_changed {
+            self.servers_changed();
+        }
     }
+}
+
+/// The files whose path contains `query` (already lowercase), at most 100: names that
+/// start with it first, then shallower paths.
+fn matching_files<'a>(files: &'a [PathBuf], query: &str) -> Vec<&'a PathBuf> {
+    let mut found: Vec<_> = files
+        .iter()
+        .filter(|path| path.to_string_lossy().to_lowercase().contains(query))
+        .collect();
+    found.sort_by_cached_key(|path| {
+        (
+            !name(path).to_lowercase().starts_with(query),
+            path.components().count(),
+        )
+    });
+    found.truncate(100);
+    found
 }
 
 pub(super) enum SearchItem {
@@ -496,32 +498,38 @@ pub(super) enum SearchItem {
 }
 
 impl SearchItem {
-    fn title(&self) -> &'static str {
+    fn title(&self) -> Cow<'static, str> {
         match self {
-            Self::File(_) => "Otwórz plik",
-            Self::OpenProject => "Otwórz projekt…",
-            Self::NewScratch => "Nowy scratch…",
-            Self::Scratches => "Scratche",
-            Self::Plugins => "Wtyczki projektu",
-            Self::Refresh => "Odśwież pliki",
-            Self::Save => "Zapisz aktywny plik",
-            Self::CloseProject => "Zamknij projekt",
-            Self::ProjectMap => "Mapa projektu",
-            Self::NewRecipe => "Nowy przepis agenta…",
-            Self::Recipe(..) => "Przepis agenta",
-            Self::Shelves => "Półki: odłóż lub przywróć otwarte pliki",
-            Self::Settings => "Ustawienia",
-            Self::SearchMeaning(_) => "Szukaj po znaczeniu",
-            Self::SearchCode(_) => "Szukaj w kodzie",
+            Self::File(_) => t!("sidebar.action.open_file"),
+            Self::OpenProject => t!("sidebar.project.open"),
+            Self::NewScratch => t!("sidebar.scratches.new"),
+            Self::Scratches => t!("sidebar.scratches.title"),
+            Self::Plugins => t!("sidebar.action.plugins"),
+            Self::Refresh => t!("sidebar.project.refresh"),
+            Self::Save => t!("sidebar.action.save"),
+            Self::CloseProject => t!("titlebar.project.close"),
+            Self::ProjectMap => t!("sidebar.project.map"),
+            Self::NewRecipe => t!("sidebar.action.new_recipe"),
+            Self::Recipe(..) => t!("sidebar.action.recipe"),
+            Self::Shelves => t!("sidebar.action.shelves"),
+            Self::Settings => t!("rail.settings"),
+            Self::SearchMeaning(_) => t!("sidebar.action.search_meaning"),
+            Self::SearchCode(_) => t!("sidebar.action.search_code"),
         }
     }
 
     fn label(&self) -> String {
         match self {
-            Self::SearchCode(query) => format!("Szukaj w kodzie „{query}”"),
-            Self::SearchMeaning(query) => format!("Szukaj po znaczeniu „{query}” (agent)"),
-            Self::Recipe(name, title) => format!("/{name} · {title} (przepis agenta)"),
-            item => item.title().into(),
+            Self::SearchCode(query) => {
+                t!("sidebar.action.search_code_for", query = query).into_owned()
+            }
+            Self::SearchMeaning(query) => {
+                t!("sidebar.action.search_meaning_for", query = query).into_owned()
+            }
+            Self::Recipe(name, title) => {
+                t!("sidebar.action.recipe_label", name = name, title = title).into_owned()
+            }
+            item => item.title().into_owned(),
         }
     }
 
@@ -541,5 +549,62 @@ impl SearchItem {
             | Self::SearchCode(_) => app.workspace.is_some(),
             Self::Save => app.active.is_some(),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn paths(found: &[&PathBuf]) -> Vec<String> {
+        found
+            .iter()
+            .map(|path| path.to_string_lossy().replace('\\', "/"))
+            .collect()
+    }
+
+    #[test]
+    fn files_whose_name_starts_with_the_query_come_first() {
+        let files: Vec<PathBuf> = [
+            "src/ui/main_menu.rs",
+            "docs/domain.md",
+            "src/main.rs",
+            "main.rs",
+            "README.md",
+        ]
+        .iter()
+        .map(PathBuf::from)
+        .collect();
+        assert_eq!(
+            paths(&matching_files(&files, "main")),
+            [
+                "main.rs",
+                "src/main.rs",
+                "src/ui/main_menu.rs",
+                "docs/domain.md"
+            ]
+        );
+    }
+
+    #[test]
+    fn the_query_matches_anywhere_in_the_path_ignoring_case() {
+        let files = [
+            PathBuf::from("Src/UI/Sidebar.rs"),
+            PathBuf::from("README.md"),
+        ];
+        assert_eq!(
+            paths(&matching_files(&files, "ui/side")),
+            ["Src/UI/Sidebar.rs"]
+        );
+        assert_eq!(matching_files(&files, "").len(), 2);
+        assert_eq!(matching_files(&files, "missing"), Vec::<&PathBuf>::new());
+    }
+
+    #[test]
+    fn at_most_a_hundred_files_are_listed() {
+        let files: Vec<PathBuf> = (0..150)
+            .map(|index| PathBuf::from(format!("src/file{index}.rs")))
+            .collect();
+        assert_eq!(matching_files(&files, "file").len(), 100);
     }
 }

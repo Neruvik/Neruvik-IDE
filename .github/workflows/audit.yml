@@ -1,0 +1,25 @@
+name: Audit
+on:
+  pull_request:
+    paths: ['**/Cargo.toml', 'Cargo.lock', '.cargo/audit.toml', '.github/workflows/audit.yml']
+  push:
+    branches: [main]
+    paths: ['**/Cargo.toml', 'Cargo.lock', '.cargo/audit.toml', '.github/workflows/audit.yml']
+  # New advisories appear without any change here, so main is checked weekly too.
+  schedule:
+    - cron: '23 4 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-audit
+      # Reads the accepted advisories from .cargo/audit.toml.
+      - run: cargo audit

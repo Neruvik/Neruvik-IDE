@@ -99,12 +99,12 @@ impl App {
                 ui.painter().text(
                     egui::pos2(rect.left() + 12.0, rect.center().y),
                     egui::Align2::LEFT_CENTER,
-                    "Projekty",
+                    &t!("welcome.projects"),
                     FontId::proportional(13.5),
                     pal().accent,
                 );
                 ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
-                    ui.hyperlink_to("Społeczność na Discordzie", COMMUNITY_URL);
+                    ui.hyperlink_to(t!("welcome.community"), COMMUNITY_URL);
                 });
             });
         let mut choice = None;
@@ -128,7 +128,7 @@ impl App {
         match choice {
             Some(Choice::Open(path)) if path.is_dir() => self.open_project(&path, ctx),
             Some(Choice::Open(path)) => {
-                self.status = format!("Katalog nie istnieje: {}", display_path(&path));
+                self.status = t!("welcome.missing_folder", path = display_path(&path)).into_owned();
             }
             Some(Choice::Remove(path)) => {
                 self.recent.retain(|item| item != &path);
@@ -174,13 +174,13 @@ impl App {
                 ui.image((logo.id(), egui::vec2(64.0, 64.0)));
             }
             ui.add_space(14.0);
-            ui.label(RichText::new("Witaj w Neruviku").strong().size(20.0));
+            ui.label(RichText::new(t!("welcome.title")).strong().size(20.0));
             ui.add_space(6.0);
-            ui.label(RichText::new("Otwórz katalog projektu, aby zacząć.").color(pal().muted));
+            ui.label(RichText::new(t!("welcome.subtitle")).color(pal().muted));
             ui.add_space(18.0);
             if ui
                 .add(crate::theme::primary(
-                    egui::Button::new("Otwórz projekt…").min_size(egui::vec2(160.0, 32.0)),
+                    egui::Button::new(t!("welcome.open_project")).min_size(egui::vec2(160.0, 32.0)),
                 ))
                 .clicked()
             {
@@ -197,7 +197,7 @@ impl App {
             let input_width = ui.available_width() - open_width - ui.spacing().item_spacing.x;
             let input = ui.add(
                 crate::theme::input(&mut self.welcome.query)
-                    .hint_text("Szukaj ostatnich projektów")
+                    .hint_text(t!("welcome.search_hint"))
                     .desired_width(input_width - 18.0),
             );
             if !std::mem::replace(&mut self.welcome.focused, true) {
@@ -208,7 +208,8 @@ impl App {
             }
             if ui
                 .add(crate::theme::primary(
-                    egui::Button::new("Otwórz…").min_size(egui::vec2(open_width, 31.0)),
+                    egui::Button::new(t!("common.open_ellipsis"))
+                        .min_size(egui::vec2(open_width, 31.0)),
                 ))
                 .clicked()
             {
@@ -224,7 +225,7 @@ impl App {
             .cloned()
             .collect();
         if visible.is_empty() {
-            ui.label(RichText::new("Brak pasujących projektów.").color(pal().muted));
+            ui.label(RichText::new(t!("welcome.no_matches")).color(pal().muted));
             return choice;
         }
         let count = visible.len();
@@ -311,7 +312,7 @@ fn project_row(ui: &mut Ui, path: &Path, selected: bool) -> Option<Choice> {
         if exists {
             shown.clone()
         } else {
-            format!("Katalog nie istnieje · {shown}")
+            t!("welcome.missing_folder_short", path = shown).into_owned()
         },
         FontId::proportional(12.0),
         if exists { pal().muted } else { pal().error },
@@ -324,7 +325,7 @@ fn project_row(ui: &mut Ui, path: &Path, selected: bool) -> Option<Choice> {
     if response.hovered() || ui.rect_contains_pointer(remove) {
         let close = ui.interact(remove, ui.id().with(("forget", path)), egui::Sense::click());
         close.widget_info(|| {
-            egui::WidgetInfo::labeled(egui::WidgetType::Button, true, "Usuń z listy")
+            egui::WidgetInfo::labeled(egui::WidgetType::Button, true, t!("welcome.remove"))
         });
         let ink = if close.hovered() {
             ui.painter().rect_filled(remove, 6.0, pal().hover);
@@ -342,7 +343,7 @@ fn project_row(ui: &mut Ui, path: &Path, selected: bool) -> Option<Choice> {
             [c + egui::vec2(-4.5, 4.5), c + egui::vec2(4.5, -4.5)],
             stroke,
         );
-        if close.on_hover_text("Usuń z listy").clicked() {
+        if close.on_hover_text(t!("welcome.remove")).clicked() {
             return Some(Choice::Remove(path.to_path_buf()));
         }
     }
@@ -351,11 +352,11 @@ fn project_row(ui: &mut Ui, path: &Path, selected: bool) -> Option<Choice> {
         choice = Some(Choice::Open(path.to_path_buf()));
     }
     response.context_menu(|ui| {
-        if ui.button("Otwórz").clicked() {
+        if ui.button(t!("common.open")).clicked() {
             choice = Some(Choice::Open(path.to_path_buf()));
             ui.close_menu();
         }
-        if ui.button("Usuń z listy").clicked() {
+        if ui.button(t!("welcome.remove")).clicked() {
             choice = Some(Choice::Remove(path.to_path_buf()));
             ui.close_menu();
         }
@@ -390,7 +391,7 @@ mod tests {
         let ctx = Context::default();
         let mut app = App::new(&ctx, None);
         app.recent_path = None;
-        app.recent = vec![std::fs::canonicalize(project.path())?];
+        app.recent = vec![dunce::canonicalize(project.path())?];
         app.open_single_recent(&ctx);
         assert!(app.workspace.is_some());
 

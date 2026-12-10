@@ -1,10 +1,11 @@
 use super::{
-    byte_at, chrome, fixes, git, guard, hunks, language, map, name, pal, proposal, read_text, runs,
-    specs, tools, trust, ui, usage, workspace, AgentTurn, App, Context, Dock, Frame, Location,
-    Path, PathBuf, Range, RichText, RunConfig, Stream, Stroke, Ui, Value,
+    byte_at, chrome, fixes, git, guard, hunks, language, map, name, pal, proposal, runs, specs,
+    tools, trust, ui, usage, workspace, AgentTurn, App, Context, Dock, Frame, Location, Path,
+    PathBuf, Range, RichText, RunConfig, Stream, Stroke, Ui, Value,
 };
 use serde::{de::DeserializeOwned, Deserialize};
 use serde_json::json;
+use std::borrow::Cow;
 use std::process::Command;
 
 pub const ATTEMPTS: usize = 3;
@@ -32,10 +33,10 @@ impl Engine {
         }
     }
 
-    pub fn install_hint(self) -> &'static str {
+    pub fn install_hint(self) -> Cow<'static, str> {
         match self {
-            Self::Claude => "Instalacja: claude.ai/install (natywny instalator), potem „claude” i /login w terminalu",
-            Self::Codex => "Instalacja: npm install -g @openai/codex, potem „codex login” w terminalu",
+            Self::Claude => t!("agent.install_hint.claude"),
+            Self::Codex => t!("agent.install_hint.codex"),
         }
     }
 
@@ -73,8 +74,8 @@ impl App {
         let mut chosen = None;
         chrome::picker(ui, "agent-engine", width, &current, None, |ui| {
             if ui
-                .selectable_label(preference.trim().is_empty(), "Automatycznie")
-                .on_hover_text("Pierwszy zainstalowany: Claude Code, potem Codex")
+                .selectable_label(preference.trim().is_empty(), t!("agent.auto"))
+                .on_hover_text(t!("agent.auto.tooltip"))
                 .clicked()
             {
                 chosen = Some(String::new());
@@ -85,7 +86,7 @@ impl App {
                 let label = if installed {
                     engine.name().to_owned()
                 } else {
-                    format!("{} · nie zainstalowano", engine.name())
+                    t!("agent.not_installed", engine = engine.name()).into_owned()
                 };
                 let response = ui
                     .add_enabled(
@@ -98,7 +99,7 @@ impl App {
                 }
             }
         })
-        .on_hover_text("Agent AI używany przez Neruvik");
+        .on_hover_text(t!("agent.picker.tooltip"));
         if let Some(value) = chosen {
             self.set_agent(value);
         }
@@ -114,12 +115,12 @@ impl App {
             Ok(()) => {
                 workspace.settings = settings;
                 self.status = if budget > 0.0 {
-                    format!("Dzienny limit agenta: {}", usage::dollars(budget))
+                    t!("agent.budget_set", budget = usage::dollars(budget)).into_owned()
                 } else {
-                    "Agent bez dziennego limitu".into()
+                    t!("agent.budget_none").into_owned()
                 };
             }
-            Err(error) => self.status = format!("Zapis konfiguracji: {error}"),
+            Err(error) => self.status = t!("agent.config_save_failed", error = error).into_owned(),
         }
     }
 
@@ -131,12 +132,14 @@ impl App {
         settings.agent = value;
         match workspace::write_json(&workspace.root().join(".neruvik/config.json"), &settings) {
             Ok(()) => {
-                self.engine_label = choose(&settings.agent)
-                    .map_or_else(|_| "Brak agenta".into(), |engine| engine.name().into());
+                self.engine_label = choose(&settings.agent).map_or_else(
+                    |_| t!("agent.none").into_owned(),
+                    |engine| engine.name().into(),
+                );
                 workspace.settings = settings;
-                self.status = format!("Agent: {}", self.engine_label);
+                self.status = t!("agent.selected", engine = self.engine_label).into_owned();
             }
-            Err(error) => self.status = format!("Zapis konfiguracji: {error}"),
+            Err(error) => self.status = t!("agent.config_save_failed", error = error).into_owned(),
         }
     }
 }
@@ -150,17 +153,16 @@ fn choose_with(preference: &str, installed: impl Fn(Engine) -> bool) -> Result<E
     };
     match wanted {
         Some(engine) => pick(engine).ok_or_else(|| {
-            format!(
-                "Nie znaleziono programu {} ({}). Zainstaluj go albo zmień \"agent\" w .neruvik/config.json.",
-                engine.program(),
-                engine.name()
+            t!(
+                "agent.program_missing",
+                program = engine.program(),
+                engine = engine.name()
             )
+            .into_owned()
         }),
         None => pick(Engine::Claude)
             .or_else(|| pick(Engine::Codex))
-            .ok_or_else(|| {
-                "Nie znaleziono agenta. Zainstaluj Claude Code (claude) albo Codex (codex).".into()
-            }),
+            .ok_or_else(|| t!("agent.not_found").into_owned()),
     }
 }
 
@@ -335,13 +337,13 @@ fn describe_tool(root: &Path, name: &str, input: &Value) -> String {
     let text = |key: &str| input[key].as_str().unwrap_or_default();
     let path = || short_path(root, text("file_path"));
     match name {
-        "Read" => format!("Czyta {}", path()),
-        "Edit" | "MultiEdit" => format!("Zmienia {}", path()),
-        "Write" => format!("Zapisuje {}", path()),
-        "Grep" => format!("Szuka „{}”", text("pattern")),
-        "Glob" => format!("Szuka plików {}", text("pattern")),
-        "Bash" => format!("Uruchamia: {}", text("command")),
-        "TodoWrite" => "Aktualizuje listę kroków".into(),
+        "Read" => t!("agent.step.read", path = path()).into_owned(),
+        "Edit" | "MultiEdit" => t!("agent.step.edit", path = path()).into_owned(),
+        "Write" => t!("agent.step.write", path = path()).into_owned(),
+        "Grep" => t!("agent.step.grep", pattern = text("pattern")).into_owned(),
+        "Glob" => t!("agent.step.glob", pattern = text("pattern")).into_owned(),
+        "Bash" => t!("agent.step.run", command = text("command")).into_owned(),
+        "TodoWrite" => t!("agent.step.todo").into_owned(),
         other => other.to_owned(),
     }
 }
@@ -408,31 +410,40 @@ fn event(turn: &mut AgentTurn, root: &Path, value: &Value) {
                 Some("agent_message") if done => {
                     turn.answer = item["text"].as_str().unwrap_or_default().to_owned();
                 }
-                Some("command_execution") if !done => turn.steps.push(format!(
-                    "Uruchamia: {}",
-                    item["command"].as_str().unwrap_or_default()
-                )),
+                Some("command_execution") if !done => turn.steps.push(
+                    t!(
+                        "agent.step.run",
+                        command = item["command"].as_str().unwrap_or_default()
+                    )
+                    .into_owned(),
+                ),
                 Some("command_execution") => {
                     if let Some(code) = item["exit_code"].as_i64().filter(|code| *code != 0) {
-                        turn.steps.push(format!("  kod wyjścia {code}"));
+                        turn.steps
+                            .push(t!("agent.step.exit_code", code = code).into_owned());
                     }
                 }
                 Some("file_change") if done => {
                     for change in item["changes"].as_array().into_iter().flatten() {
-                        turn.steps.push(format!(
-                            "Zmienia {}",
-                            short_path(root, change["path"].as_str().unwrap_or_default())
-                        ));
+                        turn.steps.push(
+                            t!(
+                                "agent.step.edit",
+                                path =
+                                    short_path(root, change["path"].as_str().unwrap_or_default())
+                            )
+                            .into_owned(),
+                        );
                     }
                 }
                 _ => {}
             }
         }
         "turn.failed" | "error" => {
+            let fallback = t!("agent.error");
             let message = value["error"]["message"]
                 .as_str()
                 .or_else(|| value["message"].as_str())
-                .unwrap_or("Błąd agenta");
+                .unwrap_or(&fallback);
             if !turn.answer.is_empty() {
                 turn.answer.push('\n');
             }
@@ -472,14 +483,14 @@ fn take_line(turn: &mut AgentTurn, root: &Path, line: &str) {
 }
 
 pub fn extract_json<T: DeserializeOwned>(text: &str) -> Result<T, String> {
-    let mut last = String::from("Agent nie zwrócił danych w formacie JSON.");
+    let mut last = t!("agent.no_json").into_owned();
     for (start, _) in text.match_indices(['{', '[']) {
         match serde_json::Deserializer::from_str(&text[start..])
             .into_iter::<T>()
             .next()
         {
             Some(Ok(value)) => return Ok(value),
-            Some(Err(error)) => last = format!("Nie udało się odczytać odpowiedzi agenta: {error}"),
+            Some(Err(error)) => last = t!("agent.unreadable_reply", error = error).into_owned(),
             None => {}
         }
     }
@@ -498,39 +509,40 @@ pub enum Mode {
 impl Mode {
     pub const ALL: [Self; 4] = [Self::Ask, Self::Plan, Self::Propose, Self::Execute];
 
-    pub fn title(self) -> &'static str {
+    pub fn title(self) -> Cow<'static, str> {
         match self {
-            Self::Ask => "Zapytaj",
-            Self::Plan => "Zaplanuj",
-            Self::Propose => "Zaproponuj zmianę",
-            Self::Execute => "Wykonaj",
+            Self::Ask => t!("agent.mode.ask"),
+            Self::Plan => t!("agent.mode.plan"),
+            Self::Propose => t!("agent.mode.propose"),
+            Self::Execute => t!("agent.mode.execute"),
         }
     }
 
-    pub fn hint(self) -> &'static str {
+    pub fn hint(self) -> Cow<'static, str> {
         match self {
-            Self::Ask => "Zapytaj o kod…",
-            Self::Plan => "Opisz, co chcesz zrobić, a agent rozpisze kroki…",
-            Self::Propose => "Opisz zmianę; zobaczysz diff przed zapisem…",
-            Self::Execute => "Opisz zadanie; agent zmieni pliki i uruchomi build i testy…",
+            Self::Ask => t!("agent.hint.ask"),
+            Self::Plan => t!("agent.hint.plan"),
+            Self::Propose => t!("agent.hint.propose"),
+            Self::Execute => t!("agent.hint.execute"),
         }
     }
 
-    pub fn footer(self) -> &'static str {
+    pub fn footer(self) -> Cow<'static, str> {
         match self {
-            Self::Ask | Self::Plan => "tylko do odczytu",
-            Self::Propose => "pliki zmienią się po akceptacji",
-            Self::Execute => "zmienia pliki i uruchamia build; zmiany można cofnąć",
+            Self::Ask | Self::Plan => t!("agent.footer.read"),
+            Self::Propose => t!("agent.footer.propose"),
+            Self::Execute => t!("agent.footer.execute"),
         }
     }
 }
 
 pub fn execute_prompt(request: &str) -> String {
     format!(
-        "{request}\n\nWprowadź zmiany bezpośrednio w plikach projektu. Możesz uruchamiać polecenia budowania i testów \
-(np. cargo build, cargo test, cargo clippy, make, npm test), żeby sprawdzić swoją pracę; inne polecenia są zablokowane. \
-Nie twórz commitów, nie wypychaj zmian i nie ruszaj katalogu .neruvik. Na końcu w kilku zdaniach po polsku napisz, \
-co zmieniłeś i jak to sprawdziłeś."
+        "{request}\n\nMake the changes directly in the project files. You may run build and test commands \
+(e.g. cargo build, cargo test, cargo clippy, make, npm test) to check your work; other commands are blocked. \
+Do not create commits, do not push, and do not touch the .neruvik directory. At the end, write a few sentences \
+in {language} about what you changed and how you checked it.",
+        language = crate::i18n::answer_language()
     )
 }
 
@@ -595,23 +607,23 @@ pub fn conversation(turns: &[AgentTurn], session: u32, engine: &str) -> String {
                 )
                 && turn
                     .result
-                    .as_deref()
-                    .is_some_and(|status| status.ends_with(": 0"))
+                    .as_ref()
+                    .is_some_and(crate::workspace::JobResult::success)
         })
         .collect();
     let past = &past[past.len().saturating_sub(HISTORY_TURNS)..];
     if past.is_empty() {
         return String::new();
     }
-    let mut text = String::from("Wcześniejsza rozmowa w tej sesji:\n");
+    let mut text = String::from("Earlier conversation in this session:\n");
     for turn in past {
         text.push_str(&format!(
-            "\nUżytkownik: {}\nAgent: {}\n",
+            "\nUser: {}\nAgent: {}\n",
             turn.prompt.trim(),
             tail(turn.answer.trim(), HISTORY_ANSWER)
         ));
     }
-    text.push_str("\nNowa wiadomość:\n");
+    text.push_str("\nNew message:\n");
     text
 }
 
@@ -620,11 +632,11 @@ pub fn context(chips: &[Chip], output: &str) -> String {
     for chip in chips {
         match chip {
             Chip::File(path) => text.push_str(&format!(
-                "\n\nPlik w kontekście: {} (przeczytaj go, jeśli trzeba).",
+                "\n\nFile in context: {} (read it if needed).",
                 path.display()
             )),
             Chip::Output if !output.trim().is_empty() => text.push_str(&format!(
-                "\n\nOstatni wynik uruchomienia:\n```\n{}\n```",
+                "\n\nLast run output:\n```\n{}\n```",
                 tail(output, OUTPUT_TAIL)
             )),
             Chip::Output => {}
@@ -704,24 +716,26 @@ pub struct Views {
 
 fn meaning_prompt(query: &str) -> String {
     format!(
-        "Znajdź w tym projekcie miejsca w kodzie związane z: „{query}”. Szukaj po znaczeniu, nie tylko po słowach. \
-Odpowiedz wyłącznie tablicą JSON, najwyżej 15 elementów, najtrafniejsze pierwsze: \
-[{{\"path\": \"ścieżka względna\", \"line\": numer wiersza od 1, \"reason\": \"krótko po polsku, dlaczego to miejsce pasuje\"}}]. \
-Pomiń katalog .neruvik (to dane edytora). Jeśli nic nie pasuje, zwróć []."
+        "Find places in this project's code related to: \"{query}\". Search by meaning, not only by words. \
+Answer only with a JSON array of at most 15 elements, best matches first: \
+[{{\"path\": \"relative path\", \"line\": line number from 1, \"reason\": \"a short note in {language} on why this place matches\"}}]. \
+Skip the .neruvik directory (it holds editor data). If nothing matches, return [].",
+        language = crate::i18n::answer_language()
     )
 }
 
 fn fix_prompt(config: &RunConfig, output: &str, task: Option<&str>) -> String {
     let command = format!("{} {}", config.program.trim(), config.args.trim());
     let goal = task.map_or_else(String::new, |task| {
-        format!("\nPracujesz nad zadaniem: {task}\n")
+        format!("\nYou are working on the task: {task}\n")
     });
     format!(
-        "Konfiguracja uruchomienia „{}” (`{}`) kończy się błędem. Popraw kod projektu tak, aby przechodziła.{goal}\n\
-Zmieniaj testy lub konfigurację tylko wtedy, gdy są ewidentnie błędne. Nie uruchamiaj poleceń: Neruvik uruchomi konfigurację ponownie po Twoich zmianach. \
-Na końcu w 1–3 zdaniach napisz, co poprawiłeś.\n\nKoniec ostatniego wyniku:\n```\n{}\n```",
+        "The run configuration \"{}\" (`{}`) fails. Fix the project code so that it passes.{goal}\n\
+Change tests or configuration only when they are clearly wrong. Do not run commands: Neruvik will run the configuration again after your changes. \
+At the end, write in 1-3 sentences in {} what you fixed.\n\nEnd of the last output:\n```\n{}\n```",
         config.name,
         command.trim(),
+        crate::i18n::answer_language(),
         tail(output, LOG_TAIL)
     )
 }
@@ -739,7 +753,7 @@ impl App {
             return false;
         };
         if self.agent_job.is_some() {
-            self.status = "Agent jest zajęty. Poczekaj na koniec bieżącego zadania.".into();
+            self.status = t!("agent.busy").into_owned();
             return false;
         }
         let engine = match choose(&workspace.settings.agent) {
@@ -750,9 +764,7 @@ impl App {
             }
         };
         if engine == Engine::Codex && !self.outgoing_images.is_empty() {
-            self.status =
-                "Codex w Neruviku nie przyjmuje jeszcze obrazów: usuń je albo wybierz Claude Code."
-                    .into();
+            self.status = t!("agent.codex_no_images").into_owned();
             return false;
         }
         if let Some(message) =
@@ -830,8 +842,8 @@ impl App {
         };
         let success = turn
             .result
-            .as_deref()
-            .is_some_and(|status| status.ends_with(": 0"));
+            .as_ref()
+            .is_some_and(crate::workspace::JobResult::success);
         let purpose = turn.purpose.clone();
         let answer = turn.answer.clone();
         match purpose {
@@ -849,7 +861,7 @@ impl App {
                     Some(Ok(proposal)) => self.show_proposal(proposal),
                     Some(Err(error)) => {
                         if let Some(turn) = self.agent_turns.last_mut() {
-                            turn.result = Some(error);
+                            turn.result = Some(crate::workspace::JobResult::Failed(error));
                         }
                     }
                     None => {}
@@ -865,7 +877,7 @@ impl App {
             },
             Purpose::Plan(spec) if success => match extract_json::<Vec<String>>(&answer) {
                 Ok(tasks) if !tasks.is_empty() => self.add_spec_tasks(&spec, &tasks),
-                Ok(_) => self.status = "Agent nie zaproponował zadań.".into(),
+                Ok(_) => self.status = t!("agent.no_tasks").into_owned(),
                 Err(error) => self.status = error,
             },
             Purpose::Task(task) if success => {
@@ -894,7 +906,7 @@ impl App {
                         | Purpose::Propose(_)
                         | Purpose::Annotate
                 ) {
-                    self.status = "Agent zakończył się błędem. Szczegóły w panelu Agenta.".into();
+                    self.status = t!("agent.failed").into_owned();
                 }
             }
         }
@@ -906,14 +918,11 @@ impl App {
             return false;
         };
         if let Some(tab) = self.tabs.iter().find(|tab| tab.dirty()) {
-            self.status = format!(
-                "Zapisz {} przed trybem Wykonaj, żeby agent pracował na aktualnych plikach.",
-                tab.relative.display()
-            );
+            self.status = t!("agent.save_first", file = tab.relative.display()).into_owned();
             return false;
         }
         if self.work_job.is_some() {
-            self.status = "Poczekaj na zakończenie poprzedniej operacji Git.".into();
+            self.status = t!("agent.git_busy").into_owned();
             return false;
         }
         if self
@@ -921,15 +930,13 @@ impl App {
             .as_ref()
             .is_some_and(|work| !work.changes.is_empty())
         {
-            self.status = "Najpierw zachowaj albo cofnij poprzednie zmiany agenta.".into();
+            self.status = t!("agent.keep_or_undo_first").into_owned();
             return false;
         }
         let before = match git::snapshot(&root) {
             Ok(tree) => tree,
             Err(error) => {
-                self.status = format!(
-                    "Tryb Wykonaj wymaga repozytorium Git, żeby pokazać i cofnąć zmiany: {error}"
-                );
+                self.status = t!("agent.needs_git", error = error).into_owned();
                 return false;
             }
         };
@@ -1013,13 +1020,7 @@ impl App {
             if tab.dirty() || !changes.iter().any(|change| change.path == tab.relative) {
                 continue;
             }
-            if let Ok((text, crlf)) = read_text(&root.join(&tab.relative)) {
-                tab.text.clone_from(&text);
-                tab.saved = text;
-                tab.crlf = crlf;
-                tab.changes += 1;
-                tab.highlight = None;
-            }
+            let _ = tab.reload(&root.join(&tab.relative));
         }
     }
 
@@ -1030,7 +1031,7 @@ impl App {
         job: impl FnOnce() -> WorkJob + Send + 'static,
     ) -> bool {
         if self.work_job.is_some() {
-            self.status = "Poczekaj na zakończenie poprzedniej operacji Git.".into();
+            self.status = t!("agent.git_busy").into_owned();
             return false;
         }
         let (sender, receiver) = std::sync::mpsc::channel();
@@ -1071,13 +1072,12 @@ impl App {
             WorkJob::Diff(Err(error)) => self.status = error,
             WorkJob::Undo { work, result } => match (result, root) {
                 (Ok(()), Some(root)) => {
-                    self.status =
-                        format!("Cofnięto zmiany agenta ({} plików).", work.changes.len());
+                    self.status = crate::i18n::plural("agent.undone", work.changes.len());
                     self.reload_clean_tabs(&root, &work.changes);
                     self.git.wanted = true;
                 }
                 (Err(error), _) => {
-                    self.status = format!("Cofanie: {error}");
+                    self.status = t!("agent.undo_failed", error = error).into_owned();
                     self.work = Some(work);
                 }
                 (Ok(()), None) => {}
@@ -1112,7 +1112,7 @@ impl App {
 
     pub(super) fn undo_work(&mut self, ctx: &Context) {
         if self.work_job.is_some() {
-            self.status = "Poczekaj na zakończenie poprzedniej operacji Git.".into();
+            self.status = t!("agent.git_busy").into_owned();
             return;
         }
         let (Some(work), Some(root)) = (
@@ -1126,10 +1126,8 @@ impl App {
             .iter()
             .find(|tab| tab.dirty() && work.changes.iter().any(|c| c.path == tab.relative))
         {
-            self.status = format!(
-                "{} ma niezapisane zmiany. Zapisz albo odrzuć je przed cofnięciem.",
-                tab.relative.display()
-            );
+            self.status =
+                t!("agent.unsaved_before_undo", file = tab.relative.display()).into_owned();
             self.work = Some(work);
             return;
         }
@@ -1167,7 +1165,7 @@ impl App {
 
     fn launch_for_fix(&mut self, config: &RunConfig, ctx: &Context) {
         if self.execution.active.is_some() {
-            self.status = "Zatrzymaj bieżące uruchomienie przed naprawą.".into();
+            self.status = t!("agent.stop_run_first").into_owned();
             self.fix = None;
             return;
         }
@@ -1214,10 +1212,13 @@ impl App {
         };
         fix.attempt += 1;
         fix.running = false;
-        let label = format!(
-            "Napraw „{}” · próba {}/{ATTEMPTS}",
-            fix.config.name, fix.attempt
-        );
+        let label = t!(
+            "agent.fix.label",
+            name = fix.config.name,
+            attempt = fix.attempt,
+            max = ATTEMPTS
+        )
+        .into_owned();
         let task = fix.task.as_ref().map(|task| task.text.clone());
         let request = fix_prompt(
             &fix.config,
@@ -1229,8 +1230,8 @@ impl App {
         }
     }
 
-    pub(super) fn run_finished(&mut self, result: &str, ctx: &Context) {
-        let success = result.ends_with(": 0");
+    pub(super) fn run_finished(&mut self, result: &crate::workspace::JobResult, ctx: &Context) {
+        let success = result.success();
         let Some(fix) = self.fix.as_ref().filter(|fix| fix.running) else {
             let current = self
                 .workspace
@@ -1245,9 +1246,9 @@ impl App {
         if success {
             let task = self.fix.take().and_then(|fix| fix.task);
             self.status = if attempts == 0 {
-                format!("„{name}” przechodzi.")
+                t!("agent.fix.passes", name = name).into_owned()
             } else {
-                format!("„{name}” przechodzi po poprawkach agenta ({attempts}).")
+                t!("agent.fix.passes_after", name = name, attempts = attempts).into_owned()
             };
             if let Some(task) = task {
                 self.mark_spec_task(&task, true);
@@ -1255,9 +1256,7 @@ impl App {
         } else if attempts >= ATTEMPTS {
             self.fix = None;
             self.views.failed_run = Some(name.clone());
-            self.status = format!(
-                "Agent nie naprawił „{name}” w {ATTEMPTS} próbach. Zobacz Wynik i panel Agenta."
-            );
+            self.status = t!("agent.fix.gave_up", name = name, max = ATTEMPTS).into_owned();
         } else {
             self.request_fix(ctx);
         }
@@ -1269,7 +1268,7 @@ impl App {
             .as_ref()
             .and_then(|workspace| workspace.runs.get(self.task).cloned())
         else {
-            self.status = "Brak konfiguracji uruchomienia do naprawy.".into();
+            self.status = t!("agent.fix.no_config").into_owned();
             return;
         };
         self.start_fix_loop(&config, None, run_first, ctx);
@@ -1282,24 +1281,22 @@ impl App {
             ui.horizontal(|ui| {
                 ui.spinner();
                 let text = if fix.running {
-                    format!("Neruvik uruchamia „{}”", fix.config.name)
+                    t!("agent.fix.running", name = fix.config.name).into_owned()
                 } else {
-                    format!("Agent poprawia kod · próba {}/{ATTEMPTS}", fix.attempt)
+                    t!("agent.fix.fixing", attempt = fix.attempt, max = ATTEMPTS).into_owned()
                 };
                 ui.label(RichText::new(text).color(pal().accent));
-                stop = ui.button("Przerwij naprawę").clicked();
+                stop = ui.button(t!("agent.fix.stop")).clicked();
             });
         } else if let Some(name) = &self.views.failed_run {
             ui.horizontal(|ui| {
-                ui.label(
-                    RichText::new(format!("„{name}” zakończyło się błędem.")).color(pal().amber),
-                );
+                ui.label(RichText::new(t!("agent.fix.run_failed", name = name)).color(pal().amber));
                 start = ui
                     .add_enabled(
                         self.agent_job.is_none(),
-                        egui::Button::new("Napraw z agentem"),
+                        egui::Button::new(t!("agent.fix.button")),
                     )
-                    .on_hover_text("Agent poprawia kod, a Neruvik uruchamia ponownie, do 3 prób")
+                    .on_hover_text(t!("agent.fix.button.tooltip"))
                     .clicked();
             });
         }
@@ -1311,7 +1308,9 @@ impl App {
                 .last_mut()
                 .filter(|turn| turn.result.is_none())
             {
-                turn.result = Some("Przerwano.".into());
+                turn.result = Some(crate::workspace::JobResult::Failed(
+                    t!("job.stopped_sentence").into_owned(),
+                ));
             }
             self.execution.stop();
         }
@@ -1337,7 +1336,7 @@ impl App {
             }
         }
         if lines.is_empty() {
-            self.status = "Brak błędów do naprawienia.".into();
+            self.status = t!("agent.fix.no_errors").into_owned();
             return;
         }
         lines.truncate(30);
@@ -1350,27 +1349,41 @@ impl App {
         };
         let tab = &self.tabs[index];
         let id = ui::editor::editor_id(Some(workspace.root()), &tab.relative);
-        let range = crate::text_edit::TextEditState::load(ctx, id)
-            .and_then(|state| state.cursor.char_range())
-            .filter(|range| range.primary.index != range.secondary.index)
-            .map(|range| range.sorted());
-        let (code, first, label) = match range {
-            Some([start, end]) => {
-                let code =
-                    &tab.text[byte_at(&tab.text, start.index)..byte_at(&tab.text, end.index)];
-                let first = language::position(&tab.text, start.index).line + 1;
-                (code, first, "zaznaczenie")
+        let range = ui::editor::editor_selection(ctx, id, &tab.view)
+            .filter(|(anchor, head)| anchor != head)
+            .map(|(anchor, head)| (anchor.min(head), anchor.max(head)));
+        let (code, first, selected) = match range {
+            Some((start, end)) => {
+                let code = &tab.text[byte_at(&tab.text, start)..byte_at(&tab.text, end)];
+                let first = language::position(&tab.text, start).line + 1;
+                (code, first, true)
             }
-            None => (tab.text.as_str(), 1, "plik"),
+            None => (tab.text.as_str(), 1, false),
         };
         let code: String = code.chars().take(CODE_LIMIT).collect();
         let last = first + code.bytes().filter(|byte| *byte == b'\n').count();
         let path = tab.relative.display().to_string();
         let request = format!(
-            "Wyjaśnij po polsku, co robi ten kod i jak pasuje do reszty projektu. Zwięźle: najpierw jedno zdanie podsumowania, \
-potem najważniejsze szczegóły i ewentualne pułapki. Możesz zajrzeć do innych plików projektu.\n\n{path} (wiersze {first}–{last}):\n```\n{code}\n```"
+            "Explain in {language} what this code does and how it fits into the rest of the project. Be concise: first a one-sentence summary, \
+then the most important details and any pitfalls. You may look at other project files.\n\n{path} (lines {first}-{last}):\n```\n{code}\n```",
+            language = crate::i18n::answer_language()
         );
-        let label = format!("Wyjaśnij {label}: {} {first}–{last}", name(&tab.relative));
+        let label = if selected {
+            t!(
+                "agent.explain.selection",
+                name = name(&tab.relative),
+                first = first,
+                last = last
+            )
+        } else {
+            t!(
+                "agent.explain.file",
+                name = name(&tab.relative),
+                first = first,
+                last = last
+            )
+        }
+        .into_owned();
         if self.start_agent(label, request, Access::Read, Purpose::Explain, ctx) {
             self.views.explain_open = true;
         }
@@ -1380,7 +1393,7 @@ potem najważniejsze szczegóły i ewentualne pułapki. Możesz zajrzeć do inny
         self.views.meaning = Some((query.clone(), Vec::new()));
         self.views.meaning_error = None;
         self.start_agent(
-            format!("Szukaj po znaczeniu: {query}"),
+            t!("agent.meaning.label", query = query).into_owned(),
             meaning_prompt(&query),
             Access::Read,
             Purpose::Meaning(query),
@@ -1429,7 +1442,7 @@ potem najważniejsze szczegóły i ewentualne pułapki. Możesz zajrzeć do inny
         let mut open = true;
         let mut target = None;
         let busy = self.agent_running(&Purpose::Meaning(query.clone()));
-        egui::Window::new(format!("Po znaczeniu: {query}"))
+        egui::Window::new(t!("agent.meaning.window", query = query))
             .id(egui::Id::new("meaning-search"))
             .open(&mut open)
             .default_size([560.0, 420.0])
@@ -1438,12 +1451,12 @@ potem najważniejsze szczegóły i ewentualne pułapki. Możesz zajrzeć do inny
                 if busy {
                     ui.horizontal(|ui| {
                         ui.spinner();
-                        ui.label(RichText::new("Agent szuka w projekcie…").color(pal().muted));
+                        ui.label(RichText::new(t!("agent.meaning.searching")).color(pal().muted));
                     });
                 } else if let Some(error) = &self.views.meaning_error {
                     ui.label(RichText::new(error).color(pal().error));
                 } else if places.is_empty() {
-                    ui.label(RichText::new("Nic nie pasuje.").color(pal().muted));
+                    ui.label(RichText::new(t!("agent.meaning.none")).color(pal().muted));
                 }
                 egui::ScrollArea::vertical().show(ui, |ui| {
                     for place in places {
@@ -1493,7 +1506,7 @@ potem najważniejsze szczegóły i ewentualne pułapki. Możesz zajrzeć do inny
             return;
         };
         let mut open = true;
-        egui::Window::new("Wyjaśnienie")
+        egui::Window::new(t!("agent.explain.window"))
             .id(egui::Id::new("explain"))
             .open(&mut open)
             .default_size([480.0, 360.0])
@@ -1505,15 +1518,15 @@ potem najważniejsze szczegóły i ewentualne pułapki. Możesz zajrzeć do inny
                     if !turn.answer.trim().is_empty() {
                         ui.add(egui::Label::new(turn.answer.trim()).selectable(true).wrap());
                     }
-                    match turn.result.as_deref() {
+                    match turn.result.as_ref() {
                         None => {
                             ui.horizontal(|ui| {
                                 ui.spinner();
                                 ui.label(RichText::new(turn.engine).color(pal().muted));
                             });
                         }
-                        Some(status) if !status.ends_with(": 0") => {
-                            ui.label(RichText::new(status).color(pal().amber));
+                        Some(status) if !status.success() => {
+                            ui.label(RichText::new(status.to_string()).color(pal().amber));
                         }
                         Some(_) => {}
                     }
@@ -1536,13 +1549,13 @@ fn work_summary(ui: &mut Ui, work: &Work) -> Option<WorkAction> {
         ui.label(RichText::new(error).color(pal().error));
     }
     if work.changes.is_empty() {
-        ui.label(RichText::new("Agent nie zmienił plików.").color(pal().muted));
+        ui.label(RichText::new(t!("agent.work.no_changes")).color(pal().muted));
         return ui
             .add(crate::theme::compact("OK"))
             .clicked()
             .then_some(WorkAction::Keep);
     }
-    ui.label(RichText::new(format!("Zmiany agenta · {} plików", work.changes.len())).strong());
+    ui.label(RichText::new(crate::i18n::plural("agent.work.title", work.changes.len())).strong());
     for change in work.changes.iter().take(12) {
         ui.horizontal(|ui| {
             ui.label(
@@ -1554,13 +1567,14 @@ fn work_summary(ui: &mut Ui, work: &Work) -> Option<WorkAction> {
         });
     }
     if work.changes.len() > 12 {
-        ui.label(RichText::new(format!("i {} więcej", work.changes.len() - 12)).color(pal().muted));
+        ui.label(
+            RichText::new(t!("agent.work.more", n = work.changes.len() - 12)).color(pal().muted),
+        );
     }
     if !work.findings.is_empty() {
         ui.add_space(4.0);
         egui::CollapsingHeader::new(
-            RichText::new(format!("Strażnik: {} do sprawdzenia", work.findings.len()))
-                .color(pal().amber),
+            RichText::new(t!("agent.work.guard", n = work.findings.len())).color(pal().amber),
         )
         .id_salt("work-guard")
         .default_open(true)
@@ -1570,25 +1584,25 @@ fn work_summary(ui: &mut Ui, work: &Work) -> Option<WorkAction> {
     ui.horizontal_wrapped(|ui| {
         if !work.hunks.is_empty()
             && ui
-                .button(format!("Przejrzyj fragmenty ({})", work.hunks.len()))
-                .on_hover_text("Każdy fragment z opisem agenta; zostaw albo cofnij pojedynczo")
+                .button(t!("agent.work.review_hunks", n = work.hunks.len()))
+                .on_hover_text(t!("agent.work.review_hunks.tooltip"))
                 .clicked()
         {
             action = Some(WorkAction::Review);
         }
-        if ui.button("Pokaż diff").clicked() {
+        if ui.button(t!("agent.work.show_diff")).clicked() {
             action = Some(WorkAction::Diff);
         }
         if ui
-            .button(RichText::new("Zachowaj").color(pal().green))
-            .on_hover_text("Zmiany zostają w plikach; commit zrobisz w panelu Git")
+            .button(RichText::new(t!("agent.work.keep")).color(pal().green))
+            .on_hover_text(t!("agent.work.keep.tooltip"))
             .clicked()
         {
             action = Some(WorkAction::Keep);
         }
         if ui
-            .button(RichText::new("Cofnij wszystko").color(pal().error))
-            .on_hover_text("Przywraca pliki sprzed pracy agenta")
+            .button(RichText::new(t!("agent.work.undo_all")).color(pal().error))
+            .on_hover_text(t!("agent.work.undo_all.tooltip"))
             .clicked()
         {
             action = Some(WorkAction::Undo);
@@ -1647,14 +1661,11 @@ mod tests {
             asks: Vec::new(),
             answered: false,
             answer: answer.into(),
-            result: Some(
-                if ok {
-                    "Zakończono: 0"
-                } else {
-                    "Zakończono: 1"
-                }
-                .into(),
-            ),
+            result: Some(if ok {
+                crate::workspace::JobResult::Exited(std::process::ExitStatus::default())
+            } else {
+                crate::workspace::JobResult::Failed("Zakończono: 1".into())
+            }),
         }
     }
 
@@ -1667,10 +1678,10 @@ mod tests {
             turn(1, "second", "a2", true),
         ];
         let text = conversation(&turns, 1, "Codex");
-        assert!(text.contains("Użytkownik: first\nAgent: a1"), "{text}");
-        assert!(text.contains("Użytkownik: second"), "{text}");
+        assert!(text.contains("User: first\nAgent: a1"), "{text}");
+        assert!(text.contains("User: second"), "{text}");
         assert!(!text.contains("old") && !text.contains("failed"), "{text}");
-        assert!(text.ends_with("Nowa wiadomość:\n"));
+        assert!(text.ends_with("New message:\n"));
         assert_eq!(conversation(&turns, 2, "Codex"), "");
     }
 
@@ -1703,7 +1714,7 @@ mod tests {
         feed(&mut answer, root, b);
         assert_eq!(answer.answer, "Czytam.");
         finish_feed(&mut answer, root);
-        assert_eq!(answer.steps, ["Czyta src/a.rs", "Uruchamia: cargo test"]);
+        assert_eq!(answer.steps, ["Reading src/a.rs", "Running: cargo test"]);
         assert_eq!(answer.answer, "Gotowe.");
         assert_eq!(answer.thread.as_deref(), Some("abc"));
     }
@@ -1732,9 +1743,9 @@ mod tests {
         assert_eq!(
             answer.steps,
             [
-                "Uruchamia: cargo build",
-                "  kod wyjścia 101",
-                "Zmienia src/b.rs"
+                "Running: cargo build",
+                "  exit code 101",
+                "Changing src/b.rs"
             ]
         );
         assert_eq!(answer.answer, "Poprawione.\nNot logged in");
@@ -1901,7 +1912,7 @@ mod tests {
         }
         println!("status: {}", app.status);
         assert!(
-            app.status.contains("przechodzi po poprawkach"),
+            app.status.contains("passes after the agent"),
             "{}",
             app.status
         );

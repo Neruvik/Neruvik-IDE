@@ -15,6 +15,9 @@ pub(crate) struct Source<'a> {
     pub(crate) theme: &'a Theme,
     pub(crate) font: &'a FontId,
     pub(crate) row_height: f32,
+    /// Display offsets where the layout leaves a gap of this width before the character,
+    /// for the marker of a folded block that keeps its closing bracket on the line.
+    pub(crate) gaps: &'a [(usize, f32)],
 }
 
 /// The syntect state at a line boundary.
@@ -46,6 +49,7 @@ pub(crate) struct Highlight {
     end: Option<Snapshot>,
     font: FontId,
     row_height: f32,
+    gaps: Vec<(usize, f32)>,
     galley: Option<(Arc<Galley>, f32)>,
 }
 
@@ -69,6 +73,7 @@ impl Highlight {
         if self.job.text != text
             || self.font != *source.font
             || self.row_height.to_bits() != source.row_height.to_bits()
+            || self.gaps != source.gaps
         {
             self.update(text, source);
         }
@@ -132,19 +137,35 @@ impl Highlight {
         };
         self.font = source.font.clone();
         self.row_height = source.row_height;
+        self.gaps = source.gaps.to_vec();
         self.rows.clear();
+        // The gaps are ordered by offset, like the pieces: walk both together.
+        let mut gaps = source.gaps.iter().peekable();
+        let mut offset = 0;
         for line in &self.lines {
             for (range, color) in &line.parts {
-                self.job.append(
-                    &line.text[range.clone()],
-                    0.0,
-                    TextFormat {
-                        font_id: source.font.clone(),
-                        line_height: Some(source.row_height),
-                        color: *color,
-                        ..Default::default()
-                    },
-                );
+                let piece = &line.text[range.clone()];
+                let format = TextFormat {
+                    font_id: source.font.clone(),
+                    line_height: Some(source.row_height),
+                    color: *color,
+                    ..Default::default()
+                };
+                let length = piece.chars().count();
+                let (mut from, mut space) = (0, 0.0);
+                while let Some(&(at, width)) = gaps.next_if(|(at, _)| *at < offset + length) {
+                    let Some(at) = at.checked_sub(offset) else {
+                        continue;
+                    };
+                    let split = piece
+                        .char_indices()
+                        .nth(at)
+                        .map_or(piece.len(), |(byte, _)| byte);
+                    self.job.append(&piece[from..split], space, format.clone());
+                    (from, space) = (split, width);
+                }
+                self.job.append(&piece[from..], space, format);
+                offset += length;
             }
             self.rows.push(line.runs.clone());
         }
@@ -227,6 +248,7 @@ mod tests {
             theme: &themes.themes["base16-ocean.dark"],
             font: &font,
             row_height: 18.0,
+            gaps: &[],
         };
         let mut text = sample();
         assert!(text.lines().count() >= 200);
@@ -261,5 +283,43 @@ mod tests {
             assert_eq!(incremental.job.sections, full.job.sections);
             assert_eq!(incremental.rows, full.rows);
         }
+    }
+
+    fn plain_source<'a>(
+        syntaxes: &'a SyntaxSet,
+        themes: &'a ThemeSet,
+        font: &'a FontId,
+        gaps: &'a [(usize, f32)],
+    ) -> Source<'a> {
+        Source {
+            syntax: syntaxes.find_syntax_plain_text(),
+            syntax_set: syntaxes,
+            theme: &themes.themes["base16-ocean.dark"],
+            font,
+            row_height: 18.0,
+            gaps,
+        }
+    }
+
+    /// Review of #48: every gap inside a piece of colored text opens, not only the first.
+    #[test]
+    fn every_gap_in_a_piece_opens() {
+        let (syntaxes, themes) = (
+            SyntaxSet::load_defaults_newlines(),
+            ThemeSet::load_defaults(),
+        );
+        let font = FontId::monospace(14.0);
+        let gaps = [(2, 30.0), (4, 20.0)];
+        let mut highlight = Highlight::default();
+        highlight.update_if_changed("abcdef\n", &plain_source(&syntaxes, &themes, &font, &gaps));
+        let opened: Vec<(usize, f32)> = highlight
+            .job
+            .sections
+            .iter()
+            .filter(|section| section.leading_space > 0.0)
+            .map(|section| (section.byte_range.start, section.leading_space))
+            .collect();
+        assert_eq!(opened, gaps);
+        assert_eq!(highlight.job.text, "abcdef\n");
     }
 }

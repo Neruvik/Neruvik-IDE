@@ -7,6 +7,8 @@ use super::{
 };
 use crate::elasticsearch::{self, Auth};
 
+use std::borrow::Cow;
+
 type RequestResult = Result<(u16, String, u128), String>;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Default)]
@@ -107,40 +109,40 @@ impl Panel {
     }
 
     fn connection_form(&mut self, ui: &mut Ui) -> bool {
-        section_title(ui, "Konfiguracja");
-        ui.label(RichText::new("Adres klastra").color(pal().muted));
+        section_title(ui, &t!("es.connection.title"));
+        ui.label(RichText::new(t!("es.connection.address")).color(pal().muted));
         ui.add(field(&mut self.draft.url, "http://localhost:9200", 350.0));
-        ui.label(RichText::new("Uwierzytelnienie").color(pal().muted));
+        ui.label(RichText::new(t!("es.connection.auth")).color(pal().muted));
         egui::ComboBox::from_id_salt("elastic-window-auth")
-            .selected_text(match self.draft.auth {
-                Auth::None => "Bez uwierzytelnienia",
-                Auth::Basic => "Login i hasło",
-                Auth::ApiKey => "Klucz API",
-            })
+            .selected_text(auth_label(self.draft.auth))
             .show_ui(ui, |ui| {
-                ui.selectable_value(&mut self.draft.auth, Auth::None, "Bez uwierzytelnienia");
-                ui.selectable_value(&mut self.draft.auth, Auth::Basic, "Login i hasło");
-                ui.selectable_value(&mut self.draft.auth, Auth::ApiKey, "Klucz API");
+                for auth in [Auth::None, Auth::Basic, Auth::ApiKey] {
+                    ui.selectable_value(&mut self.draft.auth, auth, auth_label(auth));
+                }
             });
         if self.draft.auth == Auth::Basic {
-            ui.add(field(&mut self.draft.username, "Login", 280.0));
+            ui.add(field(
+                &mut self.draft.username,
+                &t!("es.connection.username"),
+                280.0,
+            ));
         }
         if self.draft.auth != Auth::None {
-            ui.add(field(&mut self.secret, "Hasło lub klucz API", 280.0).password(true));
+            ui.add(field(&mut self.secret, &t!("es.connection.secret"), 280.0).password(true));
         }
-        primary(ui, "Zapisz połączenie").clicked()
+        primary(ui, &t!("es.connection.save")).clicked()
     }
 
     fn header(&self, ui: &mut Ui, environments: &[String]) -> Option<String> {
         let mut selected = self.environment.clone();
         ui.horizontal_wrapped(|ui| {
             let title = match self.page {
-                Page::Overview => self.dashboard.name(),
-                Page::Indices => "Indeksy",
-                Page::Documents => "Dokumenty",
-                Page::Rest => "Konsola REST",
-                Page::Diagnostics => "Diagnostyka klastra",
-                Page::Settings => "Połączenie z klastrem",
+                Page::Overview => Cow::Borrowed(self.dashboard.name()),
+                Page::Indices => t!("es.page.indices"),
+                Page::Documents => t!("es.page.documents"),
+                Page::Rest => t!("es.page.rest"),
+                Page::Diagnostics => t!("es.page.diagnostics"),
+                Page::Settings => t!("es.page.settings"),
             };
             ui.label(RichText::new(title).strong().size(27.0));
             if let Some(version) = &self.dashboard.version {
@@ -157,7 +159,7 @@ impl Panel {
                             }
                         });
                 });
-                ui.label(RichText::new("Środowisko").color(pal().muted));
+                ui.label(RichText::new(t!("es.environment")).color(pal().muted));
             });
         });
         (selected != self.environment).then_some(selected)
@@ -218,7 +220,7 @@ impl App {
             .get(&window.environment)
             .cloned()
         else {
-            let status = "Skonfiguruj połączenie w zakładce Połączenie.".into();
+            let status = t!("es.configure_connection").into_owned();
             if mode == "rest" {
                 window.rest.status = status;
             } else {
@@ -244,7 +246,7 @@ impl App {
         window.mode = mode.to_owned();
         window.job = Some(rx);
         if mode != "rest" {
-            window.status = "Łączenie…".into();
+            window.status = t!("es.connecting").into_owned();
         }
     }
 
@@ -253,9 +255,7 @@ impl App {
         w.dashboard.poll();
         let Some(result) = w.job.as_ref().and_then(|job| match job.try_recv() {
             Ok(result) => Some(result),
-            Err(TryRecvError::Disconnected) => {
-                Some(Err("Zadanie zakończyło się bez wyniku".into()))
-            }
+            Err(TryRecvError::Disconnected) => Some(Err(t!("es.job_lost").into_owned())),
             Err(TryRecvError::Empty) => None,
         }) else {
             return;
@@ -294,7 +294,9 @@ impl App {
                                 _ => w.data = value,
                             }
                         }
-                        Err(error) => w.status = format!("Nieprawidłowa odpowiedź JSON: {error}"),
+                        Err(error) => {
+                            w.status = t!("es_dashboard.invalid_json", error = error).into_owned();
+                        }
                     }
                 }
             }
@@ -339,9 +341,11 @@ impl App {
                             if panel.status.starts_with("HTTP 4")
                                 || panel.status.starts_with("HTTP 5")
                             {
-                                egui::CollapsingHeader::new("Szczegóły błędu").show(ui, |ui| {
-                                    ui.add(egui::Label::new(&panel.response).selectable(true));
-                                });
+                                egui::CollapsingHeader::new(t!("es.error_details"))
+                                    .id_salt("es_error_details")
+                                    .show(ui, |ui| {
+                                        ui.add(egui::Label::new(&panel.response).selectable(true));
+                                    });
                             }
                         }
                         match panel.page {
@@ -365,17 +369,17 @@ impl App {
                 ui.horizontal_wrapped(|ui| {
                     let mut picked = None;
                     for (page, label) in [
-                        (Page::Overview, "Przegląd"),
-                        (Page::Indices, "Indeksy"),
-                        (Page::Documents, "Dokumenty"),
-                        (Page::Rest, "REST"),
-                        (Page::Diagnostics, "Diagnostyka"),
-                        (Page::Settings, "Połączenie"),
+                        (Page::Overview, t!("es.nav.overview")),
+                        (Page::Indices, t!("es.page.indices")),
+                        (Page::Documents, t!("es.page.documents")),
+                        (Page::Rest, Cow::Borrowed("REST")),
+                        (Page::Diagnostics, t!("es.nav.diagnostics")),
+                        (Page::Settings, t!("es.nav.connection")),
                     ] {
                         let active = panel.page == page;
                         if ui
                             .add_enabled_ui(panel.job.is_none(), |ui| {
-                                chrome::tab(ui, None, None, label, active, None)
+                                chrome::tab(ui, None, None, &label, active, None)
                             })
                             .inner
                             .clicked()
@@ -415,9 +419,12 @@ impl App {
             let result = (|| -> Result<(), String> {
                 elasticsearch::endpoint(&w.draft.url, "/")?;
                 if w.draft.auth == Auth::Basic && w.draft.username.trim().is_empty() {
-                    return Err("Podaj login".into());
+                    return Err(t!("es.error.username").into_owned());
                 }
-                let workspace = self.workspace.as_mut().ok_or("Otwórz projekt")?;
+                let workspace = self
+                    .workspace
+                    .as_mut()
+                    .ok_or_else(|| t!("es.error.open_project").into_owned())?;
                 if w.draft.auth != Auth::None && !w.secret.is_empty() {
                     elasticsearch::save_secret(
                         workspace.root(),
@@ -490,7 +497,7 @@ impl App {
         let panel = &mut self.elastic_workspace;
         if panel.overview == Overview::Health {
             if panel.draft.url.is_empty() {
-                ui.label("Skonfiguruj adres klastra w zakładce Połączenie.");
+                ui.label(t!("es.configure_address"));
                 return;
             }
             let action = panel.dashboard.show(ui);
@@ -507,13 +514,19 @@ impl App {
         let mut action = None;
         ui.horizontal_wrapped(|ui| {
             if ui
-                .add_enabled(panel.job.is_none(), egui::Button::new("← Przegląd klastra"))
+                .add_enabled(
+                    panel.job.is_none(),
+                    egui::Button::new(t!("es.cluster_overview")),
+                )
                 .clicked()
             {
                 action = Some(Overview::Health);
             }
             if ui
-                .add_enabled(panel.job.is_none(), egui::Button::new("Odśwież"))
+                .add_enabled(
+                    panel.job.is_none(),
+                    egui::Button::new(t!("es_dashboard.refresh")),
+                )
                 .clicked()
             {
                 action = Some(Overview::Shards);
@@ -521,7 +534,9 @@ impl App {
         });
         shards_view(ui, &panel.data, &mut panel.shard_filter);
         if !panel.data.is_null() {
-            egui::CollapsingHeader::new("Odpowiedź JSON").show(ui, |ui| show_data(ui, &panel.data));
+            egui::CollapsingHeader::new(t!("es.json_response"))
+                .id_salt("es_json_response")
+                .show(ui, |ui| show_data(ui, &panel.data));
         }
         if let Some(view) = action {
             self.load_overview(ctx, view);
@@ -546,21 +561,25 @@ impl App {
             .add_enabled_ui(panel.job.is_none(), |ui| {
                 card(ui, |ui| {
                     ui.horizontal_wrapped(|ui| {
-                        ui.add(field(&mut panel.index_filter, "Filtruj indeksy", 220.0));
-                        refresh = ui.button("Odśwież listę").clicked();
+                        ui.add(field(
+                            &mut panel.index_filter,
+                            &t!("es.indices.filter"),
+                            220.0,
+                        ));
+                        refresh = ui.button(t!("es.indices.refresh")).clicked();
                     });
                 });
                 panel.index_table(ui);
 
                 card(ui, |ui| {
-                    section_title(ui, "Operacje na indeksie");
+                    section_title(ui, &t!("es.indices.operations"));
                     let mut action = ui
                         .horizontal_wrapped(|ui| {
                             let action = panel.index_fields(ui);
                             open_documents = ui
                                 .add_enabled(
                                     safe_index(&panel.index),
-                                    egui::Button::new("Pokaż dokumenty"),
+                                    egui::Button::new(t!("es.indices.show_documents")),
                                 )
                                 .clicked();
                             action
@@ -574,7 +593,8 @@ impl App {
                         action = call.or(action);
                     }
                     if !panel.index_detail.is_null() {
-                        egui::CollapsingHeader::new("Odpowiedź indeksu")
+                        egui::CollapsingHeader::new(t!("es.indices.response"))
+                            .id_salt("es_index_response")
                             .default_open(true)
                             .show(ui, |ui| show_data(ui, &panel.index_detail));
                     }
@@ -650,7 +670,7 @@ impl App {
     fn elastic_diagnostics_ui(&mut self, ui: &mut Ui, ctx: &Context) {
         let panel = &mut self.elastic_workspace;
         let call = card(ui, |ui| {
-            ui.label("Odczytaj zadania, aktywne odzyskiwanie i przyczynę braku przydziału sharda.");
+            ui.label(t!("es.diagnostics.hint"));
             ui.horizontal_wrapped(|ui| {
                 let mut selected = None;
                 for diagnostic in Diagnostic::ALL {
@@ -658,7 +678,7 @@ impl App {
                         .add_enabled(
                             panel.job.is_none(),
                             crate::theme::toggle(
-                                RichText::new(diagnostic.title()),
+                                RichText::new(diagnostic.title().into_owned()),
                                 panel.diagnostic == Some(diagnostic),
                                 6,
                             ),
@@ -684,7 +704,7 @@ impl App {
             );
         } else if let Some(diagnostic) = panel.diagnostic.filter(|_| !panel.data.is_null()) {
             card(ui, |ui| {
-                section_title(ui, diagnostic.title());
+                section_title(ui, &diagnostic.title());
                 show_data(ui, &panel.data);
             });
         }
@@ -737,12 +757,12 @@ impl Diagnostic {
         Self::Allocation,
     ];
 
-    fn title(self) -> &'static str {
+    fn title(self) -> Cow<'static, str> {
         match self {
-            Self::Pending => "Kolejka klastra",
-            Self::Running => "Zadania",
-            Self::Recovery => "Odzyskiwanie shardów",
-            Self::Allocation => "Wyjaśnij alokację",
+            Self::Pending => t!("es.diagnostics.pending"),
+            Self::Running => t!("es.diagnostics.tasks"),
+            Self::Recovery => t!("es.diagnostics.recovery"),
+            Self::Allocation => t!("es.diagnostics.allocation"),
         }
     }
 
@@ -753,6 +773,14 @@ impl Diagnostic {
             Self::Recovery => "/_recovery?active_only=true",
             Self::Allocation => "/_cluster/allocation/explain",
         }
+    }
+}
+
+fn auth_label(auth: Auth) -> Cow<'static, str> {
+    match auth {
+        Auth::None => t!("es.connection.auth_none"),
+        Auth::Basic => t!("es.connection.auth_basic"),
+        Auth::ApiKey => t!("es.connection.auth_api_key"),
     }
 }
 
@@ -789,7 +817,7 @@ fn health_color(status: &str) -> Color32 {
     }
 }
 
-fn table(ui: &mut Ui, id: &str, headers: &[&str], rows: impl FnOnce(&mut Ui)) {
+fn table(ui: &mut Ui, id: &str, headers: &[impl AsRef<str>], rows: impl FnOnce(&mut Ui)) {
     card(ui, |ui| {
         let minimum = (ui.available_width() / headers.len() as f32 - 16.0).clamp(35.0, 170.0);
         egui::ScrollArea::horizontal().id_salt(id).show(ui, |ui| {
@@ -800,7 +828,7 @@ fn table(ui: &mut Ui, id: &str, headers: &[&str], rows: impl FnOnce(&mut Ui)) {
                 .spacing([16.0, 7.0])
                 .show(ui, |ui| {
                     for header in headers {
-                        ui.label(RichText::new(*header).strong().color(pal().muted));
+                        ui.label(RichText::new(header.as_ref()).strong().color(pal().muted));
                     }
                     ui.end_row();
                     rows(ui);
@@ -862,9 +890,9 @@ fn shards_view(ui: &mut Ui, data: &Value, filter: &mut String) {
     let Some(shards) = data.as_array() else {
         return;
     };
-    ui.heading(format!("Shardy · {}", shards.len()));
+    ui.heading(t!("es.shards.title", count = shards.len()));
     if shards.is_empty() {
-        ui.label("Brak shardów.");
+        ui.label(t!("es.shards.none"));
         return;
     }
 
@@ -889,11 +917,11 @@ fn shards_view(ui: &mut Ui, data: &Value, filter: &mut String) {
     }
     ui.horizontal_wrapped(|ui| {
         for (i, label) in [
-            "Aktywne",
-            "Inicjalizacja",
-            "Relokacja",
-            "Nieprzydzielone",
-            "Inne",
+            t!("es.shards.active"),
+            t!("es.shards.initializing"),
+            t!("es.shards.relocating"),
+            t!("es.shards.unassigned"),
+            t!("es.shards.other"),
         ]
         .into_iter()
         .enumerate()
@@ -907,11 +935,7 @@ fn shards_view(ui: &mut Ui, data: &Value, filter: &mut String) {
             }
         }
     });
-    ui.add(field(
-        filter,
-        "Filtruj po indeksie, węźle lub stanie",
-        280.0,
-    ));
+    ui.add(field(filter, &t!("es.shards.filter"), 280.0));
     let query = filter.trim().to_lowercase();
     let mut matching = shards
         .iter()
@@ -925,21 +949,21 @@ fn shards_view(ui: &mut Ui, data: &Value, filter: &mut String) {
         })
         .peekable();
     if matching.peek().is_none() {
-        ui.label("Brak shardów pasujących do filtra.");
+        ui.label(t!("es.shards.no_match"));
         return;
     }
     table(
         ui,
         "elastic-shards",
         &[
-            "Indeks",
-            "Shard",
-            "Typ",
-            "Stan",
-            "Węzeł",
-            "Dokumenty",
-            "Rozmiar",
-            "Powód",
+            t!("es.shards.col_index"),
+            t!("es.shards.col_shard"),
+            t!("es.shards.col_type"),
+            t!("es.shards.col_state"),
+            t!("es.shards.col_node"),
+            t!("es.shards.col_documents"),
+            t!("es.shards.col_size"),
+            t!("es.shards.col_reason"),
         ],
         |ui| {
             for row in matching {
@@ -948,9 +972,9 @@ fn shards_view(ui: &mut Ui, data: &Value, filter: &mut String) {
                     .on_hover_text(name);
                 text_cell(ui, row, "shard");
                 ui.label(match row["prirep"].as_str() {
-                    Some("p") => "Główny",
-                    Some("r") => "Replika",
-                    _ => "—",
+                    Some("p") => t!("es.shards.primary"),
+                    Some("r") => t!("es.shards.replica"),
+                    _ => "—".into(),
                 });
                 ui.label(
                     RichText::new(row["state"].as_str().unwrap_or("—"))
@@ -994,9 +1018,9 @@ fn show_data(ui: &mut Ui, data: &Value) {
     }
     egui::ScrollArea::both().show(ui, |ui| {
         if data.is_null() {
-            ui.label("Wybierz widok lub odśwież dane.");
+            ui.label(t!("es.select_view"));
         } else {
-            tree(ui, "Dane", data);
+            tree(ui, &t!("es.data"), data);
         }
     });
 }
@@ -1038,23 +1062,25 @@ impl Panel {
     /// Index name and creation action.
     fn index_fields(&mut self, ui: &mut Ui) -> Option<Call> {
         if ui
-            .add(field(&mut self.index, "Nazwa indeksu", 200.0))
+            .add(field(&mut self.index, &t!("es.indices.name"), 200.0))
             .changed()
         {
             self.index_detail = Value::Null;
             self.pending = None;
         }
-        ui.add_enabled_ui(safe_index(&self.index), |ui| primary(ui, "Utwórz"))
-            .inner
-            .clicked()
-            .then(|| {
-                (
-                    reqwest::Method::PUT,
-                    format!("/{}", self.index),
-                    "{}".into(),
-                    "index-action",
-                )
-            })
+        ui.add_enabled_ui(safe_index(&self.index), |ui| {
+            primary(ui, &t!("es.indices.create"))
+        })
+        .inner
+        .clicked()
+        .then(|| {
+            (
+                reqwest::Method::PUT,
+                format!("/{}", self.index),
+                "{}".into(),
+                "index-action",
+            )
+        })
     }
 
     /// Details of the named index, and Close and Delete, which ask first.
@@ -1062,11 +1088,11 @@ impl Panel {
         let mut action = None;
         ui.horizontal_wrapped(|ui| {
             for (label, suffix) in [
-                ("Mapping", "_mapping"),
-                ("Ustawienia", "_settings"),
-                ("Aliasy", "_alias"),
-                ("Odśwież indeks", "_refresh"),
-                ("Otwórz", "_open"),
+                (t!("es.indices.mapping"), "_mapping"),
+                (t!("es.indices.settings"), "_settings"),
+                (t!("es_rest.example.aliases"), "_alias"),
+                (t!("es.indices.refresh_index"), "_refresh"),
+                (t!("common.open"), "_open"),
             ] {
                 if ui
                     .add_enabled(safe_index(&self.index), egui::Button::new(label))
@@ -1090,7 +1116,10 @@ impl Panel {
                     ));
                 }
             }
-            for (label, operation) in [("Zamknij", "close"), ("Usuń", "delete")] {
+            for (label, operation) in [
+                (t!("common.close"), "close"),
+                (t!("es.indices.delete"), "delete"),
+            ] {
                 if ui
                     .add_enabled(safe_index(&self.index), egui::Button::new(label))
                     .clicked()
@@ -1106,8 +1135,11 @@ impl Panel {
     fn alias_row(&mut self, ui: &mut Ui) -> Option<Call> {
         let mut action = None;
         ui.horizontal_wrapped(|ui| {
-            ui.add(field(&mut self.alias, "Alias", 170.0));
-            for (label, verb) in [("Dodaj alias", "add"), ("Usuń alias", "remove")] {
+            ui.add(field(&mut self.alias, &t!("es.indices.alias"), 170.0));
+            for (label, verb) in [
+                (t!("es.indices.add_alias"), "add"),
+                (t!("es.indices.remove_alias"), "remove"),
+            ] {
                 if ui
                     .add_enabled(
                         safe_index(&self.index) && safe_index(&self.alias),
@@ -1137,16 +1169,17 @@ impl Panel {
         }
         let mut action = None;
         ui.group(|ui| {
-            let verb = if operation == "delete" {
-                "Usunąć"
+            let question = if operation == "delete" {
+                "es.indices.confirm_delete"
             } else {
-                "Zamknąć"
+                "es.indices.confirm_close"
             };
-            ui.label(format!(
-                "{verb} indeks {} w klastrze {}?",
-                self.pending_target, self.environment
+            ui.label(t!(
+                question,
+                index = self.pending_target,
+                cluster = self.environment
             ));
-            if ui.button("Potwierdź").clicked() {
+            if ui.button(t!("es.indices.confirm")).clicked() {
                 let (method, suffix) = if operation == "delete" {
                     (reqwest::Method::DELETE, "")
                 } else {
@@ -1160,7 +1193,7 @@ impl Panel {
                 ));
                 self.pending = None;
             }
-            if ui.button("Anuluj").clicked() {
+            if ui.button(t!("common.cancel")).clicked() {
                 self.pending = None;
             }
         });
@@ -1185,7 +1218,7 @@ impl Panel {
             .collect();
         rows.sort_by(|a, b| a["index"].as_str().cmp(&b["index"].as_str()));
         if rows.is_empty() {
-            ui.label("Brak indeksów pasujących do filtra.");
+            ui.label(t!("es.indices.no_match"));
             return;
         }
         let mut picked = None;
@@ -1193,13 +1226,13 @@ impl Panel {
             ui,
             "elastic-indices",
             &[
-                "Indeks",
-                "Kondycja",
-                "Stan",
-                "Główne",
-                "Repliki",
-                "Dokumenty",
-                "Rozmiar",
+                t!("es.indices.col_index"),
+                t!("es.indices.col_health"),
+                t!("es.indices.col_state"),
+                t!("es.indices.col_primaries"),
+                t!("es.indices.col_replicas"),
+                t!("es.indices.col_documents"),
+                t!("es.indices.col_size"),
             ],
             |ui| {
                 for row in rows {
@@ -1226,8 +1259,11 @@ impl Panel {
     fn search_bar(&mut self, ui: &mut Ui, hits: &[Value]) -> Option<SearchAction> {
         let mut search = None;
         ui.horizontal_wrapped(|ui| {
-            ui.add(field(&mut self.index, "Indeksy, aliasy lub wzorzec", 200.0));
-            for (json_mode, label) in [(false, "Query string"), (true, "Query DSL")] {
+            ui.add(field(&mut self.index, &t!("es.search.target"), 200.0));
+            for (json_mode, label) in [
+                (false, t!("es.search.query_string")),
+                (true, t!("es.search.query_dsl")),
+            ] {
                 if ui
                     .add(crate::theme::toggle(
                         RichText::new(label),
@@ -1252,25 +1288,25 @@ impl Panel {
         } else {
             let response = ui.add(field(
                 &mut self.filter,
-                "Zapytanie Lucene, np. status:active",
+                &t!("es.search.lucene_hint"),
                 f32::INFINITY,
             ));
             response.lost_focus() && ui.input(|input| input.key_pressed(egui::Key::Enter))
         };
         ui.horizontal_wrapped(|ui| {
-            ui.add(field(&mut self.field_filter, "Pole filtra", 155.0));
-            ui.add(field(&mut self.field_value, "Wartość (match)", 155.0));
-            if primary(ui, "Szukaj").clicked() || submit {
+            ui.add(field(&mut self.field_filter, &t!("es.search.field"), 155.0));
+            ui.add(field(&mut self.field_value, &t!("es.search.value"), 155.0));
+            if primary(ui, &t!("es.search.search")).clicked() || submit {
                 search = Some(SearchAction::Run(0));
             }
-            if ui.button("Otwórz w REST").clicked() {
+            if ui.button(t!("es.search.open_rest")).clicked() {
                 search = Some(SearchAction::OpenRest);
             }
             let page = self.search_page;
             if ui.add_enabled(page > 0, egui::Button::new("←")).clicked() {
                 search = Some(SearchAction::Run(page - 1));
             }
-            ui.label(format!("Strona {}", page + 1));
+            ui.label(t!("es.search.page", n = page + 1));
             if ui
                 .add_enabled(hits.len() == 50 && page < 199, egui::Button::new("→"))
                 .clicked()
@@ -1283,9 +1319,9 @@ impl Panel {
 
     fn search_results(&mut self, ui: &mut Ui, response: &Value, hits: &[Value]) {
         card(ui, |ui| {
-            section_title(ui, "Wyniki");
+            section_title(ui, &t!("es.search.results"));
             if response.is_null() {
-                ui.label("Uruchom wyszukiwanie, aby wyświetlić dokumenty.");
+                ui.label(t!("es.search.run_hint"));
                 return;
             }
             let total = &response["hits"]["total"];
@@ -1295,15 +1331,18 @@ impl Panel {
                 } else {
                     ""
                 };
-                ui.label(format!("{prefix}{count} trafień"));
+                ui.label(format!(
+                    "{prefix}{}",
+                    crate::i18n::plural("es.search.hits", count)
+                ));
             }
             if hits.is_empty() {
-                ui.label("Brak wyników na tej stronie.");
+                ui.label(t!("es.search.no_results"));
                 return;
             }
             self.column_picker(ui, hits);
             ui.horizontal(|ui| {
-                if ui.button("Kopiuj wyniki JSON").clicked() {
+                if ui.button(t!("es.search.copy_json")).clicked() {
                     if let Ok(json) = serde_json::to_string_pretty(hits) {
                         ui.ctx().copy_text(json);
                     }
@@ -1315,7 +1354,7 @@ impl Panel {
 
     fn edit_document(&mut self, ui: &mut Ui) -> Option<Call> {
         card(ui, |ui| {
-            section_title(ui, "Dokument JSON");
+            section_title(ui, &t!("es.document.title"));
             self.document_editor(ui)
                 .or_else(|| self.document_confirmation(ui))
         })
@@ -1326,12 +1365,12 @@ impl Panel {
     fn search_call(&self, page: usize) -> Result<Call, String> {
         let target = self.index.trim();
         if !valid_search_target(target) {
-            return Err("Podaj indeks, alias lub wzorzec, np. logs-*.".into());
+            return Err(t!("es.error.search_target").into_owned());
         }
         let mut body = serde_json::Map::new();
         let mut query = if self.search_json && !self.filter.trim().is_empty() {
             let input = serde_json::from_str::<serde_json::Map<String, Value>>(&self.filter)
-                .map_err(|error| format!("Błędny Query DSL: {error}"))?;
+                .map_err(|error| t!("es.error.query_dsl", error = error).into_owned())?;
             if input.contains_key("query") {
                 body = input;
                 body.remove("query").unwrap_or(Value::Null)
@@ -1369,20 +1408,22 @@ impl Panel {
             .filter_map(|hit| hit["_source"].as_object())
             .flat_map(|source| source.keys())
             .collect();
-        egui::CollapsingHeader::new("Kolumny wyników").show(ui, |ui| {
-            ui.horizontal_wrapped(|ui| {
-                for field in fields {
-                    let mut checked = self.columns.contains(field);
-                    if ui.checkbox(&mut checked, field).changed() {
-                        if checked {
-                            self.columns.push(field.clone());
-                        } else {
-                            self.columns.retain(|name| name != field);
+        egui::CollapsingHeader::new(t!("es.search.columns"))
+            .id_salt("es_result_columns")
+            .show(ui, |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    for field in fields {
+                        let mut checked = self.columns.contains(field);
+                        if ui.checkbox(&mut checked, field).changed() {
+                            if checked {
+                                self.columns.push(field.clone());
+                            } else {
+                                self.columns.retain(|name| name != field);
+                            }
                         }
                     }
-                }
+                });
             });
-        });
     }
 
     fn hit_list(&mut self, ui: &mut Ui, hits: &[Value]) {
@@ -1434,7 +1475,10 @@ impl Panel {
     /// and Delete, which asks first.
     fn document_editor(&mut self, ui: &mut Ui) -> Option<Call> {
         if self.seq.is_some() {
-            ui.label(RichText::new(format!("Indeks: {}", self.selected_index)).color(pal().muted));
+            ui.label(
+                RichText::new(t!("es.document.index", index = self.selected_index))
+                    .color(pal().muted),
+            );
         }
         ui.add(
             crate::theme::textarea(&mut self.document)
@@ -1445,7 +1489,7 @@ impl Panel {
         let mut action = None;
         ui.horizontal_wrapped(|ui| {
             if ui
-                .add(field(&mut self.document_id, "ID dokumentu", 170.0))
+                .add(field(&mut self.document_id, &t!("es.document.id"), 170.0))
                 .changed()
             {
                 self.seq = None;
@@ -1454,7 +1498,7 @@ impl Panel {
             if ui
                 .add_enabled(
                     safe_index(&self.index) && !self.document_id.is_empty(),
-                    egui::Button::new("Dodaj"),
+                    egui::Button::new(t!("es.document.add")),
                 )
                 .clicked()
             {
@@ -1470,7 +1514,9 @@ impl Panel {
                 ));
             }
             if ui
-                .add_enabled_ui(self.seq.is_some(), |ui| primary(ui, "Zapisz wybrany"))
+                .add_enabled_ui(self.seq.is_some(), |ui| {
+                    primary(ui, &t!("es.document.save_selected"))
+                })
                 .inner
                 .clicked()
             {
@@ -1480,13 +1526,15 @@ impl Panel {
                             Some((reqwest::Method::PUT, path, self.document.clone(), "action"));
                     }
                     None => {
-                        self.status =
-                            "Wybierz dokument z wersją umożliwiającą bezpieczny zapis.".into();
+                        self.status = t!("es.document.no_version").into_owned();
                     }
                 }
             }
             if ui
-                .add_enabled(self.seq.is_some(), egui::Button::new("Usuń wybrany"))
+                .add_enabled(
+                    self.seq.is_some(),
+                    egui::Button::new(t!("es.document.delete_selected")),
+                )
                 .clicked()
             {
                 self.pending = Some("document".into());
@@ -1500,17 +1548,18 @@ impl Panel {
             return None;
         }
         let mut action = None;
-        ui.label(format!(
-            "Usunąć dokument {} z {}?",
-            self.document_id, self.selected_index
+        ui.label(t!(
+            "es.document.confirm_question",
+            id = self.document_id,
+            index = self.selected_index
         ));
-        if ui.button("Potwierdź usunięcie dokumentu").clicked() {
+        if ui.button(t!("es.document.confirm")).clicked() {
             action = self
                 .versioned_path()
                 .map(|path| (reqwest::Method::DELETE, path, String::new(), "action"));
             self.pending = None;
         }
-        if ui.button("Anuluj").clicked() {
+        if ui.button(t!("common.cancel")).clicked() {
             self.pending = None;
         }
         action
@@ -1583,9 +1632,9 @@ mod tests {
             })
             .collect();
         for expected in [
-            "Aktywne  1",
-            "Nieprzydzielone  1",
-            "Inne  1",
+            "Active  1",
+            "Unassigned  1",
+            "Other  1",
             "orders",
             "NODE_LEFT",
         ] {

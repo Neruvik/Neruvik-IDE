@@ -8,9 +8,10 @@
 /// Fails on systems without a supported store, or when the store refuses the entry.
 pub fn entry(service: &str, account: &str) -> Result<keyring::Entry, String> {
     if !cfg!(any(target_os = "macos", target_os = "windows")) {
-        return Err("Systemowy magazyn poświadczeń jest obsługiwany na macOS i Windows".into());
+        return Err(t!("credentials.error.unsupported").into_owned());
     }
-    keyring::Entry::new(service, account).map_err(|e| format!("Magazyn poświadczeń: {e}"))
+    keyring::Entry::new(service, account)
+        .map_err(|e| t!("credentials.error.store", error = e).into_owned())
 }
 
 /// The password saved for `account`. One saved under `legacy`, the service name from
@@ -27,11 +28,30 @@ pub fn password(service: &str, legacy: &str, account: &str) -> Result<String, St
     };
     let old = entry(legacy, account)?;
     let Ok(password) = old.get_password() else {
-        return Err(format!("Magazyn poświadczeń: {error}"));
+        return Err(t!("credentials.error.store", error = error).into_owned());
     };
     if current.set_password(&password).is_ok() {
         // The copy is safe under the new name; a leftover old entry is only clutter.
         let _ = old.delete_credential();
     }
     Ok(password)
+}
+
+// The store itself needs the system's; only the refusal elsewhere is tested.
+#[cfg(all(test, not(any(target_os = "macos", target_os = "windows"))))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn other_systems_report_that_there_is_no_store() {
+        let unsupported = t!("credentials.error.unsupported").into_owned();
+        assert_eq!(
+            entry("neruvik-test", "someone").err(),
+            Some(unsupported.clone())
+        );
+        assert_eq!(
+            password("neruvik-test", "old-test", "someone"),
+            Err(unsupported)
+        );
+    }
 }

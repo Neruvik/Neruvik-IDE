@@ -38,12 +38,12 @@ pub fn icon_button(
 
 pub fn maximize_button(ui: &mut Ui, maximized: bool) -> egui::Response {
     let label = if maximized {
-        "Przywróć panel"
+        t!("chrome.panel.restore")
     } else {
-        "Powiększ panel"
+        t!("chrome.panel.maximize")
     };
     let (rect, response) = ui.allocate_exact_size(egui::vec2(31.0, 31.0), egui::Sense::click());
-    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, label));
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, &*label));
     if response.hovered() {
         ui.painter().rect_filled(rect, 6.0, pal().hover);
     }
@@ -230,23 +230,23 @@ pub fn window_buttons(ui: &mut Ui, ctx: &Context) {
     let maximized = ctx.input(|input| input.viewport().maximized.unwrap_or(false));
     for (label, color, command) in [
         (
-            "Zamknij okno",
+            t!("chrome.window.close"),
             Color32::from_rgb(224, 121, 116),
             egui::ViewportCommand::Close,
         ),
         (
-            "Minimalizuj",
+            t!("chrome.window.minimize"),
             Color32::from_rgb(226, 179, 101),
             egui::ViewportCommand::Minimized(true),
         ),
         (
-            "Zmień rozmiar okna",
+            t!("chrome.window.resize"),
             Color32::from_rgb(128, 185, 135),
             egui::ViewportCommand::Maximized(!maximized),
         ),
     ] {
         let (rect, response) = ui.allocate_exact_size(egui::vec2(14.0, 26.0), egui::Sense::click());
-        response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, label));
+        response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, &*label));
         ui.painter().circle_filled(
             rect.center(),
             5.5,
@@ -434,20 +434,23 @@ pub fn windows_controls(ui: &mut Ui, ctx: &Context) {
     let maximized = ctx.input(|input| input.viewport().maximized.unwrap_or(false));
     let stroke = Stroke::new(1.0_f32, pal().ink);
     for (label, command) in [
-        ("Zamknij okno", egui::ViewportCommand::Close),
+        (t!("chrome.window.close"), egui::ViewportCommand::Close),
         (
             if maximized {
-                "Przywróć"
+                t!("chrome.window.restore")
             } else {
-                "Maksymalizuj"
+                t!("chrome.window.maximize")
             },
             egui::ViewportCommand::Maximized(!maximized),
         ),
-        ("Minimalizuj", egui::ViewportCommand::Minimized(true)),
+        (
+            t!("chrome.window.minimize"),
+            egui::ViewportCommand::Minimized(true),
+        ),
     ] {
         let close = matches!(command, egui::ViewportCommand::Close);
         let (rect, response) = ui.allocate_exact_size(egui::vec2(44.0, 30.0), egui::Sense::click());
-        response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, label));
+        response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, &*label));
         if response.hovered() {
             ui.painter().rect_filled(
                 rect,

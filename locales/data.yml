@@ -1,0 +1,295 @@
+_version: 2
+database.error.sqlite_path_missing:
+  en: "Enter the path to the SQLite database file"
+  pl: "Podaj ścieżkę do pliku bazy SQLite"
+database.error.no_query:
+  en: "No query under the cursor"
+  pl: "Brak zapytania pod kursorem"
+database.error.no_source:
+  en: "No data source for the %{environment} environment. Add one in the Databases panel."
+  pl: "Brak źródła danych dla środowiska %{environment}. Dodaj je w panelu Bazy."
+database.error.no_result:
+  en: "The query finished without a result"
+  pl: "Zapytanie zakończyło się bez wyniku"
+database.error.name_missing:
+  en: "Enter a source name"
+  pl: "Podaj nazwę źródła"
+database.error.no_project:
+  en: "Open a project"
+  pl: "Otwórz projekt"
+database.error.credentials:
+  en: "Credential store: %{error}"
+  pl: "Magazyn poświadczeń: %{error}"
+database.error.settings:
+  en: "Saving settings: %{error}"
+  pl: "Zapis konfiguracji: %{error}"
+database.error.sql_file:
+  en: "SQL file: %{error}"
+  pl: "Plik SQL: %{error}"
+database.rows.one:
+  en: "%{n} row"
+  pl: "%{n} wiersz"
+database.rows.few:
+  en: "%{n} rows"
+  pl: "%{n} wiersze"
+database.rows.many:
+  en: "%{n} rows"
+  pl: "%{n} wierszy"
+database.sql.no_source:
+  en: "No source"
+  pl: "Brak źródła"
+database.sql.run:
+  en: "Run ⌘/Ctrl+Enter"
+  pl: "Wykonaj ⌘/Ctrl+Enter"
+database.sql.run.tooltip:
+  en: "Runs the selection or the statement under the cursor"
+  pl: "Wykonuje zaznaczenie albo instrukcję, w której stoi kursor"
+database.sql.empty:
+  en: "The result appears after you run a query from a .sql file."
+  pl: "Wynik pojawi się po wykonaniu zapytania z pliku .sql."
+database.sql.done:
+  en: "Query executed."
+  pl: "Zapytanie wykonane."
+database.panel.title:
+  en: "Databases"
+  pl: "Bazy danych"
+database.panel.environment:
+  en: "Environment %{environment}"
+  pl: "Środowisko %{environment}"
+database.panel.no_sources:
+  en: "No data sources."
+  pl: "Brak źródeł danych."
+database.panel.new_file:
+  en: "New .sql File"
+  pl: "Nowy plik .sql"
+database.panel.source_caption:
+  en: "DATA SOURCE"
+  pl: "ŹRÓDŁO DANYCH"
+database.panel.save_source:
+  en: "Save Source"
+  pl: "Zapisz źródło"
+database.panel.remove:
+  en: "Delete"
+  pl: "Usuń"
+database.panel.note:
+  en: "Neruvik connects to the database directly, without psql, mysql or sqlite3, and keeps the connection open until the source settings change. ~/.pgpass, ~/.my.cnf and libpq environment variables such as PGHOST or PGSSLROOTCERT are not read; only a source saved without an encryption setting follows PGSSLMODE. Passwords go to the system keychain (macOS Keychain, Windows Credential Manager, Secret Service on Linux)."
+  pl: "Neruvik łączy się z bazą bezpośrednio, bez psql, mysql ani sqlite3, i trzyma połączenie otwarte do zmiany ustawień źródła. Pliki ~/.pgpass i ~/.my.cnf oraz zmienne środowiskowe libpq, takie jak PGHOST czy PGSSLROOTCERT, nie są czytane; tylko źródło zapisane bez ustawienia szyfrowania kieruje się PGSSLMODE. Hasła trafiają do pęku kluczy systemu (Pęk kluczy macOS, Menedżer poświadczeń Windows, Secret Service na Linuksie)."
+database.message.removed:
+  en: "Source removed."
+  pl: "Usunięto źródło."
+database.message.saved:
+  en: "Source saved."
+  pl: "Zapisano źródło."
+database.source.tables.tooltip:
+  en: "Show tables"
+  pl: "Pokaż tabele"
+database.source.preview.tooltip:
+  en: "SELECT * FROM … — rows load in pages"
+  pl: "SELECT * FROM … — wiersze wczytywane stronami"
+database.source.edit:
+  en: "Edit"
+  pl: "Edytuj"
+database.form.name:
+  en: "Name"
+  pl: "Nazwa"
+database.form.kind:
+  en: "Type"
+  pl: "Rodzaj"
+database.form.file:
+  en: "File"
+  pl: "Plik"
+database.form.user:
+  en: "User"
+  pl: "Login"
+database.form.database:
+  en: "Database"
+  pl: "Baza"
+database.form.password:
+  en: "Password"
+  pl: "Hasło"
+database.form.password.hint:
+  en: "empty: unchanged"
+  pl: "puste: bez zmian"
+http.error.unclosed:
+  en: "Unclosed {{ in the request"
+  pl: "Niezamknięte {{ w żądaniu"
+http.error.variable:
+  en: "Missing variable {{%{name}}}: add @%{name} = … in the file or a variable in the environment"
+  pl: "Brak zmiennej {{%{name}}}: dodaj @%{name} = … w pliku albo zmienną w środowisku"
+http.error.no_request_in_file:
+  en: "The file has no request. A request starts with a line such as GET https://…"
+  pl: "Plik nie zawiera żądania. Pierwszy wiersz żądania to np. GET https://…"
+http.error.no_request:
+  en: "No request"
+  pl: "Brak żądania"
+http.error.header_colon:
+  en: "Header without a colon: %{line}"
+  pl: "Nagłówek bez dwukropka: %{line}"
+http.error.url:
+  en: "URL %{url}: %{error}"
+  pl: "Adres %{url}: %{error}"
+http.error.scheme:
+  en: "Only http:// and https:// URLs are supported"
+  pl: "Obsługiwane są adresy http:// i https://"
+http.error.method:
+  en: "Method: %{error}"
+  pl: "Metoda: %{error}"
+http.error.client:
+  en: "HTTP client: %{error}"
+  pl: "Klient HTTP: %{error}"
+http.error.connection:
+  en: "Connection: %{error}"
+  pl: "Połączenie: %{error}"
+http.error.read:
+  en: "Reading the response: %{error}"
+  pl: "Odczyt odpowiedzi: %{error}"
+http.error.too_large:
+  en: "The response exceeds the 2 MiB limit"
+  pl: "Odpowiedź przekracza limit 2 MiB"
+http.error.no_result:
+  en: "The request finished without a result"
+  pl: "Żądanie zakończyło się bez wyniku"
+http.error.file:
+  en: "Request file: %{error}"
+  pl: "Plik żądań: %{error}"
+http.sending:
+  en: "Sending…"
+  pl: "Wysyłanie…"
+http.panel.intro:
+  en: "Requests from .http files · environment variables %{environment}"
+  pl: "Żądania z plików .http · zmienne środowiska %{environment}"
+http.panel.empty:
+  en: "No .http files in the project."
+  pl: "Brak plików .http w projekcie."
+http.panel.new_file:
+  en: "New Request File"
+  pl: "Nowy plik żądań"
+http.panel.hint:
+  en: "Open a request and send it with the button above the editor or ⌘/Ctrl+Enter."
+  pl: "Otwórz żądanie i wyślij je przyciskiem nad edytorem albo ⌘/Ctrl+Enter."
+http.sample.get:
+  en: "GET example"
+  pl: "Przykład GET"
+http.sample.post:
+  en: "POST with JSON example"
+  pl: "Przykład POST z JSON"
+database.error.worker_start:
+  en: "Could not start the database connection"
+  pl: "Nie można uruchomić połączenia z bazą"
+database.error.port:
+  en: "Port “%{port}” is not a number from 1 to 65535"
+  pl: "Port „%{port}” nie jest liczbą od 1 do 65535"
+database.error.sqlite_open:
+  en: "Could not open %{path}: %{error}"
+  pl: "Nie można otworzyć %{path}: %{error}"
+database.error.interrupted:
+  en: "Query interrupted"
+  pl: "Zapytanie przerwane"
+database.error.cancel_failed:
+  en: "Could not stop the query on the server: %{error}. The connection will be opened again for the next query."
+  pl: "Nie udało się zatrzymać zapytania na serwerze: %{error}. Przy następnym zapytaniu połączenie zostanie otwarte ponownie."
+database.error.cancel_request:
+  en: "Could not send the cancel request: %{error}. The request keeps running."
+  pl: "Nie udało się wysłać prośby o przerwanie: %{error}. Żądanie nadal trwa."
+database.error.copy_unsupported:
+  en: "COPY FROM STDIN and COPY TO STDOUT are not supported (%{error}). The connection will be opened again for the next query."
+  pl: "COPY FROM STDIN i COPY TO STDOUT nie są obsługiwane (%{error}). Przy następnym zapytaniu połączenie zostanie otwarte ponownie."
+database.error.encryption_choice:
+  en: "This source was saved before the Encryption setting existed, and %{file} sets how the server is verified, which Neruvik does not read. Choose Encryption in the source form and save it."
+  pl: "To źródło zapisano przed pojawieniem się ustawienia szyfrowania, a plik %{file} określa sposób weryfikacji serwera, którego Neruvik nie czyta. Wybierz Szyfrowanie w formularzu źródła i zapisz je."
+database.error.local_infile:
+  en: "LOAD DATA LOCAL INFILE is not supported: Neruvik does not send local files to the server."
+  pl: "LOAD DATA LOCAL INFILE nie jest obsługiwane: Neruvik nie wysyła lokalnych plików na serwer."
+database.error.shutdown_incomplete:
+  en: "The query could not be stopped on the server after the source changed; it may still be running."
+  pl: "Nie udało się zatrzymać zapytania na serwerze po zmianie źródła; może nadal działać."
+database.error.setup_timeout:
+  en: "The server did not finish setting up the connection within %{seconds} s"
+  pl: "Serwer nie dokończył nawiązywania połączenia w ciągu %{seconds} s"
+database.form.tls:
+  en: "Encryption"
+  pl: "Szyfrowanie"
+database.tls.disable:
+  en: "no encryption"
+  pl: "bez szyfrowania"
+database.tls.prefer:
+  en: "when the server allows"
+  pl: "gdy serwer pozwala"
+database.tls.require:
+  en: "always, without verification"
+  pl: "zawsze, bez weryfikacji"
+database.tls.verify_full:
+  en: "always, with certificate verification"
+  pl: "zawsze, z weryfikacją certyfikatu"
+database.error.csv_closed:
+  en: "The CSV file is already closed"
+  pl: "Plik CSV jest już zamknięty"
+database.error.export_interrupted:
+  en: "Export interrupted"
+  pl: "Eksport przerwany"
+database.error.result_closed:
+  en: "The result is already closed; run the query again"
+  pl: "Wynik jest już zamknięty; wykonaj zapytanie ponownie"
+database.result.complete:
+  en: "%{rows} · %{ms} ms"
+  pl: "%{rows} · %{ms} ms"
+database.result.open:
+  en: "%{rows}, more available · %{ms} ms"
+  pl: "%{rows}, są kolejne · %{ms} ms"
+database.result.closed:
+  en: "%{rows}, the rest was not loaded · %{ms} ms"
+  pl: "%{rows}, reszta nie została wczytana · %{ms} ms"
+database.result.waiting:
+  en: "Running… %{seconds} s"
+  pl: "Trwa… %{seconds} s"
+database.result.cancel:
+  en: "Cancel"
+  pl: "Przerwij"
+database.result.cancel.tooltip:
+  en: "Cancels the query on the server"
+  pl: "Przerywa zapytanie na serwerze"
+database.result.connection_closed:
+  en: "The database connection was closed"
+  pl: "Połączenie z bazą zostało zamknięte"
+database.result.replaced:
+  en: "Result closed: the connection ran another query"
+  pl: "Wynik zamknięty: połączenie wykonało kolejne zapytanie"
+database.result.file_name:
+  en: "result.csv"
+  pl: "wynik.csv"
+database.result.exported:
+  en: "Saved %{rows} to %{path}"
+  pl: "Zapisano %{rows} do %{path}"
+database.result.more:
+  en: "Load Next %{count}"
+  pl: "Wczytaj kolejne %{count}"
+database.result.all:
+  en: "Load All"
+  pl: "Wczytaj wszystkie"
+database.result.all.tooltip:
+  en: "The preview holds at most %{max} rows"
+  pl: "Podgląd mieści najwyżej %{max} wierszy"
+database.result.export_loaded:
+  en: "Export Loaded (%{count}) to CSV…"
+  pl: "Eksportuj wczytane (%{count}) do CSV…"
+database.result.export_loaded.tooltip:
+  en: "The rest of the result is already closed: run the query again to save all of it"
+  pl: "Reszta wyniku jest już zamknięta: wykonaj zapytanie ponownie, aby zapisać całość"
+database.result.export_all:
+  en: "Export All to CSV…"
+  pl: "Eksportuj całość do CSV…"
+database.result.export_all.tooltip:
+  en: "Saves the loaded rows and reads the rest of the result from the server straight into the file"
+  pl: "Zapisuje wczytane wiersze i czyta z serwera resztę wyniku prosto do pliku"
+database.result.export:
+  en: "Export to CSV…"
+  pl: "Eksportuj do CSV…"
+database.result.export.tooltip:
+  en: "Saves the whole result"
+  pl: "Zapisuje cały wynik"
+database.result.limit:
+  en: "The preview holds at most %{max} rows; the CSV export saves the whole result."
+  pl: "Podgląd mieści najwyżej %{max} wierszy; eksport do CSV zapisze cały wynik."
+database.message.tables_shown:
+  en: "Showing the first %{count} tables"
+  pl: "Pokazano pierwsze %{count} tabel"

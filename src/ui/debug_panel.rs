@@ -2,7 +2,7 @@
 //! program's output.
 
 use crate::{
-    debugger::{Session, State},
+    debugger::{Session, StackFrame, State, Variable},
     name, pal, App, Context, RichText, Ui,
 };
 
@@ -40,13 +40,7 @@ impl App {
                 output_column(&mut columns[2], session);
             });
         } else if !self.debugger.building && self.debugger.error.is_none() {
-            ui.label(
-                RichText::new(
-                    "Kliknij margines obok numeru wiersza, żeby postawić pułapkę, potem F5. \
-Python: debugpy; Rust/C/C++: lldb-dap albo gdb.",
-                )
-                .color(pal().muted),
-            );
+            ui.label(RichText::new(t!("debug_panel.hint")).color(pal().muted));
         }
         let session = self.debugger.session.as_mut();
         match (click, session) {
@@ -69,9 +63,9 @@ Python: debugpy; Rust/C/C++: lldb-dap albo gdb.",
         let live = self.debugger.active();
         ui.horizontal(|ui| {
             let start = if stopped {
-                "▶ Dalej (F5)"
+                t!("debug_panel.continue")
             } else {
-                "▶ Debuguj (F5)"
+                t!("debug_panel.debug")
             };
             if ui
                 .add_enabled(!live || stopped, egui::Button::new(start))
@@ -80,9 +74,9 @@ Python: debugpy; Rust/C/C++: lldb-dap albo gdb.",
                 click = Some(Click::Start);
             }
             for (command, label, key) in [
-                ("next", "Przeskocz", "F10"),
-                ("stepIn", "Wejdź", "F11"),
-                ("stepOut", "Wyjdź", "Shift+F11"),
+                ("next", t!("debug_panel.step_over"), "F10"),
+                ("stepIn", t!("debug_panel.step_into"), "F11"),
+                ("stepOut", t!("debug_panel.step_out"), "Shift+F11"),
             ] {
                 if ui
                     .add_enabled(stopped, egui::Button::new(label))
@@ -95,7 +89,7 @@ Python: debugpy; Rust/C/C++: lldb-dap albo gdb.",
             if ui
                 .add_enabled(
                     matches!(state, Some(State::Running)),
-                    egui::Button::new("Pauza"),
+                    egui::Button::new(t!("debug_panel.pause")),
                 )
                 .clicked()
             {
@@ -104,7 +98,7 @@ Python: debugpy; Rust/C/C++: lldb-dap albo gdb.",
             if ui
                 .add_enabled(
                     live && !self.debugger.building,
-                    egui::Button::new("■ Zatrzymaj"),
+                    egui::Button::new(t!("debug_panel.stop")),
                 )
                 .on_hover_text("Shift+F5")
                 .clicked()
@@ -112,10 +106,12 @@ Python: debugpy; Rust/C/C++: lldb-dap albo gdb.",
                 click = Some(Click::Stop);
             }
             let status = match (self.debugger.building, state) {
-                (true, _) => "Buduje program…".to_owned(),
-                (_, Some(State::Starting)) => "Uruchamia adapter…".to_owned(),
-                (_, Some(State::Running)) => "Program działa".to_owned(),
-                (_, Some(State::Stopped { reason, .. })) => format!("Zatrzymany ({reason})"),
+                (true, _) => t!("debug_panel.status.building").into_owned(),
+                (_, Some(State::Starting)) => t!("debug_panel.status.starting").into_owned(),
+                (_, Some(State::Running)) => t!("debug_panel.status.running").into_owned(),
+                (_, Some(State::Stopped { reason, .. })) => {
+                    t!("debug_panel.status.stopped", reason = reason).into_owned()
+                }
                 (_, Some(State::Ended(why))) => why.clone(),
                 (_, None) => String::new(),
             };
@@ -129,10 +125,33 @@ Python: debugpy; Rust/C/C++: lldb-dap albo gdb.",
     }
 }
 
+/// A frame in the call stack: its function, then the file name and line when known.
+fn frame_text(frame: &StackFrame) -> String {
+    match &frame.path {
+        Some(path) => format!("{} · {}:{}", frame.name, name(path), frame.line),
+        None => frame.name.clone(),
+    }
+}
+
+/// A row of the variables tree: an arrow for one with children, then the name, and the
+/// value unless the row is a scope.
+fn variable_text(variable: &Variable) -> String {
+    let arrow = match (variable.reference != 0, variable.expanded) {
+        (false, _) => "  ",
+        (true, true) => "▾ ",
+        (true, false) => "▸ ",
+    };
+    if variable.kind == "scope" {
+        format!("{arrow}{}", variable.name)
+    } else {
+        format!("{arrow}{} = {}", variable.name, variable.value)
+    }
+}
+
 fn stack_column(ui: &mut Ui, session: &Session) -> Option<Click> {
     let mut click = None;
     ui.label(
-        RichText::new("STOS WYWOŁAŃ")
+        RichText::new(t!("debug_panel.call_stack"))
             .size(11.0)
             .strong()
             .color(pal().muted),
@@ -141,10 +160,7 @@ fn stack_column(ui: &mut Ui, session: &Session) -> Option<Click> {
         .id_salt("debug-stack")
         .show(ui, |ui| {
             for (index, frame) in session.frames.iter().enumerate() {
-                let place = frame.path.as_ref().map_or_else(String::new, |path| {
-                    format!(" · {}:{}", name(path), frame.line)
-                });
-                let text = RichText::new(format!("{}{place}", frame.name))
+                let text = RichText::new(frame_text(frame))
                     .monospace()
                     .size(12.0)
                     .color(if frame.path.is_some() {
@@ -163,7 +179,7 @@ fn stack_column(ui: &mut Ui, session: &Session) -> Option<Click> {
 fn variables_column(ui: &mut Ui, session: &Session) -> Option<Click> {
     let mut click = None;
     ui.label(
-        RichText::new("ZMIENNE")
+        RichText::new(t!("debug_panel.variables"))
             .size(11.0)
             .strong()
             .color(pal().muted),
@@ -174,17 +190,10 @@ fn variables_column(ui: &mut Ui, session: &Session) -> Option<Click> {
             for (index, variable) in session.variables.iter().enumerate() {
                 ui.horizontal(|ui| {
                     ui.add_space(variable.depth as f32 * 14.0);
-                    let arrow = match (variable.reference != 0, variable.expanded) {
-                        (false, _) => "  ",
-                        (true, true) => "▾ ",
-                        (true, false) => "▸ ",
-                    };
                     let text = if variable.kind == "scope" {
-                        RichText::new(format!("{arrow}{}", variable.name))
-                            .strong()
-                            .size(12.0)
+                        RichText::new(variable_text(variable)).strong().size(12.0)
                     } else {
-                        RichText::new(format!("{arrow}{} = {}", variable.name, variable.value))
+                        RichText::new(variable_text(variable))
                             .monospace()
                             .size(12.0)
                     };
@@ -209,7 +218,7 @@ fn variables_column(ui: &mut Ui, session: &Session) -> Option<Click> {
 
 fn output_column(ui: &mut Ui, session: &Session) {
     ui.label(
-        RichText::new(format!("WYJŚCIE · {}", session.program))
+        RichText::new(t!("debug_panel.output", program = session.program))
             .size(11.0)
             .strong()
             .color(pal().muted),
@@ -224,4 +233,47 @@ fn output_column(ui: &mut Ui, session: &Session) {
                     .wrap(),
             );
         });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::PathBuf;
+
+    fn variable(kind: &str, reference: i64, expanded: bool) -> Variable {
+        Variable {
+            name: "count".into(),
+            value: "3".into(),
+            kind: kind.into(),
+            reference,
+            depth: 0,
+            expanded,
+        }
+    }
+
+    #[test]
+    fn frames_show_the_file_name_and_line_when_known() {
+        let mut frame = StackFrame {
+            id: 1,
+            name: "app::main".into(),
+            path: Some(PathBuf::from("/work/project/src/main.rs")),
+            line: 42,
+        };
+        assert_eq!(frame_text(&frame), "app::main · main.rs:42");
+        frame.path = None;
+        assert_eq!(frame_text(&frame), "app::main");
+    }
+
+    #[test]
+    fn variables_show_an_arrow_only_when_they_have_children() {
+        assert_eq!(variable_text(&variable("i32", 0, false)), "  count = 3");
+        assert_eq!(variable_text(&variable("i32", 0, true)), "  count = 3");
+        assert_eq!(variable_text(&variable("Vec", 7, false)), "▸ count = 3");
+        assert_eq!(variable_text(&variable("Vec", 7, true)), "▾ count = 3");
+    }
+
+    #[test]
+    fn scopes_show_no_value() {
+        assert_eq!(variable_text(&variable("scope", 5, true)), "▾ count");
+    }
 }

@@ -68,10 +68,10 @@ fn fit(original: &str, new: &str) -> String {
 fn request(path: &str, file: &str, lines: (usize, usize), fragment: &str, ask: &str) -> String {
     let file: String = file.chars().take(FILE_LIMIT).collect();
     format!(
-        "Przepisz fragment pliku {path} (wiersze {}–{}) zgodnie z poleceniem: {ask}\n\n\
-Odpowiedz wyłącznie nowym kodem tego fragmentu w jednym bloku ```, bez wyjaśnień przed ani po. \
-Zachowaj wcięcie i styl pliku. Nie zmieniaj niczego poza fragmentem; możesz czytać inne pliki projektu, jeśli to pomoże.\n\n\
-Fragment:\n```\n{fragment}\n```\n\nCały plik dla kontekstu:\n```\n{file}\n```",
+        "Rewrite the fragment of the file {path} (lines {}-{}) according to the instruction: {ask}\n\n\
+Answer only with the new code of this fragment in a single ``` block, with no explanations before or after. \
+Keep the indentation and style of the file. Do not change anything outside the fragment; you may read other project files if it helps.\n\n\
+Fragment:\n```\n{fragment}\n```\n\nThe whole file for context:\n```\n{file}\n```",
         lines.0, lines.1
     )
 }
@@ -90,10 +90,8 @@ impl App {
             self.workspace.as_ref().map(crate::Workspace::root),
             &tab.relative,
         );
-        let range = crate::text_edit::TextEditState::load(ctx, id)
-            .and_then(|state| state.cursor.char_range())
-            .map(|range| range.sorted())
-            .map(|[a, b]| (a.index, b.index));
+        let range =
+            ui::editor::editor_selection(ctx, id, &tab.view).map(|(a, b)| (a.min(b), a.max(b)));
         let (start, end) = match range {
             Some((a, b)) if a != b => (a, b),
             _ => line_at(&tab.text, tab.cursor),
@@ -198,16 +196,18 @@ impl App {
         if let Some(run) = turn.usage {
             match usage::record(&root, &run) {
                 Ok(total) => self.usage_today = total,
-                Err(error) => self.status = format!("Zapis zużycia agenta: {error}"),
+                Err(error) => {
+                    self.status = t!("app.status.usage_save_failed", error = error).into_owned();
+                }
             }
         }
         let answer = std::mem::take(&mut turn.answer);
         self.inline.turn = None;
-        if result.ends_with(": 0") && !answer.trim().is_empty() {
+        if result.success() && !answer.trim().is_empty() {
             self.inline.result = Some(fit(&self.inline.original, &code(&answer)));
         } else {
             self.inline.error = Some(if answer.trim().is_empty() {
-                format!("Agent nie odpowiedział ({result}).")
+                t!("inline_agent.error.no_answer", result = result).into_owned()
             } else {
                 answer
             });
@@ -233,8 +233,7 @@ impl App {
             .take(self.inline.end - self.inline.start)
             .collect();
         if current != self.inline.original {
-            self.inline.error =
-                Some("Fragment zmienił się w międzyczasie; zaznacz go ponownie.".into());
+            self.inline.error = Some(t!("inline_agent.error.changed").into_owned());
             return;
         }
         let start = crate::byte_at(&tab.text, self.inline.start);
@@ -244,10 +243,7 @@ impl App {
         tab.highlight = None;
         tab.cursor = self.inline.start + new.chars().count();
         self.jump = Some(tab.cursor);
-        self.status = format!(
-            "Agent zmienił fragment {} — zapisz, jeśli pasuje.",
-            name(&tab.relative)
-        );
+        self.status = t!("inline_agent.status.changed", name = name(&tab.relative)).into_owned();
         self.inline.open = false;
         self.inline.prompt.clear();
         self.focus_editor = true;
@@ -260,7 +256,7 @@ impl App {
         }
         let mut click = None;
         let mut open = true;
-        egui::Window::new("Agent w edytorze")
+        egui::Window::new(t!("inline_agent.title"))
             .id(egui::Id::new("inline-agent"))
             .open(&mut open)
             .collapsible(false)
@@ -290,14 +286,18 @@ impl App {
             .count()
             + 1;
         ui.label(
-            RichText::new(format!("{} · {lines} wierszy", name(&self.inline.path)))
-                .size(11.5)
-                .color(pal().muted),
+            RichText::new(format!(
+                "{} · {}",
+                name(&self.inline.path),
+                crate::i18n::plural("inline_agent.lines", lines)
+            ))
+            .size(11.5)
+            .color(pal().muted),
         );
         let input = ui.add_enabled(
             !self.inline.busy(),
             egui::TextEdit::singleline(&mut self.inline.prompt)
-                .hint_text("Co zmienić? np. „dodaj obsługę błędów”, „uprość”, „dopisz testy”")
+                .hint_text(t!("inline_agent.prompt.hint"))
                 .desired_width(f32::INFINITY),
         );
         if std::mem::take(&mut self.inline.focus) {
@@ -307,22 +307,24 @@ impl App {
         if self.inline.busy() {
             ui.horizontal(|ui| {
                 ui.spinner();
-                ui.label(RichText::new("Agent przepisuje fragment…").color(pal().muted));
+                ui.label(RichText::new(t!("inline_agent.busy")).color(pal().muted));
             });
         } else if let Some(new) = &self.inline.result {
             diff_view(ui, &self.inline.original, new);
             ui.horizontal(|ui| {
                 if ui
-                    .add(crate::theme::primary(egui::Button::new("Wstaw")))
+                    .add(crate::theme::primary(egui::Button::new(t!(
+                        "inline_agent.insert"
+                    ))))
                     .clicked()
                 {
                     click = Some(InlineClick::Accept);
                 }
-                if ui.button("Odrzuć").clicked() {
+                if ui.button(t!("inline_agent.discard")).clicked() {
                     click = Some(InlineClick::Close);
                 }
                 ui.label(
-                    RichText::new("Enter w polu wyśle nowe polecenie")
+                    RichText::new(t!("inline_agent.enter_hint"))
                         .size(11.0)
                         .color(pal().muted),
                 );

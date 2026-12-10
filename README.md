@@ -1,8 +1,60 @@
-# Neruvik IDE
+<p align="center">
+  <img src="assets/logos/neruvik-banner-generated.png" alt="Neruvik" width="720">
+</p>
 
-Neruvik is a native desktop IDE written in Rust and built with egui. It brings an editor, project navigation, Git, terminals, language servers, and optional AI-assisted workflows together in one application. The project is in early development: macOS is the initial target, and CI also builds and tests Windows. A Linux installation script is provided, but Linux is not currently in the CI build matrix.
+<p align="center">
+  <strong>A native IDE. From the first line to green tests.</strong><br>
+  Editor, language servers, Git, databases and an AI agent in one window, written in Rust. No Electron, no Chromium.
+</p>
 
-![Neruvik banner](assets/logos/neruvik-banner-generated.png)
+<p align="center">
+  <a href="https://github.com/Neruvik/Neruvik-IDE/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/Neruvik/Neruvik-IDE?include_prereleases&sort=semver"></a>
+  <a href="https://github.com/Neruvik/Neruvik-IDE/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/Neruvik/Neruvik-IDE/actions/workflows/ci.yml/badge.svg?branch=main"></a>
+  <a href="LICENSE"><img alt="MIT License" src="https://img.shields.io/github/license/Neruvik/Neruvik-IDE"></a>
+  <a href="https://discord.gg/TZbCuDYDuZ"><img alt="Discord" src="https://img.shields.io/badge/Discord-join-5865F2?logo=discord&logoColor=white"></a>
+</p>
+
+<p align="center">
+  <a href="https://github.com/Neruvik/Neruvik-IDE/releases/latest"><strong>Download for macOS &amp; Windows</strong></a> ·
+  <a href="https://neruvik.github.io/Neruvik-IDE/">Website</a> ·
+  <a href="docs/user-guide.md">User guide</a> ·
+  <a href="https://discord.gg/TZbCuDYDuZ">Discord</a>
+</p>
+
+<p align="center">
+  <img src="docs/media/neruvik-demo.gif" alt="Neruvik opening a file with Search Everywhere, jumping to a result from Search in Project, and showing the Git history graph" width="960">
+</p>
+
+Neruvik is a native desktop IDE written in Rust and built with egui. It brings an editor, project navigation, Git, terminals, language servers, and optional AI-assisted workflows together in one application.
+
+> **Early development.** Neruvik is young and moving fast. The interface is in English, with Polish available under Preferences → Appearance → Language. Feedback and contributions are very welcome.
+
+## Why Neruvik?
+
+- **Native and light.** A single Rust binary with a GPU-rendered egui window, not a browser in disguise.
+- **The tools you reach for every day, in one place.** Run configurations with per-project environments, a terminal, a Git history graph, pull request review, and clients for SQL, HTTP, and Elasticsearch, without plugins to hunt for.
+- **An AI agent you stay in control of.** Neruvik drives the Claude Code or Codex CLI you already use. Proposed edits come as diffs you review, changes can be reverted, and the agent's fixes are checked by running your tests.
+- **Built on tools you already have.** Language servers, `git`, and `gh`/`glab` from your `PATH`; databases are reached through built-in drivers. Your project is never uploaded anywhere by Neruvik.
+
+## Performance
+
+Startup to the first window and memory with this repository open, measured with [`scripts/bench-windows.ps1`](scripts/bench-windows.ps1) on a laptop with an Intel Core i5-1335U, 16 GB RAM and Windows 11, on AC power. Median of 10 warm launches; memory is the private working set of the whole process tree (Task Manager's Memory column) 10 seconds after launch.
+
+| Editor | Startup | Memory |
+|---|---|---|
+| **Neruvik** (main, December 2026) | **174 ms** | **37 MiB** |
+| VS Code 1.148 | 261 ms | 1001 MiB |
+| WebStorm 2026.2 | 994 ms | 1646 MiB |
+
+The first window is an early milestone for every editor: it does not wait for the first painted frame or for indexing, and memory grows as language servers and indexes warm up. Numbers vary between machines, so run the script yourself (or [`scripts/bench-macos.swift`](scripts/bench-macos.swift) on a Mac) to compare on yours.
+
+## Install
+
+Download the latest build from the [releases page](https://github.com/Neruvik/Neruvik-IDE/releases/latest):
+
+- **macOS** (Apple Silicon and Intel): unzip `Neruvik-*-macos-universal.zip` and move `Neruvik.app` to Applications. The app is not yet signed with an Apple Developer certificate, so on first launch right-click it and choose *Open*, or run `xattr -dr com.apple.quarantine /Applications/Neruvik.app`.
+- **Windows** (x64): unzip `Neruvik-*-windows-x64.zip` and run `neruvik.exe`. The binary is not yet code-signed, so SmartScreen may ask you to confirm.
+- **Linux**: build from source with `sh scripts/install-linux.sh` (see below). Packages are planned ([#41](https://github.com/Neruvik/Neruvik-IDE/issues/41)).
 
 ## Features
 
@@ -12,21 +64,29 @@ Neruvik is a native desktop IDE written in Rust and built with egui. It brings a
 - Connect to PostgreSQL, MySQL/MariaDB, SQLite, Elasticsearch, and HTTP endpoints using the built-in tools and the relevant external clients.
 - Optionally use an installed and authenticated Claude Code or Codex CLI for questions, plans, proposed edits, and controlled execution. Agent changes can be reviewed and reverted; execution requires a Git repository and saved tabs.
 
-The current application interface contains Polish text. Contributions to internationalization are welcome. Features and language-server support vary by tool and platform; the project is under active development.
+Features and language-server support vary by tool and platform; the project is under active development.
 
-## Getting started
+## Building from source
 
-Install a current stable Rust toolchain from [rustup](https://rustup.rs/) and Git. On macOS, install Xcode Command Line Tools as well. On Linux, native GTK development dependencies are required; the lint workflow installs `pkg-config` and `libgtk-3-dev` on Ubuntu.
+Install a current stable Rust toolchain from [rustup](https://rustup.rs/) and Git. On macOS, install Xcode Command Line Tools as well. On Linux, native GTK development dependencies are required; the CI workflow installs `pkg-config` and `libgtk-3-dev` on Ubuntu.
 
 ```sh
 git clone https://github.com/Neruvik/Neruvik-IDE.git
 cd Neruvik-IDE
-cargo run --release --locked
+cargo run --locked
 # Or open a project directly:
-cargo run --release --locked -- /path/to/project
+cargo run --locked -- /path/to/project
 ```
 
-On Windows, `cargo build --release --locked` produces `target\release\neruvik.exe`. On macOS, `sh scripts/package-macos.sh` builds `target/Neruvik.app` with an ad-hoc signature; pass `--universal` for Apple Silicon and Intel. On Linux, `sh scripts/install-linux.sh` builds and installs the binary and desktop entry under your user account. Releases, when available, are on the [releases page](https://github.com/Neruvik/Neruvik-IDE/releases). Release builds are not signed with an Apple Developer or Windows code-signing certificate.
+For day-to-day development, the default Cargo profile reuses incremental build artifacts and keeps source locations in backtraces. For a debugger session that needs local variables, run `CARGO_PROFILE_DEV_DEBUG=2 cargo run --locked` in a POSIX shell, or set `CARGO_PROFILE_DEV_DEBUG` to `2` in your shell before running Cargo.
+
+To run a release build locally:
+
+```sh
+cargo run --release --locked
+```
+
+On Windows, `cargo build --release --locked` produces `target\release\neruvik.exe`. On macOS, `sh scripts/package-macos.sh` builds `target/Neruvik.app` with an ad-hoc signature; pass `--universal` for Apple Silicon and Intel. On Linux, `sh scripts/install-linux.sh` builds and installs the binary and desktop entry under your user account.
 
 ## Language tools and integrations
 
@@ -42,13 +102,24 @@ Syntax highlighting works locally. Completion and navigation require the relevan
 | Vue | `npm install -g @vue/language-server` |
 | Svelte | `npm install -g svelte-language-server` |
 
-Server capabilities differ. Vue projects may need additional TypeScript configuration. The editor supports UTF-8 text files up to 512 KiB. PR/MR integration requires an authenticated `gh` or `glab` CLI. Database access uses `psql`, `mysql`, or `sqlite3` from `PATH`.
+Server capabilities differ. Vue projects may need additional TypeScript configuration. The editor supports UTF-8 text files up to 512 KiB. PR/MR integration requires an authenticated `gh` or `glab` CLI. Databases are reached through built-in Rust drivers for PostgreSQL, MySQL/MariaDB, and SQLite; no database client is needed.
 
 For a fuller overview of shortcuts, project configuration, agent modes, and integrations, see the [user guide](docs/user-guide.md).
 
 ## Project data and security
 
 Project configuration is stored in `.neruvik/config.json`, with session data and scratch files in `.neruvik/`. Environment variables in the configuration are stored as plain text: do not put secrets there. Supported credentials are stored in the system credential store. Agent integrations invoke external CLI tools and may read project content; review their permissions and proposed changes before applying them. See [SECURITY.md](SECURITY.md) for reporting vulnerabilities.
+
+## Roadmap
+
+The near-term priorities are tracked as issues:
+
+- Linux packages in the release workflow ([#41](https://github.com/Neruvik/Neruvik-IDE/issues/41))
+- Language server installer for Linux and Windows ([#42](https://github.com/Neruvik/Neruvik-IDE/issues/42))
+- Editor essentials: code folding, split view, auto-save, Git blame ([#31](https://github.com/Neruvik/Neruvik-IDE/issues/31), [#33](https://github.com/Neruvik/Neruvik-IDE/issues/33), [#36](https://github.com/Neruvik/Neruvik-IDE/issues/36), [#37](https://github.com/Neruvik/Neruvik-IDE/issues/37))
+- Accessibility: screen readers, UI scaling, high contrast ([#43](https://github.com/Neruvik/Neruvik-IDE/issues/43))
+
+See all [open issues](https://github.com/Neruvik/Neruvik-IDE/issues), or pick a [good first issue](https://github.com/Neruvik/Neruvik-IDE/labels/good%20first%20issue).
 
 ## Contributing
 

@@ -84,7 +84,7 @@ impl App {
         let screen = ctx.screen_rect();
         let width = (screen.width() - 24.0).clamp(100.0, 480.0);
         let tabs = &self.tabs;
-        egui::Window::new("Użycia symbolu")
+        egui::Window::new(t!("editor.references.title"))
             .id(egui::Id::new("references-peek"))
             .open(&mut visible)
             .fixed_pos(anchor + Vec2::new(0.0, 4.0))
@@ -122,10 +122,10 @@ impl Peek {
 
     fn show(&mut self, ui: &mut Ui, height: f32, tabs: &[Document]) -> Option<Action> {
         if self.is_empty() {
-            ui.label("Nie znaleziono użyć symbolu.");
+            ui.label(t!("editor.references.empty"));
             return None;
         }
-        if ui.button("Otwórz w panelu Użycia").clicked() {
+        if ui.button(t!("editor.references.pin")).clicked() {
             return Some(Action::Pin);
         }
         ui.separator();
@@ -164,7 +164,7 @@ impl Hit {
                 .map_or_else(
                     || {
                         [
-                            "Podgląd kodu niedostępny".into(),
+                            t!("editor.references.preview_unavailable").into_owned(),
                             String::new(),
                             String::new(),
                         ]

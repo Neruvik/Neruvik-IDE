@@ -129,10 +129,7 @@ impl Trace {
             self.nodes.push(Node::new(item.clone(), Vec::new()));
         }
         if self.roots.is_empty() {
-            self.error = Some(
-                "Serwer nie znalazł funkcji ani metody pod kursorem. Ustaw kursor na nazwie i spróbuj ponownie."
-                    .into(),
-            );
+            self.error = Some(t!("trace.error.no_symbol").into_owned());
         }
     }
 
@@ -158,7 +155,11 @@ impl Trace {
     pub fn receive(&mut self, pending: &Pending, message: &Value) {
         let &Pending::Children(parent) = pending;
         if let Some(error) = message.get("error") {
-            self.error = Some(error["message"].as_str().unwrap_or("Błąd serwera").into());
+            self.error = Some(
+                error["message"]
+                    .as_str()
+                    .map_or_else(|| t!("trace.error.server").into_owned(), Into::into),
+            );
             self.nodes[parent].children = Some(Vec::new());
             return;
         }
@@ -214,13 +215,10 @@ impl App {
         }
         let mut clicks = Vec::new();
         let mut direction = self.trace.direction;
-        let title = self
-            .trace
-            .roots
-            .first()
-            .map_or("Ślad wykonania".to_owned(), |&root| {
-                format!("Ślad wykonania · {}", self.trace.nodes[root].name)
-            });
+        let title = self.trace.roots.first().map_or_else(
+            || t!("trace.title").into_owned(),
+            |&root| t!("trace.title_named", name = self.trace.nodes[root].name).into_owned(),
+        );
         let Some(window) = self.tool_window(tools::Tool::Trace) else {
             return;
         };
@@ -230,9 +228,9 @@ impl App {
         window.show(ctx, |ui| {
             ui.heading(title);
             ui.horizontal(|ui| {
-                ui.selectable_value(&mut page, Page::Calls, "Drzewo wywołań");
-                ui.selectable_value(&mut page, Page::Data, "Przepływ danych");
-                ui.selectable_value(&mut page, Page::Compare, "Przed i po zmianie");
+                ui.selectable_value(&mut page, Page::Calls, t!("trace.page.calls"));
+                ui.selectable_value(&mut page, Page::Data, t!("trace.page.data"));
+                ui.selectable_value(&mut page, Page::Compare, t!("trace.page.compare"));
             });
             ui.separator();
             if page == Page::Data {
@@ -241,15 +239,15 @@ impl App {
             }
             if page == Page::Compare {
                 ui.horizontal(|ui| {
-                    ui.selectable_value(&mut baseline, Baseline::Head, "HEAD → bieżąca wersja");
+                    ui.selectable_value(&mut baseline, Baseline::Head, t!("trace.baseline.head"));
                     ui.add_enabled_ui(has_proposal, |ui| {
                         ui.selectable_value(
                             &mut baseline,
                             Baseline::Proposal,
-                            "Bieżąca → propozycja agenta",
+                            t!("trace.baseline.proposal"),
                         )
                     });
-                    if ui.add(crate::theme::compact("Odśwież")).clicked() {
+                    if ui.add(crate::theme::compact(t!("trace.refresh"))).clicked() {
                         clicks.push(Click::Refresh);
                     }
                 });
@@ -258,8 +256,16 @@ impl App {
                 return;
             }
             ui.horizontal(|ui| {
-                ui.selectable_value(&mut direction, Direction::Incoming, "Kto wywołuje");
-                ui.selectable_value(&mut direction, Direction::Outgoing, "Co wywołuje");
+                ui.selectable_value(
+                    &mut direction,
+                    Direction::Incoming,
+                    t!("trace.direction.incoming"),
+                );
+                ui.selectable_value(
+                    &mut direction,
+                    Direction::Outgoing,
+                    t!("trace.direction.outgoing"),
+                );
                 ui.label(RichText::new(format!("· {}", self.trace.server)).color(pal().muted));
             });
             ui.separator();
@@ -309,19 +315,23 @@ impl App {
             .roots
             .first()
             .map(|&root| &self.trace.nodes[root])
-            .ok_or("Brak funkcji w śladzie.")?;
+            .ok_or_else(|| t!("trace.error.no_function").into_owned())?;
         let location = node
             .location
             .as_ref()
-            .ok_or("Serwer nie podał położenia funkcji.")?;
+            .ok_or_else(|| t!("trace.error.no_location").into_owned())?;
         let full = location
             .uri
             .to_file_path()
-            .map_err(|()| "Funkcja nie leży w pliku lokalnym.".to_owned())?;
-        let root = self.workspace.as_ref().ok_or("Otwórz projekt.")?.root();
+            .map_err(|()| t!("trace.error.not_local").into_owned())?;
+        let root = self
+            .workspace
+            .as_ref()
+            .ok_or_else(|| t!("trace.error.open_project").into_owned())?
+            .root();
         let relative = full
             .strip_prefix(root)
-            .map_err(|_| "Funkcja leży poza projektem.".to_owned())?
+            .map_err(|_| t!("trace.error.outside_project").into_owned())?
             .to_path_buf();
         Ok((relative, location.range.start.line, node.name.clone()))
     }
@@ -330,7 +340,11 @@ impl App {
         if let Some(tab) = self.tabs.iter().find(|tab| tab.relative == relative) {
             return Ok(tab.text.clone());
         }
-        let root = self.workspace.as_ref().ok_or("Otwórz projekt.")?.root();
+        let root = self
+            .workspace
+            .as_ref()
+            .ok_or_else(|| t!("trace.error.open_project").into_owned())?
+            .root();
         read_text(&root.join(relative))
             .map(|(text, _)| text)
             .map_err(|error| error.to_string())
@@ -340,7 +354,7 @@ impl App {
         let (relative, line, _) = self.trace_root()?;
         let text = self.current_text(&relative)?;
         let flow = dataflow::flow_at(&text, line, dataflow::is_python(&relative))
-            .ok_or("Nie znaleziono treści funkcji.")?;
+            .ok_or_else(|| t!("trace.error.no_body").into_owned())?;
         Ok((relative, flow))
     }
 
@@ -350,17 +364,24 @@ impl App {
         let current = self.current_text(&relative)?;
         let (before, after) = match self.trace.baseline {
             Baseline::Head => {
-                let root = self.workspace.as_ref().ok_or("Otwórz projekt.")?.root();
+                let root = self
+                    .workspace
+                    .as_ref()
+                    .ok_or_else(|| t!("trace.error.open_project").into_owned())?
+                    .root();
                 let head = git::base_text(root, &relative, git::Place::Head)?;
                 (head, current)
             }
             Baseline::Proposal => {
-                let proposal = self.proposal.as_ref().ok_or("Brak propozycji agenta.")?;
+                let proposal = self
+                    .proposal
+                    .as_ref()
+                    .ok_or_else(|| t!("trace.error.no_proposal").into_owned())?;
                 let file = proposal
                     .files
                     .iter()
                     .find(|file| file.path == relative)
-                    .ok_or("Propozycja agenta nie zmienia tego pliku.")?;
+                    .ok_or_else(|| t!("trace.error.proposal_unchanged").into_owned())?;
                 (current, file.after.replace("\r\n", "\n"))
             }
         };
@@ -373,18 +394,20 @@ impl App {
             &after,
             (self.trace.baseline == Baseline::Head).then_some(line),
         )
-        .ok_or_else(|| format!("Funkcji {name} nie ma w nowej wersji."))?;
+        .ok_or_else(|| t!("trace.error.not_in_new", name = name).into_owned())?;
         let Some(old) = flow(&before, None) else {
-            return Err(format!(
-                "Funkcji {name} nie ma w poprzedniej wersji: jest nowa (wywołania: {}).",
-                new.call_names().into_iter().collect::<Vec<_>>().join(", ")
-            ));
+            return Err(t!(
+                "trace.error.not_in_old",
+                name = name,
+                calls = new.call_names().into_iter().collect::<Vec<_>>().join(", ")
+            )
+            .into_owned());
         };
         Ok(dataflow::compare(&old, &new))
     }
 
     fn data_page(&self, ui: &mut Ui, clicks: &mut Vec<Click>) {
-        if ui.add(crate::theme::compact("Odśwież")).clicked() {
+        if ui.add(crate::theme::compact(t!("trace.refresh"))).clicked() {
             clicks.push(Click::Refresh);
         }
         let (path, flow) = match &self.trace.data {
@@ -399,19 +422,17 @@ impl App {
             Some(Ok(data)) => data,
         };
         ui.label(
-            RichText::new(
-                "Analiza tekstu funkcji: parametry, zmienne lokalne i pola z miejscami zapisu, odczytu i przekazania dalej.",
-            )
-            .size(11.5)
-            .color(pal().muted),
+            RichText::new(t!("trace.data.intro"))
+                .size(11.5)
+                .color(pal().muted),
         );
         egui::ScrollArea::vertical()
             .auto_shrink([false, false])
             .show(ui, |ui| {
                 for (title, role) in [
-                    ("Źródła: parametry", dataflow::Role::Parameter),
-                    ("Pola obiektu (stan)", dataflow::Role::Field),
-                    ("Zmienne lokalne", dataflow::Role::Local),
+                    (t!("trace.data.parameters"), dataflow::Role::Parameter),
+                    (t!("trace.data.fields"), dataflow::Role::Field),
+                    (t!("trace.data.locals"), dataflow::Role::Local),
                 ] {
                     let variables: Vec<_> =
                         flow.variables.iter().filter(|v| v.role == role).collect();
@@ -432,9 +453,9 @@ impl App {
                                     ui.label(RichText::new(&variable.name).monospace());
                                     if role == dataflow::Role::Field {
                                         let (text, color) = if written {
-                                            ("zapis stanu", pal().amber)
+                                            (t!("trace.data.state_write"), pal().amber)
                                         } else {
-                                            ("odczyt stanu", pal().accent)
+                                            (t!("trace.data.state_read"), pal().accent)
                                         };
                                         ui.label(RichText::new(text).size(11.5).color(color));
                                     }
@@ -443,14 +464,14 @@ impl App {
                                     ui,
                                     path,
                                     clicks,
-                                    "zapis:",
+                                    &t!("trace.data.writes"),
                                     &variable.lines(|a| *a == dataflow::Access::Write),
                                 );
                                 line_link(
                                     ui,
                                     path,
                                     clicks,
-                                    "odczyt:",
+                                    &t!("trace.data.reads"),
                                     &variable.lines(|a| *a == dataflow::Access::Read),
                                 );
                                 let mut passed: Vec<String> = variable
@@ -466,9 +487,9 @@ impl App {
                                 passed.dedup();
                                 if !passed.is_empty() {
                                     ui.label(
-                                        RichText::new(format!(
-                                            "przekazane do: {}",
-                                            passed.join(", ")
+                                        RichText::new(t!(
+                                            "trace.data.passed_to",
+                                            calls = passed.join(", ")
                                         ))
                                         .size(11.5)
                                         .color(pal().green),
@@ -479,14 +500,24 @@ impl App {
                     }
                 }
                 ui.add_space(6.0);
-                ui.label(RichText::new("Wyjście").strong());
+                ui.label(RichText::new(t!("trace.data.output")).strong());
                 if flow.returns.is_empty() {
-                    ui.label(RichText::new("brak return").size(11.5).color(pal().muted));
+                    ui.label(
+                        RichText::new(t!("trace.data.no_return"))
+                            .size(11.5)
+                            .color(pal().muted),
+                    );
                 } else {
-                    line_link(ui, path, clicks, "return w wierszach:", &flow.returns);
+                    line_link(
+                        ui,
+                        path,
+                        clicks,
+                        &t!("trace.data.returns_at"),
+                        &flow.returns,
+                    );
                 }
                 ui.add_space(6.0);
-                ui.label(RichText::new("Wywołania").strong());
+                ui.label(RichText::new(t!("trace.data.calls")).strong());
                 for (name, line) in &flow.calls {
                     if ui
                         .link(RichText::new(format!("{name} · {}", line + 1)).monospace())
@@ -511,10 +542,7 @@ impl App {
             Some(Ok(comparison)) => comparison,
         };
         if comparison.unchanged() {
-            ui.label(
-                RichText::new("Wywołania, zapisy, parametry i liczba return są takie same.")
-                    .color(pal().green),
-            );
+            ui.label(RichText::new(t!("trace.compare.unchanged")).color(pal().green));
             return;
         }
         let row = |ui: &mut Ui, title: &str, added: &[String], removed: &[String]| {
@@ -539,30 +567,30 @@ impl App {
             }
         };
         ui.columns(2, |columns| {
-            columns[0].label(RichText::new("Wersja przed zmianą").color(pal().muted));
+            columns[0].label(RichText::new(t!("trace.compare.before")).color(pal().muted));
             columns[0].label(
                 RichText::new(format!("({})", comparison.parameters_before.join(", "))).monospace(),
             );
-            columns[1].label(RichText::new("Wersja zmiany").color(pal().muted));
+            columns[1].label(RichText::new(t!("trace.compare.after")).color(pal().muted));
             columns[1].label(
                 RichText::new(format!("({})", comparison.parameters_after.join(", "))).monospace(),
             );
         });
         row(
             ui,
-            "Wywołania",
+            &t!("trace.data.calls"),
             &comparison.calls_added,
             &comparison.calls_removed,
         );
         row(
             ui,
-            "Zapisy",
+            &t!("trace.compare.writes"),
             &comparison.writes_added,
             &comparison.writes_removed,
         );
         row(
             ui,
-            "Odczyty stanu",
+            &t!("trace.compare.state_reads"),
             &comparison.reads_added,
             &comparison.reads_removed,
         );
@@ -607,7 +635,7 @@ impl App {
             .show_header(ui, |ui| {
                 if ui
                     .link(RichText::new(&node.name).monospace().color(pal().ink))
-                    .on_hover_text("Przejdź do definicji")
+                    .on_hover_text(t!("trace.node.definition.tooltip"))
                     .clicked()
                 {
                     if let Some(location) = &node.location {
@@ -641,8 +669,8 @@ impl App {
                 }
                 if let Some(call) = node.calls.first() {
                     if ui
-                        .add(crate::theme::compact("miejsce wywołania"))
-                        .on_hover_text("Otwórz miejsce, w którym następuje wywołanie")
+                        .add(crate::theme::compact(t!("trace.node.call_site")))
+                        .on_hover_text(t!("trace.node.call_site.tooltip"))
                         .clicked()
                     {
                         clicks.push(Click::Open(call.clone()));
@@ -654,10 +682,10 @@ impl App {
                     ui.spinner();
                 }
                 Some(children) if children.is_empty() => {
-                    ui.label(RichText::new("Brak").color(pal().muted));
+                    ui.label(RichText::new(t!("trace.node.none")).color(pal().muted));
                 }
                 Some(_) if depth >= MAX_DEPTH => {
-                    ui.label(RichText::new("Za głęboko").color(pal().muted));
+                    ui.label(RichText::new(t!("trace.node.too_deep")).color(pal().muted));
                 }
                 Some(children) => {
                     for &child in children {
@@ -671,7 +699,7 @@ impl App {
         let id = self.next_id;
         let message = self.trace.request(index);
         let Some(client) = self.clients.get_mut(&self.trace.server) else {
-            self.trace.error = Some("Serwer językowy nie działa. Otwórz ślad ponownie.".into());
+            self.trace.error = Some(t!("trace.error.server_down").into_owned());
             return;
         };
         let mut message = message;
@@ -761,7 +789,8 @@ mod tests {
         let mut app = App::new(&ctx, None);
         app.recent_path = None;
         app.open_project(root, &ctx);
-        let uri = url::Url::from_file_path(root.canonicalize().unwrap().join("a.rs")).unwrap();
+        let uri =
+            url::Url::from_file_path(dunce::canonicalize(root).unwrap().join("a.rs")).unwrap();
         app.trace.start(
             "rust-analyzer".into(),
             &json!([item("run", uri.as_str(), 1)]),

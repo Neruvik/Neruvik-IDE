@@ -1,0 +1,32 @@
+_version: 2
+# Words used across the whole interface.
+common.open:
+  en: "Open"
+  pl: "Otwórz"
+common.open_ellipsis:
+  en: "Open…"
+  pl: "Otwórz…"
+common.cancel:
+  en: "Cancel"
+  pl: "Anuluj"
+common.close:
+  en: "Close"
+  pl: "Zamknij"
+common.save:
+  en: "Save"
+  pl: "Zapisz"
+common.copy:
+  en: "Copy"
+  pl: "Kopiuj"
+common.stop:
+  en: "Stop"
+  pl: "Zatrzymaj"
+common.files.one:
+  en: "%{n} file"
+  pl: "%{n} plik"
+common.files.few:
+  en: "%{n} files"
+  pl: "%{n} pliki"
+common.files.many:
+  en: "%{n} files"
+  pl: "%{n} plików"

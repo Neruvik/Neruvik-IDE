@@ -96,12 +96,15 @@ const NOTE_LIMIT: usize = 24_000;
 /// Ask the agent, in the session where it made the changes, why it made each hunk.
 pub fn note_prompt(hunks: &[Hunk]) -> String {
     let mut text = String::from(
-        "Opisz po polsku każdy fragment zmian, które właśnie wprowadziłeś: w 1–2 zdaniach co zmienia i po co. \
-Nie zmieniaj plików. Odpowiedz wyłącznie tablicą JSON: [{\"hunk\": numer fragmentu, \"why\": \"opis\"}].\n",
+        &format!(
+            "Describe in {} each hunk of the changes you just made: in 1-2 sentences what it changes and why. \
+Do not change any files. Answer only with a JSON array: [{{\"hunk\": hunk number, \"why\": \"description\"}}].\n",
+            crate::i18n::answer_language()
+        ),
     );
     for (index, hunk) in hunks.iter().enumerate() {
         let mut block = format!(
-            "\nFragment {}: {} {}\n```diff\n",
+            "\nHunk {}: {} {}\n```diff\n",
             index + 1,
             hunk.path.display(),
             hunk.header
@@ -115,7 +118,7 @@ Nie zmieniaj plików. Odpowiedz wyłącznie tablicą JSON: [{\"hunk\": numer fra
         }
         block.push_str("```\n");
         if text.len() + block.len() > NOTE_LIMIT {
-            text.push_str("\n(Dalsze fragmenty pominięto.)\n");
+            text.push_str("\n(The remaining hunks were left out.)\n");
             break;
         }
         text.push_str(&block);
@@ -163,7 +166,11 @@ impl App {
         }
         let prompt = note_prompt(&work.hunks);
         self.start_agent(
-            format!("Opisz zmiany ({} fragmentów)", work.hunks.len()),
+            t!(
+                "hunks.note_label",
+                count = crate::i18n::plural("hunks.count", work.hunks.len())
+            )
+            .into_owned(),
             prompt,
             agent::Access::Read,
             agent::Purpose::Annotate,
@@ -176,9 +183,9 @@ impl App {
             return;
         };
         match take_notes(&mut work.hunks, answer) {
-            Ok(0) => self.status = "Agent nie opisał fragmentów zmian.".into(),
+            Ok(0) => self.status = t!("hunks.status.no_notes").into_owned(),
             Ok(_) => {}
-            Err(error) => self.status = format!("Opisy zmian: {error}"),
+            Err(error) => self.status = t!("hunks.status.notes_error", error = error).into_owned(),
         }
     }
 
@@ -262,10 +269,7 @@ impl App {
             .iter()
             .any(|tab| tab.relative == hunk.path && tab.dirty())
         {
-            self.status = format!(
-                "{} ma niezapisane zmiany. Zapisz je przed cofnięciem fragmentu.",
-                hunk.path.display()
-            );
+            self.status = t!("hunks.status.unsaved", path = hunk.path.display()).into_owned();
             return;
         }
         let patch = hunk.patch();
@@ -298,7 +302,9 @@ impl App {
                 self.reload_clean_tabs(root, &[change]);
                 self.git.wanted = true;
             }
-            (Err(error), _) => self.status = format!("Cofanie fragmentu: {error}"),
+            (Err(error), _) => {
+                self.status = t!("hunks.status.revert_error", error = error).into_owned();
+            }
             (Ok(()), None) => {}
         }
     }
@@ -310,24 +316,24 @@ fn review_header(ui: &mut Ui, hunks: &[Hunk], noting: bool) -> Option<Click> {
     let open = count(State::Open);
     let mut click = None;
     ui.horizontal(|ui| {
-        ui.label(RichText::new("Przegląd zmian agenta").strong().size(15.0));
+        ui.label(RichText::new(t!("hunks.title")).strong().size(15.0));
         ui.label(
-            RichText::new(format!(
-                "{} fragmentów · {} do przejrzenia · {} zostaje · {} cofnięto",
-                hunks.len(),
-                open,
-                count(State::Kept),
-                count(State::Reverted)
+            RichText::new(t!(
+                "hunks.summary",
+                count = crate::i18n::plural("hunks.count", hunks.len()),
+                open = open,
+                kept = count(State::Kept),
+                reverted = count(State::Reverted)
             ))
             .color(pal().muted),
         );
         if noting {
             ui.spinner();
-            ui.label(RichText::new("Agent opisuje zmiany…").color(pal().muted));
+            ui.label(RichText::new(t!("hunks.noting")).color(pal().muted));
         }
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             if ui
-                .add_enabled(open > 0, egui::Button::new("Zostaw pozostałe"))
+                .add_enabled(open > 0, egui::Button::new(t!("hunks.keep_rest")))
                 .clicked()
             {
                 click = Some(Click::KeepRest);
@@ -369,24 +375,24 @@ fn hunk_card(ui: &mut Ui, index: usize, hunk: &Hunk) -> Option<Click> {
                     |ui| match hunk.state {
                         State::Open => {
                             if ui
-                                .button(RichText::new("Cofnij").color(pal().error))
-                                .on_hover_text("Usuwa ten fragment z pliku; reszta zmian zostaje")
+                                .button(RichText::new(t!("hunks.revert")).color(pal().error))
+                                .on_hover_text(t!("hunks.revert.tooltip"))
                                 .clicked()
                             {
                                 click = Some(Click::Revert(index));
                             }
                             if ui
-                                .button(RichText::new("Zostaw").color(pal().green))
+                                .button(RichText::new(t!("hunks.keep")).color(pal().green))
                                 .clicked()
                             {
                                 click = Some(Click::Keep(index));
                             }
                         }
                         State::Kept => {
-                            ui.label(RichText::new("zostaje").color(pal().green));
+                            ui.label(RichText::new(t!("hunks.kept")).color(pal().green));
                         }
                         State::Reverted => {
-                            ui.label(RichText::new("cofnięto").color(pal().error));
+                            ui.label(RichText::new(t!("hunks.reverted")).color(pal().error));
                         }
                     },
                 );
@@ -423,8 +429,11 @@ fn hunk_lines(ui: &mut Ui, hunk: &Hunk) {
             }
             if hunk.lines.len() > SHOWN_LINES {
                 ui.label(
-                    RichText::new(format!("… i {} wierszy", hunk.lines.len() - SHOWN_LINES))
-                        .color(pal().muted),
+                    RichText::new(crate::i18n::plural(
+                        "hunks.more_lines",
+                        hunk.lines.len() - SHOWN_LINES,
+                    ))
+                    .color(pal().muted),
                 );
             }
         });
@@ -482,10 +491,7 @@ index 0000000..3
         assert_eq!(hunks[1].note.as_deref(), Some("Dodaje wiersz."));
         assert!(hunks[0].note.is_none());
         let prompt = note_prompt(&hunks);
-        assert!(
-            prompt.contains("Fragment 3: new.txt @@ -0,0 +1 @@"),
-            "{prompt}"
-        );
+        assert!(prompt.contains("Hunk 3: new.txt @@ -0,0 +1 @@"), "{prompt}");
     }
 
     fn git(root: &Path, args: &[&str]) {
@@ -507,6 +513,8 @@ index 0000000..3
     fn reverting_one_hunk_keeps_the_others_even_in_a_subdirectory() {
         let repo = tempfile::tempdir().unwrap();
         git(repo.path(), &["init", "-q"]);
+        // Line endings stay as written even where Git for Windows sets autocrlf.
+        git(repo.path(), &["config", "core.autocrlf", "false"]);
         let root = repo.path().join("app");
         fs::create_dir(&root).unwrap();
         let original: String = (1..=30).map(|n| format!("line {n}\n")).collect();

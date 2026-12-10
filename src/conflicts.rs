@@ -2,6 +2,8 @@
 //! with both sides, and the person keeps theirs, ours or both. When every block is
 //! decided, the file is written without markers and staged as resolved.
 
+use std::borrow::Cow;
+
 use crate::{
     git, name, pal, read_text, tools, workspace, App, Context, Frame, Path, PathBuf, RichText,
     Stroke,
@@ -37,32 +39,41 @@ pub enum Choice {
 /// project and "theirs" the task's work, which "mine" and "theirs" would turn around.
 #[derive(Clone, Copy)]
 struct Sides {
-    ours: &'static str,
-    theirs: &'static str,
+    task: bool,
 }
 
-const MERGE_SIDES: Sides = Sides {
-    ours: "Moje",
-    theirs: "Ich",
-};
-const TASK_SIDES: Sides = Sides {
-    ours: "Projekt",
-    theirs: "Zadanie",
-};
+const MERGE_SIDES: Sides = Sides { task: false };
+const TASK_SIDES: Sides = Sides { task: true };
 
 impl Sides {
+    fn ours(self) -> Cow<'static, str> {
+        if self.task {
+            t!("conflicts.side.project")
+        } else {
+            t!("conflicts.side.mine")
+        }
+    }
+
+    fn theirs(self) -> Cow<'static, str> {
+        if self.task {
+            t!("conflicts.side.task")
+        } else {
+            t!("conflicts.side.theirs")
+        }
+    }
+
     fn choices(self) -> [(Choice, String); 4] {
-        let (ours, theirs) = (self.ours, self.theirs);
+        let (ours, theirs) = (self.ours(), self.theirs());
         [
-            (Choice::Ours, ours.to_owned()),
-            (Choice::Theirs, theirs.to_owned()),
+            (Choice::Ours, ours.to_string()),
+            (Choice::Theirs, theirs.to_string()),
             (
                 Choice::OursThenTheirs,
-                format!("Oba: {ours}, potem {theirs}"),
+                t!("conflicts.choice.both", first = ours, second = theirs).into_owned(),
             ),
             (
                 Choice::TheirsThenOurs,
-                format!("Oba: {theirs}, potem {ours}"),
+                t!("conflicts.choice.both", first = theirs, second = ours).into_owned(),
             ),
         ]
     }
@@ -231,11 +242,10 @@ impl App {
             }
         };
         let Some(segments) = parse(&text) else {
-            self.status = format!(
-                "{} nie ma znaczników konfliktu: otwieram w edytorze.",
-                name(path)
-            );
             self.open_tab(&self.project_path(root, path));
+            if self.status.is_empty() {
+                self.status = t!("conflicts.status.no_markers", name = name(path)).into_owned();
+            }
             return;
         };
         let count = segments
@@ -273,7 +283,7 @@ impl App {
             .iter()
             .any(|tab| tab.relative == in_project && tab.dirty())
         {
-            self.status = format!("Zapisz albo odrzuć najpierw zmiany w {}.", name(&view.path));
+            self.status = t!("conflicts.status.save_first", name = name(&view.path)).into_owned();
             return;
         }
         let Some(text) = resolve(&view.segments, &view.choices) else {
@@ -299,10 +309,7 @@ impl App {
                 if let Some(id) = task {
                     self.task_file_resolved(id, &root, &path);
                 } else {
-                    self.status = format!(
-                        "Rozwiązano konflikty w {} i dodano do commita.",
-                        name(&path)
-                    );
+                    self.status = t!("conflicts.status.resolved", name = name(&path)).into_owned();
                     self.git.reload.push(path);
                     self.git.wanted = true;
                 }
@@ -319,13 +326,13 @@ impl App {
         };
         let path = view.path.display().to_string();
         let request = format!(
-            "Plik {path} ma konflikty scalania (znaczniki <<<<<<<, =======, >>>>>>>). Rozwiąż wszystkie: \
-przeczytaj obie strony i kod wokół, zachowaj intencję obu zmian i usuń znaczniki. \
-Nie uruchamiaj git add ani git commit; zmień tylko ten plik, chyba że rozwiązanie wymaga drobnej zmiany obok. \
-Jeśli możesz, uruchom build lub testy, żeby sprawdzić wynik."
+            "The file {path} has merge conflicts (markers <<<<<<<, =======, >>>>>>>). Resolve all of them: \
+read both sides and the code around them, keep the intent of both changes and remove the markers. \
+Do not run git add or git commit; change only this file, unless the resolution needs a small change nearby. \
+If you can, run a build or the tests to check the result."
         );
         if self.start_work(
-            format!("Rozwiąż konflikty: {}", name(&view.path)),
+            t!("conflicts.work_label", name = name(&view.path)).into_owned(),
             &request,
             ctx,
         ) {
@@ -371,43 +378,48 @@ Jeśli możesz, uruchom build lub testy, żeby sprawdzić wynik."
             .count();
         ui.horizontal(|ui| {
             ui.label(
-                RichText::new(format!("Konflikty · {}", view.path.display()))
+                RichText::new(t!("conflicts.title", path = view.path.display()).into_owned())
                     .strong()
                     .size(15.0),
             );
             ui.label(
-                RichText::new(format!("rozwiązane {decided} z {}", view.choices.len()))
-                    .color(pal().muted),
+                RichText::new(
+                    t!(
+                        "conflicts.progress",
+                        done = decided,
+                        total = view.choices.len()
+                    )
+                    .into_owned(),
+                )
+                .color(pal().muted),
             );
         });
         ui.horizontal(|ui| {
             if ui
                 .add_enabled(
                     decided == view.choices.len(),
-                    crate::theme::primary(egui::Button::new("Zapisz i oznacz jako rozwiązany")),
+                    crate::theme::primary(egui::Button::new(t!("conflicts.save_resolved"))),
                 )
-                .on_disabled_hover_text("Wybierz wersję dla każdego konfliktu")
+                .on_disabled_hover_text(t!("conflicts.save_resolved.disabled"))
                 .clicked()
             {
                 click = Some(Click::Save);
             }
             if view.task.is_none()
                 && ui
-                .add_enabled(
-                    self.agent_job.is_none(),
-                    egui::Button::new("Agent: rozwiąż wszystkie"),
-                )
-                .on_hover_text(
-                    "Agent łączy obie strony w trybie Wykonaj; wynik przejrzysz kawałek po kawałku",
-                )
-                .clicked()
+                    .add_enabled(
+                        self.agent_job.is_none(),
+                        egui::Button::new(t!("conflicts.agent")),
+                    )
+                    .on_hover_text(t!("conflicts.agent.tooltip"))
+                    .clicked()
             {
                 click = Some(Click::Agent);
             }
-            if ui.button("Edytuj ręcznie").clicked() {
+            if ui.button(t!("conflicts.edit_manually")).clicked() {
                 click = Some(Click::Edit);
             }
-            if ui.button("Zamknij").clicked() {
+            if ui.button(t!("common.close")).clicked() {
                 click = Some(Click::Close);
             }
         });
@@ -457,25 +469,25 @@ fn conflict_block(
         .inner_margin(8.0)
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
-            ui.label(RichText::new(format!("Konflikt {}", index + 1)).strong());
+            ui.label(RichText::new(t!("conflicts.block", n = index + 1).into_owned()).strong());
             ui.columns(2, |columns| {
                 side(
                     &mut columns[0],
-                    &format!("{} · {}", sides.ours, conflict.ours_label),
+                    &format!("{} · {}", sides.ours(), conflict.ours_label),
                     &conflict.ours,
                     chosen,
                     Choice::Ours,
                 );
                 side(
                     &mut columns[1],
-                    &format!("{} · {}", sides.theirs, conflict.theirs_label),
+                    &format!("{} · {}", sides.theirs(), conflict.theirs_label),
                     &conflict.theirs,
                     chosen,
                     Choice::Theirs,
                 );
             });
             if let Some(base) = &conflict.base {
-                egui::CollapsingHeader::new(RichText::new("Wspólny przodek").size(11.5))
+                egui::CollapsingHeader::new(RichText::new(t!("conflicts.base")).size(11.5))
                     .id_salt(("conflict-base", index))
                     .show(ui, |ui| {
                         ui.label(
@@ -505,11 +517,14 @@ fn side(ui: &mut egui::Ui, title: &str, text: &str, chosen: Option<Choice>, mine
     ui.label(RichText::new(title).size(11.5).color(pal().muted));
     let color = if kept { pal().ink } else { pal().muted };
     let body = if text.is_empty() {
-        "(pusto)"
+        t!("conflicts.empty_side")
     } else {
-        text.trim_end_matches('\n')
+        Cow::Borrowed(text.trim_end_matches('\n'))
     };
-    let mut label = RichText::new(body).monospace().size(12.0).color(color);
+    let mut label = RichText::new(body.into_owned())
+        .monospace()
+        .size(12.0)
+        .color(color);
     if !kept {
         label = label.strikethrough();
     }

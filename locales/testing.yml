@@ -1,0 +1,403 @@
+_version: 2
+testing.error.no_runner:
+  en: "Neruvik detects tests in Rust (Cargo.toml), Python (pytest) and Go (go.mod) projects; it found none here."
+  pl: "Neruvik rozpoznaje testy projektów Rust (Cargo.toml), Python (pytest) i Go (go.mod); tu żadnego nie znalazł."
+testing.already_running:
+  en: "Tests are already running."
+  pl: "Testy już działają."
+testing.error.no_tests:
+  en: "%{runner} returned no tests (%{status}).\n%{output}"
+  pl: "%{runner} nie podał żadnych testów (%{status}).\n%{output}"
+testing.error.not_run:
+  en: "%{command} did not run the tests (%{status}):\n%{output}"
+  pl: "%{command} nie uruchomił testów (%{status}):\n%{output}"
+testing.summary:
+  en: "Tests: %{passed} passed, %{failed} failed"
+  pl: "Testy: %{passed} przeszło, %{failed} nie przeszło"
+testing.unknown_test:
+  en: "Neruvik does not know the test %{name} yet: loading the test list."
+  pl: "Neruvik nie zna jeszcze testu %{name}: wczytuje listę testów."
+testing.function_not_found:
+  en: "Test function %{name} not found."
+  pl: "Nie znaleziono funkcji testu %{name}."
+tests_panel.run_all:
+  en: "Run All"
+  pl: "Uruchom wszystkie"
+tests_panel.run_failed:
+  en: "Run Failed (%{count})"
+  pl: "Uruchom nieudane (%{count})"
+tests_panel.refresh:
+  en: "Refresh List"
+  pl: "Odśwież listę"
+tests_panel.filter.hint:
+  en: "Filter tests"
+  pl: "Filtruj testy"
+tests_panel.empty:
+  en: "No tests."
+  pl: "Brak testów."
+tests_panel.open.tooltip:
+  en: "%{id}\nClick to open the test"
+  pl: "%{id}\nKliknij, aby otworzyć test"
+tests_panel.run_one.tooltip:
+  en: "Run this test"
+  pl: "Uruchom ten test"
+tests_panel.fix:
+  en: "Fix with Agent"
+  pl: "Napraw z agentem"
+tests_panel.fix.tooltip:
+  en: "The agent fixes the code in Execute mode; you review the changes before keeping them"
+  pl: "Agent poprawia kod w trybie Wykonaj; zmiany przejrzysz przed zachowaniem"
+tests_panel.output:
+  en: "Output"
+  pl: "Wynik"
+debug_panel.hint:
+  en: "Click the margin next to a line number to set a breakpoint, then press F5. Python: debugpy; Rust/C/C++: lldb-dap or gdb."
+  pl: "Kliknij margines obok numeru wiersza, żeby postawić pułapkę, potem F5. Python: debugpy; Rust/C/C++: lldb-dap albo gdb."
+debug_panel.continue:
+  en: "▶ Continue (F5)"
+  pl: "▶ Dalej (F5)"
+debug_panel.debug:
+  en: "▶ Debug (F5)"
+  pl: "▶ Debuguj (F5)"
+debug_panel.step_over:
+  en: "Step Over"
+  pl: "Przeskocz"
+debug_panel.step_into:
+  en: "Step Into"
+  pl: "Wejdź"
+debug_panel.step_out:
+  en: "Step Out"
+  pl: "Wyjdź"
+debug_panel.pause:
+  en: "Pause"
+  pl: "Pauza"
+debug_panel.stop:
+  en: "■ Stop"
+  pl: "■ Zatrzymaj"
+debug_panel.status.building:
+  en: "Building the program…"
+  pl: "Buduje program…"
+debug_panel.status.starting:
+  en: "Starting the adapter…"
+  pl: "Uruchamia adapter…"
+debug_panel.status.running:
+  en: "Program running"
+  pl: "Program działa"
+debug_panel.status.stopped:
+  en: "Stopped (%{reason})"
+  pl: "Zatrzymany (%{reason})"
+debug_panel.call_stack:
+  en: "CALL STACK"
+  pl: "STOS WYWOŁAŃ"
+debug_panel.variables:
+  en: "VARIABLES"
+  pl: "ZMIENNE"
+debug_panel.output:
+  en: "OUTPUT · %{program}"
+  pl: "WYJŚCIE · %{program}"
+debugger.error.no_command:
+  en: "No adapter command"
+  pl: "Brak polecenia adaptera"
+debugger.error.no_stdin:
+  en: "No stdin"
+  pl: "Brak stdin"
+debugger.error.no_stdout:
+  en: "No stdout"
+  pl: "Brak stdout"
+debugger.unsupported:
+  en: "Neruvik does not support this"
+  pl: "Neruvik tego nie obsługuje"
+debugger.error.no_adapter:
+  en: "To debug Rust/C/C++, install lldb-dap (from LLVM) or gdb 14+ (gdb -i dap), or set the adapter in .neruvik/config.json as \"debug_adapter\"."
+  pl: "Do debugowania Rust/C/C++ zainstaluj lldb-dap (z LLVM) albo gdb 14+ (gdb -i dap), albo wskaż adapter w .neruvik/config.json jako \"debug_adapter\"."
+debugger.error.no_description:
+  en: "no description"
+  pl: "bez opisu"
+debugger.error.refused:
+  en: "The adapter refused to start: %{reason}"
+  pl: "Adapter odmówił uruchomienia: %{reason}"
+debugger.ended:
+  en: "The program ended"
+  pl: "Program zakończył działanie"
+debugger.ended_code:
+  en: "The program ended (code %{code})"
+  pl: "Program zakończył działanie (kod %{code})"
+debugger.adapter_ended:
+  en: "The adapter ended"
+  pl: "Adapter zakończył pracę"
+debugger.error.go:
+  en: "Go: Neruvik does not support Delve yet (dlv dap connects only over TCP)."
+  pl: "Go: Neruvik nie obsługuje jeszcze Delve (dlv dap łączy się tylko przez TCP)."
+debugger.error.unsupported_file:
+  en: "Open a Python file or a Rust project (Cargo.toml) to debug it."
+  pl: "Otwórz plik Pythona albo projekt Rust (Cargo.toml), żeby go debugować."
+debugger.error.no_binary:
+  en: "cargo build did not produce a program (bin) to run."
+  pl: "cargo build nie zbudował programu (bin) do uruchomienia."
+debugger.error.build_failed:
+  en: "The build failed:\n%{output}"
+  pl: "Build nie przeszedł:\n%{output}"
+debugger.error.cargo:
+  en: "Cannot run cargo: %{error}"
+  pl: "Nie można uruchomić cargo: %{error}"
+debugger.error.adapter:
+  en: "Cannot start the adapter %{command}: %{error}"
+  pl: "Nie można uruchomić adaptera %{command}: %{error}"
+debugger.error.adapter_python:
+  en: "Cannot start the adapter %{command}: %{error}. Install debugpy: pip install debugpy"
+  pl: "Nie można uruchomić adaptera %{command}: %{error}. Zainstaluj debugpy: pip install debugpy"
+trace.error.no_symbol:
+  en: "The server found no function or method under the cursor. Put the cursor on a name and try again."
+  pl: "Serwer nie znalazł funkcji ani metody pod kursorem. Ustaw kursor na nazwie i spróbuj ponownie."
+trace.error.server:
+  en: "Server error"
+  pl: "Błąd serwera"
+trace.title:
+  en: "Execution Trace"
+  pl: "Ślad wykonania"
+trace.title_named:
+  en: "Execution Trace · %{name}"
+  pl: "Ślad wykonania · %{name}"
+trace.page.calls:
+  en: "Call Tree"
+  pl: "Drzewo wywołań"
+trace.page.data:
+  en: "Data Flow"
+  pl: "Przepływ danych"
+trace.page.compare:
+  en: "Before and After"
+  pl: "Przed i po zmianie"
+trace.baseline.head:
+  en: "HEAD → current version"
+  pl: "HEAD → bieżąca wersja"
+trace.baseline.proposal:
+  en: "Current → agent proposal"
+  pl: "Bieżąca → propozycja agenta"
+trace.refresh:
+  en: "Refresh"
+  pl: "Odśwież"
+trace.direction.incoming:
+  en: "Callers"
+  pl: "Kto wywołuje"
+trace.direction.outgoing:
+  en: "Callees"
+  pl: "Co wywołuje"
+trace.error.no_function:
+  en: "No function in the trace."
+  pl: "Brak funkcji w śladzie."
+trace.error.no_location:
+  en: "The server gave no location for the function."
+  pl: "Serwer nie podał położenia funkcji."
+trace.error.not_local:
+  en: "The function is not in a local file."
+  pl: "Funkcja nie leży w pliku lokalnym."
+trace.error.open_project:
+  en: "Open a project."
+  pl: "Otwórz projekt."
+trace.error.outside_project:
+  en: "The function is outside the project."
+  pl: "Funkcja leży poza projektem."
+trace.error.no_body:
+  en: "The function body was not found."
+  pl: "Nie znaleziono treści funkcji."
+trace.error.no_proposal:
+  en: "No agent proposal."
+  pl: "Brak propozycji agenta."
+trace.error.proposal_unchanged:
+  en: "The agent proposal does not change this file."
+  pl: "Propozycja agenta nie zmienia tego pliku."
+trace.error.not_in_new:
+  en: "Function %{name} is not in the new version."
+  pl: "Funkcji %{name} nie ma w nowej wersji."
+trace.error.not_in_old:
+  en: "Function %{name} is not in the previous version: it is new (calls: %{calls})."
+  pl: "Funkcji %{name} nie ma w poprzedniej wersji: jest nowa (wywołania: %{calls})."
+trace.data.intro:
+  en: "Analysis of the function text: parameters, locals and fields with where they are written, read and passed on."
+  pl: "Analiza tekstu funkcji: parametry, zmienne lokalne i pola z miejscami zapisu, odczytu i przekazania dalej."
+trace.data.parameters:
+  en: "Sources: parameters"
+  pl: "Źródła: parametry"
+trace.data.fields:
+  en: "Object fields (state)"
+  pl: "Pola obiektu (stan)"
+trace.data.locals:
+  en: "Local variables"
+  pl: "Zmienne lokalne"
+trace.data.state_write:
+  en: "state write"
+  pl: "zapis stanu"
+trace.data.state_read:
+  en: "state read"
+  pl: "odczyt stanu"
+trace.data.writes:
+  en: "writes:"
+  pl: "zapis:"
+trace.data.reads:
+  en: "reads:"
+  pl: "odczyt:"
+trace.data.passed_to:
+  en: "passed to: %{calls}"
+  pl: "przekazane do: %{calls}"
+trace.data.output:
+  en: "Output"
+  pl: "Wyjście"
+trace.data.no_return:
+  en: "no return"
+  pl: "brak return"
+trace.data.returns_at:
+  en: "return at lines:"
+  pl: "return w wierszach:"
+trace.data.calls:
+  en: "Calls"
+  pl: "Wywołania"
+trace.compare.unchanged:
+  en: "Calls, writes, parameters and the number of returns are the same."
+  pl: "Wywołania, zapisy, parametry i liczba return są takie same."
+trace.compare.before:
+  en: "Version before the change"
+  pl: "Wersja przed zmianą"
+trace.compare.after:
+  en: "Version after the change"
+  pl: "Wersja zmiany"
+trace.compare.writes:
+  en: "Writes"
+  pl: "Zapisy"
+trace.compare.state_reads:
+  en: "State reads"
+  pl: "Odczyty stanu"
+trace.node.definition.tooltip:
+  en: "Go to definition"
+  pl: "Przejdź do definicji"
+trace.node.call_site:
+  en: "call site"
+  pl: "miejsce wywołania"
+trace.node.call_site.tooltip:
+  en: "Open the place where the call happens"
+  pl: "Otwórz miejsce, w którym następuje wywołanie"
+trace.node.none:
+  en: "None"
+  pl: "Brak"
+trace.node.too_deep:
+  en: "Too deep"
+  pl: "Za głęboko"
+trace.error.server_down:
+  en: "The language server is not running. Open the trace again."
+  pl: "Serwer językowy nie działa. Otwórz ślad ponownie."
+trace.error.server_stopped:
+  en: "The language server stopped. Open the trace again."
+  pl: "Serwer językowy przestał działać. Otwórz ślad ponownie."
+map.age.now:
+  en: "just now"
+  pl: "przed chwilą"
+map.age.minutes:
+  en: "%{n} min ago"
+  pl: "%{n} min temu"
+map.age.hours:
+  en: "%{n} h ago"
+  pl: "%{n} godz. temu"
+map.error.save:
+  en: "Saving the map: %{error}"
+  pl: "Zapis mapy: %{error}"
+map.title:
+  en: "Project Map"
+  pl: "Mapa projektu"
+map.empty:
+  en: "There is no map yet. The agent will describe the project's modules and the dependencies between them; the result goes to .neruvik/map.json."
+  pl: "Mapy jeszcze nie ma. Agent opisze moduły projektu i zależności między nimi; wynik trafi do .neruvik/map.json."
+map.refresh:
+  en: "Refresh Map"
+  pl: "Odśwież mapę"
+map.generate:
+  en: "Generate Map"
+  pl: "Wygeneruj mapę"
+map.generate.tooltip:
+  en: "The agent reads the project (read-only)"
+  pl: "Agent przegląda projekt (tylko odczyt)"
+map.busy:
+  en: "The agent is reading the project…"
+  pl: "Agent przegląda projekt…"
+map.view.list:
+  en: "List"
+  pl: "Lista"
+map.view.graph:
+  en: "Graph"
+  pl: "Graf"
+map.ask:
+  en: "Ask Agent"
+  pl: "Zapytaj agenta"
+map.ask.tooltip:
+  en: "The answer appears in the Agent panel"
+  pl: "Odpowiedź w panelu Agenta"
+map.find:
+  en: "Find in Code"
+  pl: "Znajdź w kodzie"
+map.find.tooltip:
+  en: "Places in the code that match the question, with links"
+  pl: "Miejsca w kodzie, które pasują do pytania, z linkami"
+map.question.hint:
+  en: "Ask about the project, e.g. where is the login?"
+  pl: "Zapytaj o projekt, np. gdzie jest logowanie?"
+map.is_directory:
+  en: "%{path} is a directory. You can find it in the project tree."
+  pl: "%{path} to katalog. Znajdziesz go w drzewie projektu."
+map.uses:
+  en: "uses: %{names}"
+  pl: "korzysta z: %{names}"
+map_graph.group_around:
+  en: "around %{name}"
+  pl: "wokół %{name}"
+map_graph.group_other:
+  en: "Other"
+  pl: "Inne"
+map_graph.empty:
+  en: "The map has no modules."
+  pl: "Mapa nie ma modułów."
+map_graph.search.hint:
+  en: "Search modules…"
+  pl: "Szukaj modułu…"
+map_graph.fit:
+  en: "Fit View"
+  pl: "Dopasuj widok"
+map_graph.relayout:
+  en: "Re-layout"
+  pl: "Ułóż od nowa"
+map_graph.help:
+  en: "wheel: zoom · drag: pan · click: details · double-click: open"
+  pl: "kółko: zoom · przeciągnij: przesuń · klik: szczegóły · 2×klik: otwórz"
+map_graph.group.show:
+  en: "Show group"
+  pl: "Pokaż grupę"
+map_graph.group.hide:
+  en: "Hide group"
+  pl: "Ukryj grupę"
+map_graph.details.close:
+  en: "Close details"
+  pl: "Zamknij szczegóły"
+map_graph.uses:
+  en: "Uses"
+  pl: "Korzysta z"
+map_graph.used_by:
+  en: "Used by"
+  pl: "Używany przez"
+map.age.days.one:
+  en: "%{n} day ago"
+  pl: "%{n} dzień temu"
+map.age.days.few:
+  en: "%{n} days ago"
+  pl: "%{n} dni temu"
+map.age.days.many:
+  en: "%{n} days ago"
+  pl: "%{n} dni temu"
+map.behind.one:
+  en: "%{n} commit since then"
+  pl: "od tego czasu %{n} commit"
+map.behind.few:
+  en: "%{n} commits since then"
+  pl: "od tego czasu %{n} commity"
+map.behind.many:
+  en: "%{n} commits since then"
+  pl: "od tego czasu %{n} commitów"
+testing.fix_label:
+  en: "Fix test: %{name}"
+  pl: "Napraw test: %{name}"

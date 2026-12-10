@@ -2,6 +2,7 @@
 //! `/name`, with a few built in. The team shares them through the repository.
 
 use crate::{agent, byte_at, git, ui, workspace, App, Context, Path, PathBuf};
+use std::borrow::Cow;
 use std::fs;
 use std::time::{Duration, Instant};
 
@@ -20,48 +21,78 @@ pub fn directory(root: &Path) -> PathBuf {
     root.join(".neruvik/prompts")
 }
 
-const BUILT_IN: &[(&str, &str, agent::Mode, &str)] = &[
+/// The title shown for a built-in recipe, by its slash id.
+fn built_in_title(name: &str) -> Cow<'static, str> {
+    match name {
+        "tests" => t!("recipes.title.tests"),
+        "review" => t!("recipes.title.review"),
+        "commit" => t!("recipes.title.commit"),
+        "explain" => t!("recipes.title.explain"),
+        "tidy" => t!("recipes.title.tidy"),
+        "docs" => t!("recipes.title.docs"),
+        _ => Cow::Owned(name.to_owned()),
+    }
+}
+
+/// Slash ids that built-in recipes had before they were renamed to English; they
+/// still call, and still get overridden by, the recipe with the new id.
+const LEGACY_NAMES: &[(&str, &str)] = &[
+    ("testy", "tests"),
+    ("wyjasnij", "explain"),
+    ("uporzadkuj", "tidy"),
+];
+
+/// The current id of a built-in recipe that used to be called `name`.
+fn current_name(name: &str) -> &str {
+    LEGACY_NAMES
+        .iter()
+        .find(|(old, _)| *old == name)
+        .map_or(name, |(_, new)| new)
+}
+
+/// The id a recipe is known by in the lists, so a legacy-named file overrides the
+/// built-in recipe it replaces.
+fn is_called(recipe: &Recipe, name: &str) -> bool {
+    current_name(&recipe.name) == current_name(name)
+}
+
+const BUILT_IN: &[(&str, agent::Mode, &str)] = &[
     (
-        "testy",
-        "Napisz testy",
+        "tests",
         agent::Mode::Execute,
-        "Napisz testy dla {file}. {input}\nPokryj typowe przypadki i przypadki brzegowe, trzymaj się stylu \
-istniejących testów w projekcie, uruchom je i popraw, aż przejdą.",
+        "Write tests for {file}. {input}\nCover the typical cases and the edge cases, follow the style of \
+the existing tests in the project, run them and fix them until they pass.",
     ),
     (
         "review",
-        "Przegląd zmian",
         agent::Mode::Ask,
-        "Zrób przegląd tych niezacommitowanych zmian jak doświadczony recenzent: błędy, przypadki brzegowe, \
-bezpieczeństwo, czytelność. Najważniejsze uwagi najpierw, każda z plikiem i wierszem. {input}\n\n{diff}",
+        "Review these uncommitted changes like an experienced reviewer: bugs, edge cases, \
+security, readability. Most important remarks first, each with a file and a line. \
+Write your answer in {language}. {input}\n\n{diff}",
     ),
     (
         "commit",
-        "Wiadomość commita",
         agent::Mode::Ask,
-        "Napisz wiadomość commita dla tych zmian: temat w trybie rozkazującym do 72 znaków, pusta linia, \
-potem krótko co i dlaczego. Odpowiedz samą wiadomością. {input}\n\n{diff}",
+        "Write a commit message for these changes: a subject line in the imperative mood of up to 72 characters, a blank line, \
+then briefly what and why. Write the message in {language}. Answer with the message only. {input}\n\n{diff}",
     ),
     (
-        "wyjasnij",
-        "Wyjaśnij plik",
+        "explain",
         agent::Mode::Ask,
-        "Wyjaśnij, co robi {file} i jak pasuje do reszty projektu: najpierw jedno zdanie, potem szczegóły \
-i pułapki. {input}",
+        "Explain what {file} does and how it fits into the rest of the project: first one sentence, then the details \
+and pitfalls. Write your answer in {language}. {input}",
     ),
     (
-        "uporzadkuj",
-        "Uporządkuj kod",
+        "tidy",
         agent::Mode::Propose,
-        "Uporządkuj kod w {file} bez zmiany działania: czytelniejsze nazwy, krótsze funkcje, mniej powtórzeń. \
+        "Tidy up the code in {file} without changing its behavior: clearer names, shorter functions, less repetition. \
 {input}\n{selection}",
     ),
     (
         "docs",
-        "Dopisz dokumentację",
         agent::Mode::Execute,
-        "Dopisz zwięzłą dokumentację publicznych typów i funkcji w {file}, w stylu projektu. Nie zmieniaj \
-działania kodu. {input}",
+        "Add concise documentation to the public types and functions in {file}, in the style of the project. Do not change \
+the behavior of the code. {input}",
     ),
 ];
 
@@ -131,11 +162,11 @@ pub fn load(root: &Path) -> Vec<Recipe> {
             Some(parse(&name, &text, Some(path)))
         })
         .collect();
-    for (name, title, mode, body) in BUILT_IN {
-        if !recipes.iter().any(|recipe| recipe.name == *name) {
+    for (name, mode, body) in BUILT_IN {
+        if !recipes.iter().any(|recipe| is_called(recipe, name)) {
             recipes.push(Recipe {
                 name: (*name).to_owned(),
-                title: (*title).to_owned(),
+                title: built_in_title(name).into_owned(),
                 mode: *mode,
                 body: (*body).to_owned(),
                 path: None,
@@ -180,22 +211,16 @@ pub fn expand(recipe: &Recipe, input: &str, values: &Values) -> String {
         .selection
         .as_deref()
         .map_or_else(String::new, |code| {
-            format!("Zaznaczony kod:\n```\n{code}\n```")
+            format!("Selected code:\n```\n{code}\n```")
         });
-    text.replace("{input}", input)
-        .replace("{file}", &fill(&values.file, "(nie otwarto pliku)"))
+    text.replace("{language}", crate::i18n::answer_language())
+        .replace("{input}", input)
+        .replace("{file}", &fill(&values.file, "(no file open)"))
         .replace("{selection}", &selection)
-        .replace(
-            "{diff}",
-            &fill(&values.diff, "(brak niezacommitowanych zmian)"),
-        )
+        .replace("{diff}", &fill(&values.diff, "(no uncommitted changes)"))
         .trim()
         .to_owned()
 }
-
-const TEMPLATE: &str = "---\ntitle: Mój przepis\nmode: zapytaj\n---\n\
-Opisz, co agent ma zrobić. Możesz użyć {file} (aktywny plik), {selection} (zaznaczenie), \
-{diff} (niezacommitowane zmiany) i {input} (tekst po nazwie przepisu).\n";
 
 const DIFF_LIMIT: usize = 20_000;
 
@@ -240,15 +265,18 @@ impl App {
         ctx: &Context,
     ) -> Option<Result<(String, agent::Mode), String>> {
         let (name, input) = call(prompt)?;
-        let Some(recipe) = self
-            .recipes()
+        let recipes = self.recipes();
+        let Some(recipe) = recipes
             .iter()
             .find(|recipe| recipe.name == name)
+            // A legacy slash id such as /testy runs the renamed built-in recipe.
+            .or_else(|| {
+                let current = current_name(name);
+                recipes.iter().find(|recipe| recipe.name == current)
+            })
             .cloned()
         else {
-            return Some(Err(format!(
-                "Nie ma przepisu /{name}. Przepisy są w .neruvik/prompts; lista po wpisaniu /."
-            )));
+            return Some(Err(t!("recipes.unknown", name = name).into_owned()));
         };
         let values = self.recipe_values(&recipe, ctx);
         Some(Ok((expand(&recipe, input, &values), recipe.mode)))
@@ -264,12 +292,10 @@ impl App {
             .or_else(|| {
                 let tab = tab?;
                 let id = ui::editor::editor_id(root.as_deref(), &tab.relative);
-                let range = crate::text_edit::TextEditState::load(ctx, id)?
-                    .cursor
-                    .char_range()?;
-                let [start, end] = range.sorted();
-                (start.index != end.index).then(|| {
-                    tab.text[byte_at(&tab.text, start.index)..byte_at(&tab.text, end.index)]
+                let (anchor, head) = ui::editor::editor_selection(ctx, id, &tab.view)?;
+                let (start, end) = (anchor.min(head), anchor.max(head));
+                (start != end).then(|| {
+                    tab.text[byte_at(&tab.text, start)..byte_at(&tab.text, end)]
                         .chars()
                         .take(12_000)
                         .collect()
@@ -292,26 +318,27 @@ impl App {
             return;
         };
         let directory = directory(&root);
+        let base = t!("recipes.file_name");
         let name = (1..100)
             .map(|n| {
                 if n == 1 {
-                    "przepis".to_owned()
+                    base.to_string()
                 } else {
-                    format!("przepis-{n}")
+                    format!("{base}-{n}")
                 }
             })
             .find(|name| !directory.join(format!("{name}.md")).exists())
-            .unwrap_or_else(|| "przepis-nowy".into());
+            .unwrap_or_else(|| format!("{base}-new"));
         let path = directory.join(format!("{name}.md"));
         let written = fs::create_dir_all(&directory)
-            .and_then(|()| workspace::write_atomic(&path, TEMPLATE.as_bytes()));
+            .and_then(|()| workspace::write_atomic(&path, t!("recipes.template").as_bytes()));
         match written {
             Ok(()) => {
                 self.recipe_library.loaded = None;
                 self.open_tab(&Path::new(".neruvik/prompts").join(format!("{name}.md")));
-                self.status = format!("Nowy przepis: wywołasz go w panelu Agenta jako /{name}");
+                self.status = t!("recipes.created", name = name).into_owned();
             }
-            Err(error) => self.status = format!("Nowy przepis: {error}"),
+            Err(error) => self.status = t!("recipes.new_failed", error = error).into_owned(),
         }
     }
 }
@@ -340,8 +367,8 @@ mod tests {
     #[test]
     fn calls_and_placeholders() {
         assert_eq!(
-            call("/testy src/a.rs edge cases"),
-            Some(("testy", "src/a.rs edge cases"))
+            call("/tests src/a.rs edge cases"),
+            Some(("tests", "src/a.rs edge cases"))
         );
         assert_eq!(call("  /review"), Some(("review", "")));
         assert_eq!(call("why / how"), None);
@@ -354,10 +381,10 @@ mod tests {
         };
         let text = expand(&recipe, "fast", &values);
         assert!(
-            text.starts_with("Test src/a.rs.\nZaznaczony kod:\n```\nfn a() {}\n```"),
+            text.starts_with("Test src/a.rs.\nSelected code:\n```\nfn a() {}\n```"),
             "{text}"
         );
-        assert!(text.contains("(brak niezacommitowanych zmian)"), "{text}");
+        assert!(text.contains("(no uncommitted changes)"), "{text}");
         assert!(text.ends_with("fast"), "{text}");
     }
 
@@ -383,5 +410,16 @@ mod tests {
             .iter()
             .any(|recipe| recipe.name == "review" && recipe.path.is_none()));
         assert!(!recipes.iter().any(|recipe| recipe.name == "notes"));
+        assert!(!recipes.iter().any(|recipe| recipe.name == "tests"));
+    }
+
+    #[test]
+    fn legacy_slash_ids_map_to_the_english_ones() {
+        assert_eq!(current_name("testy"), "tests");
+        assert_eq!(current_name("wyjasnij"), "explain");
+        assert_eq!(current_name("uporzadkuj"), "tidy");
+        assert_eq!(current_name("review"), "review");
+        assert_eq!(mode_named("zapytaj"), Some(agent::Mode::Ask));
+        assert_eq!(mode_named("Execute"), Some(agent::Mode::Execute));
     }
 }

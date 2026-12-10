@@ -140,12 +140,10 @@ pub fn prefix(root: &Path) -> Result<String, String> {
 /// Fails outside a git repository, on a detached HEAD, in a repository without commits,
 /// or when git cannot add the worktree.
 pub fn create(root: &Path, slug: &str) -> Result<Place, String> {
-    let target = git_in(root, &["symbolic-ref", "--quiet", "--short", "HEAD"]).map_err(|_| {
-        "Zadania w tle potrzebują gałęzi: projekt ma odłączony HEAD albo nie jest repozytorium git."
-            .to_owned()
-    })?;
+    let target = git_in(root, &["symbolic-ref", "--quiet", "--short", "HEAD"])
+        .map_err(|_| t!("worktree.error.needs_branch").into_owned())?;
     let base = git_in(root, &["rev-parse", "--verify", "--quiet", "HEAD"])
-        .map_err(|_| "Repozytorium nie ma jeszcze żadnego commita.".to_owned())?;
+        .map_err(|_| t!("worktree.error.no_commit").into_owned())?;
     exclude(root)?;
     let place = Place {
         slug: slug.to_owned(),
@@ -186,7 +184,7 @@ fn exclude(root: &Path) -> Result<(), String> {
         .append(true)
         .open(&file)
         .map_err(|error| error.to_string())?;
-    writeln!(exclude, "\n# Neruvik: zadania w tle\n/{prefix}{DIR}/")
+    writeln!(exclude, "\n# Neruvik: background tasks\n/{prefix}{DIR}/")
         .map_err(|error: io::Error| error.to_string())
 }
 
@@ -261,9 +259,12 @@ fn stopped_rebase(top: &Path, target: &str, error: &str) -> Result<Merge, String
         return Ok(Merge::Conflicts(files));
     }
     let _ = git_in(top, &["rebase", "--abort"]);
-    Err(format!(
-        "Nie udało się przenieść zmian na {target}: {error}"
-    ))
+    Err(t!(
+        "worktree.error.move_changes",
+        target = target,
+        error = error
+    )
+    .into_owned())
 }
 
 /// The files with unresolved conflicts in a checkout.
@@ -329,8 +330,14 @@ pub fn abort_merge(root: &Path, place: &Place) -> Result<(), String> {
 fn fast_forward(root: &Path, place: &Place) -> Result<(), String> {
     let current = git_in(root, &["symbolic-ref", "--quiet", "--short", "HEAD"]).ok();
     if current.as_deref() == Some(place.target.as_str()) {
-        git_in(root, &["merge", "--ff-only", "--quiet", &place.branch])
-            .map_err(|error| format!("Nie da się przewinąć {}: {error}", place.target))?;
+        git_in(root, &["merge", "--ff-only", "--quiet", &place.branch]).map_err(|error| {
+            t!(
+                "worktree.error.fast_forward",
+                target = place.target,
+                error = error
+            )
+            .into_owned()
+        })?;
     } else {
         // The target is not checked out here: move the branch itself, fast-forward only.
         git_in(
@@ -390,9 +397,10 @@ pub fn propose(root: &Path, place: &Place, title: &str) -> Result<String, String
         .lines()
         .rev()
         .find(|line| line.contains("://"))
-        .unwrap_or("utworzono")
-        .trim()
-        .to_owned())
+        .map_or_else(
+            || t!("worktree.proposal.created").into_owned(),
+            |line| line.trim().to_owned(),
+        ))
 }
 
 /// Reconnect the task checkouts after the project's data folder was renamed from `.kern`:
@@ -462,6 +470,8 @@ pub mod tests {
         git(&["init", "-q", "-b", "main"])?;
         git(&["config", "user.name", "K"])?;
         git(&["config", "user.email", "k@example.invalid"])?;
+        // Line endings stay as written even where Git for Windows sets autocrlf.
+        git(&["config", "core.autocrlf", "false"])?;
         fs::write(root.join("README.md"), "start\n")?;
         git(&["add", "."])?;
         git(&["commit", "-q", "-m", "init"])?;

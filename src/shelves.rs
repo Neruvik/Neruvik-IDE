@@ -2,6 +2,7 @@ use super::{
     caption, fs, io, pal, read_text, workspace, App, Context, Frame, Path, PathBuf, RichText,
     Stroke,
 };
+use crate::i18n::plural;
 use serde::{Deserialize, Serialize};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -189,7 +190,7 @@ impl App {
         }
         let created = now();
         let name = match self.shelf_name.trim() {
-            "" => format!("Półka {}", date(created)),
+            "" => t!("shelves.default_name", date = date(created)).into_owned(),
             name => name.to_owned(),
         };
         let shelf = Shelf {
@@ -217,10 +218,14 @@ impl App {
                 }
                 self.persist_session();
                 self.shelf_name.clear();
-                self.status = format!("Odłożono {} plików na półkę", shelf.files.len());
+                self.status = t!(
+                    "shelves.status.shelved",
+                    count = plural("common.files", shelf.files.len())
+                )
+                .into_owned();
                 self.shelves = list(&root);
             }
-            Err(error) => self.status = format!("Półka: {error}"),
+            Err(error) => self.status = t!("shelves.status.error", error = error).into_owned(),
         }
     }
 
@@ -239,12 +244,13 @@ impl App {
         }) {
             Ok(steps) => steps,
             Err(error) => {
-                self.status = format!("Półka: {error}");
+                self.status = t!("shelves.status.error", error = error).into_owned();
                 return;
             }
         };
         let active = stored.shelf.active.clone();
         let mut conflicts = 0;
+        let mut failed = Vec::new();
         let mut focus = None;
         for step in steps {
             let (path, opened, cursor) = match step {
@@ -266,6 +272,9 @@ impl App {
                     (path, self.load_tab(&copy), cursor)
                 }
             };
+            if !opened {
+                failed.push(std::mem::take(&mut self.status));
+            }
             if let Some(index) = self.active.filter(|_| opened) {
                 let tab = &mut self.tabs[index];
                 tab.cursor = cursor.min(tab.text.chars().count());
@@ -281,12 +290,23 @@ impl App {
         }
         self.persist_session();
         self.status = if conflicts == 0 {
-            "Przywrócono półkę".into()
+            t!("shelves.status.restored").into_owned()
         } else {
-            format!(
-                "Przywrócono półkę; {conflicts} plików koliduje z bieżącymi i otwarto je osobno z {DIR}"
+            t!(
+                "shelves.status.restored_conflicts",
+                n = conflicts,
+                dir = DIR
             )
+            .into_owned()
         };
+        if !failed.is_empty() {
+            self.status = t!(
+                "shelves.status.not_opened",
+                status = self.status,
+                files = failed.join("; ")
+            )
+            .into_owned();
+        }
     }
 
     pub(super) fn shelves_window(&mut self, ctx: &Context) {
@@ -297,7 +317,8 @@ impl App {
         let mut shelve = false;
         let mut restore = None;
         let mut remove = None;
-        egui::Window::new("Półki")
+        egui::Window::new(t!("shelves.title"))
+            .id(egui::Id::new("shelves"))
             .open(&mut open)
             .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
             .fixed_size([560.0, 340.0])
@@ -311,25 +332,29 @@ impl App {
                     .inner_margin(14.0),
             )
             .show(ctx, |ui| {
-                caption(ui, "ODŁÓŻ OTWARTE PLIKI");
+                caption(ui, &t!("shelves.shelve_caption"));
                 ui.horizontal(|ui| {
                     ui.add(
                         crate::theme::input(&mut self.shelf_name)
-                            .hint_text("Nazwa (opcjonalnie)")
+                            .hint_text(t!("shelves.name.hint"))
                             .desired_width(300.0),
                     );
                     let files = self.tabs.len();
                     shelve = ui
-                        .add_enabled(files > 0, crate::theme::primary(egui::Button::new(format!("Odłóż {files} plików"))))
-                        .on_hover_text(
-                            "Zapisuje karty z niezapisanymi zmianami i pozycją kursora, potem je zamyka",
+                        .add_enabled(
+                            files > 0,
+                            crate::theme::primary(egui::Button::new(t!(
+                                "shelves.shelve",
+                                count = plural("common.files", files)
+                            ))),
                         )
+                        .on_hover_text(t!("shelves.shelve.tooltip"))
                         .clicked();
                 });
                 ui.add_space(12.0);
-                caption(ui, "ZAPISANE PÓŁKI");
+                caption(ui, &t!("shelves.saved_caption"));
                 if self.shelves.is_empty() {
-                    ui.label(RichText::new("Brak półek w .neruvik/shelves.").color(pal().muted));
+                    ui.label(RichText::new(t!("shelves.empty")).color(pal().muted));
                 }
                 egui::ScrollArea::vertical()
                     .id_salt("shelves")
@@ -346,11 +371,11 @@ impl App {
                                         .filter(|entry| entry.text != entry.base)
                                         .count();
                                     ui.label(
-                                        RichText::new(format!(
-                                            "{} · {} plików, {} ze zmianami",
-                                            date(shelf.created),
-                                            shelf.files.len(),
-                                            edited
+                                        RichText::new(t!(
+                                            "shelves.summary",
+                                            date = date(shelf.created),
+                                            count = plural("common.files", shelf.files.len()),
+                                            edited = edited
                                         ))
                                         .small()
                                         .color(pal().muted),
@@ -359,10 +384,10 @@ impl App {
                                 ui.with_layout(
                                     egui::Layout::right_to_left(egui::Align::Center),
                                     |ui| {
-                                        if ui.button("Usuń").clicked() {
+                                        if ui.button(t!("shelves.delete")).clicked() {
                                             remove = Some(index);
                                         }
-                                        if ui.button("Przywróć").clicked() {
+                                        if ui.button(t!("shelves.unshelve")).clicked() {
                                             restore = Some(index);
                                         }
                                     },
@@ -381,7 +406,7 @@ impl App {
         }
         if let Some(index) = remove {
             if let Err(error) = delete(&self.shelves[index]) {
-                self.status = format!("Półka: {error}");
+                self.status = t!("shelves.status.error", error = error).into_owned();
             }
             if let Some(workspace) = &self.workspace {
                 self.shelves = list(workspace.root());
@@ -486,6 +511,40 @@ mod tests {
             })
             .collect();
         assert_eq!(conflicts, ["moved.rs", "open.rs", "gone.rs"]);
+    }
+
+    /// A shelved file that no longer opens, here a link that now leads outside the
+    /// project, is named in the message instead of being dropped silently.
+    #[cfg(unix)]
+    #[test]
+    fn restoring_a_shelf_reports_files_that_do_not_open() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("project");
+        fs::create_dir_all(&root).unwrap();
+        fs::write(temp.path().join("outside.txt"), "x").unwrap();
+        std::os::unix::fs::symlink("../outside.txt", root.join("link.txt")).unwrap();
+        fs::write(root.join("kept.txt"), "k").unwrap();
+        let ctx = egui::Context::default();
+        let mut editor = App::new(&ctx, None);
+        editor.recent_path = None;
+        editor.open_project(&root, &ctx);
+        let shelf = Shelf {
+            name: "test".into(),
+            created: 1,
+            active: None,
+            files: vec![entry("link.txt", "x", "x"), entry("kept.txt", "k", "k")],
+        };
+        save(&dunce::canonicalize(&root).unwrap(), &shelf).unwrap();
+        editor.shelves = list(&dunce::canonicalize(&root).unwrap());
+
+        editor.unshelve(0);
+        assert_eq!(editor.tabs.len(), 1);
+        assert!(
+            editor.status.starts_with("Restored the shelf"),
+            "{}",
+            editor.status
+        );
+        assert!(editor.status.contains("link.txt"), "{}", editor.status);
     }
 
     #[test]

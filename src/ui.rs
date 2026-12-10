@@ -52,7 +52,8 @@ impl App {
     pub(super) fn dialogs(&mut self, ctx: &Context) {
         if self.palette.open {
             let mut visible = true;
-            egui::Window::new("Szukaj wszędzie")
+            egui::Window::new(t!("titlebar.search"))
+                .id(egui::Id::new("search_everywhere"))
                 .open(&mut visible)
                 .anchor(egui::Align2::CENTER_TOP, [0.0, 98.0])
                 .default_width(550.0)
@@ -74,15 +75,18 @@ impl App {
         }
         if self.scratch.open {
             let mut visible = true;
-            egui::Window::new("Nowy scratch")
+            egui::Window::new(t!("shell.scratch.title"))
+                .id(egui::Id::new("new_scratch"))
                 .open(&mut visible)
                 .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
                 .collapsible(false)
                 .show(ctx, |ui| {
-                    ui.label("Nazwa z rozszerzeniem języka");
+                    ui.label(t!("shell.scratch.name"));
                     let input = ui.add(crate::theme::input(&mut self.scratch.text));
                     if ui
-                        .add(crate::theme::primary(egui::Button::new("Utwórz")))
+                        .add(crate::theme::primary(egui::Button::new(t!(
+                            "shell.scratch.create"
+                        ))))
                         .clicked()
                         || (input.lost_focus() && ui.input(|input| input.key_pressed(Key::Enter)))
                     {
@@ -93,7 +97,8 @@ impl App {
                                     self.scratch.open = false;
                                 }
                                 Err(error) => {
-                                    self.status = format!("Scratch: {error}");
+                                    self.status =
+                                        t!("shell.scratch.error", error = error).into_owned();
                                 }
                             }
                         }
@@ -112,33 +117,31 @@ impl App {
         let unsaved = self.tabs.iter().any(crate::Document::dirty);
         let running = self.tasks.running();
         let title = if running > 0 {
-            "Zadania w tle pracują"
+            t!("shell.closing.tasks_title")
         } else {
-            "Niezapisane zmiany"
+            t!("shell.closing.unsaved_title")
         };
         egui::Window::new(title)
+            .id(egui::Id::new("closing_confirm"))
             .collapsible(false)
             .resizable(false)
             .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
             .show(ctx, |ui| {
                 if unsaved {
-                    ui.label("Otwarte pliki zawierają niezapisane zmiany.");
+                    ui.label(t!("shell.closing.unsaved"));
                 }
                 if running > 0 {
-                    ui.label(format!(
-                        "Agenci w tle wciąż pracują ({running}). Zamknięcie Neruvika przerwie ich pracę; \
-                         to, co zdążyli zrobić, zostanie w .neruvik/worktrees i wróci po ponownym otwarciu projektu."
-                    ));
+                    ui.label(t!("shell.closing.running", running = running));
                 }
                 ui.add_space(6.0);
                 ui.horizontal(|ui| {
-                    if ui.button("Wróć do Neruvika").clicked() {
+                    if ui.button(t!("shell.closing.back")).clicked() {
                         self.closing = Closing::No;
                     }
                     let label = match (unsaved, running > 0) {
-                        (true, true) => "Zamknij bez zapisu i przerwij zadania",
-                        (false, true) => "Zamknij i przerwij zadania",
-                        _ => "Zamknij bez zapisu",
+                        (true, true) => t!("shell.closing.discard_and_stop"),
+                        (false, true) => t!("shell.closing.stop"),
+                        _ => t!("shell.closing.discard"),
                     };
                     if ui.button(RichText::new(label).color(pal().error)).clicked() {
                         self.closing = Closing::Allowed;
@@ -158,15 +161,21 @@ impl App {
             .filter(|_| self.tool.is_none() && claimed.is_empty())
         {
             if self.line_shortcuts(ctx, index) {
-                self.line_edited = true;
                 self.carets.collapse();
+                self.editor_changed(ctx);
             }
         }
         // The shell owns Ctrl keys and Escape; on macOS the Command shortcuts still work.
         let shell = ctx.memory(|memory| memory.has_focus(egui::Id::new("neruvik-shell")));
+        // ⌘/Ctrl − and = fold code in the editor; elsewhere they are egui's zoom, which
+        // runs at the end of the frame on the keys left over.
+        let editor = self.editor_focused(ctx);
         for (modifiers, key) in shortcut_keys() {
             let mac_command = cfg!(target_os = "macos") && modifiers.command;
             if (shell && !mac_command && key != Key::F10) || claimed.contains(&key) {
+                continue;
+            }
+            if matches!(key, Key::Minus | Key::Plus | Key::Equals) && !editor {
                 continue;
             }
             if ctx.input_mut(|input| input.consume_key(modifiers, key)) {
@@ -229,6 +238,18 @@ impl App {
             }
             Key::F if modifiers.alt => self.request(Operation::Format, ctx, false),
             Key::Period => self.request(Operation::CodeActions, ctx, false),
+            Key::Minus | Key::Plus | Key::Equals => {
+                let all = modifiers.shift;
+                self.fold_command(
+                    ctx,
+                    match (key == Key::Minus, all) {
+                        (true, false) => crate::foldview::Command::Collapse,
+                        (true, true) => crate::foldview::Command::CollapseAll,
+                        (false, false) => crate::foldview::Command::Expand,
+                        (false, true) => crate::foldview::Command::ExpandAll,
+                    },
+                );
+            }
             Key::I => self.open_inline(ctx),
             Key::F if modifiers.shift => {
                 if self.search.open {
@@ -351,6 +372,13 @@ fn shortcut_keys() -> Vec<(egui::Modifiers, Key)> {
         (command_shift, Key::CloseCurlyBracket),
         (M::COMMAND, Key::OpenBracket),
         (M::COMMAND, Key::CloseBracket),
+        // With Shift first: ⌘− would otherwise take ⌘⇧− as well.
+        (command_shift, Key::Minus),
+        (command_shift, Key::Plus),
+        (command_shift, Key::Equals),
+        (M::COMMAND, Key::Minus),
+        (M::COMMAND, Key::Plus),
+        (M::COMMAND, Key::Equals),
     ];
     keys.extend(DIGITS.iter().map(|&key| (M::COMMAND, key)));
     keys.extend([
@@ -391,4 +419,54 @@ fn digit(key: Key) -> Option<usize> {
         .iter()
         .position(|&digit| digit == key)
         .map(|index| index + 1)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn number_keys_pick_tabs_one_to_nine() {
+        assert_eq!(digit(Key::Num1), Some(1));
+        assert_eq!(digit(Key::Num5), Some(5));
+        assert_eq!(digit(Key::Num9), Some(9));
+        assert_eq!(digit(Key::Num0), None);
+        assert_eq!(digit(Key::A), None);
+    }
+
+    /// The modifiers held when pressing the shortcut `pattern`: ⌘ on macOS, and on
+    /// other systems Ctrl, which egui also reports as `command`.
+    fn pressed(pattern: egui::Modifiers, mac: bool) -> egui::Modifiers {
+        let command = pattern.command || pattern.mac_cmd;
+        egui::Modifiers {
+            alt: pattern.alt,
+            shift: pattern.shift,
+            ctrl: pattern.ctrl || (command && !mac),
+            mac_cmd: command && mac,
+            command: command || (pattern.ctrl && !mac),
+        }
+    }
+
+    #[test]
+    fn no_shortcut_is_taken_by_one_listed_before_it() {
+        // `consume_key` matches like `matches_logically`: extra Shift and Alt are ignored,
+        // and Ctrl is Command outside macOS. The first match in the list wins, so a
+        // shortcut matched by an earlier entry, or listed twice, would never run.
+        let keys = shortcut_keys();
+        for mac in [false, true] {
+            for (index, &(modifiers, key)) in keys.iter().enumerate() {
+                let held = pressed(modifiers, mac);
+                assert!(
+                    held.matches_logically(modifiers),
+                    "{modifiers:?} {key:?} does not match itself (mac: {mac})"
+                );
+                if let Some(&(earlier, _)) = keys[..index]
+                    .iter()
+                    .find(|&&(pattern, other)| other == key && held.matches_logically(pattern))
+                {
+                    panic!("{modifiers:?} {key:?} is taken by {earlier:?} (mac: {mac})");
+                }
+            }
+        }
+    }
 }

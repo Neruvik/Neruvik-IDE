@@ -3,7 +3,7 @@
 //!
 //! Offsets are char indices, as in the editor; a selection is an anchor and a head.
 use super::{
-    language, name, pal, read_text, tools, ui, workspace, App, CCursor, CCursorRange, Context, Key,
+    language, name, pal, read_text, tools, ui, with_line_endings, workspace, App, Context, Key,
     Operation, Path, PathBuf, RichText, Value, Workspace,
 };
 use crate::language::Range;
@@ -236,6 +236,21 @@ pub fn parse_line(input: &str) -> Option<language::Position> {
     })
 }
 
+/// The char offset of a go-to-line target, whose column counts characters, not the
+/// UTF-16 units a language server position uses; a column past the line's end stops at it.
+pub fn goto_offset(text: &str, pos: language::Position) -> usize {
+    let start: usize = text
+        .split_inclusive('\n')
+        .take(pos.line)
+        .map(|line| line.chars().count())
+        .sum();
+    let length = text
+        .split('\n')
+        .nth(pos.line)
+        .map_or(0, |line| line.chars().count());
+    start + pos.character.min(length)
+}
+
 /// The identifier around a char offset, for prefilling a rename.
 pub fn word_at(text: &str, cursor: usize) -> String {
     let chars: Vec<char> = text.chars().collect();
@@ -264,7 +279,7 @@ pub fn apply_edits(text: &str, edits: &[(Range, String)]) -> Result<String, Stri
         .any(|pair| pair[0].1 > pair[1].0 || pair[0].0 > pair[0].1)
         || spans.last().is_some_and(|span| span.0 > span.1)
     {
-        return Err("serwer zwrócił nakładające się zmiany".into());
+        return Err(t!("editing.error.overlap").into_owned());
     }
     let byte = |chars: usize| {
         text.char_indices()
@@ -312,9 +327,9 @@ impl App {
         };
         let Some((path, cursor)) = from.pop() else {
             self.status = if back {
-                "Brak wcześniejszych miejsc".into()
+                t!("editing.status.no_earlier").into_owned()
             } else {
-                "Brak dalszych miejsc".into()
+                t!("editing.status.no_later").into_owned()
             };
             return;
         };
@@ -322,6 +337,7 @@ impl App {
             to.push(here);
         }
         if self.load_tab(&path) {
+            self.status.clear();
             self.persist_session();
             if let Some(index) = self.active {
                 self.jump = Some(cursor.min(self.tabs[index].text.chars().count()));
@@ -424,23 +440,16 @@ impl App {
         let Some(action) = action else {
             return false;
         };
-        let mut state = crate::text_edit::TextEditState::load(ctx, id).unwrap_or_default();
         let tab = &mut self.tabs[index];
-        let (anchor, head) = state
-            .cursor
-            .char_range()
-            .map_or((tab.cursor, tab.cursor), |range| {
-                (range.secondary.index, range.primary.index)
-            });
+        let (anchor, head) =
+            ui::editor::editor_selection(ctx, id, &tab.view).unwrap_or((tab.cursor, tab.cursor));
         let edit = match action {
             LineAction::Comment => {
                 if let Some(prefix) = comment_prefix(&tab.relative) {
                     Some(toggle_comment(&tab.text, anchor, head, prefix))
                 } else {
-                    self.status = format!(
-                        "{}: ten typ pliku nie ma komentarza wierszowego",
-                        name(&tab.relative)
-                    );
+                    self.status =
+                        t!("editing.no_line_comment", name = name(&tab.relative)).into_owned();
                     return false;
                 }
             }
@@ -452,12 +461,12 @@ impl App {
             return false;
         };
         tab.text = edit.text;
+        tab.changes += 1;
         tab.cursor = edit.head;
-        state.cursor.set_char_range(Some(CCursorRange::two(
-            CCursor::new(edit.anchor),
-            CCursor::new(edit.head),
-        )));
-        state.store(ctx, id);
+        ui::editor::refresh_folds(ctx, id, tab);
+        // The folds followed the text; the caret of the edit may be in one now.
+        ui::editor::reveal_offsets(ctx, id, tab, &[edit.anchor, edit.head]);
+        ui::editor::set_editor_selection(ctx, id, &tab.view, edit.anchor, edit.head);
         true
     }
 
@@ -479,12 +488,12 @@ impl App {
             return;
         };
         if language::server(&tab.relative).is_none() {
-            self.status = "Zmiana nazwy wymaga serwera językowego, a ten plik go nie ma.".into();
+            self.status = t!("editing.status.rename_needs_server").into_owned();
             return;
         }
         self.rename.text = word_at(&tab.text, tab.cursor);
         if self.rename.text.is_empty() {
-            self.status = "Ustaw kursor na nazwie symbolu, aby ją zmienić.".into();
+            self.status = t!("editing.status.rename_needs_cursor").into_owned();
             return;
         }
         self.rename.open = true;
@@ -498,12 +507,13 @@ impl App {
                 .active
                 .map_or(0, |index| self.tabs[index].text.matches('\n').count() + 1);
             let mut go = None;
-            egui::Window::new("Przejdź do wiersza")
+            egui::Window::new(t!("editing.goto.title"))
+                .id(egui::Id::new("goto_line"))
                 .anchor(egui::Align2::CENTER_TOP, [0.0, 98.0])
                 .collapsible(false)
                 .resizable(false)
                 .show(ctx, |ui| {
-                    ui.label(format!("Wiersz albo wiersz:kolumna (1–{lines})"));
+                    ui.label(t!("editing.goto.prompt", lines = lines));
                     let input = ui.add(
                         crate::theme::input(&mut self.goto.text)
                             .id(egui::Id::new("neruvik-goto"))
@@ -511,7 +521,7 @@ impl App {
                     );
                     let target = parse_line(&self.goto.text);
                     if !self.goto.text.trim().is_empty() && target.is_none() {
-                        ui.label(RichText::new("Podaj numer, np. 42 albo 42:7").color(pal().error));
+                        ui.label(RichText::new(t!("editing.goto.invalid")).color(pal().error));
                     }
                     if input.lost_focus() && ui.input(|input| input.key_pressed(Key::Enter)) {
                         go = Some(target);
@@ -531,7 +541,7 @@ impl App {
                             line: position.line.min(lines.saturating_sub(1)),
                             ..position
                         };
-                        self.jump = Some(language::offset(text, position));
+                        self.jump = Some(goto_offset(text, position));
                         self.focus_editor = true;
                     }
                 }
@@ -543,12 +553,13 @@ impl App {
         }
         if self.rename.open {
             let mut send = false;
-            egui::Window::new("Zmień nazwę symbolu")
+            egui::Window::new(t!("editing.rename.title"))
+                .id(egui::Id::new("rename_symbol"))
                 .anchor(egui::Align2::CENTER_TOP, [0.0, 98.0])
                 .collapsible(false)
                 .resizable(false)
                 .show(ctx, |ui| {
-                    ui.label("Nowa nazwa we wszystkich plikach projektu (przez LSP)");
+                    ui.label(t!("editing.rename.prompt"));
                     let input = ui.add(
                         crate::theme::input(&mut self.rename.text)
                             .id(egui::Id::new("neruvik-rename"))
@@ -558,11 +569,13 @@ impl App {
                         input.lost_focus() && ui.input(|input| input.key_pressed(Key::Enter));
                     ui.horizontal(|ui| {
                         send = (ui
-                            .add(crate::theme::primary(egui::Button::new("Zmień nazwę")))
+                            .add(crate::theme::primary(egui::Button::new(t!(
+                                "editing.rename.button"
+                            ))))
                             .clicked()
                             || enter)
                             && !self.rename.text.trim().is_empty();
-                        if ui.button("Anuluj").clicked() {
+                        if ui.button(t!("common.cancel")).clicked() {
                             self.rename.open = false;
                         }
                     });
@@ -579,20 +592,28 @@ impl App {
     /// Apply the server's answer to a rename and say what changed.
     pub(super) fn apply_rename(&mut self, result: &Value) {
         if result.is_null() {
-            self.status = "Serwer nie znalazł symbolu do zmiany nazwy.".into();
+            self.status = t!("editing.status.rename_not_found").into_owned();
             return;
         }
         match self.apply_workspace_edit(result) {
             Ok(applied) => {
-                self.status = format!(
-                    "Nowa nazwa „{}”: {} zmian w {} plikach",
-                    self.rename_to, applied.edits, applied.files
-                );
+                self.status = t!(
+                    "editing.status.renamed",
+                    name = self.rename_to,
+                    edits = crate::i18n::plural("editing.edits", applied.edits),
+                    files = crate::i18n::plural("editing.in_files", applied.files)
+                )
+                .into_owned();
                 if !applied.failed.is_empty() {
-                    self.status += &format!("; błędy: {}", applied.failed.join(", "));
+                    self.status += &t!(
+                        "editing.status.rename_errors",
+                        list = applied.failed.join(", ")
+                    );
                 }
             }
-            Err(error) => self.status = format!("Zmiana nazwy: {error}"),
+            Err(error) => {
+                self.status = t!("editing.status.rename_failed", error = error).into_owned();
+            }
         }
     }
 
@@ -604,11 +625,26 @@ impl App {
     /// Fails, changing nothing, when the edit creates, moves or deletes files, reaches
     /// outside the project, does not fit a file, or is empty.
     pub(super) fn apply_workspace_edit(&mut self, result: &Value) -> Result<Applied, String> {
+        self.apply_workspace_edit_from(result, EditOrigin::User)
+    }
+
+    pub(super) fn apply_server_workspace_edit(
+        &mut self,
+        result: &Value,
+    ) -> Result<Applied, String> {
+        self.apply_workspace_edit_from(result, EditOrigin::Server)
+    }
+
+    fn apply_workspace_edit_from(
+        &mut self,
+        result: &Value,
+        origin: EditOrigin,
+    ) -> Result<Applied, String> {
         let root = self
             .workspace
             .as_ref()
             .map(|w| w.root().to_path_buf())
-            .ok_or("Brak otwartego projektu.")?;
+            .ok_or_else(|| t!("editing.error.no_project").into_owned())?;
         let parse = |edits: &Value| -> Vec<(Range, String)> {
             edits
                 .as_array()
@@ -626,10 +662,7 @@ impl App {
         if let Some(changes) = result["documentChanges"].as_array() {
             for change in changes {
                 if change.get("kind").is_some() {
-                    return Err(
-                        "zmiana tworzy, przenosi albo usuwa pliki, czego Neruvik nie obsługuje."
-                            .into(),
-                    );
+                    return Err(t!("editing.error.file_ops").into_owned());
                 }
                 if let Ok(uri) = serde_json::from_value(change["textDocument"]["uri"].clone()) {
                     files.push((uri, parse(&change["edits"])));
@@ -647,13 +680,13 @@ impl App {
             let relative = uri
                 .to_file_path()
                 .ok()
-                .and_then(|path| path.canonicalize().ok())
+                .and_then(|path| dunce::canonicalize(path).ok())
                 .and_then(|path| path.strip_prefix(&root).ok().map(Path::to_path_buf))
-                .ok_or_else(|| format!("zmiana obejmuje plik spoza projektu: {uri}"))?;
+                .ok_or_else(|| t!("editing.error.outside_project", uri = uri).into_owned())?;
             let open = self
                 .tabs
                 .iter()
-                .position(|tab| tab.relative == relative && tab.dirty());
+                .position(|tab| tab.relative == relative && (tab.dirty() || tab.saving()));
             let (text, crlf) = match open {
                 Some(index) => (self.tabs[index].text.clone(), false),
                 None => read_text(&root.join(&relative))
@@ -664,21 +697,20 @@ impl App {
             planned.push((relative, open, new, crlf, edits.len()));
         }
         if planned.is_empty() {
-            return Err("serwer nie zwrócił zmian.".into());
+            return Err(t!("editing.error.no_changes").into_owned());
         }
         let mut applied = Applied::default();
         for (relative, open, text, crlf, edits) in planned {
             if let Some(index) = open {
                 let tab = &mut self.tabs[index];
-                tab.text = text;
-                tab.changes += 1;
-                tab.highlight = None;
+                if text != tab.text {
+                    tab.text = text;
+                    tab.changes += 1;
+                    tab.highlight = None;
+                    tab.server_edit_requires_save |= origin == EditOrigin::Server;
+                }
             } else {
-                let disk = if crlf {
-                    text.replace('\n', "\r\n")
-                } else {
-                    text.clone()
-                };
+                let disk = with_line_endings(&text, crlf);
                 if let Err(error) = workspace::write_atomic(&root.join(&relative), disk.as_bytes())
                 {
                     applied
@@ -687,11 +719,7 @@ impl App {
                     continue;
                 }
                 if let Some(tab) = self.tabs.iter_mut().find(|tab| tab.relative == relative) {
-                    tab.text.clone_from(&text);
-                    tab.saved = text;
-                    tab.crlf = crlf;
-                    tab.changes += 1;
-                    tab.highlight = None;
+                    tab.set_disk_text(text, crlf, disk);
                 }
             }
             applied.edits += edits;
@@ -704,6 +732,12 @@ impl App {
         self.git.wanted = true;
         Ok(applied)
     }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum EditOrigin {
+    User,
+    Server,
 }
 
 /// What a `WorkspaceEdit` changed.
@@ -824,6 +858,17 @@ mod tests {
         );
         assert_eq!(parse_line("0"), None);
         assert_eq!(parse_line("x"), None);
+    }
+
+    #[test]
+    fn goto_column_counts_characters() {
+        let text = "a\n😀b😀c\nend";
+        let target = |line, character| goto_offset(text, Position { line, character });
+        assert_eq!(target(1, 2), at(text, "😀c"));
+        assert_eq!(target(1, 3), at(text, "c"));
+        assert_eq!(target(1, 99), at(text, "\nend"));
+        assert_eq!(target(2, 0), at(text, "end"));
+        assert_eq!(target(0, 0), 0);
     }
 
     #[test]
