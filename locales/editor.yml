@@ -126,8 +126,20 @@ code_actions.status.formatted:
   en: "Formatted %{name}"
   pl: "Sformatowano %{name}"
 code_actions.status.unformatted:
-  en: " (not formatted: the server did not respond)"
-  pl: " (bez formatowania: serwer nie odpowiedział)"
+  en: " (not formatted: %{error})"
+  pl: " (bez formatowania: %{error})"
+code_actions.error.no_response:
+  en: "the server did not respond"
+  pl: "serwer nie odpowiedział"
+code_actions.error.invalid_result:
+  en: "the server returned an invalid formatting result"
+  pl: "serwer zwrócił nieprawidłowy wynik formatowania"
+code_actions.error.invalid_range:
+  en: "invalid formatting range: %{error}"
+  pl: "nieprawidłowy zakres formatowania: %{error}"
+code_actions.error.missing_text:
+  en: "the server returned an edit without replacement text"
+  pl: "serwer zwrócił zmianę bez tekstu zastępczego"
 code_actions.title:
   en: "Quick Fixes"
   pl: "Szybkie poprawki"
@@ -221,6 +233,12 @@ language.error.no_stdout:
 language.error.bad_frame:
   en: "Invalid LSP frame"
   pl: "Nieprawidłowa ramka LSP"
+language.error.no_job:
+  en: "Could not put the LSP server in a job object"
+  pl: "Nie można objąć serwera LSP obiektem zadania (Job Object)"
+language.error.not_resumed:
+  en: "Could not resume the LSP server"
+  pl: "Nie udało się wznowić serwera LSP"
 credentials.error.unsupported:
   en: "The system credential store is supported on macOS and Windows"
   pl: "Systemowy magazyn poświadczeń jest obsługiwany na macOS i Windows"
@@ -269,12 +287,24 @@ app.status.dirty_tab:
 app.error.changed_on_disk:
   en: "The file changed on disk. Use Discard Changes to load the current version."
   pl: "Plik zmienił się na dysku. Użyj Odrzuć zmiany, aby wczytać aktualną wersję."
+app.status.saving:
+  en: "A file is still being saved."
+  pl: "Trwa zapisywanie pliku."
+app.status.saved:
+  en: "Saved %{name}"
+  pl: "Zapisano %{name}"
 app.status.index_failed:
   en: "File index: %{error}"
   pl: "Indeks plików: %{error}"
-app.status.server_exited:
-  en: "The %{key} server has exited. Check the installation and the LSP configuration."
-  pl: "Serwer %{key} zakończył pracę. Sprawdź instalację i konfigurację LSP."
+app.status.server_crashed:
+  en: "The %{key} server stopped. It will start again with the next request (%{count} of %{max}).%{log}"
+  pl: "Serwer %{key} przestał działać. Zostanie uruchomiony ponownie przy następnym zapytaniu (%{count} z %{max}).%{log}"
+app.status.server_gave_up:
+  en: "The %{key} server stopped again after %{max} restarts and will not come back on its own. Check the installation and the LSP configuration.%{log}"
+  pl: "Serwer %{key} przestał działać także po %{max} ponownych uruchomieniach i nie wróci sam. Sprawdź instalację i konfigurację LSP.%{log}"
+app.status.server_log:
+  en: " Log: %{path}."
+  pl: " Log: %{path}."
 app.status.no_server_external:
   en: "File outside the project: no language server."
   pl: "Plik spoza projektu: bez serwera językowego."

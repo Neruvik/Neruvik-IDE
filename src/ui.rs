@@ -160,8 +160,8 @@ impl App {
             .filter(|_| self.tool.is_none() && claimed.is_empty())
         {
             if self.line_shortcuts(ctx, index) {
-                self.line_edited = true;
                 self.carets.collapse();
+                self.editor_changed(ctx);
             }
         }
         // The shell owns Ctrl keys and Escape; on macOS the Command shortcuts still work.

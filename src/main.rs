@@ -6,6 +6,7 @@ extern crate rust_i18n;
 i18n!("locales", fallback = "en");
 
 mod agent;
+mod autosave;
 mod carets;
 mod chrome;
 mod code_actions;
@@ -23,6 +24,7 @@ mod execution;
 mod fixes;
 mod folding;
 mod foldview;
+mod formatting;
 mod git;
 mod gitlab;
 mod guard;
@@ -44,6 +46,7 @@ mod recipes;
 mod review;
 mod runs;
 mod runtime;
+mod save;
 mod search;
 mod shelves;
 mod single;
@@ -82,6 +85,8 @@ use theme::pal;
 use workspace::{Job, JobEvent, JobResult, Plugin, RunConfig, Session, Settings};
 
 const MAX_FILE: u64 = 512 * 1024;
+/// How many times quiet requests start a server again after it stopped on its own.
+const MAX_RESTARTS: u32 = 3;
 
 #[derive(Default)]
 struct Tree {
@@ -213,13 +218,20 @@ struct Document {
     relative: PathBuf,
     text: String,
     saved: String,
+    disk: String,
+    disk_generation: u64,
     changes: u64,
     cursor: usize,
+    formatted_cursor: Option<usize>,
     highlight: Option<ui::editor::Highlight>,
     crlf: bool,
     undo: undo::Undo,
     /// What is folded, and the text the editor shows for it.
     view: foldview::FoldView,
+    auto_save: autosave::State,
+    pending_save: Option<save::PendingSave>,
+    pending_write: Option<save::PendingWrite>,
+    server_edit_requires_save: bool,
 }
 
 impl Document {
@@ -233,20 +245,40 @@ impl Document {
         self.text != self.saved
     }
 
+    fn saving(&self) -> bool {
+        self.pending_write.is_some()
+    }
+
     fn on_disk(&self, text: &str) -> String {
         with_line_endings(text, self.crlf)
     }
 
-    /// Whether `disk` is still the file this tab last read or wrote. As read, it keeps
-    /// a `\r` before a line end, as in files with doubled carriage returns; as written
-    /// by the tab, its line ends are made whole.
-    fn matches_disk(&self, disk: &str) -> bool {
-        let read = if self.crlf {
-            self.saved.replace('\n', "\r\n")
-        } else {
-            self.saved.clone()
-        };
-        disk == read || disk == self.on_disk(&self.saved)
+    /// Update the editor and its disk snapshot after a successful reload or edit.
+    fn set_disk_text(&mut self, text: String, crlf: bool, disk: String) {
+        self.text.clone_from(&text);
+        self.set_disk_baseline(text, crlf, disk);
+        self.server_edit_requires_save = false;
+        self.changes += 1;
+        self.formatted_cursor = None;
+        self.highlight = None;
+    }
+
+    fn set_disk_baseline(&mut self, text: String, crlf: bool, disk: String) {
+        self.saved = text;
+        self.disk = disk;
+        self.disk_generation += 1;
+        self.crlf = crlf;
+    }
+
+    fn reload(&mut self, path: &Path) -> io::Result<()> {
+        if let Some(write) = &mut self.pending_write {
+            write.reload_revision = Some(self.changes);
+            return Ok(());
+        }
+        let disk = fs::read_to_string(path)?;
+        let (text, crlf) = split_line_endings(disk.clone());
+        self.set_disk_text(text, crlf, disk);
+        Ok(())
     }
 }
 
@@ -352,27 +384,36 @@ enum Operation {
     /// Quick fixes and refactorings at the cursor (Ctrl+.).
     CodeActions,
     Format,
-    /// Formatting asked by a save; the save follows the reply.
-    FormatOnSave,
     /// The blocks of the file that can fold, asked for in the background.
     FoldingRange,
 }
 
 struct Request {
     id: u64,
+    /// The key of the server that was asked, as in `App::clients`.
+    server: String,
     operation: Operation,
     path: PathBuf,
     changes: u64,
     cursor: usize,
-    /// The key of the server that was asked.
-    server: String,
     sent: Instant,
+}
+
+/// A request held until its server answers initialize.
+struct Waiting {
+    /// The key of the server, as in `App::clients`.
+    server: String,
+    operation: Operation,
+    /// Asked without the user, so it does not reset the server's crash count.
+    quiet: bool,
 }
 
 /// Closing the window while tabs have unsaved changes.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Closing {
     No,
+    /// Complete a close request after in-flight writes finish.
+    AfterSave,
     /// The window asks whether to close without saving.
     Asking,
     /// The user chose to close without saving.
@@ -421,6 +462,7 @@ struct App {
     recipe_library: recipes::Library,
     workspace: Option<Workspace>,
     tabs: Vec<Document>,
+    save_writer: save::Writer,
     active: Option<usize>,
     recent: Vec<PathBuf>,
     recent_path: Option<PathBuf>,
@@ -436,8 +478,6 @@ struct App {
     /// Places left by jumps, for ⌘/Ctrl+[ and ⌘/Ctrl+].
     back: Vec<(PathBuf, usize)>,
     forward: Vec<(PathBuf, usize)>,
-    /// A line shortcut changed the active tab this frame.
-    line_edited: bool,
     agent: bool,
     prompt: String,
     agent_turns: Vec<AgentTurn>,
@@ -454,9 +494,8 @@ struct App {
     permission: Option<permission::Ask>,
     /// Tasks working side by side in their own worktrees.
     tasks: tasks::Board,
-    /// The language server's quick fixes on offer, and a save waiting for the formatter.
+    /// The language server's quick fixes on offer.
     code_actions: code_actions::CodeActions,
-    pending_save: Option<code_actions::PendingSave>,
     /// The agent rewriting a fragment in the editor (Ctrl+I).
     inline: inline_agent::Inline,
     /// The project's tests and their last results.
@@ -507,11 +546,17 @@ struct App {
     status: String,
     clients: HashMap<String, Client>,
     failed_servers: HashSet<String>,
+    /// How many times each server stopped on its own since the project opened; quiet
+    /// requests restart it up to [`MAX_RESTARTS`] times.
+    server_crashes: HashMap<String, u32>,
     requests: Vec<Request>,
-    queued: Option<Operation>,
+    /// A request waiting for its server to finish starting.
+    queued: Option<Waiting>,
     next_id: u64,
     usages: Vec<Location>,
     diagnostics: HashMap<url::Url, Vec<Value>>,
+    /// The server that published each file's diagnostics, which owns them.
+    diagnostics_from: HashMap<url::Url, String>,
     hover: Option<String>,
     jump: Option<usize>,
     jump_end: Option<usize>,
@@ -556,6 +601,7 @@ impl App {
             recipe_library: recipes::Library::default(),
             workspace: None,
             tabs: Vec::new(),
+            save_writer: save::Writer::default(),
             active: None,
             recent: read_recent(recent_path.as_deref()),
             recent_path,
@@ -569,7 +615,6 @@ impl App {
             rename_to: String::new(),
             back: Vec::new(),
             forward: Vec::new(),
-            line_edited: false,
             agent: true,
             prompt: String::new(),
             agent_turns: Vec::new(),
@@ -582,7 +627,6 @@ impl App {
             permission: None,
             tasks: tasks::Board::default(),
             code_actions: code_actions::CodeActions::default(),
-            pending_save: None,
             inline: inline_agent::Inline::default(),
             tests: testing::Explorer::default(),
             conflict: None,
@@ -626,11 +670,13 @@ impl App {
             status: String::new(),
             clients: HashMap::new(),
             failed_servers: HashSet::new(),
+            server_crashes: HashMap::new(),
             requests: Vec::new(),
             queued: None,
             next_id: 1,
             usages: Vec::new(),
             diagnostics: HashMap::new(),
+            diagnostics_from: HashMap::new(),
             hover: None,
             jump: None,
             jump_end: None,
@@ -676,10 +722,12 @@ impl App {
         self.active = None;
         self.clients.clear();
         self.failed_servers.clear();
+        self.server_crashes.clear();
         self.custom_lsp = false;
         self.requests.clear();
         self.queued = None;
         self.diagnostics.clear();
+        self.diagnostics_from.clear();
         self.usages.clear();
         self.completion.items.clear();
         self.execution = Execution::default();
@@ -718,6 +766,10 @@ impl App {
         if self.workspace.is_none() {
             return;
         }
+        if self.tabs.iter().any(Document::saving) {
+            self.status = t!("app.status.saving").into_owned();
+            return;
+        }
         if self.tabs.iter().any(Document::dirty) {
             self.status = t!("app.status.save_before_close").into_owned();
             return;
@@ -741,6 +793,10 @@ impl App {
     }
 
     fn open_project(&mut self, path: &Path, ctx: &Context) {
+        if self.saving_files() {
+            self.status = t!("app.status.saving").into_owned();
+            return;
+        }
         if self.tabs.iter().any(Document::dirty) {
             self.status = t!("app.status.save_before_switch").into_owned();
             return;
@@ -944,7 +1000,8 @@ impl App {
             if !metadata.is_file() || metadata.len() > MAX_FILE {
                 return Err(io::Error::other(t!("single.error.too_large")));
             }
-            let (text, crlf) = read_text(&full)?;
+            let disk = fs::read_to_string(&full)?;
+            let (text, crlf) = split_line_endings(disk.clone());
             if text.contains('\0') {
                 return Err(io::Error::other(t!("app.error.binary")));
             }
@@ -953,12 +1010,19 @@ impl App {
                 relative,
                 text: text.clone(),
                 saved: text,
+                disk,
+                disk_generation: 0,
                 changes: 0,
                 cursor: 0,
+                formatted_cursor: None,
                 highlight: None,
                 crlf,
                 undo: undo::Undo::default(),
                 view: foldview::FoldView::default(),
+                auto_save: autosave::State::default(),
+                pending_save: None,
+                pending_write: None,
+                server_edit_requires_save: false,
             });
             Ok(index)
         })();
@@ -993,6 +1057,10 @@ impl App {
     }
 
     fn close_tab(&mut self, index: usize) {
+        if self.tabs[index].saving() {
+            self.status = t!("app.status.saving").into_owned();
+            return;
+        }
         if self.tabs[index].dirty() {
             self.select(index);
             self.status = t!("app.status.dirty_tab").into_owned();
@@ -1024,63 +1092,15 @@ impl App {
         self.persist_session();
     }
 
-    /// Write the active tab to disk as it is.
-    fn save_now(&mut self) {
-        let (Some(workspace), Some(index)) = (&self.workspace, self.active) else {
-            return;
-        };
-        let tab = &mut self.tabs[index];
-        let full = workspace.root().join(&tab.relative);
-        let result = (|| -> io::Result<()> {
-            let physical = dunce::canonicalize(&full)?;
-            if physical != full || !tab.matches_disk(&fs::read_to_string(&full)?) {
-                return Err(io::Error::other(t!("app.error.changed_on_disk")));
-            }
-            workspace::write_atomic(&full, tab.on_disk(&tab.text).as_bytes())
-        })();
-        match result {
-            Ok(()) => {
-                tab.saved.clone_from(&tab.text);
-                let server = if tab.external() {
-                    None
-                } else {
-                    language::server(&tab.relative)
-                };
-                if let Some((lang, command)) = server {
-                    let key = if self.custom_lsp
-                        && workspace.settings.language_servers.contains_key(lang)
-                    {
-                        lang
-                    } else {
-                        command[0]
-                    };
-                    if let Some(client) = self.clients.get_mut(key).filter(|client| client.ready) {
-                        if let Ok(uri) = client.sync(&full, lang, &tab.text) {
-                            let _ = client.send(json!({"method":"textDocument/didSave","params":{"textDocument":{"uri":uri},"text":tab.text}}));
-                        }
-                    }
-                }
-                self.status = format!("Zapisano {}", name(&tab.relative));
-                self.git.wanted = true;
-                self.make = None;
-                self.http.collection = None;
-            }
-            Err(error) => self.status = error.to_string(),
-        }
-    }
-
     fn revert(&mut self) {
         if let (Some(workspace), Some(index)) = (&self.workspace, self.active) {
             let tab = &mut self.tabs[index];
-            match read_text(&workspace.root().join(&tab.relative)) {
-                Ok((text, crlf)) => {
-                    tab.crlf = crlf;
-                    tab.saved = text.clone();
-                    tab.text = text;
-                    tab.changes += 1;
-                    tab.highlight = None;
-                }
-                Err(error) => self.status = error.to_string(),
+            if tab.saving() {
+                self.status = t!("app.status.saving").into_owned();
+                return;
+            }
+            if let Err(error) = tab.reload(&workspace.root().join(&tab.relative)) {
+                self.status = error.to_string();
             }
         }
         self.reset_suggestions();
@@ -1098,6 +1118,19 @@ impl App {
         self.completion.auto = false;
         self.queued = None;
         self.code_actions = code_actions::CodeActions::default();
+    }
+
+    fn ready_server(&self, index: usize) -> Option<(&'static str, String)> {
+        let tab = &self.tabs[index];
+        if tab.external() {
+            return None;
+        }
+        let (lang, default) = language::server(&tab.relative)?;
+        let key = self.server_key(&tab.relative, default[0]);
+        self.clients
+            .get(&key)
+            .filter(|client| client.ready)
+            .map(|_| (lang, key))
     }
 
     fn server_key(&self, path: &Path, default: &str) -> String {
@@ -1158,7 +1191,8 @@ impl App {
         self.poll_agent(ctx);
         self.send_queued(ctx);
         self.poll_tasks(ctx);
-        self.poll_pending_save();
+        self.poll_pending_saves(ctx);
+        self.poll_single_save(ctx);
         self.poll_inline();
         self.poll_tests();
         self.poll_debugger(ctx);
@@ -1205,20 +1239,32 @@ impl App {
                         dead.push(key.clone());
                         break;
                     }
-                    Err(TryRecvError::Empty) => break,
+                    Err(TryRecvError::Empty) => {
+                        // A helper process can keep the output open after a crash.
+                        if client.exited() {
+                            dead.push(key.clone());
+                        } else if client.exiting() {
+                            ctx.request_repaint_after(language::EXIT_GRACE);
+                        }
+                        break;
+                    }
                 }
             }
         }
         let mut retry = None;
+        let mut unusable = Vec::new();
         for (key, message) in messages {
             if let Some(method) = message["method"].as_str() {
                 self.server_message(&key, method, &message);
             } else if message["id"].as_u64() == Some(0) {
                 match self.server_initialized(&key, &message) {
                     Ok(queued) => retry = queued.or(retry),
-                    Err(()) => dead.push(key),
+                    Err(()) => unusable.push(key),
                 }
             } else if let Some(id) = message["id"].as_u64() {
+                if self.finish_formatted_save(&key, id, &message, ctx) {
+                    continue;
+                }
                 if let Some(pending) = self.trace.pending.remove(&id) {
                     self.trace.receive(&pending, &message);
                 } else {
@@ -1226,11 +1272,19 @@ impl App {
                 }
             }
         }
-        for key in dead {
-            self.server_exited(&key);
+        for key in unusable {
+            self.forget_server(&key);
+            self.failed_servers.insert(key);
         }
-        if let Some(operation) = retry {
-            self.request(operation, ctx, false);
+        for key in dead {
+            if self.forget_server(&key).is_some() {
+                self.server_stopped(&key);
+            }
+        }
+        // A server that answered and then stopped in the same frame is gone: asking it
+        // again would start it outside the restart limit.
+        if let Some(waiting) = retry.filter(|waiting| self.clients.contains_key(&waiting.server)) {
+            self.request(waiting.operation, ctx, waiting.quiet);
         }
     }
 
@@ -1255,33 +1309,91 @@ impl App {
         }
         self.clients.clear();
         self.failed_servers.clear();
+        self.server_crashes.clear();
         self.diagnostics.clear();
+        self.diagnostics_from.clear();
         self.requests.clear();
         self.queued = None;
     }
 
-    /// The server `key` is gone.
-    fn server_exited(&mut self, key: &str) {
-        self.clients.remove(key);
+    /// Drop a server and everything waiting for it: its requests, its call hierarchy
+    /// lookups, a request queued until it starts, and its diagnostics.
+    fn forget_server(&mut self, key: &str) -> Option<Client> {
+        let client = self.clients.remove(key)?;
         self.requests.retain(|request| request.server != key);
-        self.failed_servers.insert(key.to_owned());
-        self.status = t!("app.status.server_exited", key = key).into_owned();
+        if self.trace.server == key && !self.trace.pending.is_empty() {
+            self.trace.pending.clear();
+            self.trace.error = Some(t!("trace.error.server_stopped").into_owned());
+        }
+        if self
+            .queued
+            .as_ref()
+            .is_some_and(|waiting| waiting.server == key)
+        {
+            self.queued = None;
+        }
+        self.diagnostics_from.retain(|uri, server| {
+            let owned = server == key;
+            if owned {
+                self.diagnostics.remove(uri);
+            }
+            !owned
+        });
+        Some(client)
+    }
+
+    /// A server that stopped on its own: quiet requests start it again a few times, then
+    /// only an explicit one does.
+    fn server_stopped(&mut self, key: &str) {
+        let crashes = *self
+            .server_crashes
+            .entry(key.to_owned())
+            .and_modify(|count| *count += 1)
+            .or_insert(1);
+        let log = self
+            .workspace
+            .as_ref()
+            .map_or_else(String::new, |workspace| {
+                let path = language::log_path(workspace.root(), key);
+                let path = path.strip_prefix(workspace.root()).unwrap_or(&path);
+                t!("app.status.server_log", path = path.display()).into_owned()
+            });
+        self.status = if crashes > MAX_RESTARTS {
+            self.failed_servers.insert(key.to_owned());
+            t!(
+                "app.status.server_gave_up",
+                key = key,
+                max = MAX_RESTARTS,
+                log = log
+            )
+            .into_owned()
+        } else {
+            t!(
+                "app.status.server_crashed",
+                key = key,
+                count = crashes,
+                max = MAX_RESTARTS,
+                log = log
+            )
+            .into_owned()
+        };
     }
 
     /// A notification or request from a server: diagnostics are kept, requests answered.
     fn server_message(&mut self, key: &str, method: &str, message: &Value) {
         if method == "textDocument/publishDiagnostics" {
             if let (Ok(uri), Some(diagnostics)) = (
-                serde_json::from_value(message["params"]["uri"].clone()),
+                serde_json::from_value::<url::Url>(message["params"]["uri"].clone()),
                 message["params"]["diagnostics"].as_array(),
             ) {
+                self.diagnostics_from.insert(uri.clone(), key.to_owned());
                 self.diagnostics.insert(uri, diagnostics.clone());
             }
         } else if let Some(id) = message.get("id") {
             let result = match method {
                 // A command the server ran changes files, such as a code action's.
                 "workspace/applyEdit" => {
-                    let applied = self.apply_workspace_edit(&message["params"]["edit"]);
+                    let applied = self.apply_server_workspace_edit(&message["params"]["edit"]);
                     if let Err(error) = &applied {
                         self.status = format!("Zmiana od serwera: {error}");
                     }
@@ -1304,13 +1416,12 @@ impl App {
 
     /// The reply to initialize: the server is ready, and a request queued until then can
     /// go. An error means the server is unusable.
-    fn server_initialized(&mut self, key: &str, message: &Value) -> Result<Option<Operation>, ()> {
+    fn server_initialized(&mut self, key: &str, message: &Value) -> Result<Option<Waiting>, ()> {
         let Some(client) = self.clients.get_mut(key) else {
             return Ok(None);
         };
         if message.get("error").is_some() {
             self.status = format!("{key}: {}", message["error"]["message"]);
-            self.queued = None;
             return Err(());
         }
         client.capabilities = message["result"]["capabilities"].clone();
@@ -1322,11 +1433,18 @@ impl App {
         client.ready = client
             .send(json!({"method":"initialized","params":{}}))
             .is_ok();
-        Ok(if client.ready {
-            self.queued.take()
-        } else {
-            None
-        })
+        Ok(
+            if client.ready
+                && self
+                    .queued
+                    .as_ref()
+                    .is_some_and(|waiting| waiting.server == key)
+            {
+                self.queued.take()
+            } else {
+                None
+            },
+        )
     }
 
     /// Feed the agent's output to its turn and finish the turn when the CLI exits.
@@ -1402,9 +1520,12 @@ impl App {
                 .flatten()
                 .cloned()
                 .unwrap_or_else(|| default.iter().map(|arg| (*arg).into()).collect());
-            match Client::start(workspace.root(), &command, ctx.clone()) {
+            match Client::start(workspace.root(), &key, &command, ctx.clone()) {
                 Ok(client) => {
                     self.failed_servers.remove(&key);
+                    if !quiet {
+                        self.server_crashes.remove(&key);
+                    }
                     self.clients.insert(key.clone(), client);
                 }
                 Err(error) => {
@@ -1418,7 +1539,11 @@ impl App {
             return;
         };
         if !client.ready {
-            self.queued = Some(operation);
+            self.queued = Some(Waiting {
+                server: key.clone(),
+                operation,
+                quiet,
+            });
             if !quiet {
                 self.status = format!("Uruchamianie {key}…");
             }
@@ -1438,7 +1563,6 @@ impl App {
             let uri = client.sync(&path, lang, &tab.text)?;
             let pos = language::position(&tab.text, tab.cursor);
             let mut params = json!({"textDocument":{"uri":uri},"position":{"line":pos.line,"character":pos.character}});
-            let tabs = tab.text.contains("\n\t") || tab.relative.ends_with("Makefile");
             let method = match operation {
                 Operation::Complete => "completion",
                 Operation::References => {
@@ -1457,8 +1581,8 @@ impl App {
                     params = code_actions::action_params(&uri, &tab.text, tab.cursor, diagnostics);
                     "codeAction"
                 }
-                Operation::Format | Operation::FormatOnSave => {
-                    params = code_actions::format_params(&uri, self.preferences.indent, tabs);
+                Operation::Format => {
+                    params = formatting::format_params(&uri, self.preferences.indent, tab);
                     "formatting"
                 }
                 Operation::FoldingRange => {
@@ -1470,18 +1594,15 @@ impl App {
         })();
         match result {
             Ok(()) => {
-                if operation == Operation::CallHierarchy {
-                    self.trace.server.clone_from(&key);
-                }
                 self.requests
                     .retain(|request| request.operation != operation);
                 self.requests.push(Request {
                     id,
+                    server: key.clone(),
                     operation,
                     path: tab.relative.clone(),
                     changes: tab.changes,
                     cursor: tab.cursor,
-                    server: key.clone(),
                     sent: Instant::now(),
                 });
                 if !quiet {
@@ -1589,14 +1710,13 @@ impl App {
                 }
             }
             Operation::CallHierarchy => {
-                let server = self.trace.server.clone();
-                self.trace.start(server, result);
+                // Until now the trace shown, and its lookups, belonged to its own server.
+                self.trace.start(request.server.clone(), result);
                 self.show_tool(tools::Tool::Trace);
             }
             Operation::Rename => self.apply_rename(result),
             Operation::CodeActions => self.code_actions_arrived(result),
-            Operation::Format => self.formatted(result, false),
-            Operation::FormatOnSave => self.formatted(result, true),
+            Operation::Format => self.formatted(result),
             Operation::FoldingRange => {}
             Operation::Hover => {
                 let content = &result["contents"];
@@ -1758,25 +1878,50 @@ fn caption(ui: &mut Ui, title: &str) {
     ui.label(RichText::new(title).color(pal().muted).size(11.0).strong());
 }
 
+impl App {
+    fn saving_files(&self) -> bool {
+        self.tabs.iter().any(Document::saving)
+            || self.single.as_ref().is_some_and(single::File::saving)
+    }
+
+    fn close_requires_confirmation(&self) -> bool {
+        self.tabs.iter().any(Document::dirty)
+            || self.single.as_ref().is_some_and(single::File::dirty)
+            || self.tasks.running() > 0
+    }
+}
+
 impl eframe::App for App {
     fn on_exit(&mut self, _: Option<&eframe::glow::Context>) {
         if self.window_changed.is_some() {
             self.save_preferences();
         }
+        language::stop_all(self.clients.drain().map(|(_, client)| client));
     }
 
     fn update(&mut self, ctx: &Context, _: &mut eframe::Frame) {
         self.track_window(ctx);
-        if self.closing != Closing::Allowed
-            && ctx.input(|input| input.viewport().close_requested())
-            && (self.tabs.iter().any(Document::dirty)
-                || self.single.as_ref().is_some_and(single::File::dirty)
-                || self.tasks.running() > 0)
+        if self.closing != Closing::Allowed && ctx.input(|input| input.viewport().close_requested())
         {
-            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
-            self.closing = Closing::Asking;
+            if self.saving_files() {
+                ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+                self.status = t!("app.status.saving").into_owned();
+                self.closing = Closing::AfterSave;
+            } else if self.close_requires_confirmation() {
+                ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+                self.closing = Closing::Asking;
+            }
         }
         self.poll(ctx);
+        if self.closing == Closing::AfterSave && !self.saving_files() {
+            if self.close_requires_confirmation() {
+                self.closing = Closing::Asking;
+            } else {
+                self.closing = Closing::No;
+                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                return;
+            }
+        }
         // Before drawing: the project tree's rows are the ones drawn last frame.
         self.handle_drops(ctx);
         if self.workspace.is_none() && self.single.is_some() {
@@ -1827,6 +1972,7 @@ impl eframe::App for App {
         self.permission_window(ctx);
         self.inline_window(ctx);
         self.poll_git(ctx);
+        self.auto_save_tabs(ctx);
         chrome::resize_edges(ctx);
     }
 }
@@ -1891,7 +2037,7 @@ mod tests {
         assert_eq!(editor.tabs[1].relative, PathBuf::from("main.rs"));
         editor.select(0);
         editor.tabs[0].text.push_str("edited\n");
-        editor.save_now();
+        editor.save(&ctx);
         assert_eq!(fs::read_to_string(&outside)?, "# notes\nedited\n");
         assert!(!root.join("notes.md").exists());
 
@@ -1915,7 +2061,7 @@ mod tests {
         let scratch = project.create_scratch("pomysł.php")?;
         editor.open_tab(&scratch);
         editor.tabs[1].text = "<?php echo 'test';\n".into();
-        editor.save_now();
+        editor.save(&ctx);
         assert_eq!(fs::read_to_string(scratch)?, "<?php echo 'test';\n");
         editor.open_project(root, &ctx);
         assert_eq!(editor.active, Some(1));
@@ -1927,7 +2073,7 @@ mod tests {
         fs::write(root.join("main.rs"), "// change outside Neruvik\n")?;
         editor.select(0);
         editor.tabs[0].text = "fn changed() {}\n".into();
-        editor.save_now();
+        editor.save(&ctx);
         assert_eq!(
             fs::read_to_string(root.join("main.rs"))?,
             "// change outside Neruvik\n"
@@ -1951,7 +2097,7 @@ mod tests {
         assert!(editor.tabs[0].crlf);
         assert_eq!(editor.tabs[0].text, "<?php\necho 1;\n");
         editor.tabs[0].text = "<?php\necho 1;\r\necho 2;\n".into();
-        editor.save_now();
+        editor.save(&ctx);
         assert_eq!(
             fs::read_to_string(root.join("windows.php"))?,
             "<?php\r\necho 1;\r\necho 2;\r\n"
@@ -1961,10 +2107,223 @@ mod tests {
         editor.open_tab(Path::new("mixed.txt"));
         assert!(!editor.tabs[1].crlf);
         editor.tabs[1].text.push_str("c\n");
-        editor.save_now();
+        editor.save(&ctx);
         assert_eq!(fs::read_to_string(root.join("mixed.txt"))?, "a\r\nb\nc\n");
         Ok(())
     }
+    #[cfg(unix)]
+    #[test]
+    fn a_crashed_server_drops_its_requests_and_restarts_a_few_times() -> io::Result<()> {
+        use std::os::unix::fs::PermissionsExt;
+        let _serial = language::one_at_a_time();
+        let temp = tempfile::tempdir()?;
+        let root = temp.path().join("project");
+        fs::create_dir_all(&root)?;
+        fs::write(root.join("main.rs"), "fn main() {}\n")?;
+        // Its helper keeps the output open, so only the process ending tells.
+        let server = temp.path().join("crashing.sh");
+        let helpers = temp.path().join("helpers");
+        fs::write(
+            &server,
+            format!(
+                "#!/bin/sh\nsleep 1000 &\necho $! >> '{}'\nexit 1\n",
+                helpers.display()
+            ),
+        )?;
+        fs::set_permissions(&server, fs::Permissions::from_mode(0o755))?;
+        let ctx = Context::default();
+        let mut editor = App::new(&ctx, None);
+        editor.recent_path = None;
+        editor.open_project(&root, &ctx);
+        editor.custom_lsp = true;
+        if let Some(workspace) = &mut editor.workspace {
+            workspace.settings.language_servers.insert(
+                "rust".into(),
+                vec!["/bin/sh".into(), server.display().to_string()],
+            );
+        }
+        editor.open_tab(Path::new("main.rs"));
+        let root = dunce::canonicalize(&root)?;
+        let main = url::Url::from_file_path(root.join("main.rs")).expect("file url");
+        let notes = url::Url::from_file_path(root.join("notes.txt")).expect("file url");
+        let manifest = url::Url::from_file_path(root.join("Cargo.toml")).expect("file url");
+        let crash = |editor: &mut App| {
+            let deadline = std::time::Instant::now() + Duration::from_secs(3);
+            while editor.clients.contains_key("rust") && std::time::Instant::now() < deadline {
+                editor.poll_language_servers(&ctx);
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            assert!(
+                !editor.clients.contains_key("rust"),
+                "the server did not stop"
+            );
+        };
+
+        editor.request(Operation::Hover, &ctx, false);
+        assert!(editor.clients.contains_key("rust"));
+        assert!(editor.queued.is_some());
+        // Diagnostics belong to the server that published them, whatever the file.
+        let publish = |editor: &mut App, server: &str, uri: &url::Url| {
+            editor.server_message(
+                server,
+                "textDocument/publishDiagnostics",
+                &json!({"params": {"uri": uri, "diagnostics": [{"message": server}]}}),
+            );
+        };
+        publish(&mut editor, "rust", &main);
+        publish(&mut editor, "rust", &manifest);
+        publish(&mut editor, "go", &notes);
+        for (id, server) in [(90, "rust"), (91, "go")] {
+            editor.requests.push(Request {
+                id,
+                server: server.into(),
+                operation: Operation::Definition,
+                path: PathBuf::from("main.rs"),
+                changes: 0,
+                cursor: 0,
+                sent: Instant::now(),
+            });
+        }
+        crash(&mut editor);
+        assert!(editor.queued.is_none());
+        assert_eq!(
+            editor.requests.iter().map(|r| r.id).collect::<Vec<_>>(),
+            [91]
+        );
+        assert!(!editor.diagnostics.contains_key(&main));
+        assert!(!editor.diagnostics.contains_key(&manifest));
+        assert!(editor.diagnostics.contains_key(&notes));
+        assert!(editor.status.contains("(1 of 3)"), "{}", editor.status);
+        assert!(
+            editor.status.contains(".neruvik/logs/lsp-rust.log"),
+            "{}",
+            editor.status
+        );
+
+        for _ in 0..MAX_RESTARTS {
+            editor.request(Operation::Hover, &ctx, true);
+            assert!(
+                editor.clients.contains_key("rust"),
+                "a quiet request restarts it"
+            );
+            crash(&mut editor);
+        }
+        assert!(editor.failed_servers.contains("rust"));
+        assert!(
+            editor.status.contains("will not come back"),
+            "{}",
+            editor.status
+        );
+        editor.request(Operation::Hover, &ctx, true);
+        assert!(!editor.clients.contains_key("rust"));
+
+        editor.request(Operation::Hover, &ctx, false);
+        assert!(
+            editor.clients.contains_key("rust"),
+            "an explicit request still starts it"
+        );
+        assert!(!editor.server_crashes.contains_key("rust"));
+        crash(&mut editor);
+
+        language::stop_all(std::iter::empty());
+        let pids = fs::read_to_string(&helpers)?;
+        assert_eq!(pids.lines().count(), 5);
+        for pid in pids.lines() {
+            let pid: libc::pid_t = pid.trim().parse().expect("a pid");
+            // SAFETY: signal 0 only checks that the process exists.
+            let alive = || unsafe { libc::kill(pid, 0) } == 0;
+            let deadline = std::time::Instant::now() + Duration::from_secs(3);
+            while alive() && std::time::Instant::now() < deadline {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            assert!(!alive(), "helper {pid} outlived its server");
+        }
+        Ok(())
+    }
+
+    /// A call hierarchy shown, and its lookups, stay with their server until the trace
+    /// that replaces them arrives from another.
+    #[test]
+    fn a_new_trace_belongs_to_the_server_that_sent_it() -> io::Result<()> {
+        let temp = tempfile::tempdir()?;
+        fs::write(temp.path().join("main.go"), "package main\n")?;
+        let ctx = Context::default();
+        let mut editor = App::new(&ctx, None);
+        editor.recent_path = None;
+        editor.open_project(temp.path(), &ctx);
+        editor.open_tab(Path::new("main.go"));
+        editor.trace.server = "rust".into();
+        let request = Request {
+            id: 7,
+            server: "go".into(),
+            operation: Operation::CallHierarchy,
+            path: PathBuf::from("main.go"),
+            changes: 0,
+            cursor: 0,
+            sent: Instant::now(),
+        };
+        editor.response(&request, &json!({"id": 7, "result": [{"name": "main"}]}));
+        assert_eq!(editor.trace.server, "go");
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_server_that_answers_and_stops_in_one_frame_is_not_asked_again() -> io::Result<()> {
+        use std::os::unix::fs::PermissionsExt;
+        let _serial = language::one_at_a_time();
+        let temp = tempfile::tempdir()?;
+        let root = temp.path().join("project");
+        fs::create_dir_all(&root)?;
+        fs::write(root.join("main.rs"), "fn main() {}\n")?;
+        let server = temp.path().join("answers-and-stops.sh");
+        let reply = r#"{"jsonrpc":"2.0","id":0,"result":{"capabilities":{}}}"#;
+        fs::write(
+            &server,
+            format!(
+                "#!/bin/sh\nprintf 'Content-Length: {}\\r\\n\\r\\n%s' '{reply}'\nexit 1\n",
+                reply.len()
+            ),
+        )?;
+        fs::set_permissions(&server, fs::Permissions::from_mode(0o755))?;
+        let ctx = Context::default();
+        let mut editor = App::new(&ctx, None);
+        editor.recent_path = None;
+        editor.open_project(&root, &ctx);
+        editor.custom_lsp = true;
+        if let Some(workspace) = &mut editor.workspace {
+            workspace.settings.language_servers.insert(
+                "rust".into(),
+                vec!["/bin/sh".into(), server.display().to_string()],
+            );
+        }
+        editor.open_tab(Path::new("main.rs"));
+
+        editor.request(Operation::Hover, &ctx, false);
+        assert!(editor.queued.is_some());
+        // Hand the poll the reply and the end of the output together, as one frame
+        // would see them.
+        let client = editor.clients.get_mut("rust").expect("the started server");
+        let (sender, messages) = std::sync::mpsc::channel();
+        let output = std::mem::replace(&mut client.messages, messages);
+        let reply = output
+            .recv_timeout(Duration::from_secs(3))
+            .expect("the reply to initialize");
+        assert_eq!(reply["id"], 0);
+        sender.send(reply).expect("an open channel");
+        drop(sender);
+        editor.poll_language_servers(&ctx);
+
+        assert!(
+            !editor.clients.contains_key("rust"),
+            "the stopped server was started again"
+        );
+        assert_eq!(editor.server_crashes.get("rust"), Some(&1));
+        assert!(editor.queued.is_none());
+        language::stop_all(std::iter::empty());
+        Ok(())
+    }
+
     #[test]
     fn restoring_tabs_reports_every_missing_file() -> io::Result<()> {
         let temp = tempfile::tempdir()?;
@@ -2012,25 +2371,28 @@ mod tests {
         editor.open_tab(Path::new("notes.txt"));
 
         editor.tabs[0].text.push_str("b\n");
-        editor.save_now();
+        editor.save(&ctx);
         assert!(!editor.tabs[0].dirty(), "{}", editor.status);
         assert_eq!(fs::read_to_string(root.join("notes.txt"))?, "a\r\nb\r\n");
 
         editor.tabs[0].text.push_str("c\n");
-        editor.save_now();
+        editor.save(&ctx);
         assert!(!editor.tabs[0].dirty(), "{}", editor.status);
         assert_eq!(
             fs::read_to_string(root.join("notes.txt"))?,
             "a\r\nb\r\nc\r\n"
         );
 
-        fs::write(root.join("notes.txt"), "changed elsewhere\r\n")?;
+        // An external change can restore the old line endings without changing the text.
+        fs::write(root.join("notes.txt"), "a\r\r\nb\r\nc\r\n")?;
         editor.tabs[0].text.push_str("d\n");
-        editor.save_now();
+        editor.tabs[0].changes += 1;
+        editor.save_automatically(0, &ctx);
+        crate::save::wait_for_writes(&mut editor, &ctx);
         assert!(editor.tabs[0].dirty());
         assert_eq!(
             fs::read_to_string(root.join("notes.txt"))?,
-            "changed elsewhere\r\n"
+            "a\r\r\nb\r\nc\r\n"
         );
         Ok(())
     }
@@ -2058,7 +2420,7 @@ mod tests {
         assert_eq!(editor.tabs[0].relative, PathBuf::from("docs/real.txt"));
         assert!(editor.status.is_empty(), "{}", editor.status);
         editor.tabs[0].text.push_str("two\n");
-        editor.save_now();
+        editor.save(&ctx);
         assert!(!editor.tabs[0].dirty());
         assert_eq!(
             fs::read_to_string(root.join("docs/real.txt"))?,

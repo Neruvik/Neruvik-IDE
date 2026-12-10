@@ -56,6 +56,18 @@ prefs.format_on_save:
 prefs.format_on_save.tooltip:
   en: "The language server formats the file before saving (rustfmt, prettier…); without a server the file is saved unchanged"
   pl: "Serwer językowy formatuje plik przed zapisem (rustfmt, prettier…); bez serwera plik zapisuje się bez zmian"
+prefs.auto_save:
+  en: "Autosave"
+  pl: "Autozapis"
+prefs.auto_save.off:
+  en: "Off"
+  pl: "Wyłączony"
+prefs.auto_save.focus_loss:
+  en: "On focus loss"
+  pl: "Po utracie fokusu"
+prefs.auto_save.delay:
+  en: "After 1 s without edits"
+  pl: "Po 1 s bez edycji"
 prefs.tab_note:
   en: "In files indented with tabs, such as Makefile and Go, Tab still inserts a tab."
   pl: "W plikach wcinanych tabulatorami, np. Makefile i Go, Tab dalej wstawia tabulator."
