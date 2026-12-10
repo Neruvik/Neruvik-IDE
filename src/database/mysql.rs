@@ -713,7 +713,6 @@ mod tests {
         for script in [
             "LOAD DATA LOCAL INFILE '/nonexistent' INTO TABLE l",
             r"SELECT '\'; LOAD DATA LOCAL INFILE '/nonexistent' INTO TABLE l",
-            "SET SESSION sql_mode = 'NO_BACKSLASH_ESCAPES'; SELECT '\\'; LOAD DATA LOCAL INFILE '/nonexistent' INTO TABLE l",
             "CREATE TEMPORARY TABLE l(x int); LOAD DATA LOCAL INFILE '/nonexistent' INTO TABLE l",
             "SELECT 1; CREATE TEMPORARY TABLE l(x int); LOAD DATA LOCAL INFILE '/nonexistent' INTO TABLE l",
         ] {
@@ -728,6 +727,25 @@ mod tests {
             // Refused before it is sent: the session is still usable.
             assert!(again.alive(), "{script}");
         }
+        // The same with the mode set on the session beforehand, by a script of its own.
+        let mut again = Mysql::connect(&source, Some(password)).expect("connect");
+        let mut skip = |_: Page<'_>| Next::More(10);
+        again
+            .stream(
+                "SET SESSION sql_mode = CONCAT(@@sql_mode, ',NO_BACKSLASH_ESCAPES')",
+                &mut Pager::new(10, &mut skip),
+            )
+            .expect("mode set");
+        let started = std::time::Instant::now();
+        let error = again
+            .stream(
+                r"SELECT '\'; LOAD DATA LOCAL INFILE '/nonexistent' INTO TABLE l",
+                &mut Pager::new(10, &mut skip),
+            )
+            .expect_err("refused");
+        assert!(started.elapsed() < std::time::Duration::from_secs(10));
+        assert_eq!(error, t!("database.error.local_infile"));
+        assert!(again.alive());
         // Ten million rows: stopping after the first page must not read them all.
         let digits = "(SELECT 0 d UNION ALL SELECT 1 UNION ALL SELECT 2 UNION ALL SELECT 3 UNION ALL SELECT 4 UNION ALL SELECT 5 UNION ALL SELECT 6 UNION ALL SELECT 7 UNION ALL SELECT 8 UNION ALL SELECT 9)";
         let tables: Vec<String> = (0..7).map(|i| format!("{digits} t{i}")).collect();
