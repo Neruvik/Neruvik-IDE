@@ -711,6 +711,9 @@ mod tests {
         // PR #45 review: a `LOAD DATA LOCAL INFILE`, alone or after another statement, is
         // refused before it is sent, so the server never waits for a file.
         for script in [
+            "LOAD DATA LOCAL INFILE '/nonexistent' INTO TABLE l",
+            r"SELECT '\'; LOAD DATA LOCAL INFILE '/nonexistent' INTO TABLE l",
+            "SET SESSION sql_mode = 'NO_BACKSLASH_ESCAPES'; SELECT '\\'; LOAD DATA LOCAL INFILE '/nonexistent' INTO TABLE l",
             "CREATE TEMPORARY TABLE l(x int); LOAD DATA LOCAL INFILE '/nonexistent' INTO TABLE l",
             "SELECT 1; CREATE TEMPORARY TABLE l(x int); LOAD DATA LOCAL INFILE '/nonexistent' INTO TABLE l",
         ] {
