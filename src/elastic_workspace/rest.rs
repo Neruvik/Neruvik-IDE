@@ -240,8 +240,9 @@ mod tests {
     #[test]
     fn names_must_be_letters_digits_dashes_or_underscores() -> io::Result<()> {
         let temp = tempfile::tempdir()?;
+        let refused = Err(t!("es_rest.error.name").into_owned());
         for name in ["", "../escape", "a b", "dir/name", "name.es"] {
-            assert!(save_query(temp.path(), name, QUERY).is_err(), "{name:?}");
+            assert_eq!(save_query(temp.path(), name, QUERY), refused, "{name:?}");
         }
         assert!(!temp.path().join(".neruvik").exists());
         Ok(())
@@ -289,7 +290,10 @@ mod tests {
         let temp = tempfile::tempdir()?;
         fs::create_dir(temp.path().join(".neruvik"))?;
         fs::write(temp.path().join(".neruvik/elasticsearch"), "")?;
-        assert!(save_query(temp.path(), "health", QUERY).is_err());
+        assert_eq!(
+            save_query(temp.path(), "health", QUERY),
+            Err(t!("es_rest.error.directory").into_owned())
+        );
         assert_eq!(saved_queries(temp.path()), Vec::<PathBuf>::new());
         Ok(())
     }
