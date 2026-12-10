@@ -685,29 +685,36 @@ enum Forwarded {
 }
 
 impl Output {
-    /// Hands `text` to the UI, waiting while the channel is full, unless forwarding
-    /// stops first.
+    /// Hands `text` to the UI, waiting while the channel is full. Once forwarding has
+    /// stopped, text that is not already waiting for room is dropped; text that is
+    /// waiting was captured while the task still ran, so it is still delivered.
     fn forward(&self, tx: &mpsc::SyncSender<JobEvent>, text: String) -> Forwarded {
         self.sending.fetch_add(1, Ordering::SeqCst);
-        let mut event = JobEvent::Output(text);
-        let result = loop {
-            {
-                // Held across the send, so nothing gets past `stop_forwarding`.
-                let forwarding = self
-                    .forwarding
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner);
-                if !*forwarding {
-                    break Forwarded::Dropped;
-                }
+        let event = JobEvent::Output(text);
+        let first = {
+            // Held across the first send, so nothing new gets past `stop_forwarding`.
+            let forwarding = self
+                .forwarding
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if *forwarding {
                 match tx.try_send(event) {
-                    Ok(()) => break Forwarded::Sent,
-                    Err(mpsc::TrySendError::Disconnected(_)) => break Forwarded::Closed,
-                    Err(mpsc::TrySendError::Full(back)) => event = back,
+                    Ok(()) => Ok(Forwarded::Sent),
+                    Err(mpsc::TrySendError::Disconnected(_)) => Ok(Forwarded::Closed),
+                    Err(mpsc::TrySendError::Full(back)) => Err(back),
                 }
+            } else {
+                Ok(Forwarded::Dropped)
             }
-            std::thread::sleep(Duration::from_millis(5));
         };
+        let result = first.unwrap_or_else(|mut event| loop {
+            std::thread::sleep(Duration::from_millis(5));
+            match tx.try_send(event) {
+                Ok(()) => break Forwarded::Sent,
+                Err(mpsc::TrySendError::Disconnected(_)) => break Forwarded::Closed,
+                Err(mpsc::TrySendError::Full(back)) => event = back,
+            }
+        });
         self.sending.fetch_sub(1, Ordering::SeqCst);
         result
     }
@@ -1125,6 +1132,34 @@ mod tests {
         let (status, _) = finished.expect("the task waited for the background output");
         assert!(status.success(), "{status}");
         Ok(())
+    }
+
+    #[test]
+    fn output_waiting_for_room_survives_stopping_the_forwarding() {
+        let (tx, events) = mpsc::sync_channel(1);
+        let output = Arc::new(Output {
+            forwarding: Mutex::new(true),
+            sending: AtomicUsize::new(0),
+        });
+        assert_eq!(output.forward(&tx, "first".into()), Forwarded::Sent);
+        let waiting = {
+            let (output, tx) = (Arc::clone(&output), tx.clone());
+            std::thread::spawn(move || output.forward(&tx, "pending".into()))
+        };
+        while output.sending.load(Ordering::SeqCst) == 0 {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        output.stop_forwarding();
+        assert_eq!(output.forward(&tx, "late".into()), Forwarded::Dropped);
+        let mut received = Vec::new();
+        while received.len() < 2 {
+            match events.recv_timeout(Duration::from_secs(5)) {
+                Ok(JobEvent::Output(text)) => received.push(text),
+                _ => panic!("the pending output was lost"),
+            }
+        }
+        assert_eq!(received, ["first", "pending"]);
+        assert_eq!(waiting.join().ok(), Some(Forwarded::Sent));
     }
 
     #[cfg(unix)]
