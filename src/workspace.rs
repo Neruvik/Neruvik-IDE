@@ -589,6 +589,7 @@ fn execute(
     let output = Arc::new(Output {
         forwarding: Mutex::new(true),
         sending: AtomicUsize::new(0),
+        waiting: AtomicUsize::new(0),
     });
     let readers: Vec<_> = streams
         .into_iter()
@@ -634,6 +635,9 @@ fn execute(
     };
     if !drain_readers(readers, &output.sending) {
         output.stop_forwarding();
+        // What the readers already admitted reaches the UI before the notice and
+        // before whatever the next step prints.
+        output.flush();
         let _ = tx.send(JobEvent::Output(format!(
             "\n› {}\n",
             t!("job.background_still_running")
@@ -673,6 +677,9 @@ struct Output {
     forwarding: Mutex<bool>,
     /// Readers waiting for room in the event channel.
     sending: AtomicUsize,
+    /// Readers holding output admitted before forwarding stopped, still waiting for
+    /// room in the event channel.
+    waiting: AtomicUsize,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -701,12 +708,16 @@ impl Output {
                 match tx.try_send(event) {
                     Ok(()) => Ok(Forwarded::Sent),
                     Err(mpsc::TrySendError::Disconnected(_)) => Ok(Forwarded::Closed),
-                    Err(mpsc::TrySendError::Full(back)) => Err(back),
+                    Err(mpsc::TrySendError::Full(back)) => {
+                        self.waiting.fetch_add(1, Ordering::SeqCst);
+                        Err(back)
+                    }
                 }
             } else {
                 Ok(Forwarded::Dropped)
             }
         };
+        let was_waiting = first.is_err();
         let result = first.unwrap_or_else(|mut event| loop {
             std::thread::sleep(Duration::from_millis(5));
             match tx.try_send(event) {
@@ -715,8 +726,19 @@ impl Output {
                 Err(mpsc::TrySendError::Full(back)) => event = back,
             }
         });
+        if was_waiting {
+            self.waiting.fetch_sub(1, Ordering::SeqCst);
+        }
         self.sending.fetch_sub(1, Ordering::SeqCst);
         result
+    }
+
+    /// Waits until everything admitted before `stop_forwarding` is in the channel.
+    /// Call it after `stop_forwarding`, which leaves nothing new to admit.
+    fn flush(&self) {
+        while self.waiting.load(Ordering::SeqCst) > 0 {
+            std::thread::sleep(Duration::from_millis(5));
+        }
     }
 
     fn stop_forwarding(&self) {
@@ -1140,6 +1162,7 @@ mod tests {
         let output = Arc::new(Output {
             forwarding: Mutex::new(true),
             sending: AtomicUsize::new(0),
+            waiting: AtomicUsize::new(0),
         });
         assert_eq!(output.forward(&tx, "first".into()), Forwarded::Sent);
         let waiting = {
@@ -1159,6 +1182,45 @@ mod tests {
             }
         }
         assert_eq!(received, ["first", "pending"]);
+        assert_eq!(waiting.join().ok(), Some(Forwarded::Sent));
+    }
+
+    #[test]
+    fn flushing_puts_waiting_output_ahead_of_what_follows() {
+        let (tx, events) = mpsc::sync_channel(1);
+        let output = Arc::new(Output {
+            forwarding: Mutex::new(true),
+            sending: AtomicUsize::new(0),
+            waiting: AtomicUsize::new(0),
+        });
+        assert_eq!(output.forward(&tx, "first".into()), Forwarded::Sent);
+        let waiting = {
+            let (output, tx) = (Arc::clone(&output), tx.clone());
+            std::thread::spawn(move || output.forward(&tx, "pending".into()))
+        };
+        while output.waiting.load(Ordering::SeqCst) == 0 {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        // The UI catches up only after the cutoff.
+        let consumer = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(100));
+            let mut received = Vec::new();
+            while let Ok(JobEvent::Output(text)) = events.recv_timeout(Duration::from_secs(5)) {
+                let last = text == "notice";
+                received.push(text);
+                if last {
+                    break;
+                }
+            }
+            received
+        });
+        output.stop_forwarding();
+        output.flush();
+        assert!(tx.send(JobEvent::Output("notice".into())).is_ok());
+        assert_eq!(
+            consumer.join().ok(),
+            Some(vec!["first".into(), "pending".into(), "notice".into()])
+        );
         assert_eq!(waiting.join().ok(), Some(Forwarded::Sent));
     }
 
