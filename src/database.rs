@@ -1125,8 +1125,36 @@ mod tests {
         }
     }
 
-    /// PR #45 review, P1: a result of source A replaced by a result of source B
-    /// keeps A's cursor open, and with it SQLite's read lock on the file.
+    /// PR #45 review: a worker dropped by a project reset, whose statement the server
+    /// keeps running however often it is asked to stop, is reported by the new panel.
+    #[test]
+    fn an_unconfirmed_shutdown_is_reported_after_a_project_reset() {
+        let (worker, _cancels, token, stopped) = worker::tests::stubborn(usize::MAX, false);
+        let mut panel = Panel::default();
+        let link = Panel::attach(
+            &panel.notices.sender,
+            "source",
+            &Source::default(),
+            worker,
+            &Context::default(),
+        );
+        panel.links.insert("source".into(), link);
+        panel.reset();
+        let started = std::time::Instant::now();
+        while panel.message.is_empty() && started.elapsed() < Duration::from_secs(10) {
+            assert!(panel.take_notices().is_empty());
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert_eq!(panel.message, t!("database.error.shutdown_incomplete"));
+        // Let the statement end, which releases what its connection held.
+        stopped.store(true, std::sync::atomic::Ordering::SeqCst);
+        let started = std::time::Instant::now();
+        while Arc::strong_count(&token) > 1 && started.elapsed() < Duration::from_secs(10) {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert_eq!(Arc::strong_count(&token), 1, "the statement ended");
+    }
+
     /// PR #45 review: a shutdown that fails after the project was reset still reaches
     /// the user, through the panel that replaced the old one.
     #[test]
@@ -1144,6 +1172,8 @@ mod tests {
         assert!(panel.message.contains("no answer"), "{}", panel.message);
     }
 
+    /// PR #45 review, P1: a result of source A replaced by a result of source B
+    /// keeps A's cursor open, and with it SQLite's read lock on the file.
     #[test]
     fn a_replaced_result_of_another_source_releases_its_lock() {
         let temp = tempfile::tempdir().expect("temporary directory");
