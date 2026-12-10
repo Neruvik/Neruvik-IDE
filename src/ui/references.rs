@@ -271,10 +271,12 @@ mod tests {
         }}]});
         let request = Request {
             id: 1,
+            server: "rust-analyzer".into(),
             operation: Operation::References,
             path: origin.into(),
             changes: 0,
             cursor: 0,
+            sent: crate::Instant::now(),
         };
         app.dock = Some(Dock::Problems);
         app.response(&request, &reply);

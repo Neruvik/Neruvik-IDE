@@ -5,7 +5,6 @@ use crate::folding::{Block, Kind, Projection};
 use crate::foldview::{Command as FoldCommand, FoldView, Settled};
 use crate::undo::Snapshot;
 use crate::{
-    byte_at,
     carets::{Caret, Carets},
     chrome, file_badge, language, name, pal, preferences, search, tools, App, CCursor,
     CCursorRange, Color32, Context, Document, Duration, FontId, Frame, Instant, Key, Operation,

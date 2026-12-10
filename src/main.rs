@@ -1501,15 +1501,7 @@ impl App {
             return;
         };
         let tab = &self.tabs[index];
-        let server = (!tab.external()).then(|| language::server(&tab.relative));
-        let Some((lang, default)) = server.flatten() else {
-            if !quiet {
-                self.status = if tab.external() {
-                    t!("app.status.no_server_external").into_owned()
-                } else {
-                    t!("app.status.no_server").into_owned()
-                };
-            }
+        let Some((lang, default)) = request_language(tab, quiet, &mut self.status) else {
             return;
         };
         let key = self.server_key(&tab.relative, default[0]);
@@ -1850,6 +1842,24 @@ impl App {
 fn read_recent(path: Option<&Path>) -> Vec<PathBuf> {
     path.and_then(|path| workspace::read_json(path).ok())
         .unwrap_or_default()
+}
+
+fn request_language(
+    tab: &Document,
+    quiet: bool,
+    status: &mut String,
+) -> Option<(&'static str, &'static [&'static str])> {
+    let server = (!tab.external())
+        .then(|| language::server(&tab.relative))
+        .flatten();
+    if server.is_none() && !quiet {
+        *status = if tab.external() {
+            t!("app.status.no_server_external").into_owned()
+        } else {
+            t!("app.status.no_server").into_owned()
+        };
+    }
+    server
 }
 
 fn byte_at(text: &str, chars: usize) -> usize {
