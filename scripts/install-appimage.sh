@@ -14,15 +14,6 @@ for command in curl jq; do
   fi
 done
 
-# A GITHUB_TOKEN raises the 60/hour unauthenticated API rate limit.
-fetch() {
-  if [ -n "${GITHUB_TOKEN:-}" ]; then
-    curl --fail --silent --show-error -H "Authorization: Bearer $GITHUB_TOKEN" "$@"
-  else
-    curl --fail --silent --show-error "$@"
-  fi
-}
-
 # Quotes a path for the Exec key of a desktop entry, which applies both string
 # escaping and argument quoting.
 desktop_quote() {
@@ -49,7 +40,7 @@ echo "Neruvik IDE — AppImage installer"
 echo "Detected architecture: $arch"
 
 # Fetch the latest release from GitHub Releases.
-release_info="$(fetch "$api/releases/latest")"
+release_info="$(curl --fail --silent --show-error "$api/releases/latest")"
 tag="$(printf '%s' "$release_info" | jq -r .tag_name)"
 if [ -z "$tag" ] || [ "$tag" = "null" ]; then
   echo "Failed to fetch the latest release from $api/releases/latest" >&2
@@ -70,17 +61,22 @@ case "$install_dir" in
   \~) install_dir="$HOME" ;;
   \~/*) install_dir="$HOME/${install_dir#??}" ;;
 esac
-# Desktop launchers cannot start a program whose path contains these.
-case "$install_dir" in
-  *%*|*=*) echo "The install path must not contain '%' or '='." >&2; exit 1 ;;
-esac
 mkdir -p -- "$install_dir"
 # The menu entry needs an absolute path.
 install_dir="$(CDPATH='' cd -- "$install_dir" && pwd)"
+# Checked on the absolute path: desktop launchers cannot start a program whose path contains these.
+case "$install_dir" in
+  *%*|*=*) echo "The install path must not contain '%' or '='." >&2; exit 1 ;;
+esac
 
 # Download next to the destination and rename, so a failed or interrupted
 # download leaves an existing install intact, even while it is running.
 dest="$install_dir/neruvik"
+# mv would put the download inside a directory and report success.
+if [ -d "$dest" ]; then
+  echo "$dest is a directory; choose another install path." >&2
+  exit 1
+fi
 tmp="$(mktemp "$install_dir/.neruvik.XXXXXX")"
 trap 'rm -f "$tmp"' EXIT
 trap 'exit 1' HUP INT TERM
@@ -98,7 +94,7 @@ case "$add_menu" in
   y|Y)
     mkdir -p "$default_menu_dir" "$default_icon_dir"
     # Resolve the default branch via the GitHub API instead of hardcoding 'main'.
-    default_branch="$(fetch "$api" | jq -r .default_branch)"
+    default_branch="$(curl --fail --silent --show-error "$api" | jq -r .default_branch)"
     if [ -z "$default_branch" ] || [ "$default_branch" = "null" ]; then
       default_branch="main"
     fi

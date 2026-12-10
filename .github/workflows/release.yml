@@ -127,6 +127,7 @@ jobs:
           VERSION: ${{ needs.version.outputs.version }}
           DRAFT: ${{ inputs.draft }}
           PRERELEASE: ${{ inputs.prerelease }}
+          PLATFORM: ${{ inputs.platform }}
           NOTES: |
             **macOS** (Apple Silicon and Intel): unzip `Neruvik-*-macos-universal.zip` and move `Neruvik.app` to Applications. The app has only an ad-hoc signature, so on first launch right-click it and choose *Open*, or run `xattr -dr com.apple.quarantine "/Applications/Neruvik.app"`.
 
@@ -139,6 +140,8 @@ jobs:
           flags=""
           if [ "$DRAFT" = "true" ]; then flags="$flags --draft"; fi
           if [ "$PRERELEASE" = "true" ]; then flags="$flags --prerelease"; fi
+          # The README links to the latest release, which should have every platform.
+          if [ "$PLATFORM" != "all" ]; then flags="$flags --latest=false"; fi
           gh release create "v$VERSION" dist/* \
             --repo "$GITHUB_REPOSITORY" \
             --target "$GITHUB_SHA" \

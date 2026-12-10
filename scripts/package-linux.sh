@@ -49,6 +49,13 @@ mkdir -p "$appdir/usr/bin" \
 
 # Staged before the build so an outdated license report fails fast.
 sh scripts/stage-licenses.sh "$appdir/usr/share/doc/neruvik"
+# The embedded runtime is not a Cargo dependency, so its notices are kept by hand.
+runtime_notices="licenses/appimage-runtime-notices.txt"
+if ! grep -q "type2-runtime $runtime_version" "$runtime_notices"; then
+  echo "$runtime_notices does not describe type2-runtime $runtime_version; update it with the new libraries and licenses." >&2
+  exit 1
+fi
+install -m 644 "$runtime_notices" "$appdir/usr/share/doc/neruvik/"
 
 cargo build --release --locked
 
