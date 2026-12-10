@@ -794,6 +794,7 @@ pub(crate) mod tests {
 
     /// A connection whose statement runs until a cancel works, which is the third one.
     struct Stubborn {
+        entered: Arc<AtomicBool>,
         stopped: Arc<AtomicBool>,
         cancels: Arc<AtomicUsize>,
         works_on: usize,
@@ -821,6 +822,7 @@ pub(crate) mod tests {
         }
 
         fn stream(&mut self, _sql: &str, _pager: &mut Pager<'_>) -> Result<(), String> {
+            self.entered.store(true, Ordering::SeqCst);
             while !self.stopped.load(Ordering::SeqCst) {
                 std::thread::sleep(Duration::from_millis(10));
             }
@@ -840,6 +842,8 @@ pub(crate) mod tests {
         let cancels = Arc::new(AtomicUsize::new(0));
         let token = Arc::new(());
         let stopped = Arc::new(AtomicBool::new(false));
+        let entered = Arc::new(AtomicBool::new(false));
+        let signal = Arc::clone(&entered);
         let (counter, held, stop) = (
             Arc::clone(&cancels),
             Arc::clone(&token),
@@ -849,6 +853,7 @@ pub(crate) mod tests {
             Box::new(move || {
                 let _held = &held;
                 Ok(Box::new(Stubborn {
+                    entered: Arc::clone(&signal),
                     stopped: Arc::clone(&stop),
                     cancels: Arc::clone(&counter),
                     works_on,
@@ -867,7 +872,12 @@ pub(crate) mod tests {
             worker.events.recv_timeout(Duration::from_secs(10)),
             Ok(Event::Connected { .. })
         ));
-        std::thread::sleep(Duration::from_millis(100));
+        // The statement runs once the connection's `stream` is entered.
+        let waited = std::time::Instant::now();
+        while !entered.load(Ordering::SeqCst) {
+            assert!(waited.elapsed() < Duration::from_secs(10), "never started");
+            std::thread::sleep(Duration::from_millis(5));
+        }
         (worker, cancels, token, stopped)
     }
 
