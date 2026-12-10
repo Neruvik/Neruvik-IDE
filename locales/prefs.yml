@@ -204,8 +204,8 @@ prefs.shortcut.indent:
   en: "Indent with spaces or a tab"
   pl: "Wcięcie spacjami lub tabulatorem"
 prefs.shortcut.escape:
-  en: "Close the palette and search"
-  pl: "Zamknij paletę i wyszukiwanie"
+  en: "Close the palette, search, or usages preview"
+  pl: "Zamknij paletę, wyszukiwanie lub podgląd użyć"
 prefs.shortcut.add_cursor:
   en: "Add or remove a cursor"
   pl: "Dodaj lub usuń kursor"

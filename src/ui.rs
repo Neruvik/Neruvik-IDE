@@ -7,6 +7,7 @@ mod dock;
 pub(crate) mod editor;
 mod highlight;
 mod rail;
+pub(super) mod references;
 mod sidebar;
 pub(crate) mod statusbar;
 mod tasks_panel;
@@ -291,6 +292,9 @@ impl App {
                 }
             }
             Key::H => self.request(Operation::CallHierarchy, ctx, false),
+            Key::B if self.tool.is_none() && self.editor_focused(ctx) => {
+                self.request(Operation::References, ctx, false);
+            }
             Key::F12 if modifiers.shift => self.request(Operation::References, ctx, false),
             Key::F12 => self.request(Operation::Definition, ctx, false),
             Key::Escape => {
@@ -355,6 +359,7 @@ fn shortcut_keys() -> Vec<(egui::Modifiers, Key)> {
         (M::COMMAND, Key::Enter),
         (M::SHIFT | M::ALT, Key::F),
         (M::COMMAND, Key::Period),
+        (M::COMMAND, Key::B),
         (M::COMMAND, Key::I),
         (command_shift, Key::F),
         (M::COMMAND, Key::F),

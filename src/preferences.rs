@@ -168,7 +168,7 @@ const SHORTCUTS: [(&str, &str); 46] = [
     ("F2", "prefs.shortcut.rename"),
     ("⌘/Ctrl ,", "prefs.shortcut.settings"),
     ("F12", "prefs.shortcut.definition"),
-    ("Shift F12", "prefs.shortcut.usages"),
+    ("⌘/Ctrl B, Shift F12", "prefs.shortcut.usages"),
     (
         "prefs.shortcut_keys.ctrl_space",
         "prefs.shortcut.suggestions",

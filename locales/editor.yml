@@ -446,3 +446,15 @@ single.error.binary:
 editing.no_line_comment:
   en: "%{name}: this file type has no line comment"
   pl: "%{name}: ten typ pliku nie ma komentarza wierszowego"
+editor.references.title:
+  en: "Symbol usages"
+  pl: "Użycia symbolu"
+editor.references.empty:
+  en: "No symbol usages found."
+  pl: "Nie znaleziono użyć symbolu."
+editor.references.pin:
+  en: "Open in the Usages panel"
+  pl: "Otwórz w panelu Użycia"
+editor.references.preview_unavailable:
+  en: "Code preview unavailable"
+  pl: "Podgląd kodu niedostępny"

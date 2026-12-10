@@ -57,6 +57,23 @@ pub struct Location {
     pub range: Range,
 }
 
+/// Decode both ordinary LSP locations and the links returned by some definition providers.
+pub(super) fn locations(result: &Value) -> impl Iterator<Item = Location> + '_ {
+    let items = result
+        .as_array()
+        .map_or_else(|| std::slice::from_ref(result), Vec::as_slice);
+    items.iter().filter_map(|item| {
+        if let Some(target) = item.get("targetUri") {
+            Some(Location {
+                uri: Url::deserialize(target).ok()?,
+                range: Range::deserialize(&item["targetSelectionRange"]).ok()?,
+            })
+        } else {
+            Location::deserialize(item).ok()
+        }
+    })
+}
+
 pub fn position(text: &str, chars: usize) -> Position {
     let mut pos = Position::default();
     for c in text.chars().take(chars) {
@@ -87,7 +104,7 @@ pub fn offset(text: &str, pos: Position) -> usize {
     text.chars().count()
 }
 
-fn uri(path: &Path) -> io::Result<Url> {
+pub(super) fn uri(path: &Path) -> io::Result<Url> {
     #[cfg(windows)]
     let path = {
         use std::path::Prefix;
