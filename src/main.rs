@@ -16,6 +16,7 @@ mod credentials;
 mod database;
 mod dataflow;
 mod debugger;
+mod diagnostics;
 mod drop;
 mod editing;
 mod elastic_workspace;
@@ -556,10 +557,8 @@ struct App {
     next_id: u64,
     usages: Vec<Location>,
     references: Option<ui::references::Peek>,
-    diagnostics: HashMap<url::Url, Vec<Value>>,
+    diagnostics: diagnostics::LanguageServers,
     extensions: extension_host::Extensions,
-    /// The server that published each file's diagnostics, which owns them.
-    diagnostics_from: HashMap<url::Url, String>,
     hover: Option<String>,
     jump: Option<usize>,
     jump_end: Option<usize>,
@@ -679,9 +678,8 @@ impl App {
             next_id: 1,
             usages: Vec::new(),
             references: None,
-            diagnostics: HashMap::new(),
+            diagnostics: diagnostics::LanguageServers::default(),
             extensions: extension_host::Extensions::default(),
-            diagnostics_from: HashMap::new(),
             hover: None,
             jump: None,
             jump_end: None,
@@ -733,7 +731,6 @@ impl App {
         self.requests.clear();
         self.queued = None;
         self.diagnostics.clear();
-        self.diagnostics_from.clear();
         self.usages.clear();
         self.references = None;
         self.completion.items.clear();
@@ -1322,7 +1319,6 @@ impl App {
         self.failed_servers.clear();
         self.server_crashes.clear();
         self.diagnostics.clear();
-        self.diagnostics_from.clear();
         self.requests.clear();
         self.queued = None;
     }
@@ -1343,13 +1339,7 @@ impl App {
         {
             self.queued = None;
         }
-        self.diagnostics_from.retain(|uri, server| {
-            let owned = server == key;
-            if owned {
-                self.diagnostics.remove(uri);
-            }
-            !owned
-        });
+        self.diagnostics.remove(key);
         Some(client)
     }
 
@@ -1397,8 +1387,7 @@ impl App {
                 serde_json::from_value::<url::Url>(message["params"]["uri"].clone()),
                 message["params"]["diagnostics"].as_array(),
             ) {
-                self.diagnostics_from.insert(uri.clone(), key.to_owned());
-                self.diagnostics.insert(uri, diagnostics.clone());
+                self.diagnostics.replace(uri, key, diagnostics.clone());
             }
         } else if let Some(id) = message.get("id") {
             let result = match method {
@@ -1583,7 +1572,7 @@ impl App {
                     "rename"
                 }
                 Operation::CodeActions => {
-                    let diagnostics = self.diagnostics.get(&uri).map_or(&[][..], Vec::as_slice);
+                    let diagnostics = self.diagnostics.for_server(&uri, &key);
                     params = code_actions::action_params(&uri, &tab.text, tab.cursor, diagnostics);
                     "codeAction"
                 }
@@ -2208,9 +2197,9 @@ mod tests {
             editor.requests.iter().map(|r| r.id).collect::<Vec<_>>(),
             [91]
         );
-        assert!(!editor.diagnostics.contains_key(&main));
-        assert!(!editor.diagnostics.contains_key(&manifest));
-        assert!(editor.diagnostics.contains_key(&notes));
+        assert!(editor.diagnostics.for_uri(&main).next().is_none());
+        assert!(editor.diagnostics.for_uri(&manifest).next().is_none());
+        assert!(editor.diagnostics.for_uri(&notes).next().is_some());
         assert!(editor.status.contains("(1 of 3)"), "{}", editor.status);
         assert!(
             editor.status.contains(".neruvik/logs/lsp-rust.log"),

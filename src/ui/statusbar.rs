@@ -135,18 +135,6 @@ impl App {
             ))
             .clicked()
     }
-
-    pub(super) fn problem_counts(&self) -> (usize, usize) {
-        let mut counts = (0, 0);
-        for diagnostic in self.diagnostics.values().flatten() {
-            match diagnostic["severity"].as_u64() {
-                Some(1) | None => counts.0 += 1,
-                Some(2) => counts.1 += 1,
-                _ => {}
-            }
-        }
-        counts
-    }
 }
 
 enum StatusAction {
@@ -356,8 +344,9 @@ mod tests {
         let ctx = Context::default();
         let mut editor = App::new(&ctx, None);
         let uri = url::Url::parse("file:///tmp/a.php").unwrap();
-        editor.diagnostics.insert(
+        editor.diagnostics.replace(
             uri,
+            "server",
             vec![
                 json!({"severity": 1}),
                 json!({}),

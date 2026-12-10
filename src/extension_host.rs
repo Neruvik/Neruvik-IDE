@@ -1,6 +1,6 @@
 mod vsix;
 
-use crate::{language, workspace, App, Document};
+use crate::{diagnostics::Diagnostic, language, workspace, App, Document};
 use egui::{Context, Ui};
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -11,6 +11,7 @@ use std::{
     sync::mpsc::{self, Receiver, TryRecvError},
     time::{Duration, Instant},
 };
+use url::Url;
 use vsix::Extension;
 
 const INITIALIZE_TIMEOUT: Duration = Duration::from_secs(5);
@@ -37,7 +38,9 @@ struct Host {
 struct OpenDocument {
     id: String,
     revision: u64,
+    changes: u64,
     text: String,
+    uri: Url,
     collections: BTreeMap<String, Vec<Value>>,
 }
 
@@ -48,6 +51,19 @@ struct Publication {
     revision: u64,
     collection_id: String,
     diagnostics: Vec<Value>,
+}
+
+impl OpenDocument {
+    fn matches(&self, tab: &Document) -> bool {
+        self.changes == tab.changes && self.text == tab.text
+    }
+
+    fn diagnostics<'a>(&'a self, producer: &'a str) -> impl Iterator<Item = Diagnostic<'a>> {
+        self.collections
+            .values()
+            .flatten()
+            .map(|value| Diagnostic::new(value, producer))
+    }
 }
 
 impl Host {
@@ -128,7 +144,7 @@ impl Host {
         next_document: &mut u64,
     ) -> io::Result<()> {
         if let Some(document) = self.documents.get_mut(&tab.relative) {
-            if document.text != tab.text {
+            if !document.matches(tab) {
                 document.collections.clear();
                 let revision = document.revision + 1;
                 self.client
@@ -136,6 +152,7 @@ impl Host {
                         "documentId":document.id,"revision":revision,"text":tab.text
                     }}))?;
                 document.revision = revision;
+                document.changes = tab.changes;
                 document.text.clone_from(&tab.text);
             }
         } else {
@@ -151,7 +168,9 @@ impl Host {
                 OpenDocument {
                     id,
                     revision: 1,
+                    changes: tab.changes,
                     text: tab.text.clone(),
+                    uri,
                     collections: BTreeMap::new(),
                 },
             );
@@ -220,7 +239,7 @@ impl Host {
         };
         if !tabs
             .iter()
-            .any(|tab| &tab.relative == path && tab.text == document.text)
+            .any(|tab| &tab.relative == path && document.matches(tab))
         {
             return;
         }
@@ -313,6 +332,30 @@ fn log_path(project: &Path, id: &str) -> PathBuf {
 }
 
 impl Extensions {
+    fn open_document(&self, tab: &Document) -> Option<(&Host, &OpenDocument)> {
+        let host = self.host.as_ref()?;
+        let document = host.documents.get(&tab.relative)?;
+        document.matches(tab).then_some((host, document))
+    }
+
+    pub fn for_tab(&self, tab: &Document) -> impl Iterator<Item = Diagnostic<'_>> {
+        self.open_document(tab)
+            .into_iter()
+            .flat_map(|(host, doc)| doc.diagnostics(&host.extension_id))
+    }
+
+    pub fn diagnostics<'a>(
+        &'a self,
+        tabs: &'a [Document],
+    ) -> impl Iterator<Item = (&'a Url, Diagnostic<'a>)> {
+        tabs.iter()
+            .filter_map(|tab| self.open_document(tab))
+            .flat_map(|(host, doc)| {
+                doc.diagnostics(&host.extension_id)
+                    .map(|diagnostic| (&doc.uri, diagnostic))
+            })
+    }
+
     pub fn active(&self) -> bool {
         self.host.is_some()
     }
@@ -454,18 +497,156 @@ impl App {
             }
             ui.ctx().request_repaint();
         }
-        if let Some(host) = &self.extensions.host {
-            if host.initialized {
-                let count = host
-                    .documents
-                    .values()
-                    .flat_map(|document| document.collections.values())
-                    .map(Vec::len)
-                    .sum::<usize>();
-                ui.label(t!("extension.status.diagnostics", count = count));
-            } else {
-                ui.spinner();
-            }
+        if self
+            .extensions
+            .host
+            .as_ref()
+            .is_some_and(|host| !host.initialized)
+        {
+            ui.spinner();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::{fs, thread};
+
+    const FIXTURE: &str = r"
+const vscode = require('vscode');
+exports.activate = ({subscriptions}) => {
+    const first = vscode.languages.createDiagnosticCollection('first');
+    const second = vscode.languages.createDiagnosticCollection('second');
+    function lint(doc) {
+        if (doc.getText() === 'crash') process.exit(1);
+        const range = new vscode.Range(0, 0, 0, 1);
+        first.set(doc.uri, [new vscode.Diagnostic(range, 'first result')]);
+        second.set(doc.uri, [new vscode.Diagnostic(range, 'second result')]);
+    }
+    subscriptions.push(first, second, vscode.workspace.onDidOpenTextDocument(lint),
+        vscode.workspace.onDidChangeTextDocument(event => lint(event.document)));
+};
+";
+
+    fn wait_for(app: &mut App, ctx: &Context, condition: impl Fn(&App) -> bool) {
+        let until = Instant::now() + Duration::from_secs(8);
+        while !condition(app) {
+            assert!(
+                Instant::now() < until,
+                "waiting for extension host: {}",
+                app.status
+            );
+            app.poll_extensions(ctx);
+            thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    fn inject_clear(app: &mut App, id: &str, revision: u64, collection: &str) -> io::Result<()> {
+        let host = app
+            .extensions
+            .host
+            .as_mut()
+            .ok_or_else(|| io::Error::other("host missing"))?;
+        host.publish(
+            Publication {
+                document_id: id.into(),
+                revision,
+                collection_id: collection.into(),
+                diagnostics: Vec::new(),
+            },
+            &app.tabs,
+        );
+        Ok(())
+    }
+
+    fn document_id(app: &App, path: &Path) -> io::Result<String> {
+        app.extensions
+            .host
+            .as_ref()
+            .and_then(|host| host.documents.get(path))
+            .map(|document| document.id.clone())
+            .ok_or_else(|| io::Error::other("synchronized document missing"))
+    }
+
+    #[test]
+    fn host_collections_and_lsp_coexist_through_edits_reopen_and_disconnect() -> io::Result<()> {
+        if workspace::locate("node").is_none() {
+            return Ok(());
+        }
+        let _host_test = language::one_at_a_time();
+        let project = tempfile::tempdir()?;
+        let root = dunce::canonicalize(project.path())?;
+        let source = Path::new("index.js");
+        let entry = root.join("fixture.cjs");
+        fs::write(root.join(source), "one")?;
+        fs::write(&entry, FIXTURE)?;
+        let ctx = Context::default();
+        let mut app = App::new(&ctx, None);
+        app.open_project(&root, &ctx);
+        app.open_tab(source);
+        let extension = Extension {
+            id: "example.lint".into(),
+            name: "Fixture".into(),
+            root: root.clone(),
+            entry,
+        };
+        app.extensions.host = Some(Host::start(&root, &extension, &ctx)?);
+        let uri = language::uri(&root.join(source))?;
+        app.server_message(
+            "language-server",
+            "textDocument/publishDiagnostics",
+            &json!({
+                "params": {"uri": uri, "diagnostics": [{
+                    "message":"server result", "source":"LSP", "severity":2,
+                    "range":{"start":{"line":0,"character":0},"end":{"line":0,"character":1}}
+                }]}
+            }),
+        );
+        wait_for(&mut app, &ctx, |app| app.diagnostic_entries().count() == 3);
+        assert_eq!(app.problem_counts(), (2, 1));
+        assert!(app
+            .diagnostic_entries()
+            .all(|(document_uri, _)| *document_uri == uri));
+        let labels: Vec<_> = app
+            .diagnostic_entries()
+            .map(|(_, item)| item.label())
+            .collect();
+        assert_eq!(
+            labels,
+            [
+                "LSP · server result",
+                "example.lint · first result",
+                "example.lint · second result"
+            ]
+        );
+        assert_eq!(app.diagnostics.for_server(&uri, "language-server").len(), 1);
+        let id = document_id(&app, source)?;
+
+        inject_clear(&mut app, &id, 1, "collection-1")?;
+        assert_eq!(app.problem_counts(), (1, 1));
+        app.tabs[0].text = "new text".into();
+        app.tabs[0].changes += 1;
+        assert_eq!(app.problem_counts(), (0, 1));
+        wait_for(&mut app, &ctx, |app| app.problem_counts() == (2, 1));
+        inject_clear(&mut app, &id, 1, "collection-2")?;
+        assert_eq!(app.problem_counts(), (2, 1));
+
+        app.tabs[0].text = "one".into();
+        app.close_tab(0);
+        assert_eq!(app.problem_counts(), (0, 1));
+        app.open_tab(source);
+        wait_for(&mut app, &ctx, |app| app.problem_counts() == (2, 1));
+        assert_ne!(document_id(&app, source)?, id);
+        inject_clear(&mut app, &id, 1, "collection-2")?;
+        assert_eq!(app.problem_counts(), (2, 1));
+
+        app.tabs[0].text = "crash".into();
+        app.tabs[0].changes += 1;
+        wait_for(&mut app, &ctx, |app| !app.extensions.active());
+        assert_eq!(app.problem_counts(), (0, 1));
+        assert!(app.status.contains("extension-example.lint.log"));
+        language::stop_all(std::iter::empty());
+        Ok(())
     }
 }

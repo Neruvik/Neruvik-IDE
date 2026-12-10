@@ -10,9 +10,6 @@ extension.trust:
 extension.status.installed:
   en: "Installed %{name}. Enable it in the Plugins panel."
   pl: "Zainstalowano %{name}. Włącz rozszerzenie w panelu wtyczek."
-extension.status.diagnostics:
-  en: "Diagnostics received: %{count}"
-  pl: "Odebrane wyniki diagnostyki: %{count}"
 extension.error.package:
   en: "Choose a valid VSIX with an extension/package.json manifest."
   pl: "Wybierz prawidłowy plik VSIX z manifestem extension/package.json."

@@ -30,6 +30,8 @@ With a project open and Node.js 20.19 or later on your PATH, open **Plugins → 
 
 The pilot supports CommonJS extensions that declare `onLanguage:javascript`. It provides open document snapshots, document events, and diagnostic collections. If activation fails, the status message points to the host log in `.neruvik/logs/`.
 
+The **Problems** panel lists findings from the active extension and language servers together with their sources. In the editor, hover over an underline to see its messages and rule codes. Editing a file clears extensions' findings from the previous revision until the extension publishes results for the current text.
+
 ## Agent workflows
 
 The agent panel uses a locally installed, authenticated Claude Code or Codex CLI. Ask and Plan are read-only; Propose requests file content for review; Execute allows edits and selected build/test commands. Before Execute, Neruvik creates a Git snapshot without changing the index or HEAD. It requires a Git repository and saved tabs. Review changes and keep or revert them afterwards.
