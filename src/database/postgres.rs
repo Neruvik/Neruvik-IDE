@@ -291,7 +291,7 @@ impl Postgres {
     /// request still on its way could stop the next statement instead.
     fn abandon(
         &mut self,
-        mut stream: std::pin::Pin<&mut tokio_postgres::SimpleQueryStream>,
+        stream: std::pin::Pin<&mut tokio_postgres::SimpleQueryStream>,
     ) -> Result<(), String> {
         if let Err(error) = self.canceller()() {
             // Reading the rest would wait for the whole script: leave it unread.

@@ -739,7 +739,7 @@ pub(crate) mod tests {
         let (release, wait) = mpsc::channel::<()>();
         let worker = spawn(
             Box::new(move || {
-                let _held = &held;
+                let _ = &held;
                 let _ = wait.recv();
                 Ok(Box::new(Sqlite::open(&root, "app.db")?) as Box<dyn Connection>)
             }),
@@ -769,7 +769,7 @@ pub(crate) mod tests {
         let held = Arc::clone(&token);
         let worker = spawn(
             Box::new(move || {
-                let _held = &held;
+                let _ = &held;
                 Ok(Box::new(Sqlite::open(&root, "app.db")?) as Box<dyn Connection>)
             }),
             || {},
@@ -851,7 +851,7 @@ pub(crate) mod tests {
         );
         let worker = spawn(
             Box::new(move || {
-                let _held = &held;
+                let _ = &held;
                 Ok(Box::new(Stubborn {
                     entered: Arc::clone(&signal),
                     stopped: Arc::clone(&stop),

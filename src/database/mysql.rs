@@ -62,7 +62,7 @@ impl Attempts {
 
     fn reserve(&self) -> bool {
         self.running
-            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |running| {
+            .try_update(Ordering::AcqRel, Ordering::Acquire, |running| {
                 (running < self.max).then_some(running + 1)
             })
             .is_ok()

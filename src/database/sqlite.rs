@@ -37,7 +37,6 @@ impl Sqlite {
         let connection = opened.map_err(|error| {
             t!("database.error.sqlite_open", path = path, error = error).into_owned()
         })?;
-        let mut connection = connection;
         connection
             .busy_timeout(Duration::from_secs(5))
             .map_err(|error| error.to_string())?;
