@@ -620,7 +620,6 @@ impl App {
     }
 }
 
-/// Every agent run, newest first: prompt, engine, access and outcome.
 /// The part of a recipe name typed after the slash, lowercase, while the prompt is
 /// only `/` and that part.
 fn typed_recipe(prompt: &str) -> Option<String> {
@@ -630,7 +629,8 @@ fn typed_recipe(prompt: &str) -> Option<String> {
         .map(str::to_lowercase)
 }
 
-/// At most eight recipes whose name starts with `typed` or whose title contains it.
+/// At most eight recipes whose name starts with `typed` (lowercase) or whose title
+/// contains it, ignoring case.
 fn matching_recipes<'a>(
     recipes: &'a [recipes::Recipe],
     typed: &'a str,
@@ -638,11 +638,13 @@ fn matching_recipes<'a>(
     recipes
         .iter()
         .filter(move |recipe| {
-            recipe.name.starts_with(typed) || recipe.title.to_lowercase().contains(typed)
+            recipe.name.to_lowercase().starts_with(typed)
+                || recipe.title.to_lowercase().contains(typed)
         })
         .take(8)
 }
 
+/// Every agent run, newest first: prompt, engine, access and outcome.
 fn activity(ui: &mut Ui, turns: &[AgentTurn], today: &usage::Usage) {
     if today.runs > 0 {
         ui.label(
@@ -853,6 +855,7 @@ mod tests {
             recipe("review", "Review the changes"),
             recipe("tests", "Write tests"),
             recipe("explain", "Explain a review comment"),
+            recipe("Deploy", "Ship the build"),
         ];
         let names = |typed: &str| -> Vec<String> {
             matching_recipes(&list, typed)
@@ -862,8 +865,9 @@ mod tests {
         assert_eq!(names("rev"), ["review", "explain"]);
         assert_eq!(names("write"), ["tests"]);
         assert_eq!(names("view"), ["review", "explain"]);
-        assert_eq!(names(""), ["review", "tests", "explain"]);
-        assert_eq!(names("deploy"), Vec::<String>::new());
+        assert_eq!(names("dep"), ["Deploy"]);
+        assert_eq!(names(""), ["review", "tests", "explain", "Deploy"]);
+        assert_eq!(names("release"), Vec::<String>::new());
     }
 
     #[test]

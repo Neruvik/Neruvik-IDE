@@ -345,7 +345,7 @@ impl App {
                     .iter()
                     .filter(|recipe| {
                         query.starts_with('/')
-                            && (recipe.name.starts_with(typed)
+                            && (recipe.name.to_lowercase().starts_with(typed)
                                 || recipe.title.to_lowercase().contains(typed))
                     })
                     .map(|recipe| SearchItem::Recipe(recipe.name.clone(), recipe.title.clone())),

@@ -429,32 +429,38 @@ mod tests {
         assert_eq!(digit(Key::A), None);
     }
 
-    #[test]
-    fn every_shortcut_is_listed_once() {
-        let keys = shortcut_keys();
-        for (index, shortcut) in keys.iter().enumerate() {
-            assert!(
-                !keys[index + 1..].contains(shortcut),
-                "{shortcut:?} is listed twice"
-            );
+    /// The modifiers held when pressing the shortcut `pattern`: ⌘ on macOS, and on
+    /// other systems Ctrl, which egui also reports as `command`.
+    fn pressed(pattern: egui::Modifiers, mac: bool) -> egui::Modifiers {
+        let command = pattern.command || pattern.mac_cmd;
+        egui::Modifiers {
+            alt: pattern.alt,
+            shift: pattern.shift,
+            ctrl: pattern.ctrl || (command && !mac),
+            mac_cmd: command && mac,
+            command: command || (pattern.ctrl && !mac),
         }
     }
 
     #[test]
-    fn shift_variants_come_before_the_plain_shortcut() {
-        // egui ignores extra Shift when matching, so the plain shortcut listed first
-        // would also take the Shift variant.
+    fn no_shortcut_is_taken_by_one_listed_before_it() {
+        // `consume_key` matches like `matches_logically`: extra Shift and Alt are ignored,
+        // and Ctrl is Command outside macOS. The first match in the list wins, so a
+        // shortcut matched by an earlier entry, or listed twice, would never run.
         let keys = shortcut_keys();
-        for (index, (modifiers, key)) in keys.iter().enumerate() {
-            if !modifiers.shift {
-                continue;
-            }
-            let plain = egui::Modifiers {
-                shift: false,
-                ..*modifiers
-            };
-            if let Some(position) = keys.iter().position(|entry| *entry == (plain, *key)) {
-                assert!(index < position, "{modifiers:?} {key:?} comes too late");
+        for mac in [false, true] {
+            for (index, &(modifiers, key)) in keys.iter().enumerate() {
+                let held = pressed(modifiers, mac);
+                assert!(
+                    held.matches_logically(modifiers),
+                    "{modifiers:?} {key:?} does not match itself (mac: {mac})"
+                );
+                if let Some(&(earlier, _)) = keys[..index]
+                    .iter()
+                    .find(|&&(pattern, other)| other == key && held.matches_logically(pattern))
+                {
+                    panic!("{modifiers:?} {key:?} is taken by {earlier:?} (mac: {mac})");
+                }
             }
         }
     }
