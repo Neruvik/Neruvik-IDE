@@ -198,8 +198,11 @@ database.error.encryption_choice:
   en: "This source was saved before the Encryption setting existed, and %{file} sets how the server is verified, which Neruvik does not read. Choose Encryption in the source form and save it."
   pl: "To źródło zapisano przed pojawieniem się ustawienia szyfrowania, a plik %{file} określa sposób weryfikacji serwera, którego Neruvik nie czyta. Wybierz Szyfrowanie w formularzu źródła i zapisz je."
 database.error.local_infile:
-  en: "LOAD DATA LOCAL INFILE is not supported: Neruvik does not send local files to the server. The connection will be opened again for the next query."
-  pl: "LOAD DATA LOCAL INFILE nie jest obsługiwane: Neruvik nie wysyła lokalnych plików na serwer. Przy następnym zapytaniu połączenie zostanie otwarte ponownie."
+  en: "LOAD DATA LOCAL INFILE is not supported: Neruvik does not send local files to the server."
+  pl: "LOAD DATA LOCAL INFILE nie jest obsługiwane: Neruvik nie wysyła lokalnych plików na serwer."
+database.error.shutdown_incomplete:
+  en: "The query could not be stopped on the server after the source changed; it may still be running."
+  pl: "Nie udało się zatrzymać zapytania na serwerze po zmianie źródła; może nadal działać."
 database.error.setup_timeout:
   en: "The server did not finish setting up the connection within %{seconds} s"
   pl: "Serwer nie dokończył nawiązywania połączenia w ciągu %{seconds} s"

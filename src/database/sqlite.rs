@@ -59,15 +59,32 @@ impl Sqlite {
 }
 
 /// Whether a script may change the database, judged by its words: a false alarm only
-/// costs speed.
+/// costs speed. Ending a transaction counts, as it is where pending writes are committed.
 fn may_write(sql: &str) -> bool {
-    let sql = sql.to_ascii_lowercase();
-    [
-        "insert", "update", "delete", "replace", "create", "drop", "alter", "vacuum", "attach",
-        "pragma", "reindex", "analyze",
-    ]
-    .iter()
-    .any(|word| sql.contains(word))
+    sql.to_ascii_lowercase()
+        .split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
+        .any(|word| {
+            matches!(
+                word,
+                "insert"
+                    | "update"
+                    | "delete"
+                    | "replace"
+                    | "create"
+                    | "drop"
+                    | "alter"
+                    | "vacuum"
+                    | "attach"
+                    | "pragma"
+                    | "reindex"
+                    | "analyze"
+                    | "commit"
+                    | "end"
+                    | "release"
+                    | "rollback"
+                    | "savepoint"
+            )
+        })
 }
 
 fn message(error: &rusqlite::Error) -> String {
@@ -318,6 +335,13 @@ mod tests {
         let mut sqlite = Sqlite::open(temp.path(), "app.db").expect("open");
         collect(&mut sqlite, "CREATE TABLE t(x)").expect("create");
         assert!(may_write("insert into t values (1)") && !may_write("SELECT 1"));
+        for sql in ["COMMIT", "end transaction", "RELEASE s", "ROLLBACK"] {
+            assert!(may_write(sql), "{sql}");
+        }
+        assert!(
+            !may_write("SELECT legend, spend FROM t"),
+            "whole words only"
+        );
         sqlite.watch(1).expect("watch");
         sqlite.cancelled.store(true, Ordering::Relaxed);
         let error = sqlite
@@ -332,6 +356,30 @@ mod tests {
             [vec![Some("0".to_owned())]],
             "the row was not written"
         );
+    }
+
+    /// PR #45 review: a `COMMIT` issued on its own finishes within one progress
+    /// interval too, so a cancel that came after the check stops it as well.
+    #[test]
+    fn a_commit_sees_a_cancel_that_came_after_the_check() {
+        let temp = tempfile::tempdir().expect("temporary directory");
+        let mut sqlite = Sqlite::open(temp.path(), "app.db").expect("open");
+        collect(
+            &mut sqlite,
+            "CREATE TABLE t(x); BEGIN; INSERT INTO t VALUES (1)",
+        )
+        .expect("open");
+        sqlite.watch(1).expect("watch");
+        sqlite.cancelled.store(true, Ordering::Relaxed);
+        let error = sqlite
+            .connection
+            .execute_batch("COMMIT")
+            .expect_err("interrupted");
+        assert_eq!(message(&error), t!("database.error.interrupted"));
+        sqlite.begin();
+        collect(&mut sqlite, "ROLLBACK").expect("rollback");
+        let (_, rows) = collect(&mut sqlite, "SELECT count(*) FROM t").expect("count");
+        assert_eq!(rows, [vec![Some("0".to_owned())]], "nothing was committed");
     }
 
     /// PR #45 review: `:memory:` is a database in memory, not a file in the project.

@@ -5,7 +5,7 @@ use super::{Source, Tls};
 use mysql::prelude::Queryable;
 use mysql::{Conn, DriverError, Error, LocalInfileHandler, Opts, OptsBuilder, SslOpts, Value};
 use std::path::Path;
-use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU8, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{mpsc, Arc};
 use std::time::Duration;
 
@@ -44,24 +44,50 @@ fn text(value: Value) -> Option<String> {
     }
 }
 
+/// Setup attempts that run, on threads of their own: a slot is reserved before one
+/// starts and released when it ends, whether the caller still waits or not. A silent
+/// server cannot cost more threads and sockets than there are slots.
+struct Attempts {
+    running: AtomicUsize,
+    max: usize,
+}
+
+impl Attempts {
+    const fn new(max: usize) -> Self {
+        Self {
+            running: AtomicUsize::new(0),
+            max,
+        }
+    }
+
+    fn reserve(&self) -> bool {
+        self.running
+            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |running| {
+                (running < self.max).then_some(running + 1)
+            })
+            .is_ok()
+    }
+
+    fn release(&self) {
+        self.running.fetch_sub(1, Ordering::AcqRel);
+    }
+}
+
+static ATTEMPTS: Attempts = Attempts::new(8);
+
 /// Opens a connection, giving up when the server accepts TCP but never finishes the
 /// handshake: the driver has no deadline for that, and the interface cannot cancel it.
 /// An abandoned attempt ends on its own thread when the server answers or hangs up.
 /// Queries keep having no time limit.
 fn open(opts: Opts) -> Result<Result<Conn, Error>, String> {
-    open_within(opts, driver::SETUP_TIMEOUT)
+    open_within(opts, driver::SETUP_TIMEOUT, &ATTEMPTS)
 }
 
-/// Attempts that gave up waiting and still wait on their own threads. A silent server
-/// would otherwise cost a thread and a socket for every retry.
-static STALLED: AtomicIsize = AtomicIsize::new(0);
-const MAX_STALLED: isize = 4;
-
-const RUNNING: u8 = 0;
-const ABANDONED: u8 = 1;
-const FINISHED: u8 = 2;
-
-fn open_within(opts: Opts, limit: Duration) -> Result<Result<Conn, Error>, String> {
+fn open_within(
+    opts: Opts,
+    limit: Duration,
+    attempts: &'static Attempts,
+) -> Result<Result<Conn, Error>, String> {
     let timeout = || {
         t!(
             "database.error.setup_timeout",
@@ -69,28 +95,85 @@ fn open_within(opts: Opts, limit: Duration) -> Result<Result<Conn, Error>, Strin
         )
         .into_owned()
     };
-    if STALLED.load(Ordering::Relaxed) >= MAX_STALLED {
+    if !attempts.reserve() {
         return Err(timeout());
     }
     let (sender, receiver) = mpsc::channel();
-    let state = Arc::new(AtomicU8::new(RUNNING));
-    let attempt = Arc::clone(&state);
     std::thread::spawn(move || {
         let _ = sender.send(Conn::new(opts));
-        // An abandoned attempt that ends, by an answer or by a hang-up, no longer counts.
-        if attempt.swap(FINISHED, Ordering::AcqRel) == ABANDONED {
-            STALLED.fetch_sub(1, Ordering::Relaxed);
-        }
+        attempts.release();
     });
-    receiver.recv_timeout(limit).map_err(|_| {
-        if state
-            .compare_exchange(RUNNING, ABANDONED, Ordering::AcqRel, Ordering::Acquire)
-            .is_ok()
-        {
-            STALLED.fetch_add(1, Ordering::Relaxed);
+    receiver.recv_timeout(limit).map_err(|_| timeout())
+}
+
+/// Stops the statement of connection `id` from a connection of its own, which the
+/// driver itself gives up on when the server goes quiet.
+fn kill_query(
+    opts: &Opts,
+    id: u32,
+    limit: Duration,
+    attempts: &'static Attempts,
+) -> Result<(), String> {
+    let opts = Opts::from(
+        OptsBuilder::from_opts(opts.clone())
+            .read_timeout(Some(limit))
+            .write_timeout(Some(limit)),
+    );
+    let mut connection = open_within(opts, limit, attempts)?.map_err(|e| message(&e))?;
+    connection
+        .query_drop(format!("KILL QUERY {id}"))
+        .map_err(|e| message(&e))
+}
+
+/// Whether a script asks for `LOCAL INFILE`, as `LOAD DATA LOCAL INFILE` and `LOAD XML
+/// LOCAL INFILE` do. Comments and quoted text are left out; the words may be separated
+/// by anything else, and a false alarm only refuses a statement explicitly.
+fn mentions_local_infile(sql: &str) -> bool {
+    let mut words = Vec::new();
+    let mut word = String::new();
+    let mut chars = sql.chars().peekable();
+    while let Some(c) = chars.next() {
+        let skipped = match c {
+            '/' if chars.peek() == Some(&'*') => {
+                let mut previous = ' ';
+                for next in chars.by_ref() {
+                    if previous == '*' && next == '/' {
+                        break;
+                    }
+                    previous = next;
+                }
+                true
+            }
+            '#' => {
+                chars.by_ref().find(|next| *next == '\n');
+                true
+            }
+            '-' if chars.peek() == Some(&'-') => {
+                chars.by_ref().find(|next| *next == '\n');
+                true
+            }
+            '\'' | '"' | '`' => {
+                while let Some(next) = chars.next() {
+                    if next == '\\' && c != '`' {
+                        chars.next();
+                    } else if next == c {
+                        break;
+                    }
+                }
+                true
+            }
+            _ => false,
+        };
+        if !skipped && (c.is_ascii_alphanumeric() || c == '_') {
+            word.push(c.to_ascii_lowercase());
+        } else if !word.is_empty() {
+            words.push(std::mem::take(&mut word));
         }
-        timeout()
-    })
+    }
+    words.push(word);
+    words
+        .windows(2)
+        .any(|pair| pair[0] == "local" && pair[1] == "infile")
 }
 
 /// How many levels of `!include` the check follows, as many as the client's parser.
@@ -225,22 +308,14 @@ impl Connection for Mysql {
     fn canceller(&self) -> Canceller {
         let opts = self.opts.clone();
         let id = self.connection.connection_id();
-        Arc::new(move || {
-            // This connection lives for one statement: the driver itself gives up on a
-            // server that goes quiet, so no attempt is left waiting.
-            let opts = Opts::from(
-                OptsBuilder::from_opts(opts.clone())
-                    .read_timeout(Some(driver::SETUP_TIMEOUT))
-                    .write_timeout(Some(driver::SETUP_TIMEOUT)),
-            );
-            let mut connection = open(opts)?.map_err(|e| message(&e))?;
-            connection
-                .query_drop(format!("KILL QUERY {id}"))
-                .map_err(|e| message(&e))
-        })
+        Arc::new(move || kill_query(&opts, id, driver::SETUP_TIMEOUT, &ATTEMPTS))
     }
 
     fn stream(&mut self, sql: &str, pager: &mut Pager<'_>) -> Result<(), String> {
+        // Refused before anything is sent: the connection stays as it is.
+        if mentions_local_infile(sql) {
+            return Err(t!("database.error.local_infile").into_owned());
+        }
         let result = self.run(sql, pager);
         if self.refused.swap(false, Ordering::Relaxed) {
             // The server waits for the file the transfer never sent.
@@ -402,10 +477,7 @@ mod tests {
         );
     }
 
-    /// PR #45 review: a server that accepts TCP and never greets is given up on, and
-    /// the attempt stops counting once the server hangs up.
-    #[test]
-    fn a_silent_server_is_given_up_on() {
+    fn silent_server() -> (std::net::TcpListener, Opts) {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("listener");
         let port = listener.local_addr().expect("address").port();
         let opts = Opts::from(
@@ -413,21 +485,97 @@ mod tests {
                 .ip_or_hostname(Some("127.0.0.1"))
                 .tcp_port(port),
         );
-        let before = STALLED.load(Ordering::Relaxed);
-        let started = std::time::Instant::now();
-        let outcome = open_within(opts, Duration::from_millis(300));
-        assert!(outcome.is_err(), "no greeting, no connection");
-        assert!(started.elapsed() < Duration::from_secs(10));
-        assert_eq!(STALLED.load(Ordering::Relaxed), before + 1);
-        let (silent, _) = listener.accept().expect("the attempt connected");
-        drop(silent);
+        (listener, opts)
+    }
+
+    fn attempts(max: usize) -> &'static Attempts {
+        Box::leak(Box::new(Attempts::new(max)))
+    }
+
+    /// Waits until no attempt is left running.
+    fn idle(attempts: &Attempts) -> bool {
         for _ in 0..100 {
-            if STALLED.load(Ordering::Relaxed) == before {
-                return;
+            if attempts.running.load(Ordering::SeqCst) == 0 {
+                return true;
             }
             std::thread::sleep(Duration::from_millis(50));
         }
-        panic!("the abandoned attempt still counts");
+        false
+    }
+
+    /// PR #45 review: a server that accepts TCP and never greets is given up on, and
+    /// the attempt stops counting once the server hangs up.
+    #[test]
+    fn a_silent_server_is_given_up_on() {
+        let (listener, opts) = silent_server();
+        let slots = attempts(8);
+        let started = std::time::Instant::now();
+        let outcome = open_within(opts, Duration::from_millis(300), slots);
+        assert!(outcome.is_err(), "no greeting, no connection");
+        assert!(started.elapsed() < Duration::from_secs(10));
+        assert_eq!(slots.running.load(Ordering::SeqCst), 1, "still waiting");
+        let (silent, _) = listener.accept().expect("the attempt connected");
+        drop(silent);
+        assert!(idle(slots), "the abandoned attempt ended with the hang-up");
+    }
+
+    /// PR #45 review: concurrent attempts cannot exceed the slots, as a slot is reserved
+    /// before the attempt starts.
+    #[test]
+    fn concurrent_attempts_to_a_silent_server_are_limited() {
+        let (listener, opts) = silent_server();
+        let slots = attempts(3);
+        let callers: Vec<_> = (0..8)
+            .map(|_| {
+                let opts = opts.clone();
+                std::thread::spawn(move || open_within(opts, Duration::from_millis(300), slots))
+            })
+            .collect();
+        for caller in callers {
+            assert!(caller.join().expect("caller").is_err());
+        }
+        listener.set_nonblocking(true).expect("non-blocking");
+        let mut held = Vec::new();
+        while let Ok((silent, _)) = listener.accept() {
+            held.push(silent);
+        }
+        assert_eq!(held.len(), 3, "no more attempts than slots");
+        drop(held);
+        assert!(idle(slots));
+    }
+
+    /// PR #45 review: the connection that cancels gives up on a silent server by itself.
+    #[test]
+    fn a_silent_server_does_not_hold_the_cancel_connection() {
+        let (listener, opts) = silent_server();
+        let slots = attempts(8);
+        let started = std::time::Instant::now();
+        let outcome = kill_query(&opts, 1, Duration::from_millis(300), slots);
+        assert!(outcome.is_err());
+        assert!(started.elapsed() < Duration::from_secs(10));
+        // The server stays connected and silent: the driver's own timeout ends the attempt.
+        let (_silent, _) = listener.accept().expect("the attempt connected");
+        assert!(idle(slots), "the attempt ended without a hang-up");
+    }
+
+    /// PR #45 review: a script that asks for a local file is refused before it is sent,
+    /// wherever the request is in the script.
+    #[test]
+    fn a_local_infile_request_is_found() {
+        for sql in [
+            "LOAD DATA LOCAL INFILE '/etc/passwd' INTO TABLE t",
+            "SELECT 1; load  data\nlocal /* x */ infile 'f' into table t",
+            "LOAD XML LOCAL INFILE 'f' INTO TABLE t",
+        ] {
+            assert!(mentions_local_infile(sql), "{sql}");
+        }
+        for sql in [
+            "LOAD DATA INFILE '/var/f' INTO TABLE t",
+            "SELECT 'local infile', `local infile` FROM t -- local infile\n",
+            "SELECT 1 /* local infile */",
+        ] {
+            assert!(!mentions_local_infile(sql), "{sql}");
+        }
     }
 
     #[test]
@@ -474,9 +622,8 @@ mod tests {
             )
             .expect("script");
         assert_eq!(rows, [vec![Some("1".to_owned()), None]]);
-        // PR #45 review: a refused `LOAD DATA LOCAL INFILE`, alone or after another
-        // statement, is reported without waiting for the file, and retires the session.
-        // Needs a server with `local_infile` enabled; the refusal itself needs no file.
+        // PR #45 review: a `LOAD DATA LOCAL INFILE`, alone or after another statement, is
+        // refused before it is sent, so the server never waits for a file.
         for script in [
             "CREATE TEMPORARY TABLE l(x int); LOAD DATA LOCAL INFILE '/nonexistent' INTO TABLE l",
             "SELECT 1; CREATE TEMPORARY TABLE l(x int); LOAD DATA LOCAL INFILE '/nonexistent' INTO TABLE l",
@@ -489,7 +636,8 @@ mod tests {
                 .expect_err("refused");
             assert!(started.elapsed() < std::time::Duration::from_secs(10));
             assert_eq!(error, t!("database.error.local_infile"), "{script}");
-            assert!(again.retired(), "{script}");
+            // Refused before it is sent: the session is still usable.
+            assert!(again.alive(), "{script}");
         }
         // Ten million rows: stopping after the first page must not read them all.
         let digits = "(SELECT 0 d UNION ALL SELECT 1 UNION ALL SELECT 2 UNION ALL SELECT 3 UNION ALL SELECT 4 UNION ALL SELECT 5 UNION ALL SELECT 6 UNION ALL SELECT 7 UNION ALL SELECT 8 UNION ALL SELECT 9)";

@@ -11,8 +11,14 @@ use std::time::Duration;
 /// How often a shutdown repeats its cancel while the statement runs on, and how often at
 /// most: a request that reaches a session before the statement starts finds nothing to
 /// stop.
+#[cfg(not(test))]
 const SHUTDOWN_RETRY: Duration = Duration::from_millis(100);
+#[cfg(not(test))]
 const SHUTDOWN_ATTEMPTS: u32 = 300;
+#[cfg(test)]
+const SHUTDOWN_RETRY: Duration = Duration::from_millis(10);
+#[cfg(test)]
+const SHUTDOWN_ATTEMPTS: u32 = 20;
 
 /// Rows read at a time while an export streams to its file.
 const EXPORT_PAGE: usize = 5000;
@@ -231,9 +237,19 @@ impl Drop for Worker {
                     break;
                 }
             }
+            let still_running = operations(&running).running == Some(id);
             operations(&running).sending -= 1;
             running.sent.notify_all();
-            if let (Err(error), Some(report)) = (result, report) {
+            // Either the statement ended, or the user is told that it may still run: a
+            // request the server accepted but did not act on is not a stopped statement.
+            let failure = match result {
+                Err(error) => Some(error),
+                Ok(()) if still_running => {
+                    Some(t!("database.error.shutdown_incomplete").into_owned())
+                }
+                Ok(()) => None,
+            };
+            if let (Some(error), Some(report)) = (failure, report) {
                 report(error);
             }
         });
@@ -335,7 +351,12 @@ fn serve(
             });
             continue;
         }
-        let result = open.stream(&sql, &mut Pager::new(want, &mut |page| session.page(page)));
+        // Shut down between the start and the statement: send nothing to the server.
+        let result = if closed(running) {
+            Err(t!("database.error.interrupted").into_owned())
+        } else {
+            open.stream(&sql, &mut Pager::new(want, &mut |page| session.page(page)))
+        };
         // A server may act on an interruption after the statement it was meant for has
         // ended, and stop the next one: a connection asked to interrupt is not reused.
         let dispatched = end(running);
@@ -805,15 +826,23 @@ mod tests {
     }
 
     /// Starts a worker over a `Stubborn` connection that runs a statement.
-    fn stubborn(works_on: usize, fails: bool) -> (Worker, Arc<AtomicUsize>, Arc<()>) {
+    fn stubborn(
+        works_on: usize,
+        fails: bool,
+    ) -> (Worker, Arc<AtomicUsize>, Arc<()>, Arc<AtomicBool>) {
         let cancels = Arc::new(AtomicUsize::new(0));
         let token = Arc::new(());
-        let (counter, held) = (Arc::clone(&cancels), Arc::clone(&token));
+        let stopped = Arc::new(AtomicBool::new(false));
+        let (counter, held, stop) = (
+            Arc::clone(&cancels),
+            Arc::clone(&token),
+            Arc::clone(&stopped),
+        );
         let worker = spawn(
             Box::new(move || {
                 let _held = &held;
                 Ok(Box::new(Stubborn {
-                    stopped: Arc::default(),
+                    stopped: Arc::clone(&stop),
                     cancels: Arc::clone(&counter),
                     works_on,
                     fails,
@@ -832,14 +861,14 @@ mod tests {
             Ok(Event::Connected { .. })
         ));
         std::thread::sleep(Duration::from_millis(100));
-        (worker, cancels, token)
+        (worker, cancels, token, stopped)
     }
 
     /// PR #45 review: a cancel that reaches the server before the statement starts is
     /// lost, so a shutdown repeats it until the statement ends.
     #[test]
     fn a_shutdown_repeats_its_cancel_until_the_statement_ends() {
-        let (worker, cancels, token) = stubborn(3, false);
+        let (worker, cancels, token, _) = stubborn(3, false);
         drop(worker);
         assert!(ended(&token), "the statement ended after repeated cancels");
         assert!(cancels.load(Ordering::SeqCst) >= 3);
@@ -848,7 +877,7 @@ mod tests {
     /// PR #45 review: a cancel a shutdown could not send reaches the user.
     #[test]
     fn a_failed_shutdown_cancel_is_reported() {
-        let (worker, _cancels, _token) = stubborn(1, true);
+        let (worker, _cancels, _token, _) = stubborn(1, true);
         let (sender, receiver) = mpsc::channel();
         let sender = Mutex::new(sender);
         worker.on_shutdown_failure(move |error| {
@@ -859,6 +888,30 @@ mod tests {
             receiver.recv_timeout(Duration::from_secs(10)),
             Ok("boom".to_owned())
         );
+    }
+
+    /// PR #45 review: cancels the server accepts but does not act on, as it would for a
+    /// session that has not started the statement, end in a report, not in silence.
+    #[test]
+    fn a_shutdown_that_cannot_stop_the_statement_says_so() {
+        let (worker, cancels, token, stopped) = stubborn(usize::MAX, false);
+        let (sender, receiver) = mpsc::channel();
+        let sender = Mutex::new(sender);
+        worker.on_shutdown_failure(move |error| {
+            let _ = sender.lock().expect("lock").send(error);
+        });
+        drop(worker);
+        assert_eq!(
+            receiver.recv_timeout(Duration::from_secs(10)),
+            Ok(t!("database.error.shutdown_incomplete").into_owned())
+        );
+        assert_eq!(
+            cancels.load(Ordering::SeqCst),
+            SHUTDOWN_ATTEMPTS as usize,
+            "every attempt was made"
+        );
+        stopped.store(true, Ordering::SeqCst);
+        assert!(ended(&token));
     }
 
     #[test]
