@@ -9,3 +9,6 @@ job.stopped_sentence:
 job.no_result:
   en: "The process ended without a result."
   pl: "Proces zakończył się bez wyniku."
+job.background_still_running:
+  en: "Processes started in the background are still running; their further output is not shown."
+  pl: "Procesy uruchomione w tle nadal działają; ich dalsze wyjście nie jest pokazywane."

@@ -9,9 +9,11 @@ use std::{
     path::{Path, PathBuf},
     process::{Command, Stdio},
     sync::{
+        atomic::{AtomicUsize, Ordering},
         mpsc::{self, Receiver},
-        Mutex, OnceLock,
+        Arc, Mutex, OnceLock,
     },
+    time::{Duration, Instant},
 };
 
 #[derive(Clone, Default, Deserialize, Serialize)]
@@ -584,23 +586,36 @@ fn execute(
             .take()
             .map(|s| Box::new(s) as Box<dyn Read + Send>),
     ];
+    let output = Arc::new(Output {
+        forwarding: Mutex::new(true),
+        sending: AtomicUsize::new(0),
+        waiting: AtomicUsize::new(0),
+    });
     let readers: Vec<_> = streams
         .into_iter()
         .flatten()
         .map(|mut stream| {
             let tx = tx.clone();
             let ctx = ctx.clone();
+            let output = Arc::clone(&output);
             std::thread::spawn(move || {
                 let mut buf = [0; 4096];
+                let mut decoder = Utf8Decoder::default();
                 while let Ok(count @ 1..) = stream.read(&mut buf) {
-                    if tx
-                        .send(JobEvent::Output(
-                            String::from_utf8_lossy(&buf[..count]).into_owned(),
-                        ))
-                        .is_err()
-                    {
-                        break;
+                    let text = decoder.decode(&buf[..count]);
+                    if text.is_empty() {
+                        continue;
                     }
+                    match output.forward(&tx, text) {
+                        Forwarded::Sent => ctx.request_repaint(),
+                        // Keep reading so a background process does not die of
+                        // SIGPIPE; its output just goes nowhere.
+                        Forwarded::Dropped => {}
+                        Forwarded::Closed => return,
+                    }
+                }
+                let rest = decoder.finish();
+                if !rest.is_empty() && output.forward(&tx, rest) == Forwarded::Sent {
                     ctx.request_repaint();
                 }
             })
@@ -618,8 +633,15 @@ fn execute(
             break status;
         }
     };
-    for reader in readers {
-        let _ = reader.join();
+    if !drain_readers(readers, &output.sending) {
+        output.stop_forwarding();
+        // What the readers already admitted reaches the UI before the notice and
+        // before whatever the next step prints.
+        output.flush();
+        let _ = tx.send(JobEvent::Output(format!(
+            "\n› {}\n",
+            t!("job.background_still_running")
+        )));
     }
     if !status.success() {
         if let Some(log) = &mut agent_stderr {
@@ -638,13 +660,186 @@ pub fn list(project: &Project) -> io::Result<Vec<PathBuf>> {
     project.find_files("")
 }
 
+/// How long the output readers may stay idle in `read` after the task's process has
+/// exited. They normally hit EOF at once; a background child that inherited the pipes
+/// keeps them open, and the task must not wait for it.
+const READER_GRACE: Duration = Duration::from_millis(300);
+
+/// How long the readers may keep handing output to a slow UI after the task's
+/// process has exited. Past it, output still arriving is taken to come from a
+/// background process that keeps writing, and the task finishes anyway.
+const DRAIN_LIMIT: Duration = Duration::from_secs(3);
+
+/// The output readers' shared state.
+struct Output {
+    /// Cleared when the task finishes without waiting for its readers, so a
+    /// background process left behind cannot write into the next step's output.
+    forwarding: Mutex<bool>,
+    /// Readers waiting for room in the event channel.
+    sending: AtomicUsize,
+    /// Readers holding output admitted before forwarding stopped, still waiting for
+    /// room in the event channel.
+    waiting: AtomicUsize,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum Forwarded {
+    Sent,
+    /// Forwarding was stopped.
+    Dropped,
+    /// The job is gone.
+    Closed,
+}
+
+impl Output {
+    /// Hands `text` to the UI, waiting while the channel is full. Once forwarding has
+    /// stopped, text that is not already waiting for room is dropped; text that is
+    /// waiting was captured while the task still ran, so it is still delivered.
+    fn forward(&self, tx: &mpsc::SyncSender<JobEvent>, text: String) -> Forwarded {
+        self.sending.fetch_add(1, Ordering::SeqCst);
+        let event = JobEvent::Output(text);
+        let first = {
+            // Held across the first send, so nothing new gets past `stop_forwarding`.
+            let forwarding = self
+                .forwarding
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if *forwarding {
+                match tx.try_send(event) {
+                    Ok(()) => Ok(Forwarded::Sent),
+                    Err(mpsc::TrySendError::Disconnected(_)) => Ok(Forwarded::Closed),
+                    Err(mpsc::TrySendError::Full(back)) => {
+                        self.waiting.fetch_add(1, Ordering::SeqCst);
+                        Err(back)
+                    }
+                }
+            } else {
+                Ok(Forwarded::Dropped)
+            }
+        };
+        let was_waiting = first.is_err();
+        let result = first.unwrap_or_else(|mut event| loop {
+            std::thread::sleep(Duration::from_millis(5));
+            match tx.try_send(event) {
+                Ok(()) => break Forwarded::Sent,
+                Err(mpsc::TrySendError::Disconnected(_)) => break Forwarded::Closed,
+                Err(mpsc::TrySendError::Full(back)) => event = back,
+            }
+        });
+        if was_waiting {
+            self.waiting.fetch_sub(1, Ordering::SeqCst);
+        }
+        self.sending.fetch_sub(1, Ordering::SeqCst);
+        result
+    }
+
+    /// Waits until everything admitted before `stop_forwarding` is in the channel.
+    /// Call it after `stop_forwarding`, which leaves nothing new to admit.
+    fn flush(&self) {
+        while self.waiting.load(Ordering::SeqCst) > 0 {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    fn stop_forwarding(&self) {
+        *self
+            .forwarding
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = false;
+    }
+}
+
+/// How long a stopped task gets to handle SIGTERM before its process group is killed.
+#[cfg(unix)]
+const STOP_GRACE: Duration = Duration::from_secs(2);
+
+/// Waits for the readers to reach EOF; false when some still wait for output after
+/// [`READER_GRACE`], which leaves them running detached until the pipe closes or the
+/// job is dropped. A reader handing output to a slow UI (`sending` above zero) is
+/// still busy with the task's own output, so the grace starts over, but only within
+/// [`DRAIN_LIMIT`].
+fn drain_readers(readers: Vec<std::thread::JoinHandle<()>>, sending: &AtomicUsize) -> bool {
+    let started = Instant::now();
+    let mut idle_since = started;
+    while readers.iter().any(|reader| !reader.is_finished()) {
+        if sending.load(Ordering::SeqCst) > 0 && started.elapsed() < DRAIN_LIMIT {
+            idle_since = Instant::now();
+        } else if idle_since.elapsed() >= READER_GRACE {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let mut all = true;
+    for reader in readers {
+        if reader.is_finished() {
+            let _ = reader.join();
+        } else {
+            all = false;
+        }
+    }
+    all
+}
+
+/// Turns a byte stream read in arbitrary pieces into text, holding back a character
+/// split between two pieces until the rest of it arrives.
+#[derive(Debug, Default)]
+struct Utf8Decoder {
+    pending: Vec<u8>,
+}
+
+impl Utf8Decoder {
+    /// Text for the bytes so far; invalid bytes become U+FFFD, an unfinished
+    /// character at the end waits for the next call.
+    fn decode(&mut self, bytes: &[u8]) -> String {
+        self.pending.extend_from_slice(bytes);
+        let mut text = String::new();
+        let mut start = 0;
+        loop {
+            match std::str::from_utf8(&self.pending[start..]) {
+                Ok(valid) => {
+                    text.push_str(valid);
+                    start = self.pending.len();
+                    break;
+                }
+                Err(error) => {
+                    let valid = &self.pending[start..start + error.valid_up_to()];
+                    text.push_str(std::str::from_utf8(valid).unwrap_or_default());
+                    start += error.valid_up_to();
+                    let Some(invalid) = error.error_len() else {
+                        break;
+                    };
+                    text.push(char::REPLACEMENT_CHARACTER);
+                    start += invalid;
+                }
+            }
+        }
+        self.pending.drain(..start);
+        text
+    }
+
+    /// The bytes of a character the stream ended in the middle of, as U+FFFD.
+    fn finish(self) -> String {
+        String::from_utf8_lossy(&self.pending).into_owned()
+    }
+}
+
+/// Stops a task's process and everything it started: on Unix SIGTERM to the process
+/// group, [`STOP_GRACE`] to exit, then SIGKILL to whatever is left.
 fn stop_process_tree(child: &mut std::process::Child) {
     #[cfg(unix)]
-    let _ = Command::new("/bin/kill")
-        .args(["-TERM", "--", &format!("-{}", child.id())])
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status();
+    if let Ok(group) = libc::pid_t::try_from(child.id()) {
+        signal_group(group, libc::SIGTERM);
+        let deadline = Instant::now() + STOP_GRACE;
+        while Instant::now() < deadline {
+            // Reap the leader as soon as it exits, so only live members keep the group.
+            let _ = child.try_wait();
+            if !signal_group(group, 0) {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        signal_group(group, libc::SIGKILL);
+    }
     #[cfg(windows)]
     {
         let mut taskkill = Command::new("taskkill");
@@ -657,6 +852,13 @@ fn stop_process_tree(child: &mut std::process::Child) {
     }
     let _ = child.kill();
     let _ = child.wait();
+}
+
+/// Sends `signal` to every process in `group`; false when the group has no processes.
+#[cfg(unix)]
+fn signal_group(group: libc::pid_t, signal: libc::c_int) -> bool {
+    // SAFETY: killpg takes plain integers and touches no memory of this process.
+    unsafe { libc::killpg(group, signal) == 0 }
 }
 
 #[cfg(test)]
@@ -810,5 +1012,276 @@ mod tests {
             assert!(output.contains(expected), "{name}: {output}");
             eprintln!("{name}: OK");
         }
+    }
+
+    #[test]
+    fn decoder_joins_characters_split_at_any_byte() {
+        let text = "zażółć 🦀 gęślą jaźń";
+        let bytes = text.as_bytes();
+        for cut in 0..=bytes.len() {
+            let mut decoder = Utf8Decoder::default();
+            let mut out = decoder.decode(&bytes[..cut]);
+            out.push_str(&decoder.decode(&bytes[cut..]));
+            out.push_str(&decoder.finish());
+            assert_eq!(out, text, "cut at byte {cut}");
+        }
+        let mut decoder = Utf8Decoder::default();
+        let one_by_one: String = bytes.iter().map(|b| decoder.decode(&[*b])).collect();
+        assert_eq!(one_by_one, text);
+    }
+
+    #[test]
+    fn decoder_replaces_invalid_bytes_and_an_unfinished_end() {
+        let mut decoder = Utf8Decoder::default();
+        assert_eq!(decoder.decode(b"a\xffb\xc4"), "a\u{FFFD}b");
+        assert_eq!(decoder.decode(b"\x85!"), "ą!");
+        assert_eq!(decoder.decode(b"\xf0\x9f"), "");
+        assert_eq!(decoder.finish(), "\u{FFFD}");
+    }
+
+    /// Collects a job's output until it reports `Done`, failing after `limit`.
+    #[cfg(unix)]
+    fn finish(job: &Job, limit: std::time::Duration) -> (JobResult, String) {
+        let deadline = std::time::Instant::now() + limit;
+        let mut output = String::new();
+        loop {
+            let left = deadline.saturating_duration_since(std::time::Instant::now());
+            match job.events.recv_timeout(left) {
+                Ok(JobEvent::Output(text)) => output.push_str(&text),
+                Ok(JobEvent::Done(status)) => return (status, output),
+                Err(error) => panic!("job did not finish within {limit:?} ({error}): {output}"),
+            }
+        }
+    }
+
+    #[cfg(unix)]
+    fn sh(script: &str) -> Command {
+        let mut command = Command::new("/bin/sh");
+        command.args(["-c", script]);
+        command
+    }
+
+    /// Whether a process exists and is not a zombie.
+    #[cfg(unix)]
+    fn running(pid: &str) -> bool {
+        Command::new("ps")
+            .args(["-o", "stat=", "-p", pid])
+            .output()
+            .is_ok_and(|out| {
+                let stat = String::from_utf8_lossy(&out.stdout);
+                !stat.trim().is_empty() && !stat.trim_start().starts_with('Z')
+            })
+    }
+
+    #[cfg(unix)]
+    fn wait_until(limit: std::time::Duration, done: impl Fn() -> bool) -> bool {
+        let deadline = std::time::Instant::now() + limit;
+        while std::time::Instant::now() < deadline {
+            if done() {
+                return true;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        done()
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn output_keeps_characters_split_between_reads() -> io::Result<()> {
+        let temp = tempfile::tempdir()?;
+        let file = temp.path().join("polish.txt");
+        // One ASCII byte first, so every 4 KiB read boundary falls inside a two-byte "ą".
+        let text = format!("a{}", "ą".repeat(50_000));
+        fs::write(&file, &text)?;
+        let mut cat = Command::new("cat");
+        cat.arg(&file);
+        let job = run_steps(vec![(None, cat)], None, &egui::Context::default());
+        let (status, output) = finish(&job, std::time::Duration::from_secs(20));
+        assert!(status.success(), "{status}");
+        assert!(!output.contains('\u{FFFD}'), "a character was cut in two");
+        assert_eq!(output, text);
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_background_child_does_not_keep_the_task_running() {
+        let job = run_steps(
+            vec![(None, sh("sleep 30 & echo $!"))],
+            None,
+            &egui::Context::default(),
+        );
+        let (status, output) = finish(&job, std::time::Duration::from_secs(5));
+        assert!(status.success(), "{status}");
+        let pid = output.lines().next().unwrap_or_default().trim().to_owned();
+        assert!(!pid.is_empty(), "{output}");
+        let _ = Command::new("kill").arg(&pid).status();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_slow_reader_still_gets_all_output() -> io::Result<()> {
+        let temp = tempfile::tempdir()?;
+        let file = temp.path().join("big.txt");
+        // More than the event channel holds, but little enough for `cat` to finish
+        // writing into the pipe and exit while nobody reads the events.
+        let text = "0123456789abcdef".repeat(19 * 1024);
+        fs::write(&file, &text)?;
+        let mut cat = Command::new("cat");
+        cat.arg(&file);
+        let job = run_steps(vec![(None, cat)], None, &egui::Context::default());
+        std::thread::sleep(READER_GRACE * 3);
+        let (status, output) = finish(&job, std::time::Duration::from_secs(20));
+        assert!(status.success(), "{status}");
+        assert_eq!(output.len(), text.len());
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_background_child_writing_nonstop_does_not_keep_the_task_running() -> io::Result<()> {
+        let temp = tempfile::tempdir()?;
+        let pid_file = temp.path().join("pid");
+        let script = format!("yes & echo $! > \"{}\"", pid_file.display());
+        let job = run_steps(vec![(None, sh(&script))], None, &egui::Context::default());
+        // Nobody reads the events, like a UI that cannot keep up.
+        std::thread::sleep(DRAIN_LIMIT + READER_GRACE * 3);
+        let pid = fs::read_to_string(&pid_file)?;
+        let finished = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            finish(&job, std::time::Duration::from_secs(1))
+        }));
+        let _ = Command::new("kill").arg(pid.trim()).status();
+        let (status, _) = finished.expect("the task waited for the background output");
+        assert!(status.success(), "{status}");
+        Ok(())
+    }
+
+    #[test]
+    fn output_waiting_for_room_survives_stopping_the_forwarding() {
+        let (tx, events) = mpsc::sync_channel(1);
+        let output = Arc::new(Output {
+            forwarding: Mutex::new(true),
+            sending: AtomicUsize::new(0),
+            waiting: AtomicUsize::new(0),
+        });
+        assert_eq!(output.forward(&tx, "first".into()), Forwarded::Sent);
+        let waiting = {
+            let (output, tx) = (Arc::clone(&output), tx.clone());
+            std::thread::spawn(move || output.forward(&tx, "pending".into()))
+        };
+        while output.sending.load(Ordering::SeqCst) == 0 {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        output.stop_forwarding();
+        assert_eq!(output.forward(&tx, "late".into()), Forwarded::Dropped);
+        let mut received = Vec::new();
+        while received.len() < 2 {
+            match events.recv_timeout(Duration::from_secs(5)) {
+                Ok(JobEvent::Output(text)) => received.push(text),
+                _ => panic!("the pending output was lost"),
+            }
+        }
+        assert_eq!(received, ["first", "pending"]);
+        assert_eq!(waiting.join().ok(), Some(Forwarded::Sent));
+    }
+
+    #[test]
+    fn flushing_puts_waiting_output_ahead_of_what_follows() {
+        let (tx, events) = mpsc::sync_channel(1);
+        let output = Arc::new(Output {
+            forwarding: Mutex::new(true),
+            sending: AtomicUsize::new(0),
+            waiting: AtomicUsize::new(0),
+        });
+        assert_eq!(output.forward(&tx, "first".into()), Forwarded::Sent);
+        let waiting = {
+            let (output, tx) = (Arc::clone(&output), tx.clone());
+            std::thread::spawn(move || output.forward(&tx, "pending".into()))
+        };
+        while output.waiting.load(Ordering::SeqCst) == 0 {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        // The UI catches up only after the cutoff.
+        let consumer = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(100));
+            let mut received = Vec::new();
+            while let Ok(JobEvent::Output(text)) = events.recv_timeout(Duration::from_secs(5)) {
+                let last = text == "notice";
+                received.push(text);
+                if last {
+                    break;
+                }
+            }
+            received
+        });
+        output.stop_forwarding();
+        output.flush();
+        assert!(tx.send(JobEvent::Output("notice".into())).is_ok());
+        assert_eq!(
+            consumer.join().ok(),
+            Some(vec!["first".into(), "pending".into(), "notice".into()])
+        );
+        assert_eq!(waiting.join().ok(), Some(Forwarded::Sent));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_background_child_does_not_write_into_the_next_step() {
+        let job = run_steps(
+            vec![
+                (None, sh("(sleep 0.6; echo late) &")),
+                (None, sh("sleep 1.2; echo next")),
+            ],
+            None,
+            &egui::Context::default(),
+        );
+        let (status, output) = finish(&job, std::time::Duration::from_secs(10));
+        assert!(status.success(), "{status}");
+        assert!(output.contains("next"), "{output}");
+        assert!(!output.contains("late"), "{output}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn stopping_a_task_lets_it_clean_up_first() -> io::Result<()> {
+        let temp = tempfile::tempdir()?;
+        // The handler takes a moment, like a dev server closing its connections.
+        let marker = temp.path().join("cleaned");
+        let script = format!(
+            "trap 'sleep 0.3; echo yes > \"{}\"; exit 0' TERM; echo ready; while :; do sleep 0.1; done",
+            marker.display()
+        );
+        let job = run_steps(vec![(None, sh(&script))], None, &egui::Context::default());
+        let ready = job.events.recv_timeout(std::time::Duration::from_secs(5));
+        assert!(matches!(ready, Ok(JobEvent::Output(text)) if text.contains("ready")));
+        let _ = job.cancel.send(());
+        let (status, _) = finish(&job, std::time::Duration::from_secs(10));
+        assert_eq!(status, JobResult::Stopped);
+        assert!(marker.exists(), "the task got no time to handle SIGTERM");
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn stopping_a_task_kills_children_that_ignore_sigterm() {
+        let job = run_steps(
+            vec![(None, sh("trap '' TERM; sleep 30 & echo $!; wait"))],
+            None,
+            &egui::Context::default(),
+        );
+        let first = job.events.recv_timeout(std::time::Duration::from_secs(5));
+        let Ok(JobEvent::Output(pid)) = first else {
+            panic!("no pid printed");
+        };
+        let pid = pid.trim().to_owned();
+        assert!(running(&pid), "sleep {pid} did not start");
+        let _ = job.cancel.send(());
+        let (status, _) = finish(&job, std::time::Duration::from_secs(10));
+        assert_eq!(status, JobResult::Stopped);
+        let gone = wait_until(std::time::Duration::from_secs(5), || !running(&pid));
+        if !gone {
+            let _ = Command::new("kill").args(["-KILL", &pid]).status();
+        }
+        assert!(gone, "sleep {pid} outlived the stopped task");
     }
 }
