@@ -3040,6 +3040,12 @@ mod caret_tests {
         }
     }
 
+    fn folding_pending_in(app: &App) -> bool {
+        app.requests
+            .iter()
+            .any(|request| request.operation == Operation::FoldingRange)
+    }
+
     fn folding_pending(harness: &Harness) -> bool {
         harness
             .app
@@ -3351,22 +3357,40 @@ mod caret_tests {
     }
 
     /// Review of #48: a folding request sent in this very pass also wakes the app when
-    /// it expires, not only one that was already waiting.
+    /// it expires, not only one that was already waiting. A server that never answers
+    /// (`sleep`) stands in for a silent one.
     #[test]
     fn a_folding_request_just_sent_wakes_the_app_when_it_expires() -> io::Result<()> {
         let mut harness = Harness::new(BRACES, egui::os::OperatingSystem::Nix)?;
         let app = &mut harness.app;
+        app.custom_lsp = true;
+        let root = app.workspace.as_ref().map(|w| w.root().to_path_buf());
+        let root = root.expect("a project");
+        let command = vec!["sleep".to_owned(), "60".to_owned()];
+        if let Some(workspace) = app.workspace.as_mut() {
+            workspace
+                .settings
+                .language_servers
+                .insert("rust".to_owned(), command.clone());
+        }
+        let mut client = crate::language::Client::start(&root, &command, harness.ctx.clone())?;
+        client.ready = true;
+        client.capabilities = serde_json::json!({"foldingRangeProvider": true});
+        app.clients.insert("rust".to_owned(), client);
+        let tab = &mut app.tabs[0];
+        tab.view.blocks(&tab.text);
         app.completion.last_edit = Instant::now()
             .checked_sub(Duration::from_secs(5))
             .expect("five seconds ago");
+        assert!(!folding_pending_in(app), "nothing is waiting yet");
         let output = harness.ctx.run(egui::RawInput::default(), |ctx| {
-            // The test app has no language server, so stand in for the send.
-            app.requests.push(folding_request("rust", Instant::now()));
-            app.wake_for_folding(ctx);
+            app.ask_for_folding(ctx, 0);
         });
+        assert!(folding_pending_in(app), "the request was sent");
         let delay = output.viewport_output[&egui::ViewportId::ROOT].repaint_delay;
         assert!(delay <= Duration::from_secs(10), "{delay:?}");
         assert!(delay > Duration::from_secs(8), "{delay:?}");
+        app.clients.clear();
         Ok(())
     }
 
