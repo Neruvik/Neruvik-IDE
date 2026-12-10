@@ -2129,6 +2129,11 @@ mod caret_tests {
             harness.app.jump = Some(0);
             harness.frame(vec![], Modifiers::NONE);
             harness.frame(vec![], Modifiers::NONE);
+            // Frames slower than the editor's rest, as under a loaded test run, already
+            // asked for folding ranges; tests start from a text nobody asked about.
+            for tab in &mut harness.app.tabs {
+                tab.view.forget_reports();
+            }
             Ok(harness)
         }
 
@@ -3397,6 +3402,20 @@ mod caret_tests {
         Ok(())
     }
 
+    /// Runs `ask_for_folding` for the first tab in a pass of a context of its own, and
+    /// returns when that pass asked to be woken. The project's background work holds the
+    /// harness's context and asks it for an immediate repaint whenever it finishes, which
+    /// would hide the delay asked for here.
+    fn folding_wake(app: &mut App) -> Duration {
+        let quiet = Context::default();
+        // A context's first pass always asks for the next one at once.
+        let _ = quiet.run(egui::RawInput::default(), |_| {});
+        let output = quiet.run(egui::RawInput::default(), |ctx| {
+            app.ask_for_folding(ctx, 0);
+        });
+        output.viewport_output[&egui::ViewportId::ROOT].repaint_delay
+    }
+
     /// Review of #48: while a folding request waits, a frame is due when it expires, so
     /// it is asked again even if nothing else happens.
     #[test]
@@ -3406,11 +3425,7 @@ mod caret_tests {
             .app
             .requests
             .push(folding_request("rust", Instant::now()));
-        let app = &mut harness.app;
-        let output = harness.ctx.run(egui::RawInput::default(), |ctx| {
-            app.ask_for_folding(ctx, 0);
-        });
-        let delay = output.viewport_output[&egui::ViewportId::ROOT].repaint_delay;
+        let delay = folding_wake(&mut harness.app);
         assert!(delay <= Duration::from_secs(10), "{delay:?}");
         assert!(delay > Duration::from_secs(8), "{delay:?}");
         Ok(())
@@ -3445,11 +3460,8 @@ mod caret_tests {
             .checked_sub(Duration::from_secs(5))
             .expect("five seconds ago");
         assert!(!folding_pending_in(app), "nothing is waiting yet");
-        let output = harness.ctx.run(egui::RawInput::default(), |ctx| {
-            app.ask_for_folding(ctx, 0);
-        });
+        let delay = folding_wake(app);
         assert!(folding_pending_in(app), "the request was sent");
-        let delay = output.viewport_output[&egui::ViewportId::ROOT].repaint_delay;
         assert!(delay <= Duration::from_secs(10), "{delay:?}");
         assert!(delay > Duration::from_secs(8), "{delay:?}");
         app.clients.clear();
@@ -3504,17 +3516,6 @@ mod caret_tests {
         assert!(!crate::reports_folding_with(true, &none, 2));
     }
 
-    /// One pass of `ask_for_folding` on the first tab, and the delay of the next frame
-    /// it asks for.
-    #[cfg(unix)]
-    fn folding_pass(harness: &mut Harness) -> Duration {
-        let app = &mut harness.app;
-        let output = harness.ctx.run(egui::RawInput::default(), |ctx| {
-            app.ask_for_folding(ctx, 0);
-        });
-        output.viewport_output[&egui::ViewportId::ROOT].repaint_delay
-    }
-
     /// A harness whose language server for `main.rs` is `cat`: ready, reporting folding
     /// ranges, and never answering.
     #[cfg(unix)]
@@ -3555,7 +3556,7 @@ mod caret_tests {
         tab.view.blocks(&tab.text);
         assert!(tab.view.ask_due());
         assert_eq!(
-            folding_pass(&mut alone),
+            folding_wake(&mut alone.app),
             Duration::MAX,
             "no server, no wakeups"
         );
@@ -3564,7 +3565,7 @@ mod caret_tests {
         tab.view.blocks(&tab.text);
         assert!(tab.view.ask_due(), "asked now");
         assert!(tab.view.report_pending());
-        let delay = folding_pass(&mut harness);
+        let delay = folding_wake(&mut harness.app);
         assert!(delay <= Duration::from_secs(3), "{delay:?}");
         assert!(delay > Duration::from_secs(2), "{delay:?}");
         Ok(())

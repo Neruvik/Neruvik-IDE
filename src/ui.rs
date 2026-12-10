@@ -415,3 +415,53 @@ fn digit(key: Key) -> Option<usize> {
         .position(|&digit| digit == key)
         .map(|index| index + 1)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn number_keys_pick_tabs_one_to_nine() {
+        assert_eq!(digit(Key::Num1), Some(1));
+        assert_eq!(digit(Key::Num5), Some(5));
+        assert_eq!(digit(Key::Num9), Some(9));
+        assert_eq!(digit(Key::Num0), None);
+        assert_eq!(digit(Key::A), None);
+    }
+
+    /// The modifiers held when pressing the shortcut `pattern`: ⌘ on macOS, and on
+    /// other systems Ctrl, which egui also reports as `command`.
+    fn pressed(pattern: egui::Modifiers, mac: bool) -> egui::Modifiers {
+        let command = pattern.command || pattern.mac_cmd;
+        egui::Modifiers {
+            alt: pattern.alt,
+            shift: pattern.shift,
+            ctrl: pattern.ctrl || (command && !mac),
+            mac_cmd: command && mac,
+            command: command || (pattern.ctrl && !mac),
+        }
+    }
+
+    #[test]
+    fn no_shortcut_is_taken_by_one_listed_before_it() {
+        // `consume_key` matches like `matches_logically`: extra Shift and Alt are ignored,
+        // and Ctrl is Command outside macOS. The first match in the list wins, so a
+        // shortcut matched by an earlier entry, or listed twice, would never run.
+        let keys = shortcut_keys();
+        for mac in [false, true] {
+            for (index, &(modifiers, key)) in keys.iter().enumerate() {
+                let held = pressed(modifiers, mac);
+                assert!(
+                    held.matches_logically(modifiers),
+                    "{modifiers:?} {key:?} does not match itself (mac: {mac})"
+                );
+                if let Some(&(earlier, _)) = keys[..index]
+                    .iter()
+                    .find(|&&(pattern, other)| other == key && held.matches_logically(pattern))
+                {
+                    panic!("{modifiers:?} {key:?} is taken by {earlier:?} (mac: {mac})");
+                }
+            }
+        }
+    }
+}

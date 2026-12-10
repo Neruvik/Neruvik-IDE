@@ -1,8 +1,8 @@
 use super::editor::{editor_id, editor_selection};
 use crate::chrome::paint_icon;
 use crate::{
-    agent, byte_at, chrome, language, name, pal, proposal, usage, AgentTurn, App, Attachment,
-    Context, Frame, Key, RichText, Stream, Stroke, Ui,
+    agent, byte_at, chrome, language, name, pal, proposal, recipes, usage, AgentTurn, App,
+    Attachment, Context, Frame, Key, RichText, Stream, Stroke, Ui,
 };
 
 /// What the Plan mode adds to the request.
@@ -287,17 +287,10 @@ impl App {
     /// While the prompt is `/` and part of a name, the recipes that match; a click
     /// puts the call in the prompt.
     fn recipe_suggestions(&mut self, ui: &mut Ui, prompt_id: egui::Id) {
-        let typed = match self.prompt.strip_prefix('/') {
-            Some(name) if !name.contains(char::is_whitespace) => name.to_lowercase(),
-            _ => return,
+        let Some(typed) = typed_recipe(&self.prompt) else {
+            return;
         };
-        let matches: Vec<(String, String, agent::Mode)> = self
-            .recipes()
-            .iter()
-            .filter(|recipe| {
-                recipe.name.starts_with(&typed) || recipe.title.to_lowercase().contains(&typed)
-            })
-            .take(8)
+        let matches: Vec<(String, String, agent::Mode)> = matching_recipes(self.recipes(), &typed)
             .map(|recipe| (recipe.name.clone(), recipe.title.clone(), recipe.mode))
             .collect();
         if matches.is_empty() {
@@ -627,6 +620,30 @@ impl App {
     }
 }
 
+/// The part of a recipe name typed after the slash, lowercase, while the prompt is
+/// only `/` and that part.
+fn typed_recipe(prompt: &str) -> Option<String> {
+    prompt
+        .strip_prefix('/')
+        .filter(|name| !name.contains(char::is_whitespace))
+        .map(str::to_lowercase)
+}
+
+/// At most eight recipes whose name starts with `typed` (lowercase) or whose title
+/// contains it, ignoring case.
+fn matching_recipes<'a>(
+    recipes: &'a [recipes::Recipe],
+    typed: &'a str,
+) -> impl Iterator<Item = &'a recipes::Recipe> {
+    recipes
+        .iter()
+        .filter(move |recipe| {
+            recipe.name.to_lowercase().starts_with(typed)
+                || recipe.title.to_lowercase().contains(typed)
+        })
+        .take(8)
+}
+
 /// Every agent run, newest first: prompt, engine, access and outcome.
 fn activity(ui: &mut Ui, turns: &[AgentTurn], today: &usage::Usage) {
     if today.runs > 0 {
@@ -807,4 +824,57 @@ fn context_chip(ui: &mut Ui, chip: &agent::Chip) -> bool {
                 .clicked();
         });
     remove
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn recipe(name: &str, title: &str) -> recipes::Recipe {
+        recipes::Recipe {
+            name: name.into(),
+            title: title.into(),
+            mode: agent::Mode::Ask,
+            body: String::new(),
+            path: None,
+        }
+    }
+
+    #[test]
+    fn a_recipe_is_typed_only_while_the_prompt_is_a_bare_call() {
+        assert_eq!(typed_recipe("/Rev").as_deref(), Some("rev"));
+        assert_eq!(typed_recipe("/").as_deref(), Some(""));
+        assert_eq!(typed_recipe("/review src/lib.rs"), None);
+        assert_eq!(typed_recipe("review"), None);
+        assert_eq!(typed_recipe(""), None);
+    }
+
+    #[test]
+    fn recipes_match_by_name_prefix_or_title() {
+        let list = [
+            recipe("review", "Review the changes"),
+            recipe("tests", "Write tests"),
+            recipe("explain", "Explain a review comment"),
+            recipe("Deploy", "Ship the build"),
+        ];
+        let names = |typed: &str| -> Vec<String> {
+            matching_recipes(&list, typed)
+                .map(|recipe| recipe.name.clone())
+                .collect()
+        };
+        assert_eq!(names("rev"), ["review", "explain"]);
+        assert_eq!(names("write"), ["tests"]);
+        assert_eq!(names("view"), ["review", "explain"]);
+        assert_eq!(names("dep"), ["Deploy"]);
+        assert_eq!(names(""), ["review", "tests", "explain", "Deploy"]);
+        assert_eq!(names("release"), Vec::<String>::new());
+    }
+
+    #[test]
+    fn at_most_eight_recipes_are_suggested() {
+        let list: Vec<_> = (0..12)
+            .map(|index| recipe(&format!("task{index}"), "A task"))
+            .collect();
+        assert_eq!(matching_recipes(&list, "task").count(), 8);
+    }
 }

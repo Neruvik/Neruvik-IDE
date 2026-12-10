@@ -329,22 +329,12 @@ impl App {
     /// Files whose path contains the query, name matches first, then search and actions.
     fn search_results(&self) -> Vec<SearchItem> {
         let query = self.palette.query.trim().to_lowercase();
-        let mut files: Vec<_> = self.workspace.as_ref().map_or_default(|workspace| {
-            workspace
-                .files
-                .iter()
-                .filter(|path| path.to_string_lossy().to_lowercase().contains(&query))
-                .collect()
-        });
-        files.sort_by_cached_key(|path| {
-            (
-                !name(path).to_lowercase().starts_with(&query),
-                path.components().count(),
-            )
-        });
+        let files = self
+            .workspace
+            .as_ref()
+            .map_or_default(|workspace| matching_files(&workspace.files, &query));
         let mut results: Vec<_> = files
             .into_iter()
-            .take(100)
             .map(|path| SearchItem::File(path.clone()))
             .collect();
         if self.workspace.is_some() {
@@ -355,7 +345,7 @@ impl App {
                     .iter()
                     .filter(|recipe| {
                         query.starts_with('/')
-                            && (recipe.name.starts_with(typed)
+                            && (recipe.name.to_lowercase().starts_with(typed)
                                 || recipe.title.to_lowercase().contains(typed))
                     })
                     .map(|recipe| SearchItem::Recipe(recipe.name.clone(), recipe.title.clone())),
@@ -471,6 +461,23 @@ impl App {
     }
 }
 
+/// The files whose path contains `query` (already lowercase), at most 100: names that
+/// start with it first, then shallower paths.
+fn matching_files<'a>(files: &'a [PathBuf], query: &str) -> Vec<&'a PathBuf> {
+    let mut found: Vec<_> = files
+        .iter()
+        .filter(|path| path.to_string_lossy().to_lowercase().contains(query))
+        .collect();
+    found.sort_by_cached_key(|path| {
+        (
+            !name(path).to_lowercase().starts_with(query),
+            path.components().count(),
+        )
+    });
+    found.truncate(100);
+    found
+}
+
 pub(super) enum SearchItem {
     File(PathBuf),
     OpenProject,
@@ -542,5 +549,62 @@ impl SearchItem {
             | Self::SearchCode(_) => app.workspace.is_some(),
             Self::Save => app.active.is_some(),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn paths(found: &[&PathBuf]) -> Vec<String> {
+        found
+            .iter()
+            .map(|path| path.to_string_lossy().replace('\\', "/"))
+            .collect()
+    }
+
+    #[test]
+    fn files_whose_name_starts_with_the_query_come_first() {
+        let files: Vec<PathBuf> = [
+            "src/ui/main_menu.rs",
+            "docs/domain.md",
+            "src/main.rs",
+            "main.rs",
+            "README.md",
+        ]
+        .iter()
+        .map(PathBuf::from)
+        .collect();
+        assert_eq!(
+            paths(&matching_files(&files, "main")),
+            [
+                "main.rs",
+                "src/main.rs",
+                "src/ui/main_menu.rs",
+                "docs/domain.md"
+            ]
+        );
+    }
+
+    #[test]
+    fn the_query_matches_anywhere_in_the_path_ignoring_case() {
+        let files = [
+            PathBuf::from("Src/UI/Sidebar.rs"),
+            PathBuf::from("README.md"),
+        ];
+        assert_eq!(
+            paths(&matching_files(&files, "ui/side")),
+            ["Src/UI/Sidebar.rs"]
+        );
+        assert_eq!(matching_files(&files, "").len(), 2);
+        assert_eq!(matching_files(&files, "missing"), Vec::<&PathBuf>::new());
+    }
+
+    #[test]
+    fn at_most_a_hundred_files_are_listed() {
+        let files: Vec<PathBuf> = (0..150)
+            .map(|index| PathBuf::from(format!("src/file{index}.rs")))
+            .collect();
+        assert_eq!(matching_files(&files, "file").len(), 100);
     }
 }

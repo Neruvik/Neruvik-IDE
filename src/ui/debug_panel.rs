@@ -2,7 +2,7 @@
 //! program's output.
 
 use crate::{
-    debugger::{Session, State},
+    debugger::{Session, StackFrame, State, Variable},
     name, pal, App, Context, RichText, Ui,
 };
 
@@ -125,6 +125,29 @@ impl App {
     }
 }
 
+/// A frame in the call stack: its function, then the file name and line when known.
+fn frame_text(frame: &StackFrame) -> String {
+    match &frame.path {
+        Some(path) => format!("{} · {}:{}", frame.name, name(path), frame.line),
+        None => frame.name.clone(),
+    }
+}
+
+/// A row of the variables tree: an arrow for one with children, then the name, and the
+/// value unless the row is a scope.
+fn variable_text(variable: &Variable) -> String {
+    let arrow = match (variable.reference != 0, variable.expanded) {
+        (false, _) => "  ",
+        (true, true) => "▾ ",
+        (true, false) => "▸ ",
+    };
+    if variable.kind == "scope" {
+        format!("{arrow}{}", variable.name)
+    } else {
+        format!("{arrow}{} = {}", variable.name, variable.value)
+    }
+}
+
 fn stack_column(ui: &mut Ui, session: &Session) -> Option<Click> {
     let mut click = None;
     ui.label(
@@ -137,10 +160,7 @@ fn stack_column(ui: &mut Ui, session: &Session) -> Option<Click> {
         .id_salt("debug-stack")
         .show(ui, |ui| {
             for (index, frame) in session.frames.iter().enumerate() {
-                let place = frame.path.as_ref().map_or_else(String::new, |path| {
-                    format!(" · {}:{}", name(path), frame.line)
-                });
-                let text = RichText::new(format!("{}{place}", frame.name))
+                let text = RichText::new(frame_text(frame))
                     .monospace()
                     .size(12.0)
                     .color(if frame.path.is_some() {
@@ -170,17 +190,10 @@ fn variables_column(ui: &mut Ui, session: &Session) -> Option<Click> {
             for (index, variable) in session.variables.iter().enumerate() {
                 ui.horizontal(|ui| {
                     ui.add_space(variable.depth as f32 * 14.0);
-                    let arrow = match (variable.reference != 0, variable.expanded) {
-                        (false, _) => "  ",
-                        (true, true) => "▾ ",
-                        (true, false) => "▸ ",
-                    };
                     let text = if variable.kind == "scope" {
-                        RichText::new(format!("{arrow}{}", variable.name))
-                            .strong()
-                            .size(12.0)
+                        RichText::new(variable_text(variable)).strong().size(12.0)
                     } else {
-                        RichText::new(format!("{arrow}{} = {}", variable.name, variable.value))
+                        RichText::new(variable_text(variable))
                             .monospace()
                             .size(12.0)
                     };
@@ -220,4 +233,47 @@ fn output_column(ui: &mut Ui, session: &Session) {
                     .wrap(),
             );
         });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::PathBuf;
+
+    fn variable(kind: &str, reference: i64, expanded: bool) -> Variable {
+        Variable {
+            name: "count".into(),
+            value: "3".into(),
+            kind: kind.into(),
+            reference,
+            depth: 0,
+            expanded,
+        }
+    }
+
+    #[test]
+    fn frames_show_the_file_name_and_line_when_known() {
+        let mut frame = StackFrame {
+            id: 1,
+            name: "app::main".into(),
+            path: Some(PathBuf::from("/work/project/src/main.rs")),
+            line: 42,
+        };
+        assert_eq!(frame_text(&frame), "app::main · main.rs:42");
+        frame.path = None;
+        assert_eq!(frame_text(&frame), "app::main");
+    }
+
+    #[test]
+    fn variables_show_an_arrow_only_when_they_have_children() {
+        assert_eq!(variable_text(&variable("i32", 0, false)), "  count = 3");
+        assert_eq!(variable_text(&variable("i32", 0, true)), "  count = 3");
+        assert_eq!(variable_text(&variable("Vec", 7, false)), "▸ count = 3");
+        assert_eq!(variable_text(&variable("Vec", 7, true)), "▾ count = 3");
+    }
+
+    #[test]
+    fn scopes_show_no_value() {
+        assert_eq!(variable_text(&variable("scope", 5, true)), "▾ count");
+    }
 }
