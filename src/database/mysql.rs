@@ -254,13 +254,25 @@ fn file_sets_ssl(file: &Path, depth: u8) -> bool {
 }
 
 fn directory_sets_ssl(directory: &Path, depth: u8) -> bool {
-    std::fs::read_dir(directory)
-        .into_iter()
-        .flatten()
-        .flatten()
-        .map(|entry| entry.path())
-        .filter(|path| path.extension().is_some_and(|ext| ext == "cnf"))
-        .any(|path| file_sets_ssl(&path, depth))
+    // A directory the client skips as missing sets nothing; one that cannot be listed
+    // or read entry by entry may hold a file that does, and is assumed to.
+    let entries = match std::fs::read_dir(directory) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return false,
+        Err(_) => return true,
+    };
+    for entry in entries {
+        match entry {
+            Ok(entry) => {
+                let path = entry.path();
+                if path.extension().is_some_and(|ext| ext == "cnf") && file_sets_ssl(&path, depth) {
+                    return true;
+                }
+            }
+            Err(_) => return true,
+        }
+    }
+    false
 }
 
 /// The option file of a `mysql` client that sets how the server is verified, if any:
@@ -506,6 +518,16 @@ mod tests {
         std::fs::write(directory.join("tls.cnf"), "ssl-mode=REQUIRED\n").expect("file");
         std::fs::write(&file, format!("!includedir {}\n", directory.display())).expect("file");
         assert!(file_sets_ssl(&file, INCLUDE_DEPTH));
+        // A directory that is missing is skipped; one that cannot be listed is assumed
+        // to hold a setting (here, a file in the directory's place).
+        std::fs::write(
+            &file,
+            format!("!includedir {}\n", home.join("none").display()),
+        )
+        .expect("file");
+        assert!(!file_sets_ssl(&file, INCLUDE_DEPTH), "missing directory");
+        std::fs::write(&file, format!("!includedir {}\n", extra.display())).expect("file");
+        assert!(file_sets_ssl(&file, INCLUDE_DEPTH), "unreadable directory");
         // A chain of includes is followed to its end, and past the limit SSL is assumed.
         let chain = |links: usize, last: &str| {
             let files: Vec<_> = (0..=links)

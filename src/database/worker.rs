@@ -85,7 +85,16 @@ struct Operations {
     on_failure: Option<Failure>,
 }
 
-type Failure = Arc<dyn Fn(String) + Send + Sync>;
+type Failure = Arc<dyn Fn(Shutdown) + Send + Sync>;
+
+/// How a shutdown failed to stop the statement of a worker.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Shutdown {
+    /// The cancel request could not be sent.
+    NotSent(String),
+    /// Requests were accepted, but the statement still runs.
+    Unconfirmed,
+}
 
 #[derive(Default)]
 struct Shared {
@@ -198,7 +207,7 @@ pub struct Worker {
 impl Worker {
     /// Sets who hears why a shutdown could not interrupt a running statement. The
     /// handler outlives the worker, which is gone by then.
-    pub fn on_shutdown_failure(&self, handler: impl Fn(String) + Send + Sync + 'static) {
+    pub fn on_shutdown_failure(&self, handler: impl Fn(Shutdown) + Send + Sync + 'static) {
         operations(&self.running).on_failure = Some(Arc::new(handler));
     }
 }
@@ -243,10 +252,8 @@ impl Drop for Worker {
             // Either the statement ended, or the user is told that it may still run: a
             // request the server accepted but did not act on is not a stopped statement.
             let failure = match result {
-                Err(error) => Some(error),
-                Ok(()) if still_running => {
-                    Some(t!("database.error.shutdown_incomplete").into_owned())
-                }
+                Err(error) => Some(Shutdown::NotSent(error)),
+                Ok(()) if still_running => Some(Shutdown::Unconfirmed),
                 Ok(()) => None,
             };
             if let (Some(error), Some(report)) = (failure, report) {
@@ -886,7 +893,7 @@ mod tests {
         drop(worker);
         assert_eq!(
             receiver.recv_timeout(Duration::from_secs(10)),
-            Ok("boom".to_owned())
+            Ok(Shutdown::NotSent("boom".to_owned()))
         );
     }
 
@@ -903,7 +910,7 @@ mod tests {
         drop(worker);
         assert_eq!(
             receiver.recv_timeout(Duration::from_secs(10)),
-            Ok(t!("database.error.shutdown_incomplete").into_owned())
+            Ok(Shutdown::Unconfirmed)
         );
         assert_eq!(
             cancels.load(Ordering::SeqCst),

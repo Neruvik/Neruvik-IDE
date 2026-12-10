@@ -266,6 +266,8 @@ impl Pending {
 enum Notice {
     /// The cancel request did not reach the server.
     CancelFailed(String),
+    /// A worker's shutdown could not stop its statement.
+    Shutdown(worker::Shutdown),
     /// A CSV export written without the worker ended.
     Exported(Result<(PathBuf, u64), String>),
 }
@@ -394,8 +396,8 @@ impl Panel {
             // The worker is gone when a shutdown fails to interrupt its statement: the
             // panel hears of it through its notices, as no request is left to show it.
             let (notices, ctx, key) = (self.notices.sender.clone(), ctx.clone(), key.to_owned());
-            worker.on_shutdown_failure(move |error| {
-                notify(&notices, &ctx, key.clone(), 0, Notice::CancelFailed(error));
+            worker.on_shutdown_failure(move |failure| {
+                notify(&notices, &ctx, key.clone(), 0, Notice::Shutdown(failure));
             });
             Link {
                 source: source.clone(),
@@ -443,6 +445,16 @@ impl Panel {
                         // The request was dropped with its source's worker.
                         None => self.message = error,
                     }
+                }
+                Notice::Shutdown(failure) => {
+                    self.message = match failure {
+                        worker::Shutdown::NotSent(error) => {
+                            t!("database.error.cancel_request", error = error).into_owned()
+                        }
+                        worker::Shutdown::Unconfirmed => {
+                            t!("database.error.shutdown_incomplete").into_owned()
+                        }
+                    };
                 }
                 Notice::Exported(result) => events.push((key, Event::Exported { id, result })),
             }
@@ -1114,7 +1126,7 @@ mod tests {
         let report = (
             "source".to_owned(),
             0,
-            Notice::CancelFailed("no answer".into()),
+            Notice::Shutdown(worker::Shutdown::NotSent("no answer".into())),
         );
         assert!(sender.send(report).is_ok());
         assert!(panel.take_notices().is_empty());
