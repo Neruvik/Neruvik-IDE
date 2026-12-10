@@ -6,6 +6,13 @@ use super::driver::{Canceller, Connection, Next, Page, Pager, Row};
 use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
+
+/// How often a shutdown repeats its cancel while the statement runs on, and how often at
+/// most: a request that reaches a session before the statement starts finds nothing to
+/// stop.
+const SHUTDOWN_RETRY: Duration = Duration::from_millis(100);
+const SHUTDOWN_ATTEMPTS: u32 = 300;
 
 /// Rows read at a time while an export streams to its file.
 const EXPORT_PAGE: usize = 5000;
@@ -68,7 +75,11 @@ struct Operations {
     closed: bool,
     /// Interrupts the statement of the current connection.
     canceller: Option<Canceller>,
+    /// Told why a shutdown could not interrupt the statement, after the worker is gone.
+    on_failure: Option<Failure>,
 }
+
+type Failure = Arc<dyn Fn(String) + Send + Sync>;
 
 #[derive(Default)]
 struct Shared {
@@ -178,27 +189,54 @@ pub struct Worker {
     running: Running,
 }
 
+impl Worker {
+    /// Sets who hears why a shutdown could not interrupt a running statement. The
+    /// handler outlives the worker, which is gone by then.
+    pub fn on_shutdown_failure(&self, handler: impl Fn(String) + Send + Sync + 'static) {
+        operations(&self.running).on_failure = Some(Arc::new(handler));
+    }
+}
+
 impl Drop for Worker {
     /// Shuts the worker down: it starts no query, even one that waits for its
     /// connection, and the statement it runs is interrupted on a thread of its own, as
-    /// the worker sees its channel close only between pages.
+    /// the worker sees its channel close only between pages. The request is repeated
+    /// until the statement ends, as one that arrives before the statement starts, in
+    /// the moment after the worker marked it running, would be lost.
     fn drop(&mut self) {
-        let cancel = {
+        let (cancel, id, report) = {
             let mut ops = operations(&self.running);
             ops.closed = true;
-            let cancel = ops.canceller.clone().filter(|_| ops.running.is_some());
+            let cancel = ops.canceller.clone().zip(ops.running);
             if cancel.is_some() {
                 ops.dispatched = true;
                 ops.sending += 1;
             }
-            cancel
+            let report = ops.on_failure.clone();
+            match cancel {
+                Some((cancel, id)) => (Some(cancel), id, report),
+                None => (None, 0, report),
+            }
         };
-        if let Some(cancel) = cancel {
-            let running = Arc::clone(&self.running);
-            std::thread::spawn(move || {
-                let _ = send_cancel(&running, &cancel);
-            });
-        }
+        let Some(cancel) = cancel else {
+            return;
+        };
+        let running = Arc::clone(&self.running);
+        std::thread::spawn(move || {
+            let mut result = Ok(());
+            for _ in 0..SHUTDOWN_ATTEMPTS {
+                result = cancel();
+                std::thread::sleep(SHUTDOWN_RETRY);
+                if operations(&running).running != Some(id) {
+                    break;
+                }
+            }
+            operations(&running).sending -= 1;
+            running.sent.notify_all();
+            if let (Err(error), Some(report)) = (result, report) {
+                report(error);
+            }
+        });
     }
 }
 
@@ -399,7 +437,7 @@ impl Session<'_> {
 mod tests {
     use super::super::sqlite::Sqlite;
     use super::*;
-    use std::time::Duration;
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
     fn page(worker: &Worker) -> (u64, usize, bool) {
         match worker.events.recv_timeout(Duration::from_secs(10)) {
@@ -724,6 +762,103 @@ mod tests {
         std::thread::sleep(Duration::from_millis(200));
         drop(worker);
         assert!(ended(&token), "the running query was interrupted");
+    }
+
+    /// A connection whose statement runs until a cancel works, which is the third one.
+    struct Stubborn {
+        stopped: Arc<AtomicBool>,
+        cancels: Arc<AtomicUsize>,
+        works_on: usize,
+        fails: bool,
+    }
+
+    impl Connection for Stubborn {
+        fn version(&mut self) -> Option<String> {
+            None
+        }
+
+        fn canceller(&self) -> Canceller {
+            let (stopped, cancels) = (Arc::clone(&self.stopped), Arc::clone(&self.cancels));
+            let (works_on, fails) = (self.works_on, self.fails);
+            Arc::new(move || {
+                if cancels.fetch_add(1, Ordering::SeqCst) + 1 >= works_on {
+                    stopped.store(true, Ordering::SeqCst);
+                }
+                if fails {
+                    Err("boom".to_owned())
+                } else {
+                    Ok(())
+                }
+            })
+        }
+
+        fn stream(&mut self, _sql: &str, _pager: &mut Pager<'_>) -> Result<(), String> {
+            while !self.stopped.load(Ordering::SeqCst) {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            Ok(())
+        }
+
+        fn alive(&mut self) -> bool {
+            true
+        }
+    }
+
+    /// Starts a worker over a `Stubborn` connection that runs a statement.
+    fn stubborn(works_on: usize, fails: bool) -> (Worker, Arc<AtomicUsize>, Arc<()>) {
+        let cancels = Arc::new(AtomicUsize::new(0));
+        let token = Arc::new(());
+        let (counter, held) = (Arc::clone(&cancels), Arc::clone(&token));
+        let worker = spawn(
+            Box::new(move || {
+                let _held = &held;
+                Ok(Box::new(Stubborn {
+                    stopped: Arc::default(),
+                    cancels: Arc::clone(&counter),
+                    works_on,
+                    fails,
+                }) as Box<dyn Connection>)
+            }),
+            || {},
+        );
+        let query = Command::Query {
+            id: 1,
+            sql: "wait".into(),
+            want: 1,
+        };
+        assert!(worker.commands.send(query).is_ok());
+        assert!(matches!(
+            worker.events.recv_timeout(Duration::from_secs(10)),
+            Ok(Event::Connected { .. })
+        ));
+        std::thread::sleep(Duration::from_millis(100));
+        (worker, cancels, token)
+    }
+
+    /// PR #45 review: a cancel that reaches the server before the statement starts is
+    /// lost, so a shutdown repeats it until the statement ends.
+    #[test]
+    fn a_shutdown_repeats_its_cancel_until_the_statement_ends() {
+        let (worker, cancels, token) = stubborn(3, false);
+        drop(worker);
+        assert!(ended(&token), "the statement ended after repeated cancels");
+        assert!(cancels.load(Ordering::SeqCst) >= 3);
+    }
+
+    /// PR #45 review: a cancel a shutdown could not send reaches the user.
+    #[test]
+    fn a_failed_shutdown_cancel_is_reported() {
+        let (worker, _cancels, _token) = stubborn(1, true);
+        let (sender, receiver) = mpsc::channel();
+        let sender = Mutex::new(sender);
+        worker.on_shutdown_failure(move |error| {
+            let _ = sender.lock().expect("lock").send(error);
+        });
+        drop(worker);
+        assert_eq!(
+            receiver.recv_timeout(Duration::from_secs(10)),
+            Ok("boom".to_owned())
+        );
     }
 
     #[test]

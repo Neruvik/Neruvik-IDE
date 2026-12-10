@@ -41,16 +41,33 @@ impl Sqlite {
         connection
             .busy_timeout(Duration::from_secs(5))
             .map_err(|error| error.to_string())?;
-        let cancelled = Arc::new(AtomicBool::new(false));
-        let flag = Arc::clone(&cancelled);
-        connection
-            .progress_handler(PROGRESS_STEPS, Some(move || flag.load(Ordering::Relaxed)))
-            .map_err(|error| error.to_string())?;
-        Ok(Self {
+        let mut sqlite = Self {
             connection,
-            cancelled,
-        })
+            cancelled: Arc::new(AtomicBool::new(false)),
+        };
+        sqlite.watch(PROGRESS_STEPS)?;
+        Ok(sqlite)
     }
+
+    /// Looks for a cancel request every `steps` virtual machine steps.
+    fn watch(&mut self, steps: i32) -> Result<(), String> {
+        let flag = Arc::clone(&self.cancelled);
+        self.connection
+            .progress_handler(steps, Some(move || flag.load(Ordering::Relaxed)))
+            .map_err(|error| error.to_string())
+    }
+}
+
+/// Whether a script may change the database, judged by its words: a false alarm only
+/// costs speed.
+fn may_write(sql: &str) -> bool {
+    let sql = sql.to_ascii_lowercase();
+    [
+        "insert", "update", "delete", "replace", "create", "drop", "alter", "vacuum", "attach",
+        "pragma", "reindex", "analyze",
+    ]
+    .iter()
+    .any(|word| sql.contains(word))
 }
 
 fn message(error: &rusqlite::Error) -> String {
@@ -98,6 +115,33 @@ impl Connection for Sqlite {
     }
 
     fn stream(&mut self, sql: &str, pager: &mut Pager<'_>) -> Result<(), String> {
+        // A short write finishes between two looks at the cancel request, which come
+        // every `PROGRESS_STEPS` steps: look at every step while a script may write.
+        // That slows reads down, so they keep the coarse interval.
+        let careful = may_write(sql);
+        if careful {
+            self.watch(1)?;
+        }
+        let result = self.run(sql, pager);
+        if careful {
+            self.watch(PROGRESS_STEPS)?;
+        }
+        result
+    }
+
+    fn alive(&mut self) -> bool {
+        true
+    }
+
+    /// `sqlite3_interrupt` acts in this process and only on statements that run when it
+    /// is called; the next statement starts with the interruption cleared.
+    fn reusable_after_cancel(&self) -> bool {
+        true
+    }
+}
+
+impl Sqlite {
+    fn run(&mut self, sql: &str, pager: &mut Pager<'_>) -> Result<(), String> {
         let mut batch = Batch::new(&self.connection, sql);
         // `sqlite3_interrupt` misses a statement that has not started, and the progress
         // hook looks only every `PROGRESS_STEPS` steps, so a short write could commit
@@ -129,16 +173,6 @@ impl Connection for Sqlite {
         }
         pager.finish();
         Ok(())
-    }
-
-    fn alive(&mut self) -> bool {
-        true
-    }
-
-    /// `sqlite3_interrupt` acts in this process and only on statements that run when it
-    /// is called; the next statement starts with the interruption cleared.
-    fn reusable_after_cancel(&self) -> bool {
-        true
     }
 }
 
@@ -266,6 +300,31 @@ mod tests {
         assert_eq!(sqlite.canceller()(), Ok(()));
         let error = collect(&mut sqlite, "INSERT INTO t VALUES (1)").expect_err("interrupted");
         assert_eq!(error, t!("database.error.interrupted"));
+        sqlite.begin();
+        let (_, rows) = collect(&mut sqlite, "SELECT count(*) FROM t").expect("count");
+        assert_eq!(
+            rows,
+            [vec![Some("0".to_owned())]],
+            "the row was not written"
+        );
+    }
+
+    /// PR #45 review: a cancel that lands after the check before the first step, which
+    /// the test simulates by setting the flag and stepping the statement directly, stops
+    /// a short write, as the progress hook looks at every step while a script may write.
+    #[test]
+    fn a_short_write_sees_a_cancel_that_came_after_the_check() {
+        let temp = tempfile::tempdir().expect("temporary directory");
+        let mut sqlite = Sqlite::open(temp.path(), "app.db").expect("open");
+        collect(&mut sqlite, "CREATE TABLE t(x)").expect("create");
+        assert!(may_write("insert into t values (1)") && !may_write("SELECT 1"));
+        sqlite.watch(1).expect("watch");
+        sqlite.cancelled.store(true, Ordering::Relaxed);
+        let error = sqlite
+            .connection
+            .execute("INSERT INTO t VALUES (1)", [])
+            .expect_err("interrupted");
+        assert_eq!(message(&error), t!("database.error.interrupted"));
         sqlite.begin();
         let (_, rows) = collect(&mut sqlite, "SELECT count(*) FROM t").expect("count");
         assert_eq!(

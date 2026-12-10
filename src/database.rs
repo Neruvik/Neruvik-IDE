@@ -378,10 +378,17 @@ impl Panel {
                 };
                 open(&root, &settings, secret.as_deref())
             });
-            let ctx = ctx.clone();
+            let wake = ctx.clone();
+            let worker = worker::spawn(connect, move || wake.request_repaint());
+            // The worker is gone when a shutdown fails to interrupt its statement: the
+            // panel hears of it through its notices, as no request is left to show it.
+            let (notices, ctx, key) = (self.notices.sender.clone(), ctx.clone(), key.to_owned());
+            worker.on_shutdown_failure(move |error| {
+                notify(&notices, &ctx, key.clone(), 0, Notice::CancelFailed(error));
+            });
             Link {
                 source: source.clone(),
-                worker: worker::spawn(connect, move || ctx.request_repaint()),
+                worker,
                 cancel: None,
             }
         })

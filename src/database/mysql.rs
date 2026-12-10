@@ -5,8 +5,9 @@ use super::{Source, Tls};
 use mysql::prelude::Queryable;
 use mysql::{Conn, DriverError, Error, LocalInfileHandler, Opts, OptsBuilder, SslOpts, Value};
 use std::path::Path;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU8, Ordering};
 use std::sync::{mpsc, Arc};
+use std::time::Duration;
 
 pub struct Mysql {
     connection: Conn,
@@ -48,16 +49,47 @@ fn text(value: Value) -> Option<String> {
 /// An abandoned attempt ends on its own thread when the server answers or hangs up.
 /// Queries keep having no time limit.
 fn open(opts: Opts) -> Result<Result<Conn, Error>, String> {
-    let (sender, receiver) = mpsc::channel();
-    std::thread::spawn(move || {
-        let _ = sender.send(Conn::new(opts));
-    });
-    receiver.recv_timeout(driver::SETUP_TIMEOUT).map_err(|_| {
+    open_within(opts, driver::SETUP_TIMEOUT)
+}
+
+/// Attempts that gave up waiting and still wait on their own threads. A silent server
+/// would otherwise cost a thread and a socket for every retry.
+static STALLED: AtomicIsize = AtomicIsize::new(0);
+const MAX_STALLED: isize = 4;
+
+const RUNNING: u8 = 0;
+const ABANDONED: u8 = 1;
+const FINISHED: u8 = 2;
+
+fn open_within(opts: Opts, limit: Duration) -> Result<Result<Conn, Error>, String> {
+    let timeout = || {
         t!(
             "database.error.setup_timeout",
-            seconds = driver::SETUP_TIMEOUT.as_secs()
+            seconds = limit.as_secs().max(1)
         )
         .into_owned()
+    };
+    if STALLED.load(Ordering::Relaxed) >= MAX_STALLED {
+        return Err(timeout());
+    }
+    let (sender, receiver) = mpsc::channel();
+    let state = Arc::new(AtomicU8::new(RUNNING));
+    let attempt = Arc::clone(&state);
+    std::thread::spawn(move || {
+        let _ = sender.send(Conn::new(opts));
+        // An abandoned attempt that ends, by an answer or by a hang-up, no longer counts.
+        if attempt.swap(FINISHED, Ordering::AcqRel) == ABANDONED {
+            STALLED.fetch_sub(1, Ordering::Relaxed);
+        }
+    });
+    receiver.recv_timeout(limit).map_err(|_| {
+        if state
+            .compare_exchange(RUNNING, ABANDONED, Ordering::AcqRel, Ordering::Acquire)
+            .is_ok()
+        {
+            STALLED.fetch_add(1, Ordering::Relaxed);
+        }
+        timeout()
     })
 }
 
@@ -181,7 +213,14 @@ impl Connection for Mysql {
         let opts = self.opts.clone();
         let id = self.connection.connection_id();
         Arc::new(move || {
-            let mut connection = open(opts.clone())?.map_err(|e| message(&e))?;
+            // This connection lives for one statement: the driver itself gives up on a
+            // server that goes quiet, so no attempt is left waiting.
+            let opts = Opts::from(
+                OptsBuilder::from_opts(opts.clone())
+                    .read_timeout(Some(driver::SETUP_TIMEOUT))
+                    .write_timeout(Some(driver::SETUP_TIMEOUT)),
+            );
+            let mut connection = open(opts)?.map_err(|e| message(&e))?;
             connection
                 .query_drop(format!("KILL QUERY {id}"))
                 .map_err(|e| message(&e))
@@ -223,7 +262,18 @@ impl Mysql {
                 .collect();
             let shown = pager.begin(columns);
             for row in set.by_ref() {
-                let row = row.map_err(|e| message(&e))?;
+                let row = match row {
+                    Ok(row) => row,
+                    Err(error) => {
+                        if self.refused.load(Ordering::Relaxed) {
+                            // The server waits for a file that is never sent: reading on,
+                            // which dropping the set and the result would do, blocks.
+                            std::mem::forget(set);
+                            std::mem::forget(result);
+                        }
+                        return Err(message(&error));
+                    }
+                };
                 if !shown {
                     continue;
                 }
@@ -302,6 +352,34 @@ mod tests {
         );
     }
 
+    /// PR #45 review: a server that accepts TCP and never greets is given up on, and
+    /// the attempt stops counting once the server hangs up.
+    #[test]
+    fn a_silent_server_is_given_up_on() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("listener");
+        let port = listener.local_addr().expect("address").port();
+        let opts = Opts::from(
+            OptsBuilder::new()
+                .ip_or_hostname(Some("127.0.0.1"))
+                .tcp_port(port),
+        );
+        let before = STALLED.load(Ordering::Relaxed);
+        let started = std::time::Instant::now();
+        let outcome = open_within(opts, Duration::from_millis(300));
+        assert!(outcome.is_err(), "no greeting, no connection");
+        assert!(started.elapsed() < Duration::from_secs(10));
+        assert_eq!(STALLED.load(Ordering::Relaxed), before + 1);
+        let (silent, _) = listener.accept().expect("the attempt connected");
+        drop(silent);
+        for _ in 0..100 {
+            if STALLED.load(Ordering::Relaxed) == before {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        panic!("the abandoned attempt still counts");
+    }
+
     #[test]
     fn connection_errors_are_reported() {
         let source = Source {
@@ -346,6 +424,23 @@ mod tests {
             )
             .expect("script");
         assert_eq!(rows, [vec![Some("1".to_owned()), None]]);
+        // PR #45 review: a refused `LOAD DATA LOCAL INFILE`, alone or after another
+        // statement, is reported without waiting for the file, and retires the session.
+        // Needs a server with `local_infile` enabled; the refusal itself needs no file.
+        for script in [
+            "CREATE TEMPORARY TABLE l(x int); LOAD DATA LOCAL INFILE '/nonexistent' INTO TABLE l",
+            "SELECT 1; CREATE TEMPORARY TABLE l(x int); LOAD DATA LOCAL INFILE '/nonexistent' INTO TABLE l",
+        ] {
+            let mut again = Mysql::connect(&source, Some(password)).expect("connect");
+            let mut skip = |_: Page<'_>| Next::More(10);
+            let started = std::time::Instant::now();
+            let error = again
+                .stream(script, &mut Pager::new(10, &mut skip))
+                .expect_err("refused");
+            assert!(started.elapsed() < std::time::Duration::from_secs(10));
+            assert_eq!(error, t!("database.error.local_infile"), "{script}");
+            assert!(again.retired(), "{script}");
+        }
         // Ten million rows: stopping after the first page must not read them all.
         let digits = "(SELECT 0 d UNION ALL SELECT 1 UNION ALL SELECT 2 UNION ALL SELECT 3 UNION ALL SELECT 4 UNION ALL SELECT 5 UNION ALL SELECT 6 UNION ALL SELECT 7 UNION ALL SELECT 8 UNION ALL SELECT 9)";
         let tables: Vec<String> = (0..7).map(|i| format!("{digits} t{i}")).collect();
