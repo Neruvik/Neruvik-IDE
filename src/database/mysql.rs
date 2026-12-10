@@ -93,6 +93,9 @@ fn open_within(opts: Opts, limit: Duration) -> Result<Result<Conn, Error>, Strin
     })
 }
 
+/// How many levels of `!include` the check follows, as many as the client's parser.
+const INCLUDE_DEPTH: u8 = 10;
+
 /// Whether an option file, or one it includes with `!include` or `!includedir`, sets
 /// how the server is verified.
 fn file_sets_ssl(file: &Path, depth: u8) -> bool {
@@ -105,14 +108,24 @@ fn file_sets_ssl(file: &Path, depth: u8) -> bool {
     };
     text.lines().any(|line| {
         let line = line.trim();
-        let lower = line.to_ascii_lowercase();
+        // Included files nested deeper than this follows are assumed to set SSL: the
+        // old client may read them, and it is better to ask than to guess.
         if let Some(path) = line.strip_prefix("!includedir") {
-            return depth > 0 && directory_sets_ssl(Path::new(path.trim()), depth - 1);
+            return depth == 0 || directory_sets_ssl(Path::new(path.trim()), depth - 1);
         }
         if let Some(path) = line.strip_prefix("!include") {
-            return depth > 0 && file_sets_ssl(Path::new(path.trim()), depth - 1);
+            return depth == 0 || file_sets_ssl(Path::new(path.trim()), depth - 1);
         }
-        !lower.starts_with(['#', ';']) && lower.starts_with("ssl")
+        let lower = line.to_ascii_lowercase();
+        if lower.starts_with(['#', ';']) {
+            return false;
+        }
+        // `loose-ssl-mode` is the same option, which the client does not fail on.
+        let name = lower
+            .strip_prefix("loose-")
+            .or_else(|| lower.strip_prefix("loose_"))
+            .unwrap_or(&lower);
+        name.starts_with("ssl")
     })
 }
 
@@ -136,7 +149,7 @@ fn option_file_with_ssl(home: Option<&Path>) -> Option<String> {
     }
     files
         .into_iter()
-        .find(|file| file_sets_ssl(file, 5))
+        .find(|file| file_sets_ssl(file, INCLUDE_DEPTH))
         .map(|file| file.display().to_string())
 }
 
@@ -349,6 +362,43 @@ mod tests {
         assert!(
             found.ends_with(".my.cnf") || found.starts_with("/etc"),
             "{found}"
+        );
+        std::fs::write(&file, "[client]\nloose-ssl-mode=VERIFY_IDENTITY\n").expect("file");
+        assert!(
+            file_sets_ssl(&file, INCLUDE_DEPTH),
+            "a loose- option counts"
+        );
+        std::fs::write(&file, "[client]\nuser=a\n").expect("file");
+        assert!(!file_sets_ssl(&file, INCLUDE_DEPTH));
+        // An included file counts, as the old client read it.
+        let extra = home.join("extra.cnf");
+        std::fs::write(&extra, "[client]\nssl-ca=/ca.pem\n").expect("file");
+        std::fs::write(&file, format!("[client]\n!include {}\n", extra.display())).expect("file");
+        assert!(file_sets_ssl(&file, INCLUDE_DEPTH));
+        let directory = home.join("conf.d");
+        std::fs::create_dir(&directory).expect("directory");
+        std::fs::write(directory.join("tls.cnf"), "ssl-mode=REQUIRED\n").expect("file");
+        std::fs::write(&file, format!("!includedir {}\n", directory.display())).expect("file");
+        assert!(file_sets_ssl(&file, INCLUDE_DEPTH));
+        // A chain of includes is followed to its end, and past the limit SSL is assumed.
+        let chain = |links: usize, last: &str| {
+            let files: Vec<_> = (0..=links)
+                .map(|i| home.join(format!("link{i}.cnf")))
+                .collect();
+            for (i, link) in files.iter().enumerate() {
+                let text = match files.get(i + 1) {
+                    Some(next) => format!("!include {}\n", next.display()),
+                    None => last.to_owned(),
+                };
+                std::fs::write(link, text).expect("file");
+            }
+            files[0].clone()
+        };
+        assert!(file_sets_ssl(&chain(8, "ssl-ca=/ca.pem\n"), INCLUDE_DEPTH));
+        assert!(!file_sets_ssl(&chain(8, "user=a\n"), INCLUDE_DEPTH));
+        assert!(
+            file_sets_ssl(&chain(20, "user=a\n"), INCLUDE_DEPTH),
+            "too deep to follow"
         );
     }
 

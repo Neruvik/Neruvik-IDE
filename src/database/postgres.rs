@@ -96,31 +96,36 @@ fn tls_connector(tls: Tls) -> Result<MakeRustlsConnect, String> {
 
 /// The root certificate file `psql` would trust the server by, if one is set: libpq then
 /// verifies the server with it, which this client does not do for a source saved before
-/// the Encryption setting existed.
-fn root_certificate(variable: Option<OsString>, defaults: &[PathBuf]) -> Option<String> {
+/// the Encryption setting existed. libpq looks in `$HOME/.postgresql` (the effective
+/// user's home when `HOME` is empty, which cannot be told here) or `%APPDATA%`; when
+/// neither directory is known, a certificate cannot be ruled out and is assumed.
+fn root_certificate(
+    variable: Option<OsString>,
+    home: Option<PathBuf>,
+    appdata: Option<PathBuf>,
+) -> Option<String> {
     if let Some(file) = variable.filter(|file| !file.is_empty()) {
         return Some(file.to_string_lossy().into_owned());
     }
+    if home.is_none() && appdata.is_none() {
+        return Some("$HOME/.postgresql/root.crt (HOME is not set)".to_owned());
+    }
+    let defaults = [
+        home.map(|home| home.join(".postgresql").join("root.crt")),
+        appdata.map(|data| data.join("postgresql").join("root.crt")),
+    ];
     defaults
-        .iter()
+        .into_iter()
+        .flatten()
         .find(|default| default.is_file())
         .map(|default| default.to_string_lossy().into_owned())
 }
 
-/// Where libpq looks for `root.crt` when `PGSSLROOTCERT` is unset: the home directory
-/// (from `HOME`, else the account's) on Unix, `%APPDATA%\postgresql` on Windows.
-fn default_root_certificates() -> Vec<PathBuf> {
-    let mut files = Vec::new();
-    let home = std::env::var_os("HOME")
-        .filter(|home| !home.is_empty())
+/// A directory from an environment variable, unless it is unset or empty.
+fn directory(name: &str) -> Option<PathBuf> {
+    std::env::var_os(name)
+        .filter(|value| !value.is_empty())
         .map(PathBuf::from)
-        .or_else(|| directories::UserDirs::new().map(|dirs| dirs.home_dir().to_path_buf()));
-    files.extend(home.map(|home| home.join(".postgresql").join("root.crt")));
-    files.extend(
-        std::env::var_os("APPDATA")
-            .map(|data| PathBuf::from(data).join("postgresql").join("root.crt")),
-    );
-    files
 }
 
 /// A source saved before the Encryption setting existed is not connected while a root
@@ -184,7 +189,8 @@ impl Postgres {
             source,
             root_certificate(
                 std::env::var_os("PGSSLROOTCERT"),
-                &default_root_certificates(),
+                directory("HOME"),
+                directory("APPDATA"),
             ),
         )?;
         let tls = tls_connector(source.encryption())?;
@@ -243,6 +249,34 @@ fn cleanup_outcome(
     }
 }
 
+/// What ends an abandoned result: the error the server sent, with its state.
+trait Ended {
+    fn code(&self) -> Option<&SqlState>;
+    fn text(&self) -> String;
+}
+
+impl Ended for tokio_postgres::Error {
+    fn code(&self) -> Option<&SqlState> {
+        tokio_postgres::Error::code(self)
+    }
+
+    fn text(&self) -> String {
+        message(self)
+    }
+}
+
+/// Reads an abandoned result until the server ends it.
+async fn drain<T, E: Ended>(
+    mut stream: std::pin::Pin<&mut impl futures_util::Stream<Item = Result<T, E>>>,
+) -> Result<(), String> {
+    while let Some(received) = stream.next().await {
+        if let Err(error) = received {
+            return cleanup_outcome(error.code(), || error.text());
+        }
+    }
+    Ok(())
+}
+
 impl Postgres {
     /// Stops a result the pager no longer wants and retires the session. The server
     /// may end the statement for another reason, such as a statement timeout, before it
@@ -258,12 +292,7 @@ impl Postgres {
             return Err(t!("database.error.cancel_failed", error = error).into_owned());
         }
         self.broken = true;
-        while let Some(received) = self.runtime.block_on(stream.next()) {
-            if let Err(error) = received {
-                return cleanup_outcome(error.code(), || message(&error));
-            }
-        }
-        Ok(())
+        self.runtime.block_on(drain(stream))
     }
 }
 
@@ -415,6 +444,39 @@ mod tests {
 
     /// PR #45 review: a root certificate `psql` would verify with is not ignored for a
     /// source saved before the Encryption setting existed.
+    struct Fake(Option<SqlState>);
+
+    impl Ended for Fake {
+        fn code(&self) -> Option<&SqlState> {
+            self.0.as_ref()
+        }
+
+        fn text(&self) -> String {
+            "ERROR: injected".to_owned()
+        }
+    }
+
+    /// PR #45 review: the end of an abandoned result, with an injected error.
+    #[test]
+    fn an_abandoned_result_returns_an_error_other_than_the_cancel() {
+        let run = |items: Vec<Result<(), Fake>>| {
+            let stream = futures_util::stream::iter(items);
+            tokio::runtime::Builder::new_current_thread()
+                .build()
+                .expect("runtime")
+                .block_on(drain(std::pin::pin!(stream)))
+        };
+        assert_eq!(run(vec![Ok(()), Ok(())]), Ok(()), "the result simply ended");
+        assert_eq!(
+            run(vec![Ok(()), Err(Fake(Some(SqlState::QUERY_CANCELED)))]),
+            Ok(())
+        );
+        assert_eq!(
+            run(vec![Ok(()), Err(Fake(Some(SqlState::DISK_FULL)))]),
+            Err("ERROR: injected".to_owned())
+        );
+    }
+
     /// PR #45 review: a cleanup error other than the cancel must not be hidden.
     #[test]
     fn a_cleanup_error_other_than_the_cancel_is_returned() {
@@ -433,20 +495,29 @@ mod tests {
     #[test]
     fn a_configured_root_certificate_is_found() {
         let temp = tempfile::tempdir().expect("temporary directory");
-        let default = temp.path().join("postgresql").join("root.crt");
-        let defaults = [temp.path().join("missing.crt"), default.clone()];
-        assert_eq!(root_certificate(None, &defaults), None);
+        let home = || Some(temp.path().join("home"));
+        let appdata = || Some(temp.path().join("appdata"));
+        assert_eq!(root_certificate(None, home(), appdata()), None);
         assert_eq!(
-            root_certificate(Some("/ca.pem".into()), &[]).as_deref(),
+            root_certificate(Some("/ca.pem".into()), None, None).as_deref(),
             Some("/ca.pem")
         );
-        assert_eq!(root_certificate(Some("".into()), &defaults), None);
-        std::fs::create_dir(default.parent().expect("parent")).expect("directory");
-        std::fs::write(&default, "").expect("file");
-        assert_eq!(
-            root_certificate(None, &defaults).as_deref(),
-            default.to_str()
-        );
+        assert_eq!(root_certificate(Some("".into()), home(), appdata()), None);
+        let unix = temp.path().join("home/.postgresql");
+        std::fs::create_dir_all(&unix).expect("directory");
+        std::fs::write(unix.join("root.crt"), "").expect("file");
+        assert!(root_certificate(None, home(), None).is_some());
+        let windows = temp.path().join("appdata/postgresql");
+        std::fs::create_dir_all(&windows).expect("directory");
+        std::fs::write(windows.join("root.crt"), "").expect("file");
+        assert!(root_certificate(None, None, appdata()).is_some());
+    }
+
+    /// PR #45 review: without a known home directory, whether libpq would find a root
+    /// certificate cannot be told, so it is assumed.
+    #[test]
+    fn an_unknown_home_directory_is_assumed_to_hold_a_root_certificate() {
+        assert!(root_certificate(None, None, None).is_some());
     }
 
     /// PR #45 review: the guard refuses a legacy source, and only a legacy one.
