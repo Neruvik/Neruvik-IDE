@@ -96,29 +96,33 @@ fn tls_connector(tls: Tls) -> Result<MakeRustlsConnect, String> {
 
 /// The root certificate file `psql` would trust the server by, if one is set: libpq then
 /// verifies the server with it, which this client does not do for a source saved before
-/// the Encryption setting existed. libpq looks in `$HOME/.postgresql` (the effective
-/// user's home when `HOME` is empty, which cannot be told here) or `%APPDATA%`; when
-/// neither directory is known, a certificate cannot be ruled out and is assumed.
-fn root_certificate(
-    variable: Option<OsString>,
-    home: Option<PathBuf>,
-    appdata: Option<PathBuf>,
-) -> Option<String> {
+/// the Encryption setting existed. `default` is where libpq looks without
+/// `PGSSLROOTCERT`; when that place cannot be told, a certificate is assumed.
+fn root_certificate(variable: Option<OsString>, default: Option<PathBuf>) -> Option<String> {
     if let Some(file) = variable.filter(|file| !file.is_empty()) {
         return Some(file.to_string_lossy().into_owned());
     }
-    if home.is_none() && appdata.is_none() {
-        return Some("$HOME/.postgresql/root.crt (HOME is not set)".to_owned());
+    match default {
+        Some(default) => default
+            .is_file()
+            .then(|| default.to_string_lossy().into_owned()),
+        None => Some("root.crt in the PostgreSQL user directory".to_owned()),
     }
-    let defaults = [
-        home.map(|home| home.join(".postgresql").join("root.crt")),
-        appdata.map(|data| data.join("postgresql").join("root.crt")),
-    ];
-    defaults
-        .into_iter()
-        .flatten()
-        .find(|default| default.is_file())
-        .map(|default| default.to_string_lossy().into_owned())
+}
+
+/// Where libpq looks for `root.crt`: `$HOME/.postgresql` on Unix, whose home directory
+/// is the effective user's when `HOME` is empty, and `postgresql` in the roaming
+/// application data folder on Windows. Neither is known without its variable or folder.
+fn default_root_certificate(
+    home: Option<PathBuf>,
+    roaming: Option<PathBuf>,
+    windows: bool,
+) -> Option<PathBuf> {
+    if windows {
+        roaming.map(|roaming| roaming.join("postgresql").join("root.crt"))
+    } else {
+        home.map(|home| home.join(".postgresql").join("root.crt"))
+    }
 }
 
 /// A directory from an environment variable, unless it is unset or empty.
@@ -189,8 +193,11 @@ impl Postgres {
             source,
             root_certificate(
                 std::env::var_os("PGSSLROOTCERT"),
-                directory("HOME"),
-                directory("APPDATA"),
+                default_root_certificate(
+                    directory("HOME"),
+                    directories::BaseDirs::new().map(|dirs| dirs.config_dir().to_path_buf()),
+                    cfg!(windows),
+                ),
             ),
         )?;
         let tls = tls_connector(source.encryption())?;
@@ -495,29 +502,44 @@ mod tests {
     #[test]
     fn a_configured_root_certificate_is_found() {
         let temp = tempfile::tempdir().expect("temporary directory");
-        let home = || Some(temp.path().join("home"));
-        let appdata = || Some(temp.path().join("appdata"));
-        assert_eq!(root_certificate(None, home(), appdata()), None);
+        let file = temp.path().join("root.crt");
+        assert_eq!(root_certificate(None, Some(file.clone())), None);
         assert_eq!(
-            root_certificate(Some("/ca.pem".into()), None, None).as_deref(),
+            root_certificate(Some("/ca.pem".into()), None).as_deref(),
             Some("/ca.pem")
         );
-        assert_eq!(root_certificate(Some("".into()), home(), appdata()), None);
-        let unix = temp.path().join("home/.postgresql");
-        std::fs::create_dir_all(&unix).expect("directory");
-        std::fs::write(unix.join("root.crt"), "").expect("file");
-        assert!(root_certificate(None, home(), None).is_some());
-        let windows = temp.path().join("appdata/postgresql");
-        std::fs::create_dir_all(&windows).expect("directory");
-        std::fs::write(windows.join("root.crt"), "").expect("file");
-        assert!(root_certificate(None, None, appdata()).is_some());
+        assert_eq!(root_certificate(Some("".into()), Some(file.clone())), None);
+        std::fs::write(&file, "").expect("file");
+        assert_eq!(
+            root_certificate(None, Some(file.clone())).as_deref(),
+            file.to_str()
+        );
     }
 
-    /// PR #45 review: without a known home directory, whether libpq would find a root
-    /// certificate cannot be told, so it is assumed.
+    /// PR #45 review: each platform looks in its own place, and `APPDATA`-like folders
+    /// do not stand in for an unknown home directory on Unix.
     #[test]
-    fn an_unknown_home_directory_is_assumed_to_hold_a_root_certificate() {
-        assert!(root_certificate(None, None, None).is_some());
+    fn the_default_root_certificate_follows_the_platform() {
+        let home = || Some(PathBuf::from("/home/a"));
+        let roaming = || Some(PathBuf::from("/roaming"));
+        assert_eq!(
+            default_root_certificate(home(), roaming(), false),
+            Some(PathBuf::from("/home/a/.postgresql/root.crt"))
+        );
+        assert_eq!(default_root_certificate(None, roaming(), false), None);
+        assert_eq!(
+            default_root_certificate(home(), roaming(), true),
+            Some(PathBuf::from("/roaming/postgresql/root.crt"))
+        );
+        assert_eq!(default_root_certificate(home(), None, true), None);
+    }
+
+    /// PR #45 review: without a known place for it, a root certificate is assumed.
+    #[test]
+    fn an_unknown_default_is_assumed_to_hold_a_root_certificate() {
+        assert!(root_certificate(None, None).is_some());
+        let unix_without_home = default_root_certificate(None, Some("/roaming".into()), false);
+        assert!(root_certificate(None, unix_without_home).is_some());
     }
 
     /// PR #45 review: the guard refuses a legacy source, and only a legacy one.

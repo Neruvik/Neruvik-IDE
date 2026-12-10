@@ -186,8 +186,13 @@ fn file_sets_ssl(file: &Path, depth: u8) -> bool {
     if file.ends_with(".mylogin.cnf") {
         return file.is_file();
     }
-    let Ok(text) = std::fs::read_to_string(file) else {
-        return false;
+    // A file that is missing is not read by the client either; one that cannot be
+    // read, or read as text, may still hold an option, which the client parses byte
+    // by byte: it is assumed to.
+    let text = match std::fs::read(file) {
+        Ok(bytes) => String::from_utf8_lossy(&bytes).into_owned(),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return false,
+        Err(_) => return true,
     };
     text.lines().any(|line| {
         let line = line.trim();
@@ -445,6 +450,16 @@ mod tests {
         );
         std::fs::write(&file, "[client]\nuser=a\n").expect("file");
         assert!(!file_sets_ssl(&file, INCLUDE_DEPTH));
+        // A byte that is not UTF-8 in a comment does not hide a later option.
+        std::fs::write(&file, b"[client]\n# caf\xe9\nssl-mode=VERIFY_IDENTITY\n").expect("file");
+        assert!(file_sets_ssl(&file, INCLUDE_DEPTH), "invalid UTF-8");
+        // A file that cannot be read is assumed to set SSL; a missing one is not.
+        std::fs::remove_file(&file).expect("remove");
+        assert!(!file_sets_ssl(&file, INCLUDE_DEPTH), "missing");
+        std::fs::create_dir(&file).expect("a directory in its place");
+        assert!(file_sets_ssl(&file, INCLUDE_DEPTH), "unreadable");
+        std::fs::remove_dir(&file).expect("remove");
+        std::fs::write(&file, "[client]\nuser=a\n").expect("file");
         // An included file counts, as the old client read it.
         let extra = home.join("extra.cnf");
         std::fs::write(&extra, "[client]\nssl-ca=/ca.pem\n").expect("file");
