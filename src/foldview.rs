@@ -301,13 +301,20 @@ impl FoldView {
     /// Whether to ask the server now: for a text not asked about yet, or again after a
     /// while when no answer came (the server may not have been ready).
     pub fn ask_due(&mut self) -> bool {
-        let due = self
-            .asked
-            .is_none_or(|(hash, at)| hash != self.hash || at.elapsed() > Duration::from_secs(3));
+        let due = self.ask_wait().is_zero();
         if due {
             self.asked = Some((self.hash, Instant::now()));
         }
         due
+    }
+
+    /// How long until the server may be asked again about the text `blocks` last saw;
+    /// zero when it may be now.
+    pub fn ask_wait(&self) -> Duration {
+        let pause = Duration::from_secs(3);
+        self.asked
+            .filter(|(hash, _)| *hash == self.hash)
+            .map_or(Duration::ZERO, |(_, at)| pause.saturating_sub(at.elapsed()))
     }
 
     /// Forgets what a server reported, so that the next server is asked.

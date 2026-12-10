@@ -329,6 +329,15 @@ impl App {
             ctx.request_repaint_after(rest.saturating_sub(idle));
             return;
         }
+        let wait = self.tabs[index].view.ask_wait();
+        if !wait.is_zero() {
+            // Asked a moment ago, for example before an error came back: wake up when
+            // it may be asked again, if a server is there to ask.
+            if self.folding_server_ready(index) {
+                ctx.request_repaint_after(wait);
+            }
+            return;
+        }
         if self.tabs[index].view.ask_due() {
             self.request(Operation::FoldingRange, ctx, true);
             // The request just sent may stay unanswered: wake up when it expires.
@@ -1005,10 +1014,10 @@ enum Scroll {
     Caret,
 }
 
-/// Space on each side of a fold's marker text.
 /// A server that has not answered a folding request in this time is not going to: ask again.
 const FOLDING_PATIENCE: Duration = Duration::from_secs(10);
 
+/// Space on each side of a fold's marker text.
 const BADGE_PADDING: f32 = 6.0;
 
 /// `… 3 lines`: what a fold hides.
@@ -3407,5 +3416,86 @@ mod caret_tests {
         assert!(!crate::reports_folding_with(false, &capabilities, 2));
         let none = serde_json::json!({"foldingRangeProvider": false});
         assert!(!crate::reports_folding_with(true, &none, 2));
+    }
+
+    /// One pass of `ask_for_folding` on the first tab, and the delay of the next frame
+    /// it asks for.
+    fn folding_pass(harness: &mut Harness) -> Duration {
+        let app = &mut harness.app;
+        let output = harness.ctx.run(egui::RawInput::default(), |ctx| {
+            app.ask_for_folding(ctx, 0);
+        });
+        output.viewport_output[&egui::ViewportId::ROOT].repaint_delay
+    }
+
+    /// A harness whose language server for `main.rs` is `cat`: ready, reporting folding
+    /// ranges, and never answering.
+    #[cfg(unix)]
+    fn with_silent_server() -> io::Result<Harness> {
+        let mut harness = Harness::new(BRACES, egui::os::OperatingSystem::Nix)?;
+        harness.app.completion.last_edit = Instant::now()
+            .checked_sub(Duration::from_secs(5))
+            .expect("a moment ago");
+        let root = harness
+            .app
+            .workspace
+            .as_ref()
+            .expect("project")
+            .root()
+            .to_path_buf();
+        let (_, default) = language::server(Path::new("main.rs")).expect("rust has a server");
+        let key = harness.app.server_key(Path::new("main.rs"), default[0]);
+        let mut client =
+            crate::language::Client::start(&root, &["cat".to_owned()], harness.ctx.clone())?;
+        client.ready = true;
+        client.sync_kind = 1;
+        client.capabilities = serde_json::json!({"foldingRangeProvider": true});
+        harness.app.clients.insert(key, client);
+        Ok(harness)
+    }
+
+    /// Review of #48: when the text was asked about a moment ago (an error came back),
+    /// the next question waits a while, and a frame is due when it may be asked; without
+    /// a server to ask, nothing wakes the app.
+    #[cfg(unix)]
+    #[test]
+    fn a_folding_retry_wakes_the_app_when_it_is_due() -> io::Result<()> {
+        let mut alone = Harness::new(BRACES, egui::os::OperatingSystem::Nix)?;
+        alone.app.completion.last_edit = Instant::now()
+            .checked_sub(Duration::from_secs(5))
+            .expect("a moment ago");
+        let tab = &mut alone.app.tabs[0];
+        tab.view.blocks(&tab.text);
+        assert!(tab.view.ask_due());
+        assert_eq!(
+            folding_pass(&mut alone),
+            Duration::MAX,
+            "no server, no wakeups"
+        );
+        let mut harness = with_silent_server()?;
+        let tab = &mut harness.app.tabs[0];
+        tab.view.blocks(&tab.text);
+        assert!(tab.view.ask_due(), "asked now");
+        assert!(tab.view.report_pending());
+        let delay = folding_pass(&mut harness);
+        assert!(delay <= Duration::from_secs(3), "{delay:?}");
+        assert!(delay > Duration::from_secs(2), "{delay:?}");
+        Ok(())
+    }
+
+    /// Review of #48: a folding request sent in this pass also gets a frame for when it
+    /// expires.
+    #[cfg(unix)]
+    #[test]
+    fn a_sent_folding_request_wakes_the_app_when_it_expires() -> io::Result<()> {
+        let mut harness = with_silent_server()?;
+        let tab = &mut harness.app.tabs[0];
+        tab.view.blocks(&tab.text);
+        assert!(!folding_pending(&harness));
+        let delay = folding_pass(&mut harness);
+        assert!(folding_pending(&harness), "the request went out");
+        assert!(delay <= Duration::from_secs(10), "{delay:?}");
+        assert!(delay > Duration::from_secs(8), "{delay:?}");
+        Ok(())
     }
 }

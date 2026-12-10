@@ -1492,6 +1492,15 @@ impl App {
         }
     }
 
+    /// Whether the server of the tab is running, ready and reports folding ranges.
+    fn folding_server_ready(&self, index: usize) -> bool {
+        let tab = &self.tabs[index];
+        let server = (!tab.external()).then(|| language::server(&tab.relative));
+        server.flatten().is_some_and(|(_, default)| {
+            self.reports_folding(&self.server_key(&tab.relative, default[0]))
+        })
+    }
+
     /// Whether the running server `key` is ready and can report folding ranges.
     fn reports_folding(&self, key: &str) -> bool {
         self.clients.get(key).is_some_and(|client| {
