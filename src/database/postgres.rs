@@ -205,6 +205,18 @@ impl Postgres {
     }
 }
 
+/// How the end of an abandoned result is reported: only the cancel itself is expected,
+/// and any other error reaches the user.
+fn cleanup_outcome(
+    code: Option<&SqlState>,
+    message: impl FnOnce() -> String,
+) -> Result<(), String> {
+    match code {
+        Some(&SqlState::QUERY_CANCELED) => Ok(()),
+        _ => Err(message()),
+    }
+}
+
 impl Postgres {
     /// Stops a result the pager no longer wants and retires the session. The server
     /// may end the statement for another reason, such as a statement timeout, before it
@@ -222,11 +234,7 @@ impl Postgres {
         self.broken = true;
         while let Some(received) = self.runtime.block_on(stream.next()) {
             if let Err(error) = received {
-                // Only the cancel itself is expected here; anything else is the user's.
-                return match error.code() {
-                    Some(&SqlState::QUERY_CANCELED) => Ok(()),
-                    _ => Err(message(&error)),
-                };
+                return cleanup_outcome(error.code(), || message(&error));
             }
         }
         Ok(())
@@ -381,6 +389,21 @@ mod tests {
 
     /// PR #45 review: a root certificate `psql` would verify with is not ignored for a
     /// source saved before the Encryption setting existed.
+    /// PR #45 review: a cleanup error other than the cancel must not be hidden.
+    #[test]
+    fn a_cleanup_error_other_than_the_cancel_is_returned() {
+        let failed = || "ERROR: disk full".to_owned();
+        assert_eq!(
+            cleanup_outcome(Some(&SqlState::QUERY_CANCELED), failed),
+            Ok(())
+        );
+        assert_eq!(
+            cleanup_outcome(Some(&SqlState::DISK_FULL), failed),
+            Err("ERROR: disk full".to_owned())
+        );
+        assert!(cleanup_outcome(None, failed).is_err());
+    }
+
     #[test]
     fn a_configured_root_certificate_is_found() {
         let temp = tempfile::tempdir().expect("temporary directory");
