@@ -37,12 +37,12 @@ pub fn password(service: &str, legacy: &str, account: &str) -> Result<String, St
     Ok(password)
 }
 
-#[cfg(test)]
+// The store itself needs the system's; only the refusal elsewhere is tested.
+#[cfg(all(test, not(any(target_os = "macos", target_os = "windows"))))]
 mod tests {
     use super::*;
 
     #[test]
-    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     fn other_systems_report_that_there_is_no_store() {
         let unsupported = t!("credentials.error.unsupported").into_owned();
         assert_eq!(
