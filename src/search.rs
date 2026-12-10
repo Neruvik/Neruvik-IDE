@@ -34,8 +34,8 @@ pub enum Event {
     Done {
         truncated: bool,
         elapsed: Duration,
-        /// Files the search had to leave out, in the order it reached them.
-        skipped: Vec<(PathBuf, Skip)>,
+        /// Files the search had to leave out.
+        skipped: Skipped,
     },
 }
 
@@ -54,6 +54,35 @@ impl std::fmt::Display for Skip {
             Self::NotUtf8 => t!("search.skip.not_utf8"),
             Self::Unreadable => t!("search.skip.unreadable"),
         })
+    }
+}
+
+/// Files left out of a search or a replacement: an exact count plus the first
+/// few paths, so a project full of unreadable files does not pile up memory.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Skipped {
+    total: usize,
+    sample: Vec<(PathBuf, Skip)>,
+}
+
+impl Skipped {
+    /// Most paths kept; the tooltip shows these and the status line names fewer.
+    const SAMPLE: usize = 20;
+
+    fn push(&mut self, path: PathBuf, why: Skip) {
+        self.total += 1;
+        if self.sample.len() < Self::SAMPLE {
+            self.sample.push((path, why));
+        }
+    }
+
+    fn is_empty(&self) -> bool {
+        self.total == 0
+    }
+
+    fn clear(&mut self) {
+        self.total = 0;
+        self.sample.clear();
     }
 }
 
@@ -247,7 +276,7 @@ pub fn start(
     std::thread::spawn(move || {
         let started = Instant::now();
         let mut total = 0;
-        let mut skipped = Vec::new();
+        let mut skipped = Skipped::default();
         let mut repainted = started;
         for path in files {
             if stop.load(Ordering::Relaxed) {
@@ -266,7 +295,7 @@ pub fn start(
                     }
                     Contents::Binary => continue,
                     Contents::Skipped(why) => {
-                        skipped.push((path, why));
+                        skipped.push(path, why);
                         continue;
                     }
                 },
@@ -335,7 +364,7 @@ pub struct Panel {
     pub error: Option<String>,
     pub finished: Option<(bool, Duration)>,
     /// Files the last search could not look into.
-    pub skipped: Vec<(PathBuf, Skip)>,
+    pub skipped: Skipped,
 }
 
 impl Panel {
@@ -370,7 +399,7 @@ impl Panel {
             }
             Some(_) if self.count() == 0 => t!(
                 "search.status.no_results_skipped",
-                count = self.skipped.len()
+                count = self.skipped.total
             )
             .into_owned(),
             Some((truncated, elapsed)) => format!(
@@ -381,7 +410,7 @@ impl Panel {
                 if self.skipped.is_empty() {
                     String::new()
                 } else {
-                    t!("search.status.skipped", count = self.skipped.len()).into_owned()
+                    t!("search.status.skipped", count = self.skipped.total).into_owned()
                 }
             ),
             None => self.count().to_string(),
@@ -529,7 +558,8 @@ impl App {
         } else {
             workspace.files.clone()
         };
-        let (mut total, mut files, mut failed, mut skipped) = (0, 0, Vec::new(), Vec::new());
+        let (mut total, mut files, mut failed) = (0, 0, Vec::new());
+        let mut skipped = Skipped::default();
         for path in candidates.iter().filter(|path| matches_mask(&masks, path)) {
             if let Some(tab) = self
                 .tabs
@@ -552,7 +582,7 @@ impl App {
                 Contents::Text(text) => text,
                 Contents::Binary => continue,
                 Contents::Skipped(why) => {
-                    skipped.push((path.clone(), why));
+                    skipped.push(path.clone(), why);
                     continue;
                 }
             };
@@ -681,38 +711,40 @@ impl App {
 }
 
 /// One line per skipped file with the reason, at most [`SKIPPED_SHOWN`] of them.
-fn skipped_list(skipped: &[(PathBuf, Skip)]) -> String {
+fn skipped_list(skipped: &Skipped) -> String {
     let mut lines: Vec<String> = skipped
+        .sample
         .iter()
         .take(SKIPPED_SHOWN)
         .map(|(path, why)| format!("{} ({why})", path.display()))
         .collect();
-    if skipped.len() > SKIPPED_SHOWN {
-        lines.push(t!("search.skipped.more", count = skipped.len() - SKIPPED_SHOWN).into_owned());
+    if skipped.total > SKIPPED_SHOWN {
+        lines.push(t!("search.skipped.more", count = skipped.total - SKIPPED_SHOWN).into_owned());
     }
     format!("{}\n{}", t!("search.skipped.title"), lines.join("\n"))
 }
 
 /// The first few skipped files with reasons, on one line for the status bar.
-fn skipped_names(skipped: &[(PathBuf, Skip)]) -> String {
+fn skipped_names(skipped: &Skipped) -> String {
     let named: Vec<String> = skipped
+        .sample
         .iter()
         .take(SKIPPED_NAMED)
         .map(|(path, why)| format!("{} ({why})", path.display()))
         .collect();
     let mut line = named.join(", ");
-    if skipped.len() > SKIPPED_NAMED {
+    if skipped.total > SKIPPED_NAMED {
         line.push(' ');
         line.push_str(&t!(
             "search.skipped.more",
-            count = skipped.len() - SKIPPED_NAMED
+            count = skipped.total - SKIPPED_NAMED
         ));
     }
     line
 }
 
 /// Skipped files listed in the search status tooltip.
-const SKIPPED_SHOWN: usize = 20;
+const SKIPPED_SHOWN: usize = Skipped::SAMPLE;
 
 /// Skipped files named in the one-line replacement status.
 const SKIPPED_NAMED: usize = 5;
@@ -1399,8 +1431,9 @@ mod tests {
             }
         };
         assert_eq!(hits, 1);
+        assert_eq!(skipped.total, 2);
         assert_eq!(
-            skipped,
+            skipped.sample,
             [
                 (PathBuf::from("latin.txt"), Skip::NotUtf8),
                 (PathBuf::from("big.txt"), Skip::TooLarge),
@@ -1414,11 +1447,24 @@ mod tests {
             ..Panel::default()
         };
         assert_eq!(panel.status(false), "No results · skipped files: 2");
-        panel.skipped.truncate(1);
+        panel.skipped.sample.truncate(1);
+        panel.skipped.total = 1;
         assert_eq!(
             skipped_list(&panel.skipped),
             "Skipped files:\nlatin.txt (not UTF-8)"
         );
         Ok(())
+    }
+
+    #[test]
+    fn skipped_files_keep_an_exact_count_and_a_bounded_sample() {
+        let mut skipped = Skipped::default();
+        for n in 0..Skipped::SAMPLE + 30 {
+            skipped.push(PathBuf::from(format!("f{n}")), Skip::NotUtf8);
+        }
+        assert_eq!(skipped.total, Skipped::SAMPLE + 30);
+        assert_eq!(skipped.sample.len(), Skipped::SAMPLE);
+        assert_eq!(skipped.sample[0].0, PathBuf::from("f0"));
+        assert!(skipped_list(&skipped).ends_with("30 more"));
     }
 }
