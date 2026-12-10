@@ -154,11 +154,22 @@ pub fn snapshot(root: &Path) -> Result<String, String> {
         command.env("GIT_INDEX_FILE", &index).args(args);
         run(command, &[])
     };
-    with_index(&["add", "-A", "--", "."])?;
+    // Excluding `.neruvik` here keeps git from hashing its files into the object store.
+    // `git()` turns pathspec magic off, which the exclude needs.
+    with_index(&[
+        "--no-literal-pathspecs",
+        "add",
+        "-A",
+        "--",
+        ".",
+        ":(exclude).neruvik",
+    ])?;
+    // The real index may already track `.neruvik`, so drop it from the temporary one too.
     with_index(&[
         "rm",
         "-r",
         "-q",
+        "-f",
         "--cached",
         "--ignore-unmatch",
         "--",
@@ -1505,6 +1516,67 @@ mod tests {
         assert!(root.join("draft.rs").exists());
         assert!(root.join("target/out").exists());
         Ok(())
+    }
+
+    #[test]
+    fn snapshot_never_writes_neruvik_contents_to_the_object_store() -> io::Result<()> {
+        let temp = tempfile::tempdir()?;
+        let root = temp.path();
+        init_repo(root, &[]);
+        fs::write(root.join("a.rs"), "one\n")?;
+        fs::create_dir_all(root.join(".neruvik"))?;
+        let secret = "TOKEN=hunter2-snapshot-test\n";
+        fs::write(root.join(".neruvik/config.json"), secret)?;
+        let hashed = git_output(root, &["hash-object", "--", ".neruvik/config.json"]);
+        let hash = hashed.trim();
+
+        let tree = snapshot(root).unwrap();
+
+        // The snapshot is written, and it holds the project but not `.neruvik`.
+        let listing = git_output(root, &["ls-tree", "-r", "--name-only", &tree]);
+        assert_eq!(listing.trim(), "a.rs");
+        let mut probe = git(root);
+        probe.args(["cat-file", "-e", hash]);
+        assert!(
+            run(probe, &[]).is_err(),
+            "`.neruvik` content was hashed into the object store"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn snapshot_drops_a_tracked_neruvik_file_that_differs_everywhere() -> io::Result<()> {
+        let temp = tempfile::tempdir()?;
+        let root = temp.path();
+        init_repo(root, &[]);
+        fs::create_dir_all(root.join(".neruvik"))?;
+        let config = root.join(".neruvik/config.json");
+        fs::write(&config, "A\n")?;
+        git_in(root, &["add", "."]);
+        git_in(root, &["commit", "-q", "-m", "init"]);
+        fs::write(&config, "B\n")?;
+        git_in(root, &["add", ".neruvik/config.json"]);
+        fs::write(&config, "C-worktree-only\n")?;
+        let worktree_hash = git_output(root, &["hash-object", "--", ".neruvik/config.json"]);
+
+        let tree = snapshot(root).unwrap();
+
+        let listing = git_output(root, &["ls-tree", "-r", "--name-only", &tree]);
+        assert_eq!(listing.trim(), "");
+        let mut probe = git(root);
+        probe.args(["cat-file", "-e", worktree_hash.trim()]);
+        assert!(run(probe, &[]).is_err());
+        // The real index and the file are untouched.
+        let staged = git_output(root, &["show", ":.neruvik/config.json"]);
+        assert_eq!(staged, "B\n");
+        assert_eq!(fs::read_to_string(&config)?, "C-worktree-only\n");
+        Ok(())
+    }
+
+    fn git_output(root: &Path, args: &[&str]) -> String {
+        let mut command = git(root);
+        command.args(args);
+        String::from_utf8_lossy(&run(command, &[]).unwrap()).into_owned()
     }
 
     #[test]
