@@ -14,6 +14,13 @@ below. macOS, Windows and source installs do not contain it.
   musl                1.2.5    MIT           https://git.musl-libc.org/cgit/musl/tag/?h=v1.2.5
   mimalloc            2.1.7    MIT           https://github.com/microsoft/mimalloc/tree/v2.1.7
 
+A Neruvik release with an AppImage also offers these files for download next to
+it:
+
+  libfuse-3.15.0-source.tar.xz         the unmodified libfuse 3.15.0 source
+  type2-runtime-20251108-source.tar.gz the runtime source, the libfuse patch
+                                       and the build scripts
+
 This product uses libfuse, covered by the GNU Lesser General Public License,
 version 2.1. The runtime's libfuse is modified: it finds the fusermount program
 through the FUSERMOUNT_PROG environment variable. The change is

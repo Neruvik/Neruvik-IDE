@@ -72,7 +72,7 @@ esac
 # Download next to the destination and rename, so a failed or interrupted
 # download leaves an existing install intact, even while it is running.
 dest="$install_dir/neruvik"
-# mv would put the download inside a directory and report success.
+# Fail early; 'mv -T' below covers a directory created during the download.
 if [ -d "$dest" ]; then
   echo "$dest is a directory; choose another install path." >&2
   exit 1
@@ -83,7 +83,8 @@ trap 'exit 1' HUP INT TERM
 echo "Downloading: $url"
 curl --fail --silent --show-error -L -o "$tmp" "$url"
 chmod 755 "$tmp"
-mv -f "$tmp" "$dest"
+# -T never moves the file into a directory of that name.
+mv -fT "$tmp" "$dest"
 echo "Installed: $dest"
 
 # Add to application menu?

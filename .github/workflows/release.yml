@@ -110,6 +110,13 @@ jobs:
           name: linux-${{ matrix.arch }}
           path: neruvik-*.AppImage
           if-no-files-found: error
+      # The same for both architectures, so only one job uploads them.
+      - uses: actions/upload-artifact@v4
+        if: matrix.arch == 'x86_64'
+        with:
+          name: linux-sources
+          path: target/appimage-sources/*
+          if-no-files-found: error
 
   publish:
     needs: [version, macos, windows, linux]
@@ -133,7 +140,7 @@ jobs:
 
             **Windows** (x64): unzip `Neruvik-*-windows-x64.zip` and run `neruvik.exe`. The binary is not code-signed, so SmartScreen may ask you to confirm.
 
-            **Linux** (AppImage): download `neruvik-*-x86_64.AppImage` (or `-aarch64`), make it executable (`chmod +x`) and run it. To install it with a menu entry, run the [installer script](https://raw.githubusercontent.com/Neruvik/Neruvik-IDE/main/scripts/install-appimage.sh) with `sh` (needs `curl` and `jq`).
+            **Linux** (AppImage): download `neruvik-*-x86_64.AppImage` (or `-aarch64`), make it executable (`chmod +x`) and run it. To install it with a menu entry, run the [installer script](https://raw.githubusercontent.com/Neruvik/Neruvik-IDE/main/scripts/install-appimage.sh) with `sh` (needs `curl` and `jq`). The `libfuse-*-source` and `type2-runtime-*-source` files are the sources of the AppImage runtime; running Neruvik does not need them.
 
             Completion and navigation require language servers on `PATH` (see the README). The interface is in English, with Polish available under Preferences → Appearance → Language.
         run: |

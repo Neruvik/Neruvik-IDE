@@ -11,6 +11,11 @@ arch="$(uname -m)"
 # and the runtime ends up inside the published AppImage. Update both together.
 tool_version="1.9.1"
 runtime_version="20251108"
+# The runtime statically links a modified libfuse (LGPL-2.1), so releases carry
+# the sources of both. Update these together with runtime_version.
+runtime_commit="dd6cebedcbddde9c82f89b011e8e1d40b6e43868"
+libfuse_version="3.15.0"
+libfuse_sha="70589cfd5e1cff7ccd6ac91c86c01be340b227285c5e200baa284e401eea2ca0"
 case "$arch" in
   x86_64)
     tool_sha="ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0"
@@ -82,6 +87,17 @@ chmod +x "$tool"
 runtime="target/appimage-runtime-$runtime_version-$arch"
 download "https://github.com/AppImage/type2-runtime/releases/download/$runtime_version/runtime-$arch" \
     "$runtime" "$runtime_sha"
+
+sources="target/appimage-sources"
+mkdir -p "$sources"
+download "https://github.com/libfuse/libfuse/releases/download/fuse-$libfuse_version/fuse-$libfuse_version.tar.xz" \
+    "$sources/libfuse-$libfuse_version-source.tar.xz" "$libfuse_sha"
+# Archived from the pinned commit, which holds the libfuse patch and build scripts.
+runtime_repo="target/type2-runtime.git"
+git init --quiet --bare "$runtime_repo"
+git -C "$runtime_repo" fetch --quiet --depth 1 https://github.com/AppImage/type2-runtime.git "$runtime_commit"
+git -C "$runtime_repo" archive --prefix="type2-runtime-$runtime_version/" \
+    -o "$PWD/$sources/type2-runtime-$runtime_version-source.tar.gz" "$runtime_commit"
 
 out="neruvik-${version}-${arch}.AppImage"
 rm -f "$out"
