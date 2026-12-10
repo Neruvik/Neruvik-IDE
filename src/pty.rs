@@ -53,9 +53,14 @@ impl Drop for Terminal {
         // Killing waits up to a moment for SIGHUP before SIGKILL, and the process must
         // be reaped afterwards, so both happen off the UI thread.
         if let Some(mut child) = self.child.take() {
+            // The writer's destructor sends a newline and EOF to the shell, which
+            // would run a command the user typed but did not submit. It goes to the
+            // cleanup thread so it is dropped only after the shell is gone.
+            let writer = std::mem::replace(&mut self.writer, Box::new(io::sink()));
             std::thread::spawn(move || {
                 let _ = child.kill();
                 let _ = child.wait();
+                drop(writer);
             });
         }
     }
