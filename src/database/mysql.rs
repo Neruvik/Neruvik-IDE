@@ -61,6 +61,39 @@ fn open(opts: Opts) -> Result<Result<Conn, Error>, String> {
     })
 }
 
+/// Whether an option file, or one it includes with `!include` or `!includedir`, sets
+/// how the server is verified.
+fn file_sets_ssl(file: &Path, depth: u8) -> bool {
+    // `.mylogin.cnf` is encrypted: its presence is all that can be told.
+    if file.ends_with(".mylogin.cnf") {
+        return file.is_file();
+    }
+    let Ok(text) = std::fs::read_to_string(file) else {
+        return false;
+    };
+    text.lines().any(|line| {
+        let line = line.trim();
+        let lower = line.to_ascii_lowercase();
+        if let Some(path) = line.strip_prefix("!includedir") {
+            return depth > 0 && directory_sets_ssl(Path::new(path.trim()), depth - 1);
+        }
+        if let Some(path) = line.strip_prefix("!include") {
+            return depth > 0 && file_sets_ssl(Path::new(path.trim()), depth - 1);
+        }
+        !lower.starts_with(['#', ';']) && lower.starts_with("ssl")
+    })
+}
+
+fn directory_sets_ssl(directory: &Path, depth: u8) -> bool {
+    std::fs::read_dir(directory)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|entry| entry.path())
+        .filter(|path| path.extension().is_some_and(|ext| ext == "cnf"))
+        .any(|path| file_sets_ssl(&path, depth))
+}
+
 /// The option file of a `mysql` client that sets how the server is verified, if any:
 /// the old client read it, this one does not.
 fn option_file_with_ssl(home: Option<&Path>) -> Option<String> {
@@ -69,20 +102,10 @@ fn option_file_with_ssl(home: Option<&Path>) -> Option<String> {
         files.push(home.join(".my.cnf"));
         files.push(home.join(".mylogin.cnf"));
     }
-    files.into_iter().find_map(|file| {
-        // `.mylogin.cnf` is encrypted: its presence is all that can be told.
-        let sets_ssl = if file.ends_with(".mylogin.cnf") {
-            file.is_file()
-        } else {
-            std::fs::read_to_string(&file).is_ok_and(|text| {
-                text.lines().any(|line| {
-                    let line = line.trim().to_ascii_lowercase();
-                    !line.starts_with(['#', ';']) && line.starts_with("ssl")
-                })
-            })
-        };
-        sets_ssl.then(|| file.display().to_string())
-    })
+    files
+        .into_iter()
+        .find(|file| file_sets_ssl(file, 5))
+        .map(|file| file.display().to_string())
 }
 
 impl Mysql {

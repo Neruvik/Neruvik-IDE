@@ -97,14 +97,41 @@ fn tls_connector(tls: Tls) -> Result<MakeRustlsConnect, String> {
 /// The root certificate file `psql` would trust the server by, if one is set: libpq then
 /// verifies the server with it, which this client does not do for a source saved before
 /// the Encryption setting existed.
-fn root_certificate(variable: Option<OsString>, home: Option<PathBuf>) -> Option<String> {
+fn root_certificate(variable: Option<OsString>, defaults: &[PathBuf]) -> Option<String> {
     if let Some(file) = variable.filter(|file| !file.is_empty()) {
         return Some(file.to_string_lossy().into_owned());
     }
-    let default = home?.join(".postgresql").join("root.crt");
-    default
-        .is_file()
-        .then(|| default.to_string_lossy().into_owned())
+    defaults
+        .iter()
+        .find(|default| default.is_file())
+        .map(|default| default.to_string_lossy().into_owned())
+}
+
+/// Where libpq looks for `root.crt` when `PGSSLROOTCERT` is unset: the home directory
+/// (from `HOME`, else the account's) on Unix, `%APPDATA%\postgresql` on Windows.
+fn default_root_certificates() -> Vec<PathBuf> {
+    let mut files = Vec::new();
+    let home = std::env::var_os("HOME")
+        .filter(|home| !home.is_empty())
+        .map(PathBuf::from)
+        .or_else(|| directories::UserDirs::new().map(|dirs| dirs.home_dir().to_path_buf()));
+    files.extend(home.map(|home| home.join(".postgresql").join("root.crt")));
+    files.extend(
+        std::env::var_os("APPDATA")
+            .map(|data| PathBuf::from(data).join("postgresql").join("root.crt")),
+    );
+    files
+}
+
+/// A source saved before the Encryption setting existed is not connected while a root
+/// certificate would have decided how `psql` verifies the server. Saved choices win.
+fn legacy_guard(source: &Source, root: Option<String>) -> Result<(), String> {
+    match root {
+        Some(file) if source.tls.is_none() && source.encryption() != Tls::Disable => {
+            Err(t!("database.error.encryption_choice", file = file).into_owned())
+        }
+        _ => Ok(()),
+    }
 }
 
 /// The server's message with its detail and hint, as `psql` prints them.
@@ -153,14 +180,13 @@ impl Postgres {
         if let Some(password) = password {
             config.password(password);
         }
-        if source.tls.is_none() && source.encryption() != Tls::Disable {
-            if let Some(file) = root_certificate(
+        legacy_guard(
+            source,
+            root_certificate(
                 std::env::var_os("PGSSLROOTCERT"),
-                std::env::var_os("HOME").map(PathBuf::from),
-            ) {
-                return Err(t!("database.error.encryption_choice", file = file).into_owned());
-            }
-        }
+                &default_root_certificates(),
+            ),
+        )?;
         let tls = tls_connector(source.encryption())?;
         // `connect_timeout` covers only the TCP connection: bound TLS, authentication
         // and the first answer too, as the interface cannot cancel them.
@@ -407,16 +433,36 @@ mod tests {
     #[test]
     fn a_configured_root_certificate_is_found() {
         let temp = tempfile::tempdir().expect("temporary directory");
-        let home = Some(temp.path().to_path_buf());
-        assert_eq!(root_certificate(None, home.clone()), None);
+        let default = temp.path().join("postgresql").join("root.crt");
+        let defaults = [temp.path().join("missing.crt"), default.clone()];
+        assert_eq!(root_certificate(None, &defaults), None);
         assert_eq!(
-            root_certificate(Some("/ca.pem".into()), None).as_deref(),
+            root_certificate(Some("/ca.pem".into()), &[]).as_deref(),
             Some("/ca.pem")
         );
-        assert_eq!(root_certificate(Some("".into()), home.clone()), None);
-        std::fs::create_dir(temp.path().join(".postgresql")).expect("directory");
-        std::fs::write(temp.path().join(".postgresql/root.crt"), "").expect("file");
-        assert!(root_certificate(None, home).is_some());
+        assert_eq!(root_certificate(Some("".into()), &defaults), None);
+        std::fs::create_dir(default.parent().expect("parent")).expect("directory");
+        std::fs::write(&default, "").expect("file");
+        assert_eq!(
+            root_certificate(None, &defaults).as_deref(),
+            default.to_str()
+        );
+    }
+
+    /// PR #45 review: the guard refuses a legacy source, and only a legacy one.
+    #[test]
+    fn a_root_certificate_refuses_only_sources_without_a_saved_choice() {
+        let root = || Some("/ca.pem".to_owned());
+        let legacy = Source::default();
+        assert!(legacy_guard(&legacy, root()).is_err());
+        assert!(legacy_guard(&legacy, None).is_ok());
+        for tls in [Tls::Disable, Tls::Prefer, Tls::Require, Tls::VerifyFull] {
+            let saved = Source {
+                tls: Some(tls),
+                ..Source::default()
+            };
+            assert!(legacy_guard(&saved, root()).is_ok(), "{tls:?}");
+        }
     }
 
     #[test]
