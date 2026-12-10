@@ -219,3 +219,122 @@ fn saved_queries(root: &Path) -> Vec<PathBuf> {
     paths.sort_unstable();
     paths
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const QUERY: &str = "GET /_cluster/health";
+
+    fn max_file() -> usize {
+        usize::try_from(MAX_FILE).expect("the limit fits in memory")
+    }
+
+    fn names(paths: &[PathBuf]) -> Vec<String> {
+        paths
+            .iter()
+            .map(|path| path.file_name().unwrap().to_string_lossy().into_owned())
+            .collect()
+    }
+
+    #[test]
+    fn names_must_be_letters_digits_dashes_or_underscores() -> io::Result<()> {
+        let temp = tempfile::tempdir()?;
+        for name in ["", "../escape", "a b", "dir/name", "name.es"] {
+            assert!(save_query(temp.path(), name, QUERY).is_err(), "{name:?}");
+        }
+        assert!(!temp.path().join(".neruvik").exists());
+        Ok(())
+    }
+
+    #[test]
+    fn a_saved_query_is_listed_and_kept_as_written() -> io::Result<()> {
+        let temp = tempfile::tempdir()?;
+        fs::create_dir(temp.path().join(".neruvik"))?;
+        save_query(temp.path(), "zdrowie_klastra-1", QUERY).unwrap();
+        save_query(temp.path(), "aliases", "GET /_cat/aliases").unwrap();
+        let saved = saved_queries(temp.path());
+        assert_eq!(names(&saved), ["aliases.es", "zdrowie_klastra-1.es"]);
+        assert_eq!(fs::read_to_string(&saved[1])?, QUERY);
+        Ok(())
+    }
+
+    #[test]
+    fn saving_never_overwrites_a_query() -> io::Result<()> {
+        let temp = tempfile::tempdir()?;
+        fs::create_dir(temp.path().join(".neruvik"))?;
+        save_query(temp.path(), "health", QUERY).unwrap();
+        assert!(save_query(temp.path(), "health", "GET /_cat/nodes").is_err());
+        let path = temp.path().join(".neruvik/elasticsearch/health.es");
+        assert_eq!(fs::read_to_string(path)?, QUERY);
+        Ok(())
+    }
+
+    #[test]
+    fn invalid_or_large_queries_are_not_saved() -> io::Result<()> {
+        let temp = tempfile::tempdir()?;
+        fs::create_dir(temp.path().join(".neruvik"))?;
+        assert!(save_query(temp.path(), "empty", "").is_err());
+        let large = format!("POST /_search\n{}", " ".repeat(max_file()));
+        assert_eq!(
+            save_query(temp.path(), "large", &large),
+            Err(t!("es_rest.error.too_large").into_owned())
+        );
+        assert_eq!(saved_queries(temp.path()), Vec::<PathBuf>::new());
+        Ok(())
+    }
+
+    #[test]
+    fn a_file_in_place_of_the_folder_is_refused() -> io::Result<()> {
+        let temp = tempfile::tempdir()?;
+        fs::create_dir(temp.path().join(".neruvik"))?;
+        fs::write(temp.path().join(".neruvik/elasticsearch"), "")?;
+        assert!(save_query(temp.path(), "health", QUERY).is_err());
+        assert_eq!(saved_queries(temp.path()), Vec::<PathBuf>::new());
+        Ok(())
+    }
+
+    #[test]
+    fn only_small_es_files_are_listed() -> io::Result<()> {
+        let temp = tempfile::tempdir()?;
+        let directory = temp.path().join(".neruvik/elasticsearch");
+        fs::create_dir_all(directory.join("folder.es"))?;
+        fs::write(directory.join("notes.txt"), QUERY)?;
+        fs::write(directory.join("b.es"), QUERY)?;
+        fs::write(directory.join("a.es"), QUERY)?;
+        fs::write(directory.join("huge.es"), vec![b' '; max_file() + 1])?;
+        assert_eq!(names(&saved_queries(temp.path())), ["a.es", "b.es"]);
+        Ok(())
+    }
+
+    #[test]
+    fn history_keeps_the_last_twenty_distinct_queries() {
+        let mut console = Console {
+            response: "old".into(),
+            ..Console::default()
+        };
+        for index in 0..25 {
+            console.record(format!("GET /index{index}"));
+        }
+        console.record("GET /index20".into());
+        assert_eq!(console.history.len(), 20);
+        assert_eq!(console.history[0], "GET /index20");
+        assert_eq!(console.history[1], "GET /index24");
+        assert_eq!(
+            console
+                .history
+                .iter()
+                .filter(|query| *query == "GET /index20")
+                .count(),
+            1
+        );
+        assert_eq!(console.response, "");
+    }
+
+    #[test]
+    fn examples_parse_as_queries() {
+        for (_, query) in EXAMPLES {
+            assert!(crate::elasticsearch::parse_query(query).is_ok(), "{query}");
+        }
+    }
+}

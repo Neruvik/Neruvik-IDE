@@ -52,13 +52,7 @@ impl App {
             Some(Click::Discover) => self.discover_tests(ctx),
             Some(Click::RunAll) => self.run_tests(Vec::new(), ctx),
             Some(Click::RunFailed) => {
-                let failed = self
-                    .tests
-                    .cases
-                    .iter()
-                    .filter(|case| case.status == Status::Failed)
-                    .map(|case| case.id.clone())
-                    .collect();
+                let failed = failed_ids(&self.tests.cases);
                 self.run_tests(failed, ctx);
             }
             Some(Click::Stop) => self.stop_tests(),
@@ -121,15 +115,9 @@ impl App {
 
     fn test_rows(&self, ui: &mut Ui) -> Option<Click> {
         let mut click = None;
-        let filter = self.tests.filter.to_lowercase();
         let busy = self.tests.busy();
         let mut group = None;
-        for case in self
-            .tests
-            .cases
-            .iter()
-            .filter(|case| filter.is_empty() || case.id.to_lowercase().contains(&filter))
-        {
+        for case in visible(&self.tests.cases, &self.tests.filter) {
             if group != Some(case.group()) {
                 group = Some(case.group());
                 ui.add_space(4.0);
@@ -146,16 +134,38 @@ impl App {
     }
 }
 
+/// The cases whose id contains the filter, ignoring case; all of them for an empty one.
+fn visible<'a>(cases: &'a [Case], filter: &str) -> impl Iterator<Item = &'a Case> {
+    let filter = filter.to_lowercase();
+    cases
+        .iter()
+        .filter(move |case| filter.is_empty() || case.id.to_lowercase().contains(&filter))
+}
+
+/// The ids of the cases that failed, in list order, for "run failed".
+fn failed_ids(cases: &[Case]) -> Vec<String> {
+    cases
+        .iter()
+        .filter(|case| case.status == Status::Failed)
+        .map(|case| case.id.clone())
+        .collect()
+}
+
+/// The glyph and color that mark a case's status in the list.
+fn status_glyph(status: Status) -> (&'static str, egui::Color32) {
+    match status {
+        Status::Passed => ("✓", pal().green),
+        Status::Failed => ("✗", pal().error),
+        Status::Skipped => ("○", pal().muted),
+        Status::Running => ("◌", pal().accent),
+        Status::Unknown => ("·", pal().muted),
+    }
+}
+
 fn test_row(ui: &mut Ui, case: &Case, busy: bool) -> Option<Click> {
     let mut click = None;
     ui.horizontal(|ui| {
-        let (glyph, color) = match case.status {
-            Status::Passed => ("✓", pal().green),
-            Status::Failed => ("✗", pal().error),
-            Status::Skipped => ("○", pal().muted),
-            Status::Running => ("◌", pal().accent),
-            Status::Unknown => ("·", pal().muted),
-        };
+        let (glyph, color) = status_glyph(case.status);
         if case.status == Status::Running {
             ui.spinner();
         } else {
@@ -200,4 +210,66 @@ fn test_row(ui: &mut Ui, case: &Case, busy: bool) -> Option<Click> {
         });
     }
     click
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn case(id: &str, status: Status) -> Case {
+        Case {
+            id: id.into(),
+            status,
+            output: String::new(),
+        }
+    }
+
+    fn ids<'a>(cases: impl Iterator<Item = &'a Case>) -> Vec<&'a str> {
+        cases.map(|case| case.id.as_str()).collect()
+    }
+
+    #[test]
+    fn filter_matches_any_part_of_the_id_ignoring_case() {
+        let cases = [
+            case("parser::reads_numbers", Status::Passed),
+            case("Parser::Reads_Strings", Status::Failed),
+            case("lexer::skips_comments", Status::Unknown),
+        ];
+        assert_eq!(ids(visible(&cases, "")).len(), 3);
+        assert_eq!(
+            ids(visible(&cases, "PARSER::reads")),
+            ["parser::reads_numbers", "Parser::Reads_Strings"]
+        );
+        assert_eq!(ids(visible(&cases, "comments")), ["lexer::skips_comments"]);
+        assert_eq!(ids(visible(&cases, "missing")), Vec::<&str>::new());
+    }
+
+    #[test]
+    fn failed_ids_keep_list_order_and_skip_the_rest() {
+        let cases = [
+            case("a::one", Status::Failed),
+            case("a::two", Status::Passed),
+            case("b::three", Status::Failed),
+            case("b::four", Status::Running),
+        ];
+        assert_eq!(failed_ids(&cases), ["a::one", "b::three"]);
+        assert_eq!(failed_ids(&[]), Vec::<String>::new());
+    }
+
+    #[test]
+    fn every_status_has_its_own_glyph() {
+        let glyphs: Vec<_> = [
+            Status::Passed,
+            Status::Failed,
+            Status::Skipped,
+            Status::Running,
+            Status::Unknown,
+        ]
+        .into_iter()
+        .map(|status| status_glyph(status).0)
+        .collect();
+        assert_eq!(glyphs, ["✓", "✗", "○", "◌", "·"]);
+        assert_eq!(status_glyph(Status::Failed).1, pal().error);
+        assert_eq!(status_glyph(Status::Passed).1, pal().green);
+    }
 }

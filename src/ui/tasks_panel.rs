@@ -158,6 +158,18 @@ fn state_label(task: &Task) -> (String, egui::Color32) {
     }
 }
 
+/// The line under the title: the state, then the branch and the cost when there are any.
+fn status_line(task: &Task) -> (String, egui::Color32) {
+    let (mut line, color) = state_label(task);
+    if let Some(place) = &task.place {
+        line.push_str(&format!(" · {}", place.branch));
+    }
+    if task.cost > 0.0 {
+        line.push_str(&format!(" · {}", crate::usage::dollars(task.cost)));
+    }
+    (line, color)
+}
+
 /// One task: its state, the agent's question, what went wrong, and the actions.
 fn card(ui: &mut Ui, task: &mut Task) -> Option<Action> {
     let mut action = None;
@@ -174,14 +186,7 @@ fn card(ui: &mut Ui, task: &mut Task) -> Option<Action> {
                 }
                 ui.add(egui::Label::new(RichText::new(&task.title).strong().size(12.5)).wrap());
             });
-            let (label, color) = state_label(task);
-            let mut line = label;
-            if let Some(place) = &task.place {
-                line.push_str(&format!(" · {}", place.branch));
-            }
-            if task.cost > 0.0 {
-                line.push_str(&format!(" · {}", crate::usage::dollars(task.cost)));
-            }
+            let (line, color) = status_line(task);
             ui.add(egui::Label::new(RichText::new(line).color(color).size(11.5)).wrap());
             if task.state == State::Working {
                 if let Some(step) = task.last_step() {
@@ -388,4 +393,72 @@ fn rework(ui: &mut Ui, task: &mut Task, confirm_id: egui::Id, confirming: bool) 
         }
     });
     action
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::worktree::Place;
+
+    fn task(state: State) -> Task {
+        let mut task = Task::default();
+        task.title = "Fix the parser".into();
+        task.state = state;
+        task
+    }
+
+    #[test]
+    fn review_turns_green_once_the_changes_were_seen() {
+        let mut review = task(State::Review);
+        assert_eq!(state_label(&review).1, pal().amber);
+        review.reviewed = true;
+        assert_eq!(state_label(&review).1, pal().green);
+    }
+
+    #[test]
+    fn a_failure_shows_its_reason_in_the_error_color() {
+        let failed = task(State::Failed("the build broke".into()));
+        assert_eq!(
+            state_label(&failed),
+            ("the build broke".into(), pal().error)
+        );
+    }
+
+    #[test]
+    fn resolved_conflicts_read_as_done() {
+        let done = task(State::Conflicts(Vec::new()));
+        let open = task(State::Conflicts(vec!["src/lib.rs".into()]));
+        assert_eq!(state_label(&done).1, pal().green);
+        assert_eq!(state_label(&open).1, pal().amber);
+        assert_ne!(state_label(&done).0, state_label(&open).0);
+    }
+
+    #[test]
+    fn delivering_names_where_the_work_goes() {
+        let mut merging = task(State::Delivering);
+        merging.outcome = Outcome::Merge;
+        let mut pushing = task(State::Delivering);
+        pushing.outcome = Outcome::PullRequest;
+        assert_ne!(state_label(&merging).0, state_label(&pushing).0);
+    }
+
+    #[test]
+    fn status_line_adds_the_branch_and_the_cost() {
+        let mut failed = task(State::Failed("stopped early".into()));
+        assert_eq!(status_line(&failed).0, "stopped early");
+        failed.place = Some(Place {
+            slug: "fix-parser".into(),
+            branch: "neruvik/fix-parser".into(),
+            target: "main".into(),
+        });
+        assert_eq!(status_line(&failed).0, "stopped early · neruvik/fix-parser");
+        failed.cost = 0.5;
+        assert_eq!(
+            status_line(&failed).0,
+            format!(
+                "stopped early · neruvik/fix-parser · {}",
+                crate::usage::dollars(0.5)
+            )
+        );
+    }
 }

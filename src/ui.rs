@@ -415,3 +415,47 @@ fn digit(key: Key) -> Option<usize> {
         .position(|&digit| digit == key)
         .map(|index| index + 1)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn number_keys_pick_tabs_one_to_nine() {
+        assert_eq!(digit(Key::Num1), Some(1));
+        assert_eq!(digit(Key::Num5), Some(5));
+        assert_eq!(digit(Key::Num9), Some(9));
+        assert_eq!(digit(Key::Num0), None);
+        assert_eq!(digit(Key::A), None);
+    }
+
+    #[test]
+    fn every_shortcut_is_listed_once() {
+        let keys = shortcut_keys();
+        for (index, shortcut) in keys.iter().enumerate() {
+            assert!(
+                !keys[index + 1..].contains(shortcut),
+                "{shortcut:?} is listed twice"
+            );
+        }
+    }
+
+    #[test]
+    fn shift_variants_come_before_the_plain_shortcut() {
+        // egui ignores extra Shift when matching, so the plain shortcut listed first
+        // would also take the Shift variant.
+        let keys = shortcut_keys();
+        for (index, (modifiers, key)) in keys.iter().enumerate() {
+            if !modifiers.shift {
+                continue;
+            }
+            let plain = egui::Modifiers {
+                shift: false,
+                ..*modifiers
+            };
+            if let Some(position) = keys.iter().position(|entry| *entry == (plain, *key)) {
+                assert!(index < position, "{modifiers:?} {key:?} comes too late");
+            }
+        }
+    }
+}

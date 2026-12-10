@@ -36,3 +36,22 @@ pub fn password(service: &str, legacy: &str, account: &str) -> Result<String, St
     }
     Ok(password)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    fn other_systems_report_that_there_is_no_store() {
+        let unsupported = t!("credentials.error.unsupported").into_owned();
+        assert_eq!(
+            entry("neruvik-test", "someone").err(),
+            Some(unsupported.clone())
+        );
+        assert_eq!(
+            password("neruvik-test", "old-test", "someone"),
+            Err(unsupported)
+        );
+    }
+}
