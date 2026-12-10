@@ -3040,6 +3040,7 @@ mod caret_tests {
         }
     }
 
+    #[cfg(unix)]
     fn folding_pending_in(app: &App) -> bool {
         app.requests
             .iter()
@@ -3358,7 +3359,8 @@ mod caret_tests {
 
     /// Review of #48: a folding request sent in this very pass also wakes the app when
     /// it expires, not only one that was already waiting. A server that never answers
-    /// (`sleep`) stands in for a silent one.
+    /// (`sleep`, so Unix only) stands in for a silent one.
+    #[cfg(unix)]
     #[test]
     fn a_folding_request_just_sent_wakes_the_app_when_it_expires() -> io::Result<()> {
         let mut harness = Harness::new(BRACES, egui::os::OperatingSystem::Nix)?;
@@ -3444,6 +3446,7 @@ mod caret_tests {
 
     /// One pass of `ask_for_folding` on the first tab, and the delay of the next frame
     /// it asks for.
+    #[cfg(unix)]
     fn folding_pass(harness: &mut Harness) -> Duration {
         let app = &mut harness.app;
         let output = harness.ctx.run(egui::RawInput::default(), |ctx| {
@@ -3504,22 +3507,6 @@ mod caret_tests {
         let delay = folding_pass(&mut harness);
         assert!(delay <= Duration::from_secs(3), "{delay:?}");
         assert!(delay > Duration::from_secs(2), "{delay:?}");
-        Ok(())
-    }
-
-    /// Review of #48: a folding request sent in this pass also gets a frame for when it
-    /// expires.
-    #[cfg(unix)]
-    #[test]
-    fn a_sent_folding_request_wakes_the_app_when_it_expires() -> io::Result<()> {
-        let mut harness = with_silent_server()?;
-        let tab = &mut harness.app.tabs[0];
-        tab.view.blocks(&tab.text);
-        assert!(!folding_pending(&harness));
-        let delay = folding_pass(&mut harness);
-        assert!(folding_pending(&harness), "the request went out");
-        assert!(delay <= Duration::from_secs(10), "{delay:?}");
-        assert!(delay > Duration::from_secs(8), "{delay:?}");
         Ok(())
     }
 }
