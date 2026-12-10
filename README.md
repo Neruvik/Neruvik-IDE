@@ -38,6 +38,8 @@ Neruvik is a native desktop IDE written in Rust and built with egui. It brings a
 
 ## Performance
 
+### Windows
+
 Startup to the first window and memory with this repository open, measured with [`scripts/bench-windows.ps1`](scripts/bench-windows.ps1) on a laptop with an Intel Core i5-1335U, 16 GB RAM and Windows 11, on AC power. Median of 10 warm launches; memory is the private working set of the whole process tree (Task Manager's Memory column) 10 seconds after launch.
 
 | Editor | Startup | Memory |
@@ -46,7 +48,17 @@ Startup to the first window and memory with this repository open, measured with 
 | VS Code 1.148 | 261 ms | 1001 MiB |
 | WebStorm 2026.2 | 994 ms | 1646 MiB |
 
-The first window is an early milestone for every editor: it does not wait for the first painted frame or for indexing, and memory grows as language servers and indexes warm up. Numbers vary between machines, so run the script yourself (or [`scripts/bench-macos.swift`](scripts/bench-macos.swift) on a Mac) to compare on yours.
+### macOS
+
+Measured with [`scripts/bench-macos.swift`](scripts/bench-macos.swift) on an Intel MacBook Pro with a Core i5-1038NG7, 16 GB RAM, and macOS 26.7.3. Each editor opened the same checkout of this repository at `124ab9e`. VS Code used a separate profile with no added extensions. The script discards the first launch and reports 10 warm launches. For each launch it sums resident memory (RSS) across the process tree 10 seconds after the first visible window.
+
+| Editor | Startup median (min–max) | Memory median |
+|---|---:|---:|
+| **Neruvik** (release, `124ab9e`) | **615 ms** (577–680 ms) | **98 MiB** |
+| VS Code 1.135.0 | 1381 ms (1301–1408 ms) | 1446 MiB |
+| IntelliJ IDEA 2026.2.1 | 1813 ms (1701–2035 ms) | 2058 MiB |
+
+The startup timer stops at the first visible window. Painting and indexing can continue afterward, and memory can grow as language servers and indexes warm up. Run the scripts to compare the editors on your machine.
 
 ## Install
 
