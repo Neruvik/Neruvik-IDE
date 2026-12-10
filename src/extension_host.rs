@@ -645,7 +645,11 @@ exports.activate = ({subscriptions}) => {
         app.tabs[0].changes += 1;
         wait_for(&mut app, &ctx, |app| !app.extensions.active());
         assert_eq!(app.problem_counts(), (0, 1));
-        assert!(app.status.contains("extension-example.lint.log"));
+        assert!(
+            app.status.contains("extension-example.lint.log"),
+            "{}",
+            app.status
+        );
         language::stop_all(std::iter::empty());
         Ok(())
     }
