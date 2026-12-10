@@ -1,4 +1,5 @@
 mod dashboard;
+mod document;
 mod rest;
 
 use super::{
@@ -50,6 +51,7 @@ pub struct Panel {
     search_page: usize,
     requested_search_page: usize,
     columns: Vec<String>,
+    document_preview: Option<document::Preview>,
     document: String,
     document_id: String,
     selected_index: String,
@@ -87,6 +89,7 @@ impl Default for Panel {
             search_page: 0,
             requested_search_page: 0,
             columns: Vec::new(),
+            document_preview: None,
             document: "{}".into(),
             document_id: String::new(),
             selected_index: String::new(),
@@ -330,7 +333,11 @@ impl App {
         }
 
         egui::ScrollArea::vertical()
-            .id_salt(("elastic-content", self.elastic_workspace.page))
+            .id_salt((
+                "elastic-content",
+                self.elastic_workspace.page,
+                self.elastic_workspace.document_preview.is_some(),
+            ))
             .show(ui, |ui| {
                 Frame::new()
                     .inner_margin(egui::Margin::symmetric(20, 8))
@@ -400,6 +407,7 @@ impl App {
         let panel = &mut self.elastic_workspace;
         panel.page = page;
         panel.pending = None;
+        panel.document_preview = None;
         panel.data = Value::Null;
         panel.status.clear();
         if page == Page::Documents {
@@ -613,6 +621,10 @@ impl App {
     }
 
     fn elastic_documents_ui(&mut self, ui: &mut Ui, ctx: &Context) {
+        if self.elastic_workspace.document_preview.is_some() {
+            self.elastic_document_preview_ui(ui);
+            return;
+        }
         let panel = &mut self.elastic_workspace;
         let hits_data = std::mem::take(&mut panel.data);
         let hits = hits_data["hits"]["hits"]
@@ -1392,6 +1404,7 @@ impl Panel {
         body.insert("query".into(), query);
         body.insert("from".into(), json!(page * 50));
         body.insert("size".into(), json!(50));
+        body.insert("version".into(), json!(true));
         body.insert("seq_no_primary_term".into(), json!(true));
         Ok((
             reqwest::Method::POST,
@@ -1461,14 +1474,15 @@ impl Panel {
     }
 
     fn select_document(&mut self, hit: &Value) {
+        let Some(preview) = document::Preview::from_hit(hit) else {
+            return;
+        };
         self.pending = None;
-        self.document_id = hit["_id"].as_str().unwrap_or_default().into();
-        self.selected_index = hit["_index"].as_str().unwrap_or_default().into();
-        self.document = serde_json::to_string_pretty(&hit["_source"]).unwrap_or_default();
-        self.seq = hit["_seq_no"]
-            .as_i64()
-            .zip(hit["_primary_term"].as_i64())
-            .filter(|(sequence, term)| *sequence >= 0 && *term > 0);
+        self.document_id = preview.id.clone();
+        self.selected_index = preview.index.clone();
+        self.document = preview.source().unwrap_or("null").into();
+        self.seq = preview.edit_version();
+        self.document_preview = Some(preview);
     }
 
     /// The document's JSON and id, with Add, Save (only at the version that was read)
@@ -1664,11 +1678,91 @@ mod tests {
         assert_eq!(method, reqwest::Method::POST);
         assert_eq!(path, "/logs-*,catalog/_search");
         assert!(body.contains(r#""from":50"#));
+        assert!(body.contains(r#""version":true"#));
+        assert!(body.contains(r#""seq_no_primary_term":true"#));
         assert!(!safe_index("logs-*"));
         for invalid in ["", "a,,b", "../a", "a?x", "a%2fb", "a,-b", "a#b"] {
             assert!(!valid_search_target(invalid), "{invalid}");
         }
         Ok(())
+    }
+
+    #[test]
+    fn document_preview_shows_one_hit_and_leaves_search_results_available() {
+        let ctx = Context::default();
+        let mut app = App::new(&ctx, None);
+        let hit = json!({
+            "_index": "prod_search",
+            "_id": "article-42",
+            "_source": {"title": "Article title"},
+            "_version": 4,
+            "_seq_no": 1827,
+            "_primary_term": 1,
+        });
+        let panel = &mut app.elastic_workspace;
+        panel.data = json!({"hits": {"hits": [hit, {"_id": "other-hit"}]}});
+        panel.search_page = 2;
+        panel.select_document(&hit);
+
+        assert_eq!(
+            panel.versioned_path().as_deref(),
+            Some("/prod_search/_doc/article-42?if_seq_no=1827&if_primary_term=1")
+        );
+        let mut frame = |events| {
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(1280.0, 800.0),
+                )),
+                events,
+                ..egui::RawInput::default()
+            };
+            ctx.run(input, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| app.elastic_documents_ui(ui, ctx));
+            })
+        };
+        let output = frame(Vec::new());
+        let text: Vec<_> = output
+            .shapes
+            .iter()
+            .filter_map(|shape| match &shape.shape {
+                egui::Shape::Text(text) => Some(text),
+                _ => None,
+            })
+            .collect();
+        let labels: Vec<_> = text.iter().map(|shape| shape.galley.text()).collect();
+        let source = "{\n  \"title\": \"Article title\"\n}";
+        for expected in ["Article title", source, "_version", "1827"] {
+            assert!(labels.contains(&expected), "{labels:?}");
+        }
+        assert!(!labels.contains(&"other-hit"));
+
+        let click = |label: &str| {
+            let shape = text
+                .iter()
+                .find(|shape| shape.galley.text() == label)
+                .expect("button label is visible");
+            let pos = shape.pos + shape.galley.size() / 2.0;
+            let button = |pressed| egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: egui::Modifiers::NONE,
+            };
+            vec![egui::Event::PointerMoved(pos), button(true), button(false)]
+        };
+        let copied = frame(click(&t!("es.preview.copy_json")));
+        assert!(copied
+            .platform_output
+            .commands
+            .contains(&egui::OutputCommand::CopyText(source.into())));
+        frame(click(&t!("es.preview.back")));
+        assert!(app.elastic_workspace.document_preview.is_none());
+        assert_eq!(app.elastic_workspace.search_page, 2);
+        assert_eq!(
+            app.elastic_workspace.data["hits"]["hits"][1]["_id"],
+            "other-hit"
+        );
     }
 
     #[test]
