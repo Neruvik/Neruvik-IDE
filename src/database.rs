@@ -393,18 +393,29 @@ impl Panel {
             });
             let wake = ctx.clone();
             let worker = worker::spawn(connect, move || wake.request_repaint());
-            // The worker is gone when a shutdown fails to interrupt its statement: the
-            // panel hears of it through its notices, as no request is left to show it.
-            let (notices, ctx, key) = (self.notices.sender.clone(), ctx.clone(), key.to_owned());
-            worker.on_shutdown_failure(move |failure| {
-                notify(&notices, &ctx, key.clone(), 0, Notice::Shutdown(failure));
-            });
-            Link {
-                source: source.clone(),
-                worker,
-                cancel: None,
-            }
+            Self::attach(&self.notices.sender, key, source, worker, ctx)
         })
+    }
+
+    /// Wraps a worker in its link. The worker is gone when a shutdown fails to
+    /// interrupt its statement: the panel hears of it through its notices, as no
+    /// request is left to show it.
+    fn attach(
+        notices: &Sender<Report>,
+        key: &str,
+        source: &Source,
+        worker: Worker,
+        ctx: &Context,
+    ) -> Link {
+        let (notices, ctx, key) = (notices.clone(), ctx.clone(), key.to_owned());
+        worker.on_shutdown_failure(move |failure| {
+            notify(&notices, &ctx, key.clone(), 0, Notice::Shutdown(failure));
+        });
+        Link {
+            source: source.clone(),
+            worker,
+            cancel: None,
+        }
     }
 
     /// Ends the worker of a source and what waits for it. Dropping the worker shuts it

@@ -462,7 +462,7 @@ impl Session<'_> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::super::sqlite::Sqlite;
     use super::*;
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -833,7 +833,7 @@ mod tests {
     }
 
     /// Starts a worker over a `Stubborn` connection that runs a statement.
-    fn stubborn(
+    pub(crate) fn stubborn(
         works_on: usize,
         fails: bool,
     ) -> (Worker, Arc<AtomicUsize>, Arc<()>, Arc<AtomicBool>) {
