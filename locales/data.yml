@@ -1,28 +1,7 @@
 _version: 2
-database.error.client_start:
-  en: "Could not start the database client: %{error}"
-  pl: "Nie można uruchomić klienta bazy: %{error}"
-database.error.timeout:
-  en: "The query exceeded the 60 second limit and was stopped"
-  pl: "Zapytanie przekroczyło limit 60 sekund i zostało przerwane"
-database.error.psql_meta:
-  en: "psql commands starting with \\ are blocked"
-  pl: "Polecenia psql zaczynające się od \\ są zablokowane"
-database.error.sqlite_dot:
-  en: "sqlite3 commands starting with a dot are blocked"
-  pl: "Polecenia sqlite3 zaczynające się od kropki są zablokowane"
-database.error.name_dash:
-  en: "The database name cannot start with “-”"
-  pl: "Nazwa bazy nie może zaczynać się od „-”"
-database.error.path_dash:
-  en: "The database path cannot start with “-”"
-  pl: "Ścieżka bazy nie może zaczynać się od „-”"
 database.error.sqlite_path_missing:
   en: "Enter the path to the SQLite database file"
   pl: "Podaj ścieżkę do pliku bazy SQLite"
-database.error.client_failed:
-  en: "The database client exited with an error"
-  pl: "Klient bazy zakończył się błędem"
 database.error.no_query:
   en: "No query under the cursor"
   pl: "Brak zapytania pod kursorem"
@@ -71,9 +50,6 @@ database.sql.empty:
 database.sql.done:
   en: "Query executed."
   pl: "Zapytanie wykonane."
-database.sql.shown:
-  en: "Showing %{shown} of %{total} rows"
-  pl: "Pokazano %{shown} z %{total} wierszy"
 database.panel.title:
   en: "Databases"
   pl: "Bazy danych"
@@ -96,8 +72,8 @@ database.panel.remove:
   en: "Delete"
   pl: "Usuń"
 database.panel.note:
-  en: "Neruvik uses psql, mysql or sqlite3 from PATH. Passwords go to the system keychain (macOS Keychain, Windows Credential Manager, Secret Service on Linux)."
-  pl: "Neruvik używa psql, mysql albo sqlite3 z PATH. Hasła trafiają do pęku kluczy systemu (Pęk kluczy macOS, Menedżer poświadczeń Windows, Secret Service na Linuksie)."
+  en: "Neruvik connects to the database directly, without psql, mysql or sqlite3, and keeps the connection open until the source settings change. ~/.pgpass, ~/.my.cnf and libpq environment variables such as PGHOST or PGSSLROOTCERT are not read; only a source saved without an encryption setting follows PGSSLMODE. Passwords go to the system keychain (macOS Keychain, Windows Credential Manager, Secret Service on Linux)."
+  pl: "Neruvik łączy się z bazą bezpośrednio, bez psql, mysql ani sqlite3, i trzyma połączenie otwarte do zmiany ustawień źródła. Pliki ~/.pgpass i ~/.my.cnf oraz zmienne środowiskowe libpq, takie jak PGHOST czy PGSSLROOTCERT, nie są czytane; tylko źródło zapisane bez ustawienia szyfrowania kieruje się PGSSLMODE. Hasła trafiają do pęku kluczy systemu (Pęk kluczy macOS, Menedżer poświadczeń Windows, Secret Service na Linuksie)."
 database.message.removed:
   en: "Source removed."
   pl: "Usunięto źródło."
@@ -107,6 +83,9 @@ database.message.saved:
 database.source.tables.tooltip:
   en: "Show tables"
   pl: "Pokaż tabele"
+database.source.preview.tooltip:
+  en: "SELECT * FROM … — rows load in pages"
+  pl: "SELECT * FROM … — wiersze wczytywane stronami"
 database.source.edit:
   en: "Edit"
   pl: "Edytuj"
@@ -194,3 +173,123 @@ http.sample.get:
 http.sample.post:
   en: "POST with JSON example"
   pl: "Przykład POST z JSON"
+database.error.worker_start:
+  en: "Could not start the database connection"
+  pl: "Nie można uruchomić połączenia z bazą"
+database.error.port:
+  en: "Port “%{port}” is not a number from 1 to 65535"
+  pl: "Port „%{port}” nie jest liczbą od 1 do 65535"
+database.error.sqlite_open:
+  en: "Could not open %{path}: %{error}"
+  pl: "Nie można otworzyć %{path}: %{error}"
+database.error.interrupted:
+  en: "Query interrupted"
+  pl: "Zapytanie przerwane"
+database.error.cancel_failed:
+  en: "Could not stop the query on the server: %{error}. The connection will be opened again for the next query."
+  pl: "Nie udało się zatrzymać zapytania na serwerze: %{error}. Przy następnym zapytaniu połączenie zostanie otwarte ponownie."
+database.error.cancel_request:
+  en: "Could not send the cancel request: %{error}. The request keeps running."
+  pl: "Nie udało się wysłać prośby o przerwanie: %{error}. Żądanie nadal trwa."
+database.error.copy_unsupported:
+  en: "COPY FROM STDIN and COPY TO STDOUT are not supported (%{error}). The connection will be opened again for the next query."
+  pl: "COPY FROM STDIN i COPY TO STDOUT nie są obsługiwane (%{error}). Przy następnym zapytaniu połączenie zostanie otwarte ponownie."
+database.error.encryption_choice:
+  en: "This source was saved before the Encryption setting existed, and %{file} sets how the server is verified, which Neruvik does not read. Choose Encryption in the source form and save it."
+  pl: "To źródło zapisano przed pojawieniem się ustawienia szyfrowania, a plik %{file} określa sposób weryfikacji serwera, którego Neruvik nie czyta. Wybierz Szyfrowanie w formularzu źródła i zapisz je."
+database.error.local_infile:
+  en: "LOAD DATA LOCAL INFILE is not supported: Neruvik does not send local files to the server."
+  pl: "LOAD DATA LOCAL INFILE nie jest obsługiwane: Neruvik nie wysyła lokalnych plików na serwer."
+database.error.shutdown_incomplete:
+  en: "The query could not be stopped on the server after the source changed; it may still be running."
+  pl: "Nie udało się zatrzymać zapytania na serwerze po zmianie źródła; może nadal działać."
+database.error.setup_timeout:
+  en: "The server did not finish setting up the connection within %{seconds} s"
+  pl: "Serwer nie dokończył nawiązywania połączenia w ciągu %{seconds} s"
+database.form.tls:
+  en: "Encryption"
+  pl: "Szyfrowanie"
+database.tls.disable:
+  en: "no encryption"
+  pl: "bez szyfrowania"
+database.tls.prefer:
+  en: "when the server allows"
+  pl: "gdy serwer pozwala"
+database.tls.require:
+  en: "always, without verification"
+  pl: "zawsze, bez weryfikacji"
+database.tls.verify_full:
+  en: "always, with certificate verification"
+  pl: "zawsze, z weryfikacją certyfikatu"
+database.error.csv_closed:
+  en: "The CSV file is already closed"
+  pl: "Plik CSV jest już zamknięty"
+database.error.export_interrupted:
+  en: "Export interrupted"
+  pl: "Eksport przerwany"
+database.error.result_closed:
+  en: "The result is already closed; run the query again"
+  pl: "Wynik jest już zamknięty; wykonaj zapytanie ponownie"
+database.result.complete:
+  en: "%{rows} · %{ms} ms"
+  pl: "%{rows} · %{ms} ms"
+database.result.open:
+  en: "%{rows}, more available · %{ms} ms"
+  pl: "%{rows}, są kolejne · %{ms} ms"
+database.result.closed:
+  en: "%{rows}, the rest was not loaded · %{ms} ms"
+  pl: "%{rows}, reszta nie została wczytana · %{ms} ms"
+database.result.waiting:
+  en: "Running… %{seconds} s"
+  pl: "Trwa… %{seconds} s"
+database.result.cancel:
+  en: "Cancel"
+  pl: "Przerwij"
+database.result.cancel.tooltip:
+  en: "Cancels the query on the server"
+  pl: "Przerywa zapytanie na serwerze"
+database.result.connection_closed:
+  en: "The database connection was closed"
+  pl: "Połączenie z bazą zostało zamknięte"
+database.result.replaced:
+  en: "Result closed: the connection ran another query"
+  pl: "Wynik zamknięty: połączenie wykonało kolejne zapytanie"
+database.result.file_name:
+  en: "result.csv"
+  pl: "wynik.csv"
+database.result.exported:
+  en: "Saved %{rows} to %{path}"
+  pl: "Zapisano %{rows} do %{path}"
+database.result.more:
+  en: "Load Next %{count}"
+  pl: "Wczytaj kolejne %{count}"
+database.result.all:
+  en: "Load All"
+  pl: "Wczytaj wszystkie"
+database.result.all.tooltip:
+  en: "The preview holds at most %{max} rows"
+  pl: "Podgląd mieści najwyżej %{max} wierszy"
+database.result.export_loaded:
+  en: "Export Loaded (%{count}) to CSV…"
+  pl: "Eksportuj wczytane (%{count}) do CSV…"
+database.result.export_loaded.tooltip:
+  en: "The rest of the result is already closed: run the query again to save all of it"
+  pl: "Reszta wyniku jest już zamknięta: wykonaj zapytanie ponownie, aby zapisać całość"
+database.result.export_all:
+  en: "Export All to CSV…"
+  pl: "Eksportuj całość do CSV…"
+database.result.export_all.tooltip:
+  en: "Saves the loaded rows and reads the rest of the result from the server straight into the file"
+  pl: "Zapisuje wczytane wiersze i czyta z serwera resztę wyniku prosto do pliku"
+database.result.export:
+  en: "Export to CSV…"
+  pl: "Eksportuj do CSV…"
+database.result.export.tooltip:
+  en: "Saves the whole result"
+  pl: "Zapisuje cały wynik"
+database.result.limit:
+  en: "The preview holds at most %{max} rows; the CSV export saves the whole result."
+  pl: "Podgląd mieści najwyżej %{max} wierszy; eksport do CSV zapisze cały wynik."
+database.message.tables_shown:
+  en: "Showing the first %{count} tables"
+  pl: "Pokazano pierwsze %{count} tabel"
