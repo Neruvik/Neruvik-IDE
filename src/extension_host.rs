@@ -516,6 +516,9 @@ mod tests {
     const FIXTURE: &str = r"
 const vscode = require('vscode');
 exports.activate = ({subscriptions}) => {
+    if (!vscode.workspace.textDocuments.some(doc => doc.languageId === 'plaintext' && doc.getText() === 'notes')) {
+        throw Error('missing open plain-text buffer');
+    }
     const first = vscode.languages.createDiagnosticCollection('first');
     const second = vscode.languages.createDiagnosticCollection('second');
     function lint(doc) {
@@ -580,11 +583,17 @@ exports.activate = ({subscriptions}) => {
         let source = Path::new("index.js");
         let entry = root.join("fixture.cjs");
         fs::write(root.join(source), "one")?;
+        let notes = Path::new("notes.txt");
+        fs::write(root.join(notes), "notes")?;
         fs::write(&entry, FIXTURE)?;
         let ctx = Context::default();
         let mut app = App::new(&ctx, None);
         app.open_project(&root, &ctx);
+        app.open_tab(notes);
         app.open_tab(source);
+        let index = app
+            .active
+            .ok_or_else(|| io::Error::other("JavaScript tab missing"))?;
         let extension = Extension {
             id: "example.lint".into(),
             name: "Fixture".into(),
@@ -625,15 +634,15 @@ exports.activate = ({subscriptions}) => {
 
         inject_clear(&mut app, &id, 1, "collection-1")?;
         assert_eq!(app.problem_counts(), (1, 1));
-        app.tabs[0].text = "new text".into();
-        app.tabs[0].changes += 1;
+        app.tabs[index].text = "new text".into();
+        app.tabs[index].changes += 1;
         assert_eq!(app.problem_counts(), (0, 1));
         wait_for(&mut app, &ctx, |app| app.problem_counts() == (2, 1));
         inject_clear(&mut app, &id, 1, "collection-2")?;
         assert_eq!(app.problem_counts(), (2, 1));
 
-        app.tabs[0].text = "one".into();
-        app.close_tab(0);
+        app.tabs[index].text = "one".into();
+        app.close_tab(index);
         assert_eq!(app.problem_counts(), (0, 1));
         app.open_tab(source);
         wait_for(&mut app, &ctx, |app| app.problem_counts() == (2, 1));
@@ -641,8 +650,8 @@ exports.activate = ({subscriptions}) => {
         inject_clear(&mut app, &id, 1, "collection-2")?;
         assert_eq!(app.problem_counts(), (2, 1));
 
-        app.tabs[0].text = "crash".into();
-        app.tabs[0].changes += 1;
+        app.tabs[index].text = "crash".into();
+        app.tabs[index].changes += 1;
         wait_for(&mut app, &ctx, |app| !app.extensions.active());
         assert_eq!(app.problem_counts(), (0, 1));
         assert!(
