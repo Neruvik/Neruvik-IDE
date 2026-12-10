@@ -225,8 +225,8 @@ fn unpack(mut archive: ZipArchive<File>, staging: &Path) -> io::Result<()> {
     let mut remaining = MAX_PACKAGE_BYTES;
     for index in 0..archive.len() {
         let mut item = archive.by_index(index).map_err(|_| invalid())?;
-        let name = item.name();
-        let path = safe_relative(name.strip_suffix('/').unwrap_or(name))?;
+        let name = item.name().map_err(|_| unsafe_path())?;
+        let path = safe_relative(name.strip_suffix('/').unwrap_or(name.as_ref()))?;
         if item.enclosed_name().is_none()
             || item
                 .unix_mode()

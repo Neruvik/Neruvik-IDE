@@ -128,9 +128,8 @@ impl Host {
             self.closed.pop_front();
         }
         for tab in tabs.iter().filter(|tab| !tab.external()) {
-            let Some((language, _)) = language::server(&tab.relative) else {
-                continue;
-            };
+            let language =
+                language::server(&tab.relative).map_or("plaintext", |(language, _)| language);
             self.synchronize_document(project, tab, language, next_document)?;
         }
         Ok(())
