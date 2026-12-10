@@ -24,6 +24,12 @@ The terminal runs an interactive shell in a pseudoterminal; command mode runs in
 
 The PR panel uses the authenticated GitHub CLI (`gh`) or GitLab CLI (`glab`) depending on `origin`. It can display diffs, checks, discussions, and review actions. Review actions operate through the corresponding CLI as the signed-in user. Local agent actions use the currently checked-out code; verify the branch before applying them.
 
+### VS Code extensions
+
+With a project open and Node.js 20.19 or later on your PATH, open **Plugins → VS Code Extensions → Install VSIX…** and select a local package. Enable the installed extension in the same panel and open a JavaScript file. Installed packages stay in `.neruvik/extensions/`. The pilot runs one extension at a time and requires you to enable it for each project session. Enabled extensions run with your local permissions.
+
+The pilot supports CommonJS extensions that declare `onLanguage:javascript`. It provides open document snapshots, document events, and diagnostic collections. If activation fails, the status message points to the host log in `.neruvik/logs/`.
+
 ## Agent workflows
 
 The agent panel uses a locally installed, authenticated Claude Code or Codex CLI. Ask and Plan are read-only; Propose requests file content for review; Execute allows edits and selected build/test commands. Before Execute, Neruvik creates a Git snapshot without changing the index or HEAD. It requires a Git repository and saved tabs. Review changes and keep or revert them afterwards.
