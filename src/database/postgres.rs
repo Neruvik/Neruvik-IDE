@@ -8,6 +8,8 @@ use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, Server
 use rustls::crypto::{verify_tls12_signature, verify_tls13_signature, CryptoProvider};
 use rustls::pki_types::{CertificateDer, ServerName, UnixTime};
 use rustls::{ClientConfig, DigitallySignedStruct, RootCertStore, SignatureScheme};
+use std::ffi::OsString;
+use std::path::PathBuf;
 use std::sync::Arc;
 use tokio::runtime::Runtime;
 use tokio_postgres::config::SslMode;
@@ -92,6 +94,19 @@ fn tls_connector(tls: Tls) -> Result<MakeRustlsConnect, String> {
     Ok(MakeRustlsConnect::new(config.with_no_client_auth()))
 }
 
+/// The root certificate file `psql` would trust the server by, if one is set: libpq then
+/// verifies the server with it, which this client does not do for a source saved before
+/// the Encryption setting existed.
+fn root_certificate(variable: Option<OsString>, home: Option<PathBuf>) -> Option<String> {
+    if let Some(file) = variable.filter(|file| !file.is_empty()) {
+        return Some(file.to_string_lossy().into_owned());
+    }
+    let default = home?.join(".postgresql").join("root.crt");
+    default
+        .is_file()
+        .then(|| default.to_string_lossy().into_owned())
+}
+
 /// The server's message with its detail and hint, as `psql` prints them.
 fn message(error: &tokio_postgres::Error) -> String {
     let Some(db) = error.as_db_error() else {
@@ -138,6 +153,14 @@ impl Postgres {
         if let Some(password) = password {
             config.password(password);
         }
+        if source.tls.is_none() && source.encryption() != Tls::Disable {
+            if let Some(file) = root_certificate(
+                std::env::var_os("PGSSLROOTCERT"),
+                std::env::var_os("HOME").map(PathBuf::from),
+            ) {
+                return Err(t!("database.error.encryption_choice", file = file).into_owned());
+            }
+        }
         let tls = tls_connector(source.encryption())?;
         // `connect_timeout` covers only the TCP connection: bound TLS, authentication
         // and the first answer too, as the interface cannot cancel them.
@@ -183,9 +206,10 @@ impl Postgres {
 }
 
 impl Postgres {
-    /// Stops a result the pager no longer wants. The session is kept only when the
-    /// server confirms the cancel by ending the statement with `query_canceled`: a
-    /// cancel it has not acted on yet could stop the next statement instead.
+    /// Stops a result the pager no longer wants and retires the session. The server
+    /// may end the statement for another reason, such as a statement timeout, before it
+    /// handles the cancel, and `query_canceled` does not say whose cancel it was: a
+    /// request still on its way could stop the next statement instead.
     fn abandon(
         &mut self,
         mut stream: std::pin::Pin<&mut tokio_postgres::SimpleQueryStream>,
@@ -195,14 +219,16 @@ impl Postgres {
             self.broken = true;
             return Err(t!("database.error.cancel_failed", error = error).into_owned());
         }
-        let mut confirmed = false;
+        self.broken = true;
         while let Some(received) = self.runtime.block_on(stream.next()) {
             if let Err(error) = received {
-                confirmed = error.code() == Some(&SqlState::QUERY_CANCELED);
-                break;
+                // Only the cancel itself is expected here; anything else is the user's.
+                return match error.code() {
+                    Some(&SqlState::QUERY_CANCELED) => Ok(()),
+                    _ => Err(message(&error)),
+                };
             }
         }
-        self.broken = !confirmed;
         Ok(())
     }
 }
@@ -220,8 +246,20 @@ impl Connection for Postgres {
                 .enable_all()
                 .build()
                 .map_err(|error| error.to_string())?;
+            // The cancel connection can stall like any other: bound it, so a stop never
+            // holds the worker or the panel for good.
             runtime
-                .block_on(token.cancel_query(tls.clone()))
+                .block_on(async {
+                    tokio::time::timeout(driver::SETUP_TIMEOUT, token.cancel_query(tls.clone()))
+                        .await
+                })
+                .map_err(|_| {
+                    t!(
+                        "database.error.setup_timeout",
+                        seconds = driver::SETUP_TIMEOUT.as_secs()
+                    )
+                    .into_owned()
+                })?
                 .map_err(|error| message(&error))
         })
     }
@@ -264,7 +302,10 @@ impl Connection for Postgres {
                     {
                         Ok(values) => values,
                         Err(error) => {
+                            // A cancel that was sent is not one the server has acted on:
+                            // retire the session so it cannot stop the next statement.
                             let _ = self.canceller()();
+                            self.broken = true;
                             return Err(message(&error));
                         }
                     };
@@ -338,6 +379,23 @@ mod tests {
         assert!(Postgres::connect(&source, None).is_err());
     }
 
+    /// PR #45 review: a root certificate `psql` would verify with is not ignored for a
+    /// source saved before the Encryption setting existed.
+    #[test]
+    fn a_configured_root_certificate_is_found() {
+        let temp = tempfile::tempdir().expect("temporary directory");
+        let home = Some(temp.path().to_path_buf());
+        assert_eq!(root_certificate(None, home.clone()), None);
+        assert_eq!(
+            root_certificate(Some("/ca.pem".into()), None).as_deref(),
+            Some("/ca.pem")
+        );
+        assert_eq!(root_certificate(Some("".into()), home.clone()), None);
+        std::fs::create_dir(temp.path().join(".postgresql")).expect("directory");
+        std::fs::write(temp.path().join(".postgresql/root.crt"), "").expect("file");
+        assert!(root_certificate(None, home).is_some());
+    }
+
     #[test]
     fn runs_for_real_against_a_test_server() {
         let Some((source, password)) = server() else {
@@ -367,9 +425,10 @@ mod tests {
             .expect("stopped");
         assert_eq!(pages, 1);
         assert!(
-            !postgres.retired(),
-            "a cancel the server confirmed keeps the session"
+            postgres.retired(),
+            "a stopped result retires the session: its cancel may still be on the way"
         );
+        let mut postgres = Postgres::connect(&source, Some(&password)).expect("reconnect");
         assert_eq!(
             collect(&mut postgres, "SELECT 2", 1).expect("next query"),
             [vec![text("2")]]

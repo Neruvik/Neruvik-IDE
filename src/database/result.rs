@@ -1,6 +1,6 @@
 //! The result card: the rows read so far, how to read more, export them or stop.
 
-use super::csv::Export;
+use super::csv::{Export, Fate};
 use super::driver::Row;
 use super::worker::Command;
 use super::{notify, Notice, Pending, Table, Wait, MAX_ROWS, PAGE_ROWS};
@@ -9,7 +9,6 @@ use crate::App;
 use egui::{Align, Context, Layout, RichText, Ui};
 use egui_extras::{Column, TableBuilder};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Sender;
 use std::sync::Arc;
 use std::time::Duration;
@@ -189,9 +188,16 @@ impl App {
                 return action;
             }
             Some(Err(error)) => {
-                ui.add(
-                    egui::Label::new(RichText::new(error).monospace().color(pal().error)).wrap(),
-                );
+                // A long server error scrolls inside the dock instead of being clipped.
+                egui::ScrollArea::vertical()
+                    .id_salt("sql-error")
+                    .auto_shrink([false, true])
+                    .show(ui, |ui| {
+                        ui.add(
+                            egui::Label::new(RichText::new(error).monospace().color(pal().error))
+                                .wrap(),
+                        );
+                    });
                 return action;
             }
             Some(Ok(output)) => output,
@@ -267,7 +273,7 @@ impl App {
             Rest::Complete | Rest::Closed => None,
         };
         let (columns, rows) = (output.table.columns.clone(), output.table.rows.clone());
-        let stop = Arc::new(AtomicBool::new(false));
+        let stop = Arc::new(Fate::default());
         let mut pending = Pending::new(key.clone(), id, Wait::Export);
         pending.stop = Some(Arc::clone(&stop));
         self.db.pending = Some(pending);
@@ -293,7 +299,7 @@ struct ExportJob {
     id: u64,
     /// The worker that adds the unread rows of an open result.
     worker: Option<Sender<Command>>,
-    stop: Arc<AtomicBool>,
+    stop: Arc<Fate>,
 }
 
 impl ExportJob {
@@ -317,7 +323,7 @@ impl ExportJob {
     ) -> Result<Option<(PathBuf, u64)>, String> {
         let stopped = || {
             self.stop
-                .load(Ordering::Relaxed)
+                .cancelled()
                 .then(|| t!("database.error.interrupted").into_owned())
         };
         let mut export = Export::create(&self.path, columns)?;
@@ -340,7 +346,7 @@ impl ExportJob {
                 .map(|()| None)
                 .map_err(|_| t!("database.result.connection_closed").into_owned()),
             None => export
-                .finish()
+                .finish(&self.stop)
                 .map(|count| Some((self.path.clone(), count))),
         }
     }
@@ -417,11 +423,15 @@ mod tests {
     }
 
     fn job(path: PathBuf, worker: Option<Sender<Command>>, stopped: bool) -> ExportJob {
+        let stop = Arc::new(Fate::default());
+        if stopped {
+            stop.cancel();
+        }
         ExportJob {
             path,
             id: 7,
             worker,
-            stop: Arc::new(AtomicBool::new(stopped)),
+            stop,
         }
     }
 
@@ -456,8 +466,8 @@ mod tests {
         else {
             panic!("the worker gets the export");
         };
-        assert!(!stop.load(Ordering::Relaxed));
-        assert_eq!(export.finish(), Ok(2500), "the loaded rows come first");
+        assert!(!stop.cancelled());
+        assert_eq!(export.finish(&stop), Ok(2500), "the loaded rows come first");
         assert!(path.exists());
     }
 

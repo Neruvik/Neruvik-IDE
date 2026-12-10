@@ -4,7 +4,38 @@
 use super::driver::Row;
 use std::io::{self, BufWriter, Write};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU8, Ordering};
 use tempfile::NamedTempFile;
+
+const OPEN: u8 = 0;
+const CANCELLED: u8 = 1;
+const COMMITTED: u8 = 2;
+
+/// Who ends an export: a cancel before the file is put in place, or the commit. The
+/// first to claim it wins, so a cancel that loses the race finds a finished export, and
+/// a commit that loses leaves the destination as it was.
+#[derive(Debug, Default)]
+pub struct Fate(AtomicU8);
+
+impl Fate {
+    /// Cancels the export unless it has been put in place already.
+    pub fn cancel(&self) {
+        let _ = self
+            .0
+            .compare_exchange(OPEN, CANCELLED, Ordering::AcqRel, Ordering::Acquire);
+    }
+
+    pub fn cancelled(&self) -> bool {
+        self.0.load(Ordering::Acquire) == CANCELLED
+    }
+
+    /// Claims the commit; false when the export was cancelled first.
+    fn commit(&self) -> bool {
+        self.0
+            .compare_exchange(OPEN, COMMITTED, Ordering::AcqRel, Ordering::Acquire)
+            .is_ok()
+    }
+}
 
 fn field(out: &mut impl Write, value: Option<&str>) -> io::Result<()> {
     let Some(text) = value else {
@@ -87,7 +118,8 @@ impl Export {
     }
 
     /// Flushes the file and puts it in place of `path`; gives the number of rows written.
-    pub fn finish(mut self) -> Result<u64, String> {
+    /// A cancel that wins `fate` before the file is put in place abandons the export.
+    pub fn finish(mut self, fate: &Fate) -> Result<u64, String> {
         let out = self
             .out
             .take()
@@ -95,6 +127,10 @@ impl Export {
         let error = |error: io::Error| format!("{}: {error}", self.path.display());
         let file = out.into_inner().map_err(|error| error.to_string())?;
         file.as_file().sync_all().map_err(error)?;
+        if !fate.commit() {
+            // Dropping the temporary file removes it.
+            return Err(t!("database.error.interrupted").into_owned());
+        }
         file.persist(&self.path)
             .map_err(|persist| error(persist.error))?;
         Ok(self.rows)
@@ -118,7 +154,7 @@ mod tests {
                 vec![text("3"), text("a, \"b\"\nc")],
             ])
             .expect("rows");
-        assert_eq!(export.finish(), Ok(3));
+        assert_eq!(export.finish(&Fate::default()), Ok(3));
         assert_eq!(
             std::fs::read_to_string(&path).expect("file"),
             "id,note\r\n1,\r\n2,\"\"\r\n3,\"a, \"\"b\"\"\nc\"\r\n"
@@ -140,7 +176,7 @@ mod tests {
                 vec![text("")],
             ])
             .expect("rows");
-        assert_eq!(export.finish(), Ok(4));
+        assert_eq!(export.finish(&Fate::default()), Ok(4));
         assert_eq!(
             std::fs::read_to_string(&path).expect("file"),
             "value\r\n\"\\.\"\r\nnext\r\n\r\n\"\"\r\n"

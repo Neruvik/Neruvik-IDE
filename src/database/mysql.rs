@@ -3,12 +3,16 @@
 use super::driver::{self, Canceller, Connection, Pager, Row};
 use super::{Source, Tls};
 use mysql::prelude::Queryable;
-use mysql::{Conn, DriverError, Error, Opts, OptsBuilder, SslOpts, Value};
-use std::sync::Arc;
+use mysql::{Conn, DriverError, Error, LocalInfileHandler, Opts, OptsBuilder, SslOpts, Value};
+use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{mpsc, Arc};
 
 pub struct Mysql {
     connection: Conn,
     opts: Opts,
+    /// The server asked for a local file (`LOAD DATA LOCAL INFILE`), which is refused.
+    refused: Arc<AtomicBool>,
     /// A stopped result could not be cancelled and was abandoned unread: the
     /// session is mid-response and must not run another statement.
     broken: bool,
@@ -27,12 +31,58 @@ fn message(error: &Error) -> String {
 fn text(value: Value) -> Option<String> {
     match value {
         Value::NULL => None,
-        Value::Bytes(bytes) => Some(
-            String::from_utf8(bytes)
-                .unwrap_or_else(|error| String::from_utf8_lossy(error.as_bytes()).into_owned()),
-        ),
+        Value::Bytes(bytes) => Some(String::from_utf8(bytes).unwrap_or_else(|error| {
+            // Bytes that are not text, such as a BLOB, in hex: distinct values stay distinct.
+            let mut hex = String::from("0x");
+            for byte in error.as_bytes() {
+                hex.push_str(&format!("{byte:02x}"));
+            }
+            hex
+        })),
         other => Some(other.as_sql(true)),
     }
+}
+
+/// Opens a connection, giving up when the server accepts TCP but never finishes the
+/// handshake: the driver has no deadline for that, and the interface cannot cancel it.
+/// An abandoned attempt ends on its own thread when the server answers or hangs up.
+/// Queries keep having no time limit.
+fn open(opts: Opts) -> Result<Result<Conn, Error>, String> {
+    let (sender, receiver) = mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = sender.send(Conn::new(opts));
+    });
+    receiver.recv_timeout(driver::SETUP_TIMEOUT).map_err(|_| {
+        t!(
+            "database.error.setup_timeout",
+            seconds = driver::SETUP_TIMEOUT.as_secs()
+        )
+        .into_owned()
+    })
+}
+
+/// The option file of a `mysql` client that sets how the server is verified, if any:
+/// the old client read it, this one does not.
+fn option_file_with_ssl(home: Option<&Path>) -> Option<String> {
+    let mut files = vec!["/etc/my.cnf".into(), "/etc/mysql/my.cnf".into()];
+    if let Some(home) = home {
+        files.push(home.join(".my.cnf"));
+        files.push(home.join(".mylogin.cnf"));
+    }
+    files.into_iter().find_map(|file| {
+        // `.mylogin.cnf` is encrypted: its presence is all that can be told.
+        let sets_ssl = if file.ends_with(".mylogin.cnf") {
+            file.is_file()
+        } else {
+            std::fs::read_to_string(&file).is_ok_and(|text| {
+                text.lines().any(|line| {
+                    let line = line.trim().to_ascii_lowercase();
+                    !line.starts_with(['#', ';']) && line.starts_with("ssl")
+                })
+            })
+        };
+        sets_ssl.then(|| file.display().to_string())
+    })
 }
 
 impl Mysql {
@@ -44,7 +94,23 @@ impl Mysql {
         };
         let database = source.database.trim();
         let tls = source.encryption();
+        if source.tls.is_none() && tls != Tls::Disable {
+            let home = std::env::var_os("HOME").map(std::path::PathBuf::from);
+            if let Some(file) = option_file_with_ssl(home.as_deref()) {
+                return Err(t!("database.error.encryption_choice", file = file).into_owned());
+            }
+        }
+        let refused = Arc::new(AtomicBool::new(false));
+        let flag = Arc::clone(&refused);
         let builder = OptsBuilder::new()
+            // The driver does not read local files: refuse the request, and retire the
+            // connection, as the transfer is left unfinished.
+            .local_infile_handler(Some(LocalInfileHandler::new(move |_, _| {
+                flag.store(true, Ordering::Relaxed);
+                Err(std::io::Error::other(
+                    "LOAD DATA LOCAL INFILE is not supported",
+                ))
+            })))
             .ip_or_hostname(Some(if host.is_empty() { "localhost" } else { host }))
             .tcp_port(driver::port(&source.port, 3306)?)
             .user(Some(user))
@@ -65,17 +131,18 @@ impl Mysql {
             Tls::VerifyFull => Some(SslOpts::default()),
         };
         let opts = Opts::from(builder.clone().ssl_opts(ssl));
-        let (connection, opts) = match Conn::new(opts.clone()) {
+        let (connection, opts) = match open(opts.clone())? {
             Ok(connection) => (connection, opts),
             Err(Error::DriverError(DriverError::TlsNotSupported)) if tls == Tls::Prefer => {
                 let plain = Opts::from(builder.ssl_opts(None));
-                (Conn::new(plain.clone()).map_err(|e| message(&e))?, plain)
+                (open(plain.clone())?.map_err(|e| message(&e))?, plain)
             }
             Err(error) => return Err(message(&error)),
         };
         Ok(Self {
             connection,
             opts,
+            refused,
             broken: false,
         })
     }
@@ -91,7 +158,7 @@ impl Connection for Mysql {
         let opts = self.opts.clone();
         let id = self.connection.connection_id();
         Arc::new(move || {
-            let mut connection = Conn::new(opts.clone()).map_err(|e| message(&e))?;
+            let mut connection = open(opts.clone())?.map_err(|e| message(&e))?;
             connection
                 .query_drop(format!("KILL QUERY {id}"))
                 .map_err(|e| message(&e))
@@ -99,7 +166,27 @@ impl Connection for Mysql {
     }
 
     fn stream(&mut self, sql: &str, pager: &mut Pager<'_>) -> Result<(), String> {
-        let cancel = self.canceller();
+        let result = self.run(sql, pager);
+        if self.refused.swap(false, Ordering::Relaxed) {
+            // The server waits for the file the transfer never sent.
+            self.broken = true;
+            return Err(t!("database.error.local_infile").into_owned());
+        }
+        result
+    }
+
+    fn alive(&mut self) -> bool {
+        !self.broken && self.connection.ping().is_ok()
+    }
+
+    fn retired(&self) -> bool {
+        self.broken
+    }
+}
+
+impl Mysql {
+    fn run(&mut self, sql: &str, pager: &mut Pager<'_>) -> Result<(), String> {
+        let cancel = Connection::canceller(self);
         let mut result = self.connection.query_iter(sql).map_err(|e| message(&e))?;
         let stopped = 'sets: loop {
             let Some(mut set) = result.iter() else {
@@ -150,14 +237,6 @@ impl Connection for Mysql {
             }
         }
     }
-
-    fn alive(&mut self) -> bool {
-        !self.broken && self.connection.ping().is_ok()
-    }
-
-    fn retired(&self) -> bool {
-        self.broken
-    }
 }
 
 #[cfg(test)]
@@ -174,6 +253,30 @@ mod tests {
             Some("zaż")
         );
         assert_eq!(text(Value::Int(-3)).as_deref(), Some("-3"));
+        assert_eq!(text(Value::Bytes(vec![0x80])).as_deref(), Some("0x80"));
+        assert_eq!(
+            text(Value::Bytes(vec![0x81, 0x00])).as_deref(),
+            Some("0x8100")
+        );
+    }
+
+    /// PR #45 review: a client option file that sets SSL is not ignored for a source
+    /// saved before the Encryption setting existed.
+    #[test]
+    fn an_option_file_with_ssl_is_found() {
+        let temp = tempfile::tempdir().expect("temporary directory");
+        let home = temp.path();
+        let file = home.join(".my.cnf");
+        std::fs::write(&file, "[client]\n# ssl-mode=DISABLED\nuser=a\n").expect("file");
+        // `/etc` may hold a file of its own on the machine that runs the test.
+        let found = option_file_with_ssl(Some(home));
+        assert_ne!(found.as_deref(), Some(file.to_str().expect("path")));
+        std::fs::write(&file, "[client]\nssl-mode=VERIFY_IDENTITY\n").expect("file");
+        let found = option_file_with_ssl(Some(home)).expect("found");
+        assert!(
+            found.ends_with(".my.cnf") || found.starts_with("/etc"),
+            "{found}"
+        );
     }
 
     #[test]

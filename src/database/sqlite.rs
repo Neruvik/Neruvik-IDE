@@ -99,7 +99,14 @@ impl Connection for Sqlite {
 
     fn stream(&mut self, sql: &str, pager: &mut Pager<'_>) -> Result<(), String> {
         let mut batch = Batch::new(&self.connection, sql);
+        // `sqlite3_interrupt` misses a statement that has not started, and the progress
+        // hook looks only every `PROGRESS_STEPS` steps, so a short write could commit
+        // after a cancel: look at the request before each statement is stepped.
+        let interrupted = || t!("database.error.interrupted").into_owned();
         while let Some(mut statement) = batch.next().map_err(|e| message(&e))? {
+            if self.cancelled.load(Ordering::Relaxed) {
+                return Err(interrupted());
+            }
             let count = statement.column_count();
             let columns = statement.column_names().map(str::to_owned).collect();
             let shown = pager.begin(columns);
@@ -246,6 +253,26 @@ mod tests {
         sqlite.begin();
         let (_, rows) = collect(&mut sqlite, "SELECT 1").expect("next operation");
         assert_eq!(rows, [vec![Some("1".to_owned())]]);
+    }
+
+    /// PR #45 review: a single-row write finishes within one progress interval, so a
+    /// cancel that came first must be seen before the statement is stepped.
+    #[test]
+    fn a_cancelled_short_write_changes_nothing() {
+        let temp = tempfile::tempdir().expect("temporary directory");
+        let mut sqlite = Sqlite::open(temp.path(), "app.db").expect("open");
+        collect(&mut sqlite, "CREATE TABLE t(x)").expect("create");
+        sqlite.begin();
+        assert_eq!(sqlite.canceller()(), Ok(()));
+        let error = collect(&mut sqlite, "INSERT INTO t VALUES (1)").expect_err("interrupted");
+        assert_eq!(error, t!("database.error.interrupted"));
+        sqlite.begin();
+        let (_, rows) = collect(&mut sqlite, "SELECT count(*) FROM t").expect("count");
+        assert_eq!(
+            rows,
+            [vec![Some("0".to_owned())]],
+            "the row was not written"
+        );
     }
 
     /// PR #45 review: `:memory:` is a database in memory, not a file in the project.

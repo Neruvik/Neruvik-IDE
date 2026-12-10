@@ -10,12 +10,12 @@ use super::{
     caption, credentials, fs, pal, workspace, App, BTreeMap, Context, Dock, Frame, Instant, Path,
     RichText, Sidebar, TryRecvError, Ui,
 };
+use csv::Fate;
 use driver::{Connection, Row};
 use result::{Output, Rest};
 use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::Arc;
 use worker::{Cancel, Command, Event, Worker};
@@ -246,7 +246,7 @@ struct Pending {
     /// Why a cancel request did not reach the server; the request keeps running.
     note: Option<String>,
     /// Stops work the panel runs on a thread of its own, such as writing a CSV file.
-    stop: Option<Arc<AtomicBool>>,
+    stop: Option<Arc<Fate>>,
 }
 
 impl Pending {
@@ -325,6 +325,20 @@ pub struct Panel {
     message: String,
 }
 
+impl Drop for Panel {
+    /// Closing or switching the project stops the export the panel writes on a thread
+    /// of its own; each link's worker interrupts its statement as it is dropped.
+    fn drop(&mut self) {
+        if let Some(stop) = self
+            .pending
+            .as_ref()
+            .and_then(|pending| pending.stop.as_ref())
+        {
+            stop.cancel();
+        }
+    }
+}
+
 fn open(
     root: &Path,
     source: &Source,
@@ -352,7 +366,7 @@ impl Panel {
             .get(key)
             .is_some_and(|link| &link.source != source)
         {
-            self.unlink(key, ctx);
+            self.unlink(key);
         }
         self.links.entry(key.to_owned()).or_insert_with(|| {
             let (root, environment, settings) =
@@ -373,18 +387,16 @@ impl Panel {
         })
     }
 
-    /// Ends the worker of a source and what waits for it. A statement it runs is
-    /// interrupted, as the worker sees its channel close only between pages. Its open
-    /// result keeps the rows read so far, but no more can be read or exported.
-    fn unlink(&mut self, key: &str, ctx: &Context) {
-        if self
-            .pending
-            .as_ref()
-            .is_some_and(|pending| pending.key == key)
-        {
-            self.cancel(ctx);
+    /// Ends the worker of a source and what waits for it. Dropping the worker shuts it
+    /// down: it starts no query, one that is still connecting included, and the
+    /// statement it runs is interrupted off this thread. Its open result keeps the rows
+    /// read so far, but no more can be read or exported.
+    fn unlink(&mut self, key: &str) {
+        if let Some(pending) = self.pending.take_if(|pending| pending.key == key) {
+            if let Some(stop) = &pending.stop {
+                stop.cancel();
+            }
         }
-        self.pending.take_if(|pending| pending.key == key);
         self.links.remove(key);
         if let Some(Ok(output)) = &mut self.result {
             if output.key == key && output.rest == Rest::Open {
@@ -550,7 +562,7 @@ impl Panel {
             return;
         };
         if let Some(stop) = &pending.stop {
-            stop.store(true, Ordering::Relaxed);
+            stop.cancel();
         }
         if let Some(cancel) = self
             .links
@@ -619,7 +631,7 @@ impl App {
         let link = self.db.link(&key, source, &root, &self.environment, ctx);
         if link.worker.commands.send(command()).is_err() {
             // The worker thread ended; start a new one.
-            self.db.unlink(&key, ctx);
+            self.db.unlink(&key);
             let link = self.db.link(&key, source, &root, &self.environment, ctx);
             if link.worker.commands.send(command()).is_err() {
                 self.db.message = t!("database.error.worker_start").into_owned();
@@ -834,14 +846,14 @@ impl App {
                 self.db.draft = source;
                 self.db.secret.clear();
             }
-            Some(Action::Save) => self.save_source(false, ctx),
-            Some(Action::Remove) => self.save_source(true, ctx),
+            Some(Action::Save) => self.save_source(false),
+            Some(Action::Remove) => self.save_source(true),
             Some(Action::NewFile) => self.new_sql_file(),
             None => {}
         }
     }
 
-    fn save_source(&mut self, remove: bool, ctx: &Context) {
+    fn save_source(&mut self, remove: bool) {
         let result = (|| -> Result<(), String> {
             let draft = self.db.draft.clone();
             let key = format!("{}/{}", self.environment, draft.name);
@@ -860,7 +872,7 @@ impl App {
             }
             // The password may have changed: connect again on the next query, also
             // when the settings below cannot be saved.
-            self.db.unlink(&key, ctx);
+            self.db.unlink(&key);
             let mut settings = workspace.settings.clone();
             let sources = settings
                 .databases
@@ -1173,7 +1185,7 @@ mod tests {
             "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n) SELECT i FROM n";
         query(&mut app, &ctx, &first, endless);
         app.db.draft = first.clone();
-        app.save_source(false, &ctx);
+        app.save_source(false);
         let output = app
             .db
             .result
@@ -1207,7 +1219,7 @@ mod tests {
             app.poll_database();
         }
         app.db.draft = first.clone();
-        app.save_source(false, &ctx);
+        app.save_source(false);
         assert!(app.db.pending.is_none());
         let writer = rusqlite::Connection::open(&file).expect("writer");
         writer

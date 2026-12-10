@@ -1,12 +1,11 @@
 //! One thread per data source keeps its connection open and serves its queries,
 //! so a result can be read page by page without running the query again.
 
-use super::csv::Export;
+use super::csv::{Export, Fate};
 use super::driver::{Canceller, Connection, Next, Page, Pager, Row};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 
 /// Rows read at a time while an export streams to its file.
 const EXPORT_PAGE: usize = 5000;
@@ -18,11 +17,11 @@ pub enum Command {
     /// Send the next page of up to `count` rows of the open result.
     More { id: u64, count: usize },
     /// Write the rest of the open result to a file that already holds the rows shown.
-    /// Setting `stop` before the file is put in place abandons the export.
+    /// A cancel that wins `stop` before the file is put in place abandons the export.
     Export {
         id: u64,
         export: Export,
-        stop: Arc<AtomicBool>,
+        stop: Arc<Fate>,
     },
     /// Close the open result.
     Stop,
@@ -63,17 +62,61 @@ struct Operations {
     queued: Option<u64>,
     /// The driver was asked to interrupt the running operation.
     dispatched: bool,
+    /// Interruptions the driver is still sending, outside the lock.
+    sending: u32,
+    /// The interface dropped the worker: start nothing, interrupt what runs.
+    closed: bool,
+    /// Interrupts the statement of the current connection.
+    canceller: Option<Canceller>,
 }
 
-type Running = Arc<Mutex<Operations>>;
+#[derive(Default)]
+struct Shared {
+    operations: Mutex<Operations>,
+    /// Signalled when an interruption has been sent.
+    sent: Condvar,
+}
 
-fn operations(running: &Running) -> std::sync::MutexGuard<'_, Operations> {
-    running.lock().unwrap_or_else(PoisonError::into_inner)
+type Running = Arc<Shared>;
+
+fn operations(running: &Running) -> MutexGuard<'_, Operations> {
+    running
+        .operations
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+}
+
+fn closed(running: &Running) -> bool {
+    operations(running).closed
+}
+
+/// Sends an interruption the caller has already counted in `sending`. The driver may
+/// wait on the network, so the lock is not held meanwhile.
+fn send_cancel(running: &Running, cancel: &Canceller) -> Result<(), String> {
+    let result = cancel();
+    operations(running).sending -= 1;
+    running.sent.notify_all();
+    result
+}
+
+/// Waits until no interruption is being sent, so that a late one cannot reach the
+/// next statement of a connection that is used again.
+fn settle(running: &Running) {
+    let mut ops = operations(running);
+    while ops.sending > 0 {
+        ops = running
+            .sent
+            .wait(ops)
+            .unwrap_or_else(PoisonError::into_inner);
+    }
 }
 
 /// Marks operation `id` as running, or gives false when it was cancelled while queued.
 fn start(running: &Running, id: u64) -> bool {
     let mut ops = operations(running);
+    if ops.closed {
+        return false;
+    }
     ops.started = ops.started.max(id);
     match ops.queued {
         Some(queued) if queued == id => {
@@ -104,24 +147,25 @@ pub struct Cancel {
 
 impl Cancel {
     /// Interrupts operation `id` if the connection runs it, cancels it before it starts
-    /// if it is still queued, and does nothing once it has ended. The worker starts no
-    /// other operation until this returns, so a request that arrives late cannot stop
-    /// the next query.
+    /// if it is still queued, and does nothing once it has ended. A connection that was
+    /// asked to interrupt is not used again until the request has been sent, unless the
+    /// driver says a late request is harmless, so it cannot stop the next query.
     ///
     /// # Errors
     ///
     /// Why the driver could not send the interruption.
     pub fn cancel(&self, id: u64) -> Result<(), String> {
         let mut ops = operations(&self.running);
-        if ops.running == Some(id) {
-            ops.dispatched = true;
-            (self.cancel)()
-        } else {
+        if ops.running != Some(id) {
             if id > ops.started {
                 ops.queued = Some(id);
             }
-            Ok(())
+            return Ok(());
         }
+        ops.dispatched = true;
+        ops.sending += 1;
+        drop(ops);
+        send_cancel(&self.running, &self.cancel)
     }
 }
 
@@ -131,27 +175,62 @@ pub type Connect = Box<dyn Fn() -> Result<Box<dyn Connection>, String> + Send>;
 pub struct Worker {
     pub commands: Sender<Command>,
     pub events: Receiver<Event>,
+    running: Running,
+}
+
+impl Drop for Worker {
+    /// Shuts the worker down: it starts no query, even one that waits for its
+    /// connection, and the statement it runs is interrupted on a thread of its own, as
+    /// the worker sees its channel close only between pages.
+    fn drop(&mut self) {
+        let cancel = {
+            let mut ops = operations(&self.running);
+            ops.closed = true;
+            let cancel = ops.canceller.clone().filter(|_| ops.running.is_some());
+            if cancel.is_some() {
+                ops.dispatched = true;
+                ops.sending += 1;
+            }
+            cancel
+        };
+        if let Some(cancel) = cancel {
+            let running = Arc::clone(&self.running);
+            std::thread::spawn(move || {
+                let _ = send_cancel(&running, &cancel);
+            });
+        }
+    }
 }
 
 /// Starts the thread; `wake` repaints the interface after each event.
 pub fn spawn(connect: Connect, wake: impl Fn() + Send + 'static) -> Worker {
     let (commands, inbox) = mpsc::channel();
     let (outbox, events) = mpsc::channel();
+    let running = Running::default();
+    let shared = Arc::clone(&running);
     std::thread::spawn(move || {
-        serve(&connect, &inbox, &|event| {
+        serve(&connect, &inbox, &shared, &|event| {
             let sent = outbox.send(event).is_ok();
             wake();
             sent
         });
     });
-    Worker { commands, events }
+    Worker {
+        commands,
+        events,
+        running,
+    }
 }
 
 /// Serves queries until the interface drops its end of the channel.
-fn serve(connect: &Connect, inbox: &Receiver<Command>, send: &dyn Fn(Event) -> bool) {
+fn serve(
+    connect: &Connect,
+    inbox: &Receiver<Command>,
+    running: &Running,
+    send: &dyn Fn(Event) -> bool,
+) {
     let mut connection: Option<Box<dyn Connection>> = None;
     let mut pending = None;
-    let running = Running::default();
     loop {
         let command = match pending.take() {
             Some(command) => command,
@@ -183,11 +262,13 @@ fn serve(connect: &Connect, inbox: &Receiver<Command>, send: &dyn Fn(Event) -> b
             Some(open) => open,
             None => match connect() {
                 Ok(mut opened) => {
+                    let cancel = opened.canceller();
+                    operations(running).canceller = Some(Arc::clone(&cancel));
                     send(Event::Connected {
                         version: opened.version(),
                         cancel: Cancel {
-                            cancel: opened.canceller(),
-                            running: Arc::clone(&running),
+                            cancel,
+                            running: Arc::clone(running),
                         },
                     });
                     connection.insert(opened)
@@ -203,12 +284,13 @@ fn serve(connect: &Connect, inbox: &Receiver<Command>, send: &dyn Fn(Event) -> b
             inbox,
             send,
             pending: &mut pending,
+            running,
             export: None,
             error: None,
         };
         open.begin();
         // Waits for a cancel request in flight, which then sees the new operation.
-        if !start(&running, id) {
+        if !start(running, id) {
             send(Event::Failed {
                 id,
                 error: t!("database.error.interrupted").into_owned(),
@@ -218,7 +300,11 @@ fn serve(connect: &Connect, inbox: &Receiver<Command>, send: &dyn Fn(Event) -> b
         let result = open.stream(&sql, &mut Pager::new(want, &mut |page| session.page(page)));
         // A server may act on an interruption after the statement it was meant for has
         // ended, and stop the next one: a connection asked to interrupt is not reused.
-        let interrupted = end(&running) && !open.reusable_after_cancel();
+        let dispatched = end(running);
+        let interrupted = dispatched && !open.reusable_after_cancel();
+        if dispatched && !interrupted {
+            settle(running);
+        }
         let Session { export, error, .. } = session;
         if interrupted || open.retired() || (result.is_err() && !open.alive()) {
             connection = None;
@@ -250,8 +336,9 @@ struct Session<'a> {
     inbox: &'a Receiver<Command>,
     send: &'a dyn Fn(Event) -> bool,
     pending: &'a mut Option<Command>,
-    /// The export file and the flag that abandons it.
-    export: Option<(Export, Arc<AtomicBool>)>,
+    running: &'a Running,
+    /// The export file and what decides whether it is put in place.
+    export: Option<(Export, Arc<Fate>)>,
     /// Why the export stopped the query.
     error: Option<String>,
 }
@@ -261,7 +348,7 @@ impl Session<'_> {
         if let Some((export, stop)) = self.export.as_mut() {
             // Checked before every page, the last one too: a cancel before the file is
             // put in place abandons it, a later one finds the export done.
-            if stop.load(Ordering::Relaxed) {
+            if stop.cancelled() || closed(self.running) {
                 self.error = Some(t!("database.error.interrupted").into_owned());
                 return Next::Stop;
             }
@@ -272,9 +359,9 @@ impl Session<'_> {
             if !page.last {
                 return Next::More(EXPORT_PAGE);
             }
-            if let Some((export, _)) = self.export.take() {
+            if let Some((export, stop)) = self.export.take() {
                 let path = export.path().to_path_buf();
-                let result = export.finish().map(|rows| (path, rows));
+                let result = export.finish(&stop).map(|rows| (path, rows));
                 (self.send)(Event::Exported {
                     id: self.id,
                     result,
@@ -402,7 +489,7 @@ mod tests {
         assert!(send(Command::Export {
             id: 1,
             export,
-            stop: Arc::default()
+            stop: Arc::default(),
         }));
         match worker.events.recv_timeout(Duration::from_secs(10)) {
             Ok(Event::Exported {
@@ -459,7 +546,7 @@ mod tests {
         assert!(send(Command::Export {
             id: 1,
             export,
-            stop: Arc::default()
+            stop: Arc::default(),
         }));
         std::thread::sleep(Duration::from_millis(200));
         assert_eq!(cancel.map(|cancel| cancel.cancel(1)), Some(Ok(())));
@@ -496,10 +583,12 @@ mod tests {
         let path = temp.path().join("kept.csv");
         std::fs::write(&path, "before").expect("existing file");
         let export = Export::create(&path, &["i".to_owned()]).expect("create");
+        let stop = Arc::new(Fate::default());
+        stop.cancel();
         assert!(send(Command::Export {
             id: 1,
             export,
-            stop: Arc::new(AtomicBool::new(true)),
+            stop,
         }));
         match worker.events.recv_timeout(Duration::from_secs(10)) {
             Ok(Event::Exported {
@@ -560,6 +649,81 @@ mod tests {
             want: 1
         }));
         assert_eq!(page(&worker), (3, 1, true), "the next query runs");
+    }
+
+    /// Waits until the worker thread has ended and dropped its connection factory.
+    fn ended(token: &Arc<()>) -> bool {
+        for _ in 0..100 {
+            if Arc::strong_count(token) == 1 {
+                return true;
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        false
+    }
+
+    /// PR #45 review: a source saved while its worker connects must not run the query
+    /// the worker already holds, even though no cancel handle exists yet.
+    #[test]
+    fn a_worker_dropped_while_connecting_runs_nothing() {
+        let temp = tempfile::tempdir().expect("temporary directory");
+        let root = temp.path().to_path_buf();
+        let token = Arc::new(());
+        let held = Arc::clone(&token);
+        let (release, wait) = mpsc::channel::<()>();
+        let worker = spawn(
+            Box::new(move || {
+                let _held = &held;
+                let _ = wait.recv();
+                Ok(Box::new(Sqlite::open(&root, "app.db")?) as Box<dyn Connection>)
+            }),
+            || {},
+        );
+        let endless = "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n) SELECT count(*) FROM n";
+        assert!(worker
+            .commands
+            .send(Command::Query {
+                id: 1,
+                sql: endless.into(),
+                want: 1
+            })
+            .is_ok());
+        std::thread::sleep(Duration::from_millis(200));
+        drop(worker);
+        release.send(()).expect("worker waits");
+        assert!(ended(&token), "the endless query never started");
+    }
+
+    /// PR #45 review: dropping the worker interrupts the statement it runs.
+    #[test]
+    fn a_dropped_worker_interrupts_its_running_query() {
+        let temp = tempfile::tempdir().expect("temporary directory");
+        let root = temp.path().to_path_buf();
+        let token = Arc::new(());
+        let held = Arc::clone(&token);
+        let worker = spawn(
+            Box::new(move || {
+                let _held = &held;
+                Ok(Box::new(Sqlite::open(&root, "app.db")?) as Box<dyn Connection>)
+            }),
+            || {},
+        );
+        let endless = "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n) SELECT count(*) FROM n";
+        assert!(worker
+            .commands
+            .send(Command::Query {
+                id: 1,
+                sql: endless.into(),
+                want: 1
+            })
+            .is_ok());
+        assert!(matches!(
+            worker.events.recv_timeout(Duration::from_secs(10)),
+            Ok(Event::Connected { .. })
+        ));
+        std::thread::sleep(Duration::from_millis(200));
+        drop(worker);
+        assert!(ended(&token), "the running query was interrupted");
     }
 
     #[test]
