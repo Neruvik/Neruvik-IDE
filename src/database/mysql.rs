@@ -129,6 +129,12 @@ fn kill_query(
 /// LOCAL INFILE` do. Comments and quoted text are left out; the words may be separated
 /// by anything else, and a false alarm only refuses a statement explicitly.
 fn mentions_local_infile(sql: &str) -> bool {
+    // `NO_BACKSLASH_ESCAPES` can be set by the script itself, and then a backslash does
+    // not escape a quote: the text is read both ways, and either finding refuses it.
+    scans_local_infile(sql, true) || scans_local_infile(sql, false)
+}
+
+fn scans_local_infile(sql: &str, backslash_escapes: bool) -> bool {
     let mut words = Vec::new();
     let mut word = String::new();
     let mut chars = sql.chars().peekable();
@@ -190,7 +196,7 @@ fn mentions_local_infile(sql: &str) -> bool {
             }
             '\'' | '"' | '`' => {
                 while let Some(next) = chars.next() {
-                    if next == '\\' && c != '`' {
+                    if next == '\\' && c != '`' && backslash_escapes {
                         chars.next();
                     } else if next == c {
                         break;
@@ -643,6 +649,7 @@ mod tests {
             "LOAD DATA /*!80000 LOCAL INFILE */ 'f' INTO TABLE t",
             "LOAD DATA /*M! LOCAL */ INFILE 'f' INTO TABLE t",
             "LOAD DATA --LOCAL INFILE 'f' INTO TABLE t",
+            r"SELECT '\'; LOAD DATA LOCAL INFILE '/nonexistent' INTO TABLE t",
         ] {
             assert!(mentions_local_infile(sql), "{sql}");
         }
