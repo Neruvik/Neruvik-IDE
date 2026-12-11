@@ -307,10 +307,17 @@ impl App {
         let Ok(uri) = language::uri(&workspace.root().join(&tab.relative)) else {
             return Vec::new();
         };
-        self.diagnostics
+        let mut diagnostics = self
+            .diagnostics
             .for_uri(&uri)
             .chain(self.extensions.for_tab(tab))
-            .filter_map(|diagnostic| DiagnosticMark::from_diagnostic(diagnostic, &tab.text))
+            .peekable();
+        if diagnostics.peek().is_none() {
+            return Vec::new();
+        }
+        let lines = diagnostic_lines(&tab.text);
+        diagnostics
+            .filter_map(|diagnostic| DiagnosticMark::from_diagnostic(diagnostic, &lines))
             .collect()
     }
 
@@ -1585,11 +1592,38 @@ struct DiagnosticMark {
     color: Color32,
 }
 
+fn diagnostic_lines(text: &str) -> Vec<(usize, &str)> {
+    let mut start = 0;
+    text.split('\n')
+        .map(|line| {
+            let entry = (start, line);
+            start += line.chars().count() + 1;
+            entry
+        })
+        .collect()
+}
+
 impl DiagnosticMark {
-    fn from_diagnostic(diagnostic: crate::diagnostics::Diagnostic<'_>, text: &str) -> Option<Self> {
+    fn from_diagnostic(
+        diagnostic: crate::diagnostics::Diagnostic<'_>,
+        lines: &[(usize, &str)],
+    ) -> Option<Self> {
         let range = diagnostic.range()?;
-        let start = language::offset(text, range.start);
-        let end = language::offset(text, range.end);
+        let offset = |position: language::Position| {
+            let &(start, line) = lines.get(position.line)?;
+            Some(
+                start
+                    + language::offset(
+                        line,
+                        language::Position {
+                            line: 0,
+                            character: position.character,
+                        },
+                    ),
+            )
+        };
+        let start = offset(range.start)?;
+        let end = offset(range.end)?;
         if end < start {
             return None;
         }
@@ -1636,7 +1670,7 @@ fn paint_diagnostics(
             .galley
             .from_ccursor(CCursor {
                 index: end,
-                prefer_next_row: false,
+                prefer_next_row: start == end,
             })
             .rcursor;
         if first.row > last.row {
@@ -2198,6 +2232,30 @@ mod caret_tests {
     use super::*;
     use egui::{Event, Modifiers, PointerButton, Pos2};
     use std::{fs, io};
+
+    #[test]
+    fn diagnostic_marks_use_utf16_columns_and_skip_missing_lines() {
+        let lines = diagnostic_lines("first\n😀b\n");
+        let value = serde_json::json!({
+            "range": {
+                "start": {"line": 1, "character": 2},
+                "end": {"line": 1, "character": 3},
+            },
+        });
+        let diagnostic = crate::diagnostics::Diagnostic::new(&value, "test");
+        let mark = DiagnosticMark::from_diagnostic(diagnostic, &lines)
+            .expect("diagnostic for the character after the emoji");
+        assert_eq!(mark.range, 7..8);
+
+        let missing = serde_json::json!({
+            "range": {
+                "start": {"line": 3, "character": 0},
+                "end": {"line": 3, "character": 0},
+            },
+        });
+        let diagnostic = crate::diagnostics::Diagnostic::new(&missing, "test");
+        assert!(DiagnosticMark::from_diagnostic(diagnostic, &lines).is_none());
+    }
 
     /// The app with one file open in the focused editor, driven frame by frame.
     struct Harness {
