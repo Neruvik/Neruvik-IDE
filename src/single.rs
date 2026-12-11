@@ -313,6 +313,7 @@ impl App {
                 font: &font,
                 row_height,
                 gaps: &[],
+                wrap: f32::INFINITY,
             };
             highlight
                 .get_or_insert_with(editor::Highlight::default)

@@ -810,6 +810,7 @@ impl App {
             font: &font,
             row_height: ui.fonts(|fonts| fonts.row_height(&font)),
             gaps: &[],
+            wrap: f32::INFINITY,
         };
         let panel = &mut self.elastic_workspace;
         panel.indices.metrics(ui);

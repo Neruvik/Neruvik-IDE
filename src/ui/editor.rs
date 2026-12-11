@@ -1,5 +1,6 @@
 use super::highlight::MapRun;
 pub(crate) use super::highlight::{Highlight, Source};
+use super::line_rows::LineRows;
 use crate::chrome::{paint_clipped, paint_icon, whole};
 use crate::folding::{Block, Kind, Projection};
 use crate::foldview::{Command as FoldCommand, FoldView, Settled};
@@ -214,6 +215,7 @@ impl App {
             stopped,
         } = self.gutter_lines(&self.tabs[index]);
         let diagnostics = self.editor_diagnostics(&self.tabs[index]);
+        let jump_bracket = Self::bracket_jump_requested(ctx, id);
         let tab = &mut self.tabs[index];
         let blocks = tab.view.blocks(&tab.text);
         let previous_cursor = tab.cursor;
@@ -230,6 +232,8 @@ impl App {
             font: FontId::monospace(self.preferences.font_size),
             row_height: self.preferences.row_height(),
             line_numbers: self.preferences.line_numbers,
+            wrap: self.preferences.wrap,
+            jump_bracket,
             scroll: if jumped {
                 Scroll::Line
             } else if carets.reveal {
@@ -615,6 +619,33 @@ impl App {
             changed: outcome.changed,
             reveal: outcome.reveal,
         }
+    }
+
+    /// Whether the keys for the jump to the matching bracket were pressed in the editor:
+    /// `⌘/Ctrl Shift \` as in VS Code, `Ctrl Shift M` as in `IntelliJ`. The key is only
+    /// looked at; it is taken once the jump happens, so that it is free for anything
+    /// else when there is nothing to jump to.
+    fn bracket_jump_requested(ctx: &Context, id: egui::Id) -> bool {
+        ctx.memory(|memory| memory.has_focus(id))
+            && ctx.input(|input| {
+                let held = |modifiers: egui::Modifiers, key| {
+                    input.modifiers.matches_logically(modifiers) && input.key_pressed(key)
+                };
+                held(
+                    egui::Modifiers::COMMAND | egui::Modifiers::SHIFT,
+                    Key::Backslash,
+                ) || held(egui::Modifiers::CTRL | egui::Modifiers::SHIFT, Key::M)
+            })
+    }
+
+    /// Takes the keys of the jump to the matching bracket.
+    fn take_bracket_jump(ctx: &Context) {
+        ctx.input_mut(|input| {
+            input.consume_key(
+                egui::Modifiers::COMMAND | egui::Modifiers::SHIFT,
+                Key::Backslash,
+            ) || input.consume_key(egui::Modifiers::CTRL | egui::Modifiers::SHIFT, Key::M)
+        });
     }
 
     /// Tab without a selection inserts indentation in the focused editor; true if it did.
@@ -1059,6 +1090,10 @@ struct Folded<'a> {
 }
 
 /// What the code editor needs to draw one tab, borrowed from the app for a frame.
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "independent per-frame switches of the editor"
+)]
 struct CodeView<'app> {
     diagnostics: &'app [DiagnosticMark],
     id: egui::Id,
@@ -1068,6 +1103,10 @@ struct CodeView<'app> {
     font: FontId,
     row_height: f32,
     line_numbers: bool,
+    /// Long lines continue on the next row instead of running off the right edge.
+    wrap: bool,
+    /// The jump to the matching bracket was asked for this frame.
+    jump_bracket: bool,
     scroll: Scroll,
     /// The text changed before the frame, by indentation, a line edit or the carets.
     indented: bool,
@@ -1130,15 +1169,11 @@ impl CodeView<'_> {
         ui: &Ui,
         gutter: egui::Rect,
         response: &egui::Response,
-        text_top: f32,
+        (text_top, rows): (f32, &LineRows),
     ) -> Option<(usize, bool)> {
         use crate::testing::Status;
-        let center = |line: usize, x: f32| {
-            egui::pos2(
-                gutter.left() + x,
-                text_top + self.row_height * (line as f32 + 0.5),
-            )
-        };
+        let center =
+            |line: usize, x: f32| egui::pos2(gutter.left() + x, text_top + rows.first_center(line));
         for &line in self.breakpoints {
             ui.painter().circle_filled(
                 center(line, BREAKPOINT_X),
@@ -1156,10 +1191,7 @@ impl CodeView<'_> {
             );
         }
         for &(line, status) in self.test_marks {
-            let center = egui::pos2(
-                gutter.left() + 5.0,
-                text_top + self.row_height * (line as f32 + 0.5),
-            );
+            let center = center(line, 5.0);
             let (glyph, color) = match status {
                 Status::Passed => ("✓", pal().green),
                 Status::Failed => ("✗", pal().error),
@@ -1178,7 +1210,7 @@ impl CodeView<'_> {
             return None;
         }
         let pointer = response.interact_pointer_pos()?;
-        let line = whole((pointer.y - text_top) / self.row_height);
+        let line = rows.line_at(pointer.y - text_top);
         let on_test = pointer.x < gutter.left() + 10.0
             && self.test_marks.iter().any(|(mark, _)| *mark == line);
         Some((line, on_test))
@@ -1189,19 +1221,14 @@ impl CodeView<'_> {
         &self,
         ui: &Ui,
         gutter: egui::Rect,
-        text_top: f32,
-        (lines, active_line): (usize, usize),
+        (text_top, rows): (f32, &LineRows),
+        active_line: usize,
         fold: Option<&Projection>,
     ) {
         let viewport = ui.clip_rect();
-        let start = whole((viewport.top() - text_top) / self.row_height);
-        let end = whole(((viewport.bottom() - text_top) / self.row_height).ceil()).min(lines);
-        for line in start..end {
+        for line in rows.visible(viewport.top() - text_top, viewport.bottom() - text_top) {
             ui.painter().text(
-                egui::pos2(
-                    gutter.right() - 18.0,
-                    text_top + self.row_height * (line as f32 + 0.5),
-                ),
+                egui::pos2(gutter.right() - 18.0, text_top + rows.first_center(line)),
                 egui::Align2::RIGHT_CENTER,
                 fold.map_or(line, |projection| projection.real_line(line)) + 1,
                 self.font.clone(),
@@ -1299,11 +1326,11 @@ impl CodeView<'_> {
         ui: &Ui,
         gutter: egui::Rect,
         shape: egui::layers::ShapeIdx,
-        top: f32,
+        (top, bottom): (f32, f32),
     ) {
         let row = egui::Rect::from_min_max(
             egui::pos2(gutter.left(), top),
-            egui::pos2(ui.clip_rect().right(), top + self.row_height),
+            egui::pos2(ui.clip_rect().right(), bottom),
         );
         ui.painter().set(
             shape,
@@ -1323,19 +1350,16 @@ impl CodeView<'_> {
         &self,
         ui: &Ui,
         (gutter, response): (egui::Rect, &egui::Response),
-        text_top: f32,
+        (text_top, rows): (f32, &LineRows),
         fold: Option<&Projection>,
     ) -> Option<usize> {
         let folded: Vec<usize> = fold.map_or_else(Vec::new, |projection| {
             projection.badges().iter().map(|badge| badge.line).collect()
         });
         let real = |line: usize| fold.map_or(line, |projection| projection.real_line(line));
-        let lines = fold.map_or(usize::MAX, Projection::line_count);
         let viewport = ui.clip_rect();
-        let first = whole((viewport.top() - text_top) / self.row_height);
-        let last = whole(((viewport.bottom() - text_top) / self.row_height).ceil()).min(lines);
         let hovered = response.hovered();
-        for line in first..last {
+        for line in rows.visible(viewport.top() - text_top, viewport.bottom() - text_top) {
             let closed = folded.contains(&line);
             // A closed fold keeps its arrow even when the blocks found now leave it out.
             let header = closed
@@ -1346,10 +1370,7 @@ impl CodeView<'_> {
             if !header || !(closed || hovered) {
                 continue;
             }
-            let center = egui::pos2(
-                gutter.right() - 8.0,
-                text_top + self.row_height * (line as f32 + 0.5),
-            );
+            let center = egui::pos2(gutter.right() - 8.0, text_top + rows.first_center(line));
             let size = 3.5;
             let points = if closed {
                 vec![
@@ -1371,7 +1392,7 @@ impl CodeView<'_> {
         let pointer = response
             .interact_pointer_pos()
             .filter(|_| response.clicked())?;
-        let shown = whole((pointer.y - text_top) / self.row_height);
+        let shown = rows.line_at(pointer.y - text_top);
         let line = real(shown);
         let header = folded.contains(&shown)
             || self
@@ -1437,6 +1458,109 @@ impl CodeView<'_> {
         clicked
     }
 
+    /// The gutter beside the laid-out text, and the band behind the caret's line: the
+    /// header whose fold arrow was clicked, and the gutter's other click.
+    fn paint_gutter(
+        &self,
+        ui: &mut Ui,
+        (origin, active_row): (egui::Pos2, egui::layers::ShapeIdx),
+        output: &crate::text_edit::TextEditOutput,
+        (active_line, fold): (usize, Option<Folded<'_>>),
+    ) -> (Option<usize>, Option<(usize, bool)>) {
+        let rows = LineRows::new(&output.galley, self.row_height);
+        let gutter = egui::Rect::from_min_size(
+            origin,
+            egui::vec2(self.gutter_width(), output.galley.size().y + 8.0),
+        );
+        let gutter_response = ui.allocate_rect(gutter, egui::Sense::click());
+        ui.painter().vline(
+            gutter.right(),
+            ui.clip_rect().y_range(),
+            Stroke::new(1.0_f32, pal().soft_line),
+        );
+        let (line_top, line_bottom) = rows.span(active_line);
+        let top = output.galley_pos.y + line_top;
+        self.paint_active_row(
+            ui,
+            gutter,
+            active_row,
+            (top, output.galley_pos.y + line_bottom),
+        );
+        if self.scroll == Scroll::Line {
+            self.center_row(ui, egui::pos2(output.galley_pos.x, top));
+        }
+        let text_rows = (output.galley_pos.y, &rows);
+        let projection = fold.map(|fold| fold.projection);
+        if self.line_numbers {
+            self.paint_line_numbers(ui, gutter, text_rows, active_line, projection);
+        }
+        let toggle = self.fold_arrows(ui, (gutter, &gutter_response), text_rows, projection);
+        let click = self.gutter_marks(ui, gutter, &gutter_response, text_rows);
+        (toggle, click)
+    }
+
+    /// Puts the caret at `target` and scrolls it into view.
+    fn move_caret(&self, ui: &Ui, output: &crate::text_edit::TextEditOutput, target: usize) {
+        let mut state =
+            crate::text_edit::TextEditState::load(ui.ctx(), self.id).unwrap_or_default();
+        state
+            .cursor
+            .set_char_range(Some(CCursorRange::one(CCursor::new(target))));
+        state.store(ui.ctx(), self.id);
+        let caret = output
+            .galley
+            .pos_from_ccursor(CCursor::new(target))
+            .translate(output.galley_pos.to_vec2());
+        ui.scroll_to_rect(caret.expand2(egui::vec2(0.0, self.row_height)), None);
+        ui.ctx().request_repaint();
+    }
+
+    /// Outlines the bracket at the caret and the one it pairs with; the pair, if any.
+    fn paint_brackets(
+        ui: &Ui,
+        output: &crate::text_edit::TextEditOutput,
+        highlight: Option<&mut Highlight>,
+    ) -> Option<crate::brackets::Pair> {
+        let cursor = output.cursor_range.filter(|cursor| {
+            output.response.has_focus()
+                && cursor.primary.ccursor.index == cursor.secondary.ccursor.index
+        })?;
+        let pair = highlight?.bracket_pair(cursor.primary.ccursor.index)?;
+        for offset in [pair.at, pair.mate] {
+            let at = output
+                .galley
+                .from_ccursor(CCursor {
+                    index: offset,
+                    prefer_next_row: true,
+                })
+                .rcursor;
+            let Some(row) = output.galley.rows.get(at.row) else {
+                continue;
+            };
+            let area = egui::Rect::from_min_max(
+                egui::pos2(
+                    output.galley_pos.x + row.x_offset(at.column),
+                    output.galley_pos.y + row.rect.top(),
+                ),
+                egui::pos2(
+                    output.galley_pos.x + row.x_offset(at.column + 1),
+                    output.galley_pos.y + row.rect.bottom(),
+                ),
+            );
+            if ui.clip_rect().intersects(area) {
+                ui.painter()
+                    .rect_filled(area, 2.0, pal().accent.gamma_multiply(0.22));
+                ui.painter().rect_stroke(
+                    area,
+                    2.0,
+                    Stroke::new(1.0_f32, pal().accent.gamma_multiply(0.8)),
+                    egui::StrokeKind::Inside,
+                );
+            }
+        }
+        Some(pair)
+    }
+
     fn badge_galley(&self, ui: &Ui, hidden: usize) -> Arc<egui::Galley> {
         ui.fonts(|fonts| {
             fonts.layout_no_wrap(
@@ -1470,17 +1594,10 @@ impl CodeView<'_> {
         fold: Option<Folded<'_>>,
     ) -> Edit {
         let row_height = self.row_height;
-        let lines = line_count(&tab.text);
         let width = ui.available_width();
-        let (gutter, gutter_response) = ui.allocate_exact_size(
-            egui::vec2(self.gutter_width(), row_height * lines as f32 + 8.0),
-            egui::Sense::click(),
-        );
-        ui.painter().vline(
-            gutter.right(),
-            ui.clip_rect().y_range(),
-            Stroke::new(1.0_f32, pal().soft_line),
-        );
+        // The gutter is as tall as the text, which is known only once the text is laid out.
+        let gutter_origin = ui.cursor().min;
+        ui.add_space(self.gutter_width());
         let active_row = ui.painter().add(egui::Shape::Noop);
         ui.add_space(2.0);
         let highlight = &mut tab.highlight;
@@ -1492,8 +1609,14 @@ impl CodeView<'_> {
             font: &self.font,
             row_height,
             gaps: &gaps,
+            wrap: f32::INFINITY,
         };
-        let mut layout = |ui: &Ui, text: &str, _: f32| {
+        let wrap = self.wrap;
+        let mut layout = |ui: &Ui, text: &str, wrap_width: f32| {
+            let source = Source {
+                wrap: if wrap { wrap_width } else { f32::INFINITY },
+                ..source
+            };
             highlight
                 .get_or_insert_with(Highlight::default)
                 .galley(ui, text, &source)
@@ -1527,28 +1650,12 @@ impl CodeView<'_> {
             (fold.map(|fold| fold.projection), real),
             reveal,
         );
-        let active_line = language::position(&tab.text, tab.cursor).line;
-        let top = output.galley_pos.y + row_height * active_line as f32;
-        self.paint_active_row(ui, gutter, active_row, top);
-        if self.scroll == Scroll::Line {
-            self.center_row(ui, egui::pos2(output.galley_pos.x, top));
-        }
-        if self.line_numbers {
-            self.paint_line_numbers(
-                ui,
-                gutter,
-                output.galley_pos.y,
-                (lines, active_line),
-                fold.map(|fold| fold.projection),
-            );
-        }
-        let toggle = self.fold_arrows(
+        let (toggle, click) = self.paint_gutter(
             ui,
-            (gutter, &gutter_response),
-            output.galley_pos.y,
-            fold.map(|fold| fold.projection),
+            (gutter_origin, active_row),
+            &output,
+            (language::position(&tab.text, tab.cursor).line, fold),
         );
-        let click = self.gutter_marks(ui, gutter, &gutter_response, output.galley_pos.y);
         let mut edit = Edit {
             changed: output.response.changed() || self.indented,
             gutter_click: click.filter(|_| toggle.is_none()),
@@ -1567,6 +1674,16 @@ impl CodeView<'_> {
             if ui.clip_rect().intersects(scene.expand(1.0)) {
                 edit.caret = Some(scene.left_bottom());
             }
+        }
+        let pair = Self::paint_brackets(ui, &output, tab.highlight.as_mut());
+        if let Some(target) = pair
+            .filter(|_| self.jump_bracket && !carets.is_multi())
+            .map(bracket_target)
+        {
+            App::take_bracket_jump(ui.ctx());
+            tab.cursor = target;
+            edit.selection = Some((target, target));
+            self.move_caret(ui, &output, target);
         }
         if !edit.changed {
             paint_diagnostics(
@@ -1589,6 +1706,16 @@ impl CodeView<'_> {
             .response
             .context_menu(|ui| editor_menu(ui, &mut edit));
         edit
+    }
+}
+
+/// Where the caret goes to reach the other bracket of `pair`: after a closing bracket,
+/// before an opening one, so that asking again goes back.
+fn bracket_target(pair: crate::brackets::Pair) -> usize {
+    if pair.mate > pair.at {
+        pair.mate + 1
+    } else {
+        pair.mate
     }
 }
 
@@ -3294,6 +3421,161 @@ mod caret_tests {
         harness.frame(vec![], Modifiers::NONE);
         assert!(display(&harness).is_none(), "nothing folded");
         assert_eq!(harness.app.debugger.lines(Path::new("main.rs")), [0]);
+        Ok(())
+    }
+
+    fn editor_height(harness: &Harness) -> f32 {
+        harness
+            .ctx
+            .read_response(harness.editor)
+            .expect("editor laid out")
+            .rect
+            .height()
+    }
+
+    /// Issue #30: with wrapping on a long line continues on further rows; off, it keeps one.
+    #[test]
+    fn wrapping_continues_a_long_line_on_more_rows() -> io::Result<()> {
+        let text = format!("{}\nnext\n", "word ".repeat(80));
+        let mut harness = Harness::new(&text, egui::os::OperatingSystem::Nix)?;
+        let row = harness.app.preferences.row_height();
+        let plain = editor_height(&harness);
+        assert!((plain - row * 3.0).abs() < 6.0, "three lines, one row each");
+        harness.app.preferences.wrap = true;
+        harness.frame(vec![], Modifiers::NONE);
+        harness.frame(vec![], Modifiers::NONE);
+        assert!(
+            editor_height(&harness) >= plain + row,
+            "the long line takes more rows"
+        );
+        harness.app.preferences.wrap = false;
+        harness.frame(vec![], Modifiers::NONE);
+        harness.frame(vec![], Modifiers::NONE);
+        assert!((editor_height(&harness) - plain).abs() < 1.0);
+        Ok(())
+    }
+
+    /// Issue #30: a click below a wrapped line's first row, in the gutter, still hits it.
+    #[test]
+    fn wrapped_rows_keep_the_gutter_in_step_with_the_lines() -> io::Result<()> {
+        let text = format!("{}\nnext\n", "word ".repeat(80));
+        let mut harness = Harness::new(&text, egui::os::OperatingSystem::Nix)?;
+        harness.app.preferences.wrap = true;
+        harness.frame(vec![], Modifiers::NONE);
+        harness.frame(vec![], Modifiers::NONE);
+        harness.step = 0.05;
+        let (origin, row) = harness.origin();
+        let width = super::gutter_width(true, harness.app.preferences.font_size);
+        let spacing = harness.ctx.style().spacing.item_spacing.x;
+        // The second line starts after the long line's wrapped rows.
+        let rows = (editor_height(&harness) / row).round() - 2.0;
+        assert!(rows >= 2.0, "the long line wrapped");
+        let dot = origin
+            + egui::vec2(
+                -4.0 - 2.0 - spacing - width + super::BREAKPOINT_X,
+                row * rows,
+            );
+        harness.click(dot, Modifiers::NONE);
+        harness.frame(vec![], Modifiers::NONE);
+        assert_eq!(harness.app.debugger.lines(Path::new("main.rs")), [1]);
+        Ok(())
+    }
+
+    /// Review of #30: with wrapping on, an Alt+drag rectangle is placed by line, not by row.
+    #[test]
+    fn a_column_drag_after_a_wrapped_line_selects_the_lines_under_the_pointer() -> io::Result<()> {
+        let long = "word ".repeat(80);
+        let text = format!("{long}\nab\ncd\nef\n");
+        let mut harness = Harness::new(&text, egui::os::OperatingSystem::Nix)?;
+        harness.app.preferences.wrap = true;
+        harness.frame(vec![], Modifiers::NONE);
+        harness.frame(vec![], Modifiers::NONE);
+        harness.step = 0.05;
+        let (origin, row) = harness.origin();
+        let wrapped = (editor_height(&harness) / row).round() - 4.0;
+        assert!(wrapped >= 2.0, "the long line wrapped");
+        let start = origin + egui::vec2(0.0, row * wrapped);
+        let end = start + egui::vec2(harness.char_width(), row);
+        harness.drag(PointerButton::Primary, start, end, Modifiers::ALT);
+        let first = long.chars().count() + 1;
+        let mut heads: Vec<(usize, usize)> = harness
+            .app
+            .carets
+            .list()
+            .iter()
+            .map(|caret| (caret.anchor, caret.head))
+            .collect();
+        heads.sort_unstable();
+        assert_eq!(heads, [(first, first + 1), (first + 3, first + 4)]);
+        Ok(())
+    }
+
+    /// Review of #30: the jump chord is left alone where there is no pair to jump to.
+    #[test]
+    fn the_jump_chord_is_not_taken_without_a_pair() -> io::Result<()> {
+        let mut harness = Harness::new("f(a, (b))\n", egui::os::OperatingSystem::Nix)?;
+        harness.app.tabs[0].jump_to(3);
+        harness.frame(vec![], Modifiers::NONE);
+        harness.frame(vec![], Modifiers::NONE);
+        let chord = Modifiers::CTRL | Modifiers::SHIFT;
+        let mut seen = false;
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(1200.0, 800.0),
+            )),
+            time: Some(harness.time + 1.0),
+            modifiers: chord,
+            events: vec![key(Key::M, chord)],
+            ..Default::default()
+        };
+        let (app, editor) = (&mut harness.app, harness.editor);
+        let _output = harness.ctx.run(input, |ctx| {
+            ctx.memory_mut(|memory| memory.request_focus(editor));
+            app.workbench(ctx);
+            seen = ctx.input(|input| input.key_pressed(Key::M));
+        });
+        assert!(seen, "the key is still there for anything else");
+        Ok(())
+    }
+
+    fn jump_keys(harness: &mut Harness, key_name: Key, modifiers: Modifiers) {
+        harness.frame(vec![key(key_name, modifiers)], modifiers);
+        harness.frame(vec![], Modifiers::NONE);
+    }
+
+    /// Issue #30: the `VS Code` and `IntelliJ` keys move the caret across a bracket pair and back.
+    #[test]
+    fn the_jump_keys_move_to_the_matching_bracket_and_back() -> io::Result<()> {
+        let mut harness = Harness::new("f(a, (b))\n", egui::os::OperatingSystem::Nix)?;
+        harness.app.tabs[0].jump_to(1);
+        harness.frame(vec![], Modifiers::NONE);
+        harness.frame(vec![], Modifiers::NONE);
+        assert_eq!(harness.app.tabs[0].cursor, 1);
+        let code = Modifiers::COMMAND | Modifiers::SHIFT;
+        jump_keys(&mut harness, Key::Backslash, code);
+        assert_eq!(harness.app.tabs[0].cursor, 9, "after the closing bracket");
+        jump_keys(&mut harness, Key::Backslash, code);
+        assert_eq!(harness.app.tabs[0].cursor, 1, "back before the opening one");
+        let idea = Modifiers::CTRL | Modifiers::SHIFT;
+        jump_keys(&mut harness, Key::M, idea);
+        assert_eq!(harness.app.tabs[0].cursor, 9);
+        Ok(())
+    }
+
+    /// Issue #30: a caret that is not next to a bracket stays where it is.
+    #[test]
+    fn the_jump_keys_do_nothing_away_from_brackets() -> io::Result<()> {
+        let mut harness = Harness::new("f(a, (b))\n", egui::os::OperatingSystem::Nix)?;
+        harness.app.tabs[0].jump_to(3);
+        harness.frame(vec![], Modifiers::NONE);
+        harness.frame(vec![], Modifiers::NONE);
+        jump_keys(
+            &mut harness,
+            Key::Backslash,
+            Modifiers::COMMAND | Modifiers::SHIFT,
+        );
+        assert_eq!(harness.app.tabs[0].cursor, 3);
         Ok(())
     }
 

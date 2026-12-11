@@ -7,6 +7,7 @@ i18n!("locales", fallback = "en");
 
 mod agent;
 mod autosave;
+mod brackets;
 mod carets;
 mod chrome;
 mod code_actions;

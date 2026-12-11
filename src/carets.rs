@@ -1162,6 +1162,18 @@ impl Pointer<'_> {
     }
 }
 
+/// The characters of the line that come before the galley row at `y`: nonzero where a
+/// wrapped line continues.
+fn row_start_column(galley: &Galley, y: f32) -> usize {
+    let row = galley.cursor_from_pos(Vec2::new(0.0, y)).rcursor.row;
+    galley.rows[..row.min(galley.rows.len())]
+        .iter()
+        .rev()
+        .take_while(|earlier| !earlier.ends_with_newline)
+        .map(|earlier| earlier.glyphs.len())
+        .sum()
+}
+
 impl crate::text_edit::Extension for Pointer<'_> {
     fn line_break(&self, text: &str, selection: Range<usize>) -> String {
         let prefix = &text[..crate::byte_at(text, selection.start)];
@@ -1195,14 +1207,19 @@ impl crate::text_edit::Extension for Pointer<'_> {
             )
         });
         let index = galley.cursor_from_pos(pos).ccursor.index;
-        let row = crate::chrome::whole((pos.y / self.row_height).floor());
+        // A wrapped line spans several rows of the galley, so the line comes from there.
+        let row = crate::ui::line_rows::LineRows::new(galley, self.row_height).line_at(pos.y);
         let (text, index, row) = match self.fold {
             Some((projection, real)) => {
                 (real, projection.to_real(index), projection.real_line(row))
             }
             None => (galley.text(), index, row),
         };
-        let cell = (row, crate::chrome::whole((pos.x / self.char_width).round()));
+        let cell = (
+            row,
+            row_start_column(galley, pos.y)
+                + crate::chrome::whole((pos.x / self.char_width).round()),
+        );
         let command = if self.mac { m.mac_cmd } else { m.ctrl };
         let add = m.alt && m.shift;
         let carets = &mut *self.carets;
