@@ -281,6 +281,13 @@ impl Document {
 
     /// Update the editor and its disk snapshot after a successful reload or edit.
     fn set_disk_text(&mut self, text: String, crlf: bool, disk: String) {
+        if let Some(jump) = self
+            .pending_jump
+            .as_mut()
+            .filter(|jump| jump.revision == self.changes && self.text == text)
+        {
+            jump.revision += 1;
+        }
         self.text.clone_from(&text);
         self.set_disk_baseline(text, crlf, disk);
         self.server_edit_requires_save = false;

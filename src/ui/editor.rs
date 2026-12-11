@@ -2811,7 +2811,8 @@ mod caret_tests {
     }
 
     #[test]
-    fn an_edit_to_another_file_preserves_a_deferred_selection() -> io::Result<()> {
+    fn workspace_edits_preserve_a_deferred_selection_when_its_text_is_unchanged() -> io::Result<()>
+    {
         let mut harness = Harness::new("first\n", egui::os::OperatingSystem::Nix)?;
         let other = harness.project.path().join("other.txt");
         fs::write(&other, "second\n")?;
@@ -2835,6 +2836,18 @@ mod caret_tests {
             .app
             .apply_server_workspace_edit(&edit)
             .expect("workspace edit");
+        assert_eq!(harness.app.tabs[0].pending_destination(), Some(&(1..4)));
+
+        let current = url::Url::from_file_path(harness.project.path().join("main.rs"))
+            .expect("absolute path");
+        let end = serde_json::json!({"line": 0, "character": 5});
+        let same_text = serde_json::json!({
+            "changes": {current.as_str(): [{"range": {"start": point, "end": end}, "newText": "first"}]}
+        });
+        harness
+            .app
+            .apply_server_workspace_edit(&same_text)
+            .expect("same-text workspace edit");
         harness.app.dock_max = false;
         harness.frame(vec![], Modifiers::NONE);
         assert_eq!(harness.app.tabs[0].cursor, 4);
