@@ -399,10 +399,13 @@ impl App {
                             Page::Diagnostics => t!("es.page.diagnostics"),
                             Page::Settings => t!("es.page.settings"),
                         };
-                        if !matches!(panel.page, Page::Overview | Page::Queries) {
+                        if !matches!(panel.page, Page::Overview | Page::Queries | Page::Indices) {
                             ui.label(RichText::new(title).strong().size(19.0));
                         }
-                        if panel.page != Page::Rest && !panel.status.is_empty() {
+                        if panel.page != Page::Rest
+                            && !(panel.page == Page::Indices && panel.status.starts_with("HTTP 2"))
+                            && !panel.status.is_empty()
+                        {
                             ui.label(RichText::new(&panel.status).color(pal().muted));
                             if panel.status.starts_with("HTTP 4")
                                 || panel.status.starts_with("HTTP 5")
@@ -770,13 +773,6 @@ fn card<R>(ui: &mut Ui, content: impl FnOnce(&mut Ui) -> R) -> R {
             content(ui)
         })
         .inner
-}
-
-fn metric(ui: &mut Ui, title: &str, value: &str, color: Color32) {
-    card(ui, |ui| {
-        ui.add(egui::Label::new(RichText::new(title).color(pal().muted).size(12.0)).truncate());
-        ui.label(RichText::new(value).color(color).size(27.0).strong());
-    });
 }
 
 fn health_color(status: &str) -> Color32 {

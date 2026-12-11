@@ -597,7 +597,7 @@ impl Dashboard {
         for row in metrics.chunks(columns) {
             ui.columns(columns, |areas| {
                 for (area, (title, value, color, progress)) in areas.iter_mut().zip(row) {
-                    dashboard_metric(area, title, value, *color, *progress);
+                    super::layout::metric_card(area, title, value, *color, *progress);
                 }
             });
         }
@@ -882,23 +882,6 @@ fn cluster_status(status: &str) -> Cow<'static, str> {
 
 fn usage(used: Option<u64>, total: Option<u64>) -> Option<u8> {
     u8::try_from((u128::from(used?) * 100).checked_div(u128::from(total?))?).ok()
-}
-
-fn dashboard_metric(ui: &mut Ui, title: &str, value: &str, color: Color32, progress: Option<u8>) {
-    card(ui, |ui| {
-        ui.set_min_height(60.0);
-        cell(ui, RichText::new(title).color(pal().muted).size(11.0));
-        ui.add(egui::Label::new(RichText::new(value).color(color).size(17.0).strong()).truncate())
-            .on_hover_text(value);
-        if let Some(progress) = progress {
-            ui.add(
-                egui::ProgressBar::new(f32::from(progress) / 100.0)
-                    .desired_height(4.0)
-                    .desired_width(ui.available_width())
-                    .fill(pal().green),
-            );
-        }
-    });
 }
 
 fn index_preview(ui: &mut Ui, preview: &[&Value]) -> Option<String> {

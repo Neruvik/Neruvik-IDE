@@ -1,9 +1,12 @@
 use super::{
-    card, concrete_index, document::SourceJson, elasticsearch, encode_segment, field, health_color,
-    metric, pal, show_data, table, text_cell, App, Call, Context, Page, RichText, Ui, Value,
+    card, concrete_index,
+    document::SourceJson,
+    elasticsearch, encode_segment, field, health_color,
+    layout::{cell, column, grid, metric_card, TableColumn, ROW_HEIGHT},
+    pal, show_data, App, Call, Context, Page, RichText, Ui, Value,
 };
 use crate::ui::editor::{syntax_for, Source};
-use egui::{Align, FontId, Layout, ScrollArea};
+use egui::{Align, FontId, ScrollArea};
 use reqwest::Method;
 use std::{borrow::Cow, cmp::Reverse, collections::BTreeMap, path::Path};
 
@@ -301,6 +304,7 @@ pub(super) fn sum_rows(rows: &[Value], count: impl Fn(&Value) -> Option<u64>) ->
 impl View {
     fn metrics(&self, ui: &mut Ui) {
         if !self.loaded {
+            index_heading(ui);
             return;
         }
         let count = u64::try_from(self.rows.len()).unwrap_or_default();
@@ -318,27 +322,29 @@ impl View {
                 Some(format!("{active} / {total}"))
             })
             .unwrap_or_else(|| "—".into());
-        ui.horizontal_wrapped(|ui| {
-            for (label, value) in [
-                (t!("es.page.indices"), count.to_string()),
-                (t!("es.indices.total_documents"), display_number(documents)),
-                (t!("es.indices.total_size"), display_size(size)),
-                (t!("es.indices.active_shards"), shards),
-                (t!("es.indices.col_replicas"), display_number(replicas)),
-                (
-                    t!("es.indices.average_size"),
-                    display_size(size.and_then(|size| size.checked_div(count))),
-                ),
-            ] {
-                ui.allocate_ui_with_layout(
-                    egui::vec2(125.0, 0.0),
-                    Layout::top_down(Align::Min),
-                    |ui| {
-                        metric(ui, &label, &value, pal().ink);
-                    },
-                );
-            }
-        });
+        let metrics = [
+            (t!("es.page.indices"), count.to_string()),
+            (t!("es.indices.total_documents"), display_number(documents)),
+            (t!("es.indices.total_size"), display_size(size)),
+            (t!("es_dashboard.active_shards"), shards),
+            (t!("es.indices.col_replicas"), display_number(replicas)),
+            (
+                t!("es.indices.average_size"),
+                display_size(size.and_then(|size| size.checked_div(count))),
+            ),
+        ];
+        let width = ui.available_width();
+        if width >= 1060.0 {
+            let title_width = 220.0;
+            let grid_width = width - title_width - ui.spacing().item_spacing.x;
+            ui.horizontal_top(|ui| {
+                column(ui, title_width, index_heading);
+                column(ui, grid_width, |ui| metric_grid(ui, &metrics));
+            });
+        } else {
+            index_heading(ui);
+            metric_grid(ui, &metrics);
+        }
     }
 
     fn filters(&mut self, ui: &mut Ui) {
@@ -385,73 +391,87 @@ impl View {
         let start = page * page_size;
         let end = (start + page_size).min(len);
         let mut selected = None;
-        table(
-            ui,
-            "elastic-indices",
-            &[
-                t!("es.indices.col_index"),
-                t!("es.indices.col_state"),
-                t!("es.indices.col_documents"),
-                t!("es.indices.col_size"),
-                t!("es.indices.col_primaries"),
-                t!("es.indices.col_replicas"),
-                t!("es.indices.col_health"),
-                t!("es_rest.example.aliases"),
-                t!("es.indices.data_stream"),
-            ],
-            |ui| {
+        let columns = [
+            TableColumn::new(t!("es.indices.col_index"), 125.0, 4.0),
+            TableColumn::new(t!("es.indices.col_state"), 53.0, 1.0),
+            TableColumn::new(t!("es.indices.col_documents"), 62.0, 1.0),
+            TableColumn::new(t!("es.indices.col_size"), 64.0, 1.0),
+            TableColumn::new(t!("es.indices.col_primaries"), 42.0, 0.0),
+            TableColumn::new(t!("es.indices.col_replicas"), 42.0, 0.0),
+            TableColumn::new(t!("es.indices.col_health"), 57.0, 0.0),
+            TableColumn::new(t!("es_rest.example.aliases"), 65.0, 1.0),
+            TableColumn::new(t!("es.indices.data_stream"), 77.0, 1.0),
+        ];
+        card(ui, |ui| {
+            grid(ui, "elastic-indices", &columns, 0, |mut body| {
                 for row in &rows[start..end] {
-                    let name = row["index"].as_str().unwrap_or_default();
-                    if self.row(ui, name, row) {
-                        selected = Some(name.to_owned());
-                    }
-                    ui.end_row();
+                    body.row(ROW_HEIGHT, |mut cells| {
+                        if let Some(name) = self.row(&mut cells, row) {
+                            selected = Some(name.to_owned());
+                        }
+                    });
                 }
-            },
-        );
+            });
+        });
         self.page = page;
         self.pagination(ui, start, end, len);
         selected
     }
 
-    fn row(&self, ui: &mut Ui, name: &str, row: &Value) -> bool {
-        let picked = ui
-            .add_enabled_ui(concrete_index(name), |ui| {
-                ui.selectable_label(self.selected.as_deref() == Some(name), name)
-                    .clicked()
-            })
-            .inner;
-        status_label(ui, row);
-        text_cell(ui, row, "docs.count");
-        ui.label(display_size(number(&row["store.size"])));
-        text_cell(ui, row, "pri");
-        text_cell(ui, row, "rep");
-        let health = row["health"]
-            .as_str()
-            .filter(|health| !health.is_empty())
-            .unwrap_or("—");
-        ui.label(RichText::new(health).color(health_color(health)));
+    fn row<'a>(
+        &self,
+        cells: &mut egui_extras::TableRow<'_, '_>,
+        row: &'a Value,
+    ) -> Option<&'a str> {
+        let name = row["index"].as_str().unwrap_or_default();
+        let mut picked = false;
+        cells.col(|ui| {
+            picked = ui
+                .add_enabled(
+                    concrete_index(name),
+                    egui::Button::new(name)
+                        .selected(self.selected.as_deref() == Some(name))
+                        .truncate()
+                        .frame(false),
+                )
+                .on_hover_text(name)
+                .clicked();
+        });
+        cells.col(|ui| status_label(ui, row));
+        cells.col(|ui| cell(ui, display_number(number(&row["docs.count"]))));
+        cells.col(|ui| cell(ui, display_size(number(&row["store.size"]))));
+        for field in ["pri", "rep"] {
+            cells.col(|ui| cell(ui, display_number(number(&row[field]))));
+        }
+        cells.col(|ui| {
+            let health = row["health"]
+                .as_str()
+                .filter(|health| !health.is_empty())
+                .unwrap_or("—");
+            cell(ui, RichText::new(health).color(health_color(health)));
+        });
         let metadata = self.metadata.get(name);
         let alias_names = aliases(metadata).collect::<Vec<_>>().join(", ");
-        ui.label(if metadata.is_none() {
-            t!("es.indices.unavailable")
+        let unavailable = t!("es.indices.unavailable");
+        let alias = if metadata.is_none() {
+            unavailable.as_ref()
         } else if alias_names.is_empty() {
-            Cow::Borrowed("—")
+            "—"
         } else {
-            Cow::Borrowed(alias_names.as_str())
+            alias_names.as_str()
+        };
+        cells.col(|ui| {
+            ui.add(egui::Label::new(alias).truncate())
+                .on_hover_text(alias);
         });
-        match metadata.and_then(|value| value["data_stream"].as_str()) {
-            Some(stream) => {
-                ui.label(stream);
-            }
-            None if metadata.is_some() => {
-                ui.label("—");
-            }
-            None => {
-                ui.label(t!("es.indices.unavailable"));
-            }
-        }
-        picked
+        cells.col(|ui| {
+            let stream = metadata.map_or(unavailable.as_ref(), |value| {
+                setting_text(&value["data_stream"])
+            });
+            ui.add(egui::Label::new(stream).truncate())
+                .on_hover_text(stream);
+        });
+        picked.then_some(name)
     }
 
     fn pagination(&mut self, ui: &mut Ui, start: usize, end: usize, count: usize) {
@@ -492,6 +512,28 @@ impl View {
     }
 }
 
+fn index_heading(ui: &mut Ui) {
+    ui.label(RichText::new(t!("es.page.indices")).strong().size(19.0));
+}
+
+fn metric_grid(ui: &mut Ui, metrics: &[(Cow<'static, str>, String); 6]) {
+    let width = ui.available_width();
+    let columns = if width >= 780.0 {
+        6
+    } else if width >= 430.0 {
+        3
+    } else {
+        2
+    };
+    for row in metrics.chunks(columns) {
+        ui.columns(columns, |areas| {
+            for (ui, (label, value)) in areas.iter_mut().zip(row) {
+                metric_card(ui, label, value, pal().ink, None);
+            }
+        });
+    }
+}
+
 fn status_label(ui: &mut Ui, row: &Value) {
     if let Some(status) = row_status(row) {
         let color = if status == Status::Open {
@@ -499,7 +541,7 @@ fn status_label(ui: &mut Ui, row: &Value) {
         } else {
             pal().muted
         };
-        ui.label(RichText::new(status.label()).color(color));
+        cell(ui, RichText::new(status.label()).color(color));
     } else {
         ui.label("—");
     }
@@ -515,15 +557,12 @@ impl View {
         let width = ui.available_width();
         if self.selected.is_some() && width >= 1060.0 {
             ui.horizontal_top(|ui| {
-                let left = (width - ui.spacing().item_spacing.x) * 0.72;
-                let picked = ui
-                    .allocate_ui_with_layout(
-                        egui::vec2(left, 0.0),
-                        Layout::top_down(Align::Min),
-                        |ui| self.main_column(ui, highlighting, jump_to_shards),
-                    )
-                    .inner;
-                ui.vertical(|ui| self.sidebar(ui));
+                let columns_width = width - ui.spacing().item_spacing.x;
+                let sidebar = (columns_width * 0.245).clamp(240.0, 320.0);
+                let picked = column(ui, columns_width - sidebar, |ui| {
+                    self.main_column(ui, highlighting, jump_to_shards)
+                });
+                column(ui, sidebar, |ui| self.sidebar(ui));
                 picked
             })
             .inner
@@ -560,7 +599,8 @@ impl View {
         let Some(name) = &self.selected else { return };
         card(ui, |ui| {
             ui.horizontal_wrapped(|ui| {
-                ui.label(RichText::new(name).strong().size(16.0));
+                ui.add(egui::Label::new(RichText::new(name).strong().size(15.0)).truncate())
+                    .on_hover_text(name);
                 if let Some(row) = self.selected_row() {
                     status_label(ui, row);
                 }
@@ -652,8 +692,13 @@ impl View {
         ui.columns(2, |columns| {
             for (position, (label, value)) in fields.iter().enumerate() {
                 let ui = &mut columns[position % 2];
-                ui.label(RichText::new(label.as_ref()).color(pal().muted).small());
-                ui.label(RichText::new(value).strong());
+                ui.add(
+                    egui::Label::new(RichText::new(label.as_ref()).color(pal().muted).small())
+                        .truncate(),
+                )
+                .on_hover_text(label.as_ref());
+                ui.add(egui::Label::new(RichText::new(value).strong()).truncate())
+                    .on_hover_text(value);
                 ui.add_space(6.0);
             }
         });
@@ -694,25 +739,33 @@ impl Details {
         let Some(rows) = self.shard_rows(ui) else {
             return;
         };
-        table(
-            ui,
-            "elastic-index-shards",
-            &[
-                t!("es.shards.col_shard"),
-                t!("es.shards.col_node"),
-                t!("es.shards.col_type"),
-                t!("es.shards.col_state"),
-            ],
-            |ui| {
+        let columns = [
+            TableColumn::new(t!("es.shards.col_shard"), 44.0, 0.0),
+            TableColumn::new(t!("es.shards.col_node"), 90.0, 3.0),
+            TableColumn::new(t!("es.shards.col_type"), 56.0, 1.0),
+            TableColumn::new(t!("es.shards.col_state"), 68.0, 1.0),
+        ];
+        card(ui, |ui| {
+            grid(ui, "elastic-index-shards", &columns, 0, |mut body| {
                 for row in rows {
-                    text_cell(ui, row, "shard");
-                    text_cell(ui, row, "node");
-                    ui.label(shard_role(row));
-                    ui.label(RichText::new(setting_text(&row["state"])).color(shard_color(row)));
-                    ui.end_row();
+                    body.row(ROW_HEIGHT, |mut cells| {
+                        cells.col(|ui| cell(ui, setting_text(&row["shard"])));
+                        cells.col(|ui| {
+                            let node = setting_text(&row["node"]);
+                            ui.add(egui::Label::new(node).truncate())
+                                .on_hover_text(node);
+                        });
+                        cells.col(|ui| cell(ui, shard_role(row)));
+                        cells.col(|ui| {
+                            cell(
+                                ui,
+                                RichText::new(setting_text(&row["state"])).color(shard_color(row)),
+                            );
+                        });
+                    });
                 }
-            },
-        );
+            });
+        });
         ui.label(t!("es.indices.shard_count", count = rows.len()));
     }
 
@@ -945,6 +998,65 @@ impl super::Panel {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn metric_cards_align_and_keep_sizes_on_one_line_across_widths() {
+        let ctx = Context::default();
+        let metrics = [
+            ("Indices".into(), "11".into()),
+            ("Total Documents".into(), "65".into()),
+            ("Total Size".into(), "185.78 KB".into()),
+            ("Active Shards".into(), "23 / 24".into()),
+            ("Replicas".into(), "1".into()),
+            ("Average Size".into(), "16.89 KB".into()),
+        ];
+        for (width, columns) in [(1090.0, 6), (610.0, 3), (356.0, 2)] {
+            let frame = || {
+                ctx.run(
+                    egui::RawInput {
+                        screen_rect: Some(egui::Rect::from_min_size(
+                            egui::Pos2::ZERO,
+                            egui::vec2(width, 420.0),
+                        )),
+                        ..Default::default()
+                    },
+                    |ctx| {
+                        egui::CentralPanel::default().show(ctx, |ui| {
+                            super::super::layout::compact(ui);
+                            metric_grid(ui, &metrics);
+                        });
+                    },
+                )
+            };
+            let _ = frame();
+            let output = frame();
+            let positions: Vec<_> = metrics
+                .iter()
+                .map(|(_, value)| {
+                    let text = output
+                        .shapes
+                        .iter()
+                        .find_map(|clipped| match &clipped.shape {
+                            egui::Shape::Text(text) if text.galley.text() == value => Some(text),
+                            _ => None,
+                        })
+                        .expect("metric value is displayed");
+                    assert_eq!(text.galley.rows.len(), 1, "{value} wraps at {width} points");
+                    assert!(!text.galley.elided, "{value} is clipped at {width} points");
+                    text.pos
+                })
+                .collect();
+            for row in positions.chunks(columns) {
+                for pair in row.windows(2) {
+                    assert!(
+                        (pair[0].y - pair[1].y).abs() < 0.1,
+                        "uneven row at {width} points"
+                    );
+                    assert!(pair[0].x < pair[1].x);
+                }
+            }
+        }
+    }
 
     #[test]
     fn list_matches_alias_and_status_and_sorts_sizes_numerically() {

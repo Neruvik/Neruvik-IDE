@@ -1,5 +1,5 @@
 use crate::pal;
-use egui::{Align, FontId, Layout, RichText, ScrollArea, TextStyle, Ui};
+use egui::{Align, Color32, FontId, Layout, RichText, ScrollArea, TextStyle, Ui};
 use egui_extras::{Column, TableBody, TableBuilder};
 use std::borrow::Cow;
 
@@ -117,6 +117,30 @@ pub(super) fn grid(
 
 pub(super) fn cell(ui: &mut Ui, text: impl Into<egui::WidgetText>) {
     ui.add(egui::Label::new(text).truncate());
+}
+
+pub(super) fn metric_card(
+    ui: &mut Ui,
+    title: &str,
+    value: &str,
+    color: Color32,
+    progress: Option<u8>,
+) {
+    super::card(ui, |ui| {
+        ui.set_min_height(60.0);
+        ui.add(egui::Label::new(RichText::new(title).color(pal().muted).size(11.0)).truncate())
+            .on_hover_text(title);
+        ui.add(egui::Label::new(RichText::new(value).color(color).size(17.0).strong()).truncate())
+            .on_hover_text(value);
+        if let Some(progress) = progress {
+            ui.add(
+                egui::ProgressBar::new(f32::from(progress) / 100.0)
+                    .desired_height(4.0)
+                    .desired_width(ui.available_width())
+                    .fill(pal().green),
+            );
+        }
+    });
 }
 
 pub(super) fn list_item(ui: &mut Ui, text: &str, active: bool) -> egui::Response {
