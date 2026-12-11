@@ -285,7 +285,8 @@ impl App {
         }
         if let Some(index) = focus {
             self.select(index);
-            self.jump = Some(self.tabs[index].cursor);
+            let tab = &mut self.tabs[index];
+            tab.jump_to(tab.cursor);
             self.focus_editor = true;
         }
         self.persist_session();

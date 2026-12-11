@@ -554,8 +554,7 @@ impl App {
         } else if let Some(hit) = self.search.hits.get(index) {
             let (path, position, length) = (hit.path.clone(), hit.position, hit.length);
             self.search.open = false;
-            self.open_at(&path, position);
-            self.jump_end = self.jump.map(|start| start + length);
+            self.open_at_selection(&path, position, length);
         }
     }
 
@@ -1246,7 +1245,12 @@ mod tests {
             editor.tabs[active].relative,
             PathBuf::from("src/Search.php")
         );
-        assert_eq!(editor.jump, Some("<?php\n\n$index = '".chars().count()));
+        assert_eq!(
+            editor.tabs[active]
+                .pending_destination()
+                .map(|jump| jump.start),
+            Some("<?php\n\n$index = '".chars().count())
+        );
 
         editor.search.kind = Kind::Files;
         editor.search.query = "other".into();

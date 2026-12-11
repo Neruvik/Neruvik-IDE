@@ -667,6 +667,7 @@ impl TextEdit<'_> {
                 char_limit,
                 event_filter,
                 return_key,
+                extension.as_deref(), // neruvik
             );
 
             if changed {
@@ -926,6 +927,7 @@ fn events(
     char_limit: usize,
     event_filter: EventFilter,
     return_key: Option<KeyboardShortcut>,
+    extension: Option<&dyn crate::text_edit::Extension>, // neruvik
 ) -> (bool, CursorRange) {
     let os = ui.ctx().os();
 
@@ -1023,9 +1025,12 @@ fn events(
             }) =>
             {
                 if multiline {
+                    let line_break = extension.map(|extension| { // neruvik
+                        let [start, end] = cursor_range.sorted_cursors();
+                        extension.line_break(text.as_str(), start.ccursor.index..end.ccursor.index)
+                    });
                     let mut ccursor = text.delete_selected(&cursor_range);
-                    text.insert_text_at(&mut ccursor, "\n", char_limit);
-                    // TODO(emilk): if code editor, auto-indent by same leading tabs, + one if the lines end on an opening bracket
+                    text.insert_text_at(&mut ccursor, line_break.as_deref().unwrap_or("\n"), char_limit);
                     Some(CCursorRange::one(ccursor))
                 } else {
                     ui.memory_mut(|mem| mem.surrender_focus(id)); // End input with enter

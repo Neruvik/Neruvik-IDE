@@ -242,7 +242,7 @@ impl App {
         tab.changes += 1;
         tab.highlight = None;
         tab.cursor = self.inline.start + new.chars().count();
-        self.jump = Some(tab.cursor);
+        tab.jump_to(tab.cursor);
         self.status = t!("inline_agent.status.changed", name = name(&tab.relative)).into_owned();
         self.inline.open = false;
         self.inline.prompt.clear();

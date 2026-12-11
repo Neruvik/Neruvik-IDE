@@ -27,7 +27,12 @@ impl App {
             .show(ctx, |ui| {
                 ui.spacing_mut().item_spacing.y = 0.0;
                 if self.dock.is_some() {
+                    let maximized = self.dock_max;
                     self.result_panel(ui, ctx);
+                    if maximized {
+                        self.tool_rect = None;
+                        return;
+                    }
                 }
                 if self.tabs.is_empty() && self.tools.is_empty() {
                     self.tool_rect = None;
@@ -247,6 +252,9 @@ impl App {
         });
         request = edit.request.or(request);
         settle_history(ctx, id, tab, &self.carets, edit.selection);
+        if edit.changed {
+            tab.changes += 1;
+        }
         if let Some(rect) = minimap {
             let rows = tab
                 .highlight
@@ -256,7 +264,7 @@ impl App {
             let current = lines.display(language::position(&tab.text, tab.cursor).line);
             let total = lines.count().unwrap_or_else(|| line_count(&tab.text));
             if let Some(line) = minimap_view(ui, rect, rows, total, current) {
-                self.jump = Some(language::offset(
+                tab.jump_to(language::offset(
                     &tab.text,
                     language::Position {
                         line: lines.real(line),
@@ -266,9 +274,6 @@ impl App {
                 self.focus_editor = true;
                 ctx.request_repaint();
             }
-        }
-        if edit.changed {
-            tab.changes += 1;
         }
         if edit.changed {
             self.editor_changed(ctx);
@@ -482,11 +487,12 @@ impl App {
 
     /// Selects the place jumped to; true when there was a jump.
     fn take_jump(&mut self, ctx: &Context, id: egui::Id, index: usize) -> bool {
-        let jump_end = self.jump_end.take();
         let tab = &mut self.tabs[index];
         let formatted_cursor = tab.formatted_cursor.take();
-        let (start, end) = if let Some(start) = self.jump.take() {
-            (start, jump_end.filter(|end| *end > start).unwrap_or(start))
+        let jump = tab.pending_destination().cloned();
+        tab.pending_jump = None;
+        let (start, end) = if let Some(jump) = jump {
+            (jump.start, jump.end.max(jump.start))
         } else if let Some(cursor) = formatted_cursor {
             (cursor, cursor)
         } else {
@@ -2267,7 +2273,7 @@ mod caret_tests {
         step: f64,
         /// Texts the app put on the clipboard, oldest first.
         copied: Vec<String>,
-        _project: tempfile::TempDir,
+        project: tempfile::TempDir,
     }
 
     impl Harness {
@@ -2292,9 +2298,9 @@ mod caret_tests {
                 time: 0.0,
                 step: 1.0,
                 copied: Vec::new(),
-                _project: project,
+                project,
             };
-            harness.app.jump = Some(0);
+            harness.app.tabs[0].jump_to(0);
             harness.frame(vec![], Modifiers::NONE);
             harness.frame(vec![], Modifiers::NONE);
             // Frames slower than the editor's rest, as under a loaded test run, already
@@ -2466,7 +2472,7 @@ mod caret_tests {
         harness.click(start, add);
         assert_eq!(harness.app.carets.len(), 1);
         // With the caret on the last line, Alt+Shift+click adds one on the first.
-        harness.app.jump = Some(14);
+        harness.app.tabs[0].jump_to(14);
         harness.frame(vec![], none);
         harness.click(start, add);
         assert_eq!(harness.app.carets.len(), 2);
@@ -2683,8 +2689,7 @@ mod caret_tests {
     }
 
     fn jump(harness: &mut Harness, from: usize, to: usize) {
-        harness.app.jump = Some(from);
-        harness.app.jump_end = Some(to);
+        harness.app.tabs[0].queue_jump(from..to);
         harness.frame(vec![], Modifiers::NONE);
         harness.frame(vec![], Modifiers::NONE);
     }
@@ -2692,6 +2697,165 @@ mod caret_tests {
     fn offset_of(text: &str, needle: &str) -> usize {
         let byte = text.find(needle).expect("in the text");
         text[..byte].chars().count()
+    }
+
+    #[test]
+    fn enter_preserves_indentation_and_places_the_caret_after_it() -> io::Result<()> {
+        for (text, start, end, expected, cursor) in [
+            ("  ąbc", 3, 5, "  ą\n  ", 6),
+            ("\t\tab", 3, 3, "\t\ta\n\t\tb", 6),
+            ("    ", 2, 2, "  \n    ", 5),
+            ("a\n", 2, 2, "a\n\n", 3),
+        ] {
+            let mut harness = Harness::new(text, egui::os::OperatingSystem::Nix)?;
+            jump(&mut harness, start, end);
+            harness.frame(vec![key(Key::Enter, Modifiers::NONE)], Modifiers::NONE);
+            assert_eq!(harness.text(), expected);
+            assert_eq!(harness.app.tabs[0].cursor, cursor);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn maximized_dock_hides_the_editor_until_restored() -> io::Result<()> {
+        let mut harness = Harness::new("fn main() {}\n", egui::os::OperatingSystem::Nix)?;
+        harness.app.dock = Some(crate::Dock::Problems);
+        harness.app.dock_max = true;
+        for _ in 0..2 {
+            harness.frame_focused(vec![], Modifiers::NONE, false);
+        }
+        assert!(harness.ctx.read_response(harness.editor).is_none());
+
+        harness.app.dock_max = false;
+        harness.frame(vec![], Modifiers::NONE);
+        assert!(harness.ctx.read_response(harness.editor).is_some());
+        Ok(())
+    }
+
+    #[test]
+    fn a_jump_made_while_the_editor_is_hidden_stays_with_its_tab() -> io::Result<()> {
+        let mut harness = Harness::new("first\n", egui::os::OperatingSystem::Nix)?;
+        let target = Path::new("target.txt");
+        fs::write(harness.project.path().join(target), "one\ntwo\n")?;
+        harness.app.dock = Some(crate::Dock::Problems);
+        harness.app.dock_max = true;
+        harness.app.open_at(
+            target,
+            crate::language::Position {
+                line: 1,
+                character: 1,
+            },
+        );
+        let target = harness.app.active.expect("target opened");
+        harness.frame_focused(vec![], Modifiers::NONE, false);
+        harness.app.select(0);
+        harness.app.dock_max = false;
+        harness.frame(vec![], Modifiers::NONE);
+        assert_eq!(harness.app.tabs[0].cursor, 0);
+        assert_eq!(
+            harness.app.tabs[target].pending_destination(),
+            Some(&(5..5))
+        );
+
+        harness.app.select(target);
+        harness.frame_focused(vec![], Modifiers::NONE, false);
+        assert_eq!(harness.app.tabs[target].cursor, 5);
+        assert!(harness.app.tabs[target].pending_jump.is_none());
+        Ok(())
+    }
+
+    #[test]
+    fn back_remembers_the_pending_destination_while_the_editor_is_hidden() -> io::Result<()> {
+        let mut harness = Harness::new("first\n", egui::os::OperatingSystem::Nix)?;
+        let target = Path::new("target.txt");
+        fs::write(harness.project.path().join(target), "second\n")?;
+        let position = crate::language::Position {
+            line: 0,
+            character: 1,
+        };
+        harness.app.dock = Some(crate::Dock::Problems);
+        harness.app.dock_max = true;
+        harness
+            .app
+            .open_at_selection(Path::new("main.rs"), position, 3);
+        harness.app.open_at(target, position);
+        harness.app.go_back(true);
+        harness.app.dock_max = false;
+        harness.frame(vec![], Modifiers::NONE);
+        assert_eq!(harness.app.active, Some(0));
+        assert_eq!(harness.app.tabs[0].cursor, 4);
+        Ok(())
+    }
+
+    #[test]
+    fn a_deferred_selection_expires_when_its_document_changes() -> io::Result<()> {
+        let mut harness = Harness::new("first\n", egui::os::OperatingSystem::Nix)?;
+        harness.app.dock = Some(crate::Dock::Problems);
+        harness.app.dock_max = true;
+        harness.app.open_at_selection(
+            Path::new("main.rs"),
+            crate::language::Position {
+                line: 0,
+                character: 1,
+            },
+            3,
+        );
+        let tab = &mut harness.app.tabs[0];
+        tab.set_disk_text("new first\n".into(), false, "new first\n".into());
+        assert!(tab.pending_destination().is_none());
+        harness.app.dock_max = false;
+        harness.frame(vec![], Modifiers::NONE);
+        assert_eq!(harness.app.tabs[0].cursor, 0);
+        assert!(harness.app.tabs[0].pending_jump.is_none());
+        Ok(())
+    }
+
+    #[test]
+    fn workspace_edits_preserve_a_deferred_selection_when_its_text_is_unchanged() -> io::Result<()>
+    {
+        let mut harness = Harness::new("first\n", egui::os::OperatingSystem::Nix)?;
+        let other = harness.project.path().join("other.txt");
+        fs::write(&other, "second\n")?;
+        let uri = url::Url::from_file_path(other).expect("absolute path");
+        harness.app.dock = Some(crate::Dock::Problems);
+        harness.app.dock_max = true;
+        harness.app.open_at_selection(
+            Path::new("main.rs"),
+            crate::language::Position {
+                line: 0,
+                character: 1,
+            },
+            3,
+        );
+        harness.frame_focused(vec![], Modifiers::NONE, false);
+        let point = serde_json::json!({"line": 0, "character": 0});
+        let edit = serde_json::json!({
+            "changes": {uri.as_str(): [{"range": {"start": point, "end": point}, "newText": "new "}]}
+        });
+        harness
+            .app
+            .apply_server_workspace_edit(&edit)
+            .expect("workspace edit");
+        assert_eq!(harness.app.tabs[0].pending_destination(), Some(&(1..4)));
+
+        let current = url::Url::from_file_path(harness.project.path().join("main.rs"))
+            .expect("absolute path");
+        let end = serde_json::json!({"line": 0, "character": 5});
+        let same_text = serde_json::json!({
+            "changes": {current.as_str(): [{"range": {"start": point, "end": end}, "newText": "first"}]}
+        });
+        harness
+            .app
+            .apply_server_workspace_edit(&same_text)
+            .expect("same-text workspace edit");
+        harness.app.dock_max = false;
+        harness.frame(vec![], Modifiers::NONE);
+        assert_eq!(harness.app.tabs[0].cursor, 4);
+        assert_eq!(
+            harness.app.selected_text(&harness.ctx).as_deref(),
+            Some("irs")
+        );
+        Ok(())
     }
 
     #[test]
@@ -2729,6 +2893,24 @@ mod caret_tests {
         assert_eq!(harness.text().matches("let x = 1;").count(), 1);
         assert!(display(&harness).is_some(), "still folded");
         assert!(harness.text().starts_with("fn a() {x\n"));
+        Ok(())
+    }
+
+    #[test]
+    fn enter_after_a_folded_closer_uses_its_real_line_indentation() -> io::Result<()> {
+        let text = "  fn a() {\n    x();\n}\nnext\n";
+        let mut harness = Harness::new(text, egui::os::OperatingSystem::Nix)?;
+        let view = &mut harness.app.tabs[0].view;
+        view.report(text, crate::folding::from_ranges(text, &[(0, 2)]));
+        assert!(view.toggle(text, 0));
+        harness.frame(vec![], Modifiers::NONE);
+        assert_eq!(display(&harness).as_deref(), Some("  fn a() {}\nnext\n"));
+        let after_closer = offset_of(text, "}\n") + 1;
+        jump(&mut harness, after_closer, after_closer);
+        harness.frame(vec![key(Key::Enter, Modifiers::NONE)], Modifiers::NONE);
+        assert_eq!(harness.text(), "  fn a() {\n    x();\n}\n\nnext\n");
+        assert_eq!(harness.app.tabs[0].cursor, after_closer + 1);
+        assert!(display(&harness).is_some());
         Ok(())
     }
 

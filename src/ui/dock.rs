@@ -19,7 +19,7 @@ impl App {
         }
         let panel = if self.dock_max {
             egui::TopBottomPanel::bottom("dock-max")
-                .exact_height((ui.available_height() - 48.0).max(100.0))
+                .exact_height(ui.available_height())
                 .resizable(false)
         } else {
             egui::TopBottomPanel::bottom("dock")

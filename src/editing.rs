@@ -314,7 +314,10 @@ impl App {
             return None;
         }
         let tab = self.tabs.get(self.active?)?;
-        Some((tab.relative.clone(), tab.cursor))
+        let cursor = tab
+            .pending_destination()
+            .map_or(tab.cursor, |jump| jump.end);
+        Some((tab.relative.clone(), cursor))
     }
 
     /// Return to the place before the last jump, or redo it.
@@ -340,7 +343,8 @@ impl App {
             self.status.clear();
             self.persist_session();
             if let Some(index) = self.active {
-                self.jump = Some(cursor.min(self.tabs[index].text.chars().count()));
+                let tab = &mut self.tabs[index];
+                tab.jump_to(cursor.min(tab.text.chars().count()));
             }
             self.focus_editor = true;
         }
@@ -536,12 +540,12 @@ impl App {
                             self.back.push(here);
                             self.forward.clear();
                         }
-                        let text = &self.tabs[index].text;
+                        let tab = &mut self.tabs[index];
                         let position = language::Position {
                             line: position.line.min(lines.saturating_sub(1)),
                             ..position
                         };
-                        self.jump = Some(goto_offset(text, position));
+                        tab.jump_to(goto_offset(&tab.text, position));
                         self.focus_editor = true;
                     }
                 }
@@ -726,8 +730,10 @@ impl App {
             applied.files += 1;
         }
         if let Some(index) = self.active {
-            let tab = &self.tabs[index];
-            self.jump = Some(tab.cursor.min(tab.text.chars().count()));
+            let tab = &mut self.tabs[index];
+            if tab.pending_destination().is_none() {
+                tab.jump_to(tab.cursor.min(tab.text.chars().count()));
+            }
         }
         self.git.wanted = true;
         Ok(applied)
