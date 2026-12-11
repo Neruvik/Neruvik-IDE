@@ -1324,16 +1324,14 @@ impl App {
             return;
         };
         let mut lines = Vec::new();
-        for (uri, diagnostics) in &self.diagnostics {
-            for diagnostic in diagnostics {
-                if diagnostic["severity"]
-                    .as_u64()
-                    .is_some_and(|severity| severity > 1)
-                {
-                    continue;
-                }
-                lines.push(fixes::problem_line(workspace.root(), uri, diagnostic));
+        for (uri, diagnostic) in self.diagnostic_entries() {
+            if diagnostic.value["severity"]
+                .as_u64()
+                .is_some_and(|severity| severity > 1)
+            {
+                continue;
             }
+            lines.push(fixes::problem_line(workspace.root(), uri, diagnostic.value));
         }
         if lines.is_empty() {
             self.status = t!("agent.fix.no_errors").into_owned();

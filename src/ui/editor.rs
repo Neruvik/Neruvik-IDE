@@ -208,10 +208,12 @@ impl App {
             breakpoints,
             stopped,
         } = self.gutter_lines(&self.tabs[index]);
+        let diagnostics = self.editor_diagnostics(&self.tabs[index]);
         let tab = &mut self.tabs[index];
         let blocks = tab.view.blocks(&tab.text);
         let previous_cursor = tab.cursor;
         let view = CodeView {
+            diagnostics: &diagnostics,
             test_marks: &test_marks,
             breakpoints: &breakpoints,
             stopped,
@@ -293,6 +295,30 @@ impl App {
             self.language_popup(ctx, caret);
             self.code_actions_popup(ctx, caret);
         }
+    }
+
+    fn editor_diagnostics(&self, tab: &Document) -> Vec<DiagnosticMark> {
+        let Some(workspace) = &self.workspace else {
+            return Vec::new();
+        };
+        if tab.external() {
+            return Vec::new();
+        }
+        let Ok(uri) = language::uri(&workspace.root().join(&tab.relative)) else {
+            return Vec::new();
+        };
+        let mut diagnostics = self
+            .diagnostics
+            .for_uri(&uri)
+            .chain(self.extensions.for_tab(tab))
+            .peekable();
+        if diagnostics.peek().is_none() {
+            return Vec::new();
+        }
+        let lines = diagnostic_lines(&tab.text);
+        diagnostics
+            .filter_map(|diagnostic| DiagnosticMark::from_diagnostic(diagnostic, &lines))
+            .collect()
     }
 
     /// Schedules a frame for when the oldest waiting folding request expires, because
@@ -1028,6 +1054,7 @@ struct Folded<'a> {
 
 /// What the code editor needs to draw one tab, borrowed from the app for a frame.
 struct CodeView<'app> {
+    diagnostics: &'app [DiagnosticMark],
     id: egui::Id,
     syntax: &'app syntect::parsing::SyntaxReference,
     syntax_set: &'app SyntaxSet,
@@ -1439,14 +1466,13 @@ impl CodeView<'_> {
         let row_height = self.row_height;
         let lines = line_count(&tab.text);
         let width = ui.available_width();
-        let viewport = ui.clip_rect();
         let (gutter, gutter_response) = ui.allocate_exact_size(
             egui::vec2(self.gutter_width(), row_height * lines as f32 + 8.0),
             egui::Sense::click(),
         );
         ui.painter().vline(
             gutter.right(),
-            viewport.y_range(),
+            ui.clip_rect().y_range(),
             Stroke::new(1.0_f32, pal().soft_line),
         );
         let active_row = ui.painter().add(egui::Shape::Noop);
@@ -1518,6 +1544,7 @@ impl CodeView<'_> {
         );
         let click = self.gutter_marks(ui, gutter, &gutter_response, output.galley_pos.y);
         let mut edit = Edit {
+            changed: output.response.changed() || self.indented,
             gutter_click: click.filter(|_| toggle.is_none()),
             toggle,
             unfold: fold.and_then(|fold| self.paint_badges(ui, &output, fold.projection)),
@@ -1531,11 +1558,18 @@ impl CodeView<'_> {
                 .galley
                 .pos_from_cursor(&cursor.primary)
                 .translate(output.galley_pos.to_vec2());
-            if viewport.intersects(scene.expand(1.0)) {
+            if ui.clip_rect().intersects(scene.expand(1.0)) {
                 edit.caret = Some(scene.left_bottom());
             }
         }
-        edit.changed = output.response.changed() || self.indented;
+        if !edit.changed {
+            paint_diagnostics(
+                ui,
+                &output,
+                self.diagnostics,
+                fold.map(|fold| fold.projection),
+            );
+        }
         let modifiers = ui.input(|input| input.modifiers);
         if !edit.changed
             && !carets.is_multi()
@@ -1549,6 +1583,135 @@ impl CodeView<'_> {
             .response
             .context_menu(|ui| editor_menu(ui, &mut edit));
         edit
+    }
+}
+
+struct DiagnosticMark {
+    range: std::ops::Range<usize>,
+    label: String,
+    color: Color32,
+}
+
+fn diagnostic_lines(text: &str) -> Vec<(usize, &str)> {
+    let mut start = 0;
+    text.split('\n')
+        .map(|line| {
+            let entry = (start, line);
+            start += line.chars().count() + 1;
+            entry
+        })
+        .collect()
+}
+
+impl DiagnosticMark {
+    fn from_diagnostic(
+        diagnostic: crate::diagnostics::Diagnostic<'_>,
+        lines: &[(usize, &str)],
+    ) -> Option<Self> {
+        let range = diagnostic.range()?;
+        let offset = |position: language::Position| {
+            let &(start, line) = lines.get(position.line)?;
+            Some(
+                start
+                    + language::offset(
+                        line,
+                        language::Position {
+                            line: 0,
+                            character: position.character,
+                        },
+                    ),
+            )
+        };
+        let start = offset(range.start)?;
+        let end = offset(range.end)?;
+        if end < start {
+            return None;
+        }
+        let color = match diagnostic.value["severity"].as_u64() {
+            Some(1) | None => pal().error,
+            Some(2) => pal().amber,
+            _ => pal().accent,
+        };
+        Some(Self {
+            range: start..end,
+            label: diagnostic.label(),
+            color,
+        })
+    }
+}
+
+/// Draw diagnostics over the laid-out buffer without taking input from the text widget.
+fn paint_diagnostics(
+    ui: &Ui,
+    output: &crate::text_edit::TextEditOutput,
+    diagnostics: &[DiagnosticMark],
+    fold: Option<&Projection>,
+) {
+    if diagnostics.is_empty() || output.galley.rows.is_empty() {
+        return;
+    }
+    let mut hovered = Vec::new();
+    let pointer = output.response.hover_pos();
+    for diagnostic in diagnostics {
+        let project = |offset| fold.map_or(offset, |projection| projection.to_display(offset));
+        let start = project(diagnostic.range.start);
+        let end = project(diagnostic.range.end);
+        if start == end && !diagnostic.range.is_empty() {
+            continue;
+        }
+        let first = output
+            .galley
+            .from_ccursor(CCursor {
+                index: start,
+                prefer_next_row: true,
+            })
+            .rcursor;
+        let last = output
+            .galley
+            .from_ccursor(CCursor {
+                index: end,
+                prefer_next_row: start == end,
+            })
+            .rcursor;
+        if first.row > last.row {
+            continue;
+        }
+        let mut hit = false;
+        for row_index in first.row..=last.row {
+            let row = &output.galley.rows[row_index];
+            let left_column = if row_index == first.row {
+                first.column
+            } else {
+                0
+            };
+            let right_column = if row_index == last.row {
+                last.column
+            } else {
+                row.glyphs.len()
+            };
+            // A range ending at the start of the next row does not cover that row.
+            if left_column == right_column && first.row != last.row {
+                continue;
+            }
+            let left = output.galley_pos.x + row.x_offset(left_column);
+            let right = (output.galley_pos.x + row.x_offset(right_column)).max(left + 3.0);
+            let area = egui::Rect::from_min_max(
+                egui::pos2(left, output.galley_pos.y + row.rect.top()),
+                egui::pos2(right, output.galley_pos.y + row.rect.bottom()),
+            );
+            if ui.clip_rect().intersects(area) {
+                let y = area.bottom() - 1.0;
+                ui.painter()
+                    .hline(area.x_range(), y, Stroke::new(1.0_f32, diagnostic.color));
+                hit |= pointer.is_some_and(|pointer| area.contains(pointer));
+            }
+        }
+        if hit {
+            hovered.push(diagnostic.label.as_str());
+        }
+    }
+    if !hovered.is_empty() {
+        output.response.clone().on_hover_text(hovered.join("\n"));
     }
 }
 
@@ -2069,6 +2232,30 @@ mod caret_tests {
     use super::*;
     use egui::{Event, Modifiers, PointerButton, Pos2};
     use std::{fs, io};
+
+    #[test]
+    fn diagnostic_marks_use_utf16_columns_and_skip_missing_lines() {
+        let lines = diagnostic_lines("first\n😀b\n");
+        let value = serde_json::json!({
+            "range": {
+                "start": {"line": 1, "character": 2},
+                "end": {"line": 1, "character": 3},
+            },
+        });
+        let diagnostic = crate::diagnostics::Diagnostic::new(&value, "test");
+        let mark = DiagnosticMark::from_diagnostic(diagnostic, &lines)
+            .expect("diagnostic for the character after the emoji");
+        assert_eq!(mark.range, 7..8);
+
+        let missing = serde_json::json!({
+            "range": {
+                "start": {"line": 3, "character": 0},
+                "end": {"line": 3, "character": 0},
+            },
+        });
+        let diagnostic = crate::diagnostics::Diagnostic::new(&missing, "test");
+        assert!(DiagnosticMark::from_diagnostic(diagnostic, &lines).is_none());
+    }
 
     /// The app with one file open in the focused editor, driven frame by frame.
     struct Harness {

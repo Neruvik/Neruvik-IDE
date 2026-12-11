@@ -277,36 +277,35 @@ impl App {
     }
 
     fn problem_list(&self, ui: &mut Ui) -> Option<DockClick> {
-        if self.diagnostics.values().all(Vec::is_empty) {
+        let mut diagnostics = self.diagnostic_entries().peekable();
+        if diagnostics.peek().is_none() {
             ui.label(t!("dock.problems.empty"));
         }
         let mut open = None;
-        for (uri, diagnostics) in &self.diagnostics {
-            for diagnostic in diagnostics {
-                if let Ok(range) = serde_json::from_value(diagnostic["range"].clone()) {
-                    let location = Location {
-                        uri: uri.clone(),
-                        range,
-                    };
-                    let message = diagnostic["message"].as_str().unwrap_or_default();
-                    let row = self.location_row(ui, &location, message);
-                    if row.clicked() {
-                        open = Some(DockClick::Open(location));
-                    }
-                    row.context_menu(|ui| {
-                        if ui.button(t!("dock.fix_with_agent")).clicked() {
-                            if let Some(workspace) = &self.workspace {
-                                open = Some(DockClick::Fix(fixes::problem_line(
-                                    workspace.root(),
-                                    uri,
-                                    diagnostic,
-                                )));
-                            }
-                            ui.close_menu();
-                        }
-                    });
-                }
+        for (uri, diagnostic) in diagnostics {
+            let Some(range) = diagnostic.range() else {
+                continue;
+            };
+            let location = Location {
+                uri: uri.clone(),
+                range,
+            };
+            let row = self.location_row(ui, &location, &diagnostic.label());
+            if row.clicked() {
+                open = Some(DockClick::Open(location));
             }
+            row.context_menu(|ui| {
+                if ui.button(t!("dock.fix_with_agent")).clicked() {
+                    if let Some(workspace) = &self.workspace {
+                        open = Some(DockClick::Fix(fixes::problem_line(
+                            workspace.root(),
+                            uri,
+                            diagnostic.value,
+                        )));
+                    }
+                    ui.close_menu();
+                }
+            });
         }
         open
     }
