@@ -122,7 +122,9 @@ need_rust() {
 
 need_go() {
     need_program go "install Go $GO_MIN or newer: https://go.dev/dl/" || return 1
-    found=$(go version | awk '{print $3}')
+    # The installed Go's own version. GOTOOLCHAIN=local keeps this probe from downloading a toolchain
+    # when the current directory has a go.mod that asks for a newer one.
+    found=$(GOTOOLCHAIN=local go version | awk '{print $3}')
     if ! version_ge "$found" "$GO_AUTO_MIN"; then
         unmet "Go version" "Go $GO_AUTO_MIN or newer" "$(show_version "$found")" \
             "update Go: https://go.dev/dl/"
@@ -170,7 +172,11 @@ need_php() {
         return 1
     fi
     # shellcheck disable=SC2016 # $e is a PHP variable
-    missing=$(php -r 'foreach (["mbstring", "posix", "tokenizer", "phar"] as $e) { if (!extension_loaded($e)) { echo $e, " "; } }' 2>/dev/null) || missing=
+    if ! missing=$(php -r 'foreach (["mbstring", "posix", "tokenizer", "phar"] as $e) { if (!extension_loaded($e)) { echo $e, " "; } }' 2>/dev/null); then
+        unmet "PHP extensions" "mbstring, posix, tokenizer and phar" "could not check them: php -r failed" \
+            "run php -r 'echo 1;' to see why PHP fails, then see the PHP setup section of README.md"
+        return 1
+    fi
     if [ -z "$missing" ]; then
         return 0
     fi
@@ -250,16 +256,31 @@ group_bins() {
     esac
 }
 
-# Look in the managed directory, ~/.local/bin and PATH, without creating anything.
+# Print the first copy of a tool: on PATH, where the IDE looks first, then in the managed directory
+# and ~/.local/bin. Creates nothing.
+tool_path() {
+    if command -v "$1" 2>/dev/null; then
+        return 0
+    fi
+    for dir in "$bin" "$tools/node_modules/.bin" "$HOME/.local/bin"; do
+        if [ -x "$dir/$1" ]; then
+            printf '%s\n' "$dir/$1"
+            return 0
+        fi
+    done
+    return 1
+}
+
 have_tool() {
-    [ -x "$bin/$1" ] || [ -x "$tools/node_modules/.bin/$1" ] ||
-        [ -x "$HOME/.local/bin/$1" ] || command -v "$1" >/dev/null 2>&1
+    tool_path "$1" >/dev/null
 }
 
 group_ready() {
-    # With rustup, ~/.cargo/bin/rust-analyzer exists even without the component, so ask rustup.
-    if [ "$1" = rust ] && command -v rustup >/dev/null 2>&1; then
-        rustup component list --installed 2>/dev/null | grep -q '^rust-analyzer'
+    # ~/.cargo/bin/rust-analyzer is a rustup proxy that exists even without the component and fails
+    # when run, while a standalone rust-analyzer runs. Run the copy the IDE would find.
+    if [ "$1" = rust ]; then
+        exe=$(tool_path rust-analyzer) || return 1
+        "$exe" --version >/dev/null 2>&1
         return
     fi
     for name in $(group_bins "$1"); do
@@ -328,8 +349,14 @@ run_check() {
 
 run_install() {
     mkdir -p "$bin"
-    link_tool node
-    link_tool codex
+    # Links are refreshed only where they belong: node for the npm groups, codex in a full run, so
+    # a named group such as go or php never changes tools it does not install.
+    case " $selected " in
+    *" ts "* | *" web "* | *" vue "* | *" svelte "*) link_tool node ;;
+    esac
+    if [ -z "$named" ]; then
+        link_tool codex
+    fi
     for g in $selected; do
         n_total=$((n_total + 1))
     done

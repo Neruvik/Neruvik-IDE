@@ -13,7 +13,7 @@
 #
 # Stub behavior is set per case through STUB_* variables in $env_extra:
 #   STUB_GO_VERSION, STUB_GOTOOLCHAIN, STUB_NODE_VERSION, STUB_PHP_VERSION, STUB_PHP_MISSING,
-#   STUB_PHAR_SHA, STUB_RUSTUP_INSTALLED, STUB_GO_MOD_GO and STUB_NPM_ENGINES (what the proxy and
+#   STUB_PHAR_SHA, STUB_PHP_PROBE_FAIL, STUB_GO_MOD_GO and STUB_NPM_ENGINES (what the proxy and
 #   `npm view` report for the pin check), and STUB_FAIL, a list of "program:argument" entries
 #   that make the stub exit 1 when it is called with that argument.
 set -u
@@ -63,19 +63,22 @@ done
 case $name in
 go)
     case $1 in
-    version) printf 'go version %s linux/amd64\n' "${STUB_GO_VERSION:-}" ;;
+    version)
+        printf 'go-version-env GOTOOLCHAIN=%s\n' "${GOTOOLCHAIN:-}" >>"$STUB_LOG"
+        printf 'go version %s linux/amd64\n' "${STUB_GO_VERSION:-}"
+        ;;
     env) printf '%s\n' "${STUB_GOTOOLCHAIN:-auto}" ;;
     install) : >"$GOBIN/gopls" ;;
     esac
     ;;
 node) printf '%s\n' "${STUB_NODE_VERSION:-}" ;;
-rustup)
-    if [ "$1 $2" = "component list" ]; then printf '%s\n' "${STUB_RUSTUP_INSTALLED:-}"; fi
-    ;;
 php)
     case ${2:-} in
     *PHP_VERSION*) printf '%s' "${STUB_PHP_VERSION:-}" ;;
-    *extension_loaded*) printf '%s' "${STUB_PHP_MISSING:-}" ;;
+    *extension_loaded*)
+        if [ -n "${STUB_PHP_PROBE_FAIL:-}" ]; then exit 255; fi
+        printf '%s' "${STUB_PHP_MISSING:-}"
+        ;;
     *hash_file*) printf '%s' "${STUB_PHAR_SHA:-}" ;;
     esac
     ;;
@@ -323,6 +326,10 @@ run go
 status_is 0
 log_has "go install"
 
+new_case go_version_probe_does_not_provision_toolchains
+run --check go
+log_has "go-version-env GOTOOLCHAIN=local"
+
 new_case go_before_toolchain_switching
 env_extra="STUB_GO_VERSION=go$go_before_switching STUB_GOTOOLCHAIN=auto"
 run go
@@ -383,6 +390,23 @@ env_extra="STUB_PHP_MISSING=mbstring"
 run php
 status_is 1
 err_has "found:    missing: mbstring"
+
+new_case php_extension_probe_fails
+env_extra="STUB_PHP_PROBE_FAIL=1"
+run php
+status_is 1
+err_has "php: skipped"
+err_has "found:    could not check them: php -r failed"
+log_lacks "phpactor.phar"
+
+new_case php_extension_probe_fails_in_check
+mkdir -p "$tools/bin"
+: >"$tools/bin/phpactor"
+chmod +x "$tools/bin/phpactor"
+env_extra="STUB_PHP_PROBE_FAIL=1"
+run --check php
+status_is 1
+out_has "php      available  cannot be installed here: needs mbstring, posix, tokenizer and phar, found could not check them"
 
 new_case php_too_old
 env_extra="STUB_PHP_VERSION=$php_below"
@@ -447,11 +471,29 @@ status_is 0
 deletes=$(grep -c "^npm pkg delete" "$case_dir/log")
 [ "$deletes" -eq 1 ] || fail "expected one manifest cleanup, found $deletes"
 
-new_case codex_link
+new_case full_run_links_node_and_codex
+ln -s "$work/stub" "$case_dir/stubs/codex"
+run
+status_is 0
+[ -L "$tools/bin/node" ] || fail "node was not linked"
+[ -L "$tools/bin/codex" ] || fail "codex was not linked"
+
+new_case named_group_without_npm_leaves_links_alone
 ln -s "$work/stub" "$case_dir/stubs/codex"
 run go
 status_is 0
-[ -L "$tools/bin/codex" ] || fail "codex was not linked"
+[ ! -e "$tools/bin/node" ] || fail "go must not link node"
+[ ! -e "$tools/bin/codex" ] || fail "go must not link codex"
+run php
+[ ! -e "$tools/bin/node" ] || fail "php must not link node"
+[ ! -e "$tools/bin/codex" ] || fail "php must not link codex"
+
+new_case named_npm_group_links_node_only
+ln -s "$work/stub" "$case_dir/stubs/codex"
+run web
+status_is 0
+[ -L "$tools/bin/node" ] || fail "node was not linked for an npm group"
+[ ! -e "$tools/bin/codex" ] || fail "web must not link codex"
 
 # --- --check -------------------------------------------------------------------------------
 
@@ -476,7 +518,7 @@ for b in typescript-language-server vscode-html-language-server vscode-css-langu
     : >"$tools/node_modules/.bin/$b"
     chmod +x "$tools/node_modules/.bin/$b"
 done
-env_extra="STUB_RUSTUP_INSTALLED=rust-analyzer-x86_64-unknown-linux-gnu"
+ln -s "$work/stub" "$case_dir/stubs/rust-analyzer"
 run --check
 status_is 0
 out_has "go       available"
@@ -500,6 +542,20 @@ ln -s "$work/stub" "$case_dir/stubs/rust-analyzer"
 run --check rust
 status_is 1
 out_has "rust     available  cannot be installed here: needs rustup"
+
+new_case check_rustup_proxy_without_component
+ln -s "$work/stub" "$case_dir/stubs/rust-analyzer"
+env_extra="STUB_FAIL=rust-analyzer:--version"
+run --check rust
+status_is 1
+out_has "rust     missing"
+
+new_case check_standalone_rust_analyzer_with_rustup
+ln -s "$work/stub" "$case_dir/stubs/rust-analyzer"
+run --check rust
+status_is 0
+out_has "rust     available"
+log_has "rust-analyzer --version"
 
 new_case check_installed_server_with_unmet_requirement
 mkdir -p "$tools/bin"
