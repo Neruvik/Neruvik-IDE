@@ -485,6 +485,24 @@ es.search.columns:
 es.document.title:
   en: "Document JSON"
   pl: "Dokument JSON"
+es.preview.back:
+  en: "‹ Back to Documents"
+  pl: "‹ Wróć do dokumentów"
+es.preview.document:
+  en: "Document %{id}"
+  pl: "Dokument %{id}"
+es.preview.source:
+  en: "Document Source"
+  pl: "Źródło dokumentu"
+es.preview.copy_json:
+  en: "Copy JSON"
+  pl: "Kopiuj JSON"
+es.preview.source_unavailable:
+  en: "This result does not include the document source."
+  pl: "Wynik nie zawiera źródła dokumentu."
+es.preview.metadata:
+  en: "Document Metadata"
+  pl: "Metadane dokumentu"
 es.error.search_target:
   en: "Enter an index, alias or pattern, e.g. logs-*."
   pl: "Podaj indeks, alias lub wzorzec, np. logs-*."
@@ -506,6 +524,9 @@ es.document.save_selected:
 es.document.no_version:
   en: "Select a document with a version that allows a safe save."
   pl: "Wybierz dokument z wersją umożliwiającą bezpieczny zapis."
+es.document.incomplete_source:
+  en: "Run a search that returns the full document source to save changes."
+  pl: "Wyszukaj dokument z pełnym źródłem, aby zapisać zmiany."
 es.document.delete_selected:
   en: "Delete Selected"
   pl: "Usuń wybrany"
