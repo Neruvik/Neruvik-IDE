@@ -7,6 +7,8 @@ Reads the artifacts of qa-nightly.yml from a folder, one subfolder per platform:
     qa-<os>/live.json             the live run (--qa-report)
     mutants/outcomes.json         cargo-mutants, on Sundays
 
+Platforms named in QA_PLATFORMS without a folder count as failed.
+
 A scenario gives the right result when it passes without a known issue, or fails with
 one. One that gives the right result in some headless runs and not in others is
 unstable. Prints Markdown for the job summary and writes the Discord message to the
@@ -107,6 +109,10 @@ def main():
     run_url = os.environ.get("RUN_URL", "")
     commit = os.environ.get("COMMIT", "")[:7]
     sections, all_failed, all_unstable = [], 0, 0
+    expected = os.environ.get("QA_PLATFORMS", "").split()
+    for missing in [name for name in expected if not (root / f"qa-{name}").is_dir()]:
+        all_failed += 1
+        sections.append((f"❌ **{missing}**: no results (the job did not run, was cancelled or failed early)", []))
     for folder in sorted(root.glob("qa-*")):
         lines, failed, unstable, total, runs, live = platform(folder)
         all_failed += failed

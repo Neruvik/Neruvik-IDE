@@ -47,7 +47,7 @@ jobs:
       - if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends pkg-config libgtk-3-dev xvfb libgl1-mesa-dri libegl1 xauth
+          sudo apt-get install -y --no-install-recommends pkg-config libgtk-3-dev xvfb xauth libgl1-mesa-dri libegl1 libxkbcommon-x11-0
       - run: rustup toolchain install stable --profile minimal
       - uses: Swatinem/rust-cache@v2
         with:
@@ -132,6 +132,8 @@ jobs:
         env:
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           COMMIT: ${{ github.sha }}
+          # A platform without results counts as failed, such as a job that never got a runner.
+          QA_PLATFORMS: ubuntu-latest windows-latest macos-latest
         run: python3 scripts/qa-summary.py artifacts discord.txt >> "$GITHUB_STEP_SUMMARY"
       - name: Post to Discord
         if: github.event_name != 'pull_request'
@@ -145,4 +147,4 @@ jobs:
           jq -n --rawfile content discord.txt '{content: $content, allowed_mentions: {parse: []}}' |
             curl --fail-with-body -sS -H "Content-Type: application/json" -d @- "$WEBHOOK"
       - name: Fail when a scenario gave the wrong result
-        run: grep -q '^✅' discord.txt
+        run: head -n 1 discord.txt | grep -q '^✅'
