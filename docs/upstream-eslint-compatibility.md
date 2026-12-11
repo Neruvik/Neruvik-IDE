@@ -4,7 +4,7 @@ This investigation uses `dbaeumer.vscode-eslint@3.0.24` at commit [`395c7bd36f2a
 
 ## Build and try the unmodified VSIX
 
-From a separate directory, build the release commit:
+Build the pinned release in a separate directory.
 
 ```sh
 git init vscode-eslint
@@ -17,7 +17,7 @@ npx --yes @vscode/vsce@3.9.2 package --no-dependencies --out upstream-eslint.vsi
 
 Open `examples/eslint-vsix/fixture` in Neruvik after running `npm ci` in the fixture. Use **Plugins → VS Code Extensions → Install VSIX…** and select `upstream-eslint.vsix`. In a test using Neruvik's installer, the package was rejected with `Add onLanguage:javascript to activationEvents in the VSIX manifest.` The [manifest](https://github.com/microsoft/vscode-eslint/blob/395c7bd36f2a81f3271bf2e303949d4358c231a1/package.json#L32-L52) declares `onStartupFinished` and `main: "./client/out/extension"`. After supporting that activation event, the [installer](../src/extension_host/vsix.rs) also needs to resolve the extensionless path to the packaged `client/out/extension.js`.
 
-To separate package validation from module loading, pass the extracted entry directly to the unmodified [Neruvik host](../src/extension_host/host.cjs). Run this from the Neruvik repository root with the absolute path to the VSIX in `vsix`:
+Pass the extracted entry directly to the unmodified [Neruvik host](../src/extension_host/host.cjs) to test module loading. Run the probe from the Neruvik repository root and set `vsix` to the absolute path to `upstream-eslint.vsix`.
 
 ```sh
 unpacked=$(mktemp -d)
@@ -67,7 +67,7 @@ Protocol initialization succeeded. Opening the JavaScript fixture made the host 
 
 A separate IPC probe forked the bundled `server/out/eslintServer.js` with `--node-ipc` from the same fixture. It sent `initialize` with `workspace.configuration: true`, `textDocument.diagnostic: {}`, and the fixture as its workspace folder. The server advertised `diagnosticProvider.identifier: "eslint"` and `workspaceDiagnostics: false`. After `initialized` and `textDocument/didOpen` with `const unused = 1;`, the probe sent `textDocument/diagnostic` with the file URI and identifier `eslint`. The server requested `workspace/configuration` with that file as `scopeUri` and an empty section.
 
-With the `[null]` reply returned by [Neruvik's native LSP handler](../src/main.rs), the pull failed with `Cannot read properties of null (reading 'workingDirectory')`. On a fresh session the following reply was sufficient, with `FIXTURE_URI` set to the absolute fixture directory URI:
+With the `[null]` reply returned by [Neruvik's native LSP handler](../src/main.rs), the pull failed with `Cannot read properties of null (reading 'workingDirectory')`. A fresh session succeeded with the reply below. Use the absolute fixture directory URI for `FIXTURE_URI`.
 
 ```json
 [
