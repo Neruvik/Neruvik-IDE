@@ -13,7 +13,7 @@ const LIST_PATH: &str =
 pub(super) enum Supplement {
     None,
     List { metadata: Value, health: Value },
-    Shards(Result<Value, String>),
+    Shards(Result<Vec<Value>, String>),
 }
 
 pub(super) fn supplement(
@@ -45,13 +45,11 @@ pub(super) fn supplement(
         }),
         "index-detail" => {
             let index = path.split_once('?').map_or(path, |(path, _)| path);
-            let path = format!("/_cat/shards{index}?format=json&h=shard,prirep,state,node,ip");
-            Supplement::Shards(get(&path).and_then(|value| {
-                if value.is_array() {
-                    Ok(value)
-                } else {
-                    Err(t!("es.indices.unavailable").into_owned())
-                }
+            let path =
+                format!("/_cat/shards{index}?format=json&h=index,shard,prirep,state,node,ip");
+            Supplement::Shards(get(&path).and_then(|value| match value {
+                Value::Array(rows) => Ok(rows),
+                _ => Err(t!("es.indices.unavailable").into_owned()),
             }))
         }
         _ => Supplement::None,
@@ -140,6 +138,7 @@ enum DetailTab {
 }
 
 struct Details {
+    metadata_loaded: bool,
     settings: Value,
     defaults: Value,
     aliases: Value,
@@ -185,13 +184,19 @@ impl View {
     }
 
     pub(super) fn set_detail(&mut self, value: Value, supplement: Supplement) {
-        let Some(index) = self.selected.as_deref().and_then(|name| value.get(name)) else {
+        let Some(name) = self.selected.as_deref() else {
             return;
         };
         let Supplement::Shards(shards) = supplement else {
             return;
         };
+        let index = value.get(name).unwrap_or(&Value::Null);
+        let shards = shards.map(|mut rows| {
+            rows.retain(|row| row["index"].as_str() == Some(name));
+            rows
+        });
         self.details = Some(Details {
+            metadata_loaded: index.is_object(),
             settings: index["settings"]["index"].clone(),
             defaults: index["defaults"]["index"].clone(),
             aliases: index["aliases"].clone(),
@@ -581,7 +586,13 @@ impl View {
             .map_or(&Value::Null, |details| &details.defaults);
         let analyzer = match settings["analysis"]["analyzer"].get("default") {
             Some(analyzer) => analyzer["type"].as_str().unwrap_or("default"),
-            None if self.details.is_some() => "standard",
+            None if self
+                .details
+                .as_ref()
+                .is_some_and(|details| details.metadata_loaded) =>
+            {
+                "standard"
+            }
             None => "—",
         };
         let alias_names = self
@@ -707,7 +718,7 @@ impl Details {
 
     fn shard_rows<'a>(&'a self, ui: &mut Ui) -> Option<&'a [Value]> {
         match &self.shards {
-            Ok(value) => value.as_array().map(Vec::as_slice),
+            Ok(rows) => Some(rows),
             Err(error) => {
                 ui.label(t!("es.indices.shards_unavailable"))
                     .on_hover_text(error);
@@ -909,8 +920,17 @@ impl super::Panel {
             }
             jump_to_shards = ui.button(t!("es.indices.shards")).clicked();
         }
+        let exists = self.indices.selected_row().is_some()
+            || self
+                .indices
+                .details
+                .as_ref()
+                .is_some_and(|details| details.metadata_loaded);
         if ui
-            .button(RichText::new(t!("es.indices.delete")).color(pal().error))
+            .add_enabled(
+                exists,
+                egui::Button::new(RichText::new(t!("es.indices.delete")).color(pal().error)),
+            )
             .clicked()
         {
             self.pending_target.clone_from(name);
@@ -954,6 +974,27 @@ mod tests {
             .filter_map(|row| row["index"].as_str())
             .collect::<Vec<_>>();
         assert_eq!(names, ["logs-b", "logs-a"]);
+    }
+
+    #[test]
+    fn shard_details_stay_available_without_metadata_and_only_show_the_selected_index() {
+        let mut view = View {
+            selected: Some("products".into()),
+            ..View::default()
+        };
+        view.set_detail(
+            Value::Null,
+            Supplement::Shards(Ok(vec![
+                json!({"index": "products", "shard":"0", "node":"blue"}),
+                json!({"index": "archive", "shard":"0", "node":"green"}),
+            ])),
+        );
+        let details = view.details.as_ref().expect("shard details");
+        assert!(!details.metadata_loaded);
+        assert!(details.mapping_json.is_none());
+        let rows = details.shards.as_ref().expect("monitoring response");
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0]["node"], "blue");
     }
 
     #[test]

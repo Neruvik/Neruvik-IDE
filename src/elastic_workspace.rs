@@ -245,7 +245,7 @@ impl App {
                 let (status, response) =
                     elasticsearch::request(&config, secret.as_deref(), method, &path, &body)?;
                 let elapsed = start.elapsed().as_millis();
-                let supplement = if (200..300).contains(&status) {
+                let supplement = if (200..300).contains(&status) || mode == "index-detail" {
                     indices::supplement(&config, secret.as_deref(), mode, &path)
                 } else {
                     indices::Supplement::None
@@ -283,6 +283,10 @@ impl App {
                 }
                 w.status = status;
                 w.response = body.clone();
+                if !(200..300).contains(&code) && w.mode == "index-detail" {
+                    w.indices.set_detail(Value::Null, supplement);
+                    return;
+                }
                 if (200..300).contains(&code) {
                     match serde_json::from_str::<Value>(&body) {
                         Ok(value) => {
