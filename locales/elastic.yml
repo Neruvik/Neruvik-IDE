@@ -620,3 +620,222 @@ es.search.hits.few:
 es.search.hits.many:
   en: "%{n} hits"
   pl: "%{n} trafień"
+es.page.queries:
+  en: "Queries"
+  pl: "Zapytania"
+es.page.analysis:
+  en: "Query Analysis"
+  pl: "Analiza zapytania"
+es_rest.body:
+  en: "Request body"
+  pl: "Treść żądania"
+es_rest.headers:
+  en: "Headers"
+  pl: "Nagłówki"
+es_rest.saved_short:
+  en: "Saved"
+  pl: "Zapisane"
+es_rest.history_short:
+  en: "History"
+  pl: "Historia"
+es.queries.new:
+  en: "New Query"
+  pl: "Nowe zapytanie"
+es.queries.templates:
+  en: "Templates"
+  pl: "Szablony"
+es.queries.profile:
+  en: "Profile"
+  pl: "Profiluj"
+es.queries.match_all:
+  en: "Match All"
+  pl: "Wszystkie dokumenty"
+es.queries.match:
+  en: "Text Match"
+  pl: "Dopasowanie tekstu"
+es.queries.filter:
+  en: "Filter"
+  pl: "Filtrowanie"
+es.queries.aggregation:
+  en: "Terms Aggregation"
+  pl: "Agregacja Terms"
+es.queries.time:
+  en: "Execution Time"
+  pl: "Czas wykonania"
+es.queries.server_time:
+  en: "Elasticsearch took: %{time}"
+  pl: "Czas raportowany przez Elasticsearch: %{time}"
+es.queries.client_time:
+  en: "Request and response: %{time} ms"
+  pl: "Żądanie i odpowiedź: %{time} ms"
+es.analysis.profile:
+  en: "Profile"
+  pl: "Profil"
+es.analysis.plan:
+  en: "Execution Plan"
+  pl: "Plan wykonania"
+es.analysis.cost:
+  en: "Cost"
+  pl: "Koszt"
+es.analysis.ranking:
+  en: "Ranking"
+  pl: "Ranking"
+es.analysis.explain:
+  en: "Explain Document"
+  pl: "Wyjaśnij wynik"
+es.analysis.bottlenecks:
+  en: "Bottlenecks"
+  pl: "Wąskie gardła"
+es.analysis.simplified:
+  en: "Simplified"
+  pl: "Uproszczony"
+es.analysis.no_profile:
+  en: "Elasticsearch returned no shard profile."
+  pl: "Elasticsearch nie zwrócił profilu shardów."
+es.analysis.no_breakdown:
+  en: "This operation has no timing breakdown."
+  pl: "Ta operacja nie ma szczegółowego rozkładu czasów."
+es.analysis.inclusive:
+  en: "Time including child operations: %{time}"
+  pl: "Czas z operacjami podrzędnymi: %{time}"
+es.analysis.routing:
+  en: "Routing (optional)"
+  pl: "Routing (opcjonalny)"
+es.analysis.explain_scope:
+  en: "Explain uses the query clause from the profiled request for the selected document."
+  pl: "Explain używa klauzuli query z profilowanego żądania dla wybranego dokumentu."
+es.analysis.no_document:
+  en: "Select a hit with a concrete index and document ID."
+  pl: "Wybierz trafienie z nazwą konkretnego indeksu i ID dokumentu."
+es.analysis.longest_operation:
+  en: "Longest Profiled Operation"
+  pl: "Najdłuższa profilowana operacja"
+es.analysis.operation:
+  en: "Operation"
+  pl: "Operacja"
+es.analysis.calls:
+  en: "Calls"
+  pl: "Wywołania"
+es.analysis.slowest_shard:
+  en: "Shard with the longest profiled operation: %{shard} (%{time})"
+  pl: "Shard z najdłuższą profilowaną operacją: %{shard} (%{time})"
+es.analysis.slowest_operation:
+  en: "Longest operation in the selected shard: %{operation} (%{time})"
+  pl: "Najdłuższa operacja wybranego sharda: %{operation} (%{time})"
+es.analysis.timing_scope:
+  en: "Profile timings include child operations and exclude network, queueing and coordinating-node merge time."
+  pl: "Czasy profilu obejmują operacje podrzędne i pomijają sieć, kolejki oraz scalanie na węźle koordynującym."
+es.connection.test:
+  en: "Test Connection"
+  pl: "Test połączenia"
+es.connection.test_hint:
+  en: "Test the current settings to read the cluster name and version."
+  pl: "Przetestuj bieżące ustawienia, aby odczytać nazwę i wersję klastra."
+es.connection.connected:
+  en: "Connected"
+  pl: "Połączono"
+es.connection.failed:
+  en: "Connection Failed"
+  pl: "Połączenie nie powiodło się"
+es.connection.identity_missing:
+  en: "The response did not contain an Elasticsearch cluster name and version."
+  pl: "Odpowiedź nie zawiera nazwy i wersji klastra Elasticsearch."
+es.connection.password:
+  en: "Password"
+  pl: "Hasło"
+es.connection.secret_hint:
+  en: "Leave blank to reuse the saved credential"
+  pl: "Pozostaw puste, aby użyć zapisanych poświadczeń"
+es.connection.rollback:
+  en: "Saving the configuration failed (%{error}) and the credential could not be restored (%{rollback})."
+  pl: "Zapis konfiguracji nie powiódł się (%{error}) i nie udało się przywrócić poświadczeń (%{rollback})."
+es_dashboard.index_filter:
+  en: "Filter by index name"
+  pl: "Filtruj według nazwy indeksu"
+es_dashboard.matrix:
+  en: "Matrix"
+  pl: "Macierz"
+es_dashboard.list:
+  en: "List"
+  pl: "Lista"
+es_dashboard.raw_response:
+  en: "JSON Response / cURL"
+  pl: "Odpowiedź JSON / cURL"
+es_dashboard.available_disk:
+  en: "Free Disk Space"
+  pl: "Wolne miejsce"
+es.document.new:
+  en: "New Document"
+  pl: "Nowy dokument"
+es.document.edit:
+  en: "Edit Document"
+  pl: "Edytuj dokument"
+es.document.invalid:
+  en: "Enter a JSON object: %{error}"
+  pl: "Wpisz obiekt JSON: %{error}"
+es.document.created:
+  en: "Document created. Run the search to refresh the results."
+  pl: "Dokument utworzony. Uruchom wyszukiwanie, aby odświeżyć wyniki."
+es.document.updated:
+  en: "Document saved. Run the search to refresh the results."
+  pl: "Dokument zapisany. Uruchom wyszukiwanie, aby odświeżyć wyniki."
+es.document.deleted:
+  en: "Document deleted. Run the search to refresh the results."
+  pl: "Dokument usunięty. Uruchom wyszukiwanie, aby odświeżyć wyniki."
+es.queries.search_only:
+  en: "Open this request in the REST console. The query editor accepts search requests."
+  pl: "Otwórz to żądanie w konsoli REST. Edytor zapytań obsługuje żądania wyszukiwania."
+es.search.page_size:
+  en: "Show %{count}"
+  pl: "Pokaż %{count}"
+es_dashboard.used_disk:
+  en: "Used Disk Space"
+  pl: "Użycie dysku"
+es_dashboard.all_indices:
+  en: "All indices"
+  pl: "Wszystkie indeksy"
+es.queries.returned_order:
+  en: "Response order"
+  pl: "Kolejność odpowiedzi"
+es.queries.shown:
+  en: "Showing %{count} of %{total} returned hits"
+  pl: "Wyświetlono %{count} z %{total} zwróconych trafień"
+es.analysis.operation_details:
+  en: "Operation Details"
+  pl: "Szczegóły operacji"
+es.analysis.no_query_clause:
+  en: "This search does not have a Query DSL clause for the Explain API."
+  pl: "W tym wyszukiwaniu brakuje klauzuli Query DSL dla API Explain."
+es.queries.close_tab:
+  en: "Close a query tab to open another one."
+  pl: "Zamknij kartę zapytania, aby otworzyć następną."
+es_dashboard.cluster:
+  en: "Elasticsearch Cluster"
+  pl: "Klaster Elasticsearch"
+es_dashboard.healthy:
+  en: "Healthy"
+  pl: "Zdrowy"
+es_dashboard.degraded:
+  en: "Degraded"
+  pl: "Ograniczony"
+es_dashboard.critical:
+  en: "Critical"
+  pl: "Krytyczny"
+es_dashboard.distribution:
+  en: "Shard Distribution"
+  pl: "Rozkład shardów w klastrze"
+es_dashboard.node_details:
+  en: "Node Details"
+  pl: "Szczegóły węzłów"
+es_dashboard.total:
+  en: "Total"
+  pl: "Razem"
+es.queries.quick_templates:
+  en: "Quick Templates"
+  pl: "Szybkie szablony"
+es.queries.complete:
+  en: "Completed"
+  pl: "Wykonano"
+es.queries.partial:
+  en: "Partial Results"
+  pl: "Wyniki częściowe"

@@ -1,0 +1,307 @@
+use super::{auth_label, card, copyable_text, field, primary, section_title, App, Page, Panel};
+use crate::elasticsearch::{self, Auth, Config, HttpResponse};
+use crate::{pal, workspace};
+use egui::{Context, RichText, Ui};
+use serde_json::Value;
+use std::path::Path;
+use std::sync::mpsc::{self, Receiver, TryRecvError};
+
+#[derive(Default)]
+pub(super) struct Test {
+    job: Option<Receiver<Result<HttpResponse, String>>>,
+    result: Option<Result<HttpResponse, String>>,
+}
+
+impl Test {
+    pub(super) fn poll(&mut self) {
+        let Some(job) = &self.job else { return };
+        let result = match job.try_recv() {
+            Ok(result) => result,
+            Err(TryRecvError::Disconnected) => Err(t!("es.job_lost").into_owned()),
+            Err(TryRecvError::Empty) => return,
+        };
+        self.job = None;
+        self.result = Some(result);
+    }
+
+    fn start(&mut self, ctx: &Context, panel: &Panel, root: &Path) {
+        let config = panel.draft.clone();
+        let secret = panel.secret.clone();
+        let environment = panel.environment.clone();
+        let root = root.to_path_buf();
+        let ctx = ctx.clone();
+        let (tx, rx) = mpsc::channel();
+        self.job = Some(rx);
+        self.result = None;
+        std::thread::spawn(move || {
+            let result = (|| {
+                validate(&config)?;
+                let secret = proposed_secret(&config, &root, &environment, &secret)?;
+                elasticsearch::request_with_headers(
+                    &config,
+                    secret.as_deref(),
+                    reqwest::Method::GET,
+                    "/",
+                    "",
+                )
+            })();
+            let _ = tx.send(result);
+            ctx.request_repaint();
+        });
+    }
+
+    fn show(&self, ui: &mut Ui) {
+        card(ui, |ui| {
+            section_title(ui, &t!("es.connection.test"));
+            match &self.result {
+                Some(Ok(response)) => test_response(ui, response),
+                Some(Err(error)) => {
+                    ui.colored_label(pal().error, t!("es.connection.failed"));
+                    ui.label(error);
+                }
+                None if self.job.is_some() => {
+                    ui.spinner();
+                    ui.label(t!("es.connecting"));
+                }
+                None => {
+                    ui.label(t!("es.connection.test_hint"));
+                }
+            }
+        });
+    }
+}
+
+fn test_response(ui: &mut Ui, response: &HttpResponse) {
+    let identity = serde_json::from_str::<Value>(&response.body).unwrap_or_default();
+    let version = identity["version"]["number"].as_str();
+    let cluster = identity["cluster_name"].as_str();
+    if response.success() && version.is_some() && cluster.is_some() {
+        ui.colored_label(pal().green, t!("es.connection.connected"));
+    } else {
+        ui.colored_label(pal().error, t!("es.connection.failed"));
+        if response.success() {
+            ui.label(t!("es.connection.identity_missing"));
+        }
+    }
+    ui.label(format!("HTTP {}", response.code));
+    if let Some((version, cluster)) = version.zip(cluster) {
+        ui.label(RichText::new(format!("{cluster} · Elasticsearch {version}")).strong());
+    }
+    copyable_text(ui, "es-connection-test-response", &response.body);
+}
+
+#[derive(Clone, Copy)]
+enum Action {
+    Test,
+    Save,
+}
+
+impl Panel {
+    fn connection_form(&mut self, ui: &mut Ui, busy: bool) -> Option<Action> {
+        card(ui, |ui| {
+            section_title(ui, &t!("es.connection.title"));
+            ui.add_enabled_ui(!busy, |ui| self.connection_fields(ui));
+            ui.horizontal_wrapped(|ui| {
+                let test = ui
+                    .add_enabled(!busy, egui::Button::new(t!("es.connection.test")))
+                    .clicked();
+                let save = ui
+                    .add_enabled_ui(!busy, |ui| primary(ui, &t!("es.connection.save")))
+                    .inner
+                    .clicked();
+                if test {
+                    Some(Action::Test)
+                } else {
+                    save.then_some(Action::Save)
+                }
+            })
+            .inner
+        })
+    }
+
+    fn connection_fields(&mut self, ui: &mut Ui) {
+        ui.label(t!("es.connection.address"));
+        let mut changed = ui
+            .add(field(
+                &mut self.draft.url,
+                "http://localhost:9200",
+                f32::INFINITY,
+            ))
+            .changed();
+        ui.label(t!("es.connection.auth"));
+        let previous = self.draft.auth;
+        egui::ComboBox::from_id_salt("elastic-window-auth")
+            .selected_text(auth_label(self.draft.auth))
+            .show_ui(ui, |ui| {
+                for auth in [Auth::None, Auth::Basic, Auth::ApiKey] {
+                    ui.selectable_value(&mut self.draft.auth, auth, auth_label(auth));
+                }
+            });
+        if self.draft.auth != previous {
+            changed = true;
+            self.secret.clear();
+        }
+        if self.draft.auth == Auth::Basic {
+            ui.label(t!("es.connection.username"));
+            changed |= ui
+                .add(field(&mut self.draft.username, "", f32::INFINITY))
+                .changed();
+        }
+        if self.draft.auth != Auth::None {
+            let label = if self.draft.auth == Auth::Basic {
+                t!("es.connection.password")
+            } else {
+                t!("es.connection.auth_api_key")
+            };
+            ui.label(label);
+            changed |= ui
+                .add(
+                    field(
+                        &mut self.secret,
+                        &t!("es.connection.secret_hint"),
+                        f32::INFINITY,
+                    )
+                    .password(true),
+                )
+                .changed();
+        }
+        if changed {
+            self.connection.result = None;
+            self.status.clear();
+        }
+    }
+}
+
+fn validate(config: &Config) -> Result<(), String> {
+    let url = elasticsearch::endpoint(&config.url, "/")?;
+    if config.auth != Auth::None {
+        elasticsearch::check_transport(&url)?;
+    }
+    if config.auth == Auth::Basic && config.username.trim().is_empty() {
+        return Err(t!("es.error.username").into_owned());
+    }
+    Ok(())
+}
+
+fn proposed_secret(
+    config: &Config,
+    root: &Path,
+    environment: &str,
+    secret: &str,
+) -> Result<Option<String>, String> {
+    if config.auth == Auth::None {
+        return Ok(None);
+    }
+    if !secret.is_empty() {
+        return Ok(Some(secret.to_owned()));
+    }
+    elasticsearch::read_secret(config, root, environment)
+}
+
+impl App {
+    pub(super) fn elastic_connection_ui(&mut self, ui: &mut Ui, ctx: &Context) {
+        let panel = &mut self.elastic_workspace;
+        let busy = panel.connection.job.is_some();
+        let action = if ui.available_width() >= 680.0 {
+            ui.columns(2, |cols| {
+                let action = panel.connection_form(&mut cols[0], busy);
+                panel.connection.show(&mut cols[1]);
+                action
+            })
+        } else {
+            let action = panel.connection_form(ui, busy);
+            panel.connection.show(ui);
+            action
+        };
+        match action {
+            Some(Action::Test) => {
+                let Some(workspace) = &self.workspace else {
+                    return;
+                };
+                if let Err(error) = require_current_auth(workspace, panel) {
+                    panel.connection.result = Some(Err(error));
+                    return;
+                }
+                let mut connection = std::mem::take(&mut panel.connection);
+                connection.start(ctx, panel, workspace.root());
+                panel.connection = connection;
+            }
+            Some(Action::Save) => match self.save_elastic_connection() {
+                Ok(()) => {
+                    let environment = self.elastic_workspace.environment.clone();
+                    self.select_elastic_environment(environment, ctx);
+                    self.elastic_workspace.page = Page::Overview;
+                }
+                Err(error) => self.elastic_workspace.status = error,
+            },
+            None => {}
+        }
+    }
+
+    fn save_elastic_connection(&mut self) -> Result<(), String> {
+        let panel = &mut self.elastic_workspace;
+        let workspace = self
+            .workspace
+            .as_mut()
+            .ok_or_else(|| t!("es.error.open_project").into_owned())?;
+        validate(&panel.draft)?;
+        require_current_auth(workspace, panel)?;
+        let mut settings = workspace.settings.clone();
+        settings
+            .elasticsearch
+            .insert(panel.environment.clone(), panel.draft.clone());
+        let write = || {
+            workspace::write_json(&workspace.root().join(".neruvik/config.json"), &settings)
+                .map_err(|error| error.to_string())
+        };
+        if panel.draft.auth != Auth::None && !panel.secret.is_empty() {
+            let entry = elasticsearch::entry(workspace.root(), &panel.environment)?;
+            let previous = match entry.get_password() {
+                Ok(previous) => Some(previous),
+                Err(keyring::Error::NoEntry) => None,
+                Err(error) => return Err(error.to_string()),
+            };
+            elasticsearch::save_secret(
+                workspace.root(),
+                &panel.environment,
+                &panel.draft.url,
+                &panel.secret,
+            )?;
+            if let Err(error) = write() {
+                let rollback = match previous {
+                    Some(previous) => entry.set_password(&previous),
+                    None => entry.delete_credential(),
+                };
+                return match rollback {
+                    Ok(()) => Err(error),
+                    Err(rollback) => {
+                        Err(
+                            t!("es.connection.rollback", error = error, rollback = rollback)
+                                .into_owned(),
+                        )
+                    }
+                };
+            }
+        } else {
+            proposed_secret(&panel.draft, workspace.root(), &panel.environment, "")?;
+            write()?;
+        }
+        workspace.settings = settings;
+        Ok(())
+    }
+}
+
+fn require_current_auth(workspace: &crate::Workspace, panel: &Panel) -> Result<(), String> {
+    if panel.draft.auth == Auth::None
+        || !panel.secret.is_empty()
+        || workspace
+            .settings
+            .elasticsearch
+            .get(&panel.environment)
+            .is_some_and(|config| config.auth == panel.draft.auth)
+    {
+        Ok(())
+    } else {
+        Err(t!("elasticsearch.error.no_credentials").into_owned())
+    }
+}

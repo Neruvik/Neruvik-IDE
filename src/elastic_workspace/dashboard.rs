@@ -1,32 +1,51 @@
-use super::{card, health_color, metric, section_title, table, usage_bar};
+use super::{
+    card, copyable_text, field, health_color, indices,
+    layout::{badge, cell, column, grid, tab, TableColumn, ROW_HEIGHT},
+    section_title, shards_view,
+};
 use crate::{elasticsearch, pal};
 use egui::{Align2, Color32, Context, FontId, Pos2, RichText, Sense, Shape, Stroke, Ui};
 use serde::Deserialize;
 use serde_json::Value;
 use std::borrow::Cow;
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::time::{Duration, Instant};
 
 const SAMPLE_INTERVAL: Duration = Duration::from_secs(30);
 const MAX_AGE: Duration = Duration::from_mins(30);
+const HEALTH_PATH: &str = "/_cluster/health";
+const SHARDS_PATH: &str =
+    "/_cat/shards?format=json&h=index,shard,prirep,state,docs,store,node,unassigned.reason";
 const STATS_PATH: &str = concat!(
     "/_nodes/stats/os,jvm,fs,indices/shard_stats?filter_path=",
     "nodes.*.name,nodes.*.roles,nodes.*.os.cpu.percent,nodes.*.os.mem.used_percent,",
-    "nodes.*.jvm.mem.heap_used_percent,nodes.*.fs.total.total_in_bytes,",
+    "nodes.*.jvm.mem.heap_used_percent,nodes.*.jvm.mem.heap_used_in_bytes,nodes.*.jvm.mem.heap_max_in_bytes,",
+    "nodes.*.fs.total.total_in_bytes,",
     "nodes.*.fs.total.available_in_bytes,nodes.*.indices.shard_stats.total_count,_nodes"
 );
 const STATS_FALLBACK: &str = concat!(
     "/_nodes/stats/os,jvm,fs?filter_path=",
     "nodes.*.name,nodes.*.roles,nodes.*.os.cpu.percent,nodes.*.os.mem.used_percent,",
-    "nodes.*.jvm.mem.heap_used_percent,nodes.*.fs.total.total_in_bytes,",
+    "nodes.*.jvm.mem.heap_used_percent,nodes.*.jvm.mem.heap_used_in_bytes,nodes.*.jvm.mem.heap_max_in_bytes,",
+    "nodes.*.fs.total.total_in_bytes,",
     "nodes.*.fs.total.available_in_bytes,_nodes"
 );
 
 #[derive(Default)]
 pub(super) struct Dashboard {
     health: Value,
+    indices: Value,
+    shards: Value,
+    index_error: Option<String>,
+    shard_error: Option<String>,
+    index_filter: String,
+    index_status: Option<&'static str>,
+    shard_filter: String,
+    overview_tab: OverviewTab,
+    response_curl: bool,
+    matrix_page: usize,
     pub(super) version: Option<String>,
     history: VecDeque<Sample>,
     job: Option<Receiver<Result<Reading, String>>>,
@@ -39,8 +58,18 @@ pub(super) struct Dashboard {
     without_shard_stats: bool,
 }
 
+#[derive(Clone, Copy, Default, PartialEq)]
+enum OverviewTab {
+    #[default]
+    Matrix,
+    List,
+    Nodes,
+}
+
 struct Reading {
     health: Result<Value, String>,
+    indices: Result<Value, String>,
+    shards: Result<Value, String>,
     version: Option<String>,
     stats: Result<Sample, String>,
     without_shard_stats: bool,
@@ -67,6 +96,10 @@ struct Node {
     ram: Option<u8>,
     heap: Option<u8>,
     disk: Option<u8>,
+    disk_available: Option<u64>,
+    disk_total: Option<u64>,
+    heap_used: Option<u64>,
+    heap_max: Option<u64>,
     shards: Option<u64>,
 }
 
@@ -156,6 +189,8 @@ impl Dashboard {
             }
             Err(error) => self.health_error = Some(error),
         }
+        update_section(&mut self.indices, &mut self.index_error, reading.indices);
+        update_section(&mut self.shards, &mut self.shard_error, reading.shards);
         match reading.stats {
             Ok(sample) => {
                 self.stats_warning = (sample.failed_nodes > 0)
@@ -173,58 +208,396 @@ impl Dashboard {
         }
     }
 
+    pub(super) fn index_names(&self) -> impl Iterator<Item = &str> {
+        self.indices
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|row| row["index"].as_str())
+    }
+
+    fn node_total(&self, measure: impl Fn(&Node) -> Option<u64>) -> Option<u64> {
+        self.history
+            .back()?
+            .nodes
+            .values()
+            .try_fold(0_u64, |total, node| total.checked_add(measure(node)?))
+    }
+
     pub(super) fn name(&self) -> &str {
         self.health["cluster_name"]
             .as_str()
             .unwrap_or("Elasticsearch")
     }
 
-    pub(super) fn show(&mut self, ui: &mut Ui) -> DashboardAction {
+    pub(super) fn show(&mut self, ui: &mut Ui, config: &elasticsearch::Config) -> DashboardAction {
+        let mut action = self.heading(ui);
         self.health_ui(ui);
-        let refresh = self.trends_header(ui);
-        self.trends(ui);
-        let shards = self.node_table(ui);
-        if self.job.is_some() {
-            ui.label(RichText::new(t!("es_dashboard.fetching")).color(pal().muted));
+        if self.overview_tab == OverviewTab::Nodes {
+            self.node_table(ui, true);
+            self.trends_header(ui);
+            self.trends(ui);
+        } else {
+            let cards = if ui.available_width() >= 840.0 {
+                let width = ui.available_width() - ui.spacing().item_spacing.x;
+                let left = width * 0.53;
+                ui.horizontal_top(|ui| {
+                    let cards = column(ui, left, |ui| self.index_table(ui));
+                    column(ui, width - left, |ui| self.node_table(ui, false));
+                    cards
+                })
+                .inner
+            } else {
+                let cards = self.index_table(ui);
+                self.node_table(ui, false);
+                cards
+            };
+            (action.index, action.indices) = cards;
         }
-        if let Some(sample) = self.history.back() {
-            let age = sample.time.elapsed().as_secs();
-            ui.label(RichText::new(t!("es_dashboard.last_sample", age = age)).color(pal().muted));
+        self.shard_panel(ui);
+        self.response(ui, config);
+        action
+    }
+
+    fn heading(&self, ui: &mut Ui) -> DashboardAction {
+        ui.horizontal_wrapped(|ui| {
+            let mut action = DashboardAction::default();
+            ui.label(
+                RichText::new(t!("es_dashboard.cluster"))
+                    .size(19.0)
+                    .strong(),
+            );
+            if let Some(status) = self.health["status"].as_str() {
+                let color = health_color(status);
+                badge(
+                    ui,
+                    RichText::new(cluster_status(status)).color(color).strong(),
+                    color,
+                );
+            }
+            if self.job.is_some() {
+                ui.spinner();
+                ui.label(t!("es_dashboard.fetching"));
+            } else if let Some(sample) = self.history.back() {
+                ui.label(
+                    RichText::new(t!(
+                        "es_dashboard.last_sample",
+                        age = sample.time.elapsed().as_secs()
+                    ))
+                    .color(pal().muted),
+                );
+            }
+            action.refresh = ui
+                .add_enabled(
+                    self.job.is_none(),
+                    crate::theme::compact(t!("es_dashboard.refresh")),
+                )
+                .clicked();
+            action.diagnostics = ui
+                .add(crate::theme::compact(t!("es.nav.diagnostics")))
+                .clicked();
+            action
+        })
+        .inner
+    }
+
+    fn index_table(&mut self, ui: &mut Ui) -> (Option<String>, bool) {
+        card(ui, |ui| {
+            ui.set_min_height(192.0);
+            let rows = self.indices.as_array().map_or(&[][..], Vec::as_slice);
+            ui.horizontal_wrapped(|ui| {
+                ui.label(
+                    RichText::new(format!("{} ({})", t!("es.page.indices"), rows.len())).strong(),
+                );
+                ui.add(field(
+                    &mut self.index_filter,
+                    &t!("es_dashboard.index_filter"),
+                    135.0,
+                ));
+                egui::ComboBox::from_id_salt("overview-index-status")
+                    .width(75.0)
+                    .selected_text(index_status(self.index_status))
+                    .show_ui(ui, |ui| {
+                        for status in [None, Some("open"), Some("close")] {
+                            ui.selectable_value(
+                                &mut self.index_status,
+                                status,
+                                index_status(status),
+                            );
+                        }
+                    });
+            });
+            if let Some(error) = &self.index_error {
+                ui.colored_label(pal().error, error);
+            }
+            let filter = self.index_filter.trim().to_lowercase();
+            let matches = |row: &&Value| {
+                row["index"]
+                    .as_str()
+                    .is_some_and(|name| name.to_lowercase().contains(&filter))
+                    && self
+                        .index_status
+                        .is_none_or(|status| row["status"].as_str() == Some(status))
+            };
+            let preview: Vec<_> = [false, true]
+                .into_iter()
+                .flat_map(|hidden| {
+                    rows.iter().filter(matches).filter(move |row| {
+                        row["index"]
+                            .as_str()
+                            .is_some_and(|name| name.starts_with('.') == hidden)
+                    })
+                })
+                .take(5)
+                .collect();
+            let index = index_preview(ui, &preview);
+            let all = ui.link(t!("es_dashboard.all_indices")).clicked();
+            (index, all)
+        })
+    }
+
+    fn shard_panel(&mut self, ui: &mut Ui) {
+        let width = ui.available_width();
+        match self.overview_tab {
+            OverviewTab::Matrix if width >= 660.0 => {
+                let gap = ui.spacing().item_spacing.x;
+                let chart_width = (width * 0.29).clamp(194.0, 340.0);
+                ui.horizontal_top(|ui| {
+                    column(ui, chart_width, |ui| shard_distribution(ui, &self.shards));
+                    column(ui, width - gap - chart_width, |ui| self.shard_card(ui));
+                });
+            }
+            OverviewTab::Nodes => {
+                ui.horizontal_wrapped(|ui| self.shard_tabs(ui));
+            }
+            _ => {
+                self.shard_card(ui);
+                if self.overview_tab == OverviewTab::Matrix {
+                    shard_distribution(ui, &self.shards);
+                }
+            }
         }
-        DashboardAction { refresh, shards }
+    }
+
+    fn shard_tabs(&mut self, ui: &mut Ui) {
+        for (page, label) in [
+            (OverviewTab::Matrix, t!("es_dashboard.matrix")),
+            (OverviewTab::List, t!("es_dashboard.list")),
+            (OverviewTab::Nodes, t!("es_dashboard.nodes")),
+        ] {
+            if tab(ui, &label, self.overview_tab == page).clicked() {
+                self.overview_tab = page;
+            }
+        }
+    }
+
+    fn shard_card(&mut self, ui: &mut Ui) {
+        card(ui, |ui| {
+            ui.horizontal_wrapped(|ui| {
+                ui.label(RichText::new(t!("es.indices.allocation")).strong());
+                self.shard_tabs(ui);
+            });
+            if let Some(error) = &self.shard_error {
+                ui.colored_label(pal().error, error);
+            }
+            match self.overview_tab {
+                OverviewTab::Matrix => self.shard_matrix(ui),
+                OverviewTab::List => shards_view(ui, &self.shards, &mut self.shard_filter),
+                OverviewTab::Nodes => {}
+            }
+        });
+    }
+
+    fn response(&mut self, ui: &mut Ui, config: &elasticsearch::Config) {
+        egui::CollapsingHeader::new(t!("es_dashboard.raw_response")).show(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.selectable_value(&mut self.response_curl, false, "JSON");
+                ui.selectable_value(&mut self.response_curl, true, "cURL");
+            });
+            if self.response_curl {
+                if let Ok(command) =
+                    elasticsearch::curl(config, &reqwest::Method::GET, HEALTH_PATH, "")
+                {
+                    copyable_text(ui, "es-health-curl", &command);
+                }
+            } else if !self.health.is_null() {
+                copyable_text(ui, "es-health-json", &super::queries::pretty(&self.health));
+            }
+        });
+    }
+
+    fn shard_matrix(&mut self, ui: &mut Ui) {
+        const PAGE_SIZE: usize = 5;
+        let Some(shards) = self.shards.as_array() else {
+            return;
+        };
+        let filtered = ui
+            .add(field(
+                &mut self.shard_filter,
+                &t!("es.shards.filter"),
+                ui.available_width().min(255.0),
+            ))
+            .changed();
+        if filtered {
+            self.matrix_page = 0;
+        }
+        let matrix = shard_matrix(shards, &self.shard_filter);
+        if matrix.is_empty() {
+            ui.label(t!("es.shards.no_match"));
+            return;
+        }
+        let nodes: BTreeSet<_> = matrix
+            .values()
+            .flat_map(|row| row.keys().copied())
+            .collect();
+        self.matrix_page = self.matrix_page.min((matrix.len() - 1) / PAGE_SIZE);
+        let mut columns = vec![TableColumn::new(t!("es.indices.col_index"), 118.0, 3.0)];
+        columns.extend(nodes.iter().map(|node| {
+            TableColumn::new(
+                node.map_or_else(|| t!("es.shards.unassigned"), Cow::Borrowed),
+                100.0,
+                1.0,
+            )
+        }));
+        columns.push(TableColumn::new(t!("es_dashboard.total"), 48.0, 0.0));
+        grid(ui, "es-shard-matrix", &columns, 0, |mut body| {
+            for (index, row) in matrix
+                .iter()
+                .skip(self.matrix_page * PAGE_SIZE)
+                .take(PAGE_SIZE)
+            {
+                body.row(ROW_HEIGHT, |mut cells| {
+                    cells.col(|ui| {
+                        ui.add(egui::Label::new(*index).truncate())
+                            .on_hover_text(*index);
+                    });
+                    for node in &nodes {
+                        cells.col(|ui| shard_cell(ui, row.get(node).map(Vec::as_slice)));
+                    }
+                    cells.col(|ui| cell(ui, row.values().map(Vec::len).sum::<usize>().to_string()));
+                });
+            }
+        });
+        if matrix.len() > PAGE_SIZE {
+            ui.horizontal(|ui| {
+                if ui
+                    .add_enabled(self.matrix_page > 0, crate::theme::compact("←"))
+                    .clicked()
+                {
+                    self.matrix_page -= 1;
+                }
+                ui.label(t!("es.search.page", n = self.matrix_page + 1));
+                if ui
+                    .add_enabled(
+                        (self.matrix_page + 1) * PAGE_SIZE < matrix.len(),
+                        crate::theme::compact("→"),
+                    )
+                    .clicked()
+                {
+                    self.matrix_page += 1;
+                }
+            });
+        }
     }
 
     fn health_ui(&self, ui: &mut Ui) {
         let status = self.health["status"].as_str().unwrap_or("—");
-        let counters = ["number_of_nodes", "active_shards", "unassigned_shards"].map(|key| {
-            self.health[key]
-                .as_u64()
-                .map_or_else(|| "—".into(), |n| n.to_string())
-        });
-        let status_label = status.to_uppercase();
+        let counter = |key| indices::display_number(self.health[key].as_u64());
+        let disk_free = self.node_total(|node| node.disk_available);
+        let disk_total = self.node_total(|node| node.disk_total);
+        let disk_used = disk_total
+            .zip(disk_free)
+            .and_then(|(total, free)| total.checked_sub(free));
+        let heap_used = self.node_total(|node| node.heap_used);
+        let heap_max = self.node_total(|node| node.heap_max);
+        let count = self.indices.as_array().map(|rows| rows.len() as u64);
+        let shards = self.health["active_shards"]
+            .as_u64()
+            .zip(self.health["unassigned_shards"].as_u64())
+            .and_then(|(active, unassigned)| active.checked_add(unassigned))
+            .and_then(|total| {
+                total.checked_add(
+                    self.health["initializing_shards"]
+                        .as_u64()
+                        .unwrap_or_default(),
+                )
+            });
+        let replicas = self
+            .shards
+            .as_array()
+            .map(|rows| rows.iter().filter(|row| row["prirep"] == "r").count() as u64);
+        let disk = usage(disk_used, disk_total);
+        let heap = usage(heap_used, heap_max);
         let metrics = [
             (
                 t!("es_dashboard.cluster_health"),
-                status_label.as_str(),
+                cluster_status(status).into_owned(),
                 health_color(status),
-            ),
-            (t!("es_dashboard.nodes"), counters[0].as_str(), pal().ink),
-            (
-                t!("es_dashboard.active_shards"),
-                counters[1].as_str(),
-                pal().ink,
+                None,
             ),
             (
-                t!("es_dashboard.unassigned"),
-                counters[2].as_str(),
+                t!("es.page.indices"),
+                indices::display_number(count),
                 pal().ink,
+                None,
+            ),
+            (
+                t!("es.indices.shards"),
+                indices::display_number(shards),
+                pal().ink,
+                None,
+            ),
+            (
+                t!("es.indices.col_replicas"),
+                indices::display_number(replicas),
+                pal().ink,
+                None,
+            ),
+            (
+                t!("es_dashboard.used_disk"),
+                indices::display_size(disk_used),
+                pal().ink,
+                disk,
+            ),
+            (
+                t!("es_dashboard.available_disk"),
+                indices::display_size(disk_free),
+                pal().ink,
+                None,
+            ),
+            (
+                t!("es_dashboard.jvm_memory"),
+                indices::display_size(heap_used),
+                pal().ink,
+                None,
+            ),
+            (
+                "Heap".into(),
+                heap.map_or_else(|| "—".into(), |n| format!("{n}%")),
+                pal().ink,
+                heap,
+            ),
+            (
+                t!("es_dashboard.nodes"),
+                counter("number_of_nodes"),
+                pal().ink,
+                None,
             ),
         ];
-        let columns = if ui.available_width() >= 650.0 { 4 } else { 2 };
+        let width = ui.available_width();
+        let columns = if width >= 910.0 {
+            9
+        } else if width >= 620.0 {
+            5
+        } else if width >= 350.0 {
+            3
+        } else {
+            2
+        };
         for row in metrics.chunks(columns) {
             ui.columns(columns, |areas| {
-                for (area, (title, value, color)) in areas.iter_mut().zip(row) {
-                    metric(area, title, value, *color);
+                for (area, (title, value, color, progress)) in areas.iter_mut().zip(row) {
+                    super::layout::metric_card(area, title, value, *color, *progress);
                 }
             });
         }
@@ -397,54 +770,82 @@ impl Dashboard {
         });
     }
 
-    fn node_table(&mut self, ui: &mut Ui) -> bool {
-        ui.add_space(8.0);
-        let shards = ui
-            .horizontal(|ui| {
-                section_title(ui, &t!("es_dashboard.nodes"));
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    ui.link(t!("es_dashboard.see_shards")).clicked()
-                })
-                .inner
-            })
-            .inner;
-        if let Some(sample) = self.history.back() {
-            table(
+    fn node_table(&mut self, ui: &mut Ui, details: bool) {
+        card(ui, |ui| {
+            if !details {
+                ui.set_min_height(192.0);
+            }
+            let count = self.history.back().map_or(0, |sample| sample.nodes.len());
+            ui.horizontal_wrapped(|ui| {
+                ui.label(RichText::new(format!("{} ({count})", t!("es_dashboard.nodes"))).strong());
+                let label = if details {
+                    t!("es.nav.overview")
+                } else {
+                    t!("es_dashboard.node_details")
+                };
+                if ui.link(label).clicked() {
+                    self.overview_tab = if details {
+                        OverviewTab::Matrix
+                    } else {
+                        OverviewTab::Nodes
+                    };
+                }
+            });
+            if let Some(error) = &self.stats_error {
+                ui.colored_label(pal().error, t!("es_dashboard.stats_error", error = error));
+            }
+            if let Some(warning) = &self.stats_warning {
+                ui.colored_label(pal().amber, warning);
+            }
+            let Some(sample) = self.history.back() else {
+                return;
+            };
+            let columns = [
+                TableColumn::new(t!("es_dashboard.col_node"), 87.0, 3.0),
+                TableColumn::new(t!("es_dashboard.col_roles"), 60.0, 2.0),
+                TableColumn::new("JVM", 36.0, 0.0),
+                TableColumn::new("CPU", 36.0, 0.0),
+                TableColumn::new(t!("es_dashboard.disk"), 36.0, 0.0),
+                TableColumn::new("RAM", 36.0, 0.0),
+                TableColumn::new(t!("es_dashboard.col_shards"), 42.0, 0.0),
+            ];
+            grid(
                 ui,
                 "elastic-dashboard-nodes",
-                &[
-                    t!("es_dashboard.col_node"),
-                    t!("es_dashboard.col_roles"),
-                    "CPU".into(),
-                    "JVM".into(),
-                    t!("es_dashboard.disk"),
-                    "RAM".into(),
-                    t!("es_dashboard.col_shards"),
-                ],
-                |ui| {
-                    for (id, node) in &sample.nodes {
-                        let selected = self.selected_node.as_ref() == Some(id);
-                        if ui
-                            .selectable_label(
-                                selected,
-                                RichText::new(&node.name).color(pal().accent),
-                            )
-                            .clicked()
-                        {
-                            self.selected_node = (!selected).then(|| id.clone());
-                        }
-                        ui.add_sized([100.0, 20.0], egui::Label::new(&node.roles).truncate())
-                            .on_hover_text(&node.roles);
-                        for value in [node.cpu, node.heap, node.disk, node.ram] {
-                            usage_bar(ui, value);
-                        }
-                        ui.label(node.shards.map_or_else(|| "—".into(), |n| n.to_string()));
-                        ui.end_row();
+                &columns,
+                if details { count.min(12) } else { 0 },
+                |mut body| {
+                    let limit = if details { count } else { 5 };
+                    for (id, node) in sample.nodes.iter().take(limit) {
+                        body.row(ROW_HEIGHT, |mut row| {
+                            row.col(|ui| {
+                                let selected = self.selected_node.as_ref() == Some(id);
+                                if ui
+                                    .add(
+                                        egui::Button::new(&node.name)
+                                            .selected(selected)
+                                            .frame(false)
+                                            .truncate(),
+                                    )
+                                    .on_hover_text(&node.name)
+                                    .clicked()
+                                {
+                                    self.selected_node = (!selected).then(|| id.clone());
+                                }
+                            });
+                            row.col(|ui| {
+                                ui.add(egui::Label::new(&node.roles).truncate())
+                                    .on_hover_text(&node.roles);
+                            });
+                            for value in [node.heap, node.cpu, node.disk, node.ram] {
+                                row.col(|ui| percent_cell(ui, value));
+                            }
+                            row.col(|ui| cell(ui, indices::display_number(node.shards)));
+                        });
                     }
                 },
             );
-        }
-        shards
+        });
     }
 
     pub(super) fn repaint_after(&self, ctx: &Context) {
@@ -454,9 +855,229 @@ impl Dashboard {
     }
 }
 
+#[derive(Default)]
 pub(super) struct DashboardAction {
     pub(super) refresh: bool,
-    pub(super) shards: bool,
+    pub(super) diagnostics: bool,
+    pub(super) index: Option<String>,
+    pub(super) indices: bool,
+}
+
+fn index_status(status: Option<&str>) -> Cow<'static, str> {
+    match status {
+        Some("open") => t!("es.indices.status_open"),
+        Some("close" | "closed") => t!("es.indices.status_closed"),
+        _ => t!("es.indices.status_all"),
+    }
+}
+
+fn cluster_status(status: &str) -> Cow<'static, str> {
+    match status {
+        "green" => t!("es_dashboard.healthy"),
+        "yellow" => t!("es_dashboard.degraded"),
+        "red" => t!("es_dashboard.critical"),
+        _ => "—".into(),
+    }
+}
+
+fn usage(used: Option<u64>, total: Option<u64>) -> Option<u8> {
+    u8::try_from((u128::from(used?) * 100).checked_div(u128::from(total?))?).ok()
+}
+
+fn index_preview(ui: &mut Ui, preview: &[&Value]) -> Option<String> {
+    let columns = [
+        TableColumn::new(t!("es.indices.col_index"), 105.0, 4.0),
+        TableColumn::new(t!("es.indices.col_documents"), 62.0, 1.0),
+        TableColumn::new(t!("es.indices.col_size"), 59.0, 1.0),
+        TableColumn::new(t!("es.indices.shards"), 44.0, 0.0),
+        TableColumn::new(t!("es.indices.col_replicas"), 40.0, 0.0),
+        TableColumn::new(t!("es.indices.col_health"), 63.0, 1.0),
+    ];
+    let mut index = None;
+    grid(ui, "es-dashboard-indices", &columns, 0, |mut body| {
+        for row in preview {
+            body.row(ROW_HEIGHT, |mut cells| {
+                cells.col(|ui| {
+                    let name = row["index"].as_str().unwrap_or_default();
+                    if ui
+                        .add(egui::Button::new(name).frame(false).truncate())
+                        .on_hover_text(name)
+                        .clicked()
+                    {
+                        index = Some(name.to_owned());
+                    }
+                });
+                cells.col(|ui| {
+                    cell(
+                        ui,
+                        indices::display_number(indices::number(&row["docs.count"])),
+                    );
+                });
+                cells.col(|ui| {
+                    cell(
+                        ui,
+                        indices::display_size(indices::number(&row["store.size"])),
+                    );
+                });
+                for key in ["pri", "rep"] {
+                    cells.col(|ui| cell(ui, indices::display_number(indices::number(&row[key]))));
+                }
+                cells.col(|ui| {
+                    let health = row["health"].as_str().unwrap_or("—");
+                    cell(ui, RichText::new(health).color(health_color(health)));
+                });
+            });
+        }
+    });
+    index
+}
+
+fn shard_cell(ui: &mut Ui, copies: Option<&[(&str, &str, usize)]>) {
+    let Some(copies) = copies else {
+        cell(ui, "—");
+        return;
+    };
+    let label = |(shard, kind, _): &(&str, &str, usize)| format!("{}{shard}", kind.to_uppercase());
+    let full = copies.iter().map(label).collect::<Vec<_>>().join(", ");
+    let first = &copies[0];
+    let color = if first.2 == 0 && first.1 == "r" {
+        pal().accent
+    } else {
+        super::shard_state_colors()[first.2]
+    };
+    let short = if copies.len() > 2 {
+        format!("{} +{}", label(first), copies.len() - 1)
+    } else {
+        full.clone()
+    };
+    ui.add(
+        egui::Label::new(
+            RichText::new(short)
+                .color(color)
+                .strong()
+                .monospace()
+                .size(11.0),
+        )
+        .truncate(),
+    )
+    .on_hover_text(full);
+}
+
+fn percent_cell(ui: &mut Ui, value: Option<u8>) {
+    if let Some(value) = value {
+        let color = if value >= 90 {
+            pal().error
+        } else if value >= 75 {
+            pal().amber
+        } else {
+            pal().ink
+        };
+        cell(ui, RichText::new(format!("{value}%")).color(color));
+    } else {
+        cell(ui, "—");
+    }
+}
+
+fn shard_distribution(ui: &mut Ui, data: &Value) {
+    card(ui, |ui| {
+        ui.set_min_height(142.0);
+        ui.label(RichText::new(t!("es_dashboard.distribution")).strong());
+        let Some(shards) = data.as_array().filter(|shards| !shards.is_empty()) else {
+            ui.label(t!("es.shards.none"));
+            return;
+        };
+        let primary = shards.iter().filter(|row| row["prirep"] == "p").count();
+        let replica = shards.iter().filter(|row| row["prirep"] == "r").count();
+        ui.horizontal(|ui| {
+            shard_ring(ui, shards.len(), primary, replica);
+            ui.vertical(|ui| {
+                for (label, count, color) in [
+                    (t!("es.shards.primary"), primary, pal().green),
+                    (t!("es.shards.replica"), replica, pal().accent),
+                ] {
+                    let percent = count * 100 / shards.len();
+                    ui.label(
+                        RichText::new(format!("{label} · {count} ({percent}%)"))
+                            .size(11.0)
+                            .color(color),
+                    );
+                }
+            });
+        });
+    });
+}
+
+fn shard_ring(ui: &mut Ui, total: usize, primary: usize, replica: usize) {
+    let size = (ui.available_width() * 0.43).clamp(52.0, 99.0);
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(size, size), Sense::hover());
+    let center = rect.center();
+    let radius = size * 0.4;
+    let painter = ui.painter_at(rect);
+    painter.circle_stroke(center, radius, Stroke::new(8.0_f32, pal().line));
+    let mut start = -std::f32::consts::FRAC_PI_2;
+    for (count, color) in [(primary, pal().green), (replica, pal().accent)] {
+        if count == 0 {
+            continue;
+        }
+        let span = std::f32::consts::TAU * count as f32 / total as f32;
+        let points = (0..=48)
+            .map(|step| {
+                let angle = start + span * step as f32 / 48.0;
+                center + egui::Vec2::angled(angle) * radius
+            })
+            .collect();
+        painter.add(Shape::line(points, Stroke::new(8.0_f32, color)));
+        start += span;
+    }
+    painter.text(
+        center,
+        Align2::CENTER_CENTER,
+        total.to_string(),
+        FontId::proportional(20.0),
+        pal().ink,
+    );
+}
+
+fn update_section(data: &mut Value, error: &mut Option<String>, result: Result<Value, String>) {
+    match result {
+        Ok(value) => {
+            *data = value;
+            *error = None;
+        }
+        Err(message) => *error = Some(message),
+    }
+}
+
+type ShardMatrix<'a> = BTreeMap<&'a str, BTreeMap<Option<&'a str>, Vec<(&'a str, &'a str, usize)>>>;
+
+fn shard_matrix<'a>(shards: &'a [Value], filter: &str) -> ShardMatrix<'a> {
+    let mut matrix = ShardMatrix::new();
+    let filter = filter.trim().to_lowercase();
+    for row in shards {
+        let (Some(index), Some(number), Some(kind)) = (
+            row["index"].as_str(),
+            row["shard"].as_str(),
+            row["prirep"].as_str(),
+        ) else {
+            continue;
+        };
+        let node = row["node"]
+            .as_str()
+            .filter(|node| !node.is_empty() && *node != "-");
+        let matches = [Some(index), node, row["state"].as_str()]
+            .into_iter()
+            .flatten()
+            .any(|text| text.to_lowercase().contains(&filter));
+        if matches {
+            matrix
+                .entry(index)
+                .or_default()
+                .entry(node)
+                .or_default()
+                .push((number, kind, super::shard_state_index(row)));
+        }
+    }
+    matrix
 }
 
 fn draw_grid(painter: &egui::Painter, plot: egui::Rect, minutes: u16) {
@@ -520,7 +1141,10 @@ fn read_cluster(
             )
         })
     };
-    let health = get("/_cluster/health").map_err(|(_, error)| error);
+    let health = match get(HEALTH_PATH) {
+        Err((0, error)) => return Err(error),
+        result => result.map_err(|(_, error)| error),
+    };
     let stats = if without_shard_stats {
         get(STATS_FALLBACK)
     } else {
@@ -540,8 +1164,12 @@ fn read_cluster(
                 .map(str::to_owned)
         })
         .flatten();
+    let indices = get(indices::LIST_PATH).map_err(|(_, error)| error);
+    let shards = get(SHARDS_PATH).map_err(|(_, error)| error);
     Ok(Reading {
         health,
+        indices,
+        shards,
         version,
         stats,
         without_shard_stats,
@@ -581,6 +1209,10 @@ fn parse_stats(data: Value) -> Result<Sample, String> {
                 ram: percent(&data["os"]["mem"]["used_percent"]),
                 heap: percent(&data["jvm"]["mem"]["heap_used_percent"]),
                 disk,
+                disk_available: available,
+                disk_total: total,
+                heap_used: data["jvm"]["mem"]["heap_used_in_bytes"].as_u64(),
+                heap_max: data["jvm"]["mem"]["heap_max_in_bytes"].as_u64(),
                 shards: data["indices"]["shard_stats"]["total_count"].as_u64(),
             };
             (id, node)
@@ -618,6 +1250,8 @@ mod tests {
         assert!(reading.health?["number_of_nodes"]
             .as_u64()
             .is_some_and(|count| count > 0));
+        assert!(reading.indices?.is_array());
+        assert!(reading.shards?.is_array());
         let sample = reading.stats?;
         assert!(sample
             .nodes
