@@ -1,0 +1,37 @@
+name: Language tools
+on:
+  pull_request:
+    paths:
+      - 'scripts/install-language-tools.sh'
+      - 'scripts/test-language-tools.sh'
+      - 'scripts/check-language-tools-pins.sh'
+      - '.github/workflows/language-tools.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'scripts/install-language-tools.sh'
+      - 'scripts/test-language-tools.sh'
+      - 'scripts/check-language-tools-pins.sh'
+      - '.github/workflows/language-tools.yml'
+  workflow_dispatch:
+
+# A new push to a pull request cancels its older run; runs on main all finish.
+concurrency:
+  group: language-tools-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  installer:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      # /bin/sh is dash on the runner, so this is also the check that nothing needs bash.
+      - run: shellcheck -s sh scripts/install-language-tools.sh scripts/test-language-tools.sh scripts/check-language-tools-pins.sh
+      - run: sh scripts/test-language-tools.sh
+      - run: SHELL_UNDER_TEST=bash sh scripts/test-language-tools.sh
+      # Asks the Go module proxy and npm what the pinned versions require, so it needs the
+      # network. Node.js and npm come with the runner image.
+      - run: sh scripts/check-language-tools-pins.sh
