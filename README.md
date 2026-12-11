@@ -60,6 +60,17 @@ Measured with [`scripts/bench-macos.swift`](scripts/bench-macos.swift) on an Int
 
 The startup timer stops at the first visible window. Painting and indexing can continue afterward, and memory can grow as language servers and indexes warm up. Run the scripts to compare the editors on your machine.
 
+### Linux
+
+Measured with [`scripts/bench-linux.py`](scripts/bench-linux.py) on a desktop with an AMD Ryzen 9 5900X, 126 GB RAM, an Intel Arc B570, and Fedora 43 with KDE Plasma on Wayland; the editors ran through XWayland. Each editor opened the same checkout of this repository at `87bf4c7`. VS Code used a separate profile with no added extensions. PhpStorm used a copy of an existing profile without user-installed plugins, with the default 2 GiB maximum heap and the project trusted in advance; `-Dawt.toolkit.name=XToolkit` put it on XWayland, because it otherwise runs natively on Wayland, where the script cannot see its window. The script discards the first launch and reports 10 warm launches. For each launch it sums memory across the process tree 10 seconds after the first visible window: resident memory (RSS), as in the macOS benchmark, and proportional memory (PSS), which divides each shared page among all the processes that map it.
+
+| Editor | Startup median (min–max) | Memory median (RSS) | Memory median (PSS) |
+|---|---:|---:|---:|
+| **Neruvik** (AppImage, `87bf4c7`) | **129 ms** (116–143 ms) | **92 MiB** | **49 MiB** |
+| **Neruvik** (release binary, `87bf4c7`) | **80 ms** (69–87 ms) | **81 MiB** | **38 MiB** |
+| VS Code 1.150.0 | 346 ms (336–358 ms) | 1890 MiB | 1058 MiB |
+| PhpStorm 2026.3.2 | 3686 ms (2549–4087 ms) | 3908 MiB | 3409 MiB |
+
 ## Install
 
 Download the latest build from the [releases page](https://github.com/Neruvik/Neruvik-IDE/releases/latest):
