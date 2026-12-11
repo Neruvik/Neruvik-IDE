@@ -622,17 +622,30 @@ impl App {
     }
 
     /// Whether the keys for the jump to the matching bracket were pressed in the editor:
-    /// `⌘/Ctrl Shift \` as in VS Code, `Ctrl Shift M` as in `IntelliJ`.
+    /// `⌘/Ctrl Shift \` as in VS Code, `Ctrl Shift M` as in `IntelliJ`. The key is only
+    /// looked at; it is taken once the jump happens, so that it is free for anything
+    /// else when there is nothing to jump to.
     fn bracket_jump_requested(ctx: &Context, id: egui::Id) -> bool {
-        if !ctx.memory(|memory| memory.has_focus(id)) {
-            return false;
-        }
+        ctx.memory(|memory| memory.has_focus(id))
+            && ctx.input(|input| {
+                let held = |modifiers: egui::Modifiers, key| {
+                    input.modifiers.matches_logically(modifiers) && input.key_pressed(key)
+                };
+                held(
+                    egui::Modifiers::COMMAND | egui::Modifiers::SHIFT,
+                    Key::Backslash,
+                ) || held(egui::Modifiers::CTRL | egui::Modifiers::SHIFT, Key::M)
+            })
+    }
+
+    /// Takes the keys of the jump to the matching bracket.
+    fn take_bracket_jump(ctx: &Context) {
         ctx.input_mut(|input| {
             input.consume_key(
                 egui::Modifiers::COMMAND | egui::Modifiers::SHIFT,
                 Key::Backslash,
             ) || input.consume_key(egui::Modifiers::CTRL | egui::Modifiers::SHIFT, Key::M)
-        })
+        });
     }
 
     /// Tab without a selection inserts indentation in the focused editor; true if it did.
@@ -1506,13 +1519,13 @@ impl CodeView<'_> {
     fn paint_brackets(
         ui: &Ui,
         output: &crate::text_edit::TextEditOutput,
-        (text, inert): (&str, &[std::ops::Range<usize>]),
+        highlight: Option<&mut Highlight>,
     ) -> Option<crate::brackets::Pair> {
         let cursor = output.cursor_range.filter(|cursor| {
             output.response.has_focus()
                 && cursor.primary.ccursor.index == cursor.secondary.ccursor.index
         })?;
-        let pair = crate::brackets::pair(text, cursor.primary.ccursor.index, inert)?;
+        let pair = highlight?.bracket_pair(cursor.primary.ccursor.index)?;
         for offset in [pair.at, pair.mate] {
             let at = output
                 .galley
@@ -1521,7 +1534,9 @@ impl CodeView<'_> {
                     prefer_next_row: true,
                 })
                 .rcursor;
-            let row = output.galley.rows.get(at.row)?;
+            let Some(row) = output.galley.rows.get(at.row) else {
+                continue;
+            };
             let area = egui::Rect::from_min_max(
                 egui::pos2(
                     output.galley_pos.x + row.x_offset(at.column),
@@ -1660,12 +1675,12 @@ impl CodeView<'_> {
                 edit.caret = Some(scene.left_bottom());
             }
         }
-        let inert = tab.highlight.as_ref().map_or(&[][..], Highlight::inert);
-        let pair = Self::paint_brackets(ui, &output, (&tab.text, inert));
+        let pair = Self::paint_brackets(ui, &output, tab.highlight.as_mut());
         if let Some(target) = pair
             .filter(|_| self.jump_bracket && !carets.is_multi())
             .map(bracket_target)
         {
+            App::take_bracket_jump(ui.ctx());
             tab.cursor = target;
             edit.selection = Some((target, target));
             self.move_caret(ui, &output, target);
@@ -3463,6 +3478,64 @@ mod caret_tests {
         harness.click(dot, Modifiers::NONE);
         harness.frame(vec![], Modifiers::NONE);
         assert_eq!(harness.app.debugger.lines(Path::new("main.rs")), [1]);
+        Ok(())
+    }
+
+    /// Review of #30: with wrapping on, an Alt+drag rectangle is placed by line, not by row.
+    #[test]
+    fn a_column_drag_after_a_wrapped_line_selects_the_lines_under_the_pointer() -> io::Result<()> {
+        let long = "word ".repeat(80);
+        let text = format!("{long}\nab\ncd\nef\n");
+        let mut harness = Harness::new(&text, egui::os::OperatingSystem::Nix)?;
+        harness.app.preferences.wrap = true;
+        harness.frame(vec![], Modifiers::NONE);
+        harness.frame(vec![], Modifiers::NONE);
+        harness.step = 0.05;
+        let (origin, row) = harness.origin();
+        let wrapped = (editor_height(&harness) / row).round() - 4.0;
+        assert!(wrapped >= 2.0, "the long line wrapped");
+        let start = origin + egui::vec2(0.0, row * wrapped);
+        let end = start + egui::vec2(harness.char_width(), row);
+        harness.drag(PointerButton::Primary, start, end, Modifiers::ALT);
+        let first = long.chars().count() + 1;
+        let mut heads: Vec<(usize, usize)> = harness
+            .app
+            .carets
+            .list()
+            .iter()
+            .map(|caret| (caret.anchor, caret.head))
+            .collect();
+        heads.sort_unstable();
+        assert_eq!(heads, [(first, first + 1), (first + 3, first + 4)]);
+        Ok(())
+    }
+
+    /// Review of #30: the jump chord is left alone where there is no pair to jump to.
+    #[test]
+    fn the_jump_chord_is_not_taken_without_a_pair() -> io::Result<()> {
+        let mut harness = Harness::new("f(a, (b))\n", egui::os::OperatingSystem::Nix)?;
+        harness.app.tabs[0].jump_to(3);
+        harness.frame(vec![], Modifiers::NONE);
+        harness.frame(vec![], Modifiers::NONE);
+        let chord = Modifiers::CTRL | Modifiers::SHIFT;
+        let mut seen = false;
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(1200.0, 800.0),
+            )),
+            time: Some(harness.time + 1.0),
+            modifiers: chord,
+            events: vec![key(Key::M, chord)],
+            ..Default::default()
+        };
+        let (app, editor) = (&mut harness.app, harness.editor);
+        let _output = harness.ctx.run(input, |ctx| {
+            ctx.memory_mut(|memory| memory.request_focus(editor));
+            app.workbench(ctx);
+            seen = ctx.input(|input| input.key_pressed(Key::M));
+        });
+        assert!(seen, "the key is still there for anything else");
         Ok(())
     }
 

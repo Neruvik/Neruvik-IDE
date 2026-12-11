@@ -59,6 +59,10 @@ pub(crate) struct Highlight {
     wrap: f32,
     /// Character ranges of the text inside a string or a comment, in order.
     inert: Vec<Range<usize>>,
+    /// Counts the times the text was colored again, to tell when `bracket` is stale.
+    revision: u64,
+    /// The last pair found, for the caret and the revision it was found at.
+    bracket: Option<(usize, u64, Option<crate::brackets::Pair>)>,
     galley: Option<(Arc<Galley>, f32)>,
 }
 
@@ -83,9 +87,13 @@ impl Highlight {
             || self.font != *source.font
             || self.row_height.to_bits() != source.row_height.to_bits()
             || self.gaps != source.gaps
-            || self.wrap.to_bits() != source.wrap.to_bits()
         {
             self.update(text, source);
+        } else if self.wrap.to_bits() != source.wrap.to_bits() {
+            // Only the layout changes, as while a window is resized: the colored pieces stay.
+            self.wrap = source.wrap;
+            self.job.wrap.max_width = source.wrap;
+            self.galley = None;
         }
     }
 
@@ -93,6 +101,7 @@ impl Highlight {
     /// the one stored before the same (unchanged) line.
     fn update(&mut self, text: &str, source: &Source<'_>) {
         self.galley = None;
+        self.revision += 1;
         let new_lines: Vec<&str> = LinesWithEndings::from(text).collect();
         let old = std::mem::take(&mut self.lines);
         let (old_len, new_len) = (old.len(), new_lines.len());
@@ -141,9 +150,17 @@ impl Highlight {
         self.rebuild(source);
     }
 
-    /// The character ranges of the text inside strings and comments.
-    pub(crate) fn inert(&self) -> &[Range<usize>] {
-        &self.inert
+    /// The bracket pair at `caret` in the text that was colored last, found again only
+    /// when the caret or the text moved.
+    pub(crate) fn bracket_pair(&mut self, caret: usize) -> Option<crate::brackets::Pair> {
+        if let Some((at, revision, pair)) = self.bracket {
+            if at == caret && revision == self.revision {
+                return pair;
+            }
+        }
+        let pair = crate::brackets::pair(&self.job.text, caret, &self.inert);
+        self.bracket = Some((caret, self.revision, pair));
+        pair
     }
 
     fn rebuild(&mut self, source: &Source<'_>) {
@@ -433,13 +450,54 @@ mod tests {
         let covered: String = text
             .chars()
             .enumerate()
-            .filter(|(offset, _)| highlight.inert().iter().any(|range| range.contains(offset)))
+            .filter(|(offset, _)| highlight.inert.iter().any(|range| range.contains(offset)))
             .map(|(_, character)| character)
             .collect();
         assert!(covered.contains("\")\""), "{covered:?}");
         assert!(covered.contains("// ("), "{covered:?}");
         assert!(covered.contains(" ) */"), "{covered:?}");
         assert!(!covered.contains("g(x)"), "{covered:?}");
+    }
+
+    #[test]
+    fn a_new_wrap_width_keeps_the_colored_pieces() {
+        let text = "let value = compute(first, second, third, fourth, fifth, sixth);\n";
+        let mut highlight = rust_highlight(text, f32::INFINITY);
+        let (syntaxes, themes) = (
+            SyntaxSet::load_defaults_newlines(),
+            ThemeSet::load_defaults(),
+        );
+        let font = FontId::monospace(14.0);
+        let source = Source {
+            syntax: syntaxes
+                .find_syntax_by_extension("rs")
+                .expect("rust syntax"),
+            syntax_set: &syntaxes,
+            theme: &themes.themes["base16-ocean.dark"],
+            font: &font,
+            row_height: 18.0,
+            gaps: &[],
+            wrap: 120.0,
+        };
+        let (revision, sections) = (highlight.revision, highlight.job.sections.clone());
+        highlight.update_if_changed(text, &source);
+        assert_eq!(highlight.revision, revision, "nothing was colored again");
+        assert_eq!(highlight.job.sections, sections);
+        assert!((highlight.job.wrap.max_width - 120.0).abs() < f32::EPSILON);
+    }
+
+    #[test]
+    fn the_bracket_pair_is_found_again_only_when_something_moved() {
+        let mut highlight = rust_highlight("f(a)\n", f32::INFINITY);
+        let pair = highlight.bracket_pair(1);
+        assert_eq!(pair, Some(crate::brackets::Pair { at: 1, mate: 3 }));
+        highlight.job.text = "zzzz".into();
+        assert_eq!(highlight.bracket_pair(1), pair, "served from the cache");
+        assert_eq!(
+            highlight.bracket_pair(2),
+            None,
+            "a moved caret searches again"
+        );
     }
 
     #[test]

@@ -6,7 +6,7 @@ mod debug_panel;
 mod dock;
 pub(crate) mod editor;
 mod highlight;
-mod line_rows;
+pub(crate) mod line_rows;
 mod rail;
 pub(super) mod references;
 mod sidebar;
