@@ -21,6 +21,7 @@ mod editing;
 mod elastic_workspace;
 mod elasticsearch;
 mod execution;
+mod extension_host;
 mod fixes;
 mod folding;
 mod foldview;
@@ -556,6 +557,7 @@ struct App {
     usages: Vec<Location>,
     references: Option<ui::references::Peek>,
     diagnostics: HashMap<url::Url, Vec<Value>>,
+    extensions: extension_host::Extensions,
     /// The server that published each file's diagnostics, which owns them.
     diagnostics_from: HashMap<url::Url, String>,
     hover: Option<String>,
@@ -678,6 +680,7 @@ impl App {
             usages: Vec::new(),
             references: None,
             diagnostics: HashMap::new(),
+            extensions: extension_host::Extensions::default(),
             diagnostics_from: HashMap::new(),
             hover: None,
             jump: None,
@@ -723,6 +726,7 @@ impl App {
         self.tabs.clear();
         self.active = None;
         self.clients.clear();
+        self.extensions = extension_host::Extensions::default();
         self.failed_servers.clear();
         self.server_crashes.clear();
         self.custom_lsp = false;
@@ -844,6 +848,7 @@ impl App {
         self.tasks = tasks::Board::load(&root);
         self.tests = testing::Explorer::default();
         let plugins = workspace::plugins(&root);
+        self.extensions = extension_host::Extensions::load(&root);
         let runs = runs::configurations(&root, &plugins, &settings);
         let trust = trust::load(trust::path().as_deref(), &root);
         let mut opened = Workspace {
@@ -1070,6 +1075,7 @@ impl App {
             return;
         }
         let tab = self.tabs.remove(index);
+        self.extensions.close(&tab.relative);
         // Its folding ranges would come for a text a tab opened again may not have.
         self.requests.retain(|request| {
             request.operation != Operation::FoldingRange || request.path != tab.relative
@@ -1165,6 +1171,7 @@ impl App {
         self.poll_indexing(ctx);
         self.poll_work_job(ctx);
         self.poll_language_servers(ctx);
+        self.poll_extensions(ctx);
         if self.completion.auto && !self.carets.is_multi() {
             let delay = Duration::from_millis(300);
             if self.completion.last_edit.elapsed() >= delay {
@@ -1906,6 +1913,7 @@ impl eframe::App for App {
         if self.window_changed.is_some() {
             self.save_preferences();
         }
+        self.extensions.stop();
         language::stop_all(self.clients.drain().map(|(_, client)| client));
     }
 

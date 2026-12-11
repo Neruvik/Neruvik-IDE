@@ -113,6 +113,10 @@ Neruvik invalidates the old document ID as soon as the editor closes it. A later
 {"jsonrpc":"2.0","method":"textDocument/didOpen","params":{"documentId":"doc-2","uri":"file:///projects/example/index.js","languageId":"javascript","revision":1,"text":"const label = \"😀\"; const unused = 1;\nconsole.log(label, unused);\n"}}
 ```
 
+## Shut down
+
+When the user disables the extension or leaves the project, Neruvik sends a `shutdown` request with an ID and no parameters. The host stops taking document notifications, awaits the extension's optional `deactivate()`, and disposes its subscriptions and collections before replying with `result: null`. Neruvik then sends the `exit` notification and waits for the host to leave. If it stops responding, Neruvik terminates it after a bounded wait.
+
 ## Receiving diagnostics and recovering from failure
 
 - **Stale results.** Apply a publication only when it comes from the active host session and its document ID and revision match the open editor buffer. Invalidate extension diagnostics when the editor advances the revision or closes the document. Ignore late results, including results for earlier instances of a reopened URI. This also applies to empty publications.

@@ -479,6 +479,9 @@ impl App {
         // Completion would only reach the primary caret.
         self.completion.auto = !self.carets.is_multi();
         ctx.request_repaint_after(Duration::from_millis(300));
+        if self.extensions.active() {
+            ctx.request_repaint();
+        }
     }
 
     /// Hands the frame's input to the carets before the text edit sees it: editing and

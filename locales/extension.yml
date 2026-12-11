@@ -1,0 +1,49 @@
+_version: 2
+extension.heading:
+  en: "VS Code Extensions"
+  pl: "Rozszerzenia VS Code"
+extension.install:
+  en: "Install VSIX…"
+  pl: "Zainstaluj VSIX…"
+extension.trust:
+  en: "Enable only extensions you trust. An enabled extension runs local code with your permissions."
+  pl: "Włączaj tylko zaufane rozszerzenia. Włączone rozszerzenie uruchamia lokalny kod z Twoimi uprawnieniami."
+extension.status.installed:
+  en: "Installed %{name}. Enable it in the Plugins panel."
+  pl: "Zainstalowano %{name}. Włącz rozszerzenie w panelu wtyczek."
+extension.status.diagnostics:
+  en: "Diagnostics received: %{count}"
+  pl: "Odebrane wyniki diagnostyki: %{count}"
+extension.error.package:
+  en: "Choose a valid VSIX with an extension/package.json manifest."
+  pl: "Wybierz prawidłowy plik VSIX z manifestem extension/package.json."
+extension.error.package_size:
+  en: "This VSIX exceeds the supported package size or file count."
+  pl: "Ten plik VSIX przekracza obsługiwany rozmiar pakietu lub liczbę plików."
+extension.error.path:
+  en: "The VSIX contains an unsafe path or a link outside the installed extension."
+  pl: "Plik VSIX zawiera niebezpieczną ścieżkę lub dowiązanie poza zainstalowane rozszerzenie."
+extension.error.entry:
+  en: "Set main to an existing CommonJS .js or .cjs file inside the extension."
+  pl: "Ustaw main na istniejący plik CommonJS .js lub .cjs w katalogu rozszerzenia."
+extension.error.activation:
+  en: "Add onLanguage:javascript to activationEvents in the VSIX manifest."
+  pl: "Dodaj onLanguage:javascript do activationEvents w manifeście VSIX."
+extension.error.already_installed:
+  en: "%{name} is already installed in this project."
+  pl: "%{name} jest już zainstalowane w tym projekcie."
+extension.error.install:
+  en: "Could not install the VSIX (%{error})."
+  pl: "Nie można zainstalować pliku VSIX (%{error})."
+extension.error.node:
+  en: "Install Node.js 20.19 or later and make node available on your PATH."
+  pl: "Zainstaluj Node.js 20.19 lub nowszy i dodaj polecenie node do PATH."
+extension.error.initialize:
+  en: "The extension host did not initialize with protocol version 1. Check the Node.js version and the host log."
+  pl: "Host rozszerzeń nie zainicjował protokołu w wersji 1. Sprawdź wersję Node.js i dziennik hosta."
+extension.error.disconnected:
+  en: "The extension host stopped. Check its log before enabling the extension again."
+  pl: "Host rozszerzeń przestał działać. Przed ponownym włączeniem rozszerzenia sprawdź jego dziennik."
+extension.error.host:
+  en: "%{name} · %{error} · Host log: %{log}"
+  pl: "%{name} · %{error} · Dziennik hosta: %{log}"
