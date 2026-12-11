@@ -1,5 +1,6 @@
 use super::{credentials, mpsc, App, Context, Dock, Duration, Path, Receiver, TryRecvError, Value};
 use serde::{Deserialize, Serialize};
+use std::borrow::Cow;
 use std::io::Read;
 
 const MAX_RESPONSE: u64 = 2 * 1024 * 1024;
@@ -144,7 +145,7 @@ fn unbind_secret(stored: &str, url: &str) -> Result<String, String> {
 }
 
 /// Fails when credentials would travel over plain HTTP to a non-loopback host.
-fn check_transport(url: &url::Url) -> Result<(), String> {
+pub(super) fn check_transport(url: &url::Url) -> Result<(), String> {
     let loopback = match url.host() {
         Some(url::Host::Domain(name)) => name.eq_ignore_ascii_case("localhost"),
         Some(url::Host::Ipv4(ip)) => ip.is_loopback(),
@@ -164,6 +165,29 @@ pub(super) fn request(
     path: &str,
     body: &str,
 ) -> Result<(u16, String), String> {
+    let response = request_with_headers(config, secret, method, path, body)?;
+    Ok((response.code, response.body))
+}
+
+pub(super) struct HttpResponse {
+    pub(super) code: u16,
+    pub(super) body: String,
+    pub(super) headers: Vec<(String, String)>,
+}
+
+impl HttpResponse {
+    pub(super) fn success(&self) -> bool {
+        (200..300).contains(&self.code)
+    }
+}
+
+pub(super) fn request_with_headers(
+    config: &Config,
+    secret: Option<&str>,
+    method: reqwest::Method,
+    path: &str,
+    body: &str,
+) -> Result<HttpResponse, String> {
     let url = endpoint(&config.url, path)?;
     if config.auth != Auth::None {
         check_transport(&url)?;
@@ -173,6 +197,7 @@ pub(super) fn request(
         .redirect(reqwest::redirect::Policy::none())
         .build()
         .map_err(|e| t!("elasticsearch.error.client", error = e).into_owned())?;
+    let payload = request_body(url.path(), body);
     let mut request = client
         .request(method, url)
         .header(reqwest::header::ACCEPT, "application/json");
@@ -186,15 +211,28 @@ pub(super) fn request(
             );
         }
     }
-    if !body.trim().is_empty() {
+    if let Some((content_type, body)) = payload {
         request = request
-            .header(reqwest::header::CONTENT_TYPE, "application/json")
-            .body(body.to_owned());
+            .header(reqwest::header::CONTENT_TYPE, content_type)
+            .body(body.into_owned());
     }
     let response = request
         .send()
         .map_err(|e| t!("elasticsearch.error.connection", error = e.without_url()).into_owned())?;
-    let status = response.status().as_u16();
+    let code = response.status().as_u16();
+    let headers = response
+        .headers()
+        .iter()
+        .filter(|(name, _)| !name.as_str().eq_ignore_ascii_case("set-cookie"))
+        .map(|(name, value)| {
+            let value = if value.is_sensitive() {
+                "<redacted>"
+            } else {
+                value.to_str().unwrap_or("<binary>")
+            };
+            (name.to_string(), value.to_owned())
+        })
+        .collect();
     let mut bytes = Vec::new();
     response
         .take(MAX_RESPONSE + 1)
@@ -208,7 +246,65 @@ pub(super) fn request(
         .ok()
         .and_then(|v| serde_json::to_string_pretty(&v).ok())
         .unwrap_or(text);
-    Ok((status, formatted))
+    Ok(HttpResponse {
+        code,
+        body: formatted,
+        headers,
+    })
+}
+
+fn request_body<'a>(path: &str, body: &'a str) -> Option<(&'static str, Cow<'a, str>)> {
+    if body.trim().is_empty() {
+        return None;
+    }
+    let ndjson = ["/_bulk", "/_msearch", "/_msearch/template"]
+        .iter()
+        .any(|suffix| path.trim_end_matches('/').ends_with(suffix));
+    if !ndjson {
+        return Some(("application/json", Cow::Borrowed(body)));
+    }
+    let body = if body.ends_with('\n') {
+        Cow::Borrowed(body)
+    } else {
+        Cow::Owned(format!("{body}\n"))
+    };
+    Some(("application/x-ndjson", body))
+}
+
+pub(super) fn curl(
+    config: &Config,
+    method: &reqwest::Method,
+    path: &str,
+    body: &str,
+) -> Result<String, String> {
+    fn quote(value: &str) -> String {
+        format!("'{}'", value.replace('\'', "'\"'\"'"))
+    }
+
+    let url = endpoint(&config.url, path)?;
+    let method_flag = if *method == reqwest::Method::HEAD {
+        "--head".into()
+    } else {
+        format!("-X {method}")
+    };
+    let mut command = format!(
+        "curl {method_flag} {} -H 'Accept: application/json'",
+        quote(url.as_str())
+    );
+    match config.auth {
+        Auth::None => {}
+        Auth::Basic => command.push_str(&format!(" -u {}", quote(&config.username))),
+        Auth::ApiKey => {
+            command.push_str(" -H \"Authorization: ApiKey ${ES_API_KEY:?\"set ES_API_KEY\"}\"");
+        }
+    }
+    if let Some((content_type, body)) = request_body(url.path(), body) {
+        command.push_str(&format!(
+            " -H 'Content-Type: {content_type}' --data-binary "
+        ));
+        command.push_str(&quote(&body));
+    }
+    Ok(command)
 }
 
 pub(super) fn read_secret(
@@ -378,6 +474,26 @@ mod tests {
     }
 
     #[test]
+    fn curl_exports_the_request_with_auth_placeholders_and_shell_quoting() -> Result<(), String> {
+        let config = Config {
+            url: "http://localhost:9200/prefix".into(),
+            auth: Auth::ApiKey,
+            ..Config::default()
+        };
+        let command = curl(
+            &config,
+            &reqwest::Method::POST,
+            "/test/_search",
+            r#"{"value":"it's $(literal)"}"#,
+        )?;
+        assert!(command.contains("'http://localhost:9200/prefix/test/_search'"));
+        assert!(command.contains(r#"${ES_API_KEY:?"set ES_API_KEY"}"#));
+        assert!(command.contains(r#"it'"'"'s $(literal)"#));
+        assert!(curl(&config, &reqwest::Method::GET, "//elsewhere", "").is_err());
+        Ok(())
+    }
+
+    #[test]
     fn configuration_does_not_serialize_secrets() {
         let config = Config {
             url: "http://localhost:9200".into(),
@@ -452,22 +568,26 @@ mod tests {
         assert_eq!(status, 200);
         let (status, _) = send(
             reqwest::Method::PUT,
-            &format!("/{index}/_create/hello%20world?refresh=true"),
+            &format!("/{index}/_create/hello%20world?refresh=true&routing=tenant"),
             r#"{"title":"first"}"#,
         );
         assert_eq!(status, 201);
         let (status, body) = send(
             reqwest::Method::POST,
             &format!("/{index}/_search"),
-            r#"{"query":{"match_all":{}},"seq_no_primary_term":true}"#,
+            r#"{"query":{"match_all":{}},"seq_no_primary_term":true,"stored_fields":["_routing"],"_source":true}"#,
         );
         assert_eq!(status, 200);
         let data: Value = serde_json::from_str(&body).unwrap();
         let hit = &data["hits"]["hits"][0];
         assert_eq!(hit["_id"], "hello world");
+        assert!(hit["_routing"] == "tenant" || hit["fields"]["_routing"][0] == "tenant");
+        assert_eq!(hit["_source"]["title"], "first");
         let seq = hit["_seq_no"].as_i64().unwrap();
         let term = hit["_primary_term"].as_i64().unwrap();
-        let path = format!("/{index}/_doc/hello%20world?if_seq_no={seq}&if_primary_term={term}");
+        let path = format!(
+            "/{index}/_doc/hello%20world?if_seq_no={seq}&if_primary_term={term}&routing=tenant"
+        );
         assert_eq!(
             send(reqwest::Method::PUT, &path, r#"{"title":"second"}"#).0,
             200

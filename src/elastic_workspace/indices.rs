@@ -7,7 +7,7 @@ use egui::{Align, FontId, Layout, ScrollArea};
 use reqwest::Method;
 use std::{borrow::Cow, cmp::Reverse, collections::BTreeMap, path::Path};
 
-const LIST_PATH: &str =
+pub(super) const LIST_PATH: &str =
     "/_cat/indices?format=json&bytes=b&expand_wildcards=all&h=index,status,health,docs.count,store.size,pri,rep";
 
 pub(super) enum Supplement {
@@ -154,6 +154,11 @@ fn pretty_json(value: Option<&Value>) -> Option<SourceJson> {
 }
 
 impl View {
+    pub(super) fn select_from_dashboard(&mut self, name: String) {
+        self.clear_selection();
+        self.selected = Some(name);
+    }
+
     pub(super) fn clear_selection(&mut self) {
         self.selected = None;
         self.details = None;
@@ -260,15 +265,15 @@ fn aliases(metadata: Option<&Value>) -> impl Iterator<Item = &str> {
         .filter_map(Value::as_str)
 }
 
-fn number(value: &Value) -> Option<u64> {
+pub(super) fn number(value: &Value) -> Option<u64> {
     value.as_u64().or_else(|| value.as_str()?.parse().ok())
 }
 
-fn display_number(value: Option<u64>) -> String {
+pub(super) fn display_number(value: Option<u64>) -> String {
     value.map_or_else(|| "—".into(), |value| value.to_string())
 }
 
-fn display_size(bytes: Option<u64>) -> String {
+pub(super) fn display_size(bytes: Option<u64>) -> String {
     let Some(bytes) = bytes else {
         return "—".into();
     };
@@ -288,7 +293,7 @@ fn display_size(bytes: Option<u64>) -> String {
     }
 }
 
-fn sum_rows(rows: &[Value], count: impl Fn(&Value) -> Option<u64>) -> Option<u64> {
+pub(super) fn sum_rows(rows: &[Value], count: impl Fn(&Value) -> Option<u64>) -> Option<u64> {
     rows.iter()
         .try_fold(0_u64, |total, row| total.checked_add(count(row)?))
 }
@@ -788,7 +793,7 @@ impl App {
         );
     }
 
-    fn load_index_detail(&mut self, ctx: &Context, name: String) {
+    pub(super) fn load_index_detail(&mut self, ctx: &Context, name: String) {
         let panel = &mut self.elastic_workspace;
         if panel.indices.selected.as_ref() != Some(&name) {
             panel.indices.tab = DetailTab::Mapping;
