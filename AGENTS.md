@@ -6,6 +6,7 @@
 - Run `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, and `cargo test`.
 - Write Rust by `.claude/skills/rust-best-practices` (BeautifulRust); review with `.claude/skills/rust-review`. Lints live in `Cargo.toml` `[lints]` and `clippy.toml`: fix a warning rather than silence it, and use `#[expect(lint, reason = "...")]` on the narrowest item when it is genuinely wrong.
 - Whenever `Cargo.lock`, `scripts/licenses.toml` or `scripts/license-report.hbs` changes, run `sh scripts/update-license-report.sh`, check `licenses/additional-notices.txt`, and include the result in the same change, as `CONTRIBUTING.md` describes. CI does not catch a stale report; release packaging fails only when `Cargo.lock` does not match it.
+- Cover editor behavior a person can see with QA scenarios in `qa/scenarios` (see `docs/qa/README.md`): add one with each new feature and keep `docs/qa/catalog.md` current.
 - Keep functions under 120 lines (clippy enforces it): split egui panels into methods that draw one part and return what was clicked, and handle the click after drawing.
 
 - Use English for project-facing documentation, issues, pull requests, code comments, and discussions, so contributors can follow them. Respect the requested language in direct conversations.

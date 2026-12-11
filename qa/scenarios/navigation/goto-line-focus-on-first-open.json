@@ -1,0 +1,35 @@
+{
+  "name": "Go to line focuses its input on the first opening",
+  "feature": "navigation.goto-line",
+  "fixture": "unicode",
+  "known_issue": "https://github.com/Neruvik/Neruvik-IDE/issues/125: The first Go to Line dialog of a session opens without focus in its input, so typed text goes nowhere; reopening it works.",
+  "steps": [
+    {
+      "open": "emoji.txt"
+    },
+    {
+      "frames": 5
+    },
+    {
+      "keys": "Mod+L"
+    },
+    {
+      "frames": 5
+    },
+    {
+      "type": "2"
+    },
+    {
+      "keys": "Enter"
+    },
+    {
+      "expect": {
+        "cursor": [
+          2,
+          1
+        ],
+        "timeout_ms": 1500
+      }
+    }
+  ]
+}

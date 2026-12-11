@@ -1,0 +1,33 @@
+{
+  "name": "Type marks dirty",
+  "feature": "editing.typing",
+  "fixture": "rust-basic",
+  "steps": [
+    {
+      "open": "src/lib.rs"
+    },
+    {
+      "expect": {
+        "dirty": false
+      }
+    },
+    {
+      "caret": [
+        1,
+        1
+      ]
+    },
+    {
+      "type": "// note\n"
+    },
+    {
+      "expect": {
+        "line": [
+          1,
+          "// note"
+        ],
+        "dirty": true
+      }
+    }
+  ]
+}

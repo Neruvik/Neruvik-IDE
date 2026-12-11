@@ -1,0 +1,45 @@
+{
+  "name": "Goto line emoji column",
+  "feature": "navigation.goto-line",
+  "fixture": "unicode",
+  "notes": "Opens the dialog once before the real use: the first opening in a session does not focus its input (see qa/scenarios/navigation/goto-line-focus-on-first-open.json).",
+  "steps": [
+    {
+      "open": "emoji.txt"
+    },
+    {
+      "expect": {
+        "active": "emoji.txt"
+      }
+    },
+    {
+      "keys": "Mod+L"
+    },
+    {
+      "frames": 3
+    },
+    {
+      "keys": "Escape"
+    },
+    {
+      "frames": 3
+    },
+    {
+      "keys": "Mod+L"
+    },
+    {
+      "type": "2:3"
+    },
+    {
+      "keys": "Enter"
+    },
+    {
+      "expect": {
+        "cursor": [
+          2,
+          3
+        ]
+      }
+    }
+  ]
+}

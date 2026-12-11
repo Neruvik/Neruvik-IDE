@@ -1,0 +1,28 @@
+{
+  "name": "Delete line",
+  "feature": "editing.line-commands",
+  "fixture": "rust-basic",
+  "steps": [
+    {
+      "open": "src/main.rs"
+    },
+    {
+      "caret": [
+        3,
+        1
+      ]
+    },
+    {
+      "keys": "Mod+Shift+K"
+    },
+    {
+      "expect": {
+        "text_lacks": "println!",
+        "line": [
+          3,
+          "}"
+        ]
+      }
+    }
+  ]
+}
