@@ -173,7 +173,7 @@ out_has "rust     installed"
 out_has "php      installed"
 log_has "rustup component add rust-analyzer rust-src"
 log_has "go install golang.org/x/tools/gopls@v0.23.0"
-log_has "typescript@5.9 typescript-language-server@5.3.0"
+log_has "typescript@5.9 typescript-language-server@6.1.0"
 log_has "vscode-langservers-extracted"
 log_has "typescript@5.9 @vue/language-server"
 log_has "svelte-language-server"
@@ -184,7 +184,7 @@ exists "$tools/bin/node"
 out_has "[1/7] rust: rust-analyzer and rust-src (rustup)"
 out_has "[1/7] rust: installed"
 out_has "[2/7] go: gopls v0.23.0 (go install)"
-out_has "[3/7] ts: typescript 5.9 and typescript-language-server 5.3.0 (npm)"
+out_has "[3/7] ts: typescript 5.9 and typescript-language-server 6.1.0 (npm)"
 out_has "[7/7] php: Phpactor"
 out_has "[7/7] php: installed"
 log_lacks "audit report"
@@ -223,7 +223,7 @@ err_has "found:    1.25.1"
 err_has "next:"
 log_lacks "go install"
 log_has "rustup component add"
-log_has "typescript-language-server@5.3.0"
+log_has "typescript-language-server@6.1.0"
 out_has "go       skipped"
 out_has "[2/7] go: gopls v0.23.0 (go install)"
 out_has "[2/7] go: skipped"
@@ -281,7 +281,7 @@ env_extra="STUB_NODE_VERSION=v18.19.1"
 run
 status_is 0
 err_has "ts: skipped"
-err_has "required: Node.js 20 or newer (typescript-language-server 5.3.0)"
+err_has "required: Node.js 20 or newer (typescript-language-server 6.1.0)"
 err_has "found:    18.19.1"
 log_lacks "typescript-language-server@"
 log_has "vscode-langservers-extracted"
@@ -451,9 +451,9 @@ new_case pins_ok
 run_pins
 status_is 0
 out_has "ok: gopls v0.23.0 requires Go 1.26.0, GO_MIN is 1.26.0"
-out_has "ok: typescript-language-server 5.3.0 requires Node.js 20, NODE_MIN is 20"
+out_has "ok: typescript-language-server 6.1.0 requires Node.js 20, NODE_MIN is 20"
 log_has "proxy.golang.org/golang.org/x/tools/gopls/@v/v0.23.0.mod"
-log_has "npm view typescript-language-server@5.3.0 engines.node"
+log_has "npm view typescript-language-server@6.1.0 engines.node"
 
 new_case pins_go_requirement_above_minimum
 env_extra="STUB_GO_MOD_GO=1.27.0"
@@ -467,7 +467,7 @@ new_case pins_node_requirement_above_minimum
 env_extra="STUB_NPM_ENGINES=>=22.22.2"
 run_pins
 status_is 1
-err_has "typescript-language-server 5.3.0 requires Node.js 22.22.2, but NODE_MIN in"
+err_has "typescript-language-server 6.1.0 requires Node.js 22.22.2, but NODE_MIN in"
 err_has "Raise NODE_MIN to 22.22.2"
 out_has "ok: gopls"
 
@@ -494,7 +494,7 @@ new_case pins_npm_lookup_fails
 env_extra="STUB_FAIL=npm:view"
 run_pins
 status_is 1
-err_has "Could not look up typescript-language-server 5.3.0"
+err_has "Could not look up typescript-language-server 6.1.0"
 out_has "ok: gopls"
 
 new_case pins_duplicate_constant
