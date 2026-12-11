@@ -261,7 +261,7 @@ impl App {
             let current = lines.display(language::position(&tab.text, tab.cursor).line);
             let total = lines.count().unwrap_or_else(|| line_count(&tab.text));
             if let Some(line) = minimap_view(ui, rect, rows, total, current) {
-                self.jump = Some(language::offset(
+                tab.jump_to(language::offset(
                     &tab.text,
                     language::Position {
                         line: lines.real(line),
@@ -487,11 +487,10 @@ impl App {
 
     /// Selects the place jumped to; true when there was a jump.
     fn take_jump(&mut self, ctx: &Context, id: egui::Id, index: usize) -> bool {
-        let jump_end = self.jump_end.take();
         let tab = &mut self.tabs[index];
         let formatted_cursor = tab.formatted_cursor.take();
-        let (start, end) = if let Some(start) = self.jump.take() {
-            (start, jump_end.filter(|end| *end > start).unwrap_or(start))
+        let (start, end) = if let Some(jump) = tab.pending_jump.take() {
+            (jump.start, jump.end.max(jump.start))
         } else if let Some(cursor) = formatted_cursor {
             (cursor, cursor)
         } else {
@@ -2272,7 +2271,7 @@ mod caret_tests {
         step: f64,
         /// Texts the app put on the clipboard, oldest first.
         copied: Vec<String>,
-        _project: tempfile::TempDir,
+        project: tempfile::TempDir,
     }
 
     impl Harness {
@@ -2297,9 +2296,9 @@ mod caret_tests {
                 time: 0.0,
                 step: 1.0,
                 copied: Vec::new(),
-                _project: project,
+                project,
             };
-            harness.app.jump = Some(0);
+            harness.app.tabs[0].jump_to(0);
             harness.frame(vec![], Modifiers::NONE);
             harness.frame(vec![], Modifiers::NONE);
             // Frames slower than the editor's rest, as under a loaded test run, already
@@ -2471,7 +2470,7 @@ mod caret_tests {
         harness.click(start, add);
         assert_eq!(harness.app.carets.len(), 1);
         // With the caret on the last line, Alt+Shift+click adds one on the first.
-        harness.app.jump = Some(14);
+        harness.app.tabs[0].jump_to(14);
         harness.frame(vec![], none);
         harness.click(start, add);
         assert_eq!(harness.app.carets.len(), 2);
@@ -2688,8 +2687,7 @@ mod caret_tests {
     }
 
     fn jump(harness: &mut Harness, from: usize, to: usize) {
-        harness.app.jump = Some(from);
-        harness.app.jump_end = Some(to);
+        harness.app.tabs[0].pending_jump = Some(from..to);
         harness.frame(vec![], Modifiers::NONE);
         harness.frame(vec![], Modifiers::NONE);
     }
@@ -2733,6 +2731,35 @@ mod caret_tests {
     }
 
     #[test]
+    fn a_jump_made_while_the_editor_is_hidden_stays_with_its_tab() -> io::Result<()> {
+        let mut harness = Harness::new("first\n", egui::os::OperatingSystem::Nix)?;
+        let target = Path::new("target.txt");
+        fs::write(harness.project.path().join(target), "one\ntwo\n")?;
+        harness.app.dock = Some(crate::Dock::Problems);
+        harness.app.dock_max = true;
+        harness.app.open_at(
+            target,
+            crate::language::Position {
+                line: 1,
+                character: 1,
+            },
+        );
+        let target = harness.app.active.expect("target opened");
+        harness.frame_focused(vec![], Modifiers::NONE, false);
+        harness.app.select(0);
+        harness.app.dock_max = false;
+        harness.frame(vec![], Modifiers::NONE);
+        assert_eq!(harness.app.tabs[0].cursor, 0);
+        assert_eq!(harness.app.tabs[target].pending_jump, Some(5..5));
+
+        harness.app.select(target);
+        harness.frame_focused(vec![], Modifiers::NONE, false);
+        assert_eq!(harness.app.tabs[target].cursor, 5);
+        assert!(harness.app.tabs[target].pending_jump.is_none());
+        Ok(())
+    }
+
+    #[test]
     fn a_fold_shows_one_line_and_typing_below_it_edits_the_real_text() -> io::Result<()> {
         let mut harness = folded(BRACES)?;
         assert_eq!(
@@ -2767,6 +2794,20 @@ mod caret_tests {
         assert_eq!(harness.text().matches("let x = 1;").count(), 1);
         assert!(display(&harness).is_some(), "still folded");
         assert!(harness.text().starts_with("fn a() {x\n"));
+        Ok(())
+    }
+
+    #[test]
+    fn enter_after_a_folded_closer_uses_its_real_line_indentation() -> io::Result<()> {
+        let text = "  fn a() {\n    x();\n}\nnext\n";
+        let mut harness = folded(text)?;
+        assert_eq!(display(&harness).as_deref(), Some("  fn a() {}\nnext\n"));
+        let after_closer = offset_of(text, "}\n") + 1;
+        jump(&mut harness, after_closer, after_closer);
+        harness.frame(vec![key(Key::Enter, Modifiers::NONE)], Modifiers::NONE);
+        assert_eq!(harness.text(), "  fn a() {\n    x();\n}\n\nnext\n");
+        assert_eq!(harness.app.tabs[0].cursor, after_closer + 1);
+        assert!(display(&harness).is_some());
         Ok(())
     }
 

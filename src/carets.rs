@@ -9,6 +9,7 @@ use crate::undo::{Snapshot, Undo};
 use egui::text::{CCursor, CCursorRange};
 use egui::{Event, Galley, Key, Modifiers, PointerButton, Response, Ui, Vec2};
 use std::hash::{Hash, Hasher};
+use std::ops::Range;
 use std::path::PathBuf;
 
 /// A caret with an optional selection, as character offsets into the text.
@@ -1162,12 +1163,20 @@ impl Pointer<'_> {
 }
 
 impl crate::text_edit::Extension for Pointer<'_> {
-    fn line_break(&self, text: &str, cursor: usize) -> String {
-        let byte = text
-            .char_indices()
-            .nth(cursor)
-            .map_or(text.len(), |(byte, _)| byte);
-        let line_prefix = text[..byte].rsplit('\n').next().unwrap_or_default();
+    fn line_break(&self, text: &str, selection: Range<usize>) -> String {
+        let prefix = &text[..crate::byte_at(text, selection.start)];
+        let prefix = match self.fold {
+            // Earlier events in this frame can already have changed the display text.
+            // Its original projection is usable where the prefix still matches.
+            Some((projection, real)) if projection.text().starts_with(prefix) => {
+                let cursor = projection
+                    .range_to_real(selection.start, selection.end)
+                    .start;
+                &real[..crate::byte_at(real, cursor)]
+            }
+            _ => prefix,
+        };
+        let line_prefix = prefix.rsplit('\n').next().unwrap_or_default();
         crate::text_edit::indented_newline(line_prefix.chars())
     }
 

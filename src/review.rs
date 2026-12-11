@@ -726,7 +726,7 @@ impl App {
         let tab = &mut self.tabs[index];
         if let Some(offset) = symbol_on_line(&tab.text, line.saturating_sub(1) as usize) {
             tab.cursor = offset;
-            self.jump = Some(offset);
+            tab.jump_to(offset);
         }
         if local.as_deref() != Some(branch.as_str()) {
             self.status = t!(

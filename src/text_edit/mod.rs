@@ -37,6 +37,7 @@ mod upstream {
 
 use egui::text::CCursorRange;
 use egui::{Galley, Response, Ui, Vec2};
+use std::ops::Range;
 
 pub use upstream::builder::TextEdit;
 pub use upstream::state::TextEditState;
@@ -58,8 +59,8 @@ pub trait Extension {
     /// Cursors besides the primary one, painted with the same selection and blink.
     fn cursors(&self) -> Vec<CCursorRange>;
 
-    /// What Enter inserts at the caret after replacing any selection.
-    fn line_break(&self, text: &str, cursor: usize) -> String;
+    /// What Enter inserts in place of the selected character range.
+    fn line_break(&self, text: &str, selection: Range<usize>) -> String;
 }
 
 /// Copy the leading whitespace before the caret, including on whitespace-only lines.

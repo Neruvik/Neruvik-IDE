@@ -295,7 +295,10 @@ mod tests {
         app.open_reference(0);
         assert!(app.references.is_none());
         assert_eq!(app.active, Some(0));
-        assert_eq!(app.jump, Some("// unsaved\n  /*🦀*/ ".chars().count()));
+        assert_eq!(
+            app.tabs[0].pending_jump.as_ref().map(|jump| jump.start),
+            Some("// unsaved\n  /*🦀*/ ".chars().count())
+        );
 
         app.open_tab(origin);
         app.response(&request, &reply);

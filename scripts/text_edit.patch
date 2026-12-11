@@ -112,18 +112,18 @@ diff -ru a/src/text_edit/upstream/builder.rs b/src/text_edit/upstream/builder.rs
  ) -> (bool, CursorRange) {
      let os = ui.ctx().os();
 
-@@ -996,8 +1026,12 @@
+@@ -996,8 +1026,11 @@
              {
                  if multiline {
-                     let mut ccursor = text.delete_selected(&cursor_range);
+-                    let mut ccursor = text.delete_selected(&cursor_range);
 -                    text.insert_text_at(&mut ccursor, "\n", char_limit);
 -                    // TODO(emilk): if code editor, auto-indent by same leading tabs, + one if the lines end on an opening bracket
-+                    if let Some(extension) = extension { // neruvik
-+                        let line_break = extension.line_break(text.as_str(), ccursor.index);
-+                        text.insert_text_at(&mut ccursor, &line_break, char_limit);
-+                    } else {
-+                        text.insert_text_at(&mut ccursor, "\n", char_limit);
-+                    }
++                    let line_break = extension.map(|extension| { // neruvik
++                        let [start, end] = cursor_range.sorted_cursors();
++                        extension.line_break(text.as_str(), start.ccursor.index..end.ccursor.index)
++                    });
++                    let mut ccursor = text.delete_selected(&cursor_range);
++                    text.insert_text_at(&mut ccursor, line_break.as_deref().unwrap_or("\n"), char_limit);
                      Some(CCursorRange::one(ccursor))
                  } else {
                      ui.memory_mut(|mem| mem.surrender_focus(id)); // End input with enter

@@ -1025,13 +1025,12 @@ fn events(
             }) =>
             {
                 if multiline {
+                    let line_break = extension.map(|extension| { // neruvik
+                        let [start, end] = cursor_range.sorted_cursors();
+                        extension.line_break(text.as_str(), start.ccursor.index..end.ccursor.index)
+                    });
                     let mut ccursor = text.delete_selected(&cursor_range);
-                    if let Some(extension) = extension { // neruvik
-                        let line_break = extension.line_break(text.as_str(), ccursor.index);
-                        text.insert_text_at(&mut ccursor, &line_break, char_limit);
-                    } else {
-                        text.insert_text_at(&mut ccursor, "\n", char_limit);
-                    }
+                    text.insert_text_at(&mut ccursor, line_break.as_deref().unwrap_or("\n"), char_limit);
                     Some(CCursorRange::one(ccursor))
                 } else {
                     ui.memory_mut(|mem| mem.surrender_focus(id)); // End input with enter

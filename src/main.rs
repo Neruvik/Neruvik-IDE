@@ -224,6 +224,7 @@ struct Document {
     disk_generation: u64,
     changes: u64,
     cursor: usize,
+    pending_jump: Option<std::ops::Range<usize>>,
     formatted_cursor: Option<usize>,
     highlight: Option<ui::editor::Highlight>,
     crlf: bool,
@@ -237,6 +238,10 @@ struct Document {
 }
 
 impl Document {
+    fn jump_to(&mut self, cursor: usize) {
+        self.pending_jump = Some(cursor..cursor);
+    }
+
     /// A file from outside the project, opened by dropping it on the window: it stays
     /// out of the session and gets no language server.
     fn external(&self) -> bool {
@@ -560,8 +565,6 @@ struct App {
     diagnostics: diagnostics::LanguageServers,
     extensions: extension_host::Extensions,
     hover: Option<String>,
-    jump: Option<usize>,
-    jump_end: Option<usize>,
     focus_editor: bool,
     custom_lsp: bool,
     syntax: SyntaxSet,
@@ -681,8 +684,6 @@ impl App {
             diagnostics: diagnostics::LanguageServers::default(),
             extensions: extension_host::Extensions::default(),
             hover: None,
-            jump: None,
-            jump_end: None,
             focus_editor: false,
             custom_lsp: false,
             syntax: SyntaxSet::load_defaults_newlines(),
@@ -1019,6 +1020,7 @@ impl App {
                 disk_generation: 0,
                 changes: 0,
                 cursor: 0,
+                pending_jump: None,
                 formatted_cursor: None,
                 highlight: None,
                 crlf,
@@ -1729,6 +1731,10 @@ impl App {
     }
 
     fn open_at(&mut self, path: &Path, position: language::Position) {
+        self.open_at_selection(path, position, 0);
+    }
+
+    fn open_at_selection(&mut self, path: &Path, position: language::Position, length: usize) {
         let here = self.here();
         if self.load_tab(path) {
             self.status.clear();
@@ -1743,7 +1749,9 @@ impl App {
             }
             self.persist_session();
             if let Some(index) = self.active {
-                self.jump = Some(language::offset(&self.tabs[index].text, position));
+                let tab = &mut self.tabs[index];
+                let start = language::offset(&tab.text, position);
+                tab.pending_jump = Some(start..start + length);
             }
             self.focus_editor = true;
         }
@@ -1805,7 +1813,7 @@ impl App {
             tab.text.replace_range(a..b, text);
         }
         tab.changes += 1;
-        self.jump = Some(cursor);
+        tab.jump_to(cursor);
         self.focus_editor = true;
         self.reset_suggestions();
     }
@@ -1814,7 +1822,7 @@ impl App {
         if self.find.text.is_empty() {
             return;
         }
-        if let Some(tab) = self.active.map(|index| &self.tabs[index]) {
+        if let Some(tab) = self.active.map(|index| &mut self.tabs[index]) {
             let after = byte_at(&tab.text, tab.cursor)
                 .saturating_add(1)
                 .min(tab.text.len());
@@ -1825,7 +1833,7 @@ impl App {
                 .find(|i| *i >= after)
                 .or_else(|| tab.text.find(&self.find.text));
             if let Some(next) = next {
-                self.jump = Some(tab.text[..next].chars().count());
+                tab.jump_to(tab.text[..next].chars().count());
                 self.focus_editor = true;
             } else {
                 self.status = t!("app.status.no_matches").into_owned();
@@ -1967,6 +1975,7 @@ impl eframe::App for App {
             .tool
             .is_some_and(|tool| tool != tools::Tool::Elasticsearch)
             && self.tool_rect.is_none()
+            && !(self.dock.is_some() && self.dock_max)
         {
             ctx.request_repaint();
         }
@@ -2481,7 +2490,9 @@ mod tests {
             editor.active.map(|index| &editor.tabs[index].relative),
             Some(&PathBuf::from("Action.php"))
         );
-        assert!(editor.jump.is_some());
+        assert!(editor.tabs[editor.active.expect("opened tab")]
+            .pending_jump
+            .is_some());
         Ok(())
     }
 }
