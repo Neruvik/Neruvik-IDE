@@ -176,14 +176,19 @@ def send(pids, signum):
 
 
 def stop():
-    send(process_tree(), signal.SIGTERM)
-    time.sleep(3)
-    deadline = time.monotonic() + 10
-    while (left := process_tree()) and time.monotonic() < deadline:
-        send(left, signal.SIGKILL)
-        time.sleep(0.05)
-    if left:
-        fail(f"error: processes {sorted(left)} survived SIGKILL")
+    # An interrupt in the middle would leave the app running, so deliver it after the cleanup.
+    mask = signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGINT, signal.SIGTERM})
+    try:
+        send(process_tree(), signal.SIGTERM)
+        time.sleep(3)
+        deadline = time.monotonic() + 10
+        while (left := process_tree()) and time.monotonic() < deadline:
+            send(left, signal.SIGKILL)
+            time.sleep(0.05)
+        if left:
+            fail(f"error: processes {sorted(left)} survived SIGKILL")
+    finally:
+        signal.pthread_sigmask(signal.SIG_SETMASK, mask)
 
 
 def launch_environment():
@@ -198,16 +203,21 @@ def launch_environment():
 def measure(x11, exe, project, settle):
     """One launch: (startup ms, RSS MiB, PSS MiB), or None when the app gave no window or quit."""
     start = time.monotonic()
-    subprocess.Popen(
-        [exe] + ([project] if project else []), env=launch_environment(),
-        stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-        start_new_session=True)
     try:
+        subprocess.Popen(
+            [exe] + ([project] if project else []), env=launch_environment(),
+            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            start_new_session=True)
+        empty_since = None
         while True:
             pids = process_tree()
             if x11.has_window(pids):
                 break
-            if not pids or time.monotonic() - start > 60:
+            now = time.monotonic()
+            # One scan can miss a launcher handing over to its child, so only a tree that stays
+            # empty means the app exited.
+            empty_since = None if pids else empty_since or now
+            if (empty_since and now - empty_since > 1) or now - start > 60:
                 return None
             time.sleep(0.005)
         startup = (time.monotonic() - start) * 1000
