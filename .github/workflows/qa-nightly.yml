@@ -77,11 +77,13 @@ jobs:
           # Mesa's software renderer on Windows; ignored elsewhere.
           GALLIUM_DRIVER: llvmpipe
         run: |
-          binary=target/debug/neruvik
+          # macOS has no `timeout`; perl's alarm works on every runner.
+          limit=(perl -e 'alarm shift; exec @ARGV' 1200)
+          run=(target/debug/neruvik --qa-script qa/scenarios --qa-report qa-out/live.json)
           if [ "$RUNNER_OS" = Linux ]; then
-            timeout 20m xvfb-run -a -s "-screen 0 1600x1000x24" "$binary" --qa-script qa/scenarios --qa-report qa-out/live.json || true
+            "${limit[@]}" xvfb-run -a -s "-screen 0 1600x1000x24" "${run[@]}" || true
           else
-            timeout 20m "$binary" --qa-script qa/scenarios --qa-report qa-out/live.json || true
+            "${limit[@]}" "${run[@]}" || true
           fi
       - uses: actions/upload-artifact@v7
         if: always()
