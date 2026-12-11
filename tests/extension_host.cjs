@@ -143,3 +143,41 @@ test('reports activation failure on stderr and exits', { timeout: 5000 }, async 
   assert.equal((await host.exit)[0], 1);
   assert.match(host.stderr, /fixture activation failed/);
 });
+
+test('dispose clears the latest publication even from an older callback', { timeout: 5000 }, async t => {
+  const host = start(t, `
+    const vscode = require('vscode');
+    exports.activate = ({subscriptions}) => {
+      const collection = vscode.languages.createDiagnosticCollection();
+      let release;
+      const changed = new Promise(resolve => { release = resolve; });
+      const publish = doc => collection.set(doc.uri, [
+        new vscode.Diagnostic(new vscode.Range(0, 0, 0, 1), 'diagnostic'),
+      ]);
+      subscriptions.push(
+        vscode.workspace.onDidOpenTextDocument(async doc => {
+          publish(doc);
+          await changed;
+          collection.dispose();
+        }),
+        vscode.workspace.onDidChangeTextDocument(({ document }) => {
+          publish(document);
+          release();
+        }),
+      );
+    };
+  `);
+  host.send({ id: 1, method: 'initialize', params: { protocolVersion: 1, projectUri: host.projectUri } });
+  assert.equal((await host.next()).result.protocolVersion, 1);
+  host.send({ method: 'textDocument/didOpen', params: {
+    documentId: 'doc', uri: host.uri, languageId: 'javascript', revision: 1, text: 'a',
+  } });
+  assert.equal((await host.next()).params.revision, 1);
+  host.send({ method: 'textDocument/didChange', params: {
+    documentId: 'doc', revision: 2, text: 'b',
+  } });
+  const { params } = await host.next();
+  assert.equal(params.revision, 2);
+  assert.equal(params.diagnostics.length, 1);
+  assert.deepEqual((await host.next()).params, { ...params, diagnostics: [] });
+});

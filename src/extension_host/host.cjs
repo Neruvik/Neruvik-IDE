@@ -138,7 +138,7 @@ class TextDocument {
 
 class DiagnosticCollection {
   #id;
-  #entries = new Set();
+  #entries = new Map();
   #disposed = false;
 
   constructor(name = '') {
@@ -159,10 +159,14 @@ class DiagnosticCollection {
     const entries = (diagnostics ?? []).map(({ range, message, severity, source, code }) => ({
       range, message, severity: severity + 1, source, code,
     }));
-    if (entries.length) this.#entries.add(key);
+    if (entries.length) this.#entries.set(key, analyzed);
     else this.#entries.delete(key);
+    this.#send(analyzed, entries);
+  }
+
+  #send(snapshot, diagnostics) {
     send({ method: 'textDocument/publishDiagnostics', params: {
-      ...analyzed, collectionId: this.#id, diagnostics: entries,
+      ...snapshot, collectionId: this.#id, diagnostics,
     } });
   }
 
@@ -178,13 +182,17 @@ class DiagnosticCollection {
   forget(uri) { this.#entries.delete(uri.toString()); }
 
   clear() {
-    for (const uri of this.#entries) this.delete(uri);
+    for (const uri of this.#entries.keys()) this.delete(uri);
   }
 
   dispose() {
-    this.clear();
-    this.#entries.clear();
+    if (this.#disposed) return;
     this.#disposed = true;
+    if (!stopping) {
+      // Disposal ends the whole collection, even from a callback for an older revision.
+      for (const snapshot of this.#entries.values()) this.#send(snapshot, []);
+    }
+    this.#entries.clear();
     collections.delete(this);
   }
 }
