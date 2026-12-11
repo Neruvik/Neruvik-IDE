@@ -2811,6 +2811,41 @@ mod caret_tests {
     }
 
     #[test]
+    fn an_edit_to_another_file_preserves_a_deferred_selection() -> io::Result<()> {
+        let mut harness = Harness::new("first\n", egui::os::OperatingSystem::Nix)?;
+        let other = harness.project.path().join("other.txt");
+        fs::write(&other, "second\n")?;
+        let uri = url::Url::from_file_path(other).expect("absolute path");
+        harness.app.dock = Some(crate::Dock::Problems);
+        harness.app.dock_max = true;
+        harness.app.open_at_selection(
+            Path::new("main.rs"),
+            crate::language::Position {
+                line: 0,
+                character: 1,
+            },
+            3,
+        );
+        harness.frame_focused(vec![], Modifiers::NONE, false);
+        let point = serde_json::json!({"line": 0, "character": 0});
+        let edit = serde_json::json!({
+            "changes": {uri.as_str(): [{"range": {"start": point, "end": point}, "newText": "new "}]}
+        });
+        harness
+            .app
+            .apply_server_workspace_edit(&edit)
+            .expect("workspace edit");
+        harness.app.dock_max = false;
+        harness.frame(vec![], Modifiers::NONE);
+        assert_eq!(harness.app.tabs[0].cursor, 4);
+        assert_eq!(
+            harness.app.selected_text(&harness.ctx).as_deref(),
+            Some("irs")
+        );
+        Ok(())
+    }
+
+    #[test]
     fn a_fold_shows_one_line_and_typing_below_it_edits_the_real_text() -> io::Result<()> {
         let mut harness = folded(BRACES)?;
         assert_eq!(

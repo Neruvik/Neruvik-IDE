@@ -731,7 +731,9 @@ impl App {
         }
         if let Some(index) = self.active {
             let tab = &mut self.tabs[index];
-            tab.jump_to(tab.cursor.min(tab.text.chars().count()));
+            if tab.pending_destination().is_none() {
+                tab.jump_to(tab.cursor.min(tab.text.chars().count()));
+            }
         }
         self.git.wanted = true;
         Ok(applied)
