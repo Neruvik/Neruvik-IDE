@@ -8,7 +8,7 @@ body:
     id: problem
     attributes:
       label: What happened?
-      description: Include expected behavior and steps to reproduce.
+      description: Describe the actual and expected behavior.
     validations:
       required: true
   - type: input
@@ -17,6 +17,18 @@ body:
       label: Neruvik version and operating system
     validations:
       required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: Include a minimal project or file if it helps reproduce the problem.
+    validations:
+      required: true
+  - type: input
+    id: language_server
+    attributes:
+      label: Language server and version, if relevant
+      placeholder: rust-analyzer 0.3.2500
   - type: textarea
     id: context
     attributes:

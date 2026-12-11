@@ -27,7 +27,12 @@ impl App {
             .show(ctx, |ui| {
                 ui.spacing_mut().item_spacing.y = 0.0;
                 if self.dock.is_some() {
+                    let maximized = self.dock_max;
                     self.result_panel(ui, ctx);
+                    if maximized {
+                        self.tool_rect = None;
+                        return;
+                    }
                 }
                 if self.tabs.is_empty() && self.tools.is_empty() {
                     self.tool_rect = None;
@@ -2692,6 +2697,39 @@ mod caret_tests {
     fn offset_of(text: &str, needle: &str) -> usize {
         let byte = text.find(needle).expect("in the text");
         text[..byte].chars().count()
+    }
+
+    #[test]
+    fn enter_preserves_indentation_and_places_the_caret_after_it() -> io::Result<()> {
+        for (text, start, end, expected, cursor) in [
+            ("  ąbc", 3, 5, "  ą\n  ", 6),
+            ("\t\tab", 3, 3, "\t\ta\n\t\tb", 6),
+            ("    ", 2, 2, "  \n    ", 5),
+            ("a\n", 2, 2, "a\n\n", 3),
+        ] {
+            let mut harness = Harness::new(text, egui::os::OperatingSystem::Nix)?;
+            jump(&mut harness, start, end);
+            harness.frame(vec![key(Key::Enter, Modifiers::NONE)], Modifiers::NONE);
+            assert_eq!(harness.text(), expected);
+            assert_eq!(harness.app.tabs[0].cursor, cursor);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn maximized_dock_hides_the_editor_until_restored() -> io::Result<()> {
+        let mut harness = Harness::new("fn main() {}\n", egui::os::OperatingSystem::Nix)?;
+        harness.app.dock = Some(crate::Dock::Problems);
+        harness.app.dock_max = true;
+        for _ in 0..2 {
+            harness.frame_focused(vec![], Modifiers::NONE, false);
+        }
+        assert!(harness.ctx.read_response(harness.editor).is_none());
+
+        harness.app.dock_max = false;
+        harness.frame(vec![], Modifiers::NONE);
+        assert!(harness.ctx.read_response(harness.editor).is_some());
+        Ok(())
     }
 
     #[test]

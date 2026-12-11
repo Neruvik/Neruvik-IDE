@@ -675,7 +675,14 @@ impl Carets {
                 });
             }
             Command::Enter => {
-                out.changed |= self.edit(text, |_, _, c, _| (c.start(), c.end(), "\n".into()));
+                out.changed |= self.edit(text, |_, chars, c, lines| {
+                    let start = c.start().min(chars.len());
+                    let line_start = lines.start(lines.line(start));
+                    let insert = crate::text_edit::indented_newline(
+                        chars[line_start..start].iter().copied(),
+                    );
+                    (start, c.end(), insert)
+                });
             }
             Command::Tab => {
                 let tabs = crate::preferences::uses_tabs(text);
@@ -1155,6 +1162,15 @@ impl Pointer<'_> {
 }
 
 impl crate::text_edit::Extension for Pointer<'_> {
+    fn line_break(&self, text: &str, cursor: usize) -> String {
+        let byte = text
+            .char_indices()
+            .nth(cursor)
+            .map_or(text.len(), |(byte, _)| byte);
+        let line_prefix = text[..byte].rsplit('\n').next().unwrap_or_default();
+        crate::text_edit::indented_newline(line_prefix.chars())
+    }
+
     fn pointer(
         &mut self,
         ui: &Ui,
@@ -1463,6 +1479,15 @@ mod tests {
         assert_eq!(text, "b\nd\nf");
         run(&mut set, &mut text, Command::Enter);
         assert_eq!(text, "\nb\n\nd\n\nf");
+    }
+
+    #[test]
+    fn enter_copies_each_carets_own_indentation() {
+        let mut text = "  a\n\tb\nc".to_owned();
+        let mut set = carets(&[(3, 3), (6, 6), (8, 8)]);
+        run(&mut set, &mut text, Command::Enter);
+        assert_eq!(text, "  a\n  \n\tb\n\t\nc\n");
+        assert_eq!(spans(&set), [(6, 6), (11, 11), (14, 14)]);
     }
 
     #[test]

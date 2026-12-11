@@ -4,7 +4,7 @@ Each change is marked "// neruvik" and only calls into crate::text_edit::Extensi
 diff -ru a/src/text_edit/upstream/builder.rs b/src/text_edit/upstream/builder.rs
 --- a/src/text_edit/upstream/builder.rs
 +++ b/src/text_edit/upstream/builder.rs
-@@ -92,6 +92,7 @@
+@@ -93,6 +93,7 @@
      char_limit: usize,
      return_key: Option<KeyboardShortcut>,
      background_color: Option<Color32>,
@@ -12,7 +12,7 @@ diff -ru a/src/text_edit/upstream/builder.rs b/src/text_edit/upstream/builder.rs
  }
  
  impl WidgetWithState for TextEdit<'_> {
-@@ -150,6 +151,7 @@
+@@ -151,6 +152,7 @@
              clip_text: false,
              char_limit: usize::MAX,
              return_key: Some(KeyboardShortcut::new(Modifiers::NONE, Key::Enter)),
@@ -20,7 +20,7 @@ diff -ru a/src/text_edit/upstream/builder.rs b/src/text_edit/upstream/builder.rs
              background_color: None,
          }
      }
-@@ -396,6 +398,13 @@
+@@ -397,6 +399,13 @@
          self.return_key = return_key.into();
          self
      }
@@ -34,7 +34,7 @@ diff -ru a/src/text_edit/upstream/builder.rs b/src/text_edit/upstream/builder.rs
  }
  
  // ----------------------------------------------------------------------------
-@@ -500,6 +509,7 @@
+@@ -501,6 +510,7 @@
              char_limit,
              return_key,
              background_color: _,
@@ -42,7 +42,7 @@ diff -ru a/src/text_edit/upstream/builder.rs b/src/text_edit/upstream/builder.rs
          } = self;
  
          let text_color = text_color
-@@ -602,13 +612,22 @@
+@@ -603,13 +613,22 @@
                  }
  
                  let is_being_dragged = ui.ctx().is_being_dragged(response.id);
@@ -67,7 +67,15 @@ diff -ru a/src/text_edit/upstream/builder.rs b/src/text_edit/upstream/builder.rs
  
                  if did_interact || response.clicked() {
                      ui.memory_mut(|mem| mem.request_focus(response.id));
-@@ -724,12 +743,17 @@
+@@ -648,6 +667,7 @@
+                 char_limit,
+                 event_filter,
+                 return_key,
++                extension.as_deref(), // neruvik
+             );
+
+             if changed {
+@@ -725,12 +745,17 @@
              }
  
              let has_focus = ui.memory(|mem| mem.has_focus(id));
@@ -85,7 +93,7 @@ diff -ru a/src/text_edit/upstream/builder.rs b/src/text_edit/upstream/builder.rs
              }
  
              if !clip_text {
-@@ -776,6 +800,10 @@
+@@ -777,6 +802,10 @@
                                  primary_cursor_rect,
                                  now - state.last_interaction_time,
                              );
@@ -96,3 +104,26 @@ diff -ru a/src/text_edit/upstream/builder.rs b/src/text_edit/upstream/builder.rs
                          }
  
                          // Set IME output (in screen coords) when text is editable and visible
+@@ -898,6 +927,7 @@
+     char_limit: usize,
+     event_filter: EventFilter,
+     return_key: Option<KeyboardShortcut>,
++    extension: Option<&dyn crate::text_edit::Extension>, // neruvik
+ ) -> (bool, CursorRange) {
+     let os = ui.ctx().os();
+
+@@ -996,8 +1026,12 @@
+             {
+                 if multiline {
+                     let mut ccursor = text.delete_selected(&cursor_range);
+-                    text.insert_text_at(&mut ccursor, "\n", char_limit);
+-                    // TODO(emilk): if code editor, auto-indent by same leading tabs, + one if the lines end on an opening bracket
++                    if let Some(extension) = extension { // neruvik
++                        let line_break = extension.line_break(text.as_str(), ccursor.index);
++                        text.insert_text_at(&mut ccursor, &line_break, char_limit);
++                    } else {
++                        text.insert_text_at(&mut ccursor, "\n", char_limit);
++                    }
+                     Some(CCursorRange::one(ccursor))
+                 } else {
+                     ui.memory_mut(|mem| mem.surrender_focus(id)); // End input with enter

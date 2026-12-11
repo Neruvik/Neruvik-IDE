@@ -57,4 +57,14 @@ pub trait Extension {
 
     /// Cursors besides the primary one, painted with the same selection and blink.
     fn cursors(&self) -> Vec<CCursorRange>;
+
+    /// What Enter inserts at the caret after replacing any selection.
+    fn line_break(&self, text: &str, cursor: usize) -> String;
+}
+
+/// Copy the leading whitespace before the caret, including on whitespace-only lines.
+pub(crate) fn indented_newline(line_prefix: impl Iterator<Item = char>) -> String {
+    std::iter::once('\n')
+        .chain(line_prefix.take_while(|character| matches!(character, ' ' | '\t')))
+        .collect()
 }
