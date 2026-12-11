@@ -154,6 +154,11 @@ pub fn log_path(root: &Path, name: &str) -> PathBuf {
         .join(format!("lsp-{name}.log"))
 }
 
+pub(super) enum Protocol {
+    LanguageServer,
+    ExtensionHost,
+}
+
 pub struct Client {
     /// `None` only while the client is being stopped.
     process: Option<Process>,
@@ -181,9 +186,35 @@ impl Client {
             .split_first()
             .ok_or_else(|| io::Error::other(t!("language.error.no_command")))?;
         let mut command = crate::workspace::tool(program);
+        command.args(args).current_dir(root);
+        let mut client = Self::launch(
+            &mut command,
+            log_path(root, name),
+            Protocol::LanguageServer,
+            ctx,
+        )?;
+        client.send(json!({"id":0,"method":"initialize","params":{
+            "processId":std::process::id(),"rootUri":root_uri,
+            "workspaceFolders":[{"uri":root_uri,"name":root.file_name().unwrap_or_default().to_string_lossy()}],
+            "capabilities":{"general":{"positionEncodings":["utf-16"]},
+                "workspace":{"applyEdit":true,"workspaceEdit":{"documentChanges":true}},
+                "textDocument":{"completion":{"completionItem":{"snippetSupport":false}},"callHierarchy":{"dynamicRegistration":false},
+                "formatting":{"dynamicRegistration":false},
+                "foldingRange":{"dynamicRegistration":false,"lineFoldingOnly":true},
+                "codeAction":{"dynamicRegistration":false,"isPreferredSupport":true,"disabledSupport":true,
+                    "codeActionLiteralSupport":{"codeActionKind":{"valueSet":["","quickfix","refactor","refactor.extract","refactor.inline","refactor.rewrite","source","source.organizeImports"]}}}}}
+        }}))?;
+        Ok(client)
+    }
+
+    /// Start a process using Content-Length framing and the shared shutdown sequence.
+    pub(super) fn launch(
+        command: &mut std::process::Command,
+        log: PathBuf,
+        protocol: Protocol,
+        ctx: egui::Context,
+    ) -> io::Result<Self> {
         command
-            .args(args)
-            .current_dir(root)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
@@ -194,13 +225,12 @@ impl Client {
             command.process_group(0);
         }
         #[cfg(windows)]
-        let (mut child, job) = windows::spawn(&mut command)?;
+        let (mut child, job) = windows::spawn(command)?;
         #[cfg(not(windows))]
         let mut child = command.spawn()?;
         // Disconnected once everything the server wrote to stderr is in its log.
         let (writing, logged) = mpsc::channel::<()>();
         if let Some(stderr) = child.stderr.take() {
-            let log = log_path(root, name);
             thread::spawn(move || {
                 keep_log(stderr, &log);
                 drop(writing);
@@ -219,7 +249,15 @@ impl Client {
         let ctx_for_exit = ctx.clone();
         let (tx, messages) = mpsc::channel();
         std::thread::spawn(move || {
-            while let Ok(message) = read_message(&mut reader) {
+            while let Ok(body) = read_body(&mut reader) {
+                let message = match serde_json::from_slice(&body) {
+                    Ok(message) => message,
+                    Err(error) if matches!(protocol, Protocol::ExtensionHost) => {
+                        eprintln!("Discarded malformed extension host JSON: {error}");
+                        continue;
+                    }
+                    Err(_) => break,
+                };
                 if tx.send(message).is_err() {
                     break;
                 }
@@ -259,7 +297,7 @@ impl Client {
             #[cfg(windows)]
             job,
         };
-        let mut client = Self {
+        Ok(Self {
             process: Some(process),
             input,
             messages,
@@ -268,25 +306,16 @@ impl Client {
             capabilities: Value::Null,
             documents: HashMap::new(),
             ended: Cell::new(None),
-        };
-        client.send(json!({"id":0,"method":"initialize","params":{
-            "processId":std::process::id(),"rootUri":root_uri,
-            "workspaceFolders":[{"uri":root_uri,"name":root.file_name().unwrap_or_default().to_string_lossy()}],
-            "capabilities":{"general":{"positionEncodings":["utf-16"]},
-                "workspace":{"applyEdit":true,"workspaceEdit":{"documentChanges":true}},
-                "textDocument":{"completion":{"completionItem":{"snippetSupport":false}},"callHierarchy":{"dynamicRegistration":false},
-                "formatting":{"dynamicRegistration":false},
-                "foldingRange":{"dynamicRegistration":false,"lineFoldingOnly":true},
-                "codeAction":{"dynamicRegistration":false,"isPreferredSupport":true,"disabledSupport":true,
-                    "codeActionLiteralSupport":{"codeActionKind":{"valueSet":["","quickfix","refactor","refactor.extract","refactor.inline","refactor.rewrite","source","source.organizeImports"]}}}}}
-        }}))?;
-        Ok(client)
+        })
     }
 
     pub fn send(&mut self, mut message: Value) -> io::Result<()> {
         message["jsonrpc"] = json!("2.0");
         let body = message.to_string();
-        self.input.try_send(body).map_err(io::Error::other)
+        self.input.try_send(body).map_err(|error| match error {
+            mpsc::TrySendError::Full(_) => io::ErrorKind::WouldBlock.into(),
+            mpsc::TrySendError::Disconnected(_) => io::ErrorKind::BrokenPipe.into(),
+        })
     }
 
     pub fn sync(&mut self, path: &Path, language: &str, text: &str) -> io::Result<Url> {
@@ -731,6 +760,10 @@ fn open_log(path: &Path) -> Option<fs::File> {
 }
 
 pub(crate) fn read_message(reader: &mut impl BufRead) -> io::Result<Value> {
+    Ok(serde_json::from_slice(&read_body(reader)?)?)
+}
+
+fn read_body(reader: &mut impl BufRead) -> io::Result<Vec<u8>> {
     let mut length = None;
     loop {
         let mut line = String::new();
@@ -751,7 +784,7 @@ pub(crate) fn read_message(reader: &mut impl BufRead) -> io::Result<Value> {
         .ok_or_else(|| io::Error::other(t!("language.error.bad_frame")))?;
     let mut body = vec![0; size];
     reader.read_exact(&mut body)?;
-    Ok(serde_json::from_slice(&body)?)
+    Ok(body)
 }
 
 /// Tests that start servers run one at a time: closing the window joins every stop

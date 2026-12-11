@@ -458,6 +458,7 @@ impl App {
         if servers_changed {
             self.servers_changed();
         }
+        self.extension_panel(ui);
     }
 }
 
