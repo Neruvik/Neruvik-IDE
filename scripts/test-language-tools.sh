@@ -7,6 +7,10 @@
 # Every case runs the installer in a temporary HOME with a PATH that holds only stub programs
 # (go, node, npm, rustup, php, curl; each logs its arguments) and symlinks to the few utilities
 # the installer needs, so a real go or node on this machine can never be found by accident.
+# Versions and minimums are never written out here: they come from scripts/language-tools.versions,
+# so raising a pin does not break unrelated cases. Values that must be below or above a minimum are
+# derived from it.
+#
 # Stub behavior is set per case through STUB_* variables in $env_extra:
 #   STUB_GO_VERSION, STUB_GOTOOLCHAIN, STUB_NODE_VERSION, STUB_PHP_VERSION, STUB_PHP_MISSING,
 #   STUB_PHAR_SHA, STUB_RUSTUP_INSTALLED, STUB_GO_MOD_GO and STUB_NPM_ENGINES (what the proxy and
@@ -21,7 +25,20 @@ sh_path=$(command -v "${SHELL_UNDER_TEST:-sh}") || {
     exit 2
 }
 versions_file="$root/scripts/language-tools.versions"
-phar_sha=$(sed -n 's/^PHPACTOR_SHA256=//p' "$versions_file")
+# shellcheck disable=SC1090 # defines GO_MIN, NODE_MIN, GOPLS_VERSION and the other constants
+. "$versions_file"
+
+# Versions just below or above a minimum, so each case keeps its meaning when the file changes.
+minor_below() { printf '%s\n' "$1" | awk -F. '{ printf "%s.%s.0\n", $1, $2 - 1 }'; }
+minor_above() { printf '%s\n' "$1" | awk -F. '{ printf "%s.%s.0\n", $1, $2 + 1 }'; }
+major_below() { printf '%s\n' "$1" | awk -F. '{ printf "%s.0.0\n", $1 - 1 }'; }
+major_above() { printf '%s\n' "$1" | awk -F. '{ printf "%s.0.0\n", $1 + 1 }'; }
+go_below=$(minor_below "$GO_MIN")
+go_above=$(minor_above "$GO_MIN")
+go_before_switching=$(minor_below "$GO_AUTO_MIN")
+node_below=$(major_below "$NODE_MIN")
+node_above=$(major_above "$NODE_MIN")
+php_below=$(minor_below "$PHP_MIN")
 
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
@@ -46,18 +63,18 @@ done
 case $name in
 go)
     case $1 in
-    version) printf 'go version %s linux/amd64\n' "${STUB_GO_VERSION:-go1.26.10-X:nodwarf5}" ;;
+    version) printf 'go version %s linux/amd64\n' "${STUB_GO_VERSION:-}" ;;
     env) printf '%s\n' "${STUB_GOTOOLCHAIN:-auto}" ;;
     install) : >"$GOBIN/gopls" ;;
     esac
     ;;
-node) printf '%s\n' "${STUB_NODE_VERSION:-v22.22.2}" ;;
+node) printf '%s\n' "${STUB_NODE_VERSION:-}" ;;
 rustup)
     if [ "$1 $2" = "component list" ]; then printf '%s\n' "${STUB_RUSTUP_INSTALLED:-}"; fi
     ;;
 php)
     case ${2:-} in
-    *PHP_VERSION*) printf '%s' "${STUB_PHP_VERSION:-8.4.1}" ;;
+    *PHP_VERSION*) printf '%s' "${STUB_PHP_VERSION:-}" ;;
     *extension_loaded*) printf '%s' "${STUB_PHP_MISSING:-}" ;;
     *hash_file*) printf '%s' "${STUB_PHAR_SHA:-}" ;;
     esac
@@ -71,7 +88,7 @@ curl)
     if [ -n "$dest" ]; then
         : >"$dest"
     else
-        printf 'module golang.org/x/tools/gopls\n\ngo %s\n' "${STUB_GO_MOD_GO:-1.26.0}"
+        printf 'module golang.org/x/tools/gopls\n\ngo %s\n' "${STUB_GO_MOD_GO:-}"
     fi
     ;;
 npm)
@@ -113,7 +130,9 @@ without() { rm -f "$case_dir/stubs/$1"; }
 run() {
     # shellcheck disable=SC2086 # $env_extra is a list of VAR=value words
     env -i HOME="$home" PATH="$case_dir/stubs:$work/utils" STUB_LOG="$case_dir/log" \
-        STUB_PHAR_SHA="$phar_sha" $env_extra "$sh_path" "$installer" "$@" \
+        STUB_GO_VERSION="go$GO_MIN-X:nodwarf5" STUB_NODE_VERSION="v$NODE_MIN" \
+        STUB_PHP_VERSION="$PHP_MIN" STUB_PHAR_SHA="$PHPACTOR_SHA256" \
+        $env_extra "$sh_path" "$installer" "$@" \
         >"$case_dir/out" 2>"$case_dir/err"
     status=$?
 }
@@ -121,6 +140,7 @@ run() {
 run_pins() {
     # shellcheck disable=SC2086 # $env_extra is a list of VAR=value words
     env -i HOME="$home" PATH="$case_dir/stubs:$work/utils" STUB_LOG="$case_dir/log" \
+        STUB_GO_MOD_GO="$GO_MIN" STUB_NPM_ENGINES=">=$NODE_MIN" \
         $env_extra "$sh_path" "$root/scripts/check-language-tools-pins.sh" "$@" \
         >"$case_dir/out" 2>"$case_dir/err"
     status=$?
@@ -217,20 +237,20 @@ status_is 0
 out_has "rust     installed"
 out_has "php      installed"
 log_has "rustup component add rust-analyzer rust-src"
-log_has "go install golang.org/x/tools/gopls@v0.23.0"
-log_has "typescript@5.9 typescript-language-server@5.3.0"
+log_has "go install golang.org/x/tools/gopls@$GOPLS_VERSION"
+log_has "typescript@$TYPESCRIPT_VERSION typescript-language-server@$TSLS_VERSION"
 log_has "vscode-langservers-extracted"
-log_has "typescript@5.9 @vue/language-server"
+log_has "typescript@$TYPESCRIPT_VERSION @vue/language-server"
 log_has "svelte-language-server"
-log_has "https://github.com/phpactor/phpactor/releases/download/"
+log_has "https://github.com/phpactor/phpactor/releases/download/$PHPACTOR_VERSION/phpactor.phar"
 exists "$tools/bin/gopls"
 exists "$tools/bin/phpactor"
 exists "$tools/bin/node"
 out_has "[1/7] rust: rust-analyzer and rust-src (rustup)"
 out_has "[1/7] rust: installed"
-out_has "[2/7] go: gopls v0.23.0 (go install)"
-out_has "[3/7] ts: typescript 5.9 and typescript-language-server 5.3.0 (npm)"
-out_has "[7/7] php: Phpactor"
+out_has "[2/7] go: gopls $GOPLS_VERSION (go install)"
+out_has "[3/7] ts: typescript $TYPESCRIPT_VERSION and typescript-language-server $TSLS_VERSION (npm)"
+out_has "[7/7] php: Phpactor $PHPACTOR_VERSION"
 out_has "[7/7] php: installed"
 log_lacks "audit report"
 grep -q -- '--no-audit' "$case_dir/log" || fail "npm must run with --no-audit"
@@ -258,57 +278,57 @@ absent "$home/.local"
 # --- preflight -----------------------------------------------------------------------------
 
 new_case go_local_too_old
-env_extra="STUB_GO_VERSION=go1.25.1 STUB_GOTOOLCHAIN=local"
+env_extra="STUB_GO_VERSION=go$go_below STUB_GOTOOLCHAIN=local"
 run
 status_is 0
 err_has "go: skipped"
 err_has "checked:  Go version, with GOTOOLCHAIN=local"
-err_has "required: Go 1.26.0 or newer (gopls v0.23.0)"
-err_has "found:    1.25.1"
+err_has "required: Go $GO_MIN or newer (gopls $GOPLS_VERSION)"
+err_has "found:    $go_below"
 err_has "next:"
 log_lacks "go install"
 log_has "rustup component add"
-log_has "typescript-language-server@5.3.0"
+log_has "typescript-language-server@$TSLS_VERSION"
 out_has "go       skipped"
-out_has "[2/7] go: gopls v0.23.0 (go install)"
+out_has "[2/7] go: gopls $GOPLS_VERSION (go install)"
 out_has "[2/7] go: skipped"
 
 new_case go_local_too_old_named
-env_extra="STUB_GO_VERSION=go1.25.1 STUB_GOTOOLCHAIN=local"
+env_extra="STUB_GO_VERSION=go$go_below STUB_GOTOOLCHAIN=local"
 run go
 status_is 1
 err_has "go: skipped"
 
 new_case go_auto_old_but_toolchain_switching
-env_extra="STUB_GO_VERSION=go1.22.0 STUB_GOTOOLCHAIN=auto"
+env_extra="STUB_GO_VERSION=go$go_below STUB_GOTOOLCHAIN=auto"
 run go
 status_is 0
 log_has "go install"
 
 new_case go_auto_with_version_suffix
-env_extra="STUB_GO_VERSION=go1.22.0 STUB_GOTOOLCHAIN=go1.27.0+auto"
+env_extra="STUB_GO_VERSION=go$go_below STUB_GOTOOLCHAIN=go$go_above+auto"
 run go
 status_is 0
 log_has "go install"
 
 new_case go_pinned_toolchain_too_old
-env_extra="STUB_GO_VERSION=go1.25.1 STUB_GOTOOLCHAIN=go1.25.1"
+env_extra="STUB_GO_VERSION=go$go_below STUB_GOTOOLCHAIN=go$go_below"
 run go
 status_is 1
-err_has "required: Go 1.26.0 or newer"
+err_has "required: Go $GO_MIN or newer"
 
 new_case go_local_new_enough
-env_extra="STUB_GO_VERSION=go1.26.0 STUB_GOTOOLCHAIN=local"
+env_extra="STUB_GO_VERSION=go$GO_MIN STUB_GOTOOLCHAIN=local"
 run go
 status_is 0
 log_has "go install"
 
 new_case go_before_toolchain_switching
-env_extra="STUB_GO_VERSION=go1.20.5 STUB_GOTOOLCHAIN=auto"
+env_extra="STUB_GO_VERSION=go$go_before_switching STUB_GOTOOLCHAIN=auto"
 run go
 status_is 1
-err_has "required: Go 1.21 or newer"
-err_has "found:    1.20.5"
+err_has "required: Go $GO_AUTO_MIN or newer"
+err_has "found:    $go_before_switching"
 log_lacks "go install"
 
 new_case go_missing
@@ -322,12 +342,12 @@ log_has "rustup component add"
 log_has "svelte-language-server"
 
 new_case node_too_old
-env_extra="STUB_NODE_VERSION=v18.19.1"
+env_extra="STUB_NODE_VERSION=v$node_below"
 run
 status_is 0
 err_has "ts: skipped"
-err_has "required: Node.js 20 or newer (typescript-language-server 5.3.0)"
-err_has "found:    18.19.1"
+err_has "required: Node.js $NODE_MIN or newer (typescript-language-server $TSLS_VERSION)"
+err_has "found:    $node_below"
 log_lacks "typescript-language-server@"
 log_has "vscode-langservers-extracted"
 log_has "svelte-language-server"
@@ -365,11 +385,11 @@ status_is 1
 err_has "found:    missing: mbstring"
 
 new_case php_too_old
-env_extra="STUB_PHP_VERSION=8.1.30"
+env_extra="STUB_PHP_VERSION=$php_below"
 run php
 status_is 1
-err_has "required: PHP 8.2 or newer"
-err_has "found:    8.1.30"
+err_has "required: PHP $PHP_MIN or newer"
+err_has "found:    $php_below"
 
 new_case unreadable_version_is_unmet
 env_extra="STUB_NODE_VERSION=banana"
@@ -465,10 +485,10 @@ out_has "web      available"
 out_has "php      available"
 
 new_case check_selected_missing
-env_extra="STUB_GO_VERSION=go1.25.1 STUB_GOTOOLCHAIN=local"
+env_extra="STUB_GO_VERSION=go$go_below STUB_GOTOOLCHAIN=local"
 run --check go
 status_is 1
-out_has "go       missing    cannot be installed here: needs Go 1.26.0 or newer (gopls v0.23.0), found 1.25.1"
+out_has "go       missing    cannot be installed here: needs Go $GO_MIN or newer (gopls $GOPLS_VERSION), found $go_below"
 absent "$home/.local"
 
 new_case check_rust_without_rustup
@@ -485,35 +505,35 @@ new_case check_installed_server_with_unmet_requirement
 mkdir -p "$tools/bin"
 : >"$tools/bin/gopls"
 chmod +x "$tools/bin/gopls"
-env_extra="STUB_GO_VERSION=go1.25.1 STUB_GOTOOLCHAIN=local"
+env_extra="STUB_GO_VERSION=go$go_below STUB_GOTOOLCHAIN=local"
 run --check go
 status_is 1
-out_has "go       available  cannot be installed here: needs Go 1.26.0 or newer"
+out_has "go       available  cannot be installed here: needs Go $GO_MIN or newer"
 
 # --- pin check -----------------------------------------------------------------------------
 
 new_case pins_ok
 run_pins
 status_is 0
-out_has "ok: gopls v0.23.0 requires Go 1.26.0, GO_MIN is 1.26.0"
-out_has "ok: typescript-language-server 5.3.0 requires Node.js 20, NODE_MIN is 20"
-log_has "proxy.golang.org/golang.org/x/tools/gopls/@v/v0.23.0.mod"
-log_has "npm view typescript-language-server@5.3.0 engines.node"
+out_has "ok: gopls $GOPLS_VERSION requires Go $GO_MIN, GO_MIN is $GO_MIN"
+out_has "ok: typescript-language-server $TSLS_VERSION requires Node.js $NODE_MIN, NODE_MIN is $NODE_MIN"
+log_has "proxy.golang.org/golang.org/x/tools/gopls/@v/$GOPLS_VERSION.mod"
+log_has "npm view typescript-language-server@$TSLS_VERSION engines.node"
 
 new_case pins_go_requirement_above_minimum
-env_extra="STUB_GO_MOD_GO=1.27.0"
+env_extra="STUB_GO_MOD_GO=$go_above"
 run_pins
 status_is 1
-err_has "gopls v0.23.0 requires Go 1.27.0, but GO_MIN in"
-err_has "is 1.26.0."
-err_has "Raise GO_MIN to 1.27.0, or pin an older gopls."
+err_has "gopls $GOPLS_VERSION requires Go $go_above, but GO_MIN in"
+err_has "is $GO_MIN."
+err_has "Raise GO_MIN to $go_above, or pin an older gopls."
 
 new_case pins_node_requirement_above_minimum
-env_extra="STUB_NPM_ENGINES=>=22.22.2"
+env_extra="STUB_NPM_ENGINES=>=$node_above"
 run_pins
 status_is 1
-err_has "typescript-language-server 5.3.0 requires Node.js 22.22.2, but NODE_MIN in"
-err_has "Raise NODE_MIN to 22.22.2"
+err_has "typescript-language-server $TSLS_VERSION requires Node.js $node_above, but NODE_MIN in"
+err_has "Raise NODE_MIN to $node_above"
 out_has "ok: gopls"
 
 new_case pins_no_node_requirement
@@ -532,14 +552,14 @@ new_case pins_go_lookup_fails
 env_extra="STUB_FAIL=curl:-fsS"
 run_pins
 status_is 1
-err_has "Could not look up gopls v0.23.0"
+err_has "Could not look up gopls $GOPLS_VERSION"
 out_has "ok: typescript-language-server"
 
 new_case pins_npm_lookup_fails
 env_extra="STUB_FAIL=npm:view"
 run_pins
 status_is 1
-err_has "Could not look up typescript-language-server 5.3.0"
+err_has "Could not look up typescript-language-server $TSLS_VERSION"
 out_has "ok: gopls"
 
 new_case pins_duplicate_constant
