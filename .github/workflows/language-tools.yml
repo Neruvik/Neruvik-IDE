@@ -55,7 +55,7 @@ jobs:
       - name: Why steps were skipped on this system
         if: runner.os != 'Linux'
         run: |
-          echo "::notice title=shellcheck and the pin check are skipped on $RUNNER_OS, on purpose::They run on the Linux job. shellcheck reads the source, and the pin check asks the Go proxy and npm what the pinned versions require, so neither depends on the operating system. The installer tests, which do depend on the system sh, sed, awk and grep, ran here."
+          echo "::notice title=shellcheck and the pin check are skipped on $RUNNER_OS::This is on purpose. They run on the Linux job. shellcheck reads the source, and the pin check asks the Go proxy and npm what the pinned versions require, so neither depends on the operating system. The installer tests, which do depend on the system sh, sed, awk and grep, ran here."
           {
             echo "### Skipped on $RUNNER_OS, on purpose"
             echo
