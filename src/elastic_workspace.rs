@@ -284,7 +284,7 @@ impl App {
                 w.status = status;
                 w.response = body.clone();
                 if !(200..300).contains(&code) && w.mode == "index-detail" {
-                    w.indices.set_detail(Value::Null, supplement);
+                    w.indices.set_detail(&Value::Null, supplement);
                     return;
                 }
                 if (200..300).contains(&code) {
@@ -307,7 +307,7 @@ impl App {
                             }
                             match w.mode.as_str() {
                                 "indices" => w.indices.set_list(value, supplement),
-                                "index-detail" => w.indices.set_detail(value, supplement),
+                                "index-detail" => w.indices.set_detail(&value, supplement),
                                 "index-action" => w.reload_indices = true,
                                 "action" => {}
                                 _ => w.data = value,

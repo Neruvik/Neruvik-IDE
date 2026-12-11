@@ -385,7 +385,7 @@ es.indices.create:
   pl: "Utwórz"
 es.indices.mapping:
   en: "Mapping"
-  pl: "Mapping"
+  pl: "Mapowanie"
 es.indices.settings:
   en: "Settings"
   pl: "Ustawienia"

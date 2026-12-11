@@ -144,7 +144,7 @@ struct Details {
     aliases: Value,
     mapping_json: Option<SourceJson>,
     settings_json: Option<SourceJson>,
-    shards: Result<Value, String>,
+    shards: Result<Vec<Value>, String>,
 }
 
 fn pretty_json(value: Option<&Value>) -> Option<SourceJson> {
@@ -183,7 +183,7 @@ impl View {
         }
     }
 
-    pub(super) fn set_detail(&mut self, value: Value, supplement: Supplement) {
+    pub(super) fn set_detail(&mut self, value: &Value, supplement: Supplement) {
         let Some(name) = self.selected.as_deref() else {
             return;
         };
@@ -289,12 +289,8 @@ fn display_size(bytes: Option<u64>) -> String {
 }
 
 fn sum_rows(rows: &[Value], count: impl Fn(&Value) -> Option<u64>) -> Option<u64> {
-    rows.iter().try_fold(0_u64, |total, row| {
-        if row_status(row) == Some(Status::Closed) {
-            return total.checked_add(count(row).unwrap_or_default());
-        }
-        total.checked_add(count(row)?)
-    })
+    rows.iter()
+        .try_fold(0_u64, |total, row| total.checked_add(count(row)?))
 }
 
 impl View {
@@ -437,7 +433,7 @@ impl View {
         } else if alias_names.is_empty() {
             Cow::Borrowed("—")
         } else {
-            Cow::Borrowed(&alias_names)
+            Cow::Borrowed(alias_names.as_str())
         });
         match metadata.and_then(|value| value["data_stream"].as_str()) {
             Some(stream) => {
@@ -599,14 +595,13 @@ impl View {
             .details
             .as_ref()
             .and_then(|details| details.aliases.as_object())
-            .map(|aliases| {
+            .map_or_default(|aliases| {
                 aliases
                     .keys()
                     .map(String::as_str)
                     .collect::<Vec<_>>()
                     .join(", ")
-            })
-            .unwrap_or_default();
+            });
         let fields = [
             (
                 t!("es.indices.col_primaries"),
@@ -977,13 +972,26 @@ mod tests {
     }
 
     #[test]
+    fn totals_preserve_unknown_counts() {
+        let rows = [
+            json!({"status":"open", "docs.count":"350", "store.size":"600"}),
+            json!({"status":"close", "docs.count":"", "store.size":"400"}),
+        ];
+        assert_eq!(sum_rows(&rows, |row| number(&row["docs.count"])), None);
+        assert_eq!(
+            sum_rows(&rows, |row| number(&row["store.size"])),
+            Some(1000)
+        );
+    }
+
+    #[test]
     fn shard_details_stay_available_without_metadata_and_only_show_the_selected_index() {
         let mut view = View {
             selected: Some("products".into()),
             ..View::default()
         };
         view.set_detail(
-            Value::Null,
+            &Value::Null,
             Supplement::Shards(Ok(vec![
                 json!({"index": "products", "shard":"0", "node":"blue"}),
                 json!({"index": "archive", "shard":"0", "node":"green"}),
@@ -1004,7 +1012,7 @@ mod tests {
             ..View::default()
         };
         view.set_detail(
-            json!({
+            &json!({
                 "unrelated": {"mappings": {"wrong": true}},
                 "products": {
                     "mappings": {"properties":{"name":{"type":"keyword"}}},
