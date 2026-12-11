@@ -9,6 +9,7 @@ on:
           - all
           - macos
           - windows
+          - linux
         default: all
       draft:
         description: Create the release as a draft
@@ -48,7 +49,7 @@ jobs:
 
   macos:
     needs: version
-    if: inputs.platform != 'windows'
+    if: inputs.platform == 'all' || inputs.platform == 'macos'
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v7
@@ -66,7 +67,7 @@ jobs:
 
   windows:
     needs: version
-    if: inputs.platform != 'macos'
+    if: inputs.platform == 'all' || inputs.platform == 'windows'
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v7
@@ -85,8 +86,40 @@ jobs:
           path: Neruvik-*.zip
           if-no-files-found: error
 
+  linux:
+    needs: version
+    if: inputs.platform == 'all' || inputs.platform == 'linux'
+    # Built on the oldest supported Ubuntu so the AppImage runs on newer glibc.
+    strategy:
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-22.04
+          - arch: aarch64
+            runner: ubuntu-22.04-arm
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v7
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends pkg-config libgtk-3-dev
+      - run: rustup toolchain install stable --profile minimal --component clippy
+      - run: cargo clippy --locked --all-targets -- -D warnings
+      - run: cargo test --locked
+      - run: sh scripts/package-linux.sh
+      - uses: actions/upload-artifact@v7
+        with:
+          name: linux-${{ matrix.arch }}
+          path: neruvik-*.AppImage
+          if-no-files-found: error
+      # The same for both architectures, so only one job uploads them.
+      - uses: actions/upload-artifact@v4
+        if: matrix.arch == 'x86_64'
+        with:
+          name: linux-sources
+          path: target/appimage-sources/*
+          if-no-files-found: error
+
   publish:
-    needs: [version, macos, windows]
+    needs: [version, macos, windows, linux]
     if: ${{ !cancelled() && needs.version.result == 'success' && !contains(needs.*.result, 'failure') }}
     runs-on: ubuntu-latest
     permissions:
@@ -101,17 +134,22 @@ jobs:
           VERSION: ${{ needs.version.outputs.version }}
           DRAFT: ${{ inputs.draft }}
           PRERELEASE: ${{ inputs.prerelease }}
+          PLATFORM: ${{ inputs.platform }}
           NOTES: |
             **macOS** (Apple Silicon and Intel): unzip `Neruvik-*-macos-universal.zip` and move `Neruvik.app` to Applications. The app has only an ad-hoc signature, so on first launch right-click it and choose *Open*, or run `xattr -dr com.apple.quarantine "/Applications/Neruvik.app"`.
 
             **Windows** (x64): unzip `Neruvik-*-windows-x64.zip` and run `neruvik.exe`. The binary is not code-signed, so SmartScreen may ask you to confirm.
+
+            **Linux** (AppImage): download `neruvik-*-x86_64.AppImage` (or `-aarch64`), make it executable (`chmod +x`) and run it. To install it with a menu entry, run the [installer script](https://raw.githubusercontent.com/Neruvik/Neruvik-IDE/main/scripts/install-appimage.sh) with `sh` (needs `curl` and `jq`). The `libfuse-*-source` and `type2-runtime-*-source` files are the sources of the AppImage runtime; running Neruvik does not need them.
 
             Completion and navigation require language servers on `PATH` (see the README). The interface is in English, with Polish available under Preferences → Appearance → Language.
         run: |
           flags=""
           if [ "$DRAFT" = "true" ]; then flags="$flags --draft"; fi
           if [ "$PRERELEASE" = "true" ]; then flags="$flags --prerelease"; fi
-          gh release create "v$VERSION" dist/*.zip \
+          # The README links to the latest release, which should have every platform.
+          if [ "$PLATFORM" != "all" ]; then flags="$flags --latest=false"; fi
+          gh release create "v$VERSION" dist/* \
             --repo "$GITHUB_REPOSITORY" \
             --target "$GITHUB_SHA" \
             --title "Neruvik $VERSION" \

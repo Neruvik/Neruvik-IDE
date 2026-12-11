@@ -15,7 +15,7 @@ Install Git and stable Rust with rustfmt and Clippy. See the [build instructions
 ## Submitting a change
 
 1. Keep the change focused, explain the problem and behavior, and add or update documentation and tests where appropriate. Write each commit message as a single line of at most 160 characters, without a body.
-2. Run the checks below. Describe any checks you could not run and why in the pull request.
+2. Run the checks below, and if `Cargo.lock` changed, [regenerate the license report](#project-conventions). Describe any checks you could not run and why in the pull request.
 3. Open a pull request against `main`, link any relevant issues, and describe how to verify the change. Screenshots are useful for visual changes.
 4. Respond to review feedback. Maintainers may request changes before merging.
 
@@ -47,7 +47,7 @@ Keep credentials and runtime data out of commits. Project settings and environme
 
 By submitting a contribution, you confirm that you have the right to license it and agree to its distribution under the project's [MIT License](LICENSE). If rights to any part belong to an employer, client, or other party, obtain permission before submitting it. Keep third-party attribution and license notices intact, and identify the origin and license of any third-party material in the pull request.
 
-When changing `Cargo.lock`, review the dependency licenses and regenerate the report with `sh scripts/update-license-report.sh` using [cargo-about 0.7.1](https://github.com/EmbarkStudios/cargo-about/releases/tag/0.7.1). Check whether new or updated packages need upstream notices in `licenses/additional-notices.txt`, particularly if they bundle native code, fonts, or other assets. Before redistributing an older binary, use the license notices for the dependency versions in that release.
+When changing `Cargo.lock`, including through a dependency bump or a merge that combines dependency changes, review the dependency licenses and regenerate the report with `sh scripts/update-license-report.sh` using [cargo-about 0.7.1](https://github.com/EmbarkStudios/cargo-about/releases/tag/0.7.1). Check whether new or updated packages need upstream notices in `licenses/additional-notices.txt`, particularly if they bundle native code, fonts, or other assets. Commit `licenses/dependencies.html` and `licenses/cargo-lock.git-hash` together with the `Cargo.lock` change: CI does not check them, but `scripts/stage-licenses.sh` stops release packaging when `Cargo.lock` no longer matches the recorded hash. That is all it compares, so also regenerate the report after changing `scripts/licenses.toml` or `scripts/license-report.hbs`. If cargo-about rejects a package, read its license files and add a `clarify` entry to `scripts/licenses.toml`; add a license to `accepted` only after checking that Neruvik can be distributed under its terms. Before redistributing an older binary, use the license notices for the dependency versions in that release.
 
 ## Architecture map
 
