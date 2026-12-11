@@ -224,7 +224,7 @@ struct Document {
     disk_generation: u64,
     changes: u64,
     cursor: usize,
-    pending_jump: Option<std::ops::Range<usize>>,
+    pending_jump: Option<PendingJump>,
     formatted_cursor: Option<usize>,
     highlight: Option<ui::editor::Highlight>,
     crlf: bool,
@@ -237,9 +237,28 @@ struct Document {
     server_edit_requires_save: bool,
 }
 
+struct PendingJump {
+    range: std::ops::Range<usize>,
+    revision: u64,
+}
+
 impl Document {
     fn jump_to(&mut self, cursor: usize) {
-        self.pending_jump = Some(cursor..cursor);
+        self.queue_jump(cursor..cursor);
+    }
+
+    fn queue_jump(&mut self, range: std::ops::Range<usize>) {
+        self.pending_jump = Some(PendingJump {
+            range,
+            revision: self.changes,
+        });
+    }
+
+    fn pending_destination(&self) -> Option<&std::ops::Range<usize>> {
+        self.pending_jump
+            .as_ref()
+            .filter(|jump| jump.revision == self.changes)
+            .map(|jump| &jump.range)
     }
 
     /// A file from outside the project, opened by dropping it on the window: it stays
@@ -1751,7 +1770,7 @@ impl App {
             if let Some(index) = self.active {
                 let tab = &mut self.tabs[index];
                 let start = language::offset(&tab.text, position);
-                tab.pending_jump = Some(start..start + length);
+                tab.queue_jump(start..start + length);
             }
             self.focus_editor = true;
         }

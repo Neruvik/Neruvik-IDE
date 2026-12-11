@@ -1247,8 +1247,7 @@ mod tests {
         );
         assert_eq!(
             editor.tabs[active]
-                .pending_jump
-                .as_ref()
+                .pending_destination()
                 .map(|jump| jump.start),
             Some("<?php\n\n$index = '".chars().count())
         );

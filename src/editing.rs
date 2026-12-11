@@ -314,7 +314,10 @@ impl App {
             return None;
         }
         let tab = self.tabs.get(self.active?)?;
-        Some((tab.relative.clone(), tab.cursor))
+        let cursor = tab
+            .pending_destination()
+            .map_or(tab.cursor, |jump| jump.end);
+        Some((tab.relative.clone(), cursor))
     }
 
     /// Return to the place before the last jump, or redo it.

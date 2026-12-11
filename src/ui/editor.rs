@@ -252,6 +252,9 @@ impl App {
         });
         request = edit.request.or(request);
         settle_history(ctx, id, tab, &self.carets, edit.selection);
+        if edit.changed {
+            tab.changes += 1;
+        }
         if let Some(rect) = minimap {
             let rows = tab
                 .highlight
@@ -271,9 +274,6 @@ impl App {
                 self.focus_editor = true;
                 ctx.request_repaint();
             }
-        }
-        if edit.changed {
-            tab.changes += 1;
         }
         if edit.changed {
             self.editor_changed(ctx);
@@ -489,7 +489,9 @@ impl App {
     fn take_jump(&mut self, ctx: &Context, id: egui::Id, index: usize) -> bool {
         let tab = &mut self.tabs[index];
         let formatted_cursor = tab.formatted_cursor.take();
-        let (start, end) = if let Some(jump) = tab.pending_jump.take() {
+        let jump = tab.pending_destination().cloned();
+        tab.pending_jump = None;
+        let (start, end) = if let Some(jump) = jump {
             (jump.start, jump.end.max(jump.start))
         } else if let Some(cursor) = formatted_cursor {
             (cursor, cursor)
@@ -2687,7 +2689,7 @@ mod caret_tests {
     }
 
     fn jump(harness: &mut Harness, from: usize, to: usize) {
-        harness.app.tabs[0].pending_jump = Some(from..to);
+        harness.app.tabs[0].queue_jump(from..to);
         harness.frame(vec![], Modifiers::NONE);
         harness.frame(vec![], Modifiers::NONE);
     }
@@ -2750,12 +2752,61 @@ mod caret_tests {
         harness.app.dock_max = false;
         harness.frame(vec![], Modifiers::NONE);
         assert_eq!(harness.app.tabs[0].cursor, 0);
-        assert_eq!(harness.app.tabs[target].pending_jump, Some(5..5));
+        assert_eq!(
+            harness.app.tabs[target].pending_destination(),
+            Some(&(5..5))
+        );
 
         harness.app.select(target);
         harness.frame_focused(vec![], Modifiers::NONE, false);
         assert_eq!(harness.app.tabs[target].cursor, 5);
         assert!(harness.app.tabs[target].pending_jump.is_none());
+        Ok(())
+    }
+
+    #[test]
+    fn back_remembers_the_pending_destination_while_the_editor_is_hidden() -> io::Result<()> {
+        let mut harness = Harness::new("first\n", egui::os::OperatingSystem::Nix)?;
+        let target = Path::new("target.txt");
+        fs::write(harness.project.path().join(target), "second\n")?;
+        let position = crate::language::Position {
+            line: 0,
+            character: 1,
+        };
+        harness.app.dock = Some(crate::Dock::Problems);
+        harness.app.dock_max = true;
+        harness
+            .app
+            .open_at_selection(Path::new("main.rs"), position, 3);
+        harness.app.open_at(target, position);
+        harness.app.go_back(true);
+        harness.app.dock_max = false;
+        harness.frame(vec![], Modifiers::NONE);
+        assert_eq!(harness.app.active, Some(0));
+        assert_eq!(harness.app.tabs[0].cursor, 4);
+        Ok(())
+    }
+
+    #[test]
+    fn a_deferred_selection_expires_when_its_document_changes() -> io::Result<()> {
+        let mut harness = Harness::new("first\n", egui::os::OperatingSystem::Nix)?;
+        harness.app.dock = Some(crate::Dock::Problems);
+        harness.app.dock_max = true;
+        harness.app.open_at_selection(
+            Path::new("main.rs"),
+            crate::language::Position {
+                line: 0,
+                character: 1,
+            },
+            3,
+        );
+        let tab = &mut harness.app.tabs[0];
+        tab.set_disk_text("new first\n".into(), false, "new first\n".into());
+        assert!(tab.pending_destination().is_none());
+        harness.app.dock_max = false;
+        harness.frame(vec![], Modifiers::NONE);
+        assert_eq!(harness.app.tabs[0].cursor, 0);
+        assert!(harness.app.tabs[0].pending_jump.is_none());
         Ok(())
     }
 

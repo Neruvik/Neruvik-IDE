@@ -296,7 +296,7 @@ mod tests {
         assert!(app.references.is_none());
         assert_eq!(app.active, Some(0));
         assert_eq!(
-            app.tabs[0].pending_jump.as_ref().map(|jump| jump.start),
+            app.tabs[0].pending_destination().map(|jump| jump.start),
             Some("// unsaved\n  /*🦀*/ ".chars().count())
         );
 
