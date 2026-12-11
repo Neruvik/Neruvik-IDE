@@ -763,7 +763,7 @@ es_dashboard.raw_response:
   pl: "Odpowiedź JSON / cURL"
 es_dashboard.available_disk:
   en: "Free Disk Space"
-  pl: "Wolne miejsce na dysku"
+  pl: "Wolne miejsce"
 es.document.new:
   en: "New Document"
   pl: "Nowy dokument"
@@ -809,3 +809,33 @@ es.analysis.no_query_clause:
 es.queries.close_tab:
   en: "Close a query tab to open another one."
   pl: "Zamknij kartę zapytania, aby otworzyć następną."
+es_dashboard.cluster:
+  en: "Elasticsearch Cluster"
+  pl: "Klaster Elasticsearch"
+es_dashboard.healthy:
+  en: "Healthy"
+  pl: "Zdrowy"
+es_dashboard.degraded:
+  en: "Degraded"
+  pl: "Ograniczony"
+es_dashboard.critical:
+  en: "Critical"
+  pl: "Krytyczny"
+es_dashboard.distribution:
+  en: "Shard Distribution"
+  pl: "Rozkład shardów w klastrze"
+es_dashboard.node_details:
+  en: "Node Details"
+  pl: "Szczegóły węzłów"
+es_dashboard.total:
+  en: "Total"
+  pl: "Razem"
+es.queries.quick_templates:
+  en: "Quick Templates"
+  pl: "Szybkie szablony"
+es.queries.complete:
+  en: "Completed"
+  pl: "Wykonano"
+es.queries.partial:
+  en: "Partial Results"
+  pl: "Wyniki częściowe"

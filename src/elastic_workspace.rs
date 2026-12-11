@@ -3,6 +3,7 @@ mod connection;
 mod dashboard;
 mod document;
 mod indices;
+mod layout;
 mod queries;
 mod rest;
 
@@ -197,23 +198,23 @@ impl Panel {
     fn header(&self, ui: &mut Ui, environments: &[String]) -> Option<String> {
         let mut selected = self.environment.clone();
         ui.horizontal_wrapped(|ui| {
-            ui.label(RichText::new(self.dashboard.name()).strong());
-            if let Some(version) = &self.dashboard.version {
-                ui.label(RichText::new(format!("Elasticsearch {version}")).color(pal().muted));
-            }
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                ui.add_enabled_ui(self.job.is_none(), |ui| {
-                    egui::ComboBox::from_id_salt("elastic-environment")
-                        .width(125.0)
-                        .selected_text(&selected)
-                        .show_ui(ui, |ui| {
-                            for name in environments {
-                                ui.selectable_value(&mut selected, name.clone(), name);
-                            }
-                        });
-                });
-                ui.label(RichText::new(t!("es.environment")).color(pal().muted));
+            ui.label(RichText::new(t!("es.environment")).color(pal().muted));
+            ui.add_enabled_ui(self.job.is_none(), |ui| {
+                egui::ComboBox::from_id_salt("elastic-environment")
+                    .width(100.0)
+                    .selected_text(&selected)
+                    .show_ui(ui, |ui| {
+                        for name in environments {
+                            ui.selectable_value(&mut selected, name.clone(), name);
+                        }
+                    });
             });
+            if let Some(version) = &self.dashboard.version {
+                let (dot, _) = ui.allocate_exact_size(egui::vec2(8.0, 8.0), egui::Sense::hover());
+                ui.painter().circle_filled(dot.center(), 3.0, pal().green);
+                ui.label(RichText::new(format!("Elasticsearch {version}")).color(pal().muted));
+                ui.add(egui::Label::new(self.dashboard.name()).truncate());
+            }
         });
         (selected != self.environment).then_some(selected)
     }
@@ -359,10 +360,14 @@ impl App {
             return;
         };
         let environments = workspace.settings.environment_names();
-        ui.spacing_mut().item_spacing.y = 9.0;
+        layout::compact(ui);
         let environment = Frame::new()
-            .inner_margin(egui::Margin::symmetric(20, 7))
-            .show(ui, |ui| self.elastic_workspace.header(ui, &environments))
+            .fill(pal().panel)
+            .inner_margin(egui::Margin::symmetric(12, 4))
+            .show(ui, |ui| {
+                ui.set_min_width(ui.available_width());
+                self.elastic_workspace.header(ui, &environments)
+            })
             .inner;
         if let Some(environment) = environment {
             self.select_elastic_environment(environment, ctx);
@@ -381,7 +386,7 @@ impl App {
             ))
             .show(ui, |ui| {
                 Frame::new()
-                    .inner_margin(egui::Margin::symmetric(20, 8))
+                    .inner_margin(egui::Margin::symmetric(12, 8))
                     .show(ui, |ui| {
                         let panel = &mut self.elastic_workspace;
                         let title = match panel.page {
@@ -394,7 +399,9 @@ impl App {
                             Page::Diagnostics => t!("es.page.diagnostics"),
                             Page::Settings => t!("es.page.settings"),
                         };
-                        ui.label(RichText::new(title).strong().size(25.0));
+                        if !matches!(panel.page, Page::Overview | Page::Queries) {
+                            ui.label(RichText::new(title).strong().size(19.0));
+                        }
                         if panel.page != Page::Rest && !panel.status.is_empty() {
                             ui.label(RichText::new(&panel.status).color(pal().muted));
                             if panel.status.starts_with("HTTP 4")
@@ -424,7 +431,7 @@ impl App {
     fn elastic_navigation(&self, ui: &mut Ui) -> Option<Page> {
         let panel = &self.elastic_workspace;
         let nav = Frame::new()
-            .inner_margin(egui::Margin::symmetric(12, 4))
+            .inner_margin(egui::Margin::symmetric(8, 2))
             .show(ui, |ui| {
                 ui.set_min_width(ui.available_width());
                 ui.horizontal_wrapped(|ui| {
@@ -442,7 +449,7 @@ impl App {
                             || (page == Page::Overview && panel.page == Page::Diagnostics);
                         if ui
                             .add_enabled_ui(panel.job.is_none(), |ui| {
-                                chrome::tab(ui, None, None, &label, active, None)
+                                layout::tab(ui, &label, active)
                             })
                             .inner
                             .clicked()
@@ -477,6 +484,7 @@ impl App {
                 self.start_elastic_dashboard(ctx);
             }
             Page::Indices => self.load_elastic_indices(ctx),
+            Page::Queries => self.elastic_workspace.queries.reload_saved(),
             _ => {}
         }
     }
@@ -513,6 +521,8 @@ impl App {
         }
         if action.diagnostics {
             self.select_elastic_page(Page::Diagnostics, ctx);
+        } else if action.indices {
+            self.select_elastic_page(Page::Indices, ctx);
         } else if let Some(index) = action.index.filter(|name| concrete_index(name)) {
             self.elastic_workspace.page = Page::Indices;
             self.elastic_workspace.pending = None;
@@ -653,6 +663,9 @@ impl App {
 
 fn field<'a>(text: &'a mut String, hint: &str, width: f32) -> egui::TextEdit<'a> {
     crate::theme::input(text)
+        .font(egui::FontId::proportional(12.0))
+        .margin(egui::Margin::symmetric(7, 4))
+        .min_size(egui::vec2(0.0, 25.0))
         .hint_text(hint)
         .desired_width(width)
 }
@@ -751,7 +764,7 @@ fn card<R>(ui: &mut Ui, content: impl FnOnce(&mut Ui) -> R) -> R {
         .fill(pal().panel)
         .stroke(Stroke::new(1.0_f32, pal().line))
         .corner_radius(6)
-        .inner_margin(12)
+        .inner_margin(8)
         .show(ui, |ui| {
             ui.set_min_width(ui.available_width());
             content(ui)
@@ -802,27 +815,6 @@ fn text_cell(ui: &mut Ui, row: &Value, key: &str) {
             .filter(|value| !value.is_empty())
             .unwrap_or("—"),
     );
-}
-
-fn usage_bar(ui: &mut Ui, percent: Option<u8>) {
-    let Some(percent) = percent else {
-        ui.label("—");
-        return;
-    };
-    let color = match percent {
-        90.. => pal().error,
-        75.. => pal().amber,
-        _ => pal().green,
-    };
-    ui.horizontal(|ui| {
-        ui.add_sized([33.0, 20.0], egui::Label::new(format!("{percent}%")));
-        ui.add(
-            egui::ProgressBar::new(f32::from(percent) / 100.0)
-                .desired_width(66.0)
-                .desired_height(7.0)
-                .fill(color),
-        );
-    });
 }
 
 const SHARD_STATES: [&str; 4] = ["STARTED", "INITIALIZING", "RELOCATING", "UNASSIGNED"];
