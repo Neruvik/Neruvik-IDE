@@ -2800,7 +2800,11 @@ mod caret_tests {
     #[test]
     fn enter_after_a_folded_closer_uses_its_real_line_indentation() -> io::Result<()> {
         let text = "  fn a() {\n    x();\n}\nnext\n";
-        let mut harness = folded(text)?;
+        let mut harness = Harness::new(text, egui::os::OperatingSystem::Nix)?;
+        let view = &mut harness.app.tabs[0].view;
+        view.report(text, crate::folding::from_ranges(text, &[(0, 2)]));
+        assert!(view.toggle(text, 0));
+        harness.frame(vec![], Modifiers::NONE);
         assert_eq!(display(&harness).as_deref(), Some("  fn a() {}\nnext\n"));
         let after_closer = offset_of(text, "}\n") + 1;
         jump(&mut harness, after_closer, after_closer);
