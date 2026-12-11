@@ -1,4 +1,5 @@
 mod dashboard;
+mod document;
 mod rest;
 
 use super::{
@@ -49,11 +50,14 @@ pub struct Panel {
     field_value: String,
     search_page: usize,
     requested_search_page: usize,
+    search_source: SearchSource,
     columns: Vec<String>,
+    document_preview: Option<document::Preview>,
     document: String,
     document_id: String,
     selected_index: String,
     seq: Option<(i64, i64)>,
+    selected_source_complete: bool,
     pending: Option<String>,
     pending_target: String,
     job: Option<Receiver<RequestResult>>,
@@ -86,11 +90,14 @@ impl Default for Panel {
             field_value: String::new(),
             search_page: 0,
             requested_search_page: 0,
+            search_source: SearchSource::Full,
             columns: Vec::new(),
+            document_preview: None,
             document: "{}".into(),
             document_id: String::new(),
             selected_index: String::new(),
             seq: None,
+            selected_source_complete: false,
             pending: None,
             pending_target: String::new(),
             job: None,
@@ -274,8 +281,13 @@ impl App {
                 if (200..300).contains(&code) {
                     match serde_json::from_str::<Value>(&body) {
                         Ok(value) => {
-                            if w.mode == "documents" {
+                            if matches!(w.mode.as_str(), "documents" | "documents-filtered") {
                                 w.search_page = w.requested_search_page;
+                                w.search_source = if w.mode == "documents" {
+                                    SearchSource::Full
+                                } else {
+                                    SearchSource::Filtered
+                                };
                                 if w.columns.is_empty() {
                                     if let Some(fields) =
                                         value["hits"]["hits"][0]["_source"].as_object()
@@ -330,7 +342,11 @@ impl App {
         }
 
         egui::ScrollArea::vertical()
-            .id_salt(("elastic-content", self.elastic_workspace.page))
+            .id_salt((
+                "elastic-content",
+                self.elastic_workspace.page,
+                self.elastic_workspace.document_preview.is_some(),
+            ))
             .show(ui, |ui| {
                 Frame::new()
                     .inner_margin(egui::Margin::symmetric(20, 8))
@@ -400,6 +416,7 @@ impl App {
         let panel = &mut self.elastic_workspace;
         panel.page = page;
         panel.pending = None;
+        panel.document_preview = None;
         panel.data = Value::Null;
         panel.status.clear();
         if page == Page::Documents {
@@ -613,6 +630,10 @@ impl App {
     }
 
     fn elastic_documents_ui(&mut self, ui: &mut Ui, ctx: &Context) {
+        if self.elastic_workspace.document_preview.is_some() {
+            self.elastic_document_preview_ui(ui);
+            return;
+        }
         let panel = &mut self.elastic_workspace;
         let hits_data = std::mem::take(&mut panel.data);
         let hits = hits_data["hits"]["hits"]
@@ -734,6 +755,12 @@ fn field<'a>(text: &'a mut String, hint: &str, width: f32) -> egui::TextEdit<'a>
 
 fn primary(ui: &mut Ui, label: &str) -> egui::Response {
     ui.add(crate::theme::primary(egui::Button::new(label)))
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum SearchSource {
+    Full,
+    Filtered,
 }
 
 enum SearchAction {
@@ -1392,12 +1419,21 @@ impl Panel {
         body.insert("query".into(), query);
         body.insert("from".into(), json!(page * 50));
         body.insert("size".into(), json!(50));
+        body.insert("version".into(), json!(true));
         body.insert("seq_no_primary_term".into(), json!(true));
+        let mode = if body
+            .get("_source")
+            .is_none_or(|value| value.as_bool() == Some(true))
+        {
+            "documents"
+        } else {
+            "documents-filtered"
+        };
         Ok((
             reqwest::Method::POST,
             format!("/{target}/_search"),
             Value::Object(body).to_string(),
-            "documents",
+            mode,
         ))
     }
 
@@ -1461,14 +1497,21 @@ impl Panel {
     }
 
     fn select_document(&mut self, hit: &Value) {
+        let Some(preview) = document::Preview::from_hit(hit) else {
+            return;
+        };
         self.pending = None;
-        self.document_id = hit["_id"].as_str().unwrap_or_default().into();
-        self.selected_index = hit["_index"].as_str().unwrap_or_default().into();
-        self.document = serde_json::to_string_pretty(&hit["_source"]).unwrap_or_default();
-        self.seq = hit["_seq_no"]
-            .as_i64()
-            .zip(hit["_primary_term"].as_i64())
-            .filter(|(sequence, term)| *sequence >= 0 && *term > 0);
+        self.document_id = preview.id.clone();
+        self.selected_index = preview.index.clone();
+        self.document = preview.source().unwrap_or("null").into();
+        self.seq = preview.edit_version();
+        self.selected_source_complete =
+            self.search_source == SearchSource::Full && hit["_source"].is_object();
+        self.document_preview = Some(preview);
+    }
+
+    fn can_save_selected(&self) -> bool {
+        self.seq.is_some() && self.selected_source_complete
     }
 
     /// The document's JSON and id, with Add, Save (only at the version that was read)
@@ -1513,13 +1556,15 @@ impl Panel {
                     "action",
                 ));
             }
-            if ui
-                .add_enabled_ui(self.seq.is_some(), |ui| {
+            let mut save = ui
+                .add_enabled_ui(self.can_save_selected(), |ui| {
                     primary(ui, &t!("es.document.save_selected"))
                 })
-                .inner
-                .clicked()
-            {
+                .inner;
+            if self.seq.is_some() && !self.selected_source_complete {
+                save = save.on_disabled_hover_text(t!("es.document.incomplete_source"));
+            }
+            if save.clicked() {
                 match self.versioned_path() {
                     Some(path) => {
                         action =
@@ -1664,11 +1709,124 @@ mod tests {
         assert_eq!(method, reqwest::Method::POST);
         assert_eq!(path, "/logs-*,catalog/_search");
         assert!(body.contains(r#""from":50"#));
+        assert!(body.contains(r#""version":true"#));
+        assert!(body.contains(r#""seq_no_primary_term":true"#));
         assert!(!safe_index("logs-*"));
         for invalid in ["", "a,,b", "../a", "a?x", "a%2fb", "a,-b", "a#b"] {
             assert!(!valid_search_target(invalid), "{invalid}");
         }
         Ok(())
+    }
+
+    #[test]
+    fn saving_requires_a_complete_source_but_deletion_only_requires_a_version() {
+        let mut panel = Panel {
+            index: "catalog".into(),
+            search_json: true,
+            filter: r#"{"query":{"match_all":{}},"_source":["title"]}"#.into(),
+            ..Panel::default()
+        };
+        assert_eq!(
+            panel.search_call(0).expect("valid search").3,
+            "documents-filtered"
+        );
+        let mut hit = json!({
+            "_index": "catalog",
+            "_id": "article",
+            "_seq_no": 1,
+            "_primary_term": 1,
+        });
+        panel.select_document(&hit);
+        assert!(!panel.can_save_selected());
+        assert!(panel.versioned_path().is_some());
+
+        hit["_source"] = json!({"title": "Article"});
+        panel.search_source = SearchSource::Filtered;
+        panel.select_document(&hit);
+        assert!(!panel.can_save_selected());
+        assert!(panel.versioned_path().is_some());
+
+        panel.search_source = SearchSource::Full;
+        panel.select_document(&hit);
+        assert!(panel.can_save_selected());
+    }
+
+    #[test]
+    fn document_preview_shows_one_hit_and_leaves_search_results_available() {
+        let ctx = Context::default();
+        let mut app = App::new(&ctx, None);
+        let hit = json!({
+            "_index": "prod_search",
+            "_id": "article-42",
+            "_source": {"title": "Article title"},
+            "_version": 4,
+            "_seq_no": 1827,
+            "_primary_term": 1,
+        });
+        let panel = &mut app.elastic_workspace;
+        panel.data = json!({"hits": {"hits": [hit, {"_id": "other-hit"}]}});
+        panel.search_page = 2;
+        panel.select_document(&hit);
+
+        assert_eq!(
+            panel.versioned_path().as_deref(),
+            Some("/prod_search/_doc/article-42?if_seq_no=1827&if_primary_term=1")
+        );
+        let mut frame = |events| {
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(1280.0, 800.0),
+                )),
+                events,
+                ..egui::RawInput::default()
+            };
+            ctx.run(input, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| app.elastic_documents_ui(ui, ctx));
+            })
+        };
+        let output = frame(Vec::new());
+        let text: Vec<_> = output
+            .shapes
+            .iter()
+            .filter_map(|shape| match &shape.shape {
+                egui::Shape::Text(text) => Some(text),
+                _ => None,
+            })
+            .collect();
+        let labels: Vec<_> = text.iter().map(|shape| shape.galley.text()).collect();
+        let source = "{\n  \"title\": \"Article title\"\n}";
+        for expected in ["Article title", source, "_version", "1827"] {
+            assert!(labels.contains(&expected), "{labels:?}");
+        }
+        assert!(!labels.contains(&"other-hit"));
+
+        let click = |label: &str| {
+            let shape = text
+                .iter()
+                .find(|shape| shape.galley.text() == label)
+                .expect("button label is visible");
+            let pos = shape.pos + shape.galley.size() / 2.0;
+            let button = |pressed| egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: egui::Modifiers::NONE,
+            };
+            vec![egui::Event::PointerMoved(pos), button(true), button(false)]
+        };
+        let copied = frame(click(&t!("es.preview.copy_json")));
+        assert!(copied
+            .platform_output
+            .commands
+            .contains(&egui::OutputCommand::CopyText(source.into())));
+        frame(click(&t!("es.preview.back")));
+        assert!(app.elastic_workspace.document_preview.is_none());
+        assert_eq!(app.elastic_workspace.search_page, 2);
+        assert_eq!(
+            app.elastic_workspace.data["hits"]["hits"][1]["_id"],
+            "other-hit"
+        );
     }
 
     #[test]
