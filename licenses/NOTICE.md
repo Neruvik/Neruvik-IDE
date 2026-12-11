@@ -10,4 +10,4 @@ Neruvik's own code is available under the MIT License. See [LICENSE](../LICENSE)
 - **AppImage runtime** (Linux AppImage only): [type2-runtime](https://github.com/AppImage/type2-runtime/tree/20251108) statically links libfuse (LGPL-2.1, modified), squashfuse, zstd, zlib, musl and mimalloc. Their license texts and source locations are in `appimage-runtime-notices.txt`, in `licenses/` of the source repository and in the AppImage. Releases with an AppImage also attach the libfuse and runtime sources.
 - **BeautifulRust** guidance is supplied with its [separate MIT notice](../.claude/skills/LICENSE-BeautifulRust) in the source repository.
 
-Optional external tools, such as Intelephense, Claude Code, Codex, and database clients, are installed separately and use their own terms.
+Optional external tools, such as Phpactor (MIT), Claude Code, Codex, and database clients, are installed separately and use their own terms.

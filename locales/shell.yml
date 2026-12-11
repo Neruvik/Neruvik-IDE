@@ -368,3 +368,6 @@ workspace.make_default:
 lsp.start_failed:
   en: "%{key}: %{error}. Install the server or set the command in .neruvik/config.json."
   pl: "%{key}: %{error}. Zainstaluj serwer lub ustaw polecenie w .neruvik/config.json."
+lsp.phpactor_start_failed:
+  en: "Phpactor could not start (%{error}). Install Phpactor and PHP CLI using the PHP setup steps in the README."
+  pl: "Nie udało się uruchomić Phpactor (%{error}). Zainstaluj Phpactor i PHP CLI zgodnie z instrukcją w README."

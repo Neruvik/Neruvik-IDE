@@ -102,12 +102,12 @@ On Windows, `cargo build --release --locked` produces `target\release\neruvik.ex
 
 ## Language tools and integrations
 
-Syntax highlighting works locally. Completion and navigation require the relevant language server on `PATH`. For macOS, `sh scripts/install-language-tools.sh` installs supported servers; it requires Node.js, npm, Go, and rustup. Alternatively install the tools yourself:
+Syntax highlighting works locally. Completion and navigation require the relevant language server on `PATH`. On macOS and Linux, `sh scripts/install-language-tools.sh` installs the language tools. It requires Node.js, npm, Go, and rustup. The PHP installation also uses curl. For PHP, also install the prerequisites below before running the script. Alternatively install the tools yourself:
 
 | Language | Server installation |
 | --- | --- |
 | Rust | `rustup component add rust-analyzer rust-src` |
-| PHP | `npm install -g intelephense` |
+| PHP | [Phpactor setup](#php-setup) |
 | Go | `go install golang.org/x/tools/gopls@latest` |
 | JavaScript, JSX, TypeScript, TSX | `npm install -g typescript@5.9 typescript-language-server` |
 | HTML, CSS, SCSS, JSON | `npm install -g vscode-langservers-extracted` |
@@ -117,6 +117,15 @@ Syntax highlighting works locally. Completion and navigation require the relevan
 Server capabilities differ. Vue projects may need additional TypeScript configuration. The editor supports UTF-8 text files up to 512 KiB. PR/MR integration requires an authenticated `gh` or `glab` CLI. Databases are reached through built-in Rust drivers for PostgreSQL, MySQL/MariaDB, and SQLite; no database client is needed.
 
 For a fuller overview of shortcuts, project configuration, agent modes, and integrations, see the [user guide](docs/user-guide.md).
+
+### PHP setup
+
+Neruvik starts `phpactor language-server` for PHP. PHP editing and syntax highlighting are available without the server. Phpactor permits commercial use under the [MIT license](https://github.com/phpactor/phpactor/blob/2026.11.22.0/LICENSE).
+
+- **macOS and Linux:** Install PHP CLI 8.2 or newer with `mbstring`, `posix`, `tokenizer`, and `phar`. For example, use `brew install php` on macOS, or `sudo apt install php-cli php-mbstring` on Debian 12+ or Ubuntu 24.04+. Run `sh scripts/install-language-tools.sh` to install Phpactor. For a PHP-only install, put the executable on `PATH` or in `~/.local/bin` using [Phpactor's PHAR instructions](https://phpactor.readthedocs.io/en/master/usage/standalone.html).
+- **Windows:** Run the Linux build of Neruvik with WSLg and install PHP and Phpactor inside the same WSL distribution. The native Windows build provides PHP editing and syntax highlighting only. See the [Phpactor platform requirements](https://github.com/phpactor/phpactor/blob/2026.11.22.0/README.md#requirements).
+
+For Composer projects, install the project's dependencies with `composer install` and open the directory containing `composer.json`. Check the server with `phpactor --version` if you installed it on `PATH`, or with `~/.local/share/neruvik/tools/bin/phpactor --version` if you ran the installer. Phpactor can miss usages in PHP files at the project root or in projects opened from dot-prefixed directories. For PHP built-ins, the PHAR can return definitions inside the archive. Neruvik opens definitions backed by files on disk.
 
 ## Project data and security
 
