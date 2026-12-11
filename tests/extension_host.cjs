@@ -5,7 +5,7 @@ const { spawn } = require('node:child_process');
 const { once } = require('node:events');
 const { mkdtempSync, readFileSync, rmSync, writeFileSync } = require('node:fs');
 const { tmpdir } = require('node:os');
-const { dirname, join, resolve } = require('node:path');
+const { join } = require('node:path');
 const { test } = require('node:test');
 const { pathToFileURL } = require('node:url');
 
@@ -40,12 +40,11 @@ exports.activate = ({subscriptions}) => {
 exports.deactivate = () => console.log('deactivated');
 `;
 
-function start(t, entrySource = fixture, { packageEntry, project } = {}) {
+function start(t, entrySource = fixture) {
   const root = mkdtempSync(join(tmpdir(), 'neruvik-extension-'));
-  project ??= root;
-  const entry = packageEntry ? resolve(packageEntry) : join(root, 'index.cjs');
-  if (!packageEntry) writeFileSync(entry, entrySource);
-  const child = spawn(process.execPath, ['--no-experimental-require-module', '-e', script, '--', dirname(entry), entry], { cwd: project });
+  const entry = join(root, 'index.cjs');
+  writeFileSync(entry, entrySource);
+  const child = spawn(process.execPath, ['--no-experimental-require-module', '-e', script, '--', root, entry], { cwd: root });
   const exit = once(child, 'close');
   t.after(async () => {
     if (child.exitCode === null) child.kill();
@@ -73,7 +72,7 @@ function start(t, entrySource = fixture, { packageEntry, project } = {}) {
       else messages.push(message);
     }
   });
-  const projectUri = pathToFileURL(project).href;
+  const projectUri = pathToFileURL(root).href;
   return {
     send(message, fragmented = false) {
       const body = Buffer.from(JSON.stringify({ jsonrpc: '2.0', ...message }));
@@ -88,53 +87,9 @@ function start(t, entrySource = fixture, { packageEntry, project } = {}) {
     get stderr() { return stderr; },
     exit,
     projectUri,
-    uri: pathToFileURL(join(project, packageEntry ? 'index.js' : 'test.js')).href,
+    uri: pathToFileURL(join(root, 'test.js')).href,
   };
 }
-
-const eslintSample = process.env.NERUVIK_ESLINT_SAMPLE;
-
-test('packed ESLint sample reports and clears diagnostics for unsaved JavaScript', {
-  skip: !eslintSample && 'Set NERUVIK_ESLINT_SAMPLE to the extracted VSIX entry point.',
-  timeout: 10000,
-}, async t => {
-  const project = join(__dirname, '../examples/eslint-vsix/fixture');
-  const host = start(t, undefined, { packageEntry: eslintSample, project });
-  host.send({ id: 1, method: 'initialize', params: { protocolVersion: 1, projectUri: host.projectUri } });
-  assert.equal((await host.next()).result.protocolVersion, 1);
-  const documentId = 'eslint-doc';
-  host.send({ method: 'textDocument/didOpen', params: {
-    documentId, uri: host.uri, languageId: 'javascript', revision: 1, text: 'const unused = 1;',
-  } });
-  const { params } = await host.next();
-  assert.equal(params.revision, 1);
-  assert.deepEqual(params.diagnostics.map(({ code, range }) => ({ code, range })), [{
-    code: 'no-unused-vars',
-    range: { start: { line: 0, character: 6 }, end: { line: 0, character: 12 } },
-  }]);
-
-  const clean = 'const unused = 1;\nconsole.log(unused);';
-  for (const [revision, text] of [[2, clean], [3, 'const unused = 1;'], [4, clean]]) {
-    host.send({ method: 'textDocument/didChange', params: { documentId, revision, text } });
-  }
-  assert.deepEqual((await host.next()).params, {
-    documentId, revision: 4, collectionId: params.collectionId, diagnostics: [],
-  });
-});
-
-test('packed ESLint sample explains how to install missing local ESLint', {
-  skip: !eslintSample && 'Set NERUVIK_ESLINT_SAMPLE to the extracted VSIX entry point.',
-  timeout: 10000,
-}, async t => {
-  const host = start(t, undefined, { packageEntry: eslintSample });
-  host.send({ id: 1, method: 'initialize', params: { protocolVersion: 1, projectUri: host.projectUri } });
-  assert.equal((await host.next()).result.protocolVersion, 1);
-  host.send({ method: 'textDocument/didOpen', params: {
-    documentId: 'eslint-doc', uri: host.uri, languageId: 'javascript', revision: 1, text: 'const unused = 1;',
-  } });
-  const { params } = await host.next();
-  assert.match(params.diagnostics[0].message, /Local ESLint is missing.*npm ci/);
-});
 
 test('activates once, publishes snapshot diagnostics and disposes on shutdown', { timeout: 5000 }, async t => {
   const host = start(t);

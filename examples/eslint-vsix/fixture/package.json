@@ -1,8 +1,0 @@
-{
-  "name": "neruvik-eslint-fixture",
-  "version": "1.0.0",
-  "private": true,
-  "devDependencies": {
-    "eslint": "10.16.0"
-  }
-}
