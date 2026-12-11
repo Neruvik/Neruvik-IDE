@@ -124,21 +124,23 @@ sh scripts/install-language-tools.sh --check     # report what is installed, ins
 | Group | Servers | Needs |
 | --- | --- | --- |
 | `rust` | rust-analyzer | rustup |
-| `go` | gopls v0.23.0 | Go 1.26 or newer, or Go 1.21 or newer with `GOTOOLCHAIN=auto` |
-| `ts` | typescript-language-server 5.3.0, TypeScript 5.9 | Node.js 20 or newer, npm |
+| `go` | gopls | Go `GO_MIN` or newer, or `GO_AUTO_MIN` or newer with `GOTOOLCHAIN=auto` |
+| `ts` | typescript-language-server, TypeScript | Node.js `NODE_MIN` or newer, npm |
 | `web` | vscode-langservers-extracted | Node.js, npm |
 | `vue` | @vue/language-server | Node.js, npm |
 | `svelte` | svelte-language-server | Node.js, npm |
-| `php` | Phpactor | PHP CLI 8.2 or newer with the extensions [below](#php-setup), curl |
+| `php` | Phpactor | PHP CLI `PHP_MIN` or newer with the extensions [below](#php-setup), curl |
 
-The script exits with a non-zero status when a group fails to install, and `--check` does when a server is missing. A group skipped because of an unmet prerequisite is reported as skipped and does not change the exit status of a default run, but it does when you name the group or use `--check`. The installed versions and minimums are the constants at the top of the script. `--check` looks in `~/.local/share/neruvik/tools`, in `~/.local/bin`, and on `PATH`; Neruvik also searches a few more places, such as `~/.cargo/bin` and `~/.npm-global/bin`. Some distributions build Go with `GOTOOLCHAIN=local` (Fedora does); run `go env GOTOOLCHAIN` to see yours. Alternatively install the tools yourself:
+The installed versions (`GOPLS_VERSION`, `TSLS_VERSION`, `TYPESCRIPT_VERSION`, `PHPACTOR_VERSION`) and the minimums in the last column (`GO_MIN`, `GO_AUTO_MIN`, `NODE_MIN`, `PHP_MIN`) are defined in [`scripts/language-tools.versions`](scripts/language-tools.versions), which also explains why each version is pinned.
+
+The script exits with a non-zero status when a group fails to install, and `--check` does when a server is missing. A group skipped because of an unmet prerequisite is reported as skipped and does not change the exit status of a default run, but it does when you name the group or use `--check`. The script needs `scripts/language-tools.versions` next to it, so run it from a Neruvik checkout. `--check` looks in `~/.local/share/neruvik/tools`, in `~/.local/bin`, and on `PATH`; Neruvik also searches a few more places, such as `~/.cargo/bin` and `~/.npm-global/bin`. Some distributions build Go with `GOTOOLCHAIN=local` (Fedora does); run `go env GOTOOLCHAIN` to see yours. Alternatively install the tools yourself. In a Neruvik checkout, `. scripts/language-tools.versions` defines the version variables used below in your shell, so the commands match what the script installs:
 
 | Language | Server installation |
 | --- | --- |
 | Rust | `rustup component add rust-analyzer rust-src` |
-| PHP | [Phpactor setup](#php-setup) |
-| Go | `go install golang.org/x/tools/gopls@v0.23.0` (newer versions need a newer Go) |
-| JavaScript, JSX, TypeScript, TSX | `npm install -g typescript@5.9 typescript-language-server@5.3.0` (6.x needs Node.js 22.22.2 or newer) |
+| PHP | [Phpactor setup](#php-setup), version `$PHPACTOR_VERSION` |
+| Go | `go install golang.org/x/tools/gopls@$GOPLS_VERSION` |
+| JavaScript, JSX, TypeScript, TSX | `npm install -g typescript@$TYPESCRIPT_VERSION typescript-language-server@$TSLS_VERSION` |
 | HTML, CSS, SCSS, JSON | `npm install -g vscode-langservers-extracted` |
 | Vue | `npm install -g @vue/language-server` |
 | Svelte | `npm install -g svelte-language-server` |
@@ -149,9 +151,9 @@ For a fuller overview of shortcuts, project configuration, agent modes, and inte
 
 ### PHP setup
 
-Neruvik starts `phpactor language-server` for PHP. PHP editing and syntax highlighting are available without the server. Phpactor permits commercial use under the [MIT license](https://github.com/phpactor/phpactor/blob/2026.11.22.0/LICENSE).
+Neruvik starts `phpactor language-server` for PHP. PHP editing and syntax highlighting are available without the server. The installer installs the Phpactor release named by `PHPACTOR_VERSION` in [`scripts/language-tools.versions`](scripts/language-tools.versions) and checks the download against `PHPACTOR_SHA256`. Phpactor permits commercial use under the [MIT license](https://github.com/phpactor/phpactor/blob/2026.11.22.0/LICENSE).
 
-- **macOS and Linux:** Install PHP CLI 8.2 or newer with `mbstring`, `posix`, `tokenizer`, and `phar`. For example, use `brew install php` on macOS, or `sudo apt install php-cli php-mbstring` on Debian 12+ or Ubuntu 24.04+. Run `sh scripts/install-language-tools.sh php` to install Phpactor. For a PHP-only install, put the executable on `PATH` or in `~/.local/bin` using [Phpactor's PHAR instructions](https://phpactor.readthedocs.io/en/master/usage/standalone.html).
+- **macOS and Linux:** Install PHP CLI `PHP_MIN` or newer (see the versions file) with `mbstring`, `posix`, `tokenizer`, and `phar`. For example, use `brew install php` on macOS, or `sudo apt install php-cli php-mbstring` on Debian 12+ or Ubuntu 24.04+. Run `sh scripts/install-language-tools.sh php` to install Phpactor. For a PHP-only install, put the executable on `PATH` or in `~/.local/bin` using [Phpactor's PHAR instructions](https://phpactor.readthedocs.io/en/master/usage/standalone.html).
 - **Windows:** Run the Linux build of Neruvik with WSLg and install PHP and Phpactor inside the same WSL distribution. The native Windows build provides PHP editing and syntax highlighting only. See the [Phpactor platform requirements](https://github.com/phpactor/phpactor/blob/2026.11.22.0/README.md#requirements).
 
 For Composer projects, install the project's dependencies with `composer install` and open the directory containing `composer.json`. Check the server with `phpactor --version` if you installed it on `PATH`, or with `~/.local/share/neruvik/tools/bin/phpactor --version` if you ran the installer. Phpactor can miss usages in PHP files at the project root or in projects opened from dot-prefixed directories. For PHP built-ins, the PHAR can return definitions inside the archive. Neruvik opens definitions backed by files on disk.

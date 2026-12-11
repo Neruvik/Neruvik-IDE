@@ -13,17 +13,19 @@
 # is also non-zero when a server is missing.
 set -eu
 
-# Versions and minimums. scripts/check-language-tools-pins.sh and CI read these lines:
-# keep one NAME=value per line, without quotes, spaces or expansions.
-GO_MIN=1.26.0
-GO_AUTO_MIN=1.21
-NODE_MIN=20
-PHP_MIN=8.2
-GOPLS_VERSION=v0.23.0
-TSLS_VERSION=5.3.0
-TYPESCRIPT_VERSION=5.9
-PHPACTOR_VERSION=2026.11.22.0
-PHPACTOR_SHA256=1ae84e18348754a94ad28b14d3ec341aded0d2c082be61e155bc33fc42690659
+# Versions and minimums come from language-tools.versions, next to this script.
+case $0 in
+*/*) here=${0%/*} ;;
+*) here=. ;;
+esac
+versions="$here/language-tools.versions"
+if [ ! -r "$versions" ]; then
+    printf 'Missing %s. The installer needs it next to the script, so run it from a Neruvik checkout.\n' \
+        "$versions" >&2
+    exit 2
+fi
+# shellcheck disable=SC1090 # the file holds plain NAME=value lines
+. "$versions"
 
 all_groups="rust go ts web vue svelte php"
 tools="$HOME/.local/share/neruvik/tools"

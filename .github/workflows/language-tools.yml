@@ -3,6 +3,7 @@ on:
   pull_request:
     paths:
       - 'scripts/install-language-tools.sh'
+      - 'scripts/language-tools.versions'
       - 'scripts/test-language-tools.sh'
       - 'scripts/check-language-tools-pins.sh'
       - '.github/workflows/language-tools.yml'
@@ -10,6 +11,7 @@ on:
     branches: [main]
     paths:
       - 'scripts/install-language-tools.sh'
+      - 'scripts/language-tools.versions'
       - 'scripts/test-language-tools.sh'
       - 'scripts/check-language-tools-pins.sh'
       - '.github/workflows/language-tools.yml'
@@ -25,13 +27,23 @@ permissions:
 
 jobs:
   installer:
-    runs-on: ubuntu-latest
+    # macOS is the primary platform and has BSD sed, grep and mktemp, one-true-awk and bash 3.2
+    # as /bin/sh, so the tests run there too. The workflow only runs when the installer changes,
+    # so the macOS queue does not slow down other pull requests.
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
-      # /bin/sh is dash on the runner, so this is also the check that nothing needs bash.
-      - run: shellcheck -s sh scripts/install-language-tools.sh scripts/test-language-tools.sh scripts/check-language-tools-pins.sh
+      # shellcheck checks the source, so one system is enough.
+      - if: runner.os == 'Linux'
+        run: shellcheck -s sh scripts/install-language-tools.sh scripts/test-language-tools.sh scripts/check-language-tools-pins.sh
+      # /bin/sh is dash on the Ubuntu runner and bash 3.2 on the macOS runner.
       - run: sh scripts/test-language-tools.sh
       - run: SHELL_UNDER_TEST=bash sh scripts/test-language-tools.sh
-      # Asks the Go module proxy and npm what the pinned versions require, so it needs the
-      # network. Node.js and npm come with the runner image.
-      - run: sh scripts/check-language-tools-pins.sh
+      # Asks the Go module proxy and npm what the pinned versions require. That does not depend on
+      # the system, so it runs once. Node.js and npm come with the runner image.
+      - if: runner.os == 'Linux'
+        run: sh scripts/check-language-tools-pins.sh

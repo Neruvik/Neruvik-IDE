@@ -20,7 +20,8 @@ sh_path=$(command -v "${SHELL_UNDER_TEST:-sh}") || {
     printf 'Shell not found: %s\n' "${SHELL_UNDER_TEST:-sh}" >&2
     exit 2
 }
-phar_sha=$(sed -n 's/^PHPACTOR_SHA256=//p' "$installer")
+versions_file="$root/scripts/language-tools.versions"
+phar_sha=$(sed -n 's/^PHPACTOR_SHA256=//p' "$versions_file")
 
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
@@ -125,6 +126,13 @@ run_pins() {
     status=$?
 }
 
+# The lines of file $1 that are not a comment, blank or plain NAME=value. Separate -e patterns:
+# an empty alternative inside one ERE is not portable to the grep of macOS.
+non_assignment_lines() {
+    grep -v -E -e '^#' -e "^[A-Z][A-Z0-9_]*=[^ \"'\$]*\$" -e '^$' "$1"
+    [ $? -le 1 ]
+}
+
 status_is() { [ "$status" -eq "$1" ] || fail "exit status $status, expected $1"; }
 out_has() { grep -qF -- "$1" "$case_dir/out" || fail "stdout lacks: $1"; }
 err_has() { grep -qF -- "$1" "$case_dir/err" || fail "stderr lacks: $1"; }
@@ -157,12 +165,49 @@ lt garbage 1.0
 lt "" 1.0
 lt 1.0 garbage
 
+new_case versions_lint_rejects_bad_lines
+# shellcheck disable=SC2016 # the lines are test data and must not expand
+for bad in 'GO_MIN="1.26.0"' "GO_MIN='1.26.0'" 'GO_MIN = 1.26.0' 'GO_MIN=$(echo 1)' 'GO_MIN=$X' \
+    'export GO_MIN=1' 'go_min=1' 'GO_MIN'; do
+    printf '# comment\n\nNODE_MIN=20\n%s\n' "$bad" >"$case_dir/bad.versions"
+    flagged=$(non_assignment_lines "$case_dir/bad.versions")
+    [ "$flagged" = "$bad" ] || fail "the line '$bad' should be the only one flagged, got '$flagged'"
+done
+printf '# comment\n\nNODE_MIN=20\nGO_MIN=1.26.0\n' >"$case_dir/good.versions"
+[ -z "$(non_assignment_lines "$case_dir/good.versions")" ] || fail "a good file was flagged"
+
 new_case constants
 for name in GO_MIN GO_AUTO_MIN NODE_MIN PHP_MIN GOPLS_VERSION TSLS_VERSION TYPESCRIPT_VERSION \
     PHPACTOR_VERSION PHPACTOR_SHA256; do
-    n=$(grep -c "^$name=[^ \"'\$]*\$" "$installer")
+    n=$(grep -c "^$name=[^ \"'\$]*\$" "$versions_file")
     [ "$n" -eq 1 ] || fail "$name must be one plain NAME=value line, found $n"
 done
+# Nothing but comments, blank lines and plain assignments: sh sources the file and PowerShell
+# parses it line by line.
+other=$(non_assignment_lines "$versions_file") || fail "could not read $versions_file"
+[ -z "$other" ] || fail "language-tools.versions has lines that are not plain assignments: $other"
+crlf=$(grep -c "$(printf '\r')" "$versions_file")
+[ "$crlf" -eq 0 ] || fail "language-tools.versions must use LF line endings"
+
+new_case versions_file_missing
+cp "$installer" "$case_dir/install-copy.sh"
+env -i HOME="$home" PATH="$case_dir/stubs:$work/utils" STUB_LOG="$case_dir/log" \
+    "$sh_path" "$case_dir/install-copy.sh" >"$case_dir/out" 2>"$case_dir/err"
+status=$?
+status_is 2
+err_has "language-tools.versions"
+err_has "next to the script"
+absent "$home/.local"
+
+new_case run_from_scripts_directory
+(
+    cd "$root/scripts" &&
+        env -i HOME="$home" PATH="$case_dir/stubs:$work/utils" STUB_LOG="$case_dir/log" \
+            "$sh_path" install-language-tools.sh --check go >"$case_dir/out" 2>"$case_dir/err"
+)
+status=$?
+status_is 1
+out_has "go       missing"
 
 # --- groups --------------------------------------------------------------------------------
 
@@ -498,8 +543,8 @@ err_has "Could not look up typescript-language-server 5.3.0"
 out_has "ok: gopls"
 
 new_case pins_duplicate_constant
-sed 's/^GO_MIN=.*/&\nGO_MIN=1.0/' "$installer" >"$case_dir/dup.sh"
-run_pins "$case_dir/dup.sh"
+sed 's/^GO_MIN=.*/&\nGO_MIN=1.0/' "$versions_file" >"$case_dir/dup.versions"
+run_pins "$case_dir/dup.versions"
 status_is 2
 err_has "Expected exactly one GO_MIN=value line"
 
