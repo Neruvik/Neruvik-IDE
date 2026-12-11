@@ -50,6 +50,9 @@ prefs.line_numbers:
 prefs.minimap:
   en: "Minimap"
   pl: "Minimapa"
+prefs.wrap:
+  en: "Wrap long lines"
+  pl: "Zawijaj długie wiersze"
 prefs.format_on_save:
   en: "Format on save"
   pl: "Formatuj przy zapisie"
@@ -281,3 +284,6 @@ prefs.shortcut_keys.column_add_drag:
 prefs.shortcut_keys.clone_cursor_hold:
   en: "Ctrl Ctrl ↑↓ · ⌥⌥ ↑↓ (hold)"
   pl: "Ctrl Ctrl ↑↓ · ⌥⌥ ↑↓ (przytrzymaj)"
+prefs.shortcut.matching_bracket:
+  en: "Jump to the matching bracket"
+  pl: "Skocz do pasującego nawiasu"

@@ -9,12 +9,18 @@ const INDENTS: [usize; 3] = [2, 4, 8];
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
 #[serde(default)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "independent switches stored as the settings file's booleans"
+)]
 pub struct Preferences {
     pub theme: String,
     pub font_size: f32,
     pub indent: usize,
     pub line_numbers: bool,
     pub minimap: bool,
+    /// Continue long lines on the next row instead of scrolling sideways.
+    pub wrap: bool,
     /// Ask the language server to format a file before it is saved.
     pub format_on_save: bool,
     pub(super) auto_save: AutoSave,
@@ -61,6 +67,7 @@ impl Default for Preferences {
             indent: 4,
             line_numbers: true,
             minimap: true,
+            wrap: false,
             format_on_save: true,
             auto_save: AutoSave::Off,
             window: None,
@@ -141,7 +148,7 @@ pub enum Page {
     Shortcuts,
 }
 
-const SHORTCUTS: [(&str, &str); 46] = [
+const SHORTCUTS: [(&str, &str); 47] = [
     ("⌘/Ctrl −  /  =", "prefs.shortcut.fold"),
     ("⌘/Ctrl ⇧ −  /  =", "prefs.shortcut.fold_all"),
     ("prefs.shortcut_keys.enter_in_agent", "prefs.shortcut.send"),
@@ -218,6 +225,10 @@ const SHORTCUTS: [(&str, &str); 46] = [
         "prefs.shortcut.single_cursor",
     ),
     ("⌘/Ctrl Z, ⌘/Ctrl Shift Z", "prefs.shortcut.undo"),
+    (
+        "⌘/Ctrl Shift \\ · Ctrl Shift M",
+        "prefs.shortcut.matching_bracket",
+    ),
 ];
 
 impl App {
@@ -442,6 +453,9 @@ impl App {
                 ui.end_row();
                 ui.label(t!("prefs.minimap"));
                 ui.checkbox(&mut self.preferences.minimap, "");
+                ui.end_row();
+                ui.label(t!("prefs.wrap"));
+                ui.checkbox(&mut self.preferences.wrap, "");
                 ui.end_row();
                 ui.label(t!("prefs.format_on_save"));
                 ui.checkbox(&mut self.preferences.format_on_save, "")

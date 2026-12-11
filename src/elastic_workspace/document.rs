@@ -198,6 +198,7 @@ impl App {
             font: &font,
             row_height: ui.fonts(|fonts| fonts.row_height(&font)),
             gaps: &[],
+            wrap: f32::INFINITY,
         };
         let id = ui.id().with((&preview.index, &preview.id));
         ui.push_id(id, |ui| preview.show(ui, &highlighting));

@@ -5,7 +5,7 @@ use eframe::egui::{self, text::Galley};
 use std::{ops::Range, sync::Arc};
 use syntect::{
     highlighting::{HighlightState, Highlighter, RangedHighlightIterator, Theme},
-    parsing::{ParseState, ScopeStack, SyntaxReference},
+    parsing::{ParseState, Scope, ScopeStack, SyntaxReference},
 };
 
 /// What the colors are computed from.
@@ -18,6 +18,8 @@ pub(crate) struct Source<'a> {
     /// Display offsets where the layout leaves a gap of this width before the character,
     /// for the marker of a folded block that keeps its closing bracket on the line.
     pub(crate) gaps: &'a [(usize, f32)],
+    /// The width where a line wraps; infinite to keep each line on one row.
+    pub(crate) wrap: f32,
 }
 
 /// The syntect state at a line boundary.
@@ -25,6 +27,8 @@ pub(crate) struct Source<'a> {
 struct Snapshot {
     parse: ParseState,
     color: HighlightState,
+    /// The scopes open at the boundary, to tell strings and comments from code.
+    scopes: ScopeStack,
 }
 
 struct Line {
@@ -32,6 +36,8 @@ struct Line {
     before: Snapshot,
     parts: Vec<(Range<usize>, Color32)>,
     runs: Vec<MapRun>,
+    /// Byte ranges of the line inside a string or a comment.
+    inert: Vec<Range<usize>>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -50,6 +56,9 @@ pub(crate) struct Highlight {
     font: FontId,
     row_height: f32,
     gaps: Vec<(usize, f32)>,
+    wrap: f32,
+    /// Character ranges of the text inside a string or a comment, in order.
+    inert: Vec<Range<usize>>,
     galley: Option<(Arc<Galley>, f32)>,
 }
 
@@ -74,6 +83,7 @@ impl Highlight {
             || self.font != *source.font
             || self.row_height.to_bits() != source.row_height.to_bits()
             || self.gaps != source.gaps
+            || self.wrap.to_bits() != source.wrap.to_bits()
         {
             self.update(text, source);
         }
@@ -109,6 +119,7 @@ impl Highlight {
             .unwrap_or_else(|| Snapshot {
                 parse: ParseState::new(source.syntax),
                 color: HighlightState::new(&highlighter, ScopeStack::new()),
+                scopes: ScopeStack::new(),
             });
         let mut converged = false;
         for (index, text) in new_lines.iter().enumerate().skip(prefix) {
@@ -130,19 +141,38 @@ impl Highlight {
         self.rebuild(source);
     }
 
+    /// The character ranges of the text inside strings and comments.
+    pub(crate) fn inert(&self) -> &[Range<usize>] {
+        &self.inert
+    }
+
     fn rebuild(&mut self, source: &Source<'_>) {
         self.job = LayoutJob {
             first_row_min_height: source.row_height,
+            wrap: egui::text::TextWrapping {
+                max_width: source.wrap,
+                ..Default::default()
+            },
             ..Default::default()
         };
         self.font = source.font.clone();
         self.row_height = source.row_height;
         self.gaps = source.gaps.to_vec();
+        self.wrap = source.wrap;
         self.rows.clear();
+        self.inert.clear();
         // The gaps are ordered by offset, like the pieces: walk both together.
         let mut gaps = source.gaps.iter().peekable();
         let mut offset = 0;
         for line in &self.lines {
+            for range in &line.inert {
+                let start = offset + line.text[..range.start].chars().count();
+                let end = start + line.text[range.clone()].chars().count();
+                match self.inert.last_mut() {
+                    Some(last) if last.end == start => last.end = end,
+                    _ => self.inert.push(start..end),
+                }
+            }
             for (range, color) in &line.parts {
                 let piece = &line.text[range.clone()];
                 let format = TextFormat {
@@ -180,10 +210,14 @@ fn color_line(
     highlighter: &Highlighter<'_>,
     source: &Source<'_>,
 ) -> Line {
+    let mut inert = Vec::new();
     let colored = match state.parse.parse_line(text, source.syntax_set) {
-        Ok(ops) => RangedHighlightIterator::new(&mut state.color, &ops, text, highlighter)
-            .map(|(style, _, range)| (range, syntax_color(style.foreground)))
-            .collect::<Vec<_>>(),
+        Ok(ops) => {
+            inert = inert_ranges(text.len(), &ops, &mut state.scopes);
+            RangedHighlightIterator::new(&mut state.color, &ops, text, highlighter)
+                .map(|(style, _, range)| (range, syntax_color(style.foreground)))
+                .collect::<Vec<_>>()
+        }
         Err(_) => vec![(0..text.len(), pal().muted)],
     };
     let mut runs = Vec::new();
@@ -205,7 +239,51 @@ fn color_line(
         before,
         parts: colored,
         runs,
+        inert,
     }
+}
+
+/// The byte ranges of a line that lie inside a string or a comment, following the scopes
+/// the parser opens and closes along the line.
+fn inert_ranges(
+    length: usize,
+    ops: &[(usize, syntect::parsing::ScopeStackOp)],
+    scopes: &mut ScopeStack,
+) -> Vec<Range<usize>> {
+    let (Ok(string), Ok(comment)) = (Scope::new("string"), Scope::new("comment")) else {
+        return Vec::new();
+    };
+    let inert = |scopes: &ScopeStack| {
+        scopes
+            .as_slice()
+            .iter()
+            .any(|scope| string.is_prefix_of(*scope) || comment.is_prefix_of(*scope))
+    };
+    let mut ranges: Vec<Range<usize>> = Vec::new();
+    let mut add = |range: Range<usize>| {
+        if range.is_empty() {
+            return;
+        }
+        match ranges.last_mut() {
+            Some(last) if last.end == range.start => last.end = range.end,
+            _ => ranges.push(range),
+        }
+    };
+    let mut position = 0;
+    for (at, op) in ops {
+        let at = (*at).min(length);
+        if inert(scopes) {
+            add(position..at);
+        }
+        position = at;
+        if scopes.apply(op).is_err() {
+            break;
+        }
+    }
+    if inert(scopes) {
+        add(position..length);
+    }
+    ranges
 }
 
 fn syntax_color(color: syntect::highlighting::Color) -> Color32 {
@@ -249,6 +327,7 @@ mod tests {
             font: &font,
             row_height: 18.0,
             gaps: &[],
+            wrap: f32::INFINITY,
         };
         let mut text = sample();
         assert!(text.lines().count() >= 200);
@@ -282,6 +361,7 @@ mod tests {
             assert_eq!(incremental.job.text, full.job.text);
             assert_eq!(incremental.job.sections, full.job.sections);
             assert_eq!(incremental.rows, full.rows);
+            assert_eq!(incremental.inert, full.inert);
         }
     }
 
@@ -298,6 +378,7 @@ mod tests {
             font,
             row_height: 18.0,
             gaps,
+            wrap: f32::INFINITY,
         }
     }
 
@@ -321,5 +402,53 @@ mod tests {
             .collect();
         assert_eq!(opened, gaps);
         assert_eq!(highlight.job.text, "abcdef\n");
+    }
+
+    fn rust_highlight(text: &str, wrap: f32) -> Highlight {
+        let (syntaxes, themes) = (
+            SyntaxSet::load_defaults_newlines(),
+            ThemeSet::load_defaults(),
+        );
+        let font = FontId::monospace(14.0);
+        let source = Source {
+            syntax: syntaxes
+                .find_syntax_by_extension("rs")
+                .expect("rust syntax"),
+            syntax_set: &syntaxes,
+            theme: &themes.themes["base16-ocean.dark"],
+            font: &font,
+            row_height: 18.0,
+            gaps: &[],
+            wrap,
+        };
+        let mut highlight = Highlight::default();
+        highlight.update_if_changed(text, &source);
+        highlight
+    }
+
+    #[test]
+    fn strings_and_comments_are_inert() {
+        let text = "f(\")\"); // (\n/* ( \n ) */ g(x)\n";
+        let highlight = rust_highlight(text, f32::INFINITY);
+        let covered: String = text
+            .chars()
+            .enumerate()
+            .filter(|(offset, _)| highlight.inert().iter().any(|range| range.contains(offset)))
+            .map(|(_, character)| character)
+            .collect();
+        assert!(covered.contains("\")\""), "{covered:?}");
+        assert!(covered.contains("// ("), "{covered:?}");
+        assert!(covered.contains(" ) */"), "{covered:?}");
+        assert!(!covered.contains("g(x)"), "{covered:?}");
+    }
+
+    #[test]
+    fn the_wrap_width_reaches_the_layout() {
+        let text = "let value = compute(first, second, third, fourth, fifth, sixth);\n";
+        assert_eq!(
+            rust_highlight(text, f32::INFINITY).job.wrap.max_width,
+            f32::INFINITY
+        );
+        assert!((rust_highlight(text, 120.0).job.wrap.max_width - 120.0).abs() < f32::EPSILON);
     }
 }

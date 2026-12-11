@@ -6,7 +6,7 @@ Neruvik is evolving quickly. The interface is in English by default. Polish is a
 
 Open a project directory from the project menu. Open files from its tree or the command palette (`Cmd/Ctrl+K` or `Cmd/Ctrl+P`). `Cmd/Ctrl+F` searches the current file, `Cmd/Ctrl+Shift+F` searches the project, and `Cmd/Ctrl+S` saves. Use `Cmd/Ctrl+W` to close a tab, `Ctrl+Tab` and `Ctrl+Shift+Tab` to switch tabs, or `Cmd/Ctrl+1` through `9` to select one.
 
-`Cmd/Ctrl+/` toggles line comments for supported languages; `Cmd/Ctrl+D` duplicates lines; `Alt+Up/Down` moves them; and `Cmd/Ctrl+Shift+K` deletes them. `Ctrl+G` or `Cmd/Ctrl+L` goes to a line or line and column. `Cmd/Ctrl+[` and `Cmd/Ctrl+]` navigate jump history. F2 requests a language-server rename; renames that create or move files are not supported.
+`Cmd/Ctrl+/` toggles line comments for supported languages; `Cmd/Ctrl+D` duplicates lines; `Alt+Up/Down` moves them; and `Cmd/Ctrl+Shift+K` deletes them. `Ctrl+G` or `Cmd/Ctrl+L` goes to a line or line and column. `Cmd/Ctrl+[` and `Cmd/Ctrl+]` navigate jump history. The editor outlines the bracket at the caret and the one it pairs with; `Cmd/Ctrl+Shift+\` (VS Code) or `Ctrl+Shift+M` (IntelliJ) jumps to the match and back. Brackets inside strings and comments pair only with each other. F2 requests a language-server rename; renames that create or move files are not supported.
 
 Project search supports code or file names, open tabs or the whole project, file masks, case, whole words, and regular expressions. There is a limit of 1,000 matches. Replace All updates files on disk and updates unsaved tabs in the editor. `$1` refers to a capture group. Double Shift opens search everywhere.
 
@@ -14,7 +14,7 @@ F12 goes to a definition and Shift+F12 finds usages when the language server sup
 
 Multiple cursors include Alt+Shift+click, rectangular selection with Alt+drag, and Alt+J to select successive occurrences (platform shortcuts differ on macOS). Typing, clipboard operations, undo, and redo work with multiple cursors. Completion is unavailable with multiple cursors. Line edits and external edits such as formatting, rename, or agent changes leave a single cursor.
 
-Settings (`Cmd/Ctrl+,`) include themes, font size, indentation, line numbers, and minimap. Shelves save open tabs, unsaved edits, and cursor positions under `.neruvik/shelves/`; conflicting restored versions open as separate copies. Scratch files are stored under `.neruvik/scratches/`.
+Settings (`Cmd/Ctrl+,`) include themes, font size, indentation, line numbers, minimap, and wrapping of long lines. Shelves save open tabs, unsaved edits, and cursor positions under `.neruvik/shelves/`; conflicting restored versions open as separate copies. Scratch files are stored under `.neruvik/scratches/`.
 
 ## Projects, tasks, terminal, and Git
 
