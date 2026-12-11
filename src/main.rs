@@ -1553,7 +1553,11 @@ impl App {
                 }
                 Err(error) => {
                     self.failed_servers.insert(key.clone());
-                    self.status = t!("lsp.start_failed", key = key, error = error).into_owned();
+                    self.status = if command.first().is_some_and(|program| program == "phpactor") {
+                        t!("lsp.phpactor_start_failed", error = error).into_owned()
+                    } else {
+                        t!("lsp.start_failed", key = key, error = error).into_owned()
+                    };
                     return;
                 }
             }
@@ -2472,36 +2476,117 @@ mod tests {
         Ok(())
     }
 
-    #[test]
-    #[ignore = "requires Intelephense on PATH"]
-    fn php_method_usages_reach_the_editor_and_navigate_to_the_call() -> io::Result<()> {
-        let temp = tempfile::tempdir()?;
+    fn wait_for_php(
+        editor: &mut App,
+        ctx: &Context,
+        operation: Operation,
+        received: impl Fn(&App) -> bool,
+    ) {
+        let deadline = Instant::now() + Duration::from_secs(15);
+        while Instant::now() < deadline {
+            editor.request(operation, ctx, false);
+            let retry = Instant::now() + Duration::from_millis(750);
+            while Instant::now() < retry {
+                editor.poll(ctx);
+                if received(editor) {
+                    return;
+                }
+                std::thread::sleep(Duration::from_millis(20));
+            }
+        }
+        panic!("No expected Phpactor result received: {}", editor.status);
+    }
+
+    const PHP_DECLARATION: &str =
+        "<?php\nnamespace Demo;\nclass Search { public function find(): int { return 1; } }\n";
+    const PHP_ACTION: &str =
+        "<?php\nnamespace Demo;\nfunction run(): int { return (new Search())->find(); }\n";
+
+    fn php_composer_project() -> io::Result<tempfile::TempDir> {
+        let temp = tempfile::Builder::new().prefix("neruvik-php-").tempdir()?;
         let root = temp.path();
-        let declaration =
-            "<?php\nnamespace Demo;\nclass Search { public function find(): int { return 1; } }\n";
-        fs::write(root.join("Search.php"), declaration)?;
-        fs::write(root.join("Action.php"), "<?php\nnamespace Demo;\nfunction run(Search $search): int { return $search->find(); }\n")?;
+        fs::create_dir(root.join("src"))?;
+        fs::write(
+            root.join("composer.json"),
+            serde_json::to_vec(&json!({
+                "name": "neruvik/lsp-test",
+                "version": "1.0.0",
+                "autoload": {"psr-4": {"Demo\\": "src/"}}
+            }))?,
+        )?;
+        fs::write(root.join("src/Search.php"), PHP_DECLARATION)?;
+        fs::write(root.join("src/Action.php"), PHP_ACTION)?;
+        let composer = workspace::tool("composer")
+            .args(["dump-autoload", "--no-plugins", "--no-scripts"])
+            .current_dir(root)
+            .output()?;
+        assert!(
+            composer.status.success(),
+            "{}",
+            String::from_utf8_lossy(&composer.stderr)
+        );
+        Ok(temp)
+    }
+
+    #[test]
+    #[ignore = "requires Phpactor and Composer on PATH"]
+    fn phpactor_completes_navigates_and_reports_diagnostics() -> io::Result<()> {
+        let _serial = language::one_at_a_time();
+        let temp = php_composer_project()?;
+        let root = temp.path();
+        let search_path = Path::new("src/Search.php");
+        let broken_path = Path::new("src/Broken.php");
+        fs::write(root.join(broken_path), "<?php\nfunction broken( {\n")?;
+
         let ctx = Context::default();
         let mut editor = App::new(&ctx, None);
         editor.recent_path = None;
         editor.open_project(root, &ctx);
-        editor.open_tab(Path::new("Search.php"));
-        editor.tabs[0].cursor = declaration.find("find").unwrap() + 2;
-        let deadline = Instant::now() + Duration::from_secs(12);
-        let waiting = |editor: &App| {
+        editor.open_tab(Path::new("src/Action.php"));
+        editor.tabs[0].cursor = PHP_ACTION.find("find").expect("method name in fixture") + 2;
+        wait_for_php(&mut editor, &ctx, Operation::Complete, |editor| {
+            editor.completion.items.iter().any(|item| {
+                item["label"]
+                    .as_str()
+                    .is_some_and(|label| label.starts_with("find"))
+            })
+        });
+        wait_for_php(&mut editor, &ctx, Operation::Definition, |editor| {
+            editor
+                .active
+                .map(|index| editor.tabs[index].relative.as_path())
+                == Some(search_path)
+        });
+
+        editor.open_tab(broken_path);
+        let broken_uri = language::uri(&dunce::canonicalize(root)?.join(broken_path))?;
+        wait_for_php(&mut editor, &ctx, Operation::Hover, |editor| {
+            editor.diagnostics.for_uri(&broken_uri).next().is_some()
+        });
+        Ok(())
+    }
+
+    #[test]
+    #[ignore = "requires Phpactor and Composer on PATH"]
+    fn php_method_usages_reach_the_editor_and_navigate_to_the_call() -> io::Result<()> {
+        let _serial = language::one_at_a_time();
+        let temp = php_composer_project()?;
+        let ctx = Context::default();
+        let mut editor = App::new(&ctx, None);
+        editor.recent_path = None;
+        editor.open_project(temp.path(), &ctx);
+        editor.open_tab(Path::new("src/Search.php"));
+        editor.tabs[0].cursor = PHP_DECLARATION
+            .find("find")
+            .expect("method name in fixture")
+            + 2;
+
+        wait_for_php(&mut editor, &ctx, Operation::References, |editor| {
             editor
                 .references
                 .as_ref()
-                .is_none_or(ui::references::Peek::is_empty)
-        };
-        while waiting(&editor) && Instant::now() < deadline {
-            editor.request(Operation::References, &ctx, false);
-            let until = Instant::now() + Duration::from_millis(650);
-            while Instant::now() < until && waiting(&editor) {
-                editor.poll(&ctx);
-                std::thread::sleep(Duration::from_millis(20));
-            }
-        }
+                .is_some_and(|references| !references.is_empty())
+        });
         assert!(editor.dock != Some(Dock::Usages));
         editor.pin_references();
         let location = editor
@@ -2514,7 +2599,7 @@ mod tests {
         editor.navigate(&location);
         assert_eq!(
             editor.active.map(|index| &editor.tabs[index].relative),
-            Some(&PathBuf::from("Action.php"))
+            Some(&PathBuf::from("src/Action.php"))
         );
         assert!(editor.tabs[editor.active.expect("opened tab")]
             .pending_jump

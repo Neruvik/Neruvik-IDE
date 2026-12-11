@@ -19,7 +19,7 @@ use url::Url;
 pub fn server(path: &Path) -> Option<(&'static str, &'static [&'static str])> {
     Some(match path.extension()?.to_str()? {
         "rs" => ("rust", &["rust-analyzer"]),
-        "php" => ("php", &["intelephense", "--stdio"]),
+        "php" => ("php", &["phpactor", "language-server"]),
         "go" => ("go", &["gopls"]),
         "ts" | "mts" | "cts" => ("typescript", &["typescript-language-server", "--stdio"]),
         "tsx" => (
@@ -1223,7 +1223,7 @@ mod live_tests {
     fn real_servers_complete_and_resolve_references() {
         let cases = [
             ("rust", "src/lib.rs", "pub fn neruvik_value() -> i32 { 42 }\npub fn call() -> i32 { neruvik_value() }\n"),
-            ("php", "src/Test.php", "<?php\nfunction neruvik_value(): int { return 42; }\nfunction call_value(): int { return neruvik_value(); }\n"),
+            ("php", "src/Test.php", "<?php\nclass Test {\n    public function neruvik_value(): int { return 42; }\n    public function call_value(): int { return $this->neruvik_value(); }\n}\n"),
             ("typescript", "src/main.ts", "function neruvik_value(): number { return 42; }\nexport function call(): number { return neruvik_value(); }\n"),
             ("go", "src/main.go", "package sample\nfunc neruvik_value() int { return 42 }\nfunc call() int { return neruvik_value() }\n"),
         ];
