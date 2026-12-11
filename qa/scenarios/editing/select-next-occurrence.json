@@ -1,0 +1,31 @@
+{
+  "name": "Select next occurrence",
+  "feature": "editing.multi-cursor",
+  "fixture": "rust-basic",
+  "modes": [
+    "headless"
+  ],
+  "os": "linux",
+  "steps": [
+    {
+      "open": "src/main.rs"
+    },
+    {
+      "caret": [
+        6,
+        9
+      ]
+    },
+    {
+      "keys": "Alt+J"
+    },
+    {
+      "keys": "Alt+J"
+    },
+    {
+      "expect": {
+        "carets": 2
+      }
+    }
+  ]
+}

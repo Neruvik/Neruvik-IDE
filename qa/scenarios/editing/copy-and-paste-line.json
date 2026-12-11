@@ -1,0 +1,47 @@
+{
+  "name": "Copy and paste line",
+  "feature": "editing.clipboard",
+  "fixture": "rust-basic",
+  "modes": [
+    "headless"
+  ],
+  "steps": [
+    {
+      "open": "src/lib.rs"
+    },
+    {
+      "caret": [
+        3,
+        1
+      ]
+    },
+    {
+      "keys": "Shift+End"
+    },
+    {
+      "keys": "Mod+C"
+    },
+    {
+      "expect": {
+        "clipboard": "}"
+      }
+    },
+    {
+      "keys": "End"
+    },
+    {
+      "keys": "Enter"
+    },
+    {
+      "keys": "Mod+V"
+    },
+    {
+      "expect": {
+        "line": [
+          4,
+          "}"
+        ]
+      }
+    }
+  ]
+}

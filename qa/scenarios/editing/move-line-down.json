@@ -1,0 +1,39 @@
+{
+  "name": "Move line down",
+  "feature": "editing.line-commands",
+  "fixture": "rust-basic",
+  "steps": [
+    {
+      "open": "src/main.rs"
+    },
+    {
+      "caret": [
+        2,
+        1
+      ]
+    },
+    {
+      "keys": "Alt+ArrowDown"
+    },
+    {
+      "expect": {
+        "line": [
+          2,
+          "    println!(\"{total}\");"
+        ]
+      }
+    },
+    {
+      "expect": {
+        "line": [
+          3,
+          "    let total = add(2, 3);"
+        ],
+        "cursor": [
+          3,
+          1
+        ]
+      }
+    }
+  ]
+}

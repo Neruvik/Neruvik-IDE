@@ -1,0 +1,39 @@
+{
+  "name": "Find in file focuses its input and jumps to the match",
+  "feature": "navigation.find-in-file",
+  "fixture": "rust-basic",
+  "known_issue": "Mod+F opens the find bar without focusing its input, so the search text is typed into the file instead.",
+  "steps": [
+    {
+      "open": "src/main.rs"
+    },
+    {
+      "caret": [
+        1,
+        1
+      ]
+    },
+    {
+      "keys": "Mod+F"
+    },
+    {
+      "frames": 3
+    },
+    {
+      "type": "right"
+    },
+    {
+      "keys": "Enter"
+    },
+    {
+      "expect": {
+        "dirty": false,
+        "cursor": [
+          6,
+          19
+        ],
+        "timeout_ms": 1500
+      }
+    }
+  ]
+}

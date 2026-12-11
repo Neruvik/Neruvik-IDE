@@ -1,0 +1,30 @@
+{
+  "name": "Save writes file",
+  "feature": "files.save",
+  "fixture": "rust-basic",
+  "steps": [
+    {
+      "open": "src/lib.rs"
+    },
+    {
+      "caret": [
+        3,
+        2
+      ]
+    },
+    {
+      "type": "\n// end"
+    },
+    {
+      "keys": "Mod+S"
+    },
+    {
+      "expect": {
+        "dirty": false,
+        "files": {
+          "src/lib.rs": "pub fn greet(name: &str) -> String {\n    format!(\"Hello, {name}!\")\n}\n// end\n"
+        }
+      }
+    }
+  ]
+}
