@@ -1,5 +1,6 @@
 mod dashboard;
 mod document;
+mod indices;
 mod rest;
 
 use super::{
@@ -10,7 +11,7 @@ use crate::elasticsearch::{self, Auth};
 
 use std::borrow::Cow;
 
-type RequestResult = Result<(u16, String, u128), String>;
+type RequestResult = Result<(u16, String, u128, indices::Supplement), String>;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Default)]
 enum Page {
@@ -40,8 +41,7 @@ pub struct Panel {
     response: String,
     status: String,
     data: Value,
-    index_detail: Value,
-    index_filter: String,
+    indices: indices::View,
     index: String,
     filter: String,
     alias: String,
@@ -80,8 +80,7 @@ impl Default for Panel {
             response: String::new(),
             status: String::new(),
             data: Value::Null,
-            index_detail: Value::Null,
-            index_filter: String::new(),
+            indices: indices::View::default(),
             index: String::new(),
             filter: String::new(),
             alias: String::new(),
@@ -212,7 +211,7 @@ impl App {
         method: reqwest::Method,
         path: String,
         body: String,
-        mode: &str,
+        mode: &'static str,
     ) {
         let window = &mut self.elastic_workspace;
         if window.job.is_some() {
@@ -245,7 +244,13 @@ impl App {
                 let secret = elasticsearch::read_secret(&config, &root, &environment)?;
                 let (status, response) =
                     elasticsearch::request(&config, secret.as_deref(), method, &path, &body)?;
-                Ok((status, response, start.elapsed().as_millis()))
+                let elapsed = start.elapsed().as_millis();
+                let supplement = if (200..300).contains(&status) || mode == "index-detail" {
+                    indices::supplement(&config, secret.as_deref(), mode, &path)
+                } else {
+                    indices::Supplement::None
+                };
+                Ok((status, response, elapsed, supplement))
             })();
             let _ = tx.send(result);
             ctx.request_repaint();
@@ -269,7 +274,7 @@ impl App {
         };
         w.job = None;
         match result {
-            Ok((code, body, elapsed)) => {
+            Ok((code, body, elapsed, supplement)) => {
                 let status = format!("HTTP {code} · {elapsed} ms");
                 if w.mode == "rest" {
                     w.rest.status = status;
@@ -278,6 +283,10 @@ impl App {
                 }
                 w.status = status;
                 w.response = body.clone();
+                if !(200..300).contains(&code) && w.mode == "index-detail" {
+                    w.indices.set_detail(&Value::Null, supplement);
+                    return;
+                }
                 if (200..300).contains(&code) {
                     match serde_json::from_str::<Value>(&body) {
                         Ok(value) => {
@@ -297,11 +306,9 @@ impl App {
                                 }
                             }
                             match w.mode.as_str() {
-                                "detail" => w.index_detail = value,
-                                "index-action" => {
-                                    w.index_detail = Value::Null;
-                                    w.reload_indices = true;
-                                }
+                                "indices" => w.indices.set_list(value, supplement),
+                                "index-detail" => w.indices.set_detail(&value, supplement),
+                                "index-action" => w.reload_indices = true,
                                 "action" => {}
                                 _ => w.data = value,
                             }
@@ -417,6 +424,9 @@ impl App {
         panel.page = page;
         panel.pending = None;
         panel.document_preview = None;
+        if page == Page::Indices {
+            panel.indices.clear_selection();
+        }
         panel.data = Value::Null;
         panel.status.clear();
         if page == Page::Documents {
@@ -557,75 +567,6 @@ impl App {
         }
         if let Some(view) = action {
             self.load_overview(ctx, view);
-        }
-    }
-
-    fn load_elastic_indices(&mut self, ctx: &Context) {
-        self.elastic_workspace_request(
-            ctx,
-            reqwest::Method::GET,
-            "/_cat/indices?format=json&h=health,status,index,pri,rep,docs.count,store.size".into(),
-            String::new(),
-            "indices",
-        );
-    }
-
-    fn elastic_indices_ui(&mut self, ui: &mut Ui, ctx: &Context) {
-        let panel = &mut self.elastic_workspace;
-        let mut open_documents = false;
-        let mut refresh = false;
-        let action = ui
-            .add_enabled_ui(panel.job.is_none(), |ui| {
-                card(ui, |ui| {
-                    ui.horizontal_wrapped(|ui| {
-                        ui.add(field(
-                            &mut panel.index_filter,
-                            &t!("es.indices.filter"),
-                            220.0,
-                        ));
-                        refresh = ui.button(t!("es.indices.refresh")).clicked();
-                    });
-                });
-                panel.index_table(ui);
-
-                card(ui, |ui| {
-                    section_title(ui, &t!("es.indices.operations"));
-                    let mut action = ui
-                        .horizontal_wrapped(|ui| {
-                            let action = panel.index_fields(ui);
-                            open_documents = ui
-                                .add_enabled(
-                                    safe_index(&panel.index),
-                                    egui::Button::new(t!("es.indices.show_documents")),
-                                )
-                                .clicked();
-                            action
-                        })
-                        .inner;
-                    for call in [
-                        panel.index_buttons(ui),
-                        panel.alias_row(ui),
-                        panel.index_confirmation(ui),
-                    ] {
-                        action = call.or(action);
-                    }
-                    if !panel.index_detail.is_null() {
-                        egui::CollapsingHeader::new(t!("es.indices.response"))
-                            .id_salt("es_index_response")
-                            .default_open(true)
-                            .show(ui, |ui| show_data(ui, &panel.index_detail));
-                    }
-                    action
-                })
-            })
-            .inner;
-        if let Some((method, path, body, mode)) = action {
-            self.elastic_workspace_request(ctx, method, path, body, mode);
-        } else if open_documents {
-            self.select_elastic_page(Page::Documents, ctx);
-            self.run_elastic_search(ctx, 0);
-        } else if refresh || (panel.job.is_none() && std::mem::take(&mut panel.reload_indices)) {
-            self.load_elastic_indices(ctx);
         }
     }
 
@@ -1076,6 +1017,11 @@ fn safe_index(name: &str) -> bool {
             .any(|c| c.is_whitespace() || "/*,?#\\%".contains(c))
 }
 
+// Mutations and the details view operate on one concrete index.
+fn concrete_index(name: &str) -> bool {
+    safe_index(name) && !name.starts_with(['-', '+']) && !name.contains(['<', '>', ':', '|', '"'])
+}
+
 fn encode_segment(value: &str) -> String {
     url::form_urlencoded::byte_serialize(value.as_bytes())
         .collect::<String>()
@@ -1092,10 +1038,10 @@ impl Panel {
             .add(field(&mut self.index, &t!("es.indices.name"), 200.0))
             .changed()
         {
-            self.index_detail = Value::Null;
+            self.indices.clear_selection();
             self.pending = None;
         }
-        ui.add_enabled_ui(safe_index(&self.index), |ui| {
+        ui.add_enabled_ui(concrete_index(&self.index), |ui| {
             primary(ui, &t!("es.indices.create"))
         })
         .inner
@@ -1103,60 +1049,41 @@ impl Panel {
         .then(|| {
             (
                 reqwest::Method::PUT,
-                format!("/{}", self.index),
+                format!("/{}", encode_segment(&self.index)),
                 "{}".into(),
                 "index-action",
             )
         })
     }
 
-    /// Details of the named index, and Close and Delete, which ask first.
+    /// Index maintenance actions. Closing an index requires confirmation.
     fn index_buttons(&mut self, ui: &mut Ui) -> Option<Call> {
-        let mut action = None;
         ui.horizontal_wrapped(|ui| {
+            let enabled = concrete_index(&self.index);
+            let mut action = None;
             for (label, suffix) in [
-                (t!("es.indices.mapping"), "_mapping"),
-                (t!("es.indices.settings"), "_settings"),
-                (t!("es_rest.example.aliases"), "_alias"),
                 (t!("es.indices.refresh_index"), "_refresh"),
                 (t!("common.open"), "_open"),
             ] {
-                if ui
-                    .add_enabled(safe_index(&self.index), egui::Button::new(label))
-                    .clicked()
-                {
-                    let method = if suffix == "_refresh" || suffix == "_open" {
-                        reqwest::Method::POST
-                    } else {
-                        reqwest::Method::GET
-                    };
-                    let mode = if method == reqwest::Method::GET {
-                        "detail"
-                    } else {
-                        "index-action"
-                    };
+                if ui.add_enabled(enabled, egui::Button::new(label)).clicked() {
                     action = Some((
-                        method,
-                        format!("/{}/{}", self.index, suffix),
+                        reqwest::Method::POST,
+                        format!("/{}/{suffix}", encode_segment(&self.index)),
                         String::new(),
-                        mode,
+                        "index-action",
                     ));
                 }
             }
-            for (label, operation) in [
-                (t!("common.close"), "close"),
-                (t!("es.indices.delete"), "delete"),
-            ] {
-                if ui
-                    .add_enabled(safe_index(&self.index), egui::Button::new(label))
-                    .clicked()
-                {
-                    self.pending_target = self.index.clone();
-                    self.pending = Some(operation.into());
-                }
+            if ui
+                .add_enabled(enabled, egui::Button::new(t!("common.close")))
+                .clicked()
+            {
+                self.pending_target = self.index.clone();
+                self.pending = Some("close".into());
             }
-        });
-        action
+            action
+        })
+        .inner
     }
 
     fn alias_row(&mut self, ui: &mut Ui) -> Option<Call> {
@@ -1169,7 +1096,7 @@ impl Panel {
             ] {
                 if ui
                     .add_enabled(
-                        safe_index(&self.index) && safe_index(&self.alias),
+                        concrete_index(&self.index) && concrete_index(&self.alias),
                         egui::Button::new(label),
                     )
                     .clicked()
@@ -1214,7 +1141,7 @@ impl Panel {
                 };
                 action = Some((
                     method,
-                    format!("/{}{suffix}", self.pending_target),
+                    format!("/{}{suffix}", encode_segment(&self.pending_target)),
                     String::new(),
                     "index-action",
                 ));
@@ -1225,62 +1152,6 @@ impl Panel {
             }
         });
         action
-    }
-
-    /// The indices that match the filter, by name; a click selects one.
-    fn index_table(&mut self, ui: &mut Ui) {
-        let Some(items) = self.data.as_array() else {
-            return;
-        };
-        let mut rows: Vec<_> = items
-            .iter()
-            .filter(|item| {
-                item["index"].as_str().is_some_and(|name| {
-                    let name = name.to_lowercase();
-                    self.index_filter
-                        .split_whitespace()
-                        .all(|word| name.contains(&word.to_lowercase()))
-                })
-            })
-            .collect();
-        rows.sort_by(|a, b| a["index"].as_str().cmp(&b["index"].as_str()));
-        if rows.is_empty() {
-            ui.label(t!("es.indices.no_match"));
-            return;
-        }
-        let mut picked = None;
-        table(
-            ui,
-            "elastic-indices",
-            &[
-                t!("es.indices.col_index"),
-                t!("es.indices.col_health"),
-                t!("es.indices.col_state"),
-                t!("es.indices.col_primaries"),
-                t!("es.indices.col_replicas"),
-                t!("es.indices.col_documents"),
-                t!("es.indices.col_size"),
-            ],
-            |ui| {
-                for row in rows {
-                    let name = row["index"].as_str().unwrap_or_default();
-                    if ui.selectable_label(self.index == name, name).clicked() {
-                        picked = Some(name.to_owned());
-                    }
-                    let health = row["health"].as_str().unwrap_or("—");
-                    ui.label(RichText::new(health).color(health_color(health)));
-                    for key in ["status", "pri", "rep", "docs.count", "store.size"] {
-                        text_cell(ui, row, key);
-                    }
-                    ui.end_row();
-                }
-            },
-        );
-        if let Some(name) = picked {
-            self.index = name;
-            self.pending = None;
-            self.index_detail = Value::Null;
-        }
     }
 
     fn search_bar(&mut self, ui: &mut Ui, hits: &[Value]) -> Option<SearchAction> {
@@ -1691,10 +1562,24 @@ mod tests {
 
     #[test]
     fn index_actions_reject_patterns_and_paths() {
-        for name in ["", "_all", "*", "a,b", "a/b", "a?x", "..", "a%2fb"] {
-            assert!(!safe_index(name), "{name}");
+        for name in [
+            "",
+            "_all",
+            "*",
+            "a,b",
+            "a/b",
+            "a?x",
+            "..",
+            "a%2fb",
+            "-index",
+            "+index",
+            "<logs-{now/d}>",
+            "remote:logs",
+        ] {
+            assert!(!concrete_index(name), "{name}");
         }
-        assert!(safe_index("products-2026.01"));
+        assert!(concrete_index("products-2026.01"));
+        assert!(concrete_index(".ds-logs-2026.01.01-000001"));
     }
 
     #[test]

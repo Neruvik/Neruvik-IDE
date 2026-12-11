@@ -128,14 +128,14 @@ impl Preview {
     }
 }
 
-struct SourceJson {
-    text: String,
+pub(super) struct SourceJson {
+    pub(super) text: String,
     line_numbers: String,
     highlight: Highlight,
 }
 
 impl SourceJson {
-    fn new(text: String) -> Self {
+    pub(super) fn new(text: String) -> Self {
         let lines = text.lines().count();
         let width = lines.to_string().len();
         let line_numbers = (1..=lines)
@@ -149,7 +149,7 @@ impl SourceJson {
         }
     }
 
-    fn show(&mut self, ui: &mut Ui, highlighting: &Source<'_>) {
+    pub(super) fn show(&mut self, ui: &mut Ui, highlighting: &Source<'_>) {
         Frame::new()
             .fill(pal().base)
             .stroke(Stroke::new(1.0_f32, pal().line))
@@ -157,7 +157,7 @@ impl SourceJson {
             .corner_radius(4)
             .show(ui, |ui| {
                 ScrollArea::both()
-                    .id_salt("elastic-document-source")
+                    .id_salt("elastic-json-source")
                     .auto_shrink([false, true])
                     .max_height(340.0)
                     .show(ui, |ui| {
