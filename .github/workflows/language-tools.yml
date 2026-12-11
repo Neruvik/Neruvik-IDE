@@ -1,0 +1,68 @@
+name: Language tools
+on:
+  pull_request:
+    paths:
+      - 'scripts/install-language-tools.sh'
+      - 'scripts/language-tools.versions'
+      - 'scripts/test-language-tools.sh'
+      - 'scripts/check-language-tools-pins.sh'
+      - '.github/workflows/language-tools.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'scripts/install-language-tools.sh'
+      - 'scripts/language-tools.versions'
+      - 'scripts/test-language-tools.sh'
+      - 'scripts/check-language-tools-pins.sh'
+      - '.github/workflows/language-tools.yml'
+  workflow_dispatch:
+
+# A new push to a pull request cancels its older run; runs on main all finish.
+concurrency:
+  group: language-tools-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  installer:
+    # macOS is the primary platform and has BSD sed, grep and mktemp, one-true-awk and bash 3.2
+    # as /bin/sh, so the tests run there too. The workflow only runs when the installer changes,
+    # so the macOS queue does not slow down other pull requests.
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+      # shellcheck checks the source, so one system is enough.
+      - name: shellcheck (Linux only)
+        if: runner.os == 'Linux'
+        run: shellcheck -s sh scripts/install-language-tools.sh scripts/test-language-tools.sh scripts/check-language-tools-pins.sh
+      # /bin/sh is dash on the Ubuntu runner and bash 3.2 on the macOS runner.
+      - name: Installer tests with sh
+        run: sh scripts/test-language-tools.sh
+      - name: Installer tests with bash
+        run: SHELL_UNDER_TEST=bash sh scripts/test-language-tools.sh
+      # Asks the Go module proxy and npm what the pinned versions require. That does not depend on
+      # the system, so it runs once. Node.js and npm come with the runner image.
+      - name: Pin check (Linux only)
+        if: runner.os == 'Linux'
+        run: sh scripts/check-language-tools-pins.sh
+      # Says why the two steps above show as skipped, in the run's annotations and its summary.
+      - name: Why steps were skipped on this system
+        if: runner.os != 'Linux'
+        run: |
+          echo "::notice title=shellcheck and the pin check are skipped on $RUNNER_OS::This is on purpose. They run on the Linux job. shellcheck reads the source, and the pin check asks the Go proxy and npm what the pinned versions require, so neither depends on the operating system. The installer tests, which do depend on the system sh, sed, awk and grep, ran here."
+          {
+            echo "### Skipped on $RUNNER_OS, on purpose"
+            echo
+            echo "| Step | Why it only runs on Linux |"
+            echo "| --- | --- |"
+            echo "| shellcheck | It reads the source, so the result is the same on every system. |"
+            echo "| Pin check | It asks the Go proxy and npm what the pinned versions require. That does not depend on the system. |"
+            echo
+            echo "The installer tests ran here because they depend on the system's \`sh\`, \`sed\`, \`awk\` and \`grep\`."
+          } >> "$GITHUB_STEP_SUMMARY"
