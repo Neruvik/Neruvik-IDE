@@ -50,12 +50,14 @@ pub struct Panel {
     field_value: String,
     search_page: usize,
     requested_search_page: usize,
+    search_source: SearchSource,
     columns: Vec<String>,
     document_preview: Option<document::Preview>,
     document: String,
     document_id: String,
     selected_index: String,
     seq: Option<(i64, i64)>,
+    selected_source_complete: bool,
     pending: Option<String>,
     pending_target: String,
     job: Option<Receiver<RequestResult>>,
@@ -88,12 +90,14 @@ impl Default for Panel {
             field_value: String::new(),
             search_page: 0,
             requested_search_page: 0,
+            search_source: SearchSource::Full,
             columns: Vec::new(),
             document_preview: None,
             document: "{}".into(),
             document_id: String::new(),
             selected_index: String::new(),
             seq: None,
+            selected_source_complete: false,
             pending: None,
             pending_target: String::new(),
             job: None,
@@ -277,8 +281,13 @@ impl App {
                 if (200..300).contains(&code) {
                     match serde_json::from_str::<Value>(&body) {
                         Ok(value) => {
-                            if w.mode == "documents" {
+                            if matches!(w.mode.as_str(), "documents" | "documents-filtered") {
                                 w.search_page = w.requested_search_page;
+                                w.search_source = if w.mode == "documents" {
+                                    SearchSource::Full
+                                } else {
+                                    SearchSource::Filtered
+                                };
                                 if w.columns.is_empty() {
                                     if let Some(fields) =
                                         value["hits"]["hits"][0]["_source"].as_object()
@@ -746,6 +755,12 @@ fn field<'a>(text: &'a mut String, hint: &str, width: f32) -> egui::TextEdit<'a>
 
 fn primary(ui: &mut Ui, label: &str) -> egui::Response {
     ui.add(crate::theme::primary(egui::Button::new(label)))
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum SearchSource {
+    Full,
+    Filtered,
 }
 
 enum SearchAction {
@@ -1406,11 +1421,19 @@ impl Panel {
         body.insert("size".into(), json!(50));
         body.insert("version".into(), json!(true));
         body.insert("seq_no_primary_term".into(), json!(true));
+        let mode = if body
+            .get("_source")
+            .is_none_or(|value| value.as_bool() == Some(true))
+        {
+            "documents"
+        } else {
+            "documents-filtered"
+        };
         Ok((
             reqwest::Method::POST,
             format!("/{target}/_search"),
             Value::Object(body).to_string(),
-            "documents",
+            mode,
         ))
     }
 
@@ -1482,7 +1505,13 @@ impl Panel {
         self.selected_index = preview.index.clone();
         self.document = preview.source().unwrap_or("null").into();
         self.seq = preview.edit_version();
+        self.selected_source_complete =
+            self.search_source == SearchSource::Full && hit["_source"].is_object();
         self.document_preview = Some(preview);
+    }
+
+    fn can_save_selected(&self) -> bool {
+        self.seq.is_some() && self.selected_source_complete
     }
 
     /// The document's JSON and id, with Add, Save (only at the version that was read)
@@ -1527,13 +1556,15 @@ impl Panel {
                     "action",
                 ));
             }
-            if ui
-                .add_enabled_ui(self.seq.is_some(), |ui| {
+            let mut save = ui
+                .add_enabled_ui(self.can_save_selected(), |ui| {
                     primary(ui, &t!("es.document.save_selected"))
                 })
-                .inner
-                .clicked()
-            {
+                .inner;
+            if self.seq.is_some() && !self.selected_source_complete {
+                save = save.on_disabled_hover_text(t!("es.document.incomplete_source"));
+            }
+            if save.clicked() {
                 match self.versioned_path() {
                     Some(path) => {
                         action =
@@ -1685,6 +1716,39 @@ mod tests {
             assert!(!valid_search_target(invalid), "{invalid}");
         }
         Ok(())
+    }
+
+    #[test]
+    fn saving_requires_a_complete_source_but_deletion_only_requires_a_version() {
+        let mut panel = Panel {
+            index: "catalog".into(),
+            search_json: true,
+            filter: r#"{"query":{"match_all":{}},"_source":["title"]}"#.into(),
+            ..Panel::default()
+        };
+        assert_eq!(
+            panel.search_call(0).expect("valid search").3,
+            "documents-filtered"
+        );
+        let mut hit = json!({
+            "_index": "catalog",
+            "_id": "article",
+            "_seq_no": 1,
+            "_primary_term": 1,
+        });
+        panel.select_document(&hit);
+        assert!(!panel.can_save_selected());
+        assert!(panel.versioned_path().is_some());
+
+        hit["_source"] = json!({"title": "Article"});
+        panel.search_source = SearchSource::Filtered;
+        panel.select_document(&hit);
+        assert!(!panel.can_save_selected());
+        assert!(panel.versioned_path().is_some());
+
+        panel.search_source = SearchSource::Full;
+        panel.select_document(&hit);
+        assert!(panel.can_save_selected());
     }
 
     #[test]

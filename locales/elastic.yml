@@ -524,6 +524,9 @@ es.document.save_selected:
 es.document.no_version:
   en: "Select a document with a version that allows a safe save."
   pl: "Wybierz dokument z wersją umożliwiającą bezpieczny zapis."
+es.document.incomplete_source:
+  en: "Run a search that returns the full document source to save changes."
+  pl: "Wyszukaj dokument z pełnym źródłem, aby zapisać zmiany."
 es.document.delete_selected:
   en: "Delete Selected"
   pl: "Usuń wybrany"
