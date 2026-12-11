@@ -10,7 +10,7 @@ Thank you for helping improve Neruvik. Contributions can include bug reports, do
 
 ## Development setup
 
-Install stable Rust with rustfmt and clippy, and Git. See the [README](README.md) for platform prerequisites and optional integrations. Clone the repository, create a branch from `main`, and run `cargo run --locked` to start the application.
+Install Git and stable Rust with rustfmt and Clippy. See the [build instructions in the README](README.md#building-from-source) for platform prerequisites. Clone the repository and create a branch from `main`. Run `cargo build --locked` to compile the application or `cargo run --locked` to build and launch it.
 
 ## Submitting a change
 
@@ -41,13 +41,23 @@ CI runs these checks on Linux and Windows for every pull request and push to `ma
 
 ## Project conventions
 
-Read [AGENTS.md](AGENTS.md) for repository conventions. Keep credentials and runtime data out of commits. Project settings and environment values may contain sensitive information. Do not edit the vendored egui text editor in `src/text_edit/upstream/` by hand: `sh scripts/vendor-text-edit.sh` refreshes it from the egui version in `Cargo.lock` and applies `scripts/text_edit.patch`; `--check` verifies it. Add new editor behavior through the `Extension` trait.
+Read [AGENTS.md](AGENTS.md) for repository conventions. Follow the [BeautifulRust guidelines](.claude/skills/rust-best-practices/SKILL.md) and use the [Rust review checklist](.claude/skills/rust-review/SKILL.md) for review. The `[lints]` tables in [Cargo.toml](Cargo.toml) set lint levels, and [clippy.toml](clippy.toml) sets thresholds and disallowed methods. Keep functions under 120 lines. For egui panels, split rendering into methods that return user actions and handle those actions after drawing.
 
-See the [extension host protocol](docs/extension-host-protocol.md) for document synchronization and live diagnostics from VS Code extensions.
+Keep credentials and runtime data out of commits. Project settings and environment values may contain sensitive information. Add editor behavior through the `Extension` trait. Use `sh scripts/vendor-text-edit.sh` to regenerate the vendored editor in `src/text_edit/upstream/` whenever it changes. The script copies the egui version in `Cargo.lock` and applies `scripts/text_edit.patch`. Pass `--check` to verify the generated files.
 
 By submitting a contribution, you confirm that you have the right to license it and agree to its distribution under the project's [MIT License](LICENSE). If rights to any part belong to an employer, client, or other party, obtain permission before submitting it. Keep third-party attribution and license notices intact, and identify the origin and license of any third-party material in the pull request.
 
 When changing `Cargo.lock`, review the dependency licenses and regenerate the report with `sh scripts/update-license-report.sh` using [cargo-about 0.7.1](https://github.com/EmbarkStudios/cargo-about/releases/tag/0.7.1). Check whether new or updated packages need upstream notices in `licenses/additional-notices.txt`, particularly if they bundle native code, fonts, or other assets. Before redistributing an older binary, use the license notices for the dependency versions in that release.
+
+## Architecture map
+
+| Area | Where to start |
+| --- | --- |
+| Application and window | [`src/main.rs`](src/main.rs) defines `App`, owns open documents, and coordinates the egui update loop. [`src/ui.rs`](src/ui.rs) and [`src/ui/`](src/ui/) contain the window layout and panels, including the project sidebar, editor, dock, and status bar. |
+| Editor and storage | [`src/ui/editor.rs`](src/ui/editor.rs) draws and connects the editor to the document. [`src/text_edit/`](src/text_edit/) contains the egui widget and its extension hooks. [`src/workspace.rs`](src/workspace.rs) holds project settings and file operations, and [`src/save.rs`](src/save.rs) handles manual saves and autosave. |
+| Language servers and extensions | [`src/language.rs`](src/language.rs) manages language-server processes and LSP messages. [`src/editing.rs`](src/editing.rs) applies editor and workspace edits. [`src/diagnostics.rs`](src/diagnostics.rs) groups diagnostics by producer, and [`src/extension_host.rs`](src/extension_host.rs) connects VSIX extensions to the editor. See the [extension host protocol](docs/extension-host-protocol.md) for document synchronization and live diagnostics. |
+| Agent and permissions | [`src/agent.rs`](src/agent.rs) coordinates agent turns and results. [`src/permission.rs`](src/permission.rs) handles agent permission prompts, and [`src/trust.rs`](src/trust.rs) stores per-project trust decisions in the user's settings. |
+| Git | [`src/git.rs`](src/git.rs) wraps Git operations for the app. [`src/history.rs`](src/history.rs) implements the history graph, and [`src/worktree.rs`](src/worktree.rs) manages task worktrees and integration of their changes. |
 
 ## Translations
 
