@@ -55,5 +55,5 @@ Coverage values:
 
 | Scenario | Issue |
 | --- | --- |
-| `navigation/goto-line-focus-on-first-open` | The first Go to Line dialog of a session opens without focus in its input, so typed text goes nowhere. Reopening it works. Seen headless and in the real window. |
-| `navigation/find-in-file` | Mod+F opens the find bar without focusing its input, so the search text is typed into the file. |
+| `navigation/goto-line-focus-on-first-open` | #125: The first Go to Line dialog of a session opens without focus in its input, so typed text goes nowhere. Reopening it works. Seen headless and in the real window. |
+| `navigation/find-in-file` | #126: Mod+F opens the find bar without focusing its input, so the search text is typed into the file. |
