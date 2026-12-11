@@ -43,6 +43,8 @@ CI runs these checks on Linux and Windows for every pull request and push to `ma
 
 Read [AGENTS.md](AGENTS.md) for repository conventions. Keep credentials and runtime data out of commits. Project settings and environment values may contain sensitive information. Do not edit the vendored egui text editor in `src/text_edit/upstream/` by hand: `sh scripts/vendor-text-edit.sh` refreshes it from the egui version in `Cargo.lock` and applies `scripts/text_edit.patch`; `--check` verifies it. Add new editor behavior through the `Extension` trait.
 
+See the [extension host protocol](docs/extension-host-protocol.md) for document synchronization and live diagnostics from VS Code extensions.
+
 By submitting a contribution, you confirm that you have the right to license it and agree to its distribution under the project's [MIT License](LICENSE). If rights to any part belong to an employer, client, or other party, obtain permission before submitting it. Keep third-party attribution and license notices intact, and identify the origin and license of any third-party material in the pull request.
 
 When changing `Cargo.lock`, review the dependency licenses and regenerate the report with `sh scripts/update-license-report.sh` using [cargo-about 0.7.1](https://github.com/EmbarkStudios/cargo-about/releases/tag/0.7.1). Check whether new or updated packages need upstream notices in `licenses/additional-notices.txt`, particularly if they bundle native code, fonts, or other assets. Before redistributing an older binary, use the license notices for the dependency versions in that release.
