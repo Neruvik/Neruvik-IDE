@@ -288,8 +288,8 @@ es.json_response:
   en: "JSON Response"
   pl: "Odpowiedź JSON"
 es.indices.filter:
-  en: "Filter indices"
-  pl: "Filtruj indeksy"
+  en: "Filter by index name or alias"
+  pl: "Filtruj według nazwy lub aliasu"
 es.indices.refresh:
   en: "Refresh List"
   pl: "Odśwież listę"
@@ -299,9 +299,6 @@ es.indices.operations:
 es.indices.show_documents:
   en: "Show Documents"
   pl: "Pokaż dokumenty"
-es.indices.response:
-  en: "Index Response"
-  pl: "Odpowiedź indeksu"
 es.diagnostics.hint:
   en: "Read tasks, active recoveries and the reason a shard is unassigned."
   pl: "Odczytaj zadania, aktywne odzyskiwanie i przyczynę braku przydziału sharda."
@@ -440,6 +437,84 @@ es.indices.col_documents:
 es.indices.col_size:
   en: "Size"
   pl: "Rozmiar"
+es.indices.status_all:
+  en: "All"
+  pl: "Wszystkie"
+es.indices.status_open:
+  en: "Open"
+  pl: "Otwarty"
+es.indices.status_closed:
+  en: "Closed"
+  pl: "Zamknięty"
+es.indices.sort_name:
+  en: "Name (A–Z)"
+  pl: "Nazwa (A–Z)"
+es.indices.sort_documents:
+  en: "Documents (most first)"
+  pl: "Dokumenty (od największej liczby)"
+es.indices.sort_size:
+  en: "Size (largest first)"
+  pl: "Rozmiar (od największego)"
+es.indices.total_documents:
+  en: "Total Documents"
+  pl: "Dokumenty łącznie"
+es.indices.total_size:
+  en: "Total Size"
+  pl: "Łączny rozmiar"
+es.indices.active_shards:
+  en: "Active Cluster Shards"
+  pl: "Aktywne shardy klastra"
+es.indices.average_size:
+  en: "Average Index Size"
+  pl: "Średni rozmiar indeksu"
+es.indices.data_stream:
+  en: "Data Stream"
+  pl: "Strumień danych"
+es.indices.unavailable:
+  en: "Unavailable"
+  pl: "Niedostępne"
+es.indices.rows_per_page:
+  en: "Rows per Page"
+  pl: "Wierszy na stronę"
+es.indices.range:
+  en: "%{start}–%{end} of %{count}"
+  pl: "%{start}–%{end} z %{count}"
+es.indices.previous:
+  en: "Previous Page"
+  pl: "Poprzednia strona"
+es.indices.next:
+  en: "Next Page"
+  pl: "Następna strona"
+es.indices.summary:
+  en: "Summary"
+  pl: "Podsumowanie"
+es.indices.analyzer:
+  en: "Default Analyzer"
+  pl: "Domyślny analizator"
+es.indices.ilm:
+  en: "ILM Policy"
+  pl: "Polityka ILM"
+es.indices.refresh_interval:
+  en: "Refresh Interval"
+  pl: "Odstęp odświeżania"
+es.indices.shards:
+  en: "Shards"
+  pl: "Shardy"
+es.indices.shard_count:
+  en: "Total shards: %{count}"
+  pl: "Liczba shardów: %{count}"
+es.indices.shards_unavailable:
+  en: "Shard allocation unavailable"
+  pl: "Rozmieszczenie shardów niedostępne"
+es.indices.allocation:
+  en: "Shard Allocation"
+  pl: "Rozmieszczenie shardów"
+es.indices.assigned:
+  en: "Assigned shards: %{assigned} / %{count}"
+  pl: "Przydzielone shardy: %{assigned} / %{count}"
+es.indices.inspect:
+  en: "Inspect Index"
+  pl: "Sprawdź indeks"
 es.search.target:
   en: "Indices, aliases or pattern"
   pl: "Indeksy, aliasy lub wzorzec"
