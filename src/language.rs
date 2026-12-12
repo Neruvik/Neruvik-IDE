@@ -216,6 +216,14 @@ impl Client {
         )
     }
 
+    /// Whether this server advertised `textDocument/prepareCallHierarchy` during initialization.
+    pub(super) fn supports_call_hierarchy(&self) -> bool {
+        matches!(
+            self.capabilities["callHierarchyProvider"],
+            Value::Bool(true) | Value::Object(_)
+        )
+    }
+
     /// Start a process using Content-Length framing and the shared shutdown sequence.
     pub(super) fn launch(
         command: &mut std::process::Command,
