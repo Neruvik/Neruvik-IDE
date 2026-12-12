@@ -1,0 +1,36 @@
+{
+  "name": "Autosave writes the file after a pause in typing",
+  "feature": "files.save",
+  "fixture": "rust-basic",
+  "preferences": {
+    "auto_save": "after_delay"
+  },
+  "steps": [
+    {
+      "open": "src/lib.rs"
+    },
+    {
+      "caret": [
+        1,
+        1
+      ]
+    },
+    {
+      "type": "// a\n"
+    },
+    {
+      "expect": {
+        "dirty": true
+      }
+    },
+    {
+      "expect": {
+        "dirty": false,
+        "files": {
+          "src/lib.rs": "// a\npub fn greet(name: &str) -> String {\n    format!(\"Hello, {name}!\")\n}\n"
+        },
+        "timeout_ms": 5000
+      }
+    }
+  ]
+}

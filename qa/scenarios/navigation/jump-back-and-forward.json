@@ -1,0 +1,61 @@
+{
+  "name": "Go back to the place before a jump and forward again",
+  "feature": "navigation.jump-history",
+  "fixture": "rust-basic",
+  "steps": [
+    {
+      "open": "src/main.rs"
+    },
+    {
+      "caret": [
+        1,
+        1
+      ]
+    },
+    {
+      "frames": 3
+    },
+    {
+      "keys": "Mod+L"
+    },
+    {
+      "frames": 5
+    },
+    {
+      "type": "7"
+    },
+    {
+      "keys": "Enter"
+    },
+    {
+      "expect": {
+        "cursor": [
+          7,
+          1
+        ]
+      }
+    },
+    {
+      "keys": "Mod+OpenBracket"
+    },
+    {
+      "expect": {
+        "cursor": [
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "keys": "Mod+CloseBracket"
+    },
+    {
+      "expect": {
+        "cursor": [
+          7,
+          1
+        ]
+      }
+    }
+  ]
+}

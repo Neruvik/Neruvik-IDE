@@ -1,0 +1,47 @@
+{
+  "name": "Undo and redo typed text",
+  "feature": "editing.undo",
+  "fixture": "rust-basic",
+  "steps": [
+    {
+      "open": "src/lib.rs"
+    },
+    {
+      "caret": [
+        1,
+        1
+      ]
+    },
+    {
+      "type": "// note"
+    },
+    {
+      "expect": {
+        "line": [
+          1,
+          "// notepub fn greet(name: &str) -> String {"
+        ]
+      }
+    },
+    {
+      "keys": "Mod+Z"
+    },
+    {
+      "expect": {
+        "text": "pub fn greet(name: &str) -> String {\n    format!(\"Hello, {name}!\")\n}\n"
+      }
+    },
+    {
+      "keys": "Mod+Shift+Z"
+    },
+    {
+      "expect": {
+        "line": [
+          1,
+          "// notepub fn greet(name: &str) -> String {"
+        ],
+        "dirty": true
+      }
+    }
+  ]
+}

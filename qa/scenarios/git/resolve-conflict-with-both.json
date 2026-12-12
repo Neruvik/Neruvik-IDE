@@ -1,0 +1,102 @@
+{
+  "name": "Resolve a merge conflict by keeping both sides",
+  "feature": "git.conflicts",
+  "fixture": "rust-basic",
+  "git": true,
+  "files": {
+    "a.txt": "top\nbase\n",
+    ".gitignore": ".neruvik/\n"
+  },
+  "modes": [
+    "headless"
+  ],
+  "steps": [
+    {
+      "git": [
+        "checkout",
+        "--quiet",
+        "-b",
+        "other"
+      ]
+    },
+    {
+      "write_file": {
+        "path": "a.txt",
+        "text": "top\ntheirs\n"
+      }
+    },
+    {
+      "git": [
+        "commit",
+        "--quiet",
+        "--all",
+        "--message=theirs"
+      ]
+    },
+    {
+      "git": [
+        "checkout",
+        "--quiet",
+        "main"
+      ]
+    },
+    {
+      "write_file": {
+        "path": "a.txt",
+        "text": "top\nmine\n"
+      }
+    },
+    {
+      "git": [
+        "commit",
+        "--quiet",
+        "--all",
+        "--message=mine"
+      ]
+    },
+    {
+      "git": [
+        "!",
+        "merge",
+        "other"
+      ]
+    },
+    {
+      "expect": {
+        "git": {
+          "conflicted": [
+            "a.txt"
+          ]
+        }
+      }
+    },
+    {
+      "keys": "Mod+J"
+    },
+    {
+      "click": "Git"
+    },
+    {
+      "click": "a.txt"
+    },
+    {
+      "click": "Both: Mine, then Theirs"
+    },
+    {
+      "click": "Save and Mark as Resolved"
+    },
+    {
+      "expect": {
+        "files": {
+          "a.txt": "top\nmine\ntheirs\n"
+        },
+        "git": {
+          "conflicted": [],
+          "staged": [
+            "a.txt"
+          ]
+        }
+      }
+    }
+  ]
+}

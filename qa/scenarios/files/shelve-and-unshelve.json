@@ -1,0 +1,49 @@
+{
+  "name": "Shelve an unsaved tab and restore it",
+  "feature": "files.shelves",
+  "fixture": "rust-basic",
+  "modes": [
+    "headless"
+  ],
+  "steps": [
+    {
+      "open": "src/lib.rs"
+    },
+    {
+      "caret": [
+        1,
+        1
+      ]
+    },
+    {
+      "type": "// wip\n"
+    },
+    {
+      "keys": "Mod+Shift+S"
+    },
+    {
+      "click": "Shelve 1 file"
+    },
+    {
+      "expect": {
+        "tabs": [],
+        "status_contains": "Shelved 1 file",
+        "files": {
+          "src/lib.rs": "pub fn greet(name: &str) -> String {\n    format!(\"Hello, {name}!\")\n}\n"
+        }
+      }
+    },
+    {
+      "click": "Unshelve"
+    },
+    {
+      "expect": {
+        "tabs": [
+          "src/lib.rs"
+        ],
+        "text_contains": "// wip\npub fn greet",
+        "dirty": true
+      }
+    }
+  ]
+}

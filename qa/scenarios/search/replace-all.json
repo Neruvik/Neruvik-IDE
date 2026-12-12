@@ -1,0 +1,41 @@
+{
+  "name": "Replace every hit in the project",
+  "feature": "search.project",
+  "fixture": "rust-basic",
+  "modes": [
+    "headless"
+  ],
+  "steps": [
+    {
+      "open": "src/main.rs"
+    },
+    {
+      "keys": "Mod+Shift+F"
+    },
+    {
+      "frames": 3
+    },
+    {
+      "type": "greet"
+    },
+    {
+      "click": "⇄"
+    },
+    {
+      "click": "Replace with"
+    },
+    {
+      "type": "welcome"
+    },
+    {
+      "click": "Replace All (1)"
+    },
+    {
+      "expect": {
+        "files": {
+          "src/lib.rs": "pub fn welcome(name: &str) -> String {\n    format!(\"Hello, {name}!\")\n}\n"
+        }
+      }
+    }
+  ]
+}

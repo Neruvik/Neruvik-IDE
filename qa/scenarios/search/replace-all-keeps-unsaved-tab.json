@@ -1,0 +1,52 @@
+{
+  "name": "Replace All does not lose unsaved changes",
+  "feature": "search.project",
+  "fixture": "rust-basic",
+  "modes": [
+    "headless"
+  ],
+  "steps": [
+    {
+      "open": "src/lib.rs"
+    },
+    {
+      "caret": [
+        3,
+        2
+      ]
+    },
+    {
+      "type": "\n// mine"
+    },
+    {
+      "keys": "Mod+Shift+F"
+    },
+    {
+      "frames": 3
+    },
+    {
+      "type": "greet"
+    },
+    {
+      "click": "⇄"
+    },
+    {
+      "click": "Replace with"
+    },
+    {
+      "type": "welcome"
+    },
+    {
+      "click": "Replace All (1)"
+    },
+    {
+      "frames": 60
+    },
+    {
+      "expect": {
+        "active": "src/lib.rs",
+        "text_contains": "// mine"
+      }
+    }
+  ]
+}

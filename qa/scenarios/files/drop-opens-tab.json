@@ -1,0 +1,25 @@
+{
+  "name": "A file dropped on the window opens in a tab",
+  "feature": "files.drop",
+  "fixture": "rust-basic",
+  "steps": [
+    {
+      "open": "src/main.rs"
+    },
+    {
+      "drop_files": [
+        "src/lib.rs"
+      ]
+    },
+    {
+      "expect": {
+        "active": "src/lib.rs",
+        "tabs": [
+          "src/main.rs",
+          "src/lib.rs"
+        ],
+        "dirty": false
+      }
+    }
+  ]
+}

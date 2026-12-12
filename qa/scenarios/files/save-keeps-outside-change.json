@@ -1,0 +1,40 @@
+{
+  "name": "Saving does not overwrite a change made outside the editor",
+  "feature": "files.save",
+  "fixture": "rust-basic",
+  "steps": [
+    {
+      "open": "src/lib.rs"
+    },
+    {
+      "caret": [
+        1,
+        1
+      ]
+    },
+    {
+      "type": "// mine\n"
+    },
+    {
+      "write_file": {
+        "path": "src/lib.rs",
+        "text": "// theirs\n"
+      }
+    },
+    {
+      "keys": "Mod+S"
+    },
+    {
+      "frames": 30
+    },
+    {
+      "expect": {
+        "dirty": true,
+        "text_contains": "// mine",
+        "files": {
+          "src/lib.rs": "// theirs\n"
+        }
+      }
+    }
+  ]
+}

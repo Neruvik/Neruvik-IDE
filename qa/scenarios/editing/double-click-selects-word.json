@@ -1,0 +1,33 @@
+{
+  "name": "Double-click selects a word and typing replaces it",
+  "feature": "editing.typing",
+  "fixture": "rust-basic",
+  "steps": [
+    {
+      "open": "src/lib.rs"
+    },
+    {
+      "frames": 5
+    },
+    {
+      "click_text": {
+        "at": [
+          1,
+          9
+        ],
+        "clicks": 2
+      }
+    },
+    {
+      "type": "welcome"
+    },
+    {
+      "expect": {
+        "line": [
+          1,
+          "pub fn welcome(name: &str) -> String {"
+        ]
+      }
+    }
+  ]
+}

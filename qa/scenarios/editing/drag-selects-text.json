@@ -1,0 +1,36 @@
+{
+  "name": "Dragging selects text and typing replaces it",
+  "feature": "editing.typing",
+  "fixture": "rust-basic",
+  "steps": [
+    {
+      "open": "src/lib.rs"
+    },
+    {
+      "frames": 5
+    },
+    {
+      "drag_text": {
+        "from": [
+          2,
+          5
+        ],
+        "to": [
+          2,
+          30
+        ]
+      }
+    },
+    {
+      "type": "name.to_owned()"
+    },
+    {
+      "expect": {
+        "line": [
+          2,
+          "    name.to_owned()"
+        ]
+      }
+    }
+  ]
+}
