@@ -2186,6 +2186,7 @@ fn main() -> eframe::Result {
         },
         Box::new(move |cc| {
             chrome::install_native_fonts(&cc.egui_ctx);
+            chrome::enable_window_shadow(cc);
             let open_last = initial.is_none();
             let mut app = App::new(&cc.egui_ctx, initial);
             theme::apply(&cc.egui_ctx, &app.preferences.theme);

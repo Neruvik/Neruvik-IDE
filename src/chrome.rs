@@ -503,6 +503,34 @@ pub fn settings_button(ui: &mut Ui, label: &str) -> egui::Response {
     response
 }
 
+/// Gives the borderless Windows window the system shadow, as a decorated one has. Extending the
+/// frame by one pixel into the client area makes the compositor draw it; other platforms already
+/// get it from the compositor or draw their own outline.
+#[cfg(windows)]
+pub fn enable_window_shadow(cc: &eframe::CreationContext<'_>) {
+    use raw_window_handle::{HasWindowHandle as _, RawWindowHandle};
+    use windows_sys::Win32::Graphics::Dwm::DwmExtendFrameIntoClientArea;
+    use windows_sys::Win32::UI::Controls::MARGINS;
+
+    let Ok(handle) = cc.window_handle() else {
+        return;
+    };
+    let RawWindowHandle::Win32(window) = handle.as_raw() else {
+        return;
+    };
+    let margins = MARGINS {
+        cxLeftWidth: 1,
+        cxRightWidth: 1,
+        cyTopHeight: 1,
+        cyBottomHeight: 1,
+    };
+    // SAFETY: the handle belongs to the live window being created, and `margins` outlives the call.
+    unsafe { DwmExtendFrameIntoClientArea(window.hwnd.get() as _, &margins) };
+}
+
+#[cfg(not(windows))]
+pub fn enable_window_shadow(_: &eframe::CreationContext<'_>) {}
+
 /// Whether Neruvik draws its own window frame and buttons instead of the system's.
 pub const fn custom_frame() -> bool {
     cfg!(any(windows, target_os = "linux"))

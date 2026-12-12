@@ -2925,6 +2925,7 @@ dependencies = [
  "libc",
  "mysql",
  "portable-pty",
+ "raw-window-handle",
  "regex",
  "reqwest",
  "rfd",
