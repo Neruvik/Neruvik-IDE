@@ -263,6 +263,7 @@ impl App {
                     let selection = self
                         .selected_text(ctx)
                         .filter(|text| !text.contains('\n') && text.trim().len() > 1);
+                    self.search.kind = crate::search::Kind::Code;
                     self.open_project_search(ctx, selection);
                 }
             }

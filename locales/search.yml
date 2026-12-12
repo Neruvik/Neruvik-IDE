@@ -9,8 +9,8 @@ search.kind.files:
   en: "Files"
   pl: "Pliki"
 search.status.type_name:
-  en: "Type part of a name or path"
-  pl: "Wpisz część nazwy lub ścieżki"
+  en: "Type part of a name, a path or a mask like *.rs"
+  pl: "Wpisz część nazwy, ścieżkę lub maskę, np. *.rs"
 search.status.type_code:
   en: "Type a piece of code"
   pl: "Wpisz fragment kodu"

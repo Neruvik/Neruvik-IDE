@@ -416,6 +416,12 @@ pub struct Panel {
 }
 
 impl Panel {
+    fn has_query(&self) -> bool {
+        !self.query.trim().is_empty()
+            || (self.kind == Kind::Files
+                && self.masks.split(',').any(|part| !part.trim().is_empty()))
+    }
+
     fn count(&self) -> usize {
         if self.kind == Kind::Files {
             self.paths.len()
@@ -428,7 +434,7 @@ impl Panel {
         if let Some(error) = &self.error {
             return error.clone();
         }
-        if self.query.trim().is_empty() {
+        if !self.has_query() {
             return if self.kind == Kind::Files {
                 t!("search.status.type_name").into_owned()
             } else {
@@ -548,19 +554,26 @@ impl App {
         let Some(workspace) = &self.workspace else {
             return;
         };
-        if panel.query.trim().is_empty() {
+        if !panel.has_query() {
             return;
         }
-        let masks = masks(&panel.masks);
+        let filters = masks(&panel.masks);
         let candidates = panel.scope.candidates(workspace, &self.tabs);
         if panel.kind == Kind::Files {
             let started = Instant::now();
             let query = panel.query.trim().to_lowercase();
+            let glob_query = query.contains(['*', '?']).then(|| masks(&query));
             let mut paths: Vec<_> = candidates
                 .into_iter()
                 .filter(|path| {
-                    matches_mask(&masks, path)
-                        && path.to_string_lossy().to_lowercase().contains(&query)
+                    matches_mask(&filters, path)
+                        && glob_query.as_ref().map_or_else(
+                            || {
+                                query.is_empty()
+                                    || path.to_string_lossy().to_lowercase().contains(&query)
+                            },
+                            |patterns| matches_mask(patterns, path),
+                        )
                 })
                 .collect();
             paths.sort_by_cached_key(|path| {
@@ -589,7 +602,7 @@ impl App {
                     candidates,
                     open,
                     regex,
-                    masks,
+                    filters,
                     ctx.clone(),
                 ));
             }
@@ -1356,6 +1369,73 @@ mod tests {
         editor.search.scope = Scope::OpenTabs;
         editor.restart_search(&ctx);
         assert!(editor.search.paths.is_empty(), "{:?}", editor.search.paths);
+        Ok(())
+    }
+
+    #[test]
+    fn project_extension_filter_limits_content_and_file_search() -> io::Result<()> {
+        let project = tempfile::tempdir()?;
+        let rust = Path::new("sample.rs");
+        let markdown = Path::new("sample.md");
+        for file in [rust, markdown] {
+            fs::write(project.path().join(file), "needle")?;
+        }
+        let ctx = Context::default();
+        let mut editor = App::new(&ctx, None);
+        editor.recent_path = None;
+        editor.open_project(project.path(), &ctx);
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while editor
+            .workspace
+            .as_ref()
+            .expect("project")
+            .indexing
+            .is_some()
+        {
+            assert!(Instant::now() < deadline);
+            editor.poll_indexing(&ctx);
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        // The project shortcut must search contents even after a file-name search.
+        editor.search.kind = Kind::Files;
+        editor.search.masks = "*.rs".into();
+        editor.search.query = "needle".into();
+        let modifiers = egui::Modifiers::COMMAND | egui::Modifiers::SHIFT;
+        let input = egui::RawInput {
+            modifiers,
+            events: vec![egui::Event::Key {
+                key: Key::F,
+                physical_key: Some(Key::F),
+                pressed: true,
+                repeat: false,
+                modifiers,
+            }],
+            ..Default::default()
+        };
+        let _ = ctx.run(input, |ctx| editor.shortcuts(ctx));
+        while editor.search.running.is_some() {
+            assert!(Instant::now() < deadline);
+            editor.poll_search();
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert_eq!(editor.search.hits.len(), 1);
+        assert_eq!(editor.search.hits[0].path, rust);
+        editor.search.kind = Kind::Files;
+        editor.search.query.clear();
+        editor.restart_search(&ctx);
+        assert_eq!(editor.search.paths, [rust]);
+        assert!(editor.search.status(false).starts_with("1 "));
+        editor.search.masks.clear();
+        editor.search.query = "*.rs".into();
+        editor.restart_search(&ctx);
+        assert_eq!(editor.search.paths, [rust]);
+        editor.search.masks = "*.md".into();
+        editor.restart_search(&ctx);
+        assert!(editor.search.paths.is_empty());
+        editor.search.query.clear();
+        editor.search.masks = " , ".into();
+        editor.restart_search(&ctx);
+        assert!(editor.search.paths.is_empty());
         Ok(())
     }
 
