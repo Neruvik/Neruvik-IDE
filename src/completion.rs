@@ -285,9 +285,11 @@ impl App {
             return None;
         }
         let id = self.next_id;
-        client
-            .send(json!({"id": id, "method": "completionItem/resolve", "params": item}))
-            .ok()?;
+        let request = json!({"id": id, "method": "completionItem/resolve", "params": item});
+        if let Err(error) = client.send(request) {
+            self.status = error.to_string();
+            return None;
+        }
         self.next_id += 1;
         Some(id)
     }

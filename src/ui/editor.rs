@@ -3858,6 +3858,34 @@ mod caret_tests {
 
     #[cfg(unix)]
     #[test]
+    fn a_resolve_that_cannot_be_sent_is_reported() -> io::Result<()> {
+        let _serial = crate::language::one_at_a_time();
+        let mut harness = suggestions(true)?;
+        // A server that reads nothing, so that the queue to it fills up.
+        let root = harness.project.path().to_path_buf();
+        let ctx = harness.ctx.clone();
+        let sleep = ["sleep".to_owned(), "60".to_owned()];
+        let mut client = crate::language::Client::start(&root, "phpactor", &sleep, ctx)?;
+        client.capabilities = serde_json::json!({"completionProvider": {"resolveProvider": true}});
+        let large = serde_json::json!({"text": "x".repeat(1 << 18)});
+        while client.send(large.clone()).is_ok() {}
+        // The writer takes one more before the pipe blocks it.
+        std::thread::sleep(Duration::from_millis(200));
+        while client.send(large.clone()).is_ok() {}
+        harness.app.clients.insert("phpactor".into(), client);
+        let first = next_id(&harness);
+        harness.app.document_selected();
+        assert_eq!(
+            harness.app.status,
+            io::Error::from(io::ErrorKind::WouldBlock).to_string()
+        );
+        assert_eq!(next_id(&harness), first);
+        assert_eq!(documented(&harness), []);
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    #[test]
     fn documentation_is_drawn_beside_the_list() -> io::Result<()> {
         let _serial = crate::language::one_at_a_time();
         let mut harness = suggestions(true)?;
