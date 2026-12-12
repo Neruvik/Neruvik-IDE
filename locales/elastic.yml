@@ -860,3 +860,15 @@ es.queries.complete:
 es.queries.partial:
   en: "Partial Results"
   pl: "Wyniki częściowe"
+es.indices.create_inspect:
+  en: "Create or inspect an index"
+  pl: "Utwórz lub sprawdź indeks"
+es.indices.actions_for:
+  en: "Actions for %{index}"
+  pl: "Operacje na indeksie %{index}"
+es.queries.response:
+  en: "Response · %{target}"
+  pl: "Odpowiedź · %{target}"
+es.queries.open_response:
+  en: "Open JSON in a tab"
+  pl: "Otwórz JSON w karcie"

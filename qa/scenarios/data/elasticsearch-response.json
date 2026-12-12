@@ -1,0 +1,94 @@
+{
+  "name": "Inspect a JSON response and return to the query",
+  "feature": "data.elasticsearch",
+  "fixture": "rust-basic",
+  "files": {
+    ".neruvik/config.json": "{\n  \"elasticsearch\": {\n    \"Local\": {\n      \"url\": \"${HTTP}\",\n      \"username\": \"\",\n      \"auth\": \"none\"\n    }\n  }\n}\n"
+  },
+  "http": {
+    "GET /": {
+      "body": {
+        "cluster_name": "qa-cluster"
+      }
+    },
+    "GET /_cluster/health": {
+      "body": {
+        "cluster_name": "qa-cluster",
+        "status": "green"
+      }
+    },
+    "GET /_cat/indices": {
+      "body": [
+        {
+          "index": "products",
+          "status": "open"
+        }
+      ]
+    },
+    "GET /_cat/shards": {
+      "body": []
+    },
+    "GET /_nodes/stats/os,jvm,fs,indices/shard_stats": {
+      "body": {
+        "nodes": {}
+      }
+    },
+    "POST /*/_search": {
+      "body": "{\"hits\":{\"hits\":[]},\"took\":7}"
+    }
+  },
+  "modes": [
+    "headless"
+  ],
+  "steps": [
+    {
+      "keys": "Mod+J"
+    },
+    {
+      "click": "Elastic"
+    },
+    {
+      "expect": {
+        "visible": "products"
+      }
+    },
+    {
+      "click": "Queries"
+    },
+    {
+      "click": "Run"
+    },
+    {
+      "click": "JSON"
+    },
+    {
+      "click": "Open JSON in a tab"
+    },
+    {
+      "expect": {
+        "visible": "Response · *"
+      }
+    },
+    {
+      "expect": {
+        "hidden": "Run"
+      }
+    },
+    {
+      "click": "Copy"
+    },
+    {
+      "expect": {
+        "clipboard": "{\n  \"hits\": {\n    \"hits\": []\n  },\n  \"took\": 7\n}"
+      }
+    },
+    {
+      "click": "New Query"
+    },
+    {
+      "expect": {
+        "visible": "Run"
+      }
+    }
+  ]
+}

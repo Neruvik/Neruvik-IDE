@@ -9,6 +9,7 @@ use egui::{Context, FontId, RichText, Ui};
 use serde_json::{Map, Value, json};
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 
 const MATCH_ALL: &str = r#"{
   "query": { "match_all": {} }
@@ -146,7 +147,7 @@ pub(super) struct ResultView {
     pub(super) sent: Value,
     pub(super) target: String,
     pub(super) elapsed: u128,
-    pub(super) raw: String,
+    pub(super) raw: Rc<str>,
     curl: String,
 }
 
@@ -170,7 +171,15 @@ impl Default for Editor {
     }
 }
 
+/// Retain the exact response independently of subsequent runs and closed queries.
+struct ResponseTab {
+    title: String,
+    raw: Rc<str>,
+    active: bool,
+}
+
 pub(super) struct Workbench {
+    response: Option<ResponseTab>,
     editors: Vec<Editor>,
     active: usize,
     name: String,
@@ -185,6 +194,7 @@ pub(super) struct Workbench {
 impl Default for Workbench {
     fn default() -> Self {
         Self {
+            response: None,
             editors: vec![Editor::default()],
             active: 0,
             name: String::new(),
@@ -214,8 +224,18 @@ impl Workbench {
         indices: &[&str],
         source: &Source<'_>,
     ) -> Option<Run> {
+        self.tabs(ui);
+        if let Some(response) = &self.response
+            && response.active
+        {
+            card(ui, |ui| {
+                ui.heading(&response.title);
+                copyable_text(ui, "response-tab", &response.raw);
+            });
+            return None;
+        }
         let width = ui.available_width();
-        if width >= 920.0 {
+        let run = if width >= 920.0 {
             let utility = (width * 0.222).clamp(185.0, 265.0);
             let main = width - utility - ui.spacing().item_spacing.x;
             ui.horizontal_top(|ui| {
@@ -226,7 +246,21 @@ impl Workbench {
             .inner
         } else {
             self.main(ui, root, indices, source)
+        };
+        if let Some(result) = &self.editors[self.active].result
+            && result.show(ui, &mut self.results)
+        {
+            self.response = Some(ResponseTab {
+                title: t!("es.queries.response", target = result.target).into_owned(),
+                raw: Rc::clone(&result.raw),
+                active: true,
+            });
+            ui.scroll_to_rect(
+                egui::Rect::from_min_size(ui.min_rect().min, egui::Vec2::ZERO),
+                Some(egui::Align::Min),
+            );
         }
+        run
     }
 
     fn main(
@@ -237,7 +271,7 @@ impl Workbench {
         source: &Source<'_>,
     ) -> Option<Run> {
         let width = ui.available_width();
-        let run = if width >= 660.0 {
+        if width >= 660.0 {
             let library = (width * 0.235).clamp(145.0, 215.0);
             let editor = width - library - ui.spacing().item_spacing.x;
             ui.horizontal_top(|ui| {
@@ -258,11 +292,7 @@ impl Workbench {
                 }
             });
             self.editor(ui, root, indices, source)
-        };
-        if let Some(result) = &self.editors[self.active].result {
-            result.show(ui, &mut self.results);
         }
-        run
     }
 
     fn editor(
@@ -272,7 +302,6 @@ impl Workbench {
         indices: &[&str],
         source: &Source<'_>,
     ) -> Option<Run> {
-        self.tabs(ui);
         let run = card(ui, |ui| {
             let action = self.controls(ui, indices, root);
             self.editors[self.active].text_edit(ui, source);
@@ -347,7 +376,8 @@ impl Workbench {
                 for (position, editor) in self.editors.iter().enumerate() {
                     ui.push_id(editor.id, |ui| {
                         ui.horizontal(|ui| {
-                            let active = position == self.active;
+                            let active = position == self.active
+                                && !self.response.as_ref().is_some_and(|tab| tab.active);
                             if ui
                                 .add(
                                     egui::Button::new(&editor.title)
@@ -359,6 +389,9 @@ impl Workbench {
                                 .clicked()
                             {
                                 self.active = position;
+                                if let Some(tab) = &mut self.response {
+                                    tab.active = false;
+                                }
                             }
                             if self.editors.len() > 1
                                 && ui
@@ -370,6 +403,18 @@ impl Workbench {
                             }
                         });
                     });
+                }
+                if let Some(tab) = &mut self.response {
+                    if layout::tab(ui, &tab.title, tab.active).clicked() {
+                        tab.active = true;
+                    }
+                    if ui
+                        .add(egui::Button::new("×").frame(false).small())
+                        .on_hover_text(t!("common.close"))
+                        .clicked()
+                    {
+                        self.response = None;
+                    }
                 }
                 if ui
                     .add_enabled(self.editors.len() < 12, crate::theme::compact("+"))
@@ -391,6 +436,9 @@ impl Workbench {
 
     fn open(&mut self, mut editor: Editor) {
         if self.editors.len() < 12 {
+            if let Some(tab) = &mut self.response {
+                tab.active = false;
+            }
             self.active = self.editors.len();
             editor.id = self.next_id;
             self.next_id += 1;
@@ -629,12 +677,13 @@ impl ResultView {
                 .trim_end_matches("/_search")
                 .into(),
             elapsed,
-            raw,
+            raw: raw.into(),
             curl,
         }
     }
 
-    fn show(&self, ui: &mut Ui, controls: &mut ResultControls) {
+    fn show(&self, ui: &mut Ui, controls: &mut ResultControls) -> bool {
+        let mut open = false;
         card(ui, |ui| {
             ui.horizontal_wrapped(|ui| {
                 for (value, label) in [
@@ -652,12 +701,16 @@ impl ResultView {
             self.result_summary(ui);
             match controls.tab {
                 ResultTab::Hits => hits_table(ui, &self.body, controls),
-                ResultTab::Json => copyable_text(ui, "query-response", &self.raw),
+                ResultTab::Json => {
+                    open = ui.button(t!("es.queries.open_response")).clicked();
+                    copyable_text(ui, "query-response", &self.raw);
+                }
                 ResultTab::Curl => copyable_text(ui, "query-curl", &self.curl),
                 ResultTab::Shards => super::show_data(ui, &self.body["_shards"]),
                 ResultTab::Time => self.timing(ui),
             }
         });
+        open
     }
 
     fn result_summary(&self, ui: &mut Ui) {

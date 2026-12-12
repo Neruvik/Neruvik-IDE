@@ -941,6 +941,7 @@ fn copyable_text(ui: &mut Ui, id: &str, text: &str) {
     }
     egui::ScrollArea::both()
         .id_salt(id)
+        .auto_shrink([false, true])
         .max_height(380.0)
         .show(ui, |ui| {
             ui.add(

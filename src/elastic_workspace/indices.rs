@@ -6,7 +6,7 @@ use super::{
     pal, show_data,
 };
 use crate::ui::editor::{Source, syntax_for};
-use egui::{Align, FontId, ScrollArea};
+use egui::{FontId, ScrollArea};
 use reqwest::Method;
 use std::{borrow::Cow, cmp::Reverse, collections::BTreeMap, path::Path};
 
@@ -73,6 +73,7 @@ pub(super) struct View {
     details: Option<Details>,
     reload_detail: bool,
     tab: DetailTab,
+    operations_open: bool,
 }
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
@@ -137,6 +138,17 @@ enum DetailTab {
     #[default]
     Mapping,
     Settings,
+    Shards,
+}
+
+impl DetailTab {
+    fn label(self) -> Cow<'static, str> {
+        match self {
+            Self::Mapping => t!("es.indices.mapping"),
+            Self::Settings => t!("es.indices.settings"),
+            Self::Shards => t!("es.indices.shards"),
+        }
+    }
 }
 
 struct Details {
@@ -162,6 +174,7 @@ impl View {
     }
 
     pub(super) fn clear_selection(&mut self) {
+        self.operations_open = false;
         self.selected = None;
         self.details = None;
         self.reload_detail = false;
@@ -547,50 +560,46 @@ fn status_label(ui: &mut Ui, row: &Value) {
 }
 
 impl View {
-    fn workspace(
-        &mut self,
-        ui: &mut Ui,
-        highlighting: &Source<'_>,
-        jump_to_shards: bool,
-    ) -> Option<String> {
+    fn workspace(&mut self, ui: &mut Ui, highlighting: &Source<'_>) -> Option<String> {
         let width = ui.available_width();
         if self.selected.is_some() && width >= 1060.0 {
             ui.horizontal_top(|ui| {
                 let columns_width = width - ui.spacing().item_spacing.x;
                 let sidebar = (columns_width * 0.245).clamp(240.0, 320.0);
                 let picked = column(ui, columns_width - sidebar, |ui| {
-                    self.main_column(ui, highlighting, jump_to_shards)
+                    self.main_column(ui, highlighting)
                 });
                 column(ui, sidebar, |ui| self.sidebar(ui));
                 picked
             })
             .inner
         } else {
-            let picked = self.main_column(ui, highlighting, jump_to_shards);
+            let picked = self.main_column(ui, highlighting);
             self.sidebar(ui);
             picked
         }
     }
 
-    fn main_column(
-        &mut self,
-        ui: &mut Ui,
-        highlighting: &Source<'_>,
-        jump_to_shards: bool,
-    ) -> Option<String> {
+    fn main_column(&mut self, ui: &mut Ui, highlighting: &Source<'_>) -> Option<String> {
         let picked = self.list(ui);
-        let Some(details) = &mut self.details else {
+        let (Some(name), Some(details)) = (&self.selected, &mut self.details) else {
             return picked;
         };
-        if ui.available_width() >= 700.0 {
-            ui.columns(2, |columns| {
-                details.shards_table(&mut columns[0], jump_to_shards);
-                details.json_panel(&mut columns[1], &mut self.tab, highlighting);
-            });
-        } else {
-            details.shards_table(ui, jump_to_shards);
-            details.json_panel(ui, &mut self.tab, highlighting);
-        }
+        ui.horizontal_wrapped(|ui| {
+            for tab in [DetailTab::Mapping, DetailTab::Settings, DetailTab::Shards] {
+                ui.selectable_value(&mut self.tab, tab, tab.label());
+            }
+        });
+        ui.heading(format!("{} · {name}", self.tab.label()));
+        ui.push_id(name, |ui| match self.tab {
+            DetailTab::Shards => details.shards_table(ui),
+            DetailTab::Mapping => {
+                json_panel(ui, "mapping", details.mapping_json.as_mut(), highlighting)
+            }
+            DetailTab::Settings => {
+                json_panel(ui, "settings", details.settings_json.as_mut(), highlighting)
+            }
+        });
         picked
     }
 
@@ -708,33 +717,21 @@ fn setting_text(value: &Value) -> &str {
     value.as_str().unwrap_or("—")
 }
 
-impl Details {
-    fn json_panel(&mut self, ui: &mut Ui, tab: &mut DetailTab, highlighting: &Source<'_>) {
-        card(ui, |ui| {
-            ui.horizontal_wrapped(|ui| {
-                ui.selectable_value(tab, DetailTab::Mapping, t!("es.indices.mapping"));
-                ui.selectable_value(tab, DetailTab::Settings, t!("es.indices.settings"));
-            });
-            let (id, source) = match tab {
-                DetailTab::Mapping => ("mapping", &mut self.mapping_json),
-                DetailTab::Settings => ("settings", &mut self.settings_json),
-            };
-            if let Some(source) = source {
-                if ui.button(t!("es.preview.copy_json")).clicked() {
-                    ui.ctx().copy_text(source.text.clone());
-                }
-                ui.push_id(id, |ui| source.show(ui, highlighting));
-            } else {
-                ui.label(t!("es.indices.unavailable"));
+fn json_panel(ui: &mut Ui, id: &str, source: Option<&mut SourceJson>, highlighting: &Source<'_>) {
+    card(ui, |ui| {
+        if let Some(source) = source {
+            if ui.button(t!("es.preview.copy_json")).clicked() {
+                ui.ctx().copy_text(source.text.clone());
             }
-        });
-    }
-
-    fn shards_table(&self, ui: &mut Ui, jump: bool) {
-        let title = ui.label(RichText::new(t!("es.indices.shards")).strong());
-        if jump {
-            title.scroll_to_me(Some(Align::Min));
+            ui.push_id(id, |ui| source.show(ui, highlighting));
+        } else {
+            ui.label(t!("es.indices.unavailable"));
         }
+    });
+}
+
+impl Details {
+    fn shards_table(&self, ui: &mut Ui) {
         let Some(rows) = self.shard_rows(ui) else {
             return;
         };
@@ -745,25 +742,32 @@ impl Details {
             TableColumn::new(t!("es.shards.col_state"), 68.0, 1.0),
         ];
         card(ui, |ui| {
-            grid(ui, "elastic-index-shards", &columns, 0, |mut body| {
-                for row in rows {
-                    body.row(ROW_HEIGHT, |mut cells| {
-                        cells.col(|ui| cell(ui, setting_text(&row["shard"])));
-                        cells.col(|ui| {
-                            let node = setting_text(&row["node"]);
-                            ui.add(egui::Label::new(node).truncate())
-                                .on_hover_text(node);
+            grid(
+                ui,
+                "elastic-index-shards",
+                &columns,
+                rows.len().min(12),
+                |mut body| {
+                    for row in rows {
+                        body.row(ROW_HEIGHT, |mut cells| {
+                            cells.col(|ui| cell(ui, setting_text(&row["shard"])));
+                            cells.col(|ui| {
+                                let node = setting_text(&row["node"]);
+                                ui.add(egui::Label::new(node).truncate())
+                                    .on_hover_text(node);
+                            });
+                            cells.col(|ui| cell(ui, shard_role(row)));
+                            cells.col(|ui| {
+                                cell(
+                                    ui,
+                                    RichText::new(setting_text(&row["state"]))
+                                        .color(shard_color(row)),
+                                );
+                            });
                         });
-                        cells.col(|ui| cell(ui, shard_role(row)));
-                        cells.col(|ui| {
-                            cell(
-                                ui,
-                                RichText::new(setting_text(&row["state"])).color(shard_color(row)),
-                            );
-                        });
-                    });
-                }
-            });
+                    }
+                },
+            );
         });
         ui.label(t!("es.indices.shard_count", count = rows.len()));
     }
@@ -902,58 +906,101 @@ impl App {
 
 impl super::Panel {
     fn indices_ui(&mut self, ui: &mut Ui, highlighting: &Source<'_>) -> Option<Action> {
-        let (action, jump_to_shards) = ui
+        let action = ui
             .horizontal_wrapped(|ui| {
                 self.indices.filters(ui);
                 self.index_toolbar(ui)
             })
             .inner;
-        let picked = self.indices.workspace(ui, highlighting, jump_to_shards);
-        let operations = egui::CollapsingHeader::new(t!("es.indices.operations"))
-            .id_salt("elastic-index-operations")
+        let picked = self.indices.workspace(ui, highlighting);
+        let create = egui::CollapsingHeader::new(t!("es.indices.create_inspect"))
+            .id_salt("elastic-index-create")
             .show(ui, |ui| {
-                let action = ui
-                    .horizontal_wrapped(|ui| {
-                        let create = self.index_fields(ui).map(Action::Request);
-                        if ui
-                            .add_enabled(
-                                concrete_index(&self.index),
-                                egui::Button::new(t!("es.indices.inspect")),
-                            )
-                            .clicked()
-                        {
-                            Some(Action::Select(self.index.clone()))
-                        } else {
-                            create
-                        }
-                    })
-                    .inner;
-                let maintenance = self.index_buttons(ui);
-                let alias = self.alias_row(ui);
-                if let Some(details) = &self.indices.details {
-                    egui::CollapsingHeader::new(t!("es_rest.example.aliases"))
-                        .id_salt("elastic-index-alias-metadata")
-                        .show(ui, |ui| show_data(ui, &details.aliases));
-                }
-                action.or_else(|| maintenance.or(alias).map(Action::Request))
+                ui.horizontal_wrapped(|ui| {
+                    let create = self.index_fields(ui).map(Action::Request);
+                    if ui
+                        .add_enabled(
+                            concrete_index(&self.index),
+                            egui::Button::new(t!("es.indices.inspect")),
+                        )
+                        .clicked()
+                    {
+                        Some(Action::Select(self.index.clone()))
+                    } else {
+                        create
+                    }
+                })
+                .inner
             })
             .body_returned
             .flatten();
-        let confirmation = self.index_confirmation(ui).map(Action::Request);
-        action
-            .or(confirmation)
+        let operation = self.index_dialog(ui.ctx());
+        operation
+            .or(action)
             .or(picked.map(Action::Select))
-            .or(operations)
+            .or(create)
     }
 
-    fn index_toolbar(&mut self, ui: &mut Ui) -> (Option<Action>, bool) {
+    fn index_dialog(&mut self, ctx: &Context) -> Option<Action> {
+        if !self.indices.operations_open {
+            return None;
+        }
+        if self.indices.selected.as_ref() != Some(&self.index)
+            || !concrete_index(&self.index)
+            || (self.pending.is_some() && self.pending_target != self.index)
+        {
+            self.indices.operations_open = false;
+            self.pending = None;
+            return None;
+        }
+        let dialog = egui::Modal::new(egui::Id::unique("elastic-index-actions")).show(ctx, |ui| {
+            ui.set_width(440.0_f32.min((ctx.content_rect().width() - 48.0).max(120.0)));
+            ui.heading(t!("es.indices.actions_for", index = self.index));
+            ui.label(&self.environment);
+            ui.separator();
+            if self.pending.is_some() {
+                return self.index_confirmation(ui);
+            }
+            let maintenance = self.index_buttons(ui);
+            let alias = self.alias_row(ui);
+            if let Some(details) = &self.indices.details {
+                egui::CollapsingHeader::new(t!("es_rest.example.aliases"))
+                    .id_salt("elastic-index-alias-metadata")
+                    .show(ui, |ui| {
+                        ScrollArea::vertical()
+                            .max_height(150.0)
+                            .show(ui, |ui| show_data(ui, &details.aliases));
+                    });
+            }
+            ui.separator();
+            ui.horizontal_wrapped(|ui| {
+                if ui
+                    .button(RichText::new(t!("es.indices.delete")).color(pal().error))
+                    .clicked()
+                {
+                    self.pending_target.clone_from(&self.index);
+                    self.pending = Some("delete".into());
+                }
+                if ui.button(t!("common.cancel")).clicked() {
+                    ui.close();
+                }
+            });
+            maintenance.or(alias)
+        });
+        if dialog.should_close() || dialog.inner.is_some() {
+            self.indices.operations_open = false;
+            self.pending = None;
+        }
+        dialog.inner.map(Action::Request)
+    }
+
+    fn index_toolbar(&mut self, ui: &mut Ui) -> Option<Action> {
         let mut action = ui
             .button(t!("es.indices.refresh"))
             .clicked()
             .then_some(Action::Refresh);
-        let mut jump_to_shards = false;
         let Some(name) = &self.indices.selected else {
-            return (action, jump_to_shards);
+            return action;
         };
         if ui
             .add_enabled(
@@ -964,15 +1011,6 @@ impl super::Panel {
         {
             action = Some(Action::Documents);
         }
-        if self.indices.details.is_some() {
-            if ui.button(t!("es.indices.mapping")).clicked() {
-                self.indices.tab = DetailTab::Mapping;
-            }
-            if ui.button(t!("es.indices.settings")).clicked() {
-                self.indices.tab = DetailTab::Settings;
-            }
-            jump_to_shards = ui.button(t!("es.indices.shards")).clicked();
-        }
         let exists = self.indices.selected_row().is_some()
             || self
                 .indices
@@ -981,15 +1019,16 @@ impl super::Panel {
                 .is_some_and(|details| details.metadata_loaded);
         if ui
             .add_enabled(
-                exists,
-                egui::Button::new(RichText::new(t!("es.indices.delete")).color(pal().error)),
+                exists && concrete_index(name) && name == &self.index,
+                egui::Button::new(t!("es.indices.operations")),
             )
             .clicked()
         {
-            self.pending_target.clone_from(name);
-            self.pending = Some("delete".into());
+            self.alias.clear();
+            self.pending = None;
+            self.indices.operations_open = true;
         }
-        (action, jump_to_shards)
+        action
     }
 }
 
@@ -998,6 +1037,24 @@ mod tests {
     use super::*;
     use crate::RunUiQuiet as _;
     use serde_json::json;
+
+    #[test]
+    fn changed_selection_cancels_pending_index_action() {
+        let mut panel = super::super::Panel {
+            index: "products".into(),
+            indices: View {
+                selected: Some("products".into()),
+                operations_open: true,
+                ..View::default()
+            },
+            pending_target: "archive".into(),
+            pending: Some("delete".into()),
+            ..super::super::Panel::default()
+        };
+        assert!(panel.index_dialog(&Context::default()).is_none());
+        assert!(!panel.indices.operations_open);
+        assert!(panel.pending.is_none());
+    }
 
     #[test]
     fn metric_cards_align_and_keep_sizes_on_one_line_across_widths() {
