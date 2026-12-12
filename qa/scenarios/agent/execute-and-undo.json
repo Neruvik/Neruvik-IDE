@@ -49,6 +49,7 @@
         "timeout_ms": 10000
       }
     },
+    { "expect": { "visible": "The descriptions are in the Review Changes tab.", "timeout_ms": 10000 } },
     {
       "click": "Undo All"
     },
