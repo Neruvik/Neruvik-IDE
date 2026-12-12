@@ -1330,11 +1330,19 @@ mod tests {
         };
         for width in [194.0, 340.0] {
             let ctx = Context::default();
-            let output = ctx.run(egui::RawInput::default(), |ctx| {
-                egui::CentralPanel::default().show(ctx, |ui| {
-                    ui.set_width(width);
-                    let _ = branch_row(ui, None, &status, false);
-                });
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(width, 80.0),
+                )),
+                ..Default::default()
+            };
+            let output = ctx.run(input, |ctx| {
+                egui::CentralPanel::default()
+                    .frame(egui::Frame::NONE)
+                    .show(ctx, |ui| {
+                        let _ = branch_row(ui, None, &status, false);
+                    });
             });
             let label = |value: &str| {
                 output
@@ -1353,7 +1361,7 @@ mod tests {
             let push = label("↑ 12");
             assert!(name.pos.x + name.galley.size().x <= pull.pos.x);
             assert!(pull.pos.x < push.pos.x);
-            assert!(push.pos.x + push.galley.size().x <= width + 8.0);
+            assert!(push.pos.x + push.galley.size().x <= width);
         }
     }
 
