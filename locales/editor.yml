@@ -374,9 +374,6 @@ editor.menu.hover:
 editor.menu.call_hierarchy:
   en: "Execution Trace"
   pl: "Ślad wykonania"
-editor.menu.call_hierarchy_keys:
-  en: "Execution Trace (Ctrl+Alt+H)"
-  pl: "Ślad wykonania (Ctrl+Alt+H)"
 editor.menu.quick_fixes:
   en: "💡 Quick Fixes (Ctrl+.)"
   pl: "💡 Szybkie poprawki (Ctrl+.)"
@@ -437,12 +434,6 @@ editor.toolbar.calls.tooltip:
 editor.toolbar.compare:
   en: "Compare with HEAD"
   pl: "Porównaj z HEAD"
-editor.toolbar.usages:
-  en: "Usages"
-  pl: "Użycia"
-editor.toolbar.code:
-  en: "Code"
-  pl: "Kod"
 single.error.binary:
   en: "Binary file"
   pl: "Plik binarny"

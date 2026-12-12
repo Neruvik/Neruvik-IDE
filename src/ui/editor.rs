@@ -287,8 +287,11 @@ impl App {
         if let Some(operation) = request {
             self.request(operation, ctx, false);
         }
-        if edit.inline {
-            self.open_inline(ctx);
+        match edit.menu_action {
+            Some(EditorMenuAction::InlineAgent) => self.open_inline(ctx),
+            Some(EditorMenuAction::Save) => self.save(ctx),
+            Some(EditorMenuAction::Reload) => return self.revert(),
+            None => {}
         }
         self.apply_folding(ctx, id, index, &edit);
         self.ask_for_folding(ctx, index);
@@ -780,9 +783,7 @@ impl App {
         chrome::bottom_border(ui, toolbar.response.rect, pal().soft_line);
         let mut request = None;
         match action {
-            Some(ToolbarAction::Request(operation)) => request = Some(operation),
-            Some(ToolbarAction::Save) => self.save(&ui.ctx().clone()),
-            Some(ToolbarAction::Revert) => self.revert(),
+            Some(ToolbarAction::CallHierarchy) => request = Some(Operation::CallHierarchy),
             Some(ToolbarAction::Attach) => self.attach_editor(ui.ctx(), index),
             Some(ToolbarAction::Explain) => self.explain_selection(index, ui.ctx()),
             Some(ToolbarAction::Compare) => {
@@ -1133,14 +1134,19 @@ fn gutter_width(line_numbers: bool, font_size: f32) -> f32 {
     }
 }
 
+enum EditorMenuAction {
+    InlineAgent,
+    Save,
+    Reload,
+}
+
 /// What happened in the code editor during a frame.
 #[derive(Default)]
 struct Edit {
     changed: bool,
     caret: Option<egui::Pos2>,
     request: Option<Operation>,
-    /// The agent was asked to rewrite the selection (Ctrl+I from the menu).
-    inline: bool,
+    menu_action: Option<EditorMenuAction>,
     /// The gutter was clicked on this line: on a test's mark (true) or elsewhere,
     /// which sets or clears a breakpoint.
     gutter_click: Option<(usize, bool)>,
@@ -1846,9 +1852,10 @@ fn paint_diagnostics(
     }
 }
 
-/// The editor's context menu: language server operations and the inline agent.
+/// The editor's context menu for language, folding, agent and file actions.
 fn editor_menu(ui: &mut Ui, edit: &mut Edit) {
     for (operation, title) in [
+        (Operation::Complete, t!("editor.menu.completions")),
         (Operation::References, t!("editor.menu.usages")),
         (Operation::Definition, t!("editor.menu.definition")),
         (Operation::Implementation, t!("editor.menu.implementation")),
@@ -1875,9 +1882,18 @@ fn editor_menu(ui: &mut Ui, edit: &mut Edit) {
         }
     }
     ui.separator();
-    if ui.button(t!("editor.menu.inline_agent")).clicked() {
-        edit.inline = true;
-        ui.close_menu();
+    for (action, title) in [
+        (
+            EditorMenuAction::InlineAgent,
+            t!("editor.menu.inline_agent"),
+        ),
+        (EditorMenuAction::Save, t!("editor.menu.save_file")),
+        (EditorMenuAction::Reload, t!("editor.menu.reload_file")),
+    ] {
+        if ui.button(title).clicked() {
+            edit.menu_action = Some(action);
+            ui.close_menu();
+        }
     }
 }
 
@@ -2163,9 +2179,7 @@ fn file_tab(
 }
 
 enum ToolbarAction {
-    Request(Operation),
-    Save,
-    Revert,
+    CallHierarchy,
     Attach,
     Explain,
     Compare,
@@ -2207,50 +2221,12 @@ fn toolbar_buttons(
         &t!("editor.toolbar.calls"),
         &t!("editor.toolbar.calls.tooltip"),
     ) {
-        action = Some(ToolbarAction::Request(Operation::CallHierarchy));
+        action = Some(ToolbarAction::CallHierarchy);
     }
     if changed && chrome::icon_button(ui, atlas, 2, &t!("editor.toolbar.compare"), false).clicked()
     {
         action = Some(ToolbarAction::Compare);
     }
-    if chrome::tab(
-        ui,
-        atlas,
-        Some(5),
-        &t!("editor.toolbar.usages"),
-        false,
-        None,
-    )
-    .clicked()
-    {
-        action = Some(ToolbarAction::Request(Operation::References));
-    }
-    ui.menu_button(t!("editor.toolbar.code"), |ui| {
-        for (operation, title) in [
-            (Operation::Complete, t!("editor.menu.completions")),
-            (Operation::References, t!("editor.menu.usages")),
-            (Operation::Definition, t!("editor.menu.definition")),
-            (Operation::Implementation, t!("editor.menu.implementation")),
-            (Operation::Hover, t!("editor.menu.hover")),
-            (
-                Operation::CallHierarchy,
-                t!("editor.menu.call_hierarchy_keys"),
-            ),
-        ] {
-            if ui.button(title).clicked() {
-                action = Some(ToolbarAction::Request(operation));
-                ui.close_menu();
-            }
-        }
-        if ui.button(t!("editor.menu.save_file")).clicked() {
-            action = Some(ToolbarAction::Save);
-            ui.close_menu();
-        }
-        if ui.button(t!("editor.menu.reload_file")).clicked() {
-            action = Some(ToolbarAction::Revert);
-            ui.close_menu();
-        }
-    });
     let (rect, response) =
         ui.allocate_exact_size(egui::vec2(ui.available_width(), 39.0), egui::Sense::hover());
     paint_clipped(
@@ -2621,6 +2597,30 @@ mod caret_tests {
         harness.app.request_syntax_completion();
         assert!(harness.app.completion.items.is_empty());
         Ok(())
+    }
+
+    #[test]
+    fn file_toolbar_keeps_breadcrumbs_without_code_or_usages() {
+        let ctx = Context::default();
+        let output = ctx.run(egui::RawInput::default(), |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    let _ = toolbar_buttons(ui, None, false, "example.rs");
+                });
+            });
+        });
+        let labels: Vec<_> = output
+            .shapes
+            .iter()
+            .filter_map(|shape| match &shape.shape {
+                egui::Shape::Text(text) => Some(text.galley.text()),
+                _ => None,
+            })
+            .collect();
+        assert!(labels.contains(&"example.rs"));
+        for removed in ["Code", "Kod", "Usages", "Użycia"] {
+            assert!(!labels.contains(&removed), "{removed} still in {labels:?}");
+        }
     }
 
     #[test]
