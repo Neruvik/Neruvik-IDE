@@ -14,7 +14,10 @@ use std::{
 use url::Url;
 use vsix::Extension;
 
-const INITIALIZE_TIMEOUT: Duration = Duration::from_secs(5);
+/// How long the host may take to answer `initialize`. Starting Node.js takes a few seconds
+/// on a cold or busy machine (antivirus scans, a loaded CI runner), so this is generous: it
+/// only has to catch a host that is never going to answer.
+const INITIALIZE_TIMEOUT: Duration = Duration::from_secs(20);
 const PROTOCOL_VERSION: u64 = 1;
 
 #[derive(Default)]
@@ -531,13 +534,25 @@ exports.activate = ({subscriptions}) => {
 };
 ";
 
+    /// What the host wrote to its log, so that a failure on a CI runner can be read.
+    fn host_log(app: &App) -> String {
+        app.extensions
+            .host
+            .as_ref()
+            .and_then(|host| fs::read_to_string(&host.log).ok())
+            .unwrap_or_else(|| "(no host log)".into())
+    }
+
     fn wait_for(app: &mut App, ctx: &Context, condition: impl Fn(&App) -> bool) {
-        let until = Instant::now() + Duration::from_secs(8);
+        // Longer than `INITIALIZE_TIMEOUT`, so that a host that never answers fails with
+        // its own message rather than with this one.
+        let until = Instant::now() + INITIALIZE_TIMEOUT + Duration::from_secs(10);
         while !condition(app) {
             assert!(
                 Instant::now() < until,
-                "waiting for extension host: {}",
-                app.status
+                "waiting for extension host: {}\nhost log:\n{}",
+                app.status,
+                host_log(app)
             );
             app.poll_extensions(ctx);
             thread::sleep(Duration::from_millis(10));

@@ -20,6 +20,9 @@ prefs.page.project:
 prefs.page.shortcuts:
   en: "Shortcuts"
   pl: "Skróty"
+prefs.navigation_icons_only:
+  en: "Show only icons in the sidebar and bottom panel tabs"
+  pl: "Pokazuj tylko ikony na pasku bocznym i kartach dolnego panelu"
 prefs.theme:
   en: "THEME"
   pl: "MOTYW"
@@ -29,6 +32,15 @@ prefs.editor:
 prefs.preview:
   en: "PREVIEW"
   pl: "PODGLĄD"
+prefs.terminal_shell:
+  en: "Shell for new terminals"
+  pl: "Powłoka dla nowych terminali"
+prefs.system_shell:
+  en: "System default"
+  pl: "Domyślna systemowa"
+prefs.shell_missing:
+  en: "Could not find %{shell}. Install it or choose another shell in Preferences → Project."
+  pl: "Nie znaleziono powłoki %{shell}. Zainstaluj ją lub wybierz inną w Preferencjach → Projekt."
 prefs.project:
   en: "PROJECT"
   pl: "PROJEKT"

@@ -12,6 +12,7 @@ mod carets;
 mod chrome;
 mod code_actions;
 mod commit;
+mod completion;
 mod conflicts;
 mod credentials;
 mod database;
@@ -78,6 +79,7 @@ use language::{Client, Location, Range};
 use neruvik::Project;
 use serde_json::{json, Value};
 use std::{
+    cell::Cell,
     collections::{BTreeMap, HashMap, HashSet},
     fs, io,
     path::{Path, PathBuf},
@@ -94,9 +96,21 @@ const MAX_RESTARTS: u32 = 3;
 
 #[derive(Default)]
 struct Tree {
-    folders: BTreeMap<String, Tree>,
+    folders: BTreeMap<std::ffi::OsString, Tree>,
     files: BTreeMap<String, PathBuf>,
 }
+
+enum TreeAction {
+    Open(PathBuf),
+    Search(PathBuf),
+}
+
+#[derive(Clone, Copy)]
+struct TreeSelection<'a> {
+    current: Option<&'a Path>,
+    reveal: bool,
+}
+
 impl Tree {
     fn insert(&mut self, path: &Path) {
         let mut node = self;
@@ -104,52 +118,79 @@ impl Tree {
             for part in parent.components() {
                 node = node
                     .folders
-                    .entry(part.as_os_str().to_string_lossy().to_string())
+                    .entry(part.as_os_str().to_os_string())
                     .or_default();
             }
         }
         node.files.insert(name(path), path.into());
     }
 
-    /// Draw the folders and files under `prefix`; the file clicked. Each row's rectangle
-    /// goes to `targets` with the folder a file dropped on it lands in.
+    /// Update hidden descendants too, so reopening a collapsed root starts one level deep.
+    fn set_expanded(&self, ui: &Ui, prefix: &Path, expanded: bool) {
+        for (folder, children) in &self.folders {
+            let path = prefix.join(folder);
+            let id = ui.make_persistent_id(("folder", &path));
+            ui.data_mut(|data| data.insert_temp(id, expanded));
+            children.set_expanded(ui, &path, expanded);
+        }
+    }
+
+    /// Draw the folders and files under `prefix` and return the action the user chose.
+    /// Each row's rectangle goes to `targets` with its drop destination.
     fn show(
         &self,
         ui: &mut Ui,
-        current: Option<&Path>,
+        selection: TreeSelection<'_>,
         prefix: &Path,
         atlas: Option<&egui::TextureHandle>,
         git: &git::Panel,
         targets: &mut Vec<(egui::Rect, PathBuf)>,
-    ) -> Option<PathBuf> {
+    ) -> Option<TreeAction> {
         let mut selected = None;
         let depth = prefix.components().count();
         let visual = chrome::TreeStyle { atlas, depth };
         for (folder, children) in &self.folders {
             let path = prefix.join(folder);
-            let default = current.is_some_and(|active| active.starts_with(&path));
+            let ancestor = selection
+                .current
+                .is_some_and(|active| active.starts_with(&path));
             let id = ui.make_persistent_id(("folder", &path));
             let mut expanded = ui
                 .ctx()
                 .data(|data| data.get_temp::<bool>(id))
-                .unwrap_or(default);
-            let row = visual.folder(ui, folder, expanded);
+                .unwrap_or(ancestor);
+            if selection.reveal && ancestor {
+                expanded = true;
+                ui.data_mut(|data| data.insert_temp(id, true));
+            }
+            let row = visual.folder(ui, id, &folder.to_string_lossy(), expanded);
             targets.push((row.rect, path.clone()));
-            if row.clicked() {
+            if row.search {
+                selected = Some(TreeAction::Search(path.clone()));
+            }
+            if row.toggle {
                 expanded = !expanded;
                 ui.ctx().data_mut(|data| data.insert_temp(id, expanded));
             }
             if expanded {
                 selected = children
-                    .show(ui, current, &path, atlas, git, targets)
+                    .show(ui, selection, &path, atlas, git, targets)
                     .or(selected);
             }
         }
         for (label, path) in &self.files {
-            let row = visual.file(ui, path, label, current == Some(path), git.mark(path));
+            let active = selection.current == Some(path);
+            let mark = git
+                .status
+                .as_ref()
+                .and_then(|status| status.tree_mark(path));
+            let row = visual.file(ui, path, label, active, mark);
+            if selection.reveal && active {
+                row.scroll_to_me(Some(egui::Align::Center));
+            }
             targets.push((row.rect, prefix.to_path_buf()));
             if row.clicked() {
-                selected = Some(path.clone());
+                selected = Some(TreeAction::Open(path.clone()));
             }
         }
         selected
@@ -180,6 +221,7 @@ type Indexing = Receiver<io::Result<(Vec<PathBuf>, Tree, Option<String>)>>;
 
 struct Workspace {
     project: Project,
+    /// Indexed paths in path-component order, as returned by `Project::find_files`.
     files: Vec<PathBuf>,
     tree: Tree,
     indexing: Option<Indexing>,
@@ -226,6 +268,8 @@ struct Document {
     disk_generation: u64,
     changes: u64,
     cursor: usize,
+    cached_position: Cell<Option<(u64, usize, language::Position)>>,
+    cached_line_count: Cell<Option<(u64, usize)>>,
     pending_jump: Option<PendingJump>,
     formatted_cursor: Option<usize>,
     highlight: Option<ui::editor::Highlight>,
@@ -245,6 +289,31 @@ struct PendingJump {
 }
 
 impl Document {
+    /// LSP coordinates in the real document, before projecting folded lines.
+    fn cursor_position(&self) -> language::Position {
+        if let Some((revision, cursor, position)) = self.cached_position.get() {
+            if revision == self.changes && cursor == self.cursor {
+                return position;
+            }
+        }
+        let position = language::position(&self.text, self.cursor);
+        self.cached_position
+            .set(Some((self.changes, self.cursor, position)));
+        position
+    }
+
+    /// Moving the caret does not change the line count.
+    fn line_count(&self) -> usize {
+        if let Some((revision, count)) = self.cached_line_count.get() {
+            if revision == self.changes {
+                return count;
+            }
+        }
+        let count = self.text.bytes().filter(|b| *b == b'\n').count() + 1;
+        self.cached_line_count.set(Some((self.changes, count)));
+        count
+    }
+
     fn jump_to(&mut self, cursor: usize) {
         self.queue_jump(cursor..cursor);
     }
@@ -413,6 +482,7 @@ enum Operation {
     Complete,
     References,
     Definition,
+    Implementation,
     Hover,
     CallHierarchy,
     Rename,
@@ -421,6 +491,15 @@ enum Operation {
     Format,
     /// The blocks of the file that can fold, asked for in the background.
     FoldingRange,
+}
+
+impl Operation {
+    fn needs_unsaved_tabs(self) -> bool {
+        matches!(
+            self,
+            Self::References | Self::Definition | Self::Implementation | Self::Rename
+        )
+    }
 }
 
 struct Request {
@@ -443,14 +522,19 @@ struct Waiting {
     quiet: bool,
 }
 
-/// Closing the window while tabs have unsaved changes.
-#[derive(Clone, Copy, PartialEq, Eq)]
+/// Closing the window or a group of file tabs.
+#[derive(PartialEq, Eq)]
 enum Closing {
     No,
     /// Complete a close request after in-flight writes finish.
     AfterSave,
     /// The window asks whether to close without saving.
     Asking,
+    /// Only discard the files and revisions the user was asked about.
+    Files {
+        start: usize,
+        revisions: Vec<(PathBuf, u64)>,
+    },
     /// The user chose to close without saving.
     Allowed,
 }
@@ -458,7 +542,7 @@ enum Closing {
 /// Code completion: the suggestions shown, the selected one, and typing that asks for
 /// them after a pause.
 struct Completion {
-    items: Vec<Value>,
+    items: Vec<completion::Item>,
     index: usize,
     /// Scroll the list to the selected item on the next frame.
     scroll_to_selection: bool,
@@ -753,6 +837,9 @@ impl App {
     }
 
     fn reset_project(&mut self) {
+        if matches!(self.closing, Closing::Files { .. }) {
+            self.closing = Closing::No;
+        }
         self.recipe_library = recipes::Library::default();
         self.tabs.clear();
         self.active = None;
@@ -766,7 +853,7 @@ impl App {
         self.diagnostics.clear();
         self.usages.clear();
         self.references = None;
-        self.completion.items.clear();
+        self.completion = Completion::default();
         self.execution = Execution::default();
         self.agent_job = None;
         self.command_line.clear();
@@ -893,6 +980,7 @@ impl App {
             indexing: None,
             branch: None,
         };
+        elasticsearch::restore_ca_files(&mut opened.settings, &opened.trust);
         opened.refresh(ctx);
         self.engine_label = agent::choose(&opened.settings.agent).map_or_else(
             |_| t!("app.agent.none").into_owned(),
@@ -1052,6 +1140,8 @@ impl App {
                 disk_generation: 0,
                 changes: 0,
                 cursor: 0,
+                cached_position: Cell::default(),
+                cached_line_count: Cell::default(),
                 pending_jump: None,
                 formatted_cursor: None,
                 highlight: None,
@@ -1096,15 +1186,65 @@ impl App {
     }
 
     fn close_tab(&mut self, index: usize) {
-        if self.tabs[index].saving() {
+        self.close_files(index..index + 1);
+    }
+
+    fn close_files(&mut self, range: std::ops::Range<usize>) {
+        if self.closing != Closing::No {
+            return;
+        }
+        let tabs = &self.tabs[range.clone()];
+        if tabs
+            .iter()
+            .any(|tab| tab.saving() || tab.pending_save.is_some())
+        {
             self.status = t!("app.status.saving").into_owned();
             return;
         }
-        if self.tabs[index].dirty() {
-            self.select(index);
-            self.status = t!("app.status.dirty_tab").into_owned();
+        if let Some(first) = tabs.iter().position(Document::dirty) {
+            self.closing = Closing::Files {
+                start: range.start,
+                revisions: tabs
+                    .iter()
+                    .map(|tab| (tab.relative.clone(), tab.changes))
+                    .collect(),
+            };
+            self.select(range.start + first);
             return;
         }
+        self.remove_files(range);
+    }
+
+    fn confirm_file_close(&mut self) {
+        let Closing::Files { start, revisions } = &self.closing else {
+            return;
+        };
+        let range = *start..*start + revisions.len();
+        let unchanged = self.tabs.get(range.clone()).is_some_and(|tabs| {
+            tabs.iter().zip(revisions).all(|(tab, (path, changes))| {
+                tab.relative == *path
+                    && tab.changes == *changes
+                    && !tab.saving()
+                    && tab.pending_save.is_none()
+            })
+        });
+        self.closing = Closing::No;
+        if unchanged {
+            self.remove_files(range);
+        } else {
+            self.status = t!("editor.tab.close_changed").into_owned();
+        }
+    }
+
+    fn remove_files(&mut self, range: std::ops::Range<usize>) {
+        for index in range.rev() {
+            self.remove_file_tab(index);
+        }
+        self.reset_suggestions();
+        self.persist_session();
+    }
+
+    fn remove_file_tab(&mut self, index: usize) {
         let tab = self.tabs.remove(index);
         self.extensions.close(&tab.relative);
         // Its folding ranges would come for a text a tab opened again may not have.
@@ -1128,8 +1268,6 @@ impl App {
                 Some(active.min(self.tabs.len() - 1))
             }
         });
-        self.reset_suggestions();
-        self.persist_session();
     }
 
     fn revert(&mut self) {
@@ -1154,11 +1292,17 @@ impl App {
 
     fn reset_suggestions(&mut self) {
         self.dismiss_references();
-        self.completion.items.clear();
+        self.clear_completions();
         self.hover = None;
-        self.completion.auto = false;
         self.queued = None;
         self.code_actions = code_actions::CodeActions::default();
+    }
+
+    fn clear_completions(&mut self) {
+        self.completion.items.clear();
+        self.completion.auto = false;
+        self.requests
+            .retain(|request| request.operation != Operation::Complete);
     }
 
     fn ready_server(&self, index: usize) -> Option<(&'static str, String)> {
@@ -1236,7 +1380,7 @@ impl App {
         self.poll_pending_saves(ctx);
         self.poll_single_save(ctx);
         self.poll_inline();
-        self.poll_tests();
+        self.poll_tests(ctx);
         self.poll_debugger(ctx);
     }
 
@@ -1524,14 +1668,35 @@ impl App {
     }
 
     fn request(&mut self, operation: Operation, ctx: &Context, quiet: bool) {
-        if operation == Operation::References {
-            self.reset_suggestions();
+        match operation {
+            Operation::Complete if self.carets.is_multi() => return,
+            Operation::Complete => self.request_syntax_completion(),
+            Operation::References | Operation::Implementation => self.reset_suggestions(),
+            _ => {}
         }
+        self.request_language_server(operation, ctx, quiet);
+    }
+
+    fn request_syntax_completion(&mut self) {
+        self.clear_completions();
+        self.completion.index = 0;
+        self.completion.scroll_to_selection = true;
+        if let Some(syntax) = self
+            .active
+            .and_then(|index| completion::Syntax::at_caret(&self.tabs[index]))
+        {
+            self.completion.items.push(completion::Item::Syntax(syntax));
+        }
+    }
+
+    fn request_language_server(&mut self, operation: Operation, ctx: &Context, quiet: bool) {
         let (Some(workspace), Some(index)) = (&self.workspace, self.active) else {
             return;
         };
         let tab = &self.tabs[index];
-        let Some((lang, default)) = request_language(tab, quiet, &mut self.status) else {
+        let show_local = operation == Operation::Complete && !self.completion.items.is_empty();
+        let Some((lang, default)) = request_language(tab, quiet || show_local, &mut self.status)
+        else {
             return;
         };
         let key = self.server_key(&tab.relative, default[0]);
@@ -1578,19 +1743,20 @@ impl App {
             }
             return;
         }
+        if operation == Operation::Implementation && !client.supports_implementation() {
+            self.status = t!("editor.implementations.unsupported").into_owned();
+            return;
+        }
         let path = workspace.root().join(&tab.relative);
         let id = self.next_id;
         self.next_id += 1;
         let result = (|| -> io::Result<()> {
-            if matches!(
-                operation,
-                Operation::References | Operation::Definition | Operation::Rename
-            ) {
+            if operation.needs_unsaved_tabs() {
                 let custom = self.custom_lsp.then_some(&workspace.settings);
                 sync_others(client, &self.tabs, tab, workspace.root(), &key, custom)?;
             }
             let uri = client.sync(&path, lang, &tab.text)?;
-            let pos = language::position(&tab.text, tab.cursor);
+            let pos = tab.cursor_position();
             let mut params = json!({"textDocument":{"uri":uri},"position":{"line":pos.line,"character":pos.character}});
             let method = match operation {
                 Operation::Complete => "completion",
@@ -1599,6 +1765,7 @@ impl App {
                     "references"
                 }
                 Operation::Definition => "definition",
+                Operation::Implementation => "implementation",
                 Operation::Hover => "hover",
                 Operation::CallHierarchy => "prepareCallHierarchy",
                 Operation::Rename => {
@@ -1714,14 +1881,22 @@ impl App {
         self.status.clear();
         match request.operation {
             Operation::Complete => {
-                self.completion.index = 0;
-                self.completion.scroll_to_selection = true;
-                self.completion.items = result
-                    .as_array()
-                    .or_else(|| result["items"].as_array())
-                    .map_or_else(Vec::new, |items| items.iter().take(50).cloned().collect());
+                if let Some(items) = result.as_array().or_else(|| result["items"].as_array()) {
+                    let remaining = 50_usize.saturating_sub(self.completion.items.len());
+                    self.completion.items.extend(
+                        items
+                            .iter()
+                            .take(remaining)
+                            .cloned()
+                            .map(completion::Item::Server),
+                    );
+                    self.completion.scroll_to_selection = true;
+                }
             }
-            Operation::References => self.receive_references(result),
+            Operation::References => self.receive_locations(ui::references::Kind::Usages, result),
+            Operation::Implementation => {
+                self.receive_locations(ui::references::Kind::Implementations, result);
+            }
             Operation::Definition => {
                 let locations: Vec<_> = language::locations(result).collect();
                 if let [location] = locations.as_slice() {
@@ -1794,58 +1969,9 @@ impl App {
             return;
         };
         let tab = &mut self.tabs[active];
-        let prefix = tab
-            .text
-            .chars()
-            .take(tab.cursor)
-            .collect::<Vec<_>>()
-            .iter()
-            .rev()
-            .take_while(|c| c.is_alphanumeric() || **c == '_' || **c == '$')
-            .count();
-        let fallback = (tab.cursor - prefix, tab.cursor);
-        let edit = &item["textEdit"];
-        let range = |value: &Value| {
-            serde_json::from_value::<Range>(value.clone())
-                .ok()
-                .map(|r| {
-                    (
-                        language::offset(&tab.text, r.start),
-                        language::offset(&tab.text, r.end),
-                    )
-                })
-        };
-        let replacement = edit["newText"]
-            .as_str()
-            .or_else(|| item["insertText"].as_str())
-            .or_else(|| item["label"].as_str())
-            .unwrap_or_default();
-        let primary = range(&edit["range"])
-            .or_else(|| range(&edit["replace"]))
-            .unwrap_or(fallback);
-        let mut edits = vec![(primary, replacement)];
-        if let Some(extra) = item["additionalTextEdits"].as_array() {
-            edits.extend(
-                extra
-                    .iter()
-                    .filter_map(|edit| Some((range(&edit["range"])?, edit["newText"].as_str()?))),
-            );
-        }
-        edits.sort_by_key(|(range, _)| std::cmp::Reverse(range.0));
-        let mut cursor = primary.0 + replacement.chars().count();
-        for ((start, end), text) in edits {
-            if start > end {
-                continue;
-            }
-            if end <= primary.0 && (start, end) != primary {
-                cursor = cursor.saturating_sub(end - start) + text.chars().count();
-            }
-            let a = byte_at(&tab.text, start);
-            let b = byte_at(&tab.text, end);
-            tab.text.replace_range(a..b, text);
-        }
+        let selection = item.apply(tab);
         tab.changes += 1;
-        tab.jump_to(cursor);
+        tab.queue_jump(selection);
         self.focus_editor = true;
         self.reset_suggestions();
     }
@@ -2353,6 +2479,50 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
+    fn implementation_lookup_checks_server_support_before_sending() -> io::Result<()> {
+        let project = tempfile::tempdir()?;
+        let root = dunce::canonicalize(project.path())?;
+        let path = Path::new("main.rs");
+        fs::write(root.join(path), "trait Read {}\n")?;
+        let ctx = Context::default();
+        let mut editor = App::new(&ctx, None);
+        editor.recent_path = None;
+        editor.open_project(&root, &ctx);
+        editor.open_tab(path);
+        let server = "rust-analyzer";
+        let command = ["/bin/sh".into(), "-c".into(), "cat > requests.log".into()];
+        let mut client = Client::start(&root, server, &command, ctx.clone())?;
+        client.ready = true;
+        editor.clients.insert(server.into(), client);
+
+        editor.request(Operation::Implementation, &ctx, false);
+        assert!(editor.requests.is_empty());
+        assert_ne!(editor.status, "");
+
+        editor
+            .clients
+            .get_mut(server)
+            .expect("test client")
+            .capabilities = json!({"implementationProvider": {}});
+        editor.request(Operation::Implementation, &ctx, false);
+        assert!(editor.requests.iter().any(|request| {
+            request.server == server && request.operation == Operation::Implementation
+        }));
+        let log = root.join("requests.log");
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while Instant::now() < deadline {
+            if fs::read_to_string(&log)
+                .is_ok_and(|text| text.contains(r#""method":"textDocument/implementation""#))
+            {
+                return Ok(());
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        panic!("the language server did not receive the implementation request");
+    }
+
+    #[cfg(unix)]
+    #[test]
     fn a_server_that_answers_and_stops_in_one_frame_is_not_asked_again() -> io::Result<()> {
         use std::os::unix::fs::PermissionsExt;
         let _serial = language::one_at_a_time();
@@ -2583,11 +2753,11 @@ mod tests {
         editor.open_tab(Path::new("src/Action.php"));
         editor.tabs[0].cursor = PHP_ACTION.find("find").expect("method name in fixture") + 2;
         wait_for_php(&mut editor, &ctx, Operation::Complete, |editor| {
-            editor.completion.items.iter().any(|item| {
-                item["label"]
-                    .as_str()
-                    .is_some_and(|label| label.starts_with("find"))
-            })
+            editor
+                .completion
+                .items
+                .iter()
+                .any(|item| item.presentation().0.starts_with("find"))
         });
         wait_for_php(&mut editor, &ctx, Operation::Definition, |editor| {
             editor

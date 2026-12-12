@@ -36,6 +36,8 @@ pub(crate) struct Palette {
 /// A small dialog with one text field.
 #[derive(Default)]
 pub(crate) struct LineDialog {
+    /// Request focus once the dialog has finished its initial sizing pass.
+    pub focus: bool,
     pub open: bool,
     pub text: String,
 }
@@ -44,6 +46,7 @@ impl LineDialog {
     pub fn with_text(text: &str) -> Self {
         Self {
             open: false,
+            focus: false,
             text: text.to_owned(),
         }
     }
@@ -112,11 +115,17 @@ impl App {
 
     /// Asks before closing when files are unsaved or background tasks are working.
     fn closing_window(&mut self, ctx: &Context) {
-        if self.closing != Closing::Asking {
-            return;
-        }
-        let unsaved = self.tabs.iter().any(crate::Document::dirty);
-        let running = self.tasks.running();
+        let files = match &self.closing {
+            Closing::Files { revisions, .. } => Some(revisions.len()),
+            Closing::Asking => None,
+            _ => return,
+        };
+        let unsaved = files.is_some() || self.tabs.iter().any(crate::Document::dirty);
+        let running = if files.is_some() {
+            0
+        } else {
+            self.tasks.running()
+        };
         let title = if running > 0 {
             t!("shell.closing.tasks_title")
         } else {
@@ -128,7 +137,9 @@ impl App {
             .resizable(false)
             .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
             .show(ctx, |ui| {
-                if unsaved {
+                if let Some(count) = files {
+                    ui.label(t!("editor.tab.confirm_close", count = count));
+                } else if unsaved {
                     ui.label(t!("shell.closing.unsaved"));
                 }
                 if running > 0 {
@@ -145,8 +156,12 @@ impl App {
                         _ => t!("shell.closing.discard"),
                     };
                     if ui.button(RichText::new(label).color(pal().error)).clicked() {
-                        self.closing = Closing::Allowed;
-                        ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                        if files.is_some() {
+                            self.confirm_file_close();
+                        } else {
+                            self.closing = Closing::Allowed;
+                            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                        }
                     }
                 });
             });
@@ -260,10 +275,17 @@ impl App {
                     let selection = self
                         .selected_text(ctx)
                         .filter(|text| !text.contains('\n') && text.trim().len() > 1);
+                    self.search.kind = crate::search::Kind::Code;
                     self.open_project_search(ctx, selection);
                 }
             }
-            Key::F => self.find.open = !self.find.open,
+            Key::F if self.active.is_some() && self.tool.is_none() => {
+                self.find.open = !self.find.open;
+                self.focus_editor = !self.find.open;
+                if self.find.open {
+                    ctx.memory_mut(|memory| memory.request_focus(egui::Id::new("neruvik-find")));
+                }
+            }
             Key::W => self.close_current(),
             Key::Tab => self.cycle_tab(if modifiers.shift { -1 } else { 1 }),
             Key::OpenBracket | Key::OpenCurlyBracket if modifiers.shift => self.cycle_tab(-1),
@@ -287,7 +309,7 @@ impl App {
             Key::F9 => {
                 if let Some(index) = self.active {
                     let tab = &self.tabs[index];
-                    let line = crate::language::position(&tab.text, tab.cursor).line;
+                    let line = tab.cursor_position().line;
                     let path = tab.relative.clone();
                     self.toggle_breakpoint(&path, line);
                 }

@@ -153,10 +153,16 @@ pub fn tab(
     title: &str,
     active: bool,
     count: Option<usize>,
+    icons_only: bool,
 ) -> egui::Response {
+    let icons_only = icons_only && atlas.is_some() && icon.is_some();
     let font = FontId::proportional(12.5);
     let galley = ui.painter().layout_no_wrap(
-        title.into(),
+        if icons_only {
+            String::new()
+        } else {
+            title.into()
+        },
         font,
         if active { pal().ink } else { pal().muted },
     );
@@ -167,7 +173,13 @@ pub fn tab(
     let badge_width = badge
         .as_ref()
         .map_or(0.0, |badge| badge.size().x.max(8.0) + 14.0);
-    let inset = if icon.is_some() { 30.0 } else { 12.0 };
+    let inset = if icons_only {
+        22.0
+    } else if icon.is_some() {
+        30.0
+    } else {
+        12.0
+    };
     let (rect, response) = ui.allocate_exact_size(
         egui::vec2(galley.size().x + inset + 12.0 + badge_width, 38.0),
         egui::Sense::click(),
@@ -204,7 +216,11 @@ pub fn tab(
     if active {
         underline(ui, rect, 9.0);
     }
-    response
+    if icons_only {
+        response.on_hover_text(title)
+    } else {
+        response
+    }
 }
 
 pub fn underline(ui: &Ui, rect: egui::Rect, inset: f32) {
@@ -328,6 +344,20 @@ fn toolbar_button(ui: &mut Ui, label: &str, enabled: bool) -> egui::Response {
         );
     }
     response.on_hover_text(label)
+}
+
+pub(super) fn reveal_button(ui: &mut Ui, enabled: bool) -> egui::Response {
+    let response = toolbar_button(ui, &t!("sidebar.project.reveal"), enabled);
+    let center = response.rect.center();
+    let stroke = Stroke::new(1.4_f32, if enabled { pal().ink } else { pal().muted });
+    ui.painter().circle_stroke(center, 5.5, stroke);
+    for axis in [egui::Vec2::X, egui::Vec2::Y] {
+        for direction in [axis, -axis] {
+            ui.painter()
+                .line_segment([center + direction * 3.5, center + direction * 8.5], stroke);
+        }
+    }
+    response
 }
 
 pub fn run_button(ui: &mut Ui, label: &str, enabled: bool) -> egui::Response {
@@ -595,6 +625,12 @@ pub struct TreeStyle<'a> {
     pub depth: usize,
 }
 
+pub(super) struct FolderRow {
+    pub rect: egui::Rect,
+    pub toggle: bool,
+    pub search: bool,
+}
+
 impl TreeStyle<'_> {
     pub fn row(ui: &mut Ui, selected: bool, label: &str) -> (egui::Rect, egui::Response) {
         let (rect, response) =
@@ -609,9 +645,44 @@ impl TreeStyle<'_> {
         (rect, response.on_hover_text(label))
     }
 
-    pub fn folder(&self, ui: &mut Ui, label: &str, expanded: bool) -> egui::Response {
-        let (rect, response) = Self::row(ui, false, label);
-        let x = rect.left() + 12.0 + self.depth.min(12) as f32 * 15.0;
+    /// Draw separate hit targets for expanding a directory and searching inside it.
+    pub(super) fn folder(
+        &self,
+        ui: &mut Ui,
+        id: egui::Id,
+        label: &str,
+        expanded: bool,
+    ) -> FolderRow {
+        let (_, rect) = ui.allocate_space(egui::vec2(ui.available_width(), 29.0));
+        let split = (rect.right() - 29.0).max(rect.left());
+        let body = egui::Rect::from_min_max(rect.min, egui::pos2(split, rect.bottom()));
+        let action = egui::Rect::from_min_max(egui::pos2(split, rect.top()), rect.max);
+        let row = ui
+            .interact(body, id, egui::Sense::click())
+            .on_hover_text(label);
+        row.widget_info(|| {
+            egui::WidgetInfo::selected(egui::WidgetType::SelectableLabel, true, expanded, label)
+        });
+        let search = ui.interact(action, id.with("search"), egui::Sense::click());
+        let search_label = t!("sidebar.search_folder");
+        search.widget_info(|| {
+            egui::WidgetInfo::labeled(egui::WidgetType::Button, true, &search_label)
+        });
+        if row.hovered() || search.contains_pointer() || row.has_focus() || search.has_focus() {
+            ui.painter().rect_filled(rect, 7.0, pal().card);
+            let color = if search.hovered() || search.has_focus() {
+                ui.painter()
+                    .rect_filled(action.shrink(2.0), 5.0, pal().hover);
+                pal().ink
+            } else {
+                pal().muted
+            };
+            paint_icon(ui, self.atlas, 1, action.center(), 15.0, color);
+            search.clone().on_hover_text(search_label);
+        }
+        let x = (rect.left() + 12.0 + self.depth.min(12) as f32 * 15.0)
+            .min(body.right() - 55.0)
+            .max(rect.left() + 12.0);
         let y = rect.center().y;
         let points = if expanded {
             [[-2.5, -1.0], [0.0, 1.5], [2.5, -1.0]]
@@ -635,13 +706,17 @@ impl TreeStyle<'_> {
         );
         paint_clipped(
             ui,
-            rect,
+            body,
             x + 33.0 - rect.left(),
             label,
             FontId::proportional(13.0),
             pal().ink,
         );
-        response
+        FolderRow {
+            rect,
+            toggle: row.clicked(),
+            search: search.clicked(),
+        }
     }
 
     pub fn file(
@@ -652,7 +727,7 @@ impl TreeStyle<'_> {
         selected: bool,
         mark: Option<char>,
     ) -> egui::Response {
-        let (rect, response) = Self::row(ui, selected, label);
+        let (mut rect, response) = Self::row(ui, selected, label);
         if let Some(mark) = mark {
             ui.painter().text(
                 egui::pos2(rect.right() - 12.0, rect.center().y),
@@ -661,6 +736,7 @@ impl TreeStyle<'_> {
                 FontId::monospace(11.0),
                 git::mark_color(mark),
             );
+            rect.max.x -= 20.0;
         }
         let x = 14.0 + self.depth.min(12) as f32 * 15.0;
         let (badge, color) = file_badge(path);

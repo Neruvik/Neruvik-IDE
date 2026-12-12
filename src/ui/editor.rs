@@ -9,7 +9,7 @@ use crate::{
     carets::{Caret, Carets},
     chrome, file_badge, language, name, pal, preferences, search, tools, App, CCursor,
     CCursorRange, Color32, Context, Document, Duration, FontId, Frame, Instant, Key, Operation,
-    Path, RichText, Stroke, SyntaxSet, Ui, Value, Workspace,
+    Path, RichText, Stroke, SyntaxSet, Ui, Workspace,
 };
 use std::sync::Arc;
 
@@ -134,8 +134,10 @@ impl App {
             self.select(index);
             self.persist_session();
         }
-        if let Some(index) = close {
-            self.close_tab(index);
+        match close {
+            Some(FileClose::One(index)) => self.close_tab(index),
+            Some(FileClose::All) => self.close_files(0..self.tabs.len()),
+            None => {}
         }
     }
 
@@ -219,6 +221,7 @@ impl App {
         let tab = &mut self.tabs[index];
         let blocks = tab.view.blocks(&tab.text);
         let previous_cursor = tab.cursor;
+        let syntax_set = file_syntax_set(&self.syntax, &tab.relative);
         let view = CodeView {
             diagnostics: &diagnostics,
             test_marks: &test_marks,
@@ -226,8 +229,8 @@ impl App {
             stopped,
             blocks: &blocks,
             id,
-            syntax: syntax_for(&self.syntax, &tab.relative),
-            syntax_set: &self.syntax,
+            syntax: syntax_for(syntax_set, &tab.relative),
+            syntax_set,
             theme: &self.themes.themes["base16-ocean.dark"],
             font: FontId::monospace(self.preferences.font_size),
             row_height: self.preferences.row_height(),
@@ -265,8 +268,8 @@ impl App {
                 .as_ref()
                 .map_or(&[][..], |highlight| highlight.rows.as_slice());
             let lines = DisplayLines(tab.view.projection());
-            let current = lines.display(language::position(&tab.text, tab.cursor).line);
-            let total = lines.count().unwrap_or_else(|| line_count(&tab.text));
+            let current = lines.display(tab.cursor_position().line);
+            let total = lines.count().unwrap_or_else(|| tab.line_count());
             if let Some(line) = minimap_view(ui, rect, rows, total, current) {
                 tab.jump_to(language::offset(
                     &tab.text,
@@ -287,8 +290,11 @@ impl App {
         if let Some(operation) = request {
             self.request(operation, ctx, false);
         }
-        if edit.inline {
-            self.open_inline(ctx);
+        match edit.menu_action {
+            Some(EditorMenuAction::InlineAgent) => self.open_inline(ctx),
+            Some(EditorMenuAction::Save) => self.save(ctx),
+            Some(EditorMenuAction::Reload) => return self.revert(),
+            None => {}
         }
         self.apply_folding(ctx, id, index, &edit);
         self.ask_for_folding(ctx, index);
@@ -421,7 +427,7 @@ impl App {
 
     fn run_fold_command(&mut self, index: usize, command: FoldCommand) -> bool {
         let tab = &mut self.tabs[index];
-        let line = language::position(&tab.text, tab.cursor).line;
+        let line = tab.cursor_position().line;
         tab.view.run(&tab.text, line, command)
     }
 
@@ -697,7 +703,8 @@ impl App {
                             let active = self.active == Some(index) && self.tool.is_none();
                             match file_tab(ui, atlas, tab, index, active) {
                                 Some(TabClick::Open) => select = Some(index),
-                                Some(TabClick::Close) => close = Some(index),
+                                Some(TabClick::Close) => close = Some(FileClose::One(index)),
+                                Some(TabClick::CloseAll) => close = Some(FileClose::All),
                                 None => {}
                             }
                         }
@@ -710,6 +717,7 @@ impl App {
                                 &tool.title(),
                                 self.tool == Some(tool),
                                 None,
+                                false,
                             );
                             if tab.clicked() {
                                 tool_select = Some(tool);
@@ -780,9 +788,7 @@ impl App {
         chrome::bottom_border(ui, toolbar.response.rect, pal().soft_line);
         let mut request = None;
         match action {
-            Some(ToolbarAction::Request(operation)) => request = Some(operation),
-            Some(ToolbarAction::Save) => self.save(&ui.ctx().clone()),
-            Some(ToolbarAction::Revert) => self.revert(),
+            Some(ToolbarAction::CallHierarchy) => request = Some(Operation::CallHierarchy),
             Some(ToolbarAction::Attach) => self.attach_editor(ui.ctx(), index),
             Some(ToolbarAction::Explain) => self.explain_selection(index, ui.ctx()),
             Some(ToolbarAction::Compare) => {
@@ -800,14 +806,20 @@ impl App {
     fn find_bar(&mut self, ui: &mut Ui) {
         Frame::new().inner_margin(8.0).show(ui, |ui| {
             ui.horizontal(|ui| {
-                let input = ui.add(crate::theme::input(&mut self.find.text));
+                let input = ui.add(
+                    crate::theme::input(&mut self.find.text).id(egui::Id::new("neruvik-find")),
+                );
                 if ui.button(t!("editor.find.next")).clicked()
-                    || (input.lost_focus() && ui.input(|input| input.key_pressed(Key::Enter)))
+                    || (input.lost_focus()
+                        && ui.input_mut(|input| {
+                            input.consume_key(egui::Modifiers::NONE, Key::Enter)
+                        }))
                 {
                     self.find_next();
                 }
                 if ui.add(crate::theme::compact("×")).clicked() {
                     self.find.open = false;
+                    self.focus_editor = true;
                 }
             });
         });
@@ -928,16 +940,14 @@ pub(crate) fn editor_id(root: Option<&Path>, path: &Path) -> egui::Id {
     egui::Id::new(("document", root, path))
 }
 
-fn completion_row(ui: &mut Ui, suggestion: &Value, selected: bool) -> egui::Response {
-    let label = suggestion["label"].as_str().unwrap_or_default();
-    let detail = suggestion["detail"]
-        .as_str()
-        .or_else(|| suggestion["labelDetails"]["description"].as_str())
-        .unwrap_or_default()
-        .lines()
-        .next()
-        .unwrap_or_default();
-    let (badge, color) = match suggestion["kind"].as_u64() {
+fn completion_row(
+    ui: &mut Ui,
+    suggestion: &crate::completion::Item,
+    selected: bool,
+) -> egui::Response {
+    let (label, detail, kind) = suggestion.presentation();
+    let detail = detail.lines().next().unwrap_or_default();
+    let (badge, color) = match kind {
         Some(2..=4) => ("ƒ", pal().accent),
         Some(7 | 8 | 22 | 25) => ("T", pal().amber),
         Some(5 | 6 | 10 | 12 | 21) => ("v", pal().green),
@@ -1045,9 +1055,15 @@ fn minimap_view(
         .map(|pos| whole((pos.y - top) / spacing).min(lines.saturating_sub(1)))
 }
 
+#[derive(Clone, Copy)]
+enum FileClose {
+    One(usize),
+    All,
+}
+
 struct TabActions {
     select: Option<usize>,
-    close: Option<usize>,
+    close: Option<FileClose>,
     search: bool,
     tool_select: Option<tools::Tool>,
     tool_close: Option<tools::Tool>,
@@ -1135,14 +1151,19 @@ fn gutter_width(line_numbers: bool, font_size: f32) -> f32 {
     }
 }
 
+enum EditorMenuAction {
+    InlineAgent,
+    Save,
+    Reload,
+}
+
 /// What happened in the code editor during a frame.
 #[derive(Default)]
 struct Edit {
     changed: bool,
     caret: Option<egui::Pos2>,
     request: Option<Operation>,
-    /// The agent was asked to rewrite the selection (Ctrl+I from the menu).
-    inline: bool,
+    menu_action: Option<EditorMenuAction>,
     /// The gutter was clicked on this line: on a test's mark (true) or elsewhere,
     /// which sets or clears a breakpoint.
     gutter_click: Option<(usize, bool)>,
@@ -1248,8 +1269,10 @@ impl CodeView<'_> {
         // Whatever changed the text since the frame began (a completion, a code action)
         // must not leave the display text behind: its edit would land in the wrong place.
         refresh_folds(&ctx, self.id, tab);
+        // Cache only real coordinates, before swapping in the projected text.
+        let cursor_line = (!self.indented).then(|| tab.cursor_position().line);
         let Some(display) = tab.view.display_text().map(str::to_owned) else {
-            return self.show(ui, tab, carets, None);
+            return self.show(ui, tab, carets, cursor_line, None);
         };
         let mut view = std::mem::take(&mut tab.view);
         let real = std::mem::replace(&mut tab.text, display);
@@ -1263,6 +1286,7 @@ impl CodeView<'_> {
             ui,
             tab,
             carets,
+            cursor_line,
             Some(Folded {
                 projection,
                 real: &real,
@@ -1591,6 +1615,7 @@ impl CodeView<'_> {
         ui: &mut Ui,
         tab: &mut Document,
         carets: &mut Carets,
+        cursor_line: Option<usize>,
         fold: Option<Folded<'_>>,
     ) -> Edit {
         let row_height = self.row_height;
@@ -1650,11 +1675,19 @@ impl CodeView<'_> {
             (fold.map(|fold| fold.projection), real),
             reveal,
         );
+        // A widget edit precedes the revision bump. Measure the temporary text only
+        // in that frame and never store its display coordinates in the document.
+        let active_line = cursor_line
+            .filter(|_| !output.response.changed())
+            .map_or_else(
+                || language::position(&tab.text, tab.cursor).line,
+                |line| DisplayLines(fold.map(|f| f.projection)).display(line),
+            );
         let (toggle, click) = self.paint_gutter(
             ui,
             (gutter_origin, active_row),
             &output,
-            (language::position(&tab.text, tab.cursor).line, fold),
+            (active_line, fold),
         );
         let mut edit = Edit {
             changed: output.response.changed() || self.indented,
@@ -1848,11 +1881,13 @@ fn paint_diagnostics(
     }
 }
 
-/// The editor's context menu: language server operations and the inline agent.
+/// The editor's context menu for language, folding, agent and file actions.
 fn editor_menu(ui: &mut Ui, edit: &mut Edit) {
     for (operation, title) in [
+        (Operation::Complete, t!("editor.menu.completions")),
         (Operation::References, t!("editor.menu.usages")),
         (Operation::Definition, t!("editor.menu.definition")),
+        (Operation::Implementation, t!("editor.menu.implementation")),
         (Operation::Hover, t!("editor.menu.hover")),
         (Operation::CallHierarchy, t!("editor.menu.call_hierarchy")),
         (Operation::CodeActions, t!("editor.menu.quick_fixes")),
@@ -1876,9 +1911,18 @@ fn editor_menu(ui: &mut Ui, edit: &mut Edit) {
         }
     }
     ui.separator();
-    if ui.button(t!("editor.menu.inline_agent")).clicked() {
-        edit.inline = true;
-        ui.close_menu();
+    for (action, title) in [
+        (
+            EditorMenuAction::InlineAgent,
+            t!("editor.menu.inline_agent"),
+        ),
+        (EditorMenuAction::Save, t!("editor.menu.save_file")),
+        (EditorMenuAction::Reload, t!("editor.menu.reload_file")),
+    ] {
+        if ui.button(title).clicked() {
+            edit.menu_action = Some(action);
+            ui.close_menu();
+        }
     }
 }
 
@@ -1984,10 +2028,6 @@ impl DisplayLines<'_> {
     }
 }
 
-fn line_count(text: &str) -> usize {
-    text.bytes().filter(|b| *b == b'\n').count() + 1
-}
-
 /// The selection the text edit with this id holds, in its own text: what typing or
 /// pasting in this frame would replace.
 fn widget_selection(ctx: &Context, id: egui::Id) -> Option<std::ops::Range<usize>> {
@@ -2063,6 +2103,30 @@ pub(crate) fn reveal_offsets(ctx: &Context, id: egui::Id, tab: &mut Document, of
     }
 }
 
+/// Load TOML only on first use, without rebuilding syntect's bundled grammars.
+pub(crate) fn file_syntax_set<'a>(defaults: &'a SyntaxSet, path: &Path) -> &'a SyntaxSet {
+    static TOML: std::sync::LazyLock<SyntaxSet> = std::sync::LazyLock::new(|| {
+        let mut builder = syntect::parsing::SyntaxSetBuilder::new();
+        builder.add_plain_text_syntax();
+        let grammar = syntect::parsing::SyntaxDefinition::load_from_str(
+            include_str!("../../assets/TOML.sublime-syntax"),
+            true,
+            None,
+        )
+        .expect("the embedded TOML grammar must be valid");
+        builder.add(grammar);
+        builder.build()
+    });
+    if path
+        .extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("toml"))
+    {
+        &TOML
+    } else {
+        defaults
+    }
+}
+
 /// The syntax for a file: by its name, its extension, or a close relative of it.
 pub(crate) fn syntax_for<'set>(
     syntax: &'set SyntaxSet,
@@ -2086,6 +2150,7 @@ pub(crate) fn syntax_for<'set>(
 enum TabClick {
     Open,
     Close,
+    CloseAll,
 }
 
 /// One file tab: badge, name, the unsaved dot or the close button.
@@ -2154,19 +2219,28 @@ fn file_tab(
     if active {
         chrome::underline(ui, rect, 9.0);
     }
+    let mut action = None;
+    open.context_menu(|ui| {
+        if ui.button(t!("editor.tab.close")).clicked() {
+            action = Some(TabClick::Close);
+            ui.close_menu();
+        }
+        if ui.button(t!("editor.tab.close_all")).clicked() {
+            action = Some(TabClick::CloseAll);
+            ui.close_menu();
+        }
+    });
     if dismiss.clicked() || open.middle_clicked() {
         Some(TabClick::Close)
     } else if open.clicked() {
         Some(TabClick::Open)
     } else {
-        None
+        action
     }
 }
 
 enum ToolbarAction {
-    Request(Operation),
-    Save,
-    Revert,
+    CallHierarchy,
     Attach,
     Explain,
     Compare,
@@ -2208,49 +2282,12 @@ fn toolbar_buttons(
         &t!("editor.toolbar.calls"),
         &t!("editor.toolbar.calls.tooltip"),
     ) {
-        action = Some(ToolbarAction::Request(Operation::CallHierarchy));
+        action = Some(ToolbarAction::CallHierarchy);
     }
     if changed && chrome::icon_button(ui, atlas, 2, &t!("editor.toolbar.compare"), false).clicked()
     {
         action = Some(ToolbarAction::Compare);
     }
-    if chrome::tab(
-        ui,
-        atlas,
-        Some(5),
-        &t!("editor.toolbar.usages"),
-        false,
-        None,
-    )
-    .clicked()
-    {
-        action = Some(ToolbarAction::Request(Operation::References));
-    }
-    ui.menu_button(t!("editor.toolbar.code"), |ui| {
-        for (operation, title) in [
-            (Operation::Complete, t!("editor.menu.completions")),
-            (Operation::References, t!("editor.menu.usages")),
-            (Operation::Definition, t!("editor.menu.definition")),
-            (Operation::Hover, t!("editor.menu.hover")),
-            (
-                Operation::CallHierarchy,
-                t!("editor.menu.call_hierarchy_keys"),
-            ),
-        ] {
-            if ui.button(title).clicked() {
-                action = Some(ToolbarAction::Request(operation));
-                ui.close_menu();
-            }
-        }
-        if ui.button(t!("editor.menu.save_file")).clicked() {
-            action = Some(ToolbarAction::Save);
-            ui.close_menu();
-        }
-        if ui.button(t!("editor.menu.reload_file")).clicked() {
-            action = Some(ToolbarAction::Revert);
-            ui.close_menu();
-        }
-    });
     let (rect, response) =
         ui.allocate_exact_size(egui::vec2(ui.available_width(), 39.0), egui::Sense::hover());
     paint_clipped(
@@ -2318,7 +2355,11 @@ mod completion_tests {
         app.open_tab(Path::new("main.rs"));
         app.tabs[0].cursor = 2;
         app.completion.items = (0..12)
-            .map(|index| json!({"label": format!("symbol{index}"), "kind": 3}))
+            .map(|index| {
+                crate::completion::Item::Server(
+                    json!({"label": format!("symbol{index}"), "kind": 3}),
+                )
+            })
             .collect();
         let editor = editor_id(
             app.workspace.as_ref().map(Workspace::root),
@@ -2356,6 +2397,47 @@ mod completion_tests {
             "{:?}",
             app.completion.items
         );
+        Ok(())
+    }
+
+    #[test]
+    fn server_completions_are_appended_to_the_local_declaration() -> io::Result<()> {
+        let project = tempfile::tempdir()?;
+        let path = Path::new("index.tsx");
+        fs::write(project.path().join(path), "  fu")?;
+        let ctx = Context::default();
+        let mut app = App::new(&ctx, None);
+        app.recent_path = None;
+        app.open_project(project.path(), &ctx);
+        app.open_tab(path);
+        app.tabs[0].cursor = 4;
+        app.request_syntax_completion();
+
+        let server = "typescript-language-server";
+        app.requests.push(crate::Request {
+            id: 1,
+            server: server.into(),
+            operation: Operation::Complete,
+            path: path.to_path_buf(),
+            changes: app.tabs[0].changes,
+            cursor: app.tabs[0].cursor,
+            sent: Instant::now(),
+        });
+        app.reply(
+            server,
+            1,
+            &json!({"result": {"items": [{"label": "fullName"}]}}),
+        );
+        let labels: Vec<_> = app
+            .completion
+            .items
+            .iter()
+            .map(|item| item.presentation().0)
+            .collect();
+        assert_eq!(labels, ["function", "fullName"]);
+        app.insert_completion(0);
+        assert_eq!(app.tabs[0].text, "  function name() {}");
+        assert_eq!(app.tabs[0].pending_destination(), Some(&(11..15)));
         Ok(())
     }
 }
@@ -2462,6 +2544,7 @@ mod caret_tests {
                 }
                 app.shortcuts(ctx);
                 app.workbench(ctx);
+                app.editing_dialogs(ctx);
             });
             for command in output.platform_output.commands {
                 if let egui::OutputCommand::CopyText(text) = command {
@@ -2530,6 +2613,197 @@ mod caret_tests {
 
     fn type_text(harness: &mut Harness, text: &str) {
         harness.frame(vec![Event::Text(text.into())], Modifiers::NONE);
+    }
+
+    #[test]
+    fn typing_a_rust_prefix_offers_a_declaration_without_a_server() -> io::Result<()> {
+        let source = "fn main() {\n    // Łódź 🦀\n    \n}\n";
+        let mut harness = Harness::new(source, egui::os::OperatingSystem::Nix)?;
+        harness.app.failed_servers.insert("rust-analyzer".into());
+        let cursor = offset_of(source, "\n}\n");
+        jump(&mut harness, cursor, cursor);
+        type_text(&mut harness, "le");
+        harness.app.completion.last_edit = Instant::now()
+            .checked_sub(Duration::from_millis(300))
+            .expect("the editor's idle period");
+        harness.app.poll(&harness.ctx);
+
+        let [item] = harness.app.completion.items.as_slice() else {
+            panic!("expected one declaration for the `le` prefix");
+        };
+        assert_eq!(item.presentation().0, "let");
+        harness.frame(vec![key(Key::Tab, Modifiers::NONE)], Modifiers::NONE);
+        assert_eq!(
+            harness.text(),
+            "fn main() {\n    // Łódź 🦀\n    let name = 0;\n}\n"
+        );
+        assert_eq!(
+            harness.app.selected_text(&harness.ctx).as_deref(),
+            Some("name")
+        );
+        type_text(&mut harness, "count");
+        assert_eq!(
+            harness.text(),
+            "fn main() {\n    // Łódź 🦀\n    let count = 0;\n}\n"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn a_declaration_is_not_offered_inside_a_block_comment() -> io::Result<()> {
+        let source = "/* note\n    \n*/\n";
+        let mut harness = Harness::new(source, egui::os::OperatingSystem::Nix)?;
+        let cursor = offset_of(source, "\n*/");
+        jump(&mut harness, cursor, cursor);
+        type_text(&mut harness, "f");
+        harness.app.request_syntax_completion();
+        assert!(harness.app.completion.items.is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn configuration_files_open_with_language_and_highlighting() -> io::Result<()> {
+        for (file, language, text) in [
+            ("Cargo.toml", "TOML", "name = \"example\" # comment"),
+            ("config.yaml", "YAML", "name: example"),
+            ("config.yml", "YAML", "name: example"),
+            ("config.json", "JSON", r#"{"name": "example"}"#),
+        ] {
+            let harness =
+                Harness::with_file(text, egui::os::OperatingSystem::Nix, Path::new(file))?;
+            let tab = &harness.app.tabs[0];
+            assert_eq!(crate::ui::statusbar::language_name(&tab.relative), language);
+            let set = file_syntax_set(&harness.app.syntax, &tab.relative);
+            assert_eq!(syntax_for(set, &tab.relative).name, language);
+            let runs = &tab.highlight.as_ref().expect("highlighted tab").rows[0];
+            assert!(
+                runs.windows(2).any(|pair| pair[0].color != pair[1].color),
+                "{file}"
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn first_navigation_shortcut_routes_typing_to_its_field() -> io::Result<()> {
+        for (os, command) in [
+            (
+                egui::os::OperatingSystem::Mac,
+                Modifiers::MAC_CMD | Modifiers::COMMAND,
+            ),
+            (
+                egui::os::OperatingSystem::Nix,
+                Modifiers::CTRL | Modifiers::COMMAND,
+            ),
+        ] {
+            for (shortcut, text) in [(Key::F, "needle"), (Key::L, "2"), (Key::G, "2")] {
+                if shortcut == Key::G && os == egui::os::OperatingSystem::Mac {
+                    continue;
+                }
+                let mut harness = Harness::with_file("first\nneedle", os, Path::new("test.txt"))?;
+                harness.frame(vec![key(shortcut, command)], command);
+                // Cover both immediate input and typing after the dialog has settled.
+                if os == egui::os::OperatingSystem::Mac {
+                    for _ in 0..5 {
+                        harness.frame_focused(vec![], Modifiers::NONE, false);
+                    }
+                }
+                harness.frame_focused(vec![Event::Text(text.into())], Modifiers::NONE, false);
+                assert!(!harness.app.tabs[0].dirty(), "{os:?} {shortcut:?}");
+                harness.frame_focused(
+                    vec![key(Key::Enter, Modifiers::NONE)],
+                    Modifiers::NONE,
+                    false,
+                );
+                harness.frame_focused(vec![], Modifiers::NONE, false);
+                assert!(!harness.app.goto.open);
+                assert_eq!(harness.app.tabs[0].cursor, 6, "{os:?} {shortcut:?}");
+                assert_eq!(harness.text(), "first\nneedle");
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn closing_files_keeps_tools_and_checks_for_new_edits_before_discard() -> io::Result<()> {
+        let mut harness = Harness::new("original", egui::os::OperatingSystem::Nix)?;
+        let app = &mut harness.app;
+        let other = Path::new("other.txt");
+        fs::write(harness.project.path().join(other), "saved")?;
+        app.open_tab(other);
+        app.tabs[0].text.push('!');
+        app.close_tab(0);
+        assert!(matches!(app.closing, crate::Closing::Files { .. }));
+        assert_eq!(app.active, Some(0));
+        assert_eq!(app.tabs.len(), 2);
+
+        // Cancel the prompt, then ask to close both tabs.
+        app.closing = crate::Closing::No;
+        app.show_tool(tools::Tool::Settings);
+        app.close_files(0..app.tabs.len());
+        assert_eq!(app.tabs.len(), 2);
+        app.tabs[1].text.push('?');
+        app.tabs[1].changes += 1;
+        app.confirm_file_close();
+        assert_eq!(app.tabs.len(), 2);
+        assert!(app.closing == crate::Closing::No);
+
+        app.close_tab(0);
+        app.confirm_file_close();
+        assert_eq!(app.tabs.len(), 1);
+        assert_eq!(app.tabs[0].relative, other);
+        assert_eq!(app.tabs[0].text, "saved?");
+        app.close_files(0..app.tabs.len());
+        app.confirm_file_close();
+        assert!(app.tabs.is_empty());
+        assert!(app.active.is_none());
+        assert!(app.tools.contains(&tools::Tool::Settings));
+        assert_eq!(
+            fs::read_to_string(harness.project.path().join(other))?,
+            "saved"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn closing_clean_files_skips_confirmation() -> io::Result<()> {
+        let mut harness = Harness::new("original", egui::os::OperatingSystem::Nix)?;
+        let other = Path::new("other.txt");
+        fs::write(harness.project.path().join(other), "saved")?;
+        let app = &mut harness.app;
+        app.open_tab(other);
+        app.close_tab(0);
+        assert_eq!(app.active, Some(0));
+        assert_eq!(app.tabs[0].relative, other);
+        app.open_tab(Path::new("main.rs"));
+        app.close_files(0..app.tabs.len());
+        assert!(app.tabs.is_empty());
+        assert!(app.closing == crate::Closing::No);
+        Ok(())
+    }
+
+    #[test]
+    fn file_toolbar_keeps_breadcrumbs_without_code_or_usages() {
+        let ctx = Context::default();
+        let output = ctx.run(egui::RawInput::default(), |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    let _ = toolbar_buttons(ui, None, false, "example.rs");
+                });
+            });
+        });
+        let labels: Vec<_> = output
+            .shapes
+            .iter()
+            .filter_map(|shape| match &shape.shape {
+                egui::Shape::Text(text) => Some(text.galley.text()),
+                _ => None,
+            })
+            .collect();
+        assert!(labels.contains(&"example.rs"));
+        for removed in ["Code", "Kod", "Usages", "Użycia"] {
+            assert!(!labels.contains(&removed), "{removed} still in {labels:?}");
+        }
     }
 
     #[test]
@@ -2986,6 +3260,30 @@ mod caret_tests {
     }
 
     #[test]
+    fn cursor_metrics_follow_moves_and_same_length_edits() -> io::Result<()> {
+        let mut harness = Harness::new("x\n🦀\n", egui::os::OperatingSystem::Nix)?;
+        jump(&mut harness, 3, 3);
+        let tab = &mut harness.app.tabs[0];
+        let position = tab.cursor_position();
+        assert_eq!((position.line, position.character), (1, 2));
+        assert_eq!(tab.line_count(), 3);
+        assert_eq!(tab.cached_position.get(), Some((tab.changes, 3, position)));
+        assert_eq!(tab.cached_line_count.get(), Some((tab.changes, 3)));
+
+        tab.cursor = 2;
+        assert_eq!(tab.cursor_position().character, 0);
+        assert_eq!(tab.line_count(), 3);
+        // Keep both the cursor and the byte length fixed across a real reload.
+        let file = harness.project.path().join("main.rs");
+        fs::write(&file, "xy🦀z")?;
+        tab.reload(&file)?;
+        let position = tab.cursor_position();
+        assert_eq!((position.line, position.character), (0, 2));
+        assert_eq!(tab.line_count(), 1);
+        Ok(())
+    }
+
+    #[test]
     fn a_fold_shows_one_line_and_typing_below_it_edits_the_real_text() -> io::Result<()> {
         let mut harness = folded(BRACES)?;
         assert_eq!(
@@ -3002,6 +3300,12 @@ mod caret_tests {
             Some("fn a() {}\nfn b() {\n    10\n}\n")
         );
         assert_eq!(harness.app.tabs[0].cursor, one + 1);
+        let tab = &harness.app.tabs[0];
+        assert_eq!(tab.cursor_position().line, 5);
+        assert_eq!(tab.line_count(), 8);
+        let shown = DisplayLines(tab.view.projection());
+        assert_eq!(shown.display(tab.cursor_position().line), 2);
+        assert_eq!(shown.count(), Some(5));
         Ok(())
     }
 

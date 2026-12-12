@@ -1,0 +1,28 @@
+# Versions and minimums for the language tools installers.
+#
+# One NAME=value per line, without quotes, spaces or expansions. scripts/install-language-tools.sh
+# sources this file, CI and scripts/check-language-tools-pins.sh read it with sed, and a PowerShell
+# installer can read it line by line. scripts/test-language-tools.sh rejects any other kind of line.
+#
+# Why these versions:
+# - gopls is the newest release that GO_MIN can build. Newer releases need a newer Go, and Fedora's
+#   Go does not fetch one (GOTOOLCHAIN=local).
+# - typescript-language-server is the newest 5.x release. 6.x needs Node.js 22.22.2 or newer, which
+#   the system Node.js of current Debian and Ubuntu releases does not reach.
+#
+# Raising a pinned version can raise what it needs: scripts/check-language-tools-pins.sh fails when
+# the pinned gopls needs a newer Go than GO_MIN, or the pinned typescript-language-server a newer
+# Node.js than NODE_MIN. It does not check Phpactor: when raising PHPACTOR_VERSION, read the
+# requirements for that release (PHP version, extensions) and adjust PHP_MIN and the extension list
+# in need_php in scripts/install-language-tools.sh. Also update the two Phpactor links in README.md
+# (the LICENSE and the requirements), which point at the release tag, and PHPACTOR_SHA256:
+#   curl -fsSL https://github.com/phpactor/phpactor/releases/download/<version>/phpactor.phar | sha256sum
+GO_MIN=1.26.0
+GO_AUTO_MIN=1.21
+NODE_MIN=20
+PHP_MIN=8.2
+GOPLS_VERSION=v0.23.0
+TSLS_VERSION=5.3.0
+TYPESCRIPT_VERSION=5.9
+PHPACTOR_VERSION=2026.11.22.0
+PHPACTOR_SHA256=1ae84e18348754a94ad28b14d3ec341aded0d2c082be61e155bc33fc42690659

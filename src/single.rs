@@ -300,7 +300,8 @@ impl App {
         let Some(file) = &mut self.single else {
             return;
         };
-        let syntax = editor::syntax_for(&self.syntax, &file.path);
+        let syntax_set = editor::file_syntax_set(&self.syntax, &file.path);
+        let syntax = editor::syntax_for(syntax_set, &file.path);
         let theme = &self.themes.themes["base16-ocean.dark"];
         let font = FontId::monospace(self.preferences.font_size);
         let row_height = self.preferences.row_height();
@@ -308,7 +309,7 @@ impl App {
         let mut layout = |ui: &egui::Ui, text: &str, _: f32| {
             let source = editor::Source {
                 syntax,
-                syntax_set: &self.syntax,
+                syntax_set,
                 theme,
                 font: &font,
                 row_height,

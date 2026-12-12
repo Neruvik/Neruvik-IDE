@@ -199,12 +199,21 @@ impl Client {
             "capabilities":{"general":{"positionEncodings":["utf-16"]},
                 "workspace":{"applyEdit":true,"workspaceEdit":{"documentChanges":true}},
                 "textDocument":{"completion":{"completionItem":{"snippetSupport":false}},"callHierarchy":{"dynamicRegistration":false},
+                "implementation":{"dynamicRegistration":false,"linkSupport":true},
                 "formatting":{"dynamicRegistration":false},
                 "foldingRange":{"dynamicRegistration":false,"lineFoldingOnly":true},
                 "codeAction":{"dynamicRegistration":false,"isPreferredSupport":true,"disabledSupport":true,
                     "codeActionLiteralSupport":{"codeActionKind":{"valueSet":["","quickfix","refactor","refactor.extract","refactor.inline","refactor.rewrite","source","source.organizeImports"]}}}}}
         }}))?;
         Ok(client)
+    }
+
+    /// Whether this server advertised `textDocument/implementation` during initialization.
+    pub(super) fn supports_implementation(&self) -> bool {
+        matches!(
+            self.capabilities["implementationProvider"],
+            Value::Bool(true) | Value::Object(_)
+        )
     }
 
     /// Start a process using Content-Length framing and the shared shutdown sequence.

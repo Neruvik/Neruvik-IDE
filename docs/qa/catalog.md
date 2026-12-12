@@ -21,8 +21,8 @@ Coverage values:
 | `editing.brackets` | Bracket matching and line wrapping | `brackets.rs`, `ui/editor.rs` | | none |
 | `editing.completion` | Completion while typing or Ctrl+Space | `language.rs`, `ui/editor.rs` | | manual (language server) |
 | `editing.formatting` | Format the file | `formatting.rs` | | manual (formatter) |
-| `navigation.goto-line` | Go to a line or line:column | `editing.rs` | `navigation/goto-line-only`, `navigation/goto-line-emoji-column`, `navigation/goto-column-past-line-end`, `navigation/goto-line-focus-on-first-open` (known issue) | covered |
-| `navigation.find-in-file` | Find in the current file | `ui/editor.rs`, `main.rs` (`find_next`) | `navigation/find-in-file` (known issue) | partial |
+| `navigation.goto-line` | Go to a line or line:column | `editing.rs` | `navigation/goto-line-only`, `navigation/goto-line-emoji-column`, `navigation/goto-column-past-line-end`, `navigation/goto-line-focus-on-first-open` | covered |
+| `navigation.find-in-file` | Find in the current file | `ui/editor.rs`, `main.rs` (`find_next`) | `navigation/find-in-file` | partial |
 | `navigation.tabs` | Close, switch and pick tabs by number | `main.rs`, `ui.rs` | `navigation/close-tab`, `navigation/select-tab-by-number`, `navigation/next-tab` | covered |
 | `navigation.palette` | Command palette and double Shift | `ui.rs`, `search.rs` | | none |
 | `navigation.jump-history` | Back and forward between jumps | `main.rs`, `editing.rs` | | none |
@@ -53,7 +53,4 @@ Coverage values:
 
 ## Known issues found by QA
 
-| Scenario | Issue |
-| --- | --- |
-| `navigation/goto-line-focus-on-first-open` | #125: The first Go to Line dialog of a session opens without focus in its input, so typed text goes nowhere. Reopening it works. Seen headless and in the real window. |
-| `navigation/find-in-file` | #126: Mod+F opens the find bar without focusing its input, so the search text is typed into the file. |
+None open. Fixed ones stay covered by their scenarios: #125 by `navigation/goto-line-focus-on-first-open`, #126 by `navigation/find-in-file`.

@@ -1,6 +1,6 @@
 # Upstream VS Code ESLint compatibility
 
-This investigation uses `dbaeumer.vscode-eslint@3.0.24` at commit [`395c7bd36f2a81f3271bf2e303949d4358c231a1`](https://github.com/microsoft/vscode-eslint/tree/395c7bd36f2a81f3271bf2e303949d4358c231a1), Neruvik's version 1 extension host at `bc8a0ec`, and the [JavaScript fixture](../examples/eslint-vsix/fixture) with its locked ESLint dependency. Verification ran on Linux with Node.js 24.22.3.
+This investigation uses `dbaeumer.vscode-eslint@3.0.24` at commit [`395c7bd36f2a81f3271bf2e303949d4358c231a1`](https://github.com/microsoft/vscode-eslint/tree/395c7bd36f2a81f3271bf2e303949d4358c231a1), Neruvik's version 1 extension host at `bc8a0ec`, and a JavaScript fixture using ESLint 10.16.0. Verification ran on Linux with Node.js 24.22.3.
 
 ## Build and try the unmodified VSIX
 
@@ -15,20 +15,29 @@ npm ci
 npx --yes @vscode/vsce@3.9.2 package --no-dependencies --out upstream-eslint.vsix
 ```
 
-Open `examples/eslint-vsix/fixture` in Neruvik after running `npm ci` in the fixture. Use **Plugins → VS Code Extensions → Install VSIX…** and select `upstream-eslint.vsix`. In a test using Neruvik's installer, the package was rejected with `Add onLanguage:javascript to activationEvents in the VSIX manifest.` The [manifest](https://github.com/microsoft/vscode-eslint/blob/395c7bd36f2a81f3271bf2e303949d4358c231a1/package.json#L32-L52) declares `onStartupFinished` and `main: "./client/out/extension"`. After supporting that activation event, the [installer](../src/extension_host/vsix.rs) also needs to resolve the extensionless path to the packaged `client/out/extension.js`.
+Create a JavaScript fixture with the same ESLint version and rule.
+
+```sh
+fixture=$(mktemp -d)
+(cd "$fixture" && npm init -y && npm install --save-dev --save-exact eslint@10.16.0)
+printf '%s\n' "module.exports = [{ rules: { 'no-unused-vars': 'error' } }];" > "$fixture/eslint.config.cjs"
+touch "$fixture/index.js"
+```
+
+Open the fixture directory in Neruvik. Use **Plugins → VS Code Extensions → Install VSIX…** and select `upstream-eslint.vsix`. In a test using Neruvik's installer, the package was rejected with `Add onLanguage:javascript to activationEvents in the VSIX manifest.` The [manifest](https://github.com/microsoft/vscode-eslint/blob/395c7bd36f2a81f3271bf2e303949d4358c231a1/package.json#L32-L52) declares `onStartupFinished` and `main: "./client/out/extension"`. After supporting that activation event, the [installer](../src/extension_host/vsix.rs) also needs to resolve the extensionless path to the packaged `client/out/extension.js`.
 
 Pass the extracted entry directly to the unmodified [Neruvik host](../src/extension_host/host.cjs) to test module loading. Run the probe from the Neruvik repository root and set `vsix` to the absolute path to `upstream-eslint.vsix`.
 
 ```sh
 unpacked=$(mktemp -d)
 unzip -q "$vsix" -d "$unpacked"
-node - "$unpacked/extension" <<'NODE'
+node - "$unpacked/extension" "$fixture" <<'NODE'
 const { spawnSync } = require('node:child_process');
 const { readFileSync } = require('node:fs');
-const { join, resolve } = require('node:path');
+const { join } = require('node:path');
 const { pathToFileURL } = require('node:url');
 const root = process.argv[2];
-const cwd = resolve('examples/eslint-vsix/fixture');
+const cwd = process.argv[3];
 const frame = message => {
   const body = Buffer.from(JSON.stringify({ jsonrpc: '2.0', ...message }));
   return Buffer.concat([Buffer.from(`Content-Length: ${body.length}\r\n\r\n`), body]);

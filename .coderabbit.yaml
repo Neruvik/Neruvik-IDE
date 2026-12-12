@@ -49,7 +49,7 @@ reviews:
         A Cargo.lock change must come with a regenerated license report (licenses/dependencies.html and licenses/cargo-lock.git-hash, from scripts/update-license-report.sh). Flag new dependencies whose license or bundled native code may need a notice in licenses/additional-notices.txt.
     - path: ".github/workflows/**"
       instructions: |
-        Keep permissions minimal, never expose secrets to pull_request runs from forks, and keep the job names checks (ubuntu-latest) and checks (windows-latest): branch protection on main requires them. macOS is checked only in the release workflow.
+        Keep permissions minimal, never expose secrets to pull_request runs from forks, and keep the job names checks (ubuntu-latest) and checks (windows-latest): branch protection on main requires them. macOS is checked only in the release workflow, except language-tools.yml: the installer it tests is shared with macOS, the primary platform, and the workflow only runs when the installer changes, so macOS queues do not slow down other pull requests.
     - path: "**/*.md"
       instructions: |
         Project-facing text is in English. Point out wording that is unclear or out of date with the code.

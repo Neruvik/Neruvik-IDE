@@ -66,6 +66,68 @@ impl Drop for Terminal {
     }
 }
 
+/// Only the local preferences can select the program for new terminals.
+#[derive(Clone, Copy, Debug, Default, PartialEq, serde::Deserialize, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum ShellChoice {
+    #[cfg(unix)]
+    Zsh,
+    #[cfg(unix)]
+    Bash,
+    #[cfg(unix)]
+    Fish,
+    #[cfg(unix)]
+    Sh,
+    #[cfg(windows)]
+    Pwsh,
+    #[cfg(windows)]
+    Powershell,
+    #[cfg(windows)]
+    Cmd,
+    #[default]
+    #[serde(other)]
+    System,
+}
+
+impl ShellChoice {
+    #[cfg(unix)]
+    pub(super) const OPTIONS: &[Self] =
+        &[Self::System, Self::Zsh, Self::Bash, Self::Fish, Self::Sh];
+    #[cfg(windows)]
+    pub(super) const OPTIONS: &[Self] = &[Self::System, Self::Pwsh, Self::Powershell, Self::Cmd];
+
+    pub(super) fn label(self) -> std::borrow::Cow<'static, str> {
+        match self {
+            Self::System => t!("prefs.system_shell"),
+            #[cfg(unix)]
+            Self::Zsh => "zsh".into(),
+            #[cfg(unix)]
+            Self::Bash => "bash".into(),
+            #[cfg(unix)]
+            Self::Fish => "fish".into(),
+            #[cfg(unix)]
+            Self::Sh => "sh".into(),
+            #[cfg(windows)]
+            Self::Pwsh => "pwsh.exe".into(),
+            #[cfg(windows)]
+            Self::Powershell => "powershell.exe".into(),
+            #[cfg(windows)]
+            Self::Cmd => "cmd.exe".into(),
+        }
+    }
+
+    fn program(self) -> Result<String, String> {
+        if self == Self::System {
+            return Ok(shell());
+        }
+        let name = self.label();
+        workspace::locate(&name)
+            .filter(|path| path.is_absolute())
+            .and_then(|path| path.into_os_string().into_string().ok())
+            .ok_or_else(|| t!("prefs.shell_missing", shell = name).into_owned())
+    }
+}
+
 /// The user's shell: `$SHELL` on Unix, PowerShell or `%COMSPEC%` on Windows.
 pub fn shell() -> String {
     if cfg!(windows) {
@@ -318,16 +380,29 @@ impl App {
         let Some(workspace) = &self.workspace else {
             return;
         };
-        let shell = shell();
-        let args: &[&str] = if cfg!(windows) { &[] } else { &["-l"] };
-        match Terminal::spawn(
-            workspace.root(),
-            &shell,
-            args,
-            &workspace.settings.variables(&self.environment),
-            size,
-            ctx,
-        ) {
+        let shell = match self.preferences.terminal_shell.program() {
+            Ok(shell) => shell,
+            Err(error) => {
+                self.shell.error = Some(error);
+                return;
+            }
+        };
+        let mut variables = workspace.settings.variables(&self.environment);
+        if cfg!(unix) {
+            // portable-pty otherwise inherits the launching shell, even when running zsh.
+            variables.insert("SHELL".into(), shell.clone());
+        }
+        let args: &[&str] = if cfg!(windows) {
+            &[]
+        } else if Path::new(&shell)
+            .file_name()
+            .is_some_and(|name| name == "zsh")
+        {
+            &["-il"]
+        } else {
+            &["-l"]
+        };
+        match Terminal::spawn(workspace.root(), &shell, args, &variables, size, ctx) {
             Ok(terminal) => {
                 self.shell.terminal = Some(terminal);
                 self.shell.error = None;
@@ -701,6 +776,61 @@ mod tests {
             color(vt100::Color::Idx(232), Color32::RED),
             Color32::from_gray(8)
         );
+    }
+
+    #[test]
+    fn old_preferences_keep_the_default_shell() {
+        let prefs: crate::preferences::Preferences = serde_json::from_str("{}").unwrap();
+        assert_eq!(prefs.terminal_shell, ShellChoice::System);
+        for &choice in ShellChoice::OPTIONS {
+            let json = serde_json::to_string(&choice).unwrap();
+            assert_eq!(serde_json::from_str::<ShellChoice>(&json).unwrap(), choice);
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn saved_zsh_choice_starts_an_interactive_login_shell() -> Result<(), Box<dyn std::error::Error>>
+    {
+        if workspace::locate("zsh").is_none() {
+            return Ok(());
+        }
+        let dir = tempfile::tempdir()?;
+        let root = dir.path();
+        let ctx = Context::default();
+        let mut app = App::new(&ctx, None);
+        app.recent_path = None;
+        app.open_project(root, &ctx);
+        app.preferences_path = Some(root.join("preferences.json"));
+        app.preferences.terminal_shell = ShellChoice::Zsh;
+        app.save_preferences();
+        app.preferences = crate::preferences::Preferences::load(app.preferences_path.as_deref());
+        let vars = app
+            .workspace
+            .as_mut()
+            .unwrap()
+            .settings
+            .environments
+            .entry(app.environment.clone())
+            .or_default();
+        vars.insert("ZDOTDIR".into(), root.display().to_string());
+        vars.insert("SHELL".into(), "/bin/sh".into());
+        std::fs::write(root.join(".zshrc"), "PROMPT='ready> '\n")?;
+        app.start_shell((20, 100), &ctx);
+        let terminal = app.shell.terminal.as_mut().expect("zsh started");
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !terminal.contents().contains("ready>") {
+            assert!(Instant::now() < deadline, "{}", terminal.contents());
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        terminal
+            .write(b"[[ -o interactive && -o login ]] && print -r -- ran-${SHELL:t}-$((6*7))\r");
+        while !terminal.contents().contains("ran-zsh-42") {
+            assert!(Instant::now() < deadline, "{}", terminal.contents());
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(terminal.alive());
+        Ok(())
     }
 
     #[cfg(unix)]

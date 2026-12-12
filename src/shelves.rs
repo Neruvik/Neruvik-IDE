@@ -188,6 +188,17 @@ impl App {
         if self.tabs.is_empty() {
             return;
         }
+        if self
+            .tabs
+            .iter()
+            .any(|tab| tab.saving() || tab.pending_save.is_some())
+        {
+            self.status = t!("app.status.saving").into_owned();
+            return;
+        }
+        if self.closing != crate::Closing::No {
+            return;
+        }
         let created = now();
         let name = match self.shelf_name.trim() {
             "" => t!("shelves.default_name", date = date(created)).into_owned(),
@@ -210,13 +221,7 @@ impl App {
         };
         match save(&root, &shelf) {
             Ok(_) => {
-                for tab in &mut self.tabs {
-                    tab.text.clone_from(&tab.saved);
-                }
-                while !self.tabs.is_empty() {
-                    self.close_tab(self.tabs.len() - 1);
-                }
-                self.persist_session();
+                self.remove_files(0..self.tabs.len());
                 self.shelf_name.clear();
                 self.status = t!(
                     "shelves.status.shelved",

@@ -59,14 +59,11 @@ impl App {
                         }
                         if let Some(tab) = self.active.map(|index| &self.tabs[index]) {
                             status_separator(ui);
-                            let position = language::position(&tab.text, tab.cursor);
+                            let language::Position { line, character } = tab.cursor_position();
                             status_text(ui, &self.language_label(&tab.relative));
                             status_text(ui, if tab.crlf { "CRLF" } else { "LF" });
                             status_text(ui, "UTF-8");
-                            status_text(
-                                ui,
-                                &format!("{}:{}", position.line + 1, position.character + 1),
-                            );
+                            status_text(ui, &format!("{}:{}", line + 1, character + 1));
                             if self.carets.is_multi() {
                                 status_text(ui, &caret_count(self.carets.len()));
                             }

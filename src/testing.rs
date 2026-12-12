@@ -394,8 +394,13 @@ pub struct Explorer {
 }
 
 enum Work {
-    List,
+    List(Option<TestTarget>),
     Run(Vec<String>),
+}
+
+struct TestTarget {
+    path: PathBuf,
+    name: String,
 }
 
 impl Explorer {
@@ -419,23 +424,43 @@ impl Explorer {
 
     /// The status of a test function in a file, by its name.
     pub fn status_of(&self, path: &Path, name: &str) -> Option<Status> {
+        self.case_for(path, name).map(|case| case.status)
+    }
+
+    fn case_for(&self, path: &Path, name: &str) -> Option<&Case> {
         let stem = path
             .file_stem()
             .and_then(|stem| stem.to_str())
             .unwrap_or_default();
         let mut matching = self.cases.iter().filter(|case| case.name() == name);
-        // Several tests share the name: prefer the one whose module or file fits.
-        let all: Vec<&Case> = matching.by_ref().collect();
-        all.iter()
+        let first = matching.next()?;
+        std::iter::once(first)
+            .chain(matching)
             .find(|case| case.group().contains(stem))
-            .or_else(|| all.first())
-            .map(|case| case.status)
+            .or(Some(first))
     }
 }
 
 impl App {
     /// List the project's tests.
     pub(super) fn discover_tests(&mut self, ctx: &Context) {
+        self.discover_test_cases(None, ctx);
+    }
+
+    fn discover_test_cases(&mut self, target: Option<TestTarget>, ctx: &Context) {
+        match &mut self.tests.work {
+            Some(Work::List(pending)) => {
+                if target.is_some() {
+                    *pending = target;
+                }
+                return;
+            }
+            Some(Work::Run(_)) => {
+                self.status = t!("testing.already_running").into_owned();
+                return;
+            }
+            None => {}
+        }
         let Some(root) = self.workspace.as_ref().map(|w| w.root().to_path_buf()) else {
             return;
         };
@@ -447,7 +472,7 @@ impl App {
         };
         self.tests.runner = Some(runner);
         self.tests.error = None;
-        self.start_tests(runner.list(&root), Work::List, ctx);
+        self.start_tests(runner.list(&root), Work::List(target), ctx);
     }
 
     /// Run these tests, or all of them when `ids` is empty.
@@ -487,7 +512,7 @@ impl App {
         }
     }
 
-    pub(super) fn poll_tests(&mut self) {
+    pub(super) fn poll_tests(&mut self, ctx: &Context) {
         let Some(status) = execution::poll_job(&mut self.tests.job, &mut self.tests.log) else {
             return;
         };
@@ -496,7 +521,7 @@ impl App {
         };
         let output = std::mem::take(&mut self.tests.log);
         match work {
-            Work::List => {
+            Work::List(target) => {
                 let ids = parse_list(runner, &output);
                 if ids.is_empty() {
                     self.tests.error = Some(
@@ -510,6 +535,11 @@ impl App {
                     );
                 }
                 self.tests.cases = ids.into_iter().map(Case::new).collect();
+                if let Some(target) = target {
+                    if !self.run_discovered_test(&target, ctx) {
+                        self.status = t!("testing.unknown_test", name = target.name).into_owned();
+                    }
+                }
             }
             Work::Run(ids) => {
                 let results = parse_results(runner, &output);
@@ -564,30 +594,23 @@ impl App {
         else {
             return;
         };
-        let stem = tab
-            .relative
-            .file_stem()
-            .and_then(|stem| stem.to_str())
-            .unwrap_or_default()
-            .to_owned();
-        let matching: Vec<&Case> = self
-            .tests
-            .cases
-            .iter()
-            .filter(|case| case.name() == name)
-            .collect();
-        let id = matching
-            .iter()
-            .find(|case| case.group().contains(&stem))
-            .or_else(|| matching.first())
-            .map(|case| case.id.clone());
+        let target = TestTarget {
+            path: tab.relative.clone(),
+            name,
+        };
         self.dock = Some(crate::Dock::Tests);
-        if let Some(id) = id {
-            self.run_tests(vec![id], ctx);
-        } else {
-            self.status = t!("testing.unknown_test", name = name).into_owned();
-            self.discover_tests(ctx);
+        if matches!(self.tests.work, Some(Work::List(_))) || !self.run_discovered_test(&target, ctx)
+        {
+            self.discover_test_cases(Some(target), ctx);
         }
+    }
+
+    fn run_discovered_test(&mut self, target: &TestTarget, ctx: &Context) -> bool {
+        let Some(case) = self.tests.case_for(&target.path, &target.name) else {
+            return false;
+        };
+        self.run_tests(vec![case.id.clone()], ctx);
+        true
     }
 
     /// The agent fixes the code so the failed test passes, in the Execute mode.
@@ -788,10 +811,10 @@ mod live {
         time::{Duration, Instant},
     };
 
-    fn settle(app: &mut App) {
+    fn settle(app: &mut App, ctx: &Context) {
         let deadline = Instant::now() + Duration::from_secs(300);
         while app.tests.busy() && Instant::now() < deadline {
-            app.poll_tests();
+            app.poll_tests(ctx);
             std::thread::sleep(Duration::from_millis(50));
         }
     }
@@ -806,16 +829,20 @@ mod live {
             root.join("Cargo.toml"),
             "[package]\nname = \"probe\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
         )?;
-        fs::write(
-            root.join("src/lib.rs"),
-            "pub fn add(a: i32, b: i32) -> i32 { a - b }\n\n#[cfg(test)]\nmod tests {\n    #[test]\n    fn zero() { assert_eq!(super::add(0, 0), 0); }\n    #[test]\n    fn adds() { assert_eq!(super::add(2, 2), 4); }\n}\n",
-        )?;
+        let path = Path::new("src/lib.rs");
+        let source = "pub fn add(a: i32, b: i32) -> i32 { a - b }\n\n#[cfg(test)]\nmod tests {\n    #[test]\n    fn zero() { assert_eq!(super::add(0, 0), 0); }\n    #[test]\n    fn adds() { assert_eq!(super::add(2, 2), 4); }\n}\n";
+        fs::write(root.join(path), source)?;
         let ctx = Context::default();
         let mut app = App::new(&ctx, None);
         app.recent_path = None;
         app.open_project(root, &ctx);
-        app.discover_tests(&ctx);
-        settle(&mut app);
+        app.open_tab(path);
+        let line = source
+            .lines()
+            .position(|line| line.contains("fn zero()"))
+            .expect("the test function in the fixture");
+        app.run_test_at(line, &ctx);
+        settle(&mut app, &ctx);
         let ids: Vec<&str> = app
             .tests
             .cases
@@ -823,15 +850,17 @@ mod live {
             .map(|case| case.id.as_str())
             .collect();
         assert_eq!(ids, ["tests::adds", "tests::zero"], "{:?}", app.tests.error);
+        assert_eq!(app.tests.cases[0].status, Status::Unknown);
+        assert_eq!(app.tests.cases[1].status, Status::Passed);
         app.run_tests(Vec::new(), &ctx);
-        settle(&mut app);
+        settle(&mut app, &ctx);
         assert_eq!(app.tests.counts(), (1, 1, 0), "{:?}", app.tests.error);
         let failed = &app.tests.cases[0];
         assert_eq!(failed.status, Status::Failed);
         assert!(failed.output.contains("left: 0"), "{}", failed.output);
         // One test alone; the other keeps its result.
         app.run_tests(vec!["tests::zero".into()], &ctx);
-        settle(&mut app);
+        settle(&mut app, &ctx);
         assert_eq!(app.tests.cases[1].status, Status::Passed);
         assert_eq!(app.tests.cases[0].status, Status::Failed);
         assert_eq!(

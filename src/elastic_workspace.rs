@@ -1,17 +1,21 @@
+mod analysis;
+mod connection;
 mod dashboard;
 mod document;
 mod indices;
+mod layout;
+mod queries;
 mod rest;
 
 use super::{
-    chrome, json, mpsc, pal, tools, workspace, App, Color32, Context, Frame, Instant, Receiver,
-    RichText, Stroke, TryRecvError, Ui, Value, Workspace,
+    chrome, json, mpsc, pal, tools, App, Color32, Context, Frame, Instant, Receiver, RichText,
+    Stroke, TryRecvError, Ui, Value, Workspace,
 };
 use crate::elasticsearch::{self, Auth};
 
 use std::borrow::Cow;
 
-type RequestResult = Result<(u16, String, u128, indices::Supplement), String>;
+type RequestResult = Result<(elasticsearch::HttpResponse, u128, indices::Supplement), String>;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Default)]
 enum Page {
@@ -19,16 +23,11 @@ enum Page {
     Overview,
     Indices,
     Documents,
+    Queries,
+    Analysis,
     Rest,
     Diagnostics,
     Settings,
-}
-
-#[derive(Clone, Copy, PartialEq, Default)]
-enum Overview {
-    #[default]
-    Health,
-    Shards,
 }
 
 pub struct Panel {
@@ -37,6 +36,11 @@ pub struct Panel {
     draft: elasticsearch::Config,
     secret: String,
     rest: rest::Console,
+    queries: queries::Workbench,
+    query_call: Option<Call>,
+    query_curl: String,
+    analysis: analysis::Analysis,
+    connection: connection::Test,
     diagnostic: Option<Diagnostic>,
     response: String,
     status: String,
@@ -46,15 +50,21 @@ pub struct Panel {
     filter: String,
     alias: String,
     search_json: bool,
+    other_search: String,
+    search_size: usize,
     field_filter: String,
     field_value: String,
     search_page: usize,
     requested_search_page: usize,
+    requested_search_size: usize,
+    last_search_size: usize,
     search_source: SearchSource,
     columns: Vec<String>,
     document_preview: Option<document::Preview>,
     document: String,
     document_id: String,
+    document_routing: String,
+    document_edit: Option<DocumentEdit>,
     selected_index: String,
     seq: Option<(i64, i64)>,
     selected_source_complete: bool,
@@ -62,10 +72,8 @@ pub struct Panel {
     pending_target: String,
     job: Option<Receiver<RequestResult>>,
     mode: String,
-    overview: Overview,
     dashboard: dashboard::Dashboard,
     reload_indices: bool,
-    shard_filter: String,
 }
 
 impl Default for Panel {
@@ -76,6 +84,11 @@ impl Default for Panel {
             draft: elasticsearch::Config::default(),
             secret: String::new(),
             rest: rest::Console::default(),
+            queries: queries::Workbench::default(),
+            query_call: None,
+            query_curl: String::new(),
+            analysis: analysis::Analysis::default(),
+            connection: connection::Test::default(),
             diagnostic: None,
             response: String::new(),
             status: String::new(),
@@ -85,15 +98,21 @@ impl Default for Panel {
             filter: String::new(),
             alias: String::new(),
             search_json: false,
+            other_search: String::new(),
+            search_size: 50,
             field_filter: String::new(),
             field_value: String::new(),
             search_page: 0,
             requested_search_page: 0,
+            requested_search_size: 50,
+            last_search_size: 50,
             search_source: SearchSource::Full,
             columns: Vec::new(),
             document_preview: None,
             document: "{}".into(),
             document_id: String::new(),
+            document_routing: String::new(),
+            document_edit: None,
             selected_index: String::new(),
             seq: None,
             selected_source_complete: false,
@@ -101,10 +120,8 @@ impl Default for Panel {
             pending_target: String::new(),
             job: None,
             mode: String::new(),
-            overview: Overview::Health,
             dashboard: dashboard::Dashboard::default(),
             reload_indices: false,
-            shard_filter: String::new(),
         }
     }
 }
@@ -114,59 +131,90 @@ impl Panel {
         !self.environment.is_empty()
     }
 
-    fn connection_form(&mut self, ui: &mut Ui) -> bool {
-        section_title(ui, &t!("es.connection.title"));
-        ui.label(RichText::new(t!("es.connection.address")).color(pal().muted));
-        ui.add(field(&mut self.draft.url, "http://localhost:9200", 350.0));
-        ui.label(RichText::new(t!("es.connection.auth")).color(pal().muted));
-        egui::ComboBox::from_id_salt("elastic-window-auth")
-            .selected_text(auth_label(self.draft.auth))
-            .show_ui(ui, |ui| {
-                for auth in [Auth::None, Auth::Basic, Auth::ApiKey] {
-                    ui.selectable_value(&mut self.draft.auth, auth, auth_label(auth));
+    fn apply_response(
+        &mut self,
+        elapsed: u128,
+        supplement: indices::Supplement,
+        call: Option<&Call>,
+    ) {
+        let value: Value = match serde_json::from_str(&self.response) {
+            Ok(value) => value,
+            Err(error) => {
+                self.status = t!("es_dashboard.invalid_json", error = error).into_owned();
+                return;
+            }
+        };
+        match self.mode.as_str() {
+            "indices" => self.indices.set_list(value, supplement),
+            "index-detail" => self.indices.set_detail(&value, supplement),
+            "index-action" => self.reload_indices = true,
+            "document-create" | "document-update" | "document-delete" => {
+                let key = match self.mode.as_str() {
+                    "document-create" => "es.document.created",
+                    "document-update" => "es.document.updated",
+                    _ => "es.document.deleted",
+                };
+                self.status = t!(key).into_owned();
+                self.close_document();
+                self.data = Value::Null;
+                self.search_page = 0;
+            }
+            "query" | "profile" => {
+                if let Some(call) = call {
+                    let result = queries::ResultView::new(
+                        value,
+                        call,
+                        elapsed,
+                        self.response.clone(),
+                        std::mem::take(&mut self.query_curl),
+                    );
+                    if self.mode == "profile" {
+                        self.analysis.complete(result);
+                    } else {
+                        self.queries.complete(result);
+                    }
                 }
-            });
-        if self.draft.auth == Auth::Basic {
-            ui.add(field(
-                &mut self.draft.username,
-                &t!("es.connection.username"),
-                280.0,
-            ));
+            }
+            "explain" => self.analysis.set_explanation(value),
+            "documents" | "documents-filtered" => {
+                self.search_page = self.requested_search_page;
+                self.last_search_size = self.requested_search_size;
+                self.search_source = if self.mode == "documents" {
+                    SearchSource::Full
+                } else {
+                    SearchSource::Filtered
+                };
+                if self.columns.is_empty() {
+                    if let Some(fields) = value["hits"]["hits"][0]["_source"].as_object() {
+                        self.columns = fields.keys().take(4).cloned().collect();
+                    }
+                }
+                self.data = value;
+            }
+            _ => self.data = value,
         }
-        if self.draft.auth != Auth::None {
-            ui.add(field(&mut self.secret, &t!("es.connection.secret"), 280.0).password(true));
-        }
-        primary(ui, &t!("es.connection.save")).clicked()
     }
 
     fn header(&self, ui: &mut Ui, environments: &[String]) -> Option<String> {
         let mut selected = self.environment.clone();
         ui.horizontal_wrapped(|ui| {
-            let title = match self.page {
-                Page::Overview => Cow::Borrowed(self.dashboard.name()),
-                Page::Indices => t!("es.page.indices"),
-                Page::Documents => t!("es.page.documents"),
-                Page::Rest => t!("es.page.rest"),
-                Page::Diagnostics => t!("es.page.diagnostics"),
-                Page::Settings => t!("es.page.settings"),
-            };
-            ui.label(RichText::new(title).strong().size(27.0));
-            if let Some(version) = &self.dashboard.version {
-                ui.label(RichText::new(format!("Elasticsearch {version}")).color(pal().muted));
-            }
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                ui.add_enabled_ui(self.job.is_none(), |ui| {
-                    egui::ComboBox::from_id_salt("elastic-environment")
-                        .width(125.0)
-                        .selected_text(&selected)
-                        .show_ui(ui, |ui| {
-                            for name in environments {
-                                ui.selectable_value(&mut selected, name.clone(), name);
-                            }
-                        });
-                });
-                ui.label(RichText::new(t!("es.environment")).color(pal().muted));
+            ui.label(RichText::new(t!("es.environment")).color(pal().muted));
+            ui.add_enabled_ui(self.job.is_none(), |ui| {
+                egui::ComboBox::from_id_salt("elastic-environment")
+                    .width(100.0)
+                    .selected_text(&selected)
+                    .show_ui(ui, |ui| {
+                        for name in environments {
+                            ui.selectable_value(&mut selected, name.clone(), name);
+                        }
+                    });
             });
+            if let Some(version) = &self.dashboard.version {
+                let (dot, _) = ui.allocate_exact_size(egui::vec2(8.0, 8.0), egui::Sense::hover());
+                ui.painter().circle_filled(dot.center(), 3.0, pal().green);
+                ui.label(RichText::new(format!("Elasticsearch {version}")).color(pal().muted));
+                ui.add(egui::Label::new(self.dashboard.name()).truncate());
+            }
         });
         (selected != self.environment).then_some(selected)
     }
@@ -239,18 +287,23 @@ impl App {
         let (tx, rx) = mpsc::channel();
         let ctx = ctx.clone();
         std::thread::spawn(move || {
-            let start = Instant::now();
             let result = (|| {
                 let secret = elasticsearch::read_secret(&config, &root, &environment)?;
-                let (status, response) =
-                    elasticsearch::request(&config, secret.as_deref(), method, &path, &body)?;
+                let start = Instant::now();
+                let response = elasticsearch::request_with_headers(
+                    &config,
+                    secret.as_deref(),
+                    method,
+                    &path,
+                    &body,
+                )?;
                 let elapsed = start.elapsed().as_millis();
-                let supplement = if (200..300).contains(&status) || mode == "index-detail" {
+                let supplement = if response.success() || mode == "index-detail" {
                     indices::supplement(&config, secret.as_deref(), mode, &path)
                 } else {
                     indices::Supplement::None
                 };
-                Ok((status, response, elapsed, supplement))
+                Ok((response, elapsed, supplement))
             })();
             let _ = tx.send(result);
             ctx.request_repaint();
@@ -265,6 +318,7 @@ impl App {
     pub(super) fn poll_elastic_workspace(&mut self) {
         let w = &mut self.elastic_workspace;
         w.dashboard.poll();
+        w.connection.poll();
         let Some(result) = w.job.as_ref().and_then(|job| match job.try_recv() {
             Ok(result) => Some(result),
             Err(TryRecvError::Disconnected) => Some(Err(t!("es.job_lost").into_owned())),
@@ -273,60 +327,31 @@ impl App {
             return;
         };
         w.job = None;
+        let call = w.query_call.take();
         match result {
-            Ok((code, body, elapsed, supplement)) => {
-                let status = format!("HTTP {code} · {elapsed} ms");
+            Ok((response, elapsed, supplement)) => {
                 if w.mode == "rest" {
-                    w.rest.status = status;
-                    w.rest.response = body;
+                    w.rest.complete(response, elapsed);
                     return;
                 }
-                w.status = status;
-                w.response = body.clone();
-                if !(200..300).contains(&code) && w.mode == "index-detail" {
-                    w.indices.set_detail(&Value::Null, supplement);
-                    return;
-                }
-                if (200..300).contains(&code) {
-                    match serde_json::from_str::<Value>(&body) {
-                        Ok(value) => {
-                            if matches!(w.mode.as_str(), "documents" | "documents-filtered") {
-                                w.search_page = w.requested_search_page;
-                                w.search_source = if w.mode == "documents" {
-                                    SearchSource::Full
-                                } else {
-                                    SearchSource::Filtered
-                                };
-                                if w.columns.is_empty() {
-                                    if let Some(fields) =
-                                        value["hits"]["hits"][0]["_source"].as_object()
-                                    {
-                                        w.columns = fields.keys().take(4).cloned().collect();
-                                    }
-                                }
-                            }
-                            match w.mode.as_str() {
-                                "indices" => w.indices.set_list(value, supplement),
-                                "index-detail" => w.indices.set_detail(&value, supplement),
-                                "index-action" => w.reload_indices = true,
-                                "action" => {}
-                                _ => w.data = value,
-                            }
-                        }
-                        Err(error) => {
-                            w.status = t!("es_dashboard.invalid_json", error = error).into_owned();
-                        }
-                    }
-                }
-            }
-            Err(error) => {
-                if w.mode == "rest" {
-                    w.rest.response.clear();
-                    w.rest.status = error;
+                let success = response.success();
+                w.status = if matches!(
+                    w.mode.as_str(),
+                    "query" | "profile" | "explain" | "documents" | "documents-filtered"
+                ) {
+                    format!("HTTP {} · {elapsed} ms", response.code)
                 } else {
-                    w.status = error;
+                    format!("HTTP {}", response.code)
+                };
+                w.response = response.body;
+                if success {
+                    w.apply_response(elapsed, supplement, call.as_ref());
+                } else if w.mode == "index-detail" {
+                    w.indices.set_detail(&Value::Null, supplement);
                 }
             }
+            Err(error) if w.mode == "rest" => w.rest.status = error,
+            Err(error) => w.status = error,
         }
     }
 
@@ -335,17 +360,21 @@ impl App {
             return;
         };
         let environments = workspace.settings.environment_names();
-        ui.spacing_mut().item_spacing.y = 9.0;
-        if let Some(page) = self.elastic_navigation(ui) {
-            self.select_elastic_page(page, ctx);
-        }
-
+        layout::compact(ui);
         let environment = Frame::new()
-            .inner_margin(egui::Margin::symmetric(20, 7))
-            .show(ui, |ui| self.elastic_workspace.header(ui, &environments))
+            .fill(pal().panel)
+            .inner_margin(egui::Margin::symmetric(12, 4))
+            .show(ui, |ui| {
+                ui.set_min_width(ui.available_width());
+                self.elastic_workspace.header(ui, &environments)
+            })
             .inner;
         if let Some(environment) = environment {
             self.select_elastic_environment(environment, ctx);
+        }
+
+        if let Some(page) = self.elastic_navigation(ui) {
+            self.select_elastic_page(page, ctx);
         }
 
         egui::ScrollArea::vertical()
@@ -353,13 +382,30 @@ impl App {
                 "elastic-content",
                 self.elastic_workspace.page,
                 self.elastic_workspace.document_preview.is_some(),
+                self.elastic_workspace.document_edit.is_some(),
             ))
             .show(ui, |ui| {
                 Frame::new()
-                    .inner_margin(egui::Margin::symmetric(20, 8))
+                    .inner_margin(egui::Margin::symmetric(12, 8))
                     .show(ui, |ui| {
                         let panel = &mut self.elastic_workspace;
-                        if panel.page != Page::Rest && !panel.status.is_empty() {
+                        let title = match panel.page {
+                            Page::Overview => t!("es.nav.overview"),
+                            Page::Indices => t!("es.page.indices"),
+                            Page::Documents => t!("es.page.documents"),
+                            Page::Queries => t!("es.page.queries"),
+                            Page::Analysis => t!("es.page.analysis"),
+                            Page::Rest => t!("es.page.rest"),
+                            Page::Diagnostics => t!("es.page.diagnostics"),
+                            Page::Settings => t!("es.page.settings"),
+                        };
+                        if !matches!(panel.page, Page::Overview | Page::Queries | Page::Indices) {
+                            ui.label(RichText::new(title).strong().size(19.0));
+                        }
+                        if panel.page != Page::Rest
+                            && !(panel.page == Page::Indices && panel.status.starts_with("HTTP 2"))
+                            && !panel.status.is_empty()
+                        {
                             ui.label(RichText::new(&panel.status).color(pal().muted));
                             if panel.status.starts_with("HTTP 4")
                                 || panel.status.starts_with("HTTP 5")
@@ -376,6 +422,8 @@ impl App {
                             Page::Overview => self.elastic_overview_ui(ui, ctx),
                             Page::Indices => self.elastic_indices_ui(ui, ctx),
                             Page::Documents => self.elastic_documents_ui(ui, ctx),
+                            Page::Queries => self.elastic_queries_ui(ui, ctx),
+                            Page::Analysis => self.elastic_analysis_ui(ui, ctx),
                             Page::Rest => self.elastic_rest_ui(ui, ctx),
                             Page::Diagnostics => self.elastic_diagnostics_ui(ui, ctx),
                         }
@@ -386,7 +434,7 @@ impl App {
     fn elastic_navigation(&self, ui: &mut Ui) -> Option<Page> {
         let panel = &self.elastic_workspace;
         let nav = Frame::new()
-            .inner_margin(egui::Margin::symmetric(12, 4))
+            .inner_margin(egui::Margin::symmetric(8, 2))
             .show(ui, |ui| {
                 ui.set_min_width(ui.available_width());
                 ui.horizontal_wrapped(|ui| {
@@ -395,18 +443,20 @@ impl App {
                         (Page::Overview, t!("es.nav.overview")),
                         (Page::Indices, t!("es.page.indices")),
                         (Page::Documents, t!("es.page.documents")),
+                        (Page::Queries, t!("es.page.queries")),
+                        (Page::Analysis, t!("es.page.analysis")),
                         (Page::Rest, Cow::Borrowed("REST")),
-                        (Page::Diagnostics, t!("es.nav.diagnostics")),
                         (Page::Settings, t!("es.nav.connection")),
                     ] {
-                        let active = panel.page == page;
+                        let active = panel.page == page
+                            || (page == Page::Overview && panel.page == Page::Diagnostics);
                         if ui
                             .add_enabled_ui(panel.job.is_none(), |ui| {
-                                chrome::tab(ui, None, None, &label, active, None)
+                                layout::tab(ui, &label, active)
                             })
                             .inner
                             .clicked()
-                            && !active
+                            && panel.page != page
                         {
                             picked = Some(page);
                         }
@@ -423,7 +473,7 @@ impl App {
         let panel = &mut self.elastic_workspace;
         panel.page = page;
         panel.pending = None;
-        panel.document_preview = None;
+        panel.close_document();
         if page == Page::Indices {
             panel.indices.clear_selection();
         }
@@ -433,53 +483,12 @@ impl App {
             panel.search_page = 0;
         }
         match page {
-            Page::Overview => self.load_overview(ctx, self.elastic_workspace.overview),
-            Page::Indices => self.load_elastic_indices(ctx),
-            _ => {}
-        }
-    }
-
-    fn elastic_connection_ui(&mut self, ui: &mut Ui, ctx: &Context) {
-        let w = &mut self.elastic_workspace;
-        let save = card(ui, |ui| w.connection_form(ui));
-        if save {
-            let result = (|| -> Result<(), String> {
-                elasticsearch::endpoint(&w.draft.url, "/")?;
-                if w.draft.auth == Auth::Basic && w.draft.username.trim().is_empty() {
-                    return Err(t!("es.error.username").into_owned());
-                }
-                let workspace = self
-                    .workspace
-                    .as_mut()
-                    .ok_or_else(|| t!("es.error.open_project").into_owned())?;
-                if w.draft.auth != Auth::None && !w.secret.is_empty() {
-                    elasticsearch::save_secret(
-                        workspace.root(),
-                        &w.environment,
-                        &w.draft.url,
-                        &w.secret,
-                    )?;
-                    w.secret.clear();
-                }
-                let mut settings = workspace.settings.clone();
-                settings
-                    .elasticsearch
-                    .insert(w.environment.clone(), w.draft.clone());
-                workspace::write_json(&workspace.root().join(".neruvik/config.json"), &settings)
-                    .map_err(|e| e.to_string())?;
-                workspace.settings = settings;
-                Ok(())
-            })();
-            match result {
-                Ok(()) => {
-                    self.elastic_workspace.page = Page::Overview;
-                    self.elastic_workspace.pending = None;
-                    self.elastic_workspace.dashboard = dashboard::Dashboard::default();
-                    self.elastic_workspace.status.clear();
-                    self.load_overview(ctx, Overview::Health);
-                }
-                Err(error) => w.status = error,
+            Page::Overview if self.elastic_workspace.dashboard.ready() => {
+                self.start_elastic_dashboard(ctx);
             }
+            Page::Indices => self.load_elastic_indices(ctx),
+            Page::Queries => self.elastic_workspace.queries.reload_saved(),
+            _ => {}
         }
     }
 
@@ -497,110 +506,67 @@ impl App {
         }
     }
 
-    fn load_overview(&mut self, ctx: &Context, view: Overview) {
-        let panel = &mut self.elastic_workspace;
-        if panel.overview != view {
-            panel.data = Value::Null;
-            panel.status.clear();
-            panel.overview = view;
-        }
-        match view {
-            Overview::Health => {
-                if panel.dashboard.ready() {
-                    self.start_elastic_dashboard(ctx);
-                }
-            }
-            Overview::Shards => self.elastic_workspace_request(
-                ctx,
-                reqwest::Method::GET,
-                "/_cat/shards?format=json&h=index,shard,prirep,state,docs,store,node,unassigned.reason".into(),
-                String::new(),
-                "shards",
-            ),
-        }
-    }
-
     fn elastic_overview_ui(&mut self, ui: &mut Ui, ctx: &Context) {
         let panel = &mut self.elastic_workspace;
-        if panel.overview == Overview::Health {
-            if panel.draft.url.is_empty() {
-                ui.label(t!("es.configure_address"));
-                return;
-            }
-            let action = panel.dashboard.show(ui);
-            let refresh = action.refresh || panel.dashboard.ready();
-            panel.dashboard.repaint_after(ctx);
-            if action.shards {
-                self.load_overview(ctx, Overview::Shards);
-            } else if refresh {
-                self.start_elastic_dashboard(ctx);
-            }
+        let config = self
+            .workspace
+            .as_ref()
+            .and_then(|workspace| workspace.settings.elasticsearch.get(&panel.environment));
+        let Some(config) = config else {
+            ui.label(t!("es.configure_address"));
             return;
+        };
+        let action = panel.dashboard.show(ui, config);
+        let refresh = action.refresh || panel.dashboard.ready();
+        panel.dashboard.repaint_after(ctx);
+        if refresh {
+            self.start_elastic_dashboard(ctx);
         }
-
-        let mut action = None;
-        ui.horizontal_wrapped(|ui| {
-            if ui
-                .add_enabled(
-                    panel.job.is_none(),
-                    egui::Button::new(t!("es.cluster_overview")),
-                )
-                .clicked()
-            {
-                action = Some(Overview::Health);
-            }
-            if ui
-                .add_enabled(
-                    panel.job.is_none(),
-                    egui::Button::new(t!("es_dashboard.refresh")),
-                )
-                .clicked()
-            {
-                action = Some(Overview::Shards);
-            }
-        });
-        shards_view(ui, &panel.data, &mut panel.shard_filter);
-        if !panel.data.is_null() {
-            egui::CollapsingHeader::new(t!("es.json_response"))
-                .id_salt("es_json_response")
-                .show(ui, |ui| show_data(ui, &panel.data));
-        }
-        if let Some(view) = action {
-            self.load_overview(ctx, view);
+        if action.diagnostics {
+            self.select_elastic_page(Page::Diagnostics, ctx);
+        } else if action.indices {
+            self.select_elastic_page(Page::Indices, ctx);
+        } else if let Some(index) = action.index.filter(|name| concrete_index(name)) {
+            self.elastic_workspace.page = Page::Indices;
+            self.elastic_workspace.pending = None;
+            self.elastic_workspace.indices.select_from_dashboard(index);
+            self.load_elastic_indices(ctx);
         }
     }
 
     fn elastic_documents_ui(&mut self, ui: &mut Ui, ctx: &Context) {
-        if self.elastic_workspace.document_preview.is_some() {
-            self.elastic_document_preview_ui(ui);
+        let split = ui.available_width() >= 920.0;
+        if !split
+            && (self.elastic_workspace.document_preview.is_some()
+                || self.elastic_workspace.document_edit.is_some())
+        {
+            self.elastic_document_detail_ui(ui, ctx, false);
             return;
         }
         let panel = &mut self.elastic_workspace;
         let hits_data = std::mem::take(&mut panel.data);
-        let hits = hits_data["hits"]["hits"]
-            .as_array()
-            .map_or(&[][..], Vec::as_slice);
+        let hits = queries::hits(&hits_data);
         let busy = panel.job.is_some();
         let search = ui
             .add_enabled_ui(!busy, |ui| card(ui, |ui| panel.search_bar(ui, hits)))
             .inner;
-        let action = ui
-            .add_enabled_ui(!busy, |ui| {
-                if ui.available_width() >= 710.0 {
-                    ui.columns(2, |columns| {
-                        panel.search_results(&mut columns[0], &hits_data, hits);
-                        panel.edit_document(&mut columns[1])
-                    })
-                } else {
-                    panel.search_results(ui, &hits_data, hits);
-                    panel.edit_document(ui)
+        if split {
+            ui.columns(2, |cols| {
+                cols[0].add_enabled_ui(!busy, |ui| {
+                    self.elastic_workspace.search_results(ui, &hits_data, hits);
+                });
+                if self.elastic_workspace.document_preview.is_some()
+                    || self.elastic_workspace.document_edit.is_some()
+                {
+                    self.elastic_document_detail_ui(&mut cols[1], ctx, true);
                 }
-            })
-            .inner;
-        panel.data = hits_data;
-        if let Some((method, path, body, mode)) = action {
-            self.elastic_workspace_request(ctx, method, path, body, mode);
-        } else if let Some(search) = search {
+            });
+        } else {
+            ui.add_enabled_ui(!busy, |ui| panel.search_results(ui, &hits_data, hits));
+        }
+        self.elastic_workspace.data = hits_data;
+        let panel = &mut self.elastic_workspace;
+        if let Some(search) = search {
             match search {
                 SearchAction::Run(page) => self.run_elastic_search(ctx, page),
                 SearchAction::OpenRest => match panel.search_call(panel.search_page) {
@@ -609,8 +575,10 @@ impl App {
                             .ok()
                             .and_then(|value| serde_json::to_string_pretty(&value).ok())
                             .unwrap_or(body);
-                        panel.rest.query = format!("{method} {path}\n{body}");
-                        self.select_elastic_page(Page::Rest, ctx);
+                        match panel.rest.set_query(&format!("{method} {path}\n{body}")) {
+                            Ok(()) => self.select_elastic_page(Page::Rest, ctx),
+                            Err(error) => panel.status = error,
+                        }
                     }
                     Err(error) => panel.status = error,
                 },
@@ -622,7 +590,9 @@ impl App {
         let panel = &mut self.elastic_workspace;
         match panel.search_call(page) {
             Ok((method, path, body, mode)) => {
+                panel.close_document();
                 panel.requested_search_page = page;
+                panel.requested_search_size = panel.search_size;
                 self.elastic_workspace_request(ctx, method, path, body, mode);
             }
             Err(error) => panel.status = error,
@@ -680,7 +650,13 @@ impl App {
         };
         match elasticsearch::parse_query(&query) {
             Ok((method, path, body)) => {
-                panel.rest.record(query);
+                let curl = self
+                    .workspace
+                    .as_ref()
+                    .and_then(|workspace| workspace.settings.elasticsearch.get(&panel.environment))
+                    .and_then(|config| elasticsearch::curl(config, &method, &path, &body).ok())
+                    .unwrap_or_default();
+                panel.rest.record(query, curl);
                 self.elastic_workspace_request(ctx, method, path, body, "rest");
             }
             Err(error) => panel.rest.status = error,
@@ -690,8 +666,32 @@ impl App {
 
 fn field<'a>(text: &'a mut String, hint: &str, width: f32) -> egui::TextEdit<'a> {
     crate::theme::input(text)
+        .font(egui::FontId::proportional(12.0))
+        .margin(egui::Margin::symmetric(7, 4))
+        .min_size(egui::vec2(0.0, 25.0))
         .hint_text(hint)
         .desired_width(width)
+}
+
+fn index_target<'a>(
+    ui: &mut Ui,
+    id: &str,
+    target: &mut String,
+    names: impl Iterator<Item = &'a str>,
+    width: f32,
+) {
+    ui.add(field(target, &t!("es.search.target"), width));
+    egui::ComboBox::from_id_salt(id)
+        .width(28.0)
+        .selected_text("")
+        .show_ui(ui, |ui| {
+            ui.selectable_value(target, "*".into(), t!("es_dashboard.all_indices"));
+            for name in names {
+                if ui.selectable_label(target == name, name).clicked() {
+                    name.clone_into(target);
+                }
+            }
+        });
 }
 
 fn primary(ui: &mut Ui, label: &str) -> egui::Response {
@@ -702,6 +702,12 @@ fn primary(ui: &mut Ui, label: &str) -> egui::Response {
 enum SearchSource {
     Full,
     Filtered,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum DocumentEdit {
+    New,
+    Update,
 }
 
 enum SearchAction {
@@ -761,19 +767,12 @@ fn card<R>(ui: &mut Ui, content: impl FnOnce(&mut Ui) -> R) -> R {
         .fill(pal().panel)
         .stroke(Stroke::new(1.0_f32, pal().line))
         .corner_radius(6)
-        .inner_margin(12)
+        .inner_margin(8)
         .show(ui, |ui| {
             ui.set_min_width(ui.available_width());
             content(ui)
         })
         .inner
-}
-
-fn metric(ui: &mut Ui, title: &str, value: &str, color: Color32) {
-    card(ui, |ui| {
-        ui.add(egui::Label::new(RichText::new(title).color(pal().muted).size(12.0)).truncate());
-        ui.label(RichText::new(value).color(color).size(27.0).strong());
-    });
 }
 
 fn health_color(status: &str) -> Color32 {
@@ -812,27 +811,6 @@ fn text_cell(ui: &mut Ui, row: &Value, key: &str) {
             .filter(|value| !value.is_empty())
             .unwrap_or("—"),
     );
-}
-
-fn usage_bar(ui: &mut Ui, percent: Option<u8>) {
-    let Some(percent) = percent else {
-        ui.label("—");
-        return;
-    };
-    let color = match percent {
-        90.. => pal().error,
-        75.. => pal().amber,
-        _ => pal().green,
-    };
-    ui.horizontal(|ui| {
-        ui.add_sized([33.0, 20.0], egui::Label::new(format!("{percent}%")));
-        ui.add(
-            egui::ProgressBar::new(f32::from(percent) / 100.0)
-                .desired_width(66.0)
-                .desired_height(7.0)
-                .fill(color),
-        );
-    });
 }
 
 const SHARD_STATES: [&str; 4] = ["STARTED", "INITIALIZING", "RELOCATING", "UNASSIGNED"];
@@ -955,6 +933,22 @@ fn shards_view(ui: &mut Ui, data: &Value, filter: &mut String) {
             }
         },
     );
+}
+
+fn copyable_text(ui: &mut Ui, id: &str, text: &str) {
+    if ui.button(t!("common.copy")).clicked() {
+        ui.ctx().copy_text(text.to_owned());
+    }
+    egui::ScrollArea::both()
+        .id_salt(id)
+        .max_height(380.0)
+        .show(ui, |ui| {
+            ui.add(
+                egui::Label::new(RichText::new(text).monospace())
+                    .selectable(true)
+                    .extend(),
+            );
+        });
 }
 
 fn show_data(ui: &mut Ui, data: &Value) {
@@ -1157,7 +1151,13 @@ impl Panel {
     fn search_bar(&mut self, ui: &mut Ui, hits: &[Value]) -> Option<SearchAction> {
         let mut search = None;
         ui.horizontal_wrapped(|ui| {
-            ui.add(field(&mut self.index, &t!("es.search.target"), 200.0));
+            index_target(
+                ui,
+                "es-document-target",
+                &mut self.index,
+                self.dashboard.index_names(),
+                200.0,
+            );
             for (json_mode, label) in [
                 (false, t!("es.search.query_string")),
                 (true, t!("es.search.query_dsl")),
@@ -1169,8 +1169,10 @@ impl Panel {
                         6,
                     ))
                     .clicked()
+                    && self.search_json != json_mode
                 {
                     self.search_json = json_mode;
+                    std::mem::swap(&mut self.filter, &mut self.other_search);
                 }
             }
         });
@@ -1200,13 +1202,34 @@ impl Panel {
             if ui.button(t!("es.search.open_rest")).clicked() {
                 search = Some(SearchAction::OpenRest);
             }
+            egui::ComboBox::from_id_salt("es-document-page-size")
+                .selected_text(t!("es.search.page_size", count = self.search_size))
+                .show_ui(ui, |ui| {
+                    for size in [5, 10, 25, 50, 100] {
+                        if ui
+                            .selectable_value(&mut self.search_size, size, size.to_string())
+                            .clicked()
+                        {
+                            search = Some(SearchAction::Run(0));
+                        }
+                    }
+                });
             let page = self.search_page;
-            if ui.add_enabled(page > 0, egui::Button::new("←")).clicked() {
+            let same_size = self.search_size == self.last_search_size;
+            if ui
+                .add_enabled(same_size && page > 0, egui::Button::new("←"))
+                .clicked()
+            {
                 search = Some(SearchAction::Run(page - 1));
             }
             ui.label(t!("es.search.page", n = page + 1));
             if ui
-                .add_enabled(hits.len() == 50 && page < 199, egui::Button::new("→"))
+                .add_enabled(
+                    same_size
+                        && hits.len() == self.last_search_size
+                        && (page + 2) * self.search_size <= 10_000,
+                    egui::Button::new("→"),
+                )
                 .clicked()
             {
                 search = Some(SearchAction::Run(page + 1));
@@ -1217,7 +1240,24 @@ impl Panel {
 
     fn search_results(&mut self, ui: &mut Ui, response: &Value, hits: &[Value]) {
         card(ui, |ui| {
-            section_title(ui, &t!("es.search.results"));
+            ui.horizontal_wrapped(|ui| {
+                section_title(ui, &t!("es.search.results"));
+                if ui
+                    .add_enabled(
+                        concrete_index(self.index.trim()),
+                        egui::Button::new(t!("es.document.new")),
+                    )
+                    .clicked()
+                {
+                    self.close_document();
+                    self.selected_index = self.index.trim().into();
+                    self.document.clear();
+                    self.document.push_str("{}");
+                    self.document_id.clear();
+                    self.document_routing.clear();
+                    self.document_edit = Some(DocumentEdit::New);
+                }
+            });
             if response.is_null() {
                 ui.label(t!("es.search.run_hint"));
                 return;
@@ -1250,14 +1290,6 @@ impl Panel {
         });
     }
 
-    fn edit_document(&mut self, ui: &mut Ui) -> Option<Call> {
-        card(ui, |ui| {
-            section_title(ui, &t!("es.document.title"));
-            self.document_editor(ui)
-                .or_else(|| self.document_confirmation(ui))
-        })
-    }
-
     /// The search for the current page: JSON DSL as written, or a query string, narrowed
     /// by the field filter.
     fn search_call(&self, page: usize) -> Result<Call, String> {
@@ -1288,10 +1320,14 @@ impl Panel {
             }});
         }
         body.insert("query".into(), query);
-        body.insert("from".into(), json!(page * 50));
-        body.insert("size".into(), json!(50));
+        body.insert("from".into(), json!(page * self.search_size));
+        body.insert("size".into(), json!(self.search_size));
         body.insert("version".into(), json!(true));
         body.insert("seq_no_primary_term".into(), json!(true));
+        if !body.contains_key("stored_fields") {
+            body.insert("stored_fields".into(), json!(["_routing"]));
+            body.entry("_source").or_insert(Value::Bool(true));
+        }
         let mode = if body
             .get("_source")
             .is_none_or(|value| value.as_bool() == Some(true))
@@ -1367,96 +1403,114 @@ impl Panel {
         }
     }
 
+    fn close_document(&mut self) {
+        self.document_preview = None;
+        self.document_edit = None;
+        self.pending = None;
+        self.seq = None;
+    }
+
     fn select_document(&mut self, hit: &Value) {
         let Some(preview) = document::Preview::from_hit(hit) else {
             return;
         };
         self.pending = None;
         self.document_id = preview.id.clone();
+        self.document_routing = document::routing(hit).unwrap_or_default().into();
         self.selected_index = preview.index.clone();
         self.document = preview.source().unwrap_or("null").into();
         self.seq = preview.edit_version();
         self.selected_source_complete =
             self.search_source == SearchSource::Full && hit["_source"].is_object();
         self.document_preview = Some(preview);
+        self.document_edit = None;
     }
 
     fn can_save_selected(&self) -> bool {
         self.seq.is_some() && self.selected_source_complete
     }
 
-    /// The document's JSON and id, with Add, Save (only at the version that was read)
-    /// and Delete, which asks first.
-    fn document_editor(&mut self, ui: &mut Ui) -> Option<Call> {
-        if self.seq.is_some() {
-            ui.label(
-                RichText::new(t!("es.document.index", index = self.selected_index))
-                    .color(pal().muted),
-            );
-        }
-        ui.add(
-            crate::theme::textarea(&mut self.document)
-                .font(egui::TextStyle::Monospace)
-                .desired_rows(10)
-                .desired_width(f32::INFINITY),
-        );
-        let mut action = None;
-        ui.horizontal_wrapped(|ui| {
-            if ui
-                .add(field(&mut self.document_id, &t!("es.document.id"), 170.0))
-                .changed()
-            {
-                self.seq = None;
-                self.pending = None;
-            }
-            if ui
-                .add_enabled(
-                    safe_index(&self.index) && !self.document_id.is_empty(),
-                    egui::Button::new(t!("es.document.add")),
-                )
-                .clicked()
-            {
-                action = Some((
-                    reqwest::Method::PUT,
-                    format!(
-                        "/{}/_create/{}",
-                        self.index,
-                        encode_segment(&self.document_id)
-                    ),
-                    self.document.clone(),
-                    "action",
+    fn document_editor(&mut self, ui: &mut Ui, edit: DocumentEdit) -> Option<Call> {
+        let title = match edit {
+            DocumentEdit::New => t!("es.document.new"),
+            DocumentEdit::Update => t!("es.document.edit"),
+        };
+        card(ui, |ui| {
+            section_title(ui, &title);
+            ui.label(t!("es.document.index", index = self.selected_index));
+            if edit == DocumentEdit::New {
+                ui.add(field(&mut self.document_id, &t!("es.document.id"), 240.0));
+                ui.add(field(
+                    &mut self.document_routing,
+                    &t!("es.analysis.routing"),
+                    180.0,
                 ));
+            } else {
+                ui.label(&self.document_id);
             }
-            let mut save = ui
-                .add_enabled_ui(self.can_save_selected(), |ui| {
-                    primary(ui, &t!("es.document.save_selected"))
+            ui.add(
+                crate::theme::textarea(&mut self.document)
+                    .font(egui::TextStyle::Monospace)
+                    .desired_rows(12)
+                    .desired_width(f32::INFINITY),
+            );
+            let (save, cancel) = ui
+                .horizontal(|ui| {
+                    (
+                        primary(ui, &t!("common.save")).clicked(),
+                        ui.button(t!("common.cancel")).clicked(),
+                    )
                 })
                 .inner;
-            if self.seq.is_some() && !self.selected_source_complete {
-                save = save.on_disabled_hover_text(t!("es.document.incomplete_source"));
+            if cancel {
+                self.document_edit = None;
             }
-            if save.clicked() {
-                match self.versioned_path() {
-                    Some(path) => {
-                        action =
-                            Some((reqwest::Method::PUT, path, self.document.clone(), "action"));
-                    }
-                    None => {
-                        self.status = t!("es.document.no_version").into_owned();
-                    }
-                }
+            if !save {
+                return None;
             }
-            if ui
-                .add_enabled(
-                    self.seq.is_some(),
-                    egui::Button::new(t!("es.document.delete_selected")),
-                )
-                .clicked()
+            if let Err(error) =
+                serde_json::from_str::<serde_json::Map<String, Value>>(&self.document)
             {
-                self.pending = Some("document".into());
+                self.status = t!("es.document.invalid", error = error).into_owned();
+                return None;
             }
-        });
-        action
+            match edit {
+                DocumentEdit::New => self.create_document(),
+                DocumentEdit::Update => self.versioned_path().map(|path| {
+                    (
+                        reqwest::Method::PUT,
+                        format!("{path}&refresh=wait_for"),
+                        self.document.clone(),
+                        "document-update",
+                    )
+                }),
+            }
+        })
+    }
+
+    fn create_document(&self) -> Option<Call> {
+        if !concrete_index(&self.selected_index) {
+            return None;
+        }
+        let index = encode_segment(&self.selected_index);
+        let id = self.document_id.trim();
+        let (method, path) = if id.is_empty() {
+            (
+                reqwest::Method::POST,
+                format!("/{index}/_doc?refresh=wait_for"),
+            )
+        } else {
+            (
+                reqwest::Method::PUT,
+                format!("/{index}/_create/{}?refresh=wait_for", encode_segment(id)),
+            )
+        };
+        Some((
+            method,
+            self.with_routing(path),
+            self.document.clone(),
+            "document-create",
+        ))
     }
 
     fn document_confirmation(&mut self, ui: &mut Ui) -> Option<Call> {
@@ -1470,9 +1524,14 @@ impl Panel {
             index = self.selected_index
         ));
         if ui.button(t!("es.document.confirm")).clicked() {
-            action = self
-                .versioned_path()
-                .map(|path| (reqwest::Method::DELETE, path, String::new(), "action"));
+            action = self.versioned_path().map(|path| {
+                (
+                    reqwest::Method::DELETE,
+                    format!("{path}&refresh=wait_for"),
+                    String::new(),
+                    "document-delete",
+                )
+            });
             self.pending = None;
         }
         if ui.button(t!("common.cancel")).clicked() {
@@ -1484,11 +1543,22 @@ impl Panel {
     /// The selected document's path, conditional on the version it was read at.
     fn versioned_path(&self) -> Option<String> {
         let (seq, term) = self.seq?;
-        Some(format!(
+        if !concrete_index(&self.selected_index) || self.document_id.is_empty() {
+            return None;
+        }
+        Some(self.with_routing(format!(
             "/{}/_doc/{}?if_seq_no={seq}&if_primary_term={term}",
-            self.selected_index,
+            encode_segment(&self.selected_index),
             encode_segment(&self.document_id)
-        ))
+        )))
+    }
+
+    fn with_routing(&self, mut path: String) -> String {
+        if !self.document_routing.is_empty() {
+            path.push_str("&routing=");
+            path.push_str(&encode_segment(&self.document_routing));
+        }
+        path
     }
 }
 
@@ -1661,7 +1731,7 @@ mod tests {
             let input = egui::RawInput {
                 screen_rect: Some(egui::Rect::from_min_size(
                     egui::Pos2::ZERO,
-                    egui::vec2(1280.0, 800.0),
+                    egui::vec2(860.0, 800.0),
                 )),
                 events,
                 ..egui::RawInput::default()

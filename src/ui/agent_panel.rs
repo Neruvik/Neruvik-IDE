@@ -90,6 +90,7 @@ impl App {
                         &t!("agent_panel.tab_chat"),
                         !self.agent_activity,
                         None,
+                        false,
                     )
                     .clicked()
                     {
@@ -102,6 +103,7 @@ impl App {
                         &t!("agent_panel.tab_activity"),
                         self.agent_activity,
                         None,
+                        false,
                     )
                     .clicked()
                     {

@@ -1,4 +1,4 @@
-//! The editor's reference results and their handoff to the Usages dock.
+//! The editor's location results and the handoff from references to the Usages dock.
 
 use crate::{byte_at, language, pal, read_text, search, App, Dock, Document, Location, MAX_FILE};
 use egui::{Context, Frame, Pos2, Stroke, Ui, Vec2};
@@ -10,7 +10,14 @@ use std::{
 };
 
 pub(crate) struct Peek {
+    kind: Kind,
     hits: Vec<Hit>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Kind {
+    Usages,
+    Implementations,
 }
 
 struct Hit {
@@ -27,11 +34,15 @@ enum Action {
 impl App {
     pub(crate) fn dismiss_references(&mut self) {
         self.references = None;
-        self.requests
-            .retain(|request| request.operation != crate::Operation::References);
+        self.requests.retain(|request| {
+            !matches!(
+                request.operation,
+                crate::Operation::References | crate::Operation::Implementation
+            )
+        });
     }
 
-    pub(crate) fn receive_references(&mut self, result: &Value) {
+    pub(crate) fn receive_locations(&mut self, kind: Kind, result: &Value) {
         let Some(workspace) = &self.workspace else {
             return;
         };
@@ -54,11 +65,11 @@ impl App {
                 })
             })
             .collect();
-        self.references = Some(Peek { hits });
+        self.references = Some(Peek { kind, hits });
     }
 
     pub(crate) fn pin_references(&mut self) {
-        if let Some(peek) = self.references.take() {
+        if let Some(peek) = self.references.take_if(|peek| peek.kind == Kind::Usages) {
             self.usages = peek.hits.into_iter().map(|hit| hit.location).collect();
             self.dock = Some(Dock::Usages);
             self.focus_editor = true;
@@ -84,7 +95,11 @@ impl App {
         let screen = ctx.screen_rect();
         let width = (screen.width() - 24.0).clamp(100.0, 480.0);
         let tabs = &self.tabs;
-        egui::Window::new(t!("editor.references.title"))
+        let title = match peek.kind {
+            Kind::Usages => t!("editor.references.title"),
+            Kind::Implementations => t!("editor.implementations.title"),
+        };
+        egui::Window::new(title)
             .id(egui::Id::new("references-peek"))
             .open(&mut visible)
             .fixed_pos(anchor + Vec2::new(0.0, 4.0))
@@ -122,13 +137,18 @@ impl Peek {
 
     fn show(&mut self, ui: &mut Ui, height: f32, tabs: &[Document]) -> Option<Action> {
         if self.is_empty() {
-            ui.label(t!("editor.references.empty"));
+            ui.label(match self.kind {
+                Kind::Usages => t!("editor.references.empty"),
+                Kind::Implementations => t!("editor.implementations.empty"),
+            });
             return None;
         }
-        if ui.button(t!("editor.references.pin")).clicked() {
-            return Some(Action::Pin);
+        if self.kind == Kind::Usages {
+            if ui.button(t!("editor.references.pin")).clicked() {
+                return Some(Action::Pin);
+            }
+            ui.separator();
         }
-        ui.separator();
         ui.spacing_mut().item_spacing.y = 2.0;
         let mut action = None;
         let mut sources = HashMap::new();
@@ -315,6 +335,58 @@ mod tests {
             .hits
             .is_empty());
         assert_eq!(app.usages.len(), 1);
+        Ok(())
+    }
+
+    #[test]
+    fn implementation_results_open_the_selected_location() -> io::Result<()> {
+        let project = tempfile::tempdir()?;
+        let origin = Path::new("interface.go");
+        let target = Path::new("implementation.go");
+        fs::write(project.path().join(origin), "type Reader interface{}\n")?;
+        fs::write(project.path().join(target), "\ntype File struct{}\n")?;
+        let ctx = Context::default();
+        let mut app = App::new(&ctx, None);
+        app.recent_path = None;
+        app.open_project(project.path(), &ctx);
+        app.open_tab(origin);
+        let root = app.workspace.as_ref().expect("project open").root();
+        let origin_uri = language::uri(&root.join(origin))?;
+        let target_uri = language::uri(&root.join(target))?;
+        let request = Request {
+            id: 1,
+            server: "gopls".into(),
+            operation: Operation::Implementation,
+            path: origin.into(),
+            changes: 0,
+            cursor: 0,
+            sent: crate::Instant::now(),
+        };
+
+        app.response(&request, &json!({"result": null}));
+        let peek = app
+            .references
+            .as_ref()
+            .expect("empty implementations popup");
+        assert_eq!(peek.kind, Kind::Implementations);
+        assert!(peek.is_empty());
+
+        let declaration = json!({"line": 1, "character": 0});
+        let name = json!({"line": 1, "character": 5});
+        app.response(&request, &json!({"result": [
+            {"uri": origin_uri, "range": {"start": {"line": 0, "character": 0}, "end": {"line": 0, "character": 4}}},
+            {"targetUri": target_uri, "targetRange": {"start": declaration, "end": {"line": 1, "character": 18}},
+             "targetSelectionRange": {"start": name, "end": {"line": 1, "character": 9}}}
+        ]}));
+        let peek = app.references.as_ref().expect("implementations popup");
+        assert_eq!(peek.hits.len(), 2);
+        assert_eq!(peek.hits[1].path, target);
+        app.open_reference(1);
+        assert!(app.references.is_none());
+        let opened = &app.tabs[app.active.expect("opened implementation")];
+        assert_eq!(opened.relative, target);
+        assert_eq!(opened.pending_destination().map(|jump| jump.start), Some(6));
+        assert!(app.usages.is_empty());
         Ok(())
     }
 }

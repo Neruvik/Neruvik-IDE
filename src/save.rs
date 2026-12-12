@@ -464,9 +464,9 @@ mod tests {
         assert!(app.finish_formatted_save("other-server", 1, &message, &ctx));
         assert!(app.tabs[0].pending_save.is_some());
         assert!(app.tabs[0].pending_write.is_none());
-        app.completion
-            .items
-            .push(json!({"label": "active suggestion"}));
+        app.completion.items.push(crate::completion::Item::Server(
+            json!({"label": "active suggestion"}),
+        ));
         assert!(app.finish_formatted_save("rust-analyzer", 1, &message, &ctx));
         wait_for_writes(&mut app, &ctx);
         assert_eq!(std::fs::read_to_string(&first)?, "fn a() {}");
@@ -545,7 +545,9 @@ mod tests {
         app.open_project(&root, &ctx);
         app.open_tab(&file);
         app.preferences.auto_save = AutoSave::AfterDelay;
-        app.completion.items.push(json!({"label": "stale"}));
+        app.completion
+            .items
+            .push(crate::completion::Item::Server(json!({"label": "stale"})));
         app.save_now(
             0,
             &ctx,
@@ -555,7 +557,7 @@ mod tests {
         );
         wait_for_writes(&mut app, &ctx);
         assert_eq!(app.tabs[0].text, "formatted");
-        assert_eq!(app.completion.items, [] as [serde_json::Value; 0]);
+        assert!(app.completion.items.is_empty());
 
         app.tabs[0].text.push('!');
         app.tabs[0].changes += 1;
@@ -623,6 +625,30 @@ mod tests {
         app.save(&ctx);
         assert_eq!(std::fs::read_to_string(&file)?, "edited");
         assert!(!app.tabs[0].dirty());
+        Ok(())
+    }
+
+    #[test]
+    fn close_all_leaves_every_tab_open_while_a_save_is_pending() -> std::io::Result<()> {
+        let temp = tempfile::tempdir()?;
+        let ctx = Context::default();
+        let mut app = App::new(&ctx, None);
+        app.recent_path = None;
+        app.open_project(temp.path(), &ctx);
+        for name in ["first.rs", "second.rs"] {
+            std::fs::write(temp.path().join(name), "")?;
+            app.open_tab(std::path::Path::new(name));
+        }
+        app.tabs[0].pending_save = Some(PendingSave {
+            id: 1,
+            server: "rust-analyzer".into(),
+            changes: 0,
+            deadline: Instant::now() + FORMAT_WAIT,
+            trigger: SaveTrigger::Manual,
+        });
+        app.close_files(0..app.tabs.len());
+        assert_eq!(app.tabs.len(), 2);
+        assert!(app.closing == Closing::No);
         Ok(())
     }
 
@@ -734,7 +760,7 @@ mod tests {
                 deadline: Instant::now(),
                 trigger: SaveTrigger::Automatic,
             });
-            if closing == Closing::Asking {
+            if app.closing == Closing::Asking {
                 assert!(app.finish_formatted_save(
                     "rust-analyzer",
                     1,

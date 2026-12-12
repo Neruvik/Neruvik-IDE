@@ -1,0 +1,40 @@
+%YAML 1.2
+---
+name: TOML
+file_extensions: [toml]
+scope: source.toml
+contexts:
+  main:
+    - match: '#.*$'
+      scope: comment.line.number-sign.toml
+    - match: '^\s*\[\[?.+?\]\]?(?=\s*(?:#|$))'
+      scope: entity.name.section.toml
+    - match: '(?:[\w-]+|"[^"]*"|''[^'']*'')(?=\s*=)'
+      scope: variable.other.key.toml
+    - match: '='
+      scope: keyword.operator.assignment.toml
+    - match: '"""'
+      push:
+        - meta_scope: string.quoted.double.toml
+        - match: '\\.'
+          scope: constant.character.escape.toml
+        - match: '"""'
+          pop: true
+    - match: "'''"
+      push:
+        - meta_scope: string.quoted.single.toml
+        - match: "'''"
+          pop: true
+    - match: '"'
+      push:
+        - meta_scope: string.quoted.double.toml
+        - match: '\\.'
+          scope: constant.character.escape.toml
+        - match: '"|$'
+          pop: true
+    - match: "'[^']*'"
+      scope: string.quoted.single.toml
+    - match: '\b(?:true|false)\b'
+      scope: constant.language.boolean.toml
+    - match: '[+-]?(?:0x[\da-fA-F_]+|0o[0-7_]+|0b[01_]+|inf|nan|\d[\d_]*(?:\.[\d_]+)?(?:[eE][+-]?[\d_]+)?)\b'
+      scope: constant.numeric.toml

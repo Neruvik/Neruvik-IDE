@@ -1,5 +1,6 @@
 use super::{credentials, mpsc, App, Context, Dock, Duration, Path, Receiver, TryRecvError, Value};
 use serde::{Deserialize, Serialize};
+use std::borrow::Cow;
 use std::io::Read;
 
 const MAX_RESPONSE: u64 = 2 * 1024 * 1024;
@@ -10,6 +11,9 @@ pub struct Config {
     pub url: String,
     pub username: String,
     pub auth: Auth,
+    /// Loaded from local trust decisions, never from a checkout.
+    #[serde(skip)]
+    pub ca_file: String,
 }
 
 #[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq)]
@@ -144,7 +148,7 @@ fn unbind_secret(stored: &str, url: &str) -> Result<String, String> {
 }
 
 /// Fails when credentials would travel over plain HTTP to a non-loopback host.
-fn check_transport(url: &url::Url) -> Result<(), String> {
+pub(super) fn check_transport(url: &url::Url) -> Result<(), String> {
     let loopback = match url.host() {
         Some(url::Host::Domain(name)) => name.eq_ignore_ascii_case("localhost"),
         Some(url::Host::Ipv4(ip)) => ip.is_loopback(),
@@ -157,6 +161,55 @@ fn check_transport(url: &url::Url) -> Result<(), String> {
     Ok(())
 }
 
+pub(super) fn restore_ca_files(
+    settings: &mut crate::workspace::Settings,
+    trust: &crate::trust::Project,
+) {
+    for (environment, config) in &mut settings.elasticsearch {
+        if let Some(ca) = trust.elastic_ca.get(environment) {
+            if origin(&config.url).as_ref() == Ok(&ca.origin) {
+                config.ca_file.clone_from(&ca.path);
+            }
+        }
+    }
+}
+
+impl Config {
+    pub(super) fn ca_path(&self, url: &url::Url) -> Result<Option<&str>, String> {
+        let path = self.ca_file.trim();
+        if path.is_empty() {
+            return Ok(None);
+        }
+        if url.scheme() != "https" || !Path::new(path).is_absolute() {
+            return Err(t!("es.connection.ca_path").into_owned());
+        }
+        Ok(Some(path))
+    }
+
+    fn client(&self, url: &url::Url) -> Result<reqwest::blocking::Client, String> {
+        let mut builder = reqwest::blocking::Client::builder()
+            .timeout(Duration::from_secs(30))
+            .redirect(reqwest::redirect::Policy::none());
+        if let Some(path) = self.ca_path(url)? {
+            let pem = std::fs::read(path).map_err(|error| {
+                t!("es.connection.ca_read", path = path, error = error).into_owned()
+            })?;
+            let certificates = reqwest::Certificate::from_pem_bundle(&pem).map_err(|error| {
+                t!("es.connection.ca_invalid", path = path, error = error).into_owned()
+            })?;
+            if certificates.is_empty() {
+                return Err(t!("es.connection.ca_empty", path = path).into_owned());
+            }
+            for certificate in certificates {
+                builder = builder.add_root_certificate(certificate);
+            }
+        }
+        builder
+            .build()
+            .map_err(|error| t!("elasticsearch.error.client", error = error).into_owned())
+    }
+}
+
 pub(super) fn request(
     config: &Config,
     secret: Option<&str>,
@@ -164,15 +217,35 @@ pub(super) fn request(
     path: &str,
     body: &str,
 ) -> Result<(u16, String), String> {
+    let response = request_with_headers(config, secret, method, path, body)?;
+    Ok((response.code, response.body))
+}
+
+pub(super) struct HttpResponse {
+    pub(super) code: u16,
+    pub(super) body: String,
+    pub(super) headers: Vec<(String, String)>,
+}
+
+impl HttpResponse {
+    pub(super) fn success(&self) -> bool {
+        (200..300).contains(&self.code)
+    }
+}
+
+pub(super) fn request_with_headers(
+    config: &Config,
+    secret: Option<&str>,
+    method: reqwest::Method,
+    path: &str,
+    body: &str,
+) -> Result<HttpResponse, String> {
     let url = endpoint(&config.url, path)?;
     if config.auth != Auth::None {
         check_transport(&url)?;
     }
-    let client = reqwest::blocking::Client::builder()
-        .timeout(Duration::from_secs(30))
-        .redirect(reqwest::redirect::Policy::none())
-        .build()
-        .map_err(|e| t!("elasticsearch.error.client", error = e).into_owned())?;
+    let client = config.client(&url)?;
+    let payload = request_body(url.path(), body);
     let mut request = client
         .request(method, url)
         .header(reqwest::header::ACCEPT, "application/json");
@@ -186,15 +259,28 @@ pub(super) fn request(
             );
         }
     }
-    if !body.trim().is_empty() {
+    if let Some((content_type, body)) = payload {
         request = request
-            .header(reqwest::header::CONTENT_TYPE, "application/json")
-            .body(body.to_owned());
+            .header(reqwest::header::CONTENT_TYPE, content_type)
+            .body(body.into_owned());
     }
     let response = request
         .send()
         .map_err(|e| t!("elasticsearch.error.connection", error = e.without_url()).into_owned())?;
-    let status = response.status().as_u16();
+    let code = response.status().as_u16();
+    let headers = response
+        .headers()
+        .iter()
+        .filter(|(name, _)| !name.as_str().eq_ignore_ascii_case("set-cookie"))
+        .map(|(name, value)| {
+            let value = if value.is_sensitive() {
+                "<redacted>"
+            } else {
+                value.to_str().unwrap_or("<binary>")
+            };
+            (name.to_string(), value.to_owned())
+        })
+        .collect();
     let mut bytes = Vec::new();
     response
         .take(MAX_RESPONSE + 1)
@@ -208,7 +294,69 @@ pub(super) fn request(
         .ok()
         .and_then(|v| serde_json::to_string_pretty(&v).ok())
         .unwrap_or(text);
-    Ok((status, formatted))
+    Ok(HttpResponse {
+        code,
+        body: formatted,
+        headers,
+    })
+}
+
+fn request_body<'a>(path: &str, body: &'a str) -> Option<(&'static str, Cow<'a, str>)> {
+    if body.trim().is_empty() {
+        return None;
+    }
+    let ndjson = ["/_bulk", "/_msearch", "/_msearch/template"]
+        .iter()
+        .any(|suffix| path.trim_end_matches('/').ends_with(suffix));
+    if !ndjson {
+        return Some(("application/json", Cow::Borrowed(body)));
+    }
+    let body = if body.ends_with('\n') {
+        Cow::Borrowed(body)
+    } else {
+        Cow::Owned(format!("{body}\n"))
+    };
+    Some(("application/x-ndjson", body))
+}
+
+pub(super) fn curl(
+    config: &Config,
+    method: &reqwest::Method,
+    path: &str,
+    body: &str,
+) -> Result<String, String> {
+    fn quote(value: &str) -> String {
+        format!("'{}'", value.replace('\'', "'\"'\"'"))
+    }
+
+    let url = endpoint(&config.url, path)?;
+    let method_flag = if *method == reqwest::Method::HEAD {
+        "--head".into()
+    } else {
+        format!("-X {method}")
+    };
+    let mut command = format!(
+        "curl {method_flag} {} -H 'Accept: application/json'",
+        quote(url.as_str())
+    );
+    if let Some(path) = config.ca_path(&url)? {
+        command.push_str(" --cacert ");
+        command.push_str(&quote(path));
+    }
+    match config.auth {
+        Auth::None => {}
+        Auth::Basic => command.push_str(&format!(" -u {}", quote(&config.username))),
+        Auth::ApiKey => {
+            command.push_str(" -H \"Authorization: ApiKey ${ES_API_KEY:?\"set ES_API_KEY\"}\"");
+        }
+    }
+    if let Some((content_type, body)) = request_body(url.path(), body) {
+        command.push_str(&format!(
+            " -H 'Content-Type: {content_type}' --data-binary "
+        ));
+        command.push_str(&quote(&body));
+    }
+    Ok(command)
 }
 
 pub(super) fn read_secret(
@@ -313,6 +461,143 @@ mod tests {
     };
 
     #[test]
+    fn only_local_trust_can_supply_a_ca_for_the_same_environment_and_origin() -> io::Result<()> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("my CA.pem").display().to_string();
+        let mut settings = crate::workspace::Settings::default();
+        let config: Config = serde_json::from_str(
+            r#"{"url":"https://example.test:9200","ca_file":"untrusted.pem"}"#,
+        )?;
+        assert_eq!(config.ca_file, "");
+        settings
+            .elasticsearch
+            .insert("Local".into(), config.clone());
+        settings.elasticsearch.insert("Other".into(), config);
+        let mut trust = crate::trust::Project::default();
+        trust.elastic_ca.insert(
+            "Local".into(),
+            crate::trust::ElasticCa {
+                origin: "https://example.test:9200".into(),
+                path: path.clone(),
+            },
+        );
+        let store = dir.path().join("trust.json");
+        crate::trust::save(&store, dir.path(), &trust)?;
+        let restored = crate::trust::load(Some(&store), dir.path());
+        restore_ca_files(&mut settings, &restored);
+        assert_eq!(settings.elasticsearch["Other"].ca_file, "");
+        let local = &settings.elasticsearch["Local"];
+        assert_eq!(local.ca_file, path);
+        assert!(!serde_json::to_string(local)?.contains("ca_file"));
+        assert!(curl(local, &reqwest::Method::GET, "/", "")
+            .unwrap()
+            .contains(&format!("--cacert '{path}'")));
+        let mut reopened: crate::workspace::Settings =
+            serde_json::from_str(&serde_json::to_string(&settings)?)?;
+        reopened.elasticsearch.get_mut("Local").unwrap().url = "https://elsewhere.test".into();
+        restore_ca_files(&mut reopened, &restored);
+        assert_eq!(reopened.elasticsearch["Local"].ca_file, "");
+        Ok(())
+    }
+
+    #[test]
+    fn an_invalid_ca_fails_before_sending_a_request() -> io::Result<()> {
+        let dir = tempfile::tempdir()?;
+        let file = dir.path().join("ca.pem");
+        let mut config = Config {
+            ca_file: file.display().to_string(),
+            ..Config::default()
+        };
+        let https = endpoint("https://example.test", "/").unwrap();
+        assert!(config.client(&https).is_err());
+        std::fs::write(&file, "not a certificate")?;
+        assert!(config.client(&https).is_err());
+        assert!(config
+            .client(&endpoint("http://localhost", "/").unwrap())
+            .is_err());
+        config.ca_file = "relative.pem".into();
+        assert!(config.client(&https).is_err());
+        Ok(())
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn https_needs_the_selected_root() -> Result<(), Box<dyn std::error::Error>> {
+        use rustls::pki_types::{pem::PemObject, CertificateDer, PrivateKeyDer};
+        let dir = tempfile::tempdir()?;
+        // Generate a short-lived self-signed server certificate. No test key lives in the repo.
+        let generated = std::process::Command::new("openssl")
+            .current_dir(dir.path())
+            .args([
+                "req",
+                "-x509",
+                "-newkey",
+                "ec",
+                "-pkeyopt",
+                "ec_paramgen_curve:prime256v1",
+                "-nodes",
+                "-days",
+                "1",
+                "-keyout",
+                "key.pem",
+                "-out",
+                "server.pem",
+                "-subj",
+                "/CN=localhost",
+                "-addext",
+                "subjectAltName=IP:127.0.0.1",
+                "-addext",
+                "basicConstraints=critical,CA:FALSE",
+            ])
+            .output()?;
+        assert!(
+            generated.status.success(),
+            "{}",
+            String::from_utf8_lossy(&generated.stderr)
+        );
+        let certificate = dir.path().join("server.pem");
+        let server = rustls::ServerConfig::builder_with_provider(
+            rustls::crypto::ring::default_provider().into(),
+        )
+        .with_safe_default_protocol_versions()?
+        .with_no_client_auth()
+        .with_single_cert(
+            vec![CertificateDer::from_pem_file(&certificate)?],
+            PrivateKeyDer::from_pem_file(dir.path().join("key.pem"))?,
+        )?;
+        let listener = TcpListener::bind("127.0.0.1:0")?;
+        let mut config = Config {
+            url: format!("https://{}", listener.local_addr()?),
+            ..Config::default()
+        };
+        let worker = std::thread::spawn(move || -> io::Result<()> {
+            let server = std::sync::Arc::new(server);
+            for _ in 0..2 {
+                let (socket, _) = listener.accept()?;
+                socket.set_read_timeout(Some(Duration::from_secs(5)))?;
+                let connection = rustls::ServerConnection::new(std::sync::Arc::clone(&server))
+                    .map_err(io::Error::other)?;
+                let mut stream = rustls::StreamOwned::new(connection, socket);
+                let mut header = [0; 4];
+                if stream.read_exact(&mut header).is_ok() {
+                    assert_eq!(&header, b"GET ");
+                    stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n{}")?;
+                    stream.flush()?;
+                }
+            }
+            Ok(())
+        });
+        assert!(request(&config, None, reqwest::Method::GET, "/", "").is_err());
+        config.ca_file = certificate.display().to_string();
+        assert_eq!(
+            request(&config, None, reqwest::Method::GET, "/", "")?.0,
+            200
+        );
+        worker.join().unwrap()?;
+        Ok(())
+    }
+
+    #[test]
     fn secret_is_bound_to_origin() {
         let stored = serde_json::to_string(&BoundSecret {
             origin: origin("https://es.example.com:9200/x").unwrap(),
@@ -378,11 +663,32 @@ mod tests {
     }
 
     #[test]
+    fn curl_exports_the_request_with_auth_placeholders_and_shell_quoting() -> Result<(), String> {
+        let config = Config {
+            url: "http://localhost:9200/prefix".into(),
+            auth: Auth::ApiKey,
+            ..Config::default()
+        };
+        let command = curl(
+            &config,
+            &reqwest::Method::POST,
+            "/test/_search",
+            r#"{"value":"it's $(literal)"}"#,
+        )?;
+        assert!(command.contains("'http://localhost:9200/prefix/test/_search'"));
+        assert!(command.contains(r#"${ES_API_KEY:?"set ES_API_KEY"}"#));
+        assert!(command.contains(r#"it'"'"'s $(literal)"#));
+        assert!(curl(&config, &reqwest::Method::GET, "//elsewhere", "").is_err());
+        Ok(())
+    }
+
+    #[test]
     fn configuration_does_not_serialize_secrets() {
         let config = Config {
             url: "http://localhost:9200".into(),
             username: "elastic".into(),
             auth: Auth::Basic,
+            ..Config::default()
         };
         let json = serde_json::to_string(&config).unwrap();
         assert!(!json.contains("password"));
@@ -452,22 +758,26 @@ mod tests {
         assert_eq!(status, 200);
         let (status, _) = send(
             reqwest::Method::PUT,
-            &format!("/{index}/_create/hello%20world?refresh=true"),
+            &format!("/{index}/_create/hello%20world?refresh=true&routing=tenant"),
             r#"{"title":"first"}"#,
         );
         assert_eq!(status, 201);
         let (status, body) = send(
             reqwest::Method::POST,
             &format!("/{index}/_search"),
-            r#"{"query":{"match_all":{}},"seq_no_primary_term":true}"#,
+            r#"{"query":{"match_all":{}},"seq_no_primary_term":true,"stored_fields":["_routing"],"_source":true}"#,
         );
         assert_eq!(status, 200);
         let data: Value = serde_json::from_str(&body).unwrap();
         let hit = &data["hits"]["hits"][0];
         assert_eq!(hit["_id"], "hello world");
+        assert!(hit["_routing"] == "tenant" || hit["fields"]["_routing"][0] == "tenant");
+        assert_eq!(hit["_source"]["title"], "first");
         let seq = hit["_seq_no"].as_i64().unwrap();
         let term = hit["_primary_term"].as_i64().unwrap();
-        let path = format!("/{index}/_doc/hello%20world?if_seq_no={seq}&if_primary_term={term}");
+        let path = format!(
+            "/{index}/_doc/hello%20world?if_seq_no={seq}&if_primary_term={term}&routing=tenant"
+        );
         assert_eq!(
             send(reqwest::Method::PUT, &path, r#"{"title":"second"}"#).0,
             200

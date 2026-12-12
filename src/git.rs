@@ -20,6 +20,7 @@ pub enum Place {
 
 #[derive(Debug, Default, PartialEq)]
 pub struct Status {
+    tracked: std::collections::HashSet<PathBuf>,
     pub branch: Option<String>,
     /// Tracked remote branch and how many commits HEAD is ahead of and behind it.
     pub upstream: Option<String>,
@@ -48,6 +49,12 @@ impl Status {
             .chain(&self.staged)
             .find(|change| change.path == path)
             .map(|change| change.mark)
+    }
+
+    /// Clean tracked files get a check mark only in the tree, never in the diff list.
+    pub(super) fn tree_mark(&self, path: &Path) -> Option<char> {
+        self.mark(path)
+            .or_else(|| self.tracked.contains(path).then_some('✓'))
     }
 
     fn change(&self, path: &Path) -> Option<&Change> {
@@ -308,6 +315,13 @@ pub fn status(root: &Path) -> Result<Option<Status>, String> {
         ".",
     ]);
     let mut status = parse(&run(command, &[])?, &prefix);
+    let mut index = git(root);
+    index.args(["ls-files", "--cached", "-z", "--", "."]);
+    status.tracked = run(index, &[])?
+        .split(|byte| *byte == 0)
+        .filter(|path| !path.is_empty())
+        .map(|path| PathBuf::from(String::from_utf8_lossy(path).as_ref()))
+        .collect();
     status.branch = workspace::git_branch(root);
     let mut upstream = git(root);
     upstream.args([
@@ -697,6 +711,7 @@ impl Panel {
 
 pub fn mark_color(mark: char) -> Color32 {
     match mark {
+        '✓' => pal().muted,
         'M' | 'R' | 'C' | 'T' => pal().amber,
         'D' | '!' => pal().error,
         _ => pal().green,
@@ -1198,17 +1213,6 @@ fn branch_row(
     ui.horizontal(|ui| {
         ui.add_space(4.0);
         chrome::paint_small_icon(ui, atlas, 2);
-        ui.label(
-            RichText::new(
-                status
-                    .branch
-                    .as_deref()
-                    .map_or_else(|| t!("git.detached_head").into_owned(), str::to_owned),
-            )
-            .monospace()
-            .size(12.0)
-            .color(pal().ink),
-        );
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             let push_hint = match &status.upstream {
                 Some(upstream) => t!("git.push.hint", upstream = upstream).into_owned(),
@@ -1235,6 +1239,19 @@ fn branch_row(
             {
                 action = Some(Action::Pull);
             }
+            let detached = t!("git.detached_head");
+            let branch = status.branch.as_deref().unwrap_or(&detached);
+            ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                ui.add(
+                    egui::Label::new(
+                        RichText::new(branch)
+                            .monospace()
+                            .size(12.0)
+                            .color(pal().ink),
+                    )
+                    .truncate(),
+                );
+            });
         });
     });
     action
@@ -1316,6 +1333,52 @@ fn change_lists(
 mod tests {
     use super::*;
     use std::time::{Duration, Instant};
+
+    #[test]
+    fn long_branch_leaves_room_for_both_sync_buttons() {
+        let branch = "feature/".repeat(20);
+        let status = Status {
+            branch: Some(branch.clone()),
+            ahead: 12,
+            behind: 34,
+            ..Status::default()
+        };
+        for width in [194.0, 340.0] {
+            let ctx = Context::default();
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(width, 80.0),
+                )),
+                ..Default::default()
+            };
+            let output = ctx.run(input, |ctx| {
+                egui::CentralPanel::default()
+                    .frame(egui::Frame::NONE)
+                    .show(ctx, |ui| {
+                        let _ = branch_row(ui, None, &status, false);
+                    });
+            });
+            let label = |value: &str| {
+                output
+                    .shapes
+                    .iter()
+                    .find_map(|shape| match &shape.shape {
+                        egui::Shape::Text(text) if text.galley.text() == value => Some(text),
+                        _ => None,
+                    })
+                    .expect("branch row label")
+            };
+            let name = label(&branch);
+            assert!(name.galley.elided);
+            assert_eq!(name.galley.rows.len(), 1);
+            let pull = label("↓ 34");
+            let push = label("↑ 12");
+            assert!(name.pos.x + name.galley.size().x <= pull.pos.x);
+            assert!(pull.pos.x < push.pos.x);
+            assert!(push.pos.x + push.galley.size().x <= width);
+        }
+    }
 
     fn change(path: &str, mark: char) -> Change {
         Change {
@@ -1624,6 +1687,7 @@ mod tests {
         fs::write(root.join("a.txt"), "one\n")?;
         let first = status(root).unwrap().unwrap();
         assert_eq!(first.work, vec![change("a.txt", 'U')]);
+        assert_eq!(first.tree_mark(Path::new("a.txt")), Some('U'));
         assert!(diff(root, &first.work[0], Place::Work)
             .unwrap()
             .contains("+one"));
@@ -1631,14 +1695,23 @@ mod tests {
         stage(root, &first.work[0]).unwrap();
         let staged = status(root).unwrap().unwrap();
         assert_eq!(staged.staged, vec![change("a.txt", 'A')]);
+        assert_eq!(staged.tree_mark(Path::new("a.txt")), Some('A'));
         unstage(root, &staged.staged[0]).unwrap();
-        assert_eq!(status(root).unwrap().unwrap().work, first.work);
+        let unstaged = status(root).unwrap().unwrap();
+        assert_eq!(unstaged.work, first.work);
+        assert_eq!(unstaged.tree_mark(Path::new("a.txt")), Some('U'));
 
         stage(root, &first.work[0]).unwrap();
         git_in(root, &["commit", "-q", "-m", "init"]);
+        let clean = status(root).unwrap().unwrap();
+        assert_eq!(clean.tree_mark(Path::new("a.txt")), Some('✓'));
+        assert_eq!(clean.mark(Path::new("a.txt")), None);
+        assert_eq!(clean.count(), 0);
+        assert_eq!(clean.tree_mark(Path::new("unknown.txt")), None);
         fs::write(root.join("a.txt"), "two\n")?;
         let modified = status(root).unwrap().unwrap();
         assert_eq!(modified.work, vec![change("a.txt", 'M')]);
+        assert_eq!(modified.tree_mark(Path::new("a.txt")), Some('M'));
         let text = diff(root, &modified.work[0], Place::Head).unwrap();
         let shown = Diff::new("a.txt".into(), "", &text);
         let commits = history::parse(&log(root, 10, None).unwrap());

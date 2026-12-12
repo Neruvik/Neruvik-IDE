@@ -1,7 +1,13 @@
-use super::{card, pal, App, RichText, Stroke, Ui, Value};
+use super::{card, pal, App, Context, DocumentEdit, RichText, Stroke, Ui, Value};
 use crate::ui::editor::{syntax_for, Highlight, Source};
 use egui::{Align, FontId, Frame, Label, Layout, Margin, ScrollArea, WidgetText};
 use std::path::Path;
+
+pub(super) fn routing(hit: &Value) -> Option<&str> {
+    hit["_routing"]
+        .as_str()
+        .or_else(|| hit["fields"]["_routing"][0].as_str())
+}
 
 pub(super) struct Preview {
     pub(super) index: String,
@@ -11,6 +17,7 @@ pub(super) struct Preview {
     version: Option<i64>,
     sequence: Option<i64>,
     primary_term: Option<i64>,
+    metadata: bool,
 }
 
 impl Preview {
@@ -30,6 +37,7 @@ impl Preview {
             version: hit["_version"].as_i64(),
             sequence: hit["_seq_no"].as_i64(),
             primary_term: hit["_primary_term"].as_i64(),
+            metadata: false,
         })
     }
 
@@ -43,7 +51,7 @@ impl Preview {
             .filter(|(sequence, term)| *sequence >= 0 && *term > 0)
     }
 
-    fn show(&mut self, ui: &mut Ui, highlighting: &Source<'_>) {
+    fn show(&mut self, ui: &mut Ui, highlighting: &Source<'_>, compact: bool) {
         let title = self
             .title
             .as_deref()
@@ -56,7 +64,17 @@ impl Preview {
         );
         ui.add_space(12.0);
         let width = ui.available_width();
-        if width >= 740.0 {
+        if compact {
+            ui.horizontal(|ui| {
+                ui.selectable_value(&mut self.metadata, false, "_source");
+                ui.selectable_value(&mut self.metadata, true, t!("es.preview.metadata"));
+            });
+            if self.metadata {
+                self.metadata_card(ui);
+            } else {
+                self.source_card(ui, highlighting);
+            }
+        } else if width >= 740.0 {
             ui.horizontal_top(|ui| {
                 let source_width = (width - ui.spacing().item_spacing.x) * 0.67;
                 ui.allocate_ui_with_layout(
@@ -181,11 +199,29 @@ impl SourceJson {
 }
 
 impl App {
-    pub(super) fn elastic_document_preview_ui(&mut self, ui: &mut Ui) {
-        if ui.button(t!("es.preview.back")).clicked() {
-            self.elastic_workspace.document_preview = None;
+    pub(super) fn elastic_document_detail_ui(&mut self, ui: &mut Ui, ctx: &Context, compact: bool) {
+        let panel = &mut self.elastic_workspace;
+        let busy = panel.job.is_some();
+        if ui
+            .add_enabled(!busy, egui::Button::new(t!("es.preview.back")))
+            .clicked()
+        {
+            panel.close_document();
             return;
         }
+        if let Some(edit) = panel.document_edit {
+            let call = ui
+                .add_enabled_ui(!busy, |ui| panel.document_editor(ui, edit))
+                .inner;
+            if let Some((method, path, body, mode)) = call {
+                self.elastic_workspace_request(ctx, method, path, body, mode);
+            }
+        } else {
+            self.elastic_document_preview_ui(ui, compact);
+        }
+    }
+
+    fn elastic_document_preview_ui(&mut self, ui: &mut Ui, compact: bool) {
         let Some(preview) = &mut self.elastic_workspace.document_preview else {
             return;
         };
@@ -201,7 +237,44 @@ impl App {
             wrap: f32::INFINITY,
         };
         let id = ui.id().with((&preview.index, &preview.id));
-        ui.push_id(id, |ui| preview.show(ui, &highlighting));
+        ui.push_id(id, |ui| preview.show(ui, &highlighting, compact));
+        let panel = &mut self.elastic_workspace;
+        let call = ui
+            .add_enabled_ui(panel.job.is_none(), |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    let mut edit = ui.add_enabled(
+                        panel.can_save_selected(),
+                        egui::Button::new(t!("es.document.edit")),
+                    );
+                    if !panel.can_save_selected() {
+                        edit = edit.on_disabled_hover_text(t!("es.document.incomplete_source"));
+                    }
+                    if edit.clicked() {
+                        if let Some(source) =
+                            panel.document_preview.as_ref().and_then(Preview::source)
+                        {
+                            panel.document = source.into();
+                        }
+                        panel.document_edit = Some(DocumentEdit::Update);
+                        panel.pending = None;
+                    }
+                    if ui
+                        .add_enabled(
+                            panel.seq.is_some(),
+                            egui::Button::new(t!("es.document.delete_selected")),
+                        )
+                        .clicked()
+                    {
+                        panel.pending = Some("document".into());
+                    }
+                });
+                panel.document_confirmation(ui)
+            })
+            .inner;
+        if let Some((method, path, body, mode)) = call {
+            let ctx = ui.ctx().clone();
+            self.elastic_workspace_request(&ctx, method, path, body, mode);
+        }
     }
 }
 
