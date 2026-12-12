@@ -1,16 +1,16 @@
 use crate::chrome::paint_icon;
 use crate::{
-    language, name, pal, panel, preferences, usage, App, Context, Dock, FontId, Path, RichText,
-    Sidebar, Stroke, Ui,
+    App, Dock, FontId, Path, RichText, Sidebar, Stroke, Ui, language, name, pal, panel,
+    preferences, usage,
 };
 
 impl App {
-    pub(crate) fn statusbar(&mut self, ctx: &Context) {
+    pub(crate) fn statusbar(&mut self, root: &mut Ui) {
         let mut action = None;
-        egui::TopBottomPanel::bottom("status")
-            .exact_height(31.0)
+        egui::Panel::bottom("status")
+            .exact_size(31.0)
             .frame(panel(pal().chrome).inner_margin(egui::Margin::symmetric(8, 0)))
-            .show(ctx, |ui| {
+            .show(root, |ui| {
                 ui.horizontal_centered(|ui| {
                     ui.spacing_mut().item_spacing.x = 2.0;
                     let atlas = self.icon_atlas.as_ref();
@@ -220,7 +220,7 @@ fn status_item(
         egui::vec2(galley.size().x + inset + 6.0, 22.0),
         egui::Sense::click(),
     );
-    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, label));
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label));
     if response.hovered() {
         ui.painter().rect_filled(rect, 5.0, pal().hover);
     }
@@ -262,7 +262,7 @@ fn problem_counts(
     let width = 6.0 + 16.0 + errors.size().x + 10.0 + 16.0 + warnings.size().x + 6.0;
     let (rect, response) = ui.allocate_exact_size(egui::vec2(width, 22.0), egui::Sense::click());
     response.widget_info(|| {
-        egui::WidgetInfo::labeled(egui::WidgetType::Button, true, t!("statusbar.problems"))
+        egui::WidgetInfo::labeled(egui::Role::Button, true, t!("statusbar.problems"))
     });
     if response.hovered() {
         ui.painter().rect_filled(rect, 5.0, pal().hover);
@@ -312,6 +312,7 @@ fn caret_count(count: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use egui::Context;
     use serde_json::json;
 
     #[test]

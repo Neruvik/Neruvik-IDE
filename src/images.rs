@@ -2,7 +2,7 @@
 //! sent to Claude Code as image blocks of the user's message.
 
 use base64::Engine as _;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::{fs, io, path::Path};
 
 /// The API takes images up to 5 MB; pasted screenshots are scaled down to fit.
@@ -123,7 +123,7 @@ pub fn paste_pressed(ctx: &egui::Context) -> bool {
     // SAFETY: GetAsyncKeyState only reads the state of the key code it is given.
     let down = unsafe { GetAsyncKeyState(i32::from(b'V')) } < 0;
     let was_down = ctx.data_mut(|data| {
-        let id = egui::Id::new("neruvik-paste-key");
+        let id = egui::Id::unique("neruvik-paste-key");
         let was = data.get_temp::<bool>(id).unwrap_or(false);
         data.insert_temp(id, down);
         was

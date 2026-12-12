@@ -1,8 +1,8 @@
 //! Manual and automatic saves, including the wait for format-on-save replies.
 
-use crate::{name, preferences::AutoSave, workspace, App, Closing};
+use crate::{App, Closing, name, preferences::AutoSave, workspace};
 use egui::Context;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::{
     fs, io,
     path::{Path, PathBuf},
@@ -397,10 +397,10 @@ impl App {
         tab.set_disk_baseline(written.text, tab.crlf, written.disk);
         if let (Some((lang, key)), Some(workspace)) = (server, &self.workspace) {
             let full = workspace.root().join(&tab.relative);
-            if let Some(client) = self.clients.get_mut(&key) {
-                if let Ok(uri) = client.sync(&full, lang, &tab.text) {
-                    let _ = client.send(json!({"method":"textDocument/didSave","params":{"textDocument":{"uri":uri},"text":tab.saved}}));
-                }
+            if let Some(client) = self.clients.get_mut(&key)
+                && let Ok(uri) = client.sync(&full, lang, &tab.text)
+            {
+                let _ = client.send(json!({"method":"textDocument/didSave","params":{"textDocument":{"uri":uri},"text":tab.saved}}));
             }
         }
         self.status = t!("app.status.saved", name = name(&tab.relative)).into_owned();
@@ -426,8 +426,8 @@ pub(super) fn wait_for_writes(app: &mut App, ctx: &Context) {
 
 #[cfg(test)]
 mod tests {
-    use super::{wait_for_writes, PendingSave, SaveTrigger, FORMAT_WAIT};
-    use crate::{preferences::AutoSave, App, Closing};
+    use super::{FORMAT_WAIT, PendingSave, SaveTrigger, wait_for_writes};
+    use crate::{App, Closing, preferences::AutoSave};
     use egui::Context;
     use serde_json::json;
     use std::time::Instant;
@@ -502,9 +502,10 @@ mod tests {
         app.poll_pending_saves(&ctx);
         wait_for_writes(&mut app, &ctx);
         assert_eq!(std::fs::read_to_string(&first)?, "fn a() {} // newer edit");
-        assert!(app
-            .status
-            .contains(t!("code_actions.error.no_response").as_ref()));
+        assert!(
+            app.status
+                .contains(t!("code_actions.error.no_response").as_ref())
+        );
         assert!(!app.finish_formatted_save("rust-analyzer", 3, &message, &ctx));
         assert!(!app.tabs[0].dirty());
 
@@ -527,9 +528,10 @@ mod tests {
         wait_for_writes(&mut app, &ctx);
         assert_eq!(std::fs::read_to_string(&first)?, "fn a(){}");
         assert_eq!(app.tabs[0].text, "fn a(){}");
-        assert!(app
-            .status
-            .contains(t!("code_actions.error.invalid_range", error = "").trim_end()));
+        assert!(
+            app.status
+                .contains(t!("code_actions.error.invalid_range", error = "").trim_end())
+        );
         Ok(())
     }
 

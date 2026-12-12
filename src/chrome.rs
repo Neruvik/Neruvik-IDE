@@ -1,4 +1,4 @@
-use super::{file_badge, fs, git, pal, Color32, Context, FontId, Path, PathBuf, Stroke, Ui};
+use super::{Color32, Context, FontId, Path, PathBuf, Stroke, Ui, file_badge, fs, git, pal};
 
 pub fn icon_button(
     ui: &mut Ui,
@@ -8,7 +8,7 @@ pub fn icon_button(
     active: bool,
 ) -> egui::Response {
     let (rect, response) = ui.allocate_exact_size(egui::vec2(31.0, 31.0), egui::Sense::click());
-    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, label));
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label));
     if active || response.hovered() || response.has_focus() {
         let border = if response.has_focus() {
             Stroke::new(1.0_f32, pal().accent)
@@ -43,7 +43,7 @@ pub fn maximize_button(ui: &mut Ui, maximized: bool) -> egui::Response {
         t!("chrome.panel.maximize")
     };
     let (rect, response) = ui.allocate_exact_size(egui::vec2(31.0, 31.0), egui::Sense::click());
-    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, &*label));
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &*label));
     if response.hovered() {
         ui.painter().rect_filled(rect, 6.0, pal().hover);
     }
@@ -79,8 +79,8 @@ pub fn picker(
 ) -> egui::Response {
     let (rect, response) = ui.allocate_exact_size(egui::vec2(width, 30.0), egui::Sense::click());
     let popup = ui.make_persistent_id(("picker", id));
-    let open = ui.memory(|memory| memory.is_popup_open(popup));
-    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::ComboBox, true, text));
+    let open = egui::Popup::is_id_open(ui.ctx(), popup);
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::ComboBox, true, text));
     let hovered = response.hovered();
     let fill = if open {
         pal().active
@@ -130,19 +130,15 @@ pub fn picker(
         ],
         Stroke::new(1.0_f32, pal().muted),
     ));
-    if response.clicked() {
-        ui.memory_mut(|memory| memory.toggle_popup(popup));
-    }
-    egui::popup_below_widget(
-        ui,
-        popup,
-        &response,
-        egui::PopupCloseBehavior::CloseOnClick,
-        |ui| {
+    // `from_response` would keep the popup open for good: this one toggles on a click.
+    egui::Popup::from_toggle_button_response(&response)
+        .id(popup)
+        .close_behavior(egui::PopupCloseBehavior::CloseOnClick)
+        .width(response.rect.width())
+        .show(|ui| {
             ui.set_min_width(width - 12.0);
             add_contents(ui);
-        },
-    );
+        });
     response
 }
 
@@ -184,9 +180,7 @@ pub fn tab(
         egui::vec2(galley.size().x + inset + 12.0 + badge_width, 38.0),
         egui::Sense::click(),
     );
-    response.widget_info(|| {
-        egui::WidgetInfo::selected(egui::WidgetType::SelectableLabel, true, active, title)
-    });
+    response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, active, title));
     if response.hovered() {
         ui.painter().rect_filled(rect, 0.0, pal().card);
     }
@@ -262,7 +256,7 @@ pub fn window_buttons(ui: &mut Ui, ctx: &Context) {
         ),
     ] {
         let (rect, response) = ui.allocate_exact_size(egui::vec2(14.0, 26.0), egui::Sense::click());
-        response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, &*label));
+        response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &*label));
         ui.painter().circle_filled(
             rect.center(),
             5.5,
@@ -304,20 +298,20 @@ pub fn install_native_fonts(ctx: &Context) {
             Path::new("/System/Library/Fonts/SFNSMono.ttf"),
             egui::FontFamily::Monospace,
         );
-    } else if cfg!(windows) {
-        if let Some(directory) = std::env::var_os("WINDIR") {
-            let folder = PathBuf::from(directory).join("Fonts");
-            insert(
-                "win-interface",
-                &folder.join("segoeui.ttf"),
-                egui::FontFamily::Proportional,
-            );
-            insert(
-                "win-code",
-                &folder.join("consola.ttf"),
-                egui::FontFamily::Monospace,
-            );
-        }
+    } else if cfg!(windows)
+        && let Some(directory) = std::env::var_os("WINDIR")
+    {
+        let folder = PathBuf::from(directory).join("Fonts");
+        insert(
+            "win-interface",
+            &folder.join("segoeui.ttf"),
+            egui::FontFamily::Proportional,
+        );
+        insert(
+            "win-code",
+            &folder.join("consola.ttf"),
+            egui::FontFamily::Monospace,
+        );
     }
     ctx.set_fonts(fonts);
 }
@@ -329,7 +323,7 @@ fn toolbar_button(ui: &mut Ui, label: &str, enabled: bool) -> egui::Response {
         egui::Sense::hover()
     };
     let (rect, response) = ui.allocate_exact_size(egui::vec2(28.0, 28.0), sense);
-    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, enabled, label));
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, label));
     if enabled && (response.hovered() || response.has_focus()) {
         ui.painter().rect(
             rect,
@@ -480,7 +474,7 @@ pub fn windows_controls(ui: &mut Ui, ctx: &Context) {
     ] {
         let close = matches!(command, egui::ViewportCommand::Close);
         let (rect, response) = ui.allocate_exact_size(egui::vec2(44.0, 30.0), egui::Sense::click());
-        response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, &*label));
+        response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &*label));
         if response.hovered() {
             ui.painter().rect_filled(
                 rect,
@@ -589,7 +583,7 @@ pub fn resize_edges(ctx: &Context) {
 }
 
 fn edge_areas(ctx: &Context) {
-    let window = ctx.screen_rect();
+    let window = ctx.content_rect();
     let (pointer, pressed) =
         ctx.input(|input| (input.pointer.hover_pos(), input.pointer.primary_pressed()));
     let Some(direction) = pointer.and_then(|pointer| resize_direction(window, pointer)) else {
@@ -635,9 +629,8 @@ impl TreeStyle<'_> {
     pub fn row(ui: &mut Ui, selected: bool, label: &str) -> (egui::Rect, egui::Response) {
         let (rect, response) =
             ui.allocate_exact_size(egui::vec2(ui.available_width(), 29.0), egui::Sense::click());
-        response.widget_info(|| {
-            egui::WidgetInfo::selected(egui::WidgetType::SelectableLabel, true, selected, label)
-        });
+        response
+            .widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, selected, label));
         if selected || response.hovered() {
             ui.painter()
                 .rect_filled(rect, 7.0, if selected { pal().active } else { pal().card });
@@ -660,14 +653,10 @@ impl TreeStyle<'_> {
         let row = ui
             .interact(body, id, egui::Sense::click())
             .on_hover_text(label);
-        row.widget_info(|| {
-            egui::WidgetInfo::selected(egui::WidgetType::SelectableLabel, true, expanded, label)
-        });
+        row.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, expanded, label));
         let search = ui.interact(action, id.with("search"), egui::Sense::click());
         let search_label = t!("sidebar.search_folder");
-        search.widget_info(|| {
-            egui::WidgetInfo::labeled(egui::WidgetType::Button, true, &search_label)
-        });
+        search.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &search_label));
         if row.hovered() || search.contains_pointer() || row.has_focus() || search.has_focus() {
             ui.painter().rect_filled(rect, 7.0, pal().card);
             let color = if search.hovered() || search.has_focus() {
@@ -800,10 +789,9 @@ pub fn search_field(
             paint_small_icon(ui, atlas, 1);
             ui.add(
                 field
-                    .frame(false)
-                    .margin(egui::Margin::ZERO)
+                    .frame(egui::Frame::NONE)
                     .min_size(egui::vec2(0.0, size.y - margin.y))
-                    .vertical_align(egui::Align::Center)
+                    .align(egui::Align2::LEFT_CENTER)
                     .desired_width(f32::INFINITY),
             )
         })
@@ -831,6 +819,7 @@ pub fn whole(value: f32) -> usize {
 #[cfg(test)]
 mod resize_tests {
     use super::*;
+    use crate::RunUiQuiet as _;
     use egui::ResizeDirection::*;
 
     #[test]
@@ -867,8 +856,9 @@ mod resize_tests {
                 events: vec![egui::Event::PointerMoved(egui::pos2(1398.0, 450.0))],
                 ..Default::default()
             };
-            let _ = ctx.run(input, |ctx| {
-                egui::CentralPanel::default().show(ctx, |_| {});
+            let _ = ctx.run_ui_quiet(input, |ui| {
+                let ctx = &ui.ctx().clone();
+                egui::CentralPanel::default().show(ui, |_| {});
                 edge_areas(ctx);
             });
         }

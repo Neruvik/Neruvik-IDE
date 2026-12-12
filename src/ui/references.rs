@@ -1,6 +1,6 @@
 //! The editor's location results and the handoff from references to the Usages dock.
 
-use crate::{byte_at, language, pal, read_text, search, App, Dock, Document, Location, MAX_FILE};
+use crate::{App, Dock, Document, Location, MAX_FILE, byte_at, language, pal, read_text, search};
 use egui::{Context, Frame, Pos2, Stroke, Ui, Vec2};
 use serde_json::Value;
 use std::{
@@ -92,7 +92,7 @@ impl App {
         };
         let mut visible = true;
         let mut action = None;
-        let screen = ctx.screen_rect();
+        let screen = ctx.content_rect();
         let width = (screen.width() - 24.0).clamp(100.0, 480.0);
         let tabs = &self.tabs;
         let title = match peek.kind {
@@ -100,7 +100,7 @@ impl App {
             Kind::Implementations => t!("editor.implementations.title"),
         };
         egui::Window::new(title)
-            .id(egui::Id::new("references-peek"))
+            .id(egui::Id::unique("references-peek"))
             .open(&mut visible)
             .fixed_pos(anchor + Vec2::new(0.0, 4.0))
             .constrain(true)
@@ -263,6 +263,7 @@ fn snippet(line: &str, range: language::Range) -> [String; 3] {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::RunUiQuiet as _;
     use crate::{Operation, Request};
     use serde_json::json;
     use std::{fs, io};
@@ -300,7 +301,8 @@ mod tests {
         };
         app.dock = Some(Dock::Problems);
         app.response(&request, &reply);
-        let _ = ctx.run(egui::RawInput::default(), |ctx| {
+        let _ = ctx.run_ui_quiet(egui::RawInput::default(), |ui| {
+            let ctx = &ui.ctx().clone();
             app.references_popup(ctx, Pos2::new(120.0, 100.0));
         });
         let peek = app.references.as_ref().expect("references popup");
@@ -328,12 +330,13 @@ mod tests {
         assert!(app.references.is_none());
 
         app.response(&request, &json!({"result":null}));
-        assert!(app
-            .references
-            .as_ref()
-            .expect("empty popup")
-            .hits
-            .is_empty());
+        assert!(
+            app.references
+                .as_ref()
+                .expect("empty popup")
+                .hits
+                .is_empty()
+        );
         assert_eq!(app.usages.len(), 1);
         Ok(())
     }

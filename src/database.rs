@@ -7,8 +7,8 @@ mod sqlite;
 mod worker;
 
 use super::{
-    caption, credentials, fs, pal, workspace, App, BTreeMap, Context, Dock, Frame, Instant, Path,
-    RichText, Sidebar, TryRecvError, Ui,
+    App, BTreeMap, Context, Dock, Frame, Instant, Path, RichText, Sidebar, TryRecvError, Ui,
+    caption, credentials, fs, pal, workspace,
 };
 use csv::Fate;
 use driver::{Connection, Row};
@@ -16,8 +16,8 @@ use result::{Output, Rest};
 use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
 use std::path::PathBuf;
-use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::Arc;
+use std::sync::mpsc::{self, Receiver, Sender};
 use worker::{Cancel, Command, Event, Worker};
 
 /// Rows read per page of a result.
@@ -48,9 +48,15 @@ impl Kind {
 
     fn tables(self) -> &'static str {
         match self {
-            Self::Postgres => "SELECT table_schema, table_name FROM information_schema.tables WHERE table_schema NOT IN ('pg_catalog', 'information_schema') ORDER BY 1, 2",
-            Self::Mysql => "SELECT table_name AS name FROM information_schema.tables WHERE table_schema = DATABASE() ORDER BY 1",
-            Self::Sqlite => "SELECT name FROM sqlite_master WHERE type IN ('table', 'view') AND name NOT LIKE 'sqlite_%' ORDER BY 1",
+            Self::Postgres => {
+                "SELECT table_schema, table_name FROM information_schema.tables WHERE table_schema NOT IN ('pg_catalog', 'information_schema') ORDER BY 1, 2"
+            }
+            Self::Mysql => {
+                "SELECT table_name AS name FROM information_schema.tables WHERE table_schema = DATABASE() ORDER BY 1"
+            }
+            Self::Sqlite => {
+                "SELECT name FROM sqlite_master WHERE type IN ('table', 'view') AND name NOT LIKE 'sqlite_%' ORDER BY 1"
+            }
         }
     }
 }
@@ -423,19 +429,20 @@ impl Panel {
     /// statement it runs is interrupted off this thread. Its open result keeps the rows
     /// read so far, but no more can be read or exported.
     fn unlink(&mut self, key: &str) {
-        if let Some(pending) = self.pending.take_if(|pending| pending.key == key) {
-            if let Some(stop) = &pending.stop {
-                stop.cancel();
-            }
+        if let Some(pending) = self.pending.take_if(|pending| pending.key == key)
+            && let Some(stop) = &pending.stop
+        {
+            stop.cancel();
         }
         self.links.remove(key);
-        if let Some(Ok(output)) = &mut self.result {
-            if output.key == key && output.rest == Rest::Open {
-                output.close(
-                    Some(t!("database.result.connection_closed").into_owned()),
-                    false,
-                );
-            }
+        if let Some(Ok(output)) = &mut self.result
+            && output.key == key
+            && output.rest == Rest::Open
+        {
+            output.close(
+                Some(t!("database.result.connection_closed").into_owned()),
+                false,
+            );
         }
     }
 
@@ -580,10 +587,10 @@ impl Panel {
     /// Shows an error in place of the result, closing an open one first so that its
     /// cursor does not keep holding the connection.
     fn show_error(&mut self, error: String) {
-        if let Some(Ok(output)) = &self.result {
-            if output.rest == Rest::Open {
-                self.stop(&output.key);
-            }
+        if let Some(Ok(output)) = &self.result
+            && output.rest == Rest::Open
+        {
+            self.stop(&output.key);
         }
         self.result = Some(Err(error));
     }
@@ -683,15 +690,16 @@ impl App {
         // query replaces the result of another source too: close it, or its cursor
         // keeps holding the connection, and SQLite's lock on the file, until then.
         let replaces = matches!(purpose, Purpose::Query(_));
-        if let Some(Ok(output)) = &mut self.db.result {
-            if output.rest == Rest::Open && (output.key == key || replaces) {
-                if output.key != key {
-                    if let Some(link) = self.db.links.get(&output.key) {
-                        let _ = link.worker.commands.send(Command::Stop);
-                    }
-                }
-                output.close(Some(t!("database.result.replaced").into_owned()), false);
+        if let Some(Ok(output)) = &mut self.db.result
+            && output.rest == Rest::Open
+            && (output.key == key || replaces)
+        {
+            if output.key != key
+                && let Some(link) = self.db.links.get(&output.key)
+            {
+                let _ = link.worker.commands.send(Command::Stop);
             }
+            output.close(Some(t!("database.result.replaced").into_owned()), false);
         }
         self.db.pending = Some(Pending::new(key, id, Wait::Query(purpose)));
     }

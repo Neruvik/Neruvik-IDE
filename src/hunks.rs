@@ -1,7 +1,7 @@
 //! Reviewing the agent's work one hunk at a time: what each hunk changes, why the agent
 //! says it made it, and keeping or reverting it on its own.
 
-use crate::{agent, git, pal, tools, App, Context, Frame, Path, PathBuf, RichText, Stroke, Ui};
+use crate::{App, Context, Frame, Path, PathBuf, RichText, Stroke, Ui, agent, git, pal, tools};
 use serde::Deserialize;
 
 /// One hunk of a patch, with the header of its file so it can be applied alone.
@@ -95,13 +95,11 @@ const NOTE_LIMIT: usize = 24_000;
 
 /// Ask the agent, in the session where it made the changes, why it made each hunk.
 pub fn note_prompt(hunks: &[Hunk]) -> String {
-    let mut text = String::from(
-        &format!(
-            "Describe in {} each hunk of the changes you just made: in 1-2 sentences what it changes and why. \
+    let mut text = String::from(&format!(
+        "Describe in {} each hunk of the changes you just made: in 1-2 sentences what it changes and why. \
 Do not change any files. Answer only with a JSON array: [{{\"hunk\": hunk number, \"why\": \"description\"}}].\n",
-            crate::i18n::answer_language()
-        ),
-    );
+        crate::i18n::answer_language()
+    ));
     for (index, hunk) in hunks.iter().enumerate() {
         let mut block = format!(
             "\nHunk {}: {} {}\n```diff\n",

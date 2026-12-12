@@ -3,14 +3,14 @@
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use egui::os::OperatingSystem;
 use egui::Modifiers;
-use egui_kittest::kittest::Queryable;
+use egui::os::OperatingSystem;
 use egui_kittest::Harness;
+use egui_kittest::kittest::Queryable;
 
 use super::runner::{self, Input, Report, Runner};
 use super::scenario::{self, Mode, Scenario};
-use crate::{preferences, App};
+use crate::{App, preferences};
 
 /// The longest a scenario may run before it fails.
 const SCENARIO_LIMIT: Duration = Duration::from_secs(120);
@@ -26,16 +26,20 @@ pub fn run(file: &Path) -> Result<Option<Report>, String> {
 
     let mut harness = Harness::builder()
         .with_size(egui::vec2(1400.0, 900.0))
-        .build_state(
-            |ctx, app: &mut Option<App>| {
+        .build_ui_state(
+            |ui, app: &mut Option<App>| {
                 if let Some(app) = app {
-                    app.frame(ctx);
+                    app.background(&ui.ctx().clone());
+                    app.draw(ui);
                 }
             },
             None,
         );
     let ctx = harness.ctx.clone();
     ctx.set_os(os);
+    // The harness panics on a missing glyph. The bundled fonts lack some symbols that the
+    // system's fonts have in a real window, so draw a box as the app does.
+    ctx.set_missing_glyph_policy(egui::epaint::text::MissingGlyphPolicy::Tofu);
     *harness.state_mut() = Some(isolated_app(&ctx, &root));
 
     let shown = file
@@ -52,12 +56,14 @@ pub fn run(file: &Path) -> Result<Option<Report>, String> {
             runner.fail(format!("ran longer than {SCENARIO_LIMIT:?}"), Some(app));
             break;
         }
+        // Every frame says which modifiers are held, so a chord's are released after it.
         let mut modifiers = Modifiers::NONE;
+        let mut typed = Vec::new();
         match runner.before_frame(app, now) {
             Input::Nothing => {}
             Input::Events(events) => {
                 modifiers = scenario::held(&events);
-                harness.input_mut().events.extend(events);
+                typed = events;
             }
             Input::WindowFocus(focused) => harness.input_mut().focused = focused,
             Input::Click(label) => {
@@ -69,7 +75,9 @@ pub fn run(file: &Path) -> Result<Option<Report>, String> {
                 node.click();
             }
         }
-        harness.input_mut().modifiers = modifiers;
+        let input = &mut harness.input_mut().events;
+        input.push(egui::Event::ModifiersChanged(modifiers));
+        input.extend(typed);
         harness.input_mut().time = Some(now);
         harness.step();
         for command in &harness.output().platform_output.commands {

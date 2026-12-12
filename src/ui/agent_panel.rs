@@ -1,8 +1,8 @@
 use super::editor::{editor_id, editor_selection};
 use crate::chrome::paint_icon;
 use crate::{
-    agent, byte_at, chrome, language, name, pal, proposal, recipes, usage, AgentTurn, App,
-    Attachment, Context, Frame, Key, RichText, Stream, Stroke, Ui,
+    AgentTurn, App, Attachment, Context, Frame, Key, RichText, Stream, Stroke, Ui, agent, byte_at,
+    chrome, language, name, pal, proposal, recipes, usage,
 };
 
 /// What the Plan mode adds to the request.
@@ -14,16 +14,17 @@ fn plan_request() -> String {
 }
 
 impl App {
-    pub(crate) fn agent_panel(&mut self, ctx: &Context) {
-        egui::SidePanel::right("agent")
-            .default_width((ctx.screen_rect().width() * 0.234).clamp(292.0, 360.0))
-            .width_range(285.0..=550.0)
+    pub(crate) fn agent_panel(&mut self, root: &mut Ui) {
+        let ctx = &root.ctx().clone();
+        egui::Panel::right("agent")
+            .default_size((ctx.content_rect().width() * 0.234).clamp(292.0, 360.0))
+            .size_range(285.0..=550.0)
             .frame(
                 Frame::new()
                     .fill(pal().agent)
                     .stroke(Stroke::new(1.0_f32, pal().line)),
             )
-            .show(ctx, |ui| {
+            .show(root, |ui| {
                 ui.spacing_mut().item_spacing.y = 0.0;
                 self.agent_header(ui);
                 if !self.agent_activity {
@@ -183,11 +184,11 @@ impl App {
     }
 
     fn agent_composer(&mut self, ui: &mut Ui, ctx: &Context) {
-        egui::TopBottomPanel::bottom("agent-input")
+        egui::Panel::bottom("agent-input")
             .frame(Frame::new().inner_margin(egui::Margin::symmetric(12, 10)))
             .show_separator_line(false)
-            .show_inside(ui, |ui| {
-                let prompt_id = egui::Id::new("agent-prompt");
+            .show(ui, |ui| {
+                let prompt_id = egui::Id::unique("agent-prompt");
                 let mut composer = Frame::new()
                     .fill(pal().card)
                     .corner_radius(14)
@@ -215,7 +216,7 @@ impl App {
                     ui.add(
                         egui::TextEdit::multiline(&mut self.prompt)
                             .id(prompt_id)
-                            .frame(false)
+                            .frame(egui::Frame::NONE.inner_margin(egui::Margin::symmetric(4, 2)))
                             .desired_rows(2)
                             .min_size(egui::vec2(0.0, 46.0))
                             .desired_width(f32::INFINITY)
@@ -340,7 +341,7 @@ impl App {
             for (name, title) in &recipes {
                 if ui.button(format!("/{name} · {title}")).clicked() {
                     chosen = Some(name.clone());
-                    ui.close_menu();
+                    ui.close();
                 }
             }
             ui.separator();
@@ -350,14 +351,14 @@ impl App {
                 .clicked()
             {
                 create = true;
-                ui.close_menu();
+                ui.close();
             }
         })
         .response
         .on_hover_text(t!("agent_panel.recipes.tooltip"));
         if let Some(name) = chosen {
             self.prompt = format!("/{name} ");
-            ui.memory_mut(|memory| memory.request_focus(egui::Id::new("agent-prompt")));
+            ui.memory_mut(|memory| memory.request_focus(egui::Id::unique("agent-prompt")));
         }
         if create {
             self.new_recipe();
@@ -397,28 +398,28 @@ impl App {
                     .clicked()
                 {
                     self.paste_image();
-                    ui.close_menu();
+                    ui.close();
                 }
                 if ui.button(t!("agent_panel.attach_image")).clicked() {
                     self.pick_images();
-                    ui.close_menu();
+                    ui.close();
                 }
                 if let Some(index) = self.active {
                     if ui.button(t!("agent_panel.attach_selection")).clicked() {
                         self.attach_editor(ctx, index);
-                        ui.close_menu();
+                        ui.close();
                     }
                     let file = agent::Chip::File(self.tabs[index].relative.clone());
                     if !self.agent_chips.contains(&file)
                         && ui.button(t!("agent_panel.attach_file")).clicked()
                     {
                         self.agent_chips.push(file);
-                        ui.close_menu();
+                        ui.close();
                     }
                 }
                 if output && ui.button(t!("agent_panel.attach_output")).clicked() {
                     self.agent_chips.push(agent::Chip::Output);
-                    ui.close_menu();
+                    ui.close();
                 }
             });
         });

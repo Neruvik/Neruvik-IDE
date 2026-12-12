@@ -1,6 +1,6 @@
 use super::{
-    chrome, fs, name, pal, panel, workspace, App, Color32, Context, FontId, Frame, Key, Path,
-    PathBuf, RichText, Stroke, Ui,
+    App, Color32, FontId, Frame, Key, Path, PathBuf, RichText, Stroke, Ui, chrome, fs, name, pal,
+    panel, workspace,
 };
 
 /// Permanent invite to the IDE's Discord community.
@@ -56,19 +56,19 @@ impl App {
         let Some(path) = &self.recent_path else {
             return;
         };
-        if let Some(parent) = path.parent() {
-            if let Err(error) =
+        if let Some(parent) = path.parent()
+            && let Err(error) =
                 fs::create_dir_all(parent).and_then(|()| workspace::write_json(path, &self.recent))
-            {
-                self.status = error.to_string();
-            }
+        {
+            self.status = error.to_string();
         }
     }
 
-    pub(super) fn welcome(&mut self, ctx: &Context) {
-        Self::welcome_titlebar(ctx);
-        egui::SidePanel::left("welcome-side")
-            .exact_width(236.0)
+    pub(super) fn welcome(&mut self, root: &mut Ui) {
+        let ctx = &root.ctx().clone();
+        Self::welcome_titlebar(root);
+        egui::Panel::left("welcome-side")
+            .exact_size(236.0)
             .resizable(false)
             .frame(
                 Frame::new()
@@ -76,7 +76,7 @@ impl App {
                     .inner_margin(egui::Margin::symmetric(20, 24))
                     .stroke(Stroke::new(1.0_f32, pal().line)),
             )
-            .show(ctx, |ui| {
+            .show(root, |ui| {
                 ui.horizontal(|ui| {
                     if let Some(logo) = &self.logo {
                         ui.image((logo.id(), egui::vec2(40.0, 40.0)));
@@ -114,7 +114,7 @@ impl App {
                     .fill(pal().base)
                     .inner_margin(egui::Margin::symmetric(32, 24)),
             )
-            .show(ctx, |ui| {
+            .show(root, |ui| {
                 if self.recent.is_empty() {
                     choice = self.welcome_empty(ui);
                 } else {
@@ -139,11 +139,12 @@ impl App {
         }
     }
 
-    pub(super) fn welcome_titlebar(ctx: &Context) {
-        egui::TopBottomPanel::top("welcome-title")
-            .exact_height(38.0)
+    pub(super) fn welcome_titlebar(root: &mut Ui) {
+        let ctx = &root.ctx().clone();
+        egui::Panel::top("welcome-title")
+            .exact_size(38.0)
             .frame(panel(pal().chrome))
-            .show(ctx, |ui| {
+            .show(root, |ui| {
                 ui.horizontal_centered(|ui| {
                     ui.add_space(6.0);
                     chrome::window_buttons(ui, ctx);
@@ -323,9 +324,13 @@ fn project_row(ui: &mut Ui, path: &Path, selected: bool) -> Option<Choice> {
     );
     let mut choice = None;
     if response.hovered() || ui.rect_contains_pointer(remove) {
-        let close = ui.interact(remove, ui.id().with(("forget", path)), egui::Sense::click());
+        let close = ui.interact(
+            remove,
+            ui.scope_id().with(("forget", path)),
+            egui::Sense::click(),
+        );
         close.widget_info(|| {
-            egui::WidgetInfo::labeled(egui::WidgetType::Button, true, t!("welcome.remove"))
+            egui::WidgetInfo::labeled(egui::Role::Button, true, t!("welcome.remove"))
         });
         let ink = if close.hovered() {
             ui.painter().rect_filled(remove, 6.0, pal().hover);
@@ -354,11 +359,11 @@ fn project_row(ui: &mut Ui, path: &Path, selected: bool) -> Option<Choice> {
     response.context_menu(|ui| {
         if ui.button(t!("common.open")).clicked() {
             choice = Some(Choice::Open(path.to_path_buf()));
-            ui.close_menu();
+            ui.close();
         }
         if ui.button(t!("welcome.remove")).clicked() {
             choice = Some(Choice::Remove(path.to_path_buf()));
-            ui.close_menu();
+            ui.close();
         }
     });
     choice
@@ -367,6 +372,7 @@ fn project_row(ui: &mut Ui, path: &Path, selected: bool) -> Option<Choice> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use egui::Context;
     use std::io;
 
     #[test]

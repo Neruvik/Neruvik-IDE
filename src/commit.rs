@@ -1,8 +1,8 @@
 use std::sync::Arc;
 
 use super::{
-    git, history, language, mpsc, pal, tools, App, Color32, Context, FontId, Frame, Path, Receiver,
-    RichText, Stroke, Ui,
+    App, Color32, Context, FontId, Frame, Path, Receiver, RichText, Stroke, Ui, git, history,
+    language, mpsc, pal, tools,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -292,11 +292,11 @@ impl App {
     }
 
     pub(super) fn commit_window(&mut self, ctx: &Context) {
-        if let Some(view) = &mut self.commit_view {
-            if let Some(result) = view.job.as_ref().and_then(|rx| rx.try_recv().ok()) {
-                view.job = None;
-                view.commit = Some(result);
-            }
+        if let Some(view) = &mut self.commit_view
+            && let Some(result) = view.job.as_ref().and_then(|rx| rx.try_recv().ok())
+        {
+            view.job = None;
+            view.commit = Some(result);
         }
         let Some(window) = self.tool_window(tools::Tool::Commit) else {
             return;
@@ -574,7 +574,7 @@ fn file_diff(ui: &mut Ui, file: &FileDiff, split: bool, clicks: &mut Vec<Click>)
         return;
     }
     let font = FontId::monospace(12.5);
-    let row = ui.fonts(|fonts| fonts.row_height(&font)) + 2.0 * PAD;
+    let row = ui.fonts_mut(|fonts| fonts.row_height(&font)) + 2.0 * PAD;
     Frame::new()
         .fill(pal().terminal)
         .corner_radius(8.0)

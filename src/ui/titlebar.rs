@@ -1,15 +1,16 @@
 use crate::chrome::paint_icon;
 use crate::{
-    caption, chrome, name, pal, panel, welcome, App, Context, FontId, RichText, Stroke, Ui,
-    Workspace,
+    App, Context, FontId, RichText, Stroke, Ui, Workspace, caption, chrome, name, pal, panel,
+    welcome,
 };
 
 impl App {
-    pub(crate) fn titlebar(&mut self, ctx: &Context) {
-        egui::TopBottomPanel::top("title")
-            .exact_height(53.0)
+    pub(crate) fn titlebar(&mut self, root: &mut Ui) {
+        let ctx = &root.ctx().clone();
+        egui::Panel::top("title")
+            .exact_size(53.0)
             .frame(panel(pal().chrome))
-            .show(ctx, |ui| {
+            .show(root, |ui| {
                 ui.horizontal_centered(|ui| {
                     ui.spacing_mut().item_spacing.x = 4.0;
                     ui.add_space(6.0);
@@ -21,7 +22,7 @@ impl App {
                     ui.label(RichText::new("IDE").size(11.0).color(pal().muted));
                     ui.separator();
                     self.project_menu(ui, ctx);
-                    let screen = ctx.screen_rect();
+                    let screen = ctx.content_rect();
                     let actions_width = if self.workspace.is_some() {
                         302.0
                     } else {
@@ -60,11 +61,11 @@ impl App {
         );
         ui.menu_button(title, |ui| {
             if ui.button(t!("titlebar.project.open_folder")).clicked() {
-                ui.close_menu();
+                ui.close();
                 self.pick_project(ctx);
             }
             if ui.button(t!("titlebar.project.close")).clicked() {
-                ui.close_menu();
+                ui.close();
                 self.close_project();
             }
             if !self.recent.is_empty() {
@@ -73,7 +74,7 @@ impl App {
             }
             for path in self.recent.clone() {
                 if ui.button(welcome::display_path(&path)).clicked() {
-                    ui.close_menu();
+                    ui.close();
                     self.open_project(&path, ctx);
                 }
             }
@@ -160,9 +161,8 @@ fn drag_area(ui: &mut Ui, ctx: &Context, width: f32) {
 /// The "search everywhere" field that opens the palette; true when clicked.
 fn search_box(ui: &mut Ui, atlas: Option<&egui::TextureHandle>, width: f32) -> bool {
     let (rect, response) = ui.allocate_exact_size(egui::vec2(width, 33.0), egui::Sense::click());
-    response.widget_info(|| {
-        egui::WidgetInfo::labeled(egui::WidgetType::Button, true, t!("titlebar.search"))
-    });
+    response
+        .widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, t!("titlebar.search")));
     let hovered = response.hovered();
     let border = if response.has_focus() {
         pal().accent
@@ -246,6 +246,7 @@ fn run_picker(ui: &mut Ui, workspace: &Workspace, task: usize) -> Option<TopActi
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::RunUiQuiet as _;
 
     #[test]
     fn run_picker_opens_without_an_environment_picker() -> std::io::Result<()> {
@@ -256,12 +257,12 @@ mod tests {
         app.open_project(project.path(), &ctx);
         app.environment = "Staging".into();
         let mut frame = |events| {
-            ctx.run(
+            ctx.run_ui_quiet(
                 egui::RawInput {
                     events,
                     ..Default::default()
                 },
-                |ctx| app.titlebar(ctx),
+                |ui| app.titlebar(ui),
             )
         };
         let idle = frame(Vec::new());
@@ -274,6 +275,10 @@ mod tests {
             })
         };
         assert!(label(&idle, "Staging").is_none());
+        assert!(
+            label(&idle, &t!("titlebar.run.edit")).is_none(),
+            "the picker starts closed"
+        );
         let pos = label(&idle, &t!("titlebar.run.none")).expect("run picker");
         for pressed in [true, false] {
             let _ = frame(vec![
@@ -288,6 +293,19 @@ mod tests {
         }
         let menu = frame(Vec::new());
         assert!(label(&menu, &t!("titlebar.run.edit")).is_some());
+        for pressed in [true, false] {
+            let _ = frame(vec![egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: egui::Modifiers::NONE,
+            }]);
+        }
+        let closed = frame(Vec::new());
+        assert!(
+            label(&closed, &t!("titlebar.run.edit")).is_none(),
+            "a second click closes it"
+        );
         Ok(())
     }
 }

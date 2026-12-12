@@ -1,5 +1,5 @@
 use super::{card, field, primary, section_title};
-use crate::{pal, MAX_FILE};
+use crate::{MAX_FILE, pal};
 use egui::{RichText, Ui};
 use std::collections::VecDeque;
 use std::fs;
@@ -234,10 +234,10 @@ impl Console {
                 })
                 .inner
         });
-        if let Some(query) = query {
-            if let Err(error) = self.set_query(&query) {
-                self.status = error;
-            }
+        if let Some(query) = query
+            && let Err(error) = self.set_query(&query)
+        {
+            self.status = error;
         }
     }
 

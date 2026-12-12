@@ -5,8 +5,8 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use egui::os::OperatingSystem;
 use egui::Event;
+use egui::os::OperatingSystem;
 use serde::Serialize;
 
 use super::probe::{self, State};
@@ -200,13 +200,13 @@ impl Runner {
         };
         let state = State::of(app);
         let mut problems = state.mismatches(expect, &self.root);
-        if let Some(clipboard) = &expect.clipboard {
-            if self.clipboard != *clipboard {
-                problems.push(format!(
-                    "clipboard is {:?}, expected {clipboard:?}",
-                    self.clipboard
-                ));
-            }
+        if let Some(clipboard) = &expect.clipboard
+            && self.clipboard != *clipboard
+        {
+            problems.push(format!(
+                "clipboard is {:?}, expected {clipboard:?}",
+                self.clipboard
+            ));
         }
         if let Some(label) = &expect.visible {
             match visible {

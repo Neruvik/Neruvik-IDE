@@ -16,7 +16,7 @@ impl LineRows {
             galley
                 .rows
                 .iter()
-                .map(|row| (row.rect.top(), row.rect.bottom(), row.ends_with_newline)),
+                .map(|row| (row.rect().top(), row.rect().bottom(), row.ends_with_newline)),
             row_height,
         )
     }

@@ -3,9 +3,8 @@
 //! Python (pytest) and Go (go test) are supported; other projects are told so.
 
 use crate::{
-    execution,
+    App, Context, Path, PathBuf, execution,
     workspace::{self, Job},
-    App, Context, Path, PathBuf,
 };
 use serde_json::Value;
 use std::process::Command;
@@ -48,11 +47,7 @@ impl Runner {
     }
 
     fn python() -> &'static str {
-        if cfg!(windows) {
-            "python"
-        } else {
-            "python3"
-        }
+        if cfg!(windows) { "python" } else { "python3" }
     }
 
     /// The command that lists the tests without running them.
@@ -535,10 +530,10 @@ impl App {
                     );
                 }
                 self.tests.cases = ids.into_iter().map(Case::new).collect();
-                if let Some(target) = target {
-                    if !self.run_discovered_test(&target, ctx) {
-                        self.status = t!("testing.unknown_test", name = target.name).into_owned();
-                    }
+                if let Some(target) = target
+                    && !self.run_discovered_test(&target, ctx)
+                {
+                    self.status = t!("testing.unknown_test", name = target.name).into_owned();
                 }
             }
             Work::Run(ids) => {

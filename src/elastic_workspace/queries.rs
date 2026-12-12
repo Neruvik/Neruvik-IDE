@@ -1,12 +1,12 @@
 use super::{
-    card, copyable_text, field, layout, rest, section_title, valid_search_target, App, Call, Page,
+    App, Call, Page, card, copyable_text, field, layout, rest, section_title, valid_search_target,
 };
 use crate::{
     elasticsearch, pal,
-    ui::editor::{syntax_for, Highlight, Source},
+    ui::editor::{Highlight, Source, syntax_for},
 };
 use egui::{Context, FontId, RichText, Ui};
-use serde_json::{json, Map, Value};
+use serde_json::{Map, Value, json};
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 
@@ -254,7 +254,7 @@ impl Workbench {
             ui.menu_button(t!("es_rest.library"), |ui| {
                 ui.set_width(218.0);
                 if self.library(ui, root) {
-                    ui.close_menu();
+                    ui.close();
                 }
             });
             self.editor(ui, root, indices, source)
@@ -297,7 +297,7 @@ impl Workbench {
                 .clicked();
             ui.menu_button(t!("common.save"), |ui| {
                 if self.save(ui, root) {
-                    ui.close_menu();
+                    ui.close();
                 }
             });
             if profile {
@@ -572,14 +572,14 @@ impl Editor {
                                 .selectable(false),
                             );
                             let highlight = &mut self.highlight;
-                            let mut layouter =
-                                |ui: &Ui, text: &str, _: f32| highlight.galley(ui, text, source);
+                            let mut layouter = |ui: &Ui, text: &dyn egui::TextBuffer, _: f32| {
+                                highlight.galley(ui, text.as_str(), source)
+                            };
                             ui.add(
                                 egui::TextEdit::multiline(&mut self.draft.body)
                                     .id_salt(self.id)
                                     .font(source.font.clone())
-                                    .frame(false)
-                                    .margin(0)
+                                    .frame(egui::Frame::NONE)
                                     .desired_rows(1)
                                     .desired_width((width - 37.0).max(0.0))
                                     .min_size(egui::vec2(0.0, height))
@@ -873,7 +873,7 @@ impl App {
             syntax_set: &self.syntax,
             theme: &self.themes.themes["base16-ocean.dark"],
             font: &font,
-            row_height: ui.fonts(|fonts| fonts.row_height(&font)),
+            row_height: ui.fonts_mut(|fonts| fonts.row_height(&font)),
             gaps: &[],
             wrap: f32::INFINITY,
         };

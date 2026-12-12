@@ -8,8 +8,8 @@ mod queries;
 mod rest;
 
 use super::{
-    chrome, json, mpsc, pal, tools, App, Color32, Context, Frame, Instant, Receiver, RichText,
-    Stroke, TryRecvError, Ui, Value, Workspace,
+    App, Color32, Context, Frame, Instant, Receiver, RichText, Stroke, TryRecvError, Ui, Value,
+    Workspace, chrome, json, mpsc, pal, tools,
 };
 use crate::elasticsearch::{self, Auth};
 
@@ -17,7 +17,7 @@ use std::borrow::Cow;
 
 type RequestResult = Result<(elasticsearch::HttpResponse, u128, indices::Supplement), String>;
 
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Default)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
 enum Page {
     #[default]
     Overview,
@@ -184,10 +184,10 @@ impl Panel {
                 } else {
                     SearchSource::Filtered
                 };
-                if self.columns.is_empty() {
-                    if let Some(fields) = value["hits"]["hits"][0]["_source"].as_object() {
-                        self.columns = fields.keys().take(4).cloned().collect();
-                    }
+                if self.columns.is_empty()
+                    && let Some(fields) = value["hits"]["hits"][0]["_source"].as_object()
+                {
+                    self.columns = fields.keys().take(4).cloned().collect();
                 }
                 self.data = value;
             }
@@ -494,15 +494,15 @@ impl App {
 
     fn start_elastic_dashboard(&mut self, ctx: &Context) {
         let panel = &mut self.elastic_workspace;
-        if let Some(workspace) = &self.workspace {
-            if let Some(config) = workspace.settings.elasticsearch.get(&panel.environment) {
-                panel.dashboard.start(
-                    ctx,
-                    config.clone(),
-                    workspace.root().to_path_buf(),
-                    panel.environment.clone(),
-                );
-            }
+        if let Some(workspace) = &self.workspace
+            && let Some(config) = workspace.settings.elasticsearch.get(&panel.environment)
+        {
+            panel.dashboard.start(
+                ctx,
+                config.clone(),
+                workspace.root().to_path_buf(),
+                panel.environment.clone(),
+            );
         }
     }
 
@@ -1280,10 +1280,10 @@ impl Panel {
             }
             self.column_picker(ui, hits);
             ui.horizontal(|ui| {
-                if ui.button(t!("es.search.copy_json")).clicked() {
-                    if let Ok(json) = serde_json::to_string_pretty(hits) {
-                        ui.ctx().copy_text(json);
-                    }
+                if ui.button(t!("es.search.copy_json")).clicked()
+                    && let Ok(json) = serde_json::to_string_pretty(hits)
+                {
+                    ui.ctx().copy_text(json);
                 }
             });
             self.hit_list(ui, hits);
@@ -1565,6 +1565,7 @@ impl Panel {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::RunUiQuiet as _;
     use std::{fs, io, path::Path};
 
     #[test]
@@ -1583,7 +1584,7 @@ mod tests {
         app.open_elastic_workspace(&ctx);
         assert_eq!(app.tools, [tools::Tool::Elasticsearch]);
         assert_eq!(app.tool, Some(tools::Tool::Elasticsearch));
-        let output = ctx.run(egui::RawInput::default(), |ctx| app.workbench(ctx));
+        let output = ctx.run_ui_quiet(egui::RawInput::default(), |ui| app.workbench(ui));
         assert_eq!(output.viewport_output.len(), 1);
         assert_eq!(app.active, active_file);
 
@@ -1604,8 +1605,8 @@ mod tests {
             {"index": "orders", "state": "UNASSIGNED", "prirep": "r", "unassigned.reason": "NODE_LEFT"},
             {"index": "archive", "state": "UNKNOWN"},
         ]);
-        let output = ctx.run(egui::RawInput::default(), |ctx| {
-            egui::CentralPanel::default().show(ctx, |ui| {
+        let output = ctx.run_ui_quiet(egui::RawInput::default(), |ui| {
+            egui::CentralPanel::default().show(ui, |ui| {
                 shards_view(ui, &data, &mut "orders".into());
             });
         });
@@ -1736,8 +1737,9 @@ mod tests {
                 events,
                 ..egui::RawInput::default()
             };
-            ctx.run(input, |ctx| {
-                egui::CentralPanel::default().show(ctx, |ui| app.elastic_documents_ui(ui, ctx));
+            ctx.run_ui_quiet(input, |ui| {
+                let ctx = &ui.ctx().clone();
+                egui::CentralPanel::default().show(ui, |ui| app.elastic_documents_ui(ui, ctx));
             })
         };
         let output = frame(Vec::new());
@@ -1771,10 +1773,12 @@ mod tests {
             vec![egui::Event::PointerMoved(pos), button(true), button(false)]
         };
         let copied = frame(click(&t!("es.preview.copy_json")));
-        assert!(copied
-            .platform_output
-            .commands
-            .contains(&egui::OutputCommand::CopyText(source.into())));
+        assert!(
+            copied
+                .platform_output
+                .commands
+                .contains(&egui::OutputCommand::CopyText(source.into()))
+        );
         frame(click(&t!("es.preview.back")));
         assert!(app.elastic_workspace.document_preview.is_none());
         assert_eq!(app.elastic_workspace.search_page, 2);

@@ -1,9 +1,9 @@
 mod vsix;
 
-use crate::{diagnostics::Diagnostic, language, workspace, App, Document};
+use crate::{App, Document, diagnostics::Diagnostic, language, workspace};
 use egui::{Context, Ui};
 use serde::Deserialize;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::{
     collections::{BTreeMap, HashMap, VecDeque},
     io,
@@ -370,10 +370,10 @@ impl Extensions {
     }
 
     pub fn close(&mut self, path: &Path) {
-        if let Some(host) = &mut self.host {
-            if let Some(document) = host.documents.remove(path) {
-                host.closed.push_back(document.id);
-            }
+        if let Some(host) = &mut self.host
+            && let Some(document) = host.documents.remove(path)
+        {
+            host.closed.push_back(document.id);
         }
     }
 
@@ -428,19 +428,18 @@ impl App {
         if let Some(message) = self.extensions.poll_installation() {
             self.status = message;
         }
-        if let Some(host) = &mut self.extensions.host {
-            if let Err(error) =
+        if let Some(host) = &mut self.extensions.host
+            && let Err(error) =
                 host.poll(project, &self.tabs, &mut self.extensions.next_document, ctx)
-            {
-                self.status = t!(
-                    "extension.error.host",
-                    name = host.extension_id,
-                    error = error,
-                    log = host.log.display()
-                )
-                .into_owned();
-                self.extensions.stop();
-            }
+        {
+            self.status = t!(
+                "extension.error.host",
+                name = host.extension_id,
+                error = error,
+                log = host.log.display()
+            )
+            .into_owned();
+            self.extensions.stop();
         }
     }
 
@@ -628,9 +627,10 @@ exports.activate = ({subscriptions}) => {
         );
         wait_for(&mut app, &ctx, |app| app.diagnostic_entries().count() == 3);
         assert_eq!(app.problem_counts(), (2, 1));
-        assert!(app
-            .diagnostic_entries()
-            .all(|(document_uri, _)| *document_uri == uri));
+        assert!(
+            app.diagnostic_entries()
+                .all(|(document_uri, _)| *document_uri == uri)
+        );
         let labels: Vec<_> = app
             .diagnostic_entries()
             .map(|(_, item)| item.label())

@@ -2,8 +2,9 @@
 //! program's output.
 
 use crate::{
+    App, Context, RichText, Ui,
     debugger::{Session, StackFrame, State, Variable},
-    name, pal, App, Context, RichText, Ui,
+    name, pal,
 };
 
 enum Click {

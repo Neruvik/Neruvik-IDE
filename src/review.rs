@@ -1,6 +1,6 @@
 use super::{
-    agent, gitlab, language, mpsc, pal, tools, workspace, App, Color32, Context, Frame, HashMap,
-    Operation, Path, PathBuf, Receiver, RichText, TryRecvError, Ui, Value,
+    App, Color32, Context, Frame, HashMap, Operation, Path, PathBuf, Receiver, RichText,
+    TryRecvError, Ui, Value, agent, gitlab, language, mpsc, pal, tools, workspace,
 };
 use serde::Deserialize;
 use std::borrow::Cow;
@@ -533,13 +533,12 @@ impl App {
                 Kind::Details(number) => {
                     if let (Ok(text), Some(review)) =
                         (result, review.filter(|r| r.pull.number == number))
+                        && let Ok(value) = serde_json::from_str::<Value>(&text)
                     {
-                        if let Ok(value) = serde_json::from_str::<Value>(&text) {
-                            let detail = gitlab::merge_request(&value, None);
-                            review.pull.diff_refs = detail.diff_refs;
-                            if !detail.status_check_rollup.is_empty() {
-                                review.pull.status_check_rollup = detail.status_check_rollup;
-                            }
+                        let detail = gitlab::merge_request(&value, None);
+                        review.pull.diff_refs = detail.diff_refs;
+                        if !detail.status_check_rollup.is_empty() {
+                            review.pull.status_check_rollup = detail.status_check_rollup;
                         }
                     }
                 }
@@ -1241,15 +1240,15 @@ fn changes_page(ui: &mut Ui, review: &mut Review, height: f32) -> Option<LineAct
                             response.context_menu(|ui| {
                                 if ui.button(t!("review.diff.menu.comment")).clicked() {
                                     target = Some(here.clone());
-                                    ui.close_menu();
+                                    ui.close();
                                 }
                                 if ui.button(t!("review.diff.menu.open")).clicked() {
                                     action = Some(LineAction::Open(path.clone(), new));
-                                    ui.close_menu();
+                                    ui.close();
                                 }
                                 if ui.button(t!("review.diff.menu.trace")).clicked() {
                                     action = Some(LineAction::Trace(path.clone(), new));
-                                    ui.close_menu();
+                                    ui.close();
                                 }
                                 if ui.button(t!("review.diff.menu.propose")).clicked() {
                                     action = Some(LineAction::Propose {
@@ -1257,7 +1256,7 @@ fn changes_page(ui: &mut Ui, review: &mut Review, height: f32) -> Option<LineAct
                                         line: new,
                                         notes: Vec::new(),
                                     });
-                                    ui.close_menu();
+                                    ui.close();
                                 }
                             });
                         }

@@ -6,11 +6,12 @@ use crate::folding::{Block, Kind, Projection};
 use crate::foldview::{Command as FoldCommand, FoldView, Settled};
 use crate::undo::Snapshot;
 use crate::{
+    App, CCursor, CCursorRange, Color32, Context, Document, Duration, FontId, Frame, Instant, Key,
+    Operation, Path, RichText, Stroke, SyntaxSet, Ui, Workspace,
     carets::{Caret, Carets},
-    chrome, file_badge, language, name, pal, preferences, search, tools, App, CCursor,
-    CCursorRange, Color32, Context, Document, Duration, FontId, Frame, Instant, Key, Operation,
-    Path, RichText, Stroke, SyntaxSet, Ui, Workspace,
+    chrome, file_badge, language, name, pal, preferences, search, tools,
 };
+use egui::text::CharIndex;
 use std::sync::Arc;
 
 impl App {
@@ -22,10 +23,11 @@ impl App {
         (a != b).then(|| tab.text.chars().skip(a).take(b - a).collect())
     }
 
-    pub(crate) fn workbench(&mut self, ctx: &Context) {
+    pub(crate) fn workbench(&mut self, root: &mut Ui) {
+        let ctx = &root.ctx().clone();
         egui::CentralPanel::default()
             .frame(Frame::new().fill(pal().base))
-            .show(ctx, |ui| {
+            .show(root, |ui| {
                 ui.spacing_mut().item_spacing.y = 0.0;
                 if self.dock.is_some() {
                     let maximized = self.dock_max;
@@ -807,7 +809,7 @@ impl App {
         Frame::new().inner_margin(8.0).show(ui, |ui| {
             ui.horizontal(|ui| {
                 let input = ui.add(
-                    crate::theme::input(&mut self.find.text).id(egui::Id::new("neruvik-find")),
+                    crate::theme::input(&mut self.find.text).id(egui::Id::unique("neruvik-find")),
                 );
                 if ui.button(t!("editor.find.next")).clicked()
                     || (input.lost_focus()
@@ -833,7 +835,7 @@ impl App {
             let mut visible = true;
             egui::Window::new(t!("editor.docs.title"))
                 .open(&mut visible)
-                .id(egui::Id::new("language-popup"))
+                .id(egui::Id::unique("language-popup"))
                 .fixed_pos(caret + egui::vec2(0.0, 4.0))
                 .constrain(true)
                 .collapsible(false)
@@ -856,7 +858,7 @@ impl App {
         let mut choose = None;
         let scroll_to_selection = std::mem::take(&mut self.completion.scroll_to_selection);
         egui::Window::new(t!("editor.completion.title"))
-            .id(egui::Id::new("completion-popup"))
+            .id(egui::Id::unique("completion-popup"))
             .fixed_pos(caret + egui::vec2(0.0, 4.0))
             .constrain(true)
             .title_bar(false)
@@ -876,7 +878,7 @@ impl App {
                     }),
             )
             .show(ctx, |ui| {
-                ui.set_width(380.0_f32.min((ctx.screen_rect().width() - 24.0).max(100.0)));
+                ui.set_width(380.0_f32.min((ctx.content_rect().width() - 24.0).max(100.0)));
                 ui.spacing_mut().item_spacing.y = 2.0;
                 egui::ScrollArea::vertical()
                     .id_salt("completion-list")
@@ -937,7 +939,7 @@ impl App {
 }
 
 pub(crate) fn editor_id(root: Option<&Path>, path: &Path) -> egui::Id {
-    egui::Id::new(("document", root, path))
+    egui::Id::unique(("document", root, path))
 }
 
 fn completion_row(
@@ -957,9 +959,7 @@ fn completion_row(
     };
     let (rect, response) =
         ui.allocate_exact_size(egui::vec2(ui.available_width(), 42.0), egui::Sense::click());
-    response.widget_info(|| {
-        egui::WidgetInfo::selected(egui::WidgetType::SelectableLabel, true, selected, label)
-    });
+    response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, selected, label));
     let painter = ui.painter();
     if selected || response.hovered() {
         painter.rect_filled(rect, 6.0, if selected { pal().active } else { pal().hover });
@@ -1018,7 +1018,7 @@ fn minimap_view(
     active: usize,
 ) -> Option<usize> {
     let painter = ui.painter().with_clip_rect(rect);
-    let response = ui.interact(rect, ui.id().with("minimap"), egui::Sense::click());
+    let response = ui.interact(rect, ui.scope_id().with("minimap"), egui::Sense::click());
     painter.rect_filled(rect, 0.0, pal().base);
     painter.vline(
         rect.left(),
@@ -1438,7 +1438,7 @@ impl CodeView<'_> {
         for badge in projection.badges() {
             let caret = output
                 .galley
-                .pos_from_ccursor(CCursor::new(badge.at))
+                .pos_from_cursor(CCursor::new(badge.at))
                 .translate(output.galley_pos.to_vec2());
             let label = self.badge_galley(ui, badge.hidden);
             let left = match badge.kind {
@@ -1455,7 +1455,7 @@ impl CodeView<'_> {
             );
             let response = ui.interact(
                 rect,
-                egui::Id::new((self.id, "fold-badge", badge.fold)),
+                egui::Id::unique((self.id, "fold-badge", badge.fold)),
                 egui::Sense::click(),
             );
             let fill = if response.hovered() {
@@ -1533,7 +1533,7 @@ impl CodeView<'_> {
         state.store(ui.ctx(), self.id);
         let caret = output
             .galley
-            .pos_from_ccursor(CCursor::new(target))
+            .pos_from_cursor(CCursor::new(target))
             .translate(output.galley_pos.to_vec2());
         ui.scroll_to_rect(caret.expand2(egui::vec2(0.0, self.row_height)), None);
         ui.ctx().request_repaint();
@@ -1546,29 +1546,25 @@ impl CodeView<'_> {
         highlight: Option<&mut Highlight>,
     ) -> Option<crate::brackets::Pair> {
         let cursor = output.cursor_range.filter(|cursor| {
-            output.response.has_focus()
-                && cursor.primary.ccursor.index == cursor.secondary.ccursor.index
+            output.response.has_focus() && cursor.primary.index == cursor.secondary.index
         })?;
-        let pair = highlight?.bracket_pair(cursor.primary.ccursor.index)?;
+        let pair = highlight?.bracket_pair(cursor.primary.index.0)?;
         for offset in [pair.at, pair.mate] {
-            let at = output
-                .galley
-                .from_ccursor(CCursor {
-                    index: offset,
-                    prefer_next_row: true,
-                })
-                .rcursor;
+            let at = output.galley.layout_from_cursor(CCursor {
+                index: CharIndex(offset),
+                prefer_next_row: true,
+            });
             let Some(row) = output.galley.rows.get(at.row) else {
                 continue;
             };
             let area = egui::Rect::from_min_max(
                 egui::pos2(
                     output.galley_pos.x + row.x_offset(at.column),
-                    output.galley_pos.y + row.rect.top(),
+                    output.galley_pos.y + row.rect().top(),
                 ),
                 egui::pos2(
-                    output.galley_pos.x + row.x_offset(at.column + 1),
-                    output.galley_pos.y + row.rect.bottom(),
+                    output.galley_pos.x + row.x_offset(at.column.saturating_add(1)),
+                    output.galley_pos.y + row.rect().bottom(),
                 ),
             );
             if ui.clip_rect().intersects(area) {
@@ -1586,7 +1582,7 @@ impl CodeView<'_> {
     }
 
     fn badge_galley(&self, ui: &Ui, hidden: usize) -> Arc<egui::Galley> {
-        ui.fonts(|fonts| {
+        ui.fonts_mut(|fonts| {
             fonts.layout_no_wrap(
                 lines_label(hidden),
                 FontId::proportional(self.font.size * 0.8),
@@ -1637,21 +1633,21 @@ impl CodeView<'_> {
             wrap: f32::INFINITY,
         };
         let wrap = self.wrap;
-        let mut layout = |ui: &Ui, text: &str, wrap_width: f32| {
+        let mut layout = |ui: &Ui, text: &dyn egui::TextBuffer, wrap_width: f32| {
             let source = Source {
                 wrap: if wrap { wrap_width } else { f32::INFINITY },
                 ..source
             };
             highlight
                 .get_or_insert_with(Highlight::default)
-                .galley(ui, text, &source)
+                .galley(ui, text.as_str(), &source)
         };
         let mut pointer = crate::carets::Pointer {
             fold: fold.map(|fold| (fold.projection, fold.real)),
             carets: &mut *carets,
             mac: ui.ctx().os() == egui::os::OperatingSystem::Mac,
             row_height,
-            char_width: ui.fonts(|fonts| fonts.glyph_width(&self.font, ' ')),
+            char_width: ui.fonts_mut(|fonts| fonts.glyph_width(&self.font, ' ')),
         };
         let selection = widget_selection(ui.ctx(), self.id);
         let mut recorder = crate::foldview::Recorder::new(&mut tab.text, selection);
@@ -1661,7 +1657,7 @@ impl CodeView<'_> {
             .desired_rows(1)
             .desired_width((width - self.gutter_width() - 3.0).max(100.0))
             .font(self.font.clone())
-            .frame(false)
+            .frame(egui::Frame::NONE.inner_margin(egui::Margin::symmetric(4, 2)))
             .layouter(&mut layout)
             .extension(&mut pointer)
             .show(ui);
@@ -1698,11 +1694,11 @@ impl CodeView<'_> {
             ..Edit::default()
         };
         if let Some(cursor) = output.cursor_range {
-            tab.cursor = cursor.primary.ccursor.index;
-            edit.selection = Some((cursor.secondary.ccursor.index, tab.cursor));
+            tab.cursor = cursor.primary.index.0;
+            edit.selection = Some((cursor.secondary.index.0, tab.cursor));
             let scene = output
                 .galley
-                .pos_from_cursor(&cursor.primary)
+                .pos_from_cursor(cursor.primary)
                 .translate(output.galley_pos.to_vec2());
             if ui.clip_rect().intersects(scene.expand(1.0)) {
                 edit.caret = Some(scene.left_bottom());
@@ -1825,20 +1821,14 @@ fn paint_diagnostics(
         if start == end && !diagnostic.range.is_empty() {
             continue;
         }
-        let first = output
-            .galley
-            .from_ccursor(CCursor {
-                index: start,
-                prefer_next_row: true,
-            })
-            .rcursor;
-        let last = output
-            .galley
-            .from_ccursor(CCursor {
-                index: end,
-                prefer_next_row: start == end,
-            })
-            .rcursor;
+        let first = output.galley.layout_from_cursor(CCursor {
+            index: CharIndex(start),
+            prefer_next_row: true,
+        });
+        let last = output.galley.layout_from_cursor(CCursor {
+            index: CharIndex(end),
+            prefer_next_row: start == end,
+        });
         if first.row > last.row {
             continue;
         }
@@ -1848,12 +1838,12 @@ fn paint_diagnostics(
             let left_column = if row_index == first.row {
                 first.column
             } else {
-                0
+                CharIndex::ZERO
             };
             let right_column = if row_index == last.row {
                 last.column
             } else {
-                row.glyphs.len()
+                CharIndex(row.glyphs.len())
             };
             // A range ending at the start of the next row does not cover that row.
             if left_column == right_column && first.row != last.row {
@@ -1862,8 +1852,8 @@ fn paint_diagnostics(
             let left = output.galley_pos.x + row.x_offset(left_column);
             let right = (output.galley_pos.x + row.x_offset(right_column)).max(left + 3.0);
             let area = egui::Rect::from_min_max(
-                egui::pos2(left, output.galley_pos.y + row.rect.top()),
-                egui::pos2(right, output.galley_pos.y + row.rect.bottom()),
+                egui::pos2(left, output.galley_pos.y + row.rect().top()),
+                egui::pos2(right, output.galley_pos.y + row.rect().bottom()),
             );
             if ui.clip_rect().intersects(area) {
                 let y = area.bottom() - 1.0;
@@ -1877,7 +1867,11 @@ fn paint_diagnostics(
         }
     }
     if !hovered.is_empty() {
-        output.response.clone().on_hover_text(hovered.join("\n"));
+        output
+            .response
+            .response
+            .clone()
+            .on_hover_text(hovered.join("\n"));
     }
 }
 
@@ -1895,7 +1889,7 @@ fn editor_menu(ui: &mut Ui, edit: &mut Edit) {
     ] {
         if ui.button(title).clicked() {
             edit.request = Some(operation);
-            ui.close_menu();
+            ui.close();
         }
     }
     ui.separator();
@@ -1907,7 +1901,7 @@ fn editor_menu(ui: &mut Ui, edit: &mut Edit) {
     ] {
         if ui.button(t!(title)).clicked() {
             edit.fold_command = Some(command);
-            ui.close_menu();
+            ui.close();
         }
     }
     ui.separator();
@@ -1921,7 +1915,7 @@ fn editor_menu(ui: &mut Ui, edit: &mut Edit) {
     ] {
         if ui.button(title).clicked() {
             edit.menu_action = Some(action);
-            ui.close_menu();
+            ui.close();
         }
     }
 }
@@ -1936,7 +1930,7 @@ fn follow_carets(
     reveal: Option<f32>,
 ) {
     if let Some(range) = output.cursor_range {
-        let (anchor, head) = (range.secondary.ccursor.index, range.primary.ccursor.index);
+        let (anchor, head) = (range.secondary.index.0, range.primary.index.0);
         let (anchor, head) = fold.map_or((anchor, head), |projection| {
             projection.selection_to_real(anchor, head)
         });
@@ -1959,7 +1953,7 @@ fn follow_carets(
     if let (Some(primary), Some(row_height)) = (carets.primary(), reveal) {
         let place = output
             .galley
-            .pos_from_ccursor(CCursor::new(fold.map_or(primary.head, |projection| {
+            .pos_from_cursor(CCursor::new(fold.map_or(primary.head, |projection| {
                 projection.to_display(primary.head)
             })))
             .translate(output.galley_pos.to_vec2());
@@ -2034,8 +2028,8 @@ fn widget_selection(ctx: &Context, id: egui::Id) -> Option<std::ops::Range<usize
     let range = crate::text_edit::TextEditState::load(ctx, id)?
         .cursor
         .char_range()?;
-    let [start, end] = range.sorted();
-    Some(start.index..end.index)
+    let [start, end] = range.sorted_cursors();
+    Some(start.index.0..end.index.0)
 }
 
 /// The selection of the editor with this id as `(anchor, head)` in characters of the real
@@ -2048,7 +2042,7 @@ pub(crate) fn editor_selection(
     let range = crate::text_edit::TextEditState::load(ctx, id)?
         .cursor
         .char_range()?;
-    Some(view.selection_to_real(range.secondary.index, range.primary.index))
+    Some(view.selection_to_real(range.secondary.index.0, range.primary.index.0))
 }
 
 /// Select characters of the real text from `anchor` to `head` in the editor with this id.
@@ -2083,7 +2077,7 @@ fn carry_selection(ctx: &Context, id: egui::Id, tab: &Document, shift: &crate::f
     if let Some(range) = state.cursor.char_range() {
         let (anchor, head) =
             tab.view
-                .shifted_selection(shift, range.secondary.index, range.primary.index);
+                .shifted_selection(shift, range.secondary.index.0, range.primary.index.0);
         state.cursor.set_char_range(Some(CCursorRange::two(
             CCursor::new(anchor),
             CCursor::new(head),
@@ -2179,25 +2173,23 @@ fn file_tab(
     let open = ui
         .interact(
             open_rect,
-            ui.id().with(("select", index)),
+            ui.scope_id().with(("select", index)),
             egui::Sense::click(),
         )
         .on_hover_text(tab.relative.display().to_string());
     let dismiss = ui
         .interact(
             close_rect,
-            ui.id().with(("close", index)),
+            ui.scope_id().with(("close", index)),
             egui::Sense::click(),
         )
         .on_hover_text(t!("editor.tab.close"));
     if active || open.hovered() || dismiss.hovered() {
         ui.painter().rect_filled(rect, 0.0, pal().card);
     }
-    open.widget_info(|| {
-        egui::WidgetInfo::selected(egui::WidgetType::SelectableLabel, true, active, &label)
-    });
+    open.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, active, &label));
     dismiss.widget_info(|| {
-        egui::WidgetInfo::labeled(egui::WidgetType::Button, true, t!("editor.tab.close"))
+        egui::WidgetInfo::labeled(egui::Role::Button, true, t!("editor.tab.close"))
     });
     if dismiss.hovered() {
         ui.painter().rect_filled(close_rect, 5.0, pal().hover);
@@ -2223,11 +2215,11 @@ fn file_tab(
     open.context_menu(|ui| {
         if ui.button(t!("editor.tab.close")).clicked() {
             action = Some(TabClick::Close);
-            ui.close_menu();
+            ui.close();
         }
         if ui.button(t!("editor.tab.close_all")).clicked() {
             action = Some(TabClick::CloseAll);
-            ui.close_menu();
+            ui.close();
         }
     });
     if dismiss.clicked() || open.middle_clicked() {
@@ -2305,6 +2297,7 @@ fn toolbar_buttons(
 #[cfg(test)]
 mod completion_tests {
     use super::*;
+    use crate::RunUiQuiet as _;
     use serde_json::json;
     use std::{fs, io};
 
@@ -2381,7 +2374,8 @@ mod completion_tests {
                 }],
                 ..Default::default()
             };
-            let _ = ctx.run(input, |ctx| {
+            let _ = ctx.run_ui_quiet(input, |ui| {
+                let ctx = &ui.ctx().clone();
                 ctx.memory_mut(|memory| memory.request_focus(editor));
                 app.shortcuts(ctx);
                 app.language_popup(ctx, egui::pos2(200.0, 200.0));
@@ -2445,6 +2439,7 @@ mod completion_tests {
 #[cfg(test)]
 mod caret_tests {
     use super::*;
+    use crate::RunUiQuiet as _;
     use egui::{Event, Modifiers, PointerButton, Pos2};
     use std::{fs, io};
 
@@ -2533,17 +2528,19 @@ mod caret_tests {
                     egui::vec2(1200.0, 800.0),
                 )),
                 time: Some(self.time),
-                modifiers,
-                events,
+                events: std::iter::once(egui::Event::ModifiersChanged(modifiers))
+                    .chain(events)
+                    .collect(),
                 ..Default::default()
             };
             let (app, editor) = (&mut self.app, self.editor);
-            let output = self.ctx.run(input, |ctx| {
+            let output = self.ctx.run_ui_quiet(input, |ui| {
+                let ctx = &ui.ctx().clone();
                 if focus && !ctx.memory(|memory| memory.has_focus(editor)) {
                     ctx.memory_mut(|memory| memory.request_focus(editor));
                 }
                 app.shortcuts(ctx);
-                app.workbench(ctx);
+                app.workbench(ui);
                 app.editing_dialogs(ctx);
             });
             for command in output.platform_output.commands {
@@ -2570,7 +2567,7 @@ mod caret_tests {
 
         fn char_width(&self) -> f32 {
             let font = FontId::monospace(self.app.preferences.font_size);
-            self.ctx.fonts(|fonts| fonts.glyph_width(&font, ' '))
+            self.ctx.fonts_mut(|fonts| fonts.glyph_width(&font, ' '))
         }
 
         fn click(&mut self, at: Pos2, modifiers: Modifiers) {
@@ -2785,8 +2782,8 @@ mod caret_tests {
     #[test]
     fn file_toolbar_keeps_breadcrumbs_without_code_or_usages() {
         let ctx = Context::default();
-        let output = ctx.run(egui::RawInput::default(), |ctx| {
-            egui::CentralPanel::default().show(ctx, |ui| {
+        let output = ctx.run_ui_quiet(egui::RawInput::default(), |ui| {
+            egui::CentralPanel::default().show(ui, |ui| {
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     let _ = toolbar_buttons(ui, None, false, "example.rs");
                 });
@@ -3719,7 +3716,7 @@ mod caret_tests {
         let width = super::gutter_width(false, harness.app.preferences.font_size);
         // The origin is 4 points into the text, which starts 2 points and the item
         // spacing right of the gutter; the dot is `BREAKPOINT_X` into the gutter.
-        let spacing = harness.ctx.style().spacing.item_spacing.x;
+        let spacing = harness.ctx.global_style().spacing.item_spacing.x;
         let dot = origin + egui::vec2(-4.0 - 2.0 - spacing - width + super::BREAKPOINT_X, 0.0);
         harness.click(dot, Modifiers::NONE);
         harness.frame(vec![], Modifiers::NONE);
@@ -3770,7 +3767,7 @@ mod caret_tests {
         harness.step = 0.05;
         let (origin, row) = harness.origin();
         let width = super::gutter_width(true, harness.app.preferences.font_size);
-        let spacing = harness.ctx.style().spacing.item_spacing.x;
+        let spacing = harness.ctx.global_style().spacing.item_spacing.x;
         // The second line starts after the long line's wrapped rows.
         let rows = (editor_height(&harness) / row).round() - 2.0;
         assert!(rows >= 2.0, "the long line wrapped");
@@ -3829,14 +3826,14 @@ mod caret_tests {
                 egui::vec2(1200.0, 800.0),
             )),
             time: Some(harness.time + 1.0),
-            modifiers: chord,
-            events: vec![key(Key::M, chord)],
+            events: vec![egui::Event::ModifiersChanged(chord), key(Key::M, chord)],
             ..Default::default()
         };
         let (app, editor) = (&mut harness.app, harness.editor);
-        let _output = harness.ctx.run(input, |ctx| {
+        let _output = harness.ctx.run_ui_quiet(input, |ui| {
+            let ctx = &ui.ctx().clone();
             ctx.memory_mut(|memory| memory.request_focus(editor));
-            app.workbench(ctx);
+            app.workbench(ui);
             seen = ctx.input(|input| input.key_pressed(Key::M));
         });
         assert!(seen, "the key is still there for anything else");
@@ -4128,8 +4125,8 @@ mod caret_tests {
     /// bracket, while Delete at the collapse point and typing in one frame leave the typed
     /// text on the header.
     #[test]
-    fn a_paste_replaces_a_selected_bracket_and_typing_after_delete_stays_on_the_header(
-    ) -> io::Result<()> {
+    fn a_paste_replaces_a_selected_bracket_and_typing_after_delete_stays_on_the_header()
+    -> io::Result<()> {
         let close = offset_of(BRACES, "}\nfn b");
         let mut harness = folded(BRACES)?;
         jump(&mut harness, close, close + 1);
@@ -4379,9 +4376,12 @@ mod caret_tests {
     /// would hide the delay asked for here.
     fn folding_wake(app: &mut App) -> Duration {
         let quiet = Context::default();
-        // A context's first pass always asks for the next one at once.
-        let _ = quiet.run(egui::RawInput::default(), |_| {});
-        let output = quiet.run(egui::RawInput::default(), |ctx| {
+        // A context's first passes ask for the next one at once; egui 0.36 needs three.
+        for _ in 0..3 {
+            let _ = quiet.run_ui_quiet(egui::RawInput::default(), |_| {});
+        }
+        let output = quiet.run_ui_quiet(egui::RawInput::default(), |ui| {
+            let ctx = &ui.ctx().clone();
             app.ask_for_folding(ctx, 0);
         });
         output.viewport_output[&egui::ViewportId::ROOT].repaint_delay

@@ -1,5 +1,5 @@
 use crate::{
-    preferences::AutoSave, ui::editor::editor_id, App, Closing, Context, Duration, Instant,
+    App, Closing, Context, Duration, Instant, preferences::AutoSave, ui::editor::editor_id,
 };
 
 const DELAY: Duration = Duration::from_secs(1);
@@ -85,7 +85,8 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::{AutoSave, Context, Instant, State};
-    use crate::{preferences::Preferences, ui::editor::editor_id, App};
+    use crate::RunUiQuiet as _;
+    use crate::{App, preferences::Preferences, ui::editor::editor_id};
     use std::{fs, io, path::Path};
 
     #[test]
@@ -143,7 +144,8 @@ mod tests {
             .collect(),
             ..Default::default()
         };
-        let _ = ctx.run(input, |ctx| {
+        let _ = ctx.run_ui_quiet(input, |ui| {
+            let ctx = &ui.ctx().clone();
             let editor = editor_id(Some(&root), Path::new("a.txt"));
             ctx.memory_mut(|memory| memory.request_focus(editor));
             app.shortcuts(ctx);

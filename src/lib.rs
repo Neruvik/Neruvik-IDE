@@ -41,7 +41,7 @@ impl Project {
                 Ok(_) => {
                     return Err(io::Error::other(
                         "Neruvik requires a real configuration directory",
-                    ))
+                    ));
                 }
                 Err(error) if error.kind() == io::ErrorKind::NotFound => {
                     match fs::create_dir(&directory) {

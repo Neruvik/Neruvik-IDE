@@ -1,6 +1,6 @@
 use super::{
-    dataflow, git, json, language, pal, read_text, tools, App, Context, Frame, HashMap, Location,
-    Path, PathBuf, RichText, Ui, Value,
+    App, Context, Frame, HashMap, Location, Path, PathBuf, RichText, Ui, Value, dataflow, git,
+    json, language, pal, read_text, tools,
 };
 
 const MAX_DEPTH: usize = 16;
@@ -637,10 +637,9 @@ impl App {
                     .link(RichText::new(&node.name).monospace().color(pal().ink))
                     .on_hover_text(t!("trace.node.definition.tooltip"))
                     .clicked()
+                    && let Some(location) = &node.location
                 {
-                    if let Some(location) = &node.location {
-                        clicks.push(Click::Open(location.clone()));
-                    }
+                    clicks.push(Click::Open(location.clone()));
                 }
                 if let Some(location) = &node.location {
                     let path = location.uri.to_file_path().ok();
@@ -667,14 +666,13 @@ impl App {
                             .color(pal().accent),
                     );
                 }
-                if let Some(call) = node.calls.first() {
-                    if ui
+                if let Some(call) = node.calls.first()
+                    && ui
                         .add(crate::theme::compact(t!("trace.node.call_site")))
                         .on_hover_text(t!("trace.node.call_site.tooltip"))
                         .clicked()
-                    {
-                        clicks.push(Click::Open(call.clone()));
-                    }
+                {
+                    clicks.push(Click::Open(call.clone()));
                 }
             })
             .body(|ui| match &node.children {
@@ -763,14 +761,16 @@ mod tests {
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path();
         let git = |args: &[&str]| {
-            assert!(std::process::Command::new("git")
-                .args(["-c", "user.name=K", "-c", "user.email=k@example.invalid"])
-                .args(args)
-                .current_dir(root)
-                .output()
-                .unwrap()
-                .status
-                .success());
+            assert!(
+                std::process::Command::new("git")
+                    .args(["-c", "user.name=K", "-c", "user.email=k@example.invalid"])
+                    .args(args)
+                    .current_dir(root)
+                    .output()
+                    .unwrap()
+                    .status
+                    .success()
+            );
         };
         git(&["init", "-q"]);
         fs::write(

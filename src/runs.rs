@@ -1,5 +1,5 @@
 use super::{
-    caption, pal, tools, workspace, App, BTreeMap, Context, Job, Path, PathBuf, RichText, Ui,
+    App, BTreeMap, Context, Job, Path, PathBuf, RichText, Ui, caption, pal, tools, workspace,
 };
 use workspace::RunConfig;
 
@@ -373,7 +373,7 @@ impl Editor {
                     if ui
                         .add_sized(
                             [ui.available_width(), 24.0],
-                            egui::SelectableLabel::new(self.selected == index, label),
+                            egui::Button::selectable(self.selected == index, label),
                         )
                         .clicked()
                     {
@@ -399,7 +399,7 @@ impl Editor {
                         };
                         self.drafts.push(config);
                         self.selected = self.drafts.len() - 1;
-                        ui.close_menu();
+                        ui.close();
                     }
                 }
             });
@@ -410,12 +410,11 @@ impl Editor {
                     egui::Button::new(t!("runs.editor.duplicate")),
                 )
                 .clicked()
+                && let Some(mut copy) = selected.clone()
             {
-                if let Some(mut copy) = selected.clone() {
-                    copy.name = unique_name(&self.drafts, &copy.name);
-                    self.drafts.insert(self.selected + 1, copy);
-                    self.selected += 1;
-                }
+                copy.name = unique_name(&self.drafts, &copy.name);
+                self.drafts.insert(self.selected + 1, copy);
+                self.selected += 1;
             }
             if ui
                 .add_enabled(

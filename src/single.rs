@@ -2,13 +2,12 @@
 //! `.neruvik` and no project features.
 
 use super::{
-    pal,
+    App, Closing, Context, FontId, Frame, Key, MAX_FILE, Path, PathBuf, RichText, Stroke, Ui, pal,
     preferences::AutoSave,
     save::{SaveSnapshot, SaveTrigger},
     split_line_endings,
     ui::editor,
-    with_line_endings, App, Closing, Context, FontId, Frame, Key, Path, PathBuf, RichText, Stroke,
-    MAX_FILE,
+    with_line_endings,
 };
 use std::{
     fs, io,
@@ -128,17 +127,18 @@ impl App {
     }
 
     /// The window while a single file is open: title bar, toolbar, editor.
-    pub(super) fn single_view(&mut self, ctx: &Context) {
-        Self::welcome_titlebar(ctx);
+    pub(super) fn single_view(&mut self, root: &mut Ui) {
+        let ctx = &root.ctx().clone();
+        Self::welcome_titlebar(root);
         let save_key = ctx.input_mut(|input| input.consume_key(egui::Modifiers::COMMAND, Key::S));
-        let click = egui::TopBottomPanel::top("single-toolbar")
+        let click = egui::Panel::top("single-toolbar")
             .frame(
                 Frame::new()
                     .fill(pal().side)
                     .inner_margin(egui::Margin::symmetric(14, 8))
                     .stroke(Stroke::new(1.0_f32, pal().line)),
             )
-            .show(ctx, |ui| self.single_toolbar(ui))
+            .show(root, |ui| self.single_toolbar(ui))
             .inner;
         egui::CentralPanel::default()
             .frame(
@@ -146,7 +146,7 @@ impl App {
                     .fill(pal().base)
                     .inner_margin(egui::Margin::same(8)),
             )
-            .show(ctx, |ui| self.single_editor(ui));
+            .show(root, |ui| self.single_editor(ui));
         match click.or(save_key.then_some(Click::Save)) {
             Some(Click::Save) => self.save_single(ctx, SaveTrigger::Manual),
             Some(Click::Reload) => {
@@ -168,7 +168,7 @@ impl App {
             return;
         };
         let focused = ctx.input(|input| input.focused)
-            && ctx.memory(|memory| memory.has_focus(egui::Id::new("single-file")));
+            && ctx.memory(|memory| memory.has_focus(egui::Id::unique("single-file")));
         let mode = self.preferences.auto_save;
         let edited_during_write = file
             .pending_write
@@ -306,7 +306,7 @@ impl App {
         let font = FontId::monospace(self.preferences.font_size);
         let row_height = self.preferences.row_height();
         let highlight = &mut file.highlight;
-        let mut layout = |ui: &egui::Ui, text: &str, _: f32| {
+        let mut layout = |ui: &egui::Ui, text: &dyn egui::TextBuffer, _: f32| {
             let source = editor::Source {
                 syntax,
                 syntax_set,
@@ -318,13 +318,13 @@ impl App {
             };
             highlight
                 .get_or_insert_with(editor::Highlight::default)
-                .galley(ui, text, &source)
+                .galley(ui, text.as_str(), &source)
         };
         egui::ScrollArea::both().auto_shrink(false).show(ui, |ui| {
             if egui::TextEdit::multiline(&mut file.text)
-                .id(egui::Id::new("single-file"))
+                .id(egui::Id::unique("single-file"))
                 .code_editor()
-                .frame(false)
+                .frame(egui::Frame::NONE.inner_margin(egui::Margin::symmetric(4, 2)))
                 .desired_width(f32::INFINITY)
                 .font(font.clone())
                 .layouter(&mut layout)
@@ -343,7 +343,7 @@ impl App {
             return;
         }
         egui::Window::new(t!("single.unsaved.title"))
-            .id(egui::Id::new("unsaved_changes"))
+            .id(egui::Id::unique("unsaved_changes"))
             .collapsible(false)
             .resizable(false)
             .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])

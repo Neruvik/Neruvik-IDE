@@ -11,7 +11,7 @@ use egui::{Context, Event, Modifiers, RawInput};
 
 use super::runner::{self, Input, Report, Runner};
 use super::scenario::{self, Mode, Scenario};
-use crate::{i18n, preferences, theme, workspace, App};
+use crate::{App, i18n, preferences, theme, workspace};
 
 /// The longest a scenario may run before it fails.
 const SCENARIO_LIMIT: Duration = Duration::from_secs(120);
@@ -47,7 +47,9 @@ pub fn run(options: Options) -> eframe::Result {
     // Before any thread starts: keep the person's preferences and recent projects apart.
     let config = tempfile::tempdir().ok();
     if let Some(config) = &config {
-        std::env::set_var(workspace::CONFIG_DIR_VAR, config.path());
+        // SAFETY: `main` calls `run` first, before anything starts a thread, so no other
+        // thread reads or writes the environment.
+        unsafe { std::env::set_var(workspace::CONFIG_DIR_VAR, config.path()) };
     }
     i18n::apply(i18n::Language::English);
     let mut files = Vec::new();
@@ -203,12 +205,21 @@ impl eframe::App for Live {
             raw_input.focused = focused;
         }
         if !self.pending.is_empty() {
+            raw_input
+                .events
+                .push(Event::ModifiersChanged(self.modifiers));
             raw_input.events.append(&mut self.pending);
-            raw_input.modifiers = self.modifiers;
+        } else if self.modifiers != Modifiers::NONE {
+            // The frame after a chord: release the modifiers it held.
+            self.modifiers = Modifiers::NONE;
+            raw_input
+                .events
+                .push(Event::ModifiersChanged(Modifiers::NONE));
         }
     }
 
-    fn update(&mut self, ctx: &Context, _: &mut eframe::Frame) {
+    fn ui(&mut self, root: &mut egui::Ui, _: &mut eframe::Frame) {
+        let ctx = &root.ctx().clone();
         if self.finished {
             return;
         }
@@ -222,7 +233,8 @@ impl eframe::App for Live {
         let Some(current) = self.current.as_mut() else {
             return;
         };
-        current.app.frame(ctx);
+        current.app.background(ctx);
+        current.app.draw(root);
         let now = current.started.elapsed().as_secs_f64();
         current.runner.after_frame(&current.app, now, None);
         if current.started.elapsed() > SCENARIO_LIMIT {
@@ -258,7 +270,7 @@ impl eframe::App for Live {
         ctx.request_repaint();
     }
 
-    fn on_exit(&mut self, _: Option<&eframe::glow::Context>) {
+    fn on_exit(&mut self) {
         if let Some(current) = self.current.as_mut() {
             current.app.shutdown();
         }

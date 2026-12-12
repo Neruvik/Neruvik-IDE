@@ -1,7 +1,7 @@
 //! What goes into the agent besides the typed prompt: pictures, and the messages
 //! queued while it works.
 
-use crate::{images::Image, pal, App, RichText, Stroke};
+use crate::{App, RichText, Stroke, images::Image, pal};
 use egui::{Frame, Ui};
 use std::path::Path;
 

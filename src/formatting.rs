@@ -1,7 +1,7 @@
 //! Language server requests and text edits for document formatting.
 
-use crate::{editing, language::Range, name, App, Document};
-use serde_json::{json, Value};
+use crate::{App, Document, editing, language::Range, name};
+use serde_json::{Value, json};
 
 /// The parameters of a formatting request, with the editor's indentation.
 pub(super) fn format_params(uri: &url::Url, indent: usize, tab: &Document) -> Value {

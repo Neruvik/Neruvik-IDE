@@ -3,8 +3,8 @@
 //!
 //! Offsets are char indices, as in the editor; a selection is an anchor and a head.
 use super::{
-    language, name, pal, read_text, tools, ui, with_line_endings, workspace, App, Context, Key,
-    Operation, Path, PathBuf, RichText, Value, Workspace,
+    App, Context, Key, Operation, Path, PathBuf, RichText, Value, Workspace, language, name, pal,
+    read_text, tools, ui, with_line_endings, workspace,
 };
 use crate::language::Range;
 
@@ -482,7 +482,7 @@ impl App {
         self.goto.open = true;
         self.goto.focus = true;
         self.goto.text.clear();
-        ctx.memory_mut(|memory| memory.request_focus(egui::Id::new("neruvik-goto")));
+        ctx.memory_mut(|memory| memory.request_focus(egui::Id::unique("neruvik-goto")));
     }
 
     pub(super) fn open_rename(&mut self, ctx: &Context) {
@@ -503,7 +503,7 @@ impl App {
             return;
         }
         self.rename.open = true;
-        ctx.memory_mut(|memory| memory.request_focus(egui::Id::new("neruvik-rename")));
+        ctx.memory_mut(|memory| memory.request_focus(egui::Id::unique("neruvik-rename")));
     }
 
     /// The Go to line and Rename dialogs.
@@ -514,7 +514,7 @@ impl App {
                 .map_or(0, |index| self.tabs[index].text.matches('\n').count() + 1);
             let mut go = None;
             egui::Window::new(t!("editing.goto.title"))
-                .id(egui::Id::new("goto_line"))
+                .id(egui::Id::unique("goto_line"))
                 .anchor(egui::Align2::CENTER_TOP, [0.0, 98.0])
                 .collapsible(false)
                 .resizable(false)
@@ -524,12 +524,12 @@ impl App {
                     if self.goto.focus && !ui.is_sizing_pass() {
                         self.goto.focus = false;
                         ctx.memory_mut(|memory| {
-                            memory.request_focus(egui::Id::new("neruvik-goto"));
+                            memory.request_focus(egui::Id::unique("neruvik-goto"));
                         });
                     }
                     let input = ui.add(
                         crate::theme::input(&mut self.goto.text)
-                            .id(egui::Id::new("neruvik-goto"))
+                            .id(egui::Id::unique("neruvik-goto"))
                             .desired_width(220.0),
                     );
                     let target = parse_line(&self.goto.text);
@@ -559,7 +559,7 @@ impl App {
                     }
                 }
                 Some(None) => {
-                    ctx.memory_mut(|memory| memory.request_focus(egui::Id::new("neruvik-goto")));
+                    ctx.memory_mut(|memory| memory.request_focus(egui::Id::unique("neruvik-goto")));
                 }
                 None => {}
             }
@@ -567,7 +567,7 @@ impl App {
         if self.rename.open {
             let mut send = false;
             egui::Window::new(t!("editing.rename.title"))
-                .id(egui::Id::new("rename_symbol"))
+                .id(egui::Id::unique("rename_symbol"))
                 .anchor(egui::Align2::CENTER_TOP, [0.0, 98.0])
                 .collapsible(false)
                 .resizable(false)
@@ -575,7 +575,7 @@ impl App {
                     ui.label(t!("editing.rename.prompt"));
                     let input = ui.add(
                         crate::theme::input(&mut self.rename.text)
-                            .id(egui::Id::new("neruvik-rename"))
+                            .id(egui::Id::unique("neruvik-rename"))
                             .desired_width(280.0),
                     );
                     let enter =

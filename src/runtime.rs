@@ -1,4 +1,4 @@
-use super::{mpsc, ui, workspace, App, Context, Path, TryRecvError};
+use super::{App, Context, Path, TryRecvError, mpsc, ui, workspace};
 
 fn probe(language: &str) -> Option<(&'static str, &'static [&'static str])> {
     match language {

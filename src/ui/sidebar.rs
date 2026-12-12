@@ -1,9 +1,10 @@
 use std::borrow::Cow;
 
-use crate::chrome::{paint_clipped, paint_icon, search_field, TreeStyle};
+use crate::chrome::{TreeStyle, paint_clipped, paint_icon, search_field};
 use crate::{
-    caption, chrome, fs, name, pal, preferences, runs, search, workspace, App, BTreeMap, Context,
-    FontId, Frame, Key, Path, PathBuf, RichText, Sidebar, Stroke, TreeAction, TreeSelection, Ui,
+    App, BTreeMap, Context, FontId, Frame, Key, Path, PathBuf, RichText, Sidebar, Stroke,
+    TreeAction, TreeSelection, Ui, caption, chrome, fs, name, pal, preferences, runs, search,
+    workspace,
 };
 
 #[derive(Clone, Copy, PartialEq)]
@@ -34,7 +35,7 @@ fn project_actions(ui: &mut Ui, can_reveal: bool) -> Option<ProjectAction> {
         ] {
             if ui.button(label).clicked() {
                 action = Some(item);
-                ui.close_menu();
+                ui.close();
             }
         }
     })
@@ -78,17 +79,18 @@ impl App {
         }
     }
 
-    pub(crate) fn project_sidebar(&mut self, ctx: &Context) {
-        egui::SidePanel::left("project")
-            .default_width((ctx.screen_rect().width() * 0.174).clamp(224.0, 260.0))
-            .width_range(212.0..=420.0)
+    pub(crate) fn project_sidebar(&mut self, root: &mut Ui) {
+        let ctx = &root.ctx().clone();
+        egui::Panel::left("project")
+            .default_size((ctx.content_rect().width() * 0.174).clamp(224.0, 260.0))
+            .size_range(212.0..=420.0)
             .frame(
                 Frame::new()
                     .fill(pal().side)
                     .inner_margin(9.0)
                     .stroke(Stroke::new(1.0_f32, pal().line)),
             )
-            .show(ctx, |ui| {
+            .show(root, |ui| {
                 ui.spacing_mut().item_spacing.y = 2.0;
                 match self.sidebar {
                     Sidebar::Project => self.project_tree(ui, ctx),
@@ -181,10 +183,10 @@ impl App {
             });
         let action = tree.inner;
         self.drops.tree = Some((tree.inner_rect, targets));
-        if command == Some(ProjectAction::Refresh) {
-            if let Some(workspace) = &mut self.workspace {
-                workspace.refresh(ctx);
-            }
+        if command == Some(ProjectAction::Refresh)
+            && let Some(workspace) = &mut self.workspace
+        {
+            workspace.refresh(ctx);
         }
         if command == Some(ProjectAction::Scratches) {
             self.sidebar = Sidebar::Scratches;
@@ -429,7 +431,7 @@ impl App {
                 self.prompt = format!("/{name} ");
                 self.agent = true;
                 self.agent_activity = false;
-                ctx.memory_mut(|memory| memory.request_focus(egui::Id::new("agent-prompt")));
+                ctx.memory_mut(|memory| memory.request_focus(egui::Id::unique("agent-prompt")));
             }
             SearchItem::Shelves => self.open_shelves(),
             SearchItem::Settings => self.open_preferences(preferences::Page::Editor),
@@ -582,6 +584,7 @@ impl SearchItem {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::RunUiQuiet as _;
 
     #[test]
     fn tree_actions_reach_nested_folders_and_scroll_to_the_active_file() {
@@ -594,8 +597,8 @@ mod tests {
         let frame = |expanded: Option<bool>, reveal| {
             let mut rows = Vec::new();
             let mut viewport = egui::Rect::NOTHING;
-            let _ = ctx.run(egui::RawInput::default(), |ctx| {
-                egui::CentralPanel::default().show(ctx, |ui| {
+            let _ = ctx.run_ui_quiet(egui::RawInput::default(), |ui| {
+                egui::CentralPanel::default().show(ui, |ui| {
                     let scroll = egui::ScrollArea::vertical()
                         .max_height(75.0)
                         .animated(false)
@@ -659,7 +662,7 @@ mod tests {
                 events,
                 ..Default::default()
             };
-            ctx.run(input, |ctx| editor.project_sidebar(ctx))
+            ctx.run_ui_quiet(input, |ui| editor.project_sidebar(ui))
         };
         let idle = frame(&mut editor, Vec::new());
         let project_name = name(project.path());

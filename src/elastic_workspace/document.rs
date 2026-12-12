@@ -1,5 +1,5 @@
-use super::{card, pal, App, Context, DocumentEdit, RichText, Stroke, Ui, Value};
-use crate::ui::editor::{syntax_for, Highlight, Source};
+use super::{App, Context, DocumentEdit, RichText, Stroke, Ui, Value, card, pal};
+use crate::ui::editor::{Highlight, Source, syntax_for};
 use egui::{Align, FontId, Frame, Label, Layout, Margin, ScrollArea, WidgetText};
 use std::path::Path;
 
@@ -232,11 +232,11 @@ impl App {
             syntax_set: &self.syntax,
             theme: &self.themes.themes["base16-ocean.dark"],
             font: &font,
-            row_height: ui.fonts(|fonts| fonts.row_height(&font)),
+            row_height: ui.fonts_mut(|fonts| fonts.row_height(&font)),
             gaps: &[],
             wrap: f32::INFINITY,
         };
-        let id = ui.id().with((&preview.index, &preview.id));
+        let id = ui.scope_id().with((&preview.index, &preview.id));
         ui.push_id(id, |ui| preview.show(ui, &highlighting, compact));
         let panel = &mut self.elastic_workspace;
         let call = ui

@@ -5,8 +5,8 @@ mod popup;
 #[cfg(test)]
 mod live;
 
-use crate::{language, App};
-use serde_json::{json, Value};
+use crate::{App, language};
+use serde_json::{Value, json};
 
 /// The fixes on offer at the cursor.
 #[derive(Default)]
@@ -128,12 +128,11 @@ impl App {
         if !arguments.is_null() {
             params["arguments"] = arguments.clone();
         }
-        if let Some(client) = self.clients.get_mut(&key) {
-            if let Err(error) = client
+        if let Some(client) = self.clients.get_mut(&key)
+            && let Err(error) = client
                 .send(json!({"id": id, "method": "workspace/executeCommand", "params": params}))
-            {
-                self.status = error.to_string();
-            }
+        {
+            self.status = error.to_string();
         }
     }
 }

@@ -11,25 +11,24 @@
 #[rustfmt::skip]
 #[expect(
     dead_code,
-    clippy::allow_attributes,
     clippy::allow_attributes_without_reason,
-    clippy::clone_on_ref_ptr,
+    clippy::cast_possible_truncation,
+    clippy::redundant_clone,
     clippy::default_trait_access,
-    clippy::if_not_else,
+    clippy::cast_lossless,
+    clippy::needless_range_loop,
     clippy::items_after_statements,
-    clippy::manual_repeat_n,
     clippy::redundant_closure_for_method_calls,
     clippy::struct_excessive_bools,
     clippy::too_many_lines,
     clippy::trivially_copy_pass_by_ref,
-    clippy::type_complexity,
-    clippy::unwrap_used,
     reason = "egui's own code, copied verbatim by scripts/vendor-text-edit.sh"
 )]
 mod upstream {
     pub mod builder;
     pub mod output;
     pub mod state;
+    pub mod visuals;
 
     pub use output::TextEditOutput;
     pub use state::TextEditState;
@@ -39,9 +38,9 @@ use egui::text::CCursorRange;
 use egui::{Galley, Response, Ui, Vec2};
 use std::ops::Range;
 
+pub use upstream::TextEditOutput;
 pub use upstream::builder::TextEdit;
 pub use upstream::state::TextEditState;
-pub use upstream::TextEditOutput;
 
 /// Behavior Neruvik adds to the text edit.
 pub trait Extension {

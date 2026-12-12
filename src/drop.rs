@@ -4,7 +4,7 @@
 //! becoming part of the project. Only a file dropped on the project tree is copied
 //! into the project, into the folder under the pointer.
 
-use super::{pal, App, Context, FontId, Path, PathBuf};
+use super::{App, Context, FontId, Path, PathBuf, pal};
 use std::{fs, io};
 
 /// Where files can land during this frame, filled in while drawing.
@@ -100,7 +100,7 @@ impl App {
                     .raw
                     .dropped_files
                     .iter()
-                    .filter_map(|file| file.path.clone())
+                    .map(|file| file.path().to_path_buf())
                     .collect::<Vec<_>>(),
             )
         });
@@ -126,9 +126,9 @@ impl App {
     fn paint_drop_hint(&self, ctx: &Context, folder: Option<&(PathBuf, Option<egui::Rect>)>) {
         let painter = ctx.layer_painter(egui::LayerId::new(
             egui::Order::Foreground,
-            egui::Id::new("drop-hint"),
+            egui::Id::unique("drop-hint"),
         ));
-        let screen = ctx.screen_rect();
+        let screen = ctx.content_rect();
         let (frame, text) = match folder {
             Some((folder, row)) => {
                 let shown = if folder.as_os_str().is_empty() {
