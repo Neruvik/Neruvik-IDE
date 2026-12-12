@@ -1,0 +1,293 @@
+//! Sends a request and keeps the response in parts.
+
+use super::{
+    format::pretty_body,
+    syntax::{Request, Save},
+};
+use std::{
+    fs,
+    io::Read,
+    path::{Path, PathBuf},
+    time::{Duration, Instant, SystemTime},
+};
+
+const MAX_RESPONSE: u64 = 2 * 1024 * 1024;
+const DEFAULT_TIMEOUT: Duration = Duration::from_secs(60);
+
+/// What came back, with how long it took.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Response {
+    pub version: String,
+    pub status: u16,
+    pub reason: String,
+    pub headers: Vec<(String, String)>,
+    pub body: Vec<u8>,
+    pub elapsed_ms: u128,
+    pub started: SystemTime,
+}
+
+impl Response {
+    pub fn header(&self, name: &str) -> Option<&str> {
+        self.headers
+            .iter()
+            .find(|(key, _)| key.eq_ignore_ascii_case(name))
+            .map(|(_, value)| value.as_str())
+    }
+
+    pub fn text(&self) -> String {
+        String::from_utf8_lossy(&self.body).into_owned()
+    }
+
+    /// The status line, the headers and the body, as shown in the dock.
+    pub fn display(&self) -> String {
+        let headers: Vec<String> = self
+            .headers
+            .iter()
+            .map(|(name, value)| format!("{name}: {value}"))
+            .collect();
+        format!(
+            "HTTP {} {} · {} ms · {} B\n\n{}\n\n{}",
+            self.status,
+            self.reason,
+            self.elapsed_ms,
+            self.body.len(),
+            headers.join("\n"),
+            pretty_body(&self.text(), self.header("content-type"))
+        )
+    }
+}
+
+fn client(request: &Request) -> Result<reqwest::blocking::Client, String> {
+    let directives = &request.directives;
+    let redirects = if directives.no_redirect {
+        reqwest::redirect::Policy::none()
+    } else {
+        reqwest::redirect::Policy::limited(10)
+    };
+    reqwest::blocking::Client::builder()
+        .timeout(directives.timeout.unwrap_or(DEFAULT_TIMEOUT))
+        .connect_timeout(directives.connection_timeout.unwrap_or(DEFAULT_TIMEOUT))
+        .redirect(redirects)
+        .build()
+        .map_err(|e| t!("http.error.client", error = e).into_owned())
+}
+
+/// Sends `request` and waits for the whole response.
+///
+/// # Errors
+///
+/// Fails when the URL or method is not usable, the connection fails, or the response
+/// is larger than 2 MiB.
+pub fn send(request: &Request) -> Result<Response, String> {
+    let url = url::Url::parse(&request.url)
+        .map_err(|e| t!("http.error.url", url = request.url, error = e).into_owned())?;
+    if !matches!(url.scheme(), "http" | "https") {
+        return Err(t!("http.error.scheme").into_owned());
+    }
+    let method = reqwest::Method::from_bytes(request.method.as_bytes())
+        .map_err(|e| t!("http.error.method", error = e).into_owned())?;
+    let mut builder = client(request)?.request(method, url);
+    for (name, value) in &request.headers {
+        builder = builder.header(name, value);
+    }
+    if !request.body.is_empty() {
+        builder = builder.body(request.body.clone());
+    }
+    let (started, clock) = (SystemTime::now(), Instant::now());
+    let response = builder
+        .send()
+        .map_err(|e| t!("http.error.connection", error = e.without_url()).into_owned())?;
+    let status = response.status();
+    let version = format!("{:?}", response.version());
+    let headers = response
+        .headers()
+        .iter()
+        .map(|(name, value)| {
+            let value = value.to_str().map_or_else(
+                |_| String::from_utf8_lossy(value.as_bytes()).into_owned(),
+                str::to_owned,
+            );
+            (name.to_string(), value)
+        })
+        .collect();
+    let mut body = Vec::new();
+    response
+        .take(MAX_RESPONSE + 1)
+        .read_to_end(&mut body)
+        .map_err(|e| t!("http.error.read", error = e).into_owned())?;
+    if body.len() as u64 > MAX_RESPONSE {
+        return Err(t!("http.error.too_large").into_owned());
+    }
+    Ok(Response {
+        version,
+        status: status.as_u16(),
+        reason: status.canonical_reason().unwrap_or_default().to_owned(),
+        headers,
+        body,
+        elapsed_ms: clock.elapsed().as_millis(),
+        started,
+    })
+}
+
+/// The first of `path`, `path-1`, `path-2`... (suffix before the extension) that is free.
+fn free_path(path: PathBuf) -> PathBuf {
+    if !path.exists() {
+        return path;
+    }
+    let stem = path
+        .file_stem()
+        .map_or_else(String::new, |stem| stem.to_string_lossy().into_owned());
+    let extension = path.extension().map_or_else(String::new, |extension| {
+        format!(".{}", extension.to_string_lossy())
+    });
+    (1..=u32::MAX)
+        .map(|n| path.with_file_name(format!("{stem}-{n}{extension}")))
+        .find(|candidate| !candidate.exists())
+        .unwrap_or(path)
+}
+
+/// Writes the body to where `>>` or `>>!` points, relative to `directory`; the path written.
+///
+/// # Errors
+///
+/// Fails when the folder or the file cannot be written.
+pub fn save_body(save: &Save, response: &Response, directory: &Path) -> Result<PathBuf, String> {
+    let (target, overwrite) = match save {
+        Save::Keep(path) => (path, false),
+        Save::Overwrite(path) => (path, true),
+    };
+    let path = directory.join(target);
+    let path = if overwrite { path } else { free_path(path) };
+    let write = || -> std::io::Result<()> {
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        fs::write(&path, &response.body)
+    };
+    write().map_err(|e| t!("http.error.save", path = path.display(), error = e).into_owned())?;
+    Ok(path)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::{self, Write};
+    use std::net::TcpListener;
+
+    /// Answers each connection with the next canned response and returns the requests it saw.
+    fn serve(replies: Vec<String>) -> (u16, std::thread::JoinHandle<Vec<String>>) {
+        let listener = TcpListener::bind("127.0.0.1:0").expect("a free port");
+        let port = listener.local_addr().expect("an address").port();
+        let handle = std::thread::spawn(move || {
+            let mut seen = Vec::new();
+            for reply in replies {
+                let (mut stream, _) = listener.accept().expect("a connection");
+                let mut buffer = [0_u8; 8192];
+                let read = stream.read(&mut buffer).expect("a request");
+                seen.push(String::from_utf8_lossy(&buffer[..read]).into_owned());
+                stream.write_all(reply.as_bytes()).expect("a reply");
+            }
+            seen
+        });
+        (port, handle)
+    }
+
+    fn json_reply(status: &str, body: &str) -> String {
+        format!(
+            "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+        )
+    }
+
+    fn request(port: u16, method: &str, path: &str) -> Request {
+        Request {
+            method: method.into(),
+            url: format!("http://127.0.0.1:{port}{path}"),
+            ..Request::default()
+        }
+    }
+
+    #[test]
+    fn sends_a_real_request_and_formats_json() {
+        let (port, server) = serve(vec![json_reply("201 Created", "{\"ok\":true}")]);
+        let mut sent = request(port, "POST", "/items");
+        sent.headers = vec![("X-Neruvik".into(), "1".into())];
+        sent.body = "{}".into();
+        let response = send(&sent).unwrap();
+        let seen = server.join().unwrap();
+        assert!(seen[0].starts_with("POST /items HTTP/1.1"), "{}", seen[0]);
+        assert!(seen[0].to_ascii_lowercase().contains("x-neruvik: 1"));
+        assert_eq!(
+            (response.status, response.reason.as_str()),
+            (201, "Created")
+        );
+        let shown = response.display();
+        assert!(shown.starts_with("HTTP 201 Created"), "{shown}");
+        assert!(shown.contains("\"ok\": true"), "{shown}");
+        let bad = Request {
+            url: "ftp://x".into(),
+            ..sent
+        };
+        assert!(send(&bad).is_err());
+    }
+
+    #[test]
+    fn the_query_method_and_a_basic_header_reach_the_wire() {
+        let (port, server) = serve(vec![json_reply("200 OK", "[]")]);
+        let mut sent = request(port, "QUERY", "/search");
+        sent.headers = vec![("Authorization".into(), "Basic dXNlcjpwYXNz".into())];
+        sent.body = "{\"q\":1}".into();
+        send(&sent).unwrap();
+        let seen = server.join().unwrap().remove(0);
+        assert!(seen.starts_with("QUERY /search HTTP/1.1"), "{seen}");
+        assert!(seen.contains("Basic dXNlcjpwYXNz"), "{seen}");
+        assert!(seen.ends_with("{\"q\":1}"), "{seen}");
+    }
+
+    #[test]
+    fn redirects_are_followed_unless_the_request_says_otherwise() {
+        let redirect = "HTTP/1.1 302 Found\r\nLocation: /final\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+        let (port, server) = serve(vec![redirect.into(), json_reply("200 OK", "{}")]);
+        let followed = send(&request(port, "GET", "/start")).unwrap();
+        assert_eq!(followed.status, 200);
+        assert!(server.join().unwrap()[1].starts_with("GET /final"));
+
+        let (port, server) = serve(vec![redirect.into()]);
+        let mut stay = request(port, "GET", "/start");
+        stay.directives.no_redirect = true;
+        let response = send(&stay).unwrap();
+        server.join().unwrap();
+        assert_eq!(response.status, 302);
+        assert_eq!(response.header("location"), Some("/final"));
+    }
+
+    #[test]
+    fn responses_are_saved_with_a_suffix_or_overwritten() -> io::Result<()> {
+        let dir = tempfile::tempdir()?;
+        let mut response = Response {
+            version: "HTTP/1.1".into(),
+            status: 200,
+            reason: "OK".into(),
+            headers: Vec::new(),
+            body: b"one".to_vec(),
+            elapsed_ms: 1,
+            started: SystemTime::now(),
+        };
+        let first = save_body(&Save::Keep("out/r.json".into()), &response, dir.path())
+            .map_err(io::Error::other)?;
+        response.body = b"two".to_vec();
+        let second = save_body(&Save::Keep("out/r.json".into()), &response, dir.path())
+            .map_err(io::Error::other)?;
+        assert_eq!(
+            second.file_name().and_then(|n| n.to_str()),
+            Some("r-1.json")
+        );
+        assert_eq!(fs::read(&first)?, b"one");
+        response.body = b"three".to_vec();
+        save_body(&Save::Overwrite("out/r.json".into()), &response, dir.path())
+            .map_err(io::Error::other)?;
+        assert_eq!(fs::read(&first)?, b"three");
+        assert_eq!(fs::read(&second)?, b"two");
+        Ok(())
+    }
+}

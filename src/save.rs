@@ -160,7 +160,11 @@ impl App {
             }
         });
         let format_request = if self.preferences.format_on_save {
-            self.request_save_formatting(index)
+            if self.format_locally(index) {
+                Ok(None)
+            } else {
+                self.request_save_formatting(index)
+            }
         } else {
             Ok(None)
         };

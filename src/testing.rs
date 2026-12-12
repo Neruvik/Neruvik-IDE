@@ -3,7 +3,7 @@
 //! Python (pytest) and Go (go test) are supported; other projects are told so.
 
 use crate::{
-    App, Context, Path, PathBuf, execution,
+    App, Context, Path, PathBuf, execution, pal,
     workspace::{self, Job},
 };
 use serde_json::Value;
@@ -326,6 +326,32 @@ fn go_results(output: &str) -> Vec<(String, Status, String)> {
         }
     }
     results
+}
+
+/// The play, pass and fail marks of a file's test functions.
+pub fn gutter_marks(app: &crate::App, tab: &crate::Document) -> Vec<crate::gutter::GutterMark> {
+    functions(&tab.relative, &tab.text)
+        .into_iter()
+        .map(|(line, name)| {
+            let status = app
+                .tests
+                .status_of(&tab.relative, &name)
+                .unwrap_or_default();
+            let (glyph, color) = match status {
+                Status::Passed => ("✓", pal().green),
+                Status::Failed => ("✗", pal().error),
+                Status::Running => ("◌", pal().accent),
+                Status::Skipped | Status::Unknown => ("▶", pal().muted),
+            };
+            crate::gutter::GutterMark {
+                line,
+                glyph,
+                color,
+                tooltip: None,
+                action: App::run_test_at,
+            }
+        })
+        .collect()
 }
 
 /// Lines of test functions in a file, with their names; for the gutter marks.
