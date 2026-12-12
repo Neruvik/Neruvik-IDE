@@ -18,6 +18,8 @@ pub struct Preferences {
     pub(super) terminal_shell: crate::pty::ShellChoice,
     pub navigation_icons_only: bool,
     pub font_size: f32,
+    pub(super) line_spacing: LineSpacing,
+    pub highlight_current_line: bool,
     pub indent: usize,
     pub line_numbers: bool,
     pub minimap: bool,
@@ -28,6 +30,25 @@ pub struct Preferences {
     pub(super) auto_save: AutoSave,
     pub window: Option<Window>,
     pub language: crate::i18n::Language,
+}
+
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum LineSpacing {
+    Compact,
+    #[default]
+    Normal,
+    Relaxed,
+}
+
+impl LineSpacing {
+    fn label(self) -> std::borrow::Cow<'static, str> {
+        match self {
+            Self::Compact => t!("prefs.spacing.compact"),
+            Self::Normal => t!("prefs.spacing.normal"),
+            Self::Relaxed => t!("prefs.spacing.relaxed"),
+        }
+    }
 }
 
 /// When a dirty editor is saved automatically.
@@ -68,6 +89,8 @@ impl Default for Preferences {
             terminal_shell: crate::pty::ShellChoice::default(),
             navigation_icons_only: false,
             font_size: 14.0,
+            line_spacing: LineSpacing::default(),
+            highlight_current_line: true,
             indent: 4,
             line_numbers: true,
             minimap: true,
@@ -109,7 +132,12 @@ impl Preferences {
     }
 
     pub fn row_height(&self) -> f32 {
-        (self.font_size * 11.0 / 7.0).round()
+        let factor = match self.line_spacing {
+            LineSpacing::Compact => 10.0,
+            LineSpacing::Normal => 11.0,
+            LineSpacing::Relaxed => 13.0,
+        };
+        (self.font_size * factor / 7.0).round()
     }
 }
 
@@ -347,6 +375,7 @@ impl App {
     pub(super) fn open_preferences(&mut self, page: Page) {
         self.preferences_open = true;
         self.preferences_page = page;
+        self.preferences_search.clear();
         self.show_tool(tools::Tool::Settings);
     }
 
@@ -356,45 +385,24 @@ impl App {
         }
         let mut open = true;
         let before = self.preferences.clone();
-        let mut edit_runs = false;
-        let mut open_config = false;
-        let mut session = false;
         let Some(window) = self.tool_window(tools::Tool::Settings) else {
             return;
         };
+        let mut actions = (false, false, false);
         window.show(ctx, |ui| {
-            ui.horizontal_top(|ui| {
-                ui.vertical(|ui| {
-                    ui.set_width(140.0);
-                    for (page, title) in [
-                        (Page::Appearance, t!("prefs.page.appearance")),
-                        (Page::Editor, t!("prefs.page.editor")),
-                        (Page::Project, t!("prefs.page.project")),
-                        (Page::Shortcuts, t!("prefs.page.shortcuts")),
-                    ] {
-                        if ui
-                            .add_sized(
-                                [140.0, 30.0],
-                                egui::Button::selectable(self.preferences_page == page, title),
-                            )
-                            .clicked()
-                        {
-                            self.preferences_page = page;
-                        }
-                    }
-                });
-                ui.separator();
-                ui.vertical(|ui| {
-                    ui.set_min_height(360.0);
-                    match self.preferences_page {
-                        Page::Appearance => self.appearance_page(ui),
-                        Page::Editor => self.editor_page(ui),
-                        Page::Project => (edit_runs, open_config, session) = self.project_page(ui),
-                        Page::Shortcuts => shortcuts_page(ui),
-                    }
-                });
+            let changed = self.preferences_navigation(ui);
+            let mut scroll = egui::ScrollArea::vertical()
+                .id_salt("preferences-content")
+                .auto_shrink([false, false]);
+            if changed {
+                scroll = scroll.vertical_scroll_offset(0.0);
+            }
+            scroll.show(ui, |ui| {
+                ui.spacing_mut().item_spacing.y = 8.0;
+                actions = self.settings_content(ui);
             });
         });
+        let (edit_runs, open_config, session) = actions;
         if self.preferences.theme != before.theme {
             theme::apply(ctx, &self.preferences.theme);
         }
@@ -422,7 +430,154 @@ impl App {
         self.preferences_open = open;
     }
 
-    fn appearance_page(&mut self, ui: &mut Ui) {
+    fn preferences_navigation(&mut self, ui: &mut Ui) -> bool {
+        let mut changed = false;
+        ui.horizontal(|ui| {
+            let width = (ui.available_width() - 112.0).max(85.0);
+            changed = ui
+                .add(
+                    theme::input(&mut self.preferences_search)
+                        .desired_width(width)
+                        .hint_text(t!("prefs.search")),
+                )
+                .changed();
+            if !self.preferences_search.is_empty() && ui.button(t!("prefs.clear")).clicked() {
+                self.preferences_search.clear();
+                changed = true;
+            }
+        });
+        ui.horizontal_wrapped(|ui| {
+            for (page, title) in [
+                (Page::Appearance, t!("prefs.page.appearance")),
+                (Page::Editor, t!("prefs.page.editor")),
+                (Page::Project, t!("prefs.page.project")),
+                (Page::Shortcuts, t!("prefs.page.shortcuts")),
+            ] {
+                let active =
+                    self.preferences_search.trim().is_empty() && self.preferences_page == page;
+                if ui.selectable_label(active, title).clicked() {
+                    self.preferences_search.clear();
+                    self.preferences_page = page;
+                    changed = true;
+                }
+            }
+        });
+        ui.separator();
+        changed
+    }
+
+    fn settings_content(&mut self, ui: &mut Ui) -> (bool, bool, bool) {
+        let query = self.preferences_search.trim().to_lowercase();
+        let page = self.preferences_page;
+        let show = |section, keys: &[&str]| {
+            if query.is_empty() {
+                page == section
+            } else {
+                keys.iter().any(|key| matches_search(&query, &t!(*key)))
+            }
+        };
+        let mut found = false;
+        let mut actions = (false, false, false);
+        if show(
+            Page::Appearance,
+            &["prefs.language", "prefs.page.appearance"],
+        ) || (!query.is_empty()
+            && crate::i18n::Language::ALL
+                .iter()
+                .any(|language| matches_search(&query, &language.label())))
+        {
+            self.language_settings(ui);
+            found = true;
+        }
+        if show(
+            Page::Appearance,
+            &[
+                "prefs.display",
+                "prefs.navigation_icons_only",
+                "prefs.highlight_current_line",
+                "prefs.spacing",
+                "prefs.spacing.compact",
+                "prefs.spacing.relaxed",
+                "prefs.spacing.normal",
+                "prefs.page.appearance",
+            ],
+        ) {
+            self.display_settings(ui);
+            self.editor_preview(ui);
+            found = true;
+        }
+        if show(Page::Appearance, &["prefs.theme", "prefs.page.appearance"])
+            || (!query.is_empty()
+                && theme::PALETTES
+                    .iter()
+                    .any(|palette| matches_search(&query, &palette.title())))
+        {
+            self.theme_settings(ui);
+            found = true;
+        }
+        if show(
+            Page::Editor,
+            &[
+                "prefs.editor",
+                "prefs.font_size",
+                "prefs.indent",
+                "prefs.line_numbers",
+                "prefs.minimap",
+                "prefs.wrap",
+            ],
+        ) {
+            self.editor_settings(ui);
+            found = true;
+        }
+        if show(
+            Page::Editor,
+            &[
+                "prefs.editor",
+                "prefs.saving",
+                "prefs.format_on_save",
+                "prefs.auto_save",
+                "prefs.auto_save.focus_loss",
+                "prefs.auto_save.delay",
+            ],
+        ) {
+            self.saving_settings(ui);
+            found = true;
+        }
+        if query.is_empty() && page == Page::Editor {
+            self.editor_preview(ui);
+        }
+        if show(Page::Editor, &["prefs.reset"]) {
+            if ui.button(t!("prefs.reset")).clicked() {
+                self.preferences = Preferences::default();
+            }
+            found = true;
+        }
+        if show(
+            Page::Project,
+            &[
+                "prefs.project",
+                "prefs.environment",
+                "prefs.run_config",
+                "prefs.terminal_shell",
+                "prefs.agent_budget",
+                "prefs.edit_runs",
+                "prefs.open_config",
+                "prefs.http.help",
+            ],
+        ) {
+            actions = self.project_page(ui);
+            found = true;
+        }
+        if !query.is_empty() || page == Page::Shortcuts {
+            found |= shortcuts_page(ui, &query);
+        }
+        if !found {
+            ui.label(t!("prefs.no_matches"));
+        }
+        actions
+    }
+
+    fn language_settings(&mut self, ui: &mut Ui) {
         caption(ui, &t!("prefs.language"));
         egui::ComboBox::from_id_salt("language")
             .selected_text(self.preferences.language.label())
@@ -436,12 +591,31 @@ impl App {
                 .small()
                 .color(pal().muted),
         );
-        ui.add_space(16.0);
+    }
+
+    fn display_settings(&mut self, ui: &mut Ui) {
+        caption(ui, &t!("prefs.display"));
         ui.checkbox(
             &mut self.preferences.navigation_icons_only,
             t!("prefs.navigation_icons_only"),
         );
-        ui.add_space(16.0);
+        ui.checkbox(
+            &mut self.preferences.highlight_current_line,
+            t!("prefs.highlight_current_line"),
+        );
+        ui.horizontal_wrapped(|ui| {
+            ui.label(t!("prefs.spacing"));
+            for spacing in [
+                LineSpacing::Compact,
+                LineSpacing::Normal,
+                LineSpacing::Relaxed,
+            ] {
+                ui.selectable_value(&mut self.preferences.line_spacing, spacing, spacing.label());
+            }
+        });
+    }
+
+    fn theme_settings(&mut self, ui: &mut Ui) {
         caption(ui, &t!("prefs.theme"));
         for palette in &theme::PALETTES {
             let selected = self.preferences.theme == palette.id;
@@ -493,7 +667,7 @@ impl App {
         }
     }
 
-    fn editor_page(&mut self, ui: &mut Ui) {
+    fn editor_settings(&mut self, ui: &mut Ui) {
         caption(ui, &t!("prefs.editor"));
         egui::Grid::new("editor-preferences")
             .num_columns(2)
@@ -514,39 +688,37 @@ impl App {
                     ui.label(RichText::new(t!("prefs.indent.spaces")).color(pal().muted));
                 });
                 ui.end_row();
-                ui.label(t!("prefs.line_numbers"));
-                ui.checkbox(&mut self.preferences.line_numbers, "");
-                ui.end_row();
-                ui.label(t!("prefs.minimap"));
-                ui.checkbox(&mut self.preferences.minimap, "");
-                ui.end_row();
-                ui.label(t!("prefs.wrap"));
-                ui.checkbox(&mut self.preferences.wrap, "");
-                ui.end_row();
-                ui.label(t!("prefs.format_on_save"));
-                ui.checkbox(&mut self.preferences.format_on_save, "")
-                    .on_hover_text(t!("prefs.format_on_save.tooltip"));
-                ui.end_row();
-                ui.label(t!("prefs.auto_save"));
-                egui::ComboBox::from_id_salt("auto-save")
-                    .selected_text(self.preferences.auto_save.label())
-                    .show_ui(ui, |ui| {
-                        for mode in [AutoSave::Off, AutoSave::OnFocusLoss, AutoSave::AfterDelay] {
-                            ui.selectable_value(
-                                &mut self.preferences.auto_save,
-                                mode,
-                                mode.label(),
-                            );
-                        }
-                    });
-                ui.end_row();
             });
-        ui.add_space(10.0);
         ui.label(
             RichText::new(t!("prefs.tab_note"))
                 .small()
                 .color(pal().muted),
         );
+        ui.checkbox(&mut self.preferences.line_numbers, t!("prefs.line_numbers"));
+        ui.checkbox(&mut self.preferences.minimap, t!("prefs.minimap"));
+        ui.checkbox(&mut self.preferences.wrap, t!("prefs.wrap"));
+    }
+
+    fn saving_settings(&mut self, ui: &mut Ui) {
+        caption(ui, &t!("prefs.saving"));
+        ui.checkbox(
+            &mut self.preferences.format_on_save,
+            t!("prefs.format_on_save"),
+        )
+        .on_hover_text(t!("prefs.format_on_save.tooltip"));
+        ui.horizontal_wrapped(|ui| {
+            ui.label(t!("prefs.auto_save"));
+            egui::ComboBox::from_id_salt("auto-save")
+                .selected_text(self.preferences.auto_save.label())
+                .show_ui(ui, |ui| {
+                    for mode in [AutoSave::Off, AutoSave::OnFocusLoss, AutoSave::AfterDelay] {
+                        ui.selectable_value(&mut self.preferences.auto_save, mode, mode.label());
+                    }
+                });
+        });
+    }
+
+    fn editor_preview(&self, ui: &mut Ui) {
         ui.add_space(14.0);
         caption(ui, &t!("prefs.preview"));
         let font = FontId::monospace(self.preferences.font_size);
@@ -558,6 +730,7 @@ impl App {
             .inner_margin(10.0)
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
+                ui.spacing_mut().item_spacing.y = 0.0;
                 for (number, line, color) in [
                     (1, "fn main() {".to_owned(), pal().amber),
                     (2, format!("{indent}println!(\"Neruvik\");"), pal().green),
@@ -565,6 +738,10 @@ impl App {
                 ] {
                     ui.horizontal(|ui| {
                         ui.set_height(row);
+                        if number == 2 && self.preferences.highlight_current_line {
+                            ui.painter()
+                                .rect_filled(ui.max_rect(), 0.0, pal().current_line);
+                        }
                         if self.preferences.line_numbers {
                             ui.label(
                                 RichText::new(format!("{number:>2}"))
@@ -576,10 +753,6 @@ impl App {
                     });
                 }
             });
-        ui.add_space(8.0);
-        if ui.button(t!("prefs.reset")).clicked() {
-            self.preferences = Preferences::default();
-        }
     }
 
     fn project_page(&mut self, ui: &mut Ui) -> (bool, bool, bool) {
@@ -683,31 +856,75 @@ impl App {
     }
 }
 
-fn shortcuts_page(ui: &mut Ui) {
+fn matches_search(query: &str, label: &str) -> bool {
+    let label = label.to_lowercase();
+    query.split_whitespace().all(|word| label.contains(word))
+}
+
+fn shortcuts_page(ui: &mut Ui, query: &str) -> bool {
+    let mac = ui.ctx().os() == egui::os::OperatingSystem::Mac;
+    let all = query.is_empty() || matches_search(query, &t!("prefs.shortcuts"));
+    let mut rows = shortcuts(mac)
+        .filter_map(|(combo, action)| {
+            let keys = shortcut_label(combo, mac);
+            let label = t!(action);
+            (all || matches_search(query, &keys) || matches_search(query, &label))
+                .then_some((keys, label))
+        })
+        .peekable();
+    if rows.peek().is_none() {
+        return false;
+    }
     caption(ui, &t!("prefs.shortcuts"));
-    egui::ScrollArea::vertical()
-        .id_salt("shortcuts")
-        .max_height(330.0)
+    egui::Grid::new("shortcuts-grid")
+        .num_columns(2)
+        .striped(true)
+        .spacing([24.0, 8.0])
         .show(ui, |ui| {
-            egui::Grid::new("shortcuts-grid")
-                .num_columns(2)
-                .striped(true)
-                .spacing([24.0, 8.0])
-                .show(ui, |ui| {
-                    let mac = ui.ctx().os() == egui::os::OperatingSystem::Mac;
-                    for (combo, action) in shortcuts(mac) {
-                        let keys = shortcut_label(combo, mac);
-                        ui.label(RichText::new(keys).monospace().color(pal().accent));
-                        ui.label(t!(action));
-                        ui.end_row();
-                    }
-                });
+            for (keys, label) in rows {
+                ui.label(RichText::new(keys).monospace().color(pal().accent));
+                ui.label(label);
+                ui.end_row();
+            }
         });
+    true
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn search_matches_localized_words_in_any_order() {
+        assert!(matches_search(
+            "wiersz bieżący",
+            "Podświetlaj bieżący wiersz"
+        ));
+        assert!(matches_search("shift f5", "Ctrl Shift F5"));
+        assert!(!matches_search("font size", "Font color"));
+    }
+
+    #[test]
+    fn editor_appearance_survives_reload_and_preserves_legacy_defaults() -> std::io::Result<()> {
+        let temp = tempfile::tempdir()?;
+        let path = temp.path().join("preferences.json");
+        fs::write(&path, r#"{"font_size":14}"#)?;
+        let mut prefs = Preferences::load(Some(&path));
+        assert!(prefs.highlight_current_line);
+        assert_eq!(prefs.row_height().to_bits(), 22.0_f32.to_bits());
+        prefs.highlight_current_line = false;
+        for (spacing, height) in [
+            (LineSpacing::Compact, 20.0_f32),
+            (LineSpacing::Relaxed, 26.0),
+        ] {
+            prefs.line_spacing = spacing;
+            workspace::write_json(&path, &prefs)?;
+            let loaded = Preferences::load(Some(&path));
+            assert_eq!(loaded, prefs);
+            assert_eq!(loaded.row_height().to_bits(), height.to_bits());
+        }
+        Ok(())
+    }
 
     #[test]
     fn navigation_labels_default_to_visible_and_the_setting_persists() -> serde_json::Result<()> {
