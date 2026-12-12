@@ -111,7 +111,14 @@ pub fn write_atomic_checked(
     Ok(())
 }
 
+/// The variable that moves Neruvik's own settings folder, so QA runs and experiments
+/// leave the person's preferences and recent projects alone.
+pub const CONFIG_DIR_VAR: &str = "NERUVIK_CONFIG_DIR";
+
 pub fn recent_path() -> Option<PathBuf> {
+    if let Some(dir) = std::env::var_os(CONFIG_DIR_VAR).filter(|dir| !dir.is_empty()) {
+        return Some(PathBuf::from(dir).join("recent.json"));
+    }
     let current = directories::ProjectDirs::from("", "Neruvik", "Neruvik")?
         .config_dir()
         .to_path_buf();

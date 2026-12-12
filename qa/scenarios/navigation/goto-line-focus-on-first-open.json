@@ -1,0 +1,34 @@
+{
+  "name": "Go to line focuses its input on the first opening",
+  "feature": "navigation.goto-line",
+  "fixture": "unicode",
+  "steps": [
+    {
+      "open": "emoji.txt"
+    },
+    {
+      "frames": 5
+    },
+    {
+      "keys": "Mod+L"
+    },
+    {
+      "frames": 5
+    },
+    {
+      "type": "2"
+    },
+    {
+      "keys": "Enter"
+    },
+    {
+      "expect": {
+        "cursor": [
+          2,
+          1
+        ],
+        "timeout_ms": 1500
+      }
+    }
+  ]
+}

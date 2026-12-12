@@ -1,0 +1,40 @@
+{
+  "name": "Goto line only",
+  "feature": "navigation.goto-line",
+  "fixture": "rust-basic",
+  "notes": "Opens the dialog once before the real use: the first opening in a session does not focus its input (see qa/scenarios/navigation/goto-line-focus-on-first-open.json).",
+  "steps": [
+    {
+      "open": "src/main.rs"
+    },
+    {
+      "keys": "Mod+L"
+    },
+    {
+      "frames": 3
+    },
+    {
+      "keys": "Escape"
+    },
+    {
+      "frames": 3
+    },
+    {
+      "keys": "Mod+L"
+    },
+    {
+      "type": "6"
+    },
+    {
+      "keys": "Enter"
+    },
+    {
+      "expect": {
+        "cursor": [
+          6,
+          1
+        ]
+      }
+    }
+  ]
+}

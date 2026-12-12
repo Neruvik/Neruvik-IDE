@@ -46,6 +46,7 @@ mod permission;
 mod preferences;
 mod proposal;
 mod pty;
+mod qa;
 mod recipes;
 mod review;
 mod runs;
@@ -700,6 +701,9 @@ struct App {
     views: agent::Views,
     specs: specs::Panel,
     engine_label: String,
+    /// Whether opening files may start language servers; QA runs turn them off so the
+    /// result does not depend on what is installed on the machine.
+    language_servers: bool,
 }
 
 impl App {
@@ -816,6 +820,7 @@ impl App {
             views: agent::Views::default(),
             specs: specs::Panel::new(),
             engine_label: String::new(),
+            language_servers: true,
         };
         if let Some(path) = initial {
             app.open_argument(&path, ctx);
@@ -1710,7 +1715,7 @@ impl App {
                 .flatten()
                 .cloned()
                 .unwrap_or_else(|| default.iter().map(|arg| (*arg).into()).collect());
-            match Client::start(workspace.root(), &key, &command, ctx.clone()) {
+            match start_server(self.language_servers, workspace.root(), &key, &command, ctx) {
                 Ok(client) => {
                     self.failed_servers.remove(&key);
                     if !quiet {
@@ -1718,13 +1723,9 @@ impl App {
                     }
                     self.clients.insert(key.clone(), client);
                 }
-                Err(error) => {
+                Err(problem) => {
                     self.failed_servers.insert(key.clone());
-                    self.status = if command.first().is_some_and(|program| program == "phpactor") {
-                        t!("lsp.phpactor_start_failed", error = error).into_owned()
-                    } else {
-                        t!("lsp.start_failed", key = key, error = error).into_owned()
-                    };
+                    self.status = problem;
                     return;
                 }
             }
@@ -2000,6 +2001,26 @@ impl App {
     }
 }
 
+/// Start a language server, or say why it did not start.
+fn start_server(
+    enabled: bool,
+    root: &Path,
+    key: &str,
+    command: &[String],
+    ctx: &Context,
+) -> Result<Client, String> {
+    if !enabled {
+        return Err(t!("lsp.disabled").into_owned());
+    }
+    Client::start(root, key, command, ctx.clone()).map_err(|error| {
+        if command.first().is_some_and(|program| program == "phpactor") {
+            t!("lsp.phpactor_start_failed", error = error).into_owned()
+        } else {
+            t!("lsp.start_failed", key = key, error = error).into_owned()
+        }
+    })
+}
+
 /// The recent projects, or none when the list is missing or unreadable.
 fn read_recent(path: Option<&Path>) -> Vec<PathBuf> {
     path.and_then(|path| workspace::read_json(path).ok())
@@ -2072,13 +2093,31 @@ impl eframe::App for App {
         if self.window_changed.is_some() {
             self.save_preferences();
         }
+        self.shutdown();
+    }
+
+    /// eframe runs this also while the window is hidden or minimized, when `ui` is not
+    /// called, so background results, saves and closing go on.
+    fn logic(&mut self, ctx: &Context, _: &mut eframe::Frame) {
+        self.background(ctx);
+    }
+
+    fn ui(&mut self, root: &mut Ui, _: &mut eframe::Frame) {
+        self.draw(root);
+    }
+}
+
+/// What [`eframe::App`] runs, callable without a native window so QA scenarios can drive
+/// the real app.
+impl App {
+    /// Stop the extension host and the language servers.
+    fn shutdown(&mut self) {
         self.extensions.stop();
         language::stop_all(self.clients.drain().map(|(_, client)| client));
     }
 
-    /// Everything that is not drawing. eframe runs it also while the window is hidden or
-    /// minimized, when `ui` is not called, so background results, saves and closing go on.
-    fn logic(&mut self, ctx: &Context, _: &mut eframe::Frame) {
+    /// Everything that is not drawing: background results, saves and closing.
+    fn background(&mut self, ctx: &Context) {
         self.track_window(ctx);
         if self.closing != Closing::Allowed && ctx.input(|input| input.viewport().close_requested())
         {
@@ -2102,7 +2141,8 @@ impl eframe::App for App {
         }
     }
 
-    fn ui(&mut self, root: &mut Ui, _: &mut eframe::Frame) {
+    /// Draw one frame of the whole window.
+    fn draw(&mut self, root: &mut Ui) {
         let ctx = &root.ctx().clone();
         // Before drawing: the project tree's rows are the ones drawn last frame.
         self.handle_drops(ctx);
@@ -2161,6 +2201,9 @@ impl eframe::App for App {
 }
 
 fn main() -> eframe::Result {
+    if let Some(scripts) = qa::live::scripts_from_args(std::env::args_os()) {
+        return qa::live::run(scripts);
+    }
     let initial = std::env::args_os().nth(1).map(PathBuf::from);
     let saved = preferences::Preferences::load(preferences::path().as_deref());
     i18n::apply(saved.language);

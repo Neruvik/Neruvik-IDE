@@ -1,0 +1,37 @@
+{
+  "name": "Select tab by number",
+  "feature": "navigation.tabs",
+  "fixture": "rust-basic",
+  "steps": [
+    {
+      "open": "src/main.rs"
+    },
+    {
+      "open": "src/lib.rs"
+    },
+    {
+      "open": "Cargo.toml"
+    },
+    {
+      "expect": {
+        "active": "Cargo.toml"
+      }
+    },
+    {
+      "keys": "Mod+1"
+    },
+    {
+      "expect": {
+        "active": "src/main.rs"
+      }
+    },
+    {
+      "keys": "Mod+2"
+    },
+    {
+      "expect": {
+        "active": "src/lib.rs"
+      }
+    }
+  ]
+}

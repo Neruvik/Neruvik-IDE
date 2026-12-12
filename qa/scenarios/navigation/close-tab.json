@@ -1,0 +1,33 @@
+{
+  "name": "Close tab",
+  "feature": "navigation.tabs",
+  "fixture": "rust-basic",
+  "steps": [
+    {
+      "open": "src/main.rs"
+    },
+    {
+      "open": "src/lib.rs"
+    },
+    {
+      "expect": {
+        "tabs": [
+          "src/main.rs",
+          "src/lib.rs"
+        ],
+        "active": "src/lib.rs"
+      }
+    },
+    {
+      "keys": "Mod+W"
+    },
+    {
+      "expect": {
+        "tabs": [
+          "src/main.rs"
+        ],
+        "active": "src/main.rs"
+      }
+    }
+  ]
+}

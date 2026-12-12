@@ -1,0 +1,38 @@
+{
+  "name": "Toggle line comment",
+  "feature": "editing.comments",
+  "fixture": "rust-basic",
+  "steps": [
+    {
+      "open": "src/main.rs"
+    },
+    {
+      "caret": [
+        7,
+        1
+      ]
+    },
+    {
+      "keys": "Mod+Slash"
+    },
+    {
+      "expect": {
+        "line": [
+          7,
+          "    // left + right"
+        ]
+      }
+    },
+    {
+      "keys": "Mod+Slash"
+    },
+    {
+      "expect": {
+        "line": [
+          7,
+          "    left + right"
+        ]
+      }
+    }
+  ]
+}

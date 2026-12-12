@@ -1,0 +1,28 @@
+{
+  "name": "Duplicate line",
+  "feature": "editing.line-commands",
+  "fixture": "rust-basic",
+  "steps": [
+    {
+      "open": "src/main.rs"
+    },
+    {
+      "caret": [
+        7,
+        5
+      ]
+    },
+    {
+      "keys": "Mod+D"
+    },
+    {
+      "expect": {
+        "line": [
+          8,
+          "    left + right"
+        ],
+        "text_contains": "    left + right\n    left + right\n"
+      }
+    }
+  ]
+}

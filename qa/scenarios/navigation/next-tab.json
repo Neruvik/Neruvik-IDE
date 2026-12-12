@@ -1,0 +1,29 @@
+{
+  "name": "Next tab",
+  "feature": "navigation.tabs",
+  "fixture": "rust-basic",
+  "steps": [
+    {
+      "open": "src/main.rs"
+    },
+    {
+      "open": "src/lib.rs"
+    },
+    {
+      "keys": "Mod+1"
+    },
+    {
+      "expect": {
+        "active": "src/main.rs"
+      }
+    },
+    {
+      "keys": "Ctrl+Tab"
+    },
+    {
+      "expect": {
+        "active": "src/lib.rs"
+      }
+    }
+  ]
+}

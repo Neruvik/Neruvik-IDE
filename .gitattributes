@@ -1,1 +1,2 @@
+qa/fixtures/** -text
 scripts/language-tools.versions text eol=lf

@@ -1,0 +1,152 @@
+name: QA nightly
+# Runs the QA scenarios (docs/qa/README.md) every night on every platform: headless three
+# times, to tell unstable scenarios from failing ones, and live in the real binary. On
+# Sundays cargo-mutants measures how many deliberate bugs the tests catch. The summary
+# goes to the #qa-reports Discord channel. No step calls a language model.
+on:
+  schedule:
+    - cron: '23 2 * * 1-6'
+    # Sundays: also mutation testing.
+    - cron: '23 2 * * 0'
+  workflow_dispatch:
+    inputs:
+      mutants:
+        description: Also run mutation testing
+        type: boolean
+        default: false
+  # Changes to this workflow or the summary script check themselves, without Discord.
+  pull_request:
+    paths:
+      - .github/workflows/qa-nightly.yml
+      - scripts/qa-summary.py
+
+concurrency:
+  group: qa-nightly-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_DEV_DEBUG: 0
+  CARGO_TERM_COLOR: always
+  # Pinned software OpenGL for the live run on Windows runners, which have no GPU.
+  MESA_VERSION: 26.3.1
+
+jobs:
+  scenarios:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends pkg-config libgtk-3-dev xvfb xauth libgl1-mesa-dri libegl1 libxkbcommon-x11-0
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: qa
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Build
+        run: cargo build --locked --all-targets
+      - name: Headless scenarios, three runs
+        shell: bash
+        run: |
+          mkdir -p qa-out
+          for run in 1 2 3; do
+            NERUVIK_QA_REPORT="qa-out/headless-$run.json" \
+              cargo test --locked --bin neruvik qa_scenarios || true
+          done
+      - name: Software OpenGL for Windows
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $archive = "mesa3d-$env:MESA_VERSION-release-msvc.7z"
+          Invoke-WebRequest "https://github.com/pal1000/mesa-dist-win/releases/download/$env:MESA_VERSION/$archive" -OutFile $archive
+          7z x $archive -omesa 'x64\*.dll' | Out-Null
+          Copy-Item mesa\x64\*.dll target\debug\
+      - name: Live scenarios
+        shell: bash
+        env:
+          # Mesa's software renderer on Windows; ignored elsewhere.
+          GALLIUM_DRIVER: llvmpipe
+        run: |
+          # macOS has no `timeout`; perl's alarm works on every runner.
+          limit=(perl -e 'alarm shift; exec @ARGV' 1200)
+          run=(target/debug/neruvik --qa-script qa/scenarios --qa-report qa-out/live.json)
+          if [ "$RUNNER_OS" = Linux ]; then
+            "${limit[@]}" xvfb-run -a -s "-screen 0 1600x1000x24" "${run[@]}" || true
+          else
+            "${limit[@]}" "${run[@]}" || true
+          fi
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: qa-${{ matrix.os }}
+          path: qa-out
+          if-no-files-found: warn
+
+  mutants:
+    if: github.event.schedule == '23 2 * * 0' || inputs.mutants
+    runs-on: ubuntu-latest
+    timeout-minutes: 330
+    steps:
+      - uses: actions/checkout@v7
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends pkg-config libgtk-3-dev
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: qa
+          save-if: false
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-mutants
+      # The editing core: line commands, go to line, carets. A missed mutant is a change
+      # to the code that no test notices.
+      - run: |
+          cargo mutants --no-shuffle --jobs 2 --timeout-multiplier 3 \
+            --file src/editing.rs --file src/carets.rs -- --bin neruvik || true
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: mutants
+          path: |
+            mutants.out/outcomes.json
+            mutants.out/missed.txt
+          if-no-files-found: warn
+
+  report:
+    needs: [scenarios, mutants]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          path: artifacts
+      - name: Summarize
+        env:
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          COMMIT: ${{ github.sha }}
+          # A platform without results counts as failed, such as a job that never got a runner.
+          QA_PLATFORMS: ubuntu-latest windows-latest macos-latest
+        run: python3 scripts/qa-summary.py artifacts discord.txt >> "$GITHUB_STEP_SUMMARY"
+      - name: Post to Discord
+        if: github.event_name != 'pull_request'
+        env:
+          WEBHOOK: ${{ secrets.DISCORD_QA_WEBHOOK }}
+        run: |
+          if [ -z "$WEBHOOK" ]; then
+            echo "DISCORD_QA_WEBHOOK secret is not set, skipping the notification."
+            exit 0
+          fi
+          jq -n --rawfile content discord.txt '{content: $content, allowed_mentions: {parse: []}}' |
+            curl --fail-with-body -sS -H "Content-Type: application/json" -d @- "$WEBHOOK"
+      - name: Fail when a scenario gave the wrong result
+        run: head -n 1 discord.txt | grep -q '^✅'

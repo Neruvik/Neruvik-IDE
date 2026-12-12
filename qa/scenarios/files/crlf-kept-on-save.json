@@ -1,0 +1,35 @@
+{
+  "name": "Crlf kept on save",
+  "feature": "files.line-endings",
+  "fixture": "crlf",
+  "steps": [
+    {
+      "open": "windows.txt"
+    },
+    {
+      "expect": {
+        "text": "first\nsecond\nthird\n"
+      }
+    },
+    {
+      "caret": [
+        3,
+        6
+      ]
+    },
+    {
+      "type": "\nfourth"
+    },
+    {
+      "keys": "Mod+S"
+    },
+    {
+      "expect": {
+        "dirty": false,
+        "files": {
+          "windows.txt": "first\r\nsecond\r\nthird\r\nfourth\r\n"
+        }
+      }
+    }
+  ]
+}

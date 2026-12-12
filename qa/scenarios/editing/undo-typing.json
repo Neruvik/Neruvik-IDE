@@ -1,0 +1,39 @@
+{
+  "name": "Undo typing",
+  "feature": "editing.undo",
+  "fixture": "rust-basic",
+  "steps": [
+    {
+      "open": "src/lib.rs"
+    },
+    {
+      "caret": [
+        1,
+        1
+      ]
+    },
+    {
+      "type": "xyz"
+    },
+    {
+      "expect": {
+        "line": [
+          1,
+          "xyzpub fn greet(name: &str) -> String {"
+        ]
+      }
+    },
+    {
+      "keys": "Mod+Z"
+    },
+    {
+      "expect": {
+        "line": [
+          1,
+          "pub fn greet(name: &str) -> String {"
+        ],
+        "dirty": false
+      }
+    }
+  ]
+}
