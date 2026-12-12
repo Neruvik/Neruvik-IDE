@@ -219,6 +219,7 @@ impl App {
         let tab = &mut self.tabs[index];
         let blocks = tab.view.blocks(&tab.text);
         let previous_cursor = tab.cursor;
+        let syntax_set = file_syntax_set(&self.syntax, &tab.relative);
         let view = CodeView {
             diagnostics: &diagnostics,
             test_marks: &test_marks,
@@ -226,8 +227,8 @@ impl App {
             stopped,
             blocks: &blocks,
             id,
-            syntax: syntax_for(&self.syntax, &tab.relative),
-            syntax_set: &self.syntax,
+            syntax: syntax_for(syntax_set, &tab.relative),
+            syntax_set,
             theme: &self.themes.themes["base16-ocean.dark"],
             font: FontId::monospace(self.preferences.font_size),
             row_height: self.preferences.row_height(),
@@ -2084,6 +2085,30 @@ pub(crate) fn reveal_offsets(ctx: &Context, id: egui::Id, tab: &mut Document, of
     }
 }
 
+/// Load TOML only on first use, without rebuilding syntect's bundled grammars.
+pub(crate) fn file_syntax_set<'a>(defaults: &'a SyntaxSet, path: &Path) -> &'a SyntaxSet {
+    static TOML: std::sync::LazyLock<SyntaxSet> = std::sync::LazyLock::new(|| {
+        let mut builder = syntect::parsing::SyntaxSetBuilder::new();
+        builder.add_plain_text_syntax();
+        let grammar = syntect::parsing::SyntaxDefinition::load_from_str(
+            include_str!("../../assets/TOML.sublime-syntax"),
+            true,
+            None,
+        )
+        .expect("the embedded TOML grammar must be valid");
+        builder.add(grammar);
+        builder.build()
+    });
+    if path
+        .extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("toml"))
+    {
+        &TOML
+    } else {
+        defaults
+    }
+}
+
 /// The syntax for a file: by its name, its extension, or a close relative of it.
 pub(crate) fn syntax_for<'set>(
     syntax: &'set SyntaxSet,
@@ -2603,6 +2628,29 @@ mod caret_tests {
         type_text(&mut harness, "f");
         harness.app.request_syntax_completion();
         assert!(harness.app.completion.items.is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn configuration_files_open_with_language_and_highlighting() -> io::Result<()> {
+        for (file, language, text) in [
+            ("Cargo.toml", "TOML", "name = \"example\" # comment"),
+            ("config.yaml", "YAML", "name: example"),
+            ("config.yml", "YAML", "name: example"),
+            ("config.json", "JSON", r#"{"name": "example"}"#),
+        ] {
+            let harness =
+                Harness::with_file(text, egui::os::OperatingSystem::Nix, Path::new(file))?;
+            let tab = &harness.app.tabs[0];
+            assert_eq!(crate::ui::statusbar::language_name(&tab.relative), language);
+            let set = file_syntax_set(&harness.app.syntax, &tab.relative);
+            assert_eq!(syntax_for(set, &tab.relative).name, language);
+            let runs = &tab.highlight.as_ref().expect("highlighted tab").rows[0];
+            assert!(
+                runs.windows(2).any(|pair| pair[0].color != pair[1].color),
+                "{file}"
+            );
+        }
         Ok(())
     }
 
