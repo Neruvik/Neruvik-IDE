@@ -223,6 +223,55 @@ pub fn tab(
     }
 }
 
+/// The height of a tab, and the side of the square buttons next to the tabs.
+pub const TAB_HEIGHT: f32 = 42.0;
+
+/// The red fill of a close button under the pointer, and while pressed.
+pub fn close_fill(pressed: bool) -> Color32 {
+    if pressed {
+        Color32::from_rgb(241, 112, 122)
+    } else {
+        Color32::from_rgb(232, 17, 35)
+    }
+}
+
+/// A flat square button as tall as a tab: red under the pointer for closing, otherwise a faint
+/// tint of the text color.
+pub fn tab_button(
+    ui: &mut Ui,
+    atlas: Option<&egui::TextureHandle>,
+    icon: usize,
+    label: &str,
+    closes: bool,
+) -> egui::Response {
+    let (rect, response) =
+        ui.allocate_exact_size(egui::vec2(TAB_HEIGHT, TAB_HEIGHT), egui::Sense::click());
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, label));
+    let hovered = response.hovered();
+    if hovered {
+        let pressed = response.is_pointer_button_down_on();
+        let ink = pal().ink;
+        let fill = if closes {
+            close_fill(pressed)
+        } else {
+            Color32::from_rgba_unmultiplied(
+                ink.r(),
+                ink.g(),
+                ink.b(),
+                if pressed { 30 } else { 20 },
+            )
+        };
+        ui.painter().rect_filled(rect, 0.0, fill);
+    }
+    let glyph = if hovered && closes {
+        Color32::WHITE
+    } else {
+        pal().muted
+    };
+    paint_icon(ui, atlas, icon, rect.center(), 13.0, glyph);
+    response.on_hover_text(label)
+}
+
 pub fn underline(ui: &Ui, rect: egui::Rect, inset: f32) {
     ui.painter().rect_filled(
         egui::Rect::from_min_max(
@@ -468,6 +517,11 @@ pub fn windows_controls(ui: &mut Ui, ctx: &Context) {
     }
     let maximized = ctx.input(|input| input.viewport().maximized.unwrap_or(false));
     let screen = ctx.screen_rect();
+    // The title bar's full height: the content area plus the margin of its frame on both sides.
+    let (bar_top, bar_bottom) = (
+        ui.max_rect().top() - TITLE_BAR_MARGIN,
+        ui.max_rect().bottom() + TITLE_BAR_MARGIN,
+    );
     for (index, (label, command)) in [
         (t!("chrome.window.close"), egui::ViewportCommand::Close),
         (
@@ -487,17 +541,20 @@ pub fn windows_controls(ui: &mut Ui, ctx: &Context) {
     .enumerate()
     {
         let close = matches!(command, egui::ViewportCommand::Close);
-        let (slot, _) = ui.allocate_exact_size(
-            egui::vec2(CONTROL_WIDTH, TITLE_BAR_HEIGHT - 16.0),
-            egui::Sense::hover(),
-        );
+        // The close button's last stretch lies in the margin of the title bar's frame.
+        let width = if close {
+            CONTROL_WIDTH - TITLE_BAR_MARGIN
+        } else {
+            CONTROL_WIDTH
+        };
+        let (slot, _) = ui.allocate_exact_size(egui::vec2(width, 30.0), egui::Sense::hover());
         // The button fills the whole title bar height, and the close button also the corner
         // that the bar's inner margin leaves free, like the buttons of a native window.
         let rect = egui::Rect::from_min_max(
-            egui::pos2(slot.left(), screen.top()),
+            egui::pos2(slot.left(), bar_top),
             egui::pos2(
                 if close { screen.right() } else { slot.right() },
-                screen.top() + TITLE_BAR_HEIGHT,
+                bar_bottom,
             ),
         );
         let response = ui
@@ -518,8 +575,13 @@ pub fn windows_controls(ui: &mut Ui, ctx: &Context) {
         } else {
             pal().ink
         };
-        let center = egui::pos2(slot.center().x, screen.top() + TITLE_BAR_HEIGHT / 2.0);
-        paint_control_glyph(ui, &command, maximized, center, Stroke::new(1.0_f32, glyph));
+        paint_control_glyph(
+            ui,
+            &command,
+            maximized,
+            egui::pos2(rect.center().x, slot.center().y),
+            Stroke::new(1.0_f32, glyph),
+        );
         if response.clicked() {
             ctx.send_viewport_cmd(command);
         }
@@ -528,8 +590,10 @@ pub fn windows_controls(ui: &mut Ui, ctx: &Context) {
 }
 
 const CONTROL_WIDTH: f32 = 46.0;
-/// The height of the title bar panel.
+/// The height of the title bar's content, inside the margin of its frame.
 pub const TITLE_BAR_HEIGHT: f32 = 53.0;
+/// The inner margin of the title bar's frame, as in `bar` in `main.rs`.
+const TITLE_BAR_MARGIN: f32 = 8.0;
 
 /// The hover and pressed backgrounds: red for closing, a faint tint of the text color for the
 /// rest, which stays visible on both light and dark themes.
