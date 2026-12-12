@@ -1,6 +1,6 @@
 use super::{
     Captured, Choice, Environment, Request, Response, Scope, Source, SuggestionKind, Summary,
-    Value, har, ignore, is_http_file, request_at, save_body, send, summaries,
+    Value, har, ignore, is_http_file, request_at, save_body, secrets, send, summaries,
 };
 use crate::{
     App, Color32, Context, Dock, Document, Frame, PathBuf, Receiver, RichText, TryRecvError, Ui,
@@ -20,6 +20,9 @@ pub static GRAMMAR: crate::grammars::Grammar =
     crate::grammars::Grammar::new(&["http", "rest"], include_str!("http.sublime-syntax"));
 
 const DIR: &str = "http";
+
+/// The service name of the secrets in the system's credential store.
+const SERVICE: &str = "neruvik-http";
 
 /// How long the environment files read for a file stay valid while the file is open.
 const RELOAD: Duration = Duration::from_millis(1500);
@@ -52,6 +55,13 @@ pub struct Finished {
     captured: Vec<(String, String)>,
 }
 
+/// The secrets of one environment, or why they could not be read.
+struct Stored {
+    environment: Option<String>,
+    values: BTreeMap<String, Value>,
+    error: Option<String>,
+}
+
 /// The environment files read for one file and one choice.
 struct Loaded {
     key: (PathBuf, Option<String>),
@@ -76,7 +86,11 @@ pub struct Panel {
     confirm_ignore: bool,
     /// Whether private values are shown in the variables list.
     reveal: bool,
+    /// The form that adds a secret: its name and value.
+    secret_draft: (String, String),
     loaded: RefCell<Option<Rc<Loaded>>>,
+    /// The secrets read from the credential store for one environment, until they change.
+    secrets: RefCell<Option<Stored>>,
 }
 
 impl Panel {
@@ -178,10 +192,116 @@ impl App {
             let directory = directory.parent().unwrap_or(root);
             loaded.environment = Environment::load(directory, root, selected, &self.variables());
             loaded.unignored = ignore::unignored(root, &loaded.environment.keep_private);
+            let (values, error) = self.http_secrets(root, selected);
+            loaded.environment.secret = values;
+            loaded.environment.problems.extend(error);
         }
         let loaded = Rc::new(loaded);
         *self.http.loaded.borrow_mut() = Some(Rc::clone(&loaded));
         loaded
+    }
+
+    /// The secrets of `selected` from the credential store. They are read once and kept
+    /// until one is added or removed, so that drawing a frame never asks the store.
+    fn http_secrets(
+        &self,
+        root: &std::path::Path,
+        selected: Option<&str>,
+    ) -> (BTreeMap<String, Value>, Option<String>) {
+        if let Some(stored) = self
+            .http
+            .secrets
+            .borrow()
+            .as_ref()
+            .filter(|stored| stored.environment.as_deref() == selected)
+        {
+            return (stored.values.clone(), stored.error.clone());
+        }
+        let folder = root.join(DATA_DIR).join(DIR);
+        let mut stored = Stored {
+            environment: selected.map(str::to_owned),
+            values: BTreeMap::new(),
+            error: None,
+        };
+        for name in secrets::names(&folder, selected) {
+            let read = crate::credentials::entry(SERVICE, &secret_account(root, selected, &name))
+                .and_then(|entry| entry.get_password().map_err(|e| e.to_string()));
+            match read {
+                Ok(text) => {
+                    stored.values.insert(
+                        name,
+                        Value {
+                            text,
+                            source: Source::Secret,
+                        },
+                    );
+                }
+                Err(error) => {
+                    stored.error = Some(t!("http.secret.failed", error = error).into_owned());
+                }
+            }
+        }
+        let found = (stored.values.clone(), stored.error.clone());
+        *self.http.secrets.borrow_mut() = Some(stored);
+        found
+    }
+
+    /// Stores `value` in the credential store as the secret `name` of `environment`.
+    pub(crate) fn save_http_secret(
+        &mut self,
+        environment: Option<&str>,
+        name: &str,
+        value: &str,
+    ) -> Result<(), String> {
+        let valid = !name.is_empty()
+            && name
+                .chars()
+                .all(|c| c.is_alphanumeric() || matches!(c, '_' | '-' | '.'));
+        if !valid {
+            return Err(t!("http.secret.bad_name").into_owned());
+        }
+        if value.len() < 4 {
+            return Err(t!("http.secret.short").into_owned());
+        }
+        let root = self
+            .workspace
+            .as_ref()
+            .map(|w| w.root().to_path_buf())
+            .ok_or_else(|| t!("http.error.no_result").into_owned())?;
+        let failed = |error: String| t!("http.secret.failed", error = error).into_owned();
+        crate::credentials::entry(SERVICE, &secret_account(&root, environment, name))
+            .and_then(|entry| entry.set_password(value).map_err(|e| e.to_string()))
+            .map_err(failed)?;
+        secrets::add(&root.join(DATA_DIR).join(DIR), environment, name)
+            .map_err(|e| failed(e.to_string()))?;
+        *self.http.secrets.borrow_mut() = None;
+        *self.http.loaded.borrow_mut() = None;
+        Ok(())
+    }
+
+    /// Removes the secret `name` of `environment` from the credential store.
+    pub(crate) fn forget_http_secret(
+        &mut self,
+        environment: Option<&str>,
+        name: &str,
+    ) -> Result<(), String> {
+        let root = self
+            .workspace
+            .as_ref()
+            .map(|w| w.root().to_path_buf())
+            .ok_or_else(|| t!("http.error.no_result").into_owned())?;
+        let failed = |error: String| t!("http.secret.failed", error = error).into_owned();
+        if let Ok(entry) =
+            crate::credentials::entry(SERVICE, &secret_account(&root, environment, name))
+        {
+            // A value that is already gone is what was asked for.
+            let _ = entry.delete_credential();
+        }
+        secrets::remove(&root.join(DATA_DIR).join(DIR), environment, name)
+            .map_err(|e| failed(e.to_string()))?;
+        *self.http.secrets.borrow_mut() = None;
+        *self.http.loaded.borrow_mut() = None;
+        Ok(())
     }
 
     /// The request at `line` of `tab`, with the variables of the environment `selected`
@@ -394,22 +514,34 @@ impl App {
         let all = Scope::new(&tab.text, &self.http.captured, &loaded.environment).all();
         let captured = self.http.captured.clone();
         let mut reveal = self.http.reveal;
-        let mut clear: Option<Option<String>> = None;
+        let mut draft = self.http.secret_draft.clone();
         ui.add_space(10.0);
         ui.label(RichText::new(t!("http.vars.title")).strong());
         ui.checkbox(&mut reveal, t!("http.vars.reveal"));
+        let mut action = None;
         for (name, value) in &all {
-            let text = if value.source.is_private() && !reveal {
-                "••••••".to_owned()
+            let hidden = match value.source {
+                Source::Secret => true,
+                _ => value.source.is_private() && !reveal,
+            };
+            let text = if hidden {
+                "••••••"
             } else {
-                value.text.clone()
+                &value.text
             };
             ui.horizontal(|ui| {
                 ui.label(RichText::new(name).monospace().size(11.5));
                 ui.label(RichText::new(text).monospace().size(11.5).color(pal().ink))
                     .on_hover_text(value.source.label());
                 if captured.contains_key(name) && ui.small_button("✕").clicked() {
-                    clear = Some(Some(name.clone()));
+                    action = Some(Vars::Clear(name.clone()));
+                }
+                if value.source == Source::Secret {
+                    if ui.small_button(t!("http.secret.forget")).clicked() {
+                        action = Some(Vars::Forget(name.clone()));
+                    }
+                } else if ui.small_button(t!("http.secret.make")).clicked() {
+                    action = Some(Vars::Make(name.clone(), value.text.clone()));
                 }
             });
         }
@@ -417,15 +549,62 @@ impl App {
             ui.label(RichText::new(t!("http.vars.empty")).color(pal().muted));
         }
         if !captured.is_empty() && ui.button(t!("http.vars.clear")).clicked() {
-            clear = Some(None);
+            action = Some(Vars::ClearAll);
         }
-        self.http.reveal = reveal;
-        match clear {
-            Some(Some(name)) => {
-                self.http.captured.remove(&name);
+        ui.add_space(6.0);
+        ui.label(RichText::new(t!("http.secret.add")).strong());
+        ui.horizontal(|ui| {
+            ui.add(
+                egui::TextEdit::singleline(&mut draft.0)
+                    .hint_text(t!("http.secret.name"))
+                    .desired_width(90.0),
+            );
+            ui.add(
+                egui::TextEdit::singleline(&mut draft.1)
+                    .password(true)
+                    .hint_text(t!("http.secret.value"))
+                    .desired_width(90.0),
+            );
+            if ui.button(t!("http.secret.save")).clicked() {
+                action = Some(Vars::Save(draft.0.clone(), draft.1.clone()));
             }
-            Some(None) => self.http.captured.clear(),
-            None => {}
+        });
+        self.http.reveal = reveal;
+        self.http.secret_draft = draft;
+        self.apply_vars(action, choice.name());
+    }
+
+    fn apply_vars(&mut self, action: Option<Vars>, environment: Option<&str>) {
+        let result = match action {
+            None => return,
+            Some(Vars::Clear(name)) => {
+                self.http.captured.remove(&name);
+                return;
+            }
+            Some(Vars::ClearAll) => {
+                self.http.captured.clear();
+                return;
+            }
+            Some(Vars::Forget(name)) => self.forget_http_secret(environment, &name),
+            Some(Vars::Make(name, value)) => {
+                let saved = self.save_http_secret(environment, &name, &value);
+                if saved.is_ok() {
+                    // The secret now holds the value; the in-memory copy would hide it.
+                    self.http.captured.remove(&name);
+                }
+                saved
+            }
+            Some(Vars::Save(name, value)) => {
+                let saved = self.save_http_secret(environment, &name, &value);
+                if saved.is_ok() {
+                    self.http.secret_draft = (String::new(), String::new());
+                    self.status = t!("http.secret.saved", name = name).into_owned();
+                }
+                saved
+            }
+        };
+        if let Err(error) = result {
+            self.status = error;
         }
     }
 
@@ -667,6 +846,16 @@ fn method_color(method: &str) -> Color32 {
     }
 }
 
+/// What the variables list can ask for.
+enum Vars {
+    Clear(String),
+    ClearAll,
+    /// Move a variable's current value into the credential store.
+    Make(String, String),
+    Forget(String),
+    Save(String, String),
+}
+
 /// What the bar can ask for.
 enum Bar {
     Pick(Choice),
@@ -767,4 +956,13 @@ impl Notes<'_> {
         });
         action
     }
+}
+
+/// The credential store's account of a secret: the project, the environment and the name.
+fn secret_account(root: &std::path::Path, environment: Option<&str>, name: &str) -> String {
+    format!(
+        "{}|{}|{name}",
+        root.display(),
+        environment.unwrap_or_default()
+    )
 }

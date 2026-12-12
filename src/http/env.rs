@@ -53,6 +53,8 @@ pub enum Source {
     DotEnv(PathBuf),
     /// The variables of the project's own environment in its settings.
     Project,
+    /// A secret kept in the system's credential store, never in a file.
+    Secret,
 }
 
 impl Source {
@@ -65,6 +67,7 @@ impl Source {
             Self::Public(path) => t!("http.source.public", path = path.display()).into_owned(),
             Self::DotEnv(path) => t!("http.source.dotenv", path = path.display()).into_owned(),
             Self::Project => t!("http.source.project").into_owned(),
+            Self::Secret => t!("http.source.secret").into_owned(),
         }
     }
 
@@ -72,7 +75,7 @@ impl Source {
     /// the `.env` files that are not committed, and what a response returned.
     pub fn is_private(&self) -> bool {
         match self {
-            Self::Captured(_) | Self::Private(_) => true,
+            Self::Captured(_) | Self::Private(_) | Self::Secret => true,
             Self::DotEnv(path) => is_local(path),
             Self::File | Self::Public(_) | Self::Project => false,
         }
@@ -114,6 +117,8 @@ type Variables = BTreeMap<String, Value>;
 pub struct Environment {
     /// The environments the files define, sorted.
     pub names: Vec<String>,
+    /// Secrets from the credential store, filled in by the application.
+    pub secret: Variables,
     pub private: Variables,
     pub public: Variables,
     pub dotenv: Variables,

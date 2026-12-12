@@ -15,6 +15,7 @@ pub mod har;
 mod ignore;
 mod resolve;
 mod scope;
+mod secrets;
 mod send;
 mod suggest;
 mod syntax;

@@ -437,3 +437,36 @@ http.vars.empty:
 http.vars.clear:
   en: "Clear captured values"
   pl: "Wyczyść przechwycone wartości"
+http.source.secret:
+  en: "secret in the system keychain"
+  pl: "sekret w systemowym magazynie kluczy"
+http.secret.add:
+  en: "Add secret"
+  pl: "Dodaj sekret"
+http.secret.name:
+  en: "name"
+  pl: "nazwa"
+http.secret.value:
+  en: "value"
+  pl: "wartość"
+http.secret.save:
+  en: "Save to keychain"
+  pl: "Zapisz w magazynie kluczy"
+http.secret.make:
+  en: "Make secret"
+  pl: "Zrób sekretem"
+http.secret.forget:
+  en: "Remove from keychain"
+  pl: "Usuń z magazynu kluczy"
+http.secret.short:
+  en: "A secret needs at least 4 characters, so that it can be hidden in the history"
+  pl: "Sekret musi mieć co najmniej 4 znaki, aby dało się go ukryć w historii"
+http.secret.bad_name:
+  en: "A variable name uses letters, digits, _, - and ."
+  pl: "Nazwa zmiennej składa się z liter, cyfr, _, - i ."
+http.secret.failed:
+  en: "Keychain: %{error}"
+  pl: "Magazyn kluczy: %{error}"
+http.secret.saved:
+  en: "Saved %{name} in the system keychain"
+  pl: "Zapisano %{name} w systemowym magazynie kluczy"

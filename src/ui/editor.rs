@@ -2461,6 +2461,43 @@ mod completion_tests {
         Ok(())
     }
 
+    #[test]
+    fn a_secret_lives_in_the_credential_store_and_resolves_by_name() -> io::Result<()> {
+        let project = tempfile::tempdir()?;
+        fs::write(
+            project.path().join("api.http"),
+            "GET http://a.test/?k={{apikey}}\n",
+        )?;
+        let ctx = Context::default();
+        let mut app = App::new(&ctx, None);
+        app.recent_path = None;
+        app.open_project(project.path(), &ctx);
+        app.open_tab(Path::new("api.http"));
+        // Machines without a credential store (CI) cannot run this part.
+        if app
+            .save_http_secret(Some("dev"), "apikey", "key-12345")
+            .is_err()
+        {
+            return Ok(());
+        }
+        let resolve = |app: &App, environment| app.http_request(&app.tabs[0], 0, environment);
+        let (_, request) = resolve(&app, Some("dev")).map_err(io::Error::other)?;
+        assert_eq!(request.url, "http://a.test/?k=key-12345");
+        assert_eq!(request.masked, ["key-12345"]);
+        // Another environment has no such secret, and nothing was written to a file.
+        assert!(resolve(&app, None).is_err());
+        let index = fs::read_to_string(project.path().join(".neruvik/http/secrets.json"))?;
+        assert!(
+            index.contains("apikey") && !index.contains("key-12345"),
+            "{index}"
+        );
+        assert!(app.save_http_secret(Some("dev"), "short", "abc").is_err());
+        app.forget_http_secret(Some("dev"), "apikey")
+            .map_err(io::Error::other)?;
+        assert!(resolve(&app, Some("dev")).is_err());
+        Ok(())
+    }
+
     /// Serves one canned reply per connection and returns the requests it saw.
     fn serve_replies(replies: Vec<String>) -> (u16, std::thread::JoinHandle<Vec<String>>) {
         use std::io::{Read, Write};

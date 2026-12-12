@@ -42,6 +42,7 @@ impl<'a> Scope<'a> {
                     source: Source::File,
                 })
             })
+            .or_else(|| self.environment.secret.get(name).cloned())
             .or_else(|| self.environment.private.get(name).cloned())
             .or_else(|| self.environment.public.get(name).cloned())
             .or_else(|| self.environment.dotenv.get(name).cloned())
@@ -56,6 +57,7 @@ impl<'a> Scope<'a> {
             &environment.dotenv,
             &environment.public,
             &environment.private,
+            &environment.secret,
         ];
         let mut all = BTreeMap::new();
         for layer in layers {
