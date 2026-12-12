@@ -25,7 +25,7 @@ pub fn run(file: &Path) -> Result<Option<Report>, String> {
     if !scenario.modes.contains(&Mode::Headless) {
         return Ok(None);
     }
-    let (_project, root) = runner::prepare_project(file, &scenario)?;
+    let project = runner::prepare_project(file, &scenario)?;
     let os = scenario.os.map_or_else(simulated_os, Into::into);
 
     let mut harness = Harness::builder()
@@ -45,12 +45,18 @@ pub fn run(file: &Path) -> Result<Option<Report>, String> {
     // system's fonts have in a real window, so draw a box as the app does.
     ctx.set_missing_glyph_policy(egui::epaint::text::MissingGlyphPolicy::Tofu);
     let preferences = runner::preferences(&scenario)?;
-    *harness.state_mut() = Some(isolated_app(&ctx, &root, preferences));
+    *harness.state_mut() = Some(isolated_app(&ctx, &project.root, &scenario, preferences));
 
     let shown = file
         .strip_prefix(env!("CARGO_MANIFEST_DIR"))
         .unwrap_or(file);
-    let mut runner = Runner::new(scenario, shown.to_path_buf(), Mode::Headless, os, root);
+    let mut runner = Runner::new(
+        scenario,
+        shown.to_path_buf(),
+        Mode::Headless,
+        os,
+        project.root,
+    );
     let start = Instant::now();
     // The label of the widget to click once it is on screen, and since when.
     let mut clicking: Option<(String, f64)> = None;
@@ -128,11 +134,11 @@ pub fn run(file: &Path) -> Result<Option<Report>, String> {
 }
 
 /// What a person would call this widget: its label, the hint of an empty text field, or
-/// the text itself when it is only text.
+/// the text it shows when it is only text or a list to choose from.
 fn name(node: &Node<'_>) -> Option<String> {
     let node = node.accesskit_node();
     let text = match node.role() {
-        Role::Label => node.value(),
+        Role::Label | Role::ComboBox => node.value(),
         _ => None,
     };
     text.or_else(|| node.label())
@@ -197,13 +203,18 @@ fn simulated_os() -> OperatingSystem {
 }
 
 /// The app with the scenario's preferences instead of the person's, no recent projects,
-/// no language servers, and the project open.
-fn isolated_app(ctx: &egui::Context, root: &Path, preferences: preferences::Preferences) -> App {
+/// only the scenario's language servers, and the project open.
+fn isolated_app(
+    ctx: &egui::Context,
+    root: &Path,
+    scenario: &Scenario,
+    preferences: preferences::Preferences,
+) -> App {
     let mut app = App::new(ctx, None);
     app.recent_path = None;
     app.preferences_path = None;
     app.preferences = preferences;
-    app.language_servers = false;
+    app.language_servers = !scenario.language_servers.is_empty();
     app.open_project(root, ctx);
     app
 }

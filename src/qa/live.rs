@@ -114,7 +114,7 @@ struct Current {
     app: App,
     runner: Runner,
     started: Instant,
-    _project: tempfile::TempDir,
+    _project: runner::Project,
 }
 
 impl Live {
@@ -186,16 +186,22 @@ fn start(file: &Path, ctx: &Context) -> Result<Option<Current>, String> {
         return Ok(None);
     }
     let preferences = runner::preferences(&scenario)?;
-    let (project, root) = runner::prepare_project(file, &scenario)?;
+    let project = runner::prepare_project(file, &scenario)?;
     // Each scenario starts as a fresh session: no focus, window positions or widget state
     // left over from the one before.
     ctx.memory_mut(|memory| *memory = egui::Memory::default());
     let mut app = App::new(ctx, None);
     app.preferences = preferences;
-    app.language_servers = false;
+    app.language_servers = !scenario.language_servers.is_empty();
     theme::apply(ctx, &app.preferences.theme);
-    app.open_project(&root, ctx);
-    let runner = Runner::new(scenario, file.to_path_buf(), Mode::Live, ctx.os(), root);
+    app.open_project(&project.root, ctx);
+    let runner = Runner::new(
+        scenario,
+        file.to_path_buf(),
+        Mode::Live,
+        ctx.os(),
+        project.root.clone(),
+    );
     Ok(Some(Current {
         app,
         runner,

@@ -1,0 +1,59 @@
+{
+  "name": "A proposed change reaches the file only after Apply",
+  "feature": "agent.panel",
+  "fixture": "rust-basic",
+  "agent": [
+    {
+      "answer": {
+        "summary": "Rename the greeting.",
+        "files": [
+          {
+            "path": "src/lib.rs",
+            "content": "pub fn greet(name: &str) -> String {\n    format!(\"Hi, {name}!\")\n}\n"
+          }
+        ]
+      }
+    }
+  ],
+  "modes": [
+    "headless"
+  ],
+  "steps": [
+    {
+      "click": "Ask"
+    },
+    {
+      "click": "Propose Change"
+    },
+    {
+      "click": "Describe the change; you will see a diff before anything is saved…"
+    },
+    {
+      "type": "Say Hi"
+    },
+    {
+      "keys": "Enter"
+    },
+    {
+      "expect": {
+        "visible": "Files change only after you accept.",
+        "files": {
+          "src/lib.rs": "pub fn greet(name: &str) -> String {\n    format!(\"Hello, {name}!\")\n}\n"
+        }
+      }
+    },
+    {
+      "click": "Hide Agent panel"
+    },
+    {
+      "click": "Apply"
+    },
+    {
+      "expect": {
+        "files": {
+          "src/lib.rs": "pub fn greet(name: &str) -> String {\n    format!(\"Hi, {name}!\")\n}\n"
+        }
+      }
+    }
+  ]
+}

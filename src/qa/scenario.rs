@@ -8,6 +8,8 @@ use egui::os::OperatingSystem;
 use egui::{Event, Key, Modifiers};
 use serde::Deserialize;
 
+use super::fakes::{AgentTurn, HttpReply};
+
 /// How long an `expect` step waits for the app to reach the expected state by default.
 pub const DEFAULT_TIMEOUT_MS: u64 = 3000;
 
@@ -22,9 +24,20 @@ pub struct Scenario {
     /// Make the fixture a Git repository with one commit of all its files.
     #[serde(default)]
     pub git: bool,
-    /// Text files added to the copy of the fixture, before the Git commit.
+    /// Text files added to the copy of the fixture, before the Git commit. `${HTTP}` in
+    /// them is the address of the `http` server.
     #[serde(default)]
     pub files: BTreeMap<PathBuf, String>,
+    /// What the agent's CLI does in each of its runs. Without any, no agent is installed.
+    #[serde(default)]
+    pub agent: Vec<AgentTurn>,
+    /// Language servers by the name of their program, such as `rust-analyzer`, with the
+    /// result they give for each method. Without any, language servers are off.
+    #[serde(default)]
+    pub language_servers: BTreeMap<String, BTreeMap<String, serde_json::Value>>,
+    /// Replies of a local HTTP server, by method and path, such as `GET /users`.
+    #[serde(default)]
+    pub http: BTreeMap<String, HttpReply>,
     /// Preferences that differ from the defaults, as the preferences file stores them.
     #[serde(default)]
     pub preferences: serde_json::Map<String, serde_json::Value>,
@@ -174,6 +187,8 @@ pub struct Expect {
     /// lines hidden in a fold.
     pub shown_contains: Option<String>,
     pub shown_lacks: Option<String>,
+    /// The agent's last answer contains this.
+    pub answer_contains: Option<String>,
     /// The project's Git repository.
     pub git: Option<GitExpect>,
     #[serde(default = "default_timeout")]

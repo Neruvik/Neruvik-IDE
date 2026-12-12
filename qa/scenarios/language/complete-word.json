@@ -1,0 +1,61 @@
+{
+  "name": "Pick a completion from the language server",
+  "feature": "editing.completion",
+  "fixture": "rust-basic",
+  "language_servers": {
+    "rust-analyzer": {
+      "initialize": {
+        "capabilities": {
+          "positionEncoding": "utf-16",
+          "textDocumentSync": 1,
+          "completionProvider": {}
+        }
+      },
+      "textDocument/completion": [
+        {
+          "label": "greet_all",
+          "kind": 3
+        }
+      ]
+    }
+  },
+  "modes": [
+    "headless"
+  ],
+  "steps": [
+    {
+      "open": "src/lib.rs"
+    },
+    {
+      "caret": [
+        3,
+        2
+      ]
+    },
+    {
+      "keys": "Enter"
+    },
+    {
+      "type": "gre"
+    },
+    {
+      "keys": "Mod+Space"
+    },
+    {
+      "expect": {
+        "visible": "greet_all"
+      }
+    },
+    {
+      "keys": "Enter"
+    },
+    {
+      "expect": {
+        "line": [
+          4,
+          "greet_all"
+        ]
+      }
+    }
+  ]
+}

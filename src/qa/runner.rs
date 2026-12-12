@@ -11,6 +11,7 @@ use egui::os::OperatingSystem;
 use egui::{Context, Event, Modifiers, PointerButton};
 use serde::Serialize;
 
+use super::fakes::{self, Fakes};
 use super::probe::{self, State};
 use super::scenario::{self, Mode, Scenario, Step};
 use crate::App;
@@ -394,27 +395,41 @@ fn write(path: &Path, text: &str) -> io::Result<()> {
     fs::write(path, text)
 }
 
-/// A fresh copy of the scenario's fixture in a temporary folder, and its canonical path.
+/// A fresh copy of a scenario's fixture, with the stand-ins for outside programs running.
+pub struct Project {
+    /// The canonical path of the copy.
+    pub root: PathBuf,
+    // In this order: the programs stop before the folder they work in goes away.
+    _fakes: Fakes,
+    _dir: tempfile::TempDir,
+}
+
+/// Copy the scenario's fixture to a temporary folder and start its stand-ins.
 ///
 /// # Errors
 ///
 /// Fails when the fixture is missing or cannot be copied, or `git` fails.
-pub fn prepare_project(
-    file: &Path,
-    scenario: &Scenario,
-) -> Result<(tempfile::TempDir, PathBuf), String> {
+pub fn prepare_project(file: &Path, scenario: &Scenario) -> Result<Project, String> {
     let fixture = fixture_dir(file, &scenario.fixture).map_err(|e| e.to_string())?;
     let project = tempfile::tempdir().map_err(|e| e.to_string())?;
     copy_fixture(&fixture, project.path()).map_err(|e| e.to_string())?;
     let root = dunce::canonicalize(project.path()).map_err(|e| e.to_string())?;
+    let (fakes, http) = fakes::start(file, scenario, &root)?;
     for (path, text) in &scenario.files {
-        write(&root.join(probe::native(path)), text)
-            .map_err(|e| format!("{}: {e}", path.display()))?;
+        write(
+            &root.join(probe::native(path)),
+            &text.replace("${HTTP}", &http),
+        )
+        .map_err(|e| format!("{}: {e}", path.display()))?;
     }
     if scenario.git {
         init_git(&root)?;
     }
-    Ok((project, root))
+    Ok(Project {
+        root,
+        _fakes: fakes,
+        _dir: project,
+    })
 }
 
 fn init_git(root: &Path) -> Result<(), String> {

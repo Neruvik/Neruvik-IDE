@@ -1,0 +1,27 @@
+{
+  "name": "Without an agent the editor says how to get one",
+  "feature": "agent.panel",
+  "fixture": "rust-basic",
+  "modes": [
+    "headless"
+  ],
+  "steps": [
+    {
+      "open": "src/lib.rs"
+    },
+    {
+      "click": "Ask about the code…"
+    },
+    {
+      "type": "Hello"
+    },
+    {
+      "keys": "Enter"
+    },
+    {
+      "expect": {
+        "status_contains": "Install Claude Code"
+      }
+    }
+  ]
+}

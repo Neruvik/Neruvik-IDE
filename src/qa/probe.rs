@@ -25,6 +25,8 @@ pub struct State {
     /// The active tab's text as the editor draws it, without folded lines.
     #[serde(skip)]
     pub shown: String,
+    /// The agent's last answer.
+    pub answer: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -61,6 +63,7 @@ impl State {
             shown: active
                 .and_then(|_| Layout::load(ctx))
                 .map_or_else(String::new, |layout| layout.text().to_owned()),
+            answer: app.agent_turns.last().map(|turn| turn.answer.clone()),
         }
     }
 
@@ -136,6 +139,12 @@ impl State {
         if let Some(part) = &expect.shown_lacks {
             check(!self.shown.contains(part.as_str()), &|| {
                 format!("the editor still shows {part:?}")
+            });
+        }
+        if let Some(part) = &expect.answer_contains {
+            let answer = self.answer.as_deref().unwrap_or_default();
+            check(answer.contains(part.as_str()), &|| {
+                format!("the agent's answer is {answer:?}, which lacks {part:?}")
             });
         }
         for (path, text) in &expect.files {

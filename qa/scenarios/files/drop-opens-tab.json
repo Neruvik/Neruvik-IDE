@@ -2,6 +2,10 @@
   "name": "A file dropped on the window opens in a tab",
   "feature": "files.drop",
   "fixture": "rust-basic",
+  "notes": "Headless only: on Windows a real drop follows the mouse, which a live run does not control.",
+  "modes": [
+    "headless"
+  ],
   "steps": [
     {
       "open": "src/main.rs"
