@@ -813,7 +813,8 @@ impl App {
                 }
             }
             ui.separator();
-            assist_click = assist::assist_box(ui, review);
+            assist_click =
+                assist::assist_box(ui, &mut review.assist, matches!(review.diff, Some(Ok(_))));
             ui.separator();
             if review.target.is_some() {
                 match comment_box(ui, review, lab) {
