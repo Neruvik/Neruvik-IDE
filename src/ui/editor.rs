@@ -2424,6 +2424,44 @@ mod completion_tests {
     }
 
     #[test]
+    fn the_environment_selector_changes_what_a_request_resolves_to() -> io::Result<()> {
+        let project = tempfile::tempdir()?;
+        let path = Path::new("api.http");
+        let text = "GET {{host}}/x?u={{user}}&m={{missing}}\n";
+        fs::write(project.path().join(path), text)?;
+        fs::write(
+            project.path().join("http-client.env.json"),
+            r#"{"dev": {"host": "http://dev.test"}, "prod": {"host": "http://prod.test", "user": "p"}}"#,
+        )?;
+        fs::write(
+            project.path().join("http-client.private.env.json"),
+            r#"{"dev": {"user": "me"}}"#,
+        )?;
+        fs::write(project.path().join(".env"), "missing=from-dotenv\n")?;
+        let ctx = Context::default();
+        let mut app = App::new(&ctx, None);
+        app.recent_path = None;
+        app.open_project(project.path(), &ctx);
+        app.open_tab(path);
+        let resolve = |app: &App| app.http_request(&app.tabs[0], 0, app.http.choice(path).name());
+        // No environment: `host` has no value.
+        assert!(resolve(&app).is_err());
+        assert_eq!(crate::http::warnings(&app, &app.tabs[0]).len(), 2);
+        app.http
+            .choices
+            .insert(path.into(), crate::http::Choice::Named("dev".into()));
+        let (_, dev) = resolve(&app).map_err(io::Error::other)?;
+        assert_eq!(dev.url, "http://dev.test/x?u=me&m=from-dotenv");
+        assert_eq!(crate::http::warnings(&app, &app.tabs[0]).len(), 0);
+        app.http
+            .choices
+            .insert(path.into(), crate::http::Choice::Named("prod".into()));
+        let (_, prod) = resolve(&app).map_err(io::Error::other)?;
+        assert_eq!(prod.url, "http://prod.test/x?u=p&m=from-dotenv");
+        Ok(())
+    }
+
+    #[test]
     fn server_completions_are_appended_to_the_local_declaration() -> io::Result<()> {
         let project = tempfile::tempdir()?;
         let path = Path::new("index.tsx");

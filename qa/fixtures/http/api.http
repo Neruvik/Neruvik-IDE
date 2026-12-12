@@ -1,0 +1,4 @@
+@host = http://localhost:1
+
+### Login
+POST {{host}}/login

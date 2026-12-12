@@ -186,7 +186,7 @@ impl App {
 
     /// The request at `line` of `tab`, with the variables of the environment `selected`
     /// filled in. The files are read again, so a value saved a moment ago counts.
-    fn http_request(
+    pub(crate) fn http_request(
         &self,
         tab: &Document,
         line: usize,

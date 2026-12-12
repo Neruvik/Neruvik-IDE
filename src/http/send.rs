@@ -290,4 +290,43 @@ mod tests {
         assert_eq!(fs::read(&second)?, b"two");
         Ok(())
     }
+
+    #[test]
+    fn a_token_captured_from_a_real_response_is_used_by_the_next_request() {
+        use crate::http::{
+            Scope,
+            env::{Environment, Source, Value},
+            request_at,
+            scope::Captured,
+        };
+        let (port, server) = serve(vec![
+            json_reply("200 OK", "{\"data\": {\"token\": \"tok-123\"}}"),
+            json_reply("200 OK", "{}"),
+        ]);
+        let text = format!(
+            "@host = http://127.0.0.1:{port}\n\n### Login\n# @capture token = body.$.data.token\nPOST {{{{host}}}}/login\n\n### Me\nGET {{{{host}}}}/me\nAuthorization: Bearer {{{{token}}}}\n"
+        );
+        let environment = Environment::default();
+        let mut captured = Captured::new();
+        let scope = Scope::new(&text, &captured, &environment);
+        // Before the login there is no token.
+        assert!(request_at(&text, 7, &scope, Path::new(".")).is_err());
+        let (_, login) = request_at(&text, 3, &scope, Path::new(".")).unwrap();
+        let response = send(&login).unwrap();
+        for capture in &login.captures {
+            captured.insert(
+                capture.name.clone(),
+                Value {
+                    text: capture.extract(&response).unwrap(),
+                    source: Source::Captured("Login".into()),
+                },
+            );
+        }
+        let scope = Scope::new(&text, &captured, &environment);
+        let (_, me) = request_at(&text, 7, &scope, Path::new(".")).unwrap();
+        assert_eq!(me.masked, ["tok-123"]);
+        send(&me).unwrap();
+        let seen = server.join().unwrap();
+        assert!(seen[1].contains("Bearer tok-123"), "{}", seen[1]);
+    }
 }
