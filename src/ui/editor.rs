@@ -2461,6 +2461,102 @@ mod completion_tests {
         Ok(())
     }
 
+    /// Serves one canned reply per connection and returns the requests it saw.
+    fn serve_replies(replies: Vec<String>) -> (u16, std::thread::JoinHandle<Vec<String>>) {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("a port");
+        let port = listener.local_addr().expect("an address").port();
+        let handle = std::thread::spawn(move || {
+            let mut seen = Vec::new();
+            for reply in replies {
+                let (mut stream, _) = listener.accept().expect("a connection");
+                let mut buffer = [0_u8; 8192];
+                let read = stream.read(&mut buffer).expect("a request");
+                seen.push(String::from_utf8_lossy(&buffer[..read]).into_owned());
+                stream.write_all(reply.as_bytes()).expect("a reply");
+            }
+            seen
+        });
+        (port, handle)
+    }
+
+    /// The demo project of the HTTP client: `.env` files, both JSON files, a login whose
+    /// token two later requests reuse, all sent by the application to a local server.
+    #[test]
+    fn a_login_token_and_private_values_flow_through_the_application() -> io::Result<()> {
+        let json = |body: &str| {
+            format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            )
+        };
+        let (port, server) = serve_replies(vec![
+            json(r#"{"access_token": "tok-9f8e7d"}"#),
+            json("{}"),
+            json("{}"),
+        ]);
+        let project = tempfile::tempdir()?;
+        let root = project.path();
+        let text = "### Login\n# @capture token = body.$.access_token\nPOST http://127.0.0.1:{{port}}/login\nContent-Type: application/json\n\n{\"user\": \"{{user}}\", \"password\": \"{{password}}\"}\n\n### Me\nGET http://127.0.0.1:{{port}}/me\nAuthorization: Bearer {{token}}\n\n### Items\nGET http://127.0.0.1:{{port}}/items?tenant={{WHO}}\nAuthorization: Bearer {{token}}\n";
+        fs::write(root.join("api.http"), text)?;
+        fs::write(
+            root.join("http-client.env.json"),
+            format!(
+                r#"{{"dev": {{"port": {port}, "user": "ann", "password": "public-placeholder"}}}}"#
+            ),
+        )?;
+        fs::write(
+            root.join("http-client.private.env.json"),
+            r#"{"dev": {"password": "hunter2-real"}}"#,
+        )?;
+        fs::write(root.join(".env"), "WHO=base\n")?;
+        fs::write(root.join(".env.local"), "WHO=local\n")?;
+        fs::write(root.join(".env.dev"), "WHO=dev\n")?;
+        fs::write(root.join(".env.dev.local"), "WHO=\"dev-local\"\n")?;
+        let ctx = Context::default();
+        let mut app = App::new(&ctx, None);
+        app.recent_path = None;
+        app.open_project(root, &ctx);
+        app.open_tab(Path::new("api.http"));
+        app.http
+            .choices
+            .insert("api.http".into(), crate::http::Choice::Named("dev".into()));
+        for line in [0, 8, 12] {
+            app.execute_http_at(line, &ctx);
+            for _ in 0..500 {
+                app.poll_http();
+                if app.http.job.is_none() {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            assert!(app.http.job.is_none(), "{}", app.http.result);
+            assert!(app.http.result.contains("HTTP 200"), "{}", app.http.result);
+        }
+        assert_eq!(app.http.captured["token"].text, "tok-9f8e7d");
+        let seen = server.join().expect("the server finished");
+        assert!(
+            seen[0].contains("hunter2-real"),
+            "private beats public: {}",
+            seen[0]
+        );
+        assert!(seen[1].contains("Bearer tok-9f8e7d"), "{}", seen[1]);
+        assert!(seen[2].contains("tenant=dev-local"), "{}", seen[2]);
+        // No history entry holds the private password or the token.
+        let history = root.join(".neruvik/http/history");
+        let mut files = 0;
+        for entry in fs::read_dir(history)? {
+            let text = fs::read_to_string(entry?.path())?;
+            assert!(
+                !text.contains("hunter2-real") && !text.contains("tok-9f8e7d"),
+                "{text}"
+            );
+            files += 1;
+        }
+        assert_eq!(files, 3);
+        Ok(())
+    }
+
     #[test]
     fn server_completions_are_appended_to_the_local_declaration() -> io::Result<()> {
         let project = tempfile::tempdir()?;
