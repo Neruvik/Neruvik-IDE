@@ -838,8 +838,8 @@ impl App {
                     egui::ScrollArea::vertical()
                         .max_height(240.0)
                         .show(ui, |ui| {
-                            if let Some(text) = &self.hover {
-                                ui.add(egui::Label::new(text).selectable(true).wrap());
+                            if let Some(parts) = &self.hover {
+                                crate::documentation::show(ui, &mut self.markdown, parts);
                             }
                         });
                 });
@@ -849,8 +849,12 @@ impl App {
             return;
         }
 
-        let mut choose = None;
+        self.document_selected();
         let scroll_to_selection = std::mem::take(&mut self.completion.scroll_to_selection);
+        let width = 380.0_f32.min((ctx.content_rect().width() - 24.0).max(100.0));
+        // Without room for both side by side the documentation goes below the list.
+        let beside = ctx.content_rect().width() >= width + DOCS_WIDTH + 48.0;
+        let mut choose = None;
         egui::Window::new(t!("editor.completion.title"))
             .id(egui::Id::unique("completion-popup"))
             .fixed_pos(caret + egui::vec2(0.0, 4.0))
@@ -858,51 +862,46 @@ impl App {
             .title_bar(false)
             .movable(false)
             .resizable(false)
-            .frame(
-                Frame::new()
-                    .fill(pal().panel)
-                    .corner_radius(10.0)
-                    .stroke(Stroke::new(1.0_f32, pal().line))
-                    .inner_margin(5.0)
-                    .shadow(egui::epaint::Shadow {
-                        offset: [0, 6],
-                        blur: 18,
-                        spread: 0,
-                        color: Color32::from_black_alpha(90),
-                    }),
-            )
+            .frame(popup_frame())
             .show(ctx, |ui| {
-                ui.set_width(380.0_f32.min((ctx.content_rect().width() - 24.0).max(100.0)));
                 ui.spacing_mut().item_spacing.y = 2.0;
-                egui::ScrollArea::vertical()
-                    .id_salt("completion-list")
-                    .max_height(262.0)
-                    .auto_shrink([false, true])
-                    .show(ui, |ui| {
-                        for (index, suggestion) in self.completion.items.iter().enumerate() {
-                            let selected = index == self.completion.index;
-                            let response = completion_row(ui, suggestion, selected);
-                            if selected && scroll_to_selection {
-                                ui.scroll_to_rect(response.rect, None);
-                            }
-                            if response.clicked() {
-                                choose = Some(index);
-                            }
-                        }
-                    });
-                if let Some(docs) = self
+                let documented = self
                     .completion
-                    .items
-                    .get(self.completion.index)
-                    .and_then(crate::completion::Item::documentation)
-                {
+                    .documented
+                    .as_ref()
+                    .filter(|documented| !documented.parts.is_empty());
+                let mut list = |ui: &mut Ui| {
+                    ui.set_width(width);
+                    choose = completion_list(ui, &self.completion, scroll_to_selection);
+                };
+                let mut docs = |ui: &mut Ui, width: f32| {
+                    if let Some(documented) = documented {
+                        ui.set_width(width);
+                        egui::ScrollArea::vertical()
+                            .id_salt(("completion-docs", self.completion.index))
+                            .max_height(262.0)
+                            .auto_shrink([false, true])
+                            .show(ui, |ui| {
+                                crate::documentation::show(
+                                    ui,
+                                    &mut self.markdown,
+                                    &documented.parts,
+                                );
+                            });
+                    }
+                };
+                if documented.is_none() {
+                    list(ui);
+                } else if beside {
+                    ui.horizontal_top(|ui| {
+                        ui.vertical(&mut list);
+                        ui.separator();
+                        ui.vertical(|ui| docs(ui, DOCS_WIDTH));
+                    });
+                } else {
+                    list(ui);
                     ui.separator();
-                    egui::ScrollArea::vertical()
-                        .id_salt(("completion-docs", self.completion.index))
-                        .max_height(120.0)
-                        .show(ui, |ui| {
-                            ui.add(egui::Label::new(docs).wrap());
-                        });
+                    docs(ui, width);
                 }
             });
         if let Some(index) = choose {
@@ -944,6 +943,45 @@ impl App {
         }
         self.shift_down = shift;
     }
+}
+
+/// The width of the documentation shown with the completion list.
+const DOCS_WIDTH: f32 = 340.0;
+
+fn popup_frame() -> Frame {
+    Frame::new()
+        .fill(pal().panel)
+        .corner_radius(10.0)
+        .stroke(Stroke::new(1.0_f32, pal().line))
+        .inner_margin(5.0)
+        .shadow(egui::epaint::Shadow {
+            offset: [0, 6],
+            blur: 18,
+            spread: 0,
+            color: Color32::from_black_alpha(90),
+        })
+}
+
+/// The suggestions; the one clicked is returned.
+fn completion_list(ui: &mut Ui, completion: &crate::Completion, scroll: bool) -> Option<usize> {
+    let mut choose = None;
+    egui::ScrollArea::vertical()
+        .id_salt("completion-list")
+        .max_height(262.0)
+        .auto_shrink([false, true])
+        .show(ui, |ui| {
+            for (index, suggestion) in completion.items.iter().enumerate() {
+                let selected = index == completion.index;
+                let response = completion_row(ui, suggestion, selected);
+                if selected && scroll {
+                    ui.scroll_to_rect(response.rect, None);
+                }
+                if response.clicked() {
+                    choose = Some(index);
+                }
+            }
+        });
+    choose
 }
 
 pub(crate) fn editor_id(root: Option<&Path>, path: &Path) -> egui::Id {
@@ -1701,6 +1739,25 @@ impl CodeView<'_> {
         })
     }
 
+    /// What the text edit asks about pointer gestures, extra carets and Enter.
+    fn pointer<'a>(
+        &self,
+        ui: &Ui,
+        path: &Path,
+        carets: &'a mut Carets,
+        fold: Option<Folded<'a>>,
+    ) -> crate::carets::Pointer<'a> {
+        crate::carets::Pointer {
+            fold: fold.map(|fold| (fold.projection, fold.real)),
+            carets,
+            mac: ui.ctx().os() == egui::os::OperatingSystem::Mac,
+            row_height: self.row_height,
+            char_width: ui.fonts_mut(|fonts| fonts.glyph_width(&self.font, ' ')),
+            php: crate::phpdoc::is_php(path),
+            expanded: std::cell::Cell::default(),
+        }
+    }
+
     fn show(
         &self,
         ui: &mut Ui,
@@ -1737,13 +1794,7 @@ impl CodeView<'_> {
                 .get_or_insert_with(Highlight::default)
                 .galley(ui, text.as_str(), &source)
         };
-        let mut pointer = crate::carets::Pointer {
-            fold: fold.map(|fold| (fold.projection, fold.real)),
-            carets: &mut *carets,
-            mac: ui.ctx().os() == egui::os::OperatingSystem::Mac,
-            row_height,
-            char_width: ui.fonts_mut(|fonts| fonts.glyph_width(&self.font, ' ')),
-        };
+        let mut pointer = self.pointer(ui, &tab.relative, carets, fold);
         let selection = widget_selection(ui.ctx(), self.id);
         let mut recorder = crate::foldview::Recorder::new(&mut tab.text, selection);
         let output = crate::text_edit::TextEdit::multiline(&mut recorder)
@@ -1758,6 +1809,9 @@ impl CodeView<'_> {
             .show(ui);
         let changes = recorder.into_changes();
         Layout::of(&output).store(ui.ctx());
+        if let Some(before) = pointer.expanded.take() {
+            tab.undo.checkpoint(&before);
+        }
         let reveal = (self.scroll == Scroll::Caret).then_some(row_height);
         let real = fold.map_or(tab.text.as_str(), |fold| fold.real);
         follow_carets(
@@ -3462,6 +3516,421 @@ mod caret_tests {
             assert_eq!(harness.text(), expected);
             assert_eq!(harness.app.tabs[0].cursor, cursor);
         }
+        Ok(())
+    }
+
+    fn php(text: &str) -> io::Result<Harness> {
+        let os = egui::os::OperatingSystem::Nix;
+        let mut harness = Harness::with_file(text, os, Path::new("a.php"))?;
+        // No server: what is tested here works from the text alone.
+        harness.app.failed_servers.insert("phpactor".into());
+        Ok(harness)
+    }
+
+    fn enter(harness: &mut Harness) {
+        harness.frame(vec![key(Key::Enter, Modifiers::NONE)], Modifiers::NONE);
+    }
+
+    const LOAD: &str = "<?php\n\nfunction load($id) {\n    return $id;\n}\n";
+
+    #[test]
+    fn enter_after_a_doc_opener_writes_the_block() -> io::Result<()> {
+        let mut harness = php(LOAD)?;
+        jump(&mut harness, 6, 6);
+        type_text(&mut harness, "/**");
+        enter(&mut harness);
+        let written = "<?php\n/**\n * \n *\n * @param mixed $id\n * @return mixed\n */\nfunction load($id) {\n    return $id;\n}\n";
+        assert_eq!(harness.text(), written);
+        assert_eq!(harness.app.tabs[0].cursor, offset_of(written, "\n *\n"));
+        type_text(&mut harness, "Loads.");
+        assert!(harness.text().starts_with("<?php\n/**\n * Loads.\n *\n"));
+        // Enter inside the block continues it.
+        enter(&mut harness);
+        assert!(
+            harness
+                .text()
+                .starts_with("<?php\n/**\n * Loads.\n * \n *\n")
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn one_undo_takes_back_a_block_written_right_after_typing() -> io::Result<()> {
+        let mut harness = php(LOAD)?;
+        jump(&mut harness, 6, 6);
+        // Faster than the history's own steps.
+        harness.step = 0.05;
+        type_text(&mut harness, "/**");
+        enter(&mut harness);
+        assert!(harness.text().contains("@param mixed $id"));
+        let undo = Modifiers::COMMAND | Modifiers::CTRL;
+        harness.frame(vec![key(Key::Z, undo)], undo);
+        assert_eq!(
+            harness.text(),
+            "<?php\n/**\nfunction load($id) {\n    return $id;\n}\n"
+        );
+        assert_eq!(harness.app.tabs[0].cursor, 9);
+        Ok(())
+    }
+
+    #[test]
+    fn a_block_moves_to_the_indentation_of_the_method_below() -> io::Result<()> {
+        let typed = "<?php\nclass A\n{\n\n    public function load($id) {}\n}\n";
+        let mut harness = php(typed)?;
+        jump(&mut harness, 16, 16);
+        harness.step = 0.05;
+        type_text(&mut harness, "/**");
+        enter(&mut harness);
+        let written = "<?php\nclass A\n{\n    /**\n     * \n     *\n     * @param mixed $id\n     * @return void\n     */\n    public function load($id) {}\n}\n";
+        assert_eq!(harness.text(), written);
+        assert_eq!(harness.app.tabs[0].cursor, offset_of(written, "\n     *\n"));
+        // One undo puts `/**` back where it was typed.
+        let undo = Modifiers::COMMAND | Modifiers::CTRL;
+        harness.frame(vec![key(Key::Z, undo)], undo);
+        assert_eq!(
+            harness.text(),
+            "<?php\nclass A\n{\n/**\n    public function load($id) {}\n}\n"
+        );
+        assert_eq!(harness.app.tabs[0].cursor, 19);
+        Ok(())
+    }
+
+    #[test]
+    fn a_block_is_written_from_a_folded_declaration() -> io::Result<()> {
+        let mut harness = php("<?php\n/**\nfunction f($a) {\n    return $a;\n}\n$x;\n")?;
+        let tab = &mut harness.app.tabs[0];
+        assert!(tab.view.toggle(&tab.text, 2));
+        harness.frame(vec![], Modifiers::NONE);
+        harness.frame(vec![], Modifiers::NONE);
+        jump(&mut harness, 9, 9);
+        assert!(display(&harness).is_some_and(|shown| !shown.contains("return")));
+        enter(&mut harness);
+        let written = "<?php\n/**\n * \n *\n * @param mixed $a\n * @return mixed\n */\nfunction f($a) {\n    return $a;\n}\n$x;\n";
+        assert_eq!(harness.text(), written);
+        assert_eq!(harness.app.tabs[0].cursor, offset_of(written, "\n *\n"));
+        assert!(display(&harness).is_some_and(|shown| !shown.contains("return $a")));
+        Ok(())
+    }
+
+    #[test]
+    fn enter_stays_a_new_line_outside_php_doc_blocks() -> io::Result<()> {
+        let mut harness = Harness::new("/**\nfn f() {}\n", egui::os::OperatingSystem::Nix)?;
+        jump(&mut harness, 3, 3);
+        enter(&mut harness);
+        assert_eq!(harness.text(), "/**\n\nfn f() {}\n");
+
+        // With a selection no block is written; the open one is only continued.
+        let mut harness = php("<?php\n/**x\nfunction f($a) {}\n")?;
+        jump(&mut harness, 9, 10);
+        enter(&mut harness);
+        assert_eq!(harness.text(), "<?php\n/**\n * \nfunction f($a) {}\n");
+        Ok(())
+    }
+
+    #[test]
+    fn several_carets_get_plain_new_lines() -> io::Result<()> {
+        let mut harness = php("<?php\n/**\n/**\n")?;
+        let (start, row) = harness.origin();
+        let at = |line: f32| start + egui::vec2(harness.char_width() * 8.0, row * line);
+        let (first, second) = (at(1.0), at(2.0));
+        harness.click(first, Modifiers::NONE);
+        harness.click(second, Modifiers::ALT | Modifiers::SHIFT);
+        assert_eq!(harness.app.carets.len(), 2);
+        harness.frame(vec![], Modifiers::NONE);
+        enter(&mut harness);
+        assert_eq!(harness.text(), "<?php\n/**\n\n/**\n\n");
+        Ok(())
+    }
+
+    fn suggestion(label: &str) -> crate::completion::Item {
+        crate::completion::Item::Server(serde_json::json!({"label": label}))
+    }
+
+    #[test]
+    fn enter_that_writes_a_block_takes_no_suggestion() -> io::Result<()> {
+        let mut harness = php(LOAD)?;
+        jump(&mut harness, 6, 6);
+        type_text(&mut harness, "/**");
+        harness.app.completion.items = vec![suggestion("private")];
+        enter(&mut harness);
+        assert!(harness.text().starts_with("<?php\n/**\n * \n *\n * @param"));
+        assert!(!harness.text().contains("private"));
+        assert!(harness.app.completion.items.is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn accepting_a_tag_keeps_one_at_sign() -> io::Result<()> {
+        for (typed, label, expected) in [
+            ("@pa", "@param", "@param"),
+            ("@", "@return", "@return"),
+            ("@pa", "param", "@param"),
+            ("$na", "$name", "$name"),
+            ("@phpstan-ty", "@phpstan-type", "@phpstan-type"),
+            (r"@ORM\Col", r"@ORM\Column", r"@ORM\Column"),
+            (r"@ORM\Col", r"ORM\Column", r"@ORM\Column"),
+            // Only a tag reaches back over a dash.
+            ("$a-na", "name", "$a-name"),
+            ("a@b-c", "cd", "a@b-cd"),
+        ] {
+            let text = format!("<?php\n/**\n * {typed}\n */\n");
+            let mut harness = php(&text)?;
+            let at = offset_of(&text, "\n */");
+            jump(&mut harness, at, at);
+            harness.app.completion.items = vec![suggestion(label)];
+            harness.app.insert_completion(0);
+            assert_eq!(harness.text(), format!("<?php\n/**\n * {expected}\n */\n"));
+        }
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn completion_is_not_asked_for_in_doc_prose() -> io::Result<()> {
+        let _serial = crate::language::one_at_a_time();
+        for (typed, asks) in [
+            ("/**", false),
+            ("/** Us", false),
+            ("/** @pa", true),
+            ("us", true),
+        ] {
+            let mut harness = php("<?php\n\n")?;
+            harness.app.failed_servers.clear();
+            let root = harness.project.path().to_path_buf();
+            let client = crate::language::Client::start(
+                &root,
+                "phpactor",
+                &["cat".to_owned()],
+                harness.ctx.clone(),
+            )?;
+            harness.app.clients.insert("phpactor".into(), client);
+            jump(&mut harness, 6, 6);
+            type_text(&mut harness, typed);
+            harness.app.completion.last_edit = Instant::now()
+                .checked_sub(Duration::from_millis(300))
+                .expect("the editor's idle period");
+            harness.app.poll(&harness.ctx);
+            // A server that has not answered initialize keeps the request waiting.
+            assert_eq!(harness.app.queued.is_some(), asks, "{typed}");
+            // Asking by hand works everywhere.
+            harness
+                .app
+                .request(crate::Operation::Complete, &harness.ctx, false);
+            assert!(harness.app.queued.is_some(), "{typed}");
+        }
+        Ok(())
+    }
+
+    /// A PHP file with a list of two suggestions from a server that resolves them.
+    #[cfg(unix)]
+    fn suggestions(resolves: bool) -> io::Result<Harness> {
+        let mut harness = php("<?php\n\n")?;
+        let root = harness.project.path().to_path_buf();
+        let ctx = harness.ctx.clone();
+        let cat = ["cat".to_owned()];
+        let mut client = crate::language::Client::start(&root, "phpactor", &cat, ctx)?;
+        client.capabilities =
+            serde_json::json!({"completionProvider": {"resolveProvider": resolves}});
+        harness.app.clients.insert("phpactor".into(), client);
+        harness.app.completion.server = "phpactor".into();
+        harness.app.completion.items = vec![suggestion("first"), suggestion("second")];
+        Ok(harness)
+    }
+
+    #[cfg(unix)]
+    fn documented(harness: &Harness) -> Vec<crate::documentation::Part> {
+        let documented = harness.app.completion.documented.as_ref();
+        documented.map_or_else(Vec::new, |documented| documented.parts.clone())
+    }
+
+    #[cfg(unix)]
+    fn reply(documentation: &str) -> serde_json::Value {
+        serde_json::json!({"result": {
+            "label": "x",
+            "documentation": {"kind": "markdown", "value": documentation},
+        }})
+    }
+
+    /// The id the next request gets.
+    #[cfg(unix)]
+    fn next_id(harness: &Harness) -> u64 {
+        harness.app.next_id
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_selected_suggestion_is_resolved() -> io::Result<()> {
+        let _serial = crate::language::one_at_a_time();
+        let mut harness = suggestions(true)?;
+        let first = next_id(&harness);
+        harness.app.document_selected();
+        assert_eq!(next_id(&harness), first + 1, "asked once");
+        harness.app.document_selected();
+        assert_eq!(next_id(&harness), first + 1, "and not again");
+
+        // The selection moves on before the answer.
+        harness.app.completion.index = 1;
+        harness.app.document_selected();
+        assert!(
+            !harness
+                .app
+                .item_resolved("phpactor", first, &reply("of the first"))
+        );
+        assert_eq!(documented(&harness), []);
+        assert!(
+            !harness
+                .app
+                .item_resolved("other", first + 1, &reply("of another server"))
+        );
+        assert!(
+            harness
+                .app
+                .item_resolved("phpactor", first + 1, &reply("of the second"))
+        );
+        assert_eq!(
+            documented(&harness),
+            [crate::documentation::Part::Markdown("of the second".into())]
+        );
+
+        // A closed list takes no answer, and accepting does not wait for one.
+        harness.app.completion.index = 0;
+        harness.app.document_selected();
+        harness.app.insert_completion(0);
+        assert!(harness.text().contains("first"));
+        assert!(
+            !harness
+                .app
+                .item_resolved("phpactor", first + 2, &reply("too late"))
+        );
+        assert!(harness.app.completion.documented.is_none());
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_server_without_resolve_is_not_asked() -> io::Result<()> {
+        let _serial = crate::language::one_at_a_time();
+        let mut harness = suggestions(false)?;
+        let first = next_id(&harness);
+        harness.app.document_selected();
+        assert_eq!(next_id(&harness), first);
+        assert_eq!(documented(&harness), []);
+        // What an item carries itself is shown.
+        harness.app.completion.documented = None;
+        harness.app.completion.items = vec![crate::completion::Item::Server(serde_json::json!({
+            "label": "a", "detail": "a(): int", "documentation": "Counts."
+        }))];
+        harness.app.document_selected();
+        assert_eq!(
+            documented(&harness),
+            [
+                crate::documentation::Part::Plain("a(): int".into()),
+                crate::documentation::Part::Plain("Counts.".into()),
+            ]
+        );
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_failed_resolve_is_reported() -> io::Result<()> {
+        let _serial = crate::language::one_at_a_time();
+        for (error, shown) in [
+            (
+                serde_json::json!({"message": "Index is broken"}),
+                "Index is broken".into(),
+            ),
+            (
+                serde_json::json!({"code": -32603}),
+                t!("app.status.server_error").into_owned(),
+            ),
+        ] {
+            let mut harness = suggestions(true)?;
+            let first = next_id(&harness);
+            harness.app.document_selected();
+            let message = serde_json::json!({"error": error});
+            assert!(harness.app.item_resolved("phpactor", first, &message));
+            assert_eq!(harness.app.status, shown);
+            assert_eq!(documented(&harness), []);
+        }
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_resolve_that_cannot_be_sent_is_reported() -> io::Result<()> {
+        let _serial = crate::language::one_at_a_time();
+        let mut harness = suggestions(true)?;
+        // A server that reads nothing, so that the queue to it fills up.
+        let root = harness.project.path().to_path_buf();
+        let ctx = harness.ctx.clone();
+        let sleep = ["sleep".to_owned(), "60".to_owned()];
+        let mut client = crate::language::Client::start(&root, "phpactor", &sleep, ctx)?;
+        client.capabilities = serde_json::json!({"completionProvider": {"resolveProvider": true}});
+        let large = serde_json::json!({"text": "x".repeat(1 << 18)});
+        while client.send(large.clone()).is_ok() {}
+        // The writer takes one more before the pipe blocks it.
+        std::thread::sleep(Duration::from_millis(200));
+        while client.send(large.clone()).is_ok() {}
+        harness.app.clients.insert("phpactor".into(), client);
+        let first = next_id(&harness);
+        harness.app.document_selected();
+        assert_eq!(
+            harness.app.status,
+            io::Error::from(io::ErrorKind::WouldBlock).to_string()
+        );
+        assert_eq!(next_id(&harness), first);
+        assert_eq!(documented(&harness), []);
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn documentation_is_drawn_beside_the_list() -> io::Result<()> {
+        let _serial = crate::language::one_at_a_time();
+        let mut harness = suggestions(true)?;
+        let width = |harness: &Harness| {
+            let popup = egui::Id::unique("completion-popup");
+            let rect = harness.ctx.memory(|memory| memory.area_rect(popup));
+            rect.expect("the list is open").width()
+        };
+        let first = next_id(&harness);
+        for _ in 0..3 {
+            harness.frame(vec![], Modifiers::NONE);
+        }
+        let alone = width(&harness);
+        assert!(
+            harness
+                .app
+                .item_resolved("phpactor", first, &reply("# Counts"))
+        );
+        for _ in 0..3 {
+            harness.frame(vec![], Modifiers::NONE);
+        }
+        assert!(
+            width(&harness) > alone + 300.0,
+            "{alone} {}",
+            width(&harness)
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn long_documentation_keeps_the_hover_panel_narrow_and_on_screen() -> io::Result<()> {
+        let mut harness = php("<?php\n")?;
+        let long = "word ".repeat(200);
+        let markdown = format!("### Title\n\n{long}\n\n```php\n{long}\n```\n\n- **$a**: {long}");
+        harness.app.hover = Some(crate::documentation::hover_parts(&serde_json::json!(
+            markdown
+        )));
+        for _ in 0..5 {
+            harness.frame(vec![], Modifiers::NONE);
+        }
+        let popup = egui::Id::unique("language-popup");
+        let rect = harness.ctx.memory(|memory| memory.area_rect(popup));
+        let rect = rect.expect("the panel is open");
+        assert!(rect.width() < 450.0, "{rect:?}");
+        assert!(rect.height() < 320.0, "{rect:?}");
         Ok(())
     }
 

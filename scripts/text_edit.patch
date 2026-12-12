@@ -125,7 +125,7 @@ diff -ru a/src/text_edit/upstream/builder.rs b/src/text_edit/upstream/builder.rs
  ) -> (bool, CCursorRange) {
      let EventsOptions {
          id,
-@@ -1352,9 +1389,12 @@
+@@ -1352,9 +1389,19 @@
              }) =>
              {
                  if multiline {
@@ -136,7 +136,14 @@ diff -ru a/src/text_edit/upstream/builder.rs b/src/text_edit/upstream/builder.rs
                      let mut ccursor = text.delete_selected(&cursor_range);
 -                    text.insert_text_at(&mut ccursor, "\n", char_limit);
 -                    // TODO(emilk): if code editor, auto-indent by same leading tabs, + one if the lines end on an opening bracket
-+                    text.insert_text_at(&mut ccursor, line_break.as_deref().unwrap_or("\n"), char_limit);
++                    let replaced = line_break.as_ref().map_or(0, |b| b.replaced);
++                    let start = ccursor.index.0.saturating_sub(replaced).into();
++                    text.delete_char_range(start..ccursor.index);
++                    ccursor.index = start;
++                    text.insert_text_at(&mut ccursor, line_break.as_ref().map_or("\n", |b| &b.text), char_limit);
++                    if let Some(line_break) = &line_break {
++                        ccursor.index = (start.0 + line_break.caret).into();
++                    }
                      Some(CursorMutation::Selection(CCursorRange::one(ccursor)))
                  } else {
                      ui.memory_mut(|mem| mem.surrender_focus(id)); // End input with enter

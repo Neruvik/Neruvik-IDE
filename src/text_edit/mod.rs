@@ -59,7 +59,16 @@ pub trait Extension {
     fn cursors(&self) -> Vec<CCursorRange>;
 
     /// What Enter inserts in place of the selected character range.
-    fn line_break(&self, text: &str, selection: Range<usize>) -> String;
+    fn line_break(&self, text: &str, selection: Range<usize>) -> LineBreak;
+}
+
+/// What Enter inserts, and after how many of its characters the caret goes.
+#[derive(Debug)]
+pub struct LineBreak {
+    pub text: String,
+    pub caret: usize,
+    /// How many characters before the caret `text` stands in for.
+    pub replaced: usize,
 }
 
 /// Copy the leading whitespace before the caret, including on whitespace-only lines.

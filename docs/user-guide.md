@@ -16,6 +16,41 @@ Multiple cursors include Alt+Shift+click, rectangular selection with Alt+drag, a
 
 Open **Settings → Shortcuts** to see the bindings for your operating system. Settings (`Cmd/Ctrl+,`) include themes, font size, indentation, line numbers, minimap, and wrapping of long lines. Shelves save open tabs, unsaved edits, and cursor positions under `.neruvik/shelves/`; conflicting restored versions open as separate copies. Scratch files are stored under `.neruvik/scratches/`.
 
+## PHPDoc
+
+In a PHP file, type `/**` on a line of its own above a declaration and press Enter. Neruvik writes the block from the code below, without a language server, lines it up with that code even if `/**` was typed at another column, and puts the cursor on the summary line:
+
+```php
+/**
+ * 
+ *
+ * @param mixed $id
+ * @return mixed
+ * @throws NotFound
+ */
+public function load($id, int $limit = 10)
+{
+    return $this->find($id, $limit) ?? throw new NotFound();
+}
+```
+
+A tag is written only where the signature does not say the type precisely: a missing type (written as `mixed`), or one that includes `mixed`, `array`, `iterable`, `object`, `callable` or `Closure`. Scalars such as `int` and class names get no tag. Without a return type, `@return` is `mixed` when the body returns a value or yields, or when there is no body, and `void` otherwise; a constructor or destructor without a return type gets no `@return`. Each class in a `throw new` written directly in the body gets `@throws`. Above a property or an assignment to a local variable the tag is `@var`. Above a class, interface, trait or enum the block has only the summary line.
+
+Enter inside a doc block starts the next line with ` * `. With several cursors Enter only starts a new line. One undo removes a block just written. In doc comments completion opens by itself only while a tag such as `@pa` is being typed; `Ctrl+Space` works as elsewhere. `@param`, `@return`, `@var`, `@throws` and `@deprecated` are suggested without a language server. Tags are highlighted in every `/** */` comment, one-line ones included.
+
+Types are not inferred from elsewhere. With Phpactor running, quick fixes (`Cmd/Ctrl+.`) offer "Add missing @param tags", which changes and saves the whole file, not only the declaration at the cursor.
+
+Limitations of Phpactor's documentation:
+
+- the description of a one-line `/** @var Type[] Description */` is not shown;
+- members declared with `@property` or `@method` show the description of the class;
+- some bold text loses part of its markers;
+- hovering a type inside a doc comment can show an internal name instead of documentation.
+
+## Documentation from language servers
+
+**Type and Documentation** in the editor's context menu shows what the server says about the symbol at the cursor, and the completion list shows the documentation of the selected suggestion beside it, or below it in a narrow window. Markdown is formatted and the text can be selected. Only `http` and `https` links open, and images appear as their alternative text.
+
 ## Projects, tasks, terminal, and Git
 
 Project configuration lives in `.neruvik/config.json`, and tab state in `.neruvik/session.json`. Environments are defined by the `environments` object; their variables are passed to tasks and terminal commands. Values are stored in plain text and must not contain secrets. Run configurations can specify a program, arguments, working directory, variables, and an optional Make target to run first. Templates include Cargo, Go, npm, Pytest, PHPUnit, Symfony Console, and Make.
