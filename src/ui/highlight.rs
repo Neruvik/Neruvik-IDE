@@ -318,14 +318,45 @@ fn syntax_color(color: syntect::highlighting::Color) -> Color32 {
         (163, 190, 140) => pal().green,
         (143, 161, 179) | (235, 203, 139) => pal().blue,
         (101, 115, 126) => pal().comment,
-        (192, 197, 206) if pal().is_light() => pal().ink,
-        _ => Color32::from_rgb(color.r, color.g, color.b),
+        (192, 197, 206) if pal().is_light() => pal().ink.lerp_to_gamma(pal().muted, 0.4),
+        _ => legible(
+            Color32::from_rgb(color.r, color.g, color.b),
+            pal().is_light(),
+            pal().muted,
+        ),
     }
+}
+
+/// The syntax theme is made for a dark background: its pale colors, such as the ones of
+/// brackets and punctuation, vanish on a light one. Pull them toward `soft`, a muted dark.
+fn legible(color: Color32, light: bool, soft: Color32) -> Color32 {
+    if !light {
+        return color;
+    }
+    let luma = 0.2126 * f32::from(color.r())
+        + 0.7152 * f32::from(color.g())
+        + 0.0722 * f32::from(color.b());
+    if luma <= 120.0 {
+        return color;
+    }
+    let pull = 0.6 + 0.4 * ((luma - 120.0) / 135.0).clamp(0.0, 1.0);
+    color.lerp_to_gamma(soft, pull)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pale_syntax_colors_are_darkened_only_on_light_palettes() {
+        let soft = Color32::from_rgb(95, 103, 120);
+        let pale = Color32::from_rgb(223, 225, 230);
+        assert_eq!(legible(pale, false, soft), pale);
+        let darkened = legible(pale, true, soft);
+        assert!(darkened.r() < 125 && darkened.g() < 125 && darkened.b() < 135);
+        let dark = Color32::from_rgb(30, 110, 180);
+        assert_eq!(legible(dark, true, soft), dark);
+    }
     use syntect::highlighting::ThemeSet;
 
     fn sample() -> String {
