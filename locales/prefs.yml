@@ -20,6 +20,9 @@ prefs.page.project:
 prefs.page.shortcuts:
   en: "Shortcuts"
   pl: "Skróty"
+prefs.navigation_icons_only:
+  en: "Show only icons in the sidebar and bottom panel tabs"
+  pl: "Pokazuj tylko ikony na pasku bocznym i kartach dolnego panelu"
 prefs.theme:
   en: "THEME"
   pl: "MOTYW"

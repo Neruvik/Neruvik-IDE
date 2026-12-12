@@ -15,6 +15,7 @@ const INDENTS: [usize; 3] = [2, 4, 8];
 )]
 pub struct Preferences {
     pub theme: String,
+    pub navigation_icons_only: bool,
     pub font_size: f32,
     pub indent: usize,
     pub line_numbers: bool,
@@ -63,6 +64,7 @@ impl Default for Preferences {
     fn default() -> Self {
         Self {
             theme: "material".into(),
+            navigation_icons_only: false,
             font_size: 14.0,
             indent: 4,
             line_numbers: true,
@@ -376,6 +378,11 @@ impl App {
                 .color(pal().muted),
         );
         ui.add_space(16.0);
+        ui.checkbox(
+            &mut self.preferences.navigation_icons_only,
+            t!("prefs.navigation_icons_only"),
+        );
+        ui.add_space(16.0);
         caption(ui, &t!("prefs.theme"));
         for palette in &theme::PALETTES {
             let selected = self.preferences.theme == palette.id;
@@ -628,6 +635,16 @@ fn shortcuts_page(ui: &mut Ui) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn navigation_labels_default_to_visible_and_the_setting_persists() -> serde_json::Result<()> {
+        let mut prefs: Preferences = serde_json::from_str("{}")?;
+        assert!(!prefs.navigation_icons_only);
+        prefs.navigation_icons_only = true;
+        let restored: Preferences = serde_json::from_str(&serde_json::to_string(&prefs)?)?;
+        assert!(restored.navigation_icons_only);
+        Ok(())
+    }
 
     #[test]
     fn shortcut_keys_resolve_in_every_locale() {

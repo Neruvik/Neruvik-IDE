@@ -9,16 +9,25 @@ use crate::{
 impl App {
     pub(crate) fn rail(&mut self, ctx: &Context) {
         let mut clicked = None;
+        let icons_only = self.preferences.navigation_icons_only && self.icon_atlas.is_some();
         let changes = self.git.count() > 0;
         egui::SidePanel::left("rail")
-            .exact_width(77.0)
+            .exact_width(if icons_only { 54.0 } else { 77.0 })
             .resizable(false)
             .frame(panel(pal().rail))
             .show(ctx, |ui| {
                 let atlas = self.icon_atlas.as_ref();
                 ui.with_layout(egui::Layout::bottom_up(egui::Align::Center), |ui| {
                     ui.add_space(4.0);
-                    if rail_button(ui, atlas, None, &t!("rail.settings"), false, false) {
+                    if rail_button(
+                        ui,
+                        atlas,
+                        None,
+                        &t!("rail.settings"),
+                        false,
+                        false,
+                        icons_only,
+                    ) {
                         clicked = Some(RailAction::Settings);
                     }
                     ui.with_layout(egui::Layout::top_down(egui::Align::Center), |ui| {
@@ -84,7 +93,15 @@ impl App {
                             }
                             for (action, icon, label, selected) in buttons {
                                 let dot = *action == RailAction::Side(Sidebar::Git) && changes;
-                                if rail_button(ui, atlas, Some(*icon), label, *selected, dot) {
+                                if rail_button(
+                                    ui,
+                                    atlas,
+                                    Some(*icon),
+                                    label,
+                                    *selected,
+                                    dot,
+                                    icons_only,
+                                ) {
                                     clicked = Some(*action);
                                 }
                             }
@@ -131,7 +148,7 @@ enum RailAction {
 }
 
 fn rail_separator(ui: &mut Ui) {
-    let (rect, _) = ui.allocate_exact_size(egui::vec2(60.0, 9.0), egui::Sense::hover());
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(40.0, 9.0), egui::Sense::hover());
     ui.painter().hline(
         rect.center().x - 16.0..=rect.center().x + 16.0,
         rect.center().y,
@@ -146,10 +163,20 @@ fn rail_button(
     label: &str,
     selected: bool,
     dot: bool,
+    icons_only: bool,
 ) -> bool {
-    let (rect, response) = ui.allocate_exact_size(egui::vec2(60.0, 44.0), egui::Sense::click());
+    let size = if icons_only {
+        egui::vec2(48.0, 36.0)
+    } else {
+        egui::vec2(60.0, 44.0)
+    };
+    let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click());
     response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, label));
-    let center = egui::pos2(rect.center().x, rect.top() + 13.0);
+    let center = if icons_only {
+        rect.center()
+    } else {
+        egui::pos2(rect.center().x, rect.top() + 13.0)
+    };
     if selected || response.hovered() {
         let color = if selected { pal().active } else { pal().side };
         ui.painter().rect_filled(
@@ -166,6 +193,9 @@ fn rail_button(
     if dot {
         ui.painter()
             .circle_filled(center + egui::vec2(11.0, -7.0), 2.5, pal().amber);
+    }
+    if icons_only {
+        return response.on_hover_text(label).clicked();
     }
     ui.painter().text(
         egui::pos2(center.x, rect.top() + 35.0),
@@ -185,5 +215,46 @@ fn paint_gear(ui: &Ui, center: egui::Pos2, ink: Color32) {
         let direction = egui::Vec2::angled(step as f32 * std::f32::consts::FRAC_PI_4);
         ui.painter()
             .line_segment([center + direction * 5.2, center + direction * 7.6], stroke);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn navigation_labels_return_when_disabled_or_icons_are_missing() {
+        let ctx = Context::default();
+        let mut app = App::new(&ctx, None);
+        for (icons_only, missing) in [(true, false), (false, false), (true, true)] {
+            app.preferences.navigation_icons_only = icons_only;
+            if missing {
+                app.icon_atlas = None;
+            }
+            let output = ctx.run(egui::RawInput::default(), |ctx| {
+                app.rail(ctx);
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    let _ = crate::chrome::tab(
+                        ui,
+                        app.icon_atlas.as_ref(),
+                        Some(2),
+                        "Changes",
+                        true,
+                        Some(3),
+                        icons_only,
+                    );
+                    let _ = crate::chrome::tab(ui, None, None, "Chat", false, None, icons_only);
+                });
+            });
+            let visible = |label: &str| {
+                output.shapes.iter().any(|shape| {
+                matches!(&shape.shape, egui::Shape::Text(text) if text.galley.text() == label)
+            })
+            };
+            assert_eq!(visible("Git"), !icons_only || missing);
+            assert_eq!(visible("Changes"), !icons_only || missing);
+            assert!(visible("Chat"));
+            assert!(visible("3"));
+        }
     }
 }

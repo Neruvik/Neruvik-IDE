@@ -714,6 +714,7 @@ impl App {
                                 &tool.title(),
                                 self.tool == Some(tool),
                                 None,
+                                false,
                             );
                             if tab.clicked() {
                                 tool_select = Some(tool);
