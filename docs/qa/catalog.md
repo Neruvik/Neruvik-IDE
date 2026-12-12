@@ -44,6 +44,7 @@ Coverage values:
 | `git.panel` | Status, diff, stage, commit, pull, push, history | `git.rs`, `history.rs`, `hunks.rs`, `commit.rs` | `git/stage-and-commit`, `git/stage-and-unstage-one-file` | partial |
 | `git.conflicts` | Resolve merge conflicts | `conflicts.rs` | `git/resolve-conflict-with-both`, `git/resolve-conflict-with-theirs` | partial |
 | `review.pull-requests` | PR panel with `gh` or `glab` | `review.rs`, `gitlab.rs`, `review/` | | manual (GitHub, GitLab) |
+| `review.agent` | Start Review with Agent, check progress, hide and reopen the result with draft edits intact | `review/assist.rs` | `completed_review_can_be_reopened_without_restarting` (widget test) | manual (live forge and agent) |
 | `agent.panel` | Ask, Plan, Propose, Execute | `agent.rs`, `ui/agent_panel.rs`, `proposal.rs`, `guard.rs`, `permission.rs` | `agent/apply-proposal`, `agent/ask`, `agent/execute-and-undo`, `agent/not-installed` | partial |
 | `agent.permission` | Allow or deny what the agent wants to run | `permission.rs`, `guard.rs` | `agent/allow-command`, `agent/deny-command` | partial |
 | `agent.tasks` | Parallel tasks in worktrees | `tasks.rs`, `worktree.rs`, `ui/tasks_panel.rs` | | manual (agent CLI) |
