@@ -365,6 +365,9 @@ editor.menu.usages:
 editor.menu.definition:
   en: "Go to Definition"
   pl: "Przejdź do definicji"
+editor.menu.implementation:
+  en: "Find Implementations"
+  pl: "Znajdź implementacje"
 editor.menu.hover:
   en: "Type and Documentation"
   pl: "Typ i dokumentacja"
@@ -458,3 +461,12 @@ editor.references.pin:
 editor.references.preview_unavailable:
   en: "Code preview unavailable"
   pl: "Podgląd kodu niedostępny"
+editor.implementations.title:
+  en: "Symbol implementations"
+  pl: "Implementacje symbolu"
+editor.implementations.empty:
+  en: "No implementations found."
+  pl: "Nie znaleziono implementacji."
+editor.implementations.unsupported:
+  en: "The language server does not support finding implementations."
+  pl: "Serwer językowy nie obsługuje wyszukiwania implementacji."

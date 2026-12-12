@@ -413,6 +413,7 @@ enum Operation {
     Complete,
     References,
     Definition,
+    Implementation,
     Hover,
     CallHierarchy,
     Rename,
@@ -421,6 +422,15 @@ enum Operation {
     Format,
     /// The blocks of the file that can fold, asked for in the background.
     FoldingRange,
+}
+
+impl Operation {
+    fn needs_unsaved_tabs(self) -> bool {
+        matches!(
+            self,
+            Self::References | Self::Definition | Self::Implementation | Self::Rename
+        )
+    }
 }
 
 struct Request {
@@ -1529,7 +1539,7 @@ impl App {
         match operation {
             Operation::Complete if self.carets.is_multi() => return,
             Operation::Complete => self.request_syntax_completion(),
-            Operation::References => self.reset_suggestions(),
+            Operation::References | Operation::Implementation => self.reset_suggestions(),
             _ => {}
         }
         self.request_language_server(operation, ctx, quiet);
@@ -1605,14 +1615,15 @@ impl App {
             }
             return;
         }
+        if operation == Operation::Implementation && !client.supports_implementation() {
+            self.status = t!("editor.implementations.unsupported").into_owned();
+            return;
+        }
         let path = workspace.root().join(&tab.relative);
         let id = self.next_id;
         self.next_id += 1;
         let result = (|| -> io::Result<()> {
-            if matches!(
-                operation,
-                Operation::References | Operation::Definition | Operation::Rename
-            ) {
+            if operation.needs_unsaved_tabs() {
                 let custom = self.custom_lsp.then_some(&workspace.settings);
                 sync_others(client, &self.tabs, tab, workspace.root(), &key, custom)?;
             }
@@ -1626,6 +1637,7 @@ impl App {
                     "references"
                 }
                 Operation::Definition => "definition",
+                Operation::Implementation => "implementation",
                 Operation::Hover => "hover",
                 Operation::CallHierarchy => "prepareCallHierarchy",
                 Operation::Rename => {
@@ -1753,7 +1765,10 @@ impl App {
                     self.completion.scroll_to_selection = true;
                 }
             }
-            Operation::References => self.receive_references(result),
+            Operation::References => self.receive_locations(ui::references::Kind::Usages, result),
+            Operation::Implementation => {
+                self.receive_locations(ui::references::Kind::Implementations, result);
+            }
             Operation::Definition => {
                 let locations: Vec<_> = language::locations(result).collect();
                 if let [location] = locations.as_slice() {
@@ -2296,6 +2311,50 @@ mod tests {
         editor.response(&request, &json!({"id": 7, "result": [{"name": "main"}]}));
         assert_eq!(editor.trace.server, "go");
         Ok(())
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn implementation_lookup_checks_server_support_before_sending() -> io::Result<()> {
+        let project = tempfile::tempdir()?;
+        let root = dunce::canonicalize(project.path())?;
+        let path = Path::new("main.rs");
+        fs::write(root.join(path), "trait Read {}\n")?;
+        let ctx = Context::default();
+        let mut editor = App::new(&ctx, None);
+        editor.recent_path = None;
+        editor.open_project(&root, &ctx);
+        editor.open_tab(path);
+        let server = "rust-analyzer";
+        let command = ["/bin/sh".into(), "-c".into(), "cat > requests.log".into()];
+        let mut client = Client::start(&root, server, &command, ctx.clone())?;
+        client.ready = true;
+        editor.clients.insert(server.into(), client);
+
+        editor.request(Operation::Implementation, &ctx, false);
+        assert!(editor.requests.is_empty());
+        assert_ne!(editor.status, "");
+
+        editor
+            .clients
+            .get_mut(server)
+            .expect("test client")
+            .capabilities = json!({"implementationProvider": {}});
+        editor.request(Operation::Implementation, &ctx, false);
+        assert!(editor.requests.iter().any(|request| {
+            request.server == server && request.operation == Operation::Implementation
+        }));
+        let log = root.join("requests.log");
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while Instant::now() < deadline {
+            if fs::read_to_string(&log)
+                .is_ok_and(|text| text.contains(r#""method":"textDocument/implementation""#))
+            {
+                return Ok(());
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        panic!("the language server did not receive the implementation request");
     }
 
     #[cfg(unix)]
