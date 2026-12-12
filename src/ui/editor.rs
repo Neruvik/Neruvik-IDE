@@ -168,21 +168,7 @@ impl App {
                 });
             }
             "sql" => self.sql_bar(ui, ctx),
-            "http" => {
-                ui.horizontal(|ui| {
-                    ui.label(t!("editor.http.environment", name = self.environment));
-                    if ui
-                        .add_enabled(
-                            self.http.job.is_none(),
-                            crate::theme::primary(egui::Button::new(t!("editor.http.send"))),
-                        )
-                        .on_hover_text(t!("editor.http.send.tooltip"))
-                        .clicked()
-                    {
-                        self.execute_http_tab(ctx);
-                    }
-                });
-            }
+            "http" => self.http_bar(ui, ctx, index),
             _ => {}
         }
     }
@@ -318,6 +304,20 @@ impl App {
     }
 
     fn editor_diagnostics(&self, tab: &Document) -> Vec<DiagnosticMark> {
+        let mut marks = self.server_diagnostics(tab);
+        marks.extend(
+            crate::http::warnings(self, tab)
+                .into_iter()
+                .map(|(range, label)| DiagnosticMark {
+                    range,
+                    label,
+                    color: pal().amber,
+                }),
+        );
+        marks
+    }
+
+    fn server_diagnostics(&self, tab: &Document) -> Vec<DiagnosticMark> {
         let Some(workspace) = &self.workspace else {
             return Vec::new();
         };
@@ -2499,6 +2499,177 @@ mod completion_tests {
             "{}",
             app.tabs[0].text
         );
+        Ok(())
+    }
+
+    #[test]
+    fn the_environment_selector_changes_what_a_request_resolves_to() -> io::Result<()> {
+        let project = tempfile::tempdir()?;
+        let path = Path::new("api.http");
+        let text = "GET {{host}}/x?u={{user}}&m={{missing}}\n";
+        fs::write(project.path().join(path), text)?;
+        fs::write(
+            project.path().join("http-client.env.json"),
+            r#"{"dev": {"host": "http://dev.test"}, "prod": {"host": "http://prod.test", "user": "p"}}"#,
+        )?;
+        fs::write(
+            project.path().join("http-client.private.env.json"),
+            r#"{"dev": {"user": "me"}}"#,
+        )?;
+        fs::write(project.path().join(".env"), "missing=from-dotenv\n")?;
+        let ctx = Context::default();
+        let mut app = App::new(&ctx, None);
+        app.recent_path = None;
+        app.open_project(project.path(), &ctx);
+        app.open_tab(path);
+        let resolve = |app: &App| app.http_request(&app.tabs[0], 0, app.http.choice(path).name());
+        // No environment: `host` has no value.
+        assert!(resolve(&app).is_err());
+        assert_eq!(crate::http::warnings(&app, &app.tabs[0]).len(), 2);
+        app.http
+            .choices
+            .insert(path.into(), crate::http::Choice::Named("dev".into()));
+        let (_, dev) = resolve(&app).map_err(io::Error::other)?;
+        assert_eq!(dev.url, "http://dev.test/x?u=me&m=from-dotenv");
+        assert_eq!(crate::http::warnings(&app, &app.tabs[0]).len(), 0);
+        app.http
+            .choices
+            .insert(path.into(), crate::http::Choice::Named("prod".into()));
+        let (_, prod) = resolve(&app).map_err(io::Error::other)?;
+        assert_eq!(prod.url, "http://prod.test/x?u=p&m=from-dotenv");
+        Ok(())
+    }
+
+    #[test]
+    fn a_secret_lives_in_the_credential_store_and_resolves_by_name() -> io::Result<()> {
+        let project = tempfile::tempdir()?;
+        fs::write(
+            project.path().join("api.http"),
+            "GET http://a.test/?k={{apikey}}\n",
+        )?;
+        let ctx = Context::default();
+        let mut app = App::new(&ctx, None);
+        app.recent_path = None;
+        app.open_project(project.path(), &ctx);
+        app.open_tab(Path::new("api.http"));
+        // Machines without a credential store (CI) cannot run this part.
+        if app
+            .save_http_secret(Some("dev"), "apikey", "key-12345")
+            .is_err()
+        {
+            return Ok(());
+        }
+        let resolve = |app: &App, environment| app.http_request(&app.tabs[0], 0, environment);
+        let (_, request) = resolve(&app, Some("dev")).map_err(io::Error::other)?;
+        assert_eq!(request.url, "http://a.test/?k=key-12345");
+        assert_eq!(request.masked, ["key-12345"]);
+        // Another environment has no such secret, and nothing was written to a file.
+        assert!(resolve(&app, None).is_err());
+        let index = fs::read_to_string(project.path().join(".neruvik/http/secrets.json"))?;
+        assert!(
+            index.contains("apikey") && !index.contains("key-12345"),
+            "{index}"
+        );
+        assert!(app.save_http_secret(Some("dev"), "short", "abc").is_err());
+        app.forget_http_secret(Some("dev"), "apikey")
+            .map_err(io::Error::other)?;
+        assert!(resolve(&app, Some("dev")).is_err());
+        Ok(())
+    }
+
+    /// Serves one canned reply per connection and returns the requests it saw.
+    fn serve_replies(replies: Vec<String>) -> (u16, std::thread::JoinHandle<Vec<String>>) {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("a port");
+        let port = listener.local_addr().expect("an address").port();
+        let handle = std::thread::spawn(move || {
+            let mut seen = Vec::new();
+            for reply in replies {
+                let (mut stream, _) = listener.accept().expect("a connection");
+                let mut buffer = [0_u8; 8192];
+                let read = stream.read(&mut buffer).expect("a request");
+                seen.push(String::from_utf8_lossy(&buffer[..read]).into_owned());
+                stream.write_all(reply.as_bytes()).expect("a reply");
+            }
+            seen
+        });
+        (port, handle)
+    }
+
+    /// The demo project of the HTTP client: `.env` files, both JSON files, a login whose
+    /// token two later requests reuse, all sent by the application to a local server.
+    #[test]
+    fn a_login_token_and_private_values_flow_through_the_application() -> io::Result<()> {
+        let json = |body: &str| {
+            format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            )
+        };
+        let (port, server) = serve_replies(vec![
+            json(r#"{"access_token": "tok-9f8e7d"}"#),
+            json("{}"),
+            json("{}"),
+        ]);
+        let project = tempfile::tempdir()?;
+        let root = project.path();
+        let text = "### Login\n# @capture token = body.$.access_token\nPOST http://127.0.0.1:{{port}}/login\nContent-Type: application/json\n\n{\"user\": \"{{user}}\", \"password\": \"{{password}}\"}\n\n### Me\nGET http://127.0.0.1:{{port}}/me\nAuthorization: Bearer {{token}}\n\n### Items\nGET http://127.0.0.1:{{port}}/items?tenant={{WHO}}\nAuthorization: Bearer {{token}}\n";
+        fs::write(root.join("api.http"), text)?;
+        fs::write(
+            root.join("http-client.env.json"),
+            format!(
+                r#"{{"dev": {{"port": {port}, "user": "ann", "password": "public-placeholder"}}}}"#
+            ),
+        )?;
+        fs::write(
+            root.join("http-client.private.env.json"),
+            r#"{"dev": {"password": "hunter2-real"}}"#,
+        )?;
+        fs::write(root.join(".env"), "WHO=base\n")?;
+        fs::write(root.join(".env.local"), "WHO=local\n")?;
+        fs::write(root.join(".env.dev"), "WHO=dev\n")?;
+        fs::write(root.join(".env.dev.local"), "WHO=\"dev-local\"\n")?;
+        let ctx = Context::default();
+        let mut app = App::new(&ctx, None);
+        app.recent_path = None;
+        app.open_project(root, &ctx);
+        app.open_tab(Path::new("api.http"));
+        app.http
+            .choices
+            .insert("api.http".into(), crate::http::Choice::Named("dev".into()));
+        for line in [0, 8, 12] {
+            app.execute_http_at(line, &ctx);
+            for _ in 0..500 {
+                app.poll_http();
+                if app.http.job.is_none() {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            assert!(app.http.job.is_none(), "{}", app.http.result);
+            assert!(app.http.result.contains("HTTP 200"), "{}", app.http.result);
+        }
+        assert_eq!(app.http.captured["token"].text, "tok-9f8e7d");
+        let seen = server.join().expect("the server finished");
+        assert!(
+            seen[0].contains("hunter2-real"),
+            "private beats public: {}",
+            seen[0]
+        );
+        assert!(seen[1].contains("Bearer tok-9f8e7d"), "{}", seen[1]);
+        assert!(seen[2].contains("tenant=dev-local"), "{}", seen[2]);
+        // No history entry holds the private password or the token.
+        let history = root.join(".neruvik/http/history");
+        let mut files = 0;
+        for entry in fs::read_dir(history)? {
+            let text = fs::read_to_string(entry?.path())?;
+            assert!(
+                !text.contains("hunter2-real") && !text.contains("tok-9f8e7d"),
+                "{text}"
+            );
+            files += 1;
+        }
+        assert_eq!(files, 3);
         Ok(())
     }
 

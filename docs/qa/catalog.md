@@ -49,7 +49,7 @@ Coverage values:
 | `agent.tasks` | Parallel tasks in worktrees | `tasks.rs`, `worktree.rs`, `ui/tasks_panel.rs` | | manual (agent CLI) |
 | `agent.recipes` | Prompt recipes | `recipes.rs` | | none |
 | `data.database` | Database queries | `database.rs`, `database/` | | manual (database clients) |
-| `data.http` | HTTP client for `.http` files | `http.rs` | `data/send-http-request` | partial |
+| `data.http` | HTTP client for `.http` files: environments, `.env` files, captures | `http/` | `data/send-http-request`, `editing/http-capture-directive` | partial |
 | `data.elasticsearch` | Elasticsearch views | `elasticsearch.rs`, `elastic_workspace/` | `data/elasticsearch-overview` | partial |
 | `extensions` | VS Code extensions | `extension_host.rs`, `extension_host/` | | manual (Node.js) |
 

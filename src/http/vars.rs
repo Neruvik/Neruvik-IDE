@@ -1,7 +1,7 @@
 //! `{{name}}` references: file variables, the project's environment and dynamic values.
 
-use super::clock;
-use std::{collections::BTreeMap, time::SystemTime};
+use super::{clock, scope::Scope};
+use std::time::SystemTime;
 
 /// The value of a dynamic variable such as `$uuid` or `$random.integer(1, 9)`.
 fn dynamic(name: &str) -> Result<String, String> {
@@ -42,10 +42,12 @@ fn random_integer(arguments: &str) -> Result<String, String> {
     Ok((from + offset).to_string())
 }
 
-/// Replaces every `{{name}}` in `text`.
+/// Replaces every `{{name}}` in `text`. The values that came from a private source or from a
+/// response are added to `sensitive`, so that what is saved can leave them out.
 pub(super) fn substitute(
     text: &str,
-    variables: &BTreeMap<String, String>,
+    scope: &Scope<'_>,
+    sensitive: &mut Vec<String>,
 ) -> Result<String, String> {
     let mut out = String::new();
     let mut rest = text;
@@ -58,10 +60,13 @@ pub(super) fn substitute(
         if name.starts_with('$') {
             out.push_str(&dynamic(name)?);
         } else {
-            let value = variables
+            let value = scope
                 .get(name)
                 .ok_or_else(|| t!("http.error.variable", name = name).into_owned())?;
-            out.push_str(value);
+            if value.source.is_private() && !sensitive.contains(&value.text) {
+                sensitive.push(value.text.clone());
+            }
+            out.push_str(&value.text);
         }
         rest = &rest[start + end + 2..];
     }
@@ -73,39 +78,67 @@ pub(super) fn substitute(
 mod tests {
     use super::*;
 
+    use super::super::{
+        env::{Environment, Source, Value},
+        scope::Captured,
+    };
+
+    fn fill(text: &str, file: &str) -> Result<String, String> {
+        let (captured, environment) = (Captured::new(), Environment::default());
+        substitute(
+            text,
+            &Scope::new(file, &captured, &environment),
+            &mut Vec::new(),
+        )
+    }
+
     #[test]
     fn dynamic_variables_are_filled_in() -> Result<(), String> {
-        let none = BTreeMap::new();
-        assert_eq!(substitute("{{$uuid}}", &none)?.len(), 36);
-        assert!(substitute("{{$timestamp}}", &none)?.parse::<u64>().is_ok());
-        assert!(substitute("{{$isoTimestamp}}", &none)?.ends_with('Z'));
+        assert_eq!(fill("{{$uuid}}", "")?.len(), 36);
+        assert!(fill("{{$timestamp}}", "")?.parse::<u64>().is_ok());
+        assert!(fill("{{$isoTimestamp}}", "")?.ends_with('Z'));
         assert!(
-            substitute("{{$randomInt}}", &none)?
+            fill("{{$randomInt}}", "")?
                 .parse::<u32>()
                 .is_ok_and(|n| n < 1000)
         );
         for _ in 0..20 {
-            let number: i64 = substitute("{{$random.integer(10, 13)}}", &none)?
+            let number: i64 = fill("{{$random.integer(10, 13)}}", "")?
                 .parse()
                 .map_err(|_| "number".to_owned())?;
             assert!((10..13).contains(&number), "{number}");
         }
-        assert!(substitute("{{$random.integer(5, 5)}}", &none).is_err());
-        assert!(substitute("{{$nothing}}", &none).is_err());
+        assert!(fill("{{$random.integer(5, 5)}}", "").is_err());
+        assert!(fill("{{$nothing}}", "").is_err());
         Ok(())
     }
 
     #[test]
-    fn named_and_environment_variables_are_filled_in() -> Result<(), String> {
-        let mut scope = BTreeMap::new();
-        scope.insert("host".to_owned(), "a.test".to_owned());
-        assert_eq!(
-            substitute("https://{{ host }}/x", &scope)?,
-            "https://a.test/x"
+    fn named_variables_are_filled_in() -> Result<(), String> {
+        let file = "@host = a.test\n";
+        assert_eq!(fill("https://{{ host }}/x", file)?, "https://a.test/x");
+        assert!(fill("{{missing}}", file).is_err());
+        assert!(fill("{{open", file).is_err());
+        assert!(fill("{{$env.NERUVIK_SURELY_UNSET_VARIABLE}}", file).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn values_from_private_sources_are_noted_as_sensitive() -> Result<(), String> {
+        let mut environment = Environment::default();
+        environment.private.insert(
+            "password".into(),
+            Value {
+                text: "s3cret".into(),
+                source: Source::Private("p.json".into()),
+            },
         );
-        assert!(substitute("{{missing}}", &scope).is_err());
-        assert!(substitute("{{open", &scope).is_err());
-        assert!(substitute("{{$env.NERUVIK_SURELY_UNSET_VARIABLE}}", &scope).is_err());
+        let captured = Captured::new();
+        let scope = Scope::new("@user = me\n", &captured, &environment);
+        let mut sensitive = Vec::new();
+        let text = substitute("{{user}}:{{password}}:{{password}}", &scope, &mut sensitive)?;
+        assert_eq!(text, "me:s3cret:s3cret");
+        assert_eq!(sensitive, ["s3cret"]);
         Ok(())
     }
 }

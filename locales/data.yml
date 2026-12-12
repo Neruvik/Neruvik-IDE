@@ -114,8 +114,8 @@ http.error.unclosed:
   en: "Unclosed {{ in the request"
   pl: "Niezamknięte {{ w żądaniu"
 http.error.variable:
-  en: "Missing variable {{%{name}}}: add @%{name} = … in the file or a variable in the environment"
-  pl: "Brak zmiennej {{%{name}}}: dodaj @%{name} = … w pliku albo zmienną w środowisku"
+  en: "Missing variable {{%{name}}}: add @%{name} = … in the file, or a value in the selected environment"
+  pl: "Brak zmiennej {{%{name}}}: dodaj @%{name} = … w pliku albo wartość w wybranym środowisku"
 http.error.no_request_in_file:
   en: "The file has no request. A request starts with a line such as GET https://…"
   pl: "Plik nie zawiera żądania. Pierwszy wiersz żądania to np. GET https://…"
@@ -183,8 +183,8 @@ http.sending:
   en: "Sending…"
   pl: "Wysyłanie…"
 http.panel.intro:
-  en: "Requests from .http files · environment variables %{environment}"
-  pl: "Żądania z plików .http · zmienne środowiska %{environment}"
+  en: "Requests from .http files · project variables %{environment}"
+  pl: "Żądania z plików .http · zmienne projektu %{environment}"
 http.panel.empty:
   en: "No .http files in the project."
   pl: "Brak plików .http w projekcie."
@@ -320,3 +320,153 @@ database.result.limit:
 database.message.tables_shown:
   en: "Showing the first %{count} tables"
   pl: "Pokazano pierwsze %{count} tabel"
+http.env.error.unclosed:
+  en: "Unclosed ${ reference"
+  pl: "Niezamknięte odwołanie ${"
+http.env.error.undefined:
+  en: "Undefined variable ${%{name}}"
+  pl: "Niezdefiniowana zmienna ${%{name}}"
+http.env.error.quote:
+  en: "Unterminated quote"
+  pl: "Niezamknięty cudzysłów"
+http.env.error.after_quote:
+  en: "Unexpected text after the closing quote"
+  pl: "Nieoczekiwany tekst po zamykającym cudzysłowie"
+http.env.error.no_equals:
+  en: "Expected KEY=value"
+  pl: "Oczekiwano KEY=wartość"
+http.env.error.name:
+  en: "Invalid variable name \"%{name}\""
+  pl: "Nieprawidłowa nazwa zmiennej \"%{name}\""
+http.env.error.json:
+  en: "%{file}: invalid JSON (%{error})"
+  pl: "%{file}: nieprawidłowy JSON (%{error})"
+http.env.error.json_shape:
+  en: "%{file}: expected an object that maps environment names to variables"
+  pl: "%{file}: oczekiwano obiektu przypisującego zmienne do nazw środowisk"
+http.env.error.json_environment:
+  en: "%{file}: environment \"%{name}\" must be an object"
+  pl: "%{file}: środowisko \"%{name}\" musi być obiektem"
+http.env.error.line:
+  en: "%{file}:%{line}: %{message}"
+  pl: "%{file}:%{line}: %{message}"
+http.source.captured:
+  en: "captured from the response of %{request}"
+  pl: "z odpowiedzi na %{request}"
+http.source.file:
+  en: "this file"
+  pl: "ten plik"
+http.source.private:
+  en: "private file %{path}"
+  pl: "plik prywatny %{path}"
+http.source.public:
+  en: "environment file %{path}"
+  pl: "plik środowiska %{path}"
+http.source.dotenv:
+  en: ".env file %{path}"
+  pl: ".env: plik %{path}"
+http.source.project:
+  en: "project environment"
+  pl: "środowisko projektu"
+http.capture.error.syntax:
+  en: "Cannot read @capture %{text}. Write # @capture name = body.$.path, header.Name or status"
+  pl: "Nie można odczytać @capture %{text}. Napisz # @capture nazwa = body.$.ścieżka, header.Nazwa lub status"
+http.capture.error.missing:
+  en: "Capture %{name}: the response has no %{what}"
+  pl: "Przechwycenie %{name}: odpowiedź nie ma %{what}"
+http.capture.error.not_json:
+  en: "Capture %{name}: the response body is not JSON"
+  pl: "Przechwycenie %{name}: treść odpowiedzi nie jest JSON-em"
+http.capture.error.path:
+  en: "Unsupported JSONPath %{path}; use $, .key, ['key'] and [index]"
+  pl: "Nieobsługiwana ścieżka JSONPath %{path}; użyj $, .klucz, ['klucz'] i [indeks]"
+http.capture.done:
+  en: "Captured {{%{name}}}"
+  pl: "Przechwycono {{%{name}}}"
+http.bar.environment:
+  en: "HTTP · environment"
+  pl: "HTTP · środowisko"
+http.env.none:
+  en: "No environment"
+  pl: "Bez środowiska"
+http.env.ask:
+  en: "Select environment before run"
+  pl: "Wybierz środowisko przed wysłaniem"
+http.ask.title:
+  en: "Send in which environment?"
+  pl: "W którym środowisku wysłać?"
+http.warning.unresolved:
+  en: "{{%{name}}} has no value in this environment"
+  pl: "{{%{name}}} nie ma wartości w tym środowisku"
+http.warning.create:
+  en: "Add @%{name}"
+  pl: "Dodaj @%{name}"
+http.warning.choose:
+  en: "Adds the variable to the file. Or choose another environment above."
+  pl: "Dodaje zmienną do pliku. Albo wybierz wyżej inne środowisko."
+http.ignore.hint:
+  en: "Private values in %{files} are not ignored by Git."
+  pl: "Prywatne wartości w %{files} nie są ignorowane przez Git."
+http.ignore.offer:
+  en: "Add to .gitignore…"
+  pl: "Dodaj do .gitignore…"
+http.ignore.ask:
+  en: "Add %{lines} to .gitignore?"
+  pl: "Dodać %{lines} do .gitignore?"
+http.ignore.add:
+  en: "Add"
+  pl: "Dodaj"
+http.ignore.cancel:
+  en: "Cancel"
+  pl: "Anuluj"
+http.ignore.done:
+  en: "Added the private files to .gitignore"
+  pl: "Dodano pliki prywatne do .gitignore"
+http.ignore.failed:
+  en: "Cannot write .gitignore: %{error}"
+  pl: "Nie można zapisać .gitignore: %{error}"
+http.vars.title:
+  en: "Variables of this file"
+  pl: "Zmienne tego pliku"
+http.vars.reveal:
+  en: "Show private values"
+  pl: "Pokaż wartości prywatne"
+http.vars.empty:
+  en: "No variables."
+  pl: "Brak zmiennych."
+http.vars.clear:
+  en: "Clear captured values"
+  pl: "Wyczyść przechwycone wartości"
+http.source.secret:
+  en: "secret in the system keychain"
+  pl: "sekret w systemowym magazynie kluczy"
+http.secret.add:
+  en: "Add secret"
+  pl: "Dodaj sekret"
+http.secret.name:
+  en: "name"
+  pl: "nazwa"
+http.secret.value:
+  en: "value"
+  pl: "wartość"
+http.secret.save:
+  en: "Save to keychain"
+  pl: "Zapisz w magazynie kluczy"
+http.secret.make:
+  en: "Make secret"
+  pl: "Zrób sekretem"
+http.secret.forget:
+  en: "Remove from keychain"
+  pl: "Usuń z magazynu kluczy"
+http.secret.short:
+  en: "A secret needs at least 4 characters, so that it can be hidden in the history"
+  pl: "Sekret musi mieć co najmniej 4 znaki, aby dało się go ukryć w historii"
+http.secret.bad_name:
+  en: "A variable name uses letters, digits, _, - and ."
+  pl: "Nazwa zmiennej składa się z liter, cyfr, _, - i ."
+http.secret.failed:
+  en: "Keychain: %{error}"
+  pl: "Magazyn kluczy: %{error}"
+http.secret.saved:
+  en: "Saved %{name} in the system keychain"
+  pl: "Zapisano %{name} w systemowym magazynie kluczy"

@@ -1,7 +1,10 @@
 //! Suggestions while typing in a `.http` file: methods, header names and values,
 //! directives, and the variables a `{{` can refer to.
 
-use super::syntax::{request_line, variable, variables};
+use super::{
+    capture::Capture,
+    syntax::{directive, request_line, variable, variables},
+};
 use std::ops::Range;
 
 /// What a suggestion is, so the popup can show the right icon.
@@ -75,12 +78,13 @@ const MEDIA_TYPES: [&str; 8] = [
     "text/xml",
 ];
 
-const DIRECTIVES: [(&str, &str); 5] = [
+const DIRECTIVES: [(&str, &str); 6] = [
     ("no-redirect", "Return a redirect instead of following it"),
     ("no-log", "Keep the request out of the history"),
     ("timeout", "Seconds to wait for the response"),
     ("connection-timeout", "Seconds to wait for the connection"),
     ("name", "Name the request"),
+    ("capture", "Keep a part of the response as a variable"),
 ];
 
 const DYNAMIC: [&str; 6] = [
@@ -139,18 +143,30 @@ fn matching(prefix: &str, label: &str) -> bool {
         && label != prefix
 }
 
-fn variable_names(text: &str, environment: &[String], prefix: &str) -> Vec<(String, String)> {
+fn variable_names(
+    text: &str,
+    environment: &[(String, String)],
+    prefix: &str,
+) -> Vec<(String, String)> {
     let mut names: Vec<(String, String)> = variables(text)
         .into_keys()
         .map(|name| (name, "File variable".to_owned()))
         .collect();
-    names.extend(
-        environment
-            .iter()
-            .filter(|name| !names.iter().any(|(known, _)| known == *name))
-            .map(|name| (name.clone(), "Environment variable".to_owned()))
-            .collect::<Vec<_>>(),
-    );
+    for (name, detail) in environment {
+        if !names.iter().any(|(known, _)| known == name) {
+            names.push((name.clone(), detail.clone()));
+        }
+    }
+    // A variable that a request of this file captures has no value until it has run.
+    for capture in text
+        .lines()
+        .filter_map(|line| directive(line, "capture"))
+        .filter_map(|rest| Capture::parse(rest).ok())
+    {
+        if !names.iter().any(|(known, _)| *known == capture.name) {
+            names.push((capture.name, "Captured from a response".to_owned()));
+        }
+    }
     names.extend(
         DYNAMIC
             .iter()
@@ -161,8 +177,9 @@ fn variable_names(text: &str, environment: &[String], prefix: &str) -> Vec<(Stri
 }
 
 /// The suggestions at the caret, which is `cursor` characters into `text`. `environment`
-/// names the variables of the project's selected environment.
-pub fn suggestions(text: &str, cursor: usize, environment: &[String]) -> Vec<Suggestion> {
+/// lists the variables of the selected environment and the responses captured so far, each
+/// with a note on where its value comes from.
+pub fn suggestions(text: &str, cursor: usize, environment: &[(String, String)]) -> Vec<Suggestion> {
     let byte = text
         .char_indices()
         .nth(cursor)
@@ -179,7 +196,7 @@ pub fn suggestions(text: &str, cursor: usize, environment: &[String]) -> Vec<Sug
     {
         let prefix = line[open + 2..].trim_start();
         let closed = after
-            .trim_start_matches(char::is_alphanumeric)
+            .trim_start_matches(|c: char| c.is_alphanumeric() || matches!(c, '_' | '-' | '.'))
             .starts_with("}}");
         return variable_names(text, environment, prefix)
             .into_iter()
@@ -275,7 +292,7 @@ mod tests {
         let cursor = text.find('|').expect("a caret");
         let text = text.replacen('|', "", 1);
         let cursor = text[..cursor].chars().count();
-        suggestions(&text, cursor, &["token".to_owned()])
+        suggestions(&text, cursor, &[("token".to_owned(), "Public".to_owned())])
             .into_iter()
             .map(|suggestion| suggestion.label)
             .collect()
@@ -318,6 +335,9 @@ mod tests {
         assert!(labels("GET {{|").contains(&"token".to_owned()));
         assert_eq!(labels("# @no-r|\nGET http://a.test"), ["no-redirect"]);
         assert_eq!(labels("// @t|"), ["timeout"]);
+        assert_eq!(labels("// @cap|"), ["capture"]);
+        let captured = "# @capture jwt = body.$.token\nPOST http://a.test\n\n###\nGET {{j|";
+        assert_eq!(labels(captured), ["jwt"]);
     }
 
     #[test]

@@ -1,0 +1,17 @@
+{
+  "name": "Type a capture directive above an HTTP request",
+  "feature": "data.http",
+  "fixture": "http",
+  "modes": ["headless"],
+  "steps": [
+    {"open": "api.http"},
+    {"caret": [4, 0]},
+    {"type": "# @capture token = body.$.access_token\n"},
+    {
+      "expect": {
+        "text": "@host = http://localhost:1\n\n### Login\n# @capture token = body.$.access_token\nPOST {{host}}/login\n",
+        "dirty": true
+      }
+    }
+  ]
+}

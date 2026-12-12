@@ -601,6 +601,12 @@ impl App {
                 });
                 ui.end_row();
             });
+        ui.add_space(10.0);
+        ui.label(
+            RichText::new(t!("prefs.http.help"))
+                .size(11.5)
+                .color(pal().muted),
+        );
         ui.add_space(14.0);
         let edit = ui.button(t!("prefs.edit_runs")).clicked();
         ui.add_space(6.0);

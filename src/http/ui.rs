@@ -1,21 +1,31 @@
-//! The application's side of `.http` files: the sidebar list, the dock and the editor's
-//! gutter. Everything else in this folder works without the application.
-
 use super::{
-    Request, Response, SuggestionKind, Summary, har, is_http_file, request_at, save_body, send,
-    summaries,
+    Captured, Choice, Environment, Request, Response, Scope, Source, SuggestionKind, Summary,
+    Value, har, ignore, is_http_file, request_at, save_body, secrets, send, summaries,
 };
 use crate::{
     App, Color32, Context, Dock, Document, Frame, PathBuf, Receiver, RichText, TryRecvError, Ui,
     completion::Local, fs, gutter::GutterMark, language, mpsc, pal,
 };
 use neruvik::DATA_DIR;
+use std::{
+    cell::RefCell,
+    collections::BTreeMap,
+    ops::Range,
+    rc::Rc,
+    time::{Duration, Instant},
+};
 
 /// The grammar that colors `.http` files, offered to the editor's highlighter.
 pub static GRAMMAR: crate::grammars::Grammar =
     crate::grammars::Grammar::new(&["http", "rest"], include_str!("http.sublime-syntax"));
 
 const DIR: &str = "http";
+
+/// The service name of the secrets in the system's credential store.
+const SERVICE: &str = "neruvik-http";
+
+/// How long the environment files read for a file stay valid while the file is open.
+const RELOAD: Duration = Duration::from_millis(1500);
 
 /// The starter `.http` file; only the request names are translated.
 fn sample() -> String {
@@ -37,11 +47,56 @@ Content-Type: application/json
     )
 }
 
+/// What a finished request hands back to the application.
+pub struct Finished {
+    name: String,
+    result: Result<String, String>,
+    /// The values `# @capture` took from the response.
+    captured: Vec<(String, String)>,
+}
+
+/// The secrets of one environment, or why they could not be read.
+struct Stored {
+    environment: Option<String>,
+    values: BTreeMap<String, Value>,
+    error: Option<String>,
+}
+
+/// The environment files read for one file and one choice.
+struct Loaded {
+    key: (PathBuf, Option<String>),
+    at: Instant,
+    environment: Environment,
+    /// Files with private values that Git does not ignore.
+    unignored: Vec<PathBuf>,
+}
+
 #[derive(Default)]
 pub struct Panel {
-    pub job: Option<Receiver<(String, Result<String, String>)>>,
+    pub job: Option<Receiver<Finished>>,
     pub result: String,
     pub collection: Option<Vec<(PathBuf, Vec<Summary>)>>,
+    /// Values taken from responses in this session; they are never written to disk.
+    pub captured: Captured,
+    /// The environment picked above each `.http` file.
+    pub choices: BTreeMap<PathBuf, Choice>,
+    /// The line of a request that waits for the environment to run in.
+    asking: Option<usize>,
+    /// Whether the person was asked to add the private files to `.gitignore`.
+    confirm_ignore: bool,
+    /// Whether private values are shown in the variables list.
+    reveal: bool,
+    /// The form that adds a secret: its name and value.
+    secret_draft: (String, String),
+    loaded: RefCell<Option<Rc<Loaded>>>,
+    /// The secrets read from the credential store for one environment, until they change.
+    secrets: RefCell<Option<Stored>>,
+}
+
+impl Panel {
+    pub fn choice(&self, relative: &std::path::Path) -> Choice {
+        self.choices.get(relative).cloned().unwrap_or_default()
+    }
 }
 
 impl App {
@@ -108,12 +163,176 @@ impl App {
         if !is_http_file(&tab.relative) || self.http.job.is_some() {
             return;
         }
+        match self.http.choice(&tab.relative) {
+            Choice::Ask => self.http.asking = Some(line),
+            choice => self.send_http(line, choice.name(), ctx),
+        }
+    }
+
+    /// The environment files for `tab`, read again when they are older than [`RELOAD`].
+    fn http_environment(&self, tab: &Document, selected: Option<&str>) -> Rc<Loaded> {
+        let key = (tab.relative.clone(), selected.map(str::to_owned));
+        if let Some(loaded) = self
+            .http
+            .loaded
+            .borrow()
+            .as_ref()
+            .filter(|loaded| loaded.key == key && loaded.at.elapsed() < RELOAD)
+        {
+            return Rc::clone(loaded);
+        }
+        let mut loaded = Loaded {
+            key,
+            at: Instant::now(),
+            environment: Environment::default(),
+            unignored: Vec::new(),
+        };
+        if let Some(root) = self.workspace.as_ref().map(crate::Workspace::root) {
+            let directory = root.join(&tab.relative);
+            let directory = directory.parent().unwrap_or(root);
+            loaded.environment = Environment::load(directory, root, selected, &self.variables());
+            loaded.unignored = ignore::unignored(root, &loaded.environment.keep_private);
+            let (values, error) = self.http_secrets(root, selected);
+            loaded.environment.secret = values;
+            loaded.environment.problems.extend(error);
+        }
+        let loaded = Rc::new(loaded);
+        *self.http.loaded.borrow_mut() = Some(Rc::clone(&loaded));
+        loaded
+    }
+
+    /// The secrets of `selected` from the credential store. They are read once and kept
+    /// until one is added or removed, so that drawing a frame never asks the store.
+    fn http_secrets(
+        &self,
+        root: &std::path::Path,
+        selected: Option<&str>,
+    ) -> (BTreeMap<String, Value>, Option<String>) {
+        if let Some(stored) = self
+            .http
+            .secrets
+            .borrow()
+            .as_ref()
+            .filter(|stored| stored.environment.as_deref() == selected)
+        {
+            return (stored.values.clone(), stored.error.clone());
+        }
+        let folder = root.join(DATA_DIR).join(DIR);
+        let mut stored = Stored {
+            environment: selected.map(str::to_owned),
+            values: BTreeMap::new(),
+            error: None,
+        };
+        for name in secrets::names(&folder, selected) {
+            let read = crate::credentials::entry(SERVICE, &secret_account(root, selected, &name))
+                .and_then(|entry| entry.get_password().map_err(|e| e.to_string()));
+            match read {
+                Ok(text) => {
+                    stored.values.insert(
+                        name,
+                        Value {
+                            text,
+                            source: Source::Secret,
+                        },
+                    );
+                }
+                Err(error) => {
+                    stored.error = Some(t!("http.secret.failed", error = error).into_owned());
+                }
+            }
+        }
+        let found = (stored.values.clone(), stored.error.clone());
+        *self.http.secrets.borrow_mut() = Some(stored);
+        found
+    }
+
+    /// Stores `value` in the credential store as the secret `name` of `environment`.
+    pub(crate) fn save_http_secret(
+        &mut self,
+        environment: Option<&str>,
+        name: &str,
+        value: &str,
+    ) -> Result<(), String> {
+        let valid = !name.is_empty()
+            && name
+                .chars()
+                .all(|c| c.is_alphanumeric() || matches!(c, '_' | '-' | '.'));
+        if !valid {
+            return Err(t!("http.secret.bad_name").into_owned());
+        }
+        if value.len() < 4 {
+            return Err(t!("http.secret.short").into_owned());
+        }
+        let root = self
+            .workspace
+            .as_ref()
+            .map(|w| w.root().to_path_buf())
+            .ok_or_else(|| t!("http.error.no_result").into_owned())?;
+        let failed = |error: String| t!("http.secret.failed", error = error).into_owned();
+        crate::credentials::entry(SERVICE, &secret_account(&root, environment, name))
+            .and_then(|entry| entry.set_password(value).map_err(|e| e.to_string()))
+            .map_err(failed)?;
+        secrets::add(&root.join(DATA_DIR).join(DIR), environment, name)
+            .map_err(|e| failed(e.to_string()))?;
+        *self.http.secrets.borrow_mut() = None;
+        *self.http.loaded.borrow_mut() = None;
+        Ok(())
+    }
+
+    /// Removes the secret `name` of `environment` from the credential store.
+    pub(crate) fn forget_http_secret(
+        &mut self,
+        environment: Option<&str>,
+        name: &str,
+    ) -> Result<(), String> {
+        let root = self
+            .workspace
+            .as_ref()
+            .map(|w| w.root().to_path_buf())
+            .ok_or_else(|| t!("http.error.no_result").into_owned())?;
+        let failed = |error: String| t!("http.secret.failed", error = error).into_owned();
+        if let Ok(entry) =
+            crate::credentials::entry(SERVICE, &secret_account(&root, environment, name))
+        {
+            // A value that is already gone is what was asked for.
+            let _ = entry.delete_credential();
+        }
+        secrets::remove(&root.join(DATA_DIR).join(DIR), environment, name)
+            .map_err(|e| failed(e.to_string()))?;
+        *self.http.secrets.borrow_mut() = None;
+        *self.http.loaded.borrow_mut() = None;
+        Ok(())
+    }
+
+    /// The request at `line` of `tab`, with the variables of the environment `selected`
+    /// filled in. The files are read again, so a value saved a moment ago counts.
+    pub(crate) fn http_request(
+        &self,
+        tab: &Document,
+        line: usize,
+        selected: Option<&str>,
+    ) -> Result<(String, Request), String> {
+        *self.http.loaded.borrow_mut() = None;
+        let loaded = self.http_environment(tab, selected);
+        let root = self.workspace.as_ref().map(|w| w.root().to_path_buf());
+        let directory = root
+            .as_ref()
+            .and_then(|root| root.join(&tab.relative).parent().map(PathBuf::from));
+        let scope = Scope::new(&tab.text, &self.http.captured, &loaded.environment);
+        request_at(&tab.text, line, &scope, &directory.unwrap_or_default())
+    }
+
+    /// Sends the request at `line` of the active tab in the environment `selected`.
+    fn send_http(&mut self, line: usize, selected: Option<&str>, ctx: &Context) {
+        let Some(tab) = self.active.and_then(|index| self.tabs.get(index)) else {
+            return;
+        };
         let Some(root) = self.workspace.as_ref().map(|w| w.root().to_path_buf()) else {
             return;
         };
         let directory = root.join(&tab.relative).parent().map(PathBuf::from);
         let directory = directory.unwrap_or_else(|| root.clone());
-        let request = request_at(&tab.text, line, &self.variables(), &directory);
+        let request = self.http_request(tab, line, selected);
         self.dock = Some(Dock::Http);
         let (name, request) = match request {
             Ok(found) => found,
@@ -126,8 +345,12 @@ impl App {
         let ctx = ctx.clone();
         self.http.result = format!("{name}\n{}", t!("http.sending"));
         std::thread::spawn(move || {
-            let result = run(&request, &root, &directory);
-            let _ = tx.send((name, result));
+            let (result, captured) = run(&request, &root, &directory);
+            let _ = tx.send(Finished {
+                name,
+                result,
+                captured,
+            });
             ctx.request_repaint();
         });
         self.http.job = Some(rx);
@@ -137,19 +360,252 @@ impl App {
         let Some(received) = self.http.job.as_ref().map(Receiver::try_recv) else {
             return;
         };
-        let (name, result) = match received {
+        let finished = match received {
             Ok(value) => value,
             Err(TryRecvError::Empty) => return,
-            Err(TryRecvError::Disconnected) => {
-                (String::new(), Err(t!("http.error.no_result").into_owned()))
-            }
+            Err(TryRecvError::Disconnected) => Finished {
+                name: String::new(),
+                result: Err(t!("http.error.no_result").into_owned()),
+                captured: Vec::new(),
+            },
         };
         self.http.job = None;
-        self.http.result = match result {
-            Ok(response) => format!("{name}\n{response}"),
-            Err(error) => format!("{name}\n{error}"),
+        for (name, text) in finished.captured {
+            let source = Source::Captured(finished.name.clone());
+            self.http.captured.insert(name, Value { text, source });
+        }
+        self.http.result = match finished.result {
+            Ok(response) => format!("{}\n{response}", finished.name),
+            Err(error) => format!("{}\n{error}", finished.name),
         };
         self.dock = Some(Dock::Http);
+    }
+
+    /// Remembers the environment picked above a `.http` file.
+    fn choose_http_environment(&mut self, relative: PathBuf, choice: Choice) {
+        if choice == Choice::None {
+            self.http.choices.remove(&relative);
+        } else {
+            self.http.choices.insert(relative, choice);
+        }
+        self.persist_session();
+    }
+
+    /// The bar above a `.http` file: the environment, the send button, and what is wrong.
+    pub(crate) fn http_bar(&mut self, ui: &mut Ui, ctx: &Context, index: usize) {
+        let tab = &self.tabs[index];
+        let choice = self.http.choice(&tab.relative);
+        let loaded = self.http_environment(tab, choice.name());
+        let scope = Scope::new(&tab.text, &self.http.captured, &loaded.environment);
+        let unresolved = scope.unresolved(&tab.text);
+        let lines = match (&self.workspace, self.http.confirm_ignore) {
+            (Some(workspace), true) => ignore::missing(workspace.root()),
+            _ => Vec::new(),
+        };
+        let mut action = None;
+        ui.horizontal(|ui| {
+            ui.label(t!("http.bar.environment"));
+            action = environment_selector(ui, &loaded.environment.names, &choice).map(Bar::Pick);
+            let send = ui
+                .add_enabled(
+                    self.http.job.is_none(),
+                    crate::theme::primary(egui::Button::new(t!("editor.http.send"))),
+                )
+                .on_hover_text(t!("editor.http.send.tooltip"));
+            if send.clicked() {
+                action = Some(Bar::Send);
+            }
+        });
+        let notes = Notes {
+            loaded: &loaded,
+            unresolved: &unresolved,
+            confirm: self.http.confirm_ignore.then_some(lines.as_slice()),
+        };
+        action = notes.show(ui).or(action);
+        let relative = tab.relative.clone();
+        let first_line = tab.cursor_position().line;
+        self.apply_bar(action, relative, first_line, ctx);
+        self.http_environment_prompt(ctx);
+    }
+
+    fn apply_bar(&mut self, action: Option<Bar>, relative: PathBuf, line: usize, ctx: &Context) {
+        match action {
+            None => {}
+            Some(Bar::Pick(choice)) => self.choose_http_environment(relative, choice),
+            Some(Bar::Send) => self.execute_http_at(line, ctx),
+            Some(Bar::Create(name)) => self.create_http_variable(&name),
+            Some(Bar::AskIgnore) => self.http.confirm_ignore = true,
+            Some(Bar::CancelIgnore) => self.http.confirm_ignore = false,
+            Some(Bar::AddIgnore) => {
+                self.http.confirm_ignore = false;
+                let Some(root) = self.workspace.as_ref().map(|w| w.root().to_path_buf()) else {
+                    return;
+                };
+                self.status = match ignore::add(&root) {
+                    Ok(_) => t!("http.ignore.done").into_owned(),
+                    Err(error) => t!("http.ignore.failed", error = error).into_owned(),
+                };
+                *self.http.loaded.borrow_mut() = None;
+            }
+        }
+    }
+
+    /// Adds `@name = ` at the top of the active file and puts the caret after it.
+    fn create_http_variable(&mut self, name: &str) {
+        let Some(tab) = self.active.and_then(|index| self.tabs.get_mut(index)) else {
+            return;
+        };
+        let mut line = format!("@{name} = ");
+        let caret = line.chars().count();
+        line.push('\n');
+        if !tab.text.is_empty() && !tab.text.starts_with('@') {
+            line.push('\n');
+        }
+        tab.text.insert_str(0, &line);
+        tab.changes += 1;
+        tab.queue_jump(caret..caret);
+        self.focus_editor = true;
+    }
+
+    /// Asks which environment to send in, when the file's choice is to ask.
+    fn http_environment_prompt(&mut self, ctx: &Context) {
+        let (Some(line), Some(index)) = (self.http.asking, self.active) else {
+            return;
+        };
+        let tab = &self.tabs[index];
+        let names = self.http_environment(tab, None).environment.names.clone();
+        let mut picked: Option<Option<String>> = None;
+        let mut open = true;
+        egui::Window::new(t!("http.ask.title"))
+            .collapsible(false)
+            .resizable(false)
+            .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+            .open(&mut open)
+            .show(ctx, |ui| {
+                if ui.button(t!("http.env.none")).clicked() {
+                    picked = Some(None);
+                }
+                for name in &names {
+                    if ui.button(name).clicked() {
+                        picked = Some(Some(name.clone()));
+                    }
+                }
+            });
+        if !open {
+            self.http.asking = None;
+        }
+        if let Some(selected) = picked {
+            self.http.asking = None;
+            self.send_http(line, selected.as_deref(), ctx);
+        }
+    }
+
+    /// The variables of the active `.http` file and the values captured from responses.
+    fn http_variables(&mut self, ui: &mut Ui) {
+        let Some(tab) = self
+            .active
+            .and_then(|index| self.tabs.get(index))
+            .filter(|tab| is_http_file(&tab.relative))
+        else {
+            return;
+        };
+        let choice = self.http.choice(&tab.relative);
+        let loaded = self.http_environment(tab, choice.name());
+        let all = Scope::new(&tab.text, &self.http.captured, &loaded.environment).all();
+        let captured = self.http.captured.clone();
+        let mut reveal = self.http.reveal;
+        let mut draft = self.http.secret_draft.clone();
+        ui.add_space(10.0);
+        ui.label(RichText::new(t!("http.vars.title")).strong());
+        ui.checkbox(&mut reveal, t!("http.vars.reveal"));
+        let mut action = None;
+        for (name, value) in &all {
+            let hidden = match value.source {
+                Source::Secret => true,
+                _ => value.source.is_private() && !reveal,
+            };
+            let text = if hidden {
+                "••••••"
+            } else {
+                &value.text
+            };
+            ui.horizontal(|ui| {
+                ui.label(RichText::new(name).monospace().size(11.5));
+                ui.label(RichText::new(text).monospace().size(11.5).color(pal().ink))
+                    .on_hover_text(value.source.label());
+                if captured.contains_key(name) && ui.small_button("✕").clicked() {
+                    action = Some(Vars::Clear(name.clone()));
+                }
+                if value.source == Source::Secret {
+                    if ui.small_button(t!("http.secret.forget")).clicked() {
+                        action = Some(Vars::Forget(name.clone()));
+                    }
+                } else if ui.small_button(t!("http.secret.make")).clicked() {
+                    action = Some(Vars::Make(name.clone(), value.text.clone()));
+                }
+            });
+        }
+        if all.is_empty() {
+            ui.label(RichText::new(t!("http.vars.empty")).color(pal().muted));
+        }
+        if !captured.is_empty() && ui.button(t!("http.vars.clear")).clicked() {
+            action = Some(Vars::ClearAll);
+        }
+        ui.add_space(6.0);
+        ui.label(RichText::new(t!("http.secret.add")).strong());
+        ui.horizontal(|ui| {
+            ui.add(
+                egui::TextEdit::singleline(&mut draft.0)
+                    .hint_text(t!("http.secret.name"))
+                    .desired_width(90.0),
+            );
+            ui.add(
+                egui::TextEdit::singleline(&mut draft.1)
+                    .password(true)
+                    .hint_text(t!("http.secret.value"))
+                    .desired_width(90.0),
+            );
+            if ui.button(t!("http.secret.save")).clicked() {
+                action = Some(Vars::Save(draft.0.clone(), draft.1.clone()));
+            }
+        });
+        self.http.reveal = reveal;
+        self.http.secret_draft = draft;
+        self.apply_vars(action, choice.name());
+    }
+
+    fn apply_vars(&mut self, action: Option<Vars>, environment: Option<&str>) {
+        let result = match action {
+            None => return,
+            Some(Vars::Clear(name)) => {
+                self.http.captured.remove(&name);
+                return;
+            }
+            Some(Vars::ClearAll) => {
+                self.http.captured.clear();
+                return;
+            }
+            Some(Vars::Forget(name)) => self.forget_http_secret(environment, &name),
+            Some(Vars::Make(name, value)) => {
+                let saved = self.save_http_secret(environment, &name, &value);
+                if saved.is_ok() {
+                    // The secret now holds the value; the in-memory copy would hide it.
+                    self.http.captured.remove(&name);
+                }
+                saved
+            }
+            Some(Vars::Save(name, value)) => {
+                let saved = self.save_http_secret(environment, &name, &value);
+                if saved.is_ok() {
+                    self.http.secret_draft = (String::new(), String::new());
+                    self.status = t!("http.secret.saved", name = name).into_owned();
+                }
+                saved
+            }
+        };
+        if let Err(error) = result {
+            self.status = error;
+        }
     }
 
     pub(crate) fn http_panel(&mut self, ui: &mut Ui) {
@@ -198,6 +654,7 @@ impl App {
                         }
                     }
                 });
+            self.http_variables(ui);
             ui.add_space(10.0);
             create = ui.button(t!("http.panel.new_file")).clicked();
             ui.label(
@@ -237,17 +694,35 @@ impl App {
     }
 }
 
-/// Sends the request, keeps it in the history and saves the body where `>>` points.
-/// What the dock shows is the response, then what was written where.
+/// Sends the request, takes what `# @capture` asks for, keeps the exchange in the history
+/// and saves the body where `>>` points. What the dock shows is the response, then what was
+/// written where. The captured values come back for the application to remember.
 fn run(
     request: &Request,
     root: &std::path::Path,
     directory: &std::path::Path,
-) -> Result<String, String> {
-    let response = send(request)?;
+) -> (Result<String, String>, Vec<(String, String)>) {
+    let response = match send(request) {
+        Ok(response) => response,
+        Err(error) => return (Err(error), Vec::new()),
+    };
     let mut shown = response.display();
-    notes(request, &response, root, directory, &mut shown);
-    Ok(shown)
+    let mut captured = Vec::new();
+    for capture in &request.captures {
+        match capture.extract(&response) {
+            Ok(text) => {
+                shown.push_str(&format!(
+                    "\n\n{}",
+                    t!("http.capture.done", name = capture.name)
+                ));
+                captured.push((capture.name.clone(), text));
+            }
+            Err(error) => shown.push_str(&format!("\n\n{error}")),
+        }
+    }
+    let hidden: Vec<String> = captured.iter().map(|(_, text)| text.clone()).collect();
+    notes(request, &response, root, directory, &hidden, &mut shown);
+    (Ok(shown), captured)
 }
 
 fn notes(
@@ -255,6 +730,7 @@ fn notes(
     response: &Response,
     root: &std::path::Path,
     directory: &std::path::Path,
+    hidden: &[String],
     shown: &mut String,
 ) {
     if let Some(save) = &request.save {
@@ -268,7 +744,7 @@ fn notes(
     }
     if !request.directives.no_log {
         let history = root.join(DATA_DIR).join(har::HISTORY_DIR);
-        match har::save(&history, request, response) {
+        match har::save(&history, request, response, hidden) {
             Ok(path) => {
                 let path = path.strip_prefix(root).unwrap_or(&path);
                 shown.push_str(&format!(
@@ -283,12 +759,29 @@ fn notes(
     }
 }
 
+/// Where a value came from, and the value itself unless it is private.
+fn describe(value: &Value) -> String {
+    if value.source.is_private() {
+        value.source.label()
+    } else {
+        format!("{} · {}", value.source.label(), value.text)
+    }
+}
+
 /// Methods, headers, directives and variables while typing in a `.http` file.
 pub fn completions(app: &App, tab: &Document) -> Vec<Local> {
     if !is_http_file(&tab.relative) {
         return Vec::new();
     }
-    let environment: Vec<String> = app.variables().into_keys().collect();
+    let choice = app.http.choice(&tab.relative);
+    let loaded = app.http_environment(tab, choice.name());
+    let scope = Scope::new(&tab.text, &app.http.captured, &loaded.environment);
+    let environment: Vec<(String, String)> = scope
+        .all()
+        .into_iter()
+        .filter(|(_, value)| value.source != Source::File)
+        .map(|(name, value)| (name, describe(&value)))
+        .collect();
     super::suggestions(&tab.text, tab.cursor, &environment)
         .into_iter()
         .map(|suggestion| Local {
@@ -303,6 +796,26 @@ pub fn completions(app: &App, tab: &Document) -> Vec<Local> {
             detail: suggestion.detail,
             replace: suggestion.replace,
             insert: suggestion.insert,
+        })
+        .collect()
+}
+
+/// The references in a `.http` file that have no value in the selected environment, with
+/// the characters they cover and what to tell the person.
+pub fn warnings(app: &App, tab: &Document) -> Vec<(Range<usize>, String)> {
+    if !is_http_file(&tab.relative) {
+        return Vec::new();
+    }
+    let choice = app.http.choice(&tab.relative);
+    let loaded = app.http_environment(tab, choice.name());
+    Scope::new(&tab.text, &app.http.captured, &loaded.environment)
+        .unresolved(&tab.text)
+        .into_iter()
+        .map(|(name, range)| {
+            (
+                range,
+                t!("http.warning.unresolved", name = name).into_owned(),
+            )
         })
         .collect()
 }
@@ -331,4 +844,125 @@ fn method_color(method: &str) -> Color32 {
         "DELETE" => pal().error,
         _ => pal().accent,
     }
+}
+
+/// What the variables list can ask for.
+enum Vars {
+    Clear(String),
+    ClearAll,
+    /// Move a variable's current value into the credential store.
+    Make(String, String),
+    Forget(String),
+    Save(String, String),
+}
+
+/// What the bar can ask for.
+enum Bar {
+    Pick(Choice),
+    Send,
+    /// Add `@name = ` to the file.
+    Create(String),
+    AskIgnore,
+    AddIgnore,
+    CancelIgnore,
+}
+
+/// The selector with "No environment", each name, and "Select environment before run".
+fn environment_selector(ui: &mut Ui, names: &[String], choice: &Choice) -> Option<Choice> {
+    let label = match choice {
+        Choice::None => t!("http.env.none").into_owned(),
+        Choice::Ask => t!("http.env.ask").into_owned(),
+        Choice::Named(name) => name.clone(),
+    };
+    let mut picked = choice.clone();
+    egui::ComboBox::from_id_salt("http-environment")
+        .selected_text(label)
+        .show_ui(ui, |ui| {
+            ui.selectable_value(&mut picked, Choice::None, t!("http.env.none"));
+            for name in names {
+                ui.selectable_value(&mut picked, Choice::Named(name.clone()), name);
+            }
+            ui.selectable_value(&mut picked, Choice::Ask, t!("http.env.ask"));
+        });
+    (picked != *choice).then_some(picked)
+}
+
+/// The lines under the bar: unreadable files, variables without a value, and private files
+/// that Git would commit.
+struct Notes<'a> {
+    loaded: &'a Loaded,
+    unresolved: &'a [(String, Range<usize>)],
+    /// The patterns to add, when the person is being asked.
+    confirm: Option<&'a [&'static str]>,
+}
+
+impl Notes<'_> {
+    fn show(&self, ui: &mut Ui) -> Option<Bar> {
+        let mut action = None;
+        for problem in &self.loaded.environment.problems {
+            ui.label(RichText::new(problem).size(11.5).color(pal().error));
+        }
+        let mut names: Vec<&str> = Vec::new();
+        for (name, _) in self.unresolved {
+            if !names.contains(&name.as_str()) {
+                names.push(name);
+            }
+        }
+        for name in names.into_iter().take(3) {
+            ui.horizontal(|ui| {
+                ui.label(
+                    RichText::new(t!("http.warning.unresolved", name = name))
+                        .size(11.5)
+                        .color(pal().amber),
+                );
+                if ui
+                    .small_button(t!("http.warning.create", name = name))
+                    .on_hover_text(t!("http.warning.choose"))
+                    .clicked()
+                {
+                    action = Some(Bar::Create(name.to_owned()));
+                }
+            });
+        }
+        if self.loaded.unignored.is_empty() {
+            return action;
+        }
+        let files: Vec<String> = self
+            .loaded
+            .unignored
+            .iter()
+            .map(|path| path.display().to_string())
+            .collect();
+        ui.horizontal_wrapped(|ui| match self.confirm {
+            None => {
+                ui.label(
+                    RichText::new(t!("http.ignore.hint", files = files.join(", ")))
+                        .size(11.5)
+                        .color(pal().amber),
+                );
+                if ui.small_button(t!("http.ignore.offer")).clicked() {
+                    action = Some(Bar::AskIgnore);
+                }
+            }
+            Some(lines) => {
+                ui.label(RichText::new(t!("http.ignore.ask", lines = lines.join(", "))).size(11.5));
+                if ui.small_button(t!("http.ignore.add")).clicked() {
+                    action = Some(Bar::AddIgnore);
+                }
+                if ui.small_button(t!("http.ignore.cancel")).clicked() {
+                    action = Some(Bar::CancelIgnore);
+                }
+            }
+        });
+        action
+    }
+}
+
+/// The credential store's account of a secret: the project, the environment and the name.
+fn secret_account(root: &std::path::Path, environment: Option<&str>, name: &str) -> String {
+    format!(
+        "{}|{}|{name}",
+        root.display(),
+        environment.unwrap_or_default()
+    )
 }

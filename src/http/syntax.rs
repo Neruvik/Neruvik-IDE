@@ -2,6 +2,7 @@
 //!
 //! Nothing here touches the editor or the network, so the module can move into a plugin.
 
+use super::capture::Capture;
 use std::{collections::BTreeMap, time::Duration};
 
 /// Methods that are recognised without looking at what follows them.
@@ -52,6 +53,10 @@ pub struct Request {
     pub body: String,
     pub directives: Directives,
     pub save: Option<Save>,
+    /// `# @capture` directives: what to keep from the response.
+    pub captures: Vec<Capture>,
+    /// Values filled in from private sources or responses, which the history must not keep.
+    pub masked: Vec<String>,
 }
 
 pub(super) struct Block<'a> {
@@ -207,6 +212,8 @@ pub(super) struct Parts {
     pub(super) body: Vec<String>,
     pub(super) directives: Directives,
     pub(super) save: Option<Save>,
+    /// What each `# @capture` line says, or why it cannot be used.
+    pub(super) captures: Vec<Result<Capture, String>>,
     /// The path of `< path`, when the whole body is read from a file.
     pub(super) body_file: Option<String>,
     pub(super) script: bool,
@@ -215,6 +222,7 @@ pub(super) struct Parts {
 pub(super) fn split(block: &Block<'_>) -> Option<Parts> {
     let mut directives = Directives::default();
     let mut script = false;
+    let mut captures = Vec::new();
     let mut lines = block.lines.iter();
     let (number, first) = loop {
         let &(number, line) = lines.next()?;
@@ -223,6 +231,9 @@ pub(super) fn split(block: &Block<'_>) -> Option<Parts> {
         }
         if is_comment(line) {
             read_directive(line, &mut directives);
+            if let Some(text) = directive(line, "capture") {
+                captures.push(Capture::parse(text));
+            }
             continue;
         }
         script |= is_script(line);
@@ -281,6 +292,7 @@ pub(super) fn split(block: &Block<'_>) -> Option<Parts> {
         body,
         directives,
         save,
+        captures,
         body_file,
         script,
     })
