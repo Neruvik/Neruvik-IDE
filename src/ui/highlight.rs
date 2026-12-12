@@ -318,6 +318,7 @@ fn syntax_color(color: syntect::highlighting::Color) -> Color32 {
         (163, 190, 140) => pal().green,
         (143, 161, 179) | (235, 203, 139) => pal().blue,
         (101, 115, 126) => pal().comment,
+        (192, 197, 206) if pal().is_light() => pal().ink,
         _ => Color32::from_rgb(color.r, color.g, color.b),
     }
 }

@@ -37,7 +37,7 @@ const fn rgb(r: u8, g: u8, b: u8) -> Color32 {
     Color32::from_rgb(r, g, b)
 }
 
-pub const PALETTES: [Palette; 3] = [
+pub const PALETTES: [Palette; 4] = [
     Palette {
         name: "Material",
         id: "material",
@@ -122,6 +122,34 @@ pub const PALETTES: [Palette; 3] = [
         comment: rgb(128, 128, 128),
         current_line: rgb(50, 50, 50),
     },
+    Palette {
+        name: "Light",
+        id: "light",
+        base: rgb(255, 255, 255),
+        chrome: rgb(238, 240, 245),
+        side: rgb(247, 248, 250),
+        rail: rgb(242, 243, 247),
+        line: rgb(213, 217, 226),
+        accent: rgb(47, 91, 234),
+        accent_line: rgb(159, 178, 242),
+        on_accent: rgb(255, 255, 255),
+        muted: rgb(95, 103, 120),
+        amber: rgb(178, 106, 18),
+        green: rgb(30, 138, 76),
+        error: rgb(200, 54, 54),
+        ink: rgb(31, 36, 48),
+        card: rgb(255, 255, 255),
+        hover: rgb(238, 242, 255),
+        active: rgb(220, 228, 255),
+        agent: rgb(247, 248, 250),
+        panel: rgb(247, 248, 250),
+        terminal: rgb(255, 255, 255),
+        soft_line: rgb(228, 231, 238),
+        purple: rgb(122, 63, 194),
+        blue: rgb(31, 111, 181),
+        comment: rgb(138, 146, 164),
+        current_line: rgb(238, 242, 255),
+    },
 ];
 
 static CURRENT: AtomicUsize = AtomicUsize::new(0);
@@ -131,6 +159,12 @@ pub fn pal() -> &'static Palette {
 }
 
 impl Palette {
+    /// Whether the background is brighter than the text.
+    pub fn is_light(&self) -> bool {
+        let sum = |c: Color32| u32::from(c.r()) + u32::from(c.g()) + u32::from(c.b());
+        sum(self.base) > sum(self.ink)
+    }
+
     /// The name to show, in the current language.
     pub fn title(&self) -> std::borrow::Cow<'static, str> {
         if self.id == "warm-graphite" {
@@ -152,7 +186,11 @@ pub fn apply(ctx: &Context, id: &str) {
     let index = index(id);
     CURRENT.store(index, Ordering::Relaxed);
     let p = &PALETTES[index];
-    let mut visuals = egui::Visuals::dark();
+    let mut visuals = if p.is_light() {
+        egui::Visuals::light()
+    } else {
+        egui::Visuals::dark()
+    };
     visuals.panel_fill = p.base;
     visuals.window_fill = p.chrome;
     visuals.extreme_bg_color = p.base;
@@ -174,7 +212,11 @@ pub fn apply(ctx: &Context, id: &str) {
     visuals.selection.bg_fill = p.active;
     visuals.selection.stroke = Stroke::new(1.0_f32, p.accent);
     visuals.text_cursor.stroke.color = p.accent;
-    ctx.set_theme(egui::Theme::Dark);
+    ctx.set_theme(if p.is_light() {
+        egui::Theme::Light
+    } else {
+        egui::Theme::Dark
+    });
     ctx.style_mut(|style| {
         style.visuals = visuals;
         style.spacing.button_padding = egui::vec2(9.0, 4.0);
@@ -255,6 +297,9 @@ mod tests {
         assert_eq!(index("darcula"), 2);
         assert_eq!(PALETTES[index("nope")].name, "Material");
         assert_eq!(index("nope"), 0);
+        assert_eq!(index("light"), 3);
+        assert!(PALETTES[3].is_light());
+        assert!(PALETTES[..3].iter().all(|p| !p.is_light()));
         let ids: std::collections::HashSet<_> = PALETTES.iter().map(|p| p.id).collect();
         assert_eq!(ids.len(), PALETTES.len());
     }

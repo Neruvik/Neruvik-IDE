@@ -457,8 +457,13 @@ pub fn settings_button(ui: &mut Ui, label: &str) -> egui::Response {
     response
 }
 
+/// Whether Neruvik draws its own window frame and buttons instead of the system's.
+pub const fn custom_frame() -> bool {
+    cfg!(any(windows, target_os = "linux"))
+}
+
 pub fn windows_controls(ui: &mut Ui, ctx: &Context) {
-    if !cfg!(windows) {
+    if !custom_frame() {
         return;
     }
     let maximized = ctx.input(|input| input.viewport().maximized.unwrap_or(false));
@@ -573,7 +578,7 @@ fn resize_cursor(direction: egui::ResizeDirection) -> egui::CursorIcon {
     }
 }
 
-// Without system decorations Windows gives the window no resize border, so the edges are handled here.
+// Without system decorations Windows and Wayland give the window no resize border, so the edges are handled here.
 pub fn resize_edges(ctx: &Context) {
     let (maximized, fullscreen) = ctx.input(|input| {
         let viewport = input.viewport();
@@ -582,7 +587,7 @@ pub fn resize_edges(ctx: &Context) {
             viewport.fullscreen.unwrap_or(false),
         )
     });
-    if !cfg!(windows) || maximized || fullscreen {
+    if !custom_frame() || maximized || fullscreen {
         return;
     }
     edge_areas(ctx);

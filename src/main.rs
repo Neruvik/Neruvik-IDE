@@ -2007,11 +2007,10 @@ fn texture(ctx: &Context, name: &str, png: &[u8]) -> Option<egui::TextureHandle>
     Some(ctx.load_texture(name, data, egui::TextureOptions::LINEAR))
 }
 
-fn panel(fill: Color32) -> Frame {
-    Frame::new()
-        .fill(fill)
-        .inner_margin(8.0)
-        .stroke(Stroke::new(1.0_f32, pal().line))
+/// A fixed-size bar. Its border is the panel separator line: a frame stroke would push the
+/// frame past the exact size, and the clipped part leaves a one-pixel gap.
+fn bar(fill: Color32) -> Frame {
+    Frame::new().fill(fill).inner_margin(8.0)
 }
 
 fn caption(ui: &mut Ui, title: &str) {
@@ -2032,6 +2031,11 @@ impl App {
 }
 
 impl eframe::App for App {
+    /// Hairline gaps between panels show this colour; the default is near-black and flickers.
+    fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {
+        pal().line.to_normalized_gamma_f32()
+    }
+
     fn on_exit(&mut self, _: Option<&eframe::glow::Context>) {
         if self.window_changed.is_some() {
             self.save_preferences();
@@ -2134,7 +2138,7 @@ fn main() -> eframe::Result {
                 .with_title_shown(!cfg!(target_os = "macos"))
                 .with_titlebar_shown(!cfg!(target_os = "macos"))
                 .with_titlebar_buttons_shown(!cfg!(target_os = "macos"))
-                .with_decorations(!cfg!(windows))
+                .with_decorations(!chrome::custom_frame())
                 .with_app_id("neruvik-ide")
                 .with_icon(
                     eframe::icon_data::from_png_bytes(include_bytes!("../assets/neruvik-icon.png"))

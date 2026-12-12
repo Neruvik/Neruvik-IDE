@@ -3,7 +3,7 @@ use std::borrow::Cow;
 use crate::chrome::{paint_clipped, paint_icon, search_field, TreeStyle};
 use crate::{
     caption, chrome, fs, name, pal, preferences, runs, search, workspace, App, BTreeMap, Context,
-    FontId, Frame, Key, Path, PathBuf, RichText, Sidebar, Stroke, TreeAction, TreeSelection, Ui,
+    FontId, Frame, Key, Path, PathBuf, RichText, Sidebar, TreeAction, TreeSelection, Ui,
 };
 
 #[derive(Clone, Copy, PartialEq)]
@@ -83,10 +83,8 @@ impl App {
             .default_width((ctx.screen_rect().width() * 0.174).clamp(224.0, 260.0))
             .width_range(212.0..=420.0)
             .frame(
-                Frame::new()
-                    .fill(pal().side)
-                    .inner_margin(9.0)
-                    .stroke(Stroke::new(1.0_f32, pal().line)),
+                // The panel separator is the border; a frame stroke would double it.
+                Frame::new().fill(pal().side).inner_margin(9.0),
             )
             .show(ctx, |ui| {
                 ui.spacing_mut().item_spacing.y = 2.0;
