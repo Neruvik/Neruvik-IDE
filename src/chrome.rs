@@ -467,8 +467,8 @@ pub fn windows_controls(ui: &mut Ui, ctx: &Context) {
         return;
     }
     let maximized = ctx.input(|input| input.viewport().maximized.unwrap_or(false));
-    let stroke = Stroke::new(1.0_f32, pal().ink);
-    for (label, command) in [
+    let screen = ctx.screen_rect();
+    for (index, (label, command)) in [
         (t!("chrome.window.close"), egui::ViewportCommand::Close),
         (
             if maximized {
@@ -482,56 +482,117 @@ pub fn windows_controls(ui: &mut Ui, ctx: &Context) {
             t!("chrome.window.minimize"),
             egui::ViewportCommand::Minimized(true),
         ),
-    ] {
+    ]
+    .into_iter()
+    .enumerate()
+    {
         let close = matches!(command, egui::ViewportCommand::Close);
-        let (rect, response) = ui.allocate_exact_size(egui::vec2(44.0, 30.0), egui::Sense::click());
-        response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, &*label));
-        if response.hovered() {
-            ui.painter().rect_filled(
+        let (slot, _) = ui.allocate_exact_size(
+            egui::vec2(CONTROL_WIDTH, TITLE_BAR_HEIGHT - 16.0),
+            egui::Sense::hover(),
+        );
+        // The button fills the whole title bar height, and the close button also the corner
+        // that the bar's inner margin leaves free, like the buttons of a native window.
+        let rect = egui::Rect::from_min_max(
+            egui::pos2(slot.left(), screen.top()),
+            egui::pos2(
+                if close { screen.right() } else { slot.right() },
+                screen.top() + TITLE_BAR_HEIGHT,
+            ),
+        );
+        let response = ui
+            .interact(
                 rect,
-                4.0,
-                if close {
-                    Color32::from_rgb(196, 43, 28)
-                } else {
-                    pal().hover
-                },
-            );
+                ui.id().with(("window-control", index)),
+                egui::Sense::click(),
+            )
+            .on_hover_text(&*label);
+        response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, &*label));
+        let pressed = response.is_pointer_button_down_on();
+        if response.hovered() || pressed {
+            ui.painter()
+                .rect_filled(rect, 0.0, control_fill(close, pressed));
         }
-        let c = rect.center();
-        match command {
-            egui::ViewportCommand::Close => {
-                ui.painter().line_segment(
-                    [
-                        egui::pos2(c.x - 5.0, c.y - 5.0),
-                        egui::pos2(c.x + 5.0, c.y + 5.0),
-                    ],
-                    stroke,
-                );
-                ui.painter().line_segment(
-                    [
-                        egui::pos2(c.x + 5.0, c.y - 5.0),
-                        egui::pos2(c.x - 5.0, c.y + 5.0),
-                    ],
-                    stroke,
-                );
-            }
-            egui::ViewportCommand::Minimized(_) => {
-                ui.painter().hline(c.x - 5.0..=c.x + 5.0, c.y, stroke);
-            }
-            _ => {
-                ui.painter().rect_stroke(
-                    egui::Rect::from_center_size(c, egui::vec2(10.0, 10.0)),
-                    1.0,
-                    stroke,
-                    egui::StrokeKind::Inside,
-                );
-            }
-        }
-        if response.on_hover_text(label).clicked() {
+        let glyph = if close && response.hovered() {
+            Color32::WHITE
+        } else {
+            pal().ink
+        };
+        let center = egui::pos2(slot.center().x, screen.top() + TITLE_BAR_HEIGHT / 2.0);
+        paint_control_glyph(ui, &command, maximized, center, Stroke::new(1.0_f32, glyph));
+        if response.clicked() {
             ctx.send_viewport_cmd(command);
         }
     }
     ui.add_space(6.0);
+}
+
+const CONTROL_WIDTH: f32 = 46.0;
+/// The height of the title bar panel.
+pub const TITLE_BAR_HEIGHT: f32 = 53.0;
+
+/// The hover and pressed backgrounds: red for closing, a faint tint of the text color for the
+/// rest, which stays visible on both light and dark themes.
+fn control_fill(close: bool, pressed: bool) -> Color32 {
+    if close {
+        return if pressed {
+            Color32::from_rgb(241, 112, 122)
+        } else {
+            Color32::from_rgb(232, 17, 35)
+        };
+    }
+    let ink = pal().ink;
+    Color32::from_rgba_unmultiplied(ink.r(), ink.g(), ink.b(), if pressed { 30 } else { 20 })
+}
+
+fn paint_control_glyph(
+    ui: &Ui,
+    command: &egui::ViewportCommand,
+    maximized: bool,
+    c: egui::Pos2,
+    stroke: Stroke,
+) {
+    let painter = ui.painter();
+    match command {
+        egui::ViewportCommand::Close => {
+            painter.line_segment(
+                [c + egui::vec2(-5.0, -5.0), c + egui::vec2(5.0, 5.0)],
+                stroke,
+            );
+            painter.line_segment(
+                [c + egui::vec2(5.0, -5.0), c + egui::vec2(-5.0, 5.0)],
+                stroke,
+            );
+        }
+        egui::ViewportCommand::Minimized(_) => {
+            painter.hline(c.x - 5.0..=c.x + 5.0, c.y, stroke);
+        }
+        _ if maximized => {
+            // Restore: a square in front of the corner of another one.
+            let front = egui::Rect::from_min_size(c + egui::vec2(-5.0, -2.0), egui::vec2(7.0, 7.0));
+            painter.rect_stroke(front, 0.0, stroke, egui::StrokeKind::Inside);
+            let (left, right) = (c.x - 2.0, c.x + 5.0);
+            let (top, bottom) = (c.y - 5.0, c.y + 2.0);
+            painter.line_segment([egui::pos2(left, top), egui::pos2(right, top)], stroke);
+            painter.line_segment([egui::pos2(right, top), egui::pos2(right, bottom)], stroke);
+            painter.line_segment(
+                [egui::pos2(left, top), egui::pos2(left, front.top())],
+                stroke,
+            );
+            painter.line_segment(
+                [egui::pos2(right, bottom), egui::pos2(front.right(), bottom)],
+                stroke,
+            );
+        }
+        _ => {
+            painter.rect_stroke(
+                egui::Rect::from_center_size(c, egui::vec2(10.0, 10.0)),
+                0.0,
+                stroke,
+                egui::StrokeKind::Inside,
+            );
+        }
+    }
 }
 
 const EDGE: f32 = 5.0;
@@ -590,7 +651,30 @@ pub fn resize_edges(ctx: &Context) {
     if !custom_frame() || maximized || fullscreen {
         return;
     }
+    window_border(ctx);
     edge_areas(ctx);
+}
+
+/// A thin outline around the window: without system decorations Windows draws none, and the
+/// window would blend into whatever is behind it.
+fn window_border(ctx: &Context) {
+    if !cfg!(windows) {
+        return;
+    }
+    let ink = pal().ink;
+    ctx.layer_painter(egui::LayerId::new(
+        egui::Order::Foreground,
+        egui::Id::new("window-border"),
+    ))
+    .rect_stroke(
+        ctx.screen_rect(),
+        0.0,
+        Stroke::new(
+            1.0_f32,
+            Color32::from_rgba_unmultiplied(ink.r(), ink.g(), ink.b(), 70),
+        ),
+        egui::StrokeKind::Inside,
+    );
 }
 
 fn edge_areas(ctx: &Context) {

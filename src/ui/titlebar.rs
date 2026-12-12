@@ -6,7 +6,7 @@ use crate::{
 impl App {
     pub(crate) fn titlebar(&mut self, ctx: &Context) {
         egui::TopBottomPanel::top("title")
-            .exact_height(53.0)
+            .exact_height(chrome::TITLE_BAR_HEIGHT)
             .frame(bar(pal().chrome))
             .show(ctx, |ui| {
                 ui.horizontal_centered(|ui| {
