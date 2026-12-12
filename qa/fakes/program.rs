@@ -42,7 +42,9 @@ fn language_server(dir: &Path) -> io::Result<()> {
         let id = field(&message, "\"id\":", ',').filter(|_| !method.is_empty());
         if let Some(id) = id {
             let result = script(method).unwrap_or_else(|_| "null".into());
-            send(&format!("{{\"jsonrpc\":\"2.0\",\"id\":{id},\"result\":{result}}}"))?;
+            send(&format!(
+                "{{\"jsonrpc\":\"2.0\",\"id\":{id},\"result\":{result}}}"
+            ))?;
         }
         if method == "textDocument/didOpen"
             && let Ok(params) = script("textDocument/publishDiagnostics")
