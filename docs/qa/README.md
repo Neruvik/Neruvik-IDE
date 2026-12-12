@@ -16,7 +16,7 @@ NERUVIK_QA_OS=mac cargo test --bin neruvik qa_scenarios        # simulate macOS 
 cargo build && ./target/debug/neruvik --qa-script qa/scenarios --qa-report qa-live.json
 ```
 
-A failed headless run prints a report for each failed scenario: the step that failed, every way the app differed from the expectation, and a snapshot of its state (open tabs, active tab, cursor, line under the cursor, carets, status). The live run exits with 0 when every scenario gave the result it should and 1 otherwise. On Linux without a display, run it under `xvfb-run -a`. Under WSLg, unset `WAYLAND_DISPLAY` so the window uses X11.
+A failed headless run prints a report for each failed scenario: the step that failed, every way the app differed from the expectation, and a snapshot of its state (open tabs, active tab, cursor, line under the cursor, carets, status, the names of the widgets on screen). The live run exits with 0 when every scenario gave the result it should and 1 otherwise. On Linux without a display, run it under `xvfb-run -a`. Under WSLg, unset `WAYLAND_DISPLAY` so the window uses X11.
 
 `NERUVIK_QA_OS` changes only the shortcuts the headless run sends and what `ctx.os()` returns. Code that checks the platform with `cfg!` still follows the host, so the nightly run on each real platform remains the reference.
 
@@ -25,7 +25,7 @@ A failed headless run prints a report for each failed scenario: the step that fa
 Every run starts from a fresh copy of the fixture in a temporary folder, with:
 
 - default preferences, the interface in English, and no recent projects. The live run points `NERUVIK_CONFIG_DIR` at a temporary folder, so the person's own settings are never read or written;
-- no language servers, so results do not depend on what is installed;
+- no language servers and no agent, so results do not depend on what is installed and no run spends anyone's tokens. A scenario can bring [stand-ins](#stand-ins) for them;
 - a fresh egui memory (focus, window positions, widget state) for each scenario in a live run.
 
 ## Format
@@ -64,7 +64,11 @@ Every run starts from a fresh copy of the fixture in a temporary folder, with:
 | `{"keys": "Mod+Shift+K Enter"}` | Press key chords, separated by spaces. `Mod` is Cmd on macOS and Ctrl elsewhere; `Ctrl`, `Cmd` (macOS only), `Alt` and `Shift` are literal. Keys use egui names: `A`–`Z`, `Num0`–`Num9`, `Enter`, `Escape`, `Tab`, `ArrowUp`, `Home`, `F2`, `Slash` and so on. `Mod+C`, `Mod+X` and `Mod+V` become copy, cut and paste as a native window sends them. |
 | `{"type": "text\nmore"}` | Type text. A newline presses Enter. |
 | `{"paste": "text"}` | Paste text. |
-| `{"click": "Save"}` | Click the widget whose accessible label is exactly this text. Headless only. |
+| `{"click": "Save"}` | Click the widget with exactly this name: its accessible label, the hint of an empty text field, or the text of a list to choose from. Waits up to 3 seconds until there is exactly one, enabled and no longer moving. Headless only. |
+| `{"click_text": {"at": [line, column]}}` | Click in the editor's text. `"clicks": 2` selects a word, and `"modifiers": "Alt+Shift"` holds keys. Lines hidden in a fold do not count. |
+| `{"drag_text": {"from": [1, 1], "to": [3, 4]}}` | Drag over the editor's text, also with `modifiers`. |
+| `{"drop_files": ["src/lib.rs"]}` | Drop files of the project on the window. |
+| `{"git": ["checkout", "-b", "other"]}` | Run `git` in the project. It must succeed, or fail when the first item is `"!"`, as in `["!", "merge", "other"]`. |
 | `{"caret": [line, column]}` | Put the caret at a 1-based line and character column. |
 | `{"write_file": {"path": "a.txt", "text": "…"}}` | Change a file on disk behind the editor's back. |
 | `{"window_focus": false}` | The window loses or regains the system's focus. |
@@ -87,8 +91,39 @@ Every field that is set must hold at once. Lines and columns start at 1, and col
 | `status_contains` | The status bar's message contains this. |
 | `files` | `{"path": "text"}`: files on disk have exactly this text, line endings included. |
 | `clipboard` | The text last copied. In a live run, the real clipboard. |
-| `visible` | A widget with this accessible label is on screen. Headless only. |
+| `visible`, `hidden` | A widget with this name, as for `click`, is or is not on screen. Headless only. |
+| `shown_contains`, `shown_lacks` | The editor draws, or does not draw, this text. Unlike `text`, it leaves out the lines hidden in a fold. |
+| `answer_contains` | The agent's last answer contains this. |
+| `git` | What Git says: `branch`, `subject` of the last commit, and the sorted file lists `staged`, `unstaged`, `untracked` and `conflicted`. |
 | `timeout_ms` | How long to wait for the state. |
+
+## Stand-ins
+
+A scenario can replace what it would otherwise need installed or running. All of it is in the scenario file, next to `steps`:
+
+```json
+"preferences": {"auto_save": "after_delay"},
+"files": {"api.http": "GET ${HTTP}/users\n"},
+"http": {"GET /users": {"status": 200, "body": [{"name": "Ada"}]}},
+"language_servers": {
+  "rust-analyzer": {
+    "initialize": {"capabilities": {"definitionProvider": true}},
+    "textDocument/definition": {"uri": "${ROOT}/src/lib.rs", "range": {}}
+  }
+},
+"agent": [
+  {"prompt_contains": "notes", "asks": {"tool": "Bash", "input": {"command": "make notes"}},
+   "writes": {"notes.txt": "made\n"}, "answer": "Finished."}
+]
+```
+
+- `preferences` change the defaults, with the names and values of the preferences file.
+- `files` are added to the fixture's copy, before the Git commit. `${HTTP}` is the address of the HTTP server.
+- `http` starts a server on a free local port. Other paths answer 404.
+- `language_servers` names a server's program and the result of each method. `${ROOT}` is the project's URI. `textDocument/publishDiagnostics` is sent when a file is opened. Other requests answer `null`.
+- `agent` plays Claude Code: one entry for each run of the CLI. With `asks` it first asks for permission, and changes no files when that is denied. `answer` is a text, or JSON for the modes that expect it.
+
+The programs are one small Rust file, `qa/fakes/program.rs`, which a run compiles with `rustc` the first time it needs it. Stand-ins check how the editor talks to a program, not whether a real version of that program still answers the same way.
 
 ## Writing reliable scenarios
 

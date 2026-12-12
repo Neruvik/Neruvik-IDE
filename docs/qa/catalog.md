@@ -11,44 +11,46 @@ Coverage values:
 
 | Feature | What a person does | Source | Scenarios | Coverage |
 | --- | --- | --- | --- | --- |
-| `editing.typing` | Type text, including Polish letters and emoji | `ui/editor.rs`, `text_edit/`, `carets.rs` | `editing/type-marks-dirty`, `editing/polish-text-typing` | partial |
-| `editing.undo` | Undo and redo | `undo.rs`, `ui/editor.rs` | `editing/undo-typing` | partial |
-| `editing.clipboard` | Copy, cut and paste | `ui/editor.rs`, `carets.rs` | `editing/copy-and-paste-line` | partial |
-| `editing.line-commands` | Duplicate, move and delete lines | `editing.rs` | `editing/duplicate-line`, `editing/move-line-down`, `editing/delete-line` | covered |
-| `editing.comments` | Toggle line comments | `editing.rs` | `editing/toggle-line-comment` | partial |
-| `editing.multi-cursor` | Alt+Shift+click, Alt+drag, Alt+J | `carets.rs`, `ui/editor.rs` | `editing/select-next-occurrence` | partial |
-| `editing.folding` | Fold and unfold code | `folding.rs`, `foldview.rs`, `ui/line_rows.rs` | | none |
+| `editing.typing` | Type text, including Polish letters and emoji | `ui/editor.rs`, `text_edit/`, `carets.rs` | `editing/double-click-selects-word`, `editing/drag-selects-text`, `editing/polish-text-typing`, `editing/type-marks-dirty` | covered |
+| `editing.undo` | Undo and redo | `undo.rs`, `ui/editor.rs` | `editing/redo-typing`, `editing/undo-typing` | covered |
+| `editing.clipboard` | Copy, cut and paste | `ui/editor.rs`, `carets.rs` | `editing/copy-and-paste-line`, `editing/cut-and-paste-line` | partial |
+| `editing.line-commands` | Duplicate, move and delete lines | `editing.rs` | `editing/delete-line`, `editing/duplicate-line`, `editing/move-line-down` | covered |
+| `editing.comments` | Toggle line comments | `editing.rs` | `editing/toggle-line-comment`, `editing/uncomment-line` | covered |
+| `editing.multi-cursor` | Alt+Shift+click, Alt+drag, Alt+J | `carets.rs`, `ui/editor.rs` | `editing/click-adds-caret`, `editing/column-selection`, `editing/select-next-occurrence` | partial |
+| `editing.folding` | Fold and unfold code | `folding.rs`, `foldview.rs`, `ui/line_rows.rs` | `editing/fold-all-keeps-text-on-save`, `editing/fold-and-unfold` | covered |
 | `editing.brackets` | Bracket matching and line wrapping | `brackets.rs`, `ui/editor.rs` | | none |
-| `editing.completion` | Completion while typing or Ctrl+Space | `language.rs`, `ui/editor.rs` | | manual (language server) |
-| `editing.formatting` | Format the file | `formatting.rs` | | manual (formatter) |
-| `navigation.goto-line` | Go to a line or line:column | `editing.rs` | `navigation/goto-line-only`, `navigation/goto-line-emoji-column`, `navigation/goto-column-past-line-end`, `navigation/goto-line-focus-on-first-open` | covered |
-| `navigation.find-in-file` | Find in the current file | `ui/editor.rs`, `main.rs` (`find_next`) | `navigation/find-in-file` | partial |
-| `navigation.tabs` | Close, switch and pick tabs by number | `main.rs`, `ui.rs` | `navigation/close-tab`, `navigation/select-tab-by-number`, `navigation/next-tab` | covered |
-| `navigation.palette` | Command palette and double Shift | `ui.rs`, `search.rs` | | none |
-| `navigation.jump-history` | Back and forward between jumps | `main.rs`, `editing.rs` | | none |
-| `navigation.definition` | Go to definition, find usages, rename, call hierarchy | `language.rs`, `ui/references.rs` | | manual (language server) |
-| `search.project` | Search and replace across the project | `search.rs` | | none |
-| `files.save` | Save, autosave | `save.rs`, `autosave.rs` | `editing/save-writes-file` | partial |
+| `editing.completion` | Completion while typing or Ctrl+Space | `language.rs`, `ui/editor.rs` | `language/complete-word` | partial |
+| `editing.formatting` | Format the file | `formatting.rs` | `language/format-on-save` | covered |
+| `navigation.goto-line` | Go to a line or line:column | `editing.rs` | `navigation/goto-column-past-line-end`, `navigation/goto-line-emoji-column`, `navigation/goto-line-focus-on-first-open`, `navigation/goto-line-only` | covered |
+| `navigation.find-in-file` | Find in the current file | `ui/editor.rs`, `main.rs` (`find_next`) | `navigation/find-in-file`, `navigation/find-next-wraps` | covered |
+| `navigation.tabs` | Close, switch and pick tabs by number | `main.rs`, `ui.rs` | `files/close-unsaved-tab-asks`, `navigation/close-tab`, `navigation/next-tab`, `navigation/select-tab-by-number` | covered |
+| `navigation.palette` | Command palette and double Shift | `ui.rs`, `search.rs` | `navigation/palette-opens-file` | partial |
+| `navigation.jump-history` | Back and forward between jumps | `main.rs`, `editing.rs` | `navigation/jump-back-and-forward` | covered |
+| `navigation.definition` | Go to definition, find usages, rename, call hierarchy | `language.rs`, `ui/references.rs` | `language/go-to-definition`, `language/rename-across-files` | partial |
+| `language.problems` | Errors and warnings from the language server | `diagnostics.rs`, `language.rs` | `language/problems-list` | partial |
+| `search.project` | Search and replace across the project | `search.rs` | `search/open-hit`, `search/replace-all-keeps-unsaved-tab`, `search/replace-all` | partial |
+| `files.save` | Save, autosave | `save.rs`, `autosave.rs` | `editing/save-writes-file`, `files/autosave-after-delay`, `files/autosave-on-focus-loss`, `files/save-keeps-outside-change` | covered |
 | `files.line-endings` | CRLF files stay CRLF | `save.rs`, `main.rs` | `files/crlf-kept-on-save` | partial |
 | `files.reload` | Open tabs follow changes on disk | `main.rs`, `git.rs` | | none: clean tabs reload only after a Git pull, Replace All or an agent run, not on any change on disk |
-| `files.shelves` | Shelve and restore tabs | `shelves.rs` | | none |
-| `files.scratch` | Scratch files | `main.rs` | | none |
-| `files.drop` | Drop files on the window | `drop.rs` | | none |
+| `files.shelves` | Shelve and restore tabs | `shelves.rs` | `files/shelve-and-unshelve` | partial |
+| `files.scratch` | Scratch files | `main.rs` | `files/create-scratch` | partial |
+| `files.drop` | Drop files on the window | `drop.rs` | `files/drop-opens-tab` | partial |
 | `project.open` | Open a project or a single file, welcome screen | `workspace.rs`, `welcome.rs`, `single.rs` | | none |
-| `project.preferences` | Theme, font size, indentation, minimap, language | `preferences.rs`, `theme.rs`, `i18n.rs` | | none |
-| `run.tasks` | Run configurations, environments, Make | `runs.rs`, `execution.rs`, `make.rs` | | none |
+| `project.preferences` | Theme, font size, indentation, minimap, language | `preferences.rs`, `theme.rs`, `i18n.rs` | `editing/indent-follows-preference` | partial |
+| `run.tasks` | Run configurations, environments, Make | `runs.rs`, `execution.rs`, `make.rs` | `run/run-configuration` | partial |
 | `run.terminal` | Terminal and command mode | `pty.rs`, `ui/dock.rs` | | none (live only) |
 | `run.tests` | Test explorer | `testing.rs`, `ui/tests_panel.rs` | | none |
 | `run.debugger` | Breakpoints and debugging | `debugger.rs`, `ui/debug_panel.rs` | | manual (debugger) |
-| `git.panel` | Status, diff, stage, commit, pull, push, history | `git.rs`, `history.rs`, `hunks.rs`, `commit.rs` | | none |
-| `git.conflicts` | Resolve merge conflicts | `conflicts.rs` | | none |
+| `git.panel` | Status, diff, stage, commit, pull, push, history | `git.rs`, `history.rs`, `hunks.rs`, `commit.rs` | `git/stage-and-commit`, `git/stage-and-unstage-one-file` | partial |
+| `git.conflicts` | Resolve merge conflicts | `conflicts.rs` | `git/resolve-conflict-with-both`, `git/resolve-conflict-with-theirs` | partial |
 | `review.pull-requests` | PR panel with `gh` or `glab` | `review.rs`, `gitlab.rs`, `review/` | | manual (GitHub, GitLab) |
-| `agent.panel` | Ask, Plan, Propose, Execute | `agent.rs`, `ui/agent_panel.rs`, `proposal.rs`, `guard.rs`, `permission.rs` | | manual (agent CLI) |
+| `agent.panel` | Ask, Plan, Propose, Execute | `agent.rs`, `ui/agent_panel.rs`, `proposal.rs`, `guard.rs`, `permission.rs` | `agent/apply-proposal`, `agent/ask`, `agent/execute-and-undo`, `agent/not-installed` | partial |
+| `agent.permission` | Allow or deny what the agent wants to run | `permission.rs`, `guard.rs` | `agent/allow-command`, `agent/deny-command` | partial |
 | `agent.tasks` | Parallel tasks in worktrees | `tasks.rs`, `worktree.rs`, `ui/tasks_panel.rs` | | manual (agent CLI) |
 | `agent.recipes` | Prompt recipes | `recipes.rs` | | none |
 | `data.database` | Database queries | `database.rs`, `database/` | | manual (database clients) |
-| `data.http` | HTTP client for `.http` files | `http.rs` | | none |
-| `data.elasticsearch` | Elasticsearch views | `elasticsearch.rs`, `elastic_workspace/` | | manual (cluster) |
+| `data.http` | HTTP client for `.http` files | `http.rs` | `data/send-http-request` | partial |
+| `data.elasticsearch` | Elasticsearch views | `elasticsearch.rs`, `elastic_workspace/` | `data/elasticsearch-overview` | partial |
 | `extensions` | VS Code extensions | `extension_host.rs`, `extension_host/` | | manual (Node.js) |
 
 ## Known issues found by QA
