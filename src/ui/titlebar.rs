@@ -151,7 +151,7 @@ fn recent_project(ui: &mut Ui, path: &Path) -> egui::Response {
         let location = short_location(folder, home.as_deref(), LOCATION_LENGTH);
         line(&format!("\n{location}"), 11.5, pal().muted);
     }
-    ui.add(egui::Button::new(text))
+    ui.add(egui::Button::new(text).min_size(egui::vec2(0.0, 42.0)))
         .on_hover_text(welcome::display_path(path))
 }
 
