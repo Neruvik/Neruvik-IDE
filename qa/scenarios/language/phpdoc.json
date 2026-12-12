@@ -1,0 +1,38 @@
+{
+  "name": "Complete a PHPDoc tag and read documentation on a PHP suggestion",
+  "feature": "editing.completion",
+  "fixture": "rust-basic",
+  "files": {
+    "demo.php": "<?php\n/**\n * @pa\n */\nfunction greet($name) {}\ngre\n"
+  },
+  "language_servers": {
+    "phpactor": {
+      "initialize": {
+        "capabilities": {
+          "positionEncoding": "utf-16",
+          "textDocumentSync": 1,
+          "completionProvider": {}
+        }
+      },
+      "textDocument/completion": [
+        {
+          "label": "greet",
+          "kind": 3,
+          "documentation": {"kind": "markdown", "value": "Greet the named user."}
+        }
+      ]
+    }
+  },
+  "modes": ["headless"],
+  "steps": [
+    {"open": "demo.php"},
+    {"caret": [3, 7]},
+    {"keys": "Mod+Space"},
+    {"expect": {"visible": "@param"}},
+    {"keys": "Enter"},
+    {"expect": {"line": [3, " * @param"]}},
+    {"caret": [6, 4]},
+    {"keys": "Mod+Space"},
+    {"expect": {"visible": "Greet the named user."}}
+  ]
+}

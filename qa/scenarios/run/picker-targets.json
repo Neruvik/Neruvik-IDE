@@ -1,0 +1,21 @@
+{
+  "name": "Run the active script and a test configuration without changing the default",
+  "feature": "run.tasks",
+  "fixture": "rust-basic",
+  "files": {
+    ".neruvik/config.json": "{\"run_configurations\":[{\"name\":\"Default\",\"program\":\"git\",\"args\":\"--version\"},{\"name\":\"Tests\",\"program\":\"git\",\"args\":\"config --file qa.ini qa.tests\"}]}",
+    "qa.ini": "[qa]\n tests = selected-suite\n",
+    "some file.py": "print('active-script')\n"
+  },
+  "modes": ["headless"],
+  "steps": [
+    {"open": "some file.py"},
+    {"click": "Default"},
+    {"click": "Run file some file.py"},
+    {"expect": {"visible": "active-script"}},
+    {"click": "Default"},
+    {"click": "Run Tests once"},
+    {"expect": {"visible": "selected-suite"}},
+    {"expect": {"visible": "Default"}}
+  ]
+}

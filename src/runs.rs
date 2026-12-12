@@ -23,6 +23,33 @@ pub const TEMPLATES: &[(&str, &str, &str, &str)] = &[
     ("Custom", "", "", "."),
 ];
 
+/// A one-off script run. Prefix the project path so even "-c.py" is a file, not a flag.
+pub(super) fn script(path: &Path) -> Option<RunConfig> {
+    if !path
+        .components()
+        .all(|part| matches!(part, std::path::Component::Normal(_)))
+    {
+        return None;
+    }
+    let program = match path.extension()?.to_str()? {
+        "php" => "php",
+        "js" | "mjs" | "cjs" => "node",
+        "py" if cfg!(windows) => "python",
+        "py" => "python3",
+        "rb" => "ruby",
+        "sh" if cfg!(unix) => "sh",
+        _ => return None,
+    };
+    let name = path.to_str()?;
+    Some(RunConfig {
+        name: name.into(),
+        program: program.into(),
+        args: quote(&format!("./{name}")),
+        directory: ".".into(),
+        ..RunConfig::default()
+    })
+}
+
 pub fn from_task(root: &Path, task: &workspace::Task) -> RunConfig {
     let mut parts = task.args.iter().map(|arg| quote(&arg.to_string_lossy()));
     let directory = task
@@ -559,6 +586,19 @@ mod tests {
             directory: ".".into(),
             ..RunConfig::default()
         }
+    }
+
+    #[test]
+    fn script_targets_keep_the_path_in_one_argument() -> Result<(), String> {
+        for (file, program) in [("-x.php", "php"), ("src/a b's.js", "node")] {
+            let config = script(Path::new(file)).expect("supported script");
+            assert_eq!(config.program, program);
+            assert_eq!(split_args(&config.args)?, [format!("./{file}")]);
+        }
+        for file in ["../outside.py", "image.png", "main.rs"] {
+            assert!(script(Path::new(file)).is_none());
+        }
+        Ok(())
     }
 
     #[test]

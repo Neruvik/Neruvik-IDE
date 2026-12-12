@@ -1,7 +1,7 @@
 use crate::chrome::paint_icon;
 use crate::{
-    App, Context, FontId, Path, RichText, Stroke, Ui, Workspace, bar, caption, chrome, name, pal,
-    welcome,
+    App, Context, FontId, Path, RichText, RunTarget, Stroke, Ui, bar, caption, chrome, name, pal,
+    runs, welcome,
 };
 
 impl App {
@@ -108,9 +108,9 @@ impl App {
         )
         .clicked()
         {
-            action = Some(TopAction::Run);
+            action = Some(TopAction::Run(RunTarget::Configured(self.task)));
         }
-        if let Some(picked) = run_picker(ui, workspace, self.task) {
+        if let Some(picked) = run_picker(ui, self) {
             action = Some(picked);
         }
         action
@@ -119,7 +119,7 @@ impl App {
     fn top_action(&mut self, action: TopAction, ctx: &Context) {
         match action {
             TopAction::ToggleAgent => self.agent = !self.agent,
-            TopAction::Run => self.run_task(ctx),
+            TopAction::Run(target) => self.launch_config(target, ctx),
             TopAction::Stop => self.execution.stop(),
             TopAction::Select(index) => {
                 self.task = index;
@@ -177,7 +177,7 @@ fn short_location(folder: &Path, home: Option<&Path>, limit: usize) -> String {
 enum TopAction {
     ToggleAgent,
     Shelves,
-    Run,
+    Run(RunTarget),
     RunAndFix,
     Stop,
     Select(usize),
@@ -250,7 +250,9 @@ fn search_box(ui: &mut Ui, atlas: Option<&egui::TextureHandle>, width: f32) -> b
     response.on_hover_text(t!("titlebar.search")).clicked()
 }
 
-fn run_picker(ui: &mut Ui, workspace: &Workspace, task: usize) -> Option<TopAction> {
+fn run_picker(ui: &mut Ui, app: &App) -> Option<TopAction> {
+    let workspace = app.workspace.as_ref()?;
+    let task = app.task;
     let mut action = None;
     let none = t!("titlebar.run.none");
     let selected = workspace
@@ -258,10 +260,35 @@ fn run_picker(ui: &mut Ui, workspace: &Workspace, task: usize) -> Option<TopActi
         .get(task)
         .map_or(&*none, |config| config.name.as_str());
     chrome::picker(ui, "run-configuration", 160.0, selected, None, |ui| {
-        for (index, config) in workspace.runs.iter().enumerate() {
-            if ui.selectable_label(task == index, &config.name).clicked() {
-                action = Some(TopAction::Select(index));
+        let idle = app.execution.active.is_none();
+        if let Some(tab) = app.active.and_then(|i| app.tabs.get(i))
+            && let Some(config) = runs::script(&tab.relative)
+        {
+            let saved = !tab.dirty() && !tab.saving();
+            let label = t!("titlebar.run.file", file = config.name);
+            let mut response = ui.add_enabled(idle && saved, egui::Button::new(label));
+            if !saved {
+                response = response.on_disabled_hover_text(t!("titlebar.run.save_first"));
             }
+            if response.clicked() {
+                action = Some(TopAction::Run(RunTarget::ActiveFile));
+            }
+            ui.separator();
+        }
+        for (index, config) in workspace.runs.iter().enumerate() {
+            ui.horizontal(|ui| {
+                let label = t!("titlebar.run.once", name = config.name);
+                if chrome::run_button(ui, &label, idle).clicked() {
+                    action = Some(TopAction::Run(RunTarget::Configured(index)));
+                }
+                if ui
+                    .selectable_label(task == index, &config.name)
+                    .on_hover_text(format!("{} {}", config.program, config.args))
+                    .clicked()
+                {
+                    action = Some(TopAction::Select(index));
+                }
+            });
         }
         if !workspace.runs.is_empty() {
             ui.separator();
@@ -301,6 +328,22 @@ mod tests {
         let deep = home.join("a-long-folder").join("client").join("web");
         assert_eq!(short(&deep, 14), shown(&["…", "client", "web"]));
         assert_eq!(short(&home.join("ąęółżźćń-długa"), 6), "…długa");
+    }
+
+    #[test]
+    fn run_file_refuses_unsaved_edits() -> std::io::Result<()> {
+        let project = tempfile::tempdir()?;
+        let path = std::path::Path::new("demo.py");
+        std::fs::write(project.path().join(path), "print(1)")?;
+        let ctx = Context::default();
+        let mut app = App::new(&ctx, None);
+        app.recent_path = None;
+        app.open_project(project.path(), &ctx);
+        app.open_tab(path);
+        app.tabs[0].text.push(' ');
+        app.top_action(TopAction::Run(RunTarget::ActiveFile), &ctx);
+        assert!(app.execution.active.is_none());
+        Ok(())
     }
 
     #[test]

@@ -193,13 +193,7 @@ impl App {
         let carets = self.caret_input(ctx, id, index, jumped);
         let indented = carets.changed || self.indent_on_tab(ctx, id, index);
         let show_map = self.preferences.minimap && ui.available_width() > 425.0;
-        let minimap = show_map.then(|| {
-            let rect = ui.available_rect_before_wrap();
-            egui::Rect::from_min_max(
-                egui::pos2(rect.right() - 62.0, rect.top()),
-                rect.right_bottom(),
-            )
-        });
+        let minimap = show_map.then(|| minimap_rect(ui));
         let editor_right = minimap.map_or(ui.max_rect().right(), |rect| rect.left());
         let editor_top = ui.cursor().left_top();
         let GutterLines {
@@ -209,6 +203,7 @@ impl App {
         } = self.gutter_lines(&self.tabs[index]);
         let diagnostics = self.editor_diagnostics(&self.tabs[index]);
         let jump_bracket = Self::bracket_jump_requested(ctx, id);
+        let trace = self.can_trace(index);
         let tab = &mut self.tabs[index];
         let blocks = tab.view.blocks(&tab.text);
         let previous_cursor = tab.cursor;
@@ -227,6 +222,7 @@ impl App {
             row_height: self.preferences.row_height(),
             line_numbers: self.preferences.line_numbers,
             wrap: self.preferences.wrap,
+            trace,
             jump_bracket,
             scroll: if jumped {
                 Scroll::Line
@@ -768,6 +764,10 @@ impl App {
             )
         };
         let atlas = self.icon_atlas.as_ref();
+        let offered = Offered {
+            compare: changed,
+            trace: self.can_trace(index),
+        };
         let mut action = None;
         let toolbar = Frame::new()
             .inner_margin(egui::Margin::symmetric(14, 0))
@@ -775,7 +775,7 @@ impl App {
                 ui.allocate_ui_with_layout(
                     egui::vec2(ui.available_width(), 39.0),
                     egui::Layout::right_to_left(egui::Align::Center),
-                    |ui| action = toolbar_buttons(ui, atlas, changed, &crumbs),
+                    |ui| action = toolbar_buttons(ui, atlas, &offered, &crumbs),
                 );
             });
         chrome::bottom_border(ui, toolbar.response.rect, pal().soft_line);
@@ -889,6 +889,20 @@ impl App {
                             }
                         }
                     });
+                if let Some(docs) = self
+                    .completion
+                    .items
+                    .get(self.completion.index)
+                    .and_then(crate::completion::Item::documentation)
+                {
+                    ui.separator();
+                    egui::ScrollArea::vertical()
+                        .id_salt(("completion-docs", self.completion.index))
+                        .max_height(120.0)
+                        .show(ui, |ui| {
+                            ui.add(egui::Label::new(docs).wrap());
+                        });
+                }
             });
         if let Some(index) = choose {
             self.insert_completion(index);
@@ -1187,6 +1201,8 @@ struct CodeView<'app> {
     line_numbers: bool,
     /// Long lines continue on the next row instead of running off the right edge.
     wrap: bool,
+    /// The file's server can answer a trace.
+    trace: bool,
     /// The jump to the matching bracket was asked for this frame.
     jump_bracket: bool,
     scroll: Scroll,
@@ -1809,7 +1825,7 @@ impl CodeView<'_> {
         }
         output
             .response
-            .context_menu(|ui| editor_menu(ui, &mut edit));
+            .context_menu(|ui| editor_menu(ui, self.trace, &mut edit));
         edit
     }
 }
@@ -1951,8 +1967,18 @@ fn paint_diagnostics(
     }
 }
 
-/// The editor's context menu for language, folding, agent and file actions.
-fn editor_menu(ui: &mut Ui, edit: &mut Edit) {
+/// The strip for the minimap at the right edge of the space left.
+fn minimap_rect(ui: &Ui) -> egui::Rect {
+    let rect = ui.available_rect_before_wrap();
+    egui::Rect::from_min_max(
+        egui::pos2(rect.right() - 62.0, rect.top()),
+        rect.right_bottom(),
+    )
+}
+
+/// The editor's context menu for language, folding, agent and file actions. The call
+/// hierarchy is left out where a `trace` cannot work.
+fn editor_menu(ui: &mut Ui, trace: bool, edit: &mut Edit) {
     for (operation, title) in [
         (Operation::Complete, t!("editor.menu.completions")),
         (Operation::References, t!("editor.menu.usages")),
@@ -1963,6 +1989,9 @@ fn editor_menu(ui: &mut Ui, edit: &mut Edit) {
         (Operation::CodeActions, t!("editor.menu.quick_fixes")),
         (Operation::Format, t!("editor.menu.format")),
     ] {
+        if operation == Operation::CallHierarchy && !trace {
+            continue;
+        }
         if ui.button(title).clicked() {
             edit.request = Some(operation);
             ui.close();
@@ -2315,11 +2344,19 @@ fn toolbar_text(ui: &mut Ui, label: &str, hint: &str) -> bool {
     .clicked()
 }
 
+/// The toolbar actions that only some files have.
+struct Offered {
+    /// The file differs from the last commit.
+    compare: bool,
+    /// The file's server can answer a trace.
+    trace: bool,
+}
+
 /// The editor toolbar, laid out right to left, ending with the file's breadcrumbs.
 fn toolbar_buttons(
     ui: &mut Ui,
     atlas: Option<&egui::TextureHandle>,
-    changed: bool,
+    offered: &Offered,
     crumbs: &str,
 ) -> Option<ToolbarAction> {
     let mut action = None;
@@ -2337,14 +2374,17 @@ fn toolbar_buttons(
     ) {
         action = Some(ToolbarAction::Explain);
     }
-    if toolbar_text(
-        ui,
-        &t!("editor.toolbar.calls"),
-        &t!("editor.toolbar.calls.tooltip"),
-    ) {
+    if offered.trace
+        && toolbar_text(
+            ui,
+            &t!("editor.toolbar.calls"),
+            &t!("editor.toolbar.calls.tooltip"),
+        )
+    {
         action = Some(ToolbarAction::CallHierarchy);
     }
-    if changed && chrome::icon_button(ui, atlas, 2, &t!("editor.toolbar.compare"), false).clicked()
+    if offered.compare
+        && chrome::icon_button(ui, atlas, 2, &t!("editor.toolbar.compare"), false).clicked()
     {
         action = Some(ToolbarAction::Compare);
     }
@@ -3059,12 +3099,40 @@ mod caret_tests {
     }
 
     #[test]
+    fn toolbar_shows_trace_only_where_it_can_work() {
+        let shown = |trace| {
+            let offered = Offered {
+                compare: false,
+                trace,
+            };
+            let ctx = Context::default();
+            let output = ctx.run_ui_quiet(egui::RawInput::default(), |ui| {
+                egui::CentralPanel::default().show(ui, |ui| {
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        let _ = toolbar_buttons(ui, None, &offered, "example.rs");
+                    });
+                });
+            });
+            let label = t!("editor.toolbar.calls");
+            output.shapes.iter().any(|shape| {
+                matches!(&shape.shape, egui::Shape::Text(text) if text.galley.text() == label)
+            })
+        };
+        assert!(shown(true));
+        assert!(!shown(false));
+    }
+
+    #[test]
     fn file_toolbar_keeps_breadcrumbs_without_code_or_usages() {
+        let offered = Offered {
+            compare: false,
+            trace: true,
+        };
         let ctx = Context::default();
         let output = ctx.run_ui_quiet(egui::RawInput::default(), |ui| {
             egui::CentralPanel::default().show(ui, |ui| {
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let _ = toolbar_buttons(ui, None, false, "example.rs");
+                    let _ = toolbar_buttons(ui, None, &offered, "example.rs");
                 });
             });
         });
@@ -4798,6 +4866,41 @@ mod caret_tests {
         assert!(delay <= Duration::from_secs(10), "{delay:?}");
         assert!(delay > Duration::from_secs(8), "{delay:?}");
         app.clients.clear();
+        Ok(())
+    }
+
+    /// Issue #122: the code sat high in the highlight of the caret's line.
+    #[test]
+    fn code_is_in_the_middle_of_the_current_line() -> io::Result<()> {
+        for size in [11.0, 14.0, 16.0, 20.0, 24.0] {
+            let mut harness = Harness::new(");\n", egui::os::OperatingSystem::Nix)?;
+            harness.app.preferences.font_size = size;
+            harness.frame(vec![], Modifiers::NONE);
+            let app = &mut harness.app;
+            let output = harness
+                .ctx
+                .run_ui_quiet(egui::RawInput::default(), |ui| app.workbench(ui));
+            let shapes = || output.shapes.iter().map(|clipped| &clipped.shape);
+            let band = shapes()
+                .find_map(|shape| match shape {
+                    egui::Shape::Rect(rect) if rect.fill == pal().current_line => Some(rect.rect),
+                    _ => None,
+                })
+                .expect("the highlight of the current line");
+            let code = shapes()
+                .find_map(|shape| match shape {
+                    egui::Shape::Text(text) if text.galley.text().starts_with(");") => {
+                        let row = &text.galley.rows[0];
+                        let ink = row.visuals.mesh_bounds;
+                        Some(ink.translate(text.pos.to_vec2() + row.pos.to_vec2()))
+                    }
+                    _ => None,
+                })
+                .expect("the code");
+            let off = code.center().y - band.center().y;
+            // Glyphs and rows sit on whole pixels, and a glyph's box has a soft edge.
+            assert!(off.abs() <= 1.5, "size {size}: {off} points off the middle");
+        }
         Ok(())
     }
 
