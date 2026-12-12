@@ -34,7 +34,33 @@ fn text_edits(result: &Value) -> Result<Vec<(Range, String)>, String> {
         .collect()
 }
 
+/// A formatter that runs inside Neruvik, for files that have no language server.
+pub(crate) type LocalFormatter = fn(&str) -> String;
+
+/// The built-in formatter for a file, if a feature ships one; add new ones here.
+pub(crate) fn local_formatter(path: &std::path::Path) -> Option<LocalFormatter> {
+    crate::http::is_http_file(path).then_some(crate::http::format_document as LocalFormatter)
+}
+
 impl App {
+    /// Formats the tab with its built-in formatter. False when the file has none, so the
+    /// language server should be asked instead.
+    pub(super) fn format_locally(&mut self, index: usize) -> bool {
+        let Some(format) = local_formatter(&self.tabs[index].relative) else {
+            return false;
+        };
+        let text = format(&self.tabs[index].text);
+        if text != self.tabs[index].text {
+            self.apply_formatted_text(index, text);
+        }
+        self.status = t!(
+            "code_actions.status.formatted",
+            name = name(&self.tabs[index].relative)
+        )
+        .into_owned();
+        true
+    }
+
     /// Send formatting to the tab's running server and return the sender key and request ID.
     pub(super) fn request_save_formatting(
         &mut self,

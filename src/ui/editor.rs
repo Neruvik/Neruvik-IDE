@@ -214,7 +214,7 @@ impl App {
         let editor_right = minimap.map_or(ui.max_rect().right(), |rect| rect.left());
         let editor_top = ui.cursor().left_top();
         let GutterLines {
-            test_marks,
+            marks,
             breakpoints,
             stopped,
         } = self.gutter_lines(&self.tabs[index]);
@@ -226,7 +226,7 @@ impl App {
         let syntax_set = file_syntax_set(&self.syntax, &tab.relative);
         let view = CodeView {
             diagnostics: &diagnostics,
-            test_marks: &test_marks,
+            marks: &marks,
             breakpoints: &breakpoints,
             stopped,
             blocks: &blocks,
@@ -301,8 +301,8 @@ impl App {
         self.apply_folding(ctx, id, index, &edit);
         self.ask_for_folding(ctx, index);
         match edit.gutter_click {
-            Some((line, true)) => self.run_test_at(line, ctx),
-            Some((line, false)) => self.click_breakpoint(ctx, id, index, line),
+            Some((line, Some(action))) => action(self, line, ctx),
+            Some((line, None)) => self.click_breakpoint(ctx, id, index, line),
             None => {}
         }
         if self.references.is_some() {
@@ -469,15 +469,9 @@ impl App {
     /// while its line is, a breakpoint folds into the header of the block that hides it.
     fn gutter_lines(&self, tab: &Document) -> GutterLines {
         let lines = DisplayLines(tab.view.projection());
-        let test_marks = crate::testing::functions(&tab.relative, &tab.text)
+        let marks = crate::gutter::marks(self, tab)
             .into_iter()
-            .filter_map(|(line, name)| {
-                let status = self
-                    .tests
-                    .status_of(&tab.relative, &name)
-                    .unwrap_or_default();
-                Some((lines.visible(line)?, status))
-            })
+            .filter_map(|mark| Some((lines.visible(mark.line)?, mark)))
             .collect();
         let breakpoints = self
             .debugger
@@ -491,7 +485,7 @@ impl App {
             .and_then(|workspace| self.debugger.stopped_at(workspace.root(), &tab.relative))
             .map(|line| lines.display(line));
         GutterLines {
-            test_marks,
+            marks,
             breakpoints,
             stopped,
         }
@@ -1163,7 +1157,7 @@ struct CodeView<'app> {
     /// The text changed before the frame, by indentation, a line edit or the carets.
     indented: bool,
     /// Lines of test functions with their last result; a click there runs the test.
-    test_marks: &'app [(usize, crate::testing::Status)],
+    marks: &'app [(usize, crate::gutter::GutterMark)],
     /// Lines with a breakpoint, and the line where the debugged program stopped.
     breakpoints: &'app [usize],
     stopped: Option<usize>,
@@ -1200,9 +1194,9 @@ struct Edit {
     caret: Option<egui::Pos2>,
     request: Option<Operation>,
     menu_action: Option<EditorMenuAction>,
-    /// The gutter was clicked on this line: on a test's mark (true) or elsewhere,
-    /// which sets or clears a breakpoint.
-    gutter_click: Option<(usize, bool)>,
+    /// The gutter was clicked on this line: on a mark, which brings its action, or
+    /// elsewhere, which sets or clears a breakpoint.
+    gutter_click: Option<(usize, Option<crate::gutter::Action>)>,
     /// The primary selection after the text edit ran: anchor and head.
     selection: Option<(usize, usize)>,
     /// A block's arrow in the gutter was clicked: the real line of its header.
@@ -1227,8 +1221,7 @@ impl CodeView<'_> {
         gutter: egui::Rect,
         response: &egui::Response,
         (text_top, rows): (f32, &LineRows),
-    ) -> Option<(usize, bool)> {
-        use crate::testing::Status;
+    ) -> Option<(usize, Option<crate::gutter::Action>)> {
         let center =
             |line: usize, x: f32| egui::pos2(gutter.left() + x, text_top + rows.first_center(line));
         for &line in self.breakpoints {
@@ -1247,30 +1240,37 @@ impl CodeView<'_> {
                 pal().amber,
             );
         }
-        for &(line, status) in self.test_marks {
-            let center = center(line, 5.0);
-            let (glyph, color) = match status {
-                Status::Passed => ("✓", pal().green),
-                Status::Failed => ("✗", pal().error),
-                Status::Running => ("◌", pal().accent),
-                Status::Skipped | Status::Unknown => ("▶", pal().muted),
-            };
+        for (line, mark) in self.marks {
             ui.painter().text(
-                center,
+                center(*line, 5.0),
                 egui::Align2::CENTER_CENTER,
-                glyph,
+                mark.glyph,
                 FontId::proportional(self.font.size * 0.8),
-                color,
+                mark.color,
             );
+        }
+        if let Some(hover) = response.hover_pos() {
+            let line = rows.line_at(hover.y - text_top);
+            let tooltip = self
+                .marks
+                .iter()
+                .find(|(mark, _)| *mark == line && hover.x < gutter.left() + 10.0)
+                .and_then(|(_, mark)| mark.tooltip.as_deref());
+            if let Some(tooltip) = tooltip {
+                response.clone().on_hover_text(tooltip);
+            }
         }
         if !response.clicked() {
             return None;
         }
         let pointer = response.interact_pointer_pos()?;
         let line = rows.line_at(pointer.y - text_top);
-        let on_test = pointer.x < gutter.left() + 10.0
-            && self.test_marks.iter().any(|(mark, _)| *mark == line);
-        Some((line, on_test))
+        let action = self
+            .marks
+            .iter()
+            .find(|(mark, _)| *mark == line && pointer.x < gutter.left() + 10.0)
+            .map(|(_, mark)| mark.action);
+        Some((line, action))
     }
 
     /// Numbers of the visible lines, right-aligned in the gutter; the active one in accent.
@@ -1330,7 +1330,7 @@ impl CodeView<'_> {
         );
         let gutter_click = edit
             .gutter_click
-            .map(|(line, test)| (projection.real_line(line), test));
+            .map(|(line, action)| (projection.real_line(line), action));
         let shown = std::mem::replace(&mut tab.text, real);
         let widget = (tab.cursor, edit.selection);
         let settled = view.settle(&mut tab.text, &edit.changes, &shown);
@@ -1526,7 +1526,10 @@ impl CodeView<'_> {
         (origin, active_row): (egui::Pos2, egui::layers::ShapeIdx),
         output: &crate::text_edit::TextEditOutput,
         (active_line, fold): (usize, Option<Folded<'_>>),
-    ) -> (Option<usize>, Option<(usize, bool)>) {
+    ) -> (
+        Option<usize>,
+        Option<(usize, Option<crate::gutter::Action>)>,
+    ) {
         let rows = LineRows::new(&output.galley, self.row_height);
         let gutter = egui::Rect::from_min_size(
             origin,
@@ -2029,7 +2032,7 @@ fn settle_history(
 
 /// The gutter's marks, on lines of the display text.
 struct GutterLines {
-    test_marks: Vec<(usize, crate::testing::Status)>,
+    marks: Vec<(usize, crate::gutter::GutterMark)>,
     breakpoints: Vec<usize>,
     stopped: Option<usize>,
 }
@@ -2134,28 +2137,9 @@ pub(crate) fn reveal_offsets(ctx: &Context, id: egui::Id, tab: &mut Document, of
     }
 }
 
-/// Load TOML only on first use, without rebuilding syntect's bundled grammars.
+/// The syntax set of a file: its own grammar when a feature ships one, else the bundled ones.
 pub(crate) fn file_syntax_set<'a>(defaults: &'a SyntaxSet, path: &Path) -> &'a SyntaxSet {
-    static TOML: std::sync::LazyLock<SyntaxSet> = std::sync::LazyLock::new(|| {
-        let mut builder = syntect::parsing::SyntaxSetBuilder::new();
-        builder.add_plain_text_syntax();
-        let grammar = syntect::parsing::SyntaxDefinition::load_from_str(
-            include_str!("../../assets/TOML.sublime-syntax"),
-            true,
-            None,
-        )
-        .expect("the embedded TOML grammar must be valid");
-        builder.add(grammar);
-        builder.build()
-    });
-    if path
-        .extension()
-        .is_some_and(|ext| ext.eq_ignore_ascii_case("toml"))
-    {
-        &TOML
-    } else {
-        defaults
-    }
+    crate::grammars::set_for(defaults, path)
 }
 
 /// The syntax for a file: by its name, its extension, or a close relative of it.
@@ -2438,6 +2422,46 @@ mod completion_tests {
             app.completion.items.is_empty(),
             "{:?}",
             app.completion.items
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn http_files_suggest_methods_headers_and_variables_without_a_server() -> io::Result<()> {
+        let project = tempfile::tempdir()?;
+        let path = Path::new("api.http");
+        let text = "@host = http://a.test\n\n### x\nqu";
+        fs::write(project.path().join(path), text)?;
+        let ctx = Context::default();
+        let mut app = App::new(&ctx, None);
+        app.recent_path = None;
+        app.open_project(project.path(), &ctx);
+        app.open_tab(path);
+        app.tabs[0].cursor = text.chars().count();
+        app.request_syntax_completion();
+        let labels: Vec<_> = app
+            .completion
+            .items
+            .iter()
+            .map(|item| item.presentation().0)
+            .collect();
+        assert_eq!(labels, ["QUERY"]);
+        app.insert_completion(0);
+        assert_eq!(
+            app.tabs[0].text,
+            format!("{}QUERY ", &text[..text.len() - 2])
+        );
+
+        // A variable after `{{`, closing the braces.
+        app.tabs[0].text.push_str("{{ho");
+        app.tabs[0].cursor = app.tabs[0].text.chars().count();
+        app.request_syntax_completion();
+        assert_eq!(app.completion.items[0].presentation().0, "host");
+        app.insert_completion(0);
+        assert!(
+            app.tabs[0].text.ends_with("QUERY {{host}}"),
+            "{}",
+            app.tabs[0].text
         );
         Ok(())
     }
@@ -3770,6 +3794,89 @@ mod caret_tests {
         harness.frame(vec![], Modifiers::NONE);
         assert!(display(&harness).is_none(), "nothing folded");
         assert_eq!(harness.app.debugger.lines(Path::new("main.rs")), [0]);
+        Ok(())
+    }
+
+    const REQUESTS: &str = "### One\nGET http://127.0.0.1:1/a\nAccept: x\n\n### Two\nQUERY http://127.0.0.1:1/b\n\n{}\n";
+
+    #[test]
+    fn http_files_have_their_own_grammar_and_a_play_mark_per_request() -> io::Result<()> {
+        let harness = Harness::with_file(
+            REQUESTS,
+            egui::os::OperatingSystem::Nix,
+            Path::new("api.http"),
+        )?;
+        let tab = &harness.app.tabs[0];
+        let set = file_syntax_set(&harness.app.syntax, &tab.relative);
+        assert_eq!(syntax_for(set, &tab.relative).name, "HTTP Request");
+        let colors = |row: usize| -> Vec<_> {
+            let runs = &tab.highlight.as_ref().expect("highlighted tab").rows[row];
+            runs.iter().map(|run| run.color).collect()
+        };
+        // The separator, the method and URL, and a header are not all one color.
+        assert!(colors(1).windows(2).any(|pair| pair[0] != pair[1]));
+        assert!(colors(2).windows(2).any(|pair| pair[0] != pair[1]));
+        let marks = crate::gutter::marks(&harness.app, tab);
+        let lines: Vec<_> = marks.iter().map(|mark| mark.line).collect();
+        assert_eq!(lines, [1, 5]);
+        assert!(
+            marks
+                .iter()
+                .all(|mark| mark.glyph == "▶" && mark.color == pal().green)
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn clicking_a_play_mark_sends_that_request() -> io::Result<()> {
+        let mut harness = Harness::with_file(
+            REQUESTS,
+            egui::os::OperatingSystem::Nix,
+            Path::new("api.http"),
+        )?;
+        harness.frame(vec![], Modifiers::NONE);
+        harness.step = 0.05;
+        let (origin, row) = harness.origin();
+        let width = super::gutter_width(
+            harness.app.preferences.line_numbers,
+            harness.app.preferences.font_size,
+        );
+        let spacing = harness.ctx.global_style().spacing.item_spacing.x;
+        // The mark of the second request, on line 5.
+        let mark = origin + egui::vec2(-4.0 - 2.0 - spacing - width + 5.0, row * 5.0);
+        harness.click(mark, Modifiers::NONE);
+        harness.frame(vec![], Modifiers::NONE);
+        assert!(
+            harness.app.http.job.is_some(),
+            "{:?}",
+            harness.app.http.result
+        );
+        assert!(
+            harness.app.http.result.starts_with("Two"),
+            "{}",
+            harness.app.http.result
+        );
+        assert_eq!(
+            harness.app.debugger.lines(Path::new("api.http")),
+            Vec::<usize>::new()
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn a_http_file_is_formatted_without_a_language_server() -> io::Result<()> {
+        let mut harness = Harness::with_file(
+            "get   http://127.0.0.1:1/a  \naccept:x\n",
+            egui::os::OperatingSystem::Nix,
+            Path::new("api.http"),
+        )?;
+        harness
+            .app
+            .request(Operation::Format, &harness.ctx.clone(), false);
+        assert_eq!(
+            harness.app.tabs[0].text,
+            "GET http://127.0.0.1:1/a\naccept: x\n"
+        );
         Ok(())
     }
 

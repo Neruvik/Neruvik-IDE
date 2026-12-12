@@ -31,7 +31,9 @@ mod foldview;
 mod formatting;
 mod git;
 mod gitlab;
+mod grammars;
 mod guard;
+mod gutter;
 mod history;
 mod http;
 mod hunks;
@@ -1672,6 +1674,9 @@ impl App {
         match operation {
             Operation::Complete if self.carets.is_multi() => return,
             Operation::Complete => self.request_syntax_completion(),
+            Operation::Format if self.active.is_some_and(|index| self.format_locally(index)) => {
+                return;
+            }
             Operation::References | Operation::Implementation => self.reset_suggestions(),
             _ => {}
         }
@@ -1687,6 +1692,10 @@ impl App {
             .and_then(|index| completion::Syntax::at_caret(&self.tabs[index]))
         {
             self.completion.items.push(completion::Item::Syntax(syntax));
+        }
+        if let Some(tab) = self.active.and_then(|index| self.tabs.get(index)) {
+            let local = completion::local_items(self, tab);
+            self.completion.items.extend(local);
         }
     }
 
