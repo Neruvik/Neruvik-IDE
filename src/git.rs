@@ -20,6 +20,7 @@ pub enum Place {
 
 #[derive(Debug, Default, PartialEq)]
 pub struct Status {
+    tracked: std::collections::HashSet<PathBuf>,
     pub branch: Option<String>,
     /// Tracked remote branch and how many commits HEAD is ahead of and behind it.
     pub upstream: Option<String>,
@@ -48,6 +49,12 @@ impl Status {
             .chain(&self.staged)
             .find(|change| change.path == path)
             .map(|change| change.mark)
+    }
+
+    /// Clean tracked files get a check mark only in the tree, never in the diff list.
+    pub(super) fn tree_mark(&self, path: &Path) -> Option<char> {
+        self.mark(path)
+            .or_else(|| self.tracked.contains(path).then_some('✓'))
     }
 
     fn change(&self, path: &Path) -> Option<&Change> {
@@ -308,6 +315,13 @@ pub fn status(root: &Path) -> Result<Option<Status>, String> {
         ".",
     ]);
     let mut status = parse(&run(command, &[])?, &prefix);
+    let mut index = git(root);
+    index.args(["ls-files", "--cached", "-z", "--", "."]);
+    status.tracked = run(index, &[])?
+        .split(|byte| *byte == 0)
+        .filter(|path| !path.is_empty())
+        .map(|path| PathBuf::from(String::from_utf8_lossy(path).as_ref()))
+        .collect();
     status.branch = workspace::git_branch(root);
     let mut upstream = git(root);
     upstream.args([
@@ -697,6 +711,7 @@ impl Panel {
 
 pub fn mark_color(mark: char) -> Color32 {
     match mark {
+        '✓' => pal().muted,
         'M' | 'R' | 'C' | 'T' => pal().amber,
         'D' | '!' => pal().error,
         _ => pal().green,
@@ -1672,6 +1687,7 @@ mod tests {
         fs::write(root.join("a.txt"), "one\n")?;
         let first = status(root).unwrap().unwrap();
         assert_eq!(first.work, vec![change("a.txt", 'U')]);
+        assert_eq!(first.tree_mark(Path::new("a.txt")), Some('U'));
         assert!(diff(root, &first.work[0], Place::Work)
             .unwrap()
             .contains("+one"));
@@ -1679,14 +1695,23 @@ mod tests {
         stage(root, &first.work[0]).unwrap();
         let staged = status(root).unwrap().unwrap();
         assert_eq!(staged.staged, vec![change("a.txt", 'A')]);
+        assert_eq!(staged.tree_mark(Path::new("a.txt")), Some('A'));
         unstage(root, &staged.staged[0]).unwrap();
-        assert_eq!(status(root).unwrap().unwrap().work, first.work);
+        let unstaged = status(root).unwrap().unwrap();
+        assert_eq!(unstaged.work, first.work);
+        assert_eq!(unstaged.tree_mark(Path::new("a.txt")), Some('U'));
 
         stage(root, &first.work[0]).unwrap();
         git_in(root, &["commit", "-q", "-m", "init"]);
+        let clean = status(root).unwrap().unwrap();
+        assert_eq!(clean.tree_mark(Path::new("a.txt")), Some('✓'));
+        assert_eq!(clean.mark(Path::new("a.txt")), None);
+        assert_eq!(clean.count(), 0);
+        assert_eq!(clean.tree_mark(Path::new("unknown.txt")), None);
         fs::write(root.join("a.txt"), "two\n")?;
         let modified = status(root).unwrap().unwrap();
         assert_eq!(modified.work, vec![change("a.txt", 'M')]);
+        assert_eq!(modified.tree_mark(Path::new("a.txt")), Some('M'));
         let text = diff(root, &modified.work[0], Place::Head).unwrap();
         let shown = Diff::new("a.txt".into(), "", &text);
         let commits = history::parse(&log(root, 10, None).unwrap());
