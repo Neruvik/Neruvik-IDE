@@ -94,9 +94,15 @@ const MAX_RESTARTS: u32 = 3;
 
 #[derive(Default)]
 struct Tree {
-    folders: BTreeMap<String, Tree>,
+    folders: BTreeMap<std::ffi::OsString, Tree>,
     files: BTreeMap<String, PathBuf>,
 }
+
+enum TreeAction {
+    Open(PathBuf),
+    Search(PathBuf),
+}
+
 impl Tree {
     fn insert(&mut self, path: &Path) {
         let mut node = self;
@@ -104,15 +110,15 @@ impl Tree {
             for part in parent.components() {
                 node = node
                     .folders
-                    .entry(part.as_os_str().to_string_lossy().to_string())
+                    .entry(part.as_os_str().to_os_string())
                     .or_default();
             }
         }
         node.files.insert(name(path), path.into());
     }
 
-    /// Draw the folders and files under `prefix`; the file clicked. Each row's rectangle
-    /// goes to `targets` with the folder a file dropped on it lands in.
+    /// Draw the folders and files under `prefix` and return the action the user chose.
+    /// Each row's rectangle goes to `targets` with its drop destination.
     fn show(
         &self,
         ui: &mut Ui,
@@ -121,7 +127,7 @@ impl Tree {
         atlas: Option<&egui::TextureHandle>,
         git: &git::Panel,
         targets: &mut Vec<(egui::Rect, PathBuf)>,
-    ) -> Option<PathBuf> {
+    ) -> Option<TreeAction> {
         let mut selected = None;
         let depth = prefix.components().count();
         let visual = chrome::TreeStyle { atlas, depth };
@@ -133,9 +139,12 @@ impl Tree {
                 .ctx()
                 .data(|data| data.get_temp::<bool>(id))
                 .unwrap_or(default);
-            let row = visual.folder(ui, folder, expanded);
+            let row = visual.folder(ui, id, &folder.to_string_lossy(), expanded);
             targets.push((row.rect, path.clone()));
-            if row.clicked() {
+            if row.search {
+                selected = Some(TreeAction::Search(path.clone()));
+            }
+            if row.toggle {
                 expanded = !expanded;
                 ui.ctx().data_mut(|data| data.insert_temp(id, expanded));
             }
@@ -149,7 +158,7 @@ impl Tree {
             let row = visual.file(ui, path, label, current == Some(path), git.mark(path));
             targets.push((row.rect, prefix.to_path_buf()));
             if row.clicked() {
-                selected = Some(path.clone());
+                selected = Some(TreeAction::Open(path.clone()));
             }
         }
         selected
@@ -180,6 +189,7 @@ type Indexing = Receiver<io::Result<(Vec<PathBuf>, Tree, Option<String>)>>;
 
 struct Workspace {
     project: Project,
+    /// Indexed paths in path-component order, as returned by `Project::find_files`.
     files: Vec<PathBuf>,
     tree: Tree,
     indexing: Option<Indexing>,

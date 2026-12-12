@@ -3,7 +3,7 @@ use std::borrow::Cow;
 use crate::chrome::{paint_clipped, paint_icon, search_field, TreeStyle};
 use crate::{
     caption, chrome, fs, name, pal, preferences, runs, search, workspace, App, BTreeMap, Context,
-    FontId, Frame, Key, Path, PathBuf, RichText, Sidebar, Stroke, Ui,
+    FontId, Frame, Key, Path, PathBuf, RichText, Sidebar, Stroke, TreeAction, Ui,
 };
 
 impl App {
@@ -158,7 +158,7 @@ impl App {
                     &mut targets,
                 )
             });
-        let open = tree.inner;
+        let action = tree.inner;
         self.drops.tree = Some((tree.inner_rect, targets));
         if refresh {
             if let Some(workspace) = &mut self.workspace {
@@ -175,8 +175,10 @@ impl App {
         if map {
             self.open_map();
         }
-        if let Some(path) = open {
-            self.open_tab(&path);
+        match action {
+            Some(TreeAction::Open(path)) => self.open_tab(&path),
+            Some(TreeAction::Search(folder)) => self.open_folder_search(ctx, folder),
+            None => {}
         }
     }
 
@@ -556,6 +558,70 @@ impl SearchItem {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn hovering_a_folder_exposes_search_without_toggling_it() -> std::io::Result<()> {
+        let project = tempfile::tempdir()?;
+        let folder = Path::new("src");
+        let file = Path::new("src/deep/module.rs");
+        fs::create_dir_all(project.path().join("src/deep"))?;
+        fs::write(project.path().join(file), "fn example() {}")?;
+        let ctx = Context::default();
+        let mut editor = App::new(&ctx, None);
+        editor.recent_path = None;
+        editor.open_project(project.path(), &ctx);
+        editor
+            .workspace
+            .as_mut()
+            .expect("project open")
+            .tree
+            .insert(file);
+
+        let frame = |editor: &mut App, events| {
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(900.0, 580.0),
+                )),
+                events,
+                ..Default::default()
+            };
+            ctx.run(input, |ctx| editor.project_sidebar(ctx))
+        };
+        let idle = frame(&mut editor, Vec::new());
+        let (_, targets) = editor.drops.tree.as_ref().expect("tree rows");
+        let [(row, path)] = targets.as_slice() else {
+            panic!("the folder starts collapsed");
+        };
+        assert_eq!(path, folder);
+        let pointer = egui::pos2(row.right() - 14.5, row.center().y);
+        let atlas = editor.icon_atlas.as_ref().expect("sidebar icons").id();
+        let paints_search = |output: &egui::FullOutput| {
+            output.shapes.iter().any(|clipped| {
+                matches!(&clipped.shape, egui::Shape::Mesh(mesh)
+                    if mesh.texture_id == atlas && mesh.calc_bounds().contains(pointer))
+            })
+        };
+        assert!(!paints_search(&idle));
+        let hovered = frame(&mut editor, vec![egui::Event::PointerMoved(pointer)]);
+        assert!(paints_search(&hovered));
+        for pressed in [true, false] {
+            let _ = frame(
+                &mut editor,
+                vec![egui::Event::PointerButton {
+                    pos: pointer,
+                    button: egui::PointerButton::Primary,
+                    pressed,
+                    modifiers: egui::Modifiers::NONE,
+                }],
+            );
+        }
+        assert!(editor.search.open && editor.search.focus);
+        assert_eq!(editor.search.scope, search::Scope::Directory(folder.into()));
+        assert!(editor.active.is_none());
+        assert_eq!(editor.drops.tree.as_ref().expect("tree rows").1.len(), 1);
+        Ok(())
+    }
 
     fn paths(found: &[&PathBuf]) -> Vec<String> {
         found

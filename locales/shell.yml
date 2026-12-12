@@ -188,6 +188,9 @@ sidebar.hide:
 sidebar.search_project:
   en: "Search in project"
   pl: "Szukaj w projekcie"
+sidebar.search_folder:
+  en: "Search in this folder"
+  pl: "Szukaj w tym folderze"
 dock.hide_tooltip:
   en: "Hide panel (⌘/Ctrl+J)"
   pl: "Ukryj panel (⌘/Ctrl+J)"
