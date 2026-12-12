@@ -47,6 +47,8 @@ for file in builder.rs output.rs state.rs; do
             -e 's/use crate::\{/use egui::{/g' \
             -e 's/crate::([A-Za-z])/egui::\1/g' \
             -e 's/^use (emath|epaint)::/use egui::\1::/' \
+            -e '/^    .*, epaint,$/ s/, epaint,$/,/' \
+            -e 's/(^|[^:A-Za-z_])(emath|epaint)::/\1egui::\2::/g' \
             -e 's/(^|[^:A-Za-z_])accesskit::/\1egui::accesskit::/g' \
             -e '/^ *#\[cfg\(feature = "accesskit"\)\]$/d' \
             -e '/^ *#\[cfg_attr\(feature = "serde", .*\)\]$/d' \

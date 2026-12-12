@@ -79,7 +79,7 @@ pub fn picker(
 ) -> egui::Response {
     let (rect, response) = ui.allocate_exact_size(egui::vec2(width, 30.0), egui::Sense::click());
     let popup = ui.make_persistent_id(("picker", id));
-    let open = ui.memory(|memory| memory.is_popup_open(popup));
+    let open = egui::Popup::is_id_open(ui.ctx(), popup);
     response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::ComboBox, true, text));
     let hovered = response.hovered();
     let fill = if open {
@@ -131,18 +131,16 @@ pub fn picker(
         Stroke::new(1.0_f32, pal().muted),
     ));
     if response.clicked() {
-        ui.memory_mut(|memory| memory.toggle_popup(popup));
+        egui::Popup::toggle_id(ui.ctx(), popup);
     }
-    egui::popup_below_widget(
-        ui,
-        popup,
-        &response,
-        egui::PopupCloseBehavior::CloseOnClick,
-        |ui| {
+    egui::Popup::from_response(&response)
+        .id(popup)
+        .close_behavior(egui::PopupCloseBehavior::CloseOnClick)
+        .width(response.rect.width())
+        .show(|ui| {
             ui.set_min_width(width - 12.0);
             add_contents(ui);
-        },
-    );
+        });
     response
 }
 

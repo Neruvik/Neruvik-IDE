@@ -91,7 +91,7 @@ impl App {
                 let response = ui
                     .add_enabled(
                         installed,
-                        egui::SelectableLabel::new(preference.trim() == engine.program(), label),
+                        egui::Button::selectable(preference.trim() == engine.program(), label),
                     )
                     .on_disabled_hover_text(engine.install_hint());
                 if response.clicked() {

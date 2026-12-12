@@ -254,7 +254,7 @@ impl Workbench {
             ui.menu_button(t!("es_rest.library"), |ui| {
                 ui.set_width(218.0);
                 if self.library(ui, root) {
-                    ui.close_menu();
+                    ui.close();
                 }
             });
             self.editor(ui, root, indices, source)
@@ -297,7 +297,7 @@ impl Workbench {
                 .clicked();
             ui.menu_button(t!("common.save"), |ui| {
                 if self.save(ui, root) {
-                    ui.close_menu();
+                    ui.close();
                 }
             });
             if profile {
@@ -572,8 +572,9 @@ impl Editor {
                                 .selectable(false),
                             );
                             let highlight = &mut self.highlight;
-                            let mut layouter =
-                                |ui: &Ui, text: &str, _: f32| highlight.galley(ui, text, source);
+                            let mut layouter = |ui: &Ui, text: &dyn egui::TextBuffer, _: f32| {
+                                highlight.galley(ui, text.as_str(), source)
+                            };
                             ui.add(
                                 egui::TextEdit::multiline(&mut self.draft.body)
                                     .id_salt(self.id)

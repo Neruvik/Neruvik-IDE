@@ -1241,15 +1241,15 @@ fn changes_page(ui: &mut Ui, review: &mut Review, height: f32) -> Option<LineAct
                             response.context_menu(|ui| {
                                 if ui.button(t!("review.diff.menu.comment")).clicked() {
                                     target = Some(here.clone());
-                                    ui.close_menu();
+                                    ui.close();
                                 }
                                 if ui.button(t!("review.diff.menu.open")).clicked() {
                                     action = Some(LineAction::Open(path.clone(), new));
-                                    ui.close_menu();
+                                    ui.close();
                                 }
                                 if ui.button(t!("review.diff.menu.trace")).clicked() {
                                     action = Some(LineAction::Trace(path.clone(), new));
-                                    ui.close_menu();
+                                    ui.close();
                                 }
                                 if ui.button(t!("review.diff.menu.propose")).clicked() {
                                     action = Some(LineAction::Propose {
@@ -1257,7 +1257,7 @@ fn changes_page(ui: &mut Ui, review: &mut Review, height: f32) -> Option<LineAct
                                         line: new,
                                         notes: Vec::new(),
                                     });
-                                    ui.close_menu();
+                                    ui.close();
                                 }
                             });
                         }

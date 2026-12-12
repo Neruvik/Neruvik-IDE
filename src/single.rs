@@ -306,7 +306,7 @@ impl App {
         let font = FontId::monospace(self.preferences.font_size);
         let row_height = self.preferences.row_height();
         let highlight = &mut file.highlight;
-        let mut layout = |ui: &egui::Ui, text: &str, _: f32| {
+        let mut layout = |ui: &egui::Ui, text: &dyn egui::TextBuffer, _: f32| {
             let source = editor::Source {
                 syntax,
                 syntax_set,
@@ -318,7 +318,7 @@ impl App {
             };
             highlight
                 .get_or_insert_with(editor::Highlight::default)
-                .galley(ui, text, &source)
+                .galley(ui, text.as_str(), &source)
         };
         egui::ScrollArea::both().auto_shrink(false).show(ui, |ui| {
             if egui::TextEdit::multiline(&mut file.text)

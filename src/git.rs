@@ -1313,7 +1313,7 @@ fn change_lists(
                 row.context_menu(|ui| {
                     if ui.button(t!("git.discard.menu")).clicked() {
                         click = Some(ChangeClick::Discard(change.clone()));
-                        ui.close_menu();
+                        ui.close();
                     }
                 });
             }

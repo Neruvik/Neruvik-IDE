@@ -304,7 +304,7 @@ impl App {
                             diagnostic.value,
                         )));
                     }
-                    ui.close_menu();
+                    ui.close();
                 }
             });
         }

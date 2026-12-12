@@ -1165,7 +1165,9 @@ impl Pointer<'_> {
 /// The characters of the line that come before the galley row at `y`: nonzero where a
 /// wrapped line continues.
 fn row_start_column(galley: &Galley, y: f32) -> usize {
-    let row = galley.cursor_from_pos(Vec2::new(0.0, y)).rcursor.row;
+    let row = galley
+        .layout_from_cursor(galley.cursor_from_pos(Vec2::new(0.0, y)))
+        .row;
     galley.rows[..row.min(galley.rows.len())]
         .iter()
         .rev()
@@ -1206,7 +1208,7 @@ impl crate::text_edit::Extension for Pointer<'_> {
                 input.pointer.button_pressed(PointerButton::Middle),
             )
         });
-        let index = galley.cursor_from_pos(pos).ccursor.index;
+        let index = galley.cursor_from_pos(pos).index;
         // A wrapped line spans several rows of the galley, so the line comes from there.
         let row = crate::ui::line_rows::LineRows::new(galley, self.row_height).line_at(pos.y);
         let (text, index, row) = match self.fold {

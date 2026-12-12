@@ -316,7 +316,7 @@ impl App {
                         if ui
                             .add_sized(
                                 [140.0, 30.0],
-                                egui::SelectableLabel::new(self.preferences_page == page, title),
+                                egui::Button::selectable(self.preferences_page == page, title),
                             )
                             .clicked()
                         {

@@ -373,7 +373,7 @@ impl Editor {
                     if ui
                         .add_sized(
                             [ui.available_width(), 24.0],
-                            egui::SelectableLabel::new(self.selected == index, label),
+                            egui::Button::selectable(self.selected == index, label),
                         )
                         .clicked()
                     {
@@ -399,7 +399,7 @@ impl Editor {
                         };
                         self.drafts.push(config);
                         self.selected = self.drafts.len() - 1;
-                        ui.close_menu();
+                        ui.close();
                     }
                 }
             });

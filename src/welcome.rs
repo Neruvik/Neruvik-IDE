@@ -354,11 +354,11 @@ fn project_row(ui: &mut Ui, path: &Path, selected: bool) -> Option<Choice> {
     response.context_menu(|ui| {
         if ui.button(t!("common.open")).clicked() {
             choice = Some(Choice::Open(path.to_path_buf()));
-            ui.close_menu();
+            ui.close();
         }
         if ui.button(t!("welcome.remove")).clicked() {
             choice = Some(Choice::Remove(path.to_path_buf()));
-            ui.close_menu();
+            ui.close();
         }
     });
     choice

@@ -996,7 +996,7 @@ impl Panel {
                         )
                         .clicked();
                     if choose_directory {
-                        ui.close_menu();
+                        ui.close();
                     }
                 });
             changed |= ui

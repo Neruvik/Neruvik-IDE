@@ -1724,7 +1724,7 @@ mod layout {
             assert_eq!((plain.rows.len(), gapped.rows.len()), (1, 1));
             assert_eq!(gapped.job.text, plain.job.text);
             let x = |galley: &egui::Galley, index: usize| {
-                galley.pos_from_ccursor(CCursor::new(index)).min.x
+                galley.pos_from_cursor(CCursor::new(index)).min.x
             };
             assert!(
                 (x(&gapped, 7) - x(&plain, 7)).abs() < 0.01,
@@ -1734,7 +1734,7 @@ mod layout {
             assert!((x(&gapped, 8) - x(&plain, 8) - 40.0).abs() < 0.01);
             // A click inside the gap lands on the collapse point.
             let click = gapped.cursor_from_pos(egui::vec2(x(&plain, 8) + 20.0, 5.0));
-            assert_eq!(click.ccursor.index, 8);
+            assert_eq!(click.index, 8);
         });
     }
 }

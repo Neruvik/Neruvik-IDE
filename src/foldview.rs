@@ -150,6 +150,10 @@ impl TextBuffer for Recorder<'_> {
         self.text.delete_char_range(char_range);
     }
 
+    fn type_id(&self) -> std::any::TypeId {
+        std::any::TypeId::of::<Recorder<'static>>()
+    }
+
     fn clear(&mut self) {
         self.replaced_all(String::new());
         self.text.clear();

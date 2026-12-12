@@ -340,7 +340,7 @@ impl App {
             for (name, title) in &recipes {
                 if ui.button(format!("/{name} · {title}")).clicked() {
                     chosen = Some(name.clone());
-                    ui.close_menu();
+                    ui.close();
                 }
             }
             ui.separator();
@@ -350,7 +350,7 @@ impl App {
                 .clicked()
             {
                 create = true;
-                ui.close_menu();
+                ui.close();
             }
         })
         .response
@@ -397,28 +397,28 @@ impl App {
                     .clicked()
                 {
                     self.paste_image();
-                    ui.close_menu();
+                    ui.close();
                 }
                 if ui.button(t!("agent_panel.attach_image")).clicked() {
                     self.pick_images();
-                    ui.close_menu();
+                    ui.close();
                 }
                 if let Some(index) = self.active {
                     if ui.button(t!("agent_panel.attach_selection")).clicked() {
                         self.attach_editor(ctx, index);
-                        ui.close_menu();
+                        ui.close();
                     }
                     let file = agent::Chip::File(self.tabs[index].relative.clone());
                     if !self.agent_chips.contains(&file)
                         && ui.button(t!("agent_panel.attach_file")).clicked()
                     {
                         self.agent_chips.push(file);
-                        ui.close_menu();
+                        ui.close();
                     }
                 }
                 if output && ui.button(t!("agent_panel.attach_output")).clicked() {
                     self.agent_chips.push(agent::Chip::Output);
-                    ui.close_menu();
+                    ui.close();
                 }
             });
         });

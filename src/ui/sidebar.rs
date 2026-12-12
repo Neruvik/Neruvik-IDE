@@ -34,7 +34,7 @@ fn project_actions(ui: &mut Ui, can_reveal: bool) -> Option<ProjectAction> {
         ] {
             if ui.button(label).clicked() {
                 action = Some(item);
-                ui.close_menu();
+                ui.close();
             }
         }
     })

@@ -60,11 +60,11 @@ impl App {
         );
         ui.menu_button(title, |ui| {
             if ui.button(t!("titlebar.project.open_folder")).clicked() {
-                ui.close_menu();
+                ui.close();
                 self.pick_project(ctx);
             }
             if ui.button(t!("titlebar.project.close")).clicked() {
-                ui.close_menu();
+                ui.close();
                 self.close_project();
             }
             if !self.recent.is_empty() {
@@ -73,7 +73,7 @@ impl App {
             }
             for path in self.recent.clone() {
                 if ui.button(welcome::display_path(&path)).clicked() {
-                    ui.close_menu();
+                    ui.close();
                     self.open_project(&path, ctx);
                 }
             }

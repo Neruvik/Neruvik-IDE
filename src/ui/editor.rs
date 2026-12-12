@@ -1435,7 +1435,7 @@ impl CodeView<'_> {
         for badge in projection.badges() {
             let caret = output
                 .galley
-                .pos_from_ccursor(CCursor::new(badge.at))
+                .pos_from_cursor(CCursor::new(badge.at))
                 .translate(output.galley_pos.to_vec2());
             let label = self.badge_galley(ui, badge.hidden);
             let left = match badge.kind {
@@ -1530,7 +1530,7 @@ impl CodeView<'_> {
         state.store(ui.ctx(), self.id);
         let caret = output
             .galley
-            .pos_from_ccursor(CCursor::new(target))
+            .pos_from_cursor(CCursor::new(target))
             .translate(output.galley_pos.to_vec2());
         ui.scroll_to_rect(caret.expand2(egui::vec2(0.0, self.row_height)), None);
         ui.ctx().request_repaint();
@@ -1543,29 +1543,25 @@ impl CodeView<'_> {
         highlight: Option<&mut Highlight>,
     ) -> Option<crate::brackets::Pair> {
         let cursor = output.cursor_range.filter(|cursor| {
-            output.response.has_focus()
-                && cursor.primary.ccursor.index == cursor.secondary.ccursor.index
+            output.response.has_focus() && cursor.primary.index == cursor.secondary.index
         })?;
-        let pair = highlight?.bracket_pair(cursor.primary.ccursor.index)?;
+        let pair = highlight?.bracket_pair(cursor.primary.index)?;
         for offset in [pair.at, pair.mate] {
-            let at = output
-                .galley
-                .from_ccursor(CCursor {
-                    index: offset,
-                    prefer_next_row: true,
-                })
-                .rcursor;
+            let at = output.galley.layout_from_cursor(CCursor {
+                index: offset,
+                prefer_next_row: true,
+            });
             let Some(row) = output.galley.rows.get(at.row) else {
                 continue;
             };
             let area = egui::Rect::from_min_max(
                 egui::pos2(
                     output.galley_pos.x + row.x_offset(at.column),
-                    output.galley_pos.y + row.rect.top(),
+                    output.galley_pos.y + row.rect().top(),
                 ),
                 egui::pos2(
                     output.galley_pos.x + row.x_offset(at.column + 1),
-                    output.galley_pos.y + row.rect.bottom(),
+                    output.galley_pos.y + row.rect().bottom(),
                 ),
             );
             if ui.clip_rect().intersects(area) {
@@ -1633,14 +1629,14 @@ impl CodeView<'_> {
             wrap: f32::INFINITY,
         };
         let wrap = self.wrap;
-        let mut layout = |ui: &Ui, text: &str, wrap_width: f32| {
+        let mut layout = |ui: &Ui, text: &dyn egui::TextBuffer, wrap_width: f32| {
             let source = Source {
                 wrap: if wrap { wrap_width } else { f32::INFINITY },
                 ..source
             };
             highlight
                 .get_or_insert_with(Highlight::default)
-                .galley(ui, text, &source)
+                .galley(ui, text.as_str(), &source)
         };
         let mut pointer = crate::carets::Pointer {
             fold: fold.map(|fold| (fold.projection, fold.real)),
@@ -1686,11 +1682,11 @@ impl CodeView<'_> {
             ..Edit::default()
         };
         if let Some(cursor) = output.cursor_range {
-            tab.cursor = cursor.primary.ccursor.index;
-            edit.selection = Some((cursor.secondary.ccursor.index, tab.cursor));
+            tab.cursor = cursor.primary.index;
+            edit.selection = Some((cursor.secondary.index, tab.cursor));
             let scene = output
                 .galley
-                .pos_from_cursor(&cursor.primary)
+                .pos_from_cursor(cursor.primary)
                 .translate(output.galley_pos.to_vec2());
             if ui.clip_rect().intersects(scene.expand(1.0)) {
                 edit.caret = Some(scene.left_bottom());
@@ -1813,20 +1809,14 @@ fn paint_diagnostics(
         if start == end && !diagnostic.range.is_empty() {
             continue;
         }
-        let first = output
-            .galley
-            .from_ccursor(CCursor {
-                index: start,
-                prefer_next_row: true,
-            })
-            .rcursor;
-        let last = output
-            .galley
-            .from_ccursor(CCursor {
-                index: end,
-                prefer_next_row: start == end,
-            })
-            .rcursor;
+        let first = output.galley.layout_from_cursor(CCursor {
+            index: start,
+            prefer_next_row: true,
+        });
+        let last = output.galley.layout_from_cursor(CCursor {
+            index: end,
+            prefer_next_row: start == end,
+        });
         if first.row > last.row {
             continue;
         }
@@ -1850,8 +1840,8 @@ fn paint_diagnostics(
             let left = output.galley_pos.x + row.x_offset(left_column);
             let right = (output.galley_pos.x + row.x_offset(right_column)).max(left + 3.0);
             let area = egui::Rect::from_min_max(
-                egui::pos2(left, output.galley_pos.y + row.rect.top()),
-                egui::pos2(right, output.galley_pos.y + row.rect.bottom()),
+                egui::pos2(left, output.galley_pos.y + row.rect().top()),
+                egui::pos2(right, output.galley_pos.y + row.rect().bottom()),
             );
             if ui.clip_rect().intersects(area) {
                 let y = area.bottom() - 1.0;
@@ -1883,7 +1873,7 @@ fn editor_menu(ui: &mut Ui, edit: &mut Edit) {
     ] {
         if ui.button(title).clicked() {
             edit.request = Some(operation);
-            ui.close_menu();
+            ui.close();
         }
     }
     ui.separator();
@@ -1895,7 +1885,7 @@ fn editor_menu(ui: &mut Ui, edit: &mut Edit) {
     ] {
         if ui.button(t!(title)).clicked() {
             edit.fold_command = Some(command);
-            ui.close_menu();
+            ui.close();
         }
     }
     ui.separator();
@@ -1909,7 +1899,7 @@ fn editor_menu(ui: &mut Ui, edit: &mut Edit) {
     ] {
         if ui.button(title).clicked() {
             edit.menu_action = Some(action);
-            ui.close_menu();
+            ui.close();
         }
     }
 }
@@ -1924,7 +1914,7 @@ fn follow_carets(
     reveal: Option<f32>,
 ) {
     if let Some(range) = output.cursor_range {
-        let (anchor, head) = (range.secondary.ccursor.index, range.primary.ccursor.index);
+        let (anchor, head) = (range.secondary.index, range.primary.index);
         let (anchor, head) = fold.map_or((anchor, head), |projection| {
             projection.selection_to_real(anchor, head)
         });
@@ -1947,7 +1937,7 @@ fn follow_carets(
     if let (Some(primary), Some(row_height)) = (carets.primary(), reveal) {
         let place = output
             .galley
-            .pos_from_ccursor(CCursor::new(fold.map_or(primary.head, |projection| {
+            .pos_from_cursor(CCursor::new(fold.map_or(primary.head, |projection| {
                 projection.to_display(primary.head)
             })))
             .translate(output.galley_pos.to_vec2());
@@ -2026,7 +2016,7 @@ fn widget_selection(ctx: &Context, id: egui::Id) -> Option<std::ops::Range<usize
     let range = crate::text_edit::TextEditState::load(ctx, id)?
         .cursor
         .char_range()?;
-    let [start, end] = range.sorted();
+    let [start, end] = range.sorted_cursors();
     Some(start.index..end.index)
 }
 
@@ -2215,11 +2205,11 @@ fn file_tab(
     open.context_menu(|ui| {
         if ui.button(t!("editor.tab.close")).clicked() {
             action = Some(TabClick::Close);
-            ui.close_menu();
+            ui.close();
         }
         if ui.button(t!("editor.tab.close_all")).clicked() {
             action = Some(TabClick::CloseAll);
-            ui.close_menu();
+            ui.close();
         }
     });
     if dismiss.clicked() || open.middle_clicked() {
