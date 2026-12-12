@@ -131,6 +131,7 @@ impl App {
     }
 }
 
+#[derive(Clone, Copy)]
 enum TopAction {
     ToggleAgent,
     Shelves,

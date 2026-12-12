@@ -149,15 +149,15 @@ impl Tree {
         let visual = chrome::TreeStyle { atlas, depth };
         for (folder, children) in &self.folders {
             let path = prefix.join(folder);
-            let default = selection
+            let ancestor = selection
                 .current
                 .is_some_and(|active| active.starts_with(&path));
             let id = ui.make_persistent_id(("folder", &path));
             let mut expanded = ui
                 .ctx()
                 .data(|data| data.get_temp::<bool>(id))
-                .unwrap_or(default);
-            if selection.reveal && default && !expanded {
+                .unwrap_or(ancestor);
+            if selection.reveal && ancestor {
                 expanded = true;
                 ui.data_mut(|data| data.insert_temp(id, true));
             }

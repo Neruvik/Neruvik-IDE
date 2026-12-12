@@ -1235,8 +1235,7 @@ fn branch_row(
                             .color(pal().ink),
                     )
                     .truncate(),
-                )
-                .on_hover_text(branch);
+                );
             });
         });
     });

@@ -333,7 +333,7 @@ fn toolbar_button(ui: &mut Ui, label: &str, enabled: bool) -> egui::Response {
 pub(super) fn reveal_button(ui: &mut Ui, enabled: bool) -> egui::Response {
     let response = toolbar_button(ui, &t!("sidebar.project.reveal"), enabled);
     let center = response.rect.center();
-    let stroke = Stroke::new(1.4, if enabled { pal().ink } else { pal().muted });
+    let stroke = Stroke::new(1.4_f32, if enabled { pal().ink } else { pal().muted });
     ui.painter().circle_stroke(center, 5.5, stroke);
     for axis in [egui::Vec2::X, egui::Vec2::Y] {
         for direction in [axis, -axis] {
