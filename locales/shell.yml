@@ -386,3 +386,12 @@ lsp.disabled:
 lsp.phpactor_start_failed:
   en: "Phpactor could not start (%{error}). Install Phpactor and PHP CLI using the PHP setup steps in the README."
   pl: "Nie udało się uruchomić Phpactor (%{error}). Zainstaluj Phpactor i PHP CLI zgodnie z instrukcją w README."
+titlebar.run.file:
+  en: "Run file %{file}"
+  pl: "Uruchom plik %{file}"
+titlebar.run.save_first:
+  en: "Save the file before running it"
+  pl: "Zapisz plik przed uruchomieniem"
+titlebar.run.once:
+  en: "Run %{name} once"
+  pl: "Uruchom %{name} jednorazowo"

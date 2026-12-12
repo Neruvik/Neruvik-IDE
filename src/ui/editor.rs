@@ -889,6 +889,20 @@ impl App {
                             }
                         }
                     });
+                if let Some(docs) = self
+                    .completion
+                    .items
+                    .get(self.completion.index)
+                    .and_then(crate::completion::Item::documentation)
+                {
+                    ui.separator();
+                    egui::ScrollArea::vertical()
+                        .id_salt(("completion-docs", self.completion.index))
+                        .max_height(120.0)
+                        .show(ui, |ui| {
+                            ui.add(egui::Label::new(docs).wrap());
+                        });
+                }
             });
         if let Some(index) = choose {
             self.insert_completion(index);

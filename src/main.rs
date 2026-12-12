@@ -221,6 +221,12 @@ fn file_badge(path: &Path) -> (&'static str, Color32) {
 
 type Indexing = Receiver<io::Result<(Vec<PathBuf>, Tree, Option<String>)>>;
 
+#[derive(Clone, Copy)]
+enum RunTarget {
+    Configured(usize),
+    ActiveFile,
+}
+
 struct Workspace {
     project: Project,
     /// Indexed paths in path-component order, as returned by `Project::find_files`.
@@ -1067,19 +1073,38 @@ impl App {
     }
 
     fn run_task(&mut self, ctx: &Context) {
+        self.launch_config(RunTarget::Configured(self.task), ctx);
+    }
+
+    fn launch_config(&mut self, target: RunTarget, ctx: &Context) {
         if self.execution.active.is_some() {
             return;
         }
-        let variables = self.variables();
-        let Some((root, config)) = self.workspace.as_ref().and_then(|workspace| {
-            Some((
-                workspace.root().to_path_buf(),
-                workspace.runs.get(self.task)?.clone(),
-            ))
-        }) else {
+        let Some(workspace) = &self.workspace else {
             return;
         };
-        match runs::launch(&root, &config, &variables, ctx) {
+        let script;
+        let config = match target {
+            RunTarget::Configured(index) => {
+                let Some(config) = workspace.runs.get(index) else {
+                    return;
+                };
+                config
+            }
+            RunTarget::ActiveFile => {
+                let Some(config) = self
+                    .active
+                    .and_then(|i| self.tabs.get(i))
+                    .filter(|tab| !tab.dirty() && !tab.saving())
+                    .and_then(|tab| runs::script(&tab.relative))
+                else {
+                    return;
+                };
+                script = config;
+                &script
+            }
+        };
+        match runs::launch(workspace.root(), config, &self.variables(), ctx) {
             Ok(job) => {
                 self.execution.start(Stream::Output, job, &config.name);
                 self.dock = Some(Dock::Process(Stream::Output));

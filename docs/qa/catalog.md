@@ -19,7 +19,7 @@ Coverage values:
 | `editing.multi-cursor` | Alt+Shift+click, Alt+drag, Alt+J | `carets.rs`, `ui/editor.rs` | `editing/click-adds-caret`, `editing/column-selection`, `editing/select-next-occurrence` | partial |
 | `editing.folding` | Fold and unfold code | `folding.rs`, `foldview.rs`, `ui/line_rows.rs` | `editing/fold-all-keeps-text-on-save`, `editing/fold-and-unfold` | covered |
 | `editing.brackets` | Bracket matching and line wrapping | `brackets.rs`, `ui/editor.rs` | | none |
-| `editing.completion` | Completion while typing or Ctrl+Space | `language.rs`, `ui/editor.rs` | `language/complete-word` | partial |
+| `editing.completion` | Completion while typing or Ctrl+Space | `language.rs`, `ui/editor.rs` | `language/complete-word`, `language/phpdoc` | partial |
 | `editing.formatting` | Format the file | `formatting.rs` | `language/format-on-save` | covered |
 | `navigation.goto-line` | Go to a line or line:column | `editing.rs` | `navigation/goto-column-past-line-end`, `navigation/goto-line-emoji-column`, `navigation/goto-line-focus-on-first-open`, `navigation/goto-line-only` | covered |
 | `navigation.find-in-file` | Find in the current file | `ui/editor.rs`, `main.rs` (`find_next`) | `navigation/find-enter-keeps-going`, `navigation/find-in-file`, `navigation/find-next-wraps` | covered |
@@ -37,7 +37,7 @@ Coverage values:
 | `files.drop` | Drop files on the window | `drop.rs` | `files/drop-opens-tab` | partial |
 | `project.open` | Open a project or a single file, welcome screen | `workspace.rs`, `welcome.rs`, `single.rs` | | none |
 | `project.preferences` | Theme, font size, indentation, minimap, language and shortcuts | `preferences.rs`, `theme.rs`, `i18n.rs` | `editing/indent-follows-preference`, `navigation/shortcut-reference` | partial |
-| `run.tasks` | Run configurations, environments, Make | `runs.rs`, `execution.rs`, `make.rs` | `run/run-configuration` | partial |
+| `run.tasks` | Run configurations, environments, Make | `runs.rs`, `execution.rs`, `make.rs` | `run/run-configuration`, `run/picker-targets` | partial |
 | `run.terminal` | Terminal and command mode | `pty.rs`, `ui/dock.rs` | | none (live only) |
 | `run.tests` | Test explorer | `testing.rs`, `ui/tests_panel.rs` | | none |
 | `run.debugger` | Breakpoints and debugging | `debugger.rs`, `ui/debug_panel.rs` | | manual (debugger) |
