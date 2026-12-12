@@ -152,6 +152,33 @@ http.error.no_result:
 http.error.file:
   en: "Request file: %{error}"
   pl: "Plik żądań: %{error}"
+http.error.env:
+  en: "The environment variable %{name} is not set"
+  pl: "Zmienna środowiskowa %{name} nie jest ustawiona"
+http.error.random_range:
+  en: "Random range (%{range}) must be two whole numbers, from < to"
+  pl: "Zakres losowania (%{range}) to dwie liczby całkowite, od < do"
+http.error.scripts:
+  en: "Scripts (< {% … %} and > {% … %}) are not supported yet"
+  pl: "Skrypty (< {% … %} i > {% … %}) nie są jeszcze obsługiwane"
+http.error.body_file:
+  en: "Body file %{path}: %{error}"
+  pl: "Plik treści %{path}: %{error}"
+http.error.save:
+  en: "Saving the response to %{path}: %{error}"
+  pl: "Zapis odpowiedzi do %{path}: %{error}"
+http.saved_response:
+  en: "Response saved to %{path}"
+  pl: "Odpowiedź zapisana w %{path}"
+http.history.saved:
+  en: "History: %{path}"
+  pl: "Historia: %{path}"
+http.history.failed:
+  en: "History was not saved: %{error}"
+  pl: "Nie zapisano historii: %{error}"
+http.run.tooltip:
+  en: "Send this request"
+  pl: "Wyślij to żądanie"
 http.sending:
   en: "Sending…"
   pl: "Wysyłanie…"

@@ -10,6 +10,36 @@ use std::ops::Range;
 pub(super) enum Item {
     Syntax(Syntax),
     Server(Value),
+    Local(Local),
+}
+
+/// A suggestion that a built-in feature computed from the text, such as the methods and
+/// headers of a `.http` file.
+#[derive(Debug)]
+pub(crate) struct Local {
+    pub label: String,
+    pub detail: String,
+    /// The LSP completion kind that picks the icon.
+    pub kind: u64,
+    /// The characters of the text, counted from its start, that `insert` replaces.
+    pub replace: Range<usize>,
+    pub insert: String,
+}
+
+/// Lists the suggestions at a document's caret.
+pub(crate) type Provider = fn(&crate::App, &Document) -> Vec<Local>;
+
+/// Everything that suggests from the text without a language server; a feature adds
+/// its provider here.
+const PROVIDERS: &[Provider] = &[crate::http::completions];
+
+/// The suggestions of every provider at the caret.
+pub(super) fn local_items(app: &crate::App, tab: &Document) -> Vec<Item> {
+    PROVIDERS
+        .iter()
+        .flat_map(|provider| provider(app, tab))
+        .map(Item::Local)
+        .collect()
 }
 
 impl Item {
@@ -24,6 +54,7 @@ impl Item {
                     Some(declaration.kind),
                 )
             }
+            Self::Local(local) => (&local.label, &local.detail, Some(local.kind)),
             Self::Server(item) => {
                 let label = item["label"].as_str().unwrap_or_default();
                 let detail = item["detail"]
@@ -41,6 +72,13 @@ impl Item {
             Self::Syntax(syntax) => syntax.apply(tab),
             Self::Server(item) => {
                 let cursor = apply_server(tab, item);
+                cursor..cursor
+            }
+            Self::Local(local) => {
+                let start = byte_at(&tab.text, local.replace.start);
+                let end = byte_at(&tab.text, local.replace.end);
+                tab.text.replace_range(start..end, &local.insert);
+                let cursor = local.replace.start + local.insert.chars().count();
                 cursor..cursor
             }
         }
