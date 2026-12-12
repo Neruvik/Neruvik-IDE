@@ -161,17 +161,8 @@ pub fn snapshot(root: &Path) -> Result<String, String> {
         command.env("GIT_INDEX_FILE", &index).args(args);
         run(command, &[])
     };
-    // Excluding `.neruvik` here keeps git from hashing its files into the object store.
-    // `git()` turns pathspec magic off, which the exclude needs.
-    with_index(&[
-        "--no-literal-pathspecs",
-        "add",
-        "-A",
-        "--",
-        ".",
-        ":(exclude).neruvik",
-    ])?;
-    // The real index may already track `.neruvik`, so drop it from the temporary one too.
+    // The real index may already track `.neruvik`, so drop it from the temporary one before
+    // adding, which would otherwise hash the tracked files' new contents.
     with_index(&[
         "rm",
         "-r",
@@ -182,6 +173,22 @@ pub fn snapshot(root: &Path) -> Result<String, String> {
         "--",
         ".neruvik",
     ])?;
+    let mut ignored = git(root);
+    // `git()` turns pathspec magic off, which `check-ignore` refuses and the exclude needs.
+    ignored.args([
+        "--no-literal-pathspecs",
+        "check-ignore",
+        "--quiet",
+        "--no-index",
+        ".neruvik",
+    ]);
+    let mut add = vec!["--no-literal-pathspecs", "add", "-A", "--", "."];
+    // Excluding `.neruvik` keeps git from hashing its files into the object store. When it
+    // is ignored, git skips it anyway and fails on a pathspec that names it.
+    if run(ignored, &[]).is_err() {
+        add.push(":(exclude).neruvik");
+    }
+    with_index(&add)?;
     let tree = with_index(&["write-tree"])?;
     Ok(String::from_utf8_lossy(&tree).trim().to_owned())
 }
@@ -1605,6 +1612,34 @@ mod tests {
         assert!(
             run(probe, &[]).is_err(),
             "`.neruvik` content was hashed into the object store"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn snapshot_works_when_neruvik_is_ignored_and_keeps_its_contents_out() -> io::Result<()> {
+        let temp = tempfile::tempdir()?;
+        let root = temp.path();
+        init_repo(root, &[]);
+        fs::write(root.join("a.rs"), "one\n")?;
+        fs::create_dir_all(root.join(".neruvik"))?;
+        fs::write(root.join(".neruvik/config.json"), "{}\n")?;
+        // Tracked first and ignored later: git still updates such a file on `add`.
+        git_in(root, &["add", "."]);
+        git_in(root, &["commit", "-q", "-m", "init"]);
+        fs::write(root.join(".gitignore"), ".neruvik/\n")?;
+        fs::write(root.join(".neruvik/config.json"), "TOKEN=hunter2-ignored\n")?;
+        let hashed = git_output(root, &["hash-object", "--", ".neruvik/config.json"]);
+
+        let tree = snapshot(root).unwrap();
+
+        let listing = git_output(root, &["ls-tree", "-r", "--name-only", &tree]);
+        assert_eq!(listing.trim(), ".gitignore\na.rs");
+        let mut probe = git(root);
+        probe.args(["cat-file", "-e", hashed.trim()]);
+        assert!(
+            !probe.output()?.status.success(),
+            "the contents were stored"
         );
         Ok(())
     }
