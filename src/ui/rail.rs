@@ -109,6 +109,10 @@ impl App {
                     });
                 });
             });
+        self.apply_rail_action(clicked, ctx);
+    }
+
+    fn apply_rail_action(&mut self, clicked: Option<RailAction>, ctx: &Context) {
         match clicked {
             Some(RailAction::Side(page)) => {
                 self.sidebar_open = !self.sidebar_open || self.sidebar != page;
