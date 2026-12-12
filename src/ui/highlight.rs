@@ -241,7 +241,7 @@ fn color_line(
         Ok(ops) => {
             inert = inert_ranges(text.len(), &ops, &mut state.scopes);
             RangedHighlightIterator::new(&mut state.color, &ops, text, highlighter)
-                .map(|(style, _, range)| (range, syntax_color(style.foreground)))
+                .map(|(style, _, range)| (range, syntax_color(style.foreground, pal())))
                 .collect::<Vec<_>>()
         }
         Err(_) => vec![(0..text.len(), pal().muted)],
@@ -312,18 +312,24 @@ fn inert_ranges(
     ranges
 }
 
-fn syntax_color(color: syntect::highlighting::Color) -> Color32 {
+fn syntax_color(color: syntect::highlighting::Color, palette: &crate::theme::Palette) -> Color32 {
+    // Adjust only editor tokens, keeping the shared UI accents unchanged.
+    let readable = |token: Color32| match palette.id {
+        "darcula" => token.lerp_to_gamma(palette.ink, 0.45),
+        "light" => token.lerp_to_gamma(palette.ink, 0.35),
+        _ => token,
+    };
     match (color.r, color.g, color.b) {
-        (180, 142, 173) | (208, 135, 112) => pal().amber,
-        (191, 97, 106) => pal().purple,
-        (163, 190, 140) => pal().green,
-        (143, 161, 179) | (235, 203, 139) => pal().blue,
-        (101, 115, 126) => pal().comment,
-        (192, 197, 206) if pal().is_light() => pal().ink.lerp_to_gamma(pal().muted, 0.4),
+        (180, 142, 173) | (208, 135, 112) => readable(palette.amber),
+        (191, 97, 106) => readable(palette.purple),
+        (163, 190, 140) => readable(palette.green),
+        (143, 161, 179) | (235, 203, 139) => palette.blue,
+        (101, 115, 126) => readable(palette.comment),
+        (192, 197, 206) if palette.is_light() => palette.ink.lerp_to_gamma(palette.muted, 0.4),
         _ => legible(
             Color32::from_rgb(color.r, color.g, color.b),
-            pal().is_light(),
-            pal().muted,
+            palette.is_light(),
+            palette.muted,
         ),
     }
 }
@@ -359,6 +365,50 @@ mod tests {
         assert_eq!(legible(dark, true, soft), dark);
     }
     use syntect::highlighting::ThemeSet;
+
+    #[test]
+    fn syntax_tokens_stay_readable_on_editor_backgrounds() {
+        let syntaxes = SyntaxSet::load_defaults_newlines();
+        let themes = ThemeSet::load_defaults();
+        let theme = &themes.themes["base16-ocean.dark"];
+        for (extension, keyword, line) in [
+            ("rs", "fn", r#"fn greet() { "hello" } // note"#),
+            ("py", "def", r#"def greet(): return "hello" # note"#),
+            (
+                "js",
+                "function",
+                r#"function greet() { return "hello" } // note"#,
+            ),
+        ] {
+            let syntax = syntaxes
+                .find_syntax_by_extension(extension)
+                .expect("syntax");
+            let mut highlighter = syntect::easy::HighlightLines::new(syntax, theme);
+            let tokens = highlighter.highlight_line(line, &syntaxes).expect("tokens");
+            for word in [keyword, "greet", "hello", "note"] {
+                let (style, _) = tokens
+                    .iter()
+                    .find(|(_, part)| part.contains(word))
+                    .expect("token");
+                for palette in &crate::theme::PALETTES {
+                    let color = syntax_color(style.foreground, palette);
+                    for background in [palette.base, palette.current_line] {
+                        let ratio = contrast(color, background);
+                        assert!(ratio >= 4.5, "{} {extension} {word}: {ratio}", palette.id);
+                    }
+                }
+            }
+        }
+    }
+
+    fn contrast(a: Color32, b: Color32) -> f32 {
+        let luminance = |color| {
+            let rgb = egui::Rgba::from(color);
+            0.2126 * rgb.r() + 0.7152 * rgb.g() + 0.0722 * rgb.b()
+        };
+        let (a, b) = (luminance(a), luminance(b));
+        (a.max(b) + 0.05) / (a.min(b) + 0.05)
+    }
 
     fn sample() -> String {
         let mut text = String::from("use std::fmt;\n/* header */\n");
