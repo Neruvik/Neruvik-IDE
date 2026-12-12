@@ -15,8 +15,8 @@ testing.summary:
   en: "Tests: %{passed} passed, %{failed} failed"
   pl: "Testy: %{passed} przeszło, %{failed} nie przeszło"
 testing.unknown_test:
-  en: "Neruvik does not know the test %{name} yet: loading the test list."
-  pl: "Neruvik nie zna jeszcze testu %{name}: wczytuje listę testów."
+  en: "The test %{name} was not found in the test list."
+  pl: "Nie znaleziono testu %{name} na liście testów."
 testing.function_not_found:
   en: "Test function %{name} not found."
   pl: "Nie znaleziono funkcji testu %{name}."
