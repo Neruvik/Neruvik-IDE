@@ -478,7 +478,9 @@ impl App {
         if self.active.is_none() || self.tool.is_some() {
             return;
         }
+        self.focus_editor = false;
         self.goto.open = true;
+        self.goto.focus = true;
         self.goto.text.clear();
         ctx.memory_mut(|memory| memory.request_focus(egui::Id::new("neruvik-goto")));
     }
@@ -518,6 +520,13 @@ impl App {
                 .resizable(false)
                 .show(ctx, |ui| {
                     ui.label(t!("editing.goto.prompt", lines = lines));
+                    // A new window's invisible sizing pass may drop keyboard focus.
+                    if self.goto.focus && !ui.is_sizing_pass() {
+                        self.goto.focus = false;
+                        ctx.memory_mut(|memory| {
+                            memory.request_focus(egui::Id::new("neruvik-goto"));
+                        });
+                    }
                     let input = ui.add(
                         crate::theme::input(&mut self.goto.text)
                             .id(egui::Id::new("neruvik-goto"))
