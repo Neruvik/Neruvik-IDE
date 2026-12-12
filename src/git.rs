@@ -1129,6 +1129,7 @@ fn change_row(
     atlas: Option<&egui::TextureHandle>,
     change: &Change,
     place: Place,
+    busy: bool,
 ) -> (egui::Response, egui::Response) {
     let style = chrome::TreeStyle { atlas, depth: 0 };
     let row = style.file(ui, &change.path, &name(&change.path), false, None);
@@ -1159,8 +1160,8 @@ fn change_row(
             .with(("git-toggle", &change.path, place == Place::Work)),
         egui::Sense::click(),
     );
-    toggle.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &label));
-    let ink = if toggle.hovered() {
+    toggle.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, !busy, &label));
+    let ink = if toggle.hovered() && !busy {
         ui.painter().rect_filled(button, 5.0, pal().active);
         pal().accent
     } else {
@@ -1305,7 +1306,7 @@ fn change_lists(
             ui.label(RichText::new(empty).color(pal().muted).size(12.0));
         }
         for change in changes {
-            let (row, toggle) = change_row(ui, atlas, change, place);
+            let (row, toggle) = change_row(ui, atlas, change, place, busy);
             if row.clicked() {
                 click = Some(ChangeClick::Open(change.clone(), place));
             }
