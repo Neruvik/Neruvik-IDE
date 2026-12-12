@@ -1,0 +1,54 @@
+{
+  "name": "Cut text and paste it elsewhere",
+  "feature": "editing.clipboard",
+  "fixture": "rust-basic",
+  "modes": [
+    "headless"
+  ],
+  "steps": [
+    {
+      "open": "src/lib.rs"
+    },
+    {
+      "caret": [
+        2,
+        5
+      ]
+    },
+    {
+      "keys": "Shift+End"
+    },
+    {
+      "keys": "Mod+X"
+    },
+    {
+      "expect": {
+        "line": [
+          2,
+          "    "
+        ],
+        "clipboard": "format!(\"Hello, {name}!\")"
+      }
+    },
+    {
+      "caret": [
+        3,
+        2
+      ]
+    },
+    {
+      "keys": "Enter"
+    },
+    {
+      "keys": "Mod+V"
+    },
+    {
+      "expect": {
+        "line": [
+          4,
+          "format!(\"Hello, {name}!\")"
+        ]
+      }
+    }
+  ]
+}

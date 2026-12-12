@@ -1,0 +1,51 @@
+{
+  "name": "Ask the agent twice in one conversation",
+  "feature": "agent.panel",
+  "fixture": "rust-basic",
+  "agent": [
+    {
+      "prompt_contains": "What does greet do?",
+      "answer": "It returns a greeting."
+    },
+    {
+      "prompt_contains": "And add?",
+      "answer": "It adds two numbers."
+    }
+  ],
+  "modes": [
+    "headless"
+  ],
+  "steps": [
+    {
+      "open": "src/lib.rs"
+    },
+    {
+      "click": "Ask about the code…"
+    },
+    {
+      "type": "What does greet do?"
+    },
+    {
+      "keys": "Enter"
+    },
+    {
+      "expect": {
+        "answer_contains": "It returns a greeting."
+      }
+    },
+    {
+      "click": "Ask about the code…"
+    },
+    {
+      "type": "And add?"
+    },
+    {
+      "keys": "Enter"
+    },
+    {
+      "expect": {
+        "answer_contains": "It adds two numbers."
+      }
+    }
+  ]
+}

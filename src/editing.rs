@@ -502,7 +502,9 @@ impl App {
             self.status = t!("editing.status.rename_needs_cursor").into_owned();
             return;
         }
+        self.focus_editor = false;
         self.rename.open = true;
+        self.rename.focus = true;
         ctx.memory_mut(|memory| memory.request_focus(egui::Id::unique("neruvik-rename")));
     }
 
@@ -573,6 +575,13 @@ impl App {
                 .resizable(false)
                 .show(ctx, |ui| {
                     ui.label(t!("editing.rename.prompt"));
+                    // A new window's invisible sizing pass may drop keyboard focus.
+                    if self.rename.focus && !ui.is_sizing_pass() {
+                        self.rename.focus = false;
+                        ctx.memory_mut(|memory| {
+                            memory.request_focus(egui::Id::unique("neruvik-rename"));
+                        });
+                    }
                     let input = ui.add(
                         crate::theme::input(&mut self.rename.text)
                             .id(egui::Id::unique("neruvik-rename"))

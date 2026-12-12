@@ -1,0 +1,62 @@
+{
+  "name": "Next in Find moves through the matches and starts over",
+  "feature": "navigation.find-in-file",
+  "fixture": "rust-basic",
+  "modes": [
+    "headless"
+  ],
+  "steps": [
+    {
+      "open": "src/main.rs"
+    },
+    {
+      "caret": [
+        1,
+        1
+      ]
+    },
+    {
+      "keys": "Mod+F"
+    },
+    {
+      "frames": 3
+    },
+    {
+      "type": "total"
+    },
+    {
+      "click": "Next"
+    },
+    {
+      "expect": {
+        "cursor": [
+          2,
+          9
+        ]
+      }
+    },
+    {
+      "click": "Next"
+    },
+    {
+      "expect": {
+        "cursor": [
+          3,
+          16
+        ]
+      }
+    },
+    {
+      "click": "Next"
+    },
+    {
+      "expect": {
+        "cursor": [
+          2,
+          9
+        ],
+        "dirty": false
+      }
+    }
+  ]
+}

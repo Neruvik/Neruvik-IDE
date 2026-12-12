@@ -1,6 +1,7 @@
 use neruvik::Project;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::Value;
+use std::cell::RefCell;
 use std::{
     collections::{BTreeMap, HashMap},
     ffi::OsString,
@@ -207,9 +208,30 @@ fn cached_dirs() -> &'static [PathBuf] {
     DIRS.get_or_init(search_dirs)
 }
 
+thread_local! {
+    /// Where QA runs keep their stand-ins for programs. Only for the thread that draws the
+    /// app, so other tests in the same process still find the real ones.
+    static TOOLS_DIR: RefCell<Option<PathBuf>> = const { RefCell::new(None) };
+}
+
+/// Take programs started from this thread from `dir` first. While it is set, an agent's CLI
+/// that is not in it counts as not installed, so a QA run never spends anyone's tokens.
+pub fn set_tools_dir(dir: Option<PathBuf>) {
+    TOOLS_DIR.set(dir);
+}
+
 /// Resolve a program through the cached directories; only hits are remembered.
 fn resolve(name: &str) -> Option<PathBuf> {
     static FOUND: OnceLock<Mutex<HashMap<String, PathBuf>>> = OnceLock::new();
+    if let Some(dir) = TOOLS_DIR.with_borrow(Clone::clone) {
+        let agent = crate::agent::ENGINES
+            .iter()
+            .any(|engine| engine.program() == name);
+        let found = find_in(std::slice::from_ref(&dir), name);
+        if found.is_some() || agent {
+            return found;
+        }
+    }
     let found = FOUND.get_or_init(Mutex::default);
     if let Some(path) = found.lock().ok()?.get(name) {
         return Some(path.clone());

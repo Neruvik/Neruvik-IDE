@@ -1,0 +1,27 @@
+{
+  "name": "Run a configuration and read its output",
+  "feature": "run.tasks",
+  "fixture": "rust-basic",
+  "files": {
+    ".neruvik/config.json": "{\n  \"run_configurations\": [\n    {\n      \"name\": \"Version\",\n      \"program\": \"git\",\n      \"args\": \"config --file qa.ini qa.name\"\n    }\n  ]\n}\n",
+    "qa.ini": "[qa]\n\tname = configured\n"
+  },
+  "modes": [
+    "headless"
+  ],
+  "steps": [
+    {
+      "keys": "Shift+F10"
+    },
+    {
+      "expect": {
+        "visible": "› git config --file qa.ini qa.name"
+      }
+    },
+    {
+      "expect": {
+        "visible": "configured"
+      }
+    }
+  ]
+}

@@ -1,0 +1,31 @@
+{
+  "name": "Find a file by name in the palette",
+  "feature": "navigation.palette",
+  "fixture": "rust-basic",
+  "steps": [
+    {
+      "open": "src/main.rs"
+    },
+    {
+      "keys": "Mod+P"
+    },
+    {
+      "frames": 3
+    },
+    {
+      "type": "lib"
+    },
+    {
+      "frames": 5
+    },
+    {
+      "keys": "Enter"
+    },
+    {
+      "expect": {
+        "active": "src/lib.rs",
+        "text": "pub fn greet(name: &str) -> String {\n    format!(\"Hello, {name}!\")\n}\n"
+      }
+    }
+  ]
+}

@@ -1,0 +1,84 @@
+{
+  "name": "Rename a symbol in two files",
+  "feature": "navigation.definition",
+  "fixture": "rust-basic",
+  "language_servers": {
+    "rust-analyzer": {
+      "initialize": {
+        "capabilities": {
+          "positionEncoding": "utf-16",
+          "textDocumentSync": 1,
+          "renameProvider": true
+        }
+      },
+      "textDocument/rename": {
+        "changes": {
+          "${ROOT}/src/main.rs": [
+            {
+              "range": {
+                "start": {
+                  "line": 1,
+                  "character": 16
+                },
+                "end": {
+                  "line": 1,
+                  "character": 19
+                }
+              },
+              "newText": "sum"
+            },
+            {
+              "range": {
+                "start": {
+                  "line": 5,
+                  "character": 3
+                },
+                "end": {
+                  "line": 5,
+                  "character": 6
+                }
+              },
+              "newText": "sum"
+            }
+          ]
+        }
+      }
+    }
+  },
+  "steps": [
+    {
+      "open": "src/main.rs"
+    },
+    {
+      "caret": [
+        6,
+        4
+      ]
+    },
+    {
+      "keys": "F2"
+    },
+    {
+      "frames": 5
+    },
+    {
+      "keys": "Mod+A"
+    },
+    {
+      "type": "sum"
+    },
+    {
+      "keys": "Enter"
+    },
+    {
+      "expect": {
+        "text_contains": "fn sum(left"
+      }
+    },
+    {
+      "expect": {
+        "text_lacks": "add("
+      }
+    }
+  ]
+}

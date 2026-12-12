@@ -1,0 +1,33 @@
+{
+  "name": "Toggling a comment twice restores the line",
+  "feature": "editing.comments",
+  "fixture": "rust-basic",
+  "steps": [
+    {
+      "open": "src/lib.rs"
+    },
+    {
+      "caret": [
+        2,
+        5
+      ]
+    },
+    {
+      "keys": "Mod+Slash"
+    },
+    {
+      "expect": {
+        "text_contains": "// format!"
+      }
+    },
+    {
+      "keys": "Mod+Slash"
+    },
+    {
+      "expect": {
+        "text": "pub fn greet(name: &str) -> String {\n    format!(\"Hello, {name}!\")\n}\n",
+        "dirty": false
+      }
+    }
+  ]
+}

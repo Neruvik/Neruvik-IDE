@@ -1,0 +1,46 @@
+{
+  "name": "Saving with every block folded keeps the hidden lines",
+  "feature": "editing.folding",
+  "fixture": "rust-basic",
+  "steps": [
+    {
+      "open": "src/main.rs"
+    },
+    {
+      "caret": [
+        1,
+        1
+      ]
+    },
+    {
+      "type": "// top\n"
+    },
+    {
+      "keys": "Mod+Shift+Minus"
+    },
+    {
+      "expect": {
+        "shown_lacks": "left + right"
+      }
+    },
+    {
+      "keys": "Mod+S"
+    },
+    {
+      "expect": {
+        "dirty": false,
+        "files": {
+          "src/main.rs": "// top\nfn main() {\n    let total = add(2, 3);\n    println!(\"{total}\");\n}\n\nfn add(left: i32, right: i32) -> i32 {\n    left + right\n}\n"
+        }
+      }
+    },
+    {
+      "keys": "Mod+Shift+Equals"
+    },
+    {
+      "expect": {
+        "shown_contains": "left + right"
+      }
+    }
+  ]
+}

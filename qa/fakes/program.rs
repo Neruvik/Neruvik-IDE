@@ -1,0 +1,148 @@
+//! Stands in for a program the editor starts, such as a language server or Claude Code, in
+//! QA scenarios. `src/qa/fakes.rs` compiles it with plain `rustc`, so it uses only the
+//! standard library, and writes what it should answer into `<program>.d` beside it.
+//!
+//! It reads the few JSON fields it needs by searching the text: the editor writes them.
+use std::fs;
+use std::io::{self, BufRead, Read, Write};
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
+
+fn main() -> ExitCode {
+    let result = script_dir().and_then(|dir| {
+        if dir.join("agent").is_file() {
+            agent(&dir)
+        } else {
+            language_server(&dir)
+        }
+    });
+    match result {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            eprintln!("qa fake: {error}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn script_dir() -> io::Result<PathBuf> {
+    Ok(std::env::current_exe()?.with_extension("d"))
+}
+
+/// Answer each request with the file named after its method, or with `null`.
+fn language_server(dir: &Path) -> io::Result<()> {
+    let mut input = io::stdin().lock();
+    while let Some(message) = read_message(&mut input)? {
+        let method = field(&message, "\"method\":\"", '"').unwrap_or_default();
+        if method == "exit" {
+            break;
+        }
+        let script = |name: &str| fs::read_to_string(dir.join(name.replace('/', ".") + ".json"));
+        // The editor numbers its requests; a message without an id wants no answer.
+        let id = field(&message, "\"id\":", ',').filter(|_| !method.is_empty());
+        if let Some(id) = id {
+            let result = script(method).unwrap_or_else(|_| "null".into());
+            send(&format!(
+                "{{\"jsonrpc\":\"2.0\",\"id\":{id},\"result\":{result}}}"
+            ))?;
+        }
+        if method == "textDocument/didOpen"
+            && let Ok(params) = script("textDocument/publishDiagnostics")
+        {
+            send(&format!(
+                "{{\"jsonrpc\":\"2.0\",\"method\":\"textDocument/publishDiagnostics\",\"params\":{params}}}"
+            ))?;
+        }
+    }
+    Ok(())
+}
+
+fn read_message(input: &mut impl BufRead) -> io::Result<Option<String>> {
+    let mut length = 0;
+    loop {
+        let mut line = String::new();
+        if input.read_line(&mut line)? == 0 {
+            return Ok(None);
+        }
+        let line = line.trim_end();
+        if line.is_empty() {
+            break;
+        }
+        if let Some(value) = line.strip_prefix("Content-Length: ") {
+            length = value.parse().map_err(io::Error::other)?;
+        }
+    }
+    let mut body = vec![0; length];
+    input.read_exact(&mut body)?;
+    String::from_utf8(body).map(Some).map_err(io::Error::other)
+}
+
+fn send(body: &str) -> io::Result<()> {
+    let mut output = io::stdout().lock();
+    write!(output, "Content-Length: {}\r\n\r\n{body}", body.len())?;
+    output.flush()
+}
+
+fn field<'t>(text: &'t str, start: &str, end: char) -> Option<&'t str> {
+    let rest = &text[text.find(start)? + start.len()..];
+    Some(&rest[..rest.find([end, '}'])?])
+}
+
+/// Play the next turn of the script the way `claude -p` does with stream-json: read the
+/// prompt, ask for permission if the script says so, change files, answer, and wait for the
+/// editor to close the input.
+fn agent(dir: &Path) -> io::Result<()> {
+    let mut input = io::stdin().lock();
+    let mut prompt = String::new();
+    input.read_line(&mut prompt)?;
+
+    let turn = (0..)
+        .find(|turn| !dir.join(format!("{turn}.done")).exists())
+        .unwrap_or_default();
+    fs::write(dir.join(format!("{turn}.done")), &prompt)?;
+    let part = |name: &str| dir.join(format!("{turn}.{name}"));
+    let answer = fs::read_to_string(part("answer"))
+        .map_err(|_| io::Error::other(format!("the scenario has no answer number {}", turn + 1)))?;
+    if let Ok(expected) = fs::read_to_string(part("prompt"))
+        && !prompt.contains(&expected)
+    {
+        return Err(io::Error::other(format!("the prompt lacks {expected:?}")));
+    }
+
+    let mut allowed = true;
+    if let Ok(question) = fs::read_to_string(part("ask")) {
+        say(&question)?;
+        let mut reply = String::new();
+        input.read_line(&mut reply)?;
+        allowed = reply.contains("\"behavior\":\"allow\"");
+    }
+    if allowed {
+        copy(&part("files"), Path::new("."))?;
+    }
+    say(&answer)?;
+    io::copy(&mut input, &mut io::sink())?;
+    Ok(())
+}
+
+fn say(line: &str) -> io::Result<()> {
+    let mut output = io::stdout().lock();
+    writeln!(output, "{line}")?;
+    output.flush()
+}
+
+fn copy(from: &Path, to: &Path) -> io::Result<()> {
+    if !from.is_dir() {
+        return Ok(());
+    }
+    fs::create_dir_all(to)?;
+    for entry in fs::read_dir(from)? {
+        let path = entry?.path();
+        let target = to.join(path.file_name().unwrap_or_default());
+        if path.is_dir() {
+            copy(&path, &target)?;
+        } else {
+            fs::copy(&path, target)?;
+        }
+    }
+    Ok(())
+}

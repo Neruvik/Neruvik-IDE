@@ -1,0 +1,58 @@
+{
+  "name": "A denied command does not run",
+  "feature": "agent.permission",
+  "fixture": "rust-basic",
+  "agent": [
+    {
+      "asks": {
+        "tool": "Bash",
+        "input": {
+          "command": "make notes"
+        }
+      },
+      "writes": {
+        "notes.txt": "made\n"
+      },
+      "answer": "Finished."
+    }
+  ],
+  "git": true,
+  "files": {
+    ".gitignore": ".neruvik/\n"
+  },
+  "modes": [
+    "headless"
+  ],
+  "steps": [
+    {
+      "click": "Ask about the code…"
+    },
+    {
+      "type": "Make notes"
+    },
+    {
+      "keys": "Enter"
+    },
+    {
+      "expect": {
+        "visible": "make notes"
+      }
+    },
+    {
+      "click": "Deny"
+    },
+    {
+      "expect": {
+        "answer_contains": "Finished.",
+        "hidden": "make notes"
+      }
+    },
+    {
+      "expect": {
+        "git": {
+          "untracked": []
+        }
+      }
+    }
+  ]
+}

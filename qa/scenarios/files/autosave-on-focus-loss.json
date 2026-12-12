@@ -1,0 +1,47 @@
+{
+  "name": "Autosave writes the file when the window loses focus",
+  "feature": "files.save",
+  "fixture": "rust-basic",
+  "preferences": {
+    "auto_save": "on_focus_loss"
+  },
+  "steps": [
+    {
+      "open": "src/lib.rs"
+    },
+    {
+      "caret": [
+        1,
+        1
+      ]
+    },
+    {
+      "type": "// a\n"
+    },
+    {
+      "frames": 10
+    },
+    {
+      "expect": {
+        "dirty": true,
+        "files": {
+          "src/lib.rs": "pub fn greet(name: &str) -> String {\n    format!(\"Hello, {name}!\")\n}\n"
+        }
+      }
+    },
+    {
+      "window_focus": false
+    },
+    {
+      "expect": {
+        "dirty": false,
+        "files": {
+          "src/lib.rs": "// a\npub fn greet(name: &str) -> String {\n    format!(\"Hello, {name}!\")\n}\n"
+        }
+      }
+    },
+    {
+      "window_focus": true
+    }
+  ]
+}

@@ -1,0 +1,76 @@
+{
+  "name": "Enter in Find goes from match to match and Escape returns to the editor",
+  "feature": "navigation.find-in-file",
+  "fixture": "rust-basic",
+  "steps": [
+    {
+      "open": "src/main.rs"
+    },
+    {
+      "caret": [
+        1,
+        1
+      ]
+    },
+    {
+      "keys": "Mod+F"
+    },
+    {
+      "frames": 3
+    },
+    {
+      "type": "total"
+    },
+    {
+      "keys": "Enter"
+    },
+    {
+      "expect": {
+        "cursor": [
+          2,
+          9
+        ]
+      }
+    },
+    {
+      "keys": "Enter"
+    },
+    {
+      "expect": {
+        "cursor": [
+          3,
+          16
+        ]
+      }
+    },
+    {
+      "keys": "Enter"
+    },
+    {
+      "expect": {
+        "cursor": [
+          2,
+          9
+        ],
+        "dirty": false
+      }
+    },
+    {
+      "keys": "Escape"
+    },
+    {
+      "frames": 3
+    },
+    {
+      "type": "sub"
+    },
+    {
+      "expect": {
+        "line": [
+          2,
+          "    let subtotal = add(2, 3);"
+        ]
+      }
+    }
+  ]
+}

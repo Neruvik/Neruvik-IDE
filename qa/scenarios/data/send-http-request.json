@@ -1,0 +1,50 @@
+{
+  "name": "Send a request from an .http file and read the response",
+  "feature": "data.http",
+  "fixture": "rust-basic",
+  "files": {
+    "api.http": "### Users\nGET ${HTTP}/users\n"
+  },
+  "http": {
+    "GET /users": {
+      "body": [
+        {
+          "name": "Ada"
+        }
+      ]
+    }
+  },
+  "modes": [
+    "headless"
+  ],
+  "steps": [
+    {
+      "open": "api.http"
+    },
+    {
+      "frames": 5
+    },
+    {
+      "caret": [
+        2,
+        1
+      ]
+    },
+    {
+      "frames": 5
+    },
+    {
+      "keys": "Mod+Enter"
+    },
+    {
+      "expect": {
+        "visible": "content-type: application/json"
+      }
+    },
+    {
+      "expect": {
+        "visible": "    \"name\": \"Ada\""
+      }
+    }
+  ]
+}
