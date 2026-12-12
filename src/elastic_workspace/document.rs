@@ -236,7 +236,7 @@ impl App {
             gaps: &[],
             wrap: f32::INFINITY,
         };
-        let id = ui.id().with((&preview.index, &preview.id));
+        let id = ui.scope_id().with((&preview.index, &preview.id));
         ui.push_id(id, |ui| preview.show(ui, &highlighting, compact));
         let panel = &mut self.elastic_workspace;
         let call = ui

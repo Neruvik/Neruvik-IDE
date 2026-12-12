@@ -356,7 +356,7 @@ impl App {
             }
             return;
         }
-        let id = egui::Id::new("neruvik-shell");
+        let id = egui::Id::unique("neruvik-shell");
         let response = ui.interact(area, id, egui::Sense::click());
         if response.clicked() || std::mem::take(&mut self.shell.focus) {
             response.request_focus();

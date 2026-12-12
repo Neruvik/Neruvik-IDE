@@ -1441,7 +1441,7 @@ then the most important details and any pitfalls. You may look at other project 
         let mut target = None;
         let busy = self.agent_running(&Purpose::Meaning(query.clone()));
         egui::Window::new(t!("agent.meaning.window", query = query))
-            .id(egui::Id::new("meaning-search"))
+            .id(egui::Id::unique("meaning-search"))
             .open(&mut open)
             .default_size([560.0, 420.0])
             .collapsible(false)
@@ -1505,7 +1505,7 @@ then the most important details and any pitfalls. You may look at other project 
         };
         let mut open = true;
         egui::Window::new(t!("agent.explain.window"))
-            .id(egui::Id::new("explain"))
+            .id(egui::Id::unique("explain"))
             .open(&mut open)
             .default_size([480.0, 360.0])
             .collapsible(false)

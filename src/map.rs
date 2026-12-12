@@ -214,7 +214,7 @@ impl App {
         let idle = self.agent_job.is_none();
         let screen = ctx.content_rect().size();
         egui::Window::new(t!("map.title"))
-            .id(egui::Id::new("project-map"))
+            .id(egui::Id::unique("project-map"))
             .open(&mut open)
             .default_size([
                 1040.0_f32.min(screen.x - 48.0),

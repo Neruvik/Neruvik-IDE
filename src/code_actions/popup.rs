@@ -40,7 +40,7 @@ impl App {
         }
         let mut choose = None;
         egui::Window::new(t!("code_actions.title"))
-            .id(egui::Id::new("code-actions"))
+            .id(egui::Id::unique("code-actions"))
             .fixed_pos(caret + egui::vec2(0.0, 4.0))
             .constrain(true)
             .title_bar(false)

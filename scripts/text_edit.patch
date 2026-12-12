@@ -4,23 +4,23 @@ Each change is marked "// neruvik" and only calls into crate::text_edit::Extensi
 diff -ru a/src/text_edit/upstream/builder.rs b/src/text_edit/upstream/builder.rs
 --- a/src/text_edit/upstream/builder.rs
 +++ b/src/text_edit/upstream/builder.rs
-@@ -94,6 +94,7 @@
+@@ -97,6 +97,7 @@
      char_limit: usize,
      return_key: Option<KeyboardShortcut>,
      background_color: Option<Color32>,
 +    extension: Option<&'t mut dyn crate::text_edit::Extension>, // neruvik
+     classes: Classes,
  }
  
- impl WidgetWithState for TextEdit<'_> {
-@@ -153,6 +154,7 @@
+@@ -160,6 +161,7 @@
              clip_text: false,
              char_limit: usize::MAX,
              return_key: Some(KeyboardShortcut::new(Modifiers::NONE, Key::Enter)),
 +            extension: None, // neruvik
              background_color: None,
+             classes: Classes::default(),
          }
-     }
-@@ -425,6 +427,13 @@
+@@ -446,6 +448,13 @@
          self.return_key = return_key.into();
          self
      }
@@ -34,15 +34,15 @@ diff -ru a/src/text_edit/upstream/builder.rs b/src/text_edit/upstream/builder.rs
  }
  
  // ----------------------------------------------------------------------------
-@@ -477,6 +486,7 @@
+@@ -522,6 +531,7 @@
              char_limit,
              return_key,
              background_color,
 +            mut extension, // neruvik
+             mut classes,
          } = self;
  
-         let text_color = text_color
-@@ -598,6 +608,7 @@
+@@ -680,6 +690,7 @@
                          event_filter,
                          return_key,
                      },
@@ -50,7 +50,7 @@ diff -ru a/src/text_edit/upstream/builder.rs b/src/text_edit/upstream/builder.rs
                  );
  
                  if changed {
-@@ -806,13 +817,22 @@
+@@ -871,13 +882,22 @@
              }
  
              let is_being_dragged = ui.is_being_dragged(response.id);
@@ -80,7 +80,7 @@ diff -ru a/src/text_edit/upstream/builder.rs b/src/text_edit/upstream/builder.rs
  
              if did_interact || response.clicked() {
                  ui.memory_mut(|mem| mem.request_focus(response.id));
-@@ -876,6 +896,7 @@
+@@ -980,6 +1000,7 @@
  
          if ui.is_rect_visible(inner_rect) {
              let has_focus = ui.memory(|mem| mem.has_focus(id));
@@ -88,7 +88,7 @@ diff -ru a/src/text_edit/upstream/builder.rs b/src/text_edit/upstream/builder.rs
  
              if has_focus
                  && (state.cursor_purpose.is_selection() || should_paint_ime_visuals_the_legacy_way)
-@@ -884,6 +905,11 @@
+@@ -988,6 +1009,11 @@
                  // Add text selection rectangles to the galley:
                  paint_text_selection(&mut galley, ui.visuals(), &cursor_range, None);
              }
@@ -100,7 +100,7 @@ diff -ru a/src/text_edit/upstream/builder.rs b/src/text_edit/upstream/builder.rs
  
              painter.galley(
                  galley_pos - vec2(galley.rect.left(), 0.0),
-@@ -943,6 +969,16 @@
+@@ -1047,6 +1073,16 @@
                                  );
                              }
                          }
@@ -117,7 +117,7 @@ diff -ru a/src/text_edit/upstream/builder.rs b/src/text_edit/upstream/builder.rs
                      }
                      if ui.memory(|mem| mem.owns_ime_events(id)) {
                          // Set IME output (in screen coords) when text is editable and visible
-@@ -1065,6 +1101,7 @@
+@@ -1195,6 +1231,7 @@
      galley: &mut Arc<Galley>,
      layouter: &mut dyn FnMut(&Ui, &dyn TextBuffer, f32) -> Arc<Galley>,
      opts: &EventsOptions,
@@ -125,7 +125,7 @@ diff -ru a/src/text_edit/upstream/builder.rs b/src/text_edit/upstream/builder.rs
  ) -> (bool, CCursorRange) {
      let EventsOptions {
          id,
-@@ -1181,9 +1218,12 @@
+@@ -1325,9 +1362,12 @@
              }) =>
              {
                  if multiline {

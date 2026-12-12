@@ -247,7 +247,7 @@ fn buttons(ui: &mut Ui, task: &mut Task) -> Option<Action> {
     let mut action = None;
     let has_place = task.place.is_some();
     let target = task.place.as_ref().map(|place| place.target.clone());
-    let confirm_id = egui::Id::new(("task-discard", task.id));
+    let confirm_id = egui::Id::unique(("task-discard", task.id));
     let confirming = ui.data(|data| data.get_temp::<bool>(confirm_id).unwrap_or(false));
     ui.horizontal_wrapped(|ui| match &task.state {
         State::Queued => {

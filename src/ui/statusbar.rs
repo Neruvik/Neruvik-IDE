@@ -223,7 +223,7 @@ fn status_item(
         egui::vec2(galley.size().x + inset + 6.0, 22.0),
         egui::Sense::click(),
     );
-    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, label));
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label));
     if response.hovered() {
         ui.painter().rect_filled(rect, 5.0, pal().hover);
     }
@@ -265,7 +265,7 @@ fn problem_counts(
     let width = 6.0 + 16.0 + errors.size().x + 10.0 + 16.0 + warnings.size().x + 6.0;
     let (rect, response) = ui.allocate_exact_size(egui::vec2(width, 22.0), egui::Sense::click());
     response.widget_info(|| {
-        egui::WidgetInfo::labeled(egui::WidgetType::Button, true, t!("statusbar.problems"))
+        egui::WidgetInfo::labeled(egui::Role::Button, true, t!("statusbar.problems"))
     });
     if response.hovered() {
         ui.painter().rect_filled(rect, 5.0, pal().hover);

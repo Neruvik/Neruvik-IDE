@@ -809,7 +809,7 @@ impl App {
         Frame::new().inner_margin(8.0).show(ui, |ui| {
             ui.horizontal(|ui| {
                 let input = ui.add(
-                    crate::theme::input(&mut self.find.text).id(egui::Id::new("neruvik-find")),
+                    crate::theme::input(&mut self.find.text).id(egui::Id::unique("neruvik-find")),
                 );
                 if ui.button(t!("editor.find.next")).clicked()
                     || (input.lost_focus()
@@ -835,7 +835,7 @@ impl App {
             let mut visible = true;
             egui::Window::new(t!("editor.docs.title"))
                 .open(&mut visible)
-                .id(egui::Id::new("language-popup"))
+                .id(egui::Id::unique("language-popup"))
                 .fixed_pos(caret + egui::vec2(0.0, 4.0))
                 .constrain(true)
                 .collapsible(false)
@@ -858,7 +858,7 @@ impl App {
         let mut choose = None;
         let scroll_to_selection = std::mem::take(&mut self.completion.scroll_to_selection);
         egui::Window::new(t!("editor.completion.title"))
-            .id(egui::Id::new("completion-popup"))
+            .id(egui::Id::unique("completion-popup"))
             .fixed_pos(caret + egui::vec2(0.0, 4.0))
             .constrain(true)
             .title_bar(false)
@@ -939,7 +939,7 @@ impl App {
 }
 
 pub(crate) fn editor_id(root: Option<&Path>, path: &Path) -> egui::Id {
-    egui::Id::new(("document", root, path))
+    egui::Id::unique(("document", root, path))
 }
 
 fn completion_row(
@@ -959,9 +959,7 @@ fn completion_row(
     };
     let (rect, response) =
         ui.allocate_exact_size(egui::vec2(ui.available_width(), 42.0), egui::Sense::click());
-    response.widget_info(|| {
-        egui::WidgetInfo::selected(egui::WidgetType::SelectableLabel, true, selected, label)
-    });
+    response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, selected, label));
     let painter = ui.painter();
     if selected || response.hovered() {
         painter.rect_filled(rect, 6.0, if selected { pal().active } else { pal().hover });
@@ -1020,7 +1018,7 @@ fn minimap_view(
     active: usize,
 ) -> Option<usize> {
     let painter = ui.painter().with_clip_rect(rect);
-    let response = ui.interact(rect, ui.id().with("minimap"), egui::Sense::click());
+    let response = ui.interact(rect, ui.scope_id().with("minimap"), egui::Sense::click());
     painter.rect_filled(rect, 0.0, pal().base);
     painter.vline(
         rect.left(),
@@ -1454,7 +1452,7 @@ impl CodeView<'_> {
             );
             let response = ui.interact(
                 rect,
-                egui::Id::new((self.id, "fold-badge", badge.fold)),
+                egui::Id::unique((self.id, "fold-badge", badge.fold)),
                 egui::Sense::click(),
             );
             let fill = if response.hovered() {
@@ -2167,25 +2165,23 @@ fn file_tab(
     let open = ui
         .interact(
             open_rect,
-            ui.id().with(("select", index)),
+            ui.scope_id().with(("select", index)),
             egui::Sense::click(),
         )
         .on_hover_text(tab.relative.display().to_string());
     let dismiss = ui
         .interact(
             close_rect,
-            ui.id().with(("close", index)),
+            ui.scope_id().with(("close", index)),
             egui::Sense::click(),
         )
         .on_hover_text(t!("editor.tab.close"));
     if active || open.hovered() || dismiss.hovered() {
         ui.painter().rect_filled(rect, 0.0, pal().card);
     }
-    open.widget_info(|| {
-        egui::WidgetInfo::selected(egui::WidgetType::SelectableLabel, true, active, &label)
-    });
+    open.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, active, &label));
     dismiss.widget_info(|| {
-        egui::WidgetInfo::labeled(egui::WidgetType::Button, true, t!("editor.tab.close"))
+        egui::WidgetInfo::labeled(egui::Role::Button, true, t!("editor.tab.close"))
     });
     if dismiss.hovered() {
         ui.painter().rect_filled(close_rect, 5.0, pal().hover);

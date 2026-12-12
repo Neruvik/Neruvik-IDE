@@ -356,7 +356,7 @@ impl App {
                 ui.horizontal(|ui| {
                     ui.label(RichText::new("›").monospace().color(pal().accent));
                     let busy = self.execution.active.is_some();
-                    let id = egui::Id::new("terminal-input");
+                    let id = egui::Id::unique("terminal-input");
                     if ui.memory(|memory| memory.has_focus(id)) {
                         let (up, down) = ui.input_mut(|input| {
                             (
@@ -526,7 +526,7 @@ fn text_rows(ui: &mut Ui, id: &str, text: &str) {
         ui.ctx().copy_text(text.to_owned());
     }
     let key = text_key(text);
-    let slot = egui::Id::new(id);
+    let slot = egui::Id::unique(id);
     let cached = ui.data(|data| data.get_temp::<LineIndex>(slot));
     let starts = match cached {
         Some(index) if index.key == key => index.starts,

@@ -257,7 +257,7 @@ impl App {
         let mut click = None;
         let mut open = true;
         egui::Window::new(t!("inline_agent.title"))
-            .id(egui::Id::new("inline-agent"))
+            .id(egui::Id::unique("inline-agent"))
             .open(&mut open)
             .collapsible(false)
             .resizable(true)

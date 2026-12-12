@@ -100,7 +100,7 @@ impl App {
             Kind::Implementations => t!("editor.implementations.title"),
         };
         egui::Window::new(title)
-            .id(egui::Id::new("references-peek"))
+            .id(egui::Id::unique("references-peek"))
             .open(&mut visible)
             .fixed_pos(anchor + Vec2::new(0.0, 4.0))
             .constrain(true)

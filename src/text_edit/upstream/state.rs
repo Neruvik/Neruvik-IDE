@@ -1,4 +1,4 @@
-// Copied from egui 0.36.2, src/widgets/text_edit/state.rs, by scripts/vendor-text-edit.sh.
+// Copied from egui 0.37.0, src/widgets/text_edit/state.rs, by scripts/vendor-text-edit.sh.
 // License: ../LICENSE-egui-MIT.
 // Do not edit by hand: Neruvik changes live in scripts/text_edit.patch.
 
@@ -54,6 +54,9 @@ pub struct TextEditState {
     /// When did the user last press a key or click on the `TextEdit`.
     /// Used to pause the cursor animation when typing.
     pub(crate) last_interaction_time: f64,
+
+    /// The selection last sent with [`egui::OutputCommand::TextSelectionSettled`].
+    pub(crate) reported_selection: Option<CCursorRange>,
 }
 
 impl TextEditState {

@@ -176,7 +176,7 @@ fn rail_button(
         egui::vec2(60.0, 44.0)
     };
     let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click());
-    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, label));
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label));
     let center = if icons_only {
         rect.center()
     } else {

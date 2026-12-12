@@ -541,7 +541,11 @@ impl Graph {
             );
             let row = Rect::from_min_size(at, Vec2::new(text.size().x + 26.0, 20.0));
             let response = ui
-                .interact(row, ui.id().with(("map-legend", group)), Sense::click())
+                .interact(
+                    row,
+                    ui.scope_id().with(("map-legend", group)),
+                    Sense::click(),
+                )
                 .on_hover_text(if hidden {
                     t!("map_graph.group.show")
                 } else {

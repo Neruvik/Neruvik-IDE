@@ -749,7 +749,7 @@ impl App {
         let mut visible = true;
         let mut chosen = None;
         egui::Window::new(t!("search.window.title"))
-            .id(egui::Id::new("project_search"))
+            .id(egui::Id::unique("project_search"))
             .open(&mut visible)
             .anchor(egui::Align2::CENTER_TOP, [0.0, 98.0])
             .default_width(720.0)
@@ -1145,7 +1145,7 @@ pub(crate) fn code_result_row(
     let file = name(path);
     response.widget_info(|| {
         egui::WidgetInfo::selected(
-            egui::WidgetType::SelectableLabel,
+            egui::Role::Button,
             true,
             selected,
             format!(

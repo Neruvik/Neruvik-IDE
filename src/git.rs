@@ -976,7 +976,7 @@ impl App {
         };
         let mut decision = None;
         egui::Window::new(title)
-            .id(egui::Id::new("guard"))
+            .id(egui::Id::unique("guard"))
             .collapsible(false)
             .default_width(620.0)
             .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
@@ -1046,7 +1046,7 @@ impl App {
         };
         let mut decision = None;
         egui::Window::new(t!("git.discard.title"))
-            .id(egui::Id::new("discard_changes"))
+            .id(egui::Id::unique("discard_changes"))
             .collapsible(false)
             .resizable(false)
             .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
@@ -1155,11 +1155,11 @@ fn change_row(
     );
     let toggle = ui.interact(
         button,
-        ui.id()
+        ui.scope_id()
             .with(("git-toggle", &change.path, place == Place::Work)),
         egui::Sense::click(),
     );
-    toggle.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, &label));
+    toggle.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &label));
     let ink = if toggle.hovered() {
         ui.painter().rect_filled(button, 5.0, pal().active);
         pal().accent

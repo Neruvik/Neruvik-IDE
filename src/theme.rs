@@ -190,7 +190,7 @@ pub fn input(text: &mut String) -> TextEdit<'_> {
         .font(FontId::proportional(13.0))
         .margin(Margin::symmetric(9, 6))
         .min_size(egui::vec2(0.0, 31.0))
-        .vertical_align(egui::Align::Center)
+        .align(egui::Align2::LEFT_CENTER)
 }
 
 pub fn textarea(text: &mut String) -> TextEdit<'_> {

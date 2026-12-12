@@ -1,4 +1,4 @@
-// Copied from egui 0.36.2, src/text_selection/visuals.rs, by scripts/vendor-text-edit.sh.
+// Copied from egui 0.37.0, src/text_selection/visuals.rs, by scripts/vendor-text-edit.sh.
 // License: ../LICENSE-egui-MIT.
 // Do not edit by hand: Neruvik changes live in scripts/text_edit.patch.
 
@@ -60,7 +60,7 @@ pub fn paint_text_selection(
             row.x_offset(max.column)
         } else {
             let newline_size = if placed_row.ends_with_newline {
-                row.height() / 2.0 // visualize that we select the newline
+                row.height() * 0.5 // visualize that we select the newline
             } else {
                 0.0
             };

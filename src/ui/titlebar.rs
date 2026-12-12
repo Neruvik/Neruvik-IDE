@@ -161,9 +161,8 @@ fn drag_area(ui: &mut Ui, ctx: &Context, width: f32) {
 /// The "search everywhere" field that opens the palette; true when clicked.
 fn search_box(ui: &mut Ui, atlas: Option<&egui::TextureHandle>, width: f32) -> bool {
     let (rect, response) = ui.allocate_exact_size(egui::vec2(width, 33.0), egui::Sense::click());
-    response.widget_info(|| {
-        egui::WidgetInfo::labeled(egui::WidgetType::Button, true, t!("titlebar.search"))
-    });
+    response
+        .widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, t!("titlebar.search")));
     let hovered = response.hovered();
     let border = if response.has_focus() {
         pal().accent

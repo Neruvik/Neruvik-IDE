@@ -57,7 +57,7 @@ impl App {
         if self.palette.open {
             let mut visible = true;
             egui::Window::new(t!("titlebar.search"))
-                .id(egui::Id::new("search_everywhere"))
+                .id(egui::Id::unique("search_everywhere"))
                 .open(&mut visible)
                 .anchor(egui::Align2::CENTER_TOP, [0.0, 98.0])
                 .default_width(550.0)
@@ -80,7 +80,7 @@ impl App {
         if self.scratch.open {
             let mut visible = true;
             egui::Window::new(t!("shell.scratch.title"))
-                .id(egui::Id::new("new_scratch"))
+                .id(egui::Id::unique("new_scratch"))
                 .open(&mut visible)
                 .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
                 .collapsible(false)
@@ -130,7 +130,7 @@ impl App {
             t!("shell.closing.unsaved_title")
         };
         egui::Window::new(title)
-            .id(egui::Id::new("closing_confirm"))
+            .id(egui::Id::unique("closing_confirm"))
             .collapsible(false)
             .resizable(false)
             .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
@@ -179,7 +179,7 @@ impl App {
             self.editor_changed(ctx);
         }
         // The shell owns Ctrl keys and Escape; on macOS the Command shortcuts still work.
-        let shell = ctx.memory(|memory| memory.has_focus(egui::Id::new("neruvik-shell")));
+        let shell = ctx.memory(|memory| memory.has_focus(egui::Id::unique("neruvik-shell")));
         // ⌘/Ctrl − and = fold code in the editor; elsewhere they are egui's zoom, which
         // runs at the end of the frame on the keys left over.
         let editor = self.editor_focused(ctx);
@@ -238,7 +238,9 @@ impl App {
                 };
                 self.git.wanted |= self.dock == Some(Dock::Git);
             }
-            Key::Enter if ctx.memory(|memory| memory.has_focus(egui::Id::new("agent-prompt"))) => {
+            Key::Enter
+                if ctx.memory(|memory| memory.has_focus(egui::Id::unique("agent-prompt"))) =>
+            {
                 // While the agent works, the message joins the queue.
                 self.send_agent(ctx);
             }
@@ -280,7 +282,7 @@ impl App {
                 self.find.open = !self.find.open;
                 self.focus_editor = !self.find.open;
                 if self.find.open {
-                    ctx.memory_mut(|memory| memory.request_focus(egui::Id::new("neruvik-find")));
+                    ctx.memory_mut(|memory| memory.request_focus(egui::Id::unique("neruvik-find")));
                 }
             }
             Key::W => self.close_current(),

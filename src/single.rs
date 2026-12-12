@@ -168,7 +168,7 @@ impl App {
             return;
         };
         let focused = ctx.input(|input| input.focused)
-            && ctx.memory(|memory| memory.has_focus(egui::Id::new("single-file")));
+            && ctx.memory(|memory| memory.has_focus(egui::Id::unique("single-file")));
         let mode = self.preferences.auto_save;
         let edited_during_write = file
             .pending_write
@@ -322,7 +322,7 @@ impl App {
         };
         egui::ScrollArea::both().auto_shrink(false).show(ui, |ui| {
             if egui::TextEdit::multiline(&mut file.text)
-                .id(egui::Id::new("single-file"))
+                .id(egui::Id::unique("single-file"))
                 .code_editor()
                 .frame(egui::Frame::NONE.inner_margin(egui::Margin::symmetric(4, 2)))
                 .desired_width(f32::INFINITY)
@@ -343,7 +343,7 @@ impl App {
             return;
         }
         egui::Window::new(t!("single.unsaved.title"))
-            .id(egui::Id::new("unsaved_changes"))
+            .id(egui::Id::unique("unsaved_changes"))
             .collapsible(false)
             .resizable(false)
             .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])

@@ -188,7 +188,7 @@ impl App {
             .frame(Frame::new().inner_margin(egui::Margin::symmetric(12, 10)))
             .show_separator_line(false)
             .show(ui, |ui| {
-                let prompt_id = egui::Id::new("agent-prompt");
+                let prompt_id = egui::Id::unique("agent-prompt");
                 let mut composer = Frame::new()
                     .fill(pal().card)
                     .corner_radius(14)
@@ -358,7 +358,7 @@ impl App {
         .on_hover_text(t!("agent_panel.recipes.tooltip"));
         if let Some(name) = chosen {
             self.prompt = format!("/{name} ");
-            ui.memory_mut(|memory| memory.request_focus(egui::Id::new("agent-prompt")));
+            ui.memory_mut(|memory| memory.request_focus(egui::Id::unique("agent-prompt")));
         }
         if create {
             self.new_recipe();

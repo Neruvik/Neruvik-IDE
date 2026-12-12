@@ -126,7 +126,7 @@ impl App {
     fn paint_drop_hint(&self, ctx: &Context, folder: Option<&(PathBuf, Option<egui::Rect>)>) {
         let painter = ctx.layer_painter(egui::LayerId::new(
             egui::Order::Foreground,
-            egui::Id::new("drop-hint"),
+            egui::Id::unique("drop-hint"),
         ));
         let screen = ctx.content_rect();
         let (frame, text) = match folder {

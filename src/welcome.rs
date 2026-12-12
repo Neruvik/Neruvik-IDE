@@ -324,9 +324,13 @@ fn project_row(ui: &mut Ui, path: &Path, selected: bool) -> Option<Choice> {
     );
     let mut choice = None;
     if response.hovered() || ui.rect_contains_pointer(remove) {
-        let close = ui.interact(remove, ui.id().with(("forget", path)), egui::Sense::click());
+        let close = ui.interact(
+            remove,
+            ui.scope_id().with(("forget", path)),
+            egui::Sense::click(),
+        );
         close.widget_info(|| {
-            egui::WidgetInfo::labeled(egui::WidgetType::Button, true, t!("welcome.remove"))
+            egui::WidgetInfo::labeled(egui::Role::Button, true, t!("welcome.remove"))
         });
         let ink = if close.hovered() {
             ui.painter().rect_filled(remove, 6.0, pal().hover);

@@ -1,4 +1,4 @@
-// Copied from egui 0.36.2, src/widgets/text_edit/output.rs, by scripts/vendor-text-edit.sh.
+// Copied from egui 0.37.0, src/widgets/text_edit/output.rs, by scripts/vendor-text-edit.sh.
 // License: ../LICENSE-egui-MIT.
 // Do not edit by hand: Neruvik changes live in scripts/text_edit.patch.
 
@@ -9,7 +9,7 @@ use egui::text::CCursorRange;
 /// The output from a [`TextEdit`](egui::TextEdit).
 pub struct TextEditOutput {
     /// The interaction response.
-    pub response: egui::AtomLayoutResponse,
+    pub response: egui::WidgetAtomResponse,
 
     /// How the text was displayed.
     pub galley: Arc<egui::Galley>,

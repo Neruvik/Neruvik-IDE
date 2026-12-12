@@ -431,7 +431,7 @@ impl App {
                 self.prompt = format!("/{name} ");
                 self.agent = true;
                 self.agent_activity = false;
-                ctx.memory_mut(|memory| memory.request_focus(egui::Id::new("agent-prompt")));
+                ctx.memory_mut(|memory| memory.request_focus(egui::Id::unique("agent-prompt")));
             }
             SearchItem::Shelves => self.open_shelves(),
             SearchItem::Settings => self.open_preferences(preferences::Page::Editor),
