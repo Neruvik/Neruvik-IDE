@@ -143,7 +143,8 @@ mod tests {
             .collect(),
             ..Default::default()
         };
-        let _ = ctx.run(input, |ctx| {
+        let _ = ctx.run_ui(input, |ui| {
+            let ctx = &ui.ctx().clone();
             let editor = editor_id(Some(&root), Path::new("a.txt"));
             ctx.memory_mut(|memory| memory.request_focus(editor));
             app.shortcuts(ctx);

@@ -7,15 +7,16 @@ use crate::{
 };
 
 impl App {
-    pub(crate) fn rail(&mut self, ctx: &Context) {
+    pub(crate) fn rail(&mut self, root: &mut Ui) {
+        let ctx = &root.ctx().clone();
         let mut clicked = None;
         let icons_only = self.preferences.navigation_icons_only && self.icon_atlas.is_some();
         let changes = self.git.count() > 0;
-        egui::SidePanel::left("rail")
-            .exact_width(if icons_only { 54.0 } else { 77.0 })
+        egui::Panel::left("rail")
+            .exact_size(if icons_only { 54.0 } else { 77.0 })
             .resizable(false)
             .frame(panel(pal().rail))
-            .show(ctx, |ui| {
+            .show_inside(root, |ui| {
                 let atlas = self.icon_atlas.as_ref();
                 ui.with_layout(egui::Layout::bottom_up(egui::Align::Center), |ui| {
                     ui.add_space(4.0);
@@ -235,9 +236,9 @@ mod tests {
             if missing {
                 app.icon_atlas = None;
             }
-            let output = ctx.run(egui::RawInput::default(), |ctx| {
-                app.rail(ctx);
-                egui::CentralPanel::default().show(ctx, |ui| {
+            let output = ctx.run_ui(egui::RawInput::default(), |ui| {
+                app.rail(ui);
+                egui::CentralPanel::default().show_inside(ui, |ui| {
                     let _ = crate::chrome::tab(
                         ui,
                         app.icon_atlas.as_ref(),

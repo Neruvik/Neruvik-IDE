@@ -391,7 +391,8 @@ impl App {
             }
         }
         if response.hovered() {
-            let scroll = ui.input(|input| input.raw_scroll_delta.y);
+            let line_speed = ui.options(|options| options.input_options.line_scroll_speed);
+            let scroll = ui.input(|input| wheel_delta(input, line_speed));
             if scroll != 0.0 {
                 let lines = (scroll / row_height).round();
                 terminal.scroll = if lines >= 0.0 {
@@ -650,6 +651,23 @@ fn cell_colors(cell: &vt100::Cell, foreground: Color32, background: Color32) -> 
         fg = fg.gamma_multiply(0.6);
     }
     (fg, bg)
+}
+
+/// Vertical scroll of this frame's wheel events, unsmoothed, in points.
+fn wheel_delta(input: &egui::InputState, line_speed: f32) -> f32 {
+    input
+        .raw
+        .events
+        .iter()
+        .map(|event| match event {
+            egui::Event::MouseWheel { unit, delta, .. } => match unit {
+                egui::MouseWheelUnit::Point => delta.y,
+                egui::MouseWheelUnit::Line => line_speed * delta.y,
+                egui::MouseWheelUnit::Page => input.viewport_rect().height() * delta.y,
+            },
+            _ => 0.0,
+        })
+        .sum()
 }
 
 #[cfg(test)]

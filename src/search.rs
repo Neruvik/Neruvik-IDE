@@ -1414,7 +1414,7 @@ mod tests {
             }],
             ..Default::default()
         };
-        let _ = ctx.run(input, |ctx| editor.shortcuts(ctx));
+        let _ = ctx.run_ui(input, |ui| editor.shortcuts(ui.ctx()));
         while editor.search.running.is_some() {
             assert!(Instant::now() < deadline);
             editor.poll_search();

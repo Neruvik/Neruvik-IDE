@@ -22,10 +22,11 @@ impl App {
         (a != b).then(|| tab.text.chars().skip(a).take(b - a).collect())
     }
 
-    pub(crate) fn workbench(&mut self, ctx: &Context) {
+    pub(crate) fn workbench(&mut self, root: &mut Ui) {
+        let ctx = &root.ctx().clone();
         egui::CentralPanel::default()
             .frame(Frame::new().fill(pal().base))
-            .show(ctx, |ui| {
+            .show_inside(root, |ui| {
                 ui.spacing_mut().item_spacing.y = 0.0;
                 if self.dock.is_some() {
                     let maximized = self.dock_max;
@@ -1653,7 +1654,7 @@ impl CodeView<'_> {
             .desired_rows(1)
             .desired_width((width - self.gutter_width() - 3.0).max(100.0))
             .font(self.font.clone())
-            .frame(false)
+            .frame(egui::Frame::NONE.inner_margin(egui::Margin::symmetric(4, 2)))
             .layouter(&mut layout)
             .extension(&mut pointer)
             .show(ui);
@@ -1855,7 +1856,11 @@ fn paint_diagnostics(
         }
     }
     if !hovered.is_empty() {
-        output.response.clone().on_hover_text(hovered.join("\n"));
+        output
+            .response
+            .response
+            .clone()
+            .on_hover_text(hovered.join("\n"));
     }
 }
 
@@ -2363,7 +2368,8 @@ mod completion_tests {
                 }],
                 ..Default::default()
             };
-            let _ = ctx.run(input, |ctx| {
+            let _ = ctx.run_ui(input, |ui| {
+                let ctx = &ui.ctx().clone();
                 ctx.memory_mut(|memory| memory.request_focus(editor));
                 app.shortcuts(ctx);
                 app.language_popup(ctx, egui::pos2(200.0, 200.0));
@@ -2520,12 +2526,13 @@ mod caret_tests {
                 ..Default::default()
             };
             let (app, editor) = (&mut self.app, self.editor);
-            let output = self.ctx.run(input, |ctx| {
+            let output = self.ctx.run_ui(input, |ui| {
+                let ctx = &ui.ctx().clone();
                 if focus && !ctx.memory(|memory| memory.has_focus(editor)) {
                     ctx.memory_mut(|memory| memory.request_focus(editor));
                 }
                 app.shortcuts(ctx);
-                app.workbench(ctx);
+                app.workbench(ui);
                 app.editing_dialogs(ctx);
             });
             for command in output.platform_output.commands {
@@ -2767,8 +2774,8 @@ mod caret_tests {
     #[test]
     fn file_toolbar_keeps_breadcrumbs_without_code_or_usages() {
         let ctx = Context::default();
-        let output = ctx.run(egui::RawInput::default(), |ctx| {
-            egui::CentralPanel::default().show(ctx, |ui| {
+        let output = ctx.run_ui(egui::RawInput::default(), |ui| {
+            egui::CentralPanel::default().show_inside(ui, |ui| {
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     let _ = toolbar_buttons(ui, None, false, "example.rs");
                 });
@@ -3671,7 +3678,7 @@ mod caret_tests {
         let width = super::gutter_width(false, harness.app.preferences.font_size);
         // The origin is 4 points into the text, which starts 2 points and the item
         // spacing right of the gutter; the dot is `BREAKPOINT_X` into the gutter.
-        let spacing = harness.ctx.style().spacing.item_spacing.x;
+        let spacing = harness.ctx.global_style().spacing.item_spacing.x;
         let dot = origin + egui::vec2(-4.0 - 2.0 - spacing - width + super::BREAKPOINT_X, 0.0);
         harness.click(dot, Modifiers::NONE);
         harness.frame(vec![], Modifiers::NONE);
@@ -3722,7 +3729,7 @@ mod caret_tests {
         harness.step = 0.05;
         let (origin, row) = harness.origin();
         let width = super::gutter_width(true, harness.app.preferences.font_size);
-        let spacing = harness.ctx.style().spacing.item_spacing.x;
+        let spacing = harness.ctx.global_style().spacing.item_spacing.x;
         // The second line starts after the long line's wrapped rows.
         let rows = (editor_height(&harness) / row).round() - 2.0;
         assert!(rows >= 2.0, "the long line wrapped");
@@ -3786,9 +3793,10 @@ mod caret_tests {
             ..Default::default()
         };
         let (app, editor) = (&mut harness.app, harness.editor);
-        let _output = harness.ctx.run(input, |ctx| {
+        let _output = harness.ctx.run_ui(input, |ui| {
+            let ctx = &ui.ctx().clone();
             ctx.memory_mut(|memory| memory.request_focus(editor));
-            app.workbench(ctx);
+            app.workbench(ui);
             seen = ctx.input(|input| input.key_pressed(Key::M));
         });
         assert!(seen, "the key is still there for anything else");
@@ -4332,8 +4340,9 @@ mod caret_tests {
     fn folding_wake(app: &mut App) -> Duration {
         let quiet = Context::default();
         // A context's first pass always asks for the next one at once.
-        let _ = quiet.run(egui::RawInput::default(), |_| {});
-        let output = quiet.run(egui::RawInput::default(), |ctx| {
+        let _ = quiet.run_ui(egui::RawInput::default(), |_| {});
+        let output = quiet.run_ui(egui::RawInput::default(), |ui| {
+            let ctx = &ui.ctx().clone();
             app.ask_for_folding(ctx, 0);
         });
         output.viewport_output[&egui::ViewportId::ROOT].repaint_delay

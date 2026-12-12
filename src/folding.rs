@@ -1708,7 +1708,8 @@ mod layout {
     #[test]
     fn leading_space_gaps_a_row_without_changing_its_text() {
         let ctx = Context::default();
-        let _ = ctx.run(RawInput::default(), |ctx| {
+        let _ = ctx.run_ui(RawInput::default(), |ui| {
+            let ctx = &ui.ctx().clone();
             let format = TextFormat {
                 font_id: FontId::monospace(14.0),
                 ..TextFormat::default()

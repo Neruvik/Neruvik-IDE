@@ -1352,10 +1352,10 @@ mod tests {
                 )),
                 ..Default::default()
             };
-            let output = ctx.run(input, |ctx| {
+            let output = ctx.run_ui(input, |ui| {
                 egui::CentralPanel::default()
                     .frame(egui::Frame::NONE)
-                    .show(ctx, |ui| {
+                    .show_inside(ui, |ui| {
                         let _ = branch_row(ui, None, &status, false);
                     });
             });

@@ -18,13 +18,13 @@ impl App {
                 .map(|workspace| make::targets(workspace.root()));
         }
         let panel = if self.dock_max {
-            egui::TopBottomPanel::bottom("dock-max")
-                .exact_height(ui.available_height())
+            egui::Panel::bottom("dock-max")
+                .exact_size(ui.available_height())
                 .resizable(false)
         } else {
-            egui::TopBottomPanel::bottom("dock")
-                .default_height(216.0)
-                .min_height(100.0)
+            egui::Panel::bottom("dock")
+                .default_size(216.0)
+                .min_size(100.0)
                 .resizable(true)
         };
         let mut click = None;
@@ -349,7 +349,7 @@ impl App {
             return;
         };
         let mut remember = false;
-        egui::TopBottomPanel::bottom("command-line")
+        egui::Panel::bottom("command-line")
             .show_separator_line(false)
             .frame(Frame::new())
             .show_inside(ui, |ui| {
@@ -387,8 +387,7 @@ impl App {
                         !busy,
                         egui::TextEdit::singleline(&mut self.command_line)
                             .id(id)
-                            .frame(false)
-                            .margin(egui::Margin::symmetric(3, 0))
+                            .frame(egui::Frame::NONE.inner_margin(egui::Margin::symmetric(3, 0)))
                             .font(egui::TextStyle::Monospace)
                             .hint_text(t!("dock.terminal.input_hint"))
                             .desired_width((ui.available_width() - 90.0).max(24.0)),

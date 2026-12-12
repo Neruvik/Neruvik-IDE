@@ -175,7 +175,7 @@ pub fn apply(ctx: &Context, id: &str) {
     visuals.selection.stroke = Stroke::new(1.0_f32, p.accent);
     visuals.text_cursor.stroke.color = p.accent;
     ctx.set_theme(egui::Theme::Dark);
-    ctx.style_mut(|style| {
+    ctx.global_style_mut(|style| {
         style.visuals = visuals;
         style.spacing.button_padding = egui::vec2(9.0, 4.0);
         style.spacing.interact_size.y = 31.0;

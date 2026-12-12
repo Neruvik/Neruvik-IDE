@@ -1583,7 +1583,7 @@ mod tests {
         app.open_elastic_workspace(&ctx);
         assert_eq!(app.tools, [tools::Tool::Elasticsearch]);
         assert_eq!(app.tool, Some(tools::Tool::Elasticsearch));
-        let output = ctx.run(egui::RawInput::default(), |ctx| app.workbench(ctx));
+        let output = ctx.run_ui(egui::RawInput::default(), |ui| app.workbench(ui));
         assert_eq!(output.viewport_output.len(), 1);
         assert_eq!(app.active, active_file);
 
@@ -1604,8 +1604,8 @@ mod tests {
             {"index": "orders", "state": "UNASSIGNED", "prirep": "r", "unassigned.reason": "NODE_LEFT"},
             {"index": "archive", "state": "UNKNOWN"},
         ]);
-        let output = ctx.run(egui::RawInput::default(), |ctx| {
-            egui::CentralPanel::default().show(ctx, |ui| {
+        let output = ctx.run_ui(egui::RawInput::default(), |ui| {
+            egui::CentralPanel::default().show_inside(ui, |ui| {
                 shards_view(ui, &data, &mut "orders".into());
             });
         });
@@ -1736,8 +1736,10 @@ mod tests {
                 events,
                 ..egui::RawInput::default()
             };
-            ctx.run(input, |ctx| {
-                egui::CentralPanel::default().show(ctx, |ui| app.elastic_documents_ui(ui, ctx));
+            ctx.run_ui(input, |ui| {
+                let ctx = &ui.ctx().clone();
+                egui::CentralPanel::default()
+                    .show_inside(ui, |ui| app.elastic_documents_ui(ui, ctx));
             })
         };
         let output = frame(Vec::new());

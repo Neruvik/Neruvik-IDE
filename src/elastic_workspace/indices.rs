@@ -1011,7 +1011,7 @@ mod tests {
         ];
         for (width, columns) in [(1090.0, 6), (610.0, 3), (356.0, 2)] {
             let frame = || {
-                ctx.run(
+                ctx.run_ui(
                     egui::RawInput {
                         screen_rect: Some(egui::Rect::from_min_size(
                             egui::Pos2::ZERO,
@@ -1019,8 +1019,8 @@ mod tests {
                         )),
                         ..Default::default()
                     },
-                    |ctx| {
-                        egui::CentralPanel::default().show(ctx, |ui| {
+                    |ui| {
+                        egui::CentralPanel::default().show_inside(ui, |ui| {
                             super::super::layout::compact(ui);
                             metric_grid(ui, &metrics);
                         });

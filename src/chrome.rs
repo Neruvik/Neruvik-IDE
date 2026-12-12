@@ -798,8 +798,7 @@ pub fn search_field(
             paint_small_icon(ui, atlas, 1);
             ui.add(
                 field
-                    .frame(false)
-                    .margin(egui::Margin::ZERO)
+                    .frame(egui::Frame::NONE)
                     .min_size(egui::vec2(0.0, size.y - margin.y))
                     .vertical_align(egui::Align::Center)
                     .desired_width(f32::INFINITY),
@@ -865,8 +864,9 @@ mod resize_tests {
                 events: vec![egui::Event::PointerMoved(egui::pos2(1398.0, 450.0))],
                 ..Default::default()
             };
-            let _ = ctx.run(input, |ctx| {
-                egui::CentralPanel::default().show(ctx, |_| {});
+            let _ = ctx.run_ui(input, |ui| {
+                let ctx = &ui.ctx().clone();
+                egui::CentralPanel::default().show_inside(ui, |_| {});
                 edge_areas(ctx);
             });
         }

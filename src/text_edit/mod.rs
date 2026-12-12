@@ -12,7 +12,8 @@
 #[expect(
     dead_code,
     clippy::allow_attributes_without_reason,
-    clippy::clone_on_ref_ptr,
+    clippy::cast_possible_truncation,
+    clippy::redundant_clone,
     clippy::default_trait_access,
     clippy::if_not_else,
     clippy::items_after_statements,
@@ -20,7 +21,6 @@
     clippy::struct_excessive_bools,
     clippy::too_many_lines,
     clippy::trivially_copy_pass_by_ref,
-    clippy::unwrap_used,
     reason = "egui's own code, copied verbatim by scripts/vendor-text-edit.sh"
 )]
 mod upstream {

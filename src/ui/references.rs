@@ -300,7 +300,8 @@ mod tests {
         };
         app.dock = Some(Dock::Problems);
         app.response(&request, &reply);
-        let _ = ctx.run(egui::RawInput::default(), |ctx| {
+        let _ = ctx.run_ui(egui::RawInput::default(), |ui| {
+            let ctx = &ui.ctx().clone();
             app.references_popup(ctx, Pos2::new(120.0, 100.0));
         });
         let peek = app.references.as_ref().expect("references popup");

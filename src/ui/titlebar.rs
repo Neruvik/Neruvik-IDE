@@ -5,11 +5,12 @@ use crate::{
 };
 
 impl App {
-    pub(crate) fn titlebar(&mut self, ctx: &Context) {
-        egui::TopBottomPanel::top("title")
-            .exact_height(53.0)
+    pub(crate) fn titlebar(&mut self, root: &mut Ui) {
+        let ctx = &root.ctx().clone();
+        egui::Panel::top("title")
+            .exact_size(53.0)
             .frame(panel(pal().chrome))
-            .show(ctx, |ui| {
+            .show_inside(root, |ui| {
                 ui.horizontal_centered(|ui| {
                     ui.spacing_mut().item_spacing.x = 4.0;
                     ui.add_space(6.0);
@@ -256,12 +257,12 @@ mod tests {
         app.open_project(project.path(), &ctx);
         app.environment = "Staging".into();
         let mut frame = |events| {
-            ctx.run(
+            ctx.run_ui(
                 egui::RawInput {
                     events,
                     ..Default::default()
                 },
-                |ctx| app.titlebar(ctx),
+                |ui| app.titlebar(ui),
             )
         };
         let idle = frame(Vec::new());

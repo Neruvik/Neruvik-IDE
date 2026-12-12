@@ -79,17 +79,18 @@ impl App {
         }
     }
 
-    pub(crate) fn project_sidebar(&mut self, ctx: &Context) {
-        egui::SidePanel::left("project")
-            .default_width((ctx.content_rect().width() * 0.174).clamp(224.0, 260.0))
-            .width_range(212.0..=420.0)
+    pub(crate) fn project_sidebar(&mut self, root: &mut Ui) {
+        let ctx = &root.ctx().clone();
+        egui::Panel::left("project")
+            .default_size((ctx.content_rect().width() * 0.174).clamp(224.0, 260.0))
+            .size_range(212.0..=420.0)
             .frame(
                 Frame::new()
                     .fill(pal().side)
                     .inner_margin(9.0)
                     .stroke(Stroke::new(1.0_f32, pal().line)),
             )
-            .show(ctx, |ui| {
+            .show_inside(root, |ui| {
                 ui.spacing_mut().item_spacing.y = 2.0;
                 match self.sidebar {
                     Sidebar::Project => self.project_tree(ui, ctx),
@@ -595,8 +596,8 @@ mod tests {
         let frame = |expanded: Option<bool>, reveal| {
             let mut rows = Vec::new();
             let mut viewport = egui::Rect::NOTHING;
-            let _ = ctx.run(egui::RawInput::default(), |ctx| {
-                egui::CentralPanel::default().show(ctx, |ui| {
+            let _ = ctx.run_ui(egui::RawInput::default(), |ui| {
+                egui::CentralPanel::default().show_inside(ui, |ui| {
                     let scroll = egui::ScrollArea::vertical()
                         .max_height(75.0)
                         .animated(false)
@@ -660,7 +661,7 @@ mod tests {
                 events,
                 ..Default::default()
             };
-            ctx.run(input, |ctx| editor.project_sidebar(ctx))
+            ctx.run_ui(input, |ui| editor.project_sidebar(ui))
         };
         let idle = frame(&mut editor, Vec::new());
         let project_name = name(project.path());

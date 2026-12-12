@@ -1,16 +1,16 @@
 use crate::chrome::paint_icon;
 use crate::{
-    App, Context, Dock, FontId, Path, RichText, Sidebar, Stroke, Ui, language, name, pal, panel,
+    App, Dock, FontId, Path, RichText, Sidebar, Stroke, Ui, language, name, pal, panel,
     preferences, usage,
 };
 
 impl App {
-    pub(crate) fn statusbar(&mut self, ctx: &Context) {
+    pub(crate) fn statusbar(&mut self, root: &mut Ui) {
         let mut action = None;
-        egui::TopBottomPanel::bottom("status")
-            .exact_height(31.0)
+        egui::Panel::bottom("status")
+            .exact_size(31.0)
             .frame(panel(pal().chrome).inner_margin(egui::Margin::symmetric(8, 0)))
-            .show(ctx, |ui| {
+            .show_inside(root, |ui| {
                 ui.horizontal_centered(|ui| {
                     ui.spacing_mut().item_spacing.x = 2.0;
                     let atlas = self.icon_atlas.as_ref();
@@ -315,6 +315,7 @@ fn caret_count(count: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use egui::Context;
     use serde_json::json;
 
     #[test]

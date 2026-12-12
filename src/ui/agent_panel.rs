@@ -14,16 +14,17 @@ fn plan_request() -> String {
 }
 
 impl App {
-    pub(crate) fn agent_panel(&mut self, ctx: &Context) {
-        egui::SidePanel::right("agent")
-            .default_width((ctx.content_rect().width() * 0.234).clamp(292.0, 360.0))
-            .width_range(285.0..=550.0)
+    pub(crate) fn agent_panel(&mut self, root: &mut Ui) {
+        let ctx = &root.ctx().clone();
+        egui::Panel::right("agent")
+            .default_size((ctx.content_rect().width() * 0.234).clamp(292.0, 360.0))
+            .size_range(285.0..=550.0)
             .frame(
                 Frame::new()
                     .fill(pal().agent)
                     .stroke(Stroke::new(1.0_f32, pal().line)),
             )
-            .show(ctx, |ui| {
+            .show_inside(root, |ui| {
                 ui.spacing_mut().item_spacing.y = 0.0;
                 self.agent_header(ui);
                 if !self.agent_activity {
@@ -183,7 +184,7 @@ impl App {
     }
 
     fn agent_composer(&mut self, ui: &mut Ui, ctx: &Context) {
-        egui::TopBottomPanel::bottom("agent-input")
+        egui::Panel::bottom("agent-input")
             .frame(Frame::new().inner_margin(egui::Margin::symmetric(12, 10)))
             .show_separator_line(false)
             .show_inside(ui, |ui| {
@@ -215,7 +216,7 @@ impl App {
                     ui.add(
                         egui::TextEdit::multiline(&mut self.prompt)
                             .id(prompt_id)
-                            .frame(false)
+                            .frame(egui::Frame::NONE.inner_margin(egui::Margin::symmetric(4, 2)))
                             .desired_rows(2)
                             .min_size(egui::vec2(0.0, 46.0))
                             .desired_width(f32::INFINITY)

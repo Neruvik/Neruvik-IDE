@@ -1,6 +1,6 @@
 use super::{
-    App, Color32, Context, FontId, Frame, Key, Path, PathBuf, RichText, Stroke, Ui, chrome, fs,
-    name, pal, panel, workspace,
+    App, Color32, FontId, Frame, Key, Path, PathBuf, RichText, Stroke, Ui, chrome, fs, name, pal,
+    panel, workspace,
 };
 
 /// Permanent invite to the IDE's Discord community.
@@ -64,10 +64,11 @@ impl App {
         }
     }
 
-    pub(super) fn welcome(&mut self, ctx: &Context) {
-        Self::welcome_titlebar(ctx);
-        egui::SidePanel::left("welcome-side")
-            .exact_width(236.0)
+    pub(super) fn welcome(&mut self, root: &mut Ui) {
+        let ctx = &root.ctx().clone();
+        Self::welcome_titlebar(root);
+        egui::Panel::left("welcome-side")
+            .exact_size(236.0)
             .resizable(false)
             .frame(
                 Frame::new()
@@ -75,7 +76,7 @@ impl App {
                     .inner_margin(egui::Margin::symmetric(20, 24))
                     .stroke(Stroke::new(1.0_f32, pal().line)),
             )
-            .show(ctx, |ui| {
+            .show_inside(root, |ui| {
                 ui.horizontal(|ui| {
                     if let Some(logo) = &self.logo {
                         ui.image((logo.id(), egui::vec2(40.0, 40.0)));
@@ -113,7 +114,7 @@ impl App {
                     .fill(pal().base)
                     .inner_margin(egui::Margin::symmetric(32, 24)),
             )
-            .show(ctx, |ui| {
+            .show_inside(root, |ui| {
                 if self.recent.is_empty() {
                     choice = self.welcome_empty(ui);
                 } else {
@@ -138,11 +139,12 @@ impl App {
         }
     }
 
-    pub(super) fn welcome_titlebar(ctx: &Context) {
-        egui::TopBottomPanel::top("welcome-title")
-            .exact_height(38.0)
+    pub(super) fn welcome_titlebar(root: &mut Ui) {
+        let ctx = &root.ctx().clone();
+        egui::Panel::top("welcome-title")
+            .exact_size(38.0)
             .frame(panel(pal().chrome))
-            .show(ctx, |ui| {
+            .show_inside(root, |ui| {
                 ui.horizontal_centered(|ui| {
                     ui.add_space(6.0);
                     chrome::window_buttons(ui, ctx);
@@ -366,6 +368,7 @@ fn project_row(ui: &mut Ui, path: &Path, selected: bool) -> Option<Choice> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use egui::Context;
     use std::io;
 
     #[test]

@@ -2032,7 +2032,7 @@ impl App {
 }
 
 impl eframe::App for App {
-    fn on_exit(&mut self, _: Option<&eframe::glow::Context>) {
+    fn on_exit(&mut self) {
         if self.window_changed.is_some() {
             self.save_preferences();
         }
@@ -2040,7 +2040,8 @@ impl eframe::App for App {
         language::stop_all(self.clients.drain().map(|(_, client)| client));
     }
 
-    fn update(&mut self, ctx: &Context, _: &mut eframe::Frame) {
+    fn ui(&mut self, root: &mut Ui, _: &mut eframe::Frame) {
+        let ctx = &root.ctx().clone();
         self.track_window(ctx);
         if self.closing != Closing::Allowed && ctx.input(|input| input.viewport().close_requested())
         {
@@ -2066,26 +2067,26 @@ impl eframe::App for App {
         // Before drawing: the project tree's rows are the ones drawn last frame.
         self.handle_drops(ctx);
         if self.workspace.is_none() && self.single.is_some() {
-            self.single_view(ctx);
+            self.single_view(root);
             chrome::resize_edges(ctx);
             return;
         }
         if self.workspace.is_none() {
-            self.welcome(ctx);
+            self.welcome(root);
             chrome::resize_edges(ctx);
             return;
         }
         self.shortcuts(ctx);
-        self.titlebar(ctx);
-        self.statusbar(ctx);
-        self.rail(ctx);
+        self.titlebar(root);
+        self.statusbar(root);
+        self.rail(root);
         if self.sidebar_open {
-            self.project_sidebar(ctx);
+            self.project_sidebar(root);
         }
         if self.agent {
-            self.agent_panel(ctx);
+            self.agent_panel(root);
         }
-        self.workbench(ctx);
+        self.workbench(root);
         self.dialogs(ctx);
         self.editing_dialogs(ctx);
         self.project_search(ctx);

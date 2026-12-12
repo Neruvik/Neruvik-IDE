@@ -184,10 +184,10 @@ mod tests {
         let ctx = Context::default();
         for width in [1020.0, 385.0, 720.0, 385.0] {
             let paint = || {
-                ctx.run(
+                ctx.run_ui(
                 RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(width, 300.0))), ..RawInput::default() },
-                |ctx| {
-                    egui::CentralPanel::default().show(ctx, |ui| {
+                |ui| {
+                    egui::CentralPanel::default().show_inside(ui, |ui| {
                         compact(ui);
                         let columns = [
                             TableColumn::new("Index", 115.0, 3.0),

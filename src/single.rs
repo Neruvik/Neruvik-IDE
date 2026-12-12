@@ -2,7 +2,7 @@
 //! `.neruvik` and no project features.
 
 use super::{
-    App, Closing, Context, FontId, Frame, Key, MAX_FILE, Path, PathBuf, RichText, Stroke, pal,
+    App, Closing, Context, FontId, Frame, Key, MAX_FILE, Path, PathBuf, RichText, Stroke, Ui, pal,
     preferences::AutoSave,
     save::{SaveSnapshot, SaveTrigger},
     split_line_endings,
@@ -127,17 +127,18 @@ impl App {
     }
 
     /// The window while a single file is open: title bar, toolbar, editor.
-    pub(super) fn single_view(&mut self, ctx: &Context) {
-        Self::welcome_titlebar(ctx);
+    pub(super) fn single_view(&mut self, root: &mut Ui) {
+        let ctx = &root.ctx().clone();
+        Self::welcome_titlebar(root);
         let save_key = ctx.input_mut(|input| input.consume_key(egui::Modifiers::COMMAND, Key::S));
-        let click = egui::TopBottomPanel::top("single-toolbar")
+        let click = egui::Panel::top("single-toolbar")
             .frame(
                 Frame::new()
                     .fill(pal().side)
                     .inner_margin(egui::Margin::symmetric(14, 8))
                     .stroke(Stroke::new(1.0_f32, pal().line)),
             )
-            .show(ctx, |ui| self.single_toolbar(ui))
+            .show_inside(root, |ui| self.single_toolbar(ui))
             .inner;
         egui::CentralPanel::default()
             .frame(
@@ -145,7 +146,7 @@ impl App {
                     .fill(pal().base)
                     .inner_margin(egui::Margin::same(8)),
             )
-            .show(ctx, |ui| self.single_editor(ui));
+            .show_inside(root, |ui| self.single_editor(ui));
         match click.or(save_key.then_some(Click::Save)) {
             Some(Click::Save) => self.save_single(ctx, SaveTrigger::Manual),
             Some(Click::Reload) => {
@@ -323,7 +324,7 @@ impl App {
             if egui::TextEdit::multiline(&mut file.text)
                 .id(egui::Id::new("single-file"))
                 .code_editor()
-                .frame(false)
+                .frame(egui::Frame::NONE.inner_margin(egui::Margin::symmetric(4, 2)))
                 .desired_width(f32::INFINITY)
                 .font(font.clone())
                 .layouter(&mut layout)
