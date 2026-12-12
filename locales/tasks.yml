@@ -68,6 +68,9 @@ tasks_panel.title.total:
 tasks_panel.clear_finished:
   en: "Clear Finished"
   pl: "Usuń zakończone z listy"
+tasks_panel.clear_finished.tooltip:
+  en: "Take merged tasks and tasks with a pull request off the list"
+  pl: "Zdejmij z listy zadania scalone i te z otwartym PR"
 tasks_panel.paste.hint:
   en: "Paste a task list, one per line; each gets its own worktree and agent"
   pl: "Wklej listę zadań, po jednym w linii; każde dostanie własny worktree i agenta"
@@ -98,12 +101,18 @@ tasks_panel.outcome.pr.tooltip:
 tasks_panel.state.queued:
   en: "Queued"
   pl: "W kolejce"
+tasks_panel.state.queued.tooltip:
+  en: "Starts on its own when there is room; a notice above the list says what holds it up"
+  pl: "Zacznie się samo, gdy zwolni się miejsce; komunikat nad listą mówi, co je wstrzymuje"
 tasks_panel.state.preparing:
   en: "Creating worktree…"
   pl: "Tworzy worktree…"
 tasks_panel.state.asking:
   en: "Asking for permission"
   pl: "Prosi o zgodę"
+tasks_panel.state.asking.tooltip:
+  en: "The agent waits for your answer below"
+  pl: "Agent czeka na Twoją odpowiedź poniżej"
 tasks_panel.state.working:
   en: "Agent working…"
   pl: "Agent pracuje…"
@@ -113,9 +122,15 @@ tasks_panel.state.committing:
 tasks_panel.state.reviewed:
   en: "Reviewed, ready"
   pl: "Przejrzane, gotowe"
+tasks_panel.state.reviewed.tooltip:
+  en: "You have seen the changes and can deliver them"
+  pl: "Zmiany są przejrzane i można je oddać"
 tasks_panel.state.review:
   en: "Needs review"
   pl: "Do przeglądu"
+tasks_panel.state.review.tooltip:
+  en: "The agent is done. Look at the changes before you deliver them"
+  pl: "Agent skończył. Przejrzyj zmiany, zanim je oddasz"
 tasks_panel.state.merging:
   en: "Merging…"
   pl: "Scala…"
@@ -137,6 +152,9 @@ tasks_panel.state.proposed:
 tasks_panel.state.stopped:
   en: "Stopped"
   pl: "Zatrzymane"
+tasks_panel.state.stopped.tooltip:
+  en: "The work so far is kept on the task's branch"
+  pl: "Dotychczasowa praca jest zachowana na gałęzi zadania"
 tasks_panel.state.conflicts.one:
   en: "Conflicts: %{n} file"
   pl: "Konflikty: %{n} plik"
@@ -146,6 +164,9 @@ tasks_panel.state.conflicts.few:
 tasks_panel.state.conflicts.many:
   en: "Conflicts: %{n} files"
   pl: "Konflikty: %{n} plików"
+tasks_panel.state.conflicts.tooltip:
+  en: "Click a file below to resolve it, then finish the merge"
+  pl: "Kliknij plik poniżej, aby go rozwiązać, a potem dokończ scalanie"
 tasks_panel.findings:
   en: "Guard: %{n} to check"
   pl: "Strażnik: %{n} do sprawdzenia"
@@ -155,9 +176,18 @@ tasks_panel.answer:
 tasks_panel.pause:
   en: "Pause"
   pl: "Wstrzymaj"
+tasks_panel.pause.tooltip:
+  en: "Take the task out of the queue; Retry puts it back"
+  pl: "Wyjmij zadanie z kolejki; Ponów wstawi je z powrotem"
+tasks_panel.stop.tooltip:
+  en: "Stop the agent and keep what it has done so far"
+  pl: "Zatrzymaj agenta i zachowaj to, co już zrobił"
 tasks_panel.show_changes:
   en: "Show Changes"
   pl: "Pokaż zmiany"
+tasks_panel.show_changes.tooltip:
+  en: "Open the diff of this task's branch"
+  pl: "Otwórz różnice z gałęzi tego zadania"
 tasks_panel.deliver.merge_to:
   en: "Merge to %{target}"
   pl: "Scal do %{target}"
@@ -176,9 +206,15 @@ tasks_panel.deliver.review_first.tooltip:
 tasks_panel.retry:
   en: "Retry"
   pl: "Ponów"
+tasks_panel.retry.tooltip:
+  en: "Put the task back in the queue"
+  pl: "Wstaw zadanie z powrotem do kolejki"
 tasks_panel.remove:
   en: "Remove"
   pl: "Usuń"
+tasks_panel.remove.tooltip:
+  en: "Take the task off the list; it has no changes to lose"
+  pl: "Zdejmij zadanie z listy; nie ma w nim zmian do stracenia"
 tasks_panel.resolve.tooltip:
   en: "Resolve the conflicts in this file"
   pl: "Rozwiąż konflikty w tym pliku"
@@ -197,6 +233,9 @@ tasks_panel.abort_merge.tooltip:
 tasks_panel.remove_from_list:
   en: "Remove from List"
   pl: "Usuń z listy"
+tasks_panel.remove_from_list.tooltip:
+  en: "Take the task off the list; the merged work or the pull request stays"
+  pl: "Zdejmij zadanie z listy; scalona praca lub PR zostaje"
 tasks_panel.outcome.caption:
   en: "OUTCOME"
   pl: "WYNIK"
@@ -206,6 +245,12 @@ tasks_panel.follow_up.hint:
 tasks_panel.follow_up.send:
   en: "Fix"
   pl: "Popraw"
+tasks_panel.follow_up.send.tooltip:
+  en: "Send this to the agent, which continues on the same branch"
+  pl: "Wyślij to agentowi, który będzie pracował dalej na tej samej gałęzi"
+tasks_panel.follow_up.empty.tooltip:
+  en: "First write what the agent should change"
+  pl: "Najpierw napisz, co agent ma zmienić"
 tasks_panel.discard.confirm:
   en: "Remove the worktree and the branch with the work?"
   pl: "Usunąć worktree i gałąź z pracą?"
@@ -218,6 +263,9 @@ tasks_panel.discard.no:
 tasks_panel.discard.start:
   en: "Discard Work"
   pl: "Odrzuć pracę"
+tasks_panel.discard.start.tooltip:
+  en: "Remove the worktree and the branch; asks first"
+  pl: "Usuń worktree i gałąź; najpierw zapyta"
 specs.panel.title:
   en: "Tasks"
   pl: "Zadania"
