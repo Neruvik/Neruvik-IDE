@@ -525,7 +525,7 @@ pub fn enable_window_shadow(cc: &eframe::CreationContext<'_>) {
         cyBottomHeight: 1,
     };
     // SAFETY: the handle belongs to the live window being created, and `margins` outlives the call.
-    unsafe { DwmExtendFrameIntoClientArea(window.hwnd.get() as _, &margins) };
+    unsafe { DwmExtendFrameIntoClientArea(window.hwnd.get() as _, &raw const margins) };
 }
 
 #[cfg(not(windows))]
