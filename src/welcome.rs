@@ -1,5 +1,5 @@
 use super::{
-    chrome, fs, name, pal, panel, workspace, App, Color32, Context, FontId, Frame, Key, Path,
+    bar, chrome, fs, name, pal, workspace, App, Color32, Context, FontId, Frame, Key, Path,
     PathBuf, RichText, Stroke, Ui,
 };
 
@@ -73,8 +73,7 @@ impl App {
             .frame(
                 Frame::new()
                     .fill(pal().side)
-                    .inner_margin(egui::Margin::symmetric(20, 24))
-                    .stroke(Stroke::new(1.0_f32, pal().line)),
+                    .inner_margin(egui::Margin::symmetric(20, 24)),
             )
             .show(ctx, |ui| {
                 ui.horizontal(|ui| {
@@ -142,7 +141,7 @@ impl App {
     pub(super) fn welcome_titlebar(ctx: &Context) {
         egui::TopBottomPanel::top("welcome-title")
             .exact_height(38.0)
-            .frame(panel(pal().chrome))
+            .frame(bar(pal().chrome))
             .show(ctx, |ui| {
                 ui.horizontal_centered(|ui| {
                     ui.add_space(6.0);

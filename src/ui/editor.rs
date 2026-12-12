@@ -723,21 +723,15 @@ impl App {
                                 tool_select = Some(tool);
                             }
                             if tab.middle_clicked()
-                                || chrome::icon_button(
-                                    ui,
-                                    atlas,
-                                    11,
-                                    &t!("editor.tab.close"),
-                                    false,
-                                )
-                                .clicked()
+                                || chrome::tab_button(ui, atlas, 11, &t!("editor.tab.close"), true)
+                                    .clicked()
                             {
                                 tool_close = Some(tool);
                             }
                         }
                         ui.add_space(5.0);
                         search =
-                            chrome::icon_button(ui, atlas, 9, &t!("editor.tab.find_file"), false)
+                            chrome::tab_button(ui, atlas, 9, &t!("editor.tab.find_file"), false)
                                 .clicked();
                     });
                 });
@@ -2168,11 +2162,13 @@ fn file_tab(
         .layout_no_wrap(label.clone(), FontId::proportional(13.0), pal().ink)
         .size()
         .x;
-    let width = (text_width + 72.0).clamp(112.0, 230.0);
-    let (rect, _) = ui.allocate_exact_size(egui::vec2(width, 42.0), egui::Sense::hover());
-    let close_rect = egui::Rect::from_center_size(
-        egui::pos2(rect.right() - 15.0, rect.center().y),
-        egui::vec2(23.0, 23.0),
+    let width = (text_width + 87.0).clamp(127.0, 245.0);
+    let (rect, _) =
+        ui.allocate_exact_size(egui::vec2(width, chrome::TAB_HEIGHT), egui::Sense::hover());
+    // A square as tall as the tab, flush with its right edge.
+    let close_rect = egui::Rect::from_min_max(
+        egui::pos2(rect.right() - chrome::TAB_HEIGHT, rect.top()),
+        rect.max,
     );
     let open_rect =
         egui::Rect::from_min_max(rect.min, egui::pos2(close_rect.left(), rect.bottom()));
@@ -2200,7 +2196,11 @@ fn file_tab(
         egui::WidgetInfo::labeled(egui::WidgetType::Button, true, t!("editor.tab.close"))
     });
     if dismiss.hovered() {
-        ui.painter().rect_filled(close_rect, 5.0, pal().hover);
+        ui.painter().rect_filled(
+            close_rect,
+            0.0,
+            chrome::close_fill(dismiss.is_pointer_button_down_on()),
+        );
     }
     let ink = if active { pal().ink } else { pal().muted };
     paint_clipped(ui, open_rect, 12.0, badge, FontId::monospace(10.0), color);
@@ -2209,7 +2209,12 @@ fn file_tab(
         ui.painter()
             .circle_filled(close_rect.center(), 3.0, pal().amber);
     } else {
-        paint_icon(ui, atlas, 11, close_rect.center(), 11.0, pal().muted);
+        let glyph = if dismiss.hovered() {
+            Color32::WHITE
+        } else {
+            pal().muted
+        };
+        paint_icon(ui, atlas, 11, close_rect.center(), 11.0, glyph);
     }
     ui.painter().vline(
         rect.right(),

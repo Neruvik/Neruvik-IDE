@@ -18,11 +18,7 @@ impl App {
         egui::SidePanel::right("agent")
             .default_width((ctx.screen_rect().width() * 0.234).clamp(292.0, 360.0))
             .width_range(285.0..=550.0)
-            .frame(
-                Frame::new()
-                    .fill(pal().agent)
-                    .stroke(Stroke::new(1.0_f32, pal().line)),
-            )
+            .frame(Frame::new().fill(pal().agent))
             .show(ctx, |ui| {
                 ui.spacing_mut().item_spacing.y = 0.0;
                 self.agent_header(ui);

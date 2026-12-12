@@ -174,7 +174,7 @@ pub fn tab(
         .as_ref()
         .map_or(0.0, |badge| badge.size().x.max(8.0) + 14.0);
     let inset = if icons_only {
-        22.0
+        26.0
     } else if icon.is_some() {
         30.0
     } else {
@@ -195,8 +195,11 @@ pub fn tab(
             ui,
             atlas,
             icon,
-            egui::pos2(rect.left() + 16.0, rect.center().y),
-            13.0,
+            egui::pos2(
+                rect.left() + if icons_only { 18.0 } else { 16.0 },
+                rect.center().y,
+            ),
+            if icons_only { 16.0 } else { 13.0 },
             pal().muted,
         );
     }
@@ -221,6 +224,55 @@ pub fn tab(
     } else {
         response
     }
+}
+
+/// The height of a tab, and the side of the square buttons next to the tabs.
+pub const TAB_HEIGHT: f32 = 42.0;
+
+/// The red fill of a close button under the pointer, and while pressed.
+pub fn close_fill(pressed: bool) -> Color32 {
+    if pressed {
+        Color32::from_rgb(241, 112, 122)
+    } else {
+        Color32::from_rgb(232, 17, 35)
+    }
+}
+
+/// A flat square button as tall as a tab: red under the pointer for closing, otherwise a faint
+/// tint of the text color.
+pub fn tab_button(
+    ui: &mut Ui,
+    atlas: Option<&egui::TextureHandle>,
+    icon: usize,
+    label: &str,
+    closes: bool,
+) -> egui::Response {
+    let (rect, response) =
+        ui.allocate_exact_size(egui::vec2(TAB_HEIGHT, TAB_HEIGHT), egui::Sense::click());
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, label));
+    let hovered = response.hovered();
+    if hovered {
+        let pressed = response.is_pointer_button_down_on();
+        let ink = pal().ink;
+        let fill = if closes {
+            close_fill(pressed)
+        } else {
+            Color32::from_rgba_unmultiplied(
+                ink.r(),
+                ink.g(),
+                ink.b(),
+                if pressed { 30 } else { 20 },
+            )
+        };
+        ui.painter().rect_filled(rect, 0.0, fill);
+    }
+    let glyph = if hovered && closes {
+        Color32::WHITE
+    } else {
+        pal().muted
+    };
+    paint_icon(ui, atlas, icon, rect.center(), 13.0, glyph);
+    response.on_hover_text(label)
 }
 
 pub fn underline(ui: &Ui, rect: egui::Rect, inset: f32) {
@@ -457,13 +509,23 @@ pub fn settings_button(ui: &mut Ui, label: &str) -> egui::Response {
     response
 }
 
+/// Whether Neruvik draws its own window frame and buttons instead of the system's.
+pub const fn custom_frame() -> bool {
+    cfg!(any(windows, target_os = "linux"))
+}
+
 pub fn windows_controls(ui: &mut Ui, ctx: &Context) {
-    if !cfg!(windows) {
+    if !custom_frame() {
         return;
     }
     let maximized = ctx.input(|input| input.viewport().maximized.unwrap_or(false));
-    let stroke = Stroke::new(1.0_f32, pal().ink);
-    for (label, command) in [
+    let screen = ctx.screen_rect();
+    // The title bar's full height: the content area plus the margin of its frame on both sides.
+    let (bar_top, bar_bottom) = (
+        ui.max_rect().top() - TITLE_BAR_MARGIN,
+        ui.max_rect().bottom() + TITLE_BAR_MARGIN,
+    );
+    for (index, (label, command)) in [
         (t!("chrome.window.close"), egui::ViewportCommand::Close),
         (
             if maximized {
@@ -477,56 +539,127 @@ pub fn windows_controls(ui: &mut Ui, ctx: &Context) {
             t!("chrome.window.minimize"),
             egui::ViewportCommand::Minimized(true),
         ),
-    ] {
+    ]
+    .into_iter()
+    .enumerate()
+    {
         let close = matches!(command, egui::ViewportCommand::Close);
-        let (rect, response) = ui.allocate_exact_size(egui::vec2(44.0, 30.0), egui::Sense::click());
-        response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, &*label));
-        if response.hovered() {
-            ui.painter().rect_filled(
+        // The close button's last stretch lies in the margin of the title bar's frame.
+        let width = if close {
+            CONTROL_WIDTH - TITLE_BAR_MARGIN
+        } else {
+            CONTROL_WIDTH
+        };
+        let (slot, _) = ui.allocate_exact_size(egui::vec2(width, 30.0), egui::Sense::hover());
+        // The button fills the whole title bar height, and the close button also the corner
+        // that the bar's inner margin leaves free, like the buttons of a native window.
+        let rect = egui::Rect::from_min_max(
+            egui::pos2(slot.left(), bar_top),
+            egui::pos2(
+                if close { screen.right() } else { slot.right() },
+                bar_bottom,
+            ),
+        );
+        let response = ui
+            .interact(
                 rect,
-                4.0,
-                if close {
-                    Color32::from_rgb(196, 43, 28)
-                } else {
-                    pal().hover
-                },
-            );
+                ui.id().with(("window-control", index)),
+                egui::Sense::click(),
+            )
+            .on_hover_text(&*label);
+        response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, &*label));
+        let pressed = response.is_pointer_button_down_on();
+        if response.hovered() || pressed {
+            ui.painter()
+                .rect_filled(rect, 0.0, control_fill(close, pressed));
         }
-        let c = rect.center();
-        match command {
-            egui::ViewportCommand::Close => {
-                ui.painter().line_segment(
-                    [
-                        egui::pos2(c.x - 5.0, c.y - 5.0),
-                        egui::pos2(c.x + 5.0, c.y + 5.0),
-                    ],
-                    stroke,
-                );
-                ui.painter().line_segment(
-                    [
-                        egui::pos2(c.x + 5.0, c.y - 5.0),
-                        egui::pos2(c.x - 5.0, c.y + 5.0),
-                    ],
-                    stroke,
-                );
-            }
-            egui::ViewportCommand::Minimized(_) => {
-                ui.painter().hline(c.x - 5.0..=c.x + 5.0, c.y, stroke);
-            }
-            _ => {
-                ui.painter().rect_stroke(
-                    egui::Rect::from_center_size(c, egui::vec2(10.0, 10.0)),
-                    1.0,
-                    stroke,
-                    egui::StrokeKind::Inside,
-                );
-            }
-        }
-        if response.on_hover_text(label).clicked() {
+        let glyph = if close && response.hovered() {
+            Color32::WHITE
+        } else {
+            pal().ink
+        };
+        paint_control_glyph(
+            ui,
+            &command,
+            maximized,
+            egui::pos2(rect.center().x, slot.center().y),
+            Stroke::new(1.0_f32, glyph),
+        );
+        if response.clicked() {
             ctx.send_viewport_cmd(command);
         }
     }
     ui.add_space(6.0);
+}
+
+const CONTROL_WIDTH: f32 = 46.0;
+/// The height of the title bar's content, inside the margin of its frame.
+pub const TITLE_BAR_HEIGHT: f32 = 53.0;
+/// The inner margin of the title bar's frame, as in `bar` in `main.rs`.
+const TITLE_BAR_MARGIN: f32 = 8.0;
+
+/// The hover and pressed backgrounds: red for closing, a faint tint of the text color for the
+/// rest, which stays visible on both light and dark themes.
+fn control_fill(close: bool, pressed: bool) -> Color32 {
+    if close {
+        return if pressed {
+            Color32::from_rgb(241, 112, 122)
+        } else {
+            Color32::from_rgb(232, 17, 35)
+        };
+    }
+    let ink = pal().ink;
+    Color32::from_rgba_unmultiplied(ink.r(), ink.g(), ink.b(), if pressed { 30 } else { 20 })
+}
+
+fn paint_control_glyph(
+    ui: &Ui,
+    command: &egui::ViewportCommand,
+    maximized: bool,
+    c: egui::Pos2,
+    stroke: Stroke,
+) {
+    let painter = ui.painter();
+    match command {
+        egui::ViewportCommand::Close => {
+            painter.line_segment(
+                [c + egui::vec2(-5.0, -5.0), c + egui::vec2(5.0, 5.0)],
+                stroke,
+            );
+            painter.line_segment(
+                [c + egui::vec2(5.0, -5.0), c + egui::vec2(-5.0, 5.0)],
+                stroke,
+            );
+        }
+        egui::ViewportCommand::Minimized(_) => {
+            painter.hline(c.x - 5.0..=c.x + 5.0, c.y, stroke);
+        }
+        _ if maximized => {
+            // Restore: a square in front of the corner of another one.
+            let front = egui::Rect::from_min_size(c + egui::vec2(-5.0, -2.0), egui::vec2(7.0, 7.0));
+            painter.rect_stroke(front, 0.0, stroke, egui::StrokeKind::Inside);
+            let (left, right) = (c.x - 2.0, c.x + 5.0);
+            let (top, bottom) = (c.y - 5.0, c.y + 2.0);
+            painter.line_segment([egui::pos2(left, top), egui::pos2(right, top)], stroke);
+            painter.line_segment([egui::pos2(right, top), egui::pos2(right, bottom)], stroke);
+            painter.line_segment(
+                [egui::pos2(left, top), egui::pos2(left, front.top())],
+                stroke,
+            );
+            painter.line_segment(
+                [egui::pos2(right, bottom), egui::pos2(front.right(), bottom)],
+                stroke,
+            );
+        }
+        _ => {
+            painter.rect_stroke(
+                egui::Rect::from_center_size(c, egui::vec2(10.0, 10.0)),
+                0.0,
+                stroke,
+                egui::StrokeKind::Inside,
+            );
+        }
+    }
 }
 
 const EDGE: f32 = 5.0;
@@ -573,7 +706,7 @@ fn resize_cursor(direction: egui::ResizeDirection) -> egui::CursorIcon {
     }
 }
 
-// Without system decorations Windows gives the window no resize border, so the edges are handled here.
+// Without system decorations Windows and Wayland give the window no resize border, so the edges are handled here.
 pub fn resize_edges(ctx: &Context) {
     let (maximized, fullscreen) = ctx.input(|input| {
         let viewport = input.viewport();
@@ -582,10 +715,33 @@ pub fn resize_edges(ctx: &Context) {
             viewport.fullscreen.unwrap_or(false),
         )
     });
-    if !cfg!(windows) || maximized || fullscreen {
+    if !custom_frame() || maximized || fullscreen {
         return;
     }
+    window_border(ctx);
     edge_areas(ctx);
+}
+
+/// A thin outline around the window: without system decorations Windows and Wayland draw none, and the
+/// window would blend into whatever is behind it.
+fn window_border(ctx: &Context) {
+    if !custom_frame() {
+        return;
+    }
+    let ink = pal().ink;
+    ctx.layer_painter(egui::LayerId::new(
+        egui::Order::Foreground,
+        egui::Id::new("window-border"),
+    ))
+    .rect_stroke(
+        ctx.screen_rect(),
+        0.0,
+        Stroke::new(
+            1.0_f32,
+            Color32::from_rgba_unmultiplied(ink.r(), ink.g(), ink.b(), 70),
+        ),
+        egui::StrokeKind::Inside,
+    );
 }
 
 fn edge_areas(ctx: &Context) {
