@@ -1332,6 +1332,7 @@ fn change_lists(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::RunUiQuiet as _;
     use std::time::{Duration, Instant};
 
     #[test]
@@ -1352,7 +1353,7 @@ mod tests {
                 )),
                 ..Default::default()
             };
-            let output = ctx.run_ui(input, |ui| {
+            let output = ctx.run_ui_quiet(input, |ui| {
                 egui::CentralPanel::default()
                     .frame(egui::Frame::NONE)
                     .show(ui, |ui| {

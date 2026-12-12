@@ -828,6 +828,7 @@ pub fn whole(value: f32) -> usize {
 #[cfg(test)]
 mod resize_tests {
     use super::*;
+    use crate::RunUiQuiet as _;
     use egui::ResizeDirection::*;
 
     #[test]
@@ -864,7 +865,7 @@ mod resize_tests {
                 events: vec![egui::Event::PointerMoved(egui::pos2(1398.0, 450.0))],
                 ..Default::default()
             };
-            let _ = ctx.run_ui(input, |ui| {
+            let _ = ctx.run_ui_quiet(input, |ui| {
                 let ctx = &ui.ctx().clone();
                 egui::CentralPanel::default().show(ui, |_| {});
                 edge_areas(ctx);

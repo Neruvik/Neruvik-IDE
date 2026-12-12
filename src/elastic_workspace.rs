@@ -1565,6 +1565,7 @@ impl Panel {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::RunUiQuiet as _;
     use std::{fs, io, path::Path};
 
     #[test]
@@ -1583,7 +1584,7 @@ mod tests {
         app.open_elastic_workspace(&ctx);
         assert_eq!(app.tools, [tools::Tool::Elasticsearch]);
         assert_eq!(app.tool, Some(tools::Tool::Elasticsearch));
-        let output = ctx.run_ui(egui::RawInput::default(), |ui| app.workbench(ui));
+        let output = ctx.run_ui_quiet(egui::RawInput::default(), |ui| app.workbench(ui));
         assert_eq!(output.viewport_output.len(), 1);
         assert_eq!(app.active, active_file);
 
@@ -1604,7 +1605,7 @@ mod tests {
             {"index": "orders", "state": "UNASSIGNED", "prirep": "r", "unassigned.reason": "NODE_LEFT"},
             {"index": "archive", "state": "UNKNOWN"},
         ]);
-        let output = ctx.run_ui(egui::RawInput::default(), |ui| {
+        let output = ctx.run_ui_quiet(egui::RawInput::default(), |ui| {
             egui::CentralPanel::default().show(ui, |ui| {
                 shards_view(ui, &data, &mut "orders".into());
             });
@@ -1736,7 +1737,7 @@ mod tests {
                 events,
                 ..egui::RawInput::default()
             };
-            ctx.run_ui(input, |ui| {
+            ctx.run_ui_quiet(input, |ui| {
                 let ctx = &ui.ctx().clone();
                 egui::CentralPanel::default().show(ui, |ui| app.elastic_documents_ui(ui, ctx));
             })

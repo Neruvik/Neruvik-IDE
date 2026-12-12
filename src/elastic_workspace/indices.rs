@@ -996,6 +996,7 @@ impl super::Panel {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::RunUiQuiet as _;
     use serde_json::json;
 
     #[test]
@@ -1011,7 +1012,7 @@ mod tests {
         ];
         for (width, columns) in [(1090.0, 6), (610.0, 3), (356.0, 2)] {
             let frame = || {
-                ctx.run_ui(
+                ctx.run_ui_quiet(
                     egui::RawInput {
                         screen_rect: Some(egui::Rect::from_min_size(
                             egui::Pos2::ZERO,

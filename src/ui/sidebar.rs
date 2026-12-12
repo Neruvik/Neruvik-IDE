@@ -584,6 +584,7 @@ impl SearchItem {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::RunUiQuiet as _;
 
     #[test]
     fn tree_actions_reach_nested_folders_and_scroll_to_the_active_file() {
@@ -596,7 +597,7 @@ mod tests {
         let frame = |expanded: Option<bool>, reveal| {
             let mut rows = Vec::new();
             let mut viewport = egui::Rect::NOTHING;
-            let _ = ctx.run_ui(egui::RawInput::default(), |ui| {
+            let _ = ctx.run_ui_quiet(egui::RawInput::default(), |ui| {
                 egui::CentralPanel::default().show(ui, |ui| {
                     let scroll = egui::ScrollArea::vertical()
                         .max_height(75.0)
@@ -661,7 +662,7 @@ mod tests {
                 events,
                 ..Default::default()
             };
-            ctx.run_ui(input, |ui| editor.project_sidebar(ui))
+            ctx.run_ui_quiet(input, |ui| editor.project_sidebar(ui))
         };
         let idle = frame(&mut editor, Vec::new());
         let project_name = name(project.path());

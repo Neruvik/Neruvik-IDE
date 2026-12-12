@@ -85,6 +85,7 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::{AutoSave, Context, Instant, State};
+    use crate::RunUiQuiet as _;
     use crate::{App, preferences::Preferences, ui::editor::editor_id};
     use std::{fs, io, path::Path};
 
@@ -143,7 +144,7 @@ mod tests {
             .collect(),
             ..Default::default()
         };
-        let _ = ctx.run_ui(input, |ui| {
+        let _ = ctx.run_ui_quiet(input, |ui| {
             let ctx = &ui.ctx().clone();
             let editor = editor_id(Some(&root), Path::new("a.txt"));
             ctx.memory_mut(|memory| memory.request_focus(editor));

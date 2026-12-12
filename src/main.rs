@@ -2157,6 +2157,22 @@ fn main() -> eframe::Result {
     )
 }
 
+/// Runs a context pass for a test and discards its texture changes: egui asserts that
+/// they are handled when the output is dropped.
+#[cfg(test)]
+pub(crate) trait RunUiQuiet {
+    fn run_ui_quiet(&self, input: egui::RawInput, run_ui: impl FnMut(&mut Ui)) -> egui::FullOutput;
+}
+
+#[cfg(test)]
+impl RunUiQuiet for Context {
+    fn run_ui_quiet(&self, input: egui::RawInput, run_ui: impl FnMut(&mut Ui)) -> egui::FullOutput {
+        let mut output = self.run_ui(input, run_ui);
+        output.textures_delta.clear();
+        output
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

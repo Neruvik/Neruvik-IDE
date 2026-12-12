@@ -2293,6 +2293,7 @@ fn toolbar_buttons(
 #[cfg(test)]
 mod completion_tests {
     use super::*;
+    use crate::RunUiQuiet as _;
     use serde_json::json;
     use std::{fs, io};
 
@@ -2369,7 +2370,7 @@ mod completion_tests {
                 }],
                 ..Default::default()
             };
-            let _ = ctx.run_ui(input, |ui| {
+            let _ = ctx.run_ui_quiet(input, |ui| {
                 let ctx = &ui.ctx().clone();
                 ctx.memory_mut(|memory| memory.request_focus(editor));
                 app.shortcuts(ctx);
@@ -2434,6 +2435,7 @@ mod completion_tests {
 #[cfg(test)]
 mod caret_tests {
     use super::*;
+    use crate::RunUiQuiet as _;
     use egui::{Event, Modifiers, PointerButton, Pos2};
     use std::{fs, io};
 
@@ -2522,12 +2524,13 @@ mod caret_tests {
                     egui::vec2(1200.0, 800.0),
                 )),
                 time: Some(self.time),
-                modifiers,
-                events,
+                events: std::iter::once(egui::Event::ModifiersChanged(modifiers))
+                    .chain(events)
+                    .collect(),
                 ..Default::default()
             };
             let (app, editor) = (&mut self.app, self.editor);
-            let output = self.ctx.run_ui(input, |ui| {
+            let output = self.ctx.run_ui_quiet(input, |ui| {
                 let ctx = &ui.ctx().clone();
                 if focus && !ctx.memory(|memory| memory.has_focus(editor)) {
                     ctx.memory_mut(|memory| memory.request_focus(editor));
@@ -2775,7 +2778,7 @@ mod caret_tests {
     #[test]
     fn file_toolbar_keeps_breadcrumbs_without_code_or_usages() {
         let ctx = Context::default();
-        let output = ctx.run_ui(egui::RawInput::default(), |ui| {
+        let output = ctx.run_ui_quiet(egui::RawInput::default(), |ui| {
             egui::CentralPanel::default().show(ui, |ui| {
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     let _ = toolbar_buttons(ui, None, false, "example.rs");
@@ -3789,12 +3792,11 @@ mod caret_tests {
                 egui::vec2(1200.0, 800.0),
             )),
             time: Some(harness.time + 1.0),
-            modifiers: chord,
-            events: vec![key(Key::M, chord)],
+            events: vec![egui::Event::ModifiersChanged(chord), key(Key::M, chord)],
             ..Default::default()
         };
         let (app, editor) = (&mut harness.app, harness.editor);
-        let _output = harness.ctx.run_ui(input, |ui| {
+        let _output = harness.ctx.run_ui_quiet(input, |ui| {
             let ctx = &ui.ctx().clone();
             ctx.memory_mut(|memory| memory.request_focus(editor));
             app.workbench(ui);
@@ -4340,9 +4342,11 @@ mod caret_tests {
     /// would hide the delay asked for here.
     fn folding_wake(app: &mut App) -> Duration {
         let quiet = Context::default();
-        // A context's first pass always asks for the next one at once.
-        let _ = quiet.run_ui(egui::RawInput::default(), |_| {});
-        let output = quiet.run_ui(egui::RawInput::default(), |ui| {
+        // A context's first passes ask for the next one at once; egui 0.36 needs three.
+        for _ in 0..3 {
+            let _ = quiet.run_ui_quiet(egui::RawInput::default(), |_| {});
+        }
+        let output = quiet.run_ui_quiet(egui::RawInput::default(), |ui| {
             let ctx = &ui.ctx().clone();
             app.ask_for_folding(ctx, 0);
         });

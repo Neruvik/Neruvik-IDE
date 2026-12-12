@@ -1226,6 +1226,7 @@ pub(crate) fn code_result_row(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::RunUiQuiet as _;
     use std::io;
 
     fn run(search: &Search) -> (Vec<Hit>, bool) {
@@ -1404,17 +1405,19 @@ mod tests {
         editor.search.query = "needle".into();
         let modifiers = egui::Modifiers::COMMAND | egui::Modifiers::SHIFT;
         let input = egui::RawInput {
-            modifiers,
-            events: vec![egui::Event::Key {
-                key: Key::F,
-                physical_key: Some(Key::F),
-                pressed: true,
-                repeat: false,
-                modifiers,
-            }],
+            events: vec![
+                egui::Event::ModifiersChanged(modifiers),
+                egui::Event::Key {
+                    key: Key::F,
+                    physical_key: Some(Key::F),
+                    pressed: true,
+                    repeat: false,
+                    modifiers,
+                },
+            ],
             ..Default::default()
         };
-        let _ = ctx.run_ui(input, |ui| editor.shortcuts(ui.ctx()));
+        let _ = ctx.run_ui_quiet(input, |ui| editor.shortcuts(ui.ctx()));
         while editor.search.running.is_some() {
             assert!(Instant::now() < deadline);
             editor.poll_search();

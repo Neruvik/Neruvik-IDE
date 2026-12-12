@@ -263,6 +263,7 @@ fn snippet(line: &str, range: language::Range) -> [String; 3] {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::RunUiQuiet as _;
     use crate::{Operation, Request};
     use serde_json::json;
     use std::{fs, io};
@@ -300,7 +301,7 @@ mod tests {
         };
         app.dock = Some(Dock::Problems);
         app.response(&request, &reply);
-        let _ = ctx.run_ui(egui::RawInput::default(), |ui| {
+        let _ = ctx.run_ui_quiet(egui::RawInput::default(), |ui| {
             let ctx = &ui.ctx().clone();
             app.references_popup(ctx, Pos2::new(120.0, 100.0));
         });

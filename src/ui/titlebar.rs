@@ -247,6 +247,7 @@ fn run_picker(ui: &mut Ui, workspace: &Workspace, task: usize) -> Option<TopActi
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::RunUiQuiet as _;
 
     #[test]
     fn run_picker_opens_without_an_environment_picker() -> std::io::Result<()> {
@@ -257,7 +258,7 @@ mod tests {
         app.open_project(project.path(), &ctx);
         app.environment = "Staging".into();
         let mut frame = |events| {
-            ctx.run_ui(
+            ctx.run_ui_quiet(
                 egui::RawInput {
                     events,
                     ..Default::default()

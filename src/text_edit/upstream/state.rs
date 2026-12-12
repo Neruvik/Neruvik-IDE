@@ -1,4 +1,4 @@
-// Copied from egui 0.35.0, src/widgets/text_edit/state.rs, by scripts/vendor-text-edit.sh.
+// Copied from egui 0.36.2, src/widgets/text_edit/state.rs, by scripts/vendor-text-edit.sh.
 // License: ../LICENSE-egui-MIT.
 // Do not edit by hand: Neruvik changes live in scripts/text_edit.patch.
 
@@ -93,7 +93,7 @@ pub(crate) enum TextEditCursorPurpose {
         /// irrelevant.
         ///
         /// When `None`, no active range is displayed.
-        active_range: Option<std::ops::Range<CCursor>>,
+        active_range: Option<core::ops::Range<CCursor>>,
     },
 }
 

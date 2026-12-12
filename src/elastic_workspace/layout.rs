@@ -177,6 +177,7 @@ pub(super) fn tab(ui: &mut Ui, title: &str, active: bool) -> egui::Response {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::RunUiQuiet as _;
     use egui::{Context, Pos2, RawInput, Rect, Shape};
 
     #[test]
@@ -184,7 +185,7 @@ mod tests {
         let ctx = Context::default();
         for width in [1020.0, 385.0, 720.0, 385.0] {
             let paint = || {
-                ctx.run_ui(
+                ctx.run_ui_quiet(
                 RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(width, 300.0))), ..RawInput::default() },
                 |ui| {
                     egui::CentralPanel::default().show(ui, |ui| {

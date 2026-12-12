@@ -226,6 +226,7 @@ fn paint_gear(ui: &Ui, center: egui::Pos2, ink: Color32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::RunUiQuiet as _;
 
     #[test]
     fn navigation_labels_return_when_disabled_or_icons_are_missing() {
@@ -236,7 +237,7 @@ mod tests {
             if missing {
                 app.icon_atlas = None;
             }
-            let output = ctx.run_ui(egui::RawInput::default(), |ui| {
+            let output = ctx.run_ui_quiet(egui::RawInput::default(), |ui| {
                 app.rail(ui);
                 egui::CentralPanel::default().show(ui, |ui| {
                     let _ = crate::chrome::tab(

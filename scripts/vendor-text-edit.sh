@@ -55,6 +55,7 @@ for entry in widgets/text_edit/builder.rs widgets/text_edit/output.rs widgets/te
             -e 's/crate::([A-Za-z])/egui::\1/g' \
             -e 's/^use (emath|epaint)::/use egui::\1::/' \
             -e '/^    .*, epaint,$/ s/, epaint,$/,/' \
+            -e '/^    epaint,$/d' \
             -e 's/(^|[^:A-Za-z_])(emath|epaint)::/\1egui::\2::/g' \
             -e 's/(^|[^:A-Za-z_])accesskit::/\1egui::accesskit::/g' \
             -e '/^ *#\[cfg\(feature = "accesskit"\)\]$/d' \
