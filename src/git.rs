@@ -1187,6 +1187,23 @@ fn no_repository(ui: &mut Ui, error: Option<&str>) {
     }
 }
 
+/// The branch name as the row shows it: whole when it fits in `columns` monospace characters,
+/// otherwise cut and ended with `…`, so a long name keeps its row on one line.
+fn branch_text(name: &str, columns: usize) -> String {
+    if name.chars().count() <= columns {
+        return name.to_owned();
+    }
+    match columns {
+        0 => String::new(),
+        1 => "…".to_owned(),
+        _ => {
+            let mut text: String = name.chars().take(columns - 1).collect();
+            text.push('…');
+            text
+        }
+    }
+}
+
 /// The current branch, with push and pull and how far it is from its upstream.
 fn branch_row(
     ui: &mut Ui,
@@ -1195,20 +1212,15 @@ fn branch_row(
     busy: bool,
 ) -> Option<Action> {
     let mut action = None;
+    let branch = status
+        .branch
+        .clone()
+        .unwrap_or_else(|| t!("git.detached_head").into_owned());
     ui.horizontal(|ui| {
         ui.add_space(4.0);
         chrome::paint_small_icon(ui, atlas, 2);
-        ui.label(
-            RichText::new(
-                status
-                    .branch
-                    .as_deref()
-                    .map_or_else(|| t!("git.detached_head").into_owned(), str::to_owned),
-            )
-            .monospace()
-            .size(12.0)
-            .color(pal().ink),
-        );
+        // The buttons keep the right edge; the name takes what is left, on one line, and the
+        // tooltip carries the whole name when the row is too narrow for it.
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             let push_hint = match &status.upstream {
                 Some(upstream) => t!("git.push.hint", upstream = upstream).into_owned(),
@@ -1235,6 +1247,19 @@ fn branch_row(
             {
                 action = Some(Action::Pull);
             }
+            let font = FontId::monospace(12.0);
+            let advance = ui.fonts(|fonts| fonts.glyph_width(&font, 'M')).max(1.0);
+            let columns = (ui.available_width() / advance).floor().max(1.0) as usize;
+            ui.add(
+                egui::Label::new(
+                    RichText::new(branch_text(&branch, columns))
+                        .monospace()
+                        .size(12.0)
+                        .color(pal().ink),
+                )
+                .truncate(),
+            )
+            .on_hover_text(branch.clone());
         });
     });
     action
@@ -1691,5 +1716,34 @@ mod tests {
         assert_eq!(app.git.mark(Path::new(".neruvik/config.json")), Some('U'));
         assert!(app.workspace.as_ref().unwrap().branch.is_some());
         Ok(())
+    }
+
+    #[test]
+    fn a_branch_name_that_fits_the_row_is_shown_whole() {
+        assert_eq!(branch_text("main", 12), "main");
+        assert_eq!(branch_text("main", 4), "main");
+        assert_eq!(branch_text("main", 40), "main");
+    }
+
+    #[test]
+    fn a_long_branch_name_ends_in_an_ellipsis_within_the_row() {
+        let name = "neruvik/fix-parser-wraps-a-very-long-branch-name-in-the-git-panel";
+        let shown = branch_text(name, 18);
+        assert_eq!(shown.chars().count(), 18);
+        assert!(shown.ends_with('…'), "{shown}");
+        assert!(name.starts_with(shown.trim_end_matches('…')), "{shown}");
+    }
+
+    #[test]
+    fn elision_counts_characters_not_bytes() {
+        let name = "нерувик/ветка/с-очень-длинным-именем";
+        let shown = branch_text(name, 10);
+        assert_eq!(shown.chars().count(), 10);
+        assert!(shown.ends_with('…'), "{shown}");
+    }
+
+    #[test]
+    fn no_room_for_any_character_shows_nothing() {
+        assert_eq!(branch_text("main", 0), "");
     }
 }
