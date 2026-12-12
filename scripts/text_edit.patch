@@ -12,7 +12,7 @@ diff -ru a/src/text_edit/upstream/builder.rs b/src/text_edit/upstream/builder.rs
      classes: Classes,
  }
  
-@@ -160,6 +161,7 @@
+@@ -168,6 +169,7 @@
              clip_text: false,
              char_limit: usize::MAX,
              return_key: Some(KeyboardShortcut::new(Modifiers::NONE, Key::Enter)),
@@ -20,7 +20,7 @@ diff -ru a/src/text_edit/upstream/builder.rs b/src/text_edit/upstream/builder.rs
              background_color: None,
              classes: Classes::default(),
          }
-@@ -446,6 +448,13 @@
+@@ -459,6 +461,13 @@
          self.return_key = return_key.into();
          self
      }
@@ -34,7 +34,7 @@ diff -ru a/src/text_edit/upstream/builder.rs b/src/text_edit/upstream/builder.rs
  }
  
  // ----------------------------------------------------------------------------
-@@ -522,6 +531,7 @@
+@@ -535,6 +544,7 @@
              char_limit,
              return_key,
              background_color,
@@ -42,7 +42,7 @@ diff -ru a/src/text_edit/upstream/builder.rs b/src/text_edit/upstream/builder.rs
              mut classes,
          } = self;
  
-@@ -680,6 +690,7 @@
+@@ -693,6 +703,7 @@
                          event_filter,
                          return_key,
                      },
@@ -50,7 +50,7 @@ diff -ru a/src/text_edit/upstream/builder.rs b/src/text_edit/upstream/builder.rs
                  );
  
                  if changed {
-@@ -871,13 +882,22 @@
+@@ -883,13 +894,22 @@
              }
  
              let is_being_dragged = ui.is_being_dragged(response.id);
@@ -79,8 +79,8 @@ diff -ru a/src/text_edit/upstream/builder.rs b/src/text_edit/upstream/builder.rs
 +            };
  
              if did_interact || response.clicked() {
-                 ui.memory_mut(|mem| mem.request_focus(response.id));
-@@ -980,6 +1000,7 @@
+                 // A new press moves the caret, so it ends any composition even when this
+@@ -1007,6 +1027,7 @@
  
          if ui.is_rect_visible(inner_rect) {
              let has_focus = ui.memory(|mem| mem.has_focus(id));
@@ -88,7 +88,7 @@ diff -ru a/src/text_edit/upstream/builder.rs b/src/text_edit/upstream/builder.rs
  
              if has_focus
                  && (state.cursor_purpose.is_selection() || should_paint_ime_visuals_the_legacy_way)
-@@ -988,6 +1009,11 @@
+@@ -1015,6 +1036,11 @@
                  // Add text selection rectangles to the galley:
                  paint_text_selection(&mut galley, ui.visuals(), &cursor_range, None);
              }
@@ -100,7 +100,7 @@ diff -ru a/src/text_edit/upstream/builder.rs b/src/text_edit/upstream/builder.rs
  
              painter.galley(
                  galley_pos - vec2(galley.rect.left(), 0.0),
-@@ -1047,6 +1073,16 @@
+@@ -1074,6 +1100,16 @@
                                  );
                              }
                          }
@@ -117,7 +117,7 @@ diff -ru a/src/text_edit/upstream/builder.rs b/src/text_edit/upstream/builder.rs
                      }
                      if ui.memory(|mem| mem.owns_ime_events(id)) {
                          // Set IME output (in screen coords) when text is editable and visible
-@@ -1195,6 +1231,7 @@
+@@ -1222,6 +1258,7 @@
      galley: &mut Arc<Galley>,
      layouter: &mut dyn FnMut(&Ui, &dyn TextBuffer, f32) -> Arc<Galley>,
      opts: &EventsOptions,
@@ -125,7 +125,7 @@ diff -ru a/src/text_edit/upstream/builder.rs b/src/text_edit/upstream/builder.rs
  ) -> (bool, CCursorRange) {
      let EventsOptions {
          id,
-@@ -1325,9 +1362,12 @@
+@@ -1352,9 +1389,12 @@
              }) =>
              {
                  if multiline {

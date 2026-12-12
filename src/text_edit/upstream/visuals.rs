@@ -1,4 +1,4 @@
-// Copied from egui 0.37.0, src/text_selection/visuals.rs, by scripts/vendor-text-edit.sh.
+// Copied from egui 0.38.0, src/text_selection/visuals.rs, by scripts/vendor-text-edit.sh.
 // License: ../LICENSE-egui-MIT.
 // Do not edit by hand: Neruvik changes live in scripts/text_edit.patch.
 
@@ -19,7 +19,7 @@ use egui::{
 
 use egui::text_selection::CCursorRange;
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Copy, Debug)]
 pub struct RowVertexIndices {
     pub row: usize,
     pub vertex_indices: [u32; 6],

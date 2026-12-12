@@ -1,4 +1,4 @@
-// Copied from egui 0.37.0, src/widgets/text_edit/output.rs, by scripts/vendor-text-edit.sh.
+// Copied from egui 0.38.0, src/widgets/text_edit/output.rs, by scripts/vendor-text-edit.sh.
 // License: ../LICENSE-egui-MIT.
 // Do not edit by hand: Neruvik changes live in scripts/text_edit.patch.
 
