@@ -1,8 +1,8 @@
 //! Built-in declarations and language-server completions share the editor's popup.
 
-use super::{Document, byte_at, language};
+use super::{App, Document, byte_at, documentation, language, phpdoc};
 use serde::Deserialize;
-use serde_json::Value;
+use serde_json::{Value, json};
 use std::ops::Range;
 
 /// A suggestion displayed and accepted through the same editor controls.
@@ -97,17 +97,6 @@ pub(super) fn local_items(app: &crate::App, tab: &Document) -> Vec<Item> {
 }
 
 impl Item {
-    /// LSP completion documentation can be a string or `MarkupContent`.
-    pub(super) fn documentation(&self) -> Option<&str> {
-        let Self::Server(item) = self else {
-            return None;
-        };
-        let docs = &item["documentation"];
-        docs.as_str()
-            .or_else(|| docs["value"].as_str())
-            .filter(|text| !text.trim().is_empty())
-    }
-
     /// The popup's label, detail text and completion kind.
     pub(super) fn presentation(&self) -> (&str, &str, Option<u64>) {
         match self {
@@ -148,6 +137,28 @@ impl Item {
             }
         }
     }
+}
+
+/// The documentation of one suggestion, asked for or received.
+#[derive(Debug)]
+pub(super) struct Documented {
+    index: usize,
+    /// The id of the `completionItem/resolve` that is not answered yet.
+    asked: Option<u64>,
+    /// Empty while nothing is known and when there is nothing.
+    pub(super) parts: Vec<documentation::Part>,
+}
+
+/// The signature and the documentation an item carries; nothing without documentation.
+fn item_parts(item: &Value) -> Vec<documentation::Part> {
+    let Some(documentation) = documentation::item_documentation(&item["documentation"]) else {
+        return Vec::new();
+    };
+    let detail = item["detail"]
+        .as_str()
+        .filter(|detail| !detail.is_empty())
+        .map(|detail| documentation::Part::Plain(detail.to_owned()));
+    detail.into_iter().chain([documentation]).collect()
 }
 
 #[derive(Debug)]
@@ -235,14 +246,104 @@ impl Syntax {
     }
 }
 
-fn apply_server(tab: &mut Document, item: &Value) -> usize {
-    let cursor = byte_at(&tab.text, tab.cursor);
-    let prefix = tab.text[..cursor]
+impl App {
+    /// Whether the caret is in a PHP doc comment, where nothing is offered unasked.
+    pub(super) fn completion_is_silenced(&self) -> bool {
+        self.active
+            .map(|index| &self.tabs[index])
+            .is_some_and(|tab| {
+                phpdoc::is_php(&tab.relative) && phpdoc::silences_completion(&tab.text, tab.cursor)
+            })
+    }
+
+    /// Gets the documentation of the selected suggestion, from the item or its server.
+    pub(super) fn document_selected(&mut self) {
+        let index = self.completion.index;
+        let documented = self.completion.documented.as_ref();
+        if documented.is_some_and(|documented| documented.index == index) {
+            return;
+        }
+        let mut documented = Documented {
+            index,
+            asked: None,
+            parts: Vec::new(),
+        };
+        if let Some(Item::Server(item)) = self.completion.items.get(index) {
+            documented.parts = item_parts(item);
+            if documented.parts.is_empty() {
+                let item = item.clone();
+                documented.asked = self.resolve(&item);
+            }
+        }
+        self.completion.documented = Some(documented);
+    }
+
+    /// Asks the items' server for what it left out of `item`, when it can tell.
+    fn resolve(&mut self, item: &Value) -> Option<u64> {
+        let client = self.clients.get_mut(&self.completion.server)?;
+        if client.capabilities["completionProvider"]["resolveProvider"] != true {
+            return None;
+        }
+        let id = self.next_id;
+        client
+            .send(json!({"id": id, "method": "completionItem/resolve", "params": item}))
+            .ok()?;
+        self.next_id += 1;
+        Some(id)
+    }
+
+    /// Takes the reply about the suggestion still selected in the same list; false for any
+    /// other message.
+    pub(super) fn item_resolved(&mut self, server: &str, id: u64, message: &Value) -> bool {
+        if self.completion.server != server {
+            return false;
+        }
+        let documented = self.completion.documented.as_mut();
+        let Some(documented) = documented.filter(|documented| documented.asked == Some(id)) else {
+            return false;
+        };
+        documented.asked = None;
+        documented.parts = item_parts(&message["result"]);
+        true
+    }
+
+    /// Whether Enter would write a whole doc block where the caret is.
+    pub(super) fn enter_writes_block(&self, ctx: &egui::Context) -> bool {
+        !self.carets.is_multi()
+            && self.selected_text(ctx).is_none()
+            && self
+                .active
+                .map(|index| &self.tabs[index])
+                .is_some_and(|tab| {
+                    phpdoc::is_php(&tab.relative) && phpdoc::writes_block(&tab.text, tab.cursor)
+                })
+    }
+}
+
+/// How many characters at the end of `before` the `replacement` of a suggestion without a
+/// range takes the place of.
+fn typed_length(before: &str, replacement: &str) -> usize {
+    // A tag such as `@param` comes with its `@`, so the typed one is replaced too.
+    let tag_start = before.trim_end_matches(phpdoc::is_tag_char);
+    if tag_start.ends_with('@') {
+        let tag = &before[tag_start.len()..];
+        if replacement.starts_with('@') {
+            return tag.chars().count() + 1;
+        }
+        // The name alone still replaces all of what is typed of it.
+        if replacement.starts_with(tag) {
+            return tag.chars().count();
+        }
+    }
+    before
         .chars()
         .rev()
         .take_while(|c| c.is_alphanumeric() || *c == '_' || *c == '$')
-        .count();
-    let fallback = (tab.cursor - prefix, tab.cursor);
+        .count()
+}
+
+fn apply_server(tab: &mut Document, item: &Value) -> usize {
+    let cursor = byte_at(&tab.text, tab.cursor);
     let edit = &item["textEdit"];
     let range = |value: &Value| {
         language::Range::deserialize(value).ok().map(|range| {
@@ -257,6 +358,10 @@ fn apply_server(tab: &mut Document, item: &Value) -> usize {
         .or_else(|| item["insertText"].as_str())
         .or_else(|| item["label"].as_str())
         .unwrap_or_default();
+    let fallback = (
+        tab.cursor - typed_length(&tab.text[..cursor], replacement),
+        tab.cursor,
+    );
     let primary = range(&edit["range"])
         .or_else(|| range(&edit["replace"]))
         .unwrap_or(fallback);
@@ -287,7 +392,6 @@ fn apply_server(tab: &mut Document, item: &Value) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::json;
 
     #[test]
     fn phpdoc_limits_replacements_to_the_tag() {
@@ -312,17 +416,5 @@ mod tests {
         ] {
             assert!(phpdoc_tags(prefix, prefix.len()).is_empty());
         }
-    }
-
-    #[test]
-    fn completion_docs_accept_both_server_formats() {
-        for docs in [
-            json!("Summary"),
-            json!({"kind":"markdown","value":"Summary"}),
-        ] {
-            let item = Item::Server(json!({"documentation":docs}));
-            assert_eq!(item.documentation(), Some("Summary"));
-        }
-        assert_eq!(Item::Server(json!({})).documentation(), None);
     }
 }

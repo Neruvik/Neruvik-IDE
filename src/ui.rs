@@ -353,6 +353,13 @@ impl App {
     /// Arrows move through the completion list; Tab or Enter inserts the selected one.
     fn completion_keys(&mut self, ctx: &Context) {
         let count = self.completion.items.len();
+        // Enter that writes a doc block belongs to the editor, not to the list.
+        let writes_block =
+            ctx.input(|input| input.key_pressed(Key::Enter)) && self.enter_writes_block(ctx);
+        if writes_block {
+            self.clear_completions();
+            return;
+        }
         if ctx.input_mut(|input| input.consume_key(egui::Modifiers::NONE, Key::ArrowDown)) {
             self.completion.index = (self.completion.index + 1) % count;
             self.completion.scroll_to_selection = true;

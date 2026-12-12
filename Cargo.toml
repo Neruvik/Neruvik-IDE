@@ -10,7 +10,9 @@ directories = "6"
 dunce = "1"
 eframe = "0.38"
 egui = "0.38"
+egui_commonmark = { version = "0.27", default-features = false, features = ["pulldown_cmark"] }
 egui_extras = "0.38"
+pulldown-cmark = { version = "0.13", default-features = false }
 regex = "1"
 rfd = "0.18"
 serde = { version = "1", features = ["derive"] }

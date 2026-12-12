@@ -48,6 +48,11 @@ impl Undo {
         self.history.feed_state(time, current);
     }
 
+    /// Makes `current` a step at once, before an edit that has to be undone on its own.
+    pub fn checkpoint(&mut self, current: &Snapshot) {
+        self.history.add_undo(current);
+    }
+
     /// The state to go back to from `current`, if there is one.
     pub fn undo(&mut self, current: &Snapshot) -> Option<Snapshot> {
         self.history.undo(current).cloned()
