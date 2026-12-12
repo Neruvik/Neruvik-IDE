@@ -1,0 +1,25 @@
+{
+  "name": "Create a scratch file from the palette",
+  "feature": "files.scratch",
+  "fixture": "rust-basic",
+  "modes": [
+    "headless"
+  ],
+  "steps": [
+    {
+      "keys": "Mod+P"
+    },
+    {
+      "click": "New Scratch…"
+    },
+    {
+      "click": "Create"
+    },
+    {
+      "expect": {
+        "text_lacks": "pub fn",
+        "dirty": false
+      }
+    }
+  ]
+}

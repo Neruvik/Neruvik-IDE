@@ -1,0 +1,64 @@
+{
+  "name": "Go to a definition in another file and back",
+  "feature": "navigation.definition",
+  "fixture": "rust-basic",
+  "language_servers": {
+    "rust-analyzer": {
+      "initialize": {
+        "capabilities": {
+          "positionEncoding": "utf-16",
+          "textDocumentSync": 1,
+          "definitionProvider": true
+        }
+      },
+      "textDocument/definition": {
+        "uri": "${ROOT}/src/lib.rs",
+        "range": {
+          "start": {
+            "line": 0,
+            "character": 7
+          },
+          "end": {
+            "line": 0,
+            "character": 12
+          }
+        }
+      }
+    }
+  },
+  "steps": [
+    {
+      "open": "src/main.rs"
+    },
+    {
+      "caret": [
+        2,
+        17
+      ]
+    },
+    {
+      "keys": "F12"
+    },
+    {
+      "expect": {
+        "active": "src/lib.rs",
+        "cursor": [
+          1,
+          8
+        ]
+      }
+    },
+    {
+      "keys": "Mod+OpenBracket"
+    },
+    {
+      "expect": {
+        "active": "src/main.rs",
+        "cursor": [
+          2,
+          17
+        ]
+      }
+    }
+  ]
+}

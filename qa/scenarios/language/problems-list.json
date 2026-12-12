@@ -1,0 +1,73 @@
+{
+  "name": "A problem from the language server shows in Problems",
+  "feature": "language.problems",
+  "fixture": "rust-basic",
+  "language_servers": {
+    "rust-analyzer": {
+      "initialize": {
+        "capabilities": {
+          "positionEncoding": "utf-16",
+          "textDocumentSync": 1,
+          "definitionProvider": true
+        }
+      },
+      "textDocument/publishDiagnostics": {
+        "uri": "${ROOT}/src/lib.rs",
+        "diagnostics": [
+          {
+            "range": {
+              "start": {
+                "line": 0,
+                "character": 7
+              },
+              "end": {
+                "line": 0,
+                "character": 12
+              }
+            },
+            "severity": 1,
+            "message": "unused function"
+          }
+        ]
+      }
+    }
+  },
+  "modes": [
+    "headless"
+  ],
+  "steps": [
+    {
+      "open": "src/lib.rs"
+    },
+    {
+      "frames": 5
+    },
+    {
+      "keys": "F12"
+    },
+    {
+      "expect": {
+        "visible": "No locations. Click a symbol and choose Show Usages.",
+        "timeout_ms": 10000
+      }
+    },
+    {
+      "keys": "Mod+J"
+    },
+    {
+      "click": "Problems"
+    },
+    {
+      "click": "src/lib.rs:1:8  rust-analyzer · unused function"
+    },
+    {
+      "expect": {
+        "active": "src/lib.rs",
+        "cursor": [
+          1,
+          8
+        ]
+      }
+    }
+  ]
+}

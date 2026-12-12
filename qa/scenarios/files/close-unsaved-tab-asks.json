@@ -1,0 +1,51 @@
+{
+  "name": "Closing an unsaved tab asks before it discards",
+  "feature": "navigation.tabs",
+  "fixture": "rust-basic",
+  "modes": [
+    "headless"
+  ],
+  "steps": [
+    {
+      "open": "src/lib.rs"
+    },
+    {
+      "caret": [
+        1,
+        1
+      ]
+    },
+    {
+      "type": "// a\n"
+    },
+    {
+      "keys": "Mod+W"
+    },
+    {
+      "click": "Back to Neruvik"
+    },
+    {
+      "expect": {
+        "tabs": [
+          "src/lib.rs"
+        ],
+        "dirty": true,
+        "hidden": "Close Without Saving"
+      }
+    },
+    {
+      "keys": "Mod+W"
+    },
+    {
+      "click": "Close Without Saving"
+    },
+    {
+      "expect": {
+        "tabs": [],
+        "files": {
+          "src/lib.rs": "pub fn greet(name: &str) -> String {\n    format!(\"Hello, {name}!\")\n}\n"
+        }
+      }
+    }
+  ]
+}

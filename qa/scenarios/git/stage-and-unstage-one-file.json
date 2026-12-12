@@ -1,0 +1,61 @@
+{
+  "name": "Stage one of two files and unstage it again",
+  "feature": "git.panel",
+  "fixture": "rust-basic",
+  "git": true,
+  "files": {
+    ".gitignore": ".neruvik/\n"
+  },
+  "modes": [
+    "headless"
+  ],
+  "steps": [
+    {
+      "write_file": {
+        "path": "src/lib.rs",
+        "text": "pub fn changed() {}\n"
+      }
+    },
+    {
+      "write_file": {
+        "path": "src/main.rs",
+        "text": "fn main() {}\n"
+      }
+    },
+    {
+      "keys": "Mod+J"
+    },
+    {
+      "click": "Git"
+    },
+    {
+      "click": "Stage · lib.rs"
+    },
+    {
+      "expect": {
+        "git": {
+          "staged": [
+            "src/lib.rs"
+          ],
+          "unstaged": [
+            "src/main.rs"
+          ]
+        }
+      }
+    },
+    {
+      "click": "Unstage · lib.rs"
+    },
+    {
+      "expect": {
+        "git": {
+          "staged": [],
+          "unstaged": [
+            "src/lib.rs",
+            "src/main.rs"
+          ]
+        }
+      }
+    }
+  ]
+}

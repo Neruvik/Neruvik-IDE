@@ -1,0 +1,42 @@
+{
+  "name": "Alt+drag selects a column over several lines",
+  "feature": "editing.multi-cursor",
+  "fixture": "rust-basic",
+  "files": {
+    "list.txt": "1.one\n2.two\n3.three\n"
+  },
+  "steps": [
+    {
+      "open": "list.txt"
+    },
+    {
+      "frames": 5
+    },
+    {
+      "drag_text": {
+        "from": [
+          1,
+          1
+        ],
+        "to": [
+          3,
+          3
+        ],
+        "modifiers": "Alt"
+      }
+    },
+    {
+      "expect": {
+        "carets": 3
+      }
+    },
+    {
+      "type": "-"
+    },
+    {
+      "expect": {
+        "text": "-one\n-two\n-three\n"
+      }
+    }
+  ]
+}

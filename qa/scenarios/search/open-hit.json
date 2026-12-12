@@ -1,0 +1,39 @@
+{
+  "name": "Search the project and open a hit",
+  "feature": "search.project",
+  "fixture": "rust-basic",
+  "modes": [
+    "headless"
+  ],
+  "steps": [
+    {
+      "open": "src/lib.rs"
+    },
+    {
+      "keys": "Mod+Shift+F"
+    },
+    {
+      "frames": 3
+    },
+    {
+      "type": "left + right"
+    },
+    {
+      "expect": {
+        "visible": "src/main.rs:7 left + right"
+      }
+    },
+    {
+      "keys": "Enter"
+    },
+    {
+      "expect": {
+        "active": "src/main.rs",
+        "cursor": [
+          7,
+          17
+        ]
+      }
+    }
+  ]
+}

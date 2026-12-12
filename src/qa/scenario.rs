@@ -1,5 +1,5 @@
 //! The scenario format: a JSON file naming a fixture project and the steps a person takes
-//! in it, with the state they expect to see. See `docs/qa/scenarios.md`.
+//! in it, with the state they expect to see. See `docs/qa/README.md`.
 use std::collections::BTreeMap;
 use std::fmt;
 use std::path::{Path, PathBuf};
@@ -7,6 +7,8 @@ use std::path::{Path, PathBuf};
 use egui::os::OperatingSystem;
 use egui::{Event, Key, Modifiers};
 use serde::Deserialize;
+
+use super::fakes::{AgentTurn, HttpReply};
 
 /// How long an `expect` step waits for the app to reach the expected state by default.
 pub const DEFAULT_TIMEOUT_MS: u64 = 3000;
@@ -22,6 +24,26 @@ pub struct Scenario {
     /// Make the fixture a Git repository with one commit of all its files.
     #[serde(default)]
     pub git: bool,
+    /// Text files added to the copy of the fixture, before the Git commit. `${HTTP}` in
+    /// them is the address of the `http` server.
+    #[serde(default)]
+    pub files: BTreeMap<PathBuf, String>,
+    /// `git` and `write_file` steps that prepare the project before the app opens it.
+    #[serde(default)]
+    pub setup: Vec<Step>,
+    /// What the agent's CLI does in each of its runs. Without any, no agent is installed.
+    #[serde(default)]
+    pub agent: Vec<AgentTurn>,
+    /// Language servers by the name of their program, such as `rust-analyzer`, with the
+    /// result they give for each method. Without any, language servers are off.
+    #[serde(default)]
+    pub language_servers: BTreeMap<String, BTreeMap<String, serde_json::Value>>,
+    /// Replies of a local HTTP server, by method and path, such as `GET /users`.
+    #[serde(default)]
+    pub http: BTreeMap<String, HttpReply>,
+    /// Preferences that differ from the defaults, as the preferences file stores them.
+    #[serde(default)]
+    pub preferences: serde_json::Map<String, serde_json::Value>,
     /// A known bug this scenario reproduces: the run must fail until the bug is fixed,
     /// and passing then asks to remove the marker. A link to the issue, or a description.
     #[serde(default)]
@@ -83,8 +105,18 @@ pub enum Step {
     Type(String),
     /// Text pasted from the clipboard.
     Paste(String),
-    /// Click the widget whose accessible label is exactly this text. Headless only.
+    /// Click the widget whose accessible label is exactly this text, once it is on
+    /// screen. Headless only.
     Click(String),
+    /// Click a place in the active editor's text.
+    ClickText(ClickText),
+    /// Drag with the left button from one place in the active editor's text to another.
+    DragText(DragText),
+    /// Drop files of the project on the window, as from the system's file manager.
+    DropFiles(Vec<PathBuf>),
+    /// Run `git` with these arguments in the project, as a person would in a terminal.
+    /// The command must succeed, unless it starts with `!`, as a conflicting merge does.
+    Git(Vec<String>),
     /// Put the caret at a 1-based line and character column of the active tab.
     Caret([usize; 2]),
     /// Change a project file on disk behind the editor's back.
@@ -95,6 +127,33 @@ pub enum Step {
     Frames(u32),
     /// Wait until the app shows this state; fails after the timeout.
     Expect(Box<Expect>),
+}
+
+/// A click in the text. Lines and columns start at 1 and count what is on screen, so the
+/// lines hidden in a fold do not count.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ClickText {
+    pub at: [usize; 2],
+    /// 2 selects a word, 3 a line.
+    #[serde(default = "one")]
+    pub clicks: usize,
+    /// The modifiers held, such as `Alt+Shift`.
+    #[serde(default)]
+    pub modifiers: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DragText {
+    pub from: [usize; 2],
+    pub to: [usize; 2],
+    #[serde(default)]
+    pub modifiers: String,
+}
+
+fn one() -> usize {
+    1
 }
 
 /// What the app must show. Every field set must hold at once.
@@ -125,8 +184,34 @@ pub struct Expect {
     pub clipboard: Option<String>,
     /// A widget with this accessible label is on screen. Headless only.
     pub visible: Option<String>,
+    /// No widget with this accessible label is on screen. Headless only.
+    pub hidden: Option<String>,
+    /// The editor draws, or does not draw, this text. Unlike `text`, it leaves out the
+    /// lines hidden in a fold.
+    pub shown_contains: Option<String>,
+    pub shown_lacks: Option<String>,
+    /// The agent's last answer contains this.
+    pub answer_contains: Option<String>,
+    /// The project's Git repository.
+    pub git: Option<GitExpect>,
     #[serde(default = "default_timeout")]
     pub timeout_ms: u64,
+}
+
+/// What Git says about the project. Paths are sorted and have `/` separators.
+#[derive(Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct GitExpect {
+    pub branch: Option<String>,
+    /// The files with staged changes.
+    pub staged: Option<Vec<String>>,
+    /// The tracked files with changes that are not staged.
+    pub unstaged: Option<Vec<String>>,
+    pub untracked: Option<Vec<String>>,
+    /// The files with merge conflicts.
+    pub conflicted: Option<Vec<String>>,
+    /// The subject of the last commit.
+    pub subject: Option<String>,
 }
 
 fn default_timeout() -> u64 {
@@ -145,11 +230,14 @@ impl Scenario {
         let scenario: Self =
             serde_json::from_str(&text).map_err(|e| format!("{}: {e}", path.display()))?;
         for (index, step) in scenario.steps.iter().enumerate() {
-            if let Step::Keys(keys) = step {
-                for os in [OperatingSystem::Mac, OperatingSystem::Nix] {
-                    chords(keys, os)
-                        .map_err(|e| format!("{}: step {}: {e}", path.display(), index + 1))?;
+            for os in [OperatingSystem::Mac, OperatingSystem::Nix] {
+                match step {
+                    Step::Keys(keys) => chords(keys, os).map(drop),
+                    Step::ClickText(click) => modifiers(&click.modifiers, os).map(drop),
+                    Step::DragText(drag) => modifiers(&drag.modifiers, os).map(drop),
+                    _ => Ok(()),
                 }
+                .map_err(|e| format!("{}: step {}: {e}", path.display(), index + 1))?;
             }
         }
         Ok(scenario)
@@ -206,14 +294,27 @@ pub fn chords(text: &str, os: OperatingSystem) -> Result<Vec<Chord>, String> {
 }
 
 fn chord_for(text: &str, os: OperatingSystem) -> Result<Chord, String> {
+    let (held, key_name) = text.rsplit_once('+').unwrap_or(("", text));
+    if key_name.is_empty() {
+        return Err(format!("`{text}` has no key"));
+    }
+    let key =
+        key_from_name(key_name).ok_or_else(|| format!("`{text}`: unknown key `{key_name}`"))?;
+    Ok(Chord {
+        key,
+        modifiers: modifiers(held, os)?,
+    })
+}
+
+/// Parse modifiers joined with `+`, such as `Alt+Shift`; an empty text holds none.
+///
+/// # Errors
+///
+/// Fails on an unknown modifier, or on `Cmd` outside macOS.
+pub fn modifiers(text: &str, os: OperatingSystem) -> Result<Modifiers, String> {
     let mac = os == OperatingSystem::Mac;
-    let mut parts: Vec<&str> = text.split('+').collect();
-    let key_name = parts
-        .pop()
-        .filter(|name| !name.is_empty())
-        .ok_or_else(|| format!("`{text}` has no key"))?;
     let mut modifiers = Modifiers::NONE;
-    for part in parts {
+    for part in text.split('+').filter(|part| !part.is_empty()) {
         match part {
             "Mod" | "Cmd" if mac => modifiers |= Modifiers::MAC_CMD | Modifiers::COMMAND,
             "Mod" | "Ctrl" if !mac => modifiers |= Modifiers::CTRL | Modifiers::COMMAND,
@@ -224,9 +325,7 @@ fn chord_for(text: &str, os: OperatingSystem) -> Result<Chord, String> {
             other => return Err(format!("`{text}`: unknown modifier `{other}`")),
         }
     }
-    let key =
-        key_from_name(key_name).ok_or_else(|| format!("`{text}`: unknown key `{key_name}`"))?;
-    Ok(Chord { key, modifiers })
+    Ok(modifiers)
 }
 
 fn key_from_name(name: &str) -> Option<Key> {
@@ -244,7 +343,7 @@ pub fn held(events: &[Event]) -> Modifiers {
     events
         .iter()
         .filter_map(|event| match event {
-            Event::Key { modifiers, .. } => Some(*modifiers),
+            Event::Key { modifiers, .. } | Event::ModifiersChanged(modifiers) => Some(*modifiers),
             _ => None,
         })
         .fold(Modifiers::NONE, |all, modifiers| all | modifiers)

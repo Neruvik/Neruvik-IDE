@@ -1,0 +1,40 @@
+{
+  "name": "Fold and unfold the function around the caret",
+  "feature": "editing.folding",
+  "fixture": "rust-basic",
+  "steps": [
+    {
+      "open": "src/main.rs"
+    },
+    {
+      "caret": [
+        2,
+        5
+      ]
+    },
+    {
+      "expect": {
+        "shown_contains": "add(2, 3)"
+      }
+    },
+    {
+      "keys": "Mod+Minus"
+    },
+    {
+      "expect": {
+        "shown_lacks": "add(2, 3)",
+        "text_contains": "add(2, 3)",
+        "dirty": false
+      }
+    },
+    {
+      "keys": "Mod+Equals"
+    },
+    {
+      "expect": {
+        "shown_contains": "add(2, 3)",
+        "dirty": false
+      }
+    }
+  ]
+}

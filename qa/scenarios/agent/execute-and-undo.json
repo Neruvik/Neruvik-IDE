@@ -1,0 +1,67 @@
+{
+  "name": "Execute changes files and Undo All takes the changes back",
+  "feature": "agent.panel",
+  "fixture": "rust-basic",
+  "agent": [
+    {
+      "answer": "Done.",
+      "writes": {
+        "src/lib.rs": "pub fn greet(name: &str) -> String {\n    format!(\"Hi, {name}!\")\n}\n"
+      }
+    },
+    {
+      "answer": "[]"
+    }
+  ],
+  "git": true,
+  "files": {
+    ".gitignore": ".neruvik/\n"
+  },
+  "modes": [
+    "headless"
+  ],
+  "steps": [
+    {
+      "open": "src/lib.rs"
+    },
+    {
+      "click": "Ask"
+    },
+    {
+      "click": "Execute"
+    },
+    {
+      "click": "Describe the task; the agent changes files and runs the build and tests…"
+    },
+    {
+      "type": "Say Hi"
+    },
+    {
+      "keys": "Enter"
+    },
+    {
+      "expect": {
+        "visible": "Agent changes · 1 file",
+        "files": {
+          "src/lib.rs": "pub fn greet(name: &str) -> String {\n    format!(\"Hi, {name}!\")\n}\n"
+        },
+        "text_contains": "Hi, {name}",
+        "timeout_ms": 10000
+      }
+    },
+    {
+      "click": "Undo All"
+    },
+    {
+      "expect": {
+        "files": {
+          "src/lib.rs": "pub fn greet(name: &str) -> String {\n    format!(\"Hello, {name}!\")\n}\n"
+        },
+        "git": {
+          "staged": [],
+          "unstaged": []
+        }
+      }
+    }
+  ]
+}

@@ -2,11 +2,13 @@
 //! `expect` step and written into the report when one fails.
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::process::Command;
 
 use serde::Serialize;
 
-use super::scenario::Expect;
+use super::scenario::{Expect, GitExpect};
 use crate::App;
+use crate::ui::editor::Layout;
 
 #[derive(Debug, Clone, Serialize)]
 pub struct State {
@@ -20,6 +22,11 @@ pub struct State {
     pub cursor_line: Option<String>,
     pub carets: usize,
     pub status: String,
+    /// The active tab's text as the editor draws it, without folded lines.
+    #[serde(skip)]
+    pub shown: String,
+    /// The agent's last answer.
+    pub answer: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -29,7 +36,7 @@ pub struct Tab {
 }
 
 impl State {
-    pub fn of(app: &App) -> Self {
+    pub fn of(app: &App, ctx: &egui::Context) -> Self {
         let active = app.active.and_then(|index| app.tabs.get(index));
         let position = active.map(|tab| position(&tab.text, tab.cursor));
         Self {
@@ -53,11 +60,15 @@ impl State {
                 usize::from(active.is_some())
             },
             status: app.status.clone(),
+            shown: active
+                .and_then(|_| Layout::load(ctx))
+                .map_or_else(String::new, |layout| layout.text().to_owned()),
+            answer: app.agent_turns.last().map(|turn| turn.answer.clone()),
         }
     }
 
     /// Every way this state differs from `expect`, apart from the checks that need the
-    /// driver: `clipboard` and `visible`.
+    /// driver: `clipboard`, `visible` and `hidden`.
     pub fn mismatches(&self, expect: &Expect, root: &Path) -> Vec<String> {
         let mut problems = Vec::new();
         let mut check = |ok: bool, problem: &dyn Fn() -> String| {
@@ -120,6 +131,22 @@ impl State {
                 format!("status {:?} lacks {part:?}", self.status)
             });
         }
+        if let Some(part) = &expect.shown_contains {
+            check(self.shown.contains(part.as_str()), &|| {
+                format!("the editor shows {:?}, which lacks {part:?}", self.shown)
+            });
+        }
+        if let Some(part) = &expect.shown_lacks {
+            check(!self.shown.contains(part.as_str()), &|| {
+                format!("the editor still shows {part:?}")
+            });
+        }
+        if let Some(part) = &expect.answer_contains {
+            let answer = self.answer.as_deref().unwrap_or_default();
+            check(answer.contains(part.as_str()), &|| {
+                format!("the agent's answer is {answer:?}, which lacks {part:?}")
+            });
+        }
         for (path, text) in &expect.files {
             let actual = fs::read_to_string(root.join(native(path))).map_err(|e| e.to_string());
             check(actual.as_ref() == Ok(text), &|| {
@@ -129,6 +156,10 @@ impl State {
                 )
             });
         }
+        // Git starts processes, so ask only when everything else already holds.
+        if let Some(git) = expect.git.as_ref().filter(|_| problems.is_empty()) {
+            problems = git_mismatches(git, root);
+        }
         problems
     }
 
@@ -136,6 +167,94 @@ impl State {
         let active = self.active.as_ref()?;
         self.tabs.iter().find(|tab| tab.path == *active)
     }
+}
+
+/// Run `git` in the project with a fixed identity and without the person's settings.
+///
+/// # Errors
+///
+/// Fails when `git` cannot start, and with its error output when it exits with a failure.
+pub fn git(root: &Path, args: &[&str]) -> Result<String, String> {
+    let output = Command::new("git")
+        .args([
+            "-c",
+            "user.name=Neruvik QA",
+            "-c",
+            "user.email=qa@neruvik.invalid",
+            "-c",
+            "commit.gpgsign=false",
+            "-c",
+            "core.quotepath=false",
+            "-c",
+            "core.autocrlf=false",
+        ])
+        .args(args)
+        .current_dir(root)
+        // Checks run beside the app's own Git commands and must not take the index lock.
+        .env("GIT_OPTIONAL_LOCKS", "0")
+        .output()
+        .map_err(|e| format!("git {}: {e}", args.join(" ")))?;
+    if output.status.success() {
+        Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+    } else {
+        Err(format!(
+            "git {}: {}{}",
+            args.join(" "),
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr).trim()
+        ))
+    }
+}
+
+fn git_mismatches(expect: &GitExpect, root: &Path) -> Vec<String> {
+    let mut problems = Vec::new();
+    let mut compare = |what: &str, args: &[&str], expected: &[String]| match git(root, args) {
+        Ok(output) => {
+            let mut actual: Vec<&str> = output.lines().collect();
+            actual.sort_unstable();
+            actual.dedup();
+            if actual != expected {
+                problems.push(format!("{what} is {actual:?}, expected {expected:?}"));
+            }
+        }
+        Err(error) => problems.push(error),
+    };
+    if let Some(branch) = &expect.branch {
+        compare(
+            "the branch",
+            &["branch", "--show-current"],
+            std::slice::from_ref(branch),
+        );
+    }
+    if let Some(subject) = &expect.subject {
+        compare(
+            "the last commit",
+            &["log", "-1", "--format=%s"],
+            std::slice::from_ref(subject),
+        );
+    }
+    let mut list = |what: &str, args: &[&str], expected: &Option<Vec<String>>| {
+        if let Some(expected) = expected {
+            compare(what, args, expected);
+        }
+    };
+    list(
+        "staged",
+        &["diff", "--cached", "--name-only"],
+        &expect.staged,
+    );
+    list("unstaged", &["diff", "--name-only"], &expect.unstaged);
+    list(
+        "untracked",
+        &["ls-files", "--others", "--exclude-standard"],
+        &expect.untracked,
+    );
+    list(
+        "conflicted",
+        &["diff", "--name-only", "--diff-filter=U"],
+        &expect.conflicted,
+    );
+    problems
 }
 
 /// A char offset as a 1-based line and character column.

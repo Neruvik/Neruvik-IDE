@@ -11,7 +11,7 @@ use egui::{Context, Event, Modifiers, RawInput};
 
 use super::runner::{self, Input, Report, Runner};
 use super::scenario::{self, Mode, Scenario};
-use crate::{App, i18n, preferences, theme, workspace};
+use crate::{App, i18n, theme, workspace};
 
 /// The longest a scenario may run before it fails.
 const SCENARIO_LIMIT: Duration = Duration::from_secs(120);
@@ -100,8 +100,11 @@ struct Live {
     current: Option<Current>,
     /// Input for the next frame.
     pending: Vec<Event>,
-    /// Whether the window has focus, when a scenario says so instead of the system.
-    focused: Option<bool>,
+    /// Files to drop in the next frame.
+    dropped: Vec<PathBuf>,
+    /// Whether the app is told that the window has focus. The system does not decide: under
+    /// a bare X server no window ever has it.
+    focused: bool,
     modifiers: Modifiers,
     clipboard: Option<arboard::Clipboard>,
     finished: bool,
@@ -111,7 +114,7 @@ struct Current {
     app: App,
     runner: Runner,
     started: Instant,
-    _project: tempfile::TempDir,
+    _project: runner::Project,
 }
 
 impl Live {
@@ -124,7 +127,8 @@ impl Live {
             report,
             current: None,
             pending: Vec::new(),
-            focused: None,
+            dropped: Vec::new(),
+            focused: true,
             modifiers: Modifiers::NONE,
             clipboard: arboard::Clipboard::new().ok(),
             finished: false,
@@ -181,16 +185,23 @@ fn start(file: &Path, ctx: &Context) -> Result<Option<Current>, String> {
     if !scenario.modes.contains(&Mode::Live) || other_os {
         return Ok(None);
     }
-    let (project, root) = runner::prepare_project(file, &scenario)?;
+    let preferences = runner::preferences(&scenario)?;
+    let project = runner::prepare_project(file, &scenario)?;
     // Each scenario starts as a fresh session: no focus, window positions or widget state
     // left over from the one before.
     ctx.memory_mut(|memory| *memory = egui::Memory::default());
     let mut app = App::new(ctx, None);
-    app.preferences = preferences::Preferences::default();
-    app.language_servers = false;
+    app.preferences = preferences;
+    app.language_servers = !scenario.language_servers.is_empty();
     theme::apply(ctx, &app.preferences.theme);
-    app.open_project(&root, ctx);
-    let runner = Runner::new(scenario, file.to_path_buf(), Mode::Live, ctx.os(), root);
+    app.open_project(&project.root, ctx);
+    let runner = Runner::new(
+        scenario,
+        file.to_path_buf(),
+        Mode::Live,
+        ctx.os(),
+        project.root.clone(),
+    );
     Ok(Some(Current {
         app,
         runner,
@@ -201,8 +212,9 @@ fn start(file: &Path, ctx: &Context) -> Result<Option<Current>, String> {
 
 impl eframe::App for Live {
     fn raw_input_hook(&mut self, _ctx: &Context, raw_input: &mut RawInput) {
-        if let Some(focused) = self.focused {
-            raw_input.focused = focused;
+        raw_input.focused = self.focused;
+        if !self.dropped.is_empty() {
+            raw_input.dropped_files = runner::dropped(std::mem::take(&mut self.dropped));
         }
         if !self.pending.is_empty() {
             raw_input
@@ -236,16 +248,16 @@ impl eframe::App for Live {
         current.app.background(ctx);
         current.app.draw(root);
         let now = current.started.elapsed().as_secs_f64();
-        current.runner.after_frame(&current.app, now, None);
+        current.runner.after_frame(&current.app, ctx, now, None);
         if current.started.elapsed() > SCENARIO_LIMIT {
             let problem = format!("ran longer than {SCENARIO_LIMIT:?}");
-            current.runner.fail(problem, Some(&current.app));
+            current.runner.fail(problem, Some(&current.app), ctx);
         }
         if current.runner.done() {
             self.reports.push(current.runner.report());
             current.app.shutdown();
             self.current = None;
-            self.focused = None;
+            self.focused = true;
             ctx.request_repaint();
             return;
         }
@@ -256,16 +268,18 @@ impl eframe::App for Live {
         {
             current.runner.set_clipboard(text);
         }
-        match current.runner.before_frame(&mut current.app, now) {
+        match current.runner.before_frame(&mut current.app, ctx, now) {
             Input::Nothing => {}
             Input::Events(events) => {
                 self.modifiers = scenario::held(&events);
                 self.pending = events;
             }
-            Input::WindowFocus(focused) => self.focused = Some(focused),
-            Input::Click(_) => current
-                .runner
-                .fail("`click` runs only headless".into(), Some(&current.app)),
+            Input::WindowFocus(focused) => self.focused = focused,
+            Input::Drop(paths) => self.dropped = paths,
+            Input::Click(_) => {
+                let problem = "`click` runs only headless".into();
+                current.runner.fail(problem, Some(&current.app), ctx);
+            }
         }
         ctx.request_repaint();
     }

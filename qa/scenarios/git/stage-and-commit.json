@@ -1,0 +1,66 @@
+{
+  "name": "Stage every change and commit it",
+  "feature": "git.panel",
+  "fixture": "rust-basic",
+  "git": true,
+  "files": {
+    ".gitignore": ".neruvik/\n"
+  },
+  "modes": [
+    "headless"
+  ],
+  "steps": [
+    {
+      "write_file": {
+        "path": "src/lib.rs",
+        "text": "pub fn changed() {}\n"
+      }
+    },
+    {
+      "write_file": {
+        "path": "notes.txt",
+        "text": "new\n"
+      }
+    },
+    {
+      "keys": "Mod+J"
+    },
+    {
+      "click": "Git"
+    },
+    {
+      "click": "Stage All"
+    },
+    {
+      "expect": {
+        "git": {
+          "staged": [
+            "notes.txt",
+            "src/lib.rs"
+          ],
+          "unstaged": [],
+          "untracked": []
+        }
+      }
+    },
+    {
+      "click": "Commit message"
+    },
+    {
+      "type": "Change the library"
+    },
+    {
+      "click": "Commit"
+    },
+    {
+      "expect": {
+        "git": {
+          "subject": "Change the library",
+          "staged": [],
+          "unstaged": [],
+          "untracked": []
+        }
+      }
+    }
+  ]
+}

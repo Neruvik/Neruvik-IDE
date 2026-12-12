@@ -1,0 +1,49 @@
+{
+  "name": "The agent runs a command after permission",
+  "feature": "agent.permission",
+  "fixture": "rust-basic",
+  "agent": [
+    {
+      "asks": {
+        "tool": "Bash",
+        "input": {
+          "command": "make notes"
+        }
+      },
+      "writes": {
+        "notes.txt": "made\n"
+      },
+      "answer": "Finished."
+    }
+  ],
+  "modes": [
+    "headless"
+  ],
+  "steps": [
+    {
+      "click": "Ask about the code…"
+    },
+    {
+      "type": "Make notes"
+    },
+    {
+      "keys": "Enter"
+    },
+    {
+      "expect": {
+        "visible": "make notes"
+      }
+    },
+    {
+      "click": "Allow"
+    },
+    {
+      "expect": {
+        "answer_contains": "Finished.",
+        "files": {
+          "notes.txt": "made\n"
+        }
+      }
+    }
+  ]
+}

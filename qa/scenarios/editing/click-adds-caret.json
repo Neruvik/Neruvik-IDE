@@ -1,0 +1,63 @@
+{
+  "name": "Alt+Shift+click adds a caret and typing reaches both",
+  "feature": "editing.multi-cursor",
+  "fixture": "rust-basic",
+  "steps": [
+    {
+      "open": "src/lib.rs"
+    },
+    {
+      "frames": 5
+    },
+    {
+      "click_text": {
+        "at": [
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "expect": {
+        "cursor": [
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "click_text": {
+        "at": [
+          2,
+          1
+        ],
+        "modifiers": "Alt+Shift"
+      }
+    },
+    {
+      "expect": {
+        "carets": 2
+      }
+    },
+    {
+      "type": "x"
+    },
+    {
+      "expect": {
+        "line": [
+          2,
+          "x    format!(\"Hello, {name}!\")"
+        ],
+        "text_contains": "xpub fn"
+      }
+    },
+    {
+      "keys": "Escape"
+    },
+    {
+      "expect": {
+        "carets": 1
+      }
+    }
+  ]
+}
