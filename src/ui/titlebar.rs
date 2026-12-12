@@ -1,7 +1,7 @@
 use crate::chrome::paint_icon;
 use crate::{
-    App, Context, FontId, RichText, RunTarget, Stroke, Ui, bar, caption, chrome, name, pal, runs,
-    welcome,
+    App, Context, FontId, Path, RichText, RunTarget, Stroke, Ui, bar, caption, chrome, name, pal,
+    runs, welcome,
 };
 
 impl App {
@@ -73,7 +73,7 @@ impl App {
                 caption(ui, &t!("titlebar.project.recent"));
             }
             for path in self.recent.clone() {
-                if ui.button(welcome::display_path(&path)).clicked() {
+                if recent_project(ui, &path).clicked() {
                     ui.close();
                     self.open_project(&path, ctx);
                 }
@@ -130,6 +130,47 @@ impl App {
             TopAction::RunAndFix => self.fix_current_run(true, ctx),
         }
     }
+}
+
+/// Characters of a recent project's location that fit in the menu.
+const LOCATION_LENGTH: usize = 44;
+
+/// A recent project in the menu: its name and, below it, the folder it is in.
+fn recent_project(ui: &mut Ui, path: &Path) -> egui::Response {
+    let mut text = egui::text::LayoutJob::default();
+    let mut line = |line: &str, size, color| {
+        text.append(
+            line,
+            0.0,
+            egui::TextFormat::simple(FontId::proportional(size), color),
+        );
+    };
+    line(&name(path), 13.5, pal().ink);
+    if let Some(folder) = path.parent() {
+        let home = std::env::home_dir();
+        let location = short_location(folder, home.as_deref(), LOCATION_LENGTH);
+        line(&format!("\n{location}"), 11.5, pal().muted);
+    }
+    ui.add(egui::Button::new(text).min_size(egui::vec2(0.0, 42.0)))
+        .on_hover_text(welcome::display_path(path))
+}
+
+/// A folder in at most `limit` characters: `~` stands for the home folder, and a long path
+/// keeps its end, which tells projects apart.
+fn short_location(folder: &Path, home: Option<&Path>, limit: usize) -> String {
+    let location = match home.and_then(|home| folder.strip_prefix(home).ok()) {
+        Some(rest) if rest.as_os_str().is_empty() => "~".to_owned(),
+        Some(rest) => welcome::display_path(&Path::new("~").join(rest)),
+        None => welcome::display_path(folder),
+    };
+    let length = location.chars().count();
+    if length <= limit {
+        return location;
+    }
+    let end: String = location.chars().skip(length + 1 - limit).collect();
+    // Start at a whole folder name, unless one name alone is too long.
+    let start = end.find(std::path::is_separator).unwrap_or(0);
+    format!("…{}", &end[start..])
 }
 
 #[derive(Clone, Copy)]
@@ -274,6 +315,20 @@ fn run_picker(ui: &mut Ui, app: &App) -> Option<TopAction> {
 mod tests {
     use super::*;
     use crate::RunUiQuiet as _;
+
+    #[test]
+    fn a_location_is_short_and_keeps_its_end() {
+        let home = Path::new("home").join("me");
+        let short = |folder: &Path, limit| short_location(folder, Some(&home), limit);
+        let shown = |parts: &[&str]| parts.join(std::path::MAIN_SEPARATOR_STR);
+
+        assert_eq!(short(&home, 20), "~");
+        assert_eq!(short(&home.join("code"), 20), shown(&["~", "code"]));
+        assert_eq!(short(Path::new("srv"), 20), "srv");
+        let deep = home.join("a-long-folder").join("client").join("web");
+        assert_eq!(short(&deep, 14), shown(&["…", "client", "web"]));
+        assert_eq!(short(&home.join("ąęółżźćń-długa"), 6), "…długa");
+    }
 
     #[test]
     fn run_file_refuses_unsaved_edits() -> std::io::Result<()> {
