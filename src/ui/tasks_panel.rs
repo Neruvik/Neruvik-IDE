@@ -66,7 +66,6 @@ impl App {
                 .desired_width(f32::INFINITY),
         );
         let lines = tasks::parse_list(&self.tasks.paste);
-        let mut add = false;
         let mut limit = None;
         ui.horizontal_wrapped(|ui| {
             outcome_choice(ui, &mut self.tasks.outcome);
@@ -89,17 +88,12 @@ impl App {
             if response.changed() {
                 limit = Some(value);
             }
-            add = ui
-                .add_enabled(
-                    !lines.is_empty(),
-                    // Takes a row of its own in a narrow panel instead of breaking its label.
-                    crate::theme::primary(
-                        egui::Button::new(t!("tasks_panel.queue", n = lines.len()))
-                            .wrap_mode(egui::TextWrapMode::Extend),
-                    ),
-                )
-                .clicked();
         });
+        // On a row of its own: beside the options, a narrow panel breaks its label.
+        let queue = egui::Button::new(t!("tasks_panel.queue", n = lines.len()));
+        let add = ui
+            .add_enabled(!lines.is_empty(), crate::theme::primary(queue))
+            .clicked();
         if let Some(limit) = limit {
             self.set_tasks_parallel(limit);
         }
