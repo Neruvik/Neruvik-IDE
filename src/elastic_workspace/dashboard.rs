@@ -500,6 +500,68 @@ impl Dashboard {
         }
     }
 
+    pub(super) fn diagnostics(&self, ui: &mut Ui) -> bool {
+        card(ui, |ui| {
+            let refresh = ui
+                .horizontal_wrapped(|ui| {
+                    ui.strong(self.name());
+                    if self.health_error.is_none()
+                        && let Some(status) = self.health["status"].as_str()
+                    {
+                        let color = health_color(status);
+                        badge(
+                            ui,
+                            RichText::new(cluster_status(status)).color(color).strong(),
+                            color,
+                        );
+                    }
+                    ui.add_enabled(
+                        self.job.is_none(),
+                        crate::theme::compact(t!("es_dashboard.refresh")),
+                    )
+                    .clicked()
+                })
+                .inner;
+            if let Some(error) = &self.health_error {
+                ui.colored_label(pal().error, t!("es_dashboard.health_error", error = error));
+            } else if self.health.is_null() {
+                ui.label(t!("es_dashboard.fetching"));
+            } else {
+                ui.horizontal_wrapped(|ui| {
+                    for (key, label) in [
+                        ("unassigned_shards", t!("es.diagnostics.unassigned")),
+                        ("number_of_pending_tasks", t!("es.diagnostics.pending")),
+                        ("initializing_shards", t!("es.diagnostics.initializing")),
+                        ("number_of_nodes", t!("es_dashboard.nodes")),
+                    ] {
+                        let count = self.health[key].as_u64();
+                        let warning = key != "number_of_nodes" && count.is_some_and(|n| n > 0);
+                        ui.colored_label(
+                            if warning { pal().amber } else { pal().ink },
+                            format!("{label}: {}", indices::display_number(count)),
+                        );
+                    }
+                });
+                if self.health["timed_out"] == true {
+                    ui.colored_label(pal().amber, t!("es.diagnostics.timeout"));
+                }
+            }
+            for (label, error) in [
+                (t!("es.page.indices"), &self.index_error),
+                (t!("es.indices.shards"), &self.shard_error),
+                (t!("es_dashboard.nodes"), &self.stats_error),
+            ] {
+                if let Some(error) = error {
+                    ui.colored_label(pal().amber, format!("{label}: {error}"));
+                }
+            }
+            if let Some(warning) = &self.stats_warning {
+                ui.colored_label(pal().amber, warning);
+            }
+            refresh
+        })
+    }
+
     fn health_ui(&self, ui: &mut Ui) {
         let status = self.health["status"].as_str().unwrap_or("—");
         let counter = |key| indices::display_number(self.health[key].as_u64());

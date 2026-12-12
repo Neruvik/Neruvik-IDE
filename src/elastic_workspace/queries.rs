@@ -1,3 +1,5 @@
+mod completion;
+
 use super::{
     App, Call, Page, card, copyable_text, field, layout, rest, section_title, valid_search_target,
 };
@@ -130,6 +132,7 @@ struct ResultControls {
     tab: ResultTab,
     order: HitOrder,
     shown: usize,
+    selected: Option<usize>,
 }
 
 impl Default for ResultControls {
@@ -138,6 +141,7 @@ impl Default for ResultControls {
             tab: ResultTab::default(),
             order: HitOrder::default(),
             shown: 10,
+            selected: None,
         }
     }
 }
@@ -154,6 +158,7 @@ pub(super) struct ResultView {
 struct Editor {
     draft: Draft,
     result: Option<ResultView>,
+    error: Option<String>,
     title: String,
     highlight: Highlight,
     id: usize,
@@ -164,6 +169,7 @@ impl Default for Editor {
         Self {
             draft: Draft::default(),
             result: None,
+            error: None,
             title: t!("es.queries.new").into_owned(),
             highlight: Highlight::default(),
             id: 0,
@@ -179,6 +185,7 @@ struct ResponseTab {
 }
 
 pub(super) struct Workbench {
+    mapping: completion::Mapping,
     response: Option<ResponseTab>,
     editors: Vec<Editor>,
     active: usize,
@@ -194,6 +201,7 @@ pub(super) struct Workbench {
 impl Default for Workbench {
     fn default() -> Self {
         Self {
+            mapping: completion::Mapping::default(),
             response: None,
             editors: vec![Editor::default()],
             active: 0,
@@ -209,7 +217,19 @@ impl Default for Workbench {
 }
 
 impl Workbench {
+    pub(super) fn remember_mapping(&mut self, index: &str, mapping: &Value) {
+        self.mapping = completion::Mapping::new(index, mapping);
+    }
+
+    pub(super) fn fail(&mut self, message: String) {
+        let editor = &mut self.editors[self.active];
+        editor.result = None;
+        editor.error = Some(message);
+    }
+
     pub(super) fn complete(&mut self, result: ResultView) {
+        self.results.selected = None;
+        self.editors[self.active].error = None;
         self.editors[self.active].result = Some(result);
     }
 
@@ -247,6 +267,9 @@ impl Workbench {
         } else {
             self.main(ui, root, indices, source)
         };
+        if let Some(error) = &self.editors[self.active].error {
+            ui.colored_label(pal().error, error);
+        }
         if let Some(result) = &self.editors[self.active].result
             && result.show(ui, &mut self.results)
         {
@@ -304,7 +327,14 @@ impl Workbench {
     ) -> Option<Run> {
         let run = card(ui, |ui| {
             let action = self.controls(ui, indices, root);
-            self.editors[self.active].text_edit(ui, source);
+            let editor = &mut self.editors[self.active];
+            let edit = editor.text_edit(ui, source);
+            completion::show(
+                ui,
+                edit,
+                &mut editor.draft.body,
+                self.mapping.fields(&editor.draft.target),
+            );
             action
         });
         if !self.notice.is_empty() {
@@ -388,6 +418,7 @@ impl Workbench {
                                 .on_hover_text(&editor.title)
                                 .clicked()
                             {
+                                self.results.selected = None;
                                 self.active = position;
                                 if let Some(tab) = &mut self.response {
                                     tab.active = false;
@@ -425,6 +456,7 @@ impl Workbench {
                 }
             });
             if let Some(position) = close {
+                self.results.selected = None;
                 self.editors.remove(position);
                 if position < self.active {
                     self.active -= 1;
@@ -577,7 +609,7 @@ fn history(ui: &mut Ui, history: &VecDeque<String>, limit: usize) -> Option<Edit
 }
 
 impl Editor {
-    fn text_edit(&mut self, ui: &mut Ui, source: &Source<'_>) {
+    fn text_edit(&mut self, ui: &mut Ui, source: &Source<'_>) -> egui::text_edit::TextEditOutput {
         egui::Frame::new()
             .fill(pal().base)
             .stroke(egui::Stroke::new(1.0_f32, pal().line))
@@ -623,19 +655,22 @@ impl Editor {
                             let mut layouter = |ui: &Ui, text: &dyn egui::TextBuffer, _: f32| {
                                 highlight.galley(ui, text.as_str(), source)
                             };
-                            ui.add(
-                                egui::TextEdit::multiline(&mut self.draft.body)
-                                    .id_salt(self.id)
-                                    .font(source.font.clone())
-                                    .frame(egui::Frame::NONE)
-                                    .desired_rows(1)
-                                    .desired_width((width - 37.0).max(0.0))
-                                    .min_size(egui::vec2(0.0, height))
-                                    .layouter(&mut layouter),
-                            );
-                        });
-                    });
-            });
+                            egui::TextEdit::multiline(&mut self.draft.body)
+                                .hint_text("Query DSL")
+                                .id_salt(self.id)
+                                .font(source.font.clone())
+                                .frame(egui::Frame::NONE)
+                                .desired_rows(1)
+                                .desired_width((width - 37.0).max(0.0))
+                                .min_size(egui::vec2(0.0, height))
+                                .layouter(&mut layouter)
+                                .show(ui)
+                        })
+                        .inner
+                    })
+                    .inner
+            })
+            .inner
     }
 }
 
@@ -685,6 +720,8 @@ impl ResultView {
     fn show(&self, ui: &mut Ui, controls: &mut ResultControls) -> bool {
         let mut open = false;
         card(ui, |ui| {
+            self.result_summary(ui);
+            ui.separator();
             ui.horizontal_wrapped(|ui| {
                 for (value, label) in [
                     (ResultTab::Hits, t!("es.search.results")),
@@ -698,7 +735,6 @@ impl ResultView {
                     }
                 }
             });
-            self.result_summary(ui);
             match controls.tab {
                 ResultTab::Hits => hits_table(ui, &self.body, controls),
                 ResultTab::Json => {
@@ -715,26 +751,30 @@ impl ResultView {
 
     fn result_summary(&self, ui: &mut Ui) {
         let timed_out = self.body["timed_out"].as_bool();
-        let shards = &self.body["_shards"];
-        let failed = shards["failed"].as_u64();
+        let failed = self.body["_shards"]["failed"].as_u64();
         ui.horizontal_wrapped(|ui| {
-            if let Some((timed_out, failed)) = timed_out.zip(failed) {
-                let complete = !timed_out && failed == 0;
-                let (label, color) = if complete {
-                    (t!("es.queries.complete"), pal().green)
-                } else {
-                    (t!("es.queries.partial"), pal().amber)
-                };
-                layout::badge(ui, RichText::new(label).color(color).strong(), color);
+            if timed_out == Some(true) || failed.is_some_and(|count| count > 0) {
+                layout::badge(ui, t!("es.queries.partial"), pal().amber);
+                if timed_out == Some(true) {
+                    ui.colored_label(pal().amber, t!("es.queries.timeout"));
+                }
+                if let Some(count) = failed.filter(|n| *n > 0) {
+                    ui.colored_label(pal().amber, t!("es.queries.failed", count = count));
+                }
+            } else if timed_out == Some(false) && failed == Some(0) {
+                layout::badge(ui, t!("es.queries.complete"), pal().green);
             }
+            ui.strong(&self.target);
             self.summary(ui);
         });
     }
 
     pub(super) fn summary(&self, ui: &mut Ui) {
         ui.horizontal_wrapped(|ui| {
-            ui.label(format!("took: {}", millis(self.body["took"].as_u64())));
-            ui.label(format!("timed_out: {}", scalar(&self.body["timed_out"])));
+            ui.label(t!(
+                "es.queries.server_time",
+                time = millis(self.body["took"].as_u64())
+            ));
             let total = &self.body["hits"]["total"];
             if let Some(count) = total.as_u64().or_else(|| total["value"].as_u64()) {
                 let hits = crate::i18n::plural("es.search.hits", count);
@@ -767,19 +807,24 @@ impl ResultView {
 fn hits_table(ui: &mut Ui, body: &Value, controls: &mut ResultControls) {
     let hits = hits(body);
     if hits.is_empty() {
-        ui.label(t!("es.search.no_results"));
+        let total = &body["hits"]["total"];
+        if total == 0 || (total["value"] == 0 && total["relation"] != "gte") {
+            ui.strong(t!("es.queries.no_matches"));
+        } else {
+            ui.label(t!("es.search.no_results"));
+        }
     } else {
         hit_controls(ui, controls, hits.len());
-        let mut rows: Vec<_> = hits.iter().collect();
+        let mut rows: Vec<_> = hits.iter().enumerate().collect();
         match controls.order {
             HitOrder::Returned => {}
-            HitOrder::Score => rows.sort_by(|first, second| {
+            HitOrder::Score => rows.sort_by(|(_, first), (_, second)| {
                 second["_score"]
                     .as_f64()
                     .unwrap_or(f64::NEG_INFINITY)
                     .total_cmp(&first["_score"].as_f64().unwrap_or(f64::NEG_INFINITY))
             }),
-            HitOrder::Id => rows.sort_by_key(|hit| hit["_id"].as_str()),
+            HitOrder::Id => rows.sort_by_key(|(_, hit)| hit["_id"].as_str()),
         }
         let fields: Vec<_> = ["title", "category", "published_at"]
             .into_iter()
@@ -810,11 +855,20 @@ fn hits_table(ui: &mut Ui, body: &Value, controls: &mut ResultControls) {
         layout::grid(ui, "es-query-hits", &columns, shown.min(8), |body| {
             body.rows(layout::ROW_HEIGHT, shown, |mut row| {
                 let i = row.index();
-                let hit = rows[i];
+                let (index, hit) = rows[i];
                 row.col(|ui| layout::cell(ui, (i + 1).to_string()));
-                for key in ["_score", "_id", "_index"] {
-                    row.col(|ui| hit_cell(ui, &hit[key]));
-                }
+                row.col(|ui| hit_cell(ui, &hit["_score"]));
+                row.col(|ui| {
+                    let selected = controls.selected == Some(index);
+                    if ui
+                        .add(egui::Button::selectable(selected, scalar(&hit["_id"])).truncate())
+                        .on_hover_text(t!("es.queries.inspect"))
+                        .clicked()
+                    {
+                        controls.selected = (!selected).then_some(index);
+                    }
+                });
+                row.col(|ui| hit_cell(ui, &hit["_index"]));
                 if fields.is_empty() {
                     row.col(|ui| hit_cell(ui, &hit["_source"]));
                 }
@@ -826,6 +880,14 @@ fn hits_table(ui: &mut Ui, body: &Value, controls: &mut ResultControls) {
                 }
             });
         });
+    }
+    if let Some(hit) = controls.selected.and_then(|i| hits.get(i)) {
+        ui.strong(format!(
+            "{} / {}",
+            scalar(&hit["_index"]),
+            scalar(&hit["_id"])
+        ));
+        ui.push_id("selected-hit", |ui| super::show_data(ui, hit));
     }
     if !body["aggregations"].is_null() {
         section_title(ui, &t!("es.queries.aggregation"));
@@ -955,13 +1017,18 @@ impl App {
                     }
                     self.run_elastic_query(ctx, call);
                 }
-                Err(error) => panel.queries.notice = error,
+                Err(error) => panel.queries.fail(error),
             }
         }
     }
 
     pub(super) fn run_elastic_query(&mut self, ctx: &Context, call: Call) {
         let panel = &mut self.elastic_workspace;
+        if call.3 == "query" {
+            let editor = &mut panel.queries.editors[panel.queries.active];
+            editor.result = None;
+            editor.error = None;
+        }
         panel.query_curl = self
             .workspace
             .as_ref()

@@ -78,6 +78,19 @@
       "expect": {
         "visible": "Degraded"
       }
+    },
+    {
+      "click": "Diagnostics"
+    },
+    {
+      "expect": {
+        "visible": "Degraded"
+      }
+    },
+    {
+      "expect": {
+        "visible": "Unassigned shards: 1"
+      }
     }
   ]
 }
