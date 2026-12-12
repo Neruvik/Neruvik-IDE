@@ -7,7 +7,7 @@ impl App {
     pub(crate) fn titlebar(&mut self, root: &mut Ui) {
         let ctx = &root.ctx().clone();
         egui::Panel::top("title")
-            .exact_size(53.0)
+            .exact_size(chrome::TITLE_BAR_HEIGHT)
             .frame(bar(pal().chrome))
             .show(root, |ui| {
                 ui.horizontal_centered(|ui| {

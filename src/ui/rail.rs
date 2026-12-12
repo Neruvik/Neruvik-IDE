@@ -12,10 +12,16 @@ impl App {
         let mut clicked = None;
         let icons_only = self.preferences.navigation_icons_only && self.icon_atlas.is_some();
         let changes = self.git.count() > 0;
+        // Without labels the bar and its buttons shrink to two thirds, and the icons grow.
+        let frame = if icons_only {
+            egui::Frame::new().fill(pal().rail).inner_margin(6.0)
+        } else {
+            bar(pal().rail)
+        };
         egui::Panel::left("rail")
-            .exact_size(if icons_only { 54.0 } else { 77.0 })
+            .exact_size(if icons_only { 52.0 } else { 77.0 })
             .resizable(false)
-            .frame(bar(pal().rail))
+            .frame(frame)
             .show(root, |ui| {
                 let atlas = self.icon_atlas.as_ref();
                 ui.with_layout(egui::Layout::bottom_up(egui::Align::Center), |ui| {

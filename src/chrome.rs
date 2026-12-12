@@ -243,7 +243,7 @@ pub fn tab_button(
 ) -> egui::Response {
     let (rect, response) =
         ui.allocate_exact_size(egui::vec2(TAB_HEIGHT, TAB_HEIGHT), egui::Sense::click());
-    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, label));
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label));
     let hovered = response.hovered();
     if hovered {
         let pressed = response.is_pointer_button_down_on();
@@ -513,7 +513,7 @@ pub fn windows_controls(ui: &mut Ui, ctx: &Context) {
         return;
     }
     let maximized = ctx.input(|input| input.viewport().maximized.unwrap_or(false));
-    let screen = ctx.screen_rect();
+    let screen = ctx.content_rect();
     // The title bar's full height: the content area plus the margin of its frame on both sides.
     let (bar_top, bar_bottom) = (
         ui.max_rect().top() - TITLE_BAR_MARGIN,
@@ -538,16 +538,30 @@ pub fn windows_controls(ui: &mut Ui, ctx: &Context) {
     .enumerate()
     {
         let close = matches!(command, egui::ViewportCommand::Close);
-        let (rect, response) = ui.allocate_exact_size(egui::vec2(44.0, 30.0), egui::Sense::click());
-        response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &*label));
-        if response.hovered() {
-            ui.painter().rect_filled(
+        // The close button's last stretch lies in the margin of the title bar's frame.
+        let width = if close {
+            CONTROL_WIDTH - TITLE_BAR_MARGIN
+        } else {
+            CONTROL_WIDTH
+        };
+        let (slot, _) = ui.allocate_exact_size(egui::vec2(width, 30.0), egui::Sense::hover());
+        // The button fills the whole title bar height, and the close button also the corner
+        // that the bar's inner margin leaves free, like the buttons of a native window.
+        let rect = egui::Rect::from_min_max(
+            egui::pos2(slot.left(), bar_top),
+            egui::pos2(
+                if close { screen.right() } else { slot.right() },
+                bar_bottom,
+            ),
+        );
+        let response = ui
+            .interact(
                 rect,
-                ui.id().with(("window-control", index)),
+                ui.scope_id().with(("window-control", index)),
                 egui::Sense::click(),
             )
             .on_hover_text(&*label);
-        response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, &*label));
+        response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &*label));
         let pressed = response.is_pointer_button_down_on();
         if response.hovered() || pressed {
             ui.painter()
@@ -711,10 +725,10 @@ fn window_border(ctx: &Context) {
     let ink = pal().ink;
     ctx.layer_painter(egui::LayerId::new(
         egui::Order::Foreground,
-        egui::Id::new("window-border"),
+        egui::Id::unique("window-border"),
     ))
     .rect_stroke(
-        ctx.screen_rect(),
+        ctx.content_rect(),
         0.0,
         Stroke::new(
             1.0_f32,
