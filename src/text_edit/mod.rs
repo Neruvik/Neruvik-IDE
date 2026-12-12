@@ -15,7 +15,8 @@
     clippy::cast_possible_truncation,
     clippy::redundant_clone,
     clippy::default_trait_access,
-    clippy::if_not_else,
+    clippy::cast_lossless,
+    clippy::needless_range_loop,
     clippy::items_after_statements,
     clippy::redundant_closure_for_method_calls,
     clippy::struct_excessive_bools,
@@ -27,6 +28,7 @@ mod upstream {
     pub mod builder;
     pub mod output;
     pub mod state;
+    pub mod visuals;
 
     pub use output::TextEditOutput;
     pub use state::TextEditState;

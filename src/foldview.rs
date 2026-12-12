@@ -4,7 +4,7 @@
 
 use crate::carets::Lines;
 use crate::folding::{Block, Change, Edit, Folds, Projection, Reconcile, blocks};
-use egui::TextBuffer;
+use egui::{TextBuffer, text::CharIndex};
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::ops::Range;
 use std::sync::Arc;
@@ -109,8 +109,9 @@ impl TextBuffer for Recorder<'_> {
         self.text
     }
 
-    fn insert_text(&mut self, text: &str, char_index: usize) -> usize {
-        let inserted = self.text.insert_text(text, char_index);
+    fn insert_text(&mut self, text: &str, char_index: CharIndex) -> usize {
+        let char_index = char_index.0;
+        let inserted = self.text.insert_text(text, CharIndex(char_index));
         if inserted == 0 {
             return 0;
         }
@@ -138,13 +139,13 @@ impl TextBuffer for Recorder<'_> {
         inserted
     }
 
-    fn delete_char_range(&mut self, char_range: Range<usize>) {
+    fn delete_char_range(&mut self, char_range: Range<CharIndex>) {
         if char_range.is_empty() {
             return;
         }
         self.changes.push(Change {
-            start: char_range.start,
-            end: char_range.end,
+            start: char_range.start.0,
+            end: char_range.end.0,
             text: String::new(),
         });
         self.text.delete_char_range(char_range);
@@ -465,8 +466,8 @@ mod tests {
         let mut shown = view.display_text().expect("folded").to_owned();
         assert_eq!(shown, "fn a() {}\nfn b() {}\n");
         let mut recorder = Recorder::new(&mut shown, None);
-        recorder.insert_text("X", 0);
-        recorder.insert_text("Y", 11);
+        recorder.insert_text("X", CharIndex(0));
+        recorder.insert_text("Y", CharIndex(11));
         let changes = recorder.into_changes();
         assert_eq!(shown, "Xfn a() {}\nYfn b() {}\n");
         let mut real = text.to_owned();
@@ -505,8 +506,8 @@ mod tests {
         let (mut view, mut shown) = shown(text, &[0]);
         assert_eq!(shown, "fn f() {}\n");
         let mut recorder = Recorder::new(&mut shown, Some(8..9));
-        recorder.delete_char_range(8..9);
-        recorder.insert_text("X", 8);
+        recorder.delete_char_range(CharIndex(8)..CharIndex(9));
+        recorder.insert_text("X", CharIndex(8));
         let changes = recorder.into_changes();
         let mut real = text.to_owned();
         view.settle(&mut real, &changes, &shown);
@@ -514,7 +515,7 @@ mod tests {
         // A bare insertion at the collapse point still goes on the header.
         let (mut view, mut shown) = self::shown(text, &[0]);
         let mut recorder = Recorder::new(&mut shown, None);
-        recorder.insert_text("X", 8);
+        recorder.insert_text("X", CharIndex(8));
         let changes = recorder.into_changes();
         let mut real = text.to_owned();
         view.settle(&mut real, &changes, &shown);
@@ -529,8 +530,8 @@ mod tests {
         let text = "fn f() {\n    body();\n}\n";
         let (mut view, mut shown) = shown(text, &[0]);
         let mut recorder = Recorder::new(&mut shown, None);
-        recorder.delete_char_range(8..9);
-        recorder.insert_text("X", 8);
+        recorder.delete_char_range(CharIndex(8)..CharIndex(9));
+        recorder.insert_text("X", CharIndex(8));
         let changes = recorder.into_changes();
         let mut real = text.to_owned();
         view.settle(&mut real, &changes, &shown);
@@ -546,9 +547,9 @@ mod tests {
         let (mut view, mut shown) = shown(text, &[0, 3]);
         assert_eq!(shown, "fn f() {}\nif x:\nnext\n");
         let mut recorder = Recorder::new(&mut shown, None);
-        recorder.delete_char_range(8..9);
+        recorder.delete_char_range(CharIndex(8)..CharIndex(9));
         let glue = "fn f() {\nif x:".chars().count();
-        recorder.delete_char_range(glue..glue + 1);
+        recorder.delete_char_range(CharIndex(glue)..CharIndex(glue + 1));
         let changes = recorder.into_changes();
         let mut real = text.to_owned();
         let settled = view.settle(&mut real, &changes, &shown);
@@ -565,8 +566,8 @@ mod tests {
         let (mut view, mut shown) = shown(text, &[0]);
         assert_eq!(shown, "if x:\nnext\n");
         let mut recorder = Recorder::new(&mut shown, None);
-        recorder.insert_text("z", 5);
-        recorder.delete_char_range(6..7);
+        recorder.insert_text("z", CharIndex(5));
+        recorder.delete_char_range(CharIndex(6)..CharIndex(7));
         let changes = recorder.into_changes();
         let mut real = text.to_owned();
         let settled = view.settle(&mut real, &changes, &shown);

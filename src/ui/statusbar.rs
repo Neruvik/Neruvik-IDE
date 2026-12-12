@@ -10,7 +10,7 @@ impl App {
         egui::Panel::bottom("status")
             .exact_size(31.0)
             .frame(panel(pal().chrome).inner_margin(egui::Margin::symmetric(8, 0)))
-            .show_inside(root, |ui| {
+            .show(root, |ui| {
                 ui.horizontal_centered(|ui| {
                     ui.spacing_mut().item_spacing.x = 2.0;
                     let atlas = self.icon_atlas.as_ref();

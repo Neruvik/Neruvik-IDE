@@ -1209,7 +1209,7 @@ impl crate::text_edit::Extension for Pointer<'_> {
                 input.pointer.button_pressed(PointerButton::Middle),
             )
         });
-        let index = galley.cursor_from_pos(pos).index;
+        let index = galley.cursor_from_pos(pos).index.0;
         // A wrapped line spans several rows of the galley, so the line comes from there.
         let row = crate::ui::line_rows::LineRows::new(galley, self.row_height).line_at(pos.y);
         let (text, index, row) = match self.fold {

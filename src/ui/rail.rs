@@ -16,7 +16,7 @@ impl App {
             .exact_size(if icons_only { 54.0 } else { 77.0 })
             .resizable(false)
             .frame(panel(pal().rail))
-            .show_inside(root, |ui| {
+            .show(root, |ui| {
                 let atlas = self.icon_atlas.as_ref();
                 ui.with_layout(egui::Layout::bottom_up(egui::Align::Center), |ui| {
                     ui.add_space(4.0);
@@ -238,7 +238,7 @@ mod tests {
             }
             let output = ctx.run_ui(egui::RawInput::default(), |ui| {
                 app.rail(ui);
-                egui::CentralPanel::default().show_inside(ui, |ui| {
+                egui::CentralPanel::default().show(ui, |ui| {
                     let _ = crate::chrome::tab(
                         ui,
                         app.icon_atlas.as_ref(),

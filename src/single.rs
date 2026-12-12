@@ -138,7 +138,7 @@ impl App {
                     .inner_margin(egui::Margin::symmetric(14, 8))
                     .stroke(Stroke::new(1.0_f32, pal().line)),
             )
-            .show_inside(root, |ui| self.single_toolbar(ui))
+            .show(root, |ui| self.single_toolbar(ui))
             .inner;
         egui::CentralPanel::default()
             .frame(
@@ -146,7 +146,7 @@ impl App {
                     .fill(pal().base)
                     .inner_margin(egui::Margin::same(8)),
             )
-            .show_inside(root, |ui| self.single_editor(ui));
+            .show(root, |ui| self.single_editor(ui));
         match click.or(save_key.then_some(Click::Save)) {
             Some(Click::Save) => self.save_single(ctx, SaveTrigger::Manual),
             Some(Click::Reload) => {

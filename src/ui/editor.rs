@@ -11,6 +11,7 @@ use crate::{
     carets::{Caret, Carets},
     chrome, file_badge, language, name, pal, preferences, search, tools,
 };
+use egui::text::CharIndex;
 use std::sync::Arc;
 
 impl App {
@@ -26,7 +27,7 @@ impl App {
         let ctx = &root.ctx().clone();
         egui::CentralPanel::default()
             .frame(Frame::new().fill(pal().base))
-            .show_inside(root, |ui| {
+            .show(root, |ui| {
                 ui.spacing_mut().item_spacing.y = 0.0;
                 if self.dock.is_some() {
                     let maximized = self.dock_max;
@@ -1546,10 +1547,10 @@ impl CodeView<'_> {
         let cursor = output.cursor_range.filter(|cursor| {
             output.response.has_focus() && cursor.primary.index == cursor.secondary.index
         })?;
-        let pair = highlight?.bracket_pair(cursor.primary.index)?;
+        let pair = highlight?.bracket_pair(cursor.primary.index.0)?;
         for offset in [pair.at, pair.mate] {
             let at = output.galley.layout_from_cursor(CCursor {
-                index: offset,
+                index: CharIndex(offset),
                 prefer_next_row: true,
             });
             let Some(row) = output.galley.rows.get(at.row) else {
@@ -1561,7 +1562,7 @@ impl CodeView<'_> {
                     output.galley_pos.y + row.rect().top(),
                 ),
                 egui::pos2(
-                    output.galley_pos.x + row.x_offset(at.column + 1),
+                    output.galley_pos.x + row.x_offset(at.column.saturating_add(1)),
                     output.galley_pos.y + row.rect().bottom(),
                 ),
             );
@@ -1683,8 +1684,8 @@ impl CodeView<'_> {
             ..Edit::default()
         };
         if let Some(cursor) = output.cursor_range {
-            tab.cursor = cursor.primary.index;
-            edit.selection = Some((cursor.secondary.index, tab.cursor));
+            tab.cursor = cursor.primary.index.0;
+            edit.selection = Some((cursor.secondary.index.0, tab.cursor));
             let scene = output
                 .galley
                 .pos_from_cursor(cursor.primary)
@@ -1811,11 +1812,11 @@ fn paint_diagnostics(
             continue;
         }
         let first = output.galley.layout_from_cursor(CCursor {
-            index: start,
+            index: CharIndex(start),
             prefer_next_row: true,
         });
         let last = output.galley.layout_from_cursor(CCursor {
-            index: end,
+            index: CharIndex(end),
             prefer_next_row: start == end,
         });
         if first.row > last.row {
@@ -1827,12 +1828,12 @@ fn paint_diagnostics(
             let left_column = if row_index == first.row {
                 first.column
             } else {
-                0
+                CharIndex::ZERO
             };
             let right_column = if row_index == last.row {
                 last.column
             } else {
-                row.glyphs.len()
+                CharIndex(row.glyphs.len())
             };
             // A range ending at the start of the next row does not cover that row.
             if left_column == right_column && first.row != last.row {
@@ -1919,7 +1920,7 @@ fn follow_carets(
     reveal: Option<f32>,
 ) {
     if let Some(range) = output.cursor_range {
-        let (anchor, head) = (range.secondary.index, range.primary.index);
+        let (anchor, head) = (range.secondary.index.0, range.primary.index.0);
         let (anchor, head) = fold.map_or((anchor, head), |projection| {
             projection.selection_to_real(anchor, head)
         });
@@ -2022,7 +2023,7 @@ fn widget_selection(ctx: &Context, id: egui::Id) -> Option<std::ops::Range<usize
         .cursor
         .char_range()?;
     let [start, end] = range.sorted_cursors();
-    Some(start.index..end.index)
+    Some(start.index.0..end.index.0)
 }
 
 /// The selection of the editor with this id as `(anchor, head)` in characters of the real
@@ -2035,7 +2036,7 @@ pub(crate) fn editor_selection(
     let range = crate::text_edit::TextEditState::load(ctx, id)?
         .cursor
         .char_range()?;
-    Some(view.selection_to_real(range.secondary.index, range.primary.index))
+    Some(view.selection_to_real(range.secondary.index.0, range.primary.index.0))
 }
 
 /// Select characters of the real text from `anchor` to `head` in the editor with this id.
@@ -2070,7 +2071,7 @@ fn carry_selection(ctx: &Context, id: egui::Id, tab: &Document, shift: &crate::f
     if let Some(range) = state.cursor.char_range() {
         let (anchor, head) =
             tab.view
-                .shifted_selection(shift, range.secondary.index, range.primary.index);
+                .shifted_selection(shift, range.secondary.index.0, range.primary.index.0);
         state.cursor.set_char_range(Some(CCursorRange::two(
             CCursor::new(anchor),
             CCursor::new(head),
@@ -2775,7 +2776,7 @@ mod caret_tests {
     fn file_toolbar_keeps_breadcrumbs_without_code_or_usages() {
         let ctx = Context::default();
         let output = ctx.run_ui(egui::RawInput::default(), |ui| {
-            egui::CentralPanel::default().show_inside(ui, |ui| {
+            egui::CentralPanel::default().show(ui, |ui| {
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     let _ = toolbar_buttons(ui, None, false, "example.rs");
                 });

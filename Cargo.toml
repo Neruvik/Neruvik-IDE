@@ -8,9 +8,9 @@ license = "MIT"
 [dependencies]
 directories = "6"
 dunce = "1"
-eframe = "0.34"
-egui = "0.34"
-egui_extras = "0.34"
+eframe = "0.35"
+egui = "0.35"
+egui_extras = "0.35"
 regex = "1"
 rfd = "0.18"
 serde = { version = "1", features = ["derive"] }

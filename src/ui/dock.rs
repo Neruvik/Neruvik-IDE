@@ -30,7 +30,7 @@ impl App {
         let mut click = None;
         panel
             .frame(Frame::new().fill(pal().terminal))
-            .show_inside(ui, |ui| {
+            .show(ui, |ui| {
                 // egui stores the panel height from its content, so short content would undo a resize.
                 ui.set_min_height(ui.max_rect().height());
                 self.dock_tabs(ui);
@@ -352,7 +352,7 @@ impl App {
         egui::Panel::bottom("command-line")
             .show_separator_line(false)
             .frame(Frame::new())
-            .show_inside(ui, |ui| {
+            .show(ui, |ui| {
                 ui.horizontal(|ui| {
                     ui.label(RichText::new("›").monospace().color(pal().accent));
                     let busy = self.execution.active.is_some();

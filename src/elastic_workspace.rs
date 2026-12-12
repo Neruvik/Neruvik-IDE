@@ -17,7 +17,7 @@ use std::borrow::Cow;
 
 type RequestResult = Result<(elasticsearch::HttpResponse, u128, indices::Supplement), String>;
 
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Default)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
 enum Page {
     #[default]
     Overview,
@@ -1605,7 +1605,7 @@ mod tests {
             {"index": "archive", "state": "UNKNOWN"},
         ]);
         let output = ctx.run_ui(egui::RawInput::default(), |ui| {
-            egui::CentralPanel::default().show_inside(ui, |ui| {
+            egui::CentralPanel::default().show(ui, |ui| {
                 shards_view(ui, &data, &mut "orders".into());
             });
         });
@@ -1738,8 +1738,7 @@ mod tests {
             };
             ctx.run_ui(input, |ui| {
                 let ctx = &ui.ctx().clone();
-                egui::CentralPanel::default()
-                    .show_inside(ui, |ui| app.elastic_documents_ui(ui, ctx));
+                egui::CentralPanel::default().show(ui, |ui| app.elastic_documents_ui(ui, ctx));
             })
         };
         let output = frame(Vec::new());

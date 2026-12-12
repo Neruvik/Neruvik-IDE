@@ -24,7 +24,7 @@ impl App {
                     .fill(pal().agent)
                     .stroke(Stroke::new(1.0_f32, pal().line)),
             )
-            .show_inside(root, |ui| {
+            .show(root, |ui| {
                 ui.spacing_mut().item_spacing.y = 0.0;
                 self.agent_header(ui);
                 if !self.agent_activity {
@@ -187,7 +187,7 @@ impl App {
         egui::Panel::bottom("agent-input")
             .frame(Frame::new().inner_margin(egui::Margin::symmetric(12, 10)))
             .show_separator_line(false)
-            .show_inside(ui, |ui| {
+            .show(ui, |ui| {
                 let prompt_id = egui::Id::new("agent-prompt");
                 let mut composer = Frame::new()
                     .fill(pal().card)

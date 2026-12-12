@@ -1,8 +1,10 @@
-// Copied from egui 0.34.3, src/widgets/text_edit/state.rs, by scripts/vendor-text-edit.sh.
+// Copied from egui 0.35.0, src/widgets/text_edit/state.rs, by scripts/vendor-text-edit.sh.
 // License: ../LICENSE-egui-MIT.
 // Do not edit by hand: Neruvik changes live in scripts/text_edit.patch.
 
 use std::sync::Arc;
+
+use egui::epaint::text::cursor::CCursor;
 
 use egui::mutex::Mutex;
 
@@ -39,14 +41,11 @@ pub struct TextEditState {
     /// Controls the text selection.
     pub cursor: TextCursorState,
 
+    /// The purpose of the cursor.
+    pub(crate) cursor_purpose: TextEditCursorPurpose,
+
     /// Wrapped in Arc for cheaper clones.
     pub(crate) undoer: Arc<Mutex<TextEditUndoer>>,
-
-    // If IME candidate window is shown on this text edit.
-    pub(crate) ime_enabled: bool,
-
-    // cursor range for IME candidate.
-    pub(crate) ime_cursor_range: CCursorRange,
 
     // Text offset within the widget area.
     // Used for sensing and singleline text clipping.
@@ -77,5 +76,33 @@ impl TextEditState {
 
     pub fn clear_undoer(&mut self) {
         self.set_undoer(TextEditUndoer::default());
+    }
+}
+
+#[derive(Clone, Default)]
+pub(crate) enum TextEditCursorPurpose {
+    /// The cursor is used for text selection.
+    #[default]
+    Selection,
+
+    /// The cursor is used for IME composition. Its direction is irrelevant in
+    /// this case.
+    ImeComposition {
+        /// An optional cursor/segment within the composing text itself,
+        /// relative to the start of the composing region. Its direction is
+        /// irrelevant.
+        ///
+        /// When `None`, no active range is displayed.
+        active_range: Option<std::ops::Range<CCursor>>,
+    },
+}
+
+impl TextEditCursorPurpose {
+    pub(crate) fn is_selection(&self) -> bool {
+        matches!(self, Self::Selection)
+    }
+
+    pub(crate) fn is_ime_composition(&self) -> bool {
+        matches!(self, Self::ImeComposition { .. })
     }
 }

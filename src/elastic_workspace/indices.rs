@@ -1020,7 +1020,7 @@ mod tests {
                         ..Default::default()
                     },
                     |ui| {
-                        egui::CentralPanel::default().show_inside(ui, |ui| {
+                        egui::CentralPanel::default().show(ui, |ui| {
                             super::super::layout::compact(ui);
                             metric_grid(ui, &metrics);
                         });

@@ -24,8 +24,8 @@ if [ -z "$version" ]; then
 fi
 cargo fetch --locked --manifest-path "$root/Cargo.toml" >/dev/null
 source=""
-for candidate in "${CARGO_HOME:-$HOME/.cargo}"/registry/src/*/egui-"$version"/src/widgets/text_edit; do
-    if [ -d "$candidate" ]; then
+for candidate in "${CARGO_HOME:-$HOME/.cargo}"/registry/src/*/egui-"$version"/src; do
+    if [ -d "$candidate/widgets/text_edit" ]; then
         source=$candidate
     fi
 done
@@ -37,14 +37,21 @@ fi
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 mkdir -p "$work/src/text_edit/upstream"
-for file in builder.rs output.rs state.rs; do
+# visuals.rs is copied for paint_ime_preedit_text_visuals, which egui keeps private.
+for entry in widgets/text_edit/builder.rs widgets/text_edit/output.rs widgets/text_edit/state.rs text_selection/visuals.rs; do
+    file=$(basename "$entry")
     {
-        printf '// Copied from egui %s, src/widgets/text_edit/%s, by scripts/vendor-text-edit.sh.\n' "$version" "$file"
+        printf '// Copied from egui %s, src/%s, by scripts/vendor-text-edit.sh.\n' "$version" "$entry"
         printf '// License: ../LICENSE-egui-MIT.\n'
         printf '// Do not edit by hand: Neruvik changes live in scripts/text_edit.patch.\n\n'
         # Paths inside egui become paths through its public API.
         sed -E \
             -e 's/use crate::\{/use egui::{/g' \
+            -e 's/alloc::sync::Arc/std::sync::Arc/g' \
+            -e '/^ *text_edit::state::TextEditCursorPurpose,$/d' \
+            -e 's/^use super::\{TextEditOutput, TextEditState\};/use super::{TextEditOutput, TextEditState, state::TextEditCursorPurpose};/' \
+            -e 's/text_selection::visuals::paint_ime_preedit_text_visuals/super::visuals::paint_ime_preedit_text_visuals/' \
+            -e 's/^use super::CCursorRange;/use egui::text_selection::CCursorRange;/' \
             -e 's/crate::([A-Za-z])/egui::\1/g' \
             -e 's/^use (emath|epaint)::/use egui::\1::/' \
             -e '/^    .*, epaint,$/ s/, epaint,$/,/' \
@@ -52,7 +59,7 @@ for file in builder.rs output.rs state.rs; do
             -e 's/(^|[^:A-Za-z_])accesskit::/\1egui::accesskit::/g' \
             -e '/^ *#\[cfg\(feature = "accesskit"\)\]$/d' \
             -e '/^ *#\[cfg_attr\(feature = "serde", .*\)\]$/d' \
-            "$source/$file"
+            "$source/$entry"
     } >"$work/src/text_edit/upstream/$file"
 done
 (cd "$work" && patch -s -p1 --no-backup-if-mismatch <"$root/scripts/text_edit.patch")

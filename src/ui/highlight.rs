@@ -424,7 +424,7 @@ mod tests {
             .sections
             .iter()
             .filter(|section| section.leading_space > 0.0)
-            .map(|section| (section.byte_range.start, section.leading_space))
+            .map(|section| (section.byte_range.start.0, section.leading_space))
             .collect();
         assert_eq!(opened, gaps);
         assert_eq!(highlight.job.text, "abcdef\n");

@@ -866,7 +866,7 @@ mod resize_tests {
             };
             let _ = ctx.run_ui(input, |ui| {
                 let ctx = &ui.ctx().clone();
-                egui::CentralPanel::default().show_inside(ui, |_| {});
+                egui::CentralPanel::default().show(ui, |_| {});
                 edge_areas(ctx);
             });
         }

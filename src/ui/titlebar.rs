@@ -10,7 +10,7 @@ impl App {
         egui::Panel::top("title")
             .exact_size(53.0)
             .frame(panel(pal().chrome))
-            .show_inside(root, |ui| {
+            .show(root, |ui| {
                 ui.horizontal_centered(|ui| {
                     ui.spacing_mut().item_spacing.x = 4.0;
                     ui.add_space(6.0);

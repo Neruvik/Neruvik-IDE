@@ -90,7 +90,7 @@ impl App {
                     .inner_margin(9.0)
                     .stroke(Stroke::new(1.0_f32, pal().line)),
             )
-            .show_inside(root, |ui| {
+            .show(root, |ui| {
                 ui.spacing_mut().item_spacing.y = 2.0;
                 match self.sidebar {
                     Sidebar::Project => self.project_tree(ui, ctx),
@@ -597,7 +597,7 @@ mod tests {
             let mut rows = Vec::new();
             let mut viewport = egui::Rect::NOTHING;
             let _ = ctx.run_ui(egui::RawInput::default(), |ui| {
-                egui::CentralPanel::default().show_inside(ui, |ui| {
+                egui::CentralPanel::default().show(ui, |ui| {
                     let scroll = egui::ScrollArea::vertical()
                         .max_height(75.0)
                         .animated(false)
