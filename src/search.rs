@@ -1,7 +1,7 @@
 use super::{
-    chrome, file_badge, fs, language, mpsc, name, pal, workspace, App, Context, Duration, FontId,
-    Frame, HashMap, Instant, Key, LayoutJob, Path, PathBuf, Receiver, RichText, Stroke, TextFormat,
-    TryRecvError, Ui, MAX_FILE,
+    chrome, file_badge, fs, language, mpsc, name, pal, workspace, App, Context, Document, Duration,
+    FontId, Frame, HashMap, Instant, Key, LayoutJob, Path, PathBuf, Receiver, RichText, Stroke,
+    TextFormat, TryRecvError, Ui, Workspace, MAX_FILE,
 };
 use regex::{Regex, RegexBuilder};
 use std::io::Read as _;
@@ -348,6 +348,7 @@ pub fn start(
 enum Choice {
     Open(usize),
     Replace,
+    ChooseDirectory,
 }
 
 /// What the project search looks for.
@@ -361,11 +362,37 @@ pub enum Kind {
 }
 
 /// Which files the project search looks in.
-#[derive(Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Default, PartialEq, Eq)]
 pub enum Scope {
     #[default]
     Project,
     OpenTabs,
+    Directory(PathBuf),
+}
+
+impl Scope {
+    fn candidates(&self, workspace: &Workspace, tabs: &[Document]) -> Vec<PathBuf> {
+        match self {
+            Self::Project => workspace.files.clone(),
+            Self::OpenTabs => tabs.iter().map(|tab| tab.relative.clone()).collect(),
+            Self::Directory(folder) => {
+                let files = &workspace.files;
+                let start = files.partition_point(|path| path <= folder);
+                files[start..]
+                    .iter()
+                    .take_while(|path| path.starts_with(folder))
+                    .cloned()
+                    .collect()
+            }
+        }
+    }
+
+    fn includes_open_tab(&self, path: &Path) -> bool {
+        match self {
+            Self::Directory(folder) => path.starts_with(folder),
+            Self::Project | Self::OpenTabs => true,
+        }
+    }
 }
 
 #[derive(Default)]
@@ -445,6 +472,20 @@ impl Panel {
 
 impl App {
     pub(super) fn open_project_search(&mut self, ctx: &Context, query: Option<String>) {
+        if matches!(self.search.scope, Scope::Directory(_)) {
+            self.search.scope = Scope::Project;
+        }
+        self.open_search(ctx, query);
+    }
+
+    /// Open code search for a folder already known to be relative to the project root.
+    pub(super) fn open_folder_search(&mut self, ctx: &Context, folder: PathBuf) {
+        self.search.kind = Kind::Code;
+        self.search.scope = Scope::Directory(folder);
+        self.open_search(ctx, None);
+    }
+
+    fn open_search(&mut self, ctx: &Context, query: Option<String>) {
         self.search.open = true;
         self.search.focus = true;
         if let Some(query) = query {
@@ -452,6 +493,47 @@ impl App {
             self.search.kind = Kind::Code;
         }
         self.restart_search(ctx);
+    }
+
+    fn choose_search_directory(&mut self, ctx: &Context) {
+        let Some(workspace) = &self.workspace else {
+            return;
+        };
+        let directory = match &self.search.scope {
+            Scope::Directory(folder) => workspace.root().join(folder),
+            _ => workspace.root().to_path_buf(),
+        };
+        if let Some(path) = rfd::FileDialog::new()
+            .set_directory(directory)
+            .pick_folder()
+        {
+            self.set_search_directory(ctx, &path);
+        }
+    }
+
+    fn set_search_directory(&mut self, ctx: &Context, path: &Path) {
+        let Some(workspace) = &self.workspace else {
+            return;
+        };
+        let folder = dunce::canonicalize(path)
+            .ok()
+            .filter(|path| path.is_dir())
+            .and_then(|path| {
+                path.strip_prefix(workspace.root())
+                    .ok()
+                    .map(Path::to_path_buf)
+            });
+        if let Some(folder) = folder {
+            self.search.scope = if folder.as_os_str().is_empty() {
+                Scope::Project
+            } else {
+                Scope::Directory(folder)
+            };
+            self.search.focus = true;
+            self.restart_search(ctx);
+        } else {
+            self.search.error = Some(t!("search.scope.directory_outside").into_owned());
+        }
     }
 
     pub(super) fn restart_search(&mut self, ctx: &Context) {
@@ -470,11 +552,7 @@ impl App {
             return;
         }
         let masks = masks(&panel.masks);
-        let candidates: Vec<PathBuf> = if panel.scope == Scope::OpenTabs {
-            self.tabs.iter().map(|tab| tab.relative.clone()).collect()
-        } else {
-            workspace.files.clone()
-        };
+        let candidates = panel.scope.candidates(workspace, &self.tabs);
         if panel.kind == Kind::Files {
             let started = Instant::now();
             let query = panel.query.trim().to_lowercase();
@@ -503,6 +581,7 @@ impl App {
                 let open = self
                     .tabs
                     .iter()
+                    .filter(|tab| panel.scope.includes_open_tab(&tab.relative))
                     .map(|tab| (tab.relative.clone(), tab.text.clone()))
                     .collect();
                 panel.running = Some(start(
@@ -577,11 +656,7 @@ impl App {
         };
         let masks = masks(&panel.masks);
         let root = workspace.root().to_path_buf();
-        let candidates: Vec<PathBuf> = if panel.scope == Scope::OpenTabs {
-            self.tabs.iter().map(|tab| tab.relative.clone()).collect()
-        } else {
-            workspace.files.clone()
-        };
+        let candidates = panel.scope.candidates(workspace, &self.tabs);
         let (mut total, mut files, mut failed) = (0, 0, Vec::new());
         let mut skipped = Skipped::default();
         for path in candidates.iter().filter(|path| matches_mask(&masks, path)) {
@@ -682,6 +757,7 @@ impl App {
         match chosen {
             Some(Choice::Open(index)) => self.open_search_result(index),
             Some(Choice::Replace) => self.replace_in_project(ctx),
+            Some(Choice::ChooseDirectory) => self.choose_search_directory(ctx),
             None => {}
         }
     }
@@ -695,10 +771,13 @@ impl App {
         changed |= panel.query_row(ui, atlas);
         let replace_now = panel.kind == Kind::Code && panel.replace_row(ui);
         ui.add_space(4.0);
-        changed |= panel.filter_row(ui);
+        let (filters_changed, choose_directory) = panel.filter_row(ui);
         ui.separator();
-        if changed {
+        if changed || filters_changed {
             self.restart_search(ctx);
+        }
+        if choose_directory {
+            return Some(Choice::ChooseDirectory);
         }
         let indexing = self
             .workspace
@@ -870,30 +949,43 @@ impl Panel {
         replace_now
     }
 
-    /// Scope, file masks and, for code, the match options and the replace toggle.
-    fn filter_row(&mut self, ui: &mut Ui) -> bool {
+    /// Draw the search filters and report edits and requests to pick a directory.
+    fn filter_row(&mut self, ui: &mut Ui) -> (bool, bool) {
         let mut changed = false;
+        let mut choose_directory = false;
         ui.horizontal_wrapped(|ui| {
-            let scope = self.scope;
             egui::ComboBox::from_id_salt("search-scope")
                 .width(130.0)
-                .selected_text(match self.scope {
+                .selected_text(match &self.scope {
                     Scope::Project => t!("search.scope.project"),
                     Scope::OpenTabs => t!("search.scope.open_tabs"),
+                    Scope::Directory(_) => t!("search.scope.directory"),
                 })
                 .show_ui(ui, |ui| {
-                    ui.selectable_value(
-                        &mut self.scope,
-                        Scope::Project,
-                        t!("search.scope.project"),
-                    );
-                    ui.selectable_value(
-                        &mut self.scope,
-                        Scope::OpenTabs,
-                        t!("search.scope.open_tabs"),
-                    );
+                    changed |= ui
+                        .selectable_value(
+                            &mut self.scope,
+                            Scope::Project,
+                            t!("search.scope.project"),
+                        )
+                        .changed();
+                    changed |= ui
+                        .selectable_value(
+                            &mut self.scope,
+                            Scope::OpenTabs,
+                            t!("search.scope.open_tabs"),
+                        )
+                        .changed();
+                    choose_directory = ui
+                        .selectable_label(
+                            matches!(self.scope, Scope::Directory(_)),
+                            t!("search.scope.choose_directory"),
+                        )
+                        .clicked();
+                    if choose_directory {
+                        ui.close_menu();
+                    }
                 });
-            changed |= scope != self.scope;
             changed |= ui
                 .add(
                     crate::theme::input(&mut self.masks)
@@ -906,7 +998,12 @@ impl Panel {
                 changed |= self.match_options(ui);
             }
         });
-        changed
+        if let Scope::Directory(folder) = &self.scope {
+            let path = folder.to_string_lossy();
+            ui.add(egui::Label::new(path.as_ref()).truncate())
+                .on_hover_text(path.as_ref());
+        }
+        (changed, choose_directory)
     }
 
     fn match_options(&mut self, ui: &mut Ui) -> bool {
@@ -1259,6 +1356,87 @@ mod tests {
         editor.search.scope = Scope::OpenTabs;
         editor.restart_search(&ctx);
         assert!(editor.search.paths.is_empty(), "{:?}", editor.search.paths);
+        Ok(())
+    }
+
+    #[test]
+    fn directory_scope_applies_to_results_and_replacement() -> io::Result<()> {
+        let project = tempfile::tempdir()?;
+        let root = project.path();
+        let disk = Path::new("src/needle.rs");
+        let open = Path::new("src/nested/needle.rs");
+        let sibling = Path::new("src-other/needle.rs");
+        let masked = Path::new("src/needle.md");
+        for (path, text) in [
+            (disk, "needle"),
+            (open, "saved"),
+            (sibling, "needle"),
+            (masked, "needle"),
+        ] {
+            let full = root.join(path);
+            fs::create_dir_all(full.parent().expect("fixture parent"))?;
+            fs::write(full, text)?;
+        }
+        let ctx = Context::default();
+        let mut editor = App::new(&ctx, None);
+        editor.recent_path = None;
+        editor.open_project(root, &ctx);
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while editor
+            .workspace
+            .as_ref()
+            .is_some_and(|workspace| workspace.indexing.is_some())
+        {
+            assert!(
+                Instant::now() < deadline,
+                "the project did not finish indexing"
+            );
+            editor.poll(&ctx);
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        editor.open_tab(open);
+        let tab = editor.active.expect("fixture tab");
+        editor.tabs[tab].text = "unsaved needle".into();
+        editor.search.query = "needle".into();
+        editor.search.masks = "*.rs".into();
+        editor.set_search_directory(&ctx, &root.join("src"));
+
+        while editor.search.running.is_some() {
+            assert!(
+                Instant::now() < deadline,
+                "the scoped search did not finish"
+            );
+            editor.poll_search();
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let hits: Vec<_> = editor
+            .search
+            .hits
+            .iter()
+            .map(|hit| hit.path.as_path())
+            .collect();
+        assert_eq!(hits, [disk, open]);
+
+        editor.search.kind = Kind::Files;
+        editor.restart_search(&ctx);
+        assert_eq!(
+            editor.search.paths,
+            [disk.to_path_buf(), open.to_path_buf()]
+        );
+        editor.set_search_directory(&ctx, root.parent().expect("temporary directory parent"));
+        assert!(editor.search.error.is_some());
+        assert_eq!(editor.search.scope, Scope::Directory("src".into()));
+
+        editor.search.kind = Kind::Code;
+        editor.search.replace = Some("updated".into());
+        editor.replace_in_project(&ctx);
+        assert_eq!(fs::read_to_string(root.join(disk))?, "updated");
+        assert_eq!(editor.tabs[tab].text, "unsaved updated");
+        assert_eq!(fs::read_to_string(root.join(open))?, "saved");
+        assert_eq!(fs::read_to_string(root.join(sibling))?, "needle");
+        assert_eq!(fs::read_to_string(root.join(masked))?, "needle");
+        editor.open_project_search(&ctx, None);
+        assert_eq!(editor.search.scope, Scope::Project);
         Ok(())
     }
 

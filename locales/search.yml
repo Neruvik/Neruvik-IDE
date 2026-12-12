@@ -116,6 +116,15 @@ search.scope.project:
 search.scope.open_tabs:
   en: "Open Tabs"
   pl: "Otwarte karty"
+search.scope.directory:
+  en: "Directory"
+  pl: "Folder"
+search.scope.choose_directory:
+  en: "Choose Directory…"
+  pl: "Wybierz folder…"
+search.scope.directory_outside:
+  en: "Choose a directory inside the current project."
+  pl: "Wybierz folder w bieżącym projekcie."
 search.masks.hint:
   en: "e.g. *.php"
   pl: "np. *.php"
