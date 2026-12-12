@@ -102,8 +102,8 @@ tasks_panel.state.queued:
   en: "Queued"
   pl: "W kolejce"
 tasks_panel.state.queued.tooltip:
-  en: "Starts on its own when another task ends"
-  pl: "Zacznie się samo, gdy skończy się inne zadanie"
+  en: "Starts on its own when there is room; a notice above the list says what holds it up"
+  pl: "Zacznie się samo, gdy zwolni się miejsce; komunikat nad listą mówi, co je wstrzymuje"
 tasks_panel.state.preparing:
   en: "Creating worktree…"
   pl: "Tworzy worktree…"

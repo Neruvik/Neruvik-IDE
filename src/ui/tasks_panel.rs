@@ -28,8 +28,8 @@ impl App {
                 if self.tasks.tasks.iter().any(|task| task.state.finished())
                     && button(
                         ui,
-                        t!("tasks_panel.clear_finished"),
-                        t!("tasks_panel.clear_finished.tooltip"),
+                        &t!("tasks_panel.clear_finished"),
+                        &t!("tasks_panel.clear_finished.tooltip"),
                     )
                 {
                     clicks.extend(
@@ -168,7 +168,16 @@ fn state_hint(task: &Task) -> Option<String> {
             t!("tasks_panel.state.conflicts.tooltip")
         }
         State::Stopped if task.place.is_some() => t!("tasks_panel.state.stopped.tooltip"),
-        _ => return None,
+        State::Preparing
+        | State::Working
+        | State::Committing
+        | State::Delivering
+        | State::Discarding
+        | State::Conflicts(_)
+        | State::Merged
+        | State::Proposed(_)
+        | State::Failed(_)
+        | State::Stopped => return None,
     };
     Some(hint.into_owned())
 }
@@ -182,10 +191,8 @@ fn place_and_cost(task: &Task) -> Option<String> {
 }
 
 /// A small button that says what it does on hover.
-fn button(ui: &mut Ui, label: impl Into<egui::WidgetText>, hint: impl Into<String>) -> bool {
-    ui.small_button(label.into())
-        .on_hover_text(hint.into())
-        .clicked()
+fn button(ui: &mut Ui, label: &str, hint: &str) -> bool {
+    ui.small_button(label).on_hover_text(hint).clicked()
 }
 
 /// One task: its state, the agent's question, what went wrong, and the actions.
@@ -278,20 +285,24 @@ fn buttons(ui: &mut Ui, task: &mut Task) -> Option<Action> {
     let confirming = ui.data(|data| data.get_temp::<bool>(confirm_id).unwrap_or(false));
     ui.horizontal_wrapped(|ui| match &task.state {
         State::Queued => {
-            if button(ui, t!("tasks_panel.pause"), t!("tasks_panel.pause.tooltip")) {
+            if button(
+                ui,
+                &t!("tasks_panel.pause"),
+                &t!("tasks_panel.pause.tooltip"),
+            ) {
                 action = Some(Action::Stop);
             }
         }
         State::Working => {
-            if button(ui, t!("common.stop"), t!("tasks_panel.stop.tooltip")) {
+            if button(ui, &t!("common.stop"), &t!("tasks_panel.stop.tooltip")) {
                 action = Some(Action::Stop);
             }
         }
         State::Review => {
             if button(
                 ui,
-                t!("tasks_panel.show_changes"),
-                t!("tasks_panel.show_changes.tooltip"),
+                &t!("tasks_panel.show_changes"),
+                &t!("tasks_panel.show_changes.tooltip"),
             ) {
                 action = Some(Action::Review);
             }
@@ -317,20 +328,24 @@ fn buttons(ui: &mut Ui, task: &mut Task) -> Option<Action> {
         State::Stopped | State::Failed(_) if has_place => {
             if button(
                 ui,
-                t!("tasks_panel.show_changes"),
-                t!("tasks_panel.show_changes.tooltip"),
+                &t!("tasks_panel.show_changes"),
+                &t!("tasks_panel.show_changes.tooltip"),
             ) {
                 action = Some(Action::Review);
             }
         }
         State::Stopped | State::Failed(_) => {
-            if button(ui, t!("tasks_panel.retry"), t!("tasks_panel.retry.tooltip")) {
+            if button(
+                ui,
+                &t!("tasks_panel.retry"),
+                &t!("tasks_panel.retry.tooltip"),
+            ) {
                 action = Some(Action::Retry);
             }
             if button(
                 ui,
-                t!("tasks_panel.remove"),
-                t!("tasks_panel.remove.tooltip"),
+                &t!("tasks_panel.remove"),
+                &t!("tasks_panel.remove.tooltip"),
             ) {
                 action = Some(Action::Remove);
             }
@@ -369,8 +384,8 @@ fn buttons(ui: &mut Ui, task: &mut Task) -> Option<Action> {
         State::Merged | State::Proposed(_) => {
             if button(
                 ui,
-                t!("tasks_panel.remove_from_list"),
-                t!("tasks_panel.remove_from_list.tooltip"),
+                &t!("tasks_panel.remove_from_list"),
+                &t!("tasks_panel.remove_from_list.tooltip"),
             ) {
                 action = Some(Action::Remove);
             }
@@ -434,8 +449,8 @@ fn rework(ui: &mut Ui, task: &mut Task, confirm_id: egui::Id, confirming: bool) 
             }
         } else if button(
             ui,
-            t!("tasks_panel.discard.start"),
-            t!("tasks_panel.discard.start.tooltip"),
+            &t!("tasks_panel.discard.start"),
+            &t!("tasks_panel.discard.start.tooltip"),
         ) {
             ui.data_mut(|data| data.insert_temp(confirm_id, true));
         }
@@ -519,6 +534,22 @@ mod tests {
         assert!(state_hint(&task(State::Queued)).is_some());
         assert!(state_hint(&task(State::Conflicts(vec!["a.rs".into()]))).is_some());
         assert_eq!(state_hint(&task(State::Working)), None);
+    }
+
+    #[test]
+    fn the_queue_button_keeps_its_label_on_one_line_in_a_narrow_panel() {
+        let ctx = egui::Context::default();
+        let mut app = App::new(&ctx, None);
+        let output = ctx.run_ui_quiet(egui::RawInput::default(), |ui| {
+            ui.set_max_width(210.0);
+            app.paste_form(ui);
+        });
+        let label = t!("tasks_panel.queue", n = 0);
+        let rows = output.shapes.iter().find_map(|shape| match &shape.shape {
+            egui::Shape::Text(text) if text.galley.text() == label => Some(text.galley.rows.len()),
+            _ => None,
+        });
+        assert_eq!(rows, Some(1));
     }
 
     #[test]
