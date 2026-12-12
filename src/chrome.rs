@@ -711,7 +711,7 @@ impl TreeStyle<'_> {
         selected: bool,
         mark: Option<char>,
     ) -> egui::Response {
-        let (rect, response) = Self::row(ui, selected, label);
+        let (mut rect, response) = Self::row(ui, selected, label);
         if let Some(mark) = mark {
             ui.painter().text(
                 egui::pos2(rect.right() - 12.0, rect.center().y),
@@ -720,6 +720,7 @@ impl TreeStyle<'_> {
                 FontId::monospace(11.0),
                 git::mark_color(mark),
             );
+            rect.max.x -= 20.0;
         }
         let x = 14.0 + self.depth.min(12) as f32 * 15.0;
         let (badge, color) = file_badge(path);

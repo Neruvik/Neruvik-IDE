@@ -178,7 +178,11 @@ impl Tree {
         }
         for (label, path) in &self.files {
             let active = selection.current == Some(path);
-            let row = visual.file(ui, path, label, active, git.mark(path));
+            let mark = git
+                .status
+                .as_ref()
+                .and_then(|status| status.tree_mark(path));
+            let row = visual.file(ui, path, label, active, mark);
             if selection.reveal && active {
                 row.scroll_to_me(Some(egui::Align::Center));
             }
