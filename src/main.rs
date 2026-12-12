@@ -1699,6 +1699,22 @@ impl App {
         }
     }
 
+    /// Keep a request until its server has started. A lookup the editor makes on its own does
+    /// not push out what the person asked for.
+    fn queue_request(&mut self, server: &str, operation: Operation, quiet: bool) {
+        let asked = self
+            .queued
+            .as_ref()
+            .is_some_and(|waiting| waiting.server == server && !waiting.quiet);
+        if !(quiet && asked) {
+            self.queued = Some(Waiting {
+                server: server.to_owned(),
+                operation,
+                quiet,
+            });
+        }
+    }
+
     fn request_language_server(&mut self, operation: Operation, ctx: &Context, quiet: bool) {
         let (Some(workspace), Some(index)) = (&self.workspace, self.active) else {
             return;
@@ -1743,11 +1759,7 @@ impl App {
             return;
         };
         if !client.ready {
-            self.queued = Some(Waiting {
-                server: key.clone(),
-                operation,
-                quiet,
-            });
+            self.queue_request(&key, operation, quiet);
             if !quiet {
                 self.status = format!("Uruchamianie {key}…");
             }
