@@ -1,7 +1,6 @@
 use crate::chrome::paint_icon;
 use crate::{
-    bar, caption, chrome, name, pal, welcome, App, Context, FontId, RichText, Stroke, Ui,
-    Workspace,
+    bar, caption, chrome, name, pal, welcome, App, Context, FontId, RichText, Stroke, Ui, Workspace,
 };
 
 impl App {
