@@ -36,6 +36,8 @@ pub(crate) struct Palette {
 /// A small dialog with one text field.
 #[derive(Default)]
 pub(crate) struct LineDialog {
+    /// Request focus once the dialog has finished its initial sizing pass.
+    pub focus: bool,
     pub open: bool,
     pub text: String,
 }
@@ -44,6 +46,7 @@ impl LineDialog {
     pub fn with_text(text: &str) -> Self {
         Self {
             open: false,
+            focus: false,
             text: text.to_owned(),
         }
     }
@@ -263,7 +266,13 @@ impl App {
                     self.open_project_search(ctx, selection);
                 }
             }
-            Key::F => self.find.open = !self.find.open,
+            Key::F if self.active.is_some() && self.tool.is_none() => {
+                self.find.open = !self.find.open;
+                self.focus_editor = !self.find.open;
+                if self.find.open {
+                    ctx.memory_mut(|memory| memory.request_focus(egui::Id::new("neruvik-find")));
+                }
+            }
             Key::W => self.close_current(),
             Key::Tab => self.cycle_tab(if modifiers.shift { -1 } else { 1 }),
             Key::OpenBracket | Key::OpenCurlyBracket if modifiers.shift => self.cycle_tab(-1),

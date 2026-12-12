@@ -801,14 +801,20 @@ impl App {
     fn find_bar(&mut self, ui: &mut Ui) {
         Frame::new().inner_margin(8.0).show(ui, |ui| {
             ui.horizontal(|ui| {
-                let input = ui.add(crate::theme::input(&mut self.find.text));
+                let input = ui.add(
+                    crate::theme::input(&mut self.find.text).id(egui::Id::new("neruvik-find")),
+                );
                 if ui.button(t!("editor.find.next")).clicked()
-                    || (input.lost_focus() && ui.input(|input| input.key_pressed(Key::Enter)))
+                    || (input.lost_focus()
+                        && ui.input_mut(|input| {
+                            input.consume_key(egui::Modifiers::NONE, Key::Enter)
+                        }))
                 {
                     self.find_next();
                 }
                 if ui.add(crate::theme::compact("×")).clicked() {
                     self.find.open = false;
+                    self.focus_editor = true;
                 }
             });
         });
@@ -2483,6 +2489,7 @@ mod caret_tests {
                 }
                 app.shortcuts(ctx);
                 app.workbench(ctx);
+                app.editing_dialogs(ctx);
             });
             for command in output.platform_output.commands {
                 if let egui::OutputCommand::CopyText(text) = command {
@@ -2596,6 +2603,46 @@ mod caret_tests {
         type_text(&mut harness, "f");
         harness.app.request_syntax_completion();
         assert!(harness.app.completion.items.is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn first_navigation_shortcut_routes_typing_to_its_field() -> io::Result<()> {
+        for (os, command) in [
+            (
+                egui::os::OperatingSystem::Mac,
+                Modifiers::MAC_CMD | Modifiers::COMMAND,
+            ),
+            (
+                egui::os::OperatingSystem::Nix,
+                Modifiers::CTRL | Modifiers::COMMAND,
+            ),
+        ] {
+            for (shortcut, text) in [(Key::F, "needle"), (Key::L, "2"), (Key::G, "2")] {
+                if shortcut == Key::G && os == egui::os::OperatingSystem::Mac {
+                    continue;
+                }
+                let mut harness = Harness::with_file("first\nneedle", os, Path::new("test.txt"))?;
+                harness.frame(vec![key(shortcut, command)], command);
+                // Cover both immediate input and typing after the dialog has settled.
+                if os == egui::os::OperatingSystem::Mac {
+                    for _ in 0..5 {
+                        harness.frame_focused(vec![], Modifiers::NONE, false);
+                    }
+                }
+                harness.frame_focused(vec![Event::Text(text.into())], Modifiers::NONE, false);
+                assert!(!harness.app.tabs[0].dirty(), "{os:?} {shortcut:?}");
+                harness.frame_focused(
+                    vec![key(Key::Enter, Modifiers::NONE)],
+                    Modifiers::NONE,
+                    false,
+                );
+                harness.frame_focused(vec![], Modifiers::NONE, false);
+                assert!(!harness.app.goto.open);
+                assert_eq!(harness.app.tabs[0].cursor, 6, "{os:?} {shortcut:?}");
+                assert_eq!(harness.text(), "first\nneedle");
+            }
+        }
         Ok(())
     }
 
