@@ -719,10 +719,10 @@ pub fn resize_edges(ctx: &Context) {
     edge_areas(ctx);
 }
 
-/// A thin outline around the window: without system decorations Windows draws none, and the
+/// A thin outline around the window: without system decorations Windows and Wayland draw none, and the
 /// window would blend into whatever is behind it.
 fn window_border(ctx: &Context) {
-    if !cfg!(windows) {
+    if !custom_frame() {
         return;
     }
     let ink = pal().ink;
