@@ -4,7 +4,7 @@
 //! becoming part of the project. Only a file dropped on the project tree is copied
 //! into the project, into the folder under the pointer.
 
-use super::{pal, App, Context, FontId, Path, PathBuf};
+use super::{App, Context, FontId, Path, PathBuf, pal};
 use std::{fs, io};
 
 /// Where files can land during this frame, filled in while drawing.
@@ -128,7 +128,7 @@ impl App {
             egui::Order::Foreground,
             egui::Id::new("drop-hint"),
         ));
-        let screen = ctx.screen_rect();
+        let screen = ctx.content_rect();
         let (frame, text) = match folder {
             Some((folder, row)) => {
                 let shown = if folder.as_os_str().is_empty() {

@@ -1,8 +1,8 @@
 use super::editor::{editor_id, editor_selection};
 use crate::chrome::paint_icon;
 use crate::{
-    agent, byte_at, chrome, language, name, pal, proposal, recipes, usage, AgentTurn, App,
-    Attachment, Context, Frame, Key, RichText, Stream, Stroke, Ui,
+    AgentTurn, App, Attachment, Context, Frame, Key, RichText, Stream, Stroke, Ui, agent, byte_at,
+    chrome, language, name, pal, proposal, recipes, usage,
 };
 
 /// What the Plan mode adds to the request.
@@ -16,7 +16,7 @@ fn plan_request() -> String {
 impl App {
     pub(crate) fn agent_panel(&mut self, ctx: &Context) {
         egui::SidePanel::right("agent")
-            .default_width((ctx.screen_rect().width() * 0.234).clamp(292.0, 360.0))
+            .default_width((ctx.content_rect().width() * 0.234).clamp(292.0, 360.0))
             .width_range(285.0..=550.0)
             .frame(
                 Frame::new()

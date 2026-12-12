@@ -2,8 +2,8 @@ use std::borrow::Cow;
 
 use crate::chrome::paint_icon;
 use crate::{
-    pal, panel, preferences, search, tools, App, Color32, Context, Dock, FontId, Sidebar, Stream,
-    Stroke, Ui,
+    App, Color32, Context, Dock, FontId, Sidebar, Stream, Stroke, Ui, pal, panel, preferences,
+    search, tools,
 };
 
 impl App {

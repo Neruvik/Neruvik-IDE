@@ -2,7 +2,7 @@
 //! sent to Claude Code as image blocks of the user's message.
 
 use base64::Engine as _;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::{fs, io, path::Path};
 
 /// The API takes images up to 5 MB; pasted screenshots are scaled down to fit.

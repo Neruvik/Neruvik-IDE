@@ -1,4 +1,4 @@
-use super::{chrome, git, pal, tools, App, Color32, Context, FontId, Path, RichText, Stroke, Ui};
+use super::{App, Color32, Context, FontId, Path, RichText, Stroke, Ui, chrome, git, pal, tools};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 pub const LIMIT: usize = 300;
@@ -161,10 +161,10 @@ pub fn on_head(rows: &[Row]) -> Option<(String, usize)> {
     let mut seen = std::collections::HashSet::new();
     let mut stack = vec![head.1];
     while let Some(hash) = stack.pop() {
-        if seen.insert(hash) {
-            if let Some(next) = parents.get(hash) {
-                stack.extend(next.iter().map(String::as_str));
-            }
+        if seen.insert(hash)
+            && let Some(next) = parents.get(hash)
+        {
+            stack.extend(next.iter().map(String::as_str));
         }
     }
     Some((

@@ -1,13 +1,13 @@
 //! Interactive shell in a pseudo-terminal, with a vt100 screen drawn by egui.
 use super::{
-    chrome, io, pal, workspace, App, BTreeMap, Color32, Context, FontId, Key, LayoutJob, Path,
-    RichText, Stroke, TextFormat, Ui,
+    App, BTreeMap, Color32, Context, FontId, Key, LayoutJob, Path, RichText, Stroke, TextFormat,
+    Ui, chrome, io, pal, workspace,
 };
-use portable_pty::{native_pty_system, Child, CommandBuilder, MasterPty, PtySize};
+use portable_pty::{Child, CommandBuilder, MasterPty, PtySize, native_pty_system};
 use std::io::{Read, Write};
 use std::sync::{
-    atomic::{AtomicBool, Ordering},
     Arc, Mutex,
+    atomic::{AtomicBool, Ordering},
 };
 
 const SCROLLBACK: usize = 5000;
@@ -339,7 +339,7 @@ impl App {
     pub(super) fn shell_view(&mut self, ui: &mut Ui, ctx: &Context) {
         let font = FontId::monospace(FONT);
         let (char_width, row_height) =
-            ui.fonts(|fonts| (fonts.glyph_width(&font, 'M'), fonts.row_height(&font)));
+            ui.fonts_mut(|fonts| (fonts.glyph_width(&font, 'M'), fonts.row_height(&font)));
         let area = ui.available_rect_before_wrap();
         let fit = |space: f32, cell: f32, least: usize| {
             u16::try_from(chrome::whole(space / cell).max(least)).unwrap_or(u16::MAX)
@@ -611,7 +611,7 @@ impl Grid {
             if job.sections.is_empty() {
                 continue;
             }
-            let galley = ui.fonts(|fonts| fonts.layout_job(job));
+            let galley = ui.fonts_mut(|fonts| fonts.layout_job(job));
             painter.galley(egui::pos2(self.origin.x, top), galley, pal().ink);
         }
     }
@@ -637,12 +637,11 @@ impl Grid {
 fn cell_colors(cell: &vt100::Cell, foreground: Color32, background: Color32) -> (Color32, Color32) {
     let mut fg = color(cell.fgcolor(), foreground);
     let mut bg = color(cell.bgcolor(), background);
-    if cell.bold() {
-        if let vt100::Color::Idx(index) = cell.fgcolor() {
-            if index < 8 {
-                fg = color(vt100::Color::Idx(index + 8), foreground);
-            }
-        }
+    if cell.bold()
+        && let vt100::Color::Idx(index) = cell.fgcolor()
+        && index < 8
+    {
+        fg = color(vt100::Color::Idx(index + 8), foreground);
     }
     if cell.inverse() {
         std::mem::swap(&mut fg, &mut bg);

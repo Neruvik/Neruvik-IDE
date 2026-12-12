@@ -1,7 +1,7 @@
 use crate::chrome::paint_icon;
 use crate::{
-    caption, chrome, name, pal, panel, welcome, App, Context, FontId, RichText, Stroke, Ui,
-    Workspace,
+    App, Context, FontId, RichText, Stroke, Ui, Workspace, caption, chrome, name, pal, panel,
+    welcome,
 };
 
 impl App {
@@ -21,7 +21,7 @@ impl App {
                     ui.label(RichText::new("IDE").size(11.0).color(pal().muted));
                     ui.separator();
                     self.project_menu(ui, ctx);
-                    let screen = ctx.screen_rect();
+                    let screen = ctx.content_rect();
                     let actions_width = if self.workspace.is_some() {
                         302.0
                     } else {

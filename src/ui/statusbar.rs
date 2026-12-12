@@ -1,7 +1,7 @@
 use crate::chrome::paint_icon;
 use crate::{
-    language, name, pal, panel, preferences, usage, App, Context, Dock, FontId, Path, RichText,
-    Sidebar, Stroke, Ui,
+    App, Context, Dock, FontId, Path, RichText, Sidebar, Stroke, Ui, language, name, pal, panel,
+    preferences, usage,
 };
 
 impl App {

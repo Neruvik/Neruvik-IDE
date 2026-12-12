@@ -1,6 +1,6 @@
 use super::{
-    chrome, fs, name, pal, panel, workspace, App, Color32, Context, FontId, Frame, Key, Path,
-    PathBuf, RichText, Stroke, Ui,
+    App, Color32, Context, FontId, Frame, Key, Path, PathBuf, RichText, Stroke, Ui, chrome, fs,
+    name, pal, panel, workspace,
 };
 
 /// Permanent invite to the IDE's Discord community.
@@ -56,12 +56,11 @@ impl App {
         let Some(path) = &self.recent_path else {
             return;
         };
-        if let Some(parent) = path.parent() {
-            if let Err(error) =
+        if let Some(parent) = path.parent()
+            && let Err(error) =
                 fs::create_dir_all(parent).and_then(|()| workspace::write_json(path, &self.recent))
-            {
-                self.status = error.to_string();
-            }
+        {
+            self.status = error.to_string();
         }
     }
 

@@ -1,9 +1,10 @@
 use std::borrow::Cow;
 
-use crate::chrome::{paint_clipped, paint_icon, search_field, TreeStyle};
+use crate::chrome::{TreeStyle, paint_clipped, paint_icon, search_field};
 use crate::{
-    caption, chrome, fs, name, pal, preferences, runs, search, workspace, App, BTreeMap, Context,
-    FontId, Frame, Key, Path, PathBuf, RichText, Sidebar, Stroke, TreeAction, TreeSelection, Ui,
+    App, BTreeMap, Context, FontId, Frame, Key, Path, PathBuf, RichText, Sidebar, Stroke,
+    TreeAction, TreeSelection, Ui, caption, chrome, fs, name, pal, preferences, runs, search,
+    workspace,
 };
 
 #[derive(Clone, Copy, PartialEq)]
@@ -80,7 +81,7 @@ impl App {
 
     pub(crate) fn project_sidebar(&mut self, ctx: &Context) {
         egui::SidePanel::left("project")
-            .default_width((ctx.screen_rect().width() * 0.174).clamp(224.0, 260.0))
+            .default_width((ctx.content_rect().width() * 0.174).clamp(224.0, 260.0))
             .width_range(212.0..=420.0)
             .frame(
                 Frame::new()
@@ -181,10 +182,10 @@ impl App {
             });
         let action = tree.inner;
         self.drops.tree = Some((tree.inner_rect, targets));
-        if command == Some(ProjectAction::Refresh) {
-            if let Some(workspace) = &mut self.workspace {
-                workspace.refresh(ctx);
-            }
+        if command == Some(ProjectAction::Refresh)
+            && let Some(workspace) = &mut self.workspace
+        {
+            workspace.refresh(ctx);
         }
         if command == Some(ProjectAction::Scratches) {
             self.sidebar = Sidebar::Scratches;

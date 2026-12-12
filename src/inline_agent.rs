@@ -3,11 +3,11 @@
 //! to insert or drop, and the file changes only in the editor, as an unsaved edit.
 
 use crate::{
+    App, Context, Frame, Key, RichText, Stroke,
     agent::{self, Access, Engine},
     execution::{self, AgentTurn},
     images, language, name, pal, proposal, ui, usage,
     workspace::{self, Job},
-    App, Context, Frame, Key, RichText, Stroke,
 };
 
 /// How much of the file goes along as context.
@@ -184,10 +184,10 @@ impl App {
                 job.send(ask.reply(crate::permission::Answer::Deny));
             }
         }
-        if turn.answered {
-            if let Some(job) = &mut self.inline.job {
-                job.close_input();
-            }
+        if turn.answered
+            && let Some(job) = &mut self.inline.job
+        {
+            job.close_input();
         }
         let Some(result) = result else {
             return;

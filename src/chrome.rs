@@ -1,4 +1,4 @@
-use super::{file_badge, fs, git, pal, Color32, Context, FontId, Path, PathBuf, Stroke, Ui};
+use super::{Color32, Context, FontId, Path, PathBuf, Stroke, Ui, file_badge, fs, git, pal};
 
 pub fn icon_button(
     ui: &mut Ui,
@@ -302,20 +302,20 @@ pub fn install_native_fonts(ctx: &Context) {
             Path::new("/System/Library/Fonts/SFNSMono.ttf"),
             egui::FontFamily::Monospace,
         );
-    } else if cfg!(windows) {
-        if let Some(directory) = std::env::var_os("WINDIR") {
-            let folder = PathBuf::from(directory).join("Fonts");
-            insert(
-                "win-interface",
-                &folder.join("segoeui.ttf"),
-                egui::FontFamily::Proportional,
-            );
-            insert(
-                "win-code",
-                &folder.join("consola.ttf"),
-                egui::FontFamily::Monospace,
-            );
-        }
+    } else if cfg!(windows)
+        && let Some(directory) = std::env::var_os("WINDIR")
+    {
+        let folder = PathBuf::from(directory).join("Fonts");
+        insert(
+            "win-interface",
+            &folder.join("segoeui.ttf"),
+            egui::FontFamily::Proportional,
+        );
+        insert(
+            "win-code",
+            &folder.join("consola.ttf"),
+            egui::FontFamily::Monospace,
+        );
     }
     ctx.set_fonts(fonts);
 }
@@ -587,7 +587,7 @@ pub fn resize_edges(ctx: &Context) {
 }
 
 fn edge_areas(ctx: &Context) {
-    let window = ctx.screen_rect();
+    let window = ctx.content_rect();
     let (pointer, pressed) =
         ctx.input(|input| (input.pointer.hover_pos(), input.pointer.primary_pressed()));
     let Some(direction) = pointer.and_then(|pointer| resize_direction(window, pointer)) else {

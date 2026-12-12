@@ -3,14 +3,14 @@
 use super::csv::{Export, Fate};
 use super::driver::Row;
 use super::worker::Command;
-use super::{notify, Notice, Pending, Table, Wait, MAX_ROWS, PAGE_ROWS};
-use crate::theme::pal;
+use super::{MAX_ROWS, Notice, PAGE_ROWS, Pending, Table, Wait, notify};
 use crate::App;
+use crate::theme::pal;
 use egui::{Align, Context, Layout, RichText, Ui};
 use egui_extras::{Column, TableBuilder};
 use std::path::PathBuf;
-use std::sync::mpsc::Sender;
 use std::sync::Arc;
+use std::sync::mpsc::Sender;
 use std::time::Duration;
 
 /// Loaded rows written between two checks for a cancel request.
@@ -135,11 +135,11 @@ impl App {
     /// The result card in the dock.
     pub(crate) fn sql_view(&mut self, ui: &mut Ui) {
         let action = self.result_bar(ui);
-        if let Some(Ok(output)) = &self.db.result {
-            if !output.table.columns.is_empty() {
-                ui.add_space(4.0);
-                grid(ui, &output.table);
-            }
+        if let Some(Ok(output)) = &self.db.result
+            && !output.table.columns.is_empty()
+        {
+            ui.add_space(4.0);
+            grid(ui, &output.table);
         }
         let ctx = ui.ctx().clone();
         match action {
@@ -308,10 +308,10 @@ impl ExportJob {
     /// worker never got it, its open result is closed, freeing the connection.
     fn write(self, columns: &[String], rows: &[Row]) -> Result<Option<(PathBuf, u64)>, String> {
         let result = self.write_rows(columns, rows);
-        if result.is_err() {
-            if let Some(worker) = &self.worker {
-                let _ = worker.send(Command::Stop);
-            }
+        if result.is_err()
+            && let Some(worker) = &self.worker
+        {
+            let _ = worker.send(Command::Stop);
         }
         result
     }
@@ -529,9 +529,11 @@ mod tests {
         let missing = temp.path().join("missing").join("out.csv");
         let (columns, rows) = loaded();
         let sender = worker.commands.clone();
-        assert!(job(missing, Some(sender), false)
-            .write(&columns, &rows)
-            .is_err());
+        assert!(
+            job(missing, Some(sender), false)
+                .write(&columns, &rows)
+                .is_err()
+        );
         let writer = rusqlite::Connection::open(&file).expect("writer");
         writer
             .busy_timeout(Duration::from_secs(5))

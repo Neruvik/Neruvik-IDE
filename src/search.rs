@@ -1,13 +1,13 @@
 use super::{
-    chrome, file_badge, fs, language, mpsc, name, pal, workspace, App, Context, Document, Duration,
-    FontId, Frame, HashMap, Instant, Key, LayoutJob, Path, PathBuf, Receiver, RichText, Stroke,
-    TextFormat, TryRecvError, Ui, Workspace, MAX_FILE,
+    App, Context, Document, Duration, FontId, Frame, HashMap, Instant, Key, LayoutJob, MAX_FILE,
+    Path, PathBuf, Receiver, RichText, Stroke, TextFormat, TryRecvError, Ui, Workspace, chrome,
+    file_badge, fs, language, mpsc, name, pal, workspace,
 };
 use regex::{Regex, RegexBuilder};
 use std::io::Read as _;
 use std::sync::{
-    atomic::{AtomicBool, Ordering},
     Arc,
+    atomic::{AtomicBool, Ordering},
 };
 
 pub const LIMIT: usize = 1000;
@@ -1214,7 +1214,7 @@ pub(crate) fn code_result_row(
         },
     );
     job.append(after, 0.0, plain);
-    let galley = ui.fonts(|fonts| fonts.layout_job(job));
+    let galley = ui.fonts_mut(|fonts| fonts.layout_job(job));
     painter.galley(
         egui::pos2(rect.left() + 36.0, rect.bottom() - 21.0),
         galley,
@@ -1267,9 +1267,11 @@ mod tests {
             regex: true,
             ..Options::default()
         };
-        assert!(pattern(r"products_v\d+", regex)
-            .unwrap()
-            .is_match("products_v3"));
+        assert!(
+            pattern(r"products_v\d+", regex)
+                .unwrap()
+                .is_match("products_v3")
+        );
         assert!(pattern("(", regex).is_err());
     }
 

@@ -259,7 +259,7 @@ fn unpack(mut archive: ZipArchive<File>, staging: &Path) -> io::Result<()> {
 mod tests {
     use super::*;
     use std::io::Write;
-    use zip::{write::SimpleFileOptions, ZipWriter};
+    use zip::{ZipWriter, write::SimpleFileOptions};
 
     fn package(root: &Path, main: &str, extra: Option<&str>) -> io::Result<PathBuf> {
         let path = root.join("fixture.vsix");

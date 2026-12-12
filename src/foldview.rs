@@ -3,7 +3,7 @@
 //! one.
 
 use crate::carets::Lines;
-use crate::folding::{blocks, Block, Change, Edit, Folds, Projection, Reconcile};
+use crate::folding::{Block, Change, Edit, Folds, Projection, Reconcile, blocks};
 use egui::TextBuffer;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::ops::Range;
@@ -279,15 +279,14 @@ impl FoldView {
             .reported
             .as_ref()
             .filter(|(_, found)| !found.is_empty())
+            && *known == hash
         {
-            if *known == hash {
-                return Arc::clone(found);
-            }
+            return Arc::clone(found);
         }
-        if let Some((known, found)) = &self.found {
-            if *known == hash {
-                return Arc::clone(found);
-            }
+        if let Some((known, found)) = &self.found
+            && *known == hash
+        {
+            return Arc::clone(found);
         }
         let found: Arc<[Block]> = blocks(text).into();
         self.found = Some((hash, Arc::clone(&found)));

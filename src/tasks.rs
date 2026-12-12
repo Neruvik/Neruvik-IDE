@@ -5,12 +5,12 @@
 //! `.neruvik/tasks.json`, with the interrupted ones stopped.
 
 use crate::{
+    App, Context,
     agent::{self, Access, Engine},
     execution::{self, AgentTurn},
     git, guard, images, map, permission, specs, tools, usage,
     workspace::{self, Job},
     worktree::{self, Place},
-    App, Context,
 };
 use serde::{Deserialize, Serialize};
 use std::{
@@ -336,10 +336,10 @@ fn poll_agent(task: &mut Task, root: &Path, dir: &Path, ctx: &Context, polled: &
     let mut chunk = String::new();
     let result = execution::poll_job(&mut task.job, &mut chunk);
     agent::feed(turn, dir, &chunk);
-    if turn.answered {
-        if let Some(job) = &mut task.job {
-            job.close_input();
-        }
+    if turn.answered
+        && let Some(job) = &mut task.job
+    {
+        job.close_input();
     }
     if task.ask.is_none() && !turn.asks.is_empty() {
         let mut ask = turn.asks.remove(0);
@@ -507,10 +507,10 @@ impl App {
             }
         }
         self.start_queued(&root, ctx);
-        if self.tasks.dirty {
-            if let Err(error) = self.tasks.save(&root) {
-                self.status = t!("tasks.status.save_failed", error = error).into_owned();
-            }
+        if self.tasks.dirty
+            && let Err(error) = self.tasks.save(&root)
+        {
+            self.status = t!("tasks.status.save_failed", error = error).into_owned();
         }
     }
 
@@ -823,11 +823,11 @@ fn change_task(task: &mut Task, action: Action, root: &Path, ctx: &Context) -> O
             }));
         }
         Action::Discard if !task.state.running() => {
-            if matches!(task.state, State::Conflicts(_)) {
-                if let Some(place) = &task.place {
-                    // The checkout goes anyway; a rebase in it would only stop the removal.
-                    let _ = worktree::abort_merge(root, place);
-                }
+            if matches!(task.state, State::Conflicts(_))
+                && let Some(place) = &task.place
+            {
+                // The checkout goes anyway; a rebase in it would only stop the removal.
+                let _ = worktree::abort_merge(root, place);
             }
             let place = task.place.clone()?;
             let root = root.to_path_buf();
@@ -1035,11 +1035,12 @@ mod live {
             );
         }
         assert_eq!(most, 2, "both agents worked at once");
-        assert!(app
-            .tasks
-            .tasks
-            .iter()
-            .all(|task| task.state == State::Review));
+        assert!(
+            app.tasks
+                .tasks
+                .iter()
+                .all(|task| task.state == State::Review)
+        );
         assert!(!root.join("a.txt").exists(), "nothing lands before review");
         let ids: Vec<u64> = app.tasks.tasks.iter().map(|task| task.id).collect();
         for &id in &ids {
@@ -1068,10 +1069,12 @@ mod live {
             .map_err(|error| error.to_string())?
             .count();
         assert_eq!(worktrees, 0);
-        assert!(Board::load(root)
-            .tasks
-            .iter()
-            .all(|task| task.state == State::Merged));
+        assert!(
+            Board::load(root)
+                .tasks
+                .iter()
+                .all(|task| task.state == State::Merged)
+        );
         Ok(())
     }
 }

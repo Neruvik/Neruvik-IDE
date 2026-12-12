@@ -746,14 +746,16 @@ pub(crate) mod tests {
             || {},
         );
         let endless = "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n) SELECT count(*) FROM n";
-        assert!(worker
-            .commands
-            .send(Command::Query {
-                id: 1,
-                sql: endless.into(),
-                want: 1
-            })
-            .is_ok());
+        assert!(
+            worker
+                .commands
+                .send(Command::Query {
+                    id: 1,
+                    sql: endless.into(),
+                    want: 1
+                })
+                .is_ok()
+        );
         std::thread::sleep(Duration::from_millis(200));
         drop(worker);
         release.send(()).expect("worker waits");
@@ -775,14 +777,16 @@ pub(crate) mod tests {
             || {},
         );
         let endless = "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n) SELECT count(*) FROM n";
-        assert!(worker
-            .commands
-            .send(Command::Query {
-                id: 1,
-                sql: endless.into(),
-                want: 1
-            })
-            .is_ok());
+        assert!(
+            worker
+                .commands
+                .send(Command::Query {
+                    id: 1,
+                    sql: endless.into(),
+                    want: 1
+                })
+                .is_ok()
+        );
         assert!(matches!(
             worker.events.recv_timeout(Duration::from_secs(10)),
             Ok(Event::Connected { .. })

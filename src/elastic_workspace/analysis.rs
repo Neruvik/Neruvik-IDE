@@ -1,11 +1,11 @@
-use super::queries::{hits, pretty, profile_call, query_clause, scalar, ResultView};
+use super::queries::{ResultView, hits, pretty, profile_call, query_clause, scalar};
 use super::{
-    card, concrete_index, copyable_text, encode_segment, field, primary, section_title, table, App,
-    Call,
+    App, Call, card, concrete_index, copyable_text, encode_segment, field, primary, section_title,
+    table,
 };
 use crate::pal;
 use egui::{Context, RichText, Ui};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 #[derive(Clone, Copy, Default, PartialEq)]
 enum Tab {
@@ -632,10 +632,12 @@ mod tests {
             )?;
             let profile = profile_call(&index, r#"{"query":{"match":{"title":"Elasticsearch"}}}"#)?;
             let response = request(profile.0, &profile.1, &profile.2)?;
-            assert!(response
-                .headers
-                .iter()
-                .any(|(name, _)| name == "content-type"));
+            assert!(
+                response
+                    .headers
+                    .iter()
+                    .any(|(name, _)| name == "content-type")
+            );
             let body: Value =
                 serde_json::from_str(&response.body).map_err(|error| error.to_string())?;
             assert_eq!(hits(&body)[0]["_id"], "sample");

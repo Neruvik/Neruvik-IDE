@@ -2,8 +2,8 @@ use std::borrow::Cow;
 
 use crate::chrome::paint_icon;
 use crate::{
-    chrome, fixes, git, language, make, pal, workspace, App, CCursor, CCursorRange, Context, Dock,
-    Frame, Key, Location, Path, RichText, Stream, Ui,
+    App, CCursor, CCursorRange, Context, Dock, Frame, Key, Location, Path, RichText, Stream, Ui,
+    chrome, fixes, git, language, make, pal, workspace,
 };
 
 impl App {

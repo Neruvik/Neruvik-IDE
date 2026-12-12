@@ -16,8 +16,8 @@ mod tests_panel;
 mod titlebar;
 
 use super::{
-    pal, preferences, App, Closing, Context, Dock, Frame, Key, Operation, RichText, Stroke,
-    Workspace,
+    App, Closing, Context, Dock, Frame, Key, Operation, RichText, Stroke, Workspace, pal,
+    preferences,
 };
 
 use editor::editor_id;
@@ -87,23 +87,21 @@ impl App {
                 .show(ctx, |ui| {
                     ui.label(t!("shell.scratch.name"));
                     let input = ui.add(crate::theme::input(&mut self.scratch.text));
-                    if ui
+                    if (ui
                         .add(crate::theme::primary(egui::Button::new(t!(
                             "shell.scratch.create"
                         ))))
                         .clicked()
-                        || (input.lost_focus() && ui.input(|input| input.key_pressed(Key::Enter)))
+                        || (input.lost_focus() && ui.input(|input| input.key_pressed(Key::Enter))))
+                        && let Some(workspace) = &self.workspace
                     {
-                        if let Some(workspace) = &self.workspace {
-                            match workspace.project.create_scratch(self.scratch.text.trim()) {
-                                Ok(path) => {
-                                    self.open_tab(&path);
-                                    self.scratch.open = false;
-                                }
-                                Err(error) => {
-                                    self.status =
-                                        t!("shell.scratch.error", error = error).into_owned();
-                                }
+                        match workspace.project.create_scratch(self.scratch.text.trim()) {
+                            Ok(path) => {
+                                self.open_tab(&path);
+                                self.scratch.open = false;
+                            }
+                            Err(error) => {
+                                self.status = t!("shell.scratch.error", error = error).into_owned();
                             }
                         }
                     }
@@ -175,11 +173,10 @@ impl App {
         if let Some(index) = self
             .active
             .filter(|_| self.tool.is_none() && claimed.is_empty())
+            && self.line_shortcuts(ctx, index)
         {
-            if self.line_shortcuts(ctx, index) {
-                self.carets.collapse();
-                self.editor_changed(ctx);
-            }
+            self.carets.collapse();
+            self.editor_changed(ctx);
         }
         // The shell owns Ctrl keys and Escape; on macOS the Command shortcuts still work.
         let shell = ctx.memory(|memory| memory.has_focus(egui::Id::new("neruvik-shell")));

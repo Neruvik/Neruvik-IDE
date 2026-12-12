@@ -1,6 +1,6 @@
 use super::{
-    caption, chrome, fs, guard, history, io, mpsc, name, pal, proposal, tools, workspace, App,
-    Color32, Context, FontId, Key, Path, PathBuf, Receiver, RichText, Stroke, TryRecvError, Ui,
+    App, Color32, Context, FontId, Key, Path, PathBuf, Receiver, RichText, Stroke, TryRecvError,
+    Ui, caption, chrome, fs, guard, history, io, mpsc, name, pal, proposal, tools, workspace,
 };
 use std::process::{Command, Stdio};
 
@@ -1688,9 +1688,11 @@ mod tests {
         let first = status(root).unwrap().unwrap();
         assert_eq!(first.work, vec![change("a.txt", 'U')]);
         assert_eq!(first.tree_mark(Path::new("a.txt")), Some('U'));
-        assert!(diff(root, &first.work[0], Place::Work)
-            .unwrap()
-            .contains("+one"));
+        assert!(
+            diff(root, &first.work[0], Place::Work)
+                .unwrap()
+                .contains("+one")
+        );
 
         stage(root, &first.work[0]).unwrap();
         let staged = status(root).unwrap().unwrap();

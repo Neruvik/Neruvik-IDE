@@ -70,13 +70,13 @@ mod workspace;
 mod worktree;
 
 use egui::{
-    text::{CCursor, CCursorRange, LayoutJob},
     Color32, Context, FontId, Frame, Key, RichText, Stroke, TextFormat, Ui,
+    text::{CCursor, CCursorRange, LayoutJob},
 };
 use execution::{AgentTurn, Attachment, Execution, Stream};
 use language::{Client, Location, Range};
 use neruvik::Project;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
     fs, io,
@@ -875,11 +875,11 @@ impl App {
     }
 
     fn open_single_recent(&mut self, ctx: &Context) {
-        if let [only] = self.recent.as_slice() {
-            if only.is_dir() {
-                let path = only.clone();
-                self.open_project(&path, ctx);
-            }
+        if let [only] = self.recent.as_slice()
+            && only.is_dir()
+        {
+            let path = only.clone();
+            self.open_project(&path, ctx);
         }
     }
 
@@ -1215,12 +1215,12 @@ impl App {
         self.requests.retain(|request| {
             request.operation != Operation::FoldingRange || request.path != tab.relative
         });
-        if let Some(workspace) = &self.workspace {
-            if let Some((_, cmd)) = language::server(&tab.relative) {
-                let key = self.server_key(&tab.relative, cmd[0]);
-                if let Some(client) = self.clients.get_mut(&key) {
-                    let _ = client.close(&workspace.root().join(tab.relative));
-                }
+        if let Some(workspace) = &self.workspace
+            && let Some((_, cmd)) = language::server(&tab.relative)
+        {
+            let key = self.server_key(&tab.relative, cmd[0]);
+            if let Some(client) = self.clients.get_mut(&key) {
+                let _ = client.close(&workspace.root().join(tab.relative));
             }
         }
         self.active = self.active.and_then(|active| {
@@ -1622,11 +1622,11 @@ impl App {
                 }
             }
         }
-        if let (Some(thread), true) = (&turn.thread, agent::resumable(&turn.purpose)) {
-            if let Some(engine) = agent::ENGINES.iter().find(|e| e.name() == turn.engine) {
-                self.agent_threads
-                    .insert((turn.session, *engine), thread.clone());
-            }
+        if let (Some(thread), true) = (&turn.thread, agent::resumable(&turn.purpose))
+            && let Some(engine) = agent::ENGINES.iter().find(|e| e.name() == turn.engine)
+        {
+            self.agent_threads
+                .insert((turn.session, *engine), thread.clone());
         }
         self.agent_finished(ctx);
     }
@@ -2741,9 +2741,11 @@ mod tests {
             editor.active.map(|index| &editor.tabs[index].relative),
             Some(&PathBuf::from("src/Action.php"))
         );
-        assert!(editor.tabs[editor.active.expect("opened tab")]
-            .pending_jump
-            .is_some());
+        assert!(
+            editor.tabs[editor.active.expect("opened tab")]
+                .pending_jump
+                .is_some()
+        );
         Ok(())
     }
 }

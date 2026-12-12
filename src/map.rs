@@ -2,8 +2,8 @@
 //! other, as a list and a diagram, kept in `.neruvik/map.json` with the commit it describes.
 
 use crate::{
-    agent, fs, git, history, map_graph, pal, workspace, App, Context, Frame, Path, PathBuf,
-    RichText, Sidebar, Ui,
+    App, Context, Frame, Path, PathBuf, RichText, Sidebar, Ui, agent, fs, git, history, map_graph,
+    pal, workspace,
 };
 use serde::{Deserialize, Serialize};
 
@@ -33,7 +33,8 @@ fn map_path(root: &Path) -> PathBuf {
 }
 
 fn map_prompt() -> String {
-    format!("Look through this project and describe its architecture for someone seeing it for the first time. \
+    format!(
+        "Look through this project and describe its architecture for someone seeing it for the first time. \
 Answer only with a JSON object of this shape: \
 {{\"summary\": \"2-4 sentences: what the project does and how it is built\", \
 \"modules\": [{{\"name\": \"module name\", \"path\": \"relative path to a file or directory\", \
@@ -211,7 +212,7 @@ impl App {
         let mut click = None;
         let busy = self.agent_running(&agent::Purpose::Map);
         let idle = self.agent_job.is_none();
-        let screen = ctx.screen_rect().size();
+        let screen = ctx.content_rect().size();
         egui::Window::new(t!("map.title"))
             .id(egui::Id::new("project-map"))
             .open(&mut open)

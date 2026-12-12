@@ -1,4 +1,4 @@
-use super::{credentials, mpsc, App, Context, Dock, Duration, Path, Receiver, TryRecvError, Value};
+use super::{App, Context, Dock, Duration, Path, Receiver, TryRecvError, Value, credentials, mpsc};
 use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
 use std::io::Read;
@@ -419,13 +419,17 @@ mod tests {
             unbind_secret(&stored, "https://es.example.com:9200/other").unwrap(),
             "s3"
         );
-        assert!(unbind_secret(&stored, "https://evil.example.com:9200")
-            .unwrap_err()
-            .contains("changed"));
+        assert!(
+            unbind_secret(&stored, "https://evil.example.com:9200")
+                .unwrap_err()
+                .contains("changed")
+        );
         assert!(unbind_secret(&stored, "http://es.example.com:9200").is_err());
-        assert!(unbind_secret("plain-old-secret", "https://es.example.com")
-            .unwrap_err()
-            .contains("again"));
+        assert!(
+            unbind_secret("plain-old-secret", "https://es.example.com")
+                .unwrap_err()
+                .contains("again")
+        );
     }
 
     #[test]

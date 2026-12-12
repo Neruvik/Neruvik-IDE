@@ -5,8 +5,8 @@
 use std::borrow::Cow;
 
 use crate::{
-    git, name, pal, read_text, tools, workspace, App, Context, Frame, Path, PathBuf, RichText,
-    Stroke,
+    App, Context, Frame, Path, PathBuf, RichText, Stroke, git, name, pal, read_text, tools,
+    workspace,
 };
 
 /// A piece of a conflicted file: text both sides agree on, or a conflict.

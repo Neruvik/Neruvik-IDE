@@ -1,5 +1,5 @@
 use crate::{
-    preferences::AutoSave, ui::editor::editor_id, App, Closing, Context, Duration, Instant,
+    App, Closing, Context, Duration, Instant, preferences::AutoSave, ui::editor::editor_id,
 };
 
 const DELAY: Duration = Duration::from_secs(1);
@@ -85,7 +85,7 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::{AutoSave, Context, Instant, State};
-    use crate::{preferences::Preferences, ui::editor::editor_id, App};
+    use crate::{App, preferences::Preferences, ui::editor::editor_id};
     use std::{fs, io, path::Path};
 
     #[test]

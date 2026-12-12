@@ -1,6 +1,6 @@
 use super::{
-    agent, caption, chrome, fs, name, pal, workspace, App, Context, Key, Path, PathBuf, RichText,
-    RunConfig, Ui,
+    App, Context, Key, Path, PathBuf, RichText, RunConfig, Ui, agent, caption, chrome, fs, name,
+    pal, workspace,
 };
 use std::time::SystemTime;
 
@@ -167,10 +167,12 @@ impl App {
         let root = self.workspace.as_ref()?.root().to_path_buf();
         let full = root.join(spec);
         let stamp = fs::metadata(&full).and_then(|meta| meta.modified()).ok();
-        if let Some((path, cached, text)) = &self.specs.cache {
-            if path == spec && *cached == stamp && stamp.is_some() {
-                return Some(text.clone());
-            }
+        if let Some((path, cached, text)) = &self.specs.cache
+            && path == spec
+            && *cached == stamp
+            && stamp.is_some()
+        {
+            return Some(text.clone());
         }
         let text = fs::read_to_string(&full).ok()?;
         self.specs.cache = Some((spec.to_path_buf(), stamp, text.clone()));
@@ -181,11 +183,11 @@ impl App {
         let Some(root) = self.workspace.as_ref().map(|w| w.root().to_path_buf()) else {
             return false;
         };
-        if let Some(tab) = self.tabs.iter().find(|tab| tab.relative == spec) {
-            if tab.dirty() || tab.saving() {
-                self.status = t!("specs.save_first", name = name(spec)).into_owned();
-                return false;
-            }
+        if let Some(tab) = self.tabs.iter().find(|tab| tab.relative == spec)
+            && (tab.dirty() || tab.saving())
+        {
+            self.status = t!("specs.save_first", name = name(spec)).into_owned();
+            return false;
         }
         if let Err(error) = workspace::write_atomic(&root.join(spec), text.as_bytes()) {
             self.status = format!("{}: {error}", name(spec));
@@ -201,10 +203,10 @@ impl App {
     }
 
     pub(super) fn add_spec_tasks(&mut self, spec: &Path, tasks: &[String]) {
-        if let Some(text) = self.spec_text(spec) {
-            if self.write_spec(spec, &add_tasks(&text, tasks)) {
-                self.status = format!("Dodano zadania: {}", tasks.len());
-            }
+        if let Some(text) = self.spec_text(spec)
+            && self.write_spec(spec, &add_tasks(&text, tasks))
+        {
+            self.status = format!("Dodano zadania: {}", tasks.len());
         }
     }
 

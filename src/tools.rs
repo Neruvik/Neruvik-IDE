@@ -1,6 +1,6 @@
 use std::borrow::Cow;
 
-use super::{elastic_workspace, pal, App, Frame};
+use super::{App, Frame, elastic_workspace, pal};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Tool {

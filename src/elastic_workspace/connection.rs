@@ -1,4 +1,4 @@
-use super::{auth_label, card, copyable_text, field, primary, section_title, App, Page, Panel};
+use super::{App, Page, Panel, auth_label, card, copyable_text, field, primary, section_title};
 use crate::elasticsearch::{self, Auth, Config, HttpResponse};
 use crate::{pal, workspace};
 use egui::{Context, RichText, Ui};

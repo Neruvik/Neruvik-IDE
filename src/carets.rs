@@ -507,10 +507,11 @@ impl Carets {
 
     /// Follow the text edit's own cursor while there is a single caret.
     pub fn sync(&mut self, anchor: usize, head: usize) {
-        if let [only] = self.list.as_slice() {
-            if only.anchor == anchor && only.head == head {
-                return;
-            }
+        if let [only] = self.list.as_slice()
+            && only.anchor == anchor
+            && only.head == head
+        {
+            return;
         }
         self.list = vec![Caret::range(anchor, head)];
         self.block = None;
@@ -790,21 +791,21 @@ impl Carets {
         sorted.sort_by_key(|(_, caret)| (caret.start(), caret.end()));
         let mut merged: Vec<(usize, Caret)> = Vec::with_capacity(sorted.len());
         for (order, caret) in sorted {
-            if let Some((last_order, last)) = merged.last_mut() {
-                if caret.start() < last.end() || caret.start() == last.start() {
-                    let (start, end) = (last.start(), caret.end().max(last.end()));
-                    let winner = if order > *last_order { caret } else { *last };
-                    *last = if winner.head >= winner.anchor {
-                        Caret::range(start, end)
-                    } else {
-                        Caret::range(end, start)
-                    };
-                    if start == end {
-                        last.goal = winner.goal;
-                    }
-                    *last_order = order.max(*last_order);
-                    continue;
+            if let Some((last_order, last)) = merged.last_mut()
+                && (caret.start() < last.end() || caret.start() == last.start())
+            {
+                let (start, end) = (last.start(), caret.end().max(last.end()));
+                let winner = if order > *last_order { caret } else { *last };
+                *last = if winner.head >= winner.anchor {
+                    Caret::range(start, end)
+                } else {
+                    Caret::range(end, start)
+                };
+                if start == end {
+                    last.goal = winner.goal;
                 }
+                *last_order = order.max(*last_order);
+                continue;
             }
             merged.push((order, caret));
         }

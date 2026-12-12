@@ -1,9 +1,8 @@
 //! The Testy tab of the dock: the project's tests, their results, and the actions.
 
 use crate::{
-    pal,
+    App, Context, RichText, Ui, pal,
     testing::{Case, Status},
-    App, Context, RichText, Ui,
 };
 
 /// What was clicked in the test list.

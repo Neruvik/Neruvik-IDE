@@ -2,8 +2,8 @@
 //! allowed up front, such as a command outside the build list, a git commit or a web
 //! page. Neruvik shows what the agent wants to do and sends back the person's answer.
 
-use crate::{git, guard, pal, trust, App, Context, Frame, RichText, Ui};
-use serde_json::{json, Value};
+use crate::{App, Context, Frame, RichText, Ui, git, guard, pal, trust};
+use serde_json::{Value, json};
 use std::{io, path::Path};
 
 /// One question from the agent, waiting for an answer.
@@ -508,9 +508,11 @@ mod tests {
             "session"
         );
         let once: Value = serde_json::from_str(&allow(&ask, false)).expect("json");
-        assert!(once["response"]["response"]
-            .get("updatedPermissions")
-            .is_none());
+        assert!(
+            once["response"]["response"]
+                .get("updatedPermissions")
+                .is_none()
+        );
         let denied: Value = serde_json::from_str(&deny(&ask)).expect("json");
         assert_eq!(denied["response"]["response"]["behavior"], "deny");
     }

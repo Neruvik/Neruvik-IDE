@@ -36,9 +36,9 @@ use egui::text::CCursorRange;
 use egui::{Galley, Response, Ui, Vec2};
 use std::ops::Range;
 
+pub use upstream::TextEditOutput;
 pub use upstream::builder::TextEdit;
 pub use upstream::state::TextEditState;
-pub use upstream::TextEditOutput;
 
 /// Behavior Neruvik adds to the text edit.
 pub trait Extension {

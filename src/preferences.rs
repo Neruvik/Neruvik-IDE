@@ -1,6 +1,6 @@
 use super::{
-    caption, fs, pal, theme, tools, welcome, workspace, App, Context, Duration, FontId, Frame,
-    Instant, Path, PathBuf, RichText, Stroke, Ui,
+    App, Context, Duration, FontId, Frame, Instant, Path, PathBuf, RichText, Stroke, Ui, caption,
+    fs, pal, theme, tools, welcome, workspace,
 };
 use serde::{Deserialize, Serialize};
 
@@ -236,15 +236,14 @@ const SHORTCUTS: [(&str, &str); 47] = [
 impl App {
     pub(super) fn save_preferences(&mut self) {
         self.window_changed = None;
-        if let Some(path) = &self.preferences_path {
-            if let Some(error) = path
+        if let Some(path) = &self.preferences_path
+            && let Some(error) = path
                 .parent()
                 .map_or(Ok(()), fs::create_dir_all)
                 .and_then(|()| workspace::write_json(path, &self.preferences))
                 .err()
-            {
-                self.status = t!("prefs.error", error = error).into_owned();
-            }
+        {
+            self.status = t!("prefs.error", error = error).into_owned();
         }
     }
 

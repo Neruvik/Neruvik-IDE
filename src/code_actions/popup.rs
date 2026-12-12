@@ -1,7 +1,7 @@
 //! Keyboard navigation and the quick-fix menu at the caret.
 
-use super::{title, CodeActions};
-use crate::{pal, App};
+use super::{CodeActions, title};
+use crate::{App, pal};
 use egui::{Color32, Context, Frame, Key, RichText, Stroke};
 
 impl App {

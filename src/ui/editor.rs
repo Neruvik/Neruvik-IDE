@@ -6,10 +6,10 @@ use crate::folding::{Block, Kind, Projection};
 use crate::foldview::{Command as FoldCommand, FoldView, Settled};
 use crate::undo::Snapshot;
 use crate::{
+    App, CCursor, CCursorRange, Color32, Context, Document, Duration, FontId, Frame, Instant, Key,
+    Operation, Path, RichText, Stroke, SyntaxSet, Ui, Workspace,
     carets::{Caret, Carets},
-    chrome, file_badge, language, name, pal, preferences, search, tools, App, CCursor,
-    CCursorRange, Color32, Context, Document, Duration, FontId, Frame, Instant, Key, Operation,
-    Path, RichText, Stroke, SyntaxSet, Ui, Workspace,
+    chrome, file_badge, language, name, pal, preferences, search, tools,
 };
 use std::sync::Arc;
 
@@ -876,7 +876,7 @@ impl App {
                     }),
             )
             .show(ctx, |ui| {
-                ui.set_width(380.0_f32.min((ctx.screen_rect().width() - 24.0).max(100.0)));
+                ui.set_width(380.0_f32.min((ctx.content_rect().width() - 24.0).max(100.0)));
                 ui.spacing_mut().item_spacing.y = 2.0;
                 egui::ScrollArea::vertical()
                     .id_salt("completion-list")
@@ -1579,7 +1579,7 @@ impl CodeView<'_> {
     }
 
     fn badge_galley(&self, ui: &Ui, hidden: usize) -> Arc<egui::Galley> {
-        ui.fonts(|fonts| {
+        ui.fonts_mut(|fonts| {
             fonts.layout_no_wrap(
                 lines_label(hidden),
                 FontId::proportional(self.font.size * 0.8),
@@ -1643,7 +1643,7 @@ impl CodeView<'_> {
             carets: &mut *carets,
             mac: ui.ctx().os() == egui::os::OperatingSystem::Mac,
             row_height,
-            char_width: ui.fonts(|fonts| fonts.glyph_width(&self.font, ' ')),
+            char_width: ui.fonts_mut(|fonts| fonts.glyph_width(&self.font, ' ')),
         };
         let selection = widget_selection(ui.ctx(), self.id);
         let mut recorder = crate::foldview::Recorder::new(&mut tab.text, selection);
@@ -2552,7 +2552,7 @@ mod caret_tests {
 
         fn char_width(&self) -> f32 {
             let font = FontId::monospace(self.app.preferences.font_size);
-            self.ctx.fonts(|fonts| fonts.glyph_width(&font, ' '))
+            self.ctx.fonts_mut(|fonts| fonts.glyph_width(&font, ' '))
         }
 
         fn click(&mut self, at: Pos2, modifiers: Modifiers) {
@@ -4080,8 +4080,8 @@ mod caret_tests {
     /// bracket, while Delete at the collapse point and typing in one frame leave the typed
     /// text on the header.
     #[test]
-    fn a_paste_replaces_a_selected_bracket_and_typing_after_delete_stays_on_the_header(
-    ) -> io::Result<()> {
+    fn a_paste_replaces_a_selected_bracket_and_typing_after_delete_stays_on_the_header()
+    -> io::Result<()> {
         let close = offset_of(BRACES, "}\nfn b");
         let mut harness = folded(BRACES)?;
         jump(&mut harness, close, close + 1);

@@ -1,7 +1,7 @@
 //! The guard: secrets and risky changes in a diff, checked before a commit, a push, or
 //! keeping what the agent did.
 
-use crate::{pal, RichText};
+use crate::{RichText, pal};
 use regex::Regex;
 use std::sync::LazyLock;
 
@@ -269,7 +269,10 @@ mod tests {
     use super::*;
 
     fn diff(path: &str, added: &[&str]) -> String {
-        let mut text = format!("diff --git a/{path} b/{path}\n--- a/{path}\n+++ b/{path}\n@@ -10,2 +10,{} @@\n context\n", added.len() + 1);
+        let mut text = format!(
+            "diff --git a/{path} b/{path}\n--- a/{path}\n+++ b/{path}\n@@ -10,2 +10,{} @@\n context\n",
+            added.len() + 1
+        );
         for line in added {
             text.push('+');
             text.push_str(line);

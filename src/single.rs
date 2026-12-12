@@ -2,13 +2,12 @@
 //! `.neruvik` and no project features.
 
 use super::{
-    pal,
+    App, Closing, Context, FontId, Frame, Key, MAX_FILE, Path, PathBuf, RichText, Stroke, pal,
     preferences::AutoSave,
     save::{SaveSnapshot, SaveTrigger},
     split_line_endings,
     ui::editor,
-    with_line_endings, App, Closing, Context, FontId, Frame, Key, Path, PathBuf, RichText, Stroke,
-    MAX_FILE,
+    with_line_endings,
 };
 use std::{
     fs, io,

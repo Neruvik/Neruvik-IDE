@@ -1,4 +1,4 @@
-// Copied from egui 0.32.3, src/widgets/text_edit/state.rs, by scripts/vendor-text-edit.sh.
+// Copied from egui 0.33.3, src/widgets/text_edit/state.rs, by scripts/vendor-text-edit.sh.
 // License: ../LICENSE-egui-MIT.
 // Do not edit by hand: Neruvik changes live in scripts/text_edit.patch.
 
@@ -7,7 +7,7 @@ use std::sync::Arc;
 use egui::mutex::Mutex;
 
 use egui::{
-    Context, Id,
+    Context, Id, Vec2,
     text_selection::{CCursorRange, TextCursorState},
 };
 
@@ -48,8 +48,9 @@ pub struct TextEditState {
     // cursor range for IME candidate.
     pub(crate) ime_cursor_range: CCursorRange,
 
-    // Visual offset when editing singleline text bigger than the width.
-    pub(crate) singleline_offset: f32,
+    // Text offset within the widget area.
+    // Used for sensing and singleline text clipping.
+    pub(crate) text_offset: Vec2,
 
     /// When did the user last press a key or click on the `TextEdit`.
     /// Used to pause the cursor animation when typing.

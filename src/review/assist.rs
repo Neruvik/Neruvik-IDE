@@ -2,13 +2,13 @@
 //! line comments and a summary as drafts. Nothing reaches the forge until the person
 //! keeps, edits and sends the comments; the verdict stays theirs.
 
-use super::{comment_args, gh, glab, DiffLine, Kind, Review, Target};
+use super::{DiffLine, Kind, Review, Target, comment_args, gh, glab};
 use crate::{
+    App, Context, RichText, Ui,
     agent::{self, Access, Engine},
     execution::{self, AgentTurn},
     gitlab, images, pal, usage,
     workspace::{self, Job},
-    App, Context, RichText, Ui,
 };
 use serde::Deserialize;
 
@@ -288,10 +288,10 @@ impl App {
                 job.send(ask.reply(crate::permission::Answer::Deny));
             }
         }
-        if turn.answered {
-            if let Some(job) = &mut assist.job {
-                job.close_input();
-            }
+        if turn.answered
+            && let Some(job) = &mut assist.job
+        {
+            job.close_input();
         }
         let Some(result) = result else {
             return;
@@ -356,10 +356,10 @@ impl App {
                 }
             }
         }
-        if let Some(summary) = review.assist.summary.take() {
-            if review.body.trim().is_empty() {
-                review.body = summary;
-            }
+        if let Some(summary) = review.assist.summary.take()
+            && review.body.trim().is_empty()
+        {
+            review.body = summary;
         }
         review.assist.drafts.clear();
         let count = posts.len();

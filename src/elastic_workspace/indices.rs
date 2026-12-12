@@ -1,17 +1,16 @@
 use super::{
-    card, concrete_index,
+    App, Call, Context, Page, RichText, Ui, Value, card, concrete_index,
     document::SourceJson,
     elasticsearch, encode_segment, field, health_color,
-    layout::{cell, column, grid, metric_card, TableColumn, ROW_HEIGHT},
-    pal, show_data, App, Call, Context, Page, RichText, Ui, Value,
+    layout::{ROW_HEIGHT, TableColumn, cell, column, grid, metric_card},
+    pal, show_data,
 };
-use crate::ui::editor::{syntax_for, Source};
+use crate::ui::editor::{Source, syntax_for};
 use egui::{Align, FontId, ScrollArea};
 use reqwest::Method;
 use std::{borrow::Cow, cmp::Reverse, collections::BTreeMap, path::Path};
 
-pub(super) const LIST_PATH: &str =
-    "/_cat/indices?format=json&bytes=b&expand_wildcards=all&h=index,status,health,docs.count,store.size,pri,rep";
+pub(super) const LIST_PATH: &str = "/_cat/indices?format=json&bytes=b&expand_wildcards=all&h=index,status,health,docs.count,store.size,pri,rep";
 
 pub(super) enum Supplement {
     None,
@@ -866,7 +865,7 @@ impl App {
             syntax_set: &self.syntax,
             theme: &self.themes.themes["base16-ocean.dark"],
             font: &font,
-            row_height: ui.fonts(|fonts| fonts.row_height(&font)),
+            row_height: ui.fonts_mut(|fonts| fonts.row_height(&font)),
             gaps: &[],
             wrap: f32::INFINITY,
         };
@@ -890,10 +889,10 @@ impl App {
             None if panel.job.is_none() => {
                 if std::mem::take(&mut panel.reload_indices) {
                     self.load_elastic_indices(ctx);
-                } else if std::mem::take(&mut panel.indices.reload_detail) {
-                    if let Some(name) = panel.indices.selected.clone() {
-                        self.load_index_detail(ctx, name);
-                    }
+                } else if std::mem::take(&mut panel.indices.reload_detail)
+                    && let Some(name) = panel.indices.selected.clone()
+                {
+                    self.load_index_detail(ctx, name);
                 }
             }
             None => {}
@@ -1141,18 +1140,22 @@ mod tests {
             Supplement::Shards(Err("HTTP 403".into())),
         );
         let details = view.details.as_ref().expect("selected index details");
-        assert!(details
-            .mapping_json
-            .as_ref()
-            .unwrap()
-            .text
-            .contains("keyword"));
-        assert!(!details
-            .mapping_json
-            .as_ref()
-            .unwrap()
-            .text
-            .contains("wrong"));
+        assert!(
+            details
+                .mapping_json
+                .as_ref()
+                .unwrap()
+                .text
+                .contains("keyword")
+        );
+        assert!(
+            !details
+                .mapping_json
+                .as_ref()
+                .unwrap()
+                .text
+                .contains("wrong")
+        );
         assert_eq!(details.settings["number_of_shards"], "1");
         assert_eq!(details.shards.as_ref().unwrap_err(), "HTTP 403");
 

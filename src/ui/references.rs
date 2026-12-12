@@ -1,6 +1,6 @@
 //! The editor's location results and the handoff from references to the Usages dock.
 
-use crate::{byte_at, language, pal, read_text, search, App, Dock, Document, Location, MAX_FILE};
+use crate::{App, Dock, Document, Location, MAX_FILE, byte_at, language, pal, read_text, search};
 use egui::{Context, Frame, Pos2, Stroke, Ui, Vec2};
 use serde_json::Value;
 use std::{
@@ -92,7 +92,7 @@ impl App {
         };
         let mut visible = true;
         let mut action = None;
-        let screen = ctx.screen_rect();
+        let screen = ctx.content_rect();
         let width = (screen.width() - 24.0).clamp(100.0, 480.0);
         let tabs = &self.tabs;
         let title = match peek.kind {
@@ -328,12 +328,13 @@ mod tests {
         assert!(app.references.is_none());
 
         app.response(&request, &json!({"result":null}));
-        assert!(app
-            .references
-            .as_ref()
-            .expect("empty popup")
-            .hits
-            .is_empty());
+        assert!(
+            app.references
+                .as_ref()
+                .expect("empty popup")
+                .hits
+                .is_empty()
+        );
         assert_eq!(app.usages.len(), 1);
         Ok(())
     }

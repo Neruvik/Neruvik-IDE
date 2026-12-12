@@ -2,9 +2,9 @@
 //! once, and a card per task with its state, questions and answers.
 
 use crate::{
-    caption, guard, pal, permission,
+    App, Context, Frame, RichText, Stroke, Ui, caption, guard, pal, permission,
     tasks::{self, Action, Outcome, State, Task},
-    workspace, App, Context, Frame, RichText, Stroke, Ui,
+    workspace,
 };
 
 impl App {
@@ -38,7 +38,7 @@ impl App {
                 }
                 egui::ScrollArea::vertical()
                     .id_salt("background-cards")
-                    .max_height(ui.ctx().screen_rect().height() * 0.45)
+                    .max_height(ui.ctx().content_rect().height() * 0.45)
                     .show(ui, |ui| {
                         for task in &mut self.tasks.tasks {
                             if let Some(action) = card(ui, task) {
@@ -188,18 +188,18 @@ fn card(ui: &mut Ui, task: &mut Task) -> Option<Action> {
             });
             let (line, color) = status_line(task);
             ui.add(egui::Label::new(RichText::new(line).color(color).size(11.5)).wrap());
-            if task.state == State::Working {
-                if let Some(step) = task.last_step() {
-                    ui.add(
-                        egui::Label::new(
-                            RichText::new(step)
-                                .monospace()
-                                .size(11.0)
-                                .color(pal().muted),
-                        )
-                        .truncate(),
-                    );
-                }
+            if task.state == State::Working
+                && let Some(step) = task.last_step()
+            {
+                ui.add(
+                    egui::Label::new(
+                        RichText::new(step)
+                            .monospace()
+                            .size(11.0)
+                            .color(pal().muted),
+                    )
+                    .truncate(),
+                );
             }
             if let Some(ask) = &task.ask {
                 ui.add_space(4.0);
@@ -235,10 +235,10 @@ fn details(ui: &mut Ui, task: &Task) {
                 ui.add(egui::Label::new(RichText::new(&task.answer).size(12.0)).wrap());
             });
     }
-    if let State::Proposed(address) = &task.state {
-        if address.contains("://") {
-            ui.hyperlink(address);
-        }
+    if let State::Proposed(address) = &task.state
+        && address.contains("://")
+    {
+        ui.hyperlink(address);
     }
 }
 
@@ -337,10 +337,12 @@ fn buttons(ui: &mut Ui, task: &mut Task) -> Option<Action> {
         }
         State::Preparing | State::Committing | State::Delivering | State::Discarding => {}
     });
-    if has_place && !task.state.running() && !matches!(task.state, State::Conflicts(_)) {
-        if let Some(clicked) = rework(ui, task, confirm_id, confirming) {
-            action = Some(clicked);
-        }
+    if has_place
+        && !task.state.running()
+        && !matches!(task.state, State::Conflicts(_))
+        && let Some(clicked) = rework(ui, task, confirm_id, confirming)
+    {
+        action = Some(clicked);
     }
     action
 }

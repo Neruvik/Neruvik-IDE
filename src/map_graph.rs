@@ -4,7 +4,7 @@
 //! Scroll zooms, dragging the background pans, dragging a node moves it, hovering
 //! lights up its neighbours, a click shows its details, and the legend hides groups.
 
-use crate::map::{levels, Module};
+use crate::map::{Module, levels};
 use crate::pal;
 use egui::{Color32, FontId, Pos2, Rect, RichText, Sense, Stroke, Ui, Vec2};
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -767,9 +767,11 @@ mod tests {
         let mut graph = Graph::default();
         graph.prepare(&modules);
         assert!(started.elapsed() < std::time::Duration::from_secs(2));
-        assert!(graph
-            .pos
-            .iter()
-            .all(|pos| pos.x.is_finite() && pos.y.is_finite()));
+        assert!(
+            graph
+                .pos
+                .iter()
+                .all(|pos| pos.x.is_finite() && pos.y.is_finite())
+        );
     }
 }

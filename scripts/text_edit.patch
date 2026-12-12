@@ -42,32 +42,37 @@ diff -ru a/src/text_edit/upstream/builder.rs b/src/text_edit/upstream/builder.rs
          } = self;
  
          let text_color = text_color
-@@ -600,13 +610,22 @@
-                 }
+@@ -598,13 +608,22 @@
+             }
  
-                 let is_being_dragged = ui.ctx().is_being_dragged(response.id);
--                let did_interact = state.cursor.pointer_interaction(
-+                // neruvik: the extension may take over the gesture.
-+                let taken = extension.as_deref_mut().and_then(|extension| {
-+                    extension.pointer(ui, &response, &galley, pointer_pos - rect.min + singleline_offset)
-+                });
-+                let did_interact = if let Some(range) = taken {
-+                    state.cursor.set_char_range(Some(range));
-+                    true
-+                } else {
+             let is_being_dragged = ui.ctx().is_being_dragged(response.id);
+-            let did_interact = state.cursor.pointer_interaction(
+-                ui,
+-                &response,
+-                cursor_at_pointer,
+-                &galley,
+-                is_being_dragged,
+-            );
++            // neruvik: the extension may take over the gesture.
++            let taken = extension.as_deref_mut().and_then(|extension| {
++                extension.pointer(ui, &response, &galley, pointer_pos - rect.min + state.text_offset)
++            });
++            let did_interact = if let Some(range) = taken {
++                state.cursor.set_char_range(Some(range));
++                true
++            } else {
 +                state.cursor.pointer_interaction(
-                     ui,
-                     &response,
-                     cursor_at_pointer,
-                     &galley,
-                     is_being_dragged,
--                );
++                    ui,
++                    &response,
++                    cursor_at_pointer,
++                    &galley,
++                    is_being_dragged,
 +                )
-+                };
++            };
  
-                 if did_interact || response.clicked() {
-                     ui.memory_mut(|mem| mem.request_focus(response.id));
-@@ -645,6 +664,7 @@
+             if did_interact || response.clicked() {
+                 ui.memory_mut(|mem| mem.request_focus(response.id));
+@@ -642,6 +661,7 @@
                  char_limit,
                  event_filter,
                  return_key,
@@ -75,35 +80,36 @@ diff -ru a/src/text_edit/upstream/builder.rs b/src/text_edit/upstream/builder.rs
              );
  
              if changed {
-@@ -722,12 +742,16 @@
+@@ -719,11 +739,17 @@
              }
  
              let has_focus = ui.memory(|mem| mem.has_focus(id));
 +            let extra = extension.as_deref().map_or_else(Vec::new, |e| e.cursors()); // neruvik
  
-             if has_focus {
-                 if let Some(cursor_range) = state.cursor.range(&galley) {
-                     // Add text selection rectangles to the galley:
-                     paint_text_selection(&mut galley, ui.visuals(), &cursor_range, None);
-                 }
-+                for range in &extra { // neruvik
-+                                        paint_text_selection(&mut galley, ui.visuals(), range, None);
-+                }
+             if has_focus && let Some(cursor_range) = state.cursor.range(&galley) {
+                 // Add text selection rectangles to the galley:
+                 paint_text_selection(&mut galley, ui.visuals(), &cursor_range, None);
              }
++            if has_focus {
++                for range in &extra { // neruvik
++                    paint_text_selection(&mut galley, ui.visuals(), range, None);
++                }
++            }
  
              if !clip_text {
-@@ -796,6 +820,10 @@
-                                 primary_cursor_rect,
-                                 now - state.last_interaction_time,
-                             );
-+                            for range in &extra { // neruvik
-+                                let rect = cursor_rect(&galley, &range.primary, row_height).translate(galley_pos.to_vec2());
-+                                text_selection::visuals::paint_text_cursor(ui, &painter, rect, now - state.last_interaction_time);
-+                            }
-                         }
+                 // Allocate additional space if edits were made this frame that changed the size. This is important so that,
+@@ -789,6 +815,10 @@
+                             primary_cursor_rect,
+                             now - state.last_interaction_time,
+                         );
++                        for range in &extra { // neruvik
++                            let rect = cursor_rect(&galley, &range.primary, row_height).translate(galley_pos.to_vec2());
++                            text_selection::visuals::paint_text_cursor(ui, &painter, rect, now - state.last_interaction_time);
++                        }
+                     }
  
-                         // Set IME output (in screen coords) when text is editable and visible
-@@ -920,6 +948,7 @@
+                     // Set IME output (in screen coords) when text is editable and visible
+@@ -912,6 +942,7 @@
      char_limit: usize,
      event_filter: EventFilter,
      return_key: Option<KeyboardShortcut>,
@@ -111,7 +117,7 @@ diff -ru a/src/text_edit/upstream/builder.rs b/src/text_edit/upstream/builder.rs
  ) -> (bool, CCursorRange) {
      let os = ui.ctx().os();
  
-@@ -1021,9 +1050,12 @@
+@@ -1011,9 +1042,12 @@
              }) =>
              {
                  if multiline {

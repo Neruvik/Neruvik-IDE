@@ -3,8 +3,8 @@
 //!
 //! Offsets are char indices, as in the editor; a selection is an anchor and a head.
 use super::{
-    language, name, pal, read_text, tools, ui, with_line_endings, workspace, App, Context, Key,
-    Operation, Path, PathBuf, RichText, Value, Workspace,
+    App, Context, Key, Operation, Path, PathBuf, RichText, Value, Workspace, language, name, pal,
+    read_text, tools, ui, with_line_endings, workspace,
 };
 use crate::language::Range;
 

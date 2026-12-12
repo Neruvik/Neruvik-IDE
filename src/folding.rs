@@ -415,13 +415,13 @@ impl Folds {
             // The old folds are ordered and apart: only the last one starting at or before
             // the new fold can hold it, and only those up to its end can cross it.
             let from = self.list.partition_point(|old| old.start <= start);
-            if let Some(old) = from.checked_sub(1).map(|at| self.list[at]) {
-                if end <= old.end {
-                    // Every block with its header before the old fold's last line starts
-                    // inside it too: skip them all, nothing of them is read.
-                    covered = lines.line(old.end).checked_sub(1);
-                    continue;
-                }
+            if let Some(old) = from.checked_sub(1).map(|at| self.list[at])
+                && end <= old.end
+            {
+                // Every block with its header before the old fold's last line starts
+                // inside it too: skip them all, nothing of them is read.
+                covered = lines.line(old.end).checked_sub(1);
+                continue;
             }
             let until = self.list.partition_point(|old| old.start < end);
             if self.list[from.saturating_sub(1)..until]
@@ -920,14 +920,13 @@ impl Projection {
             return Reconcile::Same;
         }
         // Removing the line break that follows a plain fold's hidden lines.
-        if end > start {
-            if let Some(fold) = self
+        if end > start
+            && let Some(fold) = self
                 .cuts
                 .iter()
                 .position(|cut| cut.kind == Kind::Plain && cut.at == *start)
-            {
-                return Reconcile::Unfold(fold);
-            }
+        {
+            return Reconcile::Unfold(fold);
         }
         let real = self.range_to_real(*start, *end);
         Reconcile::Edit(Edit {
@@ -1718,7 +1717,7 @@ mod layout {
                 let mut job = LayoutJob::default();
                 job.append("fn a() {", 0.0, format.clone());
                 job.append("}", gap, format.clone());
-                ctx.fonts(|fonts| fonts.layout_job(job))
+                ctx.fonts_mut(|fonts| fonts.layout_job(job))
             };
             let (plain, gapped) = (layout(0.0), layout(40.0));
             assert_eq!((plain.rows.len(), gapped.rows.len()), (1, 1));

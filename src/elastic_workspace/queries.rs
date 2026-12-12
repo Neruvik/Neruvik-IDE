@@ -1,12 +1,12 @@
 use super::{
-    card, copyable_text, field, layout, rest, section_title, valid_search_target, App, Call, Page,
+    App, Call, Page, card, copyable_text, field, layout, rest, section_title, valid_search_target,
 };
 use crate::{
     elasticsearch, pal,
-    ui::editor::{syntax_for, Highlight, Source},
+    ui::editor::{Highlight, Source, syntax_for},
 };
 use egui::{Context, FontId, RichText, Ui};
-use serde_json::{json, Map, Value};
+use serde_json::{Map, Value, json};
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 
@@ -874,7 +874,7 @@ impl App {
             syntax_set: &self.syntax,
             theme: &self.themes.themes["base16-ocean.dark"],
             font: &font,
-            row_height: ui.fonts(|fonts| fonts.row_height(&font)),
+            row_height: ui.fonts_mut(|fonts| fonts.row_height(&font)),
             gaps: &[],
             wrap: f32::INFINITY,
         };

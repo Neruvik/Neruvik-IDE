@@ -220,7 +220,7 @@ fn append_log(log: &mut String, content: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{workspace, App};
+    use crate::{App, workspace};
     use egui::Context;
     use std::collections::BTreeMap;
     use std::io;

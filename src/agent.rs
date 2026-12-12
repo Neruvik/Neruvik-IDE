@@ -1,9 +1,9 @@
 use super::{
-    byte_at, chrome, fixes, git, guard, hunks, language, map, name, pal, proposal, runs, specs,
-    tools, trust, ui, usage, workspace, AgentTurn, App, Context, Dock, Frame, Location, Path,
-    PathBuf, Range, RichText, RunConfig, Stream, Stroke, Ui, Value,
+    AgentTurn, App, Context, Dock, Frame, Location, Path, PathBuf, Range, RichText, RunConfig,
+    Stream, Stroke, Ui, Value, byte_at, chrome, fixes, git, guard, hunks, language, map, name, pal,
+    proposal, runs, specs, tools, trust, ui, usage, workspace,
 };
-use serde::{de::DeserializeOwned, Deserialize};
+use serde::{Deserialize, de::DeserializeOwned};
 use serde_json::json;
 use std::borrow::Cow;
 use std::process::Command;

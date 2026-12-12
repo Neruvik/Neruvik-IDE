@@ -5,7 +5,7 @@ use super::driver::{self, Canceller, Connection, Pager};
 use super::{Source, Tls};
 use futures_util::StreamExt;
 use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
-use rustls::crypto::{verify_tls12_signature, verify_tls13_signature, CryptoProvider};
+use rustls::crypto::{CryptoProvider, verify_tls12_signature, verify_tls13_signature};
 use rustls::pki_types::{CertificateDer, ServerName, UnixTime};
 use rustls::{ClientConfig, DigitallySignedStruct, RootCertStore, SignatureScheme};
 use std::ffi::OsString;
@@ -405,8 +405,8 @@ impl Connection for Postgres {
 
 #[cfg(test)]
 mod tests {
-    use super::super::driver::{Next, Page, Row};
     use super::super::Kind;
+    use super::super::driver::{Next, Page, Row};
     use super::*;
 
     /// A server from `NERUVIK_TEST_POSTGRES`, as `host:port:user:password:database`.

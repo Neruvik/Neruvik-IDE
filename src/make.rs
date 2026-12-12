@@ -1,4 +1,4 @@
-use super::{fs, Path};
+use super::{Path, fs};
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Target {

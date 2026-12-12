@@ -1,5 +1,5 @@
 use serde::Deserialize;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::{
     cell::Cell,
     collections::HashMap,
@@ -8,8 +8,8 @@ use std::{
     path::{Path, PathBuf},
     process::{Child, Stdio},
     sync::{
-        mpsc::{self, Receiver, RecvTimeoutError, TryRecvError},
         Mutex, PoisonError,
+        mpsc::{self, Receiver, RecvTimeoutError, TryRecvError},
     },
     thread::{self, JoinHandle},
     time::{Duration, Instant},
@@ -568,17 +568,17 @@ mod windows {
         Foundation::{CloseHandle, HANDLE, INVALID_HANDLE_VALUE},
         System::{
             Diagnostics::ToolHelp::{
-                CreateToolhelp32Snapshot, Thread32First, Thread32Next, TH32CS_SNAPTHREAD,
-                THREADENTRY32,
+                CreateToolhelp32Snapshot, TH32CS_SNAPTHREAD, THREADENTRY32, Thread32First,
+                Thread32Next,
             },
             JobObjects::{
-                AssignProcessToJobObject, CreateJobObjectW, JobObjectExtendedLimitInformation,
-                SetInformationJobObject, TerminateJobObject, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
-                JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+                AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+                JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectExtendedLimitInformation,
+                SetInformationJobObject, TerminateJobObject,
             },
             Threading::{
-                OpenThread, ResumeThread, WaitForSingleObject, CREATE_NO_WINDOW, CREATE_SUSPENDED,
-                INFINITE, THREAD_SUSPEND_RESUME,
+                CREATE_NO_WINDOW, CREATE_SUSPENDED, INFINITE, OpenThread, ResumeThread,
+                THREAD_SUSPEND_RESUME, WaitForSingleObject,
             },
         },
     };
@@ -782,10 +782,10 @@ fn read_body(reader: &mut impl BufRead) -> io::Result<Vec<u8>> {
         if line.trim().is_empty() {
             break;
         }
-        if let Some((header, value)) = line.split_once(':') {
-            if header.eq_ignore_ascii_case("Content-Length") {
-                length = value.trim().parse::<usize>().ok();
-            }
+        if let Some((header, value)) = line.split_once(':')
+            && header.eq_ignore_ascii_case("Content-Length")
+        {
+            length = value.trim().parse::<usize>().ok();
         }
     }
     let size = length
@@ -1032,7 +1032,7 @@ done
     fn a_helper_started_first_thing_ends_with_its_server_on_windows() -> io::Result<()> {
         use windows_sys::Win32::{
             Foundation::{CloseHandle, WAIT_OBJECT_0},
-            System::Threading::{OpenProcess, WaitForSingleObject, PROCESS_SYNCHRONIZE},
+            System::Threading::{OpenProcess, PROCESS_SYNCHRONIZE, WaitForSingleObject},
         };
         let _serial = one_at_a_time();
         let temp = tempfile::tempdir()?;
@@ -1227,15 +1227,35 @@ mod live_tests {
         time::{Duration, Instant},
     };
 
+    fn server_cases() -> [(&'static str, &'static str, &'static str); 4] {
+        [
+            (
+                "rust",
+                "src/lib.rs",
+                "pub fn neruvik_value() -> i32 { 42 }\npub fn call() -> i32 { neruvik_value() }\n",
+            ),
+            (
+                "php",
+                "src/Test.php",
+                "<?php\nclass Test {\n    public function neruvik_value(): int { return 42; }\n    public function call_value(): int { return $this->neruvik_value(); }\n}\n",
+            ),
+            (
+                "typescript",
+                "src/main.ts",
+                "function neruvik_value(): number { return 42; }\nexport function call(): number { return neruvik_value(); }\n",
+            ),
+            (
+                "go",
+                "src/main.go",
+                "package sample\nfunc neruvik_value() int { return 42 }\nfunc call() int { return neruvik_value() }\n",
+            ),
+        ]
+    }
+
     #[test]
     #[ignore = "requires installed language servers; run explicitly"]
     fn real_servers_complete_and_resolve_references() {
-        let cases = [
-            ("rust", "src/lib.rs", "pub fn neruvik_value() -> i32 { 42 }\npub fn call() -> i32 { neruvik_value() }\n"),
-            ("php", "src/Test.php", "<?php\nclass Test {\n    public function neruvik_value(): int { return 42; }\n    public function call_value(): int { return $this->neruvik_value(); }\n}\n"),
-            ("typescript", "src/main.ts", "function neruvik_value(): number { return 42; }\nexport function call(): number { return neruvik_value(); }\n"),
-            ("go", "src/main.go", "package sample\nfunc neruvik_value() int { return 42 }\nfunc call() int { return neruvik_value() }\n"),
-        ];
+        let cases = server_cases();
         let filter = std::env::var("NERUVIK_TEST_LSP").unwrap_or_else(|_| "rust".into());
         for (lang, file, text) in cases {
             if !filter.split(',').any(|entry| entry == lang) {
