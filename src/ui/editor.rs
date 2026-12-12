@@ -764,7 +764,10 @@ impl App {
             )
         };
         let atlas = self.icon_atlas.as_ref();
-        let trace = self.can_trace(index);
+        let offered = Offered {
+            compare: changed,
+            trace: self.can_trace(index),
+        };
         let mut action = None;
         let toolbar = Frame::new()
             .inner_margin(egui::Margin::symmetric(14, 0))
@@ -772,7 +775,7 @@ impl App {
                 ui.allocate_ui_with_layout(
                     egui::vec2(ui.available_width(), 39.0),
                     egui::Layout::right_to_left(egui::Align::Center),
-                    |ui| action = toolbar_buttons(ui, atlas, (changed, trace), &crumbs),
+                    |ui| action = toolbar_buttons(ui, atlas, &offered, &crumbs),
                 );
             });
         chrome::bottom_border(ui, toolbar.response.rect, pal().soft_line);
@@ -2327,12 +2330,19 @@ fn toolbar_text(ui: &mut Ui, label: &str, hint: &str) -> bool {
     .clicked()
 }
 
-/// The editor toolbar, laid out right to left, ending with the file's breadcrumbs. Compare
-/// shows for a `changed` file, Trace where a `trace` can work.
+/// The toolbar actions that only some files have.
+struct Offered {
+    /// The file differs from the last commit.
+    compare: bool,
+    /// The file's server can answer a trace.
+    trace: bool,
+}
+
+/// The editor toolbar, laid out right to left, ending with the file's breadcrumbs.
 fn toolbar_buttons(
     ui: &mut Ui,
     atlas: Option<&egui::TextureHandle>,
-    (changed, trace): (bool, bool),
+    offered: &Offered,
     crumbs: &str,
 ) -> Option<ToolbarAction> {
     let mut action = None;
@@ -2350,7 +2360,7 @@ fn toolbar_buttons(
     ) {
         action = Some(ToolbarAction::Explain);
     }
-    if trace
+    if offered.trace
         && toolbar_text(
             ui,
             &t!("editor.toolbar.calls"),
@@ -2359,7 +2369,8 @@ fn toolbar_buttons(
     {
         action = Some(ToolbarAction::CallHierarchy);
     }
-    if changed && chrome::icon_button(ui, atlas, 2, &t!("editor.toolbar.compare"), false).clicked()
+    if offered.compare
+        && chrome::icon_button(ui, atlas, 2, &t!("editor.toolbar.compare"), false).clicked()
     {
         action = Some(ToolbarAction::Compare);
     }
@@ -3076,11 +3087,15 @@ mod caret_tests {
     #[test]
     fn toolbar_shows_trace_only_where_it_can_work() {
         let shown = |trace| {
+            let offered = Offered {
+                compare: false,
+                trace,
+            };
             let ctx = Context::default();
             let output = ctx.run_ui_quiet(egui::RawInput::default(), |ui| {
                 egui::CentralPanel::default().show(ui, |ui| {
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        let _ = toolbar_buttons(ui, None, (false, trace), "example.rs");
+                        let _ = toolbar_buttons(ui, None, &offered, "example.rs");
                     });
                 });
             });
@@ -3095,11 +3110,15 @@ mod caret_tests {
 
     #[test]
     fn file_toolbar_keeps_breadcrumbs_without_code_or_usages() {
+        let offered = Offered {
+            compare: false,
+            trace: true,
+        };
         let ctx = Context::default();
         let output = ctx.run_ui_quiet(egui::RawInput::default(), |ui| {
             egui::CentralPanel::default().show(ui, |ui| {
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let _ = toolbar_buttons(ui, None, (false, true), "example.rs");
+                    let _ = toolbar_buttons(ui, None, &offered, "example.rs");
                 });
             });
         });
