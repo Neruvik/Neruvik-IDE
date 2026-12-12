@@ -46,6 +46,12 @@
       "keys": "F12"
     },
     {
+      "expect": {
+        "visible": "No locations. Click a symbol and choose Show Usages.",
+        "timeout_ms": 10000
+      }
+    },
+    {
       "keys": "Mod+J"
     },
     {
