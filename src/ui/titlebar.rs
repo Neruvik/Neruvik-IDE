@@ -1,6 +1,7 @@
 use crate::chrome::paint_icon;
 use crate::{
-    App, Context, FontId, RichText, Stroke, Ui, bar, caption, chrome, name, pal, runs, welcome,
+    App, Context, FontId, RichText, RunTarget, Stroke, Ui, bar, caption, chrome, name, pal, runs,
+    welcome,
 };
 
 impl App {
@@ -107,7 +108,7 @@ impl App {
         )
         .clicked()
         {
-            action = Some(TopAction::Run(self.task));
+            action = Some(TopAction::Run(RunTarget::Configured(self.task)));
         }
         if let Some(picked) = run_picker(ui, self) {
             action = Some(picked);
@@ -118,16 +119,7 @@ impl App {
     fn top_action(&mut self, action: TopAction, ctx: &Context) {
         match action {
             TopAction::ToggleAgent => self.agent = !self.agent,
-            TopAction::Run(index) => self.run_configuration(index, ctx),
-            TopAction::RunFile => {
-                if let Some(tab) = self.active.and_then(|i| self.tabs.get(i))
-                    && !tab.dirty()
-                    && !tab.saving()
-                    && let Some(config) = runs::script(&tab.relative)
-                {
-                    self.launch_config(crate::RunTarget::Script(&config), ctx);
-                }
-            }
+            TopAction::Run(target) => self.launch_config(target, ctx),
             TopAction::Stop => self.execution.stop(),
             TopAction::Select(index) => {
                 self.task = index;
@@ -144,8 +136,7 @@ impl App {
 enum TopAction {
     ToggleAgent,
     Shelves,
-    Run(usize),
-    RunFile,
+    Run(RunTarget),
     RunAndFix,
     Stop,
     Select(usize),
@@ -239,7 +230,7 @@ fn run_picker(ui: &mut Ui, app: &App) -> Option<TopAction> {
                 response = response.on_disabled_hover_text(t!("titlebar.run.save_first"));
             }
             if response.clicked() {
-                action = Some(TopAction::RunFile);
+                action = Some(TopAction::Run(RunTarget::ActiveFile));
             }
             ui.separator();
         }
@@ -247,7 +238,7 @@ fn run_picker(ui: &mut Ui, app: &App) -> Option<TopAction> {
             ui.horizontal(|ui| {
                 let label = t!("titlebar.run.once", name = config.name);
                 if chrome::run_button(ui, &label, idle).clicked() {
-                    action = Some(TopAction::Run(index));
+                    action = Some(TopAction::Run(RunTarget::Configured(index)));
                 }
                 if ui
                     .selectable_label(task == index, &config.name)
@@ -283,6 +274,22 @@ fn run_picker(ui: &mut Ui, app: &App) -> Option<TopAction> {
 mod tests {
     use super::*;
     use crate::RunUiQuiet as _;
+
+    #[test]
+    fn run_file_refuses_unsaved_edits() -> std::io::Result<()> {
+        let project = tempfile::tempdir()?;
+        let path = std::path::Path::new("demo.py");
+        std::fs::write(project.path().join(path), "print(1)")?;
+        let ctx = Context::default();
+        let mut app = App::new(&ctx, None);
+        app.recent_path = None;
+        app.open_project(project.path(), &ctx);
+        app.open_tab(path);
+        app.tabs[0].text.push(' ');
+        app.top_action(TopAction::Run(RunTarget::ActiveFile), &ctx);
+        assert!(app.execution.active.is_none());
+        Ok(())
+    }
 
     #[test]
     fn run_picker_opens_without_an_environment_picker() -> std::io::Result<()> {

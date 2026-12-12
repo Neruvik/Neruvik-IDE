@@ -221,6 +221,12 @@ fn file_badge(path: &Path) -> (&'static str, Color32) {
 
 type Indexing = Receiver<io::Result<(Vec<PathBuf>, Tree, Option<String>)>>;
 
+#[derive(Clone, Copy)]
+enum RunTarget {
+    Configured(usize),
+    ActiveFile,
+}
+
 struct Workspace {
     project: Project,
     /// Indexed paths in path-component order, as returned by `Project::find_files`.
@@ -236,11 +242,6 @@ struct Workspace {
     plugins: Vec<(&'static Plugin, PathBuf)>,
     runs: Vec<RunConfig>,
 }
-enum RunTarget<'a> {
-    Configured(usize),
-    Script(&'a RunConfig),
-}
-
 impl Workspace {
     fn root(&self) -> &Path {
         self.project.root()
@@ -1072,25 +1073,36 @@ impl App {
     }
 
     fn run_task(&mut self, ctx: &Context) {
-        self.run_configuration(self.task, ctx);
+        self.launch_config(RunTarget::Configured(self.task), ctx);
     }
 
-    fn run_configuration(&mut self, index: usize, ctx: &Context) {
-        self.launch_config(RunTarget::Configured(index), ctx);
-    }
-
-    fn launch_config(&mut self, target: RunTarget<'_>, ctx: &Context) {
+    fn launch_config(&mut self, target: RunTarget, ctx: &Context) {
         if self.execution.active.is_some() {
             return;
         }
         let Some(workspace) = &self.workspace else {
             return;
         };
-        let Some(config) = (match target {
-            RunTarget::Configured(index) => workspace.runs.get(index),
-            RunTarget::Script(config) => Some(config),
-        }) else {
-            return;
+        let script;
+        let config = match target {
+            RunTarget::Configured(index) => {
+                let Some(config) = workspace.runs.get(index) else {
+                    return;
+                };
+                config
+            }
+            RunTarget::ActiveFile => {
+                let Some(config) = self
+                    .active
+                    .and_then(|i| self.tabs.get(i))
+                    .filter(|tab| !tab.dirty() && !tab.saving())
+                    .and_then(|tab| runs::script(&tab.relative))
+                else {
+                    return;
+                };
+                script = config;
+                &script
+            }
         };
         match runs::launch(workspace.root(), config, &self.variables(), ctx) {
             Ok(job) => {
