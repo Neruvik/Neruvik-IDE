@@ -12,6 +12,7 @@ mod carets;
 mod chrome;
 mod code_actions;
 mod commit;
+mod completion;
 mod conflicts;
 mod credentials;
 mod database;
@@ -457,7 +458,7 @@ enum Closing {
 /// Code completion: the suggestions shown, the selected one, and typing that asks for
 /// them after a pause.
 struct Completion {
-    items: Vec<Value>,
+    items: Vec<completion::Item>,
     index: usize,
     /// Scroll the list to the selected item on the next frame.
     scroll_to_selection: bool,
@@ -761,7 +762,7 @@ impl App {
         self.diagnostics.clear();
         self.usages.clear();
         self.references = None;
-        self.completion.items.clear();
+        self.completion = Completion::default();
         self.execution = Execution::default();
         self.agent_job = None;
         self.command_line.clear();
@@ -1149,11 +1150,17 @@ impl App {
 
     fn reset_suggestions(&mut self) {
         self.dismiss_references();
-        self.completion.items.clear();
+        self.clear_completions();
         self.hover = None;
-        self.completion.auto = false;
         self.queued = None;
         self.code_actions = code_actions::CodeActions::default();
+    }
+
+    fn clear_completions(&mut self) {
+        self.completion.items.clear();
+        self.completion.auto = false;
+        self.requests
+            .retain(|request| request.operation != Operation::Complete);
     }
 
     fn ready_server(&self, index: usize) -> Option<(&'static str, String)> {
@@ -1519,14 +1526,35 @@ impl App {
     }
 
     fn request(&mut self, operation: Operation, ctx: &Context, quiet: bool) {
-        if operation == Operation::References {
-            self.reset_suggestions();
+        match operation {
+            Operation::Complete if self.carets.is_multi() => return,
+            Operation::Complete => self.request_syntax_completion(),
+            Operation::References => self.reset_suggestions(),
+            _ => {}
         }
+        self.request_language_server(operation, ctx, quiet);
+    }
+
+    fn request_syntax_completion(&mut self) {
+        self.clear_completions();
+        self.completion.index = 0;
+        self.completion.scroll_to_selection = true;
+        if let Some(syntax) = self
+            .active
+            .and_then(|index| completion::Syntax::at_caret(&self.tabs[index]))
+        {
+            self.completion.items.push(completion::Item::Syntax(syntax));
+        }
+    }
+
+    fn request_language_server(&mut self, operation: Operation, ctx: &Context, quiet: bool) {
         let (Some(workspace), Some(index)) = (&self.workspace, self.active) else {
             return;
         };
         let tab = &self.tabs[index];
-        let Some((lang, default)) = request_language(tab, quiet, &mut self.status) else {
+        let show_local = operation == Operation::Complete && !self.completion.items.is_empty();
+        let Some((lang, default)) = request_language(tab, quiet || show_local, &mut self.status)
+        else {
             return;
         };
         let key = self.server_key(&tab.relative, default[0]);
@@ -1713,12 +1741,17 @@ impl App {
         self.status.clear();
         match request.operation {
             Operation::Complete => {
-                self.completion.index = 0;
-                self.completion.scroll_to_selection = true;
-                self.completion.items = result
-                    .as_array()
-                    .or_else(|| result["items"].as_array())
-                    .map_or_else(Vec::new, |items| items.iter().take(50).cloned().collect());
+                if let Some(items) = result.as_array().or_else(|| result["items"].as_array()) {
+                    let remaining = 50_usize.saturating_sub(self.completion.items.len());
+                    self.completion.items.extend(
+                        items
+                            .iter()
+                            .take(remaining)
+                            .cloned()
+                            .map(completion::Item::Server),
+                    );
+                    self.completion.scroll_to_selection = true;
+                }
             }
             Operation::References => self.receive_references(result),
             Operation::Definition => {
@@ -1793,58 +1826,9 @@ impl App {
             return;
         };
         let tab = &mut self.tabs[active];
-        let prefix = tab
-            .text
-            .chars()
-            .take(tab.cursor)
-            .collect::<Vec<_>>()
-            .iter()
-            .rev()
-            .take_while(|c| c.is_alphanumeric() || **c == '_' || **c == '$')
-            .count();
-        let fallback = (tab.cursor - prefix, tab.cursor);
-        let edit = &item["textEdit"];
-        let range = |value: &Value| {
-            serde_json::from_value::<Range>(value.clone())
-                .ok()
-                .map(|r| {
-                    (
-                        language::offset(&tab.text, r.start),
-                        language::offset(&tab.text, r.end),
-                    )
-                })
-        };
-        let replacement = edit["newText"]
-            .as_str()
-            .or_else(|| item["insertText"].as_str())
-            .or_else(|| item["label"].as_str())
-            .unwrap_or_default();
-        let primary = range(&edit["range"])
-            .or_else(|| range(&edit["replace"]))
-            .unwrap_or(fallback);
-        let mut edits = vec![(primary, replacement)];
-        if let Some(extra) = item["additionalTextEdits"].as_array() {
-            edits.extend(
-                extra
-                    .iter()
-                    .filter_map(|edit| Some((range(&edit["range"])?, edit["newText"].as_str()?))),
-            );
-        }
-        edits.sort_by_key(|(range, _)| std::cmp::Reverse(range.0));
-        let mut cursor = primary.0 + replacement.chars().count();
-        for ((start, end), text) in edits {
-            if start > end {
-                continue;
-            }
-            if end <= primary.0 && (start, end) != primary {
-                cursor = cursor.saturating_sub(end - start) + text.chars().count();
-            }
-            let a = byte_at(&tab.text, start);
-            let b = byte_at(&tab.text, end);
-            tab.text.replace_range(a..b, text);
-        }
+        let selection = item.apply(tab);
         tab.changes += 1;
-        tab.jump_to(cursor);
+        tab.queue_jump(selection);
         self.focus_editor = true;
         self.reset_suggestions();
     }
@@ -2546,11 +2530,11 @@ mod tests {
         editor.open_tab(Path::new("src/Action.php"));
         editor.tabs[0].cursor = PHP_ACTION.find("find").expect("method name in fixture") + 2;
         wait_for_php(&mut editor, &ctx, Operation::Complete, |editor| {
-            editor.completion.items.iter().any(|item| {
-                item["label"]
-                    .as_str()
-                    .is_some_and(|label| label.starts_with("find"))
-            })
+            editor
+                .completion
+                .items
+                .iter()
+                .any(|item| item.presentation().0.starts_with("find"))
         });
         wait_for_php(&mut editor, &ctx, Operation::Definition, |editor| {
             editor

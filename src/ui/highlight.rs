@@ -163,6 +163,14 @@ impl Highlight {
         pair
     }
 
+    /// Check the cached syntax scopes for a character in the current display text.
+    pub(crate) fn in_comment_or_string(&self, displayed: &str, offset: usize) -> bool {
+        let index = self.inert.partition_point(|range| range.end <= offset);
+        self.inert
+            .get(index)
+            .is_some_and(|range| range.contains(&offset) && self.job.text == displayed)
+    }
+
     fn rebuild(&mut self, source: &Source<'_>) {
         self.job = LayoutJob {
             first_row_min_height: source.row_height,

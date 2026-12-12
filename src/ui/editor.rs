@@ -9,7 +9,7 @@ use crate::{
     carets::{Caret, Carets},
     chrome, file_badge, language, name, pal, preferences, search, tools, App, CCursor,
     CCursorRange, Color32, Context, Document, Duration, FontId, Frame, Instant, Key, Operation,
-    Path, RichText, Stroke, SyntaxSet, Ui, Value, Workspace,
+    Path, RichText, Stroke, SyntaxSet, Ui, Workspace,
 };
 use std::sync::Arc;
 
@@ -928,16 +928,14 @@ pub(crate) fn editor_id(root: Option<&Path>, path: &Path) -> egui::Id {
     egui::Id::new(("document", root, path))
 }
 
-fn completion_row(ui: &mut Ui, suggestion: &Value, selected: bool) -> egui::Response {
-    let label = suggestion["label"].as_str().unwrap_or_default();
-    let detail = suggestion["detail"]
-        .as_str()
-        .or_else(|| suggestion["labelDetails"]["description"].as_str())
-        .unwrap_or_default()
-        .lines()
-        .next()
-        .unwrap_or_default();
-    let (badge, color) = match suggestion["kind"].as_u64() {
+fn completion_row(
+    ui: &mut Ui,
+    suggestion: &crate::completion::Item,
+    selected: bool,
+) -> egui::Response {
+    let (label, detail, kind) = suggestion.presentation();
+    let detail = detail.lines().next().unwrap_or_default();
+    let (badge, color) = match kind {
         Some(2..=4) => ("ƒ", pal().accent),
         Some(7 | 8 | 22 | 25) => ("T", pal().amber),
         Some(5 | 6 | 10 | 12 | 21) => ("v", pal().green),
@@ -2318,7 +2316,11 @@ mod completion_tests {
         app.open_tab(Path::new("main.rs"));
         app.tabs[0].cursor = 2;
         app.completion.items = (0..12)
-            .map(|index| json!({"label": format!("symbol{index}"), "kind": 3}))
+            .map(|index| {
+                crate::completion::Item::Server(
+                    json!({"label": format!("symbol{index}"), "kind": 3}),
+                )
+            })
             .collect();
         let editor = editor_id(
             app.workspace.as_ref().map(Workspace::root),
@@ -2356,6 +2358,47 @@ mod completion_tests {
             "{:?}",
             app.completion.items
         );
+        Ok(())
+    }
+
+    #[test]
+    fn server_completions_are_appended_to_the_local_declaration() -> io::Result<()> {
+        let project = tempfile::tempdir()?;
+        let path = Path::new("index.tsx");
+        fs::write(project.path().join(path), "  fu")?;
+        let ctx = Context::default();
+        let mut app = App::new(&ctx, None);
+        app.recent_path = None;
+        app.open_project(project.path(), &ctx);
+        app.open_tab(path);
+        app.tabs[0].cursor = 4;
+        app.request_syntax_completion();
+
+        let server = "typescript-language-server";
+        app.requests.push(crate::Request {
+            id: 1,
+            server: server.into(),
+            operation: Operation::Complete,
+            path: path.to_path_buf(),
+            changes: app.tabs[0].changes,
+            cursor: app.tabs[0].cursor,
+            sent: Instant::now(),
+        });
+        app.reply(
+            server,
+            1,
+            &json!({"result": {"items": [{"label": "fullName"}]}}),
+        );
+        let labels: Vec<_> = app
+            .completion
+            .items
+            .iter()
+            .map(|item| item.presentation().0)
+            .collect();
+        assert_eq!(labels, ["function", "fullName"]);
+        app.insert_completion(0);
+        assert_eq!(app.tabs[0].text, "  function name() {}");
+        assert_eq!(app.tabs[0].pending_destination(), Some(&(11..15)));
         Ok(())
     }
 }
@@ -2530,6 +2573,52 @@ mod caret_tests {
 
     fn type_text(harness: &mut Harness, text: &str) {
         harness.frame(vec![Event::Text(text.into())], Modifiers::NONE);
+    }
+
+    #[test]
+    fn typing_a_rust_prefix_offers_a_declaration_without_a_server() -> io::Result<()> {
+        let source = "fn main() {\n    // Łódź 🦀\n    \n}\n";
+        let mut harness = Harness::new(source, egui::os::OperatingSystem::Nix)?;
+        harness.app.failed_servers.insert("rust-analyzer".into());
+        let cursor = offset_of(source, "\n}\n");
+        jump(&mut harness, cursor, cursor);
+        type_text(&mut harness, "le");
+        harness.app.completion.last_edit = Instant::now()
+            .checked_sub(Duration::from_millis(300))
+            .expect("the editor's idle period");
+        harness.app.poll(&harness.ctx);
+
+        let [item] = harness.app.completion.items.as_slice() else {
+            panic!("expected one declaration for the `le` prefix");
+        };
+        assert_eq!(item.presentation().0, "let");
+        harness.frame(vec![key(Key::Tab, Modifiers::NONE)], Modifiers::NONE);
+        assert_eq!(
+            harness.text(),
+            "fn main() {\n    // Łódź 🦀\n    let name = 0;\n}\n"
+        );
+        assert_eq!(
+            harness.app.selected_text(&harness.ctx).as_deref(),
+            Some("name")
+        );
+        type_text(&mut harness, "count");
+        assert_eq!(
+            harness.text(),
+            "fn main() {\n    // Łódź 🦀\n    let count = 0;\n}\n"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn a_declaration_is_not_offered_inside_a_block_comment() -> io::Result<()> {
+        let source = "/* note\n    \n*/\n";
+        let mut harness = Harness::new(source, egui::os::OperatingSystem::Nix)?;
+        let cursor = offset_of(source, "\n*/");
+        jump(&mut harness, cursor, cursor);
+        type_text(&mut harness, "f");
+        harness.app.request_syntax_completion();
+        assert!(harness.app.completion.items.is_empty());
+        Ok(())
     }
 
     #[test]
