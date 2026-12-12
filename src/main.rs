@@ -1238,7 +1238,7 @@ impl App {
         self.poll_pending_saves(ctx);
         self.poll_single_save(ctx);
         self.poll_inline();
-        self.poll_tests();
+        self.poll_tests(ctx);
         self.poll_debugger(ctx);
     }
 
