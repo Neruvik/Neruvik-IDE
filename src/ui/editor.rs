@@ -1851,6 +1851,7 @@ fn editor_menu(ui: &mut Ui, edit: &mut Edit) {
     for (operation, title) in [
         (Operation::References, t!("editor.menu.usages")),
         (Operation::Definition, t!("editor.menu.definition")),
+        (Operation::Implementation, t!("editor.menu.implementation")),
         (Operation::Hover, t!("editor.menu.hover")),
         (Operation::CallHierarchy, t!("editor.menu.call_hierarchy")),
         (Operation::CodeActions, t!("editor.menu.quick_fixes")),
@@ -2229,6 +2230,7 @@ fn toolbar_buttons(
             (Operation::Complete, t!("editor.menu.completions")),
             (Operation::References, t!("editor.menu.usages")),
             (Operation::Definition, t!("editor.menu.definition")),
+            (Operation::Implementation, t!("editor.menu.implementation")),
             (Operation::Hover, t!("editor.menu.hover")),
             (
                 Operation::CallHierarchy,
