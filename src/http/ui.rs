@@ -613,64 +613,56 @@ impl App {
         self.http_collection();
         let mut open = None;
         let mut create = false;
-        // The whole panel scrolls, and the list of requests is capped, so that the variables
-        // and the secrets below it are never pushed out of view.
-        egui::ScrollArea::vertical()
-            .id_salt("http-panel")
-            .show(ui, |ui| {
-                Frame::new().inner_margin(12.0).show(ui, |ui| {
-                    ui.label(
-                        RichText::new(t!("http.panel.intro", environment = self.environment))
-                            .size(12.0)
-                            .color(pal().muted),
-                    );
-                    ui.add_space(8.0);
-                    let collection = self.http.collection.as_deref().unwrap_or_default();
-                    if collection.is_empty() {
-                        ui.label(RichText::new(t!("http.panel.empty")).color(pal().muted));
-                    }
-                    egui::ScrollArea::vertical()
-                        .id_salt("http-collection")
-                        .max_height(220.0)
-                        .auto_shrink([false, true])
-                        .show(ui, |ui| {
-                            for (path, requests) in collection {
-                                ui.add_space(6.0);
+        Frame::new().inner_margin(12.0).show(ui, |ui| {
+            ui.label(
+                RichText::new(t!("http.panel.intro", environment = self.environment))
+                    .size(12.0)
+                    .color(pal().muted),
+            );
+            ui.add_space(8.0);
+            let collection = self.http.collection.as_deref().unwrap_or_default();
+            if collection.is_empty() {
+                ui.label(RichText::new(t!("http.panel.empty")).color(pal().muted));
+            }
+            egui::ScrollArea::vertical()
+                .id_salt("http-collection")
+                .show(ui, |ui| {
+                    for (path, requests) in collection {
+                        ui.add_space(6.0);
+                        ui.label(
+                            RichText::new(path.display().to_string())
+                                .monospace()
+                                .size(11.5)
+                                .color(pal().muted),
+                        );
+                        for summary in requests {
+                            ui.horizontal(|ui| {
                                 ui.label(
-                                    RichText::new(path.display().to_string())
+                                    RichText::new(format!("{:<6}", summary.method))
                                         .monospace()
                                         .size(11.5)
-                                        .color(pal().muted),
+                                        .color(method_color(&summary.method)),
                                 );
-                                for summary in requests {
-                                    ui.horizontal(|ui| {
-                                        ui.label(
-                                            RichText::new(format!("{:<6}", summary.method))
-                                                .monospace()
-                                                .size(11.5)
-                                                .color(method_color(&summary.method)),
-                                        );
-                                        if ui
-                                            .link(RichText::new(&summary.name).color(pal().ink))
-                                            .on_hover_text(&summary.target)
-                                            .clicked()
-                                        {
-                                            open = Some((path.clone(), summary.line));
-                                        }
-                                    });
+                                if ui
+                                    .link(RichText::new(&summary.name).color(pal().ink))
+                                    .on_hover_text(&summary.target)
+                                    .clicked()
+                                {
+                                    open = Some((path.clone(), summary.line));
                                 }
-                            }
-                        });
-                    self.http_variables(ui);
-                    ui.add_space(10.0);
-                    create = ui.button(t!("http.panel.new_file")).clicked();
-                    ui.label(
-                        RichText::new(t!("http.panel.hint"))
-                            .size(11.5)
-                            .color(pal().muted),
-                    );
+                            });
+                        }
+                    }
                 });
-            });
+            self.http_variables(ui);
+            ui.add_space(10.0);
+            create = ui.button(t!("http.panel.new_file")).clicked();
+            ui.label(
+                RichText::new(t!("http.panel.hint"))
+                    .size(11.5)
+                    .color(pal().muted),
+            );
+        });
         if let Some((path, line)) = open {
             self.open_at(&path, language::Position { line, character: 0 });
         }
