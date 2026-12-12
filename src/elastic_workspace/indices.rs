@@ -594,10 +594,10 @@ impl View {
         ui.push_id(name, |ui| match self.tab {
             DetailTab::Shards => details.shards_table(ui),
             DetailTab::Mapping => {
-                json_panel(ui, "mapping", details.mapping_json.as_mut(), highlighting)
+                json_panel(ui, "mapping", details.mapping_json.as_mut(), highlighting);
             }
             DetailTab::Settings => {
-                json_panel(ui, "settings", details.settings_json.as_mut(), highlighting)
+                json_panel(ui, "settings", details.settings_json.as_mut(), highlighting);
             }
         });
         picked
