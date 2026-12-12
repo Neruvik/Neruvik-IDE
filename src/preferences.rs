@@ -15,6 +15,7 @@ const INDENTS: [usize; 3] = [2, 4, 8];
 )]
 pub struct Preferences {
     pub theme: String,
+    pub(super) terminal_shell: crate::pty::ShellChoice,
     pub navigation_icons_only: bool,
     pub font_size: f32,
     pub indent: usize,
@@ -64,6 +65,7 @@ impl Default for Preferences {
     fn default() -> Self {
         Self {
             theme: "material".into(),
+            terminal_shell: crate::pty::ShellChoice::default(),
             navigation_icons_only: false,
             font_size: 14.0,
             indent: 4,
@@ -567,6 +569,17 @@ impl App {
                             session |= ui
                                 .selectable_value(&mut self.task, index, &config.name)
                                 .changed();
+                        }
+                    });
+                ui.end_row();
+                ui.label(t!("prefs.terminal_shell"));
+                let shell = &mut self.preferences.terminal_shell;
+                egui::ComboBox::from_id_salt("terminal-shell")
+                    .selected_text(shell.label())
+                    .width(220.0)
+                    .show_ui(ui, |ui| {
+                        for &choice in crate::pty::ShellChoice::OPTIONS {
+                            ui.selectable_value(shell, choice, choice.label());
                         }
                     });
                 ui.end_row();

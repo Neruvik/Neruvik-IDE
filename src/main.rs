@@ -947,6 +947,7 @@ impl App {
             indexing: None,
             branch: None,
         };
+        elasticsearch::restore_ca_files(&mut opened.settings, &opened.trust);
         opened.refresh(ctx);
         self.engine_label = agent::choose(&opened.settings.agent).map_or_else(
             |_| t!("app.agent.none").into_owned(),

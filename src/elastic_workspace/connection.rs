@@ -128,6 +128,14 @@ impl Panel {
                 f32::INFINITY,
             ))
             .changed();
+        ui.label(t!("es.connection.ca_file"));
+        changed |= ui
+            .add(field(
+                &mut self.draft.ca_file,
+                &t!("es.connection.ca_hint"),
+                f32::INFINITY,
+            ))
+            .changed();
         ui.label(t!("es.connection.auth"));
         let previous = self.draft.auth;
         egui::ComboBox::from_id_salt("elastic-window-auth")
@@ -174,6 +182,7 @@ impl Panel {
 
 fn validate(config: &Config) -> Result<(), String> {
     let url = elasticsearch::endpoint(&config.url, "/")?;
+    config.ca_path(&url)?;
     if config.auth != Auth::None {
         elasticsearch::check_transport(&url)?;
     }
@@ -250,9 +259,42 @@ impl App {
         settings
             .elasticsearch
             .insert(panel.environment.clone(), panel.draft.clone());
+        let mut trust = workspace.trust.clone();
+        let environment = &panel.environment;
+        let path = panel.draft.ca_file.trim();
+        if path.is_empty() {
+            trust.elastic_ca.remove(environment);
+        } else {
+            trust.elastic_ca.insert(
+                environment.clone(),
+                crate::trust::ElasticCa {
+                    origin: elasticsearch::origin(&panel.draft.url)?,
+                    path: path.to_owned(),
+                },
+            );
+        }
         let write = || {
-            workspace::write_json(&workspace.root().join(".neruvik/config.json"), &settings)
-                .map_err(|error| error.to_string())
+            let root = workspace.root();
+            let config = root.join(".neruvik/config.json");
+            if workspace.trust == trust {
+                return workspace::write_json(&config, &settings)
+                    .map_err(|error| error.to_string());
+            }
+            let store = crate::trust::path()
+                .ok_or_else(|| t!("permission.no_settings_folder").into_owned())?;
+            crate::trust::save(&store, root, &trust).map_err(|error| error.to_string())?;
+            if let Err(error) = workspace::write_json(&config, &settings) {
+                crate::trust::save(&store, root, &workspace.trust).map_err(|rollback| {
+                    t!(
+                        "es.connection.ca_rollback",
+                        error = error,
+                        rollback = rollback
+                    )
+                    .into_owned()
+                })?;
+                return Err(error.to_string());
+            }
+            Ok(())
         };
         if panel.draft.auth != Auth::None && !panel.secret.is_empty() {
             let entry = elasticsearch::entry(workspace.root(), &panel.environment)?;
@@ -286,6 +328,7 @@ impl App {
             proposed_secret(&panel.draft, workspace.root(), &panel.environment, "")?;
             write()?;
         }
+        workspace.trust = trust;
         workspace.settings = settings;
         Ok(())
     }
