@@ -2384,6 +2384,46 @@ mod completion_tests {
     }
 
     #[test]
+    fn http_files_suggest_methods_headers_and_variables_without_a_server() -> io::Result<()> {
+        let project = tempfile::tempdir()?;
+        let path = Path::new("api.http");
+        let text = "@host = http://a.test\n\n### x\nqu";
+        fs::write(project.path().join(path), text)?;
+        let ctx = Context::default();
+        let mut app = App::new(&ctx, None);
+        app.recent_path = None;
+        app.open_project(project.path(), &ctx);
+        app.open_tab(path);
+        app.tabs[0].cursor = text.chars().count();
+        app.request_syntax_completion();
+        let labels: Vec<_> = app
+            .completion
+            .items
+            .iter()
+            .map(|item| item.presentation().0)
+            .collect();
+        assert_eq!(labels, ["QUERY"]);
+        app.insert_completion(0);
+        assert_eq!(
+            app.tabs[0].text,
+            format!("{}QUERY ", &text[..text.len() - 2])
+        );
+
+        // A variable after `{{`, closing the braces.
+        app.tabs[0].text.push_str("{{ho");
+        app.tabs[0].cursor = app.tabs[0].text.chars().count();
+        app.request_syntax_completion();
+        assert_eq!(app.completion.items[0].presentation().0, "host");
+        app.insert_completion(0);
+        assert!(
+            app.tabs[0].text.ends_with("QUERY {{host}}"),
+            "{}",
+            app.tabs[0].text
+        );
+        Ok(())
+    }
+
+    #[test]
     fn server_completions_are_appended_to_the_local_declaration() -> io::Result<()> {
         let project = tempfile::tempdir()?;
         let path = Path::new("index.tsx");

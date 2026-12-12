@@ -2,11 +2,12 @@
 //! gutter. Everything else in this folder works without the application.
 
 use super::{
-    Request, Response, Summary, har, is_http_file, request_at, save_body, send, summaries,
+    Request, Response, SuggestionKind, Summary, har, is_http_file, request_at, save_body, send,
+    summaries,
 };
 use crate::{
     App, Color32, Context, Dock, Document, Frame, PathBuf, Receiver, RichText, TryRecvError, Ui,
-    fs, gutter::GutterMark, language, mpsc, pal,
+    completion::Local, fs, gutter::GutterMark, language, mpsc, pal,
 };
 use neruvik::DATA_DIR;
 
@@ -280,6 +281,30 @@ fn notes(
             }
         }
     }
+}
+
+/// Methods, headers, directives and variables while typing in a `.http` file.
+pub fn completions(app: &App, tab: &Document) -> Vec<Local> {
+    if !is_http_file(&tab.relative) {
+        return Vec::new();
+    }
+    let environment: Vec<String> = app.variables().into_keys().collect();
+    super::suggestions(&tab.text, tab.cursor, &environment)
+        .into_iter()
+        .map(|suggestion| Local {
+            kind: match suggestion.kind {
+                SuggestionKind::Method => 2,
+                SuggestionKind::Header => 10,
+                SuggestionKind::Value => 12,
+                SuggestionKind::Variable => 6,
+                SuggestionKind::Directive => 14,
+            },
+            label: suggestion.label,
+            detail: suggestion.detail,
+            replace: suggestion.replace,
+            insert: suggestion.insert,
+        })
+        .collect()
 }
 
 /// A green play button at every request line of a `.http` file.

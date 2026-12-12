@@ -11,6 +11,7 @@ pub mod format;
 pub mod har;
 mod resolve;
 mod send;
+mod suggest;
 mod syntax;
 mod ui;
 mod vars;
@@ -18,8 +19,9 @@ mod vars;
 pub use format::format_document;
 pub use resolve::request_at;
 pub use send::{Response, save_body, send};
+pub use suggest::{Kind as SuggestionKind, suggestions};
 pub use syntax::{Request, Summary, request_lines, summaries};
-pub use ui::{GRAMMAR, Panel, gutter_marks};
+pub use ui::{GRAMMAR, Panel, completions, gutter_marks};
 
 /// Whether a file is a request file, going by its extension.
 pub fn is_http_file(path: &std::path::Path) -> bool {

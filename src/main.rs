@@ -1688,6 +1688,10 @@ impl App {
         {
             self.completion.items.push(completion::Item::Syntax(syntax));
         }
+        if let Some(tab) = self.active.and_then(|index| self.tabs.get(index)) {
+            let local = completion::local_items(self, tab);
+            self.completion.items.extend(local);
+        }
     }
 
     fn request_language_server(&mut self, operation: Operation, ctx: &Context, quiet: bool) {
