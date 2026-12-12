@@ -209,6 +209,27 @@ es_dashboard.no_stats:
 es.connection.title:
   en: "Connection"
   pl: "Konfiguracja"
+es.connection.ca_file:
+  en: "Additional CA file (PEM, optional)"
+  pl: "Dodatkowy plik CA (PEM, opcjonalny)"
+es.connection.ca_hint:
+  en: "Absolute path on this computer"
+  pl: "Ścieżka bezwzględna na tym komputerze"
+es.connection.ca_path:
+  en: "A CA file requires HTTPS and an absolute file path."
+  pl: "Plik CA wymaga połączenia HTTPS i ścieżki bezwzględnej."
+es.connection.ca_read:
+  en: "Could not read CA file %{path} (%{error})"
+  pl: "Nie można odczytać pliku CA %{path} (%{error})"
+es.connection.ca_invalid:
+  en: "Invalid CA file %{path} (%{error})"
+  pl: "Nieprawidłowy plik CA %{path} (%{error})"
+es.connection.ca_empty:
+  en: "No PEM certificates found in %{path}"
+  pl: "Brak certyfikatów PEM w pliku %{path}"
+es.connection.ca_rollback:
+  en: "Connection save failed (%{error}). Could not restore CA settings (%{rollback})."
+  pl: "Zapis połączenia nie powiódł się (%{error}). Nie udało się przywrócić ustawień CA (%{rollback})."
 es.connection.address:
   en: "Cluster address"
   pl: "Adres klastra"
