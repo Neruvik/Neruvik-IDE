@@ -309,7 +309,7 @@ impl App {
             Key::F9 => {
                 if let Some(index) = self.active {
                     let tab = &self.tabs[index];
-                    let line = crate::language::position(&tab.text, tab.cursor).line;
+                    let line = tab.cursor_position().line;
                     let path = tab.relative.clone();
                     self.toggle_breakpoint(&path, line);
                 }
