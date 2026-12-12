@@ -174,7 +174,7 @@ pub fn tab(
         .as_ref()
         .map_or(0.0, |badge| badge.size().x.max(8.0) + 14.0);
     let inset = if icons_only {
-        22.0
+        26.0
     } else if icon.is_some() {
         30.0
     } else {
@@ -195,8 +195,11 @@ pub fn tab(
             ui,
             atlas,
             icon,
-            egui::pos2(rect.left() + 16.0, rect.center().y),
-            13.0,
+            egui::pos2(
+                rect.left() + if icons_only { 18.0 } else { 16.0 },
+                rect.center().y,
+            ),
+            if icons_only { 16.0 } else { 13.0 },
             pal().muted,
         );
     }

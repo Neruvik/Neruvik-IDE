@@ -11,10 +11,16 @@ impl App {
         let mut clicked = None;
         let icons_only = self.preferences.navigation_icons_only && self.icon_atlas.is_some();
         let changes = self.git.count() > 0;
+        // Without labels the bar and its buttons shrink to two thirds, and the icons grow.
+        let frame = if icons_only {
+            egui::Frame::new().fill(pal().rail).inner_margin(6.0)
+        } else {
+            bar(pal().rail)
+        };
         egui::SidePanel::left("rail")
-            .exact_width(if icons_only { 54.0 } else { 77.0 })
+            .exact_width(if icons_only { 52.0 } else { 77.0 })
             .resizable(false)
-            .frame(bar(pal().rail))
+            .frame(frame)
             .show(ctx, |ui| {
                 let atlas = self.icon_atlas.as_ref();
                 ui.with_layout(egui::Layout::bottom_up(egui::Align::Center), |ui| {
@@ -89,7 +95,7 @@ impl App {
                         ];
                         for (group, buttons) in groups.into_iter().enumerate() {
                             if group > 0 {
-                                rail_separator(ui);
+                                rail_separator(ui, icons_only);
                             }
                             for (action, icon, label, selected) in buttons {
                                 let dot = *action == RailAction::Side(Sidebar::Git) && changes;
@@ -151,10 +157,11 @@ enum RailAction {
     Settings,
 }
 
-fn rail_separator(ui: &mut Ui) {
+fn rail_separator(ui: &mut Ui, icons_only: bool) {
+    let half = if icons_only { 11.0 } else { 16.0 };
     let (rect, _) = ui.allocate_exact_size(egui::vec2(40.0, 9.0), egui::Sense::hover());
     ui.painter().hline(
-        rect.center().x - 16.0..=rect.center().x + 16.0,
+        rect.center().x - half..=rect.center().x + half,
         rect.center().y,
         Stroke::new(1.0_f32, pal().line),
     );
@@ -170,7 +177,7 @@ fn rail_button(
     icons_only: bool,
 ) -> bool {
     let size = if icons_only {
-        egui::vec2(48.0, 36.0)
+        egui::vec2(40.0, 34.0)
     } else {
         egui::vec2(60.0, 44.0)
     };
@@ -181,22 +188,29 @@ fn rail_button(
     } else {
         egui::pos2(rect.center().x, rect.top() + 13.0)
     };
+    let scale = if icons_only { 1.3 } else { 1.0 };
     if selected || response.hovered() {
-        let color = if selected { pal().active } else { pal().side };
+        // The whole button, icon and label, so a hover on the label shows on it too. The tints
+        // of the accent and of the text color stay visible on every theme.
+        let (tint, alpha) = if selected {
+            (pal().accent, 44)
+        } else {
+            (pal().ink, 18)
+        };
         ui.painter().rect_filled(
-            egui::Rect::from_center_size(center, egui::vec2(43.0, 26.0)),
-            13.0,
-            color,
+            rect,
+            6.0,
+            Color32::from_rgba_unmultiplied(tint.r(), tint.g(), tint.b(), alpha),
         );
     }
     let ink = if selected { pal().accent } else { pal().muted };
     match icon {
-        Some(index) => paint_icon(ui, atlas, index, center, 16.0, ink),
-        None => paint_gear(ui, center, ink),
+        Some(index) => paint_icon(ui, atlas, index, center, 16.0 * scale, ink),
+        None => paint_gear(ui, center, scale, ink),
     }
     if dot {
         ui.painter()
-            .circle_filled(center + egui::vec2(11.0, -7.0), 2.5, pal().amber);
+            .circle_filled(center + egui::vec2(11.0, -7.0) * scale, 2.5, pal().amber);
     }
     if icons_only {
         return response.on_hover_text(label).clicked();
@@ -211,14 +225,19 @@ fn rail_button(
     response.clicked()
 }
 
-fn paint_gear(ui: &Ui, center: egui::Pos2, ink: Color32) {
+fn paint_gear(ui: &Ui, center: egui::Pos2, scale: f32, ink: Color32) {
     let stroke = Stroke::new(1.4_f32, ink);
-    ui.painter().circle_stroke(center, 2.4, stroke);
-    ui.painter().circle_stroke(center, 5.2, stroke);
+    ui.painter().circle_stroke(center, 2.4 * scale, stroke);
+    ui.painter().circle_stroke(center, 5.2 * scale, stroke);
     for step in 0..8 {
         let direction = egui::Vec2::angled(step as f32 * std::f32::consts::FRAC_PI_4);
-        ui.painter()
-            .line_segment([center + direction * 5.2, center + direction * 7.6], stroke);
+        ui.painter().line_segment(
+            [
+                center + direction * 5.2 * scale,
+                center + direction * 7.6 * scale,
+            ],
+            stroke,
+        );
     }
 }
 
