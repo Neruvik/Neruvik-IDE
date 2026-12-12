@@ -468,7 +468,8 @@ mod tests {
         assert_eq!(text(&environment.dotenv, "BASE"), Some("b"));
         assert_eq!(environment.problems.len(), 1);
         assert!(
-            environment.problems[0].contains("api/.env") && environment.problems[0].contains('2'),
+            environment.problems[0].contains(&Path::new("api").join(".env").display().to_string())
+                && environment.problems[0].contains('2'),
             "{:?}",
             environment.problems
         );
