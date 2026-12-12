@@ -6,7 +6,7 @@ scope: source.http
 contexts:
   main:
     - match: '^\s*###.*$'
-      scope: comment.line.section.http
+      scope: punctuation.definition.comment.section.http
     - match: '^\s*(?:#|//)\s*(@[\w-]+)(.*)$'
       captures:
         0: comment.line.http

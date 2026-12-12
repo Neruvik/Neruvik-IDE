@@ -851,6 +851,7 @@ pub fn gutter_marks(_app: &App, tab: &Document) -> Vec<GutterMark> {
             color: pal().green,
             tooltip: Some(t!("http.run.tooltip").into_owned()),
             action: App::execute_http_at,
+            boxed: true,
         })
         .collect()
 }

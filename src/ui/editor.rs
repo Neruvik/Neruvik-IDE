@@ -1259,6 +1259,8 @@ struct CodeView<'app> {
 
 /// Points from the gutter's left edge to the center of a breakpoint's dot.
 const BREAKPOINT_X: f32 = 15.0;
+/// The middle of a mark, from the gutter's left edge.
+const MARK_X: f32 = 5.0;
 
 /// Points at the gutter's right edge that a click on a header line folds or opens.
 const ARROW_WIDTH: f32 = 16.0;
@@ -1333,11 +1335,22 @@ impl CodeView<'_> {
             );
         }
         for (line, mark) in self.marks {
+            if mark.boxed {
+                let button =
+                    egui::Rect::from_center_size(center(*line, MARK_X), egui::Vec2::splat(13.0));
+                ui.painter().rect(
+                    button,
+                    4,
+                    pal().card,
+                    egui::Stroke::new(1.0, pal().line),
+                    egui::StrokeKind::Inside,
+                );
+            }
             ui.painter().text(
-                center(*line, 5.0),
+                center(*line, MARK_X),
                 egui::Align2::CENTER_CENTER,
                 mark.glyph,
-                FontId::proportional(self.font.size * 0.8),
+                FontId::proportional(self.font.size * if mark.boxed { 0.6 } else { 0.8 }),
                 mark.color,
             );
         }

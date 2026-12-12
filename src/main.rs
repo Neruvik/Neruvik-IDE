@@ -217,6 +217,7 @@ fn file_badge(path: &Path) -> (&'static str, Color32) {
         Some("js" | "jsx") => ("js", pal().amber),
         Some("vue" | "css" | "html") => ("web", pal().green),
         Some("json" | "toml" | "yaml" | "yml") => ("{}", pal().amber),
+        Some("http") => ("api", pal().green),
         _ => ("·", pal().muted),
     }
 }

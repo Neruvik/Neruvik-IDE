@@ -26,7 +26,8 @@ struct Parsed<'a> {
 }
 
 fn parse(text: &str) -> Parsed<'_> {
-    let (name, rest) = text.split_once('\n').unwrap_or((text, ""));
+    // An error has no request name before it.
+    let (name, rest) = text.split_once('\n').unwrap_or(("", text));
     let (first, after) = rest.split_once('\n').unwrap_or((rest, ""));
     let mut facts = first.split(" · ");
     let line = facts.next().unwrap_or_default();
@@ -216,7 +217,9 @@ impl App {
                     if self.http.job.is_some() {
                         ui.spinner();
                     }
-                    ui.label(RichText::new(parsed.name).monospace().color(pal().muted));
+                    if !parsed.name.is_empty() {
+                        ui.label(RichText::new(parsed.name).monospace().color(pal().muted));
+                    }
                 });
                 let color = if self.http.job.is_some() {
                     pal().muted
@@ -276,9 +279,15 @@ impl App {
                 egui::CollapsingHeader::new(RichText::new(title).strong().size(12.0))
                     .id_salt("http-response-headers")
                     .show(ui, |ui| {
-                        for (name, value) in &parsed.headers {
-                            ui.add(egui::Label::new(header_line(name, value)).extend());
-                        }
+                        egui::ScrollArea::both()
+                            .id_salt("http-response-header-list")
+                            .max_height(ui.available_height() * 0.5)
+                            .auto_shrink([false, true])
+                            .show(ui, |ui| {
+                                for (name, value) in &parsed.headers {
+                                    ui.add(egui::Label::new(header_line(name, value)).extend());
+                                }
+                            });
                     });
             });
         crate::chrome::bottom_border(ui, section.response.rect, pal().soft_line);
@@ -292,6 +301,7 @@ impl App {
         let row = ui.fonts_mut(|fonts| fonts.row_height(&mono(size)));
         egui::ScrollArea::both()
             .id_salt("http-response-body")
+            .min_scrolled_height(0.0)
             .auto_shrink([false, false])
             .show_rows(ui, row, lines.len(), |ui, range| {
                 ui.spacing_mut().item_spacing.y = 0.0;
@@ -343,6 +353,8 @@ mod tests {
         let parsed = parse("N\nconnection refused");
         assert_eq!(parsed.status, None);
         assert_eq!(parsed.message, "connection refused");
+        let parsed = parse("No request here");
+        assert_eq!((parsed.name, parsed.message), ("", "No request here"));
     }
 
     #[test]

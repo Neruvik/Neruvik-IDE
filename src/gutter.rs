@@ -18,6 +18,8 @@ pub(crate) struct GutterMark {
     pub color: Color32,
     pub tooltip: Option<String>,
     pub action: Action,
+    /// Draw the glyph on a small rounded button instead of bare.
+    pub boxed: bool,
 }
 
 /// Lists the marks of one document.
