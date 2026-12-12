@@ -1431,11 +1431,11 @@ mod tests {
         assert_eq!(editor.search.paths, [rust]);
         editor.search.masks = "*.md".into();
         editor.restart_search(&ctx);
-        assert!(editor.search.paths.is_empty());
+        assert!(editor.search.paths.is_empty(), "{:?}", editor.search.paths);
         editor.search.query.clear();
         editor.search.masks = " , ".into();
         editor.restart_search(&ctx);
-        assert!(editor.search.paths.is_empty());
+        assert!(editor.search.paths.is_empty(), "{:?}", editor.search.paths);
         Ok(())
     }
 
