@@ -1,0 +1,14 @@
+{
+  "name": "Preferences lists code actions and debugger shortcuts",
+  "feature": "project.preferences",
+  "fixture": "rust-basic",
+  "modes": ["headless"],
+  "steps": [
+    {"open": "src/lib.rs"},
+    {"keys": "Mod+Comma"},
+    {"click": "Shortcuts"},
+    {"expect": {"visible": "Quick fixes and refactorings"}},
+    {"expect": {"visible": "Shift F5"}},
+    {"expect": {"visible": "Toggle breakpoint"}}
+  ]
+}

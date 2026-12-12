@@ -152,42 +152,55 @@ pub enum Page {
     Shortcuts,
 }
 
-const SHORTCUTS: [(&str, &str); 47] = [
-    ("⌘/Ctrl −  /  =", "prefs.shortcut.fold"),
-    ("⌘/Ctrl ⇧ −  /  =", "prefs.shortcut.fold_all"),
-    ("prefs.shortcut_keys.enter_in_agent", "prefs.shortcut.send"),
+// Mod follows egui's COMMAND modifier. Literal Ctrl remains Control on macOS.
+const SHORTCUTS: &[(&str, &str)] = &[
+    ("Mod .", "prefs.shortcut.quick_fixes"),
+    ("Shift Alt F", "prefs.shortcut.format"),
+    ("Mod I", "prefs.shortcut.inline_agent"),
+    ("F5", "prefs.shortcut.debug"),
+    ("Shift F5", "prefs.shortcut.stop_debug"),
+    ("F9", "prefs.shortcut.breakpoint"),
+    ("F10", "prefs.shortcut.step_over"),
+    ("F10", "prefs.shortcut.run_idle"),
+    ("F11", "prefs.shortcut.step_into"),
+    ("Shift F11", "prefs.shortcut.step_out"),
+    ("Mod − / = / +", "prefs.shortcut.fold"),
+    ("Mod Shift − / = / +", "prefs.shortcut.fold_all"),
+    ("Enter, Mod Enter", "prefs.shortcut.send"),
     ("Ctrl Alt H", "prefs.shortcut.trace"),
-    ("⌘/Ctrl K, ⌘/Ctrl P", "prefs.shortcut.palette"),
+    ("Mod K, Mod P", "prefs.shortcut.palette"),
     ("Shift Shift", "prefs.shortcut.search_everywhere"),
-    ("⌘/Ctrl Shift F", "prefs.shortcut.search_project"),
-    ("⌘/Ctrl F", "prefs.shortcut.search_file"),
-    ("⌘/Ctrl S", "prefs.shortcut.save"),
-    ("⌘/Ctrl Shift S", "prefs.shortcut.shelves"),
-    ("⌘/Ctrl W", "prefs.shortcut.close_tab"),
+    ("Mod Shift F", "prefs.shortcut.search_project"),
+    ("Mod F", "prefs.shortcut.search_file"),
+    ("Mod S", "prefs.shortcut.save"),
+    ("Mod Shift S", "prefs.shortcut.shelves"),
+    ("Mod W", "prefs.shortcut.close_tab"),
     ("Ctrl Tab, Ctrl Shift Tab", "prefs.shortcut.next_tab"),
     (
-        "⌘/Ctrl Shift ], ⌘/Ctrl Shift [",
+        "Mod Shift ], Mod Shift [",
         "prefs.shortcut.next_tab_bracket",
     ),
-    ("⌘/Ctrl 1…8, ⌘/Ctrl 9", "prefs.shortcut.tab_number"),
-    ("⌘/Ctrl /", "prefs.shortcut.comment"),
-    ("⌘/Ctrl D", "prefs.shortcut.duplicate"),
+    ("Mod 1…8, Mod 9", "prefs.shortcut.tab_number"),
+    ("Mod /", "prefs.shortcut.comment"),
+    ("Mod D", "prefs.shortcut.duplicate"),
     ("Alt ↑, Alt ↓", "prefs.shortcut.move_lines"),
-    ("⌘/Ctrl Shift K", "prefs.shortcut.delete_lines"),
-    ("Ctrl G, ⌘/Ctrl L", "prefs.shortcut.go_to_line"),
-    ("⌘/Ctrl [, ⌘/Ctrl ]", "prefs.shortcut.navigate"),
+    ("Mod Shift K", "prefs.shortcut.delete_lines"),
+    ("Mod [, Mod ]", "prefs.shortcut.navigate"),
     ("F2", "prefs.shortcut.rename"),
-    ("⌘/Ctrl ,", "prefs.shortcut.settings"),
+    ("Mod ,", "prefs.shortcut.settings"),
     ("F12", "prefs.shortcut.definition"),
-    ("⌘/Ctrl B, Shift F12", "prefs.shortcut.usages"),
+    ("Mod B, Shift F12", "prefs.shortcut.usages"),
     (
         "prefs.shortcut_keys.ctrl_space",
         "prefs.shortcut.suggestions",
     ),
+    ("↑, ↓", "prefs.shortcut.select_suggestion"),
     ("Tab, Enter", "prefs.shortcut.accept_suggestion"),
+    ("Enter", "prefs.shortcut.apply_fix"),
+    ("Enter", "prefs.shortcut.find_next"),
     ("Shift F10", "prefs.shortcut.run"),
-    ("⌘/Ctrl J", "prefs.shortcut.toggle_panel"),
-    ("⌘/Ctrl Enter", "prefs.shortcut.execute"),
+    ("Mod J", "prefs.shortcut.toggle_panel"),
+    ("Mod Enter", "prefs.shortcut.execute"),
     (
         "prefs.shortcut_keys.arrows_in_terminal",
         "prefs.shortcut.history",
@@ -215,25 +228,70 @@ const SHORTCUTS: [(&str, &str); 47] = [
         "prefs.shortcut_keys.column_add_drag",
         "prefs.shortcut.column_add",
     ),
-    (
-        "prefs.shortcut_keys.clone_cursor_hold",
-        "prefs.shortcut.clone_cursor",
-    ),
-    ("Alt J · ⌃G", "prefs.shortcut.next_occurrence"),
-    ("Alt Shift J · ⌃⇧G", "prefs.shortcut.undo_occurrence"),
-    ("Ctrl Alt Shift J · ⌃⌘G", "prefs.shortcut.all_occurrences"),
-    ("Alt Shift G · ⌥⇧G", "prefs.shortcut.line_ends"),
-    ("Alt Shift Insert · ⌘⇧8", "prefs.shortcut.column_mode"),
+    ("Alt Shift G", "prefs.shortcut.line_ends"),
     (
         "prefs.shortcut_keys.escape_click",
         "prefs.shortcut.single_cursor",
     ),
-    ("⌘/Ctrl Z, ⌘/Ctrl Shift Z", "prefs.shortcut.undo"),
+    ("Mod A", "prefs.shortcut.select_all"),
+    ("Mod C, Mod X, Mod V", "prefs.shortcut.clipboard"),
+    ("Mod Z", "prefs.shortcut.undo"),
+    ("Mod Shift Z, Mod Y", "prefs.shortcut.redo"),
+    ("Mod − / = / +", "prefs.shortcut.zoom"),
+    ("Mod 0", "prefs.shortcut.reset_zoom"),
     (
-        "⌘/Ctrl Shift \\ · Ctrl Shift M",
+        "Mod Shift \\, Ctrl Shift M",
         "prefs.shortcut.matching_bracket",
     ),
 ];
+
+/// Bindings that differ by more than the name of a modifier.
+fn shortcuts(mac: bool) -> impl Iterator<Item = (&'static str, &'static str)> {
+    let platform = [
+        ("Ctrl G, Mod L", "Mod L", "prefs.shortcut.go_to_line"),
+        ("Alt J", "Ctrl G", "prefs.shortcut.next_occurrence"),
+        (
+            "Alt Shift J",
+            "Ctrl Shift G",
+            "prefs.shortcut.undo_occurrence",
+        ),
+        (
+            "Ctrl Alt Shift J",
+            "Ctrl Mod G",
+            "prefs.shortcut.all_occurrences",
+        ),
+        (
+            "Alt Shift Insert",
+            "Mod Shift 8",
+            "prefs.shortcut.column_mode",
+        ),
+        (
+            "prefs.shortcut_keys.clone_cursor_hold",
+            "prefs.shortcut_keys.clone_cursor_mac",
+            "prefs.shortcut.clone_cursor",
+        ),
+    ];
+    SHORTCUTS.iter().copied().chain(
+        platform
+            .into_iter()
+            .map(move |(other, apple, action)| (if mac { apple } else { other }, action)),
+    )
+}
+
+fn shortcut_label(combo: &str, mac: bool) -> String {
+    let keys = if combo.starts_with("prefs.") {
+        t!(combo)
+    } else {
+        combo.into()
+    };
+    if mac {
+        keys.replace("Mod ", "Cmd ")
+            .replace("Alt ", "Option ")
+            .replace("Enter", "Return")
+    } else {
+        keys.replace("Mod ", "Ctrl ")
+    }
+}
 
 impl App {
     pub(super) fn save_preferences(&mut self) {
@@ -636,12 +694,9 @@ fn shortcuts_page(ui: &mut Ui) {
                 .striped(true)
                 .spacing([24.0, 8.0])
                 .show(ui, |ui| {
-                    for (combo, action) in SHORTCUTS {
-                        let keys = if combo.starts_with("prefs.") {
-                            t!(combo)
-                        } else {
-                            combo.into()
-                        };
+                    let mac = ui.ctx().os() == egui::os::OperatingSystem::Mac;
+                    for (combo, action) in shortcuts(mac) {
+                        let keys = shortcut_label(combo, mac);
                         ui.label(RichText::new(keys).monospace().color(pal().accent));
                         ui.label(t!(action));
                         ui.end_row();
@@ -666,7 +721,7 @@ mod tests {
 
     #[test]
     fn shortcut_keys_resolve_in_every_locale() {
-        for (combo, action) in SHORTCUTS {
+        for (combo, action) in shortcuts(false).chain(shortcuts(true)) {
             let keys = [action]
                 .into_iter()
                 .chain(combo.starts_with("prefs.").then_some(combo));
@@ -676,6 +731,26 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn shortcut_labels_follow_the_editor_keymap() {
+        let binding = |mac, action: &str| {
+            let (combo, _) = shortcuts(mac).find(|(_, key)| *key == action).unwrap();
+            shortcut_label(combo, mac)
+        };
+        assert_eq!(binding(true, "prefs.shortcut.go_to_line"), "Cmd L");
+        assert_eq!(binding(true, "prefs.shortcut.next_occurrence"), "Ctrl G");
+        assert_eq!(
+            binding(false, "prefs.shortcut.go_to_line"),
+            "Ctrl G, Ctrl L"
+        );
+        assert_eq!(binding(false, "prefs.shortcut.next_occurrence"), "Alt J");
+        assert_eq!(binding(true, "prefs.shortcut.format"), "Shift Option F");
+        assert_eq!(binding(false, "prefs.shortcut.quick_fixes"), "Ctrl .");
+        assert_eq!(binding(true, "prefs.shortcut.inline_agent"), "Cmd I");
+        assert_eq!(binding(true, "prefs.shortcut.trace"), "Ctrl Option H");
+        assert_eq!(binding(false, "prefs.shortcut.step_out"), "Shift F11");
     }
 
     #[test]

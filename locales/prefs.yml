@@ -96,7 +96,7 @@ prefs.environment:
   en: "Environment"
   pl: "Środowisko"
 prefs.run_config:
-  en: "Run configuration"
+  en: "Run configuration (also F10 outside debugging)"
   pl: "Konfiguracja uruchamiania"
 prefs.agent_budget:
   en: "Daily agent limit"
@@ -122,6 +122,57 @@ prefs.run_config.none:
 prefs.open_config:
   en: "Open .neruvik/config.json"
   pl: "Otwórz .neruvik/config.json"
+prefs.shortcut.quick_fixes:
+  en: "Quick fixes and refactorings"
+  pl: "Szybkie poprawki i refaktoryzacja"
+prefs.shortcut.format:
+  en: "Format file"
+  pl: "Formatuj plik"
+prefs.shortcut.inline_agent:
+  en: "Open the inline agent"
+  pl: "Otwórz agenta w edytorze"
+prefs.shortcut.debug:
+  en: "Start or continue debugging"
+  pl: "Rozpocznij lub kontynuuj debugowanie"
+prefs.shortcut.stop_debug:
+  en: "Stop debugging"
+  pl: "Zatrzymaj debugowanie"
+prefs.shortcut.breakpoint:
+  en: "Toggle breakpoint"
+  pl: "Włącz lub wyłącz punkt przerwania"
+prefs.shortcut.step_over:
+  en: "Step over while debugging"
+  pl: "Przejdź do następnego wiersza podczas debugowania"
+prefs.shortcut.step_into:
+  en: "Step into"
+  pl: "Wejdź do funkcji"
+prefs.shortcut.step_out:
+  en: "Step out"
+  pl: "Wyjdź z funkcji"
+prefs.shortcut.select_suggestion:
+  en: "Move through suggestions or quick fixes"
+  pl: "Wybierz podpowiedź lub szybką poprawkę"
+prefs.shortcut.apply_fix:
+  en: "Apply the selected quick fix"
+  pl: "Zastosuj wybraną szybką poprawkę"
+prefs.shortcut.find_next:
+  en: "Find next in the file search field"
+  pl: "Znajdź następne wystąpienie w polu wyszukiwania w pliku"
+prefs.shortcut.select_all:
+  en: "Select all"
+  pl: "Zaznacz wszystko"
+prefs.shortcut.clipboard:
+  en: "Copy, cut, paste"
+  pl: "Kopiuj, wytnij, wklej"
+prefs.shortcut.zoom:
+  en: "Zoom out or in outside the editor"
+  pl: "Pomniejsz lub powiększ poza edytorem"
+prefs.shortcut.reset_zoom:
+  en: "Reset zoom"
+  pl: "Przywróć domyślne powiększenie"
+prefs.shortcut_keys.clone_cursor_mac:
+  en: "Option Option ↑↓ (hold)"
+  pl: "Option Option ↑↓ (przytrzymaj)"
 prefs.shortcut.fold:
   en: "Fold / unfold the code block"
   pl: "Zwiń / rozwiń blok kodu"
@@ -129,8 +180,8 @@ prefs.shortcut.fold_all:
   en: "Fold / unfold all code blocks"
   pl: "Zwiń / rozwiń wszystkie bloki"
 prefs.shortcut.send:
-  en: "Send the message (Shift+Enter: new line)"
-  pl: "Wyślij wiadomość (Shift+Enter: nowa linia)"
+  en: "Send a message from the Agent field"
+  pl: "Wyślij wiadomość z pola Agenta"
 prefs.shortcut.trace:
   en: "Execution Trace (call tree)"
   pl: "Ślad wykonania (drzewo wywołań)"
@@ -203,6 +254,9 @@ prefs.shortcut.accept_suggestion:
 prefs.shortcut.run:
   en: "Run configuration"
   pl: "Uruchom konfigurację"
+prefs.shortcut.run_idle:
+  en: "Run configuration outside debugging"
+  pl: "Uruchom konfigurację poza debugowaniem"
 prefs.shortcut.toggle_panel:
   en: "Show or hide the bottom panel"
   pl: "Pokaż lub ukryj dolny panel"
@@ -258,11 +312,11 @@ prefs.shortcut.single_cursor:
   en: "Back to a single cursor"
   pl: "Wróć do jednego kursora"
 prefs.shortcut.undo:
-  en: "Undo, redo"
-  pl: "Cofnij, ponów"
-prefs.shortcut_keys.enter_in_agent:
-  en: "Enter in the Agent field"
-  pl: "Enter w polu Agenta"
+  en: "Undo"
+  pl: "Cofnij"
+prefs.shortcut.redo:
+  en: "Redo"
+  pl: "Ponów"
 prefs.shortcut_keys.ctrl_space:
   en: "Ctrl Space"
   pl: "Ctrl Spacja"
@@ -270,8 +324,8 @@ prefs.shortcut_keys.arrows_in_terminal:
   en: "↑ ↓ in the terminal"
   pl: "↑ ↓ w terminalu"
 prefs.shortcut_keys.ctrl_click:
-  en: "⌘/Ctrl click"
-  pl: "⌘/Ctrl klik"
+  en: "Mod click"
+  pl: "Mod klik"
 prefs.shortcut_keys.tab_in_editor:
   en: "Tab in the editor"
   pl: "Tab w edytorze"
@@ -279,23 +333,23 @@ prefs.shortcut_keys.escape_click:
   en: "Escape, click"
   pl: "Escape, klik"
 prefs.shortcut_keys.add_cursor_click:
-  en: "Alt Shift click · ⌥⇧ click"
-  pl: "Alt Shift klik · ⌥⇧ klik"
+  en: "Alt Shift click"
+  pl: "Alt Shift klik"
 prefs.shortcut_keys.add_selection_drag:
-  en: "Alt Shift drag · ⌥⇧ drag"
-  pl: "Alt Shift przeciągnij · ⌥⇧ przeciągnij"
+  en: "Alt Shift drag"
+  pl: "Alt Shift przeciągnij"
 prefs.shortcut_keys.add_word_double_click:
-  en: "Alt Shift 2× click · ⌥⇧ 2× click"
-  pl: "Alt Shift 2× klik · ⌥⇧ 2× klik"
+  en: "Alt Shift 2× click"
+  pl: "Alt Shift 2× klik"
 prefs.shortcut_keys.column_drag:
-  en: "Alt drag · ⌥ drag"
-  pl: "Alt przeciągnij · ⌥ przeciągnij"
+  en: "Alt drag"
+  pl: "Alt przeciągnij"
 prefs.shortcut_keys.column_add_drag:
-  en: "Ctrl Alt Shift drag · ⌘⌥⇧ drag"
-  pl: "Ctrl Alt Shift przeciągnij · ⌘⌥⇧ przeciągnij"
+  en: "Mod Alt Shift drag"
+  pl: "Mod Alt Shift przeciągnij"
 prefs.shortcut_keys.clone_cursor_hold:
-  en: "Ctrl Ctrl ↑↓ · ⌥⌥ ↑↓ (hold)"
-  pl: "Ctrl Ctrl ↑↓ · ⌥⌥ ↑↓ (przytrzymaj)"
+  en: "Ctrl Ctrl ↑↓ (hold)"
+  pl: "Ctrl Ctrl ↑↓ (przytrzymaj)"
 prefs.shortcut.matching_bracket:
   en: "Jump to the matching bracket"
   pl: "Skocz do pasującego nawiasu"
