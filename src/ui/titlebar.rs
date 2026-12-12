@@ -275,6 +275,10 @@ mod tests {
             })
         };
         assert!(label(&idle, "Staging").is_none());
+        assert!(
+            label(&idle, &t!("titlebar.run.edit")).is_none(),
+            "the picker starts closed"
+        );
         let pos = label(&idle, &t!("titlebar.run.none")).expect("run picker");
         for pressed in [true, false] {
             let _ = frame(vec![
@@ -289,6 +293,19 @@ mod tests {
         }
         let menu = frame(Vec::new());
         assert!(label(&menu, &t!("titlebar.run.edit")).is_some());
+        for pressed in [true, false] {
+            let _ = frame(vec![egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: egui::Modifiers::NONE,
+            }]);
+        }
+        let closed = frame(Vec::new());
+        assert!(
+            label(&closed, &t!("titlebar.run.edit")).is_none(),
+            "a second click closes it"
+        );
         Ok(())
     }
 }

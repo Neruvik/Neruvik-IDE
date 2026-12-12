@@ -130,10 +130,8 @@ pub fn picker(
         ],
         Stroke::new(1.0_f32, pal().muted),
     ));
-    if response.clicked() {
-        egui::Popup::toggle_id(ui.ctx(), popup);
-    }
-    egui::Popup::from_response(&response)
+    // `from_response` would keep the popup open for good: this one toggles on a click.
+    egui::Popup::from_toggle_button_response(&response)
         .id(popup)
         .close_behavior(egui::PopupCloseBehavior::CloseOnClick)
         .width(response.rect.width())
