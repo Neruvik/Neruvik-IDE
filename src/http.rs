@@ -343,7 +343,7 @@ impl App {
         {
             return;
         }
-        let line = language::position(&tab.text, tab.cursor).line;
+        let line = tab.cursor_position().line;
         let request = request_at(&tab.text, line, &self.variables());
         self.dock = Some(Dock::Http);
         let (name, request) = match request {

@@ -78,6 +78,7 @@ use language::{Client, Location, Range};
 use neruvik::Project;
 use serde_json::{json, Value};
 use std::{
+    cell::Cell,
     collections::{BTreeMap, HashMap, HashSet},
     fs, io,
     path::{Path, PathBuf},
@@ -266,6 +267,8 @@ struct Document {
     disk_generation: u64,
     changes: u64,
     cursor: usize,
+    cached_position: Cell<Option<(u64, usize, language::Position)>>,
+    cached_line_count: Cell<Option<(u64, usize)>>,
     pending_jump: Option<PendingJump>,
     formatted_cursor: Option<usize>,
     highlight: Option<ui::editor::Highlight>,
@@ -285,6 +288,31 @@ struct PendingJump {
 }
 
 impl Document {
+    /// LSP coordinates in the real document, before projecting folded lines.
+    fn cursor_position(&self) -> language::Position {
+        if let Some((revision, cursor, position)) = self.cached_position.get() {
+            if revision == self.changes && cursor == self.cursor {
+                return position;
+            }
+        }
+        let position = language::position(&self.text, self.cursor);
+        self.cached_position
+            .set(Some((self.changes, self.cursor, position)));
+        position
+    }
+
+    /// Moving the caret does not change the line count.
+    fn line_count(&self) -> usize {
+        if let Some((revision, count)) = self.cached_line_count.get() {
+            if revision == self.changes {
+                return count;
+            }
+        }
+        let count = self.text.bytes().filter(|b| *b == b'\n').count() + 1;
+        self.cached_line_count.set(Some((self.changes, count)));
+        count
+    }
+
     fn jump_to(&mut self, cursor: usize) {
         self.queue_jump(cursor..cursor);
     }
@@ -1107,6 +1135,8 @@ impl App {
                 disk_generation: 0,
                 changes: 0,
                 cursor: 0,
+                cached_position: Cell::default(),
+                cached_line_count: Cell::default(),
                 pending_jump: None,
                 formatted_cursor: None,
                 highlight: None,
@@ -1725,7 +1755,7 @@ impl App {
                 sync_others(client, &self.tabs, tab, workspace.root(), &key, custom)?;
             }
             let uri = client.sync(&path, lang, &tab.text)?;
-            let pos = language::position(&tab.text, tab.cursor);
+            let pos = tab.cursor_position();
             let mut params = json!({"textDocument":{"uri":uri},"position":{"line":pos.line,"character":pos.character}});
             let method = match operation {
                 Operation::Complete => "completion",

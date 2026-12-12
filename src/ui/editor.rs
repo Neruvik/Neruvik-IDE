@@ -268,8 +268,8 @@ impl App {
                 .as_ref()
                 .map_or(&[][..], |highlight| highlight.rows.as_slice());
             let lines = DisplayLines(tab.view.projection());
-            let current = lines.display(language::position(&tab.text, tab.cursor).line);
-            let total = lines.count().unwrap_or_else(|| line_count(&tab.text));
+            let current = lines.display(tab.cursor_position().line);
+            let total = lines.count().unwrap_or_else(|| tab.line_count());
             if let Some(line) = minimap_view(ui, rect, rows, total, current) {
                 tab.jump_to(language::offset(
                     &tab.text,
@@ -427,7 +427,7 @@ impl App {
 
     fn run_fold_command(&mut self, index: usize, command: FoldCommand) -> bool {
         let tab = &mut self.tabs[index];
-        let line = language::position(&tab.text, tab.cursor).line;
+        let line = tab.cursor_position().line;
         tab.view.run(&tab.text, line, command)
     }
 
@@ -1269,8 +1269,10 @@ impl CodeView<'_> {
         // Whatever changed the text since the frame began (a completion, a code action)
         // must not leave the display text behind: its edit would land in the wrong place.
         refresh_folds(&ctx, self.id, tab);
+        // Cache only real coordinates, before swapping in the projected text.
+        let cursor_line = (!self.indented).then(|| tab.cursor_position().line);
         let Some(display) = tab.view.display_text().map(str::to_owned) else {
-            return self.show(ui, tab, carets, None);
+            return self.show(ui, tab, carets, cursor_line, None);
         };
         let mut view = std::mem::take(&mut tab.view);
         let real = std::mem::replace(&mut tab.text, display);
@@ -1284,6 +1286,7 @@ impl CodeView<'_> {
             ui,
             tab,
             carets,
+            cursor_line,
             Some(Folded {
                 projection,
                 real: &real,
@@ -1612,6 +1615,7 @@ impl CodeView<'_> {
         ui: &mut Ui,
         tab: &mut Document,
         carets: &mut Carets,
+        cursor_line: Option<usize>,
         fold: Option<Folded<'_>>,
     ) -> Edit {
         let row_height = self.row_height;
@@ -1671,11 +1675,19 @@ impl CodeView<'_> {
             (fold.map(|fold| fold.projection), real),
             reveal,
         );
+        // A widget edit precedes the revision bump. Measure the temporary text only
+        // in that frame and never store its display coordinates in the document.
+        let active_line = cursor_line
+            .filter(|_| !output.response.changed())
+            .map_or_else(
+                || language::position(&tab.text, tab.cursor).line,
+                |line| DisplayLines(fold.map(|f| f.projection)).display(line),
+            );
         let (toggle, click) = self.paint_gutter(
             ui,
             (gutter_origin, active_row),
             &output,
-            (language::position(&tab.text, tab.cursor).line, fold),
+            (active_line, fold),
         );
         let mut edit = Edit {
             changed: output.response.changed() || self.indented,
@@ -2014,10 +2026,6 @@ impl DisplayLines<'_> {
     fn count(&self) -> Option<usize> {
         self.0.map(Projection::line_count)
     }
-}
-
-fn line_count(text: &str) -> usize {
-    text.bytes().filter(|b| *b == b'\n').count() + 1
 }
 
 /// The selection the text edit with this id holds, in its own text: what typing or
@@ -3252,6 +3260,30 @@ mod caret_tests {
     }
 
     #[test]
+    fn cursor_metrics_follow_moves_and_same_length_edits() -> io::Result<()> {
+        let mut harness = Harness::new("x\n🦀\n", egui::os::OperatingSystem::Nix)?;
+        jump(&mut harness, 3, 3);
+        let tab = &mut harness.app.tabs[0];
+        let position = tab.cursor_position();
+        assert_eq!((position.line, position.character), (1, 2));
+        assert_eq!(tab.line_count(), 3);
+        assert_eq!(tab.cached_position.get(), Some((tab.changes, 3, position)));
+        assert_eq!(tab.cached_line_count.get(), Some((tab.changes, 3)));
+
+        tab.cursor = 2;
+        assert_eq!(tab.cursor_position().character, 0);
+        assert_eq!(tab.line_count(), 3);
+        // Keep both the cursor and the byte length fixed across a real reload.
+        let file = harness.project.path().join("main.rs");
+        fs::write(&file, "xy🦀z")?;
+        tab.reload(&file)?;
+        let position = tab.cursor_position();
+        assert_eq!((position.line, position.character), (0, 2));
+        assert_eq!(tab.line_count(), 1);
+        Ok(())
+    }
+
+    #[test]
     fn a_fold_shows_one_line_and_typing_below_it_edits_the_real_text() -> io::Result<()> {
         let mut harness = folded(BRACES)?;
         assert_eq!(
@@ -3268,6 +3300,12 @@ mod caret_tests {
             Some("fn a() {}\nfn b() {\n    10\n}\n")
         );
         assert_eq!(harness.app.tabs[0].cursor, one + 1);
+        let tab = &harness.app.tabs[0];
+        assert_eq!(tab.cursor_position().line, 5);
+        assert_eq!(tab.line_count(), 8);
+        let shown = DisplayLines(tab.view.projection());
+        assert_eq!(shown.display(tab.cursor_position().line), 2);
+        assert_eq!(shown.count(), Some(5));
         Ok(())
     }
 
