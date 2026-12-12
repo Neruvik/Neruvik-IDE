@@ -4,9 +4,10 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use egui::Modifiers;
+use egui::accesskit::Role;
 use egui::os::OperatingSystem;
-use egui_kittest::Harness;
-use egui_kittest::kittest::Queryable;
+use egui_kittest::kittest::{By, NodeT, Queryable};
+use egui_kittest::{Harness, Node};
 
 use super::runner::{self, Input, Report, Runner};
 use super::scenario::{self, Mode, Scenario};
@@ -14,6 +15,9 @@ use crate::{App, preferences};
 
 /// The longest a scenario may run before it fails.
 const SCENARIO_LIMIT: Duration = Duration::from_secs(120);
+
+/// How long a click waits for its widget to appear, in seconds.
+const CLICK_TIMEOUT: f64 = 3.0;
 
 /// Run one scenario file, or return `None` when it does not run headless.
 pub fn run(file: &Path) -> Result<Option<Report>, String> {
@@ -40,39 +44,58 @@ pub fn run(file: &Path) -> Result<Option<Report>, String> {
     // The harness panics on a missing glyph. The bundled fonts lack some symbols that the
     // system's fonts have in a real window, so draw a box as the app does.
     ctx.set_missing_glyph_policy(egui::epaint::text::MissingGlyphPolicy::Tofu);
-    *harness.state_mut() = Some(isolated_app(&ctx, &root));
+    let preferences = runner::preferences(&scenario)?;
+    *harness.state_mut() = Some(isolated_app(&ctx, &root, preferences));
 
     let shown = file
         .strip_prefix(env!("CARGO_MANIFEST_DIR"))
         .unwrap_or(file);
     let mut runner = Runner::new(scenario, shown.to_path_buf(), Mode::Headless, os, root);
     let start = Instant::now();
-    while !runner.done() {
+    // The label of the widget to click once it is on screen, and since when.
+    let mut clicking: Option<(String, f64)> = None;
+    let mut seen_at = None;
+    while clicking.is_some() || !runner.done() {
         let now = start.elapsed().as_secs_f64();
         let Some(app) = harness.state_mut().as_mut() else {
             break;
         };
         if start.elapsed() > SCENARIO_LIMIT {
-            runner.fail(format!("ran longer than {SCENARIO_LIMIT:?}"), Some(app));
+            runner.fail(
+                format!("ran longer than {SCENARIO_LIMIT:?}"),
+                Some(app),
+                &ctx,
+            );
             break;
         }
         // Every frame says which modifiers are held, so a chord's are released after it.
         let mut modifiers = Modifiers::NONE;
         let mut typed = Vec::new();
-        match runner.before_frame(app, now) {
+        let input = if clicking.is_some() {
+            Input::Nothing
+        } else {
+            runner.before_frame(app, &ctx, now)
+        };
+        match input {
             Input::Nothing => {}
             Input::Events(events) => {
                 modifiers = scenario::held(&events);
                 typed = events;
             }
             Input::WindowFocus(focused) => harness.input_mut().focused = focused,
-            Input::Click(label) => {
-                let Some(node) = harness.query_by_label(&label) else {
-                    let problem = format!("no widget labelled {label:?} to click");
-                    runner.fail(problem, harness.state().as_ref());
+            Input::Click(label) => clicking = Some((label, now)),
+            Input::Drop(paths) => {
+                harness.input_mut().dropped_files = runner::dropped(paths);
+            }
+        }
+        if let Some((label, since)) = &clicking {
+            match click(&harness, label, &mut seen_at) {
+                Ok(true) => (clicking, seen_at) = (None, None),
+                Err(problem) if now - since >= CLICK_TIMEOUT => {
+                    runner.fail_click(problem, harness.state().as_ref(), &ctx);
                     break;
-                };
-                node.click();
+                }
+                Ok(false) | Err(_) => {}
             }
         }
         let input = &mut harness.input_mut().events;
@@ -85,17 +108,80 @@ pub fn run(file: &Path) -> Result<Option<Report>, String> {
                 runner.set_clipboard(text.clone());
             }
         }
-        let visible = |label: &str| harness.query_by_label(label).is_some();
+        let visible = |label: &str| named(&harness, label).next().is_some();
         if let Some(app) = harness.state().as_ref() {
-            runner.after_frame(app, start.elapsed().as_secs_f64(), Some(&visible));
+            runner.after_frame(app, &ctx, start.elapsed().as_secs_f64(), Some(&visible));
         }
         // Saving, searching and reloading happen on worker threads: give them time.
         std::thread::sleep(Duration::from_millis(1));
     }
+    runner.describe_screen(
+        harness
+            .query_all(By::new())
+            .filter_map(|node| name(&node))
+            .collect(),
+    );
     if let Some(app) = harness.state_mut().as_mut() {
         app.shutdown();
     }
     Ok(Some(runner.report()))
+}
+
+/// What a person would call this widget: its label, the hint of an empty text field, or
+/// the text itself when it is only text.
+fn name(node: &Node<'_>) -> Option<String> {
+    let node = node.accesskit_node();
+    let text = match node.role() {
+        Role::Label => node.value(),
+        _ => None,
+    };
+    text.or_else(|| node.label())
+        .or_else(|| node.placeholder().map(str::to_owned))
+}
+
+fn named<'h>(
+    harness: &'h Harness<'_, Option<App>>,
+    label: &'h str,
+) -> impl Iterator<Item = Node<'h>> {
+    harness
+        .query_all(By::new())
+        .filter(move |node| name(node).as_deref() == Some(label))
+}
+
+/// Click the only widget with this label. A heading or a caption may share the text of the
+/// button it belongs to, so plain text gives way to other widgets.
+///
+/// Returns `false` while the widget still moves, as when a list above it loads: a person
+/// waits for that too. `seen_at` keeps where it was in the last frame.
+///
+/// # Errors
+///
+/// Fails when there is no such widget, more than one, or it is disabled.
+fn click(
+    harness: &Harness<'_, Option<App>>,
+    label: &str,
+    seen_at: &mut Option<egui::Rect>,
+) -> Result<bool, String> {
+    let mut nodes: Vec<_> = named(harness, label).collect();
+    if nodes.len() > 1 {
+        nodes.retain(|node| node.accesskit_node().role() != Role::Label);
+    }
+    match nodes.as_slice() {
+        [node] if node.accesskit_node().is_disabled() => Err(format!(
+            "the widget labelled {label:?} to click is disabled"
+        )),
+        [node] => {
+            let still = seen_at.replace(node.rect()) == Some(node.rect());
+            if still {
+                node.click();
+            }
+            Ok(still)
+        }
+        found => Err(format!(
+            "{} widgets labelled {label:?} to click",
+            found.len()
+        )),
+    }
 }
 
 /// The platform whose shortcuts to simulate: `NERUVIK_QA_OS` (`mac`, `windows` or
@@ -110,13 +196,13 @@ fn simulated_os() -> OperatingSystem {
     }
 }
 
-/// The app with the defaults instead of the person's preferences, no recent projects,
+/// The app with the scenario's preferences instead of the person's, no recent projects,
 /// no language servers, and the project open.
-fn isolated_app(ctx: &egui::Context, root: &Path) -> App {
+fn isolated_app(ctx: &egui::Context, root: &Path, preferences: preferences::Preferences) -> App {
     let mut app = App::new(ctx, None);
     app.recent_path = None;
     app.preferences_path = None;
-    app.preferences = preferences::Preferences::default();
+    app.preferences = preferences;
     app.language_servers = false;
     app.open_project(root, ctx);
     app

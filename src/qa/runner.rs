@@ -1,17 +1,21 @@
 //! Steps through a scenario one frame at a time. The same runner serves the headless
 //! driver in `cargo test` and the live driver in the real window: before a frame it says
 //! what input to send, after it checks what the app shows.
+use std::collections::VecDeque;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
-use egui::Event;
 use egui::os::OperatingSystem;
+use egui::{Context, Event, Modifiers, PointerButton};
 use serde::Serialize;
 
 use super::probe::{self, State};
 use super::scenario::{self, Mode, Scenario, Step};
 use crate::App;
+use crate::preferences::Preferences;
+use crate::ui::editor::Layout;
 
 /// What the driver sends in the next frame.
 #[derive(Debug, PartialEq)]
@@ -20,6 +24,8 @@ pub enum Input {
     Events(Vec<Event>),
     /// Click the widget with this accessible label.
     Click(String),
+    /// Files dropped on the window.
+    Drop(Vec<PathBuf>),
     /// The window gains or loses the system's focus, until told otherwise.
     WindowFocus(bool),
 }
@@ -45,6 +51,9 @@ pub struct Failure {
     pub step: usize,
     pub problems: Vec<String>,
     pub state: Option<State>,
+    /// The accessible labels on screen, when the driver can tell.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub labels: Vec<String>,
 }
 
 pub struct Runner {
@@ -56,6 +65,8 @@ pub struct Runner {
     next: usize,
     /// Frames to let pass before the next step, so the app reacts to the last input.
     settle: u32,
+    /// Input for the coming frames, one entry each, such as the parts of a drag.
+    queued: VecDeque<Vec<Event>>,
     /// When the current `expect` step started waiting.
     waiting_since: Option<f64>,
     /// What a paste inserts: the text last copied or pasted.
@@ -79,6 +90,7 @@ impl Runner {
             root,
             next: 0,
             settle: 0,
+            queued: VecDeque::new(),
             waiting_since: None,
             clipboard: String::new(),
             failure: None,
@@ -86,7 +98,10 @@ impl Runner {
     }
 
     pub fn done(&self) -> bool {
-        self.failure.is_some() || (self.next >= self.scenario.steps.len() && self.settle == 0)
+        self.failure.is_some()
+            || (self.next >= self.scenario.steps.len()
+                && self.settle == 0
+                && self.queued.is_empty())
     }
 
     pub fn report(&self) -> Report {
@@ -108,21 +123,41 @@ impl Runner {
     }
 
     /// Fail the run from outside, such as when a step needs something the driver lacks.
-    pub fn fail(&mut self, problem: String, app: Option<&App>) {
+    pub fn fail(&mut self, problem: String, app: Option<&App>, ctx: &Context) {
         if self.failure.is_none() {
             self.failure = Some(Failure {
                 step: self.next + 1,
                 problems: vec![problem],
-                state: app.map(State::of),
+                state: app.map(|app| State::of(app, ctx)),
+                labels: Vec::new(),
             });
         }
     }
 
+    /// Add what was on screen to a failure, for the person who reads the report.
+    #[cfg(test)]
+    pub fn describe_screen(&mut self, labels: Vec<String>) {
+        if let Some(failure) = &mut self.failure {
+            failure.labels = labels;
+        }
+    }
+
+    /// The widget of the click last asked for did not appear in time.
+    #[cfg(test)]
+    pub fn fail_click(&mut self, problem: String, app: Option<&App>, ctx: &Context) {
+        // `before_frame` already moved past the click.
+        self.next -= 1;
+        self.fail(problem, app, ctx);
+    }
+
     /// Carry out the next step that needs no frame of its own and say what input the
     /// coming frame should carry.
-    pub fn before_frame(&mut self, app: &mut App, now: f64) -> Input {
+    pub fn before_frame(&mut self, app: &mut App, ctx: &Context, now: f64) -> Input {
         if self.done() {
             return Input::Nothing;
+        }
+        if let Some(events) = self.queued.pop_front() {
+            return Input::Events(events);
         }
         if self.settle > 0 {
             self.settle -= 1;
@@ -131,11 +166,31 @@ impl Runner {
         let Some(step) = self.scenario.steps.get(self.next) else {
             return Input::Nothing;
         };
-        let input = match step {
-            Step::Expect(_) => {
-                self.waiting_since.get_or_insert(now);
-                return Input::Nothing;
+        if matches!(step, Step::Expect(_)) {
+            self.waiting_since.get_or_insert(now);
+            return Input::Nothing;
+        }
+        match self.carry_out(app, ctx) {
+            Ok(input) => {
+                self.next += 1;
+                // One frame for the input, one for what it set off, such as a queued jump.
+                self.settle = self.settle.max(1);
+                input
             }
+            Err(problem) => {
+                self.fail(problem, Some(app), ctx);
+                Input::Nothing
+            }
+        }
+    }
+
+    /// Carry out the next step, which is not an `expect`.
+    fn carry_out(&mut self, app: &mut App, ctx: &Context) -> Result<Input, String> {
+        let Some(step) = self.scenario.steps.get(self.next) else {
+            return Ok(Input::Nothing);
+        };
+        Ok(match step {
+            Step::Expect(_) => Input::Nothing,
             Step::Frames(frames) => {
                 self.settle = *frames;
                 Input::Nothing
@@ -144,18 +199,12 @@ impl Runner {
                 app.open_tab(&probe::native(path));
                 Input::Nothing
             }
-            Step::Keys(keys) => match scenario::chords(keys, self.os) {
-                Ok(chords) => Input::Events(
-                    chords
-                        .iter()
-                        .flat_map(|chord| chord.events(&self.clipboard))
-                        .collect(),
-                ),
-                Err(error) => {
-                    self.fail(error, Some(app));
-                    return Input::Nothing;
-                }
-            },
+            Step::Keys(keys) => Input::Events(
+                scenario::chords(keys, self.os)?
+                    .iter()
+                    .flat_map(|chord| chord.events(&self.clipboard))
+                    .collect(),
+            ),
             Step::Type(text) => Input::Events(scenario::typed(text)),
             Step::WindowFocus(focused) => Input::WindowFocus(*focused),
             Step::Paste(text) => {
@@ -163,42 +212,82 @@ impl Runner {
                 Input::Events(vec![Event::Paste(text.clone())])
             }
             Step::Click(label) if self.mode == Mode::Headless => Input::Click(label.clone()),
-            Step::Click(_) => {
-                self.fail("`click` runs only headless".into(), Some(app));
-                return Input::Nothing;
+            Step::Click(_) => return Err("`click` runs only headless".into()),
+            Step::ClickText(click) => {
+                let held = scenario::modifiers(&click.modifiers, self.os)?;
+                let at = text_position(ctx, click.at)?;
+                self.queued.push_back(vec![Event::PointerMoved(at)]);
+                for _ in 0..click.clicks {
+                    self.queued.push_back(button(at, true, held));
+                    self.queued.push_back(button(at, false, held));
+                }
+                Input::Nothing
+            }
+            Step::DragText(drag) => {
+                let held = scenario::modifiers(&drag.modifiers, self.os)?;
+                let from = text_position(ctx, drag.from)?;
+                let to = text_position(ctx, drag.to)?;
+                let moved = |at| vec![Event::ModifiersChanged(held), Event::PointerMoved(at)];
+                self.queued.extend([
+                    vec![Event::PointerMoved(from)],
+                    button(from, true, held),
+                    moved(from + (to - from) / 2.0),
+                    moved(to),
+                    button(to, false, held),
+                ]);
+                Input::Nothing
+            }
+            Step::DropFiles(paths) => Input::Drop(
+                paths
+                    .iter()
+                    .map(|path| self.root.join(probe::native(path)))
+                    .collect(),
+            ),
+            Step::Git(args) => {
+                let (must_fail, args) = match args.split_first() {
+                    Some((first, rest)) if first == "!" => (true, rest),
+                    _ => (false, args.as_slice()),
+                };
+                let args: Vec<&str> = args.iter().map(String::as_str).collect();
+                match probe::git(&self.root, &args) {
+                    Err(error) if !must_fail => return Err(error),
+                    Ok(_) if must_fail => {
+                        return Err(format!("git {} did not fail", args.join(" ")));
+                    }
+                    _ => Input::Nothing,
+                }
             }
             Step::Caret(position) => {
-                if let Some(tab) = app.active.and_then(|index| app.tabs.get_mut(index)) {
-                    tab.jump_to(probe::offset(&tab.text, *position));
-                } else {
-                    self.fail("`caret` needs an open tab".into(), Some(app));
-                    return Input::Nothing;
-                }
+                let tab = app
+                    .active
+                    .and_then(|index| app.tabs.get_mut(index))
+                    .ok_or("`caret` needs an open tab")?;
+                tab.jump_to(probe::offset(&tab.text, *position));
                 Input::Nothing
             }
             Step::WriteFile { path, text } => {
-                if let Err(error) = write(&self.root.join(probe::native(path)), text) {
-                    self.fail(format!("writing {}: {error}", path.display()), Some(app));
-                    return Input::Nothing;
-                }
+                write(&self.root.join(probe::native(path)), text)
+                    .map_err(|error| format!("writing {}: {error}", path.display()))?;
                 Input::Nothing
             }
-        };
-        self.next += 1;
-        // One frame for the input, one for what it set off, such as a queued jump.
-        self.settle = self.settle.max(1);
-        input
+        })
     }
 
     /// Check a waiting `expect` step against the frame just drawn. `visible` answers
     /// whether a labelled widget is on screen, when the driver can tell.
-    pub fn after_frame(&mut self, app: &App, now: f64, visible: Option<&dyn Fn(&str) -> bool>) {
+    pub fn after_frame(
+        &mut self,
+        app: &App,
+        ctx: &Context,
+        now: f64,
+        visible: Option<&dyn Fn(&str) -> bool>,
+    ) {
         let (Some(since), Some(Step::Expect(expect))) =
             (self.waiting_since, self.scenario.steps.get(self.next))
         else {
             return;
         };
-        let state = State::of(app);
+        let state = State::of(app, ctx);
         let mut problems = state.mismatches(expect, &self.root);
         if let Some(clipboard) = &expect.clipboard
             && self.clipboard != *clipboard
@@ -215,6 +304,13 @@ impl Runner {
                 None => problems.push("`visible` runs only headless".into()),
             }
         }
+        if let Some(label) = &expect.hidden {
+            match visible {
+                Some(visible) if !visible(label) => {}
+                Some(_) => problems.push(format!("a widget labelled {label:?} is on screen")),
+                None => problems.push("`hidden` runs only headless".into()),
+            }
+        }
         if problems.is_empty() {
             self.next += 1;
             self.waiting_since = None;
@@ -223,9 +319,72 @@ impl Runner {
                 step: self.next + 1,
                 problems,
                 state: Some(state),
+                labels: Vec::new(),
             });
         }
     }
+}
+
+/// Files as egui reports them when they are dropped on the window.
+pub fn dropped(paths: Vec<PathBuf>) -> Vec<egui::DroppedFileHandle> {
+    #[derive(Debug)]
+    struct Dropped(PathBuf);
+
+    impl egui::DroppedFile for Dropped {
+        fn path(&self) -> &Path {
+            &self.0
+        }
+
+        fn bytes(&self) -> Result<Vec<u8>, String> {
+            fs::read(&self.0).map_err(|e| e.to_string())
+        }
+    }
+
+    paths
+        .into_iter()
+        .map(|path| Arc::new(Dropped(path)) as egui::DroppedFileHandle)
+        .collect()
+}
+
+/// Where a place in the text the editor shows is on screen.
+fn text_position(ctx: &Context, at: [usize; 2]) -> Result<egui::Pos2, String> {
+    let layout = Layout::load(ctx).ok_or("pointing at text needs an open editor")?;
+    let position = layout.position(probe::offset(layout.text(), at));
+    if ctx.content_rect().contains(position) {
+        Ok(position)
+    } else {
+        Err(format!("{at:?} is scrolled out of the window"))
+    }
+}
+
+/// One frame's events for pressing or releasing the left button.
+fn button(pos: egui::Pos2, pressed: bool, modifiers: Modifiers) -> Vec<Event> {
+    vec![
+        Event::ModifiersChanged(modifiers),
+        Event::PointerButton {
+            pos,
+            button: PointerButton::Primary,
+            pressed,
+            modifiers,
+        },
+    ]
+}
+
+/// The default preferences with the scenario's changes.
+///
+/// # Errors
+///
+/// Fails on a name or value that the preferences do not have.
+pub fn preferences(scenario: &Scenario) -> Result<Preferences, String> {
+    let invalid = |error: serde_json::Error| format!("preferences: {error}");
+    let mut value = serde_json::to_value(Preferences::default()).map_err(invalid)?;
+    for (name, set) in &scenario.preferences {
+        let current = value
+            .get_mut(name)
+            .ok_or_else(|| format!("preferences: no {name:?}"))?;
+        current.clone_from(set);
+    }
+    serde_json::from_value(value).map_err(invalid)
 }
 
 fn write(path: &Path, text: &str) -> io::Result<()> {
@@ -248,6 +407,10 @@ pub fn prepare_project(
     let project = tempfile::tempdir().map_err(|e| e.to_string())?;
     copy_fixture(&fixture, project.path()).map_err(|e| e.to_string())?;
     let root = dunce::canonicalize(project.path()).map_err(|e| e.to_string())?;
+    for (path, text) in &scenario.files {
+        write(&root.join(probe::native(path)), text)
+            .map_err(|e| format!("{}: {e}", path.display()))?;
+    }
     if scenario.git {
         init_git(&root)?;
     }
@@ -258,31 +421,19 @@ fn init_git(root: &Path) -> Result<(), String> {
     let commands: [&[&str]; 3] = [
         &["init", "--quiet", "--initial-branch=main"],
         &["add", "--all"],
-        &[
-            "-c",
-            "user.name=Neruvik QA",
-            "-c",
-            "user.email=qa@neruvik.invalid",
-            "-c",
-            "commit.gpgsign=false",
-            "commit",
-            "--quiet",
-            "--message=fixture",
-        ],
+        &["commit", "--quiet", "--message=fixture"],
     ];
     for args in commands {
-        let output = std::process::Command::new("git")
-            .args(args)
-            .current_dir(root)
-            .output()
-            .map_err(|e| format!("git {}: {e}", args.join(" ")))?;
-        if !output.status.success() {
-            return Err(format!(
-                "git {}: {}",
-                args.join(" "),
-                String::from_utf8_lossy(&output.stderr).trim()
-            ));
-        }
+        probe::git(root, args)?;
+    }
+    // The app commits with the repository's own identity and settings.
+    for (name, value) in [
+        ("user.name", "Neruvik QA"),
+        ("user.email", "qa@neruvik.invalid"),
+        ("commit.gpgsign", "false"),
+        ("core.autocrlf", "false"),
+    ] {
+        probe::git(root, &["config", name, value])?;
     }
     Ok(())
 }

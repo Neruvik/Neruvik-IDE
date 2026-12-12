@@ -1092,6 +1092,48 @@ fn lines_label(hidden: usize) -> String {
     crate::i18n::plural("editor.fold.hidden_lines", hidden)
 }
 
+/// Where the active editor's text was drawn in the last frame, so QA scenarios can point
+/// at it.
+#[derive(Clone)]
+pub struct Layout {
+    origin: egui::Pos2,
+    galley: Arc<egui::Galley>,
+}
+
+impl Layout {
+    fn of(output: &crate::text_edit::TextEditOutput) -> Self {
+        Self {
+            origin: output.galley_pos,
+            galley: Arc::clone(&output.galley),
+        }
+    }
+
+    fn id() -> egui::Id {
+        egui::Id::unique("editor-layout")
+    }
+
+    fn store(self, ctx: &Context) {
+        ctx.data_mut(|data| data.insert_temp(Self::id(), self));
+    }
+
+    pub fn load(ctx: &Context) -> Option<Self> {
+        ctx.data(|data| data.get_temp(Self::id()))
+    }
+
+    /// The text as drawn, without the lines hidden in folds.
+    pub fn text(&self) -> &str {
+        self.galley.text()
+    }
+
+    /// The screen position of the character at this offset of [`Self::text`].
+    pub fn position(&self, offset: usize) -> egui::Pos2 {
+        self.galley
+            .pos_from_cursor(CCursor::new(offset))
+            .translate(self.origin.to_vec2())
+            .center()
+    }
+}
+
 /// The tab's folds while the text edit holds the display text instead of the real one.
 #[derive(Clone, Copy)]
 struct Folded<'a> {
@@ -1656,6 +1698,7 @@ impl CodeView<'_> {
             .extension(&mut pointer)
             .show(ui);
         let changes = recorder.into_changes();
+        Layout::of(&output).store(ui.ctx());
         let reveal = (self.scroll == Scroll::Caret).then_some(row_height);
         let real = fold.map_or(tab.text.as_str(), |fold| fold.real);
         follow_carets(
