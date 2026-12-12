@@ -330,6 +330,20 @@ fn toolbar_button(ui: &mut Ui, label: &str, enabled: bool) -> egui::Response {
     response.on_hover_text(label)
 }
 
+pub(super) fn reveal_button(ui: &mut Ui, enabled: bool) -> egui::Response {
+    let response = toolbar_button(ui, &t!("sidebar.project.reveal"), enabled);
+    let center = response.rect.center();
+    let stroke = Stroke::new(1.4, if enabled { pal().ink } else { pal().muted });
+    ui.painter().circle_stroke(center, 5.5, stroke);
+    for axis in [egui::Vec2::X, egui::Vec2::Y] {
+        for direction in [axis, -axis] {
+            ui.painter()
+                .line_segment([center + direction * 3.5, center + direction * 8.5], stroke);
+        }
+    }
+    response
+}
+
 pub fn run_button(ui: &mut Ui, label: &str, enabled: bool) -> egui::Response {
     let response = toolbar_button(ui, label, enabled);
     let c = response.rect.center();

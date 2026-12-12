@@ -1198,17 +1198,6 @@ fn branch_row(
     ui.horizontal(|ui| {
         ui.add_space(4.0);
         chrome::paint_small_icon(ui, atlas, 2);
-        ui.label(
-            RichText::new(
-                status
-                    .branch
-                    .as_deref()
-                    .map_or_else(|| t!("git.detached_head").into_owned(), str::to_owned),
-            )
-            .monospace()
-            .size(12.0)
-            .color(pal().ink),
-        );
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             let push_hint = match &status.upstream {
                 Some(upstream) => t!("git.push.hint", upstream = upstream).into_owned(),
@@ -1235,6 +1224,20 @@ fn branch_row(
             {
                 action = Some(Action::Pull);
             }
+            let detached = t!("git.detached_head");
+            let branch = status.branch.as_deref().unwrap_or(&detached);
+            ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                ui.add(
+                    egui::Label::new(
+                        RichText::new(branch)
+                            .monospace()
+                            .size(12.0)
+                            .color(pal().ink),
+                    )
+                    .truncate(),
+                )
+                .on_hover_text(branch);
+            });
         });
     });
     action
@@ -1316,6 +1319,44 @@ fn change_lists(
 mod tests {
     use super::*;
     use std::time::{Duration, Instant};
+
+    #[test]
+    fn long_branch_leaves_room_for_both_sync_buttons() {
+        let branch = "feature/".repeat(20);
+        let status = Status {
+            branch: Some(branch.clone()),
+            ahead: 12,
+            behind: 34,
+            ..Status::default()
+        };
+        for width in [194.0, 340.0] {
+            let ctx = Context::default();
+            let output = ctx.run(egui::RawInput::default(), |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    ui.set_width(width);
+                    let _ = branch_row(ui, None, &status, false);
+                });
+            });
+            let label = |value: &str| {
+                output
+                    .shapes
+                    .iter()
+                    .find_map(|shape| match &shape.shape {
+                        egui::Shape::Text(text) if text.galley.text() == value => Some(text),
+                        _ => None,
+                    })
+                    .expect("branch row label")
+            };
+            let name = label(&branch);
+            assert!(name.galley.elided);
+            assert_eq!(name.galley.rows.len(), 1);
+            let pull = label("↓ 34");
+            let push = label("↑ 12");
+            assert!(name.pos.x + name.galley.size().x <= pull.pos.x);
+            assert!(pull.pos.x < push.pos.x);
+            assert!(push.pos.x + push.galley.size().x <= width + 8.0);
+        }
+    }
 
     fn change(path: &str, mark: char) -> Change {
         Change {

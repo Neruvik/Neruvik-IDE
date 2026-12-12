@@ -103,6 +103,12 @@ enum TreeAction {
     Search(PathBuf),
 }
 
+#[derive(Clone, Copy)]
+struct TreeSelection<'a> {
+    current: Option<&'a Path>,
+    reveal: bool,
+}
+
 impl Tree {
     fn insert(&mut self, path: &Path) {
         let mut node = self;
@@ -117,12 +123,22 @@ impl Tree {
         node.files.insert(name(path), path.into());
     }
 
+    /// Update hidden descendants too, so reopening a collapsed root starts one level deep.
+    fn set_expanded(&self, ui: &Ui, prefix: &Path, expanded: bool) {
+        for (folder, children) in &self.folders {
+            let path = prefix.join(folder);
+            let id = ui.make_persistent_id(("folder", &path));
+            ui.data_mut(|data| data.insert_temp(id, expanded));
+            children.set_expanded(ui, &path, expanded);
+        }
+    }
+
     /// Draw the folders and files under `prefix` and return the action the user chose.
     /// Each row's rectangle goes to `targets` with its drop destination.
     fn show(
         &self,
         ui: &mut Ui,
-        current: Option<&Path>,
+        selection: TreeSelection<'_>,
         prefix: &Path,
         atlas: Option<&egui::TextureHandle>,
         git: &git::Panel,
@@ -133,12 +149,18 @@ impl Tree {
         let visual = chrome::TreeStyle { atlas, depth };
         for (folder, children) in &self.folders {
             let path = prefix.join(folder);
-            let default = current.is_some_and(|active| active.starts_with(&path));
+            let default = selection
+                .current
+                .is_some_and(|active| active.starts_with(&path));
             let id = ui.make_persistent_id(("folder", &path));
             let mut expanded = ui
                 .ctx()
                 .data(|data| data.get_temp::<bool>(id))
                 .unwrap_or(default);
+            if selection.reveal && default && !expanded {
+                expanded = true;
+                ui.data_mut(|data| data.insert_temp(id, true));
+            }
             let row = visual.folder(ui, id, &folder.to_string_lossy(), expanded);
             targets.push((row.rect, path.clone()));
             if row.search {
@@ -150,12 +172,16 @@ impl Tree {
             }
             if expanded {
                 selected = children
-                    .show(ui, current, &path, atlas, git, targets)
+                    .show(ui, selection, &path, atlas, git, targets)
                     .or(selected);
             }
         }
         for (label, path) in &self.files {
-            let row = visual.file(ui, path, label, current == Some(path), git.mark(path));
+            let active = selection.current == Some(path);
+            let row = visual.file(ui, path, label, active, git.mark(path));
+            if selection.reveal && active {
+                row.scroll_to_me(Some(egui::Align::Center));
+            }
             targets.push((row.rect, prefix.to_path_buf()));
             if row.clicked() {
                 selected = Some(TreeAction::Open(path.clone()));

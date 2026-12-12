@@ -1,7 +1,7 @@
 use crate::chrome::paint_icon;
 use crate::{
-    caption, chrome, name, pal, panel, welcome, App, Color32, Context, FontId, RichText, Stroke,
-    Ui, Workspace,
+    caption, chrome, name, pal, panel, welcome, App, Context, FontId, RichText, Stroke, Ui,
+    Workspace,
 };
 
 impl App {
@@ -23,7 +23,7 @@ impl App {
                     self.project_menu(ui, ctx);
                     let screen = ctx.screen_rect();
                     let actions_width = if self.workspace.is_some() {
-                        414.0
+                        302.0
                     } else {
                         35.0
                     };
@@ -42,7 +42,7 @@ impl App {
                     let mut action = None;
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         action = self.title_actions(ui, ctx);
-                        // The space left between the search box and the pickers moves the
+                        // The space left between the search box and the run picker moves the
                         // window too.
                         drag_area(ui, ctx, ui.available_width() - 4.0);
                     });
@@ -82,7 +82,7 @@ impl App {
         });
     }
 
-    /// Window controls, the agent toggle and, with a project, shelves, run and environment.
+    /// Window controls, the agent toggle and, with a project, shelves and run controls.
     fn title_actions(&self, ui: &mut Ui, ctx: &Context) -> Option<TopAction> {
         let mut action = None;
         chrome::windows_controls(ui, ctx);
@@ -112,10 +112,6 @@ impl App {
         if let Some(picked) = run_picker(ui, workspace, self.task) {
             action = Some(picked);
         }
-        ui.add_space(4.0);
-        if let Some(picked) = environment_picker(ui, workspace, &self.environment) {
-            action = Some(picked);
-        }
         action
     }
 
@@ -126,10 +122,6 @@ impl App {
             TopAction::Stop => self.execution.stop(),
             TopAction::Select(index) => {
                 self.task = index;
-                self.persist_session();
-            }
-            TopAction::Environment(name) => {
-                self.environment = name;
                 self.persist_session();
             }
             TopAction::EditRuns => self.open_run_editor(),
@@ -146,16 +138,7 @@ enum TopAction {
     RunAndFix,
     Stop,
     Select(usize),
-    Environment(String),
     EditRuns,
-}
-
-fn environment_color(name: &str, names: &[String]) -> Color32 {
-    if names.first().is_some_and(|first| first == name) {
-        pal().green
-    } else {
-        pal().amber
-    }
 }
 
 /// Empty title bar space that moves the window, and maximizes it on a double click.
@@ -259,29 +242,51 @@ fn run_picker(ui: &mut Ui, workspace: &Workspace, task: usize) -> Option<TopActi
     action
 }
 
-fn environment_picker(ui: &mut Ui, workspace: &Workspace, current: &str) -> Option<TopAction> {
-    let mut action = None;
-    let names = workspace.settings.environment_names();
-    chrome::picker(
-        ui,
-        "environment",
-        104.0,
-        current,
-        Some(environment_color(current, &names)),
-        |ui| {
-            for name in &names {
-                let row = ui.selectable_label(current == name, format!("     {name}"));
-                ui.painter().circle_filled(
-                    egui::pos2(row.rect.left() + 9.0, row.rect.center().y),
-                    3.5,
-                    environment_color(name, &names),
-                );
-                if row.clicked() {
-                    action = Some(TopAction::Environment(name.clone()));
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn run_picker_opens_without_an_environment_picker() -> std::io::Result<()> {
+        let project = tempfile::tempdir()?;
+        let ctx = Context::default();
+        let mut app = App::new(&ctx, None);
+        app.recent_path = None;
+        app.open_project(project.path(), &ctx);
+        app.environment = "Staging".into();
+        let mut frame = |events| {
+            ctx.run(
+                egui::RawInput {
+                    events,
+                    ..Default::default()
+                },
+                |ctx| app.titlebar(ctx),
+            )
+        };
+        let idle = frame(Vec::new());
+        let label = |output: &egui::FullOutput, value: &str| {
+            output.shapes.iter().find_map(|shape| match &shape.shape {
+                egui::Shape::Text(text) if text.galley.text() == value => {
+                    Some(text.pos + text.galley.size() / 2.0)
                 }
-            }
-        },
-    )
-    .on_hover_text(t!("titlebar.environment.tooltip"));
-    action
+                _ => None,
+            })
+        };
+        assert!(label(&idle, "Staging").is_none());
+        let pos = label(&idle, &t!("titlebar.run.none")).expect("run picker");
+        for pressed in [true, false] {
+            let _ = frame(vec![
+                egui::Event::PointerMoved(pos),
+                egui::Event::PointerButton {
+                    pos,
+                    button: egui::PointerButton::Primary,
+                    pressed,
+                    modifiers: egui::Modifiers::NONE,
+                },
+            ]);
+        }
+        let menu = frame(Vec::new());
+        assert!(label(&menu, &t!("titlebar.run.edit")).is_some());
+        Ok(())
+    }
 }
