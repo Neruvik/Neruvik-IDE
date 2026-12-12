@@ -26,7 +26,11 @@ impl App {
                     ui.label(RichText::new(notice).color(pal().amber).size(11.5));
                 }
                 if self.tasks.tasks.iter().any(|task| task.state.finished())
-                    && ui.small_button(t!("tasks_panel.clear_finished")).clicked()
+                    && button(
+                        ui,
+                        t!("tasks_panel.clear_finished"),
+                        t!("tasks_panel.clear_finished.tooltip"),
+                    )
                 {
                     clicks.extend(
                         self.tasks
@@ -158,16 +162,35 @@ fn state_label(task: &Task) -> (String, egui::Color32) {
     }
 }
 
-/// The line under the title: the state, then the branch and the cost when there are any.
-fn status_line(task: &Task) -> (String, egui::Color32) {
-    let (mut line, color) = state_label(task);
-    if let Some(place) = &task.place {
-        line.push_str(&format!(" · {}", place.branch));
-    }
-    if task.cost > 0.0 {
-        line.push_str(&format!(" · {}", crate::usage::dollars(task.cost)));
-    }
-    (line, color)
+/// What the state means for the person, where its name alone does not say what comes next.
+fn state_hint(task: &Task) -> Option<String> {
+    let hint = match &task.state {
+        State::Queued => t!("tasks_panel.state.queued.tooltip"),
+        State::Working if task.ask.is_some() => t!("tasks_panel.state.asking.tooltip"),
+        State::Review if task.reviewed => t!("tasks_panel.state.reviewed.tooltip"),
+        State::Review => t!("tasks_panel.state.review.tooltip"),
+        State::Conflicts(files) if !files.is_empty() => {
+            t!("tasks_panel.state.conflicts.tooltip")
+        }
+        State::Stopped if task.place.is_some() => t!("tasks_panel.state.stopped.tooltip"),
+        _ => return None,
+    };
+    Some(hint.into_owned())
+}
+
+/// The branch and the cost, when there are any.
+fn place_and_cost(task: &Task) -> Option<String> {
+    let branch = task.place.as_ref().map(|place| place.branch.clone());
+    let cost = (task.cost > 0.0).then(|| crate::usage::dollars(task.cost));
+    let parts: Vec<_> = branch.into_iter().chain(cost).collect();
+    (!parts.is_empty()).then(|| parts.join(" · "))
+}
+
+/// A small button that says what it does on hover.
+fn button(ui: &mut Ui, label: impl Into<egui::WidgetText>, hint: impl Into<String>) -> bool {
+    ui.small_button(label.into())
+        .on_hover_text(hint.into())
+        .clicked()
 }
 
 /// One task: its state, the agent's question, what went wrong, and the actions.
@@ -186,8 +209,17 @@ fn card(ui: &mut Ui, task: &mut Task) -> Option<Action> {
                 }
                 ui.add(egui::Label::new(RichText::new(&task.title).strong().size(12.5)).wrap());
             });
-            let (line, color) = status_line(task);
-            ui.add(egui::Label::new(RichText::new(line).color(color).size(11.5)).wrap());
+            let (state, color) = state_label(task);
+            let state = RichText::new(state).color(color).size(11.5).strong();
+            let label = ui.add(egui::Label::new(state).wrap());
+            if let Some(hint) = state_hint(task) {
+                label.on_hover_text(hint);
+            }
+            if let Some(line) = place_and_cost(task) {
+                ui.add(
+                    egui::Label::new(RichText::new(line).color(pal().muted).size(11.0)).truncate(),
+                );
+            }
             if task.state == State::Working
                 && let Some(step) = task.last_step()
             {
@@ -251,17 +283,21 @@ fn buttons(ui: &mut Ui, task: &mut Task) -> Option<Action> {
     let confirming = ui.data(|data| data.get_temp::<bool>(confirm_id).unwrap_or(false));
     ui.horizontal_wrapped(|ui| match &task.state {
         State::Queued => {
-            if ui.small_button(t!("tasks_panel.pause")).clicked() {
+            if button(ui, t!("tasks_panel.pause"), t!("tasks_panel.pause.tooltip")) {
                 action = Some(Action::Stop);
             }
         }
         State::Working => {
-            if ui.small_button(t!("common.stop")).clicked() {
+            if button(ui, t!("common.stop"), t!("tasks_panel.stop.tooltip")) {
                 action = Some(Action::Stop);
             }
         }
         State::Review => {
-            if ui.small_button(t!("tasks_panel.show_changes")).clicked() {
+            if button(
+                ui,
+                t!("tasks_panel.show_changes"),
+                t!("tasks_panel.show_changes.tooltip"),
+            ) {
                 action = Some(Action::Review);
             }
             let deliver = match task.outcome {
@@ -284,15 +320,23 @@ fn buttons(ui: &mut Ui, task: &mut Task) -> Option<Action> {
             }
         }
         State::Stopped | State::Failed(_) if has_place => {
-            if ui.small_button(t!("tasks_panel.show_changes")).clicked() {
+            if button(
+                ui,
+                t!("tasks_panel.show_changes"),
+                t!("tasks_panel.show_changes.tooltip"),
+            ) {
                 action = Some(Action::Review);
             }
         }
         State::Stopped | State::Failed(_) => {
-            if ui.small_button(t!("tasks_panel.retry")).clicked() {
+            if button(ui, t!("tasks_panel.retry"), t!("tasks_panel.retry.tooltip")) {
                 action = Some(Action::Retry);
             }
-            if ui.small_button(t!("tasks_panel.remove")).clicked() {
+            if button(
+                ui,
+                t!("tasks_panel.remove"),
+                t!("tasks_panel.remove.tooltip"),
+            ) {
                 action = Some(Action::Remove);
             }
         }
@@ -328,10 +372,11 @@ fn buttons(ui: &mut Ui, task: &mut Task) -> Option<Action> {
             });
         }
         State::Merged | State::Proposed(_) => {
-            if ui
-                .small_button(t!("tasks_panel.remove_from_list"))
-                .clicked()
-            {
+            if button(
+                ui,
+                t!("tasks_panel.remove_from_list"),
+                t!("tasks_panel.remove_from_list.tooltip"),
+            ) {
                 action = Some(Action::Remove);
             }
         }
@@ -370,6 +415,8 @@ fn rework(ui: &mut Ui, task: &mut Task, confirm_id: egui::Id, confirming: bool) 
                 !task.follow_up.trim().is_empty(),
                 egui::Button::new(t!("tasks_panel.follow_up.send")).small(),
             )
+            .on_hover_text(t!("tasks_panel.follow_up.send.tooltip"))
+            .on_disabled_hover_text(t!("tasks_panel.follow_up.empty.tooltip"))
             .clicked()
             || enter)
             && !task.follow_up.trim().is_empty()
@@ -390,7 +437,11 @@ fn rework(ui: &mut Ui, task: &mut Task, confirm_id: egui::Id, confirming: bool) 
             if ui.small_button(t!("tasks_panel.discard.no")).clicked() {
                 ui.data_mut(|data| data.remove::<bool>(confirm_id));
             }
-        } else if ui.small_button(t!("tasks_panel.discard.start")).clicked() {
+        } else if button(
+            ui,
+            t!("tasks_panel.discard.start"),
+            t!("tasks_panel.discard.start.tooltip"),
+        ) {
             ui.data_mut(|data| data.insert_temp(confirm_id, true));
         }
     });
@@ -400,6 +451,7 @@ fn rework(ui: &mut Ui, task: &mut Task, confirm_id: egui::Id, confirming: bool) 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::RunUiQuiet as _;
     use crate::worktree::Place;
 
     fn task(state: State) -> Task {
@@ -445,22 +497,72 @@ mod tests {
     }
 
     #[test]
-    fn status_line_adds_the_branch_and_the_cost() {
+    fn the_branch_and_the_cost_show_when_there_are_any() {
         let mut failed = task(State::Failed("stopped early".into()));
-        assert_eq!(status_line(&failed).0, "stopped early");
+        assert_eq!(place_and_cost(&failed), None);
+        failed.cost = 0.5;
+        let cost = crate::usage::dollars(0.5);
+        assert_eq!(place_and_cost(&failed).as_ref(), Some(&cost));
         failed.place = Some(Place {
             slug: "fix-parser".into(),
             branch: "neruvik/fix-parser".into(),
             target: "main".into(),
         });
-        assert_eq!(status_line(&failed).0, "stopped early · neruvik/fix-parser");
-        failed.cost = 0.5;
         assert_eq!(
-            status_line(&failed).0,
-            format!(
-                "stopped early · neruvik/fix-parser · {}",
-                crate::usage::dollars(0.5)
-            )
+            place_and_cost(&failed),
+            Some(format!("neruvik/fix-parser · {cost}"))
         );
+    }
+
+    #[test]
+    fn states_that_wait_for_the_person_say_what_comes_next() {
+        let mut review = task(State::Review);
+        let unseen = state_hint(&review);
+        assert!(unseen.is_some());
+        review.reviewed = true;
+        assert!(state_hint(&review).is_some_and(|hint| Some(hint) != unseen));
+        assert!(state_hint(&task(State::Queued)).is_some());
+        assert!(state_hint(&task(State::Conflicts(vec!["a.rs".into()]))).is_some());
+        assert_eq!(state_hint(&task(State::Working)), None);
+    }
+
+    #[test]
+    fn a_button_explains_itself_on_hover() {
+        let ctx = egui::Context::default();
+        ctx.all_styles_mut(|style| style.interaction.tooltip_delay = 0.0);
+        let mut queued = task(State::Queued);
+        let mut place = egui::Rect::NOTHING;
+        let mut texts = Vec::new();
+        for frame in 0..6_u8 {
+            let mut input = egui::RawInput {
+                time: Some(f64::from(frame)),
+                ..Default::default()
+            };
+            if frame == 1 {
+                let at = egui::Event::PointerMoved(place.center());
+                input.events.push(at);
+            }
+            let output = ctx.run_ui_quiet(input, |ui| {
+                let _ = buttons(ui, &mut queued);
+            });
+            texts = output
+                .shapes
+                .iter()
+                .filter_map(|shape| match &shape.shape {
+                    egui::Shape::Text(text) => {
+                        Some((text.galley.text().to_owned(), text.visual_bounding_rect()))
+                    }
+                    _ => None,
+                })
+                .collect();
+            if let Some((_, rect)) = texts
+                .iter()
+                .find(|(text, _)| *text == t!("tasks_panel.pause"))
+            {
+                place = *rect;
+            }
+        }
+        let hint = t!("tasks_panel.pause.tooltip");
+        assert!(texts.iter().any(|(text, _)| *text == hint), "{texts:?}");
     }
 }
