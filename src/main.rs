@@ -1842,6 +1842,18 @@ impl App {
         })
     }
 
+    /// Whether a trace can work in the tab. A server starts with the first request, so one
+    /// that has not said what it can do yet gets the benefit of the doubt.
+    fn can_trace(&self, index: usize) -> bool {
+        let tab = &self.tabs[index];
+        let server = (!tab.external()).then(|| language::server(&tab.relative));
+        server.flatten().is_some_and(|(_, default)| {
+            self.clients
+                .get(&self.server_key(&tab.relative, default[0]))
+                .is_none_or(|client| !client.ready || client.supports_call_hierarchy())
+        })
+    }
+
     /// Whether the running server `key` is ready and can report folding ranges.
     fn reports_folding(&self, key: &str) -> bool {
         self.clients.get(key).is_some_and(|client| {
@@ -2574,6 +2586,47 @@ mod tests {
             std::thread::sleep(Duration::from_millis(10));
         }
         panic!("the language server did not receive the implementation request");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_trace_is_offered_until_the_server_is_known_not_to_support_it() -> io::Result<()> {
+        let _serial = language::one_at_a_time();
+        let temp = tempfile::tempdir()?;
+        let root = temp.path().join("project");
+        fs::create_dir_all(&root)?;
+        fs::write(root.join("main.rs"), "fn main() {}\n")?;
+        fs::write(root.join("notes.txt"), "plain text\n")?;
+        let ctx = Context::default();
+        let mut editor = App::new(&ctx, None);
+        editor.recent_path = None;
+        editor.open_project(&root, &ctx);
+        editor.open_tab(Path::new("main.rs"));
+        editor.open_tab(Path::new("notes.txt"));
+        assert!(editor.can_trace(0), "the first request starts the server");
+        assert!(!editor.can_trace(1), "no server knows plain text");
+
+        let command = ["/bin/sh".into(), "-c".into(), "cat > requests.log".into()];
+        let key = language::server(Path::new("main.rs"))
+            .expect("a Rust server")
+            .1[0];
+        editor.clients.insert(
+            key.into(),
+            Client::start(&root, key, &command, ctx.clone())?,
+        );
+        assert!(editor.can_trace(0), "the server has not answered yet");
+        for (capabilities, expected) in [
+            (json!({}), false),
+            (json!({"callHierarchyProvider": false}), false),
+            (json!({"callHierarchyProvider": true}), true),
+            (json!({"callHierarchyProvider": {}}), true),
+        ] {
+            let client = editor.clients.get_mut(key).expect("test client");
+            client.ready = true;
+            client.capabilities = capabilities;
+            assert_eq!(editor.can_trace(0), expected);
+        }
+        Ok(())
     }
 
     #[cfg(unix)]

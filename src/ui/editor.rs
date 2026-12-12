@@ -193,13 +193,7 @@ impl App {
         let carets = self.caret_input(ctx, id, index, jumped);
         let indented = carets.changed || self.indent_on_tab(ctx, id, index);
         let show_map = self.preferences.minimap && ui.available_width() > 425.0;
-        let minimap = show_map.then(|| {
-            let rect = ui.available_rect_before_wrap();
-            egui::Rect::from_min_max(
-                egui::pos2(rect.right() - 62.0, rect.top()),
-                rect.right_bottom(),
-            )
-        });
+        let minimap = show_map.then(|| minimap_rect(ui));
         let editor_right = minimap.map_or(ui.max_rect().right(), |rect| rect.left());
         let editor_top = ui.cursor().left_top();
         let GutterLines {
@@ -209,6 +203,7 @@ impl App {
         } = self.gutter_lines(&self.tabs[index]);
         let diagnostics = self.editor_diagnostics(&self.tabs[index]);
         let jump_bracket = Self::bracket_jump_requested(ctx, id);
+        let trace = self.can_trace(index);
         let tab = &mut self.tabs[index];
         let blocks = tab.view.blocks(&tab.text);
         let previous_cursor = tab.cursor;
@@ -227,6 +222,7 @@ impl App {
             row_height: self.preferences.row_height(),
             line_numbers: self.preferences.line_numbers,
             wrap: self.preferences.wrap,
+            trace,
             jump_bracket,
             scroll: if jumped {
                 Scroll::Line
@@ -768,6 +764,7 @@ impl App {
             )
         };
         let atlas = self.icon_atlas.as_ref();
+        let trace = self.can_trace(index);
         let mut action = None;
         let toolbar = Frame::new()
             .inner_margin(egui::Margin::symmetric(14, 0))
@@ -775,7 +772,7 @@ impl App {
                 ui.allocate_ui_with_layout(
                     egui::vec2(ui.available_width(), 39.0),
                     egui::Layout::right_to_left(egui::Align::Center),
-                    |ui| action = toolbar_buttons(ui, atlas, changed, &crumbs),
+                    |ui| action = toolbar_buttons(ui, atlas, (changed, trace), &crumbs),
                 );
             });
         chrome::bottom_border(ui, toolbar.response.rect, pal().soft_line);
@@ -1187,6 +1184,8 @@ struct CodeView<'app> {
     line_numbers: bool,
     /// Long lines continue on the next row instead of running off the right edge.
     wrap: bool,
+    /// The file's server can answer a trace.
+    trace: bool,
     /// The jump to the matching bracket was asked for this frame.
     jump_bracket: bool,
     scroll: Scroll,
@@ -1809,7 +1808,7 @@ impl CodeView<'_> {
         }
         output
             .response
-            .context_menu(|ui| editor_menu(ui, &mut edit));
+            .context_menu(|ui| editor_menu(ui, self.trace, &mut edit));
         edit
     }
 }
@@ -1951,8 +1950,18 @@ fn paint_diagnostics(
     }
 }
 
-/// The editor's context menu for language, folding, agent and file actions.
-fn editor_menu(ui: &mut Ui, edit: &mut Edit) {
+/// The strip for the minimap at the right edge of the space left.
+fn minimap_rect(ui: &Ui) -> egui::Rect {
+    let rect = ui.available_rect_before_wrap();
+    egui::Rect::from_min_max(
+        egui::pos2(rect.right() - 62.0, rect.top()),
+        rect.right_bottom(),
+    )
+}
+
+/// The editor's context menu for language, folding, agent and file actions. The call
+/// hierarchy is left out where a `trace` cannot work.
+fn editor_menu(ui: &mut Ui, trace: bool, edit: &mut Edit) {
     for (operation, title) in [
         (Operation::Complete, t!("editor.menu.completions")),
         (Operation::References, t!("editor.menu.usages")),
@@ -1963,6 +1972,9 @@ fn editor_menu(ui: &mut Ui, edit: &mut Edit) {
         (Operation::CodeActions, t!("editor.menu.quick_fixes")),
         (Operation::Format, t!("editor.menu.format")),
     ] {
+        if operation == Operation::CallHierarchy && !trace {
+            continue;
+        }
         if ui.button(title).clicked() {
             edit.request = Some(operation);
             ui.close();
@@ -2315,11 +2327,12 @@ fn toolbar_text(ui: &mut Ui, label: &str, hint: &str) -> bool {
     .clicked()
 }
 
-/// The editor toolbar, laid out right to left, ending with the file's breadcrumbs.
+/// The editor toolbar, laid out right to left, ending with the file's breadcrumbs. Compare
+/// shows for a `changed` file, Trace where a `trace` can work.
 fn toolbar_buttons(
     ui: &mut Ui,
     atlas: Option<&egui::TextureHandle>,
-    changed: bool,
+    (changed, trace): (bool, bool),
     crumbs: &str,
 ) -> Option<ToolbarAction> {
     let mut action = None;
@@ -2337,11 +2350,13 @@ fn toolbar_buttons(
     ) {
         action = Some(ToolbarAction::Explain);
     }
-    if toolbar_text(
-        ui,
-        &t!("editor.toolbar.calls"),
-        &t!("editor.toolbar.calls.tooltip"),
-    ) {
+    if trace
+        && toolbar_text(
+            ui,
+            &t!("editor.toolbar.calls"),
+            &t!("editor.toolbar.calls.tooltip"),
+        )
+    {
         action = Some(ToolbarAction::CallHierarchy);
     }
     if changed && chrome::icon_button(ui, atlas, 2, &t!("editor.toolbar.compare"), false).clicked()
@@ -3059,12 +3074,32 @@ mod caret_tests {
     }
 
     #[test]
+    fn toolbar_shows_trace_only_where_it_can_work() {
+        let shown = |trace| {
+            let ctx = Context::default();
+            let output = ctx.run_ui_quiet(egui::RawInput::default(), |ui| {
+                egui::CentralPanel::default().show(ui, |ui| {
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        let _ = toolbar_buttons(ui, None, (false, trace), "example.rs");
+                    });
+                });
+            });
+            let label = t!("editor.toolbar.calls");
+            output.shapes.iter().any(|shape| {
+                matches!(&shape.shape, egui::Shape::Text(text) if text.galley.text() == label)
+            })
+        };
+        assert!(shown(true));
+        assert!(!shown(false));
+    }
+
+    #[test]
     fn file_toolbar_keeps_breadcrumbs_without_code_or_usages() {
         let ctx = Context::default();
         let output = ctx.run_ui_quiet(egui::RawInput::default(), |ui| {
             egui::CentralPanel::default().show(ui, |ui| {
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let _ = toolbar_buttons(ui, None, false, "example.rs");
+                    let _ = toolbar_buttons(ui, None, (false, true), "example.rs");
                 });
             });
         });
