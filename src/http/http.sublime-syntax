@@ -6,7 +6,7 @@ scope: source.http
 contexts:
   main:
     - match: '^\s*###.*$'
-      scope: entity.name.section.http
+      scope: comment.line.section.http
     - match: '^\s*(?:#|//)\s*(@[\w-]+)(.*)$'
       captures:
         0: comment.line.http
@@ -20,31 +20,31 @@ contexts:
       push: value
     - match: '^\s*([A-Z]{3,}|[Gg][Ee][Tt]|[Pp][Oo][Ss][Tt]|[Pp][Uu][Tt]|[Pp][Aa][Tt][Cc][Hh]|[Dd][Ee][Ll][Ee][Tt][Ee]|[Hh][Ee][Aa][Dd]|[Oo][Pp][Tt][Ii][Oo][Nn][Ss])(?=\s+(?:https?://|\{\{|/))'
       captures:
-        1: keyword.control.method.http
+        1: entity.name.tag.method.http
       push: headers-after-line
     - match: '^\s*(?=https?://|\{\{)'
       push: headers-after-line
 
   value:
     - match: '\{\{[^}]*\}\}'
-      scope: variable.parameter.template.http
+      scope: constant.numeric.template.http
     - match: '$'
       pop: true
 
   # The rest of the request line, then the headers.
   headers-after-line:
-    - meta_content_scope: string.unquoted.url.http
+    - meta_content_scope: meta.path.url.http
     - match: '\{\{[^}]*\}\}'
-      scope: variable.parameter.template.http
+      scope: constant.numeric.template.http
     - match: '\s+(HTTP/[\d.]+)\s*$'
       captures:
-        1: constant.numeric.version.http
+        1: meta.version.http
     - match: '\n'
       set: headers
 
   headers:
     - match: '^\s+[?&/]\S*'
-      scope: string.unquoted.url.http
+      scope: meta.path.url.http
     - match: '^\s*(?:#|//).*$'
       scope: comment.line.http
     - match: '^\s*(?=###)'
@@ -57,7 +57,7 @@ contexts:
         2: string.unquoted.path.http
     - match: '^([^:\s][^:]*)(:)'
       captures:
-        1: entity.name.tag.header.http
+        1: entity.name.function.header.http
         2: punctuation.separator.http
       push: header-value
     - match: '.+$'
@@ -65,7 +65,7 @@ contexts:
 
   header-value:
     - match: '\{\{[^}]*\}\}'
-      scope: variable.parameter.template.http
+      scope: constant.numeric.template.http
     - match: '$'
       pop: true
 
@@ -81,12 +81,12 @@ contexts:
         1: keyword.operator.redirect.http
         2: string.unquoted.path.http
     - match: '\{\{[^}]*\}\}'
-      scope: variable.parameter.template.http
+      scope: constant.numeric.template.http
     - match: '"(?:[^"\\\n]|\\.)*"(?=\s*:)'
-      scope: entity.name.tag.key.http
+      scope: entity.name.function.key.http
     - match: '"(?:[^"\\\n]|\\.)*"'
       scope: string.quoted.double.http
     - match: '\b(?:true|false|null)\b'
-      scope: constant.language.http
+      scope: variable.language.constant.http
     - match: '-?\b\d+(?:\.\d+)?(?:[eE][+-]?\d+)?\b'
       scope: constant.numeric.http

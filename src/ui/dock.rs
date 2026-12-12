@@ -34,8 +34,14 @@ impl App {
                 // egui stores the panel height from its content, so short content would undo a resize.
                 ui.set_min_height(ui.max_rect().height());
                 self.dock_tabs(ui);
+                // The response draws its own rows and rules, edge to edge.
+                let margin = if self.dock == Some(Dock::Http) {
+                    egui::Margin::ZERO
+                } else {
+                    egui::Margin::symmetric(12, 6)
+                };
                 Frame::new()
-                    .inner_margin(egui::Margin::symmetric(12, 6))
+                    .inner_margin(margin)
                     .show(ui, |ui| click = self.dock_body(ui, ctx));
             });
         match click {
@@ -159,6 +165,10 @@ impl App {
                 self.debug_view(ui, ctx);
                 return None;
             }
+            Dock::Http => {
+                self.http_response(ui);
+                return None;
+            }
             _ => {}
         }
         let mut click = None;
@@ -261,19 +271,9 @@ impl App {
                 text_rows(ui, "dock-elastic", &self.elastic.result);
                 None
             }
-            Dock::Http => {
-                if self.http.result.is_empty() {
-                    ui.label(RichText::new(t!("dock.http.empty")).color(pal().muted));
-                }
-                text_rows(ui, "dock-http", &self.http.result);
-                if self.http.job.is_some() {
-                    ui.spinner();
-                }
-                None
-            }
             Dock::Problems => self.problem_list(ui),
             Dock::Make => self.make_targets(ui).map(DockClick::Make),
-            Dock::Git | Dock::Tests | Dock::Debug | Dock::Sql => None,
+            Dock::Git | Dock::Tests | Dock::Debug | Dock::Sql | Dock::Http => None,
         }
     }
 

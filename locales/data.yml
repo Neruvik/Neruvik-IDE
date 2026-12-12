@@ -182,6 +182,9 @@ http.run.tooltip:
 http.sending:
   en: "Sending…"
   pl: "Wysyłanie…"
+http.response.headers:
+  en: "Headers"
+  pl: "Nagłówki"
 http.panel.intro:
   en: "Requests from .http files · project variables %{environment}"
   pl: "Żądania z plików .http · zmienne projektu %{environment}"
@@ -384,8 +387,8 @@ http.capture.done:
   en: "Captured {{%{name}}}"
   pl: "Przechwycono {{%{name}}}"
 http.bar.environment:
-  en: "HTTP · environment"
-  pl: "HTTP · środowisko"
+  en: "Environment"
+  pl: "Środowisko"
 http.env.none:
   en: "No environment"
   pl: "Bez środowiska"

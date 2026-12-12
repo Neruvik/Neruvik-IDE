@@ -47,12 +47,21 @@ Content-Type: application/json
     )
 }
 
+/// What sending one request gave.
+struct Outcome {
+    result: Result<String, String>,
+    captured: Vec<(String, String)>,
+    notes: Vec<String>,
+}
+
 /// What a finished request hands back to the application.
 pub struct Finished {
     name: String,
     result: Result<String, String>,
     /// The values `# @capture` took from the response.
     captured: Vec<(String, String)>,
+    /// What happened besides the response: captures, the saved body, the history entry.
+    notes: Vec<String>,
 }
 
 /// The secrets of one environment, or why they could not be read.
@@ -75,6 +84,8 @@ struct Loaded {
 pub struct Panel {
     pub job: Option<Receiver<Finished>>,
     pub result: String,
+    /// The lines shown under the response: what was captured, saved and kept.
+    pub notes: Vec<String>,
     pub collection: Option<Vec<(PathBuf, Vec<Summary>)>>,
     /// Values taken from responses in this session; they are never written to disk.
     pub captured: Captured,
@@ -344,12 +355,18 @@ impl App {
         let (tx, rx) = mpsc::channel();
         let ctx = ctx.clone();
         self.http.result = format!("{name}\n{}", t!("http.sending"));
+        self.http.notes.clear();
         std::thread::spawn(move || {
-            let (result, captured) = run(&request, &root, &directory);
+            let Outcome {
+                result,
+                captured,
+                notes,
+            } = run(&request, &root, &directory);
             let _ = tx.send(Finished {
                 name,
                 result,
                 captured,
+                notes,
             });
             ctx.request_repaint();
         });
@@ -367,6 +384,7 @@ impl App {
                 name: String::new(),
                 result: Err(t!("http.error.no_result").into_owned()),
                 captured: Vec::new(),
+                notes: Vec::new(),
             },
         };
         self.http.job = None;
@@ -374,6 +392,7 @@ impl App {
             let source = Source::Captured(finished.name.clone());
             self.http.captured.insert(name, Value { text, source });
         }
+        self.http.notes = finished.notes;
         self.http.result = match finished.result {
             Ok(response) => format!("{}\n{response}", finished.name),
             Err(error) => format!("{}\n{error}", finished.name),
@@ -403,25 +422,28 @@ impl App {
             _ => Vec::new(),
         };
         let mut action = None;
-        ui.horizontal(|ui| {
-            ui.label(t!("http.bar.environment"));
-            action = environment_selector(ui, &loaded.environment.names, &choice).map(Bar::Pick);
-            let send = ui
-                .add_enabled(
-                    self.http.job.is_none(),
-                    crate::theme::primary(egui::Button::new(t!("editor.http.send"))),
-                )
-                .on_hover_text(t!("editor.http.send.tooltip"));
-            if send.clicked() {
-                action = Some(Bar::Send);
-            }
-        });
-        let notes = Notes {
-            loaded: &loaded,
-            unresolved: &unresolved,
-            confirm: self.http.confirm_ignore.then_some(lines.as_slice()),
-        };
-        action = notes.show(ui).or(action);
+        let busy = self.http.job.is_some();
+        let bar = Frame::new()
+            .inner_margin(egui::Margin::symmetric(16, 7))
+            .show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.horizontal(|ui| {
+                    action = request_controls(ui, &loaded.environment.names, &choice, busy)
+                        .or(action.take());
+                });
+                let notes = Notes {
+                    loaded: &loaded,
+                    unresolved: &unresolved,
+                    confirm: self.http.confirm_ignore.then_some(lines.as_slice()),
+                };
+                action = notes.show(ui).or(action.take());
+            });
+        let edge = bar.response.rect;
+        ui.painter().hline(
+            edge.x_range(),
+            edge.bottom(),
+            egui::Stroke::new(1.0, pal().line),
+        );
         let relative = tab.relative.clone();
         let first_line = tab.cursor_position().line;
         self.apply_bar(action, relative, first_line, ctx);
@@ -697,32 +719,36 @@ impl App {
 /// Sends the request, takes what `# @capture` asks for, keeps the exchange in the history
 /// and saves the body where `>>` points. What the dock shows is the response, then what was
 /// written where. The captured values come back for the application to remember.
-fn run(
-    request: &Request,
-    root: &std::path::Path,
-    directory: &std::path::Path,
-) -> (Result<String, String>, Vec<(String, String)>) {
+fn run(request: &Request, root: &std::path::Path, directory: &std::path::Path) -> Outcome {
     let response = match send(request) {
         Ok(response) => response,
-        Err(error) => return (Err(error), Vec::new()),
+        Err(error) => {
+            return Outcome {
+                result: Err(error),
+                captured: Vec::new(),
+                notes: Vec::new(),
+            };
+        }
     };
-    let mut shown = response.display();
+    let shown = response.display();
     let mut captured = Vec::new();
+    let mut lines = Vec::new();
     for capture in &request.captures {
         match capture.extract(&response) {
             Ok(text) => {
-                shown.push_str(&format!(
-                    "\n\n{}",
-                    t!("http.capture.done", name = capture.name)
-                ));
+                lines.push(t!("http.capture.done", name = capture.name).into_owned());
                 captured.push((capture.name.clone(), text));
             }
-            Err(error) => shown.push_str(&format!("\n\n{error}")),
+            Err(error) => lines.push(error),
         }
     }
     let hidden: Vec<String> = captured.iter().map(|(_, text)| text.clone()).collect();
-    notes(request, &response, root, directory, &hidden, &mut shown);
-    (Ok(shown), captured)
+    notes(request, &response, root, directory, &hidden, &mut lines);
+    Outcome {
+        result: Ok(shown),
+        captured,
+        notes: lines,
+    }
 }
 
 fn notes(
@@ -731,15 +757,12 @@ fn notes(
     root: &std::path::Path,
     directory: &std::path::Path,
     hidden: &[String],
-    shown: &mut String,
+    lines: &mut Vec<String>,
 ) {
     if let Some(save) = &request.save {
         match save_body(save, response, directory) {
-            Ok(path) => shown.push_str(&format!(
-                "\n\n{}",
-                t!("http.saved_response", path = path.display())
-            )),
-            Err(error) => shown.push_str(&format!("\n\n{error}")),
+            Ok(path) => lines.push(t!("http.saved_response", path = path.display()).into_owned()),
+            Err(error) => lines.push(error),
         }
     }
     if !request.directives.no_log {
@@ -747,14 +770,9 @@ fn notes(
         match har::save(&history, request, response, hidden) {
             Ok(path) => {
                 let path = path.strip_prefix(root).unwrap_or(&path);
-                shown.push_str(&format!(
-                    "\n\n{}",
-                    t!("http.history.saved", path = path.display())
-                ));
+                lines.push(t!("http.history.saved", path = path.display()).into_owned());
             }
-            Err(error) => {
-                shown.push_str(&format!("\n\n{}", t!("http.history.failed", error = error)));
-            }
+            Err(error) => lines.push(t!("http.history.failed", error = error).into_owned()),
         }
     }
 }
@@ -867,6 +885,38 @@ enum Bar {
     CancelIgnore,
 }
 
+/// The row of the bar: the environment to pick and the button that sends the request.
+fn request_controls(ui: &mut Ui, names: &[String], choice: &Choice, busy: bool) -> Option<Bar> {
+    ui.spacing_mut().item_spacing.x = 12.0;
+    ui.spacing_mut().interact_size.y = 26.0;
+    ui.label(
+        RichText::new(t!("http.bar.environment"))
+            .size(12.5)
+            .color(pal().muted),
+    );
+    let mut action = environment_selector(ui, names, choice).map(Bar::Pick);
+    let send = ui
+        .add_enabled(
+            !busy,
+            crate::theme::primary(
+                egui::Button::new(RichText::new(format!("▶  {}", t!("editor.http.send"))).strong())
+                    .corner_radius(6)
+                    .min_size(egui::vec2(104.0, 26.0)),
+            ),
+        )
+        .on_hover_text(t!("editor.http.send.tooltip"));
+    if send.clicked() {
+        action = Some(Bar::Send);
+    }
+    let shortcut = if cfg!(target_os = "macos") {
+        "⌘ ↵"
+    } else {
+        "Ctrl ↵"
+    };
+    ui.label(RichText::new(shortcut).size(12.0).color(pal().muted));
+    action
+}
+
 /// The selector with "No environment", each name, and "Select environment before run".
 fn environment_selector(ui: &mut Ui, names: &[String], choice: &Choice) -> Option<Choice> {
     let label = match choice {
@@ -876,7 +926,8 @@ fn environment_selector(ui: &mut Ui, names: &[String], choice: &Choice) -> Optio
     };
     let mut picked = choice.clone();
     egui::ComboBox::from_id_salt("http-environment")
-        .selected_text(label)
+        .width(150.0)
+        .selected_text(RichText::new(label).strong())
         .show_ui(ui, |ui| {
             ui.selectable_value(&mut picked, Choice::None, t!("http.env.none"));
             for name in names {
@@ -899,6 +950,8 @@ struct Notes<'a> {
 impl Notes<'_> {
     fn show(&self, ui: &mut Ui) -> Option<Bar> {
         let mut action = None;
+        ui.spacing_mut().item_spacing.y = 2.0;
+        ui.spacing_mut().interact_size.y = 22.0;
         for problem in &self.loaded.environment.problems {
             ui.label(RichText::new(problem).size(11.5).color(pal().error));
         }
