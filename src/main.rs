@@ -724,6 +724,13 @@ struct App {
     language_servers: bool,
 }
 
+/// What the status bar says about a language server's error reply.
+fn server_error(error: &Value) -> String {
+    error["message"]
+        .as_str()
+        .map_or_else(|| t!("app.status.server_error").into_owned(), str::to_owned)
+}
+
 impl App {
     fn new(ctx: &Context, initial: Option<PathBuf>) -> Self {
         let recent_path = workspace::recent_path();
@@ -1950,9 +1957,7 @@ impl App {
             return;
         }
         if let Some(error) = message.get("error") {
-            self.status = error["message"]
-                .as_str()
-                .map_or_else(|| t!("app.status.server_error").into_owned(), str::to_owned);
+            self.status = server_error(error);
             return;
         }
         let result = &message["result"];

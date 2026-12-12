@@ -1,6 +1,6 @@
 //! Built-in declarations and language-server completions share the editor's popup.
 
-use super::{App, Document, byte_at, documentation, language, phpdoc};
+use super::{App, Document, byte_at, documentation, language, phpdoc, server_error};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::ops::Range;
@@ -303,6 +303,9 @@ impl App {
             return false;
         };
         documented.asked = None;
+        if let Some(error) = message.get("error") {
+            self.status = server_error(error);
+        }
         documented.parts = item_parts(&message["result"]);
         true
     }

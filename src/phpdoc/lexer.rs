@@ -155,7 +155,8 @@ fn name_length(text: &str) -> usize {
 /// A `//` or `#` comment ends with its line or with the closing tag.
 fn line_comment(rest: &str) -> Result<(Kind, usize), End> {
     let newline = rest.find('\n');
-    let closing = rest.find("?>");
+    // Only this line is searched: the rest of the file would be read once for every comment.
+    let closing = rest[..newline.unwrap_or(rest.len())].find("?>");
     newline
         .into_iter()
         .chain(closing)
@@ -164,15 +165,52 @@ fn line_comment(rest: &str) -> Result<(Kind, usize), End> {
         .ok_or(End::Comment)
 }
 
+/// What is open inside a string.
+enum Open {
+    /// A string, by its quote.
+    Text(char),
+    /// The code of an interpolation such as `{$a["b"]}`, by its open braces.
+    Code(usize),
+}
+
+/// A string ends at its quote, but not at one inside an interpolation, where strings nest.
 fn quoted(rest: &str, quote: char) -> Result<(Kind, usize), End> {
-    let mut escaped = false;
-    for (index, c) in rest.char_indices().skip(1) {
-        if escaped {
-            escaped = false;
-        } else if c == '\\' {
-            escaped = true;
-        } else if c == quote {
-            return Ok((Kind::Text, index + 1));
+    // Kept here rather than on the call stack: nothing limits how deep they nest.
+    let mut open = vec![Open::Text(quote)];
+    let mut chars = rest.char_indices().skip(1).peekable();
+    while let Some((index, c)) = chars.next() {
+        match open.last_mut() {
+            Some(Open::Text(quote)) if c == *quote => {
+                open.pop();
+                if open.is_empty() {
+                    return Ok((Kind::Text, index + 1));
+                }
+            }
+            Some(Open::Text(_)) if c == '\\' => {
+                chars.next();
+            }
+            Some(Open::Text(quote)) => {
+                let next = chars.peek().map(|&(_, next)| next);
+                if *quote != '\'' && matches!((c, next), ('{', Some('$')) | ('$', Some('{'))) {
+                    // The brace of `${` is counted here, so it is read past.
+                    if c == '$' {
+                        chars.next();
+                    }
+                    open.push(Open::Code(1));
+                }
+            }
+            Some(Open::Code(braces)) => match c {
+                '\'' | '"' | '`' => open.push(Open::Text(c)),
+                '{' => *braces += 1,
+                '}' => {
+                    *braces -= 1;
+                    if *braces == 0 {
+                        open.pop();
+                    }
+                }
+                _ => {}
+            },
+            None => break,
         }
     }
     Err(End::Text)
@@ -259,5 +297,41 @@ mod tests {
                 "=="
             ]
         );
+    }
+    #[test]
+    fn a_line_comment_ends_with_its_line_or_the_closing_tag_before_it() {
+        assert_eq!(lex("// a ?>\n/**", Start::Code).1, End::Html);
+        assert_eq!(end("// a\n$b; ?>"), End::Html);
+        assert_eq!(end("# a\n/**"), End::Doc(4));
+    }
+
+    #[test]
+    fn many_line_comments_are_read_in_linear_time() {
+        // Searching the rest of the source at every comment takes seconds here.
+        let source = "// x\n".repeat(100_000);
+        let started = std::time::Instant::now();
+        assert_eq!(lex(&source, Start::Code).0.len(), 100_000);
+        assert!(started.elapsed() < std::time::Duration::from_secs(2));
+    }
+
+    #[test]
+    fn quotes_inside_interpolation_do_not_end_the_string() {
+        for source in [
+            r#"$s = "{$obj->format("/**")}";"#,
+            r#"$s = "{$a["}"]}";"#,
+            r#"$s = "${f("/**")}";"#,
+            r#"$s = "{$a->f("{$b["/*"]}")} /*";"#,
+            r#"$s = `ls {$dir->path("//")}`;"#,
+            r#"$s = "{$f(function () { return "}"; })} /**";"#,
+            // Not interpolation.
+            r#"$s = "\{$ {\$a} $ {";"#,
+            r"$s = '{$';",
+        ] {
+            assert_eq!(end(source), End::Code, "{source}");
+            assert_eq!(lex(source, Start::Code).0.len(), 4, "{source}");
+        }
+        assert_eq!(end(r#"$s = "{$a["b"]"#), End::Text);
+        // Deep nesting does not recurse.
+        assert_eq!(end(&r#""{$a["#.repeat(100_000)), End::Text);
     }
 }

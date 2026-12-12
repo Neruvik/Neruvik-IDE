@@ -306,8 +306,7 @@ impl<'a> Reader<'a> {
             } else if token.is("}") {
                 depth -= 1;
             } else if token.is("->") || token.is("?->") || token.is("::") {
-                // A member may be named like a keyword.
-                self.at += usize::from(self.peek().is_some_and(|next| next.kind == Kind::Word));
+                self.skip_member_name();
             } else if token.is_word("function") {
                 self.skip_function()?;
             } else if token.is_word("fn") {
@@ -365,21 +364,47 @@ impl<'a> Reader<'a> {
         }
     }
 
-    /// Skips `fn (…) => expression`, leaving what ends the expression.
-    fn skip_arrow_function(&mut self) -> Option<()> {
+    /// Skips the name after `->` or `::`: a member may be named like a keyword.
+    fn skip_member_name(&mut self) {
+        self.at += usize::from(self.peek().is_some_and(|next| next.kind == Kind::Word));
+    }
+
+    /// Skips `(…): type =>` after `fn`.
+    fn skip_arrow_signature(&mut self) -> Option<()> {
         while !self.eat("=>") {
             if self.next()?.is("(") {
                 self.close()?;
             }
         }
+        Some(())
+    }
+
+    /// Skips `fn (…) => expression`, leaving what ends the expression.
+    fn skip_arrow_function(&mut self) -> Option<()> {
+        self.skip_arrow_signature()?;
+        // The `?`s of ternaries in the expression whose `:` is still to come.
+        let mut ternaries = 0_usize;
         loop {
             let token = self.peek()?;
-            if [";", ",", ")", "]", "}"].iter().any(|end| token.is(end)) {
+            if [";", ",", ")", "]", "}"].iter().any(|end| token.is(end))
+                || (token.is(":") && ternaries == 0)
+            {
                 return Some(());
             }
             self.at += 1;
             if token.is("(") || token.is("[") || token.is("{") || token.is("#[") {
                 self.close()?;
+            } else if token.is("?") {
+                ternaries += 1;
+            } else if token.is(":") {
+                ternaries -= 1;
+            } else if token.is("->") || token.is("?->") || token.is("::") {
+                self.skip_member_name();
+            } else if token.is_word("fn") {
+                // The `:` and `?` of a return type belong to no ternary.
+                self.skip_arrow_signature()?;
+            } else if token.is_word("function") {
+                self.skip_function()?;
             }
         }
     }
@@ -696,5 +721,27 @@ mod tests {
              throw new NotFound('b');",
         );
         assert_eq!(thrown.throws, ["NotFound", "\\LogicException"]);
+    }
+    #[test]
+    fn an_arrow_function_ends_at_the_colon_of_the_ternary_around_it() {
+        for source in [
+            "$g = $flag ? fn() => 1 : throw new Outer();",
+            "$g = $a ? fn() => $x ?: $y : throw new Outer();",
+            "$g = $a ? fn() => $b ? 1 : 2 : throw new Outer();",
+            "$g = $a ? fn() => fn(): ?int => 1 : throw new Outer();",
+            "$g = $a ? fn() => static function (): ?int { return 1; } : throw new Outer();",
+            "$g = $a ? fn() => $x::fn() : throw new Outer();",
+        ] {
+            assert_eq!(body(source).throws, ["Outer"], "{source}");
+        }
+        for source in [
+            "$g = fn() => $x ?: throw new Inner();",
+            "$g = $a ? fn() => $b ? 1 : throw new Inner() : null;",
+            "$g = fn() => fn(): ?int => throw new Inner();",
+            "$g = fn() => function (): int { return 1; } ?: throw new Inner();",
+            "$g = $x ?? fn() => $y ?? throw new Inner();",
+        ] {
+            assert_eq!(body(source), Body::default(), "{source}");
+        }
     }
 }

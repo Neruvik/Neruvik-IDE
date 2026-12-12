@@ -3833,6 +3833,31 @@ mod caret_tests {
 
     #[cfg(unix)]
     #[test]
+    fn a_failed_resolve_is_reported() -> io::Result<()> {
+        let _serial = crate::language::one_at_a_time();
+        for (error, shown) in [
+            (
+                serde_json::json!({"message": "Index is broken"}),
+                "Index is broken".into(),
+            ),
+            (
+                serde_json::json!({"code": -32603}),
+                t!("app.status.server_error").into_owned(),
+            ),
+        ] {
+            let mut harness = suggestions(true)?;
+            let first = next_id(&harness);
+            harness.app.document_selected();
+            let message = serde_json::json!({"error": error});
+            assert!(harness.app.item_resolved("phpactor", first, &message));
+            assert_eq!(harness.app.status, shown);
+            assert_eq!(documented(&harness), []);
+        }
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    #[test]
     fn documentation_is_drawn_beside_the_list() -> io::Result<()> {
         let _serial = crate::language::one_at_a_time();
         let mut harness = suggestions(true)?;
