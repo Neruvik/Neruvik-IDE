@@ -92,10 +92,11 @@ impl App {
             add = ui
                 .add_enabled(
                     !lines.is_empty(),
-                    crate::theme::primary(egui::Button::new(t!(
-                        "tasks_panel.queue",
-                        n = lines.len()
-                    ))),
+                    // Takes a row of its own in a narrow panel instead of breaking its label.
+                    crate::theme::primary(
+                        egui::Button::new(t!("tasks_panel.queue", n = lines.len()))
+                            .wrap_mode(egui::TextWrapMode::Extend),
+                    ),
                 )
                 .clicked();
         });
