@@ -276,6 +276,14 @@ fn details(ui: &mut Ui, task: &Task) {
     }
 }
 
+fn show_changes(ui: &mut Ui) -> bool {
+    button(
+        ui,
+        &t!("tasks_panel.show_changes"),
+        &t!("tasks_panel.show_changes.tooltip"),
+    )
+}
+
 /// The actions that fit the task's state.
 fn buttons(ui: &mut Ui, task: &mut Task) -> Option<Action> {
     let mut action = None;
@@ -299,11 +307,7 @@ fn buttons(ui: &mut Ui, task: &mut Task) -> Option<Action> {
             }
         }
         State::Review => {
-            if button(
-                ui,
-                &t!("tasks_panel.show_changes"),
-                &t!("tasks_panel.show_changes.tooltip"),
-            ) {
+            if show_changes(ui) {
                 action = Some(Action::Review);
             }
             let deliver = match task.outcome {
@@ -326,11 +330,7 @@ fn buttons(ui: &mut Ui, task: &mut Task) -> Option<Action> {
             }
         }
         State::Stopped | State::Failed(_) if has_place => {
-            if button(
-                ui,
-                &t!("tasks_panel.show_changes"),
-                &t!("tasks_panel.show_changes.tooltip"),
-            ) {
+            if show_changes(ui) {
                 action = Some(Action::Review);
             }
         }
