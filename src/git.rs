@@ -1187,8 +1187,6 @@ fn no_repository(ui: &mut Ui, error: Option<&str>) {
     }
 }
 
-/// The branch name as the row shows it: whole when it fits in `columns` monospace characters,
-/// otherwise cut and ended with `…`, so a long name keeps its row on one line.
 /// How many monospace characters of `advance` pixels fit in `width` pixels.
 ///
 /// Both values come from egui: pixel sizes that are finite and non-negative in
@@ -1215,6 +1213,8 @@ fn columns_for(width: f32, advance: f32) -> usize {
     (width / advance).floor().max(1.0) as usize
 }
 
+/// The branch name as the row shows it: whole when it fits in `columns` monospace characters,
+/// otherwise cut and ended with `…`, so a long name keeps its row on one line.
 fn branch_text(name: &str, columns: usize) -> String {
     if name.chars().count() <= columns {
         return name.to_owned();
