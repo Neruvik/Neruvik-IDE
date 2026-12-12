@@ -90,6 +90,7 @@ impl App {
                                         &dock_title(dock),
                                         self.dock == Some(dock),
                                         count,
+                                        self.preferences.navigation_icons_only,
                                     )
                                     .clicked()
                                     {

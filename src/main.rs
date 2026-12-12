@@ -493,14 +493,19 @@ struct Waiting {
     quiet: bool,
 }
 
-/// Closing the window while tabs have unsaved changes.
-#[derive(Clone, Copy, PartialEq, Eq)]
+/// Closing the window or a group of file tabs.
+#[derive(PartialEq, Eq)]
 enum Closing {
     No,
     /// Complete a close request after in-flight writes finish.
     AfterSave,
     /// The window asks whether to close without saving.
     Asking,
+    /// Only discard the files and revisions the user was asked about.
+    Files {
+        start: usize,
+        revisions: Vec<(PathBuf, u64)>,
+    },
     /// The user chose to close without saving.
     Allowed,
 }
@@ -799,6 +804,9 @@ impl App {
     }
 
     fn reset_project(&mut self) {
+        if matches!(self.closing, Closing::Files { .. }) {
+            self.closing = Closing::No;
+        }
         self.recipe_library = recipes::Library::default();
         self.tabs.clear();
         self.active = None;
@@ -1142,15 +1150,65 @@ impl App {
     }
 
     fn close_tab(&mut self, index: usize) {
-        if self.tabs[index].saving() {
+        self.close_files(index..index + 1);
+    }
+
+    fn close_files(&mut self, range: std::ops::Range<usize>) {
+        if self.closing != Closing::No {
+            return;
+        }
+        let tabs = &self.tabs[range.clone()];
+        if tabs
+            .iter()
+            .any(|tab| tab.saving() || tab.pending_save.is_some())
+        {
             self.status = t!("app.status.saving").into_owned();
             return;
         }
-        if self.tabs[index].dirty() {
-            self.select(index);
-            self.status = t!("app.status.dirty_tab").into_owned();
+        if let Some(first) = tabs.iter().position(Document::dirty) {
+            self.closing = Closing::Files {
+                start: range.start,
+                revisions: tabs
+                    .iter()
+                    .map(|tab| (tab.relative.clone(), tab.changes))
+                    .collect(),
+            };
+            self.select(range.start + first);
             return;
         }
+        self.remove_files(range);
+    }
+
+    fn confirm_file_close(&mut self) {
+        let Closing::Files { start, revisions } = &self.closing else {
+            return;
+        };
+        let range = *start..*start + revisions.len();
+        let unchanged = self.tabs.get(range.clone()).is_some_and(|tabs| {
+            tabs.iter().zip(revisions).all(|(tab, (path, changes))| {
+                tab.relative == *path
+                    && tab.changes == *changes
+                    && !tab.saving()
+                    && tab.pending_save.is_none()
+            })
+        });
+        self.closing = Closing::No;
+        if unchanged {
+            self.remove_files(range);
+        } else {
+            self.status = t!("editor.tab.close_changed").into_owned();
+        }
+    }
+
+    fn remove_files(&mut self, range: std::ops::Range<usize>) {
+        for index in range.rev() {
+            self.remove_file_tab(index);
+        }
+        self.reset_suggestions();
+        self.persist_session();
+    }
+
+    fn remove_file_tab(&mut self, index: usize) {
         let tab = self.tabs.remove(index);
         self.extensions.close(&tab.relative);
         // Its folding ranges would come for a text a tab opened again may not have.
@@ -1174,8 +1232,6 @@ impl App {
                 Some(active.min(self.tabs.len() - 1))
             }
         });
-        self.reset_suggestions();
-        self.persist_session();
     }
 
     fn revert(&mut self) {

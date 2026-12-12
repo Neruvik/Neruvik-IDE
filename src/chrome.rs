@@ -153,10 +153,16 @@ pub fn tab(
     title: &str,
     active: bool,
     count: Option<usize>,
+    icons_only: bool,
 ) -> egui::Response {
+    let icons_only = icons_only && atlas.is_some() && icon.is_some();
     let font = FontId::proportional(12.5);
     let galley = ui.painter().layout_no_wrap(
-        title.into(),
+        if icons_only {
+            String::new()
+        } else {
+            title.into()
+        },
         font,
         if active { pal().ink } else { pal().muted },
     );
@@ -167,7 +173,13 @@ pub fn tab(
     let badge_width = badge
         .as_ref()
         .map_or(0.0, |badge| badge.size().x.max(8.0) + 14.0);
-    let inset = if icon.is_some() { 30.0 } else { 12.0 };
+    let inset = if icons_only {
+        22.0
+    } else if icon.is_some() {
+        30.0
+    } else {
+        12.0
+    };
     let (rect, response) = ui.allocate_exact_size(
         egui::vec2(galley.size().x + inset + 12.0 + badge_width, 38.0),
         egui::Sense::click(),
@@ -204,7 +216,11 @@ pub fn tab(
     if active {
         underline(ui, rect, 9.0);
     }
-    response
+    if icons_only {
+        response.on_hover_text(title)
+    } else {
+        response
+    }
 }
 
 pub fn underline(ui: &Ui, rect: egui::Rect, inset: f32) {
