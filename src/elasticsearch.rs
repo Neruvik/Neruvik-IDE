@@ -166,10 +166,10 @@ pub(super) fn restore_ca_files(
     trust: &crate::trust::Project,
 ) {
     for (environment, config) in &mut settings.elasticsearch {
-        if let Some(ca) = trust.elastic_ca.get(environment) {
-            if origin(&config.url).as_ref() == Ok(&ca.origin) {
-                config.ca_file.clone_from(&ca.path);
-            }
+        if let Some(ca) = trust.elastic_ca.get(environment)
+            && origin(&config.url).as_ref() == Ok(&ca.origin)
+        {
+            config.ca_file.clone_from(&ca.path);
         }
     }
 }
@@ -489,9 +489,11 @@ mod tests {
         let local = &settings.elasticsearch["Local"];
         assert_eq!(local.ca_file, path);
         assert!(!serde_json::to_string(local)?.contains("ca_file"));
-        assert!(curl(local, &reqwest::Method::GET, "/", "")
-            .unwrap()
-            .contains(&format!("--cacert '{path}'")));
+        assert!(
+            curl(local, &reqwest::Method::GET, "/", "")
+                .unwrap()
+                .contains(&format!("--cacert '{path}'"))
+        );
         let mut reopened: crate::workspace::Settings =
             serde_json::from_str(&serde_json::to_string(&settings)?)?;
         reopened.elasticsearch.get_mut("Local").unwrap().url = "https://elsewhere.test".into();
@@ -512,9 +514,11 @@ mod tests {
         assert!(config.client(&https).is_err());
         std::fs::write(&file, "not a certificate")?;
         assert!(config.client(&https).is_err());
-        assert!(config
-            .client(&endpoint("http://localhost", "/").unwrap())
-            .is_err());
+        assert!(
+            config
+                .client(&endpoint("http://localhost", "/").unwrap())
+                .is_err()
+        );
         config.ca_file = "relative.pem".into();
         assert!(config.client(&https).is_err());
         Ok(())
@@ -523,7 +527,7 @@ mod tests {
     #[cfg(target_os = "linux")]
     #[test]
     fn https_needs_the_selected_root() -> Result<(), Box<dyn std::error::Error>> {
-        use rustls::pki_types::{pem::PemObject, CertificateDer, PrivateKeyDer};
+        use rustls::pki_types::{CertificateDer, PrivateKeyDer, pem::PemObject};
         let dir = tempfile::tempdir()?;
         // Generate a short-lived self-signed server certificate. No test key lives in the repo.
         let generated = std::process::Command::new("openssl")

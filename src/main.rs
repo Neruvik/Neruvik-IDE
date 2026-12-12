@@ -290,10 +290,11 @@ struct PendingJump {
 impl Document {
     /// LSP coordinates in the real document, before projecting folded lines.
     fn cursor_position(&self) -> language::Position {
-        if let Some((revision, cursor, position)) = self.cached_position.get() {
-            if revision == self.changes && cursor == self.cursor {
-                return position;
-            }
+        if let Some((revision, cursor, position)) = self.cached_position.get()
+            && revision == self.changes
+            && cursor == self.cursor
+        {
+            return position;
         }
         let position = language::position(&self.text, self.cursor);
         self.cached_position
@@ -303,10 +304,10 @@ impl Document {
 
     /// Moving the caret does not change the line count.
     fn line_count(&self) -> usize {
-        if let Some((revision, count)) = self.cached_line_count.get() {
-            if revision == self.changes {
-                return count;
-            }
+        if let Some((revision, count)) = self.cached_line_count.get()
+            && revision == self.changes
+        {
+            return count;
         }
         let count = self.text.bytes().filter(|b| *b == b'\n').count() + 1;
         self.cached_line_count.set(Some((self.changes, count)));
