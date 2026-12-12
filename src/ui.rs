@@ -326,6 +326,10 @@ impl App {
                 self.scratch.open = false;
                 self.goto.open = false;
                 self.rename.open = false;
+                if self.find.open {
+                    self.find.open = false;
+                    self.focus_editor = true;
+                }
                 if self.inline.open {
                     self.inline.close();
                     self.focus_editor = true;

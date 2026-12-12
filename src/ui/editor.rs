@@ -67,6 +67,9 @@ impl App {
                     let request = self.editor_toolbar(ui, index);
                     self.file_bar(ui, ctx, index);
                     self.code_editor(ui, ctx, index, request);
+                    if self.find.open {
+                        outline_match(ui, &self.tabs[index], &self.find.text);
+                    }
                 }
             });
     }
@@ -805,7 +808,9 @@ impl App {
                             input.consume_key(egui::Modifiers::NONE, Key::Enter)
                         }))
                 {
+                    // Stay in Find: another Enter goes on to the next match.
                     self.find_next();
+                    input.request_focus();
                 }
                 if ui.add(crate::theme::compact("×")).clicked() {
                     self.find.open = false;
@@ -1091,6 +1096,7 @@ fn lines_label(hidden: usize) -> String {
 #[derive(Clone)]
 pub struct Layout {
     origin: egui::Pos2,
+    clip: egui::Rect,
     galley: Arc<egui::Galley>,
 }
 
@@ -1098,6 +1104,7 @@ impl Layout {
     fn of(output: &crate::text_edit::TextEditOutput) -> Self {
         Self {
             origin: output.galley_pos,
+            clip: output.text_clip_rect,
             galley: Arc::clone(&output.galley),
         }
     }
@@ -1119,12 +1126,41 @@ impl Layout {
         self.galley.text()
     }
 
+    /// Outline the characters between two offsets of [`Self::text`] on one line.
+    fn outline(&self, ui: &Ui, range: std::ops::Range<usize>) {
+        let at = |offset| {
+            self.galley
+                .pos_from_cursor(CCursor::new(offset))
+                .translate(self.origin.to_vec2())
+        };
+        ui.painter().with_clip_rect(self.clip).rect_stroke(
+            at(range.start).union(at(range.end)),
+            2.0,
+            Stroke::new(1.0_f32, pal().accent),
+            egui::StrokeKind::Outside,
+        );
+    }
+
     /// The screen position of the character at this offset of [`Self::text`].
     pub fn position(&self, offset: usize) -> egui::Pos2 {
         self.galley
             .pos_from_cursor(CCursor::new(offset))
             .translate(self.origin.to_vec2())
             .center()
+    }
+}
+
+/// Outline the match at the caret. While Find has the focus, the editor draws no caret or
+/// selection that would show it.
+fn outline_match(ui: &Ui, tab: &Document, query: &str) {
+    let found =
+        !query.is_empty() && tab.text[crate::byte_at(&tab.text, tab.cursor)..].starts_with(query);
+    if let Some(layout) = Layout::load(ui.ctx()).filter(|_| found) {
+        let end = tab.cursor + query.chars().count();
+        layout.outline(
+            ui,
+            tab.view.to_display(tab.cursor)..tab.view.to_display(end),
+        );
     }
 }
 

@@ -2002,7 +2002,6 @@ impl App {
                 .or_else(|| tab.text.find(&self.find.text));
             if let Some(next) = next {
                 tab.jump_to(tab.text[..next].chars().count());
-                self.focus_editor = true;
             } else {
                 self.status = t!("app.status.no_matches").into_owned();
             }

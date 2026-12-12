@@ -22,7 +22,7 @@ Coverage values:
 | `editing.completion` | Completion while typing or Ctrl+Space | `language.rs`, `ui/editor.rs` | `language/complete-word` | partial |
 | `editing.formatting` | Format the file | `formatting.rs` | `language/format-on-save` | covered |
 | `navigation.goto-line` | Go to a line or line:column | `editing.rs` | `navigation/goto-column-past-line-end`, `navigation/goto-line-emoji-column`, `navigation/goto-line-focus-on-first-open`, `navigation/goto-line-only` | covered |
-| `navigation.find-in-file` | Find in the current file | `ui/editor.rs`, `main.rs` (`find_next`) | `navigation/find-in-file`, `navigation/find-next-wraps` | covered |
+| `navigation.find-in-file` | Find in the current file | `ui/editor.rs`, `main.rs` (`find_next`) | `navigation/find-enter-keeps-going`, `navigation/find-in-file`, `navigation/find-next-wraps` | covered |
 | `navigation.tabs` | Close, switch and pick tabs by number | `main.rs`, `ui.rs` | `files/close-unsaved-tab-asks`, `navigation/close-tab`, `navigation/next-tab`, `navigation/select-tab-by-number` | covered |
 | `navigation.palette` | Command palette and double Shift | `ui.rs`, `search.rs` | `navigation/palette-opens-file` | partial |
 | `navigation.jump-history` | Back and forward between jumps | `main.rs`, `editing.rs` | `navigation/jump-back-and-forward` | covered |
