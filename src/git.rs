@@ -1189,6 +1189,32 @@ fn no_repository(ui: &mut Ui, error: Option<&str>) {
 
 /// The branch name as the row shows it: whole when it fits in `columns` monospace characters,
 /// otherwise cut and ended with `…`, so a long name keeps its row on one line.
+/// How many monospace characters of `advance` pixels fit in `width` pixels.
+///
+/// Both values come from egui: pixel sizes that are finite and non-negative in
+/// practice. A bad value falls back to one column instead of saturating, so the
+/// elided text always has room for the ellipsis. The float-to-integer step is
+/// the only one in the eliding path, and Clippy's truncation and sign-loss lints
+/// cannot see the clamp above it, so they are allowed here with that reason.
+#[expect(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    reason = "the ratio is clamped to at least 1 and both inputs are checked finite and positive above"
+)]
+fn columns_for(width: f32, advance: f32) -> usize {
+    let advance = if advance.is_finite() && advance > 0.0 {
+        advance
+    } else {
+        1.0
+    };
+    let width = if width.is_finite() && width > 0.0 {
+        width
+    } else {
+        0.0
+    };
+    (width / advance).floor().max(1.0) as usize
+}
+
 fn branch_text(name: &str, columns: usize) -> String {
     if name.chars().count() <= columns {
         return name.to_owned();
@@ -1249,7 +1275,7 @@ fn branch_row(
             }
             let font = FontId::monospace(12.0);
             let advance = ui.fonts(|fonts| fonts.glyph_width(&font, 'M')).max(1.0);
-            let columns = (ui.available_width() / advance).floor().max(1.0) as usize;
+            let columns = columns_for(ui.available_width(), advance);
             ui.add(
                 egui::Label::new(
                     RichText::new(branch_text(&branch, columns))
