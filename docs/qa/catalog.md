@@ -37,7 +37,7 @@ Coverage values:
 | `files.drop` | Drop files on the window | `drop.rs` | `files/drop-opens-tab` | partial |
 | `project.open` | Open a project or a single file, welcome screen | `workspace.rs`, `welcome.rs`, `single.rs` | | none |
 | `project.preferences` | Theme, font size, indentation, minimap, language and shortcuts | `preferences.rs`, `theme.rs`, `i18n.rs` | `editing/indent-follows-preference`, `navigation/shortcut-reference` | partial |
-| `run.tasks` | Run configurations, environments, Make | `runs.rs`, `execution.rs`, `make.rs` | `run/run-configuration` | partial |
+| `run.tasks` | Run configurations, environments, Make | `runs.rs`, `execution.rs`, `make.rs` | `run/run-configuration`, `run/picker-targets` | partial |
 | `run.terminal` | Terminal and command mode | `pty.rs`, `ui/dock.rs` | | none (live only) |
 | `run.tests` | Test explorer | `testing.rs`, `ui/tests_panel.rs` | | none |
 | `run.debugger` | Breakpoints and debugging | `debugger.rs`, `ui/debug_panel.rs` | | manual (debugger) |

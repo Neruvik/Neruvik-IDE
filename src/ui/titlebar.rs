@@ -1,6 +1,6 @@
 use crate::chrome::paint_icon;
 use crate::{
-    App, Context, FontId, RichText, Stroke, Ui, Workspace, bar, caption, chrome, name, pal, welcome,
+    App, Context, FontId, RichText, Stroke, Ui, bar, caption, chrome, name, pal, runs, welcome,
 };
 
 impl App {
@@ -107,9 +107,9 @@ impl App {
         )
         .clicked()
         {
-            action = Some(TopAction::Run);
+            action = Some(TopAction::Run(self.task));
         }
-        if let Some(picked) = run_picker(ui, workspace, self.task) {
+        if let Some(picked) = run_picker(ui, self) {
             action = Some(picked);
         }
         action
@@ -118,7 +118,16 @@ impl App {
     fn top_action(&mut self, action: TopAction, ctx: &Context) {
         match action {
             TopAction::ToggleAgent => self.agent = !self.agent,
-            TopAction::Run => self.run_task(ctx),
+            TopAction::Run(index) => self.run_configuration(index, ctx),
+            TopAction::RunFile => {
+                if let Some(tab) = self.active.and_then(|i| self.tabs.get(i))
+                    && !tab.dirty()
+                    && !tab.saving()
+                    && let Some(config) = runs::script(&tab.relative)
+                {
+                    self.launch_config(crate::RunTarget::Script(&config), ctx);
+                }
+            }
             TopAction::Stop => self.execution.stop(),
             TopAction::Select(index) => {
                 self.task = index;
@@ -135,7 +144,8 @@ impl App {
 enum TopAction {
     ToggleAgent,
     Shelves,
-    Run,
+    Run(usize),
+    RunFile,
     RunAndFix,
     Stop,
     Select(usize),
@@ -208,7 +218,9 @@ fn search_box(ui: &mut Ui, atlas: Option<&egui::TextureHandle>, width: f32) -> b
     response.on_hover_text(t!("titlebar.search")).clicked()
 }
 
-fn run_picker(ui: &mut Ui, workspace: &Workspace, task: usize) -> Option<TopAction> {
+fn run_picker(ui: &mut Ui, app: &App) -> Option<TopAction> {
+    let workspace = app.workspace.as_ref()?;
+    let task = app.task;
     let mut action = None;
     let none = t!("titlebar.run.none");
     let selected = workspace
@@ -216,10 +228,35 @@ fn run_picker(ui: &mut Ui, workspace: &Workspace, task: usize) -> Option<TopActi
         .get(task)
         .map_or(&*none, |config| config.name.as_str());
     chrome::picker(ui, "run-configuration", 160.0, selected, None, |ui| {
-        for (index, config) in workspace.runs.iter().enumerate() {
-            if ui.selectable_label(task == index, &config.name).clicked() {
-                action = Some(TopAction::Select(index));
+        let idle = app.execution.active.is_none();
+        if let Some(tab) = app.active.and_then(|i| app.tabs.get(i))
+            && let Some(config) = runs::script(&tab.relative)
+        {
+            let saved = !tab.dirty() && !tab.saving();
+            let label = t!("titlebar.run.file", file = config.name);
+            let mut response = ui.add_enabled(idle && saved, egui::Button::new(label));
+            if !saved {
+                response = response.on_disabled_hover_text(t!("titlebar.run.save_first"));
             }
+            if response.clicked() {
+                action = Some(TopAction::RunFile);
+            }
+            ui.separator();
+        }
+        for (index, config) in workspace.runs.iter().enumerate() {
+            ui.horizontal(|ui| {
+                let label = t!("titlebar.run.once", name = config.name);
+                if chrome::run_button(ui, &label, idle).clicked() {
+                    action = Some(TopAction::Run(index));
+                }
+                if ui
+                    .selectable_label(task == index, &config.name)
+                    .on_hover_text(format!("{} {}", config.program, config.args))
+                    .clicked()
+                {
+                    action = Some(TopAction::Select(index));
+                }
+            });
         }
         if !workspace.runs.is_empty() {
             ui.separator();

@@ -236,6 +236,11 @@ struct Workspace {
     plugins: Vec<(&'static Plugin, PathBuf)>,
     runs: Vec<RunConfig>,
 }
+enum RunTarget<'a> {
+    Configured(usize),
+    Script(&'a RunConfig),
+}
+
 impl Workspace {
     fn root(&self) -> &Path {
         self.project.root()
@@ -1067,19 +1072,27 @@ impl App {
     }
 
     fn run_task(&mut self, ctx: &Context) {
+        self.run_configuration(self.task, ctx);
+    }
+
+    fn run_configuration(&mut self, index: usize, ctx: &Context) {
+        self.launch_config(RunTarget::Configured(index), ctx);
+    }
+
+    fn launch_config(&mut self, target: RunTarget<'_>, ctx: &Context) {
         if self.execution.active.is_some() {
             return;
         }
-        let variables = self.variables();
-        let Some((root, config)) = self.workspace.as_ref().and_then(|workspace| {
-            Some((
-                workspace.root().to_path_buf(),
-                workspace.runs.get(self.task)?.clone(),
-            ))
+        let Some(workspace) = &self.workspace else {
+            return;
+        };
+        let Some(config) = (match target {
+            RunTarget::Configured(index) => workspace.runs.get(index),
+            RunTarget::Script(config) => Some(config),
         }) else {
             return;
         };
-        match runs::launch(&root, &config, &variables, ctx) {
+        match runs::launch(workspace.root(), config, &self.variables(), ctx) {
             Ok(job) => {
                 self.execution.start(Stream::Output, job, &config.name);
                 self.dock = Some(Dock::Process(Stream::Output));

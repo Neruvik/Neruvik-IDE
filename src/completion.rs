@@ -40,7 +40,7 @@ fn phpdoc(_: &crate::App, tab: &Document) -> Vec<Local> {
     phpdoc_tags(&tab.text, tab.cursor)
 }
 
-/// Only complete a tag at the start of a PHPDoc line, including an inline opening.
+/// Only complete a tag at the start of a `PHPDoc` line, including an inline opening.
 fn phpdoc_tags(text: &str, cursor: usize) -> Vec<Local> {
     let (before, after) = text.split_at(byte_at(text, cursor));
     let line = before
@@ -97,7 +97,7 @@ pub(super) fn local_items(app: &crate::App, tab: &Document) -> Vec<Item> {
 }
 
 impl Item {
-    /// LSP completion documentation can be a string or MarkupContent.
+    /// LSP completion documentation can be a string or `MarkupContent`.
     pub(super) fn documentation(&self) -> Option<&str> {
         let Self::Server(item) = self else {
             return None;
