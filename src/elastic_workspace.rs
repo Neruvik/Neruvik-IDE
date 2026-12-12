@@ -146,7 +146,11 @@ impl Panel {
         };
         match self.mode.as_str() {
             "indices" => self.indices.set_list(value, supplement),
-            "index-detail" => self.indices.set_detail(&value, supplement),
+            "index-detail" => {
+                self.queries
+                    .remember_mapping(&self.index, &value[&self.index]["mappings"]);
+                self.indices.set_detail(&value, supplement);
+            }
             "index-action" => self.reload_indices = true,
             "document-create" | "document-update" | "document-delete" => {
                 let key = match self.mode.as_str() {
@@ -346,7 +350,18 @@ impl App {
                 w.response = response.body;
                 if success {
                     w.apply_response(elapsed, supplement, call.as_ref());
+                } else if w.mode == "query" {
+                    let body = serde_json::from_str::<Value>(&w.response).unwrap_or_default();
+                    let error = &body["error"];
+                    let reason = error["root_cause"][0]["reason"]
+                        .as_str()
+                        .or_else(|| error["reason"].as_str())
+                        .or_else(|| error.as_str())
+                        .unwrap_or(&w.status);
+                    w.queries
+                        .fail(t!("es.queries.error", reason = reason).into_owned());
                 } else if w.mode == "index-detail" {
+                    w.queries.remember_mapping(&w.index, &Value::Null);
                     w.indices.set_detail(&Value::Null, supplement);
                 }
             }
@@ -600,6 +615,9 @@ impl App {
     }
 
     fn elastic_diagnostics_ui(&mut self, ui: &mut Ui, ctx: &Context) {
+        if self.elastic_workspace.dashboard.diagnostics(ui) {
+            self.start_elastic_dashboard(ctx);
+        }
         let panel = &mut self.elastic_workspace;
         let call = card(ui, |ui| {
             ui.label(t!("es.diagnostics.hint"));
@@ -637,6 +655,12 @@ impl App {
         } else if let Some(diagnostic) = panel.diagnostic.filter(|_| !panel.data.is_null()) {
             card(ui, |ui| {
                 section_title(ui, &diagnostic.title());
+                if let Some(tasks) = panel.data["tasks"].as_array() {
+                    ui.strong(t!("es.diagnostics.queue_size", count = tasks.len()));
+                }
+                if let Some(reason) = panel.data["allocate_explanation"].as_str() {
+                    ui.colored_label(pal().amber, reason);
+                }
                 show_data(ui, &panel.data);
             });
         }

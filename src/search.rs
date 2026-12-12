@@ -148,7 +148,7 @@ pub fn matches_mask(masks: &[String], path: &Path) -> bool {
 /// Whether `text` matches a mask where `*` stands for any run of characters and `?`
 /// for one character. A mismatch after a star retries from that star one character
 /// further, so the time is O(mask × text) however many stars the mask has.
-fn glob(mask: &str, text: &str) -> bool {
+pub(crate) fn glob(mask: &str, text: &str) -> bool {
     let mask: Vec<char> = mask.chars().collect();
     let text: Vec<char> = text.chars().collect();
     let (mut m, mut t) = (0, 0);

@@ -872,3 +872,30 @@ es.queries.response:
 es.queries.open_response:
   en: "Open JSON in a tab"
   pl: "Otwórz JSON w karcie"
+es.diagnostics.unassigned:
+  en: "Unassigned shards"
+  pl: "Nieprzydzielone shardy"
+es.diagnostics.initializing:
+  en: "Initializing shards"
+  pl: "Inicjalizowane shardy"
+es.diagnostics.timeout:
+  en: "The cluster health check timed out."
+  pl: "Przekroczono czas sprawdzania stanu klastra."
+es.diagnostics.queue_size:
+  en: "Pending tasks: %{count}"
+  pl: "Oczekujące zadania: %{count}"
+es.queries.timeout:
+  en: "Query timed out"
+  pl: "Przekroczono czas zapytania"
+es.queries.failed:
+  en: "Failed shards: %{count}"
+  pl: "Shardy z błędem: %{count}"
+es.queries.no_matches:
+  en: "No documents match this query."
+  pl: "Żaden dokument nie pasuje do zapytania."
+es.queries.inspect:
+  en: "Inspect this hit"
+  pl: "Pokaż szczegóły wyniku"
+es.queries.error:
+  en: "Query failed. %{reason}"
+  pl: "Zapytanie nie powiodło się. %{reason}"

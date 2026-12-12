@@ -59,6 +59,11 @@
       "click": "Run"
     },
     {
+      "expect": {
+        "visible": "No results on this page."
+      }
+    },
+    {
       "click": "JSON"
     },
     {

@@ -1,0 +1,105 @@
+{
+  "name": "Inspect a document from a partial response",
+  "feature": "data.elasticsearch",
+  "fixture": "rust-basic",
+  "files": {
+    ".neruvik/config.json": "{\n  \"elasticsearch\": {\n    \"Local\": {\n      \"url\": \"${HTTP}\",\n      \"username\": \"\",\n      \"auth\": \"none\"\n    }\n  }\n}\n"
+  },
+  "http": {
+    "GET /": {
+      "body": {
+        "cluster_name": "qa-cluster"
+      }
+    },
+    "GET /_cluster/health": {
+      "body": {
+        "cluster_name": "qa-cluster",
+        "status": "green"
+      }
+    },
+    "GET /_cat/indices": {
+      "body": [
+        {
+          "index": "products",
+          "status": "open"
+        }
+      ]
+    },
+    "GET /_cat/shards": {
+      "body": []
+    },
+    "GET /_nodes/stats/os,jvm,fs,indices/shard_stats": {
+      "body": {
+        "nodes": {}
+      }
+    },
+    "POST /*/_search": {
+      "body": {
+        "timed_out": false,
+        "_shards": {
+          "failed": 1,
+          "successful": 1,
+          "total": 2
+        },
+        "hits": {
+          "total": 1,
+          "hits": [
+            {
+              "_index": "products",
+              "_id": "p-1",
+              "_source": {
+                "title": "Camera",
+                "stock": 5
+              }
+            }
+          ]
+        }
+      }
+    }
+  },
+  "modes": [
+    "headless"
+  ],
+  "steps": [
+    {
+      "keys": "Mod+J"
+    },
+    {
+      "click": "Elastic"
+    },
+    {
+      "expect": {
+        "visible": "products"
+      }
+    },
+    {
+      "click": "Queries"
+    },
+    {
+      "click": "Run"
+    },
+    {
+      "expect": {
+        "visible": "Partial Results"
+      }
+    },
+    {
+      "expect": {
+        "visible": "Failed shards: 1"
+      }
+    },
+    {
+      "click": "p-1"
+    },
+    {
+      "expect": {
+        "visible": "products / p-1"
+      }
+    },
+    {
+      "expect": {
+        "visible": "stock  5"
+      }
+    }
+  ]
+}
