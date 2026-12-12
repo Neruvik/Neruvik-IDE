@@ -1,7 +1,6 @@
 use crate::chrome::paint_icon;
 use crate::{
-    App, Context, FontId, RichText, Stroke, Ui, Workspace, caption, chrome, name, pal, panel,
-    welcome,
+    App, Context, FontId, RichText, Stroke, Ui, Workspace, bar, caption, chrome, name, pal, welcome,
 };
 
 impl App {
@@ -9,7 +8,7 @@ impl App {
         let ctx = &root.ctx().clone();
         egui::Panel::top("title")
             .exact_size(53.0)
-            .frame(panel(pal().chrome))
+            .frame(bar(pal().chrome))
             .show(root, |ui| {
                 ui.horizontal_centered(|ui| {
                     ui.spacing_mut().item_spacing.x = 4.0;
@@ -28,7 +27,7 @@ impl App {
                     } else {
                         35.0
                     };
-                    let window_controls = if cfg!(windows) { 150.0 } else { 0.0 };
+                    let window_controls = if chrome::custom_frame() { 150.0 } else { 0.0 };
                     let search_end = screen.right() - actions_width - window_controls;
                     let left = ui.cursor().left();
                     let width = (screen.width() * 0.30)

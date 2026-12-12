@@ -2,7 +2,7 @@ use std::borrow::Cow;
 
 use crate::chrome::paint_icon;
 use crate::{
-    App, Color32, Context, Dock, FontId, Sidebar, Stream, Stroke, Ui, pal, panel, preferences,
+    App, Color32, Context, Dock, FontId, Sidebar, Stream, Stroke, Ui, bar, pal, preferences,
     search, tools,
 };
 
@@ -15,7 +15,7 @@ impl App {
         egui::Panel::left("rail")
             .exact_size(if icons_only { 54.0 } else { 77.0 })
             .resizable(false)
-            .frame(panel(pal().rail))
+            .frame(bar(pal().rail))
             .show(root, |ui| {
                 let atlas = self.icon_atlas.as_ref();
                 ui.with_layout(egui::Layout::bottom_up(egui::Align::Center), |ui| {

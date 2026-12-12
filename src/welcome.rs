@@ -1,6 +1,6 @@
 use super::{
-    App, Color32, FontId, Frame, Key, Path, PathBuf, RichText, Stroke, Ui, chrome, fs, name, pal,
-    panel, workspace,
+    App, Color32, FontId, Frame, Key, Path, PathBuf, RichText, Stroke, Ui, bar, chrome, fs, name,
+    pal, workspace,
 };
 
 /// Permanent invite to the IDE's Discord community.
@@ -73,8 +73,7 @@ impl App {
             .frame(
                 Frame::new()
                     .fill(pal().side)
-                    .inner_margin(egui::Margin::symmetric(20, 24))
-                    .stroke(Stroke::new(1.0_f32, pal().line)),
+                    .inner_margin(egui::Margin::symmetric(20, 24)),
             )
             .show(root, |ui| {
                 ui.horizontal(|ui| {
@@ -143,7 +142,7 @@ impl App {
         let ctx = &root.ctx().clone();
         egui::Panel::top("welcome-title")
             .exact_size(38.0)
-            .frame(panel(pal().chrome))
+            .frame(bar(pal().chrome))
             .show(root, |ui| {
                 ui.horizontal_centered(|ui| {
                     ui.add_space(6.0);
