@@ -2040,8 +2040,9 @@ impl eframe::App for App {
         language::stop_all(self.clients.drain().map(|(_, client)| client));
     }
 
-    fn ui(&mut self, root: &mut Ui, _: &mut eframe::Frame) {
-        let ctx = &root.ctx().clone();
+    /// Everything that is not drawing. eframe runs it also while the window is hidden or
+    /// minimized, when `ui` is not called, so background results, saves and closing go on.
+    fn logic(&mut self, ctx: &Context, _: &mut eframe::Frame) {
         self.track_window(ctx);
         if self.closing != Closing::Allowed && ctx.input(|input| input.viewport().close_requested())
         {
@@ -2061,9 +2062,12 @@ impl eframe::App for App {
             } else {
                 self.closing = Closing::No;
                 ctx.send_viewport_cmd(egui::ViewportCommand::Close);
-                return;
             }
         }
+    }
+
+    fn ui(&mut self, root: &mut Ui, _: &mut eframe::Frame) {
+        let ctx = &root.ctx().clone();
         // Before drawing: the project tree's rows are the ones drawn last frame.
         self.handle_drops(ctx);
         if self.workspace.is_none() && self.single.is_some() {
