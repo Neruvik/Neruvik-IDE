@@ -3,11 +3,52 @@ use std::borrow::Cow;
 use crate::chrome::{paint_clipped, paint_icon, search_field, TreeStyle};
 use crate::{
     caption, chrome, fs, name, pal, preferences, runs, search, workspace, App, BTreeMap, Context,
-    FontId, Frame, Key, Path, PathBuf, RichText, Sidebar, Stroke, TreeAction, Ui,
+    FontId, Frame, Key, Path, PathBuf, RichText, Sidebar, Stroke, TreeAction, TreeSelection, Ui,
 };
+
+#[derive(Clone, Copy, PartialEq)]
+enum ProjectAction {
+    Reveal,
+    ExpandAll,
+    CollapseAll,
+    Refresh,
+    Scratches,
+    Close,
+}
+
+fn project_actions(ui: &mut Ui, can_reveal: bool) -> Option<ProjectAction> {
+    let mut action = None;
+    if chrome::reveal_button(ui, can_reveal).clicked() {
+        action = Some(ProjectAction::Reveal);
+    }
+    ui.menu_button("…", |ui| {
+        for (item, label) in [
+            (ProjectAction::ExpandAll, t!("sidebar.project.expand_all")),
+            (
+                ProjectAction::CollapseAll,
+                t!("sidebar.project.collapse_all"),
+            ),
+            (ProjectAction::Refresh, t!("sidebar.project.refresh")),
+            (ProjectAction::Scratches, t!("sidebar.project.go_scratches")),
+            (ProjectAction::Close, t!("titlebar.project.close")),
+        ] {
+            if ui.button(label).clicked() {
+                action = Some(item);
+                ui.close_menu();
+            }
+        }
+    })
+    .response
+    .on_hover_text(t!("sidebar.project.actions"));
+    action
+}
 
 impl App {
     pub(crate) fn sidebar_header(&mut self, ui: &mut Ui, title: &str) {
+        self.sidebar_header_with(ui, title, |_| {});
+    }
+
+    fn sidebar_header_with(&mut self, ui: &mut Ui, title: &str, extra: impl FnOnce(&mut Ui)) {
         let mut search = false;
         ui.horizontal(|ui| {
             ui.add_space(6.0);
@@ -27,6 +68,7 @@ impl App {
                         false,
                     )
                     .clicked();
+                    extra(ui);
                 }
             });
         });
@@ -62,7 +104,21 @@ impl App {
     }
 
     fn project_tree(&mut self, ui: &mut Ui, ctx: &Context) {
-        self.sidebar_header(ui, &t!("sidebar.project.title"));
+        let open = self.workspace.is_some();
+        let can_reveal = self.workspace.as_ref().is_some_and(|workspace| {
+            self.active.is_some_and(|index| {
+                workspace
+                    .files
+                    .binary_search(&self.tabs[index].relative)
+                    .is_ok()
+            })
+        });
+        let mut command = None;
+        self.sidebar_header_with(ui, &t!("sidebar.project.title"), |ui| {
+            if open {
+                command = project_actions(ui, can_reveal);
+            }
+        });
         let Some(workspace) = &self.workspace else {
             ui.add_space(8.0);
             if ui.button(t!("sidebar.project.open")).clicked() {
@@ -84,53 +140,6 @@ impl App {
             return;
         };
         ui.add_space(4.0);
-        let (card, response) =
-            ui.allocate_exact_size(egui::vec2(ui.available_width(), 36.0), egui::Sense::click());
-        ui.painter().rect_filled(card, 8.0, pal().card);
-        let label = name(workspace.root());
-        let badge = label
-            .chars()
-            .next()
-            .unwrap_or('K')
-            .to_uppercase()
-            .collect::<String>();
-        let token = egui::Rect::from_center_size(
-            egui::pos2(card.left() + 19.0, card.center().y),
-            egui::vec2(20.0, 20.0),
-        );
-        ui.painter().rect_filled(token, 6.0, pal().active);
-        ui.painter().text(
-            token.center(),
-            egui::Align2::CENTER_CENTER,
-            badge,
-            FontId::monospace(11.0),
-            pal().accent,
-        );
-        paint_clipped(
-            ui,
-            card,
-            37.0,
-            &label,
-            FontId::proportional(14.0),
-            pal().ink,
-        );
-        let mut refresh = false;
-        let mut close = false;
-        response.context_menu(|ui| {
-            if ui.button(t!("sidebar.project.refresh")).clicked() {
-                refresh = true;
-                ui.close_menu();
-            }
-            if ui.button(t!("sidebar.project.go_scratches")).clicked() {
-                self.sidebar = Sidebar::Scratches;
-                ui.close_menu();
-            }
-            if ui.button(t!("titlebar.project.close")).clicked() {
-                close = true;
-                ui.close_menu();
-            }
-        });
-        ui.add_space(6.0);
         let mut map = false;
         let mut elastic = false;
         ui.horizontal_wrapped(|ui| {
@@ -149,9 +158,21 @@ impl App {
                 if workspace.indexing.is_some() {
                     ui.spinner();
                 }
+                match command {
+                    Some(ProjectAction::ExpandAll) => {
+                        workspace.tree.set_expanded(ui, Path::new(""), true);
+                    }
+                    Some(ProjectAction::CollapseAll) => {
+                        workspace.tree.set_expanded(ui, Path::new(""), false);
+                    }
+                    _ => {}
+                }
                 workspace.tree.show(
                     ui,
-                    current,
+                    TreeSelection {
+                        current,
+                        reveal: command == Some(ProjectAction::Reveal),
+                    },
                     Path::new(""),
                     self.icon_atlas.as_ref(),
                     &self.git,
@@ -160,12 +181,15 @@ impl App {
             });
         let action = tree.inner;
         self.drops.tree = Some((tree.inner_rect, targets));
-        if refresh {
+        if command == Some(ProjectAction::Refresh) {
             if let Some(workspace) = &mut self.workspace {
                 workspace.refresh(ctx);
             }
         }
-        if close {
+        if command == Some(ProjectAction::Scratches) {
+            self.sidebar = Sidebar::Scratches;
+        }
+        if command == Some(ProjectAction::Close) {
             self.close_project();
             return;
         }
@@ -560,6 +584,55 @@ mod tests {
     use super::*;
 
     #[test]
+    fn tree_actions_reach_nested_folders_and_scroll_to_the_active_file() {
+        let mut tree = crate::Tree::default();
+        let file = Path::new("src/deep/module.rs");
+        tree.insert(file);
+        tree.insert(Path::new("docs/guide/index.md"));
+        tree.insert(Path::new("README.md"));
+        let ctx = Context::default();
+        let frame = |expanded: Option<bool>, reveal| {
+            let mut rows = Vec::new();
+            let mut viewport = egui::Rect::NOTHING;
+            let _ = ctx.run(egui::RawInput::default(), |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    let scroll = egui::ScrollArea::vertical()
+                        .max_height(75.0)
+                        .animated(false)
+                        .show(ui, |ui| {
+                            if let Some(value) = expanded {
+                                tree.set_expanded(ui, Path::new(""), value);
+                            }
+                            let _ = tree.show(
+                                ui,
+                                TreeSelection {
+                                    current: Some(file),
+                                    reveal,
+                                },
+                                Path::new(""),
+                                None,
+                                &crate::git::Panel::default(),
+                                &mut rows,
+                            );
+                        });
+                    viewport = scroll.inner_rect;
+                });
+            });
+            (rows, viewport)
+        };
+        assert_eq!(frame(Some(true), false).0.len(), 7);
+        assert_eq!(frame(None, false).0.len(), 7);
+        assert_eq!(frame(Some(false), false).0.len(), 3);
+        assert_eq!(frame(None, false).0.len(), 3);
+        let _ = frame(None, true);
+        let (rows, viewport) = frame(None, false);
+        assert_eq!(rows.len(), 5);
+        let (row, parent) = &rows[3];
+        assert_eq!(parent, Path::new("src/deep"));
+        assert!(viewport.contains(row.center()));
+    }
+
+    #[test]
     fn hovering_a_folder_exposes_search_without_toggling_it() -> std::io::Result<()> {
         let project = tempfile::tempdir()?;
         let folder = Path::new("src");
@@ -589,6 +662,9 @@ mod tests {
             ctx.run(input, |ctx| editor.project_sidebar(ctx))
         };
         let idle = frame(&mut editor, Vec::new());
+        let project_name = name(project.path());
+        assert!(!idle.shapes.iter().any(|shape| matches!(&shape.shape,
+            egui::Shape::Text(text) if text.galley.text() == project_name)));
         let (_, targets) = editor.drops.tree.as_ref().expect("tree rows");
         let [(row, path)] = targets.as_slice() else {
             panic!("the folder starts collapsed");

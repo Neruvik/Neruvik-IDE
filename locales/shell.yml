@@ -41,9 +41,6 @@ titlebar.run.edit:
 titlebar.run.config_tooltip:
   en: "Run configuration"
   pl: "Konfiguracja uruchomienia"
-titlebar.environment.tooltip:
-  en: "Project environment (variables for tasks and terminal)"
-  pl: "Środowisko projektu (zmienne dla zadań i terminala)"
 statusbar.show_project:
   en: "Show project"
   pl: "Pokaż projekt"
@@ -107,6 +104,18 @@ sidebar.project.title:
 sidebar.project.open:
   en: "Open Project…"
   pl: "Otwórz projekt…"
+sidebar.project.expand_all:
+  en: "Expand All"
+  pl: "Rozwiń wszystko"
+sidebar.project.collapse_all:
+  en: "Collapse All"
+  pl: "Zwiń wszystko"
+sidebar.project.reveal:
+  en: "Reveal Active File"
+  pl: "Pokaż aktywny plik"
+sidebar.project.actions:
+  en: "Project Actions"
+  pl: "Akcje projektu"
 sidebar.project.refresh:
   en: "Refresh Files"
   pl: "Odśwież pliki"
