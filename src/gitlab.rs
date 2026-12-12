@@ -326,7 +326,7 @@ pub fn approval(iid: u64, approve: bool) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::review::{ci, threads, Ci};
+    use crate::review::{Ci, ci, threads};
 
     #[test]
     fn forge_follows_the_remote_host() {
@@ -420,8 +420,10 @@ mod tests {
         assert!(args.contains(&"projects/:id/merge_requests/7/discussions".to_owned()));
         assert!(args.contains(&"position[old_line]=3".to_owned()));
         assert!(args.contains(&"position[head_sha]=h".to_owned()));
-        assert!(line_comment(7, &refs, "a", 3, "RIGHT", "x")
-            .contains(&"position[new_line]=3".to_owned()));
+        assert!(
+            line_comment(7, &refs, "a", 3, "RIGHT", "x")
+                .contains(&"position[new_line]=3".to_owned())
+        );
         assert_eq!(
             resolve(7, "d1", true)[3],
             "projects/:id/merge_requests/7/discussions/d1?resolved=true"

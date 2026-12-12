@@ -415,13 +415,13 @@ impl Folds {
             // The old folds are ordered and apart: only the last one starting at or before
             // the new fold can hold it, and only those up to its end can cross it.
             let from = self.list.partition_point(|old| old.start <= start);
-            if let Some(old) = from.checked_sub(1).map(|at| self.list[at]) {
-                if end <= old.end {
-                    // Every block with its header before the old fold's last line starts
-                    // inside it too: skip them all, nothing of them is read.
-                    covered = lines.line(old.end).checked_sub(1);
-                    continue;
-                }
+            if let Some(old) = from.checked_sub(1).map(|at| self.list[at])
+                && end <= old.end
+            {
+                // Every block with its header before the old fold's last line starts
+                // inside it too: skip them all, nothing of them is read.
+                covered = lines.line(old.end).checked_sub(1);
+                continue;
             }
             let until = self.list.partition_point(|old| old.start < end);
             if self.list[from.saturating_sub(1)..until]
@@ -920,14 +920,13 @@ impl Projection {
             return Reconcile::Same;
         }
         // Removing the line break that follows a plain fold's hidden lines.
-        if end > start {
-            if let Some(fold) = self
+        if end > start
+            && let Some(fold) = self
                 .cuts
                 .iter()
                 .position(|cut| cut.kind == Kind::Plain && cut.at == *start)
-            {
-                return Reconcile::Unfold(fold);
-            }
+        {
+            return Reconcile::Unfold(fold);
         }
         let real = self.range_to_real(*start, *end);
         Reconcile::Edit(Edit {
@@ -1701,6 +1700,7 @@ fn two() {
 
 #[cfg(test)]
 mod layout {
+    use crate::RunUiQuiet as _;
     use egui::text::{CCursor, LayoutJob};
     use egui::{Context, FontId, RawInput, TextFormat};
 
@@ -1709,7 +1709,8 @@ mod layout {
     #[test]
     fn leading_space_gaps_a_row_without_changing_its_text() {
         let ctx = Context::default();
-        let _ = ctx.run(RawInput::default(), |ctx| {
+        let _ = ctx.run_ui_quiet(RawInput::default(), |ui| {
+            let ctx = &ui.ctx().clone();
             let format = TextFormat {
                 font_id: FontId::monospace(14.0),
                 ..TextFormat::default()
@@ -1718,13 +1719,13 @@ mod layout {
                 let mut job = LayoutJob::default();
                 job.append("fn a() {", 0.0, format.clone());
                 job.append("}", gap, format.clone());
-                ctx.fonts(|fonts| fonts.layout_job(job))
+                ctx.fonts_mut(|fonts| fonts.layout_job(job))
             };
             let (plain, gapped) = (layout(0.0), layout(40.0));
             assert_eq!((plain.rows.len(), gapped.rows.len()), (1, 1));
             assert_eq!(gapped.job.text, plain.job.text);
             let x = |galley: &egui::Galley, index: usize| {
-                galley.pos_from_ccursor(CCursor::new(index)).min.x
+                galley.pos_from_cursor(CCursor::new(index)).min.x
             };
             assert!(
                 (x(&gapped, 7) - x(&plain, 7)).abs() < 0.01,
@@ -1734,7 +1735,7 @@ mod layout {
             assert!((x(&gapped, 8) - x(&plain, 8) - 40.0).abs() < 0.01);
             // A click inside the gap lands on the collapse point.
             let click = gapped.cursor_from_pos(egui::vec2(x(&plain, 8) + 20.0, 5.0));
-            assert_eq!(click.ccursor.index, 8);
+            assert_eq!(click.index.0, 8);
         });
     }
 }

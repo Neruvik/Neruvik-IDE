@@ -1,6 +1,6 @@
 use super::{
-    fs, language, mpsc, pal, App, BTreeMap, Color32, Context, Dock, Duration, Frame, Instant,
-    PathBuf, Receiver, RichText, TryRecvError, Ui, Value,
+    App, BTreeMap, Color32, Context, Dock, Duration, Frame, Instant, PathBuf, Receiver, RichText,
+    TryRecvError, Ui, Value, fs, language, mpsc, pal,
 };
 use std::io::Read;
 
@@ -310,12 +310,11 @@ impl App {
             .collect();
         for entry in fs::read_dir(root.join(DIR)).into_iter().flatten().flatten() {
             let path = entry.path();
-            if path.extension().is_some_and(|ext| ext == "http") {
-                if let Ok(relative) = path.strip_prefix(root) {
-                    if !paths.iter().any(|known| known == relative) {
-                        paths.push(relative.to_path_buf());
-                    }
-                }
+            if path.extension().is_some_and(|ext| ext == "http")
+                && let Ok(relative) = path.strip_prefix(root)
+                && !paths.iter().any(|known| known == relative)
+            {
+                paths.push(relative.to_path_buf());
             }
         }
         paths.sort();
@@ -579,10 +578,12 @@ https://example.com/plain
         );
         assert!(response.starts_with("HTTP 201 Created"), "{response}");
         assert!(response.contains("\"ok\": true"), "{response}");
-        assert!(send(&Request {
-            url: "ftp://x".into(),
-            ..request
-        })
-        .is_err());
+        assert!(
+            send(&Request {
+                url: "ftp://x".into(),
+                ..request
+            })
+            .is_err()
+        );
     }
 }

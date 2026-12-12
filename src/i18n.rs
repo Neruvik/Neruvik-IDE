@@ -54,11 +54,7 @@ pub fn answer_language() -> &'static str {
 }
 
 fn answer_language_in(locale: &str) -> &'static str {
-    if locale == "pl" {
-        "Polish"
-    } else {
-        "English"
-    }
+    if locale == "pl" { "Polish" } else { "English" }
 }
 
 /// Polish for a `pl` system locale such as `pl-PL` or `pl_PL.UTF-8`, English for

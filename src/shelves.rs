@@ -1,6 +1,6 @@
 use super::{
-    caption, fs, io, pal, read_text, workspace, App, Context, Frame, Path, PathBuf, RichText,
-    Stroke,
+    App, Context, Frame, Path, PathBuf, RichText, Stroke, caption, fs, io, pal, read_text,
+    workspace,
 };
 use crate::i18n::plural;
 use serde::{Deserialize, Serialize};
@@ -261,14 +261,13 @@ impl App {
             let (path, opened, cursor) = match step {
                 Restore::Open { path, text, cursor } => {
                     let opened = self.load_tab(&path);
-                    if opened {
-                        if let (Some(text), Some(tab)) =
+                    if opened
+                        && let (Some(text), Some(tab)) =
                             (text, self.active.map(|index| &mut self.tabs[index]))
-                        {
-                            tab.text = text;
-                            tab.changes += 1;
-                            tab.highlight = None;
-                        }
+                    {
+                        tab.text = text;
+                        tab.changes += 1;
+                        tab.highlight = None;
                     }
                     (path, opened, cursor)
                 }
@@ -324,7 +323,7 @@ impl App {
         let mut restore = None;
         let mut remove = None;
         egui::Window::new(t!("shelves.title"))
-            .id(egui::Id::new("shelves"))
+            .id(egui::Id::unique("shelves"))
             .open(&mut open)
             .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
             .fixed_size([560.0, 340.0])

@@ -1,7 +1,7 @@
 //! What the agent costs: tokens and dollars per run, per day in `.neruvik/usage.json`, and
 //! the project's daily limit.
 
-use crate::{history, workspace, Path, PathBuf, Value};
+use crate::{Path, PathBuf, Value, history, workspace};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 

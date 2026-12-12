@@ -16,8 +16,8 @@ mod tests_panel;
 mod titlebar;
 
 use super::{
-    pal, preferences, App, Closing, Context, Dock, Frame, Key, Operation, RichText, Stroke,
-    Workspace,
+    App, Closing, Context, Dock, Frame, Key, Operation, RichText, Stroke, Workspace, pal,
+    preferences,
 };
 
 use editor::editor_id;
@@ -57,7 +57,7 @@ impl App {
         if self.palette.open {
             let mut visible = true;
             egui::Window::new(t!("titlebar.search"))
-                .id(egui::Id::new("search_everywhere"))
+                .id(egui::Id::unique("search_everywhere"))
                 .open(&mut visible)
                 .anchor(egui::Align2::CENTER_TOP, [0.0, 98.0])
                 .default_width(550.0)
@@ -80,30 +80,28 @@ impl App {
         if self.scratch.open {
             let mut visible = true;
             egui::Window::new(t!("shell.scratch.title"))
-                .id(egui::Id::new("new_scratch"))
+                .id(egui::Id::unique("new_scratch"))
                 .open(&mut visible)
                 .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
                 .collapsible(false)
                 .show(ctx, |ui| {
                     ui.label(t!("shell.scratch.name"));
                     let input = ui.add(crate::theme::input(&mut self.scratch.text));
-                    if ui
+                    if (ui
                         .add(crate::theme::primary(egui::Button::new(t!(
                             "shell.scratch.create"
                         ))))
                         .clicked()
-                        || (input.lost_focus() && ui.input(|input| input.key_pressed(Key::Enter)))
+                        || (input.lost_focus() && ui.input(|input| input.key_pressed(Key::Enter))))
+                        && let Some(workspace) = &self.workspace
                     {
-                        if let Some(workspace) = &self.workspace {
-                            match workspace.project.create_scratch(self.scratch.text.trim()) {
-                                Ok(path) => {
-                                    self.open_tab(&path);
-                                    self.scratch.open = false;
-                                }
-                                Err(error) => {
-                                    self.status =
-                                        t!("shell.scratch.error", error = error).into_owned();
-                                }
+                        match workspace.project.create_scratch(self.scratch.text.trim()) {
+                            Ok(path) => {
+                                self.open_tab(&path);
+                                self.scratch.open = false;
+                            }
+                            Err(error) => {
+                                self.status = t!("shell.scratch.error", error = error).into_owned();
                             }
                         }
                     }
@@ -132,7 +130,7 @@ impl App {
             t!("shell.closing.unsaved_title")
         };
         egui::Window::new(title)
-            .id(egui::Id::new("closing_confirm"))
+            .id(egui::Id::unique("closing_confirm"))
             .collapsible(false)
             .resizable(false)
             .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
@@ -175,14 +173,13 @@ impl App {
         if let Some(index) = self
             .active
             .filter(|_| self.tool.is_none() && claimed.is_empty())
+            && self.line_shortcuts(ctx, index)
         {
-            if self.line_shortcuts(ctx, index) {
-                self.carets.collapse();
-                self.editor_changed(ctx);
-            }
+            self.carets.collapse();
+            self.editor_changed(ctx);
         }
         // The shell owns Ctrl keys and Escape; on macOS the Command shortcuts still work.
-        let shell = ctx.memory(|memory| memory.has_focus(egui::Id::new("neruvik-shell")));
+        let shell = ctx.memory(|memory| memory.has_focus(egui::Id::unique("neruvik-shell")));
         // ⌘/Ctrl − and = fold code in the editor; elsewhere they are egui's zoom, which
         // runs at the end of the frame on the keys left over.
         let editor = self.editor_focused(ctx);
@@ -241,7 +238,9 @@ impl App {
                 };
                 self.git.wanted |= self.dock == Some(Dock::Git);
             }
-            Key::Enter if ctx.memory(|memory| memory.has_focus(egui::Id::new("agent-prompt"))) => {
+            Key::Enter
+                if ctx.memory(|memory| memory.has_focus(egui::Id::unique("agent-prompt"))) =>
+            {
                 // While the agent works, the message joins the queue.
                 self.send_agent(ctx);
             }
@@ -283,7 +282,7 @@ impl App {
                 self.find.open = !self.find.open;
                 self.focus_editor = !self.find.open;
                 if self.find.open {
-                    ctx.memory_mut(|memory| memory.request_focus(egui::Id::new("neruvik-find")));
+                    ctx.memory_mut(|memory| memory.request_focus(egui::Id::unique("neruvik-find")));
                 }
             }
             Key::W => self.close_current(),

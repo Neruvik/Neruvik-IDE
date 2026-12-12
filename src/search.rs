@@ -1,13 +1,13 @@
 use super::{
-    chrome, file_badge, fs, language, mpsc, name, pal, workspace, App, Context, Document, Duration,
-    FontId, Frame, HashMap, Instant, Key, LayoutJob, Path, PathBuf, Receiver, RichText, Stroke,
-    TextFormat, TryRecvError, Ui, Workspace, MAX_FILE,
+    App, Context, Document, Duration, FontId, Frame, HashMap, Instant, Key, LayoutJob, MAX_FILE,
+    Path, PathBuf, Receiver, RichText, Stroke, TextFormat, TryRecvError, Ui, Workspace, chrome,
+    file_badge, fs, language, mpsc, name, pal, workspace,
 };
 use regex::{Regex, RegexBuilder};
 use std::io::Read as _;
 use std::sync::{
-    atomic::{AtomicBool, Ordering},
     Arc,
+    atomic::{AtomicBool, Ordering},
 };
 
 pub const LIMIT: usize = 1000;
@@ -749,7 +749,7 @@ impl App {
         let mut visible = true;
         let mut chosen = None;
         egui::Window::new(t!("search.window.title"))
-            .id(egui::Id::new("project_search"))
+            .id(egui::Id::unique("project_search"))
             .open(&mut visible)
             .anchor(egui::Align2::CENTER_TOP, [0.0, 98.0])
             .default_width(720.0)
@@ -996,7 +996,7 @@ impl Panel {
                         )
                         .clicked();
                     if choose_directory {
-                        ui.close_menu();
+                        ui.close();
                     }
                 });
             changed |= ui
@@ -1145,7 +1145,7 @@ pub(crate) fn code_result_row(
     let file = name(path);
     response.widget_info(|| {
         egui::WidgetInfo::selected(
-            egui::WidgetType::SelectableLabel,
+            egui::Role::Button,
             true,
             selected,
             format!(
@@ -1214,7 +1214,7 @@ pub(crate) fn code_result_row(
         },
     );
     job.append(after, 0.0, plain);
-    let galley = ui.fonts(|fonts| fonts.layout_job(job));
+    let galley = ui.fonts_mut(|fonts| fonts.layout_job(job));
     painter.galley(
         egui::pos2(rect.left() + 36.0, rect.bottom() - 21.0),
         galley,
@@ -1226,6 +1226,7 @@ pub(crate) fn code_result_row(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::RunUiQuiet as _;
     use std::io;
 
     fn run(search: &Search) -> (Vec<Hit>, bool) {
@@ -1267,9 +1268,11 @@ mod tests {
             regex: true,
             ..Options::default()
         };
-        assert!(pattern(r"products_v\d+", regex)
-            .unwrap()
-            .is_match("products_v3"));
+        assert!(
+            pattern(r"products_v\d+", regex)
+                .unwrap()
+                .is_match("products_v3")
+        );
         assert!(pattern("(", regex).is_err());
     }
 
@@ -1402,17 +1405,19 @@ mod tests {
         editor.search.query = "needle".into();
         let modifiers = egui::Modifiers::COMMAND | egui::Modifiers::SHIFT;
         let input = egui::RawInput {
-            modifiers,
-            events: vec![egui::Event::Key {
-                key: Key::F,
-                physical_key: Some(Key::F),
-                pressed: true,
-                repeat: false,
-                modifiers,
-            }],
+            events: vec![
+                egui::Event::ModifiersChanged(modifiers),
+                egui::Event::Key {
+                    key: Key::F,
+                    physical_key: Some(Key::F),
+                    pressed: true,
+                    repeat: false,
+                    modifiers,
+                },
+            ],
             ..Default::default()
         };
-        let _ = ctx.run(input, |ctx| editor.shortcuts(ctx));
+        let _ = ctx.run_ui_quiet(input, |ui| editor.shortcuts(ui.ctx()));
         while editor.search.running.is_some() {
             assert!(Instant::now() < deadline);
             editor.poll_search();

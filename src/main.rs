@@ -70,13 +70,13 @@ mod workspace;
 mod worktree;
 
 use egui::{
-    text::{CCursor, CCursorRange, LayoutJob},
     Color32, Context, FontId, Frame, Key, RichText, Stroke, TextFormat, Ui,
+    text::{CCursor, CCursorRange, LayoutJob},
 };
 use execution::{AgentTurn, Attachment, Execution, Stream};
 use language::{Client, Location, Range};
 use neruvik::Project;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::{
     cell::Cell,
     collections::{BTreeMap, HashMap, HashSet},
@@ -290,10 +290,11 @@ struct PendingJump {
 impl Document {
     /// LSP coordinates in the real document, before projecting folded lines.
     fn cursor_position(&self) -> language::Position {
-        if let Some((revision, cursor, position)) = self.cached_position.get() {
-            if revision == self.changes && cursor == self.cursor {
-                return position;
-            }
+        if let Some((revision, cursor, position)) = self.cached_position.get()
+            && revision == self.changes
+            && cursor == self.cursor
+        {
+            return position;
         }
         let position = language::position(&self.text, self.cursor);
         self.cached_position
@@ -303,10 +304,10 @@ impl Document {
 
     /// Moving the caret does not change the line count.
     fn line_count(&self) -> usize {
-        if let Some((revision, count)) = self.cached_line_count.get() {
-            if revision == self.changes {
-                return count;
-            }
+        if let Some((revision, count)) = self.cached_line_count.get()
+            && revision == self.changes
+        {
+            return count;
         }
         let count = self.text.bytes().filter(|b| *b == b'\n').count() + 1;
         self.cached_line_count.set(Some((self.changes, count)));
@@ -903,11 +904,11 @@ impl App {
     }
 
     fn open_single_recent(&mut self, ctx: &Context) {
-        if let [only] = self.recent.as_slice() {
-            if only.is_dir() {
-                let path = only.clone();
-                self.open_project(&path, ctx);
-            }
+        if let [only] = self.recent.as_slice()
+            && only.is_dir()
+        {
+            let path = only.clone();
+            self.open_project(&path, ctx);
         }
     }
 
@@ -1246,12 +1247,12 @@ impl App {
         self.requests.retain(|request| {
             request.operation != Operation::FoldingRange || request.path != tab.relative
         });
-        if let Some(workspace) = &self.workspace {
-            if let Some((_, cmd)) = language::server(&tab.relative) {
-                let key = self.server_key(&tab.relative, cmd[0]);
-                if let Some(client) = self.clients.get_mut(&key) {
-                    let _ = client.close(&workspace.root().join(tab.relative));
-                }
+        if let Some(workspace) = &self.workspace
+            && let Some((_, cmd)) = language::server(&tab.relative)
+        {
+            let key = self.server_key(&tab.relative, cmd[0]);
+            if let Some(client) = self.clients.get_mut(&key) {
+                let _ = client.close(&workspace.root().join(tab.relative));
             }
         }
         self.active = self.active.and_then(|active| {
@@ -1653,11 +1654,11 @@ impl App {
                 }
             }
         }
-        if let (Some(thread), true) = (&turn.thread, agent::resumable(&turn.purpose)) {
-            if let Some(engine) = agent::ENGINES.iter().find(|e| e.name() == turn.engine) {
-                self.agent_threads
-                    .insert((turn.session, *engine), thread.clone());
-            }
+        if let (Some(thread), true) = (&turn.thread, agent::resumable(&turn.purpose))
+            && let Some(engine) = agent::ENGINES.iter().find(|e| e.name() == turn.engine)
+        {
+            self.agent_threads
+                .insert((turn.session, *engine), thread.clone());
         }
         self.agent_finished(ctx);
     }
@@ -2063,7 +2064,7 @@ impl App {
 }
 
 impl eframe::App for App {
-    fn on_exit(&mut self, _: Option<&eframe::glow::Context>) {
+    fn on_exit(&mut self) {
         if self.window_changed.is_some() {
             self.save_preferences();
         }
@@ -2071,7 +2072,9 @@ impl eframe::App for App {
         language::stop_all(self.clients.drain().map(|(_, client)| client));
     }
 
-    fn update(&mut self, ctx: &Context, _: &mut eframe::Frame) {
+    /// Everything that is not drawing. eframe runs it also while the window is hidden or
+    /// minimized, when `ui` is not called, so background results, saves and closing go on.
+    fn logic(&mut self, ctx: &Context, _: &mut eframe::Frame) {
         self.track_window(ctx);
         if self.closing != Closing::Allowed && ctx.input(|input| input.viewport().close_requested())
         {
@@ -2091,32 +2094,35 @@ impl eframe::App for App {
             } else {
                 self.closing = Closing::No;
                 ctx.send_viewport_cmd(egui::ViewportCommand::Close);
-                return;
             }
         }
+    }
+
+    fn ui(&mut self, root: &mut Ui, _: &mut eframe::Frame) {
+        let ctx = &root.ctx().clone();
         // Before drawing: the project tree's rows are the ones drawn last frame.
         self.handle_drops(ctx);
         if self.workspace.is_none() && self.single.is_some() {
-            self.single_view(ctx);
+            self.single_view(root);
             chrome::resize_edges(ctx);
             return;
         }
         if self.workspace.is_none() {
-            self.welcome(ctx);
+            self.welcome(root);
             chrome::resize_edges(ctx);
             return;
         }
         self.shortcuts(ctx);
-        self.titlebar(ctx);
-        self.statusbar(ctx);
-        self.rail(ctx);
+        self.titlebar(root);
+        self.statusbar(root);
+        self.rail(root);
         if self.sidebar_open {
-            self.project_sidebar(ctx);
+            self.project_sidebar(root);
         }
         if self.agent {
-            self.agent_panel(ctx);
+            self.agent_panel(root);
         }
-        self.workbench(ctx);
+        self.workbench(root);
         self.dialogs(ctx);
         self.editing_dialogs(ctx);
         self.project_search(ctx);
@@ -2185,6 +2191,22 @@ fn main() -> eframe::Result {
             Ok(Box::new(app))
         }),
     )
+}
+
+/// Runs a context pass for a test and discards its texture changes: egui asserts that
+/// they are handled when the output is dropped.
+#[cfg(test)]
+pub(crate) trait RunUiQuiet {
+    fn run_ui_quiet(&self, input: egui::RawInput, run_ui: impl FnMut(&mut Ui)) -> egui::FullOutput;
+}
+
+#[cfg(test)]
+impl RunUiQuiet for Context {
+    fn run_ui_quiet(&self, input: egui::RawInput, run_ui: impl FnMut(&mut Ui)) -> egui::FullOutput {
+        let mut output = self.run_ui(input, run_ui);
+        output.textures_delta.clear();
+        output
+    }
 }
 
 #[cfg(test)]
@@ -2772,9 +2794,11 @@ mod tests {
             editor.active.map(|index| &editor.tabs[index].relative),
             Some(&PathBuf::from("src/Action.php"))
         );
-        assert!(editor.tabs[editor.active.expect("opened tab")]
-            .pending_jump
-            .is_some());
+        assert!(
+            editor.tabs[editor.active.expect("opened tab")]
+                .pending_jump
+                .is_some()
+        );
         Ok(())
     }
 }

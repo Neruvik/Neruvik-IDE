@@ -1,6 +1,6 @@
 use super::{
-    agent, fs, pal, read_text, tools, workspace, App, Context, Duration, Frame, Instant, Path,
-    PathBuf, RichText, Stroke, Ui,
+    App, Context, Duration, Frame, Instant, Path, PathBuf, RichText, Stroke, Ui, agent, fs, pal,
+    read_text, tools, workspace,
 };
 use serde::Deserialize;
 

@@ -1,6 +1,6 @@
 use super::{
     card, copyable_text, field, health_color, indices,
-    layout::{badge, cell, column, grid, tab, TableColumn, ROW_HEIGHT},
+    layout::{ROW_HEIGHT, TableColumn, badge, cell, column, grid, tab},
     section_title, shards_view,
 };
 use crate::{elasticsearch, pal};
@@ -1247,16 +1247,20 @@ mod tests {
         let reading =
             super::read_cluster(&config, std::path::Path::new("."), "Local", true, false)?;
         assert!(reading.version.is_some());
-        assert!(reading.health?["number_of_nodes"]
-            .as_u64()
-            .is_some_and(|count| count > 0));
+        assert!(
+            reading.health?["number_of_nodes"]
+                .as_u64()
+                .is_some_and(|count| count > 0)
+        );
         assert!(reading.indices?.is_array());
         assert!(reading.shards?.is_array());
         let sample = reading.stats?;
-        assert!(sample
-            .nodes
-            .values()
-            .all(|node| node.heap.is_some() && node.disk.is_some()));
+        assert!(
+            sample
+                .nodes
+                .values()
+                .all(|node| node.heap.is_some() && node.disk.is_some())
+        );
         Ok(())
     }
 

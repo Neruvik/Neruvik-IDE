@@ -1,7 +1,7 @@
 //! Recipes: prompts kept in `.neruvik/prompts/*.md` and called from the agent's prompt as
 //! `/name`, with a few built in. The team shares them through the repository.
 
-use crate::{agent, byte_at, git, ui, workspace, App, Context, Path, PathBuf};
+use crate::{App, Context, Path, PathBuf, agent, byte_at, git, ui, workspace};
 use std::borrow::Cow;
 use std::fs;
 use std::time::{Duration, Instant};
@@ -112,30 +112,30 @@ pub fn parse(name: &str, text: &str, path: Option<PathBuf>) -> Recipe {
     let mut title = None;
     let mut mode = agent::Mode::Ask;
     let mut body = text.replace("\r\n", "\n");
-    if let Some(rest) = body.strip_prefix("---\n") {
-        if let Some((front, after)) = rest.split_once("\n---") {
-            for line in front.lines() {
-                match line.split_once(':') {
-                    Some(("title", value)) => title = Some(value.trim().to_owned()),
-                    Some(("mode", value)) => mode = mode_named(value).unwrap_or(mode),
-                    _ => {}
-                }
+    if let Some(rest) = body.strip_prefix("---\n")
+        && let Some((front, after)) = rest.split_once("\n---")
+    {
+        for line in front.lines() {
+            match line.split_once(':') {
+                Some(("title", value)) => title = Some(value.trim().to_owned()),
+                Some(("mode", value)) => mode = mode_named(value).unwrap_or(mode),
+                _ => {}
             }
-            body = after.trim_start_matches('-').to_owned();
         }
+        body = after.trim_start_matches('-').to_owned();
     }
     let mut body = body.trim().to_owned();
-    if title.is_none() {
-        if let Some(heading) = body.lines().next().and_then(|line| line.strip_prefix("# ")) {
-            title = Some(heading.trim().to_owned());
-            body = body
-                .lines()
-                .skip(1)
-                .collect::<Vec<_>>()
-                .join("\n")
-                .trim()
-                .to_owned();
-        }
+    if title.is_none()
+        && let Some(heading) = body.lines().next().and_then(|line| line.strip_prefix("# "))
+    {
+        title = Some(heading.trim().to_owned());
+        body = body
+            .lines()
+            .skip(1)
+            .collect::<Vec<_>>()
+            .join("\n")
+            .trim()
+            .to_owned();
     }
     Recipe {
         name: name.to_owned(),
@@ -406,9 +406,11 @@ mod tests {
         assert_eq!(tests.len(), 1);
         assert_eq!(tests[0].title, "Testy PHPUnit");
         assert!(tests[0].path.is_some());
-        assert!(recipes
-            .iter()
-            .any(|recipe| recipe.name == "review" && recipe.path.is_none()));
+        assert!(
+            recipes
+                .iter()
+                .any(|recipe| recipe.name == "review" && recipe.path.is_none())
+        );
         assert!(!recipes.iter().any(|recipe| recipe.name == "notes"));
         assert!(!recipes.iter().any(|recipe| recipe.name == "tests"));
     }

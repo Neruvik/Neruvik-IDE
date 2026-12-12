@@ -2,7 +2,7 @@
 //! problem from a language server. The agent works in the Execute mode, so its changes
 //! come back as a reviewable, undoable piece of work.
 
-use crate::{pal, App, Context, Path, PathBuf, RichText, Ui};
+use crate::{App, Context, Path, PathBuf, RichText, Ui, pal};
 
 const OUTPUT_TAIL: usize = 6000;
 

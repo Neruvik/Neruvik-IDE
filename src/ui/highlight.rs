@@ -1,6 +1,6 @@
 //! Incremental syntax coloring with a cached laid-out galley.
 
-use crate::{pal, Color32, FontId, LayoutJob, LinesWithEndings, SyntaxSet, TextFormat};
+use crate::{Color32, FontId, LayoutJob, LinesWithEndings, SyntaxSet, TextFormat, pal};
 use eframe::egui::{self, text::Galley};
 use std::{ops::Range, sync::Arc};
 use syntect::{
@@ -71,12 +71,12 @@ impl Highlight {
     pub(crate) fn galley(&mut self, ui: &egui::Ui, text: &str, source: &Source<'_>) -> Arc<Galley> {
         self.update_if_changed(text, source);
         let scale = ui.ctx().pixels_per_point();
-        if let Some((galley, cached_scale)) = &self.galley {
-            if cached_scale.to_bits() == scale.to_bits() {
-                return Arc::clone(galley);
-            }
+        if let Some((galley, cached_scale)) = &self.galley
+            && cached_scale.to_bits() == scale.to_bits()
+        {
+            return Arc::clone(galley);
         }
-        let galley = ui.fonts(|fonts| fonts.layout_job(self.job.clone()));
+        let galley = ui.fonts_mut(|fonts| fonts.layout_job(self.job.clone()));
         self.galley = Some((Arc::clone(&galley), scale));
         galley
     }
@@ -153,10 +153,11 @@ impl Highlight {
     /// The bracket pair at `caret` in the text that was colored last, found again only
     /// when the caret or the text moved.
     pub(crate) fn bracket_pair(&mut self, caret: usize) -> Option<crate::brackets::Pair> {
-        if let Some((at, revision, pair)) = self.bracket {
-            if at == caret && revision == self.revision {
-                return pair;
-            }
+        if let Some((at, revision, pair)) = self.bracket
+            && at == caret
+            && revision == self.revision
+        {
+            return pair;
         }
         let pair = crate::brackets::pair(&self.job.text, caret, &self.inert);
         self.bracket = Some((caret, self.revision, pair));
@@ -423,7 +424,7 @@ mod tests {
             .sections
             .iter()
             .filter(|section| section.leading_space > 0.0)
-            .map(|section| (section.byte_range.start, section.leading_space))
+            .map(|section| (section.byte_range.start.0, section.leading_space))
             .collect();
         assert_eq!(opened, gaps);
         assert_eq!(highlight.job.text, "abcdef\n");

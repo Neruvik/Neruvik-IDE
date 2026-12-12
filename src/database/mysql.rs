@@ -6,7 +6,7 @@ use mysql::prelude::Queryable;
 use mysql::{Conn, DriverError, Error, LocalInfileHandler, Opts, OptsBuilder, SslOpts, Value};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{mpsc, Arc};
+use std::sync::{Arc, mpsc};
 use std::time::Duration;
 
 pub struct Mysql {
@@ -461,8 +461,8 @@ impl Mysql {
 
 #[cfg(test)]
 mod tests {
-    use super::super::driver::{Next, Page};
     use super::super::Kind;
+    use super::super::driver::{Next, Page};
     use super::*;
 
     #[test]

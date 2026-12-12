@@ -1,6 +1,6 @@
 //! Built-in declarations and language-server completions share the editor's popup.
 
-use super::{byte_at, language, Document};
+use super::{Document, byte_at, language};
 use serde::Deserialize;
 use serde_json::Value;
 use std::ops::Range;

@@ -1,5 +1,5 @@
 use super::title;
-use crate::{preferences::AutoSave, App, Operation};
+use crate::{App, Operation, preferences::AutoSave};
 use egui::Context;
 use std::{
     fs, io,

@@ -4,8 +4,8 @@
 //! under lldb-dap or gdb (`gdb -i dap`); `debug_adapter` in `.neruvik/config.json` names
 //! any other adapter.
 
-use crate::{name, workspace, App, Context, Path, PathBuf};
-use serde_json::{json, Value};
+use crate::{App, Context, Path, PathBuf, name, workspace};
+use serde_json::{Value, json};
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap},
     io::{self, BufReader, Write as _},
@@ -539,10 +539,9 @@ impl App {
         if let (Some(session), Some(root)) = (
             self.debugger.session.as_mut(),
             self.workspace.as_ref().map(|w| w.root().to_path_buf()),
-        ) {
-            if matches!(session.state, State::Running | State::Stopped { .. }) {
-                session.set_breakpoints(&root.join(path), &lines);
-            }
+        ) && matches!(session.state, State::Running | State::Stopped { .. })
+        {
+            session.set_breakpoints(&root.join(path), &lines);
         }
     }
 

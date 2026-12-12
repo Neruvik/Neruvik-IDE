@@ -1,15 +1,15 @@
-// Copied from egui 0.31.1, src/widgets/text_edit/output.rs, by scripts/vendor-text-edit.sh.
+// Copied from egui 0.38.0, src/widgets/text_edit/output.rs, by scripts/vendor-text-edit.sh.
 // License: ../LICENSE-egui-MIT.
 // Do not edit by hand: Neruvik changes live in scripts/text_edit.patch.
 
 use std::sync::Arc;
 
-use egui::text::CursorRange;
+use egui::text::CCursorRange;
 
 /// The output from a [`TextEdit`](egui::TextEdit).
 pub struct TextEditOutput {
     /// The interaction response.
-    pub response: egui::Response,
+    pub response: egui::WidgetAtomResponse,
 
     /// How the text was displayed.
     pub galley: Arc<egui::Galley>,
@@ -24,14 +24,7 @@ pub struct TextEditOutput {
     pub state: super::TextEditState,
 
     /// Where the text cursor is.
-    pub cursor_range: Option<CursorRange>,
-}
-
-impl TextEditOutput {
-    #[deprecated = "Renamed `self.galley_pos`"]
-    pub fn text_draw_pos(&self) -> egui::Pos2 {
-        self.galley_pos
-    }
+    pub cursor_range: Option<CCursorRange>,
 }
 
 // TODO(emilk): add `output.paint` and `output.store` and split out that code from `TextEdit::show`.

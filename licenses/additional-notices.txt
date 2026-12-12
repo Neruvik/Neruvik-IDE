@@ -2,7 +2,7 @@ Additional third-party notices for Neruvik
 
 Hack and Bitstream Vera notices
 ===============================
-https://docs.rs/crate/epaint_default_fonts/0.31.1/source/fonts/Hack-Regular.txt
+https://docs.rs/crate/epaint_default_fonts/0.38.0/source/fonts/Hack-Regular.txt
 
 The work in the Hack project is Copyright 2018 Source Foundry Authors and licensed under the MIT License
 
@@ -38,7 +38,7 @@ Except as contained in this notice, the names of Gnome, the Gnome Foundation, an
 
 Noto Emoji license
 ==================
-https://docs.rs/crate/epaint_default_fonts/0.31.1/source/fonts/OFL.txt
+https://docs.rs/crate/epaint_default_fonts/0.38.0/source/fonts/OFL.txt
 
 This Font Software is licensed under the SIL Open Font License,
 Version 1.1.
@@ -135,7 +135,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
 
 Ubuntu Light license
 ====================
-https://docs.rs/crate/epaint_default_fonts/0.31.1/source/fonts/UFL.txt
+https://docs.rs/crate/epaint_default_fonts/0.38.0/source/fonts/UFL.txt
 
 -------------------------------
 UBUNTU FONT LICENCE Version 1.0
@@ -236,7 +236,7 @@ DEALINGS IN THE FONT SOFTWARE.
 
 Emoji Icon Font license
 =======================
-https://docs.rs/crate/epaint_default_fonts/0.31.1/source/fonts/emoji-icon-font-mit-license.txt
+https://docs.rs/crate/epaint_default_fonts/0.38.0/source/fonts/emoji-icon-font-mit-license.txt
 
 MIT License
 
@@ -2013,8 +2013,8 @@ END OF TERMS AND CONDITIONS
 
 emilk/egui
 ==========
-Packages: ecolor 0.31.1, eframe 0.31.1, egui 0.31.1, egui-winit 0.31.1, egui_extras 0.31.1, egui_glow 0.31.1, emath 0.31.1, epaint 0.31.1
-https://raw.githubusercontent.com/emilk/egui/1669e52a7ccfc3489c1b0999b9ed48894a0b3887/LICENSE-MIT
+Packages: ecolor 0.38.0, eframe 0.38.0, egui 0.38.0, egui-winit 0.38.0, egui_extras 0.38.0, egui_glow 0.38.0, emath 0.38.0, epaint 0.38.0
+https://raw.githubusercontent.com/emilk/egui/41b4e10d14ab9f0ca6cf19c0074a9c1f13813f9e/LICENSE-MIT
 
 Copyright (c) 2018-2021 Emil Ernerfeldt <emil.ernerfeldt@gmail.com>
 

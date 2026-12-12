@@ -1,6 +1,6 @@
 use std::borrow::Cow;
 
-use super::{elastic_workspace, pal, App, Frame};
+use super::{App, Frame, elastic_workspace, pal};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Tool {
@@ -114,7 +114,7 @@ impl App {
         let margin = 16.0;
         Some(
             egui::Window::new(tool.title())
-                .id(egui::Id::new(("tool", tool.id())))
+                .id(egui::Id::unique(("tool", tool.id())))
                 .title_bar(false)
                 .fixed_pos(rect.min)
                 .fixed_size(

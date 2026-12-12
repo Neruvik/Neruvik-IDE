@@ -1,6 +1,6 @@
 use super::{
-    caption, chrome, fs, guard, history, io, mpsc, name, pal, proposal, tools, workspace, App,
-    Color32, Context, FontId, Key, Path, PathBuf, Receiver, RichText, Stroke, TryRecvError, Ui,
+    App, Color32, Context, FontId, Key, Path, PathBuf, Receiver, RichText, Stroke, TryRecvError,
+    Ui, caption, chrome, fs, guard, history, io, mpsc, name, pal, proposal, tools, workspace,
 };
 use std::process::{Command, Stdio};
 
@@ -976,7 +976,7 @@ impl App {
         };
         let mut decision = None;
         egui::Window::new(title)
-            .id(egui::Id::new("guard"))
+            .id(egui::Id::unique("guard"))
             .collapsible(false)
             .default_width(620.0)
             .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
@@ -1046,7 +1046,7 @@ impl App {
         };
         let mut decision = None;
         egui::Window::new(t!("git.discard.title"))
-            .id(egui::Id::new("discard_changes"))
+            .id(egui::Id::unique("discard_changes"))
             .collapsible(false)
             .resizable(false)
             .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
@@ -1155,11 +1155,11 @@ fn change_row(
     );
     let toggle = ui.interact(
         button,
-        ui.id()
+        ui.scope_id()
             .with(("git-toggle", &change.path, place == Place::Work)),
         egui::Sense::click(),
     );
-    toggle.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, &label));
+    toggle.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &label));
     let ink = if toggle.hovered() {
         ui.painter().rect_filled(button, 5.0, pal().active);
         pal().accent
@@ -1313,7 +1313,7 @@ fn change_lists(
                 row.context_menu(|ui| {
                     if ui.button(t!("git.discard.menu")).clicked() {
                         click = Some(ChangeClick::Discard(change.clone()));
-                        ui.close_menu();
+                        ui.close();
                     }
                 });
             }
@@ -1332,6 +1332,7 @@ fn change_lists(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::RunUiQuiet as _;
     use std::time::{Duration, Instant};
 
     #[test]
@@ -1352,10 +1353,10 @@ mod tests {
                 )),
                 ..Default::default()
             };
-            let output = ctx.run(input, |ctx| {
+            let output = ctx.run_ui_quiet(input, |ui| {
                 egui::CentralPanel::default()
                     .frame(egui::Frame::NONE)
-                    .show(ctx, |ui| {
+                    .show(ui, |ui| {
                         let _ = branch_row(ui, None, &status, false);
                     });
             });
@@ -1688,9 +1689,11 @@ mod tests {
         let first = status(root).unwrap().unwrap();
         assert_eq!(first.work, vec![change("a.txt", 'U')]);
         assert_eq!(first.tree_mark(Path::new("a.txt")), Some('U'));
-        assert!(diff(root, &first.work[0], Place::Work)
-            .unwrap()
-            .contains("+one"));
+        assert!(
+            diff(root, &first.work[0], Place::Work)
+                .unwrap()
+                .contains("+one")
+        );
 
         stage(root, &first.work[0]).unwrap();
         let staged = status(root).unwrap().unwrap();

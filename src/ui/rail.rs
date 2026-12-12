@@ -2,20 +2,21 @@ use std::borrow::Cow;
 
 use crate::chrome::paint_icon;
 use crate::{
-    pal, panel, preferences, search, tools, App, Color32, Context, Dock, FontId, Sidebar, Stream,
-    Stroke, Ui,
+    App, Color32, Context, Dock, FontId, Sidebar, Stream, Stroke, Ui, pal, panel, preferences,
+    search, tools,
 };
 
 impl App {
-    pub(crate) fn rail(&mut self, ctx: &Context) {
+    pub(crate) fn rail(&mut self, root: &mut Ui) {
+        let ctx = &root.ctx().clone();
         let mut clicked = None;
         let icons_only = self.preferences.navigation_icons_only && self.icon_atlas.is_some();
         let changes = self.git.count() > 0;
-        egui::SidePanel::left("rail")
-            .exact_width(if icons_only { 54.0 } else { 77.0 })
+        egui::Panel::left("rail")
+            .exact_size(if icons_only { 54.0 } else { 77.0 })
             .resizable(false)
             .frame(panel(pal().rail))
-            .show(ctx, |ui| {
+            .show(root, |ui| {
                 let atlas = self.icon_atlas.as_ref();
                 ui.with_layout(egui::Layout::bottom_up(egui::Align::Center), |ui| {
                     ui.add_space(4.0);
@@ -175,7 +176,7 @@ fn rail_button(
         egui::vec2(60.0, 44.0)
     };
     let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click());
-    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, label));
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label));
     let center = if icons_only {
         rect.center()
     } else {
@@ -225,6 +226,7 @@ fn paint_gear(ui: &Ui, center: egui::Pos2, ink: Color32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::RunUiQuiet as _;
 
     #[test]
     fn navigation_labels_return_when_disabled_or_icons_are_missing() {
@@ -235,9 +237,9 @@ mod tests {
             if missing {
                 app.icon_atlas = None;
             }
-            let output = ctx.run(egui::RawInput::default(), |ctx| {
-                app.rail(ctx);
-                egui::CentralPanel::default().show(ctx, |ui| {
+            let output = ctx.run_ui_quiet(egui::RawInput::default(), |ui| {
+                app.rail(ui);
+                egui::CentralPanel::default().show(ui, |ui| {
                     let _ = crate::chrome::tab(
                         ui,
                         app.icon_atlas.as_ref(),

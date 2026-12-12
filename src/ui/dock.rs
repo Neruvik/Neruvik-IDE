@@ -2,8 +2,8 @@ use std::borrow::Cow;
 
 use crate::chrome::paint_icon;
 use crate::{
-    chrome, fixes, git, language, make, pal, workspace, App, CCursor, CCursorRange, Context, Dock,
-    Frame, Key, Location, Path, RichText, Stream, Ui,
+    App, CCursor, CCursorRange, Context, Dock, Frame, Key, Location, Path, RichText, Stream, Ui,
+    chrome, fixes, git, language, make, pal, workspace,
 };
 
 impl App {
@@ -18,19 +18,19 @@ impl App {
                 .map(|workspace| make::targets(workspace.root()));
         }
         let panel = if self.dock_max {
-            egui::TopBottomPanel::bottom("dock-max")
-                .exact_height(ui.available_height())
+            egui::Panel::bottom("dock-max")
+                .exact_size(ui.available_height())
                 .resizable(false)
         } else {
-            egui::TopBottomPanel::bottom("dock")
-                .default_height(216.0)
-                .min_height(100.0)
+            egui::Panel::bottom("dock")
+                .default_size(216.0)
+                .min_size(100.0)
                 .resizable(true)
         };
         let mut click = None;
         panel
             .frame(Frame::new().fill(pal().terminal))
-            .show_inside(ui, |ui| {
+            .show(ui, |ui| {
                 // egui stores the panel height from its content, so short content would undo a resize.
                 ui.set_min_height(ui.max_rect().height());
                 self.dock_tabs(ui);
@@ -304,7 +304,7 @@ impl App {
                             diagnostic.value,
                         )));
                     }
-                    ui.close_menu();
+                    ui.close();
                 }
             });
         }
@@ -349,14 +349,14 @@ impl App {
             return;
         };
         let mut remember = false;
-        egui::TopBottomPanel::bottom("command-line")
+        egui::Panel::bottom("command-line")
             .show_separator_line(false)
             .frame(Frame::new())
-            .show_inside(ui, |ui| {
+            .show(ui, |ui| {
                 ui.horizontal(|ui| {
                     ui.label(RichText::new("›").monospace().color(pal().accent));
                     let busy = self.execution.active.is_some();
-                    let id = egui::Id::new("terminal-input");
+                    let id = egui::Id::unique("terminal-input");
                     if ui.memory(|memory| memory.has_focus(id)) {
                         let (up, down) = ui.input_mut(|input| {
                             (
@@ -387,8 +387,7 @@ impl App {
                         !busy,
                         egui::TextEdit::singleline(&mut self.command_line)
                             .id(id)
-                            .frame(false)
-                            .margin(egui::Margin::symmetric(3, 0))
+                            .frame(egui::Frame::NONE.inner_margin(egui::Margin::symmetric(3, 0)))
                             .font(egui::TextStyle::Monospace)
                             .hint_text(t!("dock.terminal.input_hint"))
                             .desired_width((ui.available_width() - 90.0).max(24.0)),
@@ -527,7 +526,7 @@ fn text_rows(ui: &mut Ui, id: &str, text: &str) {
         ui.ctx().copy_text(text.to_owned());
     }
     let key = text_key(text);
-    let slot = egui::Id::new(id);
+    let slot = egui::Id::unique(id);
     let cached = ui.data(|data| data.get_temp::<LineIndex>(slot));
     let starts = match cached {
         Some(index) if index.key == key => index.starts,

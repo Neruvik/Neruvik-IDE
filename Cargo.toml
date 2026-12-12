@@ -1,16 +1,16 @@
 [package]
 name = "neruvik"
 version = "0.1.2"
-edition = "2021"
+edition = "2024"
 rust-version = "1.100"
 license = "MIT"
 
 [dependencies]
 directories = "6"
 dunce = "1"
-eframe = "0.31"
-egui = "0.31"
-egui_extras = "0.31"
+eframe = "0.38"
+egui = "0.38"
+egui_extras = "0.38"
 regex = "1"
 rfd = "0.18"
 serde = { version = "1", features = ["derive"] }

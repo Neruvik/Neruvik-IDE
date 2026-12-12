@@ -1,5 +1,5 @@
 use neruvik::Project;
-use serde::{de::DeserializeOwned, Deserialize, Serialize};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::Value;
 use std::{
     collections::{BTreeMap, HashMap},
@@ -9,9 +9,9 @@ use std::{
     path::{Path, PathBuf},
     process::{Command, Stdio},
     sync::{
+        Arc, Mutex, OnceLock,
         atomic::{AtomicUsize, Ordering},
         mpsc::{self, Receiver},
-        Arc, Mutex, OnceLock,
     },
     time::{Duration, Instant},
 };
@@ -130,11 +130,7 @@ fn config_dir(current: PathBuf, legacy: Option<PathBuf>) -> PathBuf {
         .parent()
         .is_none_or(|parent| fs::create_dir_all(parent).is_ok())
         && fs::rename(&legacy, &current).is_ok();
-    if moved {
-        current
-    } else {
-        legacy
-    }
+    if moved { current } else { legacy }
 }
 
 fn search_dirs() -> Vec<PathBuf> {
@@ -643,15 +639,15 @@ fn execute(
             t!("job.background_still_running")
         )));
     }
-    if !status.success() {
-        if let Some(log) = &mut agent_stderr {
-            log.rewind()?;
-            let mut details = Vec::new();
-            log.take(8000).read_to_end(&mut details)?;
-            let _ = tx.send(JobEvent::Output(
-                String::from_utf8_lossy(&details).into_owned(),
-            ));
-        }
+    if !status.success()
+        && let Some(log) = &mut agent_stderr
+    {
+        log.rewind()?;
+        let mut details = Vec::new();
+        log.take(8000).read_to_end(&mut details)?;
+        let _ = tx.send(JobEvent::Output(
+            String::from_utf8_lossy(&details).into_owned(),
+        ));
     }
     Ok(JobResult::Exited(status))
 }
@@ -718,12 +714,14 @@ impl Output {
             }
         };
         let was_waiting = first.is_err();
-        let result = first.unwrap_or_else(|mut event| loop {
-            std::thread::sleep(Duration::from_millis(5));
-            match tx.try_send(event) {
-                Ok(()) => break Forwarded::Sent,
-                Err(mpsc::TrySendError::Disconnected(_)) => break Forwarded::Closed,
-                Err(mpsc::TrySendError::Full(back)) => event = back,
+        let result = first.unwrap_or_else(|mut event| {
+            loop {
+                std::thread::sleep(Duration::from_millis(5));
+                match tx.try_send(event) {
+                    Ok(()) => break Forwarded::Sent,
+                    Err(mpsc::TrySendError::Disconnected(_)) => break Forwarded::Closed,
+                    Err(mpsc::TrySendError::Full(back)) => event = back,
+                }
             }
         });
         if was_waiting {
