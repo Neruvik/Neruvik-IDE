@@ -26,6 +26,14 @@ pub struct Project {
     pub agent_allow: Vec<String>,
     /// Load the project's `.claude` settings and `.mcp.json` into the agent.
     pub claude_settings: bool,
+    /// Additional Elasticsearch roots, scoped to this project and environment.
+    pub elastic_ca: BTreeMap<String, ElasticCa>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+pub struct ElasticCa {
+    pub origin: String,
+    pub path: String,
 }
 
 #[derive(Debug, Default, Deserialize, Serialize)]
@@ -76,6 +84,7 @@ mod tests {
         let decided = Project {
             agent_allow: vec!["Bash(git commit:*)".into()],
             claude_settings: true,
+            ..Project::default()
         };
         save(&store, first, &decided)?;
         save(&store, second, &Project::default())?;
