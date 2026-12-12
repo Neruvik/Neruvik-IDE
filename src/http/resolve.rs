@@ -1,11 +1,12 @@
 //! Turns the request under a line of a `.http` file into something that can be sent.
 
 use super::{
-    syntax::{Request, blocks, split, variables},
+    scope::Scope,
+    syntax::{Request, blocks, split},
     vars::substitute,
 };
 use base64::Engine as _;
-use std::{collections::BTreeMap, fs, path::Path};
+use std::{fs, path::Path};
 
 /// `Authorization: Basic user password` becomes the encoded form; one token is left alone.
 fn encode_basic(name: &str, value: String) -> String {
@@ -31,8 +32,8 @@ fn encode_basic(name: &str, value: String) -> String {
 }
 
 /// The request at `line` (or the first one when that line is above all of them), with
-/// the file's variables, then `environment`'s, filled in. A body or header value read
-/// from `< path` is looked up under `directory`.
+/// the variables of `scope` filled in. A body read from `< path` is looked up under
+/// `directory`.
 ///
 /// # Errors
 ///
@@ -41,7 +42,7 @@ fn encode_basic(name: &str, value: String) -> String {
 pub fn request_at(
     text: &str,
     line: usize,
-    environment: &BTreeMap<String, String>,
+    scope: &Scope<'_>,
     directory: &Path,
 ) -> Result<(String, Request), String> {
     let all = blocks(text);
@@ -55,9 +56,10 @@ pub fn request_at(
     if parts.script {
         return Err(t!("http.error.scripts").into_owned());
     }
-    let mut scope = variables(text);
-    scope.extend(environment.iter().map(|(k, v)| (k.clone(), v.clone())));
-    let url = substitute(&parts.target, &scope)?;
+    let captures = parts.captures.into_iter().collect::<Result<Vec<_>, _>>()?;
+    let mut masked = Vec::new();
+    let sensitive = &mut masked;
+    let url = substitute(&parts.target, scope, sensitive)?;
     let headers = parts
         .headers
         .iter()
@@ -66,19 +68,28 @@ pub fn request_at(
                 .split_once(':')
                 .ok_or_else(|| t!("http.error.header_colon", line = line).into_owned())?;
             let name = name.trim().to_owned();
-            let value = encode_basic(&name, substitute(value.trim(), &scope)?);
+            let plain = substitute(value.trim(), scope, sensitive)?;
+            let value = encode_basic(&name, plain.clone());
+            if value != plain
+                && sensitive
+                    .iter()
+                    .any(|secret| plain.contains(secret.as_str()))
+            {
+                // The encoded credentials give the secret away just as well.
+                sensitive.extend(value.strip_prefix("Basic ").map(str::to_owned));
+            }
             Ok((name, value))
         })
         .collect::<Result<Vec<_>, String>>()?;
     let body = match &parts.body_file {
         Some(path) => {
-            let path = directory.join(substitute(path, &scope)?);
+            let path = directory.join(substitute(path, scope, sensitive)?);
             fs::read_to_string(&path)
                 .map_err(|e| t!("http.error.body_file", path = path.display(), error = e))?
         }
         None => parts.body.join("\n"),
     };
-    let body = substitute(&body, &scope)?;
+    let body = substitute(&body, scope, sensitive)?;
     let method = parts.method;
     let name = if block.name.is_empty() {
         format!("{method} {url}")
@@ -92,6 +103,8 @@ pub fn request_at(
         body,
         directives: parts.directives,
         save: parts.save,
+        captures,
+        masked,
     };
     Ok((name, request))
 }
@@ -99,8 +112,38 @@ pub fn request_at(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::http::syntax::Save;
-    use std::io;
+    use crate::http::{
+        env::{Environment, Source, Value},
+        scope::Captured,
+        syntax::Save,
+    };
+    use std::{collections::BTreeMap, io};
+
+    /// `request_at` where the project's environment holds `project`.
+    fn request_at(
+        text: &str,
+        line: usize,
+        project: &BTreeMap<String, String>,
+        directory: &Path,
+    ) -> Result<(String, Request), String> {
+        let mut environment = Environment::default();
+        for (name, text) in project {
+            environment.project.insert(
+                name.clone(),
+                Value {
+                    text: text.clone(),
+                    source: Source::Project,
+                },
+            );
+        }
+        let captured = Captured::new();
+        super::request_at(
+            text,
+            line,
+            &Scope::new(text, &captured, &environment),
+            directory,
+        )
+    }
 
     const FILE: &str = "@host = http://localhost:1
 @token = abc
@@ -125,11 +168,15 @@ https://example.com/plain
 
     #[test]
     fn request_under_cursor_resolves_variables() {
+        // A variable of the file wins over the project's environment.
         let mut environment = BTreeMap::new();
         environment.insert("host".to_owned(), "https://api.test".to_owned());
+        environment.insert("extra".to_owned(), "1".to_owned());
         let (name, request) = request_at(FILE, 6, &environment, Path::new(".")).unwrap();
         assert_eq!(name, "Lista");
-        assert_eq!(request.url, "https://api.test/items?limit=2");
+        assert_eq!(request.url, "http://localhost:1/items?limit=2");
+        let (_, extra) = request_at("GET {{extra}}/x", 0, &environment, Path::new(".")).unwrap();
+        assert_eq!(extra.url, "1/x");
         assert_eq!(
             request.headers,
             [

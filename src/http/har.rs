@@ -70,12 +70,58 @@ pub fn document(request: &Request, response: &Response) -> Value {
     }})
 }
 
+/// What replaces a private value in the history.
+pub const MASK: &str = "***";
+
+/// The shortest private value that is masked: shorter ones would also hide parts of
+/// ordinary words and numbers.
+const MIN_MASKED: usize = 4;
+
+/// Replaces `secrets` in every string of `value`.
+fn mask(value: &mut Value, secrets: &[&str]) {
+    match value {
+        Value::String(text) => {
+            for secret in secrets {
+                if text.contains(secret) {
+                    *text = text.replace(secret, MASK);
+                }
+            }
+        }
+        Value::Array(items) => items.iter_mut().for_each(|item| mask(item, secrets)),
+        Value::Object(entries) => entries.values_mut().for_each(|item| mask(item, secrets)),
+        _ => {}
+    }
+}
+
+/// The HAR document with the values of `request.masked` and `also` (what the response
+/// handed over) replaced by [`MASK`], so that the history holds no private value.
+pub fn masked_document(request: &Request, response: &Response, also: &[String]) -> Value {
+    let mut secrets: Vec<&str> = request
+        .masked
+        .iter()
+        .chain(also)
+        .map(String::as_str)
+        .filter(|secret| secret.len() >= MIN_MASKED)
+        .collect();
+    // The longest first, so that a value which contains another is hidden whole.
+    secrets.sort_by_key(|secret| std::cmp::Reverse(secret.len()));
+    let mut document = document(request, response);
+    mask(&mut document, &secrets);
+    document
+}
+
 /// Writes the exchange as a new `.har` file in `history`, named by its time and method.
+/// Private values, and the values in `also`, are replaced by [`MASK`].
 ///
 /// # Errors
 ///
 /// Fails when the folder or the file cannot be written.
-pub fn save(history: &Path, request: &Request, response: &Response) -> io::Result<PathBuf> {
+pub fn save(
+    history: &Path,
+    request: &Request,
+    response: &Response,
+    also: &[String],
+) -> io::Result<PathBuf> {
     fs::create_dir_all(history)?;
     let stem = format!(
         "{}-{}",
@@ -89,7 +135,7 @@ pub fn save(history: &Path, request: &Request, response: &Response) -> io::Resul
         }
         path = history.join(format!("{stem}-{n}.har"));
     }
-    let text = serde_json::to_string_pretty(&document(request, response))?;
+    let text = serde_json::to_string_pretty(&masked_document(request, response, also))?;
     fs::write(&path, text)?;
     Ok(path)
 }
@@ -140,12 +186,32 @@ mod tests {
     }
 
     #[test]
+    fn private_values_never_reach_the_history() -> io::Result<()> {
+        let dir = tempfile::tempdir()?;
+        let (mut request, mut response) = exchange();
+        request.url = "http://a.test/items?key=hunter22".into();
+        request
+            .headers
+            .push(("Authorization".into(), "Bearer hunter22".into()));
+        request.body = "{\"password\":\"hunter22\",\"id\":42}".into();
+        request.masked = vec!["hunter22".into(), "42".into()];
+        response.body = b"{\"token\":\"fresh-token\",\"you\":\"hunter22\"}".to_vec();
+        let path = save(dir.path(), &request, &response, &["fresh-token".to_owned()])?;
+        let text = fs::read_to_string(path)?;
+        assert!(!text.contains("hunter22"), "{text}");
+        assert!(!text.contains("fresh-token"), "{text}");
+        assert!(text.contains("Bearer ***"), "{text}");
+        assert!(text.contains("\\\"id\\\":42"), "short values stay: {text}");
+        Ok(())
+    }
+
+    #[test]
     fn each_exchange_gets_its_own_file() -> io::Result<()> {
         let dir = tempfile::tempdir()?;
         let history = dir.path().join("http/history");
         let (request, response) = exchange();
-        let first = save(&history, &request, &response)?;
-        let second = save(&history, &request, &response)?;
+        let first = save(&history, &request, &response, &[])?;
+        let second = save(&history, &request, &response, &[])?;
         assert_ne!(first, second);
         assert_eq!(first.extension().and_then(|e| e.to_str()), Some("har"));
         let text = fs::read_to_string(&second)?;

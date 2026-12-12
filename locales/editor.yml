@@ -329,9 +329,6 @@ editor.empty.open_project:
 editor.run.execute:
   en: "Run ⌘/Ctrl+Enter"
   pl: "Wykonaj ⌘/Ctrl+Enter"
-editor.http.environment:
-  en: "HTTP · environment %{name}"
-  pl: "HTTP · zmienne środowiska %{name}"
 editor.http.send:
   en: "Send ⌘/Ctrl+Enter"
   pl: "Wyślij ⌘/Ctrl+Enter"

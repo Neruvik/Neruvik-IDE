@@ -68,6 +68,8 @@ pub struct Session {
     pub tabs: Vec<PathBuf>,
     pub active: Option<PathBuf>,
     pub environment: Option<String>,
+    /// The environment picked above each `.http` file.
+    pub http_environments: BTreeMap<PathBuf, crate::http::Choice>,
     pub run: Option<String>,
     /// Commands typed in the Polecenia mode of the terminal, oldest first.
     pub terminal_history: Vec<String>,

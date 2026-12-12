@@ -165,21 +165,7 @@ impl App {
                 });
             }
             "sql" => self.sql_bar(ui, ctx),
-            "http" => {
-                ui.horizontal(|ui| {
-                    ui.label(t!("editor.http.environment", name = self.environment));
-                    if ui
-                        .add_enabled(
-                            self.http.job.is_none(),
-                            crate::theme::primary(egui::Button::new(t!("editor.http.send"))),
-                        )
-                        .on_hover_text(t!("editor.http.send.tooltip"))
-                        .clicked()
-                    {
-                        self.execute_http_tab(ctx);
-                    }
-                });
-            }
+            "http" => self.http_bar(ui, ctx, index),
             _ => {}
         }
     }
@@ -315,6 +301,20 @@ impl App {
     }
 
     fn editor_diagnostics(&self, tab: &Document) -> Vec<DiagnosticMark> {
+        let mut marks = self.server_diagnostics(tab);
+        marks.extend(
+            crate::http::warnings(self, tab)
+                .into_iter()
+                .map(|(range, label)| DiagnosticMark {
+                    range,
+                    label,
+                    color: pal().amber,
+                }),
+        );
+        marks
+    }
+
+    fn server_diagnostics(&self, tab: &Document) -> Vec<DiagnosticMark> {
         let Some(workspace) = &self.workspace else {
             return Vec::new();
         };

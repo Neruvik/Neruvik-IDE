@@ -995,6 +995,7 @@ impl App {
             .clone()
             .filter(|name| environments.contains(name))
             .unwrap_or_else(|| environments[0].clone());
+        self.http.choices.clone_from(&session.http_environments);
         self.task = session
             .run
             .as_ref()
@@ -1044,6 +1045,7 @@ impl App {
                     .filter(|tab| !tab.external())
                     .map(|tab| tab.relative.clone()),
                 environment: Some(self.environment.clone()),
+                http_environments: self.http.choices.clone(),
                 run: workspace
                     .runs
                     .get(self.task)
