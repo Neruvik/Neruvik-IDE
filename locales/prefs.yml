@@ -356,3 +356,33 @@ prefs.shortcut.matching_bracket:
 prefs.http.help:
   en: "HTTP variables, first match wins: values captured from responses, @name lines of the .http file, http-client.private.env.json, http-client.env.json, .env files (.env, .env.local, .env.<environment>, .env.<environment>.local, the last wins; a file nearer the .http file wins), the variables of the project environment above, then dynamic ones such as $uuid. Pick the environment above each .http file."
   pl: "Zmienne HTTP, pierwsze trafienie wygrywa: wartości przechwycone z odpowiedzi, linie @nazwa w pliku .http, http-client.private.env.json, http-client.env.json, pliki .env (.env, .env.local, .env.<środowisko>, .env.<środowisko>.local, ostatni wygrywa; plik bliżej pliku .http wygrywa), zmienne środowiska projektu powyżej, na końcu dynamiczne, np. $uuid. Środowisko wybierasz nad każdym plikiem .http."
+prefs.highlight_current_line:
+  en: "Highlight current line"
+  pl: "Podświetlaj bieżący wiersz"
+prefs.spacing:
+  en: "Line spacing"
+  pl: "Odstępy między wierszami"
+prefs.spacing.compact:
+  en: "Compact"
+  pl: "Małe"
+prefs.spacing.normal:
+  en: "Normal"
+  pl: "Normalne"
+prefs.spacing.relaxed:
+  en: "Relaxed"
+  pl: "Duże"
+prefs.search:
+  en: "Search settings and shortcuts"
+  pl: "Szukaj ustawień i skrótów"
+prefs.clear:
+  en: "Clear search"
+  pl: "Wyczyść"
+prefs.no_matches:
+  en: "No settings or shortcuts found."
+  pl: "Nie znaleziono ustawień ani skrótów."
+prefs.display:
+  en: "INTERFACE AND CODE"
+  pl: "INTERFEJS I KOD"
+prefs.saving:
+  en: "SAVING FILES"
+  pl: "ZAPISYWANIE PLIKÓW"

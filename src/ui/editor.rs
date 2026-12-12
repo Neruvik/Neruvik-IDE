@@ -221,6 +221,7 @@ impl App {
             font: FontId::monospace(self.preferences.font_size),
             row_height: self.preferences.row_height(),
             line_numbers: self.preferences.line_numbers,
+            highlight_current_line: self.preferences.highlight_current_line,
             wrap: self.preferences.wrap,
             trace,
             jump_bracket,
@@ -1199,6 +1200,7 @@ struct CodeView<'app> {
     font: FontId,
     row_height: f32,
     line_numbers: bool,
+    highlight_current_line: bool,
     /// Long lines continue on the next row instead of running off the right edge.
     wrap: bool,
     /// The file's server can answer a trace.
@@ -1595,12 +1597,14 @@ impl CodeView<'_> {
         );
         let (line_top, line_bottom) = rows.span(active_line);
         let top = output.galley_pos.y + line_top;
-        self.paint_active_row(
-            ui,
-            gutter,
-            active_row,
-            (top, output.galley_pos.y + line_bottom),
-        );
+        if self.highlight_current_line {
+            self.paint_active_row(
+                ui,
+                gutter,
+                active_row,
+                (top, output.galley_pos.y + line_bottom),
+            );
+        }
         if self.scroll == Scroll::Line {
             self.center_row(ui, egui::pos2(output.galley_pos.x, top));
         }
@@ -4866,6 +4870,33 @@ mod caret_tests {
         assert!(delay <= Duration::from_secs(10), "{delay:?}");
         assert!(delay > Duration::from_secs(8), "{delay:?}");
         app.clients.clear();
+        Ok(())
+    }
+
+    #[test]
+    fn line_appearance_controls_change_the_painted_band() -> io::Result<()> {
+        use crate::preferences::LineSpacing;
+        let mut harness = Harness::new("one\ntwo", egui::os::OperatingSystem::Nix)?;
+        for (spacing, enabled) in [
+            (LineSpacing::Compact, true),
+            (LineSpacing::Relaxed, true),
+            (LineSpacing::Relaxed, false),
+        ] {
+            harness.app.preferences.line_spacing = spacing;
+            harness.app.preferences.highlight_current_line = enabled;
+            harness.frame(vec![], Modifiers::NONE);
+            let app = &mut harness.app;
+            let output = harness
+                .ctx
+                .run_ui_quiet(egui::RawInput::default(), |ui| app.workbench(ui));
+            let height = output.shapes.iter().find_map(|shape| match &shape.shape {
+                egui::Shape::Rect(rect) if rect.fill == pal().current_line => {
+                    Some(rect.rect.height())
+                }
+                _ => None,
+            });
+            assert_eq!(height, enabled.then(|| app.preferences.row_height()));
+        }
         Ok(())
     }
 
