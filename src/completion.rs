@@ -31,7 +31,61 @@ pub(crate) type Provider = fn(&crate::App, &Document) -> Vec<Local>;
 
 /// Everything that suggests from the text without a language server; a feature adds
 /// its provider here.
-const PROVIDERS: &[Provider] = &[crate::http::completions];
+const PROVIDERS: &[Provider] = &[crate::http::completions, phpdoc];
+
+fn phpdoc(_: &crate::App, tab: &Document) -> Vec<Local> {
+    if tab.relative.extension().is_none_or(|ext| ext != "php") {
+        return Vec::new();
+    }
+    phpdoc_tags(&tab.text, tab.cursor)
+}
+
+/// Only complete a tag at the start of a PHPDoc line, including an inline opening.
+fn phpdoc_tags(text: &str, cursor: usize) -> Vec<Local> {
+    let (before, after) = text.split_at(byte_at(text, cursor));
+    let line = before
+        .rsplit_once('\n')
+        .map_or(before, |(_, line)| line)
+        .trim_start();
+    let Some(rest) = line.strip_prefix("/**").or_else(|| line.strip_prefix('*')) else {
+        return Vec::new();
+    };
+    let prefix = rest.trim_start();
+    if !prefix.starts_with('@') || !prefix[1..].bytes().all(|c| c.is_ascii_alphabetic()) {
+        return Vec::new();
+    }
+    let Some((head, body)) = before.rsplit_once("/**") else {
+        return Vec::new();
+    };
+    if body.contains("*/")
+        || !head
+            .rsplit_once('\n')
+            .map_or(head, |(_, line)| line)
+            .trim()
+            .is_empty()
+    {
+        return Vec::new();
+    }
+
+    let suffix = after.bytes().take_while(u8::is_ascii_alphabetic).count();
+    [
+        ("@param", "type $name"),
+        ("@return", "type"),
+        ("@var", "type $name"),
+        ("@throws", "Exception"),
+        ("@deprecated", "version"),
+    ]
+    .into_iter()
+    .filter(|(tag, _)| tag.starts_with(prefix))
+    .map(|(tag, detail)| Local {
+        label: tag.into(),
+        detail: detail.into(),
+        kind: 14,
+        replace: cursor - prefix.len()..cursor + suffix,
+        insert: tag.into(),
+    })
+    .collect()
+}
 
 /// The suggestions of every provider at the caret.
 pub(super) fn local_items(app: &crate::App, tab: &Document) -> Vec<Item> {
@@ -43,6 +97,17 @@ pub(super) fn local_items(app: &crate::App, tab: &Document) -> Vec<Item> {
 }
 
 impl Item {
+    /// LSP completion documentation can be a string or MarkupContent.
+    pub(super) fn documentation(&self) -> Option<&str> {
+        let Self::Server(item) = self else {
+            return None;
+        };
+        let docs = &item["documentation"];
+        docs.as_str()
+            .or_else(|| docs["value"].as_str())
+            .filter(|text| !text.trim().is_empty())
+    }
+
     /// The popup's label, detail text and completion kind.
     pub(super) fn presentation(&self) -> (&str, &str, Option<u64>) {
         match self {
@@ -217,4 +282,47 @@ fn apply_server(tab: &mut Document, item: &Value) -> usize {
         tab.text.replace_range(a..b, text);
     }
     cursor
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn phpdoc_limits_replacements_to_the_tag() {
+        let before = "/** Łódź 🦀\n * @pa";
+        let text = format!("{before}ram string $name\n */");
+        let items = phpdoc_tags(&text, before.chars().count());
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0].insert, "@param");
+        assert_eq!(
+            &text[byte_at(&text, items[0].replace.start)..byte_at(&text, items[0].replace.end)],
+            "@param"
+        );
+        for (prefix, tag) in [("/** @r", "@return"), ("/**\n * @v", "@var")] {
+            assert_eq!(phpdoc_tags(prefix, prefix.len())[0].insert, tag);
+        }
+        for prefix in [
+            "/* @p",
+            "/** */\n * @p",
+            "// /**\n * @p",
+            "/** email@p",
+            "@p",
+        ] {
+            assert!(phpdoc_tags(prefix, prefix.len()).is_empty());
+        }
+    }
+
+    #[test]
+    fn completion_docs_accept_both_server_formats() {
+        for docs in [
+            json!("Summary"),
+            json!({"kind":"markdown","value":"Summary"}),
+        ] {
+            let item = Item::Server(json!({"documentation":docs}));
+            assert_eq!(item.documentation(), Some("Summary"));
+        }
+        assert_eq!(Item::Server(json!({})).documentation(), None);
+    }
 }
