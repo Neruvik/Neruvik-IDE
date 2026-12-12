@@ -115,11 +115,17 @@ impl App {
 
     /// Asks before closing when files are unsaved or background tasks are working.
     fn closing_window(&mut self, ctx: &Context) {
-        if self.closing != Closing::Asking {
-            return;
-        }
-        let unsaved = self.tabs.iter().any(crate::Document::dirty);
-        let running = self.tasks.running();
+        let files = match &self.closing {
+            Closing::Files { revisions, .. } => Some(revisions.len()),
+            Closing::Asking => None,
+            _ => return,
+        };
+        let unsaved = files.is_some() || self.tabs.iter().any(crate::Document::dirty);
+        let running = if files.is_some() {
+            0
+        } else {
+            self.tasks.running()
+        };
         let title = if running > 0 {
             t!("shell.closing.tasks_title")
         } else {
@@ -131,7 +137,9 @@ impl App {
             .resizable(false)
             .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
             .show(ctx, |ui| {
-                if unsaved {
+                if let Some(count) = files {
+                    ui.label(t!("editor.tab.confirm_close", count = count));
+                } else if unsaved {
                     ui.label(t!("shell.closing.unsaved"));
                 }
                 if running > 0 {
@@ -148,8 +156,12 @@ impl App {
                         _ => t!("shell.closing.discard"),
                     };
                     if ui.button(RichText::new(label).color(pal().error)).clicked() {
-                        self.closing = Closing::Allowed;
-                        ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                        if files.is_some() {
+                            self.confirm_file_close();
+                        } else {
+                            self.closing = Closing::Allowed;
+                            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                        }
                     }
                 });
             });

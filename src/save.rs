@@ -629,6 +629,30 @@ mod tests {
     }
 
     #[test]
+    fn close_all_leaves_every_tab_open_while_a_save_is_pending() -> std::io::Result<()> {
+        let temp = tempfile::tempdir()?;
+        let ctx = Context::default();
+        let mut app = App::new(&ctx, None);
+        app.recent_path = None;
+        app.open_project(temp.path(), &ctx);
+        for name in ["first.rs", "second.rs"] {
+            std::fs::write(temp.path().join(name), "")?;
+            app.open_tab(std::path::Path::new(name));
+        }
+        app.tabs[0].pending_save = Some(PendingSave {
+            id: 1,
+            server: "rust-analyzer".into(),
+            changes: 0,
+            deadline: Instant::now() + FORMAT_WAIT,
+            trigger: SaveTrigger::Manual,
+        });
+        app.close_files(0..app.tabs.len());
+        assert_eq!(app.tabs.len(), 2);
+        assert!(app.closing == Closing::No);
+        Ok(())
+    }
+
+    #[test]
     fn reload_waits_for_a_queued_save_and_keeps_the_undo_dirty() -> std::io::Result<()> {
         let temp = tempfile::tempdir()?;
         let root = dunce::canonicalize(temp.path())?;
@@ -736,7 +760,7 @@ mod tests {
                 deadline: Instant::now(),
                 trigger: SaveTrigger::Automatic,
             });
-            if closing == Closing::Asking {
+            if app.closing == Closing::Asking {
                 assert!(app.finish_formatted_save(
                     "rust-analyzer",
                     1,

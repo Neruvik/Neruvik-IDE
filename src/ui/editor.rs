@@ -134,8 +134,10 @@ impl App {
             self.select(index);
             self.persist_session();
         }
-        if let Some(index) = close {
-            self.close_tab(index);
+        match close {
+            Some(FileClose::One(index)) => self.close_tab(index),
+            Some(FileClose::All) => self.close_files(0..self.tabs.len()),
+            None => {}
         }
     }
 
@@ -701,7 +703,8 @@ impl App {
                             let active = self.active == Some(index) && self.tool.is_none();
                             match file_tab(ui, atlas, tab, index, active) {
                                 Some(TabClick::Open) => select = Some(index),
-                                Some(TabClick::Close) => close = Some(index),
+                                Some(TabClick::Close) => close = Some(FileClose::One(index)),
+                                Some(TabClick::CloseAll) => close = Some(FileClose::All),
                                 None => {}
                             }
                         }
@@ -1052,9 +1055,15 @@ fn minimap_view(
         .map(|pos| whole((pos.y - top) / spacing).min(lines.saturating_sub(1)))
 }
 
+#[derive(Clone, Copy)]
+enum FileClose {
+    One(usize),
+    All,
+}
+
 struct TabActions {
     select: Option<usize>,
-    close: Option<usize>,
+    close: Option<FileClose>,
     search: bool,
     tool_select: Option<tools::Tool>,
     tool_close: Option<tools::Tool>,
@@ -2133,6 +2142,7 @@ pub(crate) fn syntax_for<'set>(
 enum TabClick {
     Open,
     Close,
+    CloseAll,
 }
 
 /// One file tab: badge, name, the unsaved dot or the close button.
@@ -2201,12 +2211,23 @@ fn file_tab(
     if active {
         chrome::underline(ui, rect, 9.0);
     }
+    let mut action = None;
+    open.context_menu(|ui| {
+        if ui.button(t!("editor.tab.close")).clicked() {
+            action = Some(TabClick::Close);
+            ui.close_menu();
+        }
+        if ui.button(t!("editor.tab.close_all")).clicked() {
+            action = Some(TabClick::CloseAll);
+            ui.close_menu();
+        }
+    });
     if dismiss.clicked() || open.middle_clicked() {
         Some(TabClick::Close)
     } else if open.clicked() {
         Some(TabClick::Open)
     } else {
-        None
+        action
     }
 }
 
@@ -2692,6 +2713,64 @@ mod caret_tests {
                 assert_eq!(harness.text(), "first\nneedle");
             }
         }
+        Ok(())
+    }
+
+    #[test]
+    fn closing_files_keeps_tools_and_checks_for_new_edits_before_discard() -> io::Result<()> {
+        let mut harness = Harness::new("original", egui::os::OperatingSystem::Nix)?;
+        let app = &mut harness.app;
+        let other = Path::new("other.txt");
+        fs::write(harness.project.path().join(other), "saved")?;
+        app.open_tab(other);
+        app.tabs[0].text.push('!');
+        app.close_tab(0);
+        assert!(matches!(app.closing, crate::Closing::Files { .. }));
+        assert_eq!(app.active, Some(0));
+        assert_eq!(app.tabs.len(), 2);
+
+        // Cancel the prompt, then ask to close both tabs.
+        app.closing = crate::Closing::No;
+        app.show_tool(tools::Tool::Settings);
+        app.close_files(0..app.tabs.len());
+        assert_eq!(app.tabs.len(), 2);
+        app.tabs[1].text.push('?');
+        app.tabs[1].changes += 1;
+        app.confirm_file_close();
+        assert_eq!(app.tabs.len(), 2);
+        assert!(app.closing == crate::Closing::No);
+
+        app.close_tab(0);
+        app.confirm_file_close();
+        assert_eq!(app.tabs.len(), 1);
+        assert_eq!(app.tabs[0].relative, other);
+        assert_eq!(app.tabs[0].text, "saved?");
+        app.close_files(0..app.tabs.len());
+        app.confirm_file_close();
+        assert!(app.tabs.is_empty());
+        assert!(app.active.is_none());
+        assert!(app.tools.contains(&tools::Tool::Settings));
+        assert_eq!(
+            fs::read_to_string(harness.project.path().join(other))?,
+            "saved"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn closing_clean_files_skips_confirmation() -> io::Result<()> {
+        let mut harness = Harness::new("original", egui::os::OperatingSystem::Nix)?;
+        let other = Path::new("other.txt");
+        fs::write(harness.project.path().join(other), "saved")?;
+        let app = &mut harness.app;
+        app.open_tab(other);
+        app.close_tab(0);
+        assert_eq!(app.active, Some(0));
+        assert_eq!(app.tabs[0].relative, other);
+        app.open_tab(Path::new("main.rs"));
+        app.close_files(0..app.tabs.len());
+        assert!(app.tabs.is_empty());
+        assert!(app.closing == crate::Closing::No);
         Ok(())
     }
 

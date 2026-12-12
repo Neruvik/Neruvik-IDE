@@ -281,9 +281,6 @@ app.error.outside_project:
 app.error.binary:
   en: "Binary file"
   pl: "Plik binarny"
-app.status.dirty_tab:
-  en: "The file has changes. Save it or use Discard Changes."
-  pl: "Plik ma zmiany. Zapisz go albo użyj opcji Odrzuć zmiany."
 app.error.changed_on_disk:
   en: "The file changed on disk. Use Discard Changes to load the current version."
   pl: "Plik zmienił się na dysku. Użyj Odrzuć zmiany, aby wczytać aktualną wersję."
@@ -341,6 +338,15 @@ editor.http.send:
 editor.http.send.tooltip:
   en: "Sends the request the cursor is in"
   pl: "Wysyła żądanie, w którym stoi kursor"
+editor.tab.close_all:
+  en: "Close All File Tabs"
+  pl: "Zamknij wszystkie karty plików"
+editor.tab.confirm_close:
+  en: "Some files have unsaved changes. Close without saving? File tabs to close: %{count}"
+  pl: "Są niezapisane zmiany. Zamknąć bez zapisywania? Liczba kart do zamknięcia: %{count}"
+editor.tab.close_changed:
+  en: "Files changed during confirmation. Try closing the tabs again."
+  pl: "Pliki zmieniły się podczas potwierdzania. Spróbuj ponownie zamknąć karty."
 editor.tab.close:
   en: "Close Tab"
   pl: "Zamknij kartę"
