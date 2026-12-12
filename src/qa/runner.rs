@@ -245,18 +245,8 @@ impl Runner {
                     .collect(),
             ),
             Step::Git(args) => {
-                let (must_fail, args) = match args.split_first() {
-                    Some((first, rest)) if first == "!" => (true, rest),
-                    _ => (false, args.as_slice()),
-                };
-                let args: Vec<&str> = args.iter().map(String::as_str).collect();
-                match probe::git(&self.root, &args) {
-                    Err(error) if !must_fail => return Err(error),
-                    Ok(_) if must_fail => {
-                        return Err(format!("git {} did not fail", args.join(" ")));
-                    }
-                    _ => Input::Nothing,
-                }
+                run_git(&self.root, args)?;
+                Input::Nothing
             }
             Step::Caret(position) => {
                 let tab = app
@@ -267,8 +257,7 @@ impl Runner {
                 Input::Nothing
             }
             Step::WriteFile { path, text } => {
-                write(&self.root.join(probe::native(path)), text)
-                    .map_err(|error| format!("writing {}: {error}", path.display()))?;
+                write_file(&self.root, path, text)?;
                 Input::Nothing
             }
         })
@@ -345,6 +334,25 @@ pub fn dropped(paths: Vec<PathBuf>) -> Vec<egui::DroppedFileHandle> {
         .into_iter()
         .map(|path| Arc::new(Dropped(path)) as egui::DroppedFileHandle)
         .collect()
+}
+
+/// Carry out a `git` step; with `!` first, the command must fail.
+fn run_git(root: &Path, args: &[String]) -> Result<(), String> {
+    let (must_fail, args) = match args.split_first() {
+        Some((first, rest)) if first == "!" => (true, rest),
+        _ => (false, args),
+    };
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    match probe::git(root, &args) {
+        Err(error) if !must_fail => Err(error),
+        Ok(_) if must_fail => Err(format!("git {} did not fail", args.join(" "))),
+        _ => Ok(()),
+    }
+}
+
+fn write_file(root: &Path, path: &Path, text: &str) -> Result<(), String> {
+    write(&root.join(probe::native(path)), text)
+        .map_err(|error| format!("writing {}: {error}", path.display()))
 }
 
 /// Where a place in the text the editor shows is on screen.
@@ -424,6 +432,13 @@ pub fn prepare_project(file: &Path, scenario: &Scenario) -> Result<Project, Stri
     }
     if scenario.git {
         init_git(&root)?;
+    }
+    for step in &scenario.setup {
+        match step {
+            Step::Git(args) => run_git(&root, args)?,
+            Step::WriteFile { path, text } => write_file(&root, path, text)?,
+            _ => return Err("`setup` takes only `git` and `write_file` steps".into()),
+        }
     }
     Ok(Project {
         root,

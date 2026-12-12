@@ -2,15 +2,7 @@
   "name": "Resolve a merge conflict by taking the other side",
   "feature": "git.conflicts",
   "fixture": "rust-basic",
-  "git": true,
-  "files": {
-    "a.txt": "top\nbase\n",
-    ".gitignore": ".neruvik/\n"
-  },
-  "modes": [
-    "headless"
-  ],
-  "steps": [
+  "setup": [
     {
       "git": [
         "checkout",
@@ -60,7 +52,17 @@
         "merge",
         "other"
       ]
-    },
+    }
+  ],
+  "git": true,
+  "files": {
+    "a.txt": "top\nbase\n",
+    ".gitignore": ".neruvik/\n"
+  },
+  "modes": [
+    "headless"
+  ],
+  "steps": [
     {
       "expect": {
         "git": {

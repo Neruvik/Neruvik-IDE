@@ -119,6 +119,7 @@ A scenario can replace what it would otherwise need installed or running. All of
 
 - `preferences` change the defaults, with the names and values of the preferences file.
 - `files` are added to the fixture's copy, before the Git commit. `${HTTP}` is the address of the HTTP server.
+- `setup` takes `git` and `write_file` steps that prepare the project before the app opens it, such as a merge conflict.
 - `http` starts a server on a free local port. Other paths answer 404.
 - `language_servers` names a server's program and the result of each method. `${ROOT}` is the project's URI. `textDocument/publishDiagnostics` is sent when a file is opened. Other requests answer `null`.
 - `agent` plays Claude Code: one entry for each run of the CLI. With `asks` it first asks for permission, and changes no files when that is denied. `answer` is a text, or JSON for the modes that expect it.

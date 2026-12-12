@@ -145,13 +145,22 @@ fn name(node: &Node<'_>) -> Option<String> {
         .or_else(|| node.placeholder().map(str::to_owned))
 }
 
+/// Scenarios write paths with `/`; on Windows the app shows them with `\\`.
+fn slashed(text: &str) -> String {
+    if cfg!(windows) {
+        text.replace('\\', "/")
+    } else {
+        text.to_owned()
+    }
+}
+
 fn named<'h>(
     harness: &'h Harness<'_, Option<App>>,
     label: &'h str,
 ) -> impl Iterator<Item = Node<'h>> {
     harness
         .query_all(By::new())
-        .filter(move |node| name(node).as_deref() == Some(label))
+        .filter(move |node| name(node).is_some_and(|name| slashed(&name) == slashed(label)))
 }
 
 /// Click the only widget with this label. A heading or a caption may share the text of the

@@ -28,6 +28,9 @@ pub struct Scenario {
     /// them is the address of the `http` server.
     #[serde(default)]
     pub files: BTreeMap<PathBuf, String>,
+    /// `git` and `write_file` steps that prepare the project before the app opens it.
+    #[serde(default)]
+    pub setup: Vec<Step>,
     /// What the agent's CLI does in each of its runs. Without any, no agent is installed.
     #[serde(default)]
     pub agent: Vec<AgentTurn>,
