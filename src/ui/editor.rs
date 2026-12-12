@@ -4801,6 +4801,41 @@ mod caret_tests {
         Ok(())
     }
 
+    /// Issue #122: the code sat high in the highlight of the caret's line.
+    #[test]
+    fn code_is_in_the_middle_of_the_current_line() -> io::Result<()> {
+        for size in [11.0, 14.0, 16.0, 20.0, 24.0] {
+            let mut harness = Harness::new(");\n", egui::os::OperatingSystem::Nix)?;
+            harness.app.preferences.font_size = size;
+            harness.frame(vec![], Modifiers::NONE);
+            let app = &mut harness.app;
+            let output = harness
+                .ctx
+                .run_ui_quiet(egui::RawInput::default(), |ui| app.workbench(ui));
+            let shapes = || output.shapes.iter().map(|clipped| &clipped.shape);
+            let band = shapes()
+                .find_map(|shape| match shape {
+                    egui::Shape::Rect(rect) if rect.fill == pal().current_line => Some(rect.rect),
+                    _ => None,
+                })
+                .expect("the highlight of the current line");
+            let code = shapes()
+                .find_map(|shape| match shape {
+                    egui::Shape::Text(text) if text.galley.text().starts_with(");") => {
+                        let row = &text.galley.rows[0];
+                        let ink = row.visuals.mesh_bounds;
+                        Some(ink.translate(text.pos.to_vec2() + row.pos.to_vec2()))
+                    }
+                    _ => None,
+                })
+                .expect("the code");
+            let off = code.center().y - band.center().y;
+            // Glyphs and rows sit on whole pixels, and a glyph's box has a soft edge.
+            assert!(off.abs() <= 1.5, "size {size}: {off} points off the middle");
+        }
+        Ok(())
+    }
+
     /// Review of #48: turning the project's language servers on or off forgets the
     /// ranges the earlier servers reported, so the next ones are asked.
     #[test]
