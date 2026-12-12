@@ -19,11 +19,7 @@ impl App {
         egui::Panel::right("agent")
             .default_size((ctx.content_rect().width() * 0.234).clamp(292.0, 360.0))
             .size_range(285.0..=550.0)
-            .frame(
-                Frame::new()
-                    .fill(pal().agent)
-                    .stroke(Stroke::new(1.0_f32, pal().line)),
-            )
+            .frame(Frame::new().fill(pal().agent))
             .show(root, |ui| {
                 ui.spacing_mut().item_spacing.y = 0.0;
                 self.agent_header(ui);

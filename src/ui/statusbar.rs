@@ -1,7 +1,7 @@
 use crate::chrome::paint_icon;
 use crate::{
-    App, Dock, FontId, Path, RichText, Sidebar, Stroke, Ui, language, name, pal, panel,
-    preferences, usage,
+    App, Dock, FontId, Path, RichText, Sidebar, Stroke, Ui, bar, language, name, pal, preferences,
+    usage,
 };
 
 impl App {
@@ -9,7 +9,7 @@ impl App {
         let mut action = None;
         egui::Panel::bottom("status")
             .exact_size(31.0)
-            .frame(panel(pal().chrome).inner_margin(egui::Margin::symmetric(8, 0)))
+            .frame(bar(pal().chrome).inner_margin(egui::Margin::symmetric(8, 0)))
             .show(root, |ui| {
                 ui.horizontal_centered(|ui| {
                     ui.spacing_mut().item_spacing.x = 2.0;
