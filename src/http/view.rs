@@ -64,7 +64,7 @@ fn parse(text: &str) -> Parsed<'_> {
     }
 }
 
-fn status_color(code: u16) -> Color32 {
+pub(super) fn status_color(code: u16) -> Color32 {
     match code {
         200..=299 => pal().green,
         500.. => pal().error,
@@ -81,12 +81,12 @@ fn content_type<'a>(headers: &[(&'a str, &'a str)]) -> Option<&'a str> {
         .map(str::trim)
 }
 
-fn mono(size: f32) -> FontId {
+pub(super) fn mono(size: f32) -> FontId {
     FontId::monospace(size)
 }
 
 /// One line of a body that is not colored, set in from the edge.
-fn plain_line(line: &str, size: f32) -> LayoutJob {
+pub(super) fn plain_line(line: &str, size: f32) -> LayoutJob {
     let mut job = LayoutJob::default();
     let format = TextFormat {
         font_id: mono(size),
@@ -113,7 +113,7 @@ fn headers_title(count: usize) -> LayoutJob {
 }
 
 /// A header as one label: its name in blue, then its value.
-fn header_line(name: &str, value: &str) -> LayoutJob {
+pub(super) fn header_line(name: &str, value: &str) -> LayoutJob {
     let mut job = LayoutJob::default();
     for (text, color) in [
         (format!("{name}: "), pal().blue),
@@ -133,7 +133,7 @@ fn header_line(name: &str, value: &str) -> LayoutJob {
 const ROW_INDENT: f32 = 16.0;
 
 /// One line of a JSON body: keys, strings, numbers and words in their own colors.
-fn json_line(line: &str, size: f32) -> LayoutJob {
+pub(super) fn json_line(line: &str, size: f32) -> LayoutJob {
     let mut job = LayoutJob::default();
     let mut indent = ROW_INDENT;
     let mut add = |text: &str, color: Color32| {

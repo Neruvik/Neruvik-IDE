@@ -151,6 +151,7 @@ fn merged_cookie(explicit: &str, jar: &str) -> String {
 ///
 /// Fails when the URL or method is not usable, the connection fails, or the response
 /// is larger than 2 MiB.
+#[cfg(test)]
 pub fn send(request: &Request) -> Result<Response, String> {
     send_with(request, &Transport::default())
 }
@@ -182,7 +183,14 @@ pub fn send_with(request: &Request, transport: &Transport) -> Result<Response, S
         (None, _) => None,
     };
     let attempt = |authorization: Option<String>| {
-        exchange(&client, request, &url, &method, cookie.as_deref(), authorization)
+        exchange(
+            &client,
+            request,
+            &url,
+            &method,
+            cookie.as_deref(),
+            authorization,
+        )
     };
     let mut response = attempt(None)?;
     if let Some((user, password)) = &request.digest
@@ -392,7 +400,11 @@ mod tests {
         custom.headers = vec![("Cookie".into(), "theme=dark; sid=mine".into())];
         send_with(&custom, &transport).unwrap();
         let seen = server.join().unwrap();
-        assert!(!seen[0].to_ascii_lowercase().contains("cookie:"), "{}", seen[0]);
+        assert!(
+            !seen[0].to_ascii_lowercase().contains("cookie:"),
+            "{}",
+            seen[0]
+        );
         assert!(seen[1].contains("sid=abc"), "{}", seen[1]);
         assert!(seen[2].contains("theme=dark; sid=mine"), "{}", seen[2]);
         assert!(!seen[2].contains("sid=abc"), "{}", seen[2]);
@@ -446,7 +458,11 @@ mod tests {
         let response = send(&sent).unwrap();
         let seen = server.join().unwrap();
         assert_eq!(response.status, 200);
-        assert!(!seen[0].to_ascii_lowercase().contains("authorization"), "{}", seen[0]);
+        assert!(
+            !seen[0].to_ascii_lowercase().contains("authorization"),
+            "{}",
+            seen[0]
+        );
         assert!(seen[1].contains("Digest username=\"ada\""), "{}", seen[1]);
         assert!(seen[1].contains("uri=\"/secure?a=1\""), "{}", seen[1]);
     }

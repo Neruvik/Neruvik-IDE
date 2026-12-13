@@ -164,6 +164,18 @@ fn sibling(from: &Path, target: &str) -> PathBuf {
     normalize(&from.parent().unwrap_or(Path::new("")).join(target))
 }
 
+impl Step {
+    /// The request whose request line is `line` of `file`.
+    pub(super) fn request(file: PathBuf, line: usize) -> Self {
+        Self {
+            file,
+            kind: Kind::Request(line),
+            overrides: BTreeMap::new(),
+            expanded: false,
+        }
+    }
+}
+
 fn step_for_run(file: &Path, run: &Run, inherited: &BTreeMap<String, String>) -> Step {
     let mut overrides = inherited.clone();
     overrides.extend(run.overrides.clone());
@@ -196,7 +208,7 @@ fn short_target(url: &str) -> String {
 
 impl App {
     /// The text of a `.http` file: what the open tab holds, or the file.
-    fn http_text(&self, relative: &Path) -> Option<String> {
+    pub(super) fn http_text_of(&self, relative: &Path) -> Option<String> {
         if let Some(tab) = self.tabs.iter().find(|tab| tab.relative == relative) {
             return Some(tab.text.clone());
         }
@@ -286,7 +298,7 @@ impl App {
                 false,
             ),
         };
-        self.begin_batch(&file, vec![step], multi, selected, ctx);
+        self.begin_http_run(&file, vec![step], multi, selected, ctx);
     }
 
     /// Runs every request of the active `.http` file, in the order of the file.
@@ -315,10 +327,10 @@ impl App {
             overrides: BTreeMap::new(),
             expanded: false,
         };
-        self.begin_batch(&file, vec![step], true, selected, ctx);
+        self.begin_http_run(&file, vec![step], true, selected, ctx);
     }
 
-    fn begin_batch(
+    pub(super) fn begin_http_run(
         &mut self,
         file: &Path,
         steps: Vec<Step>,
@@ -377,7 +389,7 @@ impl App {
     fn expand_step(&self, batch: &mut Batch, step: Step) -> Option<Ready> {
         match step.kind.clone() {
             Kind::File => {
-                let Some(text) = self.http_text(&step.file) else {
+                let Some(text) = self.http_text_of(&step.file) else {
                     let error = t!("http.run.no_file", path = step.file.display()).into_owned();
                     batch.fail(step.file.display().to_string(), error);
                     return None;
@@ -420,13 +432,13 @@ impl App {
 
     /// The file and line of the request `name`: in `file`, then in the files it imports.
     fn find_named(&self, file: &Path, name: &str) -> Option<(PathBuf, usize)> {
-        let text = self.http_text(file)?;
+        let text = self.http_text_of(file)?;
         if let Some(line) = plan::named(&text, name) {
             return Some((file.to_path_buf(), line));
         }
         plan::imports(&text).into_iter().find_map(|path| {
             let imported = sibling(file, &path);
-            let line = plan::named(&self.http_text(&imported)?, name)?;
+            let line = plan::named(&self.http_text_of(&imported)?, name)?;
             Some((imported, line))
         })
     }
@@ -434,7 +446,7 @@ impl App {
     fn expand_request(&self, batch: &mut Batch, step: Step, line: usize) -> Option<Ready> {
         let selected = batch.environment.clone();
         let label = || format!("{}:{}", step.file.display(), line + 1);
-        let Some(text) = self.http_text(&step.file) else {
+        let Some(text) = self.http_text_of(&step.file) else {
             let error = t!("http.run.no_file", path = step.file.display()).into_owned();
             batch.fail(step.file.display().to_string(), error);
             return None;
@@ -460,7 +472,10 @@ impl App {
                 }
             };
             if list.is_empty() {
-                batch.fail(label(), t!("http.run.empty_list", name = each.variable).into_owned());
+                batch.fail(
+                    label(),
+                    t!("http.run.empty_list", name = each.variable).into_owned(),
+                );
                 return None;
             }
             batch.multi = true;
@@ -495,7 +510,9 @@ impl App {
             return;
         };
         let directory = root.join(&ready.file);
-        let directory = directory.parent().map_or_else(|| root.clone(), PathBuf::from);
+        let directory = directory
+            .parent()
+            .map_or_else(|| root.clone(), PathBuf::from);
         let transport = self.http_transport(&ready.file, ready.selected.as_deref());
         let limit = self.preferences.http.limit();
         let _ = batch;
@@ -518,6 +535,7 @@ impl App {
 
     /// Adds the finished request to the results, then goes on or ends the run.
     pub(super) fn finish_http_request(&mut self, finished: Finished, ctx: &Context) {
+        self.refresh_http_history();
         let Some(batch) = self.http.batch.as_mut() else {
             return;
         };
@@ -540,7 +558,11 @@ impl App {
             state,
             text,
             notes: finished.notes,
-            captured: finished.captured.into_iter().map(|(name, _)| name).collect(),
+            captured: finished
+                .captured
+                .into_iter()
+                .map(|(name, _)| name)
+                .collect(),
         });
         if transport_error {
             let error = match &batch.rows.last().map(|row| &row.state) {
@@ -566,7 +588,7 @@ impl App {
             if seen > MAX_STEPS {
                 break;
             }
-            let Some(text) = self.http_text(&step.file) else {
+            let Some(text) = self.http_text_of(&step.file) else {
                 continue;
             };
             match step.kind {
@@ -646,7 +668,10 @@ impl App {
                 }
                 if let Some(error) = &batch.stopped {
                     ui.add_space(8.0);
-                    let note = t!("http.run.stopped", error = error.lines().next().unwrap_or(""));
+                    let note = t!(
+                        "http.run.stopped",
+                        error = error.lines().next().unwrap_or("")
+                    );
                     ui.horizontal(|ui| {
                         ui.add_space(16.0);
                         ui.label(RichText::new(note).size(12.0).color(pal().muted));
@@ -730,9 +755,15 @@ fn batch_header(ui: &mut Ui, batch: &Batch) {
 /// One result; whether it was clicked.
 fn row_view(ui: &mut Ui, row: &Row) -> bool {
     let failed = matches!(row.state, State::Failed(_));
-    let height = if failed && !row.method.is_empty() { 50.0 } else { 34.0 };
-    let (rect, response) =
-        ui.allocate_exact_size(egui::vec2(ui.available_width(), height), egui::Sense::click());
+    let height = if failed && !row.method.is_empty() {
+        50.0
+    } else {
+        34.0
+    };
+    let (rect, response) = ui.allocate_exact_size(
+        egui::vec2(ui.available_width(), height),
+        egui::Sense::click(),
+    );
     let clickable = !row.text.is_empty();
     if clickable && response.hovered() {
         ui.painter().rect_filled(rect, 0.0, pal().hover);
@@ -740,44 +771,47 @@ fn row_view(ui: &mut Ui, row: &Row) -> bool {
     let painter = ui.painter();
     let width = rect.width();
     let mid = rect.top() + 17.0;
-    let at = |x: f32| egui::pos2(rect.left() + x, mid);
+    let cell = |x: f32, text: &str, font: egui::FontId, color: Color32| {
+        let at = egui::pos2(rect.left() + x, mid);
+        painter.text(at, egui::Align2::LEFT_CENTER, text, font, color);
+    };
+    let skipped = row.state == State::Skipped;
     let (icon, color) = match &row.state {
         State::Done { .. } => ("✓", pal().green),
         State::Failed(_) => ("✕", pal().error),
         State::Skipped => ("—", pal().muted),
     };
     let proportional = egui::FontId::proportional(12.5);
-    let mono = egui::FontId::monospace(11.5);
-    painter.text(at(16.0), egui::Align2::LEFT_CENTER, icon, proportional.clone(), color);
-    painter.text(
-        at(50.0),
-        egui::Align2::LEFT_CENTER,
-        &row.method,
-        egui::FontId::monospace(10.5),
-        if row.state == State::Skipped {
-            pal().muted
-        } else {
-            method_color(&row.method)
-        },
+    cell(16.0, icon, proportional.clone(), color);
+    let method = if skipped {
+        pal().muted
+    } else {
+        method_color(&row.method)
+    };
+    cell(50.0, &row.method, egui::FontId::monospace(10.5), method);
+    let name = if skipped { pal().muted } else { pal().ink };
+    cell(110.0, &row.name, proportional.clone(), name);
+    cell(
+        width * 0.33,
+        &row.target,
+        egui::FontId::monospace(11.5),
+        pal().muted,
     );
-    let name_color = if row.state == State::Skipped { pal().muted } else { pal().ink };
-    painter.text(at(110.0), egui::Align2::LEFT_CENTER, &row.name, proportional.clone(), name_color);
-    painter.text(at(width * 0.33), egui::Align2::LEFT_CENTER, &row.target, mono, pal().muted);
     let (status, time) = match &row.state {
-        State::Done { status, elapsed_ms } => {
-            (status.to_string() + " " + &reason(*status), format!("{elapsed_ms} ms"))
-        }
+        State::Done { status, elapsed_ms } => (
+            format!("{status} {}", reason(*status)),
+            format!("{elapsed_ms} ms"),
+        ),
         State::Failed(_) => (t!("http.run.error").into_owned(), "—".to_owned()),
         State::Skipped => (t!("http.run.skipped").into_owned(), "—".to_owned()),
     };
-    painter.text(
-        at(width * 0.66),
-        egui::Align2::LEFT_CENTER,
-        status,
-        egui::FontId::proportional(12.5),
+    cell(
+        width * 0.66,
+        &status,
+        proportional.clone(),
         status_color(&row.state),
     );
-    painter.text(at(width * 0.77), egui::Align2::LEFT_CENTER, time, proportional.clone(), pal().muted);
+    cell(width * 0.77, &time, proportional, pal().muted);
     if !row.captured.is_empty() {
         let note = t!("http.run.captured", names = row.captured.join(", "));
         painter.text(
@@ -789,15 +823,16 @@ fn row_view(ui: &mut Ui, row: &Row) -> bool {
         );
     }
     if let State::Failed(error) = &row.state {
-        painter.text(
-            egui::pos2(rect.left() + 110.0, rect.top() + 36.0),
-            egui::Align2::LEFT_CENTER,
-            error.lines().next().unwrap_or(""),
-            egui::FontId::proportional(11.5),
-            pal().error,
-        );
+        let at = egui::pos2(rect.left() + 110.0, rect.top() + 36.0);
+        let font = egui::FontId::proportional(11.5);
+        let first = error.lines().next().unwrap_or("");
+        painter.text(at, egui::Align2::LEFT_CENTER, first, font, pal().error);
     }
-    painter.hline(rect.x_range(), rect.bottom(), egui::Stroke::new(1.0, pal().soft_line));
+    painter.hline(
+        rect.x_range(),
+        rect.bottom(),
+        egui::Stroke::new(1.0, pal().soft_line),
+    );
     clickable && response.clicked()
 }
 
@@ -808,6 +843,110 @@ fn reason(status: u16) -> String {
         .and_then(|code| code.canonical_reason())
         .unwrap_or_default()
         .to_owned()
+}
+
+impl App {
+    /// Settings › HTTP: the proxy, the length of the history and the cookie jar.
+    pub(crate) fn http_settings(&mut self, ui: &mut Ui) {
+        use super::network::ProxyMode;
+        ui.add_space(8.0);
+        ui.label(RichText::new(t!("prefs.http.title")).strong());
+        ui.add_space(6.0);
+        let mut settings = self.preferences.http.clone();
+        let mut password = std::mem::take(&mut self.http.proxy_password);
+        let mut save_password = false;
+        egui::Grid::new("http-settings")
+            .num_columns(2)
+            .spacing([16.0, 8.0])
+            .show(ui, |ui| {
+                ui.label(t!("prefs.http.proxy"));
+                egui::ComboBox::from_id_salt("http-proxy-mode")
+                    .selected_text(match settings.proxy_mode {
+                        ProxyMode::System => t!("prefs.http.proxy.system"),
+                        ProxyMode::Direct => t!("prefs.http.proxy.direct"),
+                        ProxyMode::Manual => t!("prefs.http.proxy.manual"),
+                    })
+                    .show_ui(ui, |ui| {
+                        for (mode, label) in [
+                            (ProxyMode::System, t!("prefs.http.proxy.system")),
+                            (ProxyMode::Direct, t!("prefs.http.proxy.direct")),
+                            (ProxyMode::Manual, t!("prefs.http.proxy.manual")),
+                        ] {
+                            ui.selectable_value(&mut settings.proxy_mode, mode, label);
+                        }
+                    });
+                ui.end_row();
+                if settings.proxy_mode == ProxyMode::Manual {
+                    ui.label(t!("prefs.http.proxy.host"));
+                    ui.horizontal(|ui| {
+                        ui.add(
+                            crate::theme::input(&mut settings.proxy_host)
+                                .hint_text("proxy.example.org")
+                                .desired_width(190.0),
+                        );
+                        ui.label(":");
+                        ui.add(egui::DragValue::new(&mut settings.proxy_port).range(1..=65535));
+                    });
+                    ui.end_row();
+                    ui.label(t!("prefs.http.proxy.user"));
+                    ui.add(
+                        crate::theme::input(&mut settings.proxy_user)
+                            .hint_text(t!("prefs.http.proxy.user.hint"))
+                            .desired_width(240.0),
+                    );
+                    ui.end_row();
+                    ui.label(t!("prefs.http.proxy.password"));
+                    ui.horizontal(|ui| {
+                        ui.add(
+                            crate::theme::input(&mut password)
+                                .password(true)
+                                .hint_text(t!("prefs.http.proxy.password.hint"))
+                                .desired_width(160.0),
+                        );
+                        save_password = ui.button(t!("http.secret.save")).clicked();
+                    });
+                    ui.end_row();
+                }
+                ui.label(t!("prefs.http.history_limit"));
+                ui.add(
+                    egui::DragValue::new(&mut settings.history_limit)
+                        .range(1..=super::settings::MAX_HISTORY_LIMIT),
+                );
+                ui.end_row();
+                ui.label(t!("prefs.http.cookies"));
+                ui.horizontal(|ui| {
+                    let jar = self.http_jar();
+                    let count = jar.as_ref().map_or(0, |(jar, _)| jar.len());
+                    let empty = jar.as_ref().is_none_or(|(jar, _)| jar.is_empty());
+                    ui.label(
+                        RichText::new(t!("prefs.http.cookies.count", count = count))
+                            .color(pal().muted),
+                    );
+                    let clear = ui.add_enabled(!empty, egui::Button::new(t!("http.cookies.clear")));
+                    if clear.clicked() {
+                        self.clear_http_cookies("");
+                    }
+                });
+                ui.end_row();
+            });
+        ui.add_space(6.0);
+        ui.label(
+            RichText::new(t!("prefs.http.network.help"))
+                .size(11.5)
+                .color(pal().muted),
+        );
+        if save_password && !password.is_empty() {
+            self.status = match crate::credentials::entry(SERVICE, "proxy")
+                .and_then(|entry| entry.set_password(&password).map_err(|e| e.to_string()))
+            {
+                Ok(()) => t!("prefs.http.proxy.saved").into_owned(),
+                Err(error) => t!("http.secret.failed", error = error).into_owned(),
+            };
+            password.clear();
+        }
+        self.http.proxy_password = password;
+        self.preferences.http = settings;
+    }
 }
 
 #[cfg(test)]
@@ -866,7 +1005,8 @@ mod tests {
     }
 
     #[test]
-    fn run_all_sends_every_request_with_the_cookie_the_upload_and_each_list_element() -> io::Result<()> {
+    fn run_all_sends_every_request_with_the_cookie_the_upload_and_each_list_element()
+    -> io::Result<()> {
         let (port, server) = serve(vec![
             reply("Set-Cookie: sid=abc; Path=/\r\n", "{}"),
             reply("", "{}"),
@@ -912,15 +1052,32 @@ mod tests {
         wait(&mut app, &ctx);
         let batch = app.http.batch.as_ref().expect("the results of the run");
         let names: Vec<&str> = batch.rows.iter().map(|row| row.name.as_str()).collect();
-        assert_eq!(names, ["Login", "Me", "Upload", "Each", "Each"], "{:?}", batch.rows);
+        assert_eq!(
+            names,
+            ["Login", "Me", "Upload", "Each", "Each"],
+            "{:?}",
+            batch.rows
+        );
         assert!(batch.finished() && batch.multi);
         let seen = server.join().expect("the server finished");
-        assert!(!seen[0].to_ascii_lowercase().contains("cookie:"), "{}", seen[0]);
+        assert!(
+            !seen[0].to_ascii_lowercase().contains("cookie:"),
+            "{}",
+            seen[0]
+        );
         assert!(seen[1].contains("sid=abc"), "{}", seen[1]);
         assert!(seen[2].contains("filename=\"note.txt\""), "{}", seen[2]);
         assert!(seen[2].contains("file content"), "{}", seen[2]);
-        assert!(seen[3].starts_with("GET /items/a?position=0"), "{}", seen[3]);
-        assert!(seen[4].starts_with("GET /items/b?position=1"), "{}", seen[4]);
+        assert!(
+            seen[3].starts_with("GET /items/a?position=0"),
+            "{}",
+            seen[3]
+        );
+        assert!(
+            seen[4].starts_with("GET /items/b?position=1"),
+            "{}",
+            seen[4]
+        );
         let jar = fs::read_to_string(root.join(".neruvik/http/cookies.json"))?;
         assert!(jar.contains("sid"), "{jar}");
         let history = root.join(".neruvik/http/history");
@@ -946,7 +1103,11 @@ mod tests {
         wait(&mut app, &ctx);
         let rows = &app.http.batch.as_ref().expect("results").rows;
         assert!(matches!(rows[0].state, State::Done { status: 200, .. }));
-        assert!(matches!(rows[1].state, State::Failed(_)), "{:?}", rows[1].state);
+        assert!(
+            matches!(rows[1].state, State::Failed(_)),
+            "{:?}",
+            rows[1].state
+        );
         assert_eq!(rows[2].state, State::Skipped);
         assert_eq!(rows[2].name, "Three");
         server.join().expect("the server finished");
@@ -961,7 +1122,7 @@ mod tests {
         fs::create_dir_all(root.join("lib"))?;
         fs::write(
             root.join("lib/auth.http"),
-            format!("@host = http://nowhere.invalid\n\n### Login\nPOST {{{{host}}}}/login?user={{{{user}}}}\n"),
+            "@host = http://nowhere.invalid\n\n### Login\nPOST {{host}}/login?user={{user}}\n",
         )?;
         fs::write(
             root.join("other.http"),

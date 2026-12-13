@@ -1,0 +1,512 @@
+//! Reading the history back: the HAR files in `.neruvik/http/history`, turned into rows for
+//! the history view, into `.http` text and cURL commands, and compared in a line diff.
+//!
+//! Nothing here touches the editor or the network, so the module can move into a plugin.
+
+use super::{
+    clock, curl,
+    format::pretty_body,
+    har,
+    syntax::{Origin, Request},
+};
+use serde_json::Value;
+use std::{
+    fs,
+    path::{Path, PathBuf},
+    time::{Duration, SystemTime, UNIX_EPOCH},
+};
+
+/// One exchange of the history, as the list shows it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Summary {
+    /// The HAR file.
+    pub path: PathBuf,
+    /// Seconds since 1970 when the request was sent.
+    pub started: u64,
+    pub method: String,
+    pub url: String,
+    /// 0 when the request got no response.
+    pub status: u16,
+    pub error: Option<String>,
+    pub elapsed_ms: u64,
+    pub size: u64,
+    /// Where the request was written; empty for a HAR file from another tool.
+    pub origin: Origin,
+}
+
+impl Summary {
+    /// `/path?query` of the URL, as the list shows it.
+    pub fn target(&self) -> String {
+        url::Url::parse(&self.url).map_or_else(
+            |_| self.url.clone(),
+            |parsed| match parsed.query() {
+                Some(query) => format!("{}?{query}", parsed.path()),
+                None => parsed.path().to_owned(),
+            },
+        )
+    }
+}
+
+/// An exchange with its headers and bodies.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Detail {
+    pub summary: Summary,
+    pub status_text: String,
+    pub request_headers: Vec<(String, String)>,
+    pub request_body: String,
+    pub response_headers: Vec<(String, String)>,
+    pub response_body: String,
+}
+
+fn headers(list: &Value) -> Vec<(String, String)> {
+    list.as_array()
+        .into_iter()
+        .flatten()
+        .map(|header| {
+            (
+                header["name"].as_str().unwrap_or_default().to_owned(),
+                header["value"].as_str().unwrap_or_default().to_owned(),
+            )
+        })
+        .collect()
+}
+
+/// A duration in milliseconds that HAR gives as a number, never below zero.
+#[expect(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    reason = "a time in milliseconds, clamped to zero or more"
+)]
+fn millis(time: f64) -> u64 {
+    time.max(0.0) as u64
+}
+
+/// `2026-12-12T10:31:07.123Z` as seconds since 1970.
+fn parse_started(text: &str) -> u64 {
+    let digits: Vec<u64> = text
+        .split(|c: char| !c.is_ascii_digit())
+        .filter(|part| !part.is_empty())
+        .filter_map(|part| part.parse().ok())
+        .collect();
+    let [year, month, day, hour, minute, second, ..] = digits.as_slice() else {
+        return 0;
+    };
+    clock::seconds_of(
+        i64::try_from(*year).unwrap_or(0),
+        i64::try_from(*month).unwrap_or(1),
+        i64::try_from(*day).unwrap_or(1),
+    ) + hour * 3600
+        + minute * 60
+        + second
+}
+
+/// Reads a HAR file; none when it is not one or has no entry.
+pub fn read(path: &Path) -> Option<Detail> {
+    let text = fs::read_to_string(path).ok()?;
+    let document: Value = serde_json::from_str(&text).ok()?;
+    let entry = document["log"]["entries"].as_array()?.first()?;
+    let request = &entry["request"];
+    let response = &entry["response"];
+    let origin = &entry["_neruvik"];
+    let status = u16::try_from(response["status"].as_u64().unwrap_or(0)).unwrap_or(0);
+    let body = response["content"]["text"].as_str().unwrap_or_default();
+    let size = response["content"]["size"]
+        .as_u64()
+        .unwrap_or(body.len() as u64);
+    Some(Detail {
+        summary: Summary {
+            path: path.to_path_buf(),
+            started: parse_started(entry["startedDateTime"].as_str().unwrap_or_default()),
+            method: request["method"].as_str().unwrap_or("GET").to_owned(),
+            url: request["url"].as_str().unwrap_or_default().to_owned(),
+            status,
+            error: entry["_error"].as_str().map(str::to_owned),
+            elapsed_ms: entry["time"].as_f64().map_or(0, millis),
+            size,
+            origin: Origin {
+                file: origin["file"].as_str().unwrap_or_default().to_owned(),
+                line: usize::try_from(origin["line"].as_u64().unwrap_or(0)).unwrap_or(0),
+                name: origin["name"].as_str().unwrap_or_default().to_owned(),
+                environment: origin["environment"].as_str().map(str::to_owned),
+            },
+        },
+        status_text: response["statusText"]
+            .as_str()
+            .unwrap_or_default()
+            .to_owned(),
+        request_headers: headers(&request["headers"]),
+        request_body: request["postData"]["text"]
+            .as_str()
+            .unwrap_or_default()
+            .to_owned(),
+        response_headers: headers(&response["headers"]),
+        response_body: body.to_owned(),
+    })
+}
+
+/// The exchanges of `history`, the newest first.
+pub fn load(history: &Path) -> Vec<Summary> {
+    let mut entries: Vec<Summary> = har::files(history)
+        .iter()
+        .filter_map(|path| read(path))
+        .map(|detail| detail.summary)
+        .collect();
+    entries.sort_by(|a, b| b.started.cmp(&a.started).then(b.path.cmp(&a.path)));
+    entries
+}
+
+/// Removes every file of the history; how many went.
+pub fn clear(history: &Path) -> usize {
+    har::files(history)
+        .into_iter()
+        .filter(|path| fs::remove_file(path).is_ok())
+        .count()
+}
+
+impl Detail {
+    fn content_type(headers: &[(String, String)]) -> Option<&str> {
+        headers
+            .iter()
+            .find(|(name, _)| name.eq_ignore_ascii_case("content-type"))
+            .map(|(_, value)| value.as_str())
+    }
+
+    /// The request, with the values the history masked as they stand (`***`).
+    pub fn request(&self) -> Request {
+        Request {
+            method: self.summary.method.clone(),
+            url: self.summary.url.clone(),
+            headers: self.request_headers.clone(),
+            body: self.request_body.clone().into_bytes(),
+            origin: self.summary.origin.clone(),
+            ..Request::default()
+        }
+    }
+
+    /// The request as text for a `.http` file, under a `###` line with its name.
+    pub fn to_http(&self) -> String {
+        let name = if self.summary.origin.name.is_empty() {
+            format!("{} {}", self.summary.method, self.summary.target())
+        } else {
+            self.summary.origin.name.clone()
+        };
+        let mut lines = vec![
+            format!("### {name}"),
+            format!("{} {}", self.summary.method, self.summary.url),
+        ];
+        lines.extend(
+            self.request_headers
+                .iter()
+                .filter(|(name, _)| {
+                    !name.eq_ignore_ascii_case("content-length")
+                        && !name.eq_ignore_ascii_case("host")
+                })
+                .map(|(name, value)| format!("{name}: {value}")),
+        );
+        if !self.request_body.is_empty() {
+            lines.push(String::new());
+            lines.extend(self.request_body.lines().map(str::to_owned));
+        }
+        lines.push(String::new());
+        lines.join("\n")
+    }
+
+    /// The request as a cURL command.
+    pub fn to_curl(&self) -> String {
+        curl::from_request(&self.request())
+    }
+
+    /// The response body, laid out as its content type says.
+    pub fn response_pretty(&self) -> String {
+        pretty_body(
+            &self.response_body,
+            Self::content_type(&self.response_headers),
+        )
+    }
+}
+
+/// A run of lines of two responses: the same in both, or different.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Hunk {
+    Same(Vec<String>),
+    Changed { a: Vec<String>, b: Vec<String> },
+}
+
+/// The lines of `a` and `b` as hunks, by the longest common subsequence.
+pub fn diff_lines(a: &[String], b: &[String]) -> Vec<Hunk> {
+    let prefix = a.iter().zip(b).take_while(|(x, y)| x == y).count();
+    let suffix = a[prefix..]
+        .iter()
+        .rev()
+        .zip(b[prefix..].iter().rev())
+        .take_while(|(x, y)| x == y)
+        .count();
+    let (middle_a, middle_b) = (&a[prefix..a.len() - suffix], &b[prefix..b.len() - suffix]);
+    let mut hunks = Vec::new();
+    let push_same = |lines: &[String], hunks: &mut Vec<Hunk>| {
+        if !lines.is_empty() {
+            hunks.push(Hunk::Same(lines.to_vec()));
+        }
+    };
+    push_same(&a[..prefix], &mut hunks);
+    hunks.extend(diff_middle(middle_a, middle_b));
+    push_same(&a[a.len() - suffix..], &mut hunks);
+    hunks
+}
+
+/// The hunks of two runs of lines that share no first or last line.
+fn diff_middle(a: &[String], b: &[String]) -> Vec<Hunk> {
+    if a.is_empty() && b.is_empty() {
+        return Vec::new();
+    }
+    // A table that is too big would cost more than a diff is worth.
+    if a.len().saturating_mul(b.len()) > 4_000_000 {
+        return vec![Hunk::Changed {
+            a: a.to_vec(),
+            b: b.to_vec(),
+        }];
+    }
+    let width = b.len() + 1;
+    let mut table = vec![0_u32; (a.len() + 1) * width];
+    for i in (0..a.len()).rev() {
+        for j in (0..b.len()).rev() {
+            table[i * width + j] = if a[i] == b[j] {
+                table[(i + 1) * width + j + 1] + 1
+            } else {
+                table[(i + 1) * width + j].max(table[i * width + j + 1])
+            };
+        }
+    }
+    let mut hunks: Vec<Hunk> = Vec::new();
+    let (mut i, mut j) = (0, 0);
+    let mut removed: Vec<String> = Vec::new();
+    let mut added: Vec<String> = Vec::new();
+    let flush = |removed: &mut Vec<String>, added: &mut Vec<String>, hunks: &mut Vec<Hunk>| {
+        if !removed.is_empty() || !added.is_empty() {
+            hunks.push(Hunk::Changed {
+                a: std::mem::take(removed),
+                b: std::mem::take(added),
+            });
+        }
+    };
+    while i < a.len() || j < b.len() {
+        if i < a.len() && j < b.len() && a[i] == b[j] {
+            flush(&mut removed, &mut added, &mut hunks);
+            match hunks.last_mut() {
+                Some(Hunk::Same(lines)) => lines.push(a[i].clone()),
+                _ => hunks.push(Hunk::Same(vec![a[i].clone()])),
+            }
+            i += 1;
+            j += 1;
+        } else if j < b.len()
+            && (i == a.len() || table[i * width + j + 1] >= table[(i + 1) * width + j])
+        {
+            added.push(b[j].clone());
+            j += 1;
+        } else {
+            removed.push(a[i].clone());
+            i += 1;
+        }
+    }
+    flush(&mut removed, &mut added, &mut hunks);
+    hunks
+}
+
+/// Two exchanges side by side.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Comparison {
+    pub a: Detail,
+    pub b: Detail,
+    pub headers: Vec<Hunk>,
+    pub body: Vec<Hunk>,
+}
+
+/// How many rows of `hunks` differ: a changed hunk counts the taller of its sides.
+pub fn changes(hunks: &[Hunk]) -> usize {
+    hunks
+        .iter()
+        .map(|hunk| match hunk {
+            Hunk::Same(_) => 0,
+            Hunk::Changed { a, b } => a.len().max(b.len()),
+        })
+        .sum()
+}
+
+fn sorted_headers(detail: &Detail) -> Vec<String> {
+    let mut lines: Vec<String> = detail
+        .response_headers
+        .iter()
+        .map(|(name, value)| format!("{name}: {value}"))
+        .collect();
+    lines.sort_by_key(|line| line.to_ascii_lowercase());
+    lines
+}
+
+/// Compares the responses of `a` and `b`: their headers by name, their bodies by line.
+pub fn compare(a: Detail, b: Detail) -> Comparison {
+    let headers = diff_lines(&sorted_headers(&a), &sorted_headers(&b));
+    let lines = |detail: &Detail| -> Vec<String> {
+        detail
+            .response_pretty()
+            .lines()
+            .map(str::to_owned)
+            .collect()
+    };
+    let body = diff_lines(&lines(&a), &lines(&b));
+    Comparison {
+        a,
+        b,
+        headers,
+        body,
+    }
+}
+
+impl Comparison {
+    /// The same two exchanges with the sides exchanged.
+    pub fn swapped(self) -> Self {
+        compare(self.b, self.a)
+    }
+}
+
+/// The time of an entry on the clock of the person, as `(year, month, day, hour, minute,
+/// second)`.
+pub fn local_time(started: u64) -> (i64, u32, u32, u32, u32, u32) {
+    clock::local_civil(UNIX_EPOCH + Duration::from_secs(started))
+}
+
+/// The day of `time` on the clock of the person, as a count of days.
+pub fn local_day(time: SystemTime) -> i64 {
+    let (year, month, day, ..) = clock::local_civil(time);
+    i64::try_from(clock::seconds_of(year, i64::from(month), i64::from(day)) / 86_400).unwrap_or(0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::http::send::Response;
+
+    fn lines(text: &str) -> Vec<String> {
+        text.lines().map(str::to_owned).collect()
+    }
+
+    fn exchange(status: u16, body: &str) -> (Request, Response) {
+        let request = Request {
+            method: "POST".into(),
+            url: "http://a.test/api/projects?x=1".into(),
+            headers: vec![("Content-Type".into(), "application/json".into())],
+            body: b"{\"name\": \"kern\"}".to_vec(),
+            origin: Origin {
+                file: "requests.http".into(),
+                line: 6,
+                name: "Create".into(),
+                environment: Some("dev".into()),
+            },
+            ..Request::default()
+        };
+        let response = Response {
+            version: "HTTP/1.1".into(),
+            status,
+            reason: String::new(),
+            headers: vec![("Content-Type".into(), "application/json".into())],
+            body: body.as_bytes().to_vec(),
+            elapsed_ms: 142,
+            started: SystemTime::now(),
+            sent_cookie: None,
+        };
+        (request, response)
+    }
+
+    #[test]
+    fn saved_exchanges_are_read_back_with_where_they_came_from() {
+        let dir = tempfile::tempdir().unwrap();
+        let (request, response) = exchange(200, "{\"id\": 42}");
+        har::save(dir.path(), &request, &response, &[], 200).unwrap();
+        let (request, _) = exchange(0, "");
+        har::save_failure(dir.path(), &request, "connection refused", 200).unwrap();
+        let entries = load(dir.path());
+        assert_eq!(entries.len(), 2);
+        let ok = entries.iter().find(|entry| entry.status == 200).unwrap();
+        assert_eq!(
+            (ok.method.as_str(), ok.target().as_str()),
+            ("POST", "/api/projects?x=1")
+        );
+        assert_eq!(ok.origin.file, "requests.http");
+        assert_eq!(ok.origin.environment.as_deref(), Some("dev"));
+        assert_eq!((ok.elapsed_ms, ok.size), (142, 10));
+        assert!(ok.started > 1_700_000_000);
+        let failed = entries.iter().find(|entry| entry.status == 0).unwrap();
+        assert_eq!(failed.error.as_deref(), Some("connection refused"));
+        let detail = read(&ok.path).unwrap();
+        assert_eq!(detail.response_body, "{\"id\": 42}");
+        assert_eq!(clear(dir.path()), 2);
+        assert_eq!(load(dir.path()), []);
+    }
+
+    #[test]
+    fn an_entry_goes_back_into_a_http_file_and_into_curl() {
+        let dir = tempfile::tempdir().unwrap();
+        let (request, response) = exchange(200, "{}");
+        let path = har::save(dir.path(), &request, &response, &[], 200).unwrap();
+        let detail = read(&path).unwrap();
+        assert_eq!(
+            detail.to_http(),
+            "### Create\nPOST http://a.test/api/projects?x=1\nContent-Type: application/json\n\n{\"name\": \"kern\"}\n"
+        );
+        assert_eq!(
+            detail.to_curl(),
+            "curl -L -X POST 'http://a.test/api/projects?x=1' -H 'Content-Type: application/json' --data-binary '{\"name\": \"kern\"}'"
+        );
+        // What the history holds can be sent again from a file.
+        let text = detail.to_http();
+        assert_eq!(crate::http::request_lines(&text), [1]);
+    }
+
+    #[test]
+    fn two_responses_are_compared_by_header_and_by_line() {
+        let dir = tempfile::tempdir().unwrap();
+        let (request, mut bad) = exchange(
+            500,
+            "{\"error\": \"internal\", \"message\": \"db timeout\"}",
+        );
+        bad.headers
+            .push(("Date".into(), "Sat, 12 Dec 2026 10:28:42 GMT".into()));
+        let first = har::save(dir.path(), &request, &bad, &[], 200).unwrap();
+        let (request, mut good) =
+            exchange(200, "{\"id\": 42, \"name\": \"kern\", \"private\": true}");
+        good.headers
+            .push(("Date".into(), "Sat, 12 Dec 2026 10:31:07 GMT".into()));
+        let second = har::save(dir.path(), &request, &good, &[], 200).unwrap();
+        let compared = compare(read(&first).unwrap(), read(&second).unwrap());
+        assert_eq!(changes(&compared.headers), 1);
+        assert_eq!(changes(&compared.body), 3);
+        let swapped = compared.swapped();
+        assert_eq!(swapped.a.summary.status, 200);
+        assert_eq!(changes(&swapped.body), 3);
+    }
+
+    #[test]
+    fn a_line_diff_groups_what_changed_and_keeps_what_did_not() {
+        let a = lines("{\n  \"a\": 1,\n  \"b\": 2,\n  \"c\": 3\n}");
+        let b = lines("{\n  \"a\": 1,\n  \"x\": 9,\n  \"y\": 8,\n  \"c\": 3\n}");
+        assert_eq!(
+            diff_lines(&a, &b),
+            [
+                Hunk::Same(lines("{\n  \"a\": 1,")),
+                Hunk::Changed {
+                    a: lines("  \"b\": 2,"),
+                    b: lines("  \"x\": 9,\n  \"y\": 8,")
+                },
+                Hunk::Same(lines("  \"c\": 3\n}")),
+            ]
+        );
+        assert_eq!(diff_lines(&a, &a), [Hunk::Same(a.clone())]);
+        assert_eq!(changes(&diff_lines(&a, &[])), 5);
+        assert_eq!(diff_lines(&[], &[]), []);
+    }
+
+    #[test]
+    fn started_times_are_read_from_har_dates() {
+        assert_eq!(parse_started("2027-01-15T08:00:00.123Z"), 1_800_000_000);
+        assert_eq!(parse_started("nonsense"), 0);
+    }
+}

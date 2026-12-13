@@ -1,0 +1,1076 @@
+//! The history view and the comparison of two responses, drawn as tabs of the editor area.
+
+use super::{
+    history::{self, Comparison, Detail, Hunk, Summary},
+    plan::{self, Item},
+    runner::Step,
+    view::{header_line, json_line, mono, plain_line, status_color},
+};
+use crate::{App, Color32, Context, Frame, PathBuf, RichText, Ui, pal, tools};
+use egui::{Align2, FontId, Sense, Stroke};
+use neruvik::DATA_DIR;
+use std::{collections::BTreeSet, time::SystemTime};
+
+const ROW: f32 = 32.0;
+
+/// Which responses the status filter lets through.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum StatusFilter {
+    #[default]
+    Any,
+    Success,
+    Redirect,
+    ClientError,
+    ServerError,
+    Failed,
+}
+
+impl StatusFilter {
+    const ALL: [Self; 6] = [
+        Self::Any,
+        Self::Success,
+        Self::Redirect,
+        Self::ClientError,
+        Self::ServerError,
+        Self::Failed,
+    ];
+
+    fn label(self) -> String {
+        match self {
+            Self::Any => t!("http.history.status.any"),
+            Self::Success => t!("http.history.status.2xx"),
+            Self::Redirect => t!("http.history.status.3xx"),
+            Self::ClientError => t!("http.history.status.4xx"),
+            Self::ServerError => t!("http.history.status.5xx"),
+            Self::Failed => t!("http.history.status.failed"),
+        }
+        .into_owned()
+    }
+
+    fn accepts(self, status: u16) -> bool {
+        match self {
+            Self::Any => true,
+            Self::Success => (200..300).contains(&status),
+            Self::Redirect => (300..400).contains(&status),
+            Self::ClientError => (400..500).contains(&status),
+            Self::ServerError => status >= 500,
+            Self::Failed => status == 0,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+enum DetailTab {
+    #[default]
+    Request,
+    Response,
+}
+
+/// The state of the history tab.
+#[derive(Default)]
+pub struct View {
+    entries: Vec<Summary>,
+    filter: String,
+    file: Option<String>,
+    status: StatusFilter,
+    checked: BTreeSet<PathBuf>,
+    selected: Option<PathBuf>,
+    detail: Option<Detail>,
+    tab: DetailTab,
+    confirm_clear: bool,
+}
+
+impl View {
+    fn visible(&self) -> Vec<&Summary> {
+        let needle = self.filter.trim().to_lowercase();
+        self.entries
+            .iter()
+            .filter(|entry| self.status.accepts(entry.status))
+            .filter(|entry| {
+                self.file
+                    .as_ref()
+                    .is_none_or(|file| *file == entry.origin.file)
+            })
+            .filter(|entry| {
+                needle.is_empty()
+                    || format!("{} {} {}", entry.method, entry.url, entry.status)
+                        .to_lowercase()
+                        .contains(&needle)
+            })
+            .collect()
+    }
+
+    fn files(&self) -> Vec<String> {
+        let files: BTreeSet<&String> = self
+            .entries
+            .iter()
+            .map(|entry| &entry.origin.file)
+            .filter(|file| !file.is_empty())
+            .collect();
+        files.into_iter().cloned().collect()
+    }
+}
+
+/// What the history tab asked for during a frame.
+enum Action {
+    Select(PathBuf),
+    Toggle(PathBuf),
+    ToggleAll(bool),
+    Compare,
+    Clear,
+    Rerun,
+    ToHttp,
+    AsCurl,
+    ShowFile,
+}
+
+fn history_dir(root: &std::path::Path) -> PathBuf {
+    root.join(DATA_DIR).join(super::har::HISTORY_DIR)
+}
+
+impl App {
+    /// Opens the history tab, listing the HAR files of the project.
+    pub(crate) fn open_http_history(&mut self) {
+        let entries = self
+            .workspace
+            .as_ref()
+            .map_or_default(|w| history::load(&history_dir(w.root())));
+        let view = self.http.history.get_or_insert_with(View::default);
+        view.entries = entries;
+        let known: BTreeSet<PathBuf> = view.entries.iter().map(|e| e.path.clone()).collect();
+        view.checked.retain(|path| known.contains(path));
+        if view
+            .selected
+            .as_ref()
+            .is_some_and(|path| !known.contains(path))
+        {
+            view.selected = None;
+            view.detail = None;
+        }
+        self.show_tool(tools::Tool::HttpHistory);
+    }
+
+    /// Lists the history again when its tab is open: a request just added to it.
+    pub(super) fn refresh_http_history(&mut self) {
+        if self.http.history.is_some() {
+            let entries = self
+                .workspace
+                .as_ref()
+                .map_or_default(|w| history::load(&history_dir(w.root())));
+            if let Some(view) = self.http.history.as_mut() {
+                view.entries = entries;
+            }
+        }
+    }
+
+    /// The history tab.
+    pub(crate) fn http_history_ui(&mut self, ui: &mut Ui, ctx: &Context) {
+        let limit = self.preferences.http.limit();
+        let Some(view) = self.http.history.as_mut() else {
+            return;
+        };
+        let mut action = None;
+        filter_bar(ui, view, &mut action);
+        let selected = view.selected.clone();
+        egui::Panel::right("http-history-detail")
+            .resizable(true)
+            .default_size(380.0)
+            .min_size(300.0)
+            .frame(Frame::new().fill(pal().base))
+            .show_separator_line(true)
+            .show(ui, |ui| detail_panel(ui, view, &mut action));
+        entry_list(ui, view, limit, selected.as_ref(), &mut action);
+        if let Some(action) = action {
+            self.apply_history_action(action, ctx);
+        }
+    }
+
+    fn apply_history_action(&mut self, action: Action, ctx: &Context) {
+        let Some(view) = self.http.history.as_mut() else {
+            return;
+        };
+        match action {
+            Action::Select(path) => {
+                view.detail = history::read(&path);
+                view.selected = Some(path);
+            }
+            Action::Toggle(path) => {
+                if !view.checked.remove(&path) {
+                    view.checked.insert(path);
+                }
+            }
+            Action::ToggleAll(on) => {
+                let visible: Vec<PathBuf> = view.visible().iter().map(|e| e.path.clone()).collect();
+                for path in visible {
+                    if on {
+                        view.checked.insert(path);
+                    } else {
+                        view.checked.remove(&path);
+                    }
+                }
+            }
+            Action::Compare => self.compare_checked(),
+            Action::Clear => {
+                if view.confirm_clear {
+                    self.clear_http_history();
+                } else {
+                    view.confirm_clear = true;
+                }
+            }
+            Action::Rerun => self.rerun_history_entry(ctx),
+            Action::ToHttp => self.history_entry_to_http(),
+            Action::AsCurl => {
+                if let Some(detail) = view.detail.as_ref() {
+                    ctx.copy_text(detail.to_curl());
+                    self.status = t!("http.history.curl_copied").into_owned();
+                }
+            }
+            Action::ShowFile => {
+                let path = view.detail.as_ref().map(|d| d.summary.path.clone());
+                let root = self.workspace.as_ref().map(|w| w.root().to_path_buf());
+                if let (Some(path), Some(root)) = (path, root) {
+                    let relative = path.strip_prefix(&root).unwrap_or(&path).to_path_buf();
+                    self.open_tab(&relative);
+                }
+            }
+        }
+    }
+
+    fn clear_http_history(&mut self) {
+        let Some(root) = self.workspace.as_ref().map(|w| w.root().to_path_buf()) else {
+            return;
+        };
+        let removed = history::clear(&history_dir(&root));
+        if let Some(view) = self.http.history.as_mut() {
+            *view = View::default();
+        }
+        self.status = t!("http.history.cleared", count = removed).into_owned();
+    }
+
+    fn compare_checked(&mut self) {
+        let Some(view) = self.http.history.as_ref() else {
+            return;
+        };
+        let mut picked: Vec<&Summary> = view
+            .entries
+            .iter()
+            .filter(|entry| view.checked.contains(&entry.path))
+            .collect();
+        // The older exchange is A.
+        picked.sort_by_key(|entry| entry.started);
+        let details: Vec<Detail> = picked
+            .iter()
+            .filter_map(|entry| history::read(&entry.path))
+            .collect();
+        if let [a, b] = details.as_slice() {
+            self.http.compare = Some(history::compare(a.clone(), b.clone()));
+            self.show_tool(tools::Tool::HttpCompare);
+        }
+    }
+
+    /// Sends the request of the open entry again, resolved from the file it was written in.
+    fn rerun_history_entry(&mut self, ctx: &Context) {
+        let Some(detail) = self
+            .http
+            .history
+            .as_ref()
+            .and_then(|view| view.detail.clone())
+        else {
+            return;
+        };
+        let origin = detail.summary.origin;
+        let located = self
+            .http_text_of(std::path::Path::new(&origin.file))
+            .filter(|_| !origin.file.is_empty())
+            .and_then(|text| locate(&text, &origin.name, origin.line));
+        let Some(line) = located else {
+            self.status = t!("http.history.rerun_missing", file = origin.file).into_owned();
+            return;
+        };
+        let file = PathBuf::from(&origin.file);
+        let step = Step::request(file.clone(), line);
+        self.begin_http_run(&file, vec![step], false, origin.environment.as_deref(), ctx);
+    }
+
+    /// Adds the request of the open entry to the end of the file it came from, or to a new
+    /// file when that is gone.
+    fn history_entry_to_http(&mut self) {
+        let Some(detail) = self
+            .http
+            .history
+            .as_ref()
+            .and_then(|view| view.detail.clone())
+        else {
+            return;
+        };
+        let file = PathBuf::from(&detail.summary.origin.file);
+        let exists = !detail.summary.origin.file.is_empty()
+            && self.http_text_of(&file).is_some()
+            && super::is_http_file(&file);
+        if !exists {
+            self.create_http_file_with(&detail.to_http());
+            return;
+        }
+        self.open_tab(&file);
+        let Some(tab) = self.active.and_then(|index| self.tabs.get_mut(index)) else {
+            return;
+        };
+        if !tab.text.is_empty() && !tab.text.ends_with('\n') {
+            tab.text.push('\n');
+        }
+        if !tab.text.is_empty() {
+            tab.text.push('\n');
+        }
+        let start = tab.text.chars().count();
+        tab.text.push_str(&detail.to_http());
+        tab.changes += 1;
+        tab.queue_jump(start..start);
+        self.focus_editor = true;
+        self.status = t!("http.history.added", file = file.display()).into_owned();
+    }
+
+    /// The comparison tab.
+    pub(crate) fn http_compare_ui(&mut self, ui: &mut Ui) {
+        let Some(comparison) = self.http.compare.as_ref() else {
+            return;
+        };
+        let (mut swap, mut back) = (false, false);
+        Frame::new()
+            .inner_margin(egui::Margin::symmetric(16, 10))
+            .show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new(t!("http.compare.title")).strong().size(15.0));
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        back = ui.button(t!("http.compare.back")).clicked();
+                        swap = ui.button(t!("http.compare.swap")).clicked();
+                    });
+                });
+                ui.add_space(8.0);
+                pills(ui, comparison);
+            });
+        columns(ui, comparison);
+        if swap && let Some(current) = self.http.compare.take() {
+            self.http.compare = Some(current.swapped());
+        }
+        if back {
+            self.http.compare = None;
+            self.prune_tools();
+            self.open_http_history();
+        }
+    }
+}
+
+/// The request line of a request whose name is `name`, the nearest to `line` when several
+/// have it, or the one at `line` itself when the name is gone.
+fn locate(text: &str, name: &str, line: usize) -> Option<usize> {
+    let requests: Vec<(usize, String)> = plan::items(text)
+        .into_iter()
+        .filter_map(|item| match item {
+            Item::Request { line, name } => Some((line, name)),
+            Item::Run(_) => None,
+        })
+        .collect();
+    requests
+        .iter()
+        .filter(|(_, found)| !name.is_empty() && found == name)
+        .min_by_key(|(at, _)| at.abs_diff(line))
+        .or_else(|| requests.iter().find(|(at, _)| *at == line))
+        .map(|(at, _)| *at)
+}
+
+fn filter_bar(ui: &mut Ui, view: &mut View, action: &mut Option<Action>) {
+    let files = view.files();
+    let bar = Frame::new()
+        .inner_margin(egui::Margin::symmetric(16, 8))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 8.0;
+                ui.add(
+                    crate::theme::input(&mut view.filter)
+                        .hint_text(t!("http.history.filter"))
+                        .desired_width(230.0),
+                );
+                egui::ComboBox::from_id_salt("http-history-file")
+                    .selected_text(
+                        view.file
+                            .clone()
+                            .unwrap_or_else(|| t!("http.history.all_files").into_owned()),
+                    )
+                    .show_ui(ui, |ui| {
+                        ui.selectable_value(&mut view.file, None, t!("http.history.all_files"));
+                        for file in files {
+                            ui.selectable_value(&mut view.file, Some(file.clone()), file);
+                        }
+                    });
+                egui::ComboBox::from_id_salt("http-history-status")
+                    .selected_text(view.status.label())
+                    .show_ui(ui, |ui| {
+                        for status in StatusFilter::ALL {
+                            ui.selectable_value(&mut view.status, status, status.label());
+                        }
+                    });
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    let clear = if view.confirm_clear {
+                        t!("http.history.clear_confirm")
+                    } else {
+                        t!("http.history.clear")
+                    };
+                    if ui.button(clear).clicked() {
+                        *action = Some(Action::Clear);
+                    }
+                    let picked = view.checked.len();
+                    let label = t!("http.history.compare", count = picked);
+                    let button = crate::theme::primary(egui::Button::new(label));
+                    if ui.add_enabled(picked == 2, button).clicked() {
+                        *action = Some(Action::Compare);
+                    }
+                });
+            });
+        });
+    crate::chrome::bottom_border(ui, bar.response.rect, pal().soft_line);
+    if !view.confirm_clear {
+        return;
+    }
+    // Any other click takes the question back.
+    if ui.input(|input| input.pointer.any_click()) && action.is_none() {
+        view.confirm_clear = false;
+    }
+}
+
+fn clock_text(started: u64) -> String {
+    let (_, _, _, hour, minute, second) = history::local_time(started);
+    format!("{hour:02}:{minute:02}:{second:02}")
+}
+
+fn date_text(started: u64) -> String {
+    let (year, month, day, ..) = history::local_time(started);
+    format!("{year:04}-{month:02}-{day:02}")
+}
+
+/// `Today`, `Yesterday` or the date.
+fn day_label(started: u64, today: i64) -> String {
+    let (year, month, day, ..) = history::local_time(started);
+    let days =
+        i64::try_from(super::clock::seconds_of(year, i64::from(month), i64::from(day)) / 86_400)
+            .unwrap_or(0);
+    match today - days {
+        0 => t!("http.history.today").into_owned(),
+        1 => t!("http.history.yesterday").into_owned(),
+        _ => date_text(started),
+    }
+}
+
+fn size_text(bytes: u64) -> String {
+    if bytes < 1024 {
+        format!("{bytes} B")
+    } else {
+        format!("{:.1} KB", bytes as f64 / 1024.0)
+    }
+}
+
+enum Line<'a> {
+    Day(String),
+    Entry(&'a Summary),
+}
+
+fn entry_list(
+    ui: &mut Ui,
+    view: &mut View,
+    limit: usize,
+    selected: Option<&PathBuf>,
+    action: &mut Option<Action>,
+) {
+    let visible = view.visible();
+    let today = history::local_day(SystemTime::now());
+    let mut lines: Vec<Line<'_>> = Vec::new();
+    let mut last_day = None;
+    for entry in &visible {
+        let label = day_label(entry.started, today);
+        if last_day.as_ref() != Some(&label) {
+            lines.push(Line::Day(label.clone()));
+            last_day = Some(label);
+        }
+        lines.push(Line::Entry(entry));
+    }
+    let total = view.entries.len();
+    let all_checked = !visible.is_empty() && visible.iter().all(|e| view.checked.contains(&e.path));
+    egui::Panel::bottom("http-history-footer")
+        .resizable(false)
+        .frame(Frame::new().inner_margin(egui::Margin::symmetric(16, 8)))
+        .show(ui, |ui| {
+            let text = t!("http.history.footer", count = total, limit = limit);
+            ui.label(RichText::new(text).size(11.5).color(pal().muted));
+        });
+    list_header(ui, all_checked, action);
+    if lines.is_empty() {
+        ui.add_space(16.0);
+        ui.horizontal(|ui| {
+            ui.add_space(16.0);
+            ui.label(RichText::new(t!("http.history.empty")).color(pal().muted));
+        });
+        return;
+    }
+    egui::ScrollArea::vertical()
+        .id_salt("http-history-rows")
+        .auto_shrink([false, false])
+        .show_rows(ui, ROW, lines.len(), |ui, range| {
+            ui.spacing_mut().item_spacing.y = 0.0;
+            for line in &lines[range] {
+                match line {
+                    Line::Day(label) => day_row(ui, label),
+                    Line::Entry(entry) => {
+                        entry_row(
+                            ui,
+                            entry,
+                            view.checked.contains(&entry.path),
+                            selected,
+                            action,
+                        );
+                    }
+                }
+            }
+        });
+}
+
+fn columns_at(width: f32) -> [f32; 5] {
+    [
+        40.0,
+        128.0,
+        196.0,
+        (width - 170.0).max(300.0),
+        (width - 84.0).max(360.0),
+    ]
+}
+
+fn list_header(ui: &mut Ui, all: bool, action: &mut Option<Action>) {
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 28.0), Sense::hover());
+    ui.painter().rect_filled(rect, 0.0, pal().panel);
+    let at = |x: f32| egui::pos2(rect.left() + x, rect.center().y);
+    let [time, method, url, status, elapsed] = columns_at(rect.width());
+    for (x, key) in [
+        (time, "http.history.col.time"),
+        (method, "http.history.col.method"),
+        (url, "http.history.col.url"),
+        (status, "http.history.col.status"),
+        (elapsed, "http.history.col.elapsed"),
+    ] {
+        ui.painter().text(
+            at(x),
+            Align2::LEFT_CENTER,
+            t!(key).to_uppercase(),
+            FontId::proportional(10.5),
+            pal().muted,
+        );
+    }
+    if checkbox(
+        ui,
+        egui::Rect::from_center_size(at(24.0), egui::vec2(14.0, 14.0)),
+        all,
+        "all",
+    ) {
+        *action = Some(Action::ToggleAll(!all));
+    }
+}
+
+/// A box the size of `rect`; whether it was clicked.
+fn checkbox(ui: &mut Ui, rect: egui::Rect, on: bool, id: &str) -> bool {
+    let response = ui.interact(rect, ui.scope_id().with(("http-check", id)), Sense::click());
+    let fill = if on { pal().accent } else { pal().base };
+    ui.painter().rect(
+        rect,
+        3,
+        fill,
+        Stroke::new(1.0, if on { pal().accent } else { pal().muted }),
+        egui::StrokeKind::Inside,
+    );
+    if on {
+        ui.painter().text(
+            rect.center(),
+            Align2::CENTER_CENTER,
+            "✓",
+            FontId::proportional(11.0),
+            pal().on_accent,
+        );
+    }
+    response.clicked()
+}
+
+fn day_row(ui: &mut Ui, label: &str) {
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), ROW), Sense::hover());
+    ui.painter().text(
+        egui::pos2(rect.left() + 16.0, rect.center().y),
+        Align2::LEFT_CENTER,
+        label.to_uppercase(),
+        FontId::proportional(10.5),
+        pal().muted,
+    );
+}
+
+fn method_color(method: &str) -> Color32 {
+    match method {
+        "GET" => pal().blue,
+        "POST" => pal().green,
+        "DELETE" => pal().error,
+        "PUT" | "PATCH" => pal().amber,
+        _ => pal().purple,
+    }
+}
+
+fn entry_row(
+    ui: &mut Ui,
+    entry: &Summary,
+    checked: bool,
+    selected: Option<&PathBuf>,
+    action: &mut Option<Action>,
+) {
+    let (rect, response) =
+        ui.allocate_exact_size(egui::vec2(ui.available_width(), ROW), Sense::click());
+    let is_selected = selected == Some(&entry.path);
+    if is_selected {
+        ui.painter().rect_filled(rect, 0.0, pal().active);
+    } else if response.hovered() {
+        ui.painter().rect_filled(rect, 0.0, pal().hover);
+    }
+    let at = |x: f32| egui::pos2(rect.left() + x, rect.center().y);
+    let [time, method, url, status, elapsed] = columns_at(rect.width());
+    let painter = ui.painter();
+    painter.text(
+        at(time),
+        Align2::LEFT_CENTER,
+        clock_text(entry.started),
+        mono(11.5),
+        pal().muted,
+    );
+    painter.text(
+        at(method),
+        Align2::LEFT_CENTER,
+        &entry.method,
+        FontId::monospace(10.5),
+        method_color(&entry.method),
+    );
+    let target = entry.target();
+    let url_width = (status - url - 12.0).max(40.0);
+    let shown = fit(ui, &target, url_width);
+    let weight = if is_selected {
+        pal().ink
+    } else {
+        pal().ink.gamma_multiply(0.85)
+    };
+    ui.painter()
+        .text(at(url), Align2::LEFT_CENTER, shown, mono(12.0), weight);
+    let (text, color) = if entry.status == 0 {
+        (t!("http.run.error").into_owned(), pal().error)
+    } else {
+        (entry.status.to_string(), status_color(entry.status))
+    };
+    ui.painter().text(
+        at(status),
+        Align2::LEFT_CENTER,
+        text,
+        FontId::proportional(12.0),
+        color,
+    );
+    let duration = if entry.status == 0 {
+        "—".to_owned()
+    } else {
+        format!("{} ms", entry.elapsed_ms)
+    };
+    ui.painter().text(
+        at(elapsed),
+        Align2::LEFT_CENTER,
+        duration,
+        FontId::proportional(12.0),
+        pal().muted,
+    );
+    ui.painter().hline(
+        rect.x_range(),
+        rect.bottom(),
+        Stroke::new(1.0, pal().soft_line),
+    );
+    let box_rect = egui::Rect::from_center_size(at(24.0), egui::vec2(14.0, 14.0));
+    if checkbox(ui, box_rect, checked, &entry.path.to_string_lossy()) {
+        *action = Some(Action::Toggle(entry.path.clone()));
+    } else if response.clicked() {
+        *action = Some(Action::Select(entry.path.clone()));
+    }
+}
+
+/// `text` cut to fit `width` with an ellipsis.
+fn fit(ui: &Ui, text: &str, width: f32) -> String {
+    let font = mono(12.0);
+    let fits = |candidate: &str| {
+        ui.fonts_mut(|fonts| {
+            fonts
+                .layout_no_wrap(candidate.to_owned(), font.clone(), Color32::WHITE)
+                .size()
+                .x
+                <= width
+        })
+    };
+    if fits(text) {
+        return text.to_owned();
+    }
+    let mut cut: String = text.chars().collect();
+    while cut.pop().is_some() {
+        let candidate = format!("{cut}…");
+        if fits(&candidate) {
+            return candidate;
+        }
+    }
+    "…".to_owned()
+}
+
+fn detail_panel(ui: &mut Ui, view: &mut View, action: &mut Option<Action>) {
+    let Some(detail) = view.detail.clone() else {
+        ui.add_space(24.0);
+        ui.horizontal(|ui| {
+            ui.add_space(20.0);
+            ui.label(RichText::new(t!("http.history.pick")).color(pal().muted));
+        });
+        return;
+    };
+    let summary = &detail.summary;
+    Frame::new()
+        .inner_margin(egui::Margin::symmetric(24, 16))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            let title = format!("{} {}", summary.method, summary.target());
+            ui.add(
+                egui::Label::new(RichText::new(title).monospace().strong().size(15.0)).truncate(),
+            );
+            let (year, month, day, ..) = history::local_time(summary.started);
+            let mut facts = vec![format!(
+                "{year:04}-{month:02}-{day:02} {}",
+                clock_text(summary.started)
+            )];
+            facts.extend(summary.origin.environment.clone());
+            facts.push(format!("{} ms", summary.elapsed_ms));
+            facts.push(size_text(summary.size));
+            ui.label(
+                RichText::new(facts.join("  ·  "))
+                    .size(11.5)
+                    .color(pal().muted),
+            );
+            ui.add_space(10.0);
+            ui.horizontal_wrapped(|ui| {
+                let rerun = crate::theme::primary(egui::Button::new(t!("http.history.rerun")));
+                if ui.add(rerun).clicked() {
+                    *action = Some(Action::Rerun);
+                }
+                if ui.button(t!("http.history.to_http")).clicked() {
+                    *action = Some(Action::ToHttp);
+                }
+                if ui.button(t!("http.history.as_curl")).clicked() {
+                    *action = Some(Action::AsCurl);
+                }
+            });
+        });
+    tabs(ui, view);
+    let footer = egui::Panel::bottom("http-history-detail-footer")
+        .resizable(false)
+        .frame(Frame::new().inner_margin(egui::Margin::symmetric(24, 10)))
+        .show(ui, |ui| {
+            let path = detail
+                .summary
+                .path
+                .file_name()
+                .map(|name| name.to_string_lossy().into_owned());
+            ui.label(
+                RichText::new(path.unwrap_or_default())
+                    .monospace()
+                    .size(11.0)
+                    .color(pal().muted),
+            );
+            if ui.link(t!("http.history.show_file")).clicked() {
+                *action = Some(Action::ShowFile);
+            }
+        });
+    let _ = footer;
+    egui::ScrollArea::both()
+        .id_salt("http-history-detail-body")
+        .auto_shrink([false, false])
+        .show(ui, |ui| {
+            Frame::new()
+                .inner_margin(egui::Margin::symmetric(24, 8))
+                .show(ui, |ui| detail_text(ui, view.tab, &detail));
+        });
+}
+
+fn tabs(ui: &mut Ui, view: &mut View) {
+    let bar = Frame::new()
+        .inner_margin(egui::Margin::symmetric(24, 0))
+        .show(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 18.0;
+                for (tab, label) in [
+                    (DetailTab::Request, t!("http.history.request")),
+                    (DetailTab::Response, t!("http.history.response")),
+                ] {
+                    let active = view.tab == tab;
+                    let color = if active { pal().ink } else { pal().muted };
+                    let response = ui.add(
+                        egui::Label::new(RichText::new(label).strong().color(color))
+                            .sense(Sense::click()),
+                    );
+                    if active {
+                        let rect = response.rect;
+                        ui.painter().hline(
+                            rect.x_range(),
+                            rect.bottom() + 2.0,
+                            Stroke::new(2.0, pal().ink),
+                        );
+                    }
+                    if response.clicked() {
+                        view.tab = tab;
+                    }
+                }
+            });
+            ui.add_space(6.0);
+        });
+    crate::chrome::bottom_border(ui, bar.response.rect, pal().soft_line);
+}
+
+fn detail_text(ui: &mut Ui, tab: DetailTab, detail: &Detail) {
+    ui.spacing_mut().item_spacing.y = 1.0;
+    let (first, headers, body) = match tab {
+        DetailTab::Request => (
+            format!("{} {}", detail.summary.method, detail.summary.url),
+            &detail.request_headers,
+            super::format::pretty_body(
+                &detail.request_body,
+                detail
+                    .request_headers
+                    .iter()
+                    .find(|(name, _)| name.eq_ignore_ascii_case("content-type"))
+                    .map(|(_, value)| value.as_str()),
+            ),
+        ),
+        DetailTab::Response => (
+            if detail.summary.status == 0 {
+                detail.summary.error.clone().unwrap_or_default()
+            } else {
+                format!("HTTP {} {}", detail.summary.status, detail.status_text)
+                    .trim_end()
+                    .to_owned()
+            },
+            &detail.response_headers,
+            detail.response_pretty(),
+        ),
+    };
+    let color = match tab {
+        DetailTab::Request => pal().ink,
+        DetailTab::Response if detail.summary.status == 0 => pal().error,
+        DetailTab::Response => status_color(detail.summary.status),
+    };
+    ui.add(egui::Label::new(RichText::new(first).monospace().size(12.0).color(color)).wrap());
+    for (name, value) in headers {
+        ui.add(egui::Label::new(header_line(name, value)).wrap());
+    }
+    if !body.is_empty() {
+        ui.add_space(8.0);
+        for line in body.lines() {
+            ui.add(egui::Label::new(json_line(line, 12.0)).wrap());
+        }
+    }
+    ui.add_space(16.0);
+    ui.label(
+        RichText::new(t!("http.history.masked"))
+            .size(11.0)
+            .color(pal().muted),
+    );
+}
+
+fn pill(ui: &mut Ui, text: String) {
+    Frame::new()
+        .fill(pal().panel)
+        .stroke(Stroke::new(1.0, pal().soft_line))
+        .corner_radius(14)
+        .inner_margin(egui::Margin::symmetric(12, 4))
+        .show(ui, |ui| {
+            ui.label(RichText::new(text).size(12.0));
+        });
+}
+
+fn pills(ui: &mut Ui, comparison: &Comparison) {
+    let (a, b) = (&comparison.a.summary, &comparison.b.summary);
+    let header_changes = history::changes(&comparison.headers);
+    let body_changes = history::changes(&comparison.body);
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing.x = 8.0;
+        pill(
+            ui,
+            t!("http.compare.status", a = a.status, b = b.status).into_owned(),
+        );
+        pill(
+            ui,
+            t!("http.compare.time", a = a.elapsed_ms, b = b.elapsed_ms).into_owned(),
+        );
+        pill(
+            ui,
+            t!(
+                "http.compare.size",
+                a = size_text(a.size),
+                b = size_text(b.size)
+            )
+            .into_owned(),
+        );
+        pill(
+            ui,
+            t!(
+                "http.compare.headers",
+                count = crate::i18n::plural("http.compare.changed", header_changes)
+            )
+            .into_owned(),
+        );
+        pill(
+            ui,
+            t!(
+                "http.compare.body",
+                count = crate::i18n::plural("http.compare.changes", body_changes)
+            )
+            .into_owned(),
+        );
+    });
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Tone {
+    Same,
+    Changed,
+}
+
+/// The rows of one side: both sides get the same number, so that rows line up.
+fn side_rows(hunks: &[Hunk], left: bool) -> Vec<(String, Tone)> {
+    let mut rows = Vec::new();
+    for hunk in hunks {
+        match hunk {
+            Hunk::Same(lines) => rows.extend(lines.iter().map(|line| (line.clone(), Tone::Same))),
+            Hunk::Changed { a, b } => {
+                let own = if left { a } else { b };
+                let height = a.len().max(b.len());
+                for at in 0..height {
+                    rows.push((own.get(at).cloned().unwrap_or_default(), Tone::Changed));
+                }
+            }
+        }
+    }
+    rows
+}
+
+fn card_title(ui: &mut Ui, letter: &str, color: Color32, detail: &Detail) {
+    let summary = &detail.summary;
+    let head = Frame::new()
+        .fill(pal().card)
+        .inner_margin(egui::Margin::symmetric(12, 8))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.horizontal(|ui| {
+                let (badge, _) = ui.allocate_exact_size(egui::vec2(20.0, 20.0), Sense::hover());
+                ui.painter().circle_filled(badge.center(), 10.0, color);
+                ui.painter().text(
+                    badge.center(),
+                    Align2::CENTER_CENTER,
+                    letter,
+                    FontId::proportional(11.0),
+                    pal().base,
+                );
+                ui.vertical(|ui| {
+                    let title = format!("{} {}", summary.method, summary.target());
+                    ui.add(
+                        egui::Label::new(RichText::new(title).monospace().strong().size(12.0))
+                            .truncate(),
+                    );
+                    let facts = format!(
+                        "{}  ·  {}  ·  {} ms",
+                        clock_text(summary.started),
+                        summary.status,
+                        summary.elapsed_ms
+                    );
+                    ui.label(
+                        RichText::new(facts)
+                            .monospace()
+                            .size(11.0)
+                            .color(pal().muted),
+                    );
+                });
+            });
+        });
+    crate::chrome::bottom_border(ui, head.response.rect, pal().soft_line);
+}
+
+fn row_text(ui: &mut Ui, text: &str, tone: Tone, left: bool, header: bool) {
+    let tint = match (tone, left) {
+        (Tone::Same, _) => Color32::TRANSPARENT,
+        (Tone::Changed, true) => pal().error.gamma_multiply(0.2),
+        (Tone::Changed, false) => pal().green.gamma_multiply(0.2),
+    };
+    Frame::new()
+        .fill(tint)
+        .inner_margin(egui::Margin::symmetric(14, 2))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.set_min_height(18.0);
+            let job = match text.split_once(": ") {
+                Some((name, value)) if header => header_line(name, value),
+                _ if header => plain_line(text, 12.0),
+                _ => json_line(text, 12.0),
+            };
+            ui.add(egui::Label::new(job).extend());
+        });
+}
+
+fn section_label(ui: &mut Ui, label: &str) {
+    Frame::new()
+        .inner_margin(egui::Margin::symmetric(14, 4))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.label(
+                RichText::new(label.to_uppercase())
+                    .size(10.5)
+                    .strong()
+                    .color(pal().muted),
+            );
+        });
+}
+
+fn columns(ui: &mut Ui, comparison: &Comparison) {
+    let headers = [
+        side_rows(&comparison.headers, true),
+        side_rows(&comparison.headers, false),
+    ];
+    let body = [
+        side_rows(&comparison.body, true),
+        side_rows(&comparison.body, false),
+    ];
+    Frame::new()
+        .inner_margin(egui::Margin::symmetric(16, 8))
+        .show(ui, |ui| {
+            egui::ScrollArea::vertical()
+                .id_salt("http-compare-body")
+                .auto_shrink([false, false])
+                .show(ui, |ui| {
+                    ui.spacing_mut().item_spacing = egui::vec2(0.0, 0.0);
+                    ui.columns(2, |cols| {
+                        let sides = [
+                            ("A", pal().error, &comparison.a),
+                            ("B", pal().green, &comparison.b),
+                        ];
+                        for (index, (letter, color, detail)) in sides.into_iter().enumerate() {
+                            let ui = &mut cols[index];
+                            ui.spacing_mut().item_spacing = egui::vec2(0.0, 0.0);
+                            card_title(ui, letter, color, detail);
+                            section_label(ui, &t!("http.compare.headers_label"));
+                            for (text, tone) in &headers[index] {
+                                row_text(ui, text, *tone, index == 0, true);
+                            }
+                            section_label(ui, &t!("http.compare.body_label"));
+                            for (text, tone) in &body[index] {
+                                row_text(ui, text, *tone, index == 0, false);
+                            }
+                        }
+                    });
+                });
+        });
+}

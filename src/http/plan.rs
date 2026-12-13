@@ -38,7 +38,10 @@ pub struct Run {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Item {
     /// A request, by the line of its request line.
-    Request { line: usize, name: String },
+    Request {
+        line: usize,
+        name: String,
+    },
     Run(Run),
 }
 
@@ -275,7 +278,8 @@ GET {{host}}/items/{{id}}
 
     #[test]
     fn named_requests_are_found_by_their_name() {
-        let text = "### login\nPOST http://a.test/login\n\n###\n# @name = other\nGET http://a.test/o\n";
+        let text =
+            "### login\nPOST http://a.test/login\n\n###\n# @name = other\nGET http://a.test/o\n";
         assert_eq!(named(text, "login"), Some(1));
         assert_eq!(named(text, "other"), Some(5));
         assert_eq!(named(text, "nope"), None);

@@ -63,6 +63,41 @@ fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
     era * 146_097 + day_of_era - 719_468
 }
 
+/// The seconds since 1970 at the start of a civil date in UTC.
+pub(super) fn seconds_of(year: i64, month: i64, day: i64) -> u64 {
+    u64::try_from(days_from_civil(year, month, day) * 86_400).unwrap_or(0)
+}
+
+/// How many seconds the clock of the person is ahead of UTC at `time`. Only Unix asks the
+/// system; elsewhere the clock is shown in UTC.
+#[cfg(unix)]
+fn utc_offset(time: SystemTime) -> i64 {
+    let seconds = i64::try_from(since_epoch(time).as_secs()).unwrap_or(0);
+    let stamp: libc::time_t = seconds;
+    // SAFETY: an all-zero `tm` is a valid value, and `localtime_r` only writes through the
+    // pointer to it, reading the stamp it is given by reference.
+    let mut parts: libc::tm = unsafe { std::mem::zeroed() };
+    // SAFETY: both pointers are to live locals, and `localtime_r` keeps no reference.
+    let found = unsafe { libc::localtime_r(&raw const stamp, &raw mut parts) };
+    if found.is_null() { 0 } else { parts.tm_gmtoff }
+}
+
+#[cfg(not(unix))]
+fn utc_offset(_: SystemTime) -> i64 {
+    0
+}
+
+/// The date and time at `time` on the clock of the person.
+pub(super) fn local_civil(time: SystemTime) -> (i64, u32, u32, u32, u32, u32) {
+    let offset = utc_offset(time);
+    let shifted = if offset >= 0 {
+        time + Duration::from_secs(offset.unsigned_abs())
+    } else {
+        time - Duration::from_secs(offset.unsigned_abs())
+    };
+    civil(shifted)
+}
+
 /// The seconds since 1970 of an HTTP date such as `Sat, 12 Dec 2026 10:28:42 GMT` (also the
 /// `12-Dec-26` form old servers send in `Set-Cookie`).
 pub(super) fn parse_http_date(text: &str) -> Option<u64> {
@@ -73,10 +108,8 @@ pub(super) fn parse_http_date(text: &str) -> Option<u64> {
         .split(|c: char| c.is_whitespace() || c == ',' || c == '-')
         .filter(|word| !word.is_empty())
         .collect();
-    let (day, month, year, time) = match words.as_slice() {
-        [_, day, month, year, time, ..] => (day, month, year, time),
-        [day, month, year, time, ..] => (day, month, year, time),
-        _ => return None,
+    let ([_, day, month, year, time, ..] | [day, month, year, time, ..]) = words.as_slice() else {
+        return None;
     };
     let day: i64 = day.parse().ok()?;
     let month = i64::try_from(

@@ -24,10 +24,10 @@ pub(super) fn boundary(content_type: &str) -> Option<String> {
 
 /// Whether the content type is `application/x-www-form-urlencoded`.
 pub(super) fn is_urlencoded(content_type: &str) -> bool {
-    content_type
-        .split(';')
-        .next()
-        .is_some_and(|kind| kind.trim().eq_ignore_ascii_case("application/x-www-form-urlencoded"))
+    content_type.split(';').next().is_some_and(|kind| {
+        kind.trim()
+            .eq_ignore_ascii_case("application/x-www-form-urlencoded")
+    })
 }
 
 fn hex(byte: u8) -> u8 {
@@ -220,12 +220,16 @@ mod tests {
         );
         assert_eq!(boundary("multipart/form-data"), None);
         assert_eq!(boundary("application/json"), None);
-        assert!(is_urlencoded("application/x-www-form-urlencoded; charset=utf-8"));
+        assert!(is_urlencoded(
+            "application/x-www-form-urlencoded; charset=utf-8"
+        ));
     }
 
     #[test]
     fn reserved_characters_are_escaped_once() {
-        let body = urlencoded(&lines("name=Ada Lovelace&q=a&b=c\n  &mail=a+b@x.test&done=100%25&bad=5%"));
+        let body = urlencoded(&lines(
+            "name=Ada Lovelace&q=a&b=c\n  &mail=a+b@x.test&done=100%25&bad=5%",
+        ));
         assert_eq!(
             body,
             "name=Ada+Lovelace&q=a&b=c&mail=a%2Bb%40x.test&done=100%25&bad=5%25"

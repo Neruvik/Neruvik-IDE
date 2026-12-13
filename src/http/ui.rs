@@ -88,6 +88,10 @@ pub(super) struct Loaded {
 }
 
 #[derive(Default)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "independent switches of what the panel is waiting for"
+)]
 pub struct Panel {
     pub job: Option<Receiver<Finished>>,
     pub result: String,
@@ -96,6 +100,10 @@ pub struct Panel {
     pub collection: Option<Vec<(PathBuf, Vec<Summary>)>>,
     /// The requests of a run, and what came of them so far.
     pub(super) batch: Option<runner::Batch>,
+    /// The history tab, while it is open.
+    pub(crate) history: Option<super::history_view::View>,
+    /// The two exchanges the comparison tab shows.
+    pub(crate) compare: Option<super::history::Comparison>,
     /// The cookie jar of the project, read from its file when first needed.
     pub(super) jar: RefCell<Option<Arc<cookies::Jar>>>,
     /// Values taken from responses in this session; they are never written to disk.
@@ -106,6 +114,8 @@ pub struct Panel {
     asking: Option<usize>,
     /// Whether `Run all` waits for the environment to run in.
     pub(super) asking_all: bool,
+    /// The proxy password typed in Settings, until it is saved to the credential store.
+    pub(super) proxy_password: String,
     /// Whether the person was asked to add the private files to `.gitignore`.
     confirm_ignore: bool,
     /// Open the list of environments on the next frame.
@@ -167,6 +177,107 @@ impl App {
             })
             .collect();
         self.http.collection = Some(collection);
+    }
+
+    /// Turns a cURL command pasted into a `.http` file into a request, keeping the command
+    /// above it as a comment.
+    pub(crate) fn convert_pasted_curl(&mut self, ctx: &Context, index: usize) {
+        if !is_http_file(&self.tabs[index].relative) {
+            return;
+        }
+        let mut failed = None;
+        ctx.input_mut(|input| {
+            for event in &mut input.events {
+                if let egui::Event::Paste(text) = event
+                    && super::curl::looks_like_curl(text)
+                {
+                    match super::curl::to_http(text) {
+                        Ok(converted) => *text = converted,
+                        Err(error) => failed = Some(error),
+                    }
+                }
+            }
+        });
+        if let Some(error) = failed {
+            self.status = error;
+        }
+    }
+
+    /// Copies the request under the caret as a cURL command.
+    pub(crate) fn copy_http_as_curl(&mut self, ctx: &Context) {
+        let Some(tab) = self.active.and_then(|index| self.tabs.get(index)) else {
+            return;
+        };
+        let choice = self.http.choice(&tab.relative);
+        let line = tab.cursor_position().line;
+        self.status = match self.http_request(tab, line, choice.name()) {
+            Ok((_, request)) => {
+                ctx.copy_text(super::curl::from_request(&request));
+                t!("http.curl.copied").into_owned()
+            }
+            Err(error) => error,
+        };
+    }
+
+    /// Converts a Postman collection file into a `.http` file and opens it.
+    pub(crate) fn import_postman_collection(&mut self) {
+        let Some(path) = rfd::FileDialog::new()
+            .add_filter("Postman collection", &["json"])
+            .pick_file()
+        else {
+            return;
+        };
+        self.status = match self.import_postman_file(&path) {
+            Ok(message) => message,
+            Err(error) => error,
+        };
+    }
+
+    /// Writes the `.http` file for the collection at `path`: next to it when it is inside the
+    /// project, otherwise in the project's data folder. Returns what to tell the person.
+    pub(crate) fn import_postman_file(&mut self, path: &std::path::Path) -> Result<String, String> {
+        let root = self
+            .workspace
+            .as_ref()
+            .map(|w| w.root().to_path_buf())
+            .ok_or_else(|| t!("http.error.no_result").into_owned())?;
+        let json = fs::read_to_string(path)
+            .map_err(|e| t!("http.postman.read", path = path.display(), error = e).into_owned())?;
+        let converted = super::postman::convert(&json)?;
+        let stem: String = converted
+            .name
+            .chars()
+            .map(|c| {
+                if c.is_alphanumeric() || matches!(c, '-' | '_') {
+                    c
+                } else {
+                    '-'
+                }
+            })
+            .collect();
+        let directory = path
+            .parent()
+            .filter(|folder| folder.starts_with(&root))
+            .map_or_else(|| root.join(DATA_DIR).join(DIR), PathBuf::from);
+        let mut target = directory.join(format!("{stem}.http"));
+        for n in 2.. {
+            if !target.exists() {
+                break;
+            }
+            target = directory.join(format!("{stem}-{n}.http"));
+        }
+        fs::create_dir_all(&directory)
+            .and_then(|()| fs::write(&target, &converted.text))
+            .map_err(|e| t!("http.error.file", error = e).into_owned())?;
+        self.http.collection = None;
+        let relative = target.strip_prefix(&root).unwrap_or(&target).to_path_buf();
+        self.open_tab(&relative);
+        Ok(t!(
+            "http.postman.done",
+            count = converted.requests,
+            path = relative.display()
+        )
+        .into_owned())
     }
 
     /// Sends the request under the caret of the active `.http` tab.
@@ -376,8 +487,7 @@ impl App {
             .and_then(|root| root.join(relative).parent().map(PathBuf::from));
         let scope =
             Scope::new(text, &self.http.captured, &loaded.environment).with_overrides(overrides);
-        let (name, mut request) =
-            request_at(text, line, &scope, &directory.unwrap_or_default())?;
+        let (name, mut request) = request_at(text, line, &scope, &directory.unwrap_or_default())?;
         request.origin = super::Origin {
             file: relative.display().to_string(),
             line,
@@ -436,6 +546,7 @@ impl App {
 
     /// The bar above a `.http` file: the environment, the send button, and what is wrong.
     pub(crate) fn http_bar(&mut self, ui: &mut Ui, ctx: &Context, index: usize) {
+        self.convert_pasted_curl(ctx, index);
         let tab = &self.tabs[index];
         let choice = self.http.choice(&tab.relative);
         let loaded = self.http_environment(tab, choice.name());
@@ -686,6 +797,8 @@ impl App {
         self.http_collection();
         let mut open = None;
         let mut create = false;
+        let mut import = false;
+        let mut history = false;
         Frame::new().inner_margin(12.0).show(ui, |ui| {
             ui.label(
                 RichText::new(t!("http.panel.intro", environment = self.environment))
@@ -730,6 +843,12 @@ impl App {
             self.http_variables(ui);
             ui.add_space(10.0);
             create = ui.button(t!("http.panel.new_file")).clicked();
+            if ui.button(t!("http.postman.import")).clicked() {
+                import = true;
+            }
+            if ui.button(t!("http.history.open")).clicked() {
+                history = true;
+            }
             ui.label(
                 RichText::new(t!("http.panel.hint"))
                     .size(11.5)
@@ -742,9 +861,20 @@ impl App {
         if create {
             self.create_http_file();
         }
+        if import {
+            self.import_postman_collection();
+        }
+        if history {
+            self.open_http_history();
+        }
     }
 
     fn create_http_file(&mut self) {
+        self.create_http_file_with(&sample());
+    }
+
+    /// Writes a new `.http` file with `content` in the project's data folder and opens it.
+    pub(super) fn create_http_file_with(&mut self, content: &str) {
         let Some(root) = self.workspace.as_ref().map(|w| w.root().to_path_buf()) else {
             return;
         };
@@ -755,7 +885,7 @@ impl App {
             index += 1;
             path = dir.join(format!("requests-{index}.http"));
         }
-        match fs::create_dir_all(&dir).and_then(|()| fs::write(&path, sample())) {
+        match fs::create_dir_all(&dir).and_then(|()| fs::write(&path, content)) {
             Ok(()) => {
                 self.http.collection = None;
                 if let Ok(relative) = path.strip_prefix(&root) {
@@ -815,7 +945,9 @@ pub(super) fn run(
         }
     }
     let hidden: Vec<String> = captured.iter().map(|(_, text)| text.clone()).collect();
-    notes(request, &response, root, directory, &hidden, limit, &mut lines);
+    notes(
+        request, &response, root, directory, &hidden, limit, &mut lines,
+    );
     Outcome {
         result: Ok(shown),
         captured,
@@ -1077,7 +1209,8 @@ fn request_controls(
     let run_all = ui
         .add_enabled(
             !busy,
-            crate::theme::compact(format!("⏭  {}", t!("http.bar.run_all"))).min_size(egui::vec2(0.0, 26.0)),
+            crate::theme::compact(format!("⏭  {}", t!("http.bar.run_all")))
+                .min_size(egui::vec2(0.0, 26.0)),
         )
         .on_hover_text(t!("http.bar.run_all.tooltip"));
     if run_all.clicked() {

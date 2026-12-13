@@ -49,6 +49,16 @@ impl App {
                     self.elastic_workspace_ui(ui, ctx);
                     return;
                 }
+                if self.tool == Some(tools::Tool::HttpHistory) {
+                    self.tool_rect = None;
+                    self.http_history_ui(ui, ctx);
+                    return;
+                }
+                if self.tool == Some(tools::Tool::HttpCompare) {
+                    self.tool_rect = None;
+                    self.http_compare_ui(ui);
+                    return;
+                }
                 if self.tool.is_some() || self.active.is_none() {
                     let mut rect = ui.available_rect_before_wrap();
                     if self.dock.is_some() {
@@ -173,6 +183,19 @@ impl App {
         }
     }
 
+    /// What a choice of the editor's context menu does, other than reloading the file.
+    fn editor_menu_action(&mut self, action: Option<EditorMenuAction>, ctx: &Context) {
+        match action {
+            Some(EditorMenuAction::InlineAgent) => self.open_inline(ctx),
+            Some(EditorMenuAction::Save) => self.save(ctx),
+            Some(EditorMenuAction::RunRequest) => self.execute_http_tab(ctx),
+            Some(EditorMenuAction::RunAll) => self.run_all_http(ctx),
+            Some(EditorMenuAction::CopyCurl) => self.copy_http_as_curl(ctx),
+            Some(EditorMenuAction::ClearCookies) => self.clear_http_cookies(""),
+            Some(EditorMenuAction::Reload) | None => {}
+        }
+    }
+
     /// The text of the active tab with its gutter and minimap, and what follows an edit.
     fn code_editor(
         &mut self,
@@ -204,6 +227,7 @@ impl App {
         let diagnostics = self.editor_diagnostics(&self.tabs[index]);
         let jump_bracket = Self::bracket_jump_requested(ctx, id);
         let trace = self.can_trace(index);
+        let http = crate::http::is_http_file(&self.tabs[index].relative);
         let tab = &mut self.tabs[index];
         let blocks = tab.view.blocks(&tab.text);
         let previous_cursor = tab.cursor;
@@ -224,6 +248,7 @@ impl App {
             highlight_current_line: self.preferences.highlight_current_line,
             wrap: self.preferences.wrap,
             trace,
+            http,
             jump_bracket,
             scroll: if jumped {
                 Scroll::Line
@@ -279,10 +304,8 @@ impl App {
             self.request(operation, ctx, false);
         }
         match edit.menu_action {
-            Some(EditorMenuAction::InlineAgent) => self.open_inline(ctx),
-            Some(EditorMenuAction::Save) => self.save(ctx),
             Some(EditorMenuAction::Reload) => return self.revert(),
-            None => {}
+            action => self.editor_menu_action(action, ctx),
         }
         self.apply_folding(ctx, id, index, &edit);
         self.ask_for_folding(ctx, index);
@@ -1231,6 +1254,8 @@ struct CodeView<'app> {
     highlight_current_line: bool,
     /// Long lines continue on the next row instead of running off the right edge.
     wrap: bool,
+    /// The file is a `.http` file, whose menu has the request actions.
+    http: bool,
     /// The file's server can answer a trace.
     trace: bool,
     /// The jump to the matching bracket was asked for this frame.
@@ -1286,10 +1311,15 @@ fn gutter_width(line_numbers: bool, font_size: f32) -> f32 {
     }
 }
 
+#[derive(Clone, Copy)]
 enum EditorMenuAction {
     InlineAgent,
     Save,
     Reload,
+    RunRequest,
+    RunAll,
+    CopyCurl,
+    ClearCookies,
 }
 
 /// What happened in the code editor during a frame.
@@ -1924,7 +1954,7 @@ impl CodeView<'_> {
         }
         output
             .response
-            .context_menu(|ui| editor_menu(ui, self.trace, &mut edit));
+            .context_menu(|ui| editor_menu(ui, self.trace, self.http, &mut edit));
         edit
     }
 }
@@ -2077,7 +2107,7 @@ fn minimap_rect(ui: &Ui) -> egui::Rect {
 
 /// The editor's context menu for language, folding, agent and file actions. The call
 /// hierarchy is left out where a `trace` cannot work.
-fn editor_menu(ui: &mut Ui, trace: bool, edit: &mut Edit) {
+fn editor_menu(ui: &mut Ui, trace: bool, http: bool, edit: &mut Edit) {
     for (operation, title) in [
         (Operation::Complete, t!("editor.menu.completions")),
         (Operation::References, t!("editor.menu.usages")),
@@ -2106,6 +2136,20 @@ fn editor_menu(ui: &mut Ui, trace: bool, edit: &mut Edit) {
         if ui.button(t!(title)).clicked() {
             edit.fold_command = Some(command);
             ui.close();
+        }
+    }
+    if http {
+        ui.separator();
+        for (action, title) in [
+            (EditorMenuAction::RunRequest, t!("editor.menu.http.run")),
+            (EditorMenuAction::RunAll, t!("http.bar.run_all")),
+            (EditorMenuAction::CopyCurl, t!("editor.menu.http.copy_curl")),
+            (EditorMenuAction::ClearCookies, t!("http.cookies.clear")),
+        ] {
+            if ui.button(title).clicked() {
+                edit.menu_action = Some(action);
+                ui.close();
+            }
         }
     }
     ui.separator();

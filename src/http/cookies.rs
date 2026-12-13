@@ -49,9 +49,9 @@ impl Cookie {
                     .is_some_and(|front| front.ends_with('.'))
         };
         let path_ok = path == self.path
-            || path.strip_prefix(self.path.as_str()).is_some_and(|rest| {
-                self.path.ends_with('/') || rest.starts_with('/')
-            });
+            || path
+                .strip_prefix(self.path.as_str())
+                .is_some_and(|rest| self.path.ends_with('/') || rest.starts_with('/'));
         domain_ok
             && path_ok
             && (https || !self.secure)
@@ -81,7 +81,9 @@ fn parse(header: &str, host: &str, request_path: &str, now: u64) -> Option<Parse
     for attribute in parts {
         let (key, text) = attribute
             .split_once('=')
-            .map_or((attribute.trim(), ""), |(key, text)| (key.trim(), text.trim()));
+            .map_or((attribute.trim(), ""), |(key, text)| {
+                (key.trim(), text.trim())
+            });
         match key.to_ascii_lowercase().as_str() {
             "domain" => {
                 let domain = text.trim_start_matches('.').to_ascii_lowercase();
@@ -101,7 +103,8 @@ fn parse(header: &str, host: &str, request_path: &str, now: u64) -> Option<Parse
         }
     }
     if let Some(seconds) = max_age {
-        cookie.expires = Some(u64::try_from(seconds).map_or(0, |seconds| now.saturating_add(seconds)));
+        cookie.expires =
+            Some(u64::try_from(seconds).map_or(0, |seconds| now.saturating_add(seconds)));
     }
     let expired = cookie.expires.is_some_and(|expires| expires <= now);
     Some(ParsedCookie { cookie, expired })
@@ -144,8 +147,7 @@ impl Jar {
         let cookies = fs::read_to_string(path)
             .ok()
             .and_then(|text| serde_json::from_str::<Stored>(&text).ok())
-            .map(|stored| stored.cookies)
-            .unwrap_or_default();
+            .map_or_default(|stored| stored.cookies);
         Self {
             state: Mutex::new(State {
                 cookies,
@@ -158,11 +160,6 @@ impl Jar {
         self.state
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
-    }
-
-    /// Every stored cookie.
-    pub fn all(&self) -> Vec<Cookie> {
-        self.state().cookies.clone()
     }
 
     pub fn len(&self) -> usize {
@@ -375,7 +372,10 @@ mod tests {
         jar.store(["sid=abc"], &url("http://a.test/"));
         jar.save(&file)?;
         let again = Jar::load(&file);
-        assert_eq!(again.header(&url("http://a.test/x")).as_deref(), Some("sid=abc"));
+        assert_eq!(
+            again.header(&url("http://a.test/x")).as_deref(),
+            Some("sid=abc")
+        );
         again.clear();
         again.save(&file)?;
         assert!(Jar::load(&file).is_empty());

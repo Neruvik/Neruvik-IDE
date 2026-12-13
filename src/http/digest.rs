@@ -21,11 +21,18 @@ fn parameters(text: &str) -> Vec<(String, String)> {
     let mut found = Vec::new();
     let mut rest = text;
     while let Some((key, after)) = rest.split_once('=') {
-        let key = key.trim().trim_start_matches(',').trim().to_ascii_lowercase();
+        let key = key
+            .trim()
+            .trim_start_matches(',')
+            .trim()
+            .to_ascii_lowercase();
         let after = after.trim_start();
         let (value, tail) = if let Some(quoted) = after.strip_prefix('"') {
             let end = quoted.find('"').unwrap_or(quoted.len());
-            (quoted[..end].to_owned(), quoted.get(end + 1..).unwrap_or(""))
+            (
+                quoted[..end].to_owned(),
+                quoted.get(end + 1..).unwrap_or(""),
+            )
         } else {
             let end = after.find(',').unwrap_or(after.len());
             (after[..end].trim().to_owned(), &after[end..])
@@ -60,7 +67,8 @@ impl Challenge {
             opaque: get("opaque"),
             sha256: algorithm == "sha-256",
             qop_auth: get("qop").is_none_or(|qop| {
-                qop.split(',').any(|option| option.trim().eq_ignore_ascii_case("auth"))
+                qop.split(',')
+                    .any(|option| option.trim().eq_ignore_ascii_case("auth"))
             }),
         })
     }
@@ -80,7 +88,14 @@ impl Challenge {
         self.answer_with(user, password, method, uri, &clock::uuid().replace('-', ""))
     }
 
-    fn answer_with(&self, user: &str, password: &str, method: &str, uri: &str, cnonce: &str) -> String {
+    fn answer_with(
+        &self,
+        user: &str,
+        password: &str,
+        method: &str,
+        uri: &str,
+        cnonce: &str,
+    ) -> String {
         let ha1 = self.hash(&format!("{user}:{}:{password}", self.realm));
         let ha2 = self.hash(&format!("{method}:{uri}"));
         let nonce = &self.nonce;

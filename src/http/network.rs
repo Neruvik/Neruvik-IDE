@@ -157,8 +157,13 @@ impl Ssl {
             return Ok(None);
         };
         let read = |path: &Path| {
-            fs::read(path)
-                .map_err(|e| t!("http.error.certificate_file", path = path.display(), error = e))
+            fs::read(path).map_err(|e| {
+                t!(
+                    "http.error.certificate_file",
+                    path = path.display(),
+                    error = e
+                )
+            })
         };
         let bytes = read(certificate)?;
         let pem = match extension(certificate).as_str() {
@@ -181,8 +186,7 @@ impl Ssl {
 fn extension(path: &Path) -> String {
     path.extension()
         .and_then(|extension| extension.to_str())
-        .map(str::to_ascii_lowercase)
-        .unwrap_or_default()
+        .map_or_default(str::to_ascii_lowercase)
 }
 
 fn pem_block(label: &str, der: &[u8]) -> Vec<u8> {
@@ -247,7 +251,10 @@ mod tests {
         assert_eq!(dev.certificate, Some(dir.path().join("certs/client.pem")));
         assert_eq!(dev.key, Some(dir.path().join("certs/client.key")));
         assert_eq!(dev.passphrase, "secret");
-        assert_eq!(Ssl::read(dir.path(), dir.path(), Some("prod")), Ssl::default());
+        assert_eq!(
+            Ssl::read(dir.path(), dir.path(), Some("prod")),
+            Ssl::default()
+        );
         assert_eq!(Ssl::read(dir.path(), dir.path(), None), Ssl::default());
         Ok(())
     }

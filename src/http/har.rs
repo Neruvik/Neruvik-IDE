@@ -317,7 +317,13 @@ mod tests {
         request.body = "{\"password\":\"hunter22\",\"id\":42}".into();
         request.masked = vec!["hunter22".into(), "42".into()];
         response.body = b"{\"token\":\"fresh-token\",\"you\":\"hunter22\"}".to_vec();
-        let path = save(dir.path(), &request, &response, &["fresh-token".to_owned()], 200)?;
+        let path = save(
+            dir.path(),
+            &request,
+            &response,
+            &["fresh-token".to_owned()],
+            200,
+        )?;
         let text = fs::read_to_string(path)?;
         assert!(!text.contains("hunter22"), "{text}");
         assert!(!text.contains("fresh-token"), "{text}");
