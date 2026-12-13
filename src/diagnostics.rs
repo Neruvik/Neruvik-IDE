@@ -38,6 +38,8 @@ impl<'a> Diagnostic<'a> {
 #[derive(Default)]
 pub(super) struct LanguageServers {
     lists: BTreeMap<Url, BTreeMap<String, Vec<Value>>>,
+    /// What the features found wrong in the open file, which `lists` also holds.
+    pub reported: crate::problems::Reported,
 }
 
 impl LanguageServers {
@@ -59,6 +61,7 @@ impl LanguageServers {
 
     pub fn clear(&mut self) {
         self.lists.clear();
+        self.reported = crate::problems::Reported::default();
     }
 
     pub fn remove(&mut self, server: &str) {

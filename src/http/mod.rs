@@ -30,7 +30,7 @@ pub use scope::{Captured, Scope};
 pub use send::{Response, save_body, send};
 pub use suggest::{Kind as SuggestionKind, suggestions};
 pub use syntax::{Request, Summary, request_lines, summaries};
-pub use ui::{GRAMMAR, Panel, completions, gutter_marks, warnings};
+pub use ui::{GRAMMAR, Panel, completions, gutter_marks, problems};
 
 /// Whether a file is a request file, going by its extension.
 pub fn is_http_file(path: &std::path::Path) -> bool {

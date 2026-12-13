@@ -97,6 +97,21 @@ fn plain_line(line: &str, size: f32) -> LayoutJob {
     job
 }
 
+/// `Headers 7`: the name in the text color, the count muted.
+fn headers_title(count: usize) -> LayoutJob {
+    let mut job = LayoutJob::default();
+    let name = format!("{} ", t!("http.response.headers"));
+    for (text, color) in [(name, pal().ink), (count.to_string(), pal().muted)] {
+        let format = TextFormat {
+            font_id: FontId::proportional(12.0),
+            color,
+            ..TextFormat::default()
+        };
+        job.append(&text, 0.0, format);
+    }
+    job
+}
+
 /// A header as one label: its name in blue, then its value.
 fn header_line(name: &str, value: &str) -> LayoutJob {
     let mut job = LayoutJob::default();
@@ -271,12 +286,12 @@ impl App {
         if parsed.headers.is_empty() {
             return;
         }
-        let title = format!("{} {}", t!("http.response.headers"), parsed.headers.len());
+        let title = headers_title(parsed.headers.len());
         let section = Frame::new()
             .inner_margin(egui::Margin::symmetric(12, 4))
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
-                egui::CollapsingHeader::new(RichText::new(title).strong().size(12.0))
+                egui::CollapsingHeader::new(title)
                     .id_salt("http-response-headers")
                     .show(ui, |ui| {
                         egui::ScrollArea::both()

@@ -49,6 +49,7 @@ impl App {
             Some(DockClick::Fix(line)) => {
                 self.fix_error(&fixes::Source::Problems(vec![line]), "", ctx);
             }
+            Some(DockClick::Module(fix)) => (fix.run)(self, &fix.argument),
             Some(DockClick::Make(MakeAction::Run(target))) => self.run_make(&target, ctx),
             Some(DockClick::Make(MakeAction::Open(line))) => {
                 self.open_at(
@@ -83,12 +84,16 @@ impl App {
                                     if dock == Dock::Make && !has_make {
                                         continue;
                                     }
-                                    let count = self
-                                        .git
-                                        .status
-                                        .as_ref()
-                                        .filter(|_| dock == Dock::Git)
-                                        .map(git::Status::count);
+                                    let count = match dock {
+                                        Dock::Git => {
+                                            self.git.status.as_ref().map(git::Status::count)
+                                        }
+                                        Dock::Problems => {
+                                            let (errors, warnings) = self.problem_counts();
+                                            Some(errors + warnings).filter(|total| *total > 0)
+                                        }
+                                        _ => None,
+                                    };
                                     if chrome::tab(
                                         ui,
                                         atlas,
@@ -291,7 +296,22 @@ impl App {
                 uri: uri.clone(),
                 range,
             };
-            let row = self.location_row(ui, &location, &diagnostic.label());
+            let fix = self.diagnostics.reported.fix(
+                uri,
+                diagnostic.value["source"].as_str().unwrap_or_default(),
+                diagnostic.value["message"].as_str().unwrap_or_default(),
+            );
+            let row = ui
+                .horizontal(|ui| {
+                    let row = self.location_row(ui, &location, &diagnostic.label());
+                    if let Some(fix) = fix
+                        && ui.add(crate::theme::compact(&fix.label)).clicked()
+                    {
+                        open = Some(DockClick::Module(fix.clone()));
+                    }
+                    row
+                })
+                .inner;
             if row.clicked() {
                 open = Some(DockClick::Open(location));
             }
@@ -466,6 +486,8 @@ enum DockClick {
     Open(Location),
     /// Hand one problem, as `path:line: message`, to the agent.
     Fix(String),
+    /// What a feature offers to do about its own problem.
+    Module(crate::problems::Fix),
     Make(MakeAction),
 }
 

@@ -1,0 +1,36 @@
+{
+  "name": "Unresolved variables of an .http file are listed in the Problems tab",
+  "feature": "data.http",
+  "fixture": "rust-basic",
+  "files": {
+    "api.http": "### Users\nGET {{host}}/users\n"
+  },
+  "modes": [
+    "headless"
+  ],
+  "steps": [
+    {
+      "open": "api.http"
+    },
+    {
+      "frames": 5
+    },
+    {
+      "click": "Hide panel (\u2318/Ctrl+J)"
+    },
+    {
+      "frames": 2
+    },
+    {
+      "click": "Problems"
+    },
+    {
+      "frames": 3
+    },
+    {
+      "expect": {
+        "visible": "api.http:2:5  HTTP \u00b7 {{host}} has no value in this environment"
+      }
+    }
+  ]
+}

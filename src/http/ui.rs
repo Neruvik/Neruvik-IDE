@@ -4,13 +4,16 @@ use super::{
 };
 use crate::{
     App, Color32, Context, Dock, Document, Frame, PathBuf, Receiver, RichText, TryRecvError, Ui,
-    completion::Local, fs, gutter::GutterMark, language, mpsc, pal,
+    completion::Local,
+    fs,
+    gutter::GutterMark,
+    language, mpsc, pal,
+    problems::{Fix, Problem},
 };
 use neruvik::DATA_DIR;
 use std::{
     cell::RefCell,
     collections::BTreeMap,
-    ops::Range,
     rc::Rc,
     time::{Duration, Instant},
 };
@@ -415,8 +418,6 @@ impl App {
         let tab = &self.tabs[index];
         let choice = self.http.choice(&tab.relative);
         let loaded = self.http_environment(tab, choice.name());
-        let scope = Scope::new(&tab.text, &self.http.captured, &loaded.environment);
-        let unresolved = scope.unresolved(&tab.text);
         let lines = match (&self.workspace, self.http.confirm_ignore) {
             (Some(workspace), true) => ignore::missing(workspace.root()),
             _ => Vec::new(),
@@ -431,12 +432,9 @@ impl App {
                     action = request_controls(ui, &loaded.environment.names, &choice, busy)
                         .or(action.take());
                 });
-                let notes = Notes {
-                    loaded: &loaded,
-                    unresolved: &unresolved,
-                    confirm: self.http.confirm_ignore.then_some(lines.as_slice()),
-                };
-                action = notes.show(ui).or(action.take());
+                if self.http.confirm_ignore && !loaded.unignored.is_empty() {
+                    action = ignore_question(ui, &lines).or(action.take());
+                }
             });
         let edge = bar.response.rect;
         ui.painter().hline(
@@ -455,8 +453,6 @@ impl App {
             None => {}
             Some(Bar::Pick(choice)) => self.choose_http_environment(relative, choice),
             Some(Bar::Send) => self.execute_http_at(line, ctx),
-            Some(Bar::Create(name)) => self.create_http_variable(&name),
-            Some(Bar::AskIgnore) => self.http.confirm_ignore = true,
             Some(Bar::CancelIgnore) => self.http.confirm_ignore = false,
             Some(Bar::AddIgnore) => {
                 self.http.confirm_ignore = false;
@@ -472,8 +468,13 @@ impl App {
         }
     }
 
+    /// Asks whether to add the private files to `.gitignore`; the bar shows the question.
+    pub(crate) fn ask_http_ignore(&mut self, _: &str) {
+        self.http.confirm_ignore = true;
+    }
+
     /// Adds `@name = ` at the top of the active file and puts the caret after it.
-    fn create_http_variable(&mut self, name: &str) {
+    pub(crate) fn create_http_variable(&mut self, name: &str) {
         let Some(tab) = self.active.and_then(|index| self.tabs.get_mut(index)) else {
             return;
         };
@@ -818,24 +819,59 @@ pub fn completions(app: &App, tab: &Document) -> Vec<Local> {
         .collect()
 }
 
-/// The references in a `.http` file that have no value in the selected environment, with
-/// the characters they cover and what to tell the person.
-pub fn warnings(app: &App, tab: &Document) -> Vec<(Range<usize>, String)> {
+/// What is wrong in a `.http` file: references with no value in the selected environment,
+/// environment files that cannot be read, and private files that Git would commit.
+pub fn problems(app: &App, tab: &Document) -> Vec<Problem> {
     if !is_http_file(&tab.relative) {
         return Vec::new();
     }
     let choice = app.http.choice(&tab.relative);
     let loaded = app.http_environment(tab, choice.name());
-    Scope::new(&tab.text, &app.http.captured, &loaded.environment)
-        .unresolved(&tab.text)
-        .into_iter()
-        .map(|(name, range)| {
-            (
-                range,
-                t!("http.warning.unresolved", name = name).into_owned(),
-            )
+    let mut found: Vec<Problem> = loaded
+        .environment
+        .problems
+        .iter()
+        .map(|message| Problem {
+            range: 0..0,
+            severity: 1,
+            message: message.clone(),
+            fix: None,
         })
-        .collect()
+        .collect();
+    let scope = Scope::new(&tab.text, &app.http.captured, &loaded.environment);
+    found.extend(
+        scope
+            .unresolved(&tab.text)
+            .into_iter()
+            .map(|(name, range)| Problem {
+                range,
+                severity: 2,
+                message: t!("http.warning.unresolved", name = &name).into_owned(),
+                fix: Some(Fix {
+                    label: t!("http.warning.create", name = &name).into_owned(),
+                    argument: name,
+                    run: App::create_http_variable,
+                }),
+            }),
+    );
+    if !loaded.unignored.is_empty() {
+        let files: Vec<String> = loaded
+            .unignored
+            .iter()
+            .map(|path| path.display().to_string())
+            .collect();
+        found.push(Problem {
+            range: 0..0,
+            severity: 2,
+            message: t!("http.ignore.hint", files = files.join(", ")).into_owned(),
+            fix: Some(Fix {
+                label: t!("http.ignore.offer").into_owned(),
+                argument: String::new(),
+                run: App::ask_http_ignore,
+            }),
+        });
+    }
+    found
 }
 
 /// A green play button at every request line of a `.http` file.
@@ -879,9 +915,6 @@ enum Vars {
 enum Bar {
     Pick(Choice),
     Send,
-    /// Add `@name = ` to the file.
-    Create(String),
-    AskIgnore,
     AddIgnore,
     CancelIgnore,
 }
@@ -939,77 +972,20 @@ fn environment_selector(ui: &mut Ui, names: &[String], choice: &Choice) -> Optio
     (picked != *choice).then_some(picked)
 }
 
-/// The lines under the bar: unreadable files, variables without a value, and private files
-/// that Git would commit.
-struct Notes<'a> {
-    loaded: &'a Loaded,
-    unresolved: &'a [(String, Range<usize>)],
-    /// The patterns to add, when the person is being asked.
-    confirm: Option<&'a [&'static str]>,
-}
-
-impl Notes<'_> {
-    fn show(&self, ui: &mut Ui) -> Option<Bar> {
-        let mut action = None;
-        ui.spacing_mut().item_spacing.y = 2.0;
-        ui.spacing_mut().interact_size.y = 22.0;
-        for problem in &self.loaded.environment.problems {
-            ui.label(RichText::new(problem).size(11.5).color(pal().error));
+/// The question under the bar before the private files are added to `.gitignore`.
+fn ignore_question(ui: &mut Ui, lines: &[&'static str]) -> Option<Bar> {
+    let mut action = None;
+    ui.spacing_mut().interact_size.y = 22.0;
+    ui.horizontal_wrapped(|ui| {
+        ui.label(RichText::new(t!("http.ignore.ask", lines = lines.join(", "))).size(11.5));
+        if ui.small_button(t!("http.ignore.add")).clicked() {
+            action = Some(Bar::AddIgnore);
         }
-        let mut names: Vec<&str> = Vec::new();
-        for (name, _) in self.unresolved {
-            if !names.contains(&name.as_str()) {
-                names.push(name);
-            }
+        if ui.small_button(t!("http.ignore.cancel")).clicked() {
+            action = Some(Bar::CancelIgnore);
         }
-        for name in names.into_iter().take(3) {
-            ui.horizontal(|ui| {
-                ui.label(
-                    RichText::new(t!("http.warning.unresolved", name = name))
-                        .size(11.5)
-                        .color(pal().amber),
-                );
-                if ui
-                    .small_button(t!("http.warning.create", name = name))
-                    .on_hover_text(t!("http.warning.choose"))
-                    .clicked()
-                {
-                    action = Some(Bar::Create(name.to_owned()));
-                }
-            });
-        }
-        if self.loaded.unignored.is_empty() {
-            return action;
-        }
-        let files: Vec<String> = self
-            .loaded
-            .unignored
-            .iter()
-            .map(|path| path.display().to_string())
-            .collect();
-        ui.horizontal_wrapped(|ui| match self.confirm {
-            None => {
-                ui.label(
-                    RichText::new(t!("http.ignore.hint", files = files.join(", ")))
-                        .size(11.5)
-                        .color(pal().amber),
-                );
-                if ui.small_button(t!("http.ignore.offer")).clicked() {
-                    action = Some(Bar::AskIgnore);
-                }
-            }
-            Some(lines) => {
-                ui.label(RichText::new(t!("http.ignore.ask", lines = lines.join(", "))).size(11.5));
-                if ui.small_button(t!("http.ignore.add")).clicked() {
-                    action = Some(Bar::AddIgnore);
-                }
-                if ui.small_button(t!("http.ignore.cancel")).clicked() {
-                    action = Some(Bar::CancelIgnore);
-                }
-            }
-        });
-        action
-    }
+    });
+    action
 }
 
 /// The credential store's account of a secret: the project, the environment and the name.

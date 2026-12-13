@@ -301,17 +301,7 @@ impl App {
     }
 
     fn editor_diagnostics(&self, tab: &Document) -> Vec<DiagnosticMark> {
-        let mut marks = self.server_diagnostics(tab);
-        marks.extend(
-            crate::http::warnings(self, tab)
-                .into_iter()
-                .map(|(range, label)| DiagnosticMark {
-                    range,
-                    label,
-                    color: pal().amber,
-                }),
-        );
-        marks
+        self.server_diagnostics(tab)
     }
 
     fn server_diagnostics(&self, tab: &Document) -> Vec<DiagnosticMark> {
@@ -1259,8 +1249,29 @@ struct CodeView<'app> {
 
 /// Points from the gutter's left edge to the center of a breakpoint's dot.
 const BREAKPOINT_X: f32 = 15.0;
-/// The middle of a mark, from the gutter's left edge.
+/// The middle of a mark that sits at the gutter's left edge, from that edge.
 const MARK_X: f32 = 5.0;
+
+/// The middle of a mark from the gutter's left edge: a boxed mark follows the line number.
+fn mark_x(mark: &crate::gutter::GutterMark, width: f32) -> f32 {
+    if mark.boxed {
+        width - ARROW_WIDTH - 8.5
+    } else {
+        MARK_X
+    }
+}
+
+/// How much wider the gutter is for the boxed marks.
+const MARK_SLOT: f32 = 17.0;
+
+/// Whether a point `x` from the gutter's left edge is on the mark.
+fn on_mark(mark: &crate::gutter::GutterMark, x: f32, width: f32) -> bool {
+    if mark.boxed {
+        (width - ARROW_WIDTH - 17.0..width - ARROW_WIDTH).contains(&x)
+    } else {
+        x < 10.0
+    }
+}
 
 /// Points at the gutter's right edge that a click on a header line folds or opens.
 const ARROW_WIDTH: f32 = 16.0;
@@ -1304,7 +1315,16 @@ struct Edit {
 
 impl CodeView<'_> {
     fn gutter_width(&self) -> f32 {
-        gutter_width(self.line_numbers, self.font.size)
+        gutter_width(self.line_numbers, self.font.size) + self.mark_slot()
+    }
+
+    /// The room between the line numbers and the fold arrows for the boxed marks.
+    fn mark_slot(&self) -> f32 {
+        if self.line_numbers && self.marks.iter().any(|(_, mark)| mark.boxed) {
+            MARK_SLOT
+        } else {
+            0.0
+        }
     }
 
     /// Test marks at the gutter's left edge, breakpoints and the debugger's stop next to
@@ -1335,9 +1355,10 @@ impl CodeView<'_> {
             );
         }
         for (line, mark) in self.marks {
+            let x = mark_x(mark, gutter.width());
             if mark.boxed {
                 let button =
-                    egui::Rect::from_center_size(center(*line, MARK_X), egui::Vec2::splat(13.0));
+                    egui::Rect::from_center_size(center(*line, x), egui::Vec2::splat(15.0));
                 ui.painter().rect(
                     button,
                     4,
@@ -1347,7 +1368,7 @@ impl CodeView<'_> {
                 );
             }
             ui.painter().text(
-                center(*line, MARK_X),
+                center(*line, x),
                 egui::Align2::CENTER_CENTER,
                 mark.glyph,
                 FontId::proportional(self.font.size * if mark.boxed { 0.6 } else { 0.8 }),
@@ -1359,7 +1380,9 @@ impl CodeView<'_> {
             let tooltip = self
                 .marks
                 .iter()
-                .find(|(mark, _)| *mark == line && hover.x < gutter.left() + 10.0)
+                .find(|(at, mark)| {
+                    *at == line && on_mark(mark, hover.x - gutter.left(), gutter.width())
+                })
                 .and_then(|(_, mark)| mark.tooltip.as_deref());
             if let Some(tooltip) = tooltip {
                 response.clone().on_hover_text(tooltip);
@@ -1373,7 +1396,9 @@ impl CodeView<'_> {
         let action = self
             .marks
             .iter()
-            .find(|(mark, _)| *mark == line && pointer.x < gutter.left() + 10.0)
+            .find(|(at, mark)| {
+                *at == line && on_mark(mark, pointer.x - gutter.left(), gutter.width())
+            })
             .map(|(_, mark)| mark.action);
         Some((line, action))
     }
@@ -1390,7 +1415,10 @@ impl CodeView<'_> {
         let viewport = ui.clip_rect();
         for line in rows.visible(viewport.top() - text_top, viewport.bottom() - text_top) {
             ui.painter().text(
-                egui::pos2(gutter.right() - 18.0, text_top + rows.first_center(line)),
+                egui::pos2(
+                    gutter.right() - 18.0 - self.mark_slot(),
+                    text_top + rows.first_center(line),
+                ),
                 egui::Align2::RIGHT_CENTER,
                 fold.map_or(line, |projection| projection.real_line(line)) + 1,
                 self.font.clone(),
@@ -2636,13 +2664,13 @@ mod completion_tests {
         let resolve = |app: &App| app.http_request(&app.tabs[0], 0, app.http.choice(path).name());
         // No environment: `host` has no value.
         assert!(resolve(&app).is_err());
-        assert_eq!(crate::http::warnings(&app, &app.tabs[0]).len(), 2);
+        assert_eq!(crate::http::problems(&app, &app.tabs[0]).len(), 2);
         app.http
             .choices
             .insert(path.into(), crate::http::Choice::Named("dev".into()));
         let (_, dev) = resolve(&app).map_err(io::Error::other)?;
         assert_eq!(dev.url, "http://dev.test/x?u=me&m=from-dotenv");
-        assert_eq!(crate::http::warnings(&app, &app.tabs[0]).len(), 0);
+        assert_eq!(crate::http::problems(&app, &app.tabs[0]).len(), 0);
         app.http
             .choices
             .insert(path.into(), crate::http::Choice::Named("prod".into()));
@@ -4598,13 +4626,9 @@ mod caret_tests {
         harness.frame(vec![], Modifiers::NONE);
         harness.step = 0.05;
         let (origin, row) = harness.origin();
-        let width = super::gutter_width(
-            harness.app.preferences.line_numbers,
-            harness.app.preferences.font_size,
-        );
         let spacing = harness.ctx.global_style().spacing.item_spacing.x;
-        // The mark of the second request, on line 5.
-        let mark = origin + egui::vec2(-4.0 - 2.0 - spacing - width + 5.0, row * 5.0);
+        // The mark of the second request, on line 5, after its number.
+        let mark = origin + egui::vec2(-4.0 - 2.0 - spacing - 16.0 - 8.5, row * 5.0);
         harness.click(mark, Modifiers::NONE);
         harness.frame(vec![], Modifiers::NONE);
         assert!(

@@ -48,6 +48,7 @@ mod map_graph;
 mod permission;
 mod phpdoc;
 mod preferences;
+mod problems;
 mod proposal;
 mod pty;
 mod qa;
@@ -1391,6 +1392,7 @@ impl App {
         self.poll_elasticsearch();
         self.poll_elastic_workspace();
         self.poll_http();
+        self.refresh_problems();
         self.poll_database();
         self.poll_runtimes(ctx);
         self.poll_reviews(ctx);
