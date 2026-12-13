@@ -49,6 +49,14 @@ pub(super) enum Kind {
     Named(String),
 }
 
+/// A run that waits for the person to trust the project before its scripts may run.
+pub(super) struct TrustAsk {
+    pub(super) file: PathBuf,
+    pub(super) steps: Vec<Step>,
+    pub(super) multi: bool,
+    pub(super) selected: Option<String>,
+}
+
 /// One thing the run will do.
 #[derive(Clone, Debug)]
 pub(super) struct Step {
@@ -350,6 +358,24 @@ impl App {
         self.begin_http_run(&file, vec![step], true, selected, ctx);
     }
 
+    /// Whether a step runs a script, found in the text of its file.
+    fn steps_have_scripts(&self, steps: &[Step]) -> bool {
+        steps.iter().any(|step| {
+            let Some(text) = self.http_text_of(&step.file) else {
+                return false;
+            };
+            let has = |line: usize| {
+                super::resolve::scripts_at(&text, line)
+                    .is_some_and(|found| !found.pre.is_empty() || !found.post.is_empty())
+            };
+            match &step.kind {
+                Kind::Request(line) => has(*line),
+                Kind::File => super::request_lines(&text).into_iter().any(has),
+                Kind::Named(_) => false,
+            }
+        })
+    }
+
     pub(super) fn begin_http_run(
         &mut self,
         file: &Path,
@@ -358,6 +384,20 @@ impl App {
         selected: Option<&str>,
         ctx: &Context,
     ) {
+        let trusted = self
+            .workspace
+            .as_ref()
+            .is_none_or(|workspace| workspace.trust.http_scripts);
+        if !trusted && self.steps_have_scripts(&steps) {
+            // Asked before anything is sent; the answer starts the run again.
+            self.http.trust_ask = Some(TrustAsk {
+                file: file.to_owned(),
+                steps,
+                multi,
+                selected: selected.map(str::to_owned),
+            });
+            return;
+        }
         let title = file.display().to_string();
         let batch = Batch::new(title, steps, multi, selected.map(str::to_owned));
         self.http.batch = Some(batch);
@@ -1351,6 +1391,25 @@ mod tests {
         assert_eq!(rows[0].captured, ["token"]);
         assert!(rows[1].scripts[0].report.tests[0].passed);
         assert_eq!(app.http.captured["token"].text, "abc");
+        Ok(())
+    }
+
+    #[test]
+    fn a_run_with_scripts_waits_for_trust_and_sends_nothing_until_it_is_given() -> io::Result<()> {
+        let project = tempfile::tempdir()?;
+        fs::write(
+            project.path().join("api.http"),
+            "### One\nGET http://127.0.0.1:9/x\n\n> {% client.log(1) %}\n",
+        )?;
+        let (mut app, ctx) = app_in(project.path(), "api.http");
+        app.workspace
+            .as_mut()
+            .expect("workspace")
+            .trust
+            .http_scripts = false;
+        app.run_all_http(&ctx);
+        assert!(app.http.trust_ask.is_some());
+        assert!(app.http.batch.is_none() && app.http.job.is_none());
         Ok(())
     }
 

@@ -185,6 +185,8 @@ pub struct Panel {
     asking: Option<usize>,
     /// Whether `Run all` waits for the environment to run in.
     pub(super) asking_all: bool,
+    /// A run with scripts that waits for the person to trust the project.
+    pub(super) trust_ask: Option<super::runner::TrustAsk>,
     /// The proxy password typed in Settings, until it is saved to the credential store.
     pub(super) proxy_password: String,
     /// Whether the HTTP panel shows on the right, in the place of the agent.
@@ -670,6 +672,7 @@ impl App {
         let first_line = tab.cursor_position().line;
         self.apply_bar(action, relative, first_line, ctx);
         self.http_environment_prompt(ctx);
+        self.http_trust_prompt(ctx);
     }
 
     fn apply_bar(&mut self, action: Option<Bar>, relative: PathBuf, line: usize, ctx: &Context) {
@@ -738,6 +741,44 @@ impl App {
         tab.changes += 1;
         tab.queue_jump(caret..caret);
         self.focus_editor = true;
+    }
+
+    /// Asks whether to trust the project, when a run is about to use scripts and it is not.
+    fn http_trust_prompt(&mut self, ctx: &Context) {
+        if self.http.trust_ask.is_none() {
+            return;
+        }
+        let mut trust = false;
+        let mut cancel = false;
+        let dialog = egui::Modal::new(egui::Id::unique("http-trust-scripts")).show(ctx, |ui| {
+            ui.set_width(420.0_f32.min((ctx.content_rect().width() - 48.0).max(120.0)));
+            ui.heading(t!("http.trust.title"));
+            ui.add_space(6.0);
+            ui.label(t!("http.trust.explain"));
+            ui.add_space(12.0);
+            ui.horizontal(|ui| {
+                let run = egui::Button::new(RichText::new(t!("http.trust.run")).strong());
+                trust = ui.add(crate::theme::primary(run)).clicked();
+                cancel = ui.button(t!("http.trust.cancel")).clicked();
+            });
+        });
+        if trust {
+            if let Some(workspace) = &mut self.workspace {
+                workspace.trust.http_scripts = true;
+            }
+            self.save_trust();
+            if let Some(ask) = self.http.trust_ask.take() {
+                self.begin_http_run(
+                    &ask.file,
+                    ask.steps,
+                    ask.multi,
+                    ask.selected.as_deref(),
+                    ctx,
+                );
+            }
+        } else if cancel || dialog.should_close() {
+            self.http.trust_ask = None;
+        }
     }
 
     /// Asks which environment to send in, when the file's choice is to ask.

@@ -620,6 +620,18 @@ http.script.untrusted:
 http.trust.notice:
   en: "This file has scripts. They run code from the project, so they stay off until you trust it."
   pl: "Ten plik ma skrypty. Uruchamiają kod z projektu, więc są wyłączone, dopóki mu nie zaufasz."
+http.trust.title:
+  en: "Trust this project's scripts?"
+  pl: "Zaufać skryptom tego projektu?"
+http.trust.explain:
+  en: "This request has scripts. They run JavaScript from the project, in a separate sandboxed process, and can change variables and read the response. If you trust the project, its scripts will run from now on without asking again. Otherwise nothing is sent."
+  pl: "To żądanie ma skrypty. Uruchamiają JavaScript z projektu, w osobnym procesie z piaskownicą, i mogą zmieniać zmienne oraz czytać odpowiedź. Jeśli zaufasz projektowi, jego skrypty będą się od teraz uruchamiać bez ponownego pytania. W przeciwnym razie nic nie zostanie wysłane."
+http.trust.run:
+  en: "Trust and run"
+  pl: "Zaufaj i uruchom"
+http.trust.cancel:
+  en: "Don't run"
+  pl: "Nie uruchamiaj"
 http.trust.button:
   en: "Trust project scripts"
   pl: "Zaufaj skryptom projektu"

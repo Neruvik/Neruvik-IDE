@@ -20,17 +20,6 @@
       "frames": 5
     },
     {
-      "click": "◧  HTTP panel"
-    },
-    {
-      "expect": {
-        "visible": "Trust project scripts"
-      }
-    },
-    {
-      "click": "Trust project scripts"
-    },
-    {
       "frames": 3
     },
     {
@@ -44,6 +33,14 @@
     },
     {
       "click": "▶  Send"
+    },
+    {
+      "expect": {
+        "visible": "Trust and run"
+      }
+    },
+    {
+      "click": "Trust and run"
     },
     {
       "expect": {
