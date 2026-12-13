@@ -165,6 +165,9 @@ fn flatten(
     into: &mut BTreeMap<String, String>,
 ) {
     for (key, value) in object {
+        if prefix.is_empty() && key == super::network::SSL_KEY {
+            continue;
+        }
         let name = if prefix.is_empty() {
             key.clone()
         } else {

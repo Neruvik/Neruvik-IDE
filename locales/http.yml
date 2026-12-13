@@ -1,0 +1,13 @@
+_version: 2
+http.error.proxy:
+  en: "Proxy %{address}: %{error}"
+  pl: "Proxy %{address}: %{error}"
+http.error.certificate_file:
+  en: "Client certificate %{path}: %{error}"
+  pl: "Certyfikat klienta %{path}: %{error}"
+http.error.certificate:
+  en: "Client certificate: %{error}"
+  pl: "Certyfikat klienta: %{error}"
+http.error.certificate_no_key:
+  en: "The file holds no private key"
+  pl: "Plik nie zawiera klucza prywatnego"

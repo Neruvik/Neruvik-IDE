@@ -29,6 +29,8 @@ pub struct Directives {
     pub no_redirect: bool,
     /// `# @no-log`: keep the request out of the history.
     pub no_log: bool,
+    /// `# @no-cookie-jar`: do not keep the cookies this request receives.
+    pub no_cookie_jar: bool,
     /// `# @timeout`: how long to wait for the response.
     pub timeout: Option<Duration>,
     /// `# @connection-timeout`: how long to wait for the connection.
@@ -50,13 +52,36 @@ pub struct Request {
     pub method: String,
     pub url: String,
     pub headers: Vec<(String, String)>,
-    pub body: String,
+    pub body: Vec<u8>,
     pub directives: Directives,
     pub save: Option<Save>,
     /// `# @capture` directives: what to keep from the response.
     pub captures: Vec<Capture>,
     /// Values filled in from private sources or responses, which the history must not keep.
     pub masked: Vec<String>,
+    /// The user and password of `Authorization: Digest user password`; the header itself is
+    /// built once the server has sent its challenge.
+    pub digest: Option<(String, String)>,
+    /// Where the request was written, for the history.
+    pub origin: Origin,
+}
+
+/// The file, line and environment a request came from.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Origin {
+    /// The `.http` file, relative to the project.
+    pub file: String,
+    /// The line of the request line, counted from zero.
+    pub line: usize,
+    pub name: String,
+    pub environment: Option<String>,
+}
+
+impl Request {
+    /// The body as text; bytes that are not UTF-8 become replacement characters.
+    pub fn body_text(&self) -> String {
+        String::from_utf8_lossy(&self.body).into_owned()
+    }
 }
 
 pub(super) struct Block<'a> {
@@ -121,6 +146,8 @@ fn read_directive(line: &str, directives: &mut Directives) {
         directives.no_redirect = true;
     } else if directive(line, "no-log").is_some() {
         directives.no_log = true;
+    } else if directive(line, "no-cookie-jar").is_some() {
+        directives.no_cookie_jar = true;
     } else if let Some(value) = directive(line, "connection-timeout") {
         directives.connection_timeout = duration(value);
     } else if let Some(value) = directive(line, "timeout") {

@@ -1,13 +1,18 @@
 //! Sends a request and keeps the response in parts.
 
 use super::{
+    cookies::Jar,
+    digest::Challenge,
     format::pretty_body,
+    network::{Network, ProxyMode},
     syntax::{Request, Save},
 };
+use reqwest::header::HeaderValue;
 use std::{
     fs,
     io::Read,
     path::{Path, PathBuf},
+    sync::Arc,
     time::{Duration, Instant, SystemTime},
 };
 
@@ -24,6 +29,8 @@ pub struct Response {
     pub body: Vec<u8>,
     pub elapsed_ms: u128,
     pub started: SystemTime,
+    /// The `Cookie` header that went with the request, from the jar and the file.
+    pub sent_cookie: Option<String>,
 }
 
 impl Response {
@@ -57,28 +64,104 @@ impl Response {
     }
 }
 
-fn client(request: &Request) -> Result<reqwest::blocking::Client, String> {
+/// The cookie store of one request: it gives out every cookie of the jar, and takes in the
+/// cookies of the responses unless the request says `# @no-cookie-jar`.
+struct Recorder {
+    jar: Arc<Jar>,
+    save: bool,
+}
+
+impl reqwest::cookie::CookieStore for Recorder {
+    fn set_cookies(&self, headers: &mut dyn Iterator<Item = &HeaderValue>, url: &url::Url) {
+        if self.save {
+            let texts: Vec<&str> = headers.filter_map(|value| value.to_str().ok()).collect();
+            self.jar.store(texts, url);
+        }
+    }
+
+    fn cookies(&self, url: &url::Url) -> Option<HeaderValue> {
+        self.jar
+            .header(url)
+            .and_then(|text| HeaderValue::from_str(&text).ok())
+    }
+}
+
+/// What the client needs besides the request: the network settings, and the cookie jar
+/// with the file it is saved in.
+#[derive(Clone, Default)]
+pub struct Transport {
+    pub network: Network,
+    pub jar: Option<(Arc<Jar>, PathBuf)>,
+}
+
+fn client(request: &Request, transport: &Transport) -> Result<reqwest::blocking::Client, String> {
     let directives = &request.directives;
     let redirects = if directives.no_redirect {
         reqwest::redirect::Policy::none()
     } else {
         reqwest::redirect::Policy::limited(10)
     };
-    reqwest::blocking::Client::builder()
+    let mut builder = reqwest::blocking::Client::builder()
         .timeout(directives.timeout.unwrap_or(DEFAULT_TIMEOUT))
         .connect_timeout(directives.connection_timeout.unwrap_or(DEFAULT_TIMEOUT))
-        .redirect(redirects)
+        .redirect(redirects);
+    let network = &transport.network;
+    builder = match network.proxy.build()? {
+        Some(proxy) => builder.proxy(proxy),
+        None if network.proxy.mode == ProxyMode::Direct => builder.no_proxy(),
+        None => builder,
+    };
+    if !network.ssl.verify_host {
+        builder = builder.danger_accept_invalid_certs(true);
+    }
+    if let Some(identity) = network.ssl.identity()? {
+        builder = builder.identity(identity);
+    }
+    if let Some((jar, _)) = &transport.jar {
+        builder = builder.cookie_provider(Arc::new(Recorder {
+            jar: Arc::clone(jar),
+            save: !directives.no_cookie_jar,
+        }));
+    }
+    builder
         .build()
         .map_err(|e| t!("http.error.client", error = e).into_owned())
 }
 
-/// Sends `request` and waits for the whole response.
+/// The explicit `Cookie` header with the cookies of the jar that it does not name itself.
+fn merged_cookie(explicit: &str, jar: &str) -> String {
+    let named: Vec<&str> = explicit
+        .split(';')
+        .filter_map(|pair| pair.split_once('=').map(|(name, _)| name.trim()))
+        .collect();
+    let extra = jar.split("; ").filter(|pair| {
+        pair.split_once('=')
+            .is_some_and(|(name, _)| !named.contains(&name))
+    });
+    std::iter::once(explicit.trim())
+        .chain(extra)
+        .collect::<Vec<_>>()
+        .join("; ")
+}
+
+/// Sends `request` and waits for the whole response, with the default network settings and
+/// no cookie jar.
 ///
 /// # Errors
 ///
 /// Fails when the URL or method is not usable, the connection fails, or the response
 /// is larger than 2 MiB.
 pub fn send(request: &Request) -> Result<Response, String> {
+    send_with(request, &Transport::default())
+}
+
+/// Sends `request` through `transport`: the cookies of the jar go with it, the cookies of the
+/// response are kept, and a digest challenge is answered.
+///
+/// # Errors
+///
+/// As [`send`], and when the proxy or the certificate cannot be used.
+pub fn send_with(request: &Request, transport: &Transport) -> Result<Response, String> {
     let url = url::Url::parse(&request.url)
         .map_err(|e| t!("http.error.url", url = request.url, error = e).into_owned())?;
     if !matches!(url.scheme(), "http" | "https") {
@@ -86,9 +169,63 @@ pub fn send(request: &Request) -> Result<Response, String> {
     }
     let method = reqwest::Method::from_bytes(request.method.as_bytes())
         .map_err(|e| t!("http.error.method", error = e).into_owned())?;
-    let mut builder = client(request)?.request(method, url);
+    let client = client(request, transport)?;
+    let jar_cookie = transport.jar.as_ref().and_then(|(jar, _)| jar.header(&url));
+    let explicit = request
+        .headers
+        .iter()
+        .find(|(name, _)| name.eq_ignore_ascii_case("cookie"))
+        .map(|(_, value)| value.as_str());
+    let cookie = match (explicit, &jar_cookie) {
+        (Some(explicit), Some(jar)) => Some(merged_cookie(explicit, jar)),
+        (Some(explicit), None) => Some(explicit.to_owned()),
+        (None, _) => None,
+    };
+    let attempt = |authorization: Option<String>| {
+        exchange(&client, request, &url, &method, cookie.as_deref(), authorization)
+    };
+    let mut response = attempt(None)?;
+    if let Some((user, password)) = &request.digest
+        && response.status == 401
+        && let Some(challenge) = response
+            .header("www-authenticate")
+            .and_then(Challenge::parse)
+    {
+        let uri = match url.query() {
+            Some(query) => format!("{}?{query}", url.path()),
+            None => url.path().to_owned(),
+        };
+        let answer = challenge.answer(user, password, &request.method, &uri);
+        response = attempt(Some(answer))?;
+    }
+    response.sent_cookie = cookie.or(jar_cookie);
+    if let Some((jar, path)) = &transport.jar {
+        // A jar that cannot be written is not worth failing the request for.
+        let _ = jar.save(path);
+    }
+    Ok(response)
+}
+
+/// One round trip.
+fn exchange(
+    client: &reqwest::blocking::Client,
+    request: &Request,
+    url: &url::Url,
+    method: &reqwest::Method,
+    cookie: Option<&str>,
+    authorization: Option<String>,
+) -> Result<Response, String> {
+    let mut builder = client.request(method.clone(), url.clone());
     for (name, value) in &request.headers {
-        builder = builder.header(name, value);
+        if !name.eq_ignore_ascii_case("cookie") {
+            builder = builder.header(name, value);
+        }
+    }
+    if let Some(cookie) = cookie {
+        builder = builder.header("Cookie", cookie);
+    }
+    if let Some(authorization) = authorization {
+        builder = builder.header("Authorization", authorization);
     }
     if !request.body.is_empty() {
         builder = builder.body(request.body.clone());
@@ -126,6 +263,7 @@ pub fn send(request: &Request) -> Result<Response, String> {
         body,
         elapsed_ms: clock.elapsed().as_millis(),
         started,
+        sent_cookie: None,
     })
 }
 
@@ -272,6 +410,7 @@ mod tests {
             body: b"one".to_vec(),
             elapsed_ms: 1,
             started: SystemTime::now(),
+            sent_cookie: None,
         };
         let first = save_body(&Save::Keep("out/r.json".into()), &response, dir.path())
             .map_err(io::Error::other)?;

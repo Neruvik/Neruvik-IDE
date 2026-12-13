@@ -43,7 +43,7 @@ pub fn document(request: &Request, response: &Response) -> Value {
             .iter()
             .find(|(name, _)| name.eq_ignore_ascii_case("content-type"))
             .map_or("", |(_, value)| value.as_str());
-        har_request["postData"] = json!({"mimeType": mime, "text": request.body});
+        har_request["postData"] = json!({"mimeType": mime, "text": request.body_text()});
     }
     let mime = response.header("content-type").unwrap_or_default();
     json!({"log": {
@@ -161,6 +161,7 @@ mod tests {
             body: b"{\"ok\":true}".to_vec(),
             elapsed_ms: 12,
             started: SystemTime::now(),
+            sent_cookie: None,
         };
         (request, response)
     }
