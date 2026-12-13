@@ -41,6 +41,11 @@ webpki-roots = "1"
 futures-util = { version = "0.3", default-features = false }
 mysql = { version = "28", default-features = false, features = ["minimal-rust", "rustls-tls-ring"] }
 zip = { version = "9.9", default-features = false, features = ["deflate-flate2-zlib-rs"] }
+rquickjs = { version = "0.15", features = ["loader"] }
+hmac = "0.13"
+sxd-document = "0.3"
+sxd-xpath = "0.4"
+sha1 = "0.11"
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"

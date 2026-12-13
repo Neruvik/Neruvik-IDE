@@ -158,9 +158,6 @@ http.error.env:
 http.error.random_range:
   en: "Random range (%{range}) must be two whole numbers, from < to"
   pl: "Zakres losowania (%{range}) to dwie liczby całkowite, od < do"
-http.error.scripts:
-  en: "Scripts (< {% … %} and > {% … %}) are not supported yet"
-  pl: "Skrypty (< {% … %} i > {% … %}) nie są jeszcze obsługiwane"
 http.error.body_file:
   en: "Body file %{path}: %{error}"
   pl: "Plik treści %{path}: %{error}"

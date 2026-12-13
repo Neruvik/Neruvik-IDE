@@ -1,5 +1,7 @@
 use super::{
-    Captured, Choice, Environment, Request, Response, Scope, Source, SuggestionKind, Summary,
+    Captured,
+    pipeline::{self, Effects, Session},
+    script, Choice, Environment, Request, Response, Scope, Source, SuggestionKind, Summary,
     Transport, Value, cookies, har, ignore, is_http_file, plan, request_at, runner, save_body,
     secrets, send_with, summaries,
 };
@@ -58,6 +60,9 @@ pub(super) struct Outcome {
     pub(super) captured: Vec<(String, String)>,
     pub(super) notes: Vec<String>,
     pub(super) meta: runner::Meta,
+    pub(super) effects: Effects,
+    /// The request was never sent: a script failed or a variable is missing.
+    pub(super) refused: bool,
 }
 
 /// What a finished request hands back to the application.
@@ -69,6 +74,10 @@ pub struct Finished {
     /// What happened besides the response: captures, the saved body, the history entry.
     pub(super) notes: Vec<String>,
     pub(super) meta: runner::Meta,
+    /// The scripts that ran for the request, and what they did to `client.global`.
+    pub(super) effects: Effects,
+    /// The request was never sent: a script failed or a variable is missing. The run goes on.
+    pub(super) refused: bool,
 }
 
 /// The secrets of one environment, or why they could not be read.
@@ -95,6 +104,10 @@ pub(super) struct Loaded {
 pub struct Panel {
     pub job: Option<Receiver<Finished>>,
     pub result: String,
+    /// The scripts that ran for the response shown, with their output.
+    pub scripts: Vec<script::Run>,
+    /// The tab of the response view that is open.
+    pub(crate) tab: super::tabs::Tab,
     /// The lines shown under the response: what was captured, saved and kept.
     pub notes: Vec<String>,
     pub collection: Option<Vec<(PathBuf, Vec<Summary>)>>,
@@ -124,7 +137,7 @@ pub struct Panel {
     reveal: bool,
     /// The form that adds a secret: its name and value.
     secret_draft: (String, String),
-    loaded: RefCell<Option<Rc<Loaded>>>,
+    pub(super) loaded: RefCell<Option<Rc<Loaded>>>,
     /// The secrets read from the credential store for one environment, until they change.
     secrets: RefCell<Option<Stored>>,
 }
@@ -512,9 +525,19 @@ impl App {
                 captured: Vec::new(),
                 notes: Vec::new(),
                 meta: runner::Meta::default(),
+                effects: Effects::default(),
+                refused: false,
             },
         };
         self.http.job = None;
+        let changes = &finished.effects.globals;
+        if changes.cleared_all {
+            self.http.captured.clear();
+        }
+        for name in &changes.cleared {
+            self.http.captured.remove(name);
+        }
+        self.http.scripts.clone_from(&finished.effects.runs);
         for (name, text) in &finished.captured {
             let source = Source::Captured(finished.name.clone());
             self.http.captured.insert(
@@ -900,15 +923,26 @@ impl App {
     }
 }
 
-/// Sends the request, takes what `# @capture` asks for, keeps the exchange in the history
-/// and saves the body where `>>` points. What the dock shows is the response, then what was
-/// written where. The captured values come back for the application to remember.
+/// What goes with a request through the sending thread: the scripts that follow it and the
+/// values they see.
+pub(super) struct Stage {
+    pub(super) file: std::path::PathBuf,
+    pub(super) post: Vec<script::Script>,
+    pub(super) session: Session,
+    pub(super) effects: Effects,
+}
+
+/// Sends the request, takes what `# @capture` asks for, runs the handlers below it, keeps the
+/// exchange in the history and saves the body where `>>` points. What the dock shows is the
+/// response, then what was written where. The captured values come back for the application
+/// to remember.
 pub(super) fn run(
     request: &Request,
     root: &std::path::Path,
     directory: &std::path::Path,
     transport: &Transport,
     limit: usize,
+    mut stage: Stage,
 ) -> Outcome {
     let mut meta = runner::Meta {
         method: request.method.clone(),
@@ -930,6 +964,8 @@ pub(super) fn run(
                 captured: Vec::new(),
                 notes,
                 meta,
+                effects: stage.effects,
+                refused: false,
             };
         }
     };
@@ -942,11 +978,23 @@ pub(super) fn run(
         match capture.extract(&response) {
             Ok(text) => {
                 lines.push(t!("http.capture.done", name = capture.name).into_owned());
+                stage.session.globals.insert(capture.name.clone(), text.clone());
                 captured.push((capture.name.clone(), text));
             }
             Err(error) => lines.push(error),
         }
     }
+    handle(&response, root, &mut stage);
+    // What the handlers set is kept like a capture; it never reaches the history.
+    let from_scripts: Vec<(String, String)> = stage
+        .effects
+        .globals
+        .set
+        .iter()
+        .map(|(name, text)| (name.clone(), text.clone()))
+        .collect();
+    captured.retain(|(name, _)| !from_scripts.iter().any(|(set, _)| set == name));
+    captured.extend(from_scripts);
     let hidden: Vec<String> = captured.iter().map(|(_, text)| text.clone()).collect();
     notes(
         request, &response, root, directory, &hidden, limit, &mut lines,
@@ -956,6 +1004,30 @@ pub(super) fn run(
         captured,
         notes: lines,
         meta,
+        effects: stage.effects,
+        refused: false,
+    }
+}
+
+/// Runs the scripts below a request with its response.
+fn handle(response: &Response, root: &std::path::Path, stage: &mut Stage) {
+    let data = script::protocol::ResponseData {
+        status: response.status,
+        headers: response.headers.clone(),
+        body: response.text(),
+    };
+    for script in std::mem::take(&mut stage.post) {
+        let mut input = stage.session.input();
+        input.response = Some(data.clone());
+        let ran = pipeline::run_script(
+            &script,
+            root,
+            &stage.file,
+            &mut stage.session,
+            &mut stage.effects,
+            input,
+        );
+        stage.effects.runs.push(ran);
     }
 }
 

@@ -4,7 +4,7 @@ use super::{clock, scope::Scope};
 use std::time::SystemTime;
 
 /// The value of a dynamic variable such as `$uuid` or `$random.integer(1, 9)`.
-fn dynamic(name: &str) -> Result<String, String> {
+pub(super) fn dynamic(name: &str) -> Result<String, String> {
     let now = SystemTime::now();
     let text = match name {
         "$uuid" | "$random.uuid" => clock::uuid(),

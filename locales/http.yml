@@ -326,3 +326,45 @@ http.bar.history:
 http.bar.history.tooltip:
   en: "Browse the requests saved in .neruvik/http/history"
   pl: "Przeglądaj żądania zapisane w .neruvik/http/history"
+http.script.unterminated:
+  en: "The script that starts at line %{line} has no closing %}"
+  pl: "Skrypt zaczynający się w wierszu %{line} nie ma zamykającego %}"
+http.script.import.relative:
+  en: "Cannot import '%{name}' in %{file}: only relative paths to project files can be imported"
+  pl: "Nie można zaimportować '%{name}' w %{file}: importować można tylko pliki projektu podane ścieżką względną"
+http.script.import.many:
+  en: "A script may import at most %{max} files"
+  pl: "Skrypt może zaimportować najwyżej %{max} plików"
+http.script.import.failed:
+  en: "Cannot import '%{name}': %{why}"
+  pl: "Nie można zaimportować '%{name}': %{why}"
+http.script.import.missing:
+  en: "%{path} is not a file of the project"
+  pl: "%{path} nie jest plikiem projektu"
+http.script.import.large:
+  en: "%{path} is larger than 1 MiB"
+  pl: "%{path} jest większy niż 1 MiB"
+http.script.file.failed:
+  en: "Cannot read the script %{path}: %{why}"
+  pl: "Nie można odczytać skryptu %{path}: %{why}"
+http.script.worker.start:
+  en: "The script worker could not be started: %{error}"
+  pl: "Nie udało się uruchomić procesu skryptów: %{error}"
+http.script.worker.gone:
+  en: "The script worker ended unexpectedly"
+  pl: "Proces skryptów zakończył się nieoczekiwanie"
+http.script.pre_failed:
+  en: "The request was not sent: its pre-request script failed. %{error}"
+  pl: "Żądanie nie zostało wysłane: skrypt wstępny zakończył się błędem. %{error}"
+http.script.stopped.time:
+  en: "Script stopped: the time limit was exceeded"
+  pl: "Skrypt zatrzymany: przekroczono limit czasu"
+http.script.stopped.memory:
+  en: "Script stopped: the memory limit was exceeded"
+  pl: "Skrypt zatrzymany: przekroczono limit pamięci"
+http.script.stopped.delay:
+  en: "Script stopped: its delays added up to too much"
+  pl: "Skrypt zatrzymany: suma opóźnień jest zbyt duża"
+http.script.stopped.killed:
+  en: "Script stopped: the script worker did not answer and was ended"
+  pl: "Skrypt zatrzymany: proces skryptów nie odpowiedział i został zakończony"

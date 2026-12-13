@@ -567,7 +567,7 @@ fn end_all(mut process: Process) {
 }
 
 #[cfg(windows)]
-mod windows {
+pub(crate) mod windows {
     use std::{
         io,
         os::windows::{io::AsRawHandle, process::CommandExt},

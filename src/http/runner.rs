@@ -7,9 +7,12 @@
 use super::{
     Choice, Request, Scope, Transport, cookies,
     network::{Network, Proxy},
+    pipeline::{self, Deferred, Effects, Scripts},
     plan::{self, Item, Run, Target},
+    resolve::scripts_at,
+    script::{Iteration, Limits},
     summaries,
-    ui::{Finished, run},
+    ui::{Finished, Outcome, Stage, run},
     vars::substitute,
 };
 use crate::{App, Color32, Context, Dock, Frame, PathBuf, RichText, Ui, mpsc, pal};
@@ -74,6 +77,8 @@ pub struct Row {
     pub text: String,
     pub notes: Vec<String>,
     pub captured: Vec<String>,
+    /// The scripts that ran for the request, with their output.
+    pub scripts: Vec<super::script::Run>,
 }
 
 /// The requests of one run and what came of them.
@@ -126,6 +131,7 @@ impl Batch {
             text: String::new(),
             notes: Vec::new(),
             captured: Vec::new(),
+            scripts: Vec::new(),
         });
     }
 
@@ -498,18 +504,68 @@ impl App {
             }
             return None;
         }
-        match self.http_request_in(&step.file, &text, line, selected.as_deref(), step.overrides) {
-            Ok((name, request)) => Some(Ready {
-                name,
-                request,
-                file: step.file,
-                selected,
-            }),
-            Err(error) => {
-                batch.fail(label(), error);
-                None
+        let mut scripts = Scripts::default();
+        let mut name = String::new();
+        if let Some(found) = scripts_at(&text, line) {
+            if let Some(error) = found.errors.first() {
+                batch.fail(label(), error.clone());
+                return None;
             }
+            name = found.name;
+            scripts.pre = found.pre;
+            scripts.post = found.post;
         }
+        if step.expanded
+            && let Some(each) = plan::foreach(&text, line)
+        {
+            scripts.iteration = Some(Iteration {
+                value: step.overrides.get(&each.variable).cloned().unwrap_or_default(),
+                variable: each.variable,
+                index: step
+                    .overrides
+                    .get(plan::INDEX)
+                    .and_then(|index| index.parse().ok())
+                    .unwrap_or_default(),
+            });
+        }
+        *self.http.loaded.borrow_mut() = None;
+        let loaded = self.http_environment_at(&step.file, selected.as_deref());
+        let deferred = Deferred {
+            text: text.clone(),
+            line,
+            overrides: step.overrides.clone(),
+            selected: selected.clone(),
+            environment: loaded.environment.clone(),
+            captured: self.http.captured.clone(),
+        };
+        // A request that needs a script or a token first is built in the sending thread.
+        let request = if scripts.pre.is_empty() && !text.contains("$auth.") {
+            match self.http_request_in(&step.file, &text, line, selected.as_deref(), step.overrides)
+            {
+                Ok((built, request)) => {
+                    name = built;
+                    Some(request)
+                }
+                Err(error) => {
+                    batch.fail(label(), error);
+                    return None;
+                }
+            }
+        } else {
+            if name.is_empty() {
+                name = label();
+            }
+            None
+        };
+        Some(Ready {
+            name,
+            label: label(),
+            request,
+            deferred,
+            scripts,
+            file: step.file,
+            selected,
+        })
     }
 
     fn send_ready(&mut self, ready: Ready, batch: &Batch, ctx: &Context) {
@@ -522,19 +578,13 @@ impl App {
             .map_or_else(|| root.clone(), PathBuf::from);
         let transport = self.http_transport(&ready.file, ready.selected.as_deref());
         let limit = self.preferences.http.limit();
+        let limits = self.preferences.http.script_limits();
         let _ = batch;
         let (tx, rx) = mpsc::channel();
         let ctx = ctx.clone();
-        let Ready { name, request, .. } = ready;
         std::thread::spawn(move || {
-            let outcome = run(&request, &root, &directory, &transport, limit);
-            let _ = tx.send(Finished {
-                name,
-                result: outcome.result,
-                captured: outcome.captured,
-                notes: outcome.notes,
-                meta: outcome.meta,
-            });
+            let finished = send_one(ready, &root, &directory, &transport, (limit, limits));
+            let _ = tx.send(finished);
             ctx.request_repaint();
         });
         self.http.job = Some(rx);
@@ -557,7 +607,7 @@ impl App {
             ),
             Err(error) => (State::Failed(error.clone()), String::new()),
         };
-        let transport_error = matches!(state, State::Failed(_));
+        let transport_error = matches!(state, State::Failed(_)) && !finished.refused;
         batch.rows.push(Row {
             name: finished.name,
             method: meta.method.clone(),
@@ -570,6 +620,7 @@ impl App {
                 .into_iter()
                 .map(|(name, _)| name)
                 .collect(),
+            scripts: finished.effects.runs,
         });
         if transport_error {
             let error = match &batch.rows.last().map(|row| &row.state) {
@@ -630,6 +681,7 @@ impl App {
                             text: String::new(),
                             notes: Vec::new(),
                             captured: Vec::new(),
+                            scripts: Vec::new(),
                         });
                     }
                 }
@@ -691,9 +743,69 @@ impl App {
 /// A request that is ready to be sent.
 pub(super) struct Ready {
     name: String,
-    request: Request,
+    /// `file:line`, which names the request in the results when it never got a name.
+    label: String,
+    /// The request, when it was built already.
+    request: Option<Request>,
+    deferred: Deferred,
+    scripts: Scripts,
     file: PathBuf,
     selected: Option<String>,
+}
+
+/// Builds the request when scripts come first, sends it and runs the scripts after it, all
+/// in the thread that was started for the request.
+fn send_one(
+    ready: Ready,
+    root: &Path,
+    directory: &Path,
+    transport: &Transport,
+    (limit, limits): (usize, Limits),
+) -> Finished {
+    let Ready {
+        name,
+        label,
+        request,
+        deferred,
+        scripts,
+        file,
+        ..
+    } = ready;
+    let mut effects = Effects::default();
+    let paths = (file.as_path(), root, directory);
+    let built = pipeline::build(name, request, deferred, &scripts, paths, limits, &mut effects);
+    let (name, outcome) = match built {
+        Ok(built) => {
+            let stage = Stage {
+                file,
+                post: scripts.post,
+                session: built.session,
+                effects,
+            };
+            let outcome = run(&built.request, root, directory, transport, limit, stage);
+            (built.name, outcome)
+        }
+        Err(refused) => (
+            label,
+            Outcome {
+                result: Err(refused.error),
+                captured: Vec::new(),
+                notes: Vec::new(),
+                meta: Meta::default(),
+                effects,
+                refused: true,
+            },
+        ),
+    };
+    Finished {
+        name,
+        result: outcome.result,
+        captured: outcome.captured,
+        notes: outcome.notes,
+        meta: outcome.meta,
+        effects: outcome.effects,
+        refused: outcome.refused,
+    }
 }
 
 fn status_color(state: &State) -> Color32 {
@@ -1153,6 +1265,61 @@ mod tests {
         assert!(seen[0].starts_with("GET /ping"), "{}", seen[0]);
         assert!(seen[1].starts_with("POST /login?user=ada"), "{}", seen[1]);
         assert!(seen[2].starts_with("GET /last"), "{}", seen[2]);
+        Ok(())
+    }
+
+    #[test]
+    fn a_script_logs_in_stores_the_token_and_tests_the_status_of_the_next_request() -> io::Result<()> {
+        let (port, server) = serve(vec![reply("", "{\"token\": \"abc\"}"), reply("", "{}")]);
+        let project = tempfile::tempdir()?;
+        let text = format!(
+            "@host = http://127.0.0.1:{port}\n\n### Login\n< {{% request.variables.set(\"user\", \"ada\") %}}\nPOST {{{{host}}}}/login\nContent-Type: application/json\n\n{{\"user\": \"{{{{user}}}}\"}}\n\n> {{%\n  client.global.set(\"token\", response.body.token)\n  client.test(\"Status 200\", () => client.assert(response.status === 200))\n  client.test(\"Zwraca token\", () => client.assert(response.body.nope))\n%}}\n\n### Me\nGET {{{{host}}}}/me\nAuthorization: Bearer {{{{token}}}}\n\n> {{%\n  client.test(\"Me is ok\", () => client.assert(response.status === 200))\n%}}\n"
+        );
+        fs::write(project.path().join("api.http"), text)?;
+        let (mut app, ctx) = app_in(project.path(), "api.http");
+        app.run_all_http(&ctx);
+        wait(&mut app, &ctx);
+        let seen = server.join().expect("the server finished");
+        assert!(seen[0].contains("\"user\": \"ada\""), "{}", seen[0]);
+        assert!(seen[1].contains("Bearer abc"), "{}", seen[1]);
+        let rows = &app.http.batch.as_ref().expect("results").rows;
+        assert_eq!(rows.len(), 2, "{rows:?}");
+        let login = &rows[0].scripts;
+        assert_eq!(login.len(), 2, "a pre-request script and a handler");
+        assert_eq!(login[0].report.variables.set["user"], "ada");
+        let tests = &login[1].report.tests;
+        assert_eq!((tests.len(), tests[0].passed, tests[1].passed), (2, true, false));
+        assert_eq!(tests[1].line, Some(13));
+        assert_eq!(rows[0].captured, ["token"]);
+        assert!(rows[1].scripts[0].report.tests[0].passed);
+        assert_eq!(app.http.captured["token"].text, "abc");
+        Ok(())
+    }
+
+    #[test]
+    fn a_failing_or_endless_script_does_not_stop_the_run_and_a_failed_pre_script_skips_its_request()
+    -> io::Result<()> {
+        let (port, server) = serve(vec![reply("", "{}"), reply("", "{}"), reply("", "{}")]);
+        let project = tempfile::tempdir()?;
+        let text = format!(
+            "@host = http://127.0.0.1:{port}\n\n### Broken handler\nGET {{{{host}}}}/one\n\n> {{%\n  client.global.set(\"a\", respons.body)\n%}}\n\n### Endless\nGET {{{{host}}}}/two\n\n> {{% while (true) {{}} %}}\n\n### Broken pre\n< {{% nothing() %}}\nGET {{{{host}}}}/never\n\n### Last\nGET {{{{host}}}}/three\n"
+        );
+        fs::write(project.path().join("api.http"), text)?;
+        let (mut app, ctx) = app_in(project.path(), "api.http");
+        app.preferences.http.script_time_limit = 1;
+        app.run_all_http(&ctx);
+        wait(&mut app, &ctx);
+        let rows = &app.http.batch.as_ref().expect("results").rows;
+        assert_eq!(rows.len(), 4, "{rows:?}");
+        let error = |row: &Row| row.scripts.iter().find_map(|run| run.report.error.clone());
+        let broken = error(&rows[0]).expect("an error");
+        assert_eq!((broken.kind.as_str(), broken.line), ("ReferenceError", Some(7)));
+        assert_eq!(error(&rows[1]).expect("an error").stop, Some(super::super::script::Stop::Time));
+        assert!(matches!(rows[2].state, State::Failed(_)), "{:?}", rows[2].state);
+        assert!(matches!(rows[3].state, State::Done { status: 200, .. }));
+        let seen = server.join().expect("the server finished");
+        let paths: Vec<&str> = seen.iter().filter_map(|text| text.split_whitespace().nth(1)).collect();
+        assert_eq!(paths, ["/one", "/two", "/three"], "the request of the failed pre-script is not sent");
         Ok(())
     }
 }
