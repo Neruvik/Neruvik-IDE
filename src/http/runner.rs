@@ -673,12 +673,9 @@ impl App {
                         open = Some(index);
                     }
                 }
-                if let Some(error) = &batch.stopped {
+                if batch.stopped.is_some() {
                     ui.add_space(8.0);
-                    let note = t!(
-                        "http.run.stopped",
-                        error = error.lines().next().unwrap_or("")
-                    );
+                    let note = t!("http.run.stopped");
                     ui.horizontal(|ui| {
                         ui.add_space(16.0);
                         ui.label(RichText::new(note).size(12.0).color(pal().muted));

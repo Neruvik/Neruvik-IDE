@@ -42,8 +42,8 @@ http.run.captured:
   en: "captured: %{names}"
   pl: "przechwycono: %{names}"
 http.run.stopped:
-  en: "The run stopped at the first connection error: %{error}"
-  pl: "Uruchomienie zatrzymane po pierwszym błędzie połączenia: %{error}"
+  en: "The run stopped at the first connection error."
+  pl: "Uruchomienie zatrzymane po pierwszym błędzie połączenia."
 http.run.too_many:
   en: "A run takes at most %{max} requests; does a file run itself?"
   pl: "Uruchomienie obejmuje najwyżej %{max} żądań; czy plik uruchamia sam siebie?"

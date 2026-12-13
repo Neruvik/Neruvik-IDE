@@ -407,13 +407,16 @@ mod tests {
         assert!(send(&bad).is_err());
     }
 
-    fn transport_with_jar() -> (Transport, Arc<Jar>) {
+    /// A transport with an empty jar that is saved in a folder of its own, which goes
+    /// when the returned handle is dropped.
+    fn transport_with_jar() -> (Transport, Arc<Jar>, tempfile::TempDir) {
         let jar = Arc::new(Jar::default());
+        let folder = tempfile::tempdir().expect("a temporary folder");
         let transport = Transport {
-            jar: Some((Arc::clone(&jar), PathBuf::from("unused/cookies.json"))),
+            jar: Some((Arc::clone(&jar), folder.path().join("cookies.json"))),
             ..Transport::default()
         };
-        (transport, jar)
+        (transport, jar, folder)
     }
 
     #[test]
@@ -421,7 +424,7 @@ mod tests {
         let cookie = "HTTP/1.1 200 OK\r\nSet-Cookie: sid=abc; Path=/\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
         let empty = json_reply("200 OK", "{}");
         let (port, server) = serve(vec![cookie.into(), empty.clone(), empty]);
-        let (transport, jar) = transport_with_jar();
+        let (transport, jar, _folder) = transport_with_jar();
         send_with(&request(port, "POST", "/login"), &transport).unwrap();
         assert_eq!(jar.len(), 1);
         let response = send_with(&request(port, "GET", "/me"), &transport).unwrap();
@@ -444,7 +447,7 @@ mod tests {
     fn no_cookie_jar_keeps_the_cookies_of_one_request_out() {
         let cookie = "HTTP/1.1 200 OK\r\nSet-Cookie: tracking=1\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
         let (port, server) = serve(vec![cookie.into()]);
-        let (transport, jar) = transport_with_jar();
+        let (transport, jar, _folder) = transport_with_jar();
         let mut sent = request(port, "GET", "/");
         sent.directives.no_cookie_jar = true;
         send_with(&sent, &transport).unwrap();
@@ -456,7 +459,7 @@ mod tests {
     fn a_cookie_set_by_a_redirect_is_kept() {
         let redirect = "HTTP/1.1 302 Found\r\nLocation: /home\r\nSet-Cookie: sid=hop\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
         let (port, server) = serve(vec![redirect.into(), json_reply("200 OK", "{}")]);
-        let (transport, jar) = transport_with_jar();
+        let (transport, jar, _folder) = transport_with_jar();
         send_with(&request(port, "POST", "/login"), &transport).unwrap();
         let seen = server.join().unwrap();
         assert!(seen[1].contains("sid=hop"), "{}", seen[1]);
