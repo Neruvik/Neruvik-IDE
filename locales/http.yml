@@ -444,8 +444,8 @@ http.script.goto:
   en: "Go to line"
   pl: "Przejdź do wiersza"
 http.script.at_line:
-  en: "stopped at line %{line}"
-  pl: "przerwano w wierszu %{line}"
+  en: "script at line %{line}"
+  pl: "skrypt w wierszu %{line}"
 http.script.stopped.time_limit:
   en: "Script stopped: the time limit (%{secs} s) was exceeded"
   pl: "Skrypt zatrzymany: przekroczono limit czasu (%{secs} s)"
@@ -611,3 +611,21 @@ http.response.open_editor:
 http.response.show_file:
   en: "Show file"
   pl: "Pokaż plik"
+http.panel.requests:
+  en: "REQUESTS"
+  pl: "ŻĄDANIA"
+http.panel.variables:
+  en: "VARIABLES"
+  pl: "ZMIENNE"
+http.panel.secrets:
+  en: "SECRETS"
+  pl: "SEKRETY"
+http.secret.save_keychain:
+  en: "Save to keychain"
+  pl: "Zapisz w pęku kluczy"
+http.secret.help:
+  en: "The value goes to the system's credential store, never to a file. At least 4 characters."
+  pl: "Wartość trafia do pęku kluczy systemu, nigdy do pliku. Minimum 4 znaki."
+http.tokens.empty:
+  en: "No OAuth entries under Security.Auth in the environment files"
+  pl: "Brak wpisów OAuth w Security.Auth w plikach środowiska"

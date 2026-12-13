@@ -325,30 +325,26 @@ impl App {
         rows
     }
 
-    /// `TOKENS`: the entries of the environment, how long each token works, and a button to
-    /// get or refresh it.
+    /// How many entries the environment of the active file has.
+    pub(super) fn token_count(&self) -> usize {
+        self.token_rows().len()
+    }
+
+    /// The entries of the environment, how long each token works, and a button to get or
+    /// refresh it.
     pub(super) fn http_tokens_section(&mut self, ui: &mut Ui) {
         let rows = self.token_rows();
         if rows.is_empty() {
+            ui.add_space(4.0);
+            ui.label(
+                RichText::new(t!("http.tokens.empty"))
+                    .size(12.0)
+                    .color(pal().muted),
+            );
             return;
         }
         let busy = self.http.tokens.job.as_ref().map(|(name, _)| name.clone());
         let mut asked = None;
-        ui.add_space(10.0);
-        ui.horizontal(|ui| {
-            ui.label(
-                RichText::new(t!("http.tokens.title"))
-                    .size(11.0)
-                    .strong()
-                    .color(pal().muted),
-            );
-            ui.label(
-                RichText::new(rows.len().to_string())
-                    .size(11.0)
-                    .color(pal().muted),
-            );
-        });
-        ui.add_space(4.0);
         let now = oauth::unix_now();
         for row in &rows {
             let (dot, text) = match (&row.token, &row.problem) {
@@ -360,30 +356,59 @@ impl App {
                     None => (pal().green, t!("http.tokens.no_expiry").into_owned()),
                 },
             };
-            ui.horizontal(|ui| {
-                ui.set_width(ui.available_width());
-                let (rect, _) = ui.allocate_exact_size(vec2(8.0, 14.0), egui::Sense::hover());
-                ui.painter().circle_filled(rect.center(), 3.5, dot);
-                ui.label(RichText::new(&row.name).size(12.5).color(pal().ink));
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let working = busy.as_deref() == Some(row.name.as_str());
-                    let (icon, hint, action) = if row.token.is_some() {
-                        ("⟳", t!("http.auth.refresh"), TokenAction::Refresh)
-                    } else {
-                        ("⤓", t!("http.auth.get"), TokenAction::Get)
-                    };
-                    if working {
-                        ui.spinner();
-                    } else if ui
-                        .add_enabled(busy.is_none(), egui::Button::new(icon).frame(false))
-                        .on_hover_text(hint)
-                        .clicked()
-                    {
-                        asked = Some((row.name.clone(), action));
-                    }
-                    ui.label(RichText::new(text).size(11.5).color(pal().muted));
-                });
-            });
+            let (rect, _) =
+                ui.allocate_exact_size(vec2(ui.available_width(), 28.0), egui::Sense::hover());
+            let painter = ui.painter();
+            painter.circle_filled(egui::pos2(rect.left() + 14.0, rect.center().y), 4.0, dot);
+            painter.text(
+                egui::pos2(rect.left() + 26.0, rect.center().y),
+                egui::Align2::LEFT_CENTER,
+                &row.name,
+                FontId::proportional(12.0),
+                pal().ink,
+            );
+            painter.text(
+                egui::pos2(rect.left() + 116.0, rect.center().y),
+                egui::Align2::LEFT_CENTER,
+                &text,
+                FontId::proportional(11.0),
+                pal().muted,
+            );
+            let button = egui::Rect::from_center_size(
+                egui::pos2(rect.right() - 14.0, rect.center().y),
+                vec2(20.0, 20.0),
+            );
+            let (icon, hint, action, color) = if row.token.is_some() && row.problem.is_none() {
+                (
+                    "⟳",
+                    t!("http.auth.refresh"),
+                    TokenAction::Refresh,
+                    pal().muted,
+                )
+            } else {
+                ("⤓", t!("http.auth.get"), TokenAction::Get, pal().accent)
+            };
+            if busy.as_deref() == Some(row.name.as_str()) {
+                ui.put(button, egui::Spinner::new().size(12.0));
+            } else {
+                let hit = ui
+                    .interact(
+                        button,
+                        ui.scope_id().with(("token", &row.name)),
+                        egui::Sense::click(),
+                    )
+                    .on_hover_text(hint);
+                ui.painter().text(
+                    button.center(),
+                    egui::Align2::CENTER_CENTER,
+                    icon,
+                    FontId::proportional(13.0),
+                    color,
+                );
+                if hit.clicked() && busy.is_none() {
+                    asked = Some((row.name.clone(), action));
+                }
+            }
         }
         if let Some((name, action)) = asked {
             let ctx = ui.ctx().clone();

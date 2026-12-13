@@ -80,12 +80,6 @@ impl App {
                                     t!("rail.databases"),
                                     sidebar(Sidebar::Databases),
                                 ),
-                                (
-                                    RailAction::Side(Sidebar::Http),
-                                    5,
-                                    Cow::Borrowed("HTTP"),
-                                    sidebar(Sidebar::Http),
-                                ),
                             ],
                             &[(
                                 RailAction::Terminal,

@@ -95,7 +95,6 @@ impl App {
                     Sidebar::Specs => self.specs_panel(ui, ctx),
                     Sidebar::Plugins => self.plugin_panel(ui),
                     Sidebar::Scratches => self.scratch_panel(ui),
-                    Sidebar::Http => self.http_panel(ui),
                     Sidebar::Reviews => self.reviews_panel(ui, ctx),
                     Sidebar::Databases => self.database_panel(ui, ctx),
                 }

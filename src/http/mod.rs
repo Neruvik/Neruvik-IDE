@@ -33,6 +33,7 @@ mod script_view;
 mod secrets;
 mod send;
 pub mod settings;
+mod side_panel;
 mod suggest;
 mod syntax;
 mod tabs;

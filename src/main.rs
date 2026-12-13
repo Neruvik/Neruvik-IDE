@@ -473,7 +473,6 @@ enum Sidebar {
     Specs,
     Plugins,
     Scratches,
-    Http,
     Reviews,
     Databases,
 }
@@ -2239,8 +2238,12 @@ impl App {
         if self.sidebar_open {
             self.project_sidebar(root);
         }
+        // The agent and the HTTP panel share the right side: the agent wins when both are asked for.
         if self.agent {
+            self.http.shown = false;
             self.agent_panel(root);
+        } else if self.http.shown {
+            self.http_side_panel(root);
         }
         self.workbench(root);
         self.dialogs(ctx);

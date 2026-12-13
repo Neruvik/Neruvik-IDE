@@ -59,6 +59,7 @@ pub(super) fn mono(text: impl Into<String>, color: Color32) -> RichText {
 /// `source  text`: a line of the output, the source muted and padded to a column.
 fn output_line(ui: &mut Ui, source: &str, text: &str, color: Color32) {
     ui.spacing_mut().item_spacing.y = 0.0;
+    ui.spacing_mut().interact_size.y = 14.0;
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 0.0;
         ui.label(mono(format!("{source:<12}"), pal().muted));
@@ -257,6 +258,7 @@ impl App {
                         .show(ui, |ui| {
                             heading(ui, t!("http.script.variables"));
                             ui.add_space(9.0);
+                            ui.spacing_mut().interact_size.y = 14.0;
                             for (name, value) in &set {
                                 ui.horizontal(|ui| {
                                     ui.spacing_mut().item_spacing.x = 0.0;
@@ -444,6 +446,7 @@ fn test_row(ui: &mut Ui, test: &TestResult, first: bool) {
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.spacing_mut().item_spacing.y = 5.0;
+            ui.spacing_mut().interact_size.y = 16.0;
             ui.horizontal(|ui| {
                 let (icon, color) = if failed {
                     ("✕", pal().error)
@@ -475,8 +478,19 @@ fn test_row(ui: &mut Ui, test: &TestResult, first: bool) {
 /// The card for one script that did not finish; whether "Go to line" was clicked.
 fn error_card(ui: &mut Ui, run: &Run, failure: &Failure) -> Option<Goto> {
     let mut goto = None;
-    let file = failure.file.clone().unwrap_or_else(|| run.name.clone());
-    let line = failure.line.unwrap_or(0);
+    // Where the engine was when it stopped a script is not known, so the script's start stands
+    // in for it.
+    let stopped = failure.stop.is_some();
+    let file = failure
+        .file
+        .clone()
+        .filter(|_| !stopped)
+        .unwrap_or_else(|| run.name.clone());
+    let line = if stopped {
+        run_line(run)
+    } else {
+        failure.line.unwrap_or(0)
+    };
     Frame::new()
         .inner_margin(egui::Margin {
             left: SIDE,
@@ -503,7 +517,7 @@ fn error_card(ui: &mut Ui, run: &Run, failure: &Failure) -> Option<Goto> {
                             if go.clicked() {
                                 goto = Some(Goto {
                                     file: PathBuf::from(&file),
-                                    line: line.max(failure.line.unwrap_or(run_line(run))),
+                                    line: line.max(1),
                                 });
                             }
                         });

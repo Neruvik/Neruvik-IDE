@@ -2,10 +2,10 @@ use super::{
     Captured, Choice, Environment, Request, Response, Scope, Source, SuggestionKind, Summary,
     Transport, Value, cookies, har, ignore, is_http_file, oauth,
     pipeline::{self, Effects, Session},
-    plan, request_at, runner, save_body, script, secrets, send_with, summaries,
+    plan, request_at, runner, save_body, script, secrets, send_with,
 };
 use crate::{
-    App, Color32, Context, Dock, Document, Frame, PathBuf, Receiver, RichText, TryRecvError, Ui,
+    App, Context, Dock, Document, Frame, PathBuf, Receiver, RichText, TryRecvError, Ui,
     completion::Local,
     fs,
     gutter::GutterMark,
@@ -176,14 +176,18 @@ pub struct Panel {
     pub(super) asking_all: bool,
     /// The proxy password typed in Settings, until it is saved to the credential store.
     pub(super) proxy_password: String,
+    /// Whether the HTTP panel shows on the right, in the place of the agent.
+    pub(crate) shown: bool,
+    /// Which sections of the panel are folded: requests, variables, secrets, tokens.
+    pub(super) folded: [bool; 4],
     /// Whether the person was asked to add the private files to `.gitignore`.
     confirm_ignore: bool,
     /// Open the list of environments on the next frame.
     open_picker: bool,
     /// Whether private values are shown in the variables list.
-    reveal: bool,
+    pub(super) reveal: bool,
     /// The form that adds a secret: its name and value.
-    secret_draft: (String, String),
+    pub(super) secret_draft: (String, String),
     pub(super) loaded: RefCell<Option<Rc<Loaded>>>,
     /// The secrets read from the credential store for one environment, until they change.
     secrets: RefCell<Option<Stored>>,
@@ -201,49 +205,6 @@ impl Panel {
 }
 
 impl App {
-    fn http_collection(&mut self) {
-        if self.http.collection.is_some() {
-            return;
-        }
-        let Some(workspace) = &self.workspace else {
-            return;
-        };
-        let root = workspace.root();
-        let mut paths: Vec<PathBuf> = workspace
-            .files
-            .iter()
-            .filter(|path| is_http_file(path))
-            .cloned()
-            .collect();
-        for entry in fs::read_dir(root.join(DATA_DIR).join(DIR))
-            .into_iter()
-            .flatten()
-            .flatten()
-        {
-            let path = entry.path();
-            if is_http_file(&path)
-                && let Ok(relative) = path.strip_prefix(root)
-                && !paths.iter().any(|known| known == relative)
-            {
-                paths.push(relative.to_path_buf());
-            }
-        }
-        paths.sort();
-        let collection = paths
-            .into_iter()
-            .filter_map(|path| {
-                let text = self
-                    .tabs
-                    .iter()
-                    .find(|tab| tab.relative == path)
-                    .map(|tab| tab.text.clone())
-                    .or_else(|| fs::read_to_string(root.join(&path)).ok())?;
-                Some((path, summaries(&text)))
-            })
-            .collect();
-        self.http.collection = Some(collection);
-    }
-
     /// Turns a cURL command pasted into a `.http` file into a request, keeping the command
     /// above it as a comment.
     pub(crate) fn convert_pasted_curl(&mut self, ctx: &Context, index: usize) {
@@ -666,7 +627,7 @@ impl App {
         };
         let mut action = None;
         let busy = self.http.job.is_some();
-        let panel_open = self.sidebar_open && self.sidebar == crate::Sidebar::Http;
+        let panel_open = self.http.shown;
         let open = std::mem::take(&mut self.http.open_picker);
         let bar = Frame::new()
             .inner_margin(egui::Margin::symmetric(16, 7))
@@ -706,9 +667,9 @@ impl App {
             Some(Bar::Send) => self.execute_http_at(line, ctx),
             Some(Bar::RunAll) => self.run_all_http(ctx),
             Some(Bar::Panel) => {
-                let shown = self.sidebar_open && self.sidebar == crate::Sidebar::Http;
-                self.sidebar = crate::Sidebar::Http;
-                self.sidebar_open = !shown;
+                self.http.shown = !self.http.shown;
+                // The agent and the panel take the same place.
+                self.agent &= !self.http.shown;
             }
             Some(Bar::CancelIgnore) => self.http.confirm_ignore = false,
             Some(Bar::AddIgnore) => {
@@ -807,83 +768,7 @@ impl App {
         }
     }
 
-    /// The variables of the active `.http` file and the values captured from responses.
-    fn http_variables(&mut self, ui: &mut Ui) {
-        let Some(tab) = self
-            .active
-            .and_then(|index| self.tabs.get(index))
-            .filter(|tab| is_http_file(&tab.relative))
-        else {
-            return;
-        };
-        let choice = self.http.choice(&tab.relative);
-        let loaded = self.http_environment(tab, choice.name());
-        let mut all = Scope::new(&tab.text, &self.http.captured, &loaded.environment).all();
-        // The settings of the OAuth entries are not variables a request refers to.
-        all.retain(|name, _| !name.starts_with("Security."));
-        let captured = self.http.captured.clone();
-        let mut reveal = self.http.reveal;
-        let mut draft = self.http.secret_draft.clone();
-        ui.add_space(10.0);
-        ui.label(RichText::new(t!("http.vars.title")).strong());
-        ui.checkbox(&mut reveal, t!("http.vars.reveal"));
-        let mut action = None;
-        for (name, value) in &all {
-            let hidden = match value.source {
-                Source::Secret => true,
-                _ => value.source.is_private() && !reveal,
-            };
-            let text = if hidden {
-                "••••••"
-            } else {
-                &value.text
-            };
-            ui.horizontal(|ui| {
-                ui.label(RichText::new(name).monospace().size(11.5));
-                ui.label(RichText::new(text).monospace().size(11.5).color(pal().ink))
-                    .on_hover_text(value.source.label());
-                if captured.contains_key(name) && ui.small_button("✕").clicked() {
-                    action = Some(Vars::Clear(name.clone()));
-                }
-                if value.source == Source::Secret {
-                    if ui.small_button(t!("http.secret.forget")).clicked() {
-                        action = Some(Vars::Forget(name.clone()));
-                    }
-                } else if ui.small_button(t!("http.secret.make")).clicked() {
-                    action = Some(Vars::Make(name.clone(), value.text.clone()));
-                }
-            });
-        }
-        if all.is_empty() {
-            ui.label(RichText::new(t!("http.vars.empty")).color(pal().muted));
-        }
-        if !captured.is_empty() && ui.button(t!("http.vars.clear")).clicked() {
-            action = Some(Vars::ClearAll);
-        }
-        ui.add_space(6.0);
-        ui.label(RichText::new(t!("http.secret.add")).strong());
-        ui.horizontal(|ui| {
-            ui.add(
-                egui::TextEdit::singleline(&mut draft.0)
-                    .hint_text(t!("http.secret.name"))
-                    .desired_width(90.0),
-            );
-            ui.add(
-                egui::TextEdit::singleline(&mut draft.1)
-                    .password(true)
-                    .hint_text(t!("http.secret.value"))
-                    .desired_width(90.0),
-            );
-            if ui.button(t!("http.secret.save")).clicked() {
-                action = Some(Vars::Save(draft.0.clone(), draft.1.clone()));
-            }
-        });
-        self.http.reveal = reveal;
-        self.http.secret_draft = draft;
-        self.apply_vars(action, choice.name());
-    }
-
-    fn apply_vars(&mut self, action: Option<Vars>, environment: Option<&str>) {
+    pub(super) fn apply_vars(&mut self, action: Option<Vars>, environment: Option<&str>) {
         let result = match action {
             None => return,
             Some(Vars::Clear(name)) => {
@@ -917,85 +802,7 @@ impl App {
         }
     }
 
-    pub(crate) fn http_panel(&mut self, ui: &mut Ui) {
-        self.sidebar_header(ui, "HTTP");
-        self.http_collection();
-        let mut open = None;
-        let mut create = false;
-        let mut import = false;
-        let mut history = false;
-        Frame::new().inner_margin(12.0).show(ui, |ui| {
-            ui.label(
-                RichText::new(t!("http.panel.intro", environment = self.environment))
-                    .size(12.0)
-                    .color(pal().muted),
-            );
-            ui.add_space(8.0);
-            let collection = self.http.collection.as_deref().unwrap_or_default();
-            if collection.is_empty() {
-                ui.label(RichText::new(t!("http.panel.empty")).color(pal().muted));
-            }
-            egui::ScrollArea::vertical()
-                .id_salt("http-collection")
-                .show(ui, |ui| {
-                    for (path, requests) in collection {
-                        ui.add_space(6.0);
-                        ui.label(
-                            RichText::new(path.display().to_string())
-                                .monospace()
-                                .size(11.5)
-                                .color(pal().muted),
-                        );
-                        for summary in requests {
-                            ui.horizontal(|ui| {
-                                ui.label(
-                                    RichText::new(format!("{:<6}", summary.method))
-                                        .monospace()
-                                        .size(11.5)
-                                        .color(method_color(&summary.method)),
-                                );
-                                if ui
-                                    .link(RichText::new(&summary.name).color(pal().ink))
-                                    .on_hover_text(&summary.target)
-                                    .clicked()
-                                {
-                                    open = Some((path.clone(), summary.line));
-                                }
-                            });
-                        }
-                    }
-                });
-            self.http_variables(ui);
-            self.http_tokens_section(ui);
-            ui.add_space(10.0);
-            create = ui.button(t!("http.panel.new_file")).clicked();
-            if ui.button(t!("http.postman.import")).clicked() {
-                import = true;
-            }
-            if ui.button(t!("http.history.open")).clicked() {
-                history = true;
-            }
-            ui.label(
-                RichText::new(t!("http.panel.hint"))
-                    .size(11.5)
-                    .color(pal().muted),
-            );
-        });
-        if let Some((path, line)) = open {
-            self.open_at(&path, language::Position { line, character: 0 });
-        }
-        if create {
-            self.create_http_file();
-        }
-        if import {
-            self.import_postman_collection();
-        }
-        if history {
-            self.open_http_history();
-        }
-    }
-
-    fn create_http_file(&mut self) {
+    pub(super) fn create_http_file(&mut self) {
         self.create_http_file_with(&sample());
     }
 
@@ -1326,17 +1133,8 @@ pub fn gutter_marks(_app: &App, tab: &Document) -> Vec<GutterMark> {
         .collect()
 }
 
-fn method_color(method: &str) -> Color32 {
-    match method {
-        "GET" => pal().green,
-        "POST" => pal().amber,
-        "DELETE" => pal().error,
-        _ => pal().accent,
-    }
-}
-
 /// What the variables list can ask for.
-enum Vars {
+pub(super) enum Vars {
     Clear(String),
     ClearAll,
     /// Move a variable's current value into the credential store.
