@@ -42,6 +42,18 @@ pub fn scripts_from_args(args: impl Iterator<Item = OsString>) -> Option<Options
     Some(options)
 }
 
+/// The size of the window: 1400 × 900 unless `NERUVIK_QA_WINDOW` says `WIDTHxHEIGHT`, which a
+/// person who wants to look at the window uses to get the size of a design.
+fn window_size() -> [f32; 2] {
+    std::env::var("NERUVIK_QA_WINDOW")
+        .ok()
+        .and_then(|text| {
+            let (width, height) = text.split_once('x')?;
+            Some([width.trim().parse().ok()?, height.trim().parse().ok()?])
+        })
+        .unwrap_or([1400.0, 900.0])
+}
+
 /// Run the scenarios, write the report and exit.
 pub fn run(options: Options) -> eframe::Result {
     // Before any thread starts: keep the person's preferences and recent projects apart.
@@ -72,7 +84,7 @@ pub fn run(options: Options) -> eframe::Result {
         "Neruvik QA",
         eframe::NativeOptions {
             viewport: egui::ViewportBuilder::default()
-                .with_inner_size([1400.0, 900.0])
+                .with_inner_size(window_size())
                 .with_app_id("neruvik-ide-qa"),
             ..Default::default()
         },

@@ -1,0 +1,19 @@
+{
+  "name": "shot",
+  "feature": "data.http-scripts",
+  "fixture": "rust-basic",
+  "files": {
+    "requests.http": "### Logowanie\n< {% request.variables.set(\"ts\", Date.now()) %}\nPOST ${HTTP}/api/login\nContent-Type: application/json\n\n{ \"user\": \"ada\", \"password\": \"x\" }\n\n> {%\n  client.global.set(\"token\", response.body.token)\n  client.test(\"Status 200\", () => client.assert(response.status === 200))\n  client.test(\"Zwraca token\", () => client.assert(response.body.nope))\n  client.log(\"token zapisany w client.global\")\n  client.log(\"status odpowiedzi: \" + response.status)\n%}\n"
+  },
+  "http": {"POST /api/login": {"body": {"token": "abc123"}}},
+  "modes": ["live"],
+  "steps": [
+    {"open": "requests.http"},
+    {"frames": 10},
+    {"caret": [3, 1]},
+    {"frames": 10},
+    {"keys": "Mod+Enter"},
+    {"frames": 120},
+    {"frames": 4000}
+  ]
+}

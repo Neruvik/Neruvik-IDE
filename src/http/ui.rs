@@ -143,6 +143,11 @@ pub struct Panel {
 }
 
 impl Panel {
+    /// Whether the response has tabs: it does when a script ran for it or a token was used.
+    pub(super) fn has_tabs(&self) -> bool {
+        !self.scripts.is_empty()
+    }
+
     pub fn choice(&self, relative: &std::path::Path) -> Choice {
         self.choices.get(relative).cloned().unwrap_or_default()
     }
@@ -538,6 +543,8 @@ impl App {
             self.http.captured.remove(name);
         }
         self.http.scripts.clone_from(&finished.effects.runs);
+        self.http.tab = super::script_view::failed_tab(&self.http.scripts)
+            .unwrap_or(super::tabs::Tab::Response);
         for (name, text) in &finished.captured {
             let source = Source::Captured(finished.name.clone());
             self.http.captured.insert(

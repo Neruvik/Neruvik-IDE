@@ -1,6 +1,7 @@
 //! The response of the last request, drawn in the dock: the status line, the headers
 //! folded under it, the body, and the notes about what was captured, saved and kept.
 
+use super::tabs::Tab;
 use crate::{App, Color32, Frame, RichText, Ui, pal};
 use egui::{FontId, TextFormat, text::LayoutJob};
 
@@ -207,9 +208,10 @@ impl App {
         }
     }
 
-    /// The response in `self.http.result`: its status, headers and body.
-    pub(super) fn http_single_response(&self, ui: &mut Ui) {
-        let text = &self.http.result;
+    /// The response in `self.http.result`: its status, headers and body, and the tabs of the
+    /// scripts that ran for it.
+    pub(super) fn http_single_response(&mut self, ui: &mut Ui) {
+        let text = self.http.result.clone();
         if text.is_empty() {
             let message = RichText::new(t!("dock.http.empty")).color(pal().muted);
             Frame::new()
@@ -217,12 +219,27 @@ impl App {
                 .show(ui, |ui| ui.label(message));
             return;
         }
-        let parsed = parse(text);
+        let parsed = parse(&text);
+        let tabs = self.http.has_tabs();
         let Some(status) = &parsed.status else {
-            self.http_message(ui, &parsed);
+            if tabs {
+                self.tab_strip(ui);
+            }
+            if tabs && self.http.tab != Tab::Response {
+                self.http_tab_content(ui);
+            } else {
+                self.http_message(ui, &parsed);
+            }
             return;
         };
-        Self::status_row(ui, text, &parsed, status);
+        Self::status_row(ui, &text, &parsed, status);
+        if tabs {
+            self.tab_strip(ui);
+        }
+        if tabs && self.http.tab != Tab::Response {
+            self.http_tab_content(ui);
+            return;
+        }
         Self::header_rows(ui, &parsed);
         if !self.http.notes.is_empty() {
             egui::Panel::bottom("http-notes")

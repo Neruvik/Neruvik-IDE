@@ -182,6 +182,7 @@ pub struct Run {
     pub name: String,
     pub source: String,
     pub modules: BTreeMap<String, String>,
+    pub limits: Limits,
     pub report: Report,
 }
 
@@ -219,6 +220,7 @@ pub fn run(script: &Script, root: &Path, file: &Path, input: Input) -> Run {
                 name: slashed(file),
                 source: String::new(),
                 modules: BTreeMap::new(),
+                limits: input.limits,
                 report: Report {
                     error: Some(Failure {
                         kind: "ImportError".into(),
@@ -230,6 +232,7 @@ pub fn run(script: &Script, root: &Path, file: &Path, input: Input) -> Run {
             };
         }
     };
+    let limits = input.limits;
     let job = Job {
         phase: script.phase,
         name: prepared.name.clone(),
@@ -248,6 +251,7 @@ pub fn run(script: &Script, root: &Path, file: &Path, input: Input) -> Run {
         name: prepared.name,
         source: prepared.source,
         modules: prepared.modules,
+        limits,
         report,
     }
 }

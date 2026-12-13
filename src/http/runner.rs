@@ -705,11 +705,17 @@ impl App {
                 .inner;
             let text = batch.rows[open].text.clone();
             let notes = batch.rows[open].notes.clone();
+            let scripts = batch.rows[open].scripts.clone();
             if back {
                 batch.opened = None;
             }
             self.http.result = text;
             self.http.notes = notes;
+            if self.http.scripts.len() != scripts.len() {
+                self.http.tab = super::script_view::failed_tab(&scripts)
+                    .unwrap_or(super::tabs::Tab::Response);
+            }
+            self.http.scripts = scripts;
             self.http_single_response(ui);
             return;
         }
