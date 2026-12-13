@@ -1,0 +1,55 @@
+{
+  "name": "Run all requests of an .http file, including each element of a list",
+  "feature": "data.http-run",
+  "fixture": "rust-basic",
+  "files": {
+    "api.http": "### Users\nGET ${HTTP}/users\n\n### Posts\nGET ${HTTP}/posts\n\n### Each item\n# @foreach id in 1,2\nGET ${HTTP}/items/{{id}}?position={{$index}}\n"
+  },
+  "http": {
+    "GET /users": {
+      "body": [
+        {
+          "name": "Ada"
+        }
+      ]
+    },
+    "GET /posts": {
+      "body": []
+    },
+    "GET /items/1?position=0": {
+      "body": {
+        "id": 1
+      }
+    },
+    "GET /items/2?position=1": {
+      "body": {
+        "id": 2
+      }
+    }
+  },
+  "modes": [
+    "headless"
+  ],
+  "steps": [
+    {
+      "open": "api.http"
+    },
+    {
+      "frames": 5
+    },
+    {
+      "click": "⏭  Run all"
+    },
+    {
+      "expect": {
+        "visible": "Ran 4 of 4 requests",
+        "timeout_ms": 5000
+      }
+    },
+    {
+      "expect": {
+        "visible": "Results"
+      }
+    }
+  ]
+}

@@ -1,0 +1,328 @@
+_version: 2
+http.error.proxy:
+  en: "Proxy %{address}: %{error}"
+  pl: "Proxy %{address}: %{error}"
+http.error.certificate_file:
+  en: "Client certificate %{path}: %{error}"
+  pl: "Certyfikat klienta %{path}: %{error}"
+http.error.certificate:
+  en: "Client certificate: %{error}"
+  pl: "Certyfikat klienta: %{error}"
+http.error.certificate_no_key:
+  en: "The file holds no private key"
+  pl: "Plik nie zawiera klucza prywatnego"
+http.bar.run_all:
+  en: "Run all"
+  pl: "Uruchom wszystkie"
+http.bar.run_all.tooltip:
+  en: "Run every request of the file in order; stops at the first connection error"
+  pl: "Uruchom po kolei wszystkie żądania pliku; zatrzymuje się na pierwszym błędzie połączenia"
+http.run.title:
+  en: "Ran %{done} of %{total} requests"
+  pl: "Uruchomiono %{done} z %{total} żądań"
+http.run.results:
+  en: "Results"
+  pl: "Wyniki"
+http.run.errors.one:
+  en: "%{n} error"
+  pl: "%{n} błąd"
+http.run.errors.few:
+  en: "%{n} errors"
+  pl: "%{n} błędy"
+http.run.errors.many:
+  en: "%{n} errors"
+  pl: "%{n} błędów"
+http.run.error:
+  en: "Error"
+  pl: "Błąd"
+http.run.skipped:
+  en: "skipped"
+  pl: "pominięto"
+http.run.captured:
+  en: "captured: %{names}"
+  pl: "przechwycono: %{names}"
+http.run.stopped:
+  en: "The run stopped at the first connection error."
+  pl: "Uruchomienie zatrzymane po pierwszym błędzie połączenia."
+http.run.too_many:
+  en: "A run takes at most %{max} requests; does a file run itself?"
+  pl: "Uruchomienie obejmuje najwyżej %{max} żądań; czy plik uruchamia sam siebie?"
+http.run.no_file:
+  en: "Cannot read %{path}"
+  pl: "Nie można odczytać %{path}"
+http.run.no_request:
+  en: "No request named #%{name} in this file or the files it imports"
+  pl: "Brak żądania o nazwie #%{name} w tym pliku ani w importowanych"
+http.run.empty_list:
+  en: "@foreach: the list for %{name} has no elements"
+  pl: "@foreach: lista dla %{name} jest pusta"
+http.cookies.cleared:
+  en: "Cleared %{count} cookies"
+  pl: "Usunięto ciasteczka: %{count}"
+http.cookies.failed:
+  en: "Cookie jar: %{error}"
+  pl: "Ciasteczka: %{error}"
+prefs.page.http:
+  en: "HTTP"
+  pl: "HTTP"
+prefs.http.title:
+  en: "HTTP client"
+  pl: "Klient HTTP"
+prefs.http.proxy:
+  en: "Proxy"
+  pl: "Serwer proxy"
+prefs.http.proxy.system:
+  en: "System proxy"
+  pl: "Proxy systemowe"
+prefs.http.proxy.direct:
+  en: "No proxy"
+  pl: "Bez proxy"
+prefs.http.proxy.manual:
+  en: "Manual"
+  pl: "Ręczne"
+prefs.http.proxy.host:
+  en: "Host and port"
+  pl: "Host i port"
+prefs.http.proxy.user:
+  en: "User"
+  pl: "Użytkownik"
+prefs.http.proxy.user.hint:
+  en: "optional"
+  pl: "opcjonalnie"
+prefs.http.proxy.password:
+  en: "Password"
+  pl: "Hasło"
+prefs.http.proxy.password.hint:
+  en: "stored in the keychain"
+  pl: "zapisane w magazynie kluczy"
+prefs.http.proxy.saved:
+  en: "Proxy password saved in the system keychain"
+  pl: "Hasło proxy zapisane w systemowym magazynie kluczy"
+prefs.http.history_limit:
+  en: "History limit"
+  pl: "Limit historii"
+prefs.http.cookies:
+  en: "Cookie jar"
+  pl: "Ciasteczka"
+prefs.http.cookies.count:
+  en: "%{count} cookies in this project"
+  pl: "Ciasteczka w projekcie: %{count}"
+prefs.http.network.help:
+  en: "Client certificates and skipping host certificate checks are set per environment in the SSLConfiguration object of http-client.private.env.json."
+  pl: "Certyfikaty klienta i pominięcie weryfikacji certyfikatu hosta ustawia się dla środowiska w obiekcie SSLConfiguration pliku http-client.private.env.json."
+http.cookies.clear:
+  en: "Clear cookie jar"
+  pl: "Wyczyść ciasteczka"
+http.curl.unclosed:
+  en: "The cURL command has an unclosed quote"
+  pl: "Polecenie cURL ma niezamknięty cudzysłów"
+http.curl.missing_value:
+  en: "The cURL option %{option} needs a value"
+  pl: "Opcja cURL %{option} wymaga wartości"
+http.curl.no_url:
+  en: "The cURL command has no URL"
+  pl: "Polecenie cURL nie ma adresu URL"
+http.curl.insecure:
+  en: "curl --insecure: set verifyHostCertificate to false in the environment's SSLConfiguration"
+  pl: "curl --insecure: ustaw verifyHostCertificate na false w SSLConfiguration środowiska"
+http.postman.json:
+  en: "The file is not valid JSON: %{error}"
+  pl: "Plik nie jest poprawnym JSON-em: %{error}"
+http.postman.not_collection:
+  en: "The file is not a Postman collection (it has no \"item\" list)"
+  pl: "Plik nie jest kolekcją Postmana (brak listy \"item\")"
+editor.menu.http.run:
+  en: "Send request"
+  pl: "Wyślij żądanie"
+editor.menu.http.copy_curl:
+  en: "Copy as cURL"
+  pl: "Kopiuj jako cURL"
+http.curl.copied:
+  en: "Request copied as a cURL command"
+  pl: "Skopiowano żądanie jako polecenie cURL"
+http.postman.import:
+  en: "Import Postman collection…"
+  pl: "Importuj kolekcję Postmana…"
+http.postman.read:
+  en: "Cannot read %{path}: %{error}"
+  pl: "Nie można odczytać %{path}: %{error}"
+http.postman.done:
+  en: "Converted %{count} requests into %{path}"
+  pl: "Przekonwertowano żądania: %{count} do pliku %{path}"
+http.history.open:
+  en: "Open HTTP history"
+  pl: "Otwórz historię HTTP"
+http.history.title:
+  en: "HTTP history"
+  pl: "Historia HTTP"
+http.compare.tab:
+  en: "Comparison"
+  pl: "Porównanie"
+http.history.filter:
+  en: "Filter: URL, method, status"
+  pl: "Filtruj: adres, metoda, status"
+http.history.all_files:
+  en: "All files"
+  pl: "Wszystkie pliki"
+http.history.status.any:
+  en: "Any status"
+  pl: "Każdy status"
+http.history.status.2xx:
+  en: "2xx success"
+  pl: "2xx sukces"
+http.history.status.3xx:
+  en: "3xx redirect"
+  pl: "3xx przekierowanie"
+http.history.status.4xx:
+  en: "4xx client error"
+  pl: "4xx błąd klienta"
+http.history.status.5xx:
+  en: "5xx server error"
+  pl: "5xx błąd serwera"
+http.history.status.failed:
+  en: "Connection error"
+  pl: "Błąd połączenia"
+http.history.compare:
+  en: "Compare (%{count})"
+  pl: "Porównaj (%{count})"
+http.history.clear:
+  en: "Clear history"
+  pl: "Wyczyść historię"
+http.history.clear_confirm:
+  en: "Click again to clear"
+  pl: "Kliknij ponownie, aby wyczyścić"
+http.history.cleared:
+  en: "Removed %{count} history entries"
+  pl: "Usunięto wpisy historii: %{count}"
+http.history.today:
+  en: "Today"
+  pl: "Dzisiaj"
+http.history.yesterday:
+  en: "Yesterday"
+  pl: "Wczoraj"
+http.history.footer:
+  en: "%{count}  ·  %{limit} (Settings › HTTP)"
+  pl: "%{count}  ·  %{limit} (Ustawienia › HTTP)"
+http.history.entries.one:
+  en: "%{n} entry"
+  pl: "%{n} wpis"
+http.history.entries.few:
+  en: "%{n} entries"
+  pl: "%{n} wpisy"
+http.history.entries.many:
+  en: "%{n} entries"
+  pl: "%{n} wpisów"
+http.history.limit.one:
+  en: "limit %{n} entry"
+  pl: "limit %{n} wpis"
+http.history.limit.few:
+  en: "limit %{n} entries"
+  pl: "limit %{n} wpisy"
+http.history.limit.many:
+  en: "limit %{n} entries"
+  pl: "limit %{n} wpisów"
+http.history.empty:
+  en: "The history is empty. Send a request and it appears here."
+  pl: "Historia jest pusta. Wyślij żądanie, a pojawi się tutaj."
+http.history.pick:
+  en: "Select an entry to see the request and the response."
+  pl: "Wybierz wpis, aby zobaczyć żądanie i odpowiedź."
+http.history.col.time:
+  en: "Time"
+  pl: "Czas"
+http.history.col.method:
+  en: "Method"
+  pl: "Metoda"
+http.history.col.url:
+  en: "URL"
+  pl: "Adres"
+http.history.col.status:
+  en: "Status"
+  pl: "Status"
+http.history.col.elapsed:
+  en: "Duration"
+  pl: "Czas trw."
+http.history.rerun:
+  en: "Run again"
+  pl: "Uruchom ponownie"
+http.history.rerun_missing:
+  en: "The request is not in %{file} any more. Use \"To .http file\" and run it from there."
+  pl: "Żądania nie ma już w pliku %{file}. Użyj „Do pliku .http” i uruchom je stamtąd."
+http.history.to_http:
+  en: "To .http file"
+  pl: "Do pliku .http"
+http.history.as_curl:
+  en: "As cURL"
+  pl: "Jako cURL"
+http.history.curl_copied:
+  en: "Copied as a cURL command; secrets are masked (***)"
+  pl: "Skopiowano jako polecenie cURL; sekrety są zamaskowane (***)"
+http.history.added:
+  en: "Added the request to %{file}"
+  pl: "Dodano żądanie do pliku %{file}"
+http.history.request:
+  en: "Request"
+  pl: "Żądanie"
+http.history.response:
+  en: "Response"
+  pl: "Odpowiedź"
+http.history.show_file:
+  en: "Show file"
+  pl: "Pokaż plik"
+http.history.masked:
+  en: "Values from secrets and responses are masked (***)."
+  pl: "Wartości z sekretów i odpowiedzi są zamaskowane (***)."
+http.compare.title:
+  en: "Compare responses"
+  pl: "Porównanie odpowiedzi"
+http.compare.swap:
+  en: "Swap sides"
+  pl: "Zamień strony"
+http.compare.back:
+  en: "Back to history"
+  pl: "Wróć do historii"
+http.compare.status:
+  en: "Status %{a} → %{b}"
+  pl: "Status %{a} → %{b}"
+http.compare.time:
+  en: "Time %{a} → %{b} ms"
+  pl: "Czas %{a} → %{b} ms"
+http.compare.size:
+  en: "Size %{a} → %{b}"
+  pl: "Rozmiar %{a} → %{b}"
+http.compare.headers:
+  en: "Headers: %{count}"
+  pl: "Nagłówki: %{count}"
+http.compare.body:
+  en: "Body: %{count}"
+  pl: "Treść: %{count}"
+http.compare.changed.one:
+  en: "%{n} changed"
+  pl: "%{n} zmieniony"
+http.compare.changed.few:
+  en: "%{n} changed"
+  pl: "%{n} zmienione"
+http.compare.changed.many:
+  en: "%{n} changed"
+  pl: "%{n} zmienionych"
+http.compare.changes.one:
+  en: "%{n} change"
+  pl: "%{n} zmiana"
+http.compare.changes.few:
+  en: "%{n} changes"
+  pl: "%{n} zmiany"
+http.compare.changes.many:
+  en: "%{n} changes"
+  pl: "%{n} zmian"
+http.compare.headers_label:
+  en: "Headers"
+  pl: "Nagłówki"
+http.compare.body_label:
+  en: "Body"
+  pl: "Treść"
+http.bar.history:
+  en: "History"
+  pl: "Historia"
+http.bar.history.tooltip:
+  en: "Browse the requests saved in .neruvik/http/history"
+  pl: "Przeglądaj żądania zapisane w .neruvik/http/history"

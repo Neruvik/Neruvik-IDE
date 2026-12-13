@@ -182,6 +182,7 @@ mod tests {
             body: body.as_bytes().to_vec(),
             elapsed_ms: 1,
             started: SystemTime::now(),
+            sent_cookie: None,
         }
     }
 

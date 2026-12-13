@@ -52,6 +52,85 @@ pub(super) fn file_stamp(time: SystemTime) -> String {
     format!("{year:04}{month:02}{day:02}-{hour:02}{minute:02}{second:02}")
 }
 
+/// Days since 1970 of a civil date (Howard Hinnant's algorithm).
+fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
+    let year = year - i64::from(month <= 2);
+    let era = year.div_euclid(400);
+    let year_of_era = year.rem_euclid(400);
+    let shifted_month = (month + 9) % 12;
+    let day_of_year = (153 * shifted_month + 2) / 5 + day - 1;
+    let day_of_era = year_of_era * 365 + year_of_era / 4 - year_of_era / 100 + day_of_year;
+    era * 146_097 + day_of_era - 719_468
+}
+
+/// The seconds since 1970 at the start of a civil date in UTC.
+pub(super) fn seconds_of(year: i64, month: i64, day: i64) -> u64 {
+    u64::try_from(days_from_civil(year, month, day) * 86_400).unwrap_or(0)
+}
+
+/// How many seconds the clock of the person is ahead of UTC at `time`. Only Unix asks the
+/// system; elsewhere the clock is shown in UTC.
+#[cfg(unix)]
+fn utc_offset(time: SystemTime) -> i64 {
+    let seconds = i64::try_from(since_epoch(time).as_secs()).unwrap_or(0);
+    let stamp: libc::time_t = seconds;
+    // SAFETY: an all-zero `tm` is a valid value, and `localtime_r` only writes through the
+    // pointer to it, reading the stamp it is given by reference.
+    let mut parts: libc::tm = unsafe { std::mem::zeroed() };
+    // SAFETY: both pointers are to live locals, and `localtime_r` keeps no reference.
+    let found = unsafe { libc::localtime_r(&raw const stamp, &raw mut parts) };
+    if found.is_null() { 0 } else { parts.tm_gmtoff }
+}
+
+#[cfg(not(unix))]
+fn utc_offset(_: SystemTime) -> i64 {
+    0
+}
+
+/// The date and time at `time` on the clock of the person.
+pub(super) fn local_civil(time: SystemTime) -> (i64, u32, u32, u32, u32, u32) {
+    let offset = utc_offset(time);
+    let shifted = if offset >= 0 {
+        time + Duration::from_secs(offset.unsigned_abs())
+    } else {
+        time - Duration::from_secs(offset.unsigned_abs())
+    };
+    civil(shifted)
+}
+
+/// The seconds since 1970 of an HTTP date such as `Sat, 12 Dec 2026 10:28:42 GMT` (also the
+/// `12-Dec-26` form old servers send in `Set-Cookie`).
+pub(super) fn parse_http_date(text: &str) -> Option<u64> {
+    const MONTHS: [&str; 12] = [
+        "jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec",
+    ];
+    let words: Vec<&str> = text
+        .split(|c: char| c.is_whitespace() || c == ',' || c == '-')
+        .filter(|word| !word.is_empty())
+        .collect();
+    let ([_, day, month, year, time, ..] | [day, month, year, time, ..]) = words.as_slice() else {
+        return None;
+    };
+    let day: i64 = day.parse().ok()?;
+    let month = i64::try_from(
+        MONTHS
+            .iter()
+            .position(|name| month.to_ascii_lowercase().starts_with(name))?,
+    )
+    .ok()?
+        + 1;
+    let mut year: i64 = year.parse().ok()?;
+    if year < 70 {
+        year += 2000;
+    } else if year < 100 {
+        year += 1900;
+    }
+    let mut clock = time.split(':').map(|part| part.parse::<i64>().ok());
+    let (hour, minute, second) = (clock.next()??, clock.next()??, clock.next().flatten()?);
+    let seconds = days_from_civil(year, month, day) * 86_400 + hour * 3600 + minute * 60 + second;
+    u64::try_from(seconds).ok()
+}
+
 /// A random number; not for secrets.
 pub(super) fn random_u64() -> u64 {
     let mut hasher = RandomState::new().build_hasher();
@@ -89,6 +168,15 @@ mod tests {
         // A leap day.
         let leap = UNIX_EPOCH + Duration::from_hours(474_768);
         assert_eq!(iso8601(leap), "2024-02-29T00:00:00.000Z");
+    }
+
+    #[test]
+    fn http_dates_are_read_in_both_forms() {
+        let date = Some(1_800_000_000);
+        assert_eq!(parse_http_date("Fri, 15 Jan 2027 08:00:00 GMT"), date);
+        assert_eq!(parse_http_date("Friday, 15-Jan-27 08:00:00 GMT"), date);
+        assert_eq!(parse_http_date("Thu, 01 Jan 1970 00:00:00 GMT"), Some(0));
+        assert_eq!(parse_http_date("soon"), None);
     }
 
     #[test]

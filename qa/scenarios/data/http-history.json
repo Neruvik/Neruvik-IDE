@@ -1,0 +1,57 @@
+{
+  "name": "Sent requests are listed in the HTTP history tab",
+  "feature": "data.http-history",
+  "fixture": "rust-basic",
+  "files": {
+    "api.http": "### Users\nGET ${HTTP}/users\n"
+  },
+  "http": {
+    "GET /users": {
+      "body": [
+        {
+          "name": "Ada"
+        }
+      ]
+    }
+  },
+  "modes": [
+    "headless"
+  ],
+  "steps": [
+    {
+      "open": "api.http"
+    },
+    {
+      "frames": 5
+    },
+    {
+      "caret": [
+        2,
+        1
+      ]
+    },
+    {
+      "keys": "Mod+Enter"
+    },
+    {
+      "expect": {
+        "visible": "Headers 3",
+        "timeout_ms": 5000
+      }
+    },
+    {
+      "click": "History"
+    },
+    {
+      "expect": {
+        "visible": "1 entry  ·  limit 200 entries (Settings › HTTP)",
+        "timeout_ms": 3000
+      }
+    },
+    {
+      "expect": {
+        "visible": "Compare (0)"
+      }
+    }
+  ]
+}

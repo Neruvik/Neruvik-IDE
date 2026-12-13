@@ -1391,7 +1391,7 @@ impl App {
     fn poll(&mut self, ctx: &Context) {
         self.poll_elasticsearch();
         self.poll_elastic_workspace();
-        self.poll_http();
+        self.poll_http(ctx);
         self.refresh_problems();
         self.poll_database();
         self.poll_runtimes(ctx);

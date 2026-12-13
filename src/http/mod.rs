@@ -6,17 +6,28 @@
 //! files that touch the application: it offers the editor's gutter, formatter and highlighter the
 //! pieces they ask for (see [`crate::gutter`] and [`crate::grammars`]).
 
+mod body;
 mod capture;
 mod clock;
+pub mod cookies;
+pub mod curl;
+mod digest;
 mod dotenv;
 pub mod env;
 pub mod format;
 pub mod har;
+pub mod history;
+mod history_view;
 mod ignore;
+pub mod network;
+pub mod plan;
+pub mod postman;
 mod resolve;
+mod runner;
 mod scope;
 mod secrets;
 mod send;
+pub mod settings;
 mod suggest;
 mod syntax;
 mod ui;
@@ -27,9 +38,10 @@ pub use env::{Choice, Environment, Source, Value};
 pub use format::format_document;
 pub use resolve::request_at;
 pub use scope::{Captured, Scope};
-pub use send::{Response, save_body, send};
+pub use send::{Response, Transport, save_body, send_with};
+pub use settings::Settings;
 pub use suggest::{Kind as SuggestionKind, suggestions};
-pub use syntax::{Request, Summary, request_lines, summaries};
+pub use syntax::{Origin, Request, Summary, request_lines, summaries};
 pub use ui::{GRAMMAR, Panel, completions, gutter_marks, problems};
 
 /// Whether a file is a request file, going by its extension.

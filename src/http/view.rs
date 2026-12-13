@@ -64,7 +64,7 @@ fn parse(text: &str) -> Parsed<'_> {
     }
 }
 
-fn status_color(code: u16) -> Color32 {
+pub(super) fn status_color(code: u16) -> Color32 {
     match code {
         200..=299 => pal().green,
         500.. => pal().error,
@@ -81,19 +81,24 @@ fn content_type<'a>(headers: &[(&'a str, &'a str)]) -> Option<&'a str> {
         .map(str::trim)
 }
 
-fn mono(size: f32) -> FontId {
+pub(super) fn mono(size: f32) -> FontId {
     FontId::monospace(size)
 }
 
 /// One line of a body that is not colored, set in from the edge.
-fn plain_line(line: &str, size: f32) -> LayoutJob {
+pub(super) fn plain_line(line: &str, size: f32) -> LayoutJob {
+    plain_line_indented(line, size, ROW_INDENT)
+}
+
+/// One line of a body that is not colored, its first character set in by `indent`.
+pub(super) fn plain_line_indented(line: &str, size: f32, indent: f32) -> LayoutJob {
     let mut job = LayoutJob::default();
     let format = TextFormat {
         font_id: mono(size),
         color: pal().ink,
         ..TextFormat::default()
     };
-    job.append(line, ROW_INDENT, format);
+    job.append(line, indent, format);
     job
 }
 
@@ -113,7 +118,7 @@ fn headers_title(count: usize) -> LayoutJob {
 }
 
 /// A header as one label: its name in blue, then its value.
-fn header_line(name: &str, value: &str) -> LayoutJob {
+pub(super) fn header_line(name: &str, value: &str) -> LayoutJob {
     let mut job = LayoutJob::default();
     for (text, color) in [
         (format!("{name}: "), pal().blue),
@@ -133,9 +138,14 @@ fn header_line(name: &str, value: &str) -> LayoutJob {
 const ROW_INDENT: f32 = 16.0;
 
 /// One line of a JSON body: keys, strings, numbers and words in their own colors.
-fn json_line(line: &str, size: f32) -> LayoutJob {
+pub(super) fn json_line(line: &str, size: f32) -> LayoutJob {
+    json_line_indented(line, size, ROW_INDENT)
+}
+
+/// A line of a JSON body, its first token set in by `indent`.
+pub(super) fn json_line_indented(line: &str, size: f32, indent: f32) -> LayoutJob {
     let mut job = LayoutJob::default();
-    let mut indent = ROW_INDENT;
+    let mut indent = indent;
     let mut add = |text: &str, color: Color32| {
         job.append(
             text,
@@ -188,8 +198,17 @@ fn string_end(text: &str) -> usize {
 }
 
 impl App {
-    /// The dock's view of the last response.
-    pub(crate) fn http_response(&self, ui: &mut Ui) {
+    /// The dock's view of the last response, or of the results of a run.
+    pub(crate) fn http_response(&mut self, ui: &mut Ui) {
+        if self.http.batch.as_ref().is_some_and(|batch| batch.multi) {
+            self.http_batch_view(ui);
+        } else {
+            self.http_single_response(ui);
+        }
+    }
+
+    /// The response in `self.http.result`: its status, headers and body.
+    pub(super) fn http_single_response(&self, ui: &mut Ui) {
         let text = &self.http.result;
         if text.is_empty() {
             let message = RichText::new(t!("dock.http.empty")).color(pal().muted);

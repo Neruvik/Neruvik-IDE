@@ -30,6 +30,8 @@ pub struct Preferences {
     pub(super) auto_save: AutoSave,
     pub window: Option<Window>,
     pub language: crate::i18n::Language,
+    /// The proxy and the history of the HTTP client.
+    pub http: crate::http::Settings,
 }
 
 #[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
@@ -99,6 +101,7 @@ impl Default for Preferences {
             auto_save: AutoSave::Off,
             window: None,
             language: crate::i18n::Language::System,
+            http: crate::http::Settings::default(),
         }
     }
 }
@@ -177,6 +180,7 @@ pub enum Page {
     #[default]
     Editor,
     Project,
+    Http,
     Shortcuts,
 }
 
@@ -451,6 +455,7 @@ impl App {
                 (Page::Appearance, t!("prefs.page.appearance")),
                 (Page::Editor, t!("prefs.page.editor")),
                 (Page::Project, t!("prefs.page.project")),
+                (Page::Http, t!("prefs.page.http")),
                 (Page::Shortcuts, t!("prefs.page.shortcuts")),
             ] {
                 let active =
@@ -566,6 +571,18 @@ impl App {
             ],
         ) {
             actions = self.project_page(ui);
+            found = true;
+        }
+        if show(
+            Page::Http,
+            &[
+                "prefs.http.title",
+                "prefs.http.proxy",
+                "prefs.http.history_limit",
+                "prefs.http.cookies",
+            ],
+        ) {
+            self.http_settings(ui);
             found = true;
         }
         if !query.is_empty() || page == Page::Shortcuts {

@@ -1,8 +1,9 @@
 //! Turns the request under a line of a `.http` file into something that can be sent.
 
 use super::{
+    body, digest,
     scope::Scope,
-    syntax::{Request, blocks, split},
+    syntax::{Origin, Request, blocks, split},
     vars::substitute,
 };
 use base64::Engine as _;
@@ -29,6 +30,47 @@ fn encode_basic(name: &str, value: String) -> String {
         "Basic {}",
         base64::engine::general_purpose::STANDARD.encode(pair)
     )
+}
+
+/// The body of a request: read from a file, a multipart or form body, or the lines as written.
+fn build_body(
+    lines: &[String],
+    body_file: Option<&str>,
+    content_type: Option<&str>,
+    scope: &Scope<'_>,
+    sensitive: &mut Vec<String>,
+    directory: &Path,
+) -> Result<Vec<u8>, String> {
+    let read = |path: &str, sensitive: &mut Vec<String>| -> Result<Vec<u8>, String> {
+        let path = directory.join(substitute(path, scope, sensitive)?);
+        fs::read(&path)
+            .map_err(|e| t!("http.error.body_file", path = path.display(), error = e).into_owned())
+    };
+    if let Some(path) = body_file {
+        let bytes = read(path, sensitive)?;
+        return match String::from_utf8(bytes) {
+            Ok(text) => Ok(substitute(&text, scope, sensitive)?.into_bytes()),
+            Err(raw) => Ok(raw.into_bytes()),
+        };
+    }
+    let filled = lines
+        .iter()
+        .map(|line| substitute(line, scope, sensitive))
+        .collect::<Result<Vec<_>, _>>()?;
+    if let Some(boundary) = content_type.and_then(body::boundary) {
+        let mut reader = |path: &str, fill: bool| {
+            let mut bytes = read(path, &mut Vec::new())?;
+            if fill && let Ok(text) = String::from_utf8(bytes.clone()) {
+                bytes = substitute(&text, scope, &mut Vec::new())?.into_bytes();
+            }
+            Ok(bytes)
+        };
+        return body::multipart(&filled, &boundary, &mut reader);
+    }
+    if content_type.is_some_and(body::is_urlencoded) {
+        return Ok(body::urlencoded(&filled).into_bytes());
+    }
+    Ok(filled.join("\n").into_bytes())
 }
 
 /// The request at `line` (or the first one when that line is above all of them), with
@@ -81,15 +123,25 @@ pub fn request_at(
             Ok((name, value))
         })
         .collect::<Result<Vec<_>, String>>()?;
-    let body = match &parts.body_file {
-        Some(path) => {
-            let path = directory.join(substitute(path, scope, sensitive)?);
-            fs::read_to_string(&path)
-                .map_err(|e| t!("http.error.body_file", path = path.display(), error = e))?
-        }
-        None => parts.body.join("\n"),
-    };
-    let body = substitute(&body, scope, sensitive)?;
+    let mut headers = headers;
+    let digest = headers
+        .iter()
+        .position(|(name, value)| {
+            name.eq_ignore_ascii_case("authorization") && digest::credentials(value).is_some()
+        })
+        .and_then(|at| digest::credentials(&headers.remove(at).1));
+    let content_type = headers
+        .iter()
+        .find(|(name, _)| name.eq_ignore_ascii_case("content-type"))
+        .map(|(_, value)| value.as_str());
+    let body = build_body(
+        &parts.body,
+        parts.body_file.as_deref(),
+        content_type,
+        scope,
+        sensitive,
+        directory,
+    )?;
     let method = parts.method;
     let name = if block.name.is_empty() {
         format!("{method} {url}")
@@ -105,6 +157,8 @@ pub fn request_at(
         save: parts.save,
         captures,
         masked,
+        digest,
+        origin: Origin::default(),
     };
     Ok((name, request))
 }
@@ -187,7 +241,7 @@ https://example.com/plain
         let (_, post) = request_at(FILE, 14, &BTreeMap::new(), Path::new(".")).unwrap();
         assert_eq!(post.method, "POST");
         assert_eq!(post.url, "http://localhost:1/items");
-        assert_eq!(post.body, "{\"name\": \"abc\"}");
+        assert_eq!(post.body, b"{\"name\": \"abc\"}");
         let (_, first) = request_at(FILE, 0, &BTreeMap::new(), Path::new(".")).unwrap();
         assert_eq!(first.method, "GET");
         let error =
@@ -212,7 +266,7 @@ https://example.com/plain
         let text = "POST http://a.test\n\n< ./input.json\n>> out.json\n";
         let (_, request) =
             request_at(text, 0, &BTreeMap::new(), dir.path()).map_err(io::Error::other)?;
-        assert_eq!(request.body, "{\"a\": 1}");
+        assert_eq!(request.body, b"{\"a\": 1}");
         assert_eq!(request.save, Some(Save::Keep("out.json".into())));
         let missing = "POST http://a.test\n\n< ./nope.json\n";
         assert!(request_at(missing, 0, &BTreeMap::new(), dir.path()).is_err());

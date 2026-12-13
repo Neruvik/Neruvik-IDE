@@ -138,8 +138,8 @@ http.error.client:
   en: "HTTP client: %{error}"
   pl: "Klient HTTP: %{error}"
 http.error.connection:
-  en: "Connection: %{error}"
-  pl: "Połączenie: %{error}"
+  en: "Connection error: %{error}"
+  pl: "Błąd połączenia: %{error}"
 http.error.read:
   en: "Reading the response: %{error}"
   pl: "Odczyt odpowiedzi: %{error}"
