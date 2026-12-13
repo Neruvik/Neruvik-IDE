@@ -27,11 +27,22 @@ pub(crate) struct Problem {
     /// 1 for an error, 2 for a warning, as in the Language Server Protocol.
     pub severity: u8,
     pub message: String,
-    pub fix: Option<Fix>,
+    /// What to show under the message instead of its place in the file.
+    pub detail: Option<String>,
+    /// What can be done about it, as buttons on its row.
+    pub fixes: Vec<Fix>,
+}
+
+/// What a feature found in one document.
+#[derive(Default)]
+pub(crate) struct Report {
+    pub problems: Vec<Problem>,
+    /// What the problems depend on, such as the environment, for the summary line.
+    pub context: Option<String>,
 }
 
 /// Lists the problems of one document.
-pub(crate) type Provider = fn(&App, &Document) -> Vec<Problem>;
+pub(crate) type Provider = fn(&App, &Document) -> Report;
 
 /// Everything that reports problems: the name shown before each message, and its provider.
 const PROVIDERS: &[(&str, Provider)] = &[("HTTP", crate::http::problems)];
@@ -41,11 +52,12 @@ const PROVIDERS: &[(&str, Provider)] = &[("HTTP", crate::http::problems)];
 pub(crate) struct Reported {
     uri: Option<Url>,
     lists: Vec<(&'static str, Vec<Problem>)>,
+    contexts: Vec<String>,
 }
 
 impl Reported {
-    /// The fix of the diagnostic with this source and message, if it has one.
-    pub fn fix(&self, uri: &Url, source: &str, message: &str) -> Option<&Fix> {
+    /// The problem with this source and message, when a feature of the app reported it.
+    pub fn find(&self, uri: &Url, source: &str, message: &str) -> Option<&Problem> {
         if self.uri.as_ref() != Some(uri) {
             return None;
         }
@@ -54,7 +66,11 @@ impl Reported {
             .filter(|(name, _)| *name == source)
             .flat_map(|(_, problems)| problems)
             .find(|problem| problem.message == message)
-            .and_then(|problem| problem.fix.as_ref())
+    }
+
+    /// What the problems of the open file depend on, one text for each feature that has one.
+    pub fn contexts(&self) -> &[String] {
+        &self.contexts
     }
 }
 
@@ -87,12 +103,16 @@ impl App {
     /// Asks every provider about the open file and hands the answer to the diagnostics.
     pub(crate) fn refresh_problems(&mut self) {
         let found = self.active_problems();
-        let uri = found.as_ref().map(|(uri, _, _)| uri.clone());
+        let uri = found.as_ref().map(|(uri, _, _, _)| uri.clone());
+        let contexts = found.as_ref().map(|(_, _, _, contexts)| contexts.clone());
         if self.diagnostics.reported.uri == uri
             && found
                 .as_ref()
-                .is_none_or(|(_, lists, _)| same(&self.diagnostics.reported.lists, lists))
+                .is_none_or(|(_, lists, _, _)| same(&self.diagnostics.reported.lists, lists))
         {
+            if let Some(contexts) = contexts {
+                self.diagnostics.reported.contexts = contexts;
+            }
             return;
         }
         if let Some(old) = self.diagnostics.reported.uri.take() {
@@ -100,7 +120,7 @@ impl App {
                 self.diagnostics.replace(old.clone(), source, Vec::new());
             }
         }
-        let Some((uri, lists, values)) = found else {
+        let Some((uri, lists, values, contexts)) = found else {
             self.diagnostics.reported = Reported::default();
             return;
         };
@@ -110,6 +130,7 @@ impl App {
         self.diagnostics.reported = Reported {
             uri: Some(uri),
             lists,
+            contexts,
         };
     }
 
@@ -123,6 +144,7 @@ impl App {
         Url,
         Vec<(&'static str, Vec<Problem>)>,
         Vec<(&'static str, Vec<Value>)>,
+        Vec<String>,
     )> {
         let tab = self.active.and_then(|index| self.tabs.get(index))?;
         if tab.external() {
@@ -131,8 +153,10 @@ impl App {
         let uri = language::uri(&self.workspace.as_ref()?.root().join(&tab.relative)).ok()?;
         let mut lists = Vec::new();
         let mut values = Vec::new();
+        let mut contexts = Vec::new();
         for (source, provider) in PROVIDERS {
-            let problems = provider(self, tab);
+            let Report { problems, context } = provider(self, tab);
+            contexts.extend(context);
             values.push((
                 *source,
                 problems
@@ -142,6 +166,6 @@ impl App {
             ));
             lists.push((*source, problems));
         }
-        Some((uri, lists, values))
+        Some((uri, lists, values, contexts))
     }
 }

@@ -2664,13 +2664,13 @@ mod completion_tests {
         let resolve = |app: &App| app.http_request(&app.tabs[0], 0, app.http.choice(path).name());
         // No environment: `host` has no value.
         assert!(resolve(&app).is_err());
-        assert_eq!(crate::http::problems(&app, &app.tabs[0]).len(), 2);
+        assert_eq!(crate::http::problems(&app, &app.tabs[0]).problems.len(), 2);
         app.http
             .choices
             .insert(path.into(), crate::http::Choice::Named("dev".into()));
         let (_, dev) = resolve(&app).map_err(io::Error::other)?;
         assert_eq!(dev.url, "http://dev.test/x?u=me&m=from-dotenv");
-        assert_eq!(crate::http::problems(&app, &app.tabs[0]).len(), 0);
+        assert_eq!(crate::http::problems(&app, &app.tabs[0]).problems.len(), 0);
         app.http
             .choices
             .insert(path.into(), crate::http::Choice::Named("prod".into()));

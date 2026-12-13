@@ -1,5 +1,6 @@
 use std::borrow::Cow;
 
+use super::problem_rows;
 use crate::chrome::paint_icon;
 use crate::{
     App, CCursor, CCursorRange, Context, Dock, Frame, Key, Location, Path, RichText, Stream, Ui,
@@ -35,7 +36,7 @@ impl App {
                 ui.set_min_height(ui.max_rect().height());
                 self.dock_tabs(ui);
                 // The response draws its own rows and rules, edge to edge.
-                let margin = if self.dock == Some(Dock::Http) {
+                let margin = if matches!(self.dock, Some(Dock::Http | Dock::Problems)) {
                     egui::Margin::ZERO
                 } else {
                     egui::Margin::symmetric(12, 6)
@@ -50,6 +51,7 @@ impl App {
                 self.fix_error(&fixes::Source::Problems(vec![line]), "", ctx);
             }
             Some(DockClick::Module(fix)) => (fix.run)(self, &fix.argument),
+            Some(DockClick::FixAll) => self.fix_problems(ctx),
             Some(DockClick::Make(MakeAction::Run(target))) => self.run_make(&target, ctx),
             Some(DockClick::Make(MakeAction::Open(line))) => {
                 self.open_at(
@@ -148,19 +150,6 @@ impl App {
                 self.terminal_input(ui, ctx);
             }
             Dock::Process(Stream::Output) => self.fix_bar(ui, ctx),
-            Dock::Problems => {
-                if self.problem_counts().0 > 0
-                    && ui
-                        .add_enabled(
-                            self.agent_job.is_none(),
-                            egui::Button::new(t!("dock.problems.fix")),
-                        )
-                        .on_hover_text(t!("dock.problems.fix_tooltip"))
-                        .clicked()
-                {
-                    self.fix_problems(ctx);
-                }
-            }
             Dock::Git => {
                 self.history_view(ui, ctx);
                 return None;
@@ -291,12 +280,28 @@ impl App {
     }
 
     fn problem_list(&self, ui: &mut Ui) -> Option<DockClick> {
-        let mut diagnostics = self.diagnostic_entries().peekable();
-        if diagnostics.peek().is_none() {
-            ui.label(t!("dock.problems.empty"));
+        let entries: Vec<_> = self.diagnostic_entries().collect();
+        if entries.is_empty() {
+            Frame::new()
+                .inner_margin(egui::Margin::symmetric(16, 10))
+                .show(ui, |ui| ui.label(t!("dock.problems.empty")));
+            return None;
         }
+        let (errors, warnings) = self.problem_counts();
+        ui.add_space(9.0);
         let mut open = None;
-        for (uri, diagnostic) in diagnostics {
+        let fix_all = problem_rows::summary(
+            ui,
+            entries.len(),
+            warnings,
+            errors,
+            self.diagnostics.reported.contexts(),
+            (errors > 0).then(|| (t!("dock.problems.fix"), self.agent_job.is_none())),
+        );
+        if fix_all {
+            open = Some(DockClick::FixAll);
+        }
+        for (uri, diagnostic) in entries {
             let Some(range) = diagnostic.range() else {
                 continue;
             };
@@ -304,26 +309,27 @@ impl App {
                 uri: uri.clone(),
                 range,
             };
-            let fix = self.diagnostics.reported.fix(
-                uri,
-                diagnostic.value["source"].as_str().unwrap_or_default(),
-                diagnostic.value["message"].as_str().unwrap_or_default(),
-            );
-            let row = ui
-                .horizontal(|ui| {
-                    let row = self.location_row(ui, &location, &diagnostic.label());
-                    if let Some(fix) = fix
-                        && ui.add(crate::theme::compact(&fix.label)).clicked()
-                    {
-                        open = Some(DockClick::Module(fix.clone()));
-                    }
-                    row
-                })
-                .inner;
-            if row.clicked() {
+            let source = diagnostic.value["source"].as_str().unwrap_or_default();
+            let message = diagnostic.value["message"].as_str().unwrap_or_default();
+            let reported = self.diagnostics.reported.find(uri, source, message);
+            let title = if reported.is_some() {
+                message.to_owned()
+            } else {
+                diagnostic.label()
+            };
+            let detail = reported
+                .and_then(|problem| problem.detail.clone())
+                .unwrap_or_else(|| self.place(&location));
+            let fixes = reported.map_or(&[][..], |problem| problem.fixes.as_slice());
+            let labels: Vec<&str> = fixes.iter().map(|fix| fix.label.as_str()).collect();
+            let severity = diagnostic.value["severity"].as_u64().unwrap_or(1);
+            let clicked = problem_rows::row(ui, severity, &title, &detail, &labels);
+            if let Some(fix) = clicked.fix.and_then(|at| fixes.get(at)) {
+                open = Some(DockClick::Module(fix.clone()));
+            } else if clicked.title.clicked() {
                 open = Some(DockClick::Open(location));
             }
-            row.context_menu(|ui| {
+            clicked.title.context_menu(|ui| {
                 if ui.button(t!("dock.fix_with_agent")).clicked() {
                     if let Some(workspace) = &self.workspace {
                         open = Some(DockClick::Fix(fixes::problem_line(
@@ -337,6 +343,24 @@ impl App {
             });
         }
         open
+    }
+
+    /// Where a location is: `src/main.rs:3, 17`, with the line and the column from one.
+    fn place(&self, location: &Location) -> String {
+        let Ok(path) = location.uri.to_file_path() else {
+            return String::new();
+        };
+        let display = self
+            .workspace
+            .as_ref()
+            .and_then(|workspace| path.strip_prefix(workspace.root()).ok())
+            .unwrap_or(&path);
+        format!(
+            "{}:{}, {}",
+            display.display(),
+            location.range.start.line + 1,
+            location.range.start.character + 1
+        )
     }
 
     /// Makefile targets with a run button and a link to their line.
@@ -496,6 +520,8 @@ enum DockClick {
     Fix(String),
     /// What a feature offers to do about its own problem.
     Module(crate::problems::Fix),
+    /// Hand every error to the agent.
+    FixAll,
     Make(MakeAction),
 }
 

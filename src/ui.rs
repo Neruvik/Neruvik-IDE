@@ -7,6 +7,7 @@ mod dock;
 pub(crate) mod editor;
 mod highlight;
 pub(crate) mod line_rows;
+mod problem_rows;
 mod rail;
 pub(super) mod references;
 mod sidebar;

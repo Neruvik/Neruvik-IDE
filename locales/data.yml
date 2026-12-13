@@ -341,18 +341,21 @@ http.env.error.no_equals:
 http.env.error.name:
   en: "Invalid variable name \"%{name}\""
   pl: "Nieprawidłowa nazwa zmiennej \"%{name}\""
+http.env.error.file:
+  en: "Cannot read %{file}"
+  pl: "Nie można odczytać pliku %{file}"
+http.env.error.row:
+  en: "Cannot read a line in %{file}"
+  pl: "Nie można odczytać wiersza w pliku %{file}"
 http.env.error.json:
-  en: "%{file}: invalid JSON (%{error})"
-  pl: "%{file}: nieprawidłowy JSON (%{error})"
+  en: "invalid JSON (%{error})"
+  pl: "nieprawidłowy JSON (%{error})"
 http.env.error.json_shape:
-  en: "%{file}: expected an object that maps environment names to variables"
-  pl: "%{file}: oczekiwano obiektu przypisującego zmienne do nazw środowisk"
+  en: "expected an object that maps environment names to variables"
+  pl: "oczekiwano obiektu przypisującego zmienne do nazw środowisk"
 http.env.error.json_environment:
-  en: "%{file}: environment \"%{name}\" must be an object"
-  pl: "%{file}: środowisko \"%{name}\" musi być obiektem"
-http.env.error.line:
-  en: "%{file}:%{line}: %{message}"
-  pl: "%{file}:%{line}: %{message}"
+  en: "environment \"%{name}\" must be an object"
+  pl: "środowisko \"%{name}\" musi być obiektem"
 http.source.captured:
   en: "captured from the response of %{request}"
   pl: "z odpowiedzi na %{request}"
@@ -401,6 +404,18 @@ http.ask.title:
 http.warning.unresolved:
   en: "{{%{name}}} has no value in this environment"
   pl: "{{%{name}}} nie ma wartości w tym środowisku"
+http.warning.unresolved_in:
+  en: "{{%{name}}} has no value in the %{environment} environment"
+  pl: "{{%{name}}} nie ma wartości w środowisku %{environment}"
+http.warning.pick:
+  en: "Choose environment"
+  pl: "Wybierz środowisko"
+http.problem.open_file:
+  en: "Open file"
+  pl: "Otwórz plik"
+http.problem.environment:
+  en: "environment %{name}"
+  pl: "środowisko %{name}"
 http.warning.create:
   en: "Add @%{name}"
   pl: "Dodaj @%{name}"

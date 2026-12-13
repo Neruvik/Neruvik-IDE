@@ -29,7 +29,17 @@
     },
     {
       "expect": {
-        "visible": "api.http:2:5  HTTP \u00b7 {{host}} has no value in this environment"
+        "visible": "{{host}} has no value in this environment"
+      }
+    },
+    {
+      "expect": {
+        "visible": "api.http:2, 5"
+      }
+    },
+    {
+      "expect": {
+        "visible": "Add @host"
       }
     }
   ]

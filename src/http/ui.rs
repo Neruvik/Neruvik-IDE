@@ -8,7 +8,7 @@ use crate::{
     fs,
     gutter::GutterMark,
     language, mpsc, pal,
-    problems::{Fix, Problem},
+    problems::{Fix, Problem, Report},
 };
 use neruvik::DATA_DIR;
 use std::{
@@ -98,6 +98,8 @@ pub struct Panel {
     asking: Option<usize>,
     /// Whether the person was asked to add the private files to `.gitignore`.
     confirm_ignore: bool,
+    /// Open the list of environments on the next frame.
+    open_picker: bool,
     /// Whether private values are shown in the variables list.
     reveal: bool,
     /// The form that adds a secret: its name and value.
@@ -208,7 +210,15 @@ impl App {
             loaded.unignored = ignore::unignored(root, &loaded.environment.keep_private);
             let (values, error) = self.http_secrets(root, selected);
             loaded.environment.secret = values;
-            loaded.environment.problems.extend(error);
+            loaded
+                .environment
+                .problems
+                .extend(error.map(|title| super::env::Problem {
+                    file: PathBuf::new(),
+                    line: None,
+                    title,
+                    detail: String::new(),
+                }));
         }
         let loaded = Rc::new(loaded);
         *self.http.loaded.borrow_mut() = Some(Rc::clone(&loaded));
@@ -424,12 +434,13 @@ impl App {
         };
         let mut action = None;
         let busy = self.http.job.is_some();
+        let open = std::mem::take(&mut self.http.open_picker);
         let bar = Frame::new()
             .inner_margin(egui::Margin::symmetric(16, 7))
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 ui.horizontal(|ui| {
-                    action = request_controls(ui, &loaded.environment.names, &choice, busy)
+                    action = request_controls(ui, &loaded.environment.names, &choice, busy, open)
                         .or(action.take());
                 });
                 if self.http.confirm_ignore && !loaded.unignored.is_empty() {
@@ -465,6 +476,26 @@ impl App {
                 };
                 *self.http.loaded.borrow_mut() = None;
             }
+        }
+    }
+
+    /// Opens the list of environments above the file.
+    pub(crate) fn pick_http_environment(&mut self, _: &str) {
+        self.http.open_picker = true;
+    }
+
+    /// Opens the file of an environment problem, at its line when it has one.
+    pub(crate) fn open_http_problem_file(&mut self, argument: &str) {
+        let (file, line) = argument.split_once('\t').unwrap_or((argument, ""));
+        match line.parse::<usize>() {
+            Ok(line) => self.open_at(
+                std::path::Path::new(file),
+                language::Position {
+                    line: line.saturating_sub(1),
+                    character: 0,
+                },
+            ),
+            Err(_) => self.open_tab(std::path::Path::new(file)),
         }
     }
 
@@ -821,39 +852,45 @@ pub fn completions(app: &App, tab: &Document) -> Vec<Local> {
 
 /// What is wrong in a `.http` file: references with no value in the selected environment,
 /// environment files that cannot be read, and private files that Git would commit.
-pub fn problems(app: &App, tab: &Document) -> Vec<Problem> {
+pub fn problems(app: &App, tab: &Document) -> Report {
     if !is_http_file(&tab.relative) {
-        return Vec::new();
+        return Report::default();
     }
     let choice = app.http.choice(&tab.relative);
     let loaded = app.http_environment(tab, choice.name());
-    let mut found: Vec<Problem> = loaded
-        .environment
-        .problems
-        .iter()
-        .map(|message| Problem {
-            range: 0..0,
-            severity: 1,
-            message: message.clone(),
-            fix: None,
-        })
-        .collect();
+    let mut found: Vec<Problem> = Vec::new();
     let scope = Scope::new(&tab.text, &app.http.captured, &loaded.environment);
-    found.extend(
-        scope
-            .unresolved(&tab.text)
-            .into_iter()
-            .map(|(name, range)| Problem {
-                range,
-                severity: 2,
-                message: t!("http.warning.unresolved", name = &name).into_owned(),
-                fix: Some(Fix {
-                    label: t!("http.warning.create", name = &name).into_owned(),
-                    argument: name,
-                    run: App::create_http_variable,
-                }),
-            }),
-    );
+    for (name, range) in scope.unresolved(&tab.text) {
+        let message = if let Some(environment) = choice.name() {
+            t!(
+                "http.warning.unresolved_in",
+                name = &name,
+                environment = environment
+            )
+        } else {
+            t!("http.warning.unresolved", name = &name)
+        };
+        let mut fixes = Vec::new();
+        if !loaded.environment.names.is_empty() {
+            fixes.push(Fix {
+                label: t!("http.warning.pick").into_owned(),
+                argument: String::new(),
+                run: App::pick_http_environment,
+            });
+        }
+        fixes.push(Fix {
+            label: t!("http.warning.create", name = &name).into_owned(),
+            argument: name,
+            run: App::create_http_variable,
+        });
+        found.push(Problem {
+            range,
+            severity: 2,
+            message: message.into_owned(),
+            detail: None,
+            fixes,
+        });
+    }
     if !loaded.unignored.is_empty() {
         let files: Vec<String> = loaded
             .unignored
@@ -864,14 +901,51 @@ pub fn problems(app: &App, tab: &Document) -> Vec<Problem> {
             range: 0..0,
             severity: 2,
             message: t!("http.ignore.hint", files = files.join(", ")).into_owned(),
-            fix: Some(Fix {
+            detail: Some(files.join(", ")),
+            fixes: vec![Fix {
                 label: t!("http.ignore.offer").into_owned(),
                 argument: String::new(),
                 run: App::ask_http_ignore,
-            }),
+            }],
         });
     }
-    found
+    found.extend(loaded.environment.problems.iter().map(|problem| {
+        let file = problem.file.display().to_string();
+        let place = match problem.line {
+            Some(line) => format!("{file}:{line}"),
+            None => file.clone(),
+        };
+        let detail = [place, problem.detail.clone()]
+            .into_iter()
+            .filter(|text| !text.is_empty())
+            .collect::<Vec<_>>()
+            .join("  ·  ");
+        let argument = format!(
+            "{file}\t{}",
+            problem.line.map_or(String::new(), |line| line.to_string())
+        );
+        Problem {
+            range: 0..0,
+            severity: 1,
+            message: problem.title.clone(),
+            detail: Some(detail).filter(|text| !text.is_empty()),
+            fixes: if file.is_empty() {
+                Vec::new()
+            } else {
+                vec![Fix {
+                    label: t!("http.problem.open_file").into_owned(),
+                    argument,
+                    run: App::open_http_problem_file,
+                }]
+            },
+        }
+    }));
+    Report {
+        problems: found,
+        context: choice
+            .name()
+            .map(|name| t!("http.problem.environment", name = name).into_owned()),
+    }
 }
 
 /// A green play button at every request line of a `.http` file.
@@ -920,7 +994,13 @@ enum Bar {
 }
 
 /// The row of the bar: the environment to pick and the button that sends the request.
-fn request_controls(ui: &mut Ui, names: &[String], choice: &Choice, busy: bool) -> Option<Bar> {
+fn request_controls(
+    ui: &mut Ui,
+    names: &[String],
+    choice: &Choice,
+    busy: bool,
+    open: bool,
+) -> Option<Bar> {
     ui.spacing_mut().item_spacing.x = 12.0;
     ui.spacing_mut().interact_size.y = 26.0;
     ui.label(
@@ -928,7 +1008,7 @@ fn request_controls(ui: &mut Ui, names: &[String], choice: &Choice, busy: bool) 
             .size(12.5)
             .color(pal().muted),
     );
-    let mut action = environment_selector(ui, names, choice).map(Bar::Pick);
+    let mut action = environment_selector(ui, names, choice, open).map(Bar::Pick);
     let send = ui
         .add_enabled(
             !busy,
@@ -952,14 +1032,19 @@ fn request_controls(ui: &mut Ui, names: &[String], choice: &Choice, busy: bool) 
 }
 
 /// The selector with "No environment", each name, and "Select environment before run".
-fn environment_selector(ui: &mut Ui, names: &[String], choice: &Choice) -> Option<Choice> {
+fn environment_selector(
+    ui: &mut Ui,
+    names: &[String],
+    choice: &Choice,
+    open: bool,
+) -> Option<Choice> {
     let label = match choice {
         Choice::None => t!("http.env.none").into_owned(),
         Choice::Ask => t!("http.env.ask").into_owned(),
         Choice::Named(name) => name.clone(),
     };
     let mut picked = choice.clone();
-    egui::ComboBox::from_id_salt("http-environment")
+    let combo = egui::ComboBox::from_id_salt("http-environment")
         .width(150.0)
         .selected_text(RichText::new(label).strong())
         .show_ui(ui, |ui| {
@@ -969,6 +1054,9 @@ fn environment_selector(ui: &mut Ui, names: &[String], choice: &Choice) -> Optio
             }
             ui.selectable_value(&mut picked, Choice::Ask, t!("http.env.ask"));
         });
+    if open {
+        egui::Popup::open_id(ui.ctx(), combo.response.id.with("popup"));
+    }
     (picked != *choice).then_some(picked)
 }
 
