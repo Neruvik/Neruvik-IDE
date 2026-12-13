@@ -6,7 +6,7 @@
 
 use super::{
     protocol::{Failure, Job, Report, Stop},
-    worker::{FLAG, MARK},
+    worker::MARK,
 };
 use std::{
     io::{BufRead as _, BufReader, Write as _},
@@ -43,7 +43,7 @@ enum Trouble {
 #[cfg(not(test))]
 fn command() -> Command {
     let mut command = Command::new(std::env::current_exe().unwrap_or_default());
-    command.arg(FLAG);
+    command.arg(super::worker::FLAG);
     command
 }
 
@@ -53,7 +53,11 @@ fn command() -> Command {
 fn command() -> Command {
     let mut command = Command::new(std::env::current_exe().unwrap_or_default());
     command
-        .args(["--exact", "http::script::tests::worker_entry", "--nocapture"])
+        .args([
+            "--exact",
+            "http::script::tests::worker_entry",
+            "--nocapture",
+        ])
         .env("NERUVIK_HTTP_SCRIPT_WORKER", "1");
     command
 }
@@ -99,8 +103,8 @@ impl Worker {
         writeln!(self.stdin, "{line}")
             .and_then(|()| self.stdin.flush())
             .map_err(|_| Trouble::Gone)?;
-        let wait = Duration::from_millis(job.limits.time_ms.saturating_add(job.limits.delay_ms))
-            + GRACE;
+        let wait =
+            Duration::from_millis(job.limits.time_ms.saturating_add(job.limits.delay_ms)) + GRACE;
         match self.reports.recv_timeout(wait) {
             Ok(text) => serde_json::from_str(&text).map_err(|_| Trouble::Gone),
             Err(RecvTimeoutError::Timeout) => Err(Trouble::Silent),
@@ -146,7 +150,9 @@ pub fn run(job: &Job) -> Report {
                 }
             }
         }
-        let Some(worker) = slot.as_mut() else { continue };
+        let Some(worker) = slot.as_mut() else {
+            continue;
+        };
         match worker.exchange(job) {
             Ok(report) => return report,
             Err(Trouble::Gone) => {
@@ -190,12 +196,11 @@ pub fn stop() {
     }
 }
 
-/// Whether a worker process is alive now.
+/// The process id of the worker, when there is one.
 #[cfg(test)]
-pub fn alive() -> bool {
-    let mut slot = WORKER
+pub fn pid() -> Option<u32> {
+    let slot = WORKER
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-    slot.as_mut()
-        .is_some_and(|worker| matches!(worker.child.try_wait(), Ok(None)))
+    slot.as_ref().map(|worker| worker.child.id())
 }

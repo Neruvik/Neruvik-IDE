@@ -33,10 +33,12 @@ pub(super) fn test_badge(runs: &[Run]) -> Option<(String, bool)> {
 
 /// The tab a failed script is shown in, when there is one.
 pub(super) fn failed_tab(runs: &[Run]) -> Option<Tab> {
-    runs.iter().find(|run| run.report.error.is_some()).map(|run| match run.phase {
-        Phase::Pre => Tab::Pre,
-        Phase::Post => Tab::Post,
-    })
+    runs.iter()
+        .find(|run| run.report.error.is_some())
+        .map(|run| match run.phase {
+            Phase::Pre => Tab::Pre,
+            Phase::Post => Tab::Post,
+        })
 }
 
 pub(super) fn heading(ui: &mut Ui, text: impl Into<String>) {
@@ -49,7 +51,9 @@ pub(super) fn heading(ui: &mut Ui, text: impl Into<String>) {
 }
 
 pub(super) fn mono(text: impl Into<String>, color: Color32) -> RichText {
-    RichText::new(text.into()).font(FontId::monospace(12.0)).color(color)
+    RichText::new(text.into())
+        .font(FontId::monospace(12.0))
+        .color(color)
 }
 
 /// `source  text`: a line of the output, the source muted and padded to a column.
@@ -64,8 +68,11 @@ fn output_line(ui: &mut Ui, source: &str, text: &str, color: Color32) {
 
 pub(super) fn rule(ui: &mut Ui) {
     let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 1.0), Sense::hover());
-    ui.painter()
-        .hline(rect.x_range(), rect.center().y, Stroke::new(1.0_f32, pal().soft_line));
+    ui.painter().hline(
+        rect.x_range(),
+        rect.center().y,
+        Stroke::new(1.0_f32, pal().soft_line),
+    );
 }
 
 /// The localized text of what a failed `client.assert` saw.
@@ -103,23 +110,32 @@ impl App {
         let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 31.0), Sense::hover());
         let line = Stroke::new(1.0_f32, pal().soft_line);
         ui.painter().hline(rect.x_range(), rect.top(), line);
-        ui.painter().hline(rect.x_range(), rect.bottom() - 1.0, line);
+        ui.painter()
+            .hline(rect.x_range(), rect.bottom() - 1.0, line);
         let mut x = rect.left() + f32::from(SIDE);
         for (index, (tab, label, badge)) in items.into_iter().enumerate() {
             let active = self.http.tab == tab;
             let color = if active { pal().ink } else { pal().muted };
             let label_text = t!("http.tab.access", name = label).into_owned();
-            let galley = ui.painter().layout_no_wrap(label, FontId::proportional(13.0), color);
+            let galley = ui
+                .painter()
+                .layout_no_wrap(label, FontId::proportional(13.0), color);
             let width = galley.size().x;
             let mut total = width;
             let badge_galley = badge.map(|(text, passed)| {
                 let color = if passed { pal().green } else { pal().error };
-                let galley = ui.painter().layout_no_wrap(text, FontId::proportional(11.0), color);
+                let galley = ui
+                    .painter()
+                    .layout_no_wrap(text, FontId::proportional(11.0), color);
                 total += 5.0 + galley.size().x;
                 galley
             });
             let item = Rect::from_min_size(egui::pos2(x, rect.top()), vec2(total, 30.0));
-            let response = ui.interact(item, ui.id().with(("http-tab", index)), Sense::click());
+            let response = ui.interact(
+                item,
+                ui.scope_id().with(("http-tab", index)),
+                Sense::click(),
+            );
             response.widget_info(|| {
                 egui::WidgetInfo::labeled(egui::Role::Button, true, label_text.as_str())
             });
@@ -133,10 +149,8 @@ impl App {
                     .galley(egui::pos2(x + width + 5.0, top + 1.0), galley, color);
             }
             if active {
-                let underline = Rect::from_min_size(
-                    egui::pos2(x, rect.bottom() - 5.0),
-                    vec2(total, 2.0),
-                );
+                let underline =
+                    Rect::from_min_size(egui::pos2(x, rect.bottom() - 5.0), vec2(total, 2.0));
                 ui.painter().rect_filled(underline, 1.0, pal().accent);
             }
             x += total + 24.0;
@@ -188,7 +202,12 @@ impl App {
                         crate::i18n::plural("http.tests.failed", all.len() - passed),
                     );
                     Frame::new()
-                        .inner_margin(egui::Margin { left: SIDE, top: 9, bottom: 9, right: SIDE })
+                        .inner_margin(egui::Margin {
+                            left: SIDE,
+                            top: 9,
+                            bottom: 9,
+                            right: SIDE,
+                        })
                         .show(ui, |ui| {
                             ui.label(RichText::new(summary).size(12.0).color(pal().muted));
                         });
@@ -197,7 +216,7 @@ impl App {
                     }
                     rule(ui);
                 }
-                goto = self.script_errors(ui, &runs, None);
+                goto = Self::script_errors(ui, &runs, None);
                 output_section(ui, &runs, None);
             });
         goto
@@ -229,7 +248,12 @@ impl App {
                 let set = variables_set(&runs);
                 if !set.is_empty() {
                     Frame::new()
-                        .inner_margin(egui::Margin { left: SIDE, top: 12, bottom: 0, right: SIDE })
+                        .inner_margin(egui::Margin {
+                            left: SIDE,
+                            top: 12,
+                            bottom: 0,
+                            right: SIDE,
+                        })
                         .show(ui, |ui| {
                             heading(ui, t!("http.script.variables"));
                             ui.add_space(9.0);
@@ -244,7 +268,7 @@ impl App {
                             }
                         });
                 }
-                goto = self.script_errors(ui, &runs, Some(phase));
+                goto = Self::script_errors(ui, &runs, Some(phase));
                 output_section(ui, &runs, Some(phase));
                 if runs.iter().any(|run| run.report.error.is_none()) {
                     let run = runs.iter().find(|run| run.report.error.is_none());
@@ -254,12 +278,19 @@ impl App {
                         Phase::Post => "http.script.done.post",
                     };
                     Frame::new()
-                        .inner_margin(egui::Margin { left: SIDE, top: 10, bottom: 8, right: SIDE })
+                        .inner_margin(egui::Margin {
+                            left: SIDE,
+                            top: 10,
+                            bottom: 8,
+                            right: SIDE,
+                        })
                         .show(ui, |ui| {
                             ui.horizontal(|ui| {
                                 ui.label(RichText::new("✓").color(pal().green));
                                 ui.label(
-                                    RichText::new(t!(key, ms = ms)).size(12.0).color(pal().muted),
+                                    RichText::new(t!(key, ms = ms))
+                                        .size(12.0)
+                                        .color(pal().muted),
                                 );
                             });
                         });
@@ -269,7 +300,7 @@ impl App {
     }
 
     /// The cards of the scripts that failed, and the note that the run goes on.
-    fn script_errors(&self, ui: &mut Ui, runs: &[Run], phase: Option<Phase>) -> Option<Goto> {
+    fn script_errors(ui: &mut Ui, runs: &[Run], phase: Option<Phase>) -> Option<Goto> {
         let failed: Vec<&Run> = runs
             .iter()
             .filter(|run| run.report.error.is_some() && phase.is_none_or(|p| p == run.phase))
@@ -282,7 +313,12 @@ impl App {
         }
         if !failed.is_empty() {
             Frame::new()
-                .inner_margin(egui::Margin { left: SIDE, top: 8, bottom: 8, right: SIDE })
+                .inner_margin(egui::Margin {
+                    left: SIDE,
+                    top: 8,
+                    bottom: 8,
+                    right: SIDE,
+                })
                 .show(ui, |ui| {
                     ui.label(
                         RichText::new(t!("http.script.errors_note"))
@@ -297,7 +333,12 @@ impl App {
 
 pub(super) fn note(ui: &mut Ui, text: &str) {
     Frame::new()
-        .inner_margin(egui::Margin { left: SIDE, top: 12, bottom: 8, right: SIDE })
+        .inner_margin(egui::Margin {
+            left: SIDE,
+            top: 12,
+            bottom: 8,
+            right: SIDE,
+        })
         .show(ui, |ui| {
             ui.label(RichText::new(text).size(12.0).color(pal().muted));
         });
@@ -307,7 +348,13 @@ pub(super) fn note(ui: &mut Ui, text: &str) {
 fn variables_set(runs: &[Run]) -> Vec<(String, String)> {
     let mut set: Vec<(String, String)> = Vec::new();
     for run in runs {
-        for (name, value) in run.report.variables.set.iter().chain(&run.report.globals.set) {
+        for (name, value) in run
+            .report
+            .variables
+            .set
+            .iter()
+            .chain(&run.report.globals.set)
+        {
             set.retain(|(known, _)| known != name);
             set.push((name.clone(), value.clone()));
         }
@@ -326,14 +373,20 @@ fn value_color(value: &str) -> Color32 {
 /// `WYJŚCIE SKRYPTU` and its lines: what the scripts set, and what they logged.
 fn output_section(ui: &mut Ui, runs: &[Run], phase: Option<Phase>) {
     let mut lines: Vec<(String, String, Color32)> = Vec::new();
-    for run in runs.iter().filter(|run| phase.is_none_or(|p| p == run.phase)) {
+    for run in runs
+        .iter()
+        .filter(|run| phase.is_none_or(|p| p == run.phase))
+    {
         let report = &run.report;
         let sources = [
             ("request.variables.set", &report.variables.set),
             ("client.global.set", &report.globals.set),
         ];
         for (source, set) in sources {
-            lines.extend(set.keys().map(|name| (source.to_owned(), name.clone(), pal().ink)));
+            lines.extend(
+                set.keys()
+                    .map(|name| (source.to_owned(), name.clone(), pal().ink)),
+            );
         }
         lines.extend(
             report
@@ -360,7 +413,12 @@ fn output_section(ui: &mut Ui, runs: &[Run], phase: Option<Phase>) {
         return;
     }
     Frame::new()
-        .inner_margin(egui::Margin { left: SIDE, top: 16, bottom: 0, right: SIDE })
+        .inner_margin(egui::Margin {
+            left: SIDE,
+            top: 16,
+            bottom: 0,
+            right: SIDE,
+        })
         .show(ui, |ui| {
             heading(ui, t!("http.script.output"));
             ui.add_space(9.0);
@@ -377,7 +435,12 @@ fn test_row(ui: &mut Ui, test: &TestResult, first: bool) {
     }
     let failed = !test.passed;
     Frame::new()
-        .inner_margin(egui::Margin { left: SIDE + 3, top: 10, bottom: 8, right: SIDE })
+        .inner_margin(egui::Margin {
+            left: SIDE + 3,
+            top: 10,
+            bottom: 8,
+            right: SIDE,
+        })
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.spacing_mut().item_spacing.y = 5.0;
@@ -399,7 +462,11 @@ fn test_row(ui: &mut Ui, test: &TestResult, first: bool) {
             if failed {
                 ui.horizontal(|ui| {
                     ui.add_space(22.0);
-                    ui.label(RichText::new(failure_text(test)).size(12.0).color(pal().error));
+                    ui.label(
+                        RichText::new(failure_text(test))
+                            .size(12.0)
+                            .color(pal().error),
+                    );
                 });
             }
         });
@@ -411,7 +478,12 @@ fn error_card(ui: &mut Ui, run: &Run, failure: &Failure) -> Option<Goto> {
     let file = failure.file.clone().unwrap_or_else(|| run.name.clone());
     let line = failure.line.unwrap_or(0);
     Frame::new()
-        .inner_margin(egui::Margin { left: SIDE, top: 10, bottom: 0, right: SIDE })
+        .inner_margin(egui::Margin {
+            left: SIDE,
+            top: 10,
+            bottom: 0,
+            right: SIDE,
+        })
         .show(ui, |ui| {
             Frame::new()
                 .fill(pal().card)
@@ -443,7 +515,10 @@ fn error_card(ui: &mut Ui, run: &Run, failure: &Failure) -> Option<Goto> {
 
 /// The line the script starts at, for a failure that has no line of its own.
 fn run_line(run: &Run) -> usize {
-    run.source.lines().position(|line| !line.trim().is_empty()).map_or(1, |at| at + 1)
+    run.source
+        .lines()
+        .position(|line| !line.trim().is_empty())
+        .map_or(1, |at| at + 1)
 }
 
 fn card_text(ui: &mut Ui, run: &Run, failure: &Failure, file: &str, line: usize) {
@@ -451,7 +526,11 @@ fn card_text(ui: &mut Ui, run: &Run, failure: &Failure, file: &str, line: usize)
         let title = describe(failure, std::path::Path::new(&run.name));
         let title = title.split(" (").next().unwrap_or(&title).to_owned();
         let title = match failure.stop {
-            Some(Stop::Time) => t!("http.script.stopped.time_limit", secs = run.limits.time_ms / 1000).into_owned(),
+            Some(Stop::Time) => t!(
+                "http.script.stopped.time_limit",
+                secs = run.limits.time_ms / 1000
+            )
+            .into_owned(),
             _ => title,
         };
         ui.label(RichText::new(title).size(13.0).strong().color(pal().ink));
@@ -483,7 +562,11 @@ fn card_text(ui: &mut Ui, run: &Run, failure: &Failure, file: &str, line: usize)
             Some(column) => format!("{file}:{line}:{column}"),
             None => format!("{file}:{line}"),
         };
-        ui.label(RichText::new(place).font(FontId::monospace(11.0)).color(pal().muted));
+        ui.label(
+            RichText::new(place)
+                .font(FontId::monospace(11.0))
+                .color(pal().muted),
+        );
         if let Some(code) = run.code_at(file, line) {
             ui.add_space(6.0);
             code_line(ui, line, code, failure.column);
@@ -494,7 +577,9 @@ fn card_text(ui: &mut Ui, run: &Run, failure: &Failure, file: &str, line: usize)
 /// The line of code with the failing word in red and carets under it.
 fn code_line(ui: &mut Ui, number: usize, code: &str, column: Option<usize>) {
     let chars: Vec<char> = code.chars().collect();
-    let start = column.map(|column| column.saturating_sub(1)).filter(|at| *at < chars.len());
+    let start = column
+        .map(|column| column.saturating_sub(1))
+        .filter(|at| *at < chars.len());
     let word_length = start.map_or(0, |at| {
         chars[at..]
             .iter()
@@ -525,4 +610,3 @@ fn code_line(ui: &mut Ui, number: usize, code: &str, column: Option<usize>) {
         });
     }
 }
-

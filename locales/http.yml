@@ -320,19 +320,19 @@ http.compare.headers_label:
 http.compare.body_label:
   en: "Body"
   pl: "Treść"
-http.bar.history:
-  en: "History"
-  pl: "Historia"
-http.bar.history.tooltip:
-  en: "Browse the requests saved in .neruvik/http/history"
-  pl: "Przeglądaj żądania zapisane w .neruvik/http/history"
+http.bar.panel:
+  en: "HTTP panel"
+  pl: "Panel HTTP"
+http.bar.panel.tooltip:
+  en: "Show or hide the HTTP panel: requests, variables, secrets and tokens"
+  pl: "Pokaż lub ukryj panel HTTP: żądania, zmienne, sekrety i tokeny"
 http.script.unterminated:
   en: "The script that starts at line %{line} has no closing %}"
   pl: "Skrypt zaczynający się w wierszu %{line} nie ma zamykającego %}"
 http.script.import.relative:
   en: "Cannot import '%{name}' in %{file}: only relative paths to project files can be imported"
   pl: "Nie można zaimportować '%{name}' w %{file}: importować można tylko pliki projektu podane ścieżką względną"
-http.script.import.many:
+http.script.import.limit:
   en: "A script may import at most %{max} files"
   pl: "Skrypt może zaimportować najwyżej %{max} plików"
 http.script.import.failed:
@@ -602,3 +602,12 @@ http.menu.get_token:
 http.menu.refresh_token:
   en: "Refresh OAuth token"
   pl: "Odśwież token OAuth"
+prefs.http.script_limit:
+  en: "Script time limit"
+  pl: "Limit czasu skryptu"
+http.response.open_editor:
+  en: "Open in editor"
+  pl: "Otwórz w edytorze"
+http.response.show_file:
+  en: "Show file"
+  pl: "Pokaż plik"

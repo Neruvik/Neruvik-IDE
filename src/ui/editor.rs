@@ -192,6 +192,7 @@ impl App {
             Some(EditorMenuAction::RunAll) => self.run_all_http(ctx),
             Some(EditorMenuAction::CopyCurl) => self.copy_http_as_curl(ctx),
             Some(EditorMenuAction::ClearCookies) => self.clear_http_cookies(""),
+            Some(EditorMenuAction::History) => self.open_http_history(),
             Some(EditorMenuAction::GetToken) => {
                 self.token_command(crate::http::TokenAction::Get, ctx);
             }
@@ -1328,6 +1329,7 @@ enum EditorMenuAction {
     ClearCookies,
     GetToken,
     RefreshToken,
+    History,
 }
 
 /// What happened in the code editor during a frame.
@@ -2153,8 +2155,12 @@ fn editor_menu(ui: &mut Ui, trace: bool, http: bool, edit: &mut Edit) {
             (EditorMenuAction::RunAll, t!("http.bar.run_all")),
             (EditorMenuAction::CopyCurl, t!("editor.menu.http.copy_curl")),
             (EditorMenuAction::ClearCookies, t!("http.cookies.clear")),
+            (EditorMenuAction::History, t!("http.history.open")),
             (EditorMenuAction::GetToken, t!("http.menu.get_token")),
-            (EditorMenuAction::RefreshToken, t!("http.menu.refresh_token")),
+            (
+                EditorMenuAction::RefreshToken,
+                t!("http.menu.refresh_token"),
+            ),
         ] {
             if ui.button(title).clicked() {
                 edit.menu_action = Some(action);

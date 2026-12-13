@@ -105,7 +105,7 @@ impl Store for Keyring {
     }
 
     fn kept(&self, key: &str) -> Option<Kept> {
-        if !in_memory() && entry(key).ok().is_some_and(|entry| entry.get_password().is_ok()) {
+        if !in_memory() && entry(key).is_ok_and(|entry| entry.get_password().is_ok()) {
             Some(Kept::Keyring)
         } else if self.session.lock().ok()?.contains_key(key) {
             Some(Kept::Session)
@@ -115,10 +115,12 @@ impl Store for Keyring {
     }
 }
 
-/// Tokens in memory only. For tests, and for stand-ins.
+/// Tokens in memory only. For tests.
+#[cfg(test)]
 #[derive(Default)]
 pub struct Memory(Mutex<BTreeMap<String, Token>>);
 
+#[cfg(test)]
 impl Store for Memory {
     fn load(&self, key: &str) -> Option<Token> {
         self.0.lock().ok()?.get(key).cloned()
@@ -138,6 +140,10 @@ impl Store for Memory {
     }
 
     fn kept(&self, key: &str) -> Option<Kept> {
-        self.0.lock().ok()?.contains_key(key).then_some(Kept::Session)
+        self.0
+            .lock()
+            .ok()?
+            .contains_key(key)
+            .then_some(Kept::Session)
     }
 }

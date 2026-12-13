@@ -80,14 +80,6 @@ impl Grant {
             Self::Password => "Password",
         }
     }
-
-    /// Whether the person has to do something in a browser.
-    pub fn interactive(self) -> bool {
-        matches!(
-            self,
-            Self::AuthorizationCode | Self::DeviceAuthorization | Self::Implicit
-        )
-    }
 }
 
 /// How the client proves who it is to the token endpoint.
@@ -261,6 +253,7 @@ mod tests {
             .collect()
     }
 
+    #[expect(clippy::unnecessary_wraps, reason = "the shape `read` asks for")]
     fn same(text: &str) -> Result<String, String> {
         Ok(text.to_owned())
     }
@@ -274,7 +267,10 @@ mod tests {
             ("example-api.PKCE", "true"),
             ("example-api.Scope", "repo read:user"),
             ("example-api.Custom Request Parameters.audience", "api"),
-            ("example-api.Custom Request Parameters.prompt.Auth Request", "consent"),
+            (
+                "example-api.Custom Request Parameters.prompt.Auth Request",
+                "consent",
+            ),
             ("machine.Grant Type", "client credentials"),
             ("machine.Token URL", "https://a/token"),
             ("machine.Client Credentials", "in body"),
@@ -286,17 +282,31 @@ mod tests {
         assert_eq!(config.redirect_url, DEFAULT_REDIRECT);
         assert_eq!(config.client_auth, ClientAuth::Basic);
         assert_eq!(config.scope, "repo read:user");
-        assert!(config.auth_params.contains(&("audience".into(), "api".into())));
-        assert!(config.auth_params.contains(&("prompt".into(), "consent".into())));
+        assert!(
+            config
+                .auth_params
+                .contains(&("audience".into(), "api".into()))
+        );
+        assert!(
+            config
+                .auth_params
+                .contains(&("prompt".into(), "consent".into()))
+        );
         assert_eq!(config.token_params, [("audience".into(), "api".into())]);
         let machine = read("machine", &all, &same).unwrap();
-        assert_eq!((machine.grant, machine.client_auth), (Grant::ClientCredentials, ClientAuth::Body));
-        assert!(!machine.grant.interactive() && config.grant.interactive());
+        assert_eq!(
+            (machine.grant, machine.client_auth),
+            (Grant::ClientCredentials, ClientAuth::Body)
+        );
     }
 
     #[test]
     fn a_missing_entry_grant_or_url_is_reported_by_name() {
-        let all = values(&[("a.Grant Type", "Magic"), ("b.Grant Type", "Implicit"), ("b.Token URL", "t")]);
+        let all = values(&[
+            ("a.Grant Type", "Magic"),
+            ("b.Grant Type", "Implicit"),
+            ("b.Token URL", "t"),
+        ]);
         assert!(read("nope", &all, &same).unwrap_err().contains("nope"));
         assert!(read("a", &all, &same).is_err());
         let error = read("b", &all, &same).unwrap_err();

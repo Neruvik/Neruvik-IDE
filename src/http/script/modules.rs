@@ -83,10 +83,11 @@ pub fn collect(root: &Path, entry: &str, source: &str) -> Result<BTreeMap<String
                 continue;
             }
             if found.len() >= MAX_FILES {
-                return Err(t!("http.script.import.many", max = MAX_FILES).into_owned());
+                return Err(t!("http.script.import.limit", max = MAX_FILES).into_owned());
             }
-            let content = read(root, &resolved)
-                .map_err(|why| t!("http.script.import.failed", name = import, why = why).into_owned())?;
+            let content = read(root, &resolved).map_err(|why| {
+                t!("http.script.import.failed", name = import, why = why).into_owned()
+            })?;
             queue.push((resolved.clone(), content.clone()));
             found.insert(resolved, content);
         }
@@ -118,10 +119,7 @@ mod tests {
     #[test]
     fn imports_are_found_in_every_form() {
         let source = "import a from './a.js';\nimport { b,\n  c } from \"../b\";\nimport './side.js'\nexport * from './d.js';\nconst x = import('./e.js');\nexport const y = 'f.js';\n";
-        assert_eq!(
-            imports(source),
-            ["./a.js", "../b", "./side.js", "./d.js"]
-        );
+        assert_eq!(imports(source), ["./a.js", "../b", "./side.js", "./d.js"]);
         assert!(is_module(source));
         assert!(!is_module("client.log('import x')\nconst important = 1;"));
     }
@@ -132,7 +130,10 @@ mod tests {
         assert_eq!(resolve("a/b.js", "../c").as_deref(), Some("c.js"));
         assert_eq!(resolve("b.js", "../c.js"), None);
         assert_eq!(resolve("b.js", "lodash"), None);
-        assert_eq!(resolve("x/y.js", "./z/../w.mjs").as_deref(), Some("x/w.mjs"));
+        assert_eq!(
+            resolve("x/y.js", "./z/../w.mjs").as_deref(),
+            Some("x/w.mjs")
+        );
     }
 
     #[test]
@@ -140,7 +141,10 @@ mod tests {
         let dir = tempfile::tempdir()?;
         let root = dir.path().join("project");
         fs::create_dir_all(root.join("lib"))?;
-        fs::write(root.join("lib/a.js"), "import { b } from './b.js';\nexport const a = b;")?;
+        fs::write(
+            root.join("lib/a.js"),
+            "import { b } from './b.js';\nexport const a = b;",
+        )?;
         fs::write(root.join("lib/b.js"), "export const b = 1;")?;
         fs::write(dir.path().join("secret.js"), "export const s = 1;")?;
         let found = collect(&root, "api.http", "import { a } from './lib/a';").unwrap_or_default();

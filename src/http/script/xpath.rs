@@ -9,7 +9,7 @@ use sxd_xpath::{Value as Found, evaluate_xpath};
 ///
 /// # Errors
 ///
-/// Fails when the text is not XML or the expression is not valid XPath.
+/// Fails when the text is not XML or the expression is not valid `XPath`.
 pub fn evaluate(xml: &str, expression: &str) -> Result<String, String> {
     let package = parser::parse(xml).map_err(|error| format!("not XML: {error}"))?;
     let document = package.as_document();
@@ -42,7 +42,10 @@ mod tests {
     #[test]
     fn node_sets_scalars_and_errors() {
         assert_eq!(evaluate(XML, "//item").as_deref(), Ok("[\"a\",\"b\"]"));
-        assert_eq!(evaluate(XML, "string(//item[@id='2'])").as_deref(), Ok("\"b\""));
+        assert_eq!(
+            evaluate(XML, "string(//item[@id='2'])").as_deref(),
+            Ok("\"b\"")
+        );
         assert_eq!(evaluate(XML, "count(//item)").as_deref(), Ok("2.0"));
         assert_eq!(evaluate(XML, "boolean(//nope)").as_deref(), Ok("false"));
         assert!(evaluate("<a>", "//a").is_err());

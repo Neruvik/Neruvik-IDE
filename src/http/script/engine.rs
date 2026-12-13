@@ -165,9 +165,7 @@ fn execute_in(
     let mut options = EvalOptions::default();
     options.strict = true;
     options.filename = Some(PRELUDE_NAME.to_owned());
-    let install: Function<'_> = ctx
-        .eval_with_options(PRELUDE, options)
-        .map_err(thrown)?;
+    let install: Function<'_> = ctx.eval_with_options(PRELUDE, options).map_err(thrown)?;
     let input = ctx
         .json_parse(serde_json::to_string(job).unwrap_or_default())
         .map_err(thrown)?;
@@ -309,19 +307,31 @@ fn host<'js>(
     let sleep_limit = Arc::clone(limit);
     host.set(
         "sleep",
-        Function::new(ctx.clone(), move |ctx: Ctx<'js>, ms: f64| -> rquickjs::Result<()> {
-            let wait = ms.max(0.0) as u64;
-            let total = sleeper.slept_ms.get().saturating_add(wait);
-            if total > allowed {
-                sleeper.delayed_too_long.store(true, Ordering::Relaxed);
-                return Err(throw(&ctx, &format!("delays added up to more than {allowed} ms")));
-            }
-            sleeper.slept_ms.set(total);
-            std::thread::sleep(Duration::from_millis(wait));
-            // Time spent waiting is not time spent computing.
-            sleep_limit.fetch_add(wait, Ordering::Relaxed);
-            Ok(())
-        })?,
+        Function::new(
+            ctx.clone(),
+            move |ctx: Ctx<'js>, ms: f64| -> rquickjs::Result<()> {
+                let seconds = if ms.is_finite() {
+                    ms.max(0.0) / 1000.0
+                } else {
+                    0.0
+                };
+                let wait =
+                    u64::try_from(Duration::from_secs_f64(seconds).as_millis()).unwrap_or(u64::MAX);
+                let total = sleeper.slept_ms.get().saturating_add(wait);
+                if total > allowed {
+                    sleeper.delayed_too_long.store(true, Ordering::Relaxed);
+                    return Err(throw(
+                        &ctx,
+                        &format!("delays added up to more than {allowed} ms"),
+                    ));
+                }
+                sleeper.slept_ms.set(total);
+                std::thread::sleep(Duration::from_millis(wait));
+                // Time spent waiting is not time spent computing.
+                sleep_limit.fetch_add(wait, Ordering::Relaxed);
+                Ok(())
+            },
+        )?,
     )?;
     natives(ctx, &host, job)?;
     Ok(host)
@@ -333,8 +343,9 @@ fn natives<'js>(ctx: &Ctx<'js>, host: &Object<'js>, job: &Job) -> rquickjs::Resu
         Function::new(
             ctx.clone(),
             |ctx: Ctx<'js>, algorithm: String, data: String, encoding: String| {
-                let bytes = digest(&algorithm, data.as_bytes())
-                    .ok_or_else(|| throw(&ctx, &format!("unsupported hash algorithm {algorithm}")))?;
+                let bytes = digest(&algorithm, data.as_bytes()).ok_or_else(|| {
+                    throw(&ctx, &format!("unsupported hash algorithm {algorithm}"))
+                })?;
                 Ok::<_, Error>(encode(&bytes, &encoding))
             },
         )?,
@@ -344,24 +355,28 @@ fn natives<'js>(ctx: &Ctx<'js>, host: &Object<'js>, job: &Job) -> rquickjs::Resu
         Function::new(
             ctx.clone(),
             |ctx: Ctx<'js>, algorithm: String, key: String, data: String, encoding: String| {
-                let bytes = hmac(&algorithm, key.as_bytes(), data.as_bytes())
-                    .ok_or_else(|| throw(&ctx, &format!("unsupported hash algorithm {algorithm}")))?;
+                let bytes = hmac(&algorithm, key.as_bytes(), data.as_bytes()).ok_or_else(|| {
+                    throw(&ctx, &format!("unsupported hash algorithm {algorithm}"))
+                })?;
                 Ok::<_, Error>(encode(&bytes, &encoding))
             },
         )?,
     )?;
     host.set(
         "base64",
-        Function::new(ctx.clone(), |ctx: Ctx<'js>, direction: String, data: String| {
-            let engine = base64::engine::general_purpose::STANDARD;
-            if direction == "encode" {
-                return Ok(engine.encode(data.as_bytes()));
-            }
-            engine
-                .decode(data.trim())
-                .map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
-                .map_err(|error| throw(&ctx, &format!("not base64: {error}")))
-        })?,
+        Function::new(
+            ctx.clone(),
+            |ctx: Ctx<'js>, direction: String, data: String| {
+                let engine = base64::engine::general_purpose::STANDARD;
+                if direction == "encode" {
+                    return Ok(engine.encode(data.as_bytes()));
+                }
+                engine
+                    .decode(data.trim())
+                    .map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
+                    .map_err(|error| throw(&ctx, &format!("not base64: {error}")))
+            },
+        )?,
     )?;
     host.set(
         "dynamic",
@@ -390,9 +405,12 @@ fn natives<'js>(ctx: &Ctx<'js>, host: &Object<'js>, job: &Job) -> rquickjs::Resu
     )?;
     host.set(
         "xpath",
-        Function::new(ctx.clone(), |ctx: Ctx<'js>, xml: String, expression: String| {
-            super::xpath::evaluate(&xml, &expression).map_err(|error| throw(&ctx, &error))
-        })?,
+        Function::new(
+            ctx.clone(),
+            |ctx: Ctx<'js>, xml: String, expression: String| {
+                super::xpath::evaluate(&xml, &expression).map_err(|error| throw(&ctx, &error))
+            },
+        )?,
     )?;
     Ok(())
 }

@@ -6,6 +6,7 @@
 //! files that touch the application: it offers the editor's gutter, formatter and highlighter the
 //! pieces they ask for (see [`crate::gutter`] and [`crate::grammars`]).
 
+mod auth_view;
 mod body;
 mod capture;
 mod clock;
@@ -24,12 +25,11 @@ pub mod oauth;
 pub mod pipeline;
 pub mod plan;
 pub mod postman;
-pub mod script;
 mod resolve;
 mod runner;
-mod auth_view;
-mod script_view;
 mod scope;
+pub mod script;
+mod script_view;
 mod secrets;
 mod send;
 pub mod settings;

@@ -76,7 +76,7 @@ impl Log {
 
     /// The steps so far.
     pub fn events(&self) -> Vec<Event> {
-        self.events.lock().map(|events| events.clone()).unwrap_or_default()
+        self.events.lock().map_or_default(|events| events.clone())
     }
 }
 
@@ -111,7 +111,11 @@ mod tests {
             "step",
             "auth.example.com/authorize?client_id=kern&code_challenge=abc&state=1",
         );
-        log.add(true, "step", "POST /token · client_secret=s3cr3t-value · 200");
+        log.add(
+            true,
+            "step",
+            "POST /token · client_secret=s3cr3t-value · 200",
+        );
         let events = log.events();
         assert_eq!(
             events[0].detail,
@@ -119,6 +123,9 @@ mod tests {
         );
         assert!(!events[1].detail.contains("s3cr3t"), "{}", events[1].detail);
         assert_eq!(events[0].at.len(), 8);
-        assert_eq!(mask_query("http://x/cb?code=9 tail"), "http://x/cb?code=*** tail");
+        assert_eq!(
+            mask_query("http://x/cb?code=9 tail"),
+            "http://x/cb?code=*** tail"
+        );
     }
 }

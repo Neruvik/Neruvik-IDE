@@ -524,7 +524,11 @@ impl App {
             && let Some(each) = plan::foreach(&text, line)
         {
             scripts.iteration = Some(Iteration {
-                value: step.overrides.get(&each.variable).cloned().unwrap_or_default(),
+                value: step
+                    .overrides
+                    .get(&each.variable)
+                    .cloned()
+                    .unwrap_or_default(),
                 variable: each.variable,
                 index: step
                     .overrides
@@ -544,7 +548,12 @@ impl App {
             captured: self.http.captured.clone(),
         };
         // A request that needs a script or a token first is built in the sending thread.
-        let request = if !scripts.first() {
+        let request = if scripts.first() {
+            if name.is_empty() {
+                name = label();
+            }
+            None
+        } else {
             match self.http_request_in(&step.file, &text, line, selected.as_deref(), step.overrides)
             {
                 Ok((built, request)) => {
@@ -556,11 +565,6 @@ impl App {
                     return None;
                 }
             }
-        } else {
-            if name.is_empty() {
-                name = label();
-            }
-            None
         };
         Some(Ready {
             name,
@@ -721,8 +725,8 @@ impl App {
             self.http.result = text;
             self.http.notes = notes;
             if self.http.scripts.len() != scripts.len() {
-                self.http.tab = super::script_view::failed_tab(&scripts)
-                    .unwrap_or(super::tabs::Tab::Response);
+                self.http.tab =
+                    super::script_view::failed_tab(&scripts).unwrap_or(super::tabs::Tab::Response);
             }
             self.http.scripts = scripts;
             self.http.auth = auth;
@@ -789,7 +793,15 @@ fn send_one(
     } = ready;
     let mut effects = Effects::default();
     let paths = (file.as_path(), root, directory);
-    let built = pipeline::build(name, request, deferred, &scripts, paths, (limits, &kit), &mut effects);
+    let built = pipeline::build(
+        name,
+        request,
+        deferred,
+        &scripts,
+        paths,
+        (limits, &kit),
+        &mut effects,
+    );
     let (name, outcome) = match built {
         Ok(built) => {
             let stage = Stage {
@@ -810,6 +822,7 @@ fn send_one(
                 meta: Meta::default(),
                 effects,
                 refused: true,
+                history: None,
             },
         ),
     };
@@ -821,6 +834,7 @@ fn send_one(
         meta: outcome.meta,
         effects: outcome.effects,
         refused: outcome.refused,
+        history: outcome.history,
     }
 }
 
@@ -1051,6 +1065,13 @@ impl App {
                 ui.add(
                     egui::DragValue::new(&mut settings.history_limit)
                         .range(1..=super::settings::MAX_HISTORY_LIMIT),
+                );
+                ui.end_row();
+                ui.label(t!("prefs.http.script_limit"));
+                ui.add(
+                    egui::DragValue::new(&mut settings.script_time_limit)
+                        .range(1..=60)
+                        .suffix(" s"),
                 );
                 ui.end_row();
                 ui.label(t!("prefs.http.cookies"));
@@ -1285,7 +1306,8 @@ mod tests {
     }
 
     #[test]
-    fn a_script_logs_in_stores_the_token_and_tests_the_status_of_the_next_request() -> io::Result<()> {
+    fn a_script_logs_in_stores_the_token_and_tests_the_status_of_the_next_request() -> io::Result<()>
+    {
         let (port, server) = serve(vec![reply("", "{\"token\": \"abc\"}"), reply("", "{}")]);
         let project = tempfile::tempdir()?;
         let text = format!(
@@ -1304,7 +1326,10 @@ mod tests {
         assert_eq!(login.len(), 2, "a pre-request script and a handler");
         assert_eq!(login[0].report.variables.set["user"], "ada");
         let tests = &login[1].report.tests;
-        assert_eq!((tests.len(), tests[0].passed, tests[1].passed), (2, true, false));
+        assert_eq!(
+            (tests.len(), tests[0].passed, tests[1].passed),
+            (2, true, false)
+        );
         assert_eq!(tests[1].line, Some(13));
         assert_eq!(rows[0].captured, ["token"]);
         assert!(rows[1].scripts[0].report.tests[0].passed);
@@ -1329,13 +1354,30 @@ mod tests {
         assert_eq!(rows.len(), 4, "{rows:?}");
         let error = |row: &Row| row.scripts.iter().find_map(|run| run.report.error.clone());
         let broken = error(&rows[0]).expect("an error");
-        assert_eq!((broken.kind.as_str(), broken.line), ("ReferenceError", Some(7)));
-        assert_eq!(error(&rows[1]).expect("an error").stop, Some(super::super::script::Stop::Time));
-        assert!(matches!(rows[2].state, State::Failed(_)), "{:?}", rows[2].state);
+        assert_eq!(
+            (broken.kind.as_str(), broken.line),
+            ("ReferenceError", Some(7))
+        );
+        assert_eq!(
+            error(&rows[1]).expect("an error").stop,
+            Some(super::super::script::Stop::Time)
+        );
+        assert!(
+            matches!(rows[2].state, State::Failed(_)),
+            "{:?}",
+            rows[2].state
+        );
         assert!(matches!(rows[3].state, State::Done { status: 200, .. }));
         let seen = server.join().expect("the server finished");
-        let paths: Vec<&str> = seen.iter().filter_map(|text| text.split_whitespace().nth(1)).collect();
-        assert_eq!(paths, ["/one", "/two", "/three"], "the request of the failed pre-script is not sent");
+        let paths: Vec<&str> = seen
+            .iter()
+            .filter_map(|text| text.split_whitespace().nth(1))
+            .collect();
+        assert_eq!(
+            paths,
+            ["/one", "/two", "/three"],
+            "the request of the failed pre-script is not sent"
+        );
         Ok(())
     }
 
@@ -1345,7 +1387,9 @@ mod tests {
         let token = |access: &str| {
             reply(
                 "",
-                &format!("{{\"access_token\": \"{access}\", \"expires_in\": 1, \"refresh_token\": \"r1\"}}"),
+                &format!(
+                    "{{\"access_token\": \"{access}\", \"expires_in\": 1, \"refresh_token\": \"r1\"}}"
+                ),
             )
         };
         let (port, server) = serve(vec![
@@ -1373,15 +1417,29 @@ mod tests {
         wait(&mut app, &ctx);
         let seen = server.join().expect("the server finished");
         assert!(seen[0].starts_with("POST /oauth/token"), "{}", seen[0]);
-        assert!(seen[0].contains("grant_type=client_credentials"), "{}", seen[0]);
+        assert!(
+            seen[0].contains("grant_type=client_credentials"),
+            "{}",
+            seen[0]
+        );
         assert!(seen[1].contains("Bearer tok-one-aaaa"), "{}", seen[1]);
-        assert!(seen[2].contains("grant_type=refresh_token") && seen[2].contains("refresh_token=r1"), "{}", seen[2]);
+        assert!(
+            seen[2].contains("grant_type=refresh_token") && seen[2].contains("refresh_token=r1"),
+            "{}",
+            seen[2]
+        );
         assert!(seen[3].contains("Bearer tok-two-bbbb"), "{}", seen[3]);
         let rows = &app.http.batch.as_ref().expect("results").rows;
         assert_eq!(rows.len(), 2, "{rows:?}");
         let used = &rows[1].auth[0];
         assert_eq!(used.name, "api");
-        assert!(used.events.iter().any(|event| event.title.contains("Refreshed")), "{:?}", used.events);
+        assert!(
+            used.events
+                .iter()
+                .any(|event| event.title.contains("Refreshed")),
+            "{:?}",
+            used.events
+        );
         let details: String = rows
             .iter()
             .flat_map(|row| row.auth.iter().flat_map(|used| &used.events))
@@ -1392,7 +1450,10 @@ mod tests {
             .flatten()
             .map(|entry| fs::read_to_string(entry.path()).unwrap_or_default())
             .collect::<String>();
-        assert!(!history.contains("tok-one-aaaa") && !history.contains("tok-two-bbbb"), "tokens stay out of the history: {history}");
+        assert!(
+            !history.contains("tok-one-aaaa") && !history.contains("tok-two-bbbb"),
+            "tokens stay out of the history: {history}"
+        );
         Ok(())
     }
 

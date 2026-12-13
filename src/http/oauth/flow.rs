@@ -23,6 +23,10 @@ const MARGIN: u64 = 30;
 
 /// A token as it is kept.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[expect(
+    clippy::struct_field_names,
+    reason = "the fields carry the names of the OAuth answer they come from"
+)]
 pub struct Token {
     pub access_token: String,
     pub token_type: String,
@@ -109,7 +113,9 @@ pub fn token(
     {
         match refreshed(config, &refresh, flow) {
             Ok(token) => obtained = Some(token),
-            Err(error) => flow.log.add(false, t!("http.auth.log.refresh_failed"), &error),
+            Err(error) => flow
+                .log
+                .add(false, t!("http.auth.log.refresh_failed"), &error),
         }
     }
     let token = match obtained {
@@ -125,8 +131,12 @@ pub fn token(
         ..token
     };
     match store.save(key, &token) {
-        Ok(super::store::Kept::Keyring) => flow.log.add(true, t!("http.auth.log.saved_keyring"), ""),
-        Ok(super::store::Kept::Session) => flow.log.add(true, t!("http.auth.log.saved_session"), ""),
+        Ok(super::store::Kept::Keyring) => {
+            flow.log.add(true, t!("http.auth.log.saved_keyring"), "");
+        }
+        Ok(super::store::Kept::Session) => {
+            flow.log.add(true, t!("http.auth.log.saved_session"), "");
+        }
         Err(error) => flow.log.add(false, t!("http.auth.log.save_failed"), &error),
     }
     Ok(token)
@@ -184,7 +194,8 @@ fn client() -> Result<reqwest::blocking::Client, String> {
 
 /// `POST /path · 200 OK`.
 fn exchange_note(method: &str, url: &str, status: reqwest::StatusCode) -> String {
-    let path = url::Url::parse(url).map_or_else(|_| url.to_owned(), |parsed| parsed.path().to_owned());
+    let path =
+        url::Url::parse(url).map_or_else(|_| url.to_owned(), |parsed| parsed.path().to_owned());
     let reason = status.canonical_reason().unwrap_or_default();
     format!("{method} {path}  ·  {} {reason}", status.as_u16())
         .trim_end()
@@ -222,7 +233,12 @@ fn post_token(
         }
     }
     let response = request.form(&form).send().map_err(|error| {
-        let message = t!("http.auth.error.request", url = config.token_url, error = error).into_owned();
+        let message = t!(
+            "http.auth.error.request",
+            url = config.token_url,
+            error = error
+        )
+        .into_owned();
         flow.log.add(false, title, &message);
         message
     })?;
@@ -239,9 +255,18 @@ fn post_token(
 
 /// The token in a token endpoint's answer.
 fn parse_token(text: &str, success: bool, now: u64) -> Result<Token, String> {
-    let json: serde_json::Value = serde_json::from_str(text)
-        .map_err(|_| t!("http.auth.error.not_json", answer = text.chars().take(120).collect::<String>()).into_owned())?;
-    let field = |name: &str| json.get(name).and_then(serde_json::Value::as_str).map(str::to_owned);
+    let json: serde_json::Value = serde_json::from_str(text).map_err(|_| {
+        t!(
+            "http.auth.error.not_json",
+            answer = text.chars().take(120).collect::<String>()
+        )
+        .into_owned()
+    })?;
+    let field = |name: &str| {
+        json.get(name)
+            .and_then(serde_json::Value::as_str)
+            .map(str::to_owned)
+    };
     if let Some(error) = field("error") {
         return Err(match field("error_description") {
             Some(description) => format!("{error}: {description}"),
@@ -276,8 +301,9 @@ fn authorization_url(
     state: &str,
     challenge: Option<(&str, &str)>,
 ) -> Result<String, String> {
-    let mut url = url::Url::parse(&config.auth_url)
-        .map_err(|error| t!("http.auth.error.url", url = config.auth_url, error = error).into_owned())?;
+    let mut url = url::Url::parse(&config.auth_url).map_err(|error| {
+        t!("http.auth.error.url", url = config.auth_url, error = error).into_owned()
+    })?;
     {
         let mut query = url.query_pairs_mut();
         query.append_pair("response_type", kind);
@@ -313,7 +339,9 @@ fn authorization_code(config: &Config, flow: &Flow<'_>) -> Result<Token, String>
         config,
         "code",
         &state,
-        challenge.as_ref().map(|(value, method)| (value.as_str(), *method)),
+        challenge
+            .as_ref()
+            .map(|(value, method)| (value.as_str(), *method)),
     )?;
     let params = redirect(config, flow, &url, &state, false)?;
     let code = params
@@ -344,7 +372,10 @@ fn implicit(config: &Config, flow: &Flow<'_>) -> Result<Token, String> {
     let now = (flow.now)();
     Ok(Token {
         access_token: access.clone(),
-        token_type: params.get("token_type").cloned().unwrap_or_else(|| "Bearer".into()),
+        token_type: params
+            .get("token_type")
+            .cloned()
+            .unwrap_or_else(|| "Bearer".into()),
         refresh_token: None,
         expires_at: params
             .get("expires_in")
@@ -368,20 +399,29 @@ fn redirect(
     fragment: bool,
 ) -> Result<BTreeMap<String, String>, String> {
     let target = url::Url::parse(&config.redirect_url).map_err(|error| {
-        t!("http.auth.error.url", url = config.redirect_url, error = error).into_owned()
+        t!(
+            "http.auth.error.url",
+            url = config.redirect_url,
+            error = error
+        )
+        .into_owned()
     })?;
     let local = matches!(target.host_str(), Some("localhost" | "127.0.0.1" | "[::1]"));
-    let port = target.port_or_known_default().filter(|_| local).ok_or_else(|| {
-        t!("http.auth.error.redirect", url = config.redirect_url).into_owned()
-    })?;
-    let listener = TcpListener::bind(("127.0.0.1", port)).map_err(|error| {
-        t!("http.auth.error.port", port = port, error = error).into_owned()
-    })?;
-    listener.set_nonblocking(true).map_err(|error| error.to_string())?;
+    let port = target
+        .port_or_known_default()
+        .filter(|_| local)
+        .ok_or_else(|| t!("http.auth.error.redirect", url = config.redirect_url).into_owned())?;
+    let listener = TcpListener::bind(("127.0.0.1", port))
+        .map_err(|error| t!("http.auth.error.port", port = port, error = error).into_owned())?;
+    listener
+        .set_nonblocking(true)
+        .map_err(|error| error.to_string())?;
     flow.log.add(
         true,
         t!("http.auth.log.opened"),
-        url.strip_prefix("https://").or_else(|| url.strip_prefix("http://")).unwrap_or(url),
+        url.strip_prefix("https://")
+            .or_else(|| url.strip_prefix("http://"))
+            .unwrap_or(url),
     );
     (flow.browser)(url);
     let deadline = Instant::now() + flow.wait;
@@ -394,7 +434,8 @@ fn redirect(
             }
             Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
                 if Instant::now() > deadline {
-                    let message = t!("http.auth.error.timeout", secs = flow.wait.as_secs()).into_owned();
+                    let message =
+                        t!("http.auth.error.timeout", secs = flow.wait.as_secs()).into_owned();
                     flow.log.add(false, t!("http.auth.log.redirect"), &message);
                     return Err(message);
                 }
@@ -422,7 +463,9 @@ fn serve(
     fragment: bool,
     flow: &Flow<'_>,
 ) -> Result<Option<BTreeMap<String, String>>, String> {
-    stream.set_nonblocking(false).map_err(|error| error.to_string())?;
+    stream
+        .set_nonblocking(false)
+        .map_err(|error| error.to_string())?;
     stream
         .set_read_timeout(Some(Duration::from_secs(5)))
         .map_err(|error| error.to_string())?;
@@ -435,7 +478,11 @@ fn serve(
         }
     }
     let text = String::from_utf8_lossy(&head);
-    let target = text.split_whitespace().nth(1).unwrap_or_default().to_owned();
+    let target = text
+        .split_whitespace()
+        .nth(1)
+        .unwrap_or_default()
+        .to_owned();
     let (request_path, query) = target.split_once('?').unwrap_or((&target, ""));
     if request_path != path {
         respond(stream, "404 Not Found", "<p>Not found</p>");
@@ -459,14 +506,24 @@ fn serve(
         &format!("http://localhost{request_path}?{query}"),
     );
     if let Some(error) = params.get("error") {
-        respond(stream, "400 Bad Request", "<p>Sign-in failed. You can close this tab.</p>");
+        respond(
+            stream,
+            "400 Bad Request",
+            "<p>Sign-in failed. You can close this tab.</p>",
+        );
         return Err(match params.get("error_description") {
             Some(description) => format!("{error}: {description}"),
             None => error.clone(),
         });
     }
-    if params.get("state").is_some_and(|got| got != state) || (params.get("state").is_none() && !fragment) {
-        respond(stream, "400 Bad Request", "<p>Sign-in failed: wrong state. You can close this tab.</p>");
+    if params.get("state").is_some_and(|got| got != state)
+        || (!params.contains_key("state") && !fragment)
+    {
+        respond(
+            stream,
+            "400 Bad Request",
+            "<p>Sign-in failed: wrong state. You can close this tab.</p>",
+        );
         let message = t!("http.auth.error.state").into_owned();
         flow.log.add(false, t!("http.auth.log.redirect"), &message);
         return Err(message);
@@ -490,30 +547,57 @@ fn device(config: &Config, flow: &Flow<'_>) -> Result<Token, String> {
         .header("Accept", "application/json")
         .form(&form)
         .send()
-        .map_err(|error| t!("http.auth.error.request", url = config.device_url, error = error).into_owned())?;
+        .map_err(|error| {
+            t!(
+                "http.auth.error.request",
+                url = config.device_url,
+                error = error
+            )
+            .into_owned()
+        })?;
     let status = response.status();
     let text = response.text().map_err(|error| error.to_string())?;
-    let json: serde_json::Value = serde_json::from_str(&text)
-        .map_err(|_| t!("http.auth.error.not_json", answer = text.chars().take(120).collect::<String>()).into_owned())?;
-    let field = |name: &str| json.get(name).and_then(serde_json::Value::as_str).map(str::to_owned);
+    let json: serde_json::Value = serde_json::from_str(&text).map_err(|_| {
+        t!(
+            "http.auth.error.not_json",
+            answer = text.chars().take(120).collect::<String>()
+        )
+        .into_owned()
+    })?;
+    let field = |name: &str| {
+        json.get(name)
+            .and_then(serde_json::Value::as_str)
+            .map(str::to_owned)
+    };
     flow.log.add(
         status.is_success(),
         t!("http.auth.log.device"),
         &exchange_note("POST", &config.device_url, status),
     );
-    let (Some(device_code), Some(user_code), Some(uri)) =
-        (field("device_code"), field("user_code"), field("verification_uri").or_else(|| field("verification_url")))
-    else {
+    let (Some(device_code), Some(user_code), Some(uri)) = (
+        field("device_code"),
+        field("user_code"),
+        field("verification_uri").or_else(|| field("verification_url")),
+    ) else {
         return Err(field("error_description")
             .or_else(|| field("error"))
             .unwrap_or_else(|| t!("http.auth.error.device").into_owned()));
     };
     flow.log.hide(&device_code);
-    flow.log.add(true, t!("http.auth.log.device_code", code = user_code), &uri);
+    flow.log.add(
+        true,
+        t!("http.auth.log.device_code", code = user_code),
+        &uri,
+    );
     (flow.browser)(&field("verification_uri_complete").unwrap_or(uri));
-    let mut interval = flow
-        .poll
-        .unwrap_or_else(|| Duration::from_secs(json.get("interval").and_then(serde_json::Value::as_u64).unwrap_or(5).max(1)));
+    let mut interval = flow.poll.unwrap_or_else(|| {
+        Duration::from_secs(
+            json.get("interval")
+                .and_then(serde_json::Value::as_u64)
+                .unwrap_or(5)
+                .max(1),
+        )
+    });
     let lifetime = json
         .get("expires_in")
         .and_then(serde_json::Value::as_u64)
@@ -537,7 +621,10 @@ fn device(config: &Config, flow: &Flow<'_>) -> Result<Token, String> {
         let polled = post_token(
             config,
             vec![
-                ("grant_type", "urn:ietf:params:oauth:grant-type:device_code".into()),
+                (
+                    "grant_type",
+                    "urn:ietf:params:oauth:grant-type:device_code".into(),
+                ),
                 ("device_code", device_code.clone()),
             ],
             &silent,

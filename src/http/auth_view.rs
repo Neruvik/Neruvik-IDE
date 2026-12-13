@@ -9,7 +9,11 @@ use super::{
 };
 use crate::{App, Context, Frame, PathBuf, RichText, Ui, pal};
 use egui::{FontId, vec2};
-use std::{collections::BTreeMap, sync::mpsc, time::{Duration, Instant}};
+use std::{
+    collections::BTreeMap,
+    sync::mpsc,
+    time::{Duration, Instant},
+};
 
 /// How long what was read about the tokens is trusted.
 const STALE: Duration = Duration::from_secs(5);
@@ -50,15 +54,15 @@ fn grant_line(grant: Grant, pkce: bool, scope: &str) -> String {
 }
 
 /// How long the token works, and where it is kept.
-fn validity(expires_at: Option<Option<u64>>, kept: Option<Kept>) -> String {
+fn validity(validity: oauth::Validity, kept: Option<Kept>) -> String {
     let now = oauth::unix_now();
-    let first = match expires_at {
-        None => t!("http.auth.no_token").into_owned(),
-        Some(None) => t!("http.auth.no_expiry").into_owned(),
-        Some(Some(at)) if at > now => {
+    let first = match validity {
+        oauth::Validity::Missing => t!("http.auth.no_token").into_owned(),
+        oauth::Validity::Unlimited => t!("http.auth.no_expiry").into_owned(),
+        oauth::Validity::Until(at) if at > now => {
             t!("http.auth.valid", span = span(at - now), at = clock(at)).into_owned()
         }
-        Some(Some(at)) => t!("http.auth.expired", at = clock(at)).into_owned(),
+        oauth::Validity::Until(at) => t!("http.auth.expired", at = clock(at)).into_owned(),
     };
     match kept {
         Some(Kept::Keyring) => format!("{first}   ·   {}", t!("http.auth.kept.keyring")),
@@ -75,7 +79,11 @@ impl App {
             .and_then(|index| self.tabs.get(index))
             .filter(|tab| is_http_file(&tab.relative))?;
         let choice = self.http.choice(&tab.relative);
-        Some((tab.relative.clone(), tab.text.clone(), choice.name().map(str::to_owned)))
+        Some((
+            tab.relative.clone(),
+            tab.text.clone(),
+            choice.name().map(str::to_owned),
+        ))
     }
 
     /// The entry `name` of the active file's environment.
@@ -122,7 +130,7 @@ impl App {
                         name: entry.clone(),
                         grant: config.grant,
                         scope: config.scope.clone(),
-                        expires_at: None,
+                        validity: oauth::Validity::Missing,
                         kept: None,
                         events: Vec::new(),
                         error,
@@ -150,7 +158,12 @@ impl App {
         };
         self.http.tokens.job = None;
         *self.http.tokens.status.borrow_mut() = None;
-        match self.http.auth.iter_mut().find(|known| known.name == used.name) {
+        match self
+            .http
+            .auth
+            .iter_mut()
+            .find(|known| known.name == used.name)
+        {
             Some(known) => *known = used,
             None => self.http.auth.push(used),
         }
@@ -202,14 +215,26 @@ impl App {
 
     fn auth_entry(&self, ui: &mut Ui, entry: &Used, busy: bool) -> Option<TokenAction> {
         let mut asked = None;
-        let pkce = self.token_config(&entry.name).is_ok_and(|config| config.pkce.is_some());
+        let pkce = self
+            .token_config(&entry.name)
+            .is_ok_and(|config| config.pkce.is_some());
         Frame::new()
-            .inner_margin(egui::Margin { left: SIDE, top: 12, bottom: 0, right: SIDE })
+            .inner_margin(egui::Margin {
+                left: SIDE,
+                top: 12,
+                bottom: 0,
+                right: SIDE,
+            })
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 ui.horizontal_top(|ui| {
                     ui.vertical(|ui| {
-                        ui.label(RichText::new(&entry.name).size(13.0).strong().color(pal().ink));
+                        ui.label(
+                            RichText::new(&entry.name)
+                                .size(13.0)
+                                .strong()
+                                .color(pal().ink),
+                        );
                         ui.add_space(3.0);
                         let line = grant_line(entry.grant, pkce, &entry.scope);
                         ui.label(RichText::new(line).size(12.0).color(pal().muted));
@@ -234,11 +259,13 @@ impl App {
                     });
                 });
                 ui.add_space(8.0);
-                let status = validity(entry.expires_at, entry.kept);
+                let status = validity(entry.validity, entry.kept);
                 ui.label(RichText::new(status).size(12.0).color(pal().muted));
                 if let Some(error) = &entry.error {
                     ui.add_space(4.0);
-                    ui.add(egui::Label::new(RichText::new(error).size(12.0).color(pal().error)).wrap());
+                    ui.add(
+                        egui::Label::new(RichText::new(error).size(12.0).color(pal().error)).wrap(),
+                    );
                 }
                 ui.add_space(14.0);
                 heading(ui, t!("http.auth.log"));
@@ -284,9 +311,6 @@ impl App {
                 let config = oauth::config::read(&name, &values, &fill);
                 let token = kit.status(&name);
                 TokenRow {
-                    kept: token.as_ref().and_then(|_| kit.store.kept(&kit.key(&name))),
-                    grant: config.as_ref().map_or(Grant::ClientCredentials, |config| config.grant),
-                    scope: config.as_ref().map(|config| config.scope.clone()).unwrap_or_default(),
                     problem: config.err(),
                     token,
                     name,
@@ -312,8 +336,17 @@ impl App {
         let mut asked = None;
         ui.add_space(10.0);
         ui.horizontal(|ui| {
-            ui.label(RichText::new(t!("http.tokens.title")).size(11.0).strong().color(pal().muted));
-            ui.label(RichText::new(rows.len().to_string()).size(11.0).color(pal().muted));
+            ui.label(
+                RichText::new(t!("http.tokens.title"))
+                    .size(11.0)
+                    .strong()
+                    .color(pal().muted),
+            );
+            ui.label(
+                RichText::new(rows.len().to_string())
+                    .size(11.0)
+                    .color(pal().muted),
+            );
         });
         ui.add_space(4.0);
         let now = oauth::unix_now();
@@ -364,7 +397,12 @@ impl App {
 /// One step of the log: the time, a mark, what happened and the detail below it.
 fn event_row(ui: &mut Ui, event: &oauth::Event) {
     Frame::new()
-        .inner_margin(egui::Margin { left: SIDE, top: 9, bottom: 9, right: SIDE })
+        .inner_margin(egui::Margin {
+            left: SIDE,
+            top: 9,
+            bottom: 9,
+            right: SIDE,
+        })
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.horizontal_top(|ui| {

@@ -1,10 +1,8 @@
 use super::{
-    oauth,
-    Captured,
+    Captured, Choice, Environment, Request, Response, Scope, Source, SuggestionKind, Summary,
+    Transport, Value, cookies, har, ignore, is_http_file, oauth,
     pipeline::{self, Effects, Session},
-    script, Choice, Environment, Request, Response, Scope, Source, SuggestionKind, Summary,
-    Transport, Value, cookies, har, ignore, is_http_file, plan, request_at, runner, save_body,
-    secrets, send_with, summaries,
+    plan, request_at, runner, save_body, script, secrets, send_with, summaries,
 };
 use crate::{
     App, Color32, Context, Dock, Document, Frame, PathBuf, Receiver, RichText, TryRecvError, Ui,
@@ -64,6 +62,8 @@ pub(super) struct Outcome {
     pub(super) effects: Effects,
     /// The request was never sent: a script failed or a variable is missing.
     pub(super) refused: bool,
+    /// The file of the history that holds the exchange.
+    pub(super) history: Option<PathBuf>,
 }
 
 /// What a finished request hands back to the application.
@@ -79,13 +79,15 @@ pub struct Finished {
     pub(super) effects: Effects,
     /// The request was never sent: a script failed or a variable is missing. The run goes on.
     pub(super) refused: bool,
+    /// The file of the history that holds the exchange.
+    pub(super) history: Option<PathBuf>,
 }
 
 /// What the application keeps for OAuth tokens.
 pub(super) struct Tokens {
     pub(super) store: Arc<dyn oauth::Store>,
     /// Opens the browser; replaced in tests, which have none.
-    pub(super) browser: Option<Arc<dyn Fn(&str) + Send + Sync>>,
+    pub(super) browser: Option<oauth::Browser>,
     /// A button's work in progress: the name of its entry, and the answer when it is done.
     pub(super) job: Option<(String, Receiver<oauth::Used>)>,
     /// What is known about the tokens of the entries, read again now and then.
@@ -114,10 +116,7 @@ pub(super) struct TokenStatus {
 #[derive(Clone)]
 pub(super) struct TokenRow {
     pub(super) name: String,
-    pub(super) grant: oauth::Grant,
-    pub(super) scope: String,
     pub(super) token: Option<oauth::Token>,
-    pub(super) kept: Option<oauth::Kept>,
     /// Why the entry cannot be used, when it cannot.
     pub(super) problem: Option<String>,
 }
@@ -152,6 +151,8 @@ pub struct Panel {
     pub(super) auth: Vec<oauth::Used>,
     /// Where tokens are kept, how a browser is opened, and the button that is working.
     pub(super) tokens: Tokens,
+    /// The history file of the response shown, relative to the project.
+    pub(super) history_file: Option<PathBuf>,
     /// The tab of the response view that is open.
     pub(crate) tab: super::tabs::Tab,
     /// The lines shown under the response: what was captured, saved and kept.
@@ -566,8 +567,7 @@ impl App {
         let root = self
             .workspace
             .as_ref()
-            .map(|workspace| workspace.root().display().to_string())
-            .unwrap_or_default();
+            .map_or_default(|workspace| workspace.root().display().to_string());
         let ctx = ctx.clone();
         let browser = self.http.tokens.browser.clone().unwrap_or_else(|| {
             Arc::new(move |url: &str| {
@@ -601,9 +601,11 @@ impl App {
                 meta: runner::Meta::default(),
                 effects: Effects::default(),
                 refused: false,
+                history: None,
             },
         };
         self.http.job = None;
+        self.http.history_file.clone_from(&finished.history);
         let changes = &finished.effects.globals;
         if changes.cleared_all {
             self.http.captured.clear();
@@ -664,14 +666,22 @@ impl App {
         };
         let mut action = None;
         let busy = self.http.job.is_some();
+        let panel_open = self.sidebar_open && self.sidebar == crate::Sidebar::Http;
         let open = std::mem::take(&mut self.http.open_picker);
         let bar = Frame::new()
             .inner_margin(egui::Margin::symmetric(16, 7))
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 ui.horizontal(|ui| {
-                    action = request_controls(ui, &loaded.environment.names, &choice, busy, open)
-                        .or(action.take());
+                    action = request_controls(
+                        ui,
+                        &loaded.environment.names,
+                        &choice,
+                        busy,
+                        open,
+                        panel_open,
+                    )
+                    .or(action.take());
                 });
                 if self.http.confirm_ignore && !loaded.unignored.is_empty() {
                     action = ignore_question(ui, &lines).or(action.take());
@@ -695,7 +705,11 @@ impl App {
             Some(Bar::Pick(choice)) => self.choose_http_environment(relative, choice),
             Some(Bar::Send) => self.execute_http_at(line, ctx),
             Some(Bar::RunAll) => self.run_all_http(ctx),
-            Some(Bar::History) => self.open_http_history(),
+            Some(Bar::Panel) => {
+                let shown = self.sidebar_open && self.sidebar == crate::Sidebar::Http;
+                self.sidebar = crate::Sidebar::Http;
+                self.sidebar_open = !shown;
+            }
             Some(Bar::CancelIgnore) => self.http.confirm_ignore = false,
             Some(Bar::AddIgnore) => {
                 self.http.confirm_ignore = false;
@@ -1052,6 +1066,7 @@ pub(super) fn run(
                 meta,
                 effects: stage.effects,
                 refused: false,
+                history: None,
             };
         }
     };
@@ -1064,7 +1079,10 @@ pub(super) fn run(
         match capture.extract(&response) {
             Ok(text) => {
                 lines.push(t!("http.capture.done", name = capture.name).into_owned());
-                stage.session.globals.insert(capture.name.clone(), text.clone());
+                stage
+                    .session
+                    .globals
+                    .insert(capture.name.clone(), text.clone());
                 captured.push((capture.name.clone(), text));
             }
             Err(error) => lines.push(error),
@@ -1082,7 +1100,7 @@ pub(super) fn run(
     captured.retain(|(name, _)| !from_scripts.iter().any(|(set, _)| set == name));
     captured.extend(from_scripts);
     let hidden: Vec<String> = captured.iter().map(|(_, text)| text.clone()).collect();
-    notes(
+    let history = notes(
         request, &response, root, directory, &hidden, limit, &mut lines,
     );
     Outcome {
@@ -1092,6 +1110,7 @@ pub(super) fn run(
         meta,
         effects: stage.effects,
         refused: false,
+        history,
     }
 }
 
@@ -1125,7 +1144,8 @@ fn notes(
     hidden: &[String],
     limit: usize,
     lines: &mut Vec<String>,
-) {
+) -> Option<std::path::PathBuf> {
+    let mut kept = None;
     if let Some(save) = &request.save {
         match save_body(save, response, directory) {
             Ok(path) => lines.push(t!("http.saved_response", path = path.display()).into_owned()),
@@ -1136,12 +1156,14 @@ fn notes(
         let history = root.join(DATA_DIR).join(har::HISTORY_DIR);
         match har::save(&history, request, response, hidden, limit) {
             Ok(path) => {
-                let path = path.strip_prefix(root).unwrap_or(&path);
+                let path = path.strip_prefix(root).unwrap_or(&path).to_path_buf();
                 lines.push(t!("http.history.saved", path = path.display()).into_owned());
+                kept = Some(path);
             }
             Err(error) => lines.push(t!("http.history.failed", error = error).into_owned()),
         }
     }
+    kept
 }
 
 /// Where a value came from, and the value itself unless it is private.
@@ -1328,7 +1350,7 @@ enum Bar {
     Pick(Choice),
     Send,
     RunAll,
-    History,
+    Panel,
     AddIgnore,
     CancelIgnore,
 }
@@ -1340,6 +1362,7 @@ fn request_controls(
     choice: &Choice,
     busy: bool,
     open: bool,
+    panel_open: bool,
 ) -> Option<Bar> {
     ui.spacing_mut().item_spacing.x = 12.0;
     ui.spacing_mut().interact_size.y = 26.0;
@@ -1379,13 +1402,15 @@ fn request_controls(
         action = Some(Bar::RunAll);
     }
     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-        let history = crate::theme::compact(t!("http.bar.history")).min_size(egui::vec2(0.0, 26.0));
+        let panel = crate::theme::compact(format!("◧  {}", t!("http.bar.panel")))
+            .selected(panel_open)
+            .min_size(egui::vec2(0.0, 26.0));
         if ui
-            .add(history)
-            .on_hover_text(t!("http.bar.history.tooltip"))
+            .add(panel)
+            .on_hover_text(t!("http.bar.panel.tooltip"))
             .clicked()
         {
-            action = Some(Bar::History);
+            action = Some(Bar::Panel);
         }
     });
     action

@@ -2,7 +2,7 @@
 //! same from a file as `< scripts/prepare.js` and `> scripts/check.js`.
 //!
 //! The parsing of a request's scripts is here and so is everything that runs them. The code
-//! runs in QuickJS inside a separate process, the *worker* (see [`worker`]): it is started by
+//! runs in `QuickJS` inside a separate process, the *worker* (see [`worker`]): it is started by
 //! the first script, ended when a script runs too long, and ends by itself when idle. The
 //! editor's own process never runs a line of a script.
 
@@ -141,15 +141,9 @@ impl Script {
                 (file_name, padded)
             }
             Source::File(path) => {
-                let name = modules::resolve(&file_name, &format!("./{path}"))
-                    .map(|resolved| {
-                        // `resolve` adds `.js` only to names without an extension.
-                        resolved
-                    })
-                    .ok_or_else(|| {
-                        t!("http.script.import.relative", name = path, file = file_name)
-                            .into_owned()
-                    })?;
+                let name = modules::resolve(&file_name, &format!("./{path}")).ok_or_else(|| {
+                    t!("http.script.import.relative", name = path, file = file_name).into_owned()
+                })?;
                 let text = modules::read(root, &name).map_err(|why| {
                     t!("http.script.file.failed", path = path, why = why).into_owned()
                 })?;

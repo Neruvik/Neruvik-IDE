@@ -22,11 +22,15 @@ fn job(source: &str) -> Job {
     }
 }
 
+#[expect(clippy::unnecessary_wraps, reason = "the shape of `Job::response`")]
 fn json_response(body: &str) -> Option<ResponseData> {
     Some(ResponseData {
         status: 200,
         headers: vec![
-            ("Content-Type".into(), "application/json; charset=utf-8".into()),
+            (
+                "Content-Type".into(),
+                "application/json; charset=utf-8".into(),
+            ),
             ("Set-Cookie".into(), "a=1".into()),
             ("set-cookie".into(), "b=2".into()),
         ],
@@ -82,10 +86,21 @@ fn tests_pass_and_fail_with_their_position() {
     assert_eq!(tests.len(), 5);
     assert!(tests[0].passed && tests[0].line.is_none());
     assert!(!tests[1].passed);
-    assert_eq!(tests[1].assertion, Some(Assertion::Missing("undefined".into())));
-    assert_eq!((tests[1].file.as_deref(), tests[1].line), (Some("api.http"), Some(4)));
+    assert_eq!(
+        tests[1].assertion,
+        Some(Assertion::Missing("undefined".into()))
+    );
+    assert_eq!(
+        (tests[1].file.as_deref(), tests[1].line),
+        (Some("api.http"), Some(4))
+    );
     assert_eq!(tests[2].message.as_deref(), Some("nope"));
-    assert!(tests[3].message.as_deref().is_some_and(|m| m.starts_with("TypeError")));
+    assert!(
+        tests[3]
+            .message
+            .as_deref()
+            .is_some_and(|m| m.starts_with("TypeError"))
+    );
     assert_eq!(tests[4].assertion, Some(Assertion::Missing("\"\"".into())));
     assert_eq!(
         execute(&job("client.test('b', () => client.assert(1 === 2));")).tests[0].assertion,
@@ -95,7 +110,11 @@ fn tests_pass_and_fail_with_their_position() {
 
 #[test]
 fn an_error_points_at_the_line_and_column_of_the_file() {
-    let source = format!("{}{}client.global.set('a', respons.body)", "\n".repeat(8), " ".repeat(0));
+    let source = format!(
+        "{}{}client.global.set('a', respons.body)",
+        "\n".repeat(8),
+        " ".repeat(0)
+    );
     let report = execute(&job(&source));
     let error = report.error.expect("a failure");
     assert_eq!(error.kind, "ReferenceError");
@@ -114,7 +133,10 @@ fn positions_are_read_from_stack_traces() {
         locate("    at <anonymous> (<neruvik>:4:9)\n    at <eval> (api.http:11:30)\n"),
         Some(("api.http".into(), 11, Some(30)))
     );
-    assert_eq!(locate("    at <eval> (lib/x.js:3)\n"), Some(("lib/x.js".into(), 3, None)));
+    assert_eq!(
+        locate("    at <eval> (lib/x.js:3)\n"),
+        Some(("lib/x.js".into(), 3, None))
+    );
     assert_eq!(locate("    at f (<neruvik>:1:1)\n"), None);
 }
 
@@ -171,7 +193,9 @@ fn helpers_hash_sign_query_and_generate() {
     let mut input = job(
         "const out = (k, v) => client.global.set(k, v);\nout('sha', crypto.sha256('abc'));\nout('md5', crypto.md5('abc'));\nout('hmac', crypto.hmac.sha256('key', 'The quick brown fox jumps over the lazy dog'));\nout('b64', crypto.sha256('abc', 'base64'));\nout('enc', crypto.base64.encode('hi'));\nout('dec', crypto.base64.decode('aGk='));\nout('path', jsonPath({a: {b: [1, {c: 'x'}]}}, '$.a.b[1].c'));\nout('gone', String(jsonPath({a: 1}, '$.b')));\nout('xml', xpath('<r><i>1</i><i>2</i></r>', '//i').join(','));\nout('uuid', $uuid);\nout('rnd', $random.integer(5, 6));\nout('env', $env.base_url);\nout('osenv', String($env.NERUVIK_SURELY_UNSET_VARIABLE));\nout('ts', typeof $timestamp);",
     );
-    input.environment.insert("base_url".into(), "http://x".into());
+    input
+        .environment
+        .insert("base_url".into(), "http://x".into());
     let report = execute(&input);
     assert_eq!(report.error, None);
     let set = &report.globals.set;
@@ -186,10 +210,16 @@ fn helpers_hash_sign_query_and_generate() {
     );
     assert_eq!(set["b64"], "ungWv48Bz+pBQUDeXa4iI7ADYaOWF3qctBD/YfIAFa0=");
     assert_eq!((set["enc"].as_str(), set["dec"].as_str()), ("aGk=", "hi"));
-    assert_eq!((set["path"].as_str(), set["gone"].as_str()), ("x", "undefined"));
+    assert_eq!(
+        (set["path"].as_str(), set["gone"].as_str()),
+        ("x", "undefined")
+    );
     assert_eq!(set["xml"], "1,2");
     assert_eq!(set["uuid"].len(), 36);
-    assert_eq!((set["rnd"].as_str(), set["env"].as_str()), ("5", "http://x"));
+    assert_eq!(
+        (set["rnd"].as_str(), set["env"].as_str()),
+        ("5", "http://x")
+    );
     assert_eq!(set["osenv"], "undefined");
     assert_eq!(set["ts"], "string");
 }
@@ -210,7 +240,10 @@ fn project_with_modules() -> io::Result<tempfile::TempDir> {
         dir.path().join("scripts/lib.js"),
         "import { base } from './base.js';\nexport const sign = (x) => base + ':' + x;\n",
     )?;
-    fs::write(dir.path().join("scripts/base.js"), "export const base = 'k';")?;
+    fs::write(
+        dir.path().join("scripts/base.js"),
+        "export const base = 'k';",
+    )?;
     fs::write(
         dir.path().join("scripts/prepare.js"),
         "import { sign } from './lib.js';\nrequest.variables.set('sig', sign('a'));\n",
@@ -226,28 +259,47 @@ fn modules_are_imported_from_the_project_and_a_script_can_come_from_a_file() -> 
         source: Source::File("scripts/prepare.js".into()),
         line: 0,
     };
-    let ran = run(&from_file, dir.path(), Path::new("api.http"), Input::default());
+    let ran = run(
+        &from_file,
+        dir.path(),
+        Path::new("api.http"),
+        Input::default(),
+    );
     assert_eq!(ran.report.error, None, "{:?}", ran.report.error);
     assert_eq!(ran.report.variables.set["sig"], "k:a");
     assert_eq!(ran.name, "scripts/prepare.js");
     let inline = Script {
         phase: Phase::Pre,
         source: Source::Inline {
-            code: " import { sign } from './scripts/lib.js'; request.variables.set('s', sign(1)); ".into(),
+            code: " import { sign } from './scripts/lib.js'; request.variables.set('s', sign(1)); "
+                .into(),
             line: 3,
             column: 4,
         },
         line: 3,
     };
     let ran = run(&inline, dir.path(), Path::new("api.http"), Input::default());
-    assert_eq!(ran.report.variables.set["s"], "k:1", "{:?}", ran.report.error);
+    assert_eq!(
+        ran.report.variables.set["s"], "k:1",
+        "{:?}",
+        ran.report.error
+    );
     let missing = Script {
         phase: Phase::Pre,
         source: Source::File("scripts/none.js".into()),
         line: 0,
     };
-    let ran = run(&missing, dir.path(), Path::new("api.http"), Input::default());
-    assert!(ran.report.error.is_some_and(|e| e.message.contains("none.js")));
+    let ran = run(
+        &missing,
+        dir.path(),
+        Path::new("api.http"),
+        Input::default(),
+    );
+    assert!(
+        ran.report
+            .error
+            .is_some_and(|e| e.message.contains("none.js"))
+    );
     Ok(())
 }
 
@@ -263,16 +315,26 @@ fn scripts_run_in_a_separate_process_that_is_replaced_after_it_is_stopped() {
         line: 0,
     };
     let dir = tempfile::tempdir().expect("a folder");
-    let go = |code: &str| run(&script(code), dir.path(), Path::new("a.http"), Input::default());
-    host::stop();
-    assert!(!host::alive(), "no worker before the first script");
+    let go = |code: &str| {
+        run(
+            &script(code),
+            dir.path(),
+            Path::new("a.http"),
+            Input::default(),
+        )
+    };
     let first = go("client.global.set('pid', 'x');");
     assert_eq!(first.report.error, None, "{:?}", first.report.error);
-    assert!(host::alive(), "the first script starts the worker");
+    let before = host::pid().expect("the first script starts the worker");
     assert_eq!(go("client.global.set('a', 1)").report.globals.set["a"], "1");
+    assert_eq!(host::pid(), Some(before), "the worker is reused");
     host::stop();
-    assert!(!host::alive());
     assert_eq!(go("client.global.set('b', 2)").report.globals.set["b"], "2");
-    assert!(host::alive(), "a stopped worker is replaced on demand");
-    host::stop();
+    let after = host::pid().expect("a stopped worker is replaced on demand");
+    assert_ne!(before, after, "the replacement is another process");
+    assert_ne!(
+        after,
+        std::process::id(),
+        "scripts never run in the editor's own process"
+    );
 }

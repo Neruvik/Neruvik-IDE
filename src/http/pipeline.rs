@@ -9,10 +9,7 @@ use super::{
     script::{self, Changes, Input, Iteration, Limits, Script},
     syntax::Origin,
 };
-use std::{
-    collections::BTreeMap,
-    path::{Path, PathBuf},
-};
+use std::{collections::BTreeMap, path::Path};
 
 /// The scripts of a request, and the pass of `# @foreach` it is in.
 #[derive(Default)]
@@ -182,7 +179,15 @@ pub(super) fn build(
             captured.insert(name.clone(), value);
         }
     }
-    let tokens = acquire_tokens(&scripts.tokens, kit, &text, &captured, &environment, &overrides, effects)?;
+    let tokens = acquire_tokens(
+        &scripts.tokens,
+        kit,
+        &text,
+        &captured,
+        &environment,
+        &overrides,
+        effects,
+    )?;
     let scope = Scope::new(&text, &captured, &environment)
         .with_overrides(overrides)
         .with_tokens(tokens);
@@ -219,7 +224,8 @@ fn acquire_tokens(
     let values = texts(&scope.all());
     let fill = |value: &str| super::vars::substitute(value, &scope, &mut Vec::new());
     for name in names {
-        let config = oauth::config::read(name, &values, &fill).map_err(|error| Refused { error })?;
+        let config =
+            oauth::config::read(name, &values, &fill).map_err(|error| Refused { error })?;
         let (result, used) = kit.token(&config, oauth::Force::No);
         effects.auth.push(used);
         match result {
@@ -254,12 +260,4 @@ pub fn describe(failure: &script::Failure, file: &Path) -> String {
         None if failure.message.is_empty() => format!("{}{place}", failure.kind),
         None => format!("{}: {}{place}", failure.kind, failure.message),
     }
-}
-
-/// The path of `file` for the dock: the same text the engine puts in error positions.
-pub fn name_of(path: &PathBuf) -> String {
-    path.components()
-        .map(|part| part.as_os_str().to_string_lossy())
-        .collect::<Vec<_>>()
-        .join("/")
 }

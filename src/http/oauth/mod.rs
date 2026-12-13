@@ -13,9 +13,25 @@ pub mod store;
 pub use config::{Config, Grant};
 pub use flow::{Flow, Force, Token, unix_now};
 pub use log::{Event, Log};
-pub use store::{Keyring, Kept, Memory, Store};
+#[cfg(test)]
+pub use store::Memory;
+pub use store::{Kept, Keyring, Store};
 
 use std::sync::Arc;
+
+/// How long a token works.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Validity {
+    /// There is no token.
+    Missing,
+    /// The token does not say when it expires.
+    Unlimited,
+    /// It works until this many seconds since 1970.
+    Until(u64),
+}
+
+/// How a browser is opened: with the URL of the page to show.
+pub type Browser = Arc<dyn Fn(&str) + Send + Sync>;
 
 /// What a request, or a button, did with one entry: for the Authentication tab.
 #[derive(Clone, Debug)]
@@ -23,8 +39,8 @@ pub struct Used {
     pub name: String,
     pub grant: Grant,
     pub scope: String,
-    /// When the token stops working, if it says; `None` when there is no token.
-    pub expires_at: Option<Option<u64>>,
+    /// Whether there is a token, and until when it works.
+    pub validity: Validity,
     /// Where the token is kept.
     pub kept: Option<Kept>,
     /// What happened, step by step, without a secret.
@@ -38,7 +54,7 @@ pub struct Used {
 #[derive(Clone)]
 pub struct Kit {
     pub store: Arc<dyn Store>,
-    pub browser: Arc<dyn Fn(&str) + Send + Sync>,
+    pub browser: Browser,
     /// Tells the tokens of this project and environment from the others.
     pub scope: String,
     /// The longest a person is waited for.
@@ -67,7 +83,11 @@ impl Kit {
             name: config.name.clone(),
             grant: config.grant,
             scope: config.scope.clone(),
-            expires_at: result.as_ref().ok().map(|token| token.expires_at),
+            validity: result.as_ref().map_or(Validity::Missing, |token| {
+                token
+                    .expires_at
+                    .map_or(Validity::Unlimited, Validity::Until)
+            }),
             kept: self.store.kept(&key),
             events: log.events(),
             error: result.as_ref().err().cloned(),

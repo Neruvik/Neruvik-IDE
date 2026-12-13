@@ -47,7 +47,10 @@ pub fn main() -> i32 {
             Err(error) => failed(&format!("the job could not be read: {error}")),
         };
         let text = serde_json::to_string(&report).unwrap_or_default();
-        if writeln!(out, "{MARK}{text}").and_then(|()| out.flush()).is_err() {
+        if writeln!(out, "{MARK}{text}")
+            .and_then(|()| out.flush())
+            .is_err()
+        {
             break;
         }
     }

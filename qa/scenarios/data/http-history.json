@@ -40,7 +40,10 @@
       }
     },
     {
-      "click": "History"
+      "click": "◧  HTTP panel"
+    },
+    {
+      "click": "Open HTTP history"
     },
     {
       "expect": {
