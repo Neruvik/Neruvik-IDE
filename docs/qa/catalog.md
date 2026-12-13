@@ -51,6 +51,9 @@ Coverage values:
 | `agent.recipes` | Prompt recipes | `recipes.rs` | | none |
 | `data.database` | Database queries | `database.rs`, `database/` | | manual (database clients) |
 | `data.http` | HTTP client for `.http` files: environments, `.env` files, captures | `http/` | `data/send-http-request`, `data/http-problems`, `editing/http-capture-directive` | partial |
+| `data.http-run` | Run all requests of a file, `run`/`import` lines, `# @foreach` | `http/runner.rs`, `http/plan.rs` | `data/http-run-all`, `data/http-run-stops-at-connection-error` | partial |
+| `data.http-convert` | Paste cURL, multipart and form bodies, formatting | `http/curl.rs`, `http/body.rs`, `http/format.rs` | `editing/http-paste-curl`, `editing/http-format-multipart` | partial |
+| `data.http-history` | Browse and compare the saved HAR history | `http/history.rs`, `http/history_view.rs` | `data/http-history` | partial |
 | `data.elasticsearch` | Elasticsearch views | `elasticsearch.rs`, `elastic_workspace/` | `data/elasticsearch-overview`, `data/elasticsearch-operations`, `data/elasticsearch-details`, `data/elasticsearch-response`, `data/elasticsearch-diagnostics`, `data/elasticsearch-hits`, `data/elasticsearch-error`, `data/elasticsearch-completion` | partial |
 | `extensions` | VS Code extensions | `extension_host.rs`, `extension_host/` | | manual (Node.js) |
 

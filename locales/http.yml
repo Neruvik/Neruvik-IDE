@@ -302,3 +302,9 @@ http.compare.headers_label:
 http.compare.body_label:
   en: "Body"
   pl: "Treść"
+http.bar.history:
+  en: "History"
+  pl: "Historia"
+http.bar.history.tooltip:
+  en: "Browse the requests saved in .neruvik/http/history"
+  pl: "Przeglądaj żądania zapisane w .neruvik/http/history"

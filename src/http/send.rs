@@ -214,6 +214,24 @@ pub fn send_with(request: &Request, transport: &Transport) -> Result<Response, S
     Ok(response)
 }
 
+/// What went wrong with a request: the innermost cause (`connection refused`), which says
+/// more than reqwest's own `error sending request`, and the host and port it was sent to.
+fn cause(error: &reqwest::Error, url: &url::Url) -> String {
+    let mut root: &dyn std::error::Error = error;
+    while let Some(source) = root.source() {
+        root = source;
+    }
+    let text = if std::ptr::addr_eq(root, error) {
+        error.to_string()
+    } else {
+        root.to_string()
+    };
+    match (url.host_str(), url.port_or_known_default()) {
+        (Some(host), Some(port)) => format!("{text} ({host}:{port})"),
+        _ => text,
+    }
+}
+
 /// One round trip.
 fn exchange(
     client: &reqwest::blocking::Client,
@@ -241,7 +259,7 @@ fn exchange(
     let (started, clock) = (SystemTime::now(), Instant::now());
     let response = builder
         .send()
-        .map_err(|e| t!("http.error.connection", error = e.without_url()).into_owned())?;
+        .map_err(|e| t!("http.error.connection", error = cause(&e, url)).into_owned())?;
     let status = response.status();
     let version = format!("{:?}", response.version());
     let headers = response

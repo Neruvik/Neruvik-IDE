@@ -195,10 +195,17 @@ fn step_for_run(file: &Path, run: &Run, inherited: &BTreeMap<String, String>) ->
     }
 }
 
-/// `/path?query` of a URL, which is what the results list shows.
+/// `/path?query` of a URL, which is what the results list shows. A request that was never
+/// resolved shows its path behind the `{{host}}` it starts with.
 fn short_target(url: &str) -> String {
     url::Url::parse(url).map_or_else(
-        |_| url.to_owned(),
+        |_| match url
+            .strip_prefix("{{")
+            .and_then(|rest| rest.split_once("}}"))
+        {
+            Some((_, path)) => path.to_owned(),
+            None => url.to_owned(),
+        },
         |parsed| match parsed.query() {
             Some(query) => format!("{}?{query}", parsed.path()),
             None => parsed.path().to_owned(),
@@ -777,8 +784,11 @@ fn row_view(ui: &mut Ui, row: &Row) -> bool {
     };
     let skipped = row.state == State::Skipped;
     let (icon, color) = match &row.state {
+        State::Done { status: 500.., .. } | State::Failed(_) => ("✕", pal().error),
+        State::Done {
+            status: 400..=499, ..
+        } => ("!", pal().amber),
         State::Done { .. } => ("✓", pal().green),
-        State::Failed(_) => ("✕", pal().error),
         State::Skipped => ("—", pal().muted),
     };
     let proportional = egui::FontId::proportional(12.5);
@@ -798,10 +808,7 @@ fn row_view(ui: &mut Ui, row: &Row) -> bool {
         pal().muted,
     );
     let (status, time) = match &row.state {
-        State::Done { status, elapsed_ms } => (
-            format!("{status} {}", reason(*status)),
-            format!("{elapsed_ms} ms"),
-        ),
+        State::Done { status, elapsed_ms } => (status_text(*status), format!("{elapsed_ms} ms")),
         State::Failed(_) => (t!("http.run.error").into_owned(), "—".to_owned()),
         State::Skipped => (t!("http.run.skipped").into_owned(), "—".to_owned()),
     };
@@ -836,6 +843,16 @@ fn row_view(ui: &mut Ui, row: &Row) -> bool {
     clickable && response.clicked()
 }
 
+/// `200 OK`; a long reason phrase is left out, so that the text stays in its column.
+fn status_text(status: u16) -> String {
+    let reason = reason(status);
+    if reason.chars().count() <= 14 {
+        format!("{status} {reason}").trim_end().to_owned()
+    } else {
+        status.to_string()
+    }
+}
+
 /// The reason phrase of a status code.
 fn reason(status: u16) -> String {
     reqwest::StatusCode::from_u16(status)
@@ -849,15 +866,13 @@ impl App {
     /// Settings › HTTP: the proxy, the length of the history and the cookie jar.
     pub(crate) fn http_settings(&mut self, ui: &mut Ui) {
         use super::network::ProxyMode;
-        ui.add_space(8.0);
-        ui.label(RichText::new(t!("prefs.http.title")).strong());
-        ui.add_space(6.0);
+        crate::caption(ui, &t!("prefs.http.title"));
         let mut settings = self.preferences.http.clone();
         let mut password = std::mem::take(&mut self.http.proxy_password);
         let mut save_password = false;
         egui::Grid::new("http-settings")
             .num_columns(2)
-            .spacing([16.0, 8.0])
+            .spacing([18.0, 12.0])
             .show(ui, |ui| {
                 ui.label(t!("prefs.http.proxy"));
                 egui::ComboBox::from_id_salt("http-proxy-mode")

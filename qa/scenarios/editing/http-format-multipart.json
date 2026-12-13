@@ -1,0 +1,24 @@
+{
+  "name": "Formatting an .http file lays out the parts of a multipart body",
+  "feature": "data.http-convert",
+  "fixture": "rust-basic",
+  "files": {
+    "api.http": "POST http://localhost:1/up\nContent-Type: multipart/form-data; boundary=B\n\n--B  \ncontent-disposition:form-data; name=\"a\"\n\nHello\n--B--\n"
+  },
+  "modes": [
+    "headless"
+  ],
+  "steps": [
+    {
+      "open": "api.http"
+    },
+    {
+      "keys": "Shift+Alt+F"
+    },
+    {
+      "expect": {
+        "text": "POST http://localhost:1/up\nContent-Type: multipart/form-data; boundary=B\n\n--B\ncontent-disposition: form-data; name=\"a\"\n\nHello\n--B--\n"
+      }
+    }
+  ]
+}

@@ -4,7 +4,7 @@ use super::{
     history::{self, Comparison, Detail, Hunk, Summary},
     plan::{self, Item},
     runner::Step,
-    view::{header_line, json_line, mono, plain_line, status_color},
+    view::{header_line, json_line_indented, mono, plain_line_indented, status_color},
 };
 use crate::{App, Color32, Context, Frame, PathBuf, RichText, Ui, pal, tools};
 use egui::{Align2, FontId, Sense, Stroke};
@@ -172,10 +172,9 @@ impl App {
         let mut action = None;
         filter_bar(ui, view, &mut action);
         let selected = view.selected.clone();
+        let width = (ui.available_width() * 0.42).clamp(340.0, 600.0);
         egui::Panel::right("http-history-detail")
-            .resizable(true)
-            .default_size(380.0)
-            .min_size(300.0)
+            .exact_size(width)
             .frame(Frame::new().fill(pal().base))
             .show_separator_line(true)
             .show(ui, |ui| detail_panel(ui, view, &mut action));
@@ -535,13 +534,8 @@ fn entry_list(
 }
 
 fn columns_at(width: f32) -> [f32; 5] {
-    [
-        40.0,
-        128.0,
-        196.0,
-        (width - 170.0).max(300.0),
-        (width - 84.0).max(360.0),
-    ]
+    let status = (width * 0.6).clamp(300.0, 800.0);
+    [40.0, 128.0, 196.0, status, status + 80.0]
 }
 
 fn list_header(ui: &mut Ui, all: bool, action: &mut Option<Action>) {
@@ -871,7 +865,7 @@ fn detail_text(ui: &mut Ui, tab: DetailTab, detail: &Detail) {
     if !body.is_empty() {
         ui.add_space(8.0);
         for line in body.lines() {
-            ui.add(egui::Label::new(json_line(line, 12.0)).wrap());
+            ui.add(egui::Label::new(json_line_indented(line, 12.0, 0.0)).wrap());
         }
     }
     ui.add_space(16.0);
@@ -967,6 +961,7 @@ fn card_title(ui: &mut Ui, letter: &str, color: Color32, detail: &Detail) {
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing = egui::vec2(10.0, 2.0);
                 let (badge, _) = ui.allocate_exact_size(egui::vec2(20.0, 20.0), Sense::hover());
                 ui.painter().circle_filled(badge.center(), 10.0, color);
                 ui.painter().text(
@@ -977,6 +972,7 @@ fn card_title(ui: &mut Ui, letter: &str, color: Color32, detail: &Detail) {
                     pal().base,
                 );
                 ui.vertical(|ui| {
+                    ui.spacing_mut().item_spacing.y = 2.0;
                     let title = format!("{} {}", summary.method, summary.target());
                     ui.add(
                         egui::Label::new(RichText::new(title).monospace().strong().size(12.0))
@@ -1014,8 +1010,8 @@ fn row_text(ui: &mut Ui, text: &str, tone: Tone, left: bool, header: bool) {
             ui.set_min_height(18.0);
             let job = match text.split_once(": ") {
                 Some((name, value)) if header => header_line(name, value),
-                _ if header => plain_line(text, 12.0),
-                _ => json_line(text, 12.0),
+                _ if header => plain_line_indented(text, 12.0, 0.0),
+                _ => json_line_indented(text, 12.0, 0.0),
             };
             ui.add(egui::Label::new(job).extend());
         });

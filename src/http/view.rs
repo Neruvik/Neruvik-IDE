@@ -87,13 +87,18 @@ pub(super) fn mono(size: f32) -> FontId {
 
 /// One line of a body that is not colored, set in from the edge.
 pub(super) fn plain_line(line: &str, size: f32) -> LayoutJob {
+    plain_line_indented(line, size, ROW_INDENT)
+}
+
+/// One line of a body that is not colored, its first character set in by `indent`.
+pub(super) fn plain_line_indented(line: &str, size: f32, indent: f32) -> LayoutJob {
     let mut job = LayoutJob::default();
     let format = TextFormat {
         font_id: mono(size),
         color: pal().ink,
         ..TextFormat::default()
     };
-    job.append(line, ROW_INDENT, format);
+    job.append(line, indent, format);
     job
 }
 
@@ -134,8 +139,13 @@ const ROW_INDENT: f32 = 16.0;
 
 /// One line of a JSON body: keys, strings, numbers and words in their own colors.
 pub(super) fn json_line(line: &str, size: f32) -> LayoutJob {
+    json_line_indented(line, size, ROW_INDENT)
+}
+
+/// A line of a JSON body, its first token set in by `indent`.
+pub(super) fn json_line_indented(line: &str, size: f32, indent: f32) -> LayoutJob {
     let mut job = LayoutJob::default();
-    let mut indent = ROW_INDENT;
+    let mut indent = indent;
     let mut add = |text: &str, color: Color32| {
         job.append(
             text,

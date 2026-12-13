@@ -587,6 +587,7 @@ impl App {
             Some(Bar::Pick(choice)) => self.choose_http_environment(relative, choice),
             Some(Bar::Send) => self.execute_http_at(line, ctx),
             Some(Bar::RunAll) => self.run_all_http(ctx),
+            Some(Bar::History) => self.open_http_history(),
             Some(Bar::CancelIgnore) => self.http.confirm_ignore = false,
             Some(Bar::AddIgnore) => {
                 self.http.confirm_ignore = false;
@@ -1167,6 +1168,7 @@ enum Bar {
     Pick(Choice),
     Send,
     RunAll,
+    History,
     AddIgnore,
     CancelIgnore,
 }
@@ -1216,6 +1218,16 @@ fn request_controls(
     if run_all.clicked() {
         action = Some(Bar::RunAll);
     }
+    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+        let history = crate::theme::compact(t!("http.bar.history")).min_size(egui::vec2(0.0, 26.0));
+        if ui
+            .add(history)
+            .on_hover_text(t!("http.bar.history.tooltip"))
+            .clicked()
+        {
+            action = Some(Bar::History);
+        }
+    });
     action
 }
 

@@ -1,0 +1,31 @@
+{
+  "name": "Pasting a cURL command into an .http file converts it and keeps the original",
+  "feature": "data.http-convert",
+  "fixture": "rust-basic",
+  "files": {
+    "api.http": "@host = http://localhost:1\n"
+  },
+  "modes": [
+    "headless"
+  ],
+  "steps": [
+    {
+      "open": "api.http"
+    },
+    {
+      "caret": [
+        2,
+        1
+      ]
+    },
+    {
+      "paste": "curl -X POST https://api.test/items -H 'Content-Type: application/json' -d '{\"name\": \"kern\"}' -L"
+    },
+    {
+      "expect": {
+        "text_contains": "### POST /items\n# curl -X POST https://api.test/items -H 'Content-Type: application/json' -d '{\"name\": \"kern\"}' -L\nPOST https://api.test/items\nContent-Type: application/json\n\n{\"name\": \"kern\"}\n",
+        "dirty": true
+      }
+    }
+  ]
+}

@@ -100,13 +100,20 @@ impl<'a> Scope<'a> {
     }
 }
 
-/// The names that `# @capture` directives of `text` will set once their requests have run.
+/// The names that `# @capture` directives of `text` will set once their requests have run,
+/// and the variables `# @foreach` gives to each pass of its request.
 fn declared(text: &str) -> Vec<String> {
-    text.lines()
+    let captured = text
+        .lines()
         .filter_map(|line| directive(line, "capture"))
         .filter_map(|rest| Capture::parse(rest).ok())
-        .map(|capture| capture.name)
-        .collect()
+        .map(|capture| capture.name);
+    let each = text
+        .lines()
+        .filter_map(|line| directive(line, "foreach"))
+        .filter_map(|rest| rest.split_once(" in "))
+        .map(|(name, _)| name.trim().to_owned());
+    captured.chain(each).collect()
 }
 
 impl Scope<'_> {
@@ -212,5 +219,15 @@ mod tests {
         let unresolved = scope.unresolved(text);
         let names: Vec<&str> = unresolved.iter().map(|(name, _)| name.as_str()).collect();
         assert_eq!(names, ["b"]);
+    }
+
+    #[test]
+    fn the_variable_of_a_foreach_directive_is_not_unresolved() {
+        let text = "# @foreach id in 1,2\nGET http://a.test/{{id}}/{{$index}}/{{other}}\n";
+        let (captured, environment) = (Captured::new(), Environment::default());
+        let scope = Scope::new(text, &captured, &environment);
+        let unresolved = scope.unresolved(text);
+        let names: Vec<&str> = unresolved.iter().map(|(name, _)| name.as_str()).collect();
+        assert_eq!(names, ["other"]);
     }
 }
