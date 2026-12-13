@@ -4,7 +4,24 @@ name: HTTP Request
 file_extensions: [http, rest]
 scope: source.http
 contexts:
+  # `< {% … %}` and `> {% … %}` hold JavaScript; `< file.js` and `> file.js` name a script.
+  script:
+    - match: '^(\s*[<>])(\s*)(\{%)'
+      captures:
+        1: constant.numeric.template.http
+        3: constant.numeric.template.http
+      embed: scope:source.js
+      embed_scope: meta.embedded.script.http
+      escape: '%\}'
+      escape_captures:
+        0: constant.numeric.template.http
+    - match: '^(\s*[<>])(\s+)(\S+\.m?js)\s*$'
+      captures:
+        1: constant.numeric.template.http
+        3: string.unquoted.path.http
+
   main:
+    - include: script
     - match: '^\s*###.*$'
       scope: punctuation.definition.comment.section.http
     - match: '^\s*(?:#|//)\s*(@[\w-]+)(.*)$'
@@ -47,6 +64,7 @@ contexts:
       set: headers
 
   headers:
+    - include: script
     - match: '^\s+[?&/]\S*'
       scope: meta.path.url.http
     - match: '^\s*(?:#|//).*$'
@@ -76,6 +94,7 @@ contexts:
   body:
     - match: '^\s*(?=###)'
       pop: true
+    - include: script
     - match: '^(\s*>>!?)(.*)$'
       captures:
         1: keyword.operator.redirect.http

@@ -65,6 +65,7 @@ pub struct Fakes {
 
 impl Drop for Fakes {
     fn drop(&mut self) {
+        crate::http::oauth::store::session_only(false);
         workspace::set_tools_dir(None);
     }
 }
@@ -99,6 +100,8 @@ pub fn start(file: &Path, scenario: &Scenario, root: &Path) -> Result<(Fakes, St
     let address = http
         .as_ref()
         .map_or_else(String::new, |server| format!("http://{}", server.address));
+    // A run never writes a token to the person's credential store.
+    crate::http::oauth::store::session_only(true);
     // Even without any: a run never starts the person's own agent.
     workspace::set_tools_dir(Some(programs.path().to_path_buf()));
     let fakes = Fakes {

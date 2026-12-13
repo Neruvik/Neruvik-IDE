@@ -325,6 +325,15 @@ fn shortcut_label(combo: &str, mac: bool) -> String {
     }
 }
 
+/// The settings of the HTTP page, for the search box of Settings.
+const HTTP_SETTINGS: [&str; 5] = [
+    "prefs.http.title",
+    "prefs.http.proxy",
+    "prefs.http.history_limit",
+    "prefs.http.script_limit",
+    "prefs.http.cookies",
+];
+
 impl App {
     pub(super) fn save_preferences(&mut self) {
         self.window_changed = None;
@@ -573,15 +582,7 @@ impl App {
             actions = self.project_page(ui);
             found = true;
         }
-        if show(
-            Page::Http,
-            &[
-                "prefs.http.title",
-                "prefs.http.proxy",
-                "prefs.http.history_limit",
-                "prefs.http.cookies",
-            ],
-        ) {
+        if show(Page::Http, &HTTP_SETTINGS) {
             self.http_settings(ui);
             found = true;
         }

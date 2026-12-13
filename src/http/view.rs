@@ -1,8 +1,16 @@
 //! The response of the last request, drawn in the dock: the status line, the headers
 //! folded under it, the body, and the notes about what was captured, saved and kept.
 
+use super::tabs::Tab;
 use crate::{App, Color32, Frame, RichText, Ui, pal};
 use egui::{FontId, TextFormat, text::LayoutJob};
+
+/// What the buttons of the status row ask for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum RowAction {
+    OpenInEditor,
+    ShowFile,
+}
 
 /// The first line of a response: `HTTP 200 OK · 142 ms · 188 B`.
 #[derive(Debug, PartialEq)]
@@ -207,9 +215,16 @@ impl App {
         }
     }
 
-    /// The response in `self.http.result`: its status, headers and body.
-    pub(super) fn http_single_response(&self, ui: &mut Ui) {
-        let text = &self.http.result;
+    /// The response in `self.http.result`: its status, headers and body, and the tabs of the
+    /// scripts that ran for it.
+    pub(super) fn http_single_response(&mut self, ui: &mut Ui) {
+        // Taken for the frame instead of copied; the response can be large.
+        let text = std::mem::take(&mut self.http.result);
+        self.single_response(ui, &text);
+        self.http.result = text;
+    }
+
+    fn single_response(&mut self, ui: &mut Ui, text: &str) {
         if text.is_empty() {
             let message = RichText::new(t!("dock.http.empty")).color(pal().muted);
             Frame::new()
@@ -218,11 +233,27 @@ impl App {
             return;
         }
         let parsed = parse(text);
+        let tabs = self.http.has_tabs();
         let Some(status) = &parsed.status else {
-            self.http_message(ui, &parsed);
+            if tabs {
+                self.tab_strip(ui);
+            }
+            if tabs && self.http.tab != Tab::Response {
+                self.http_tab_content(ui);
+            } else {
+                self.http_message(ui, &parsed);
+            }
             return;
         };
-        Self::status_row(ui, text, &parsed, status);
+        let action = Self::status_row(ui, text, &parsed, status, self.http.history_file.is_some());
+        self.apply_row_action(action, &parsed);
+        if tabs {
+            self.tab_strip(ui);
+        }
+        if tabs && self.http.tab != Tab::Response {
+            self.http_tab_content(ui);
+            return;
+        }
         Self::header_rows(ui, &parsed);
         if !self.http.notes.is_empty() {
             egui::Panel::bottom("http-notes")
@@ -240,6 +271,38 @@ impl App {
                 });
         }
         Self::body_rows(ui, &parsed);
+    }
+
+    /// Opens the body in a scratch tab, or the file of the history in a tab.
+    fn apply_row_action(&mut self, action: Option<RowAction>, parsed: &Parsed<'_>) {
+        match action {
+            Some(RowAction::OpenInEditor) => {
+                let json = content_type(&parsed.headers).is_some_and(|kind| kind.contains("json"));
+                let stamp = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map_or(0, |since| since.as_secs());
+                let name = format!("response-{stamp}.{}", if json { "json" } else { "txt" });
+                let Some(workspace) = &self.workspace else {
+                    return;
+                };
+                let made = workspace.project.create_scratch(&name).and_then(|path| {
+                    workspace.project.save_scratch(&name, parsed.body)?;
+                    Ok(path)
+                });
+                match made {
+                    Ok(path) => self.open_tab(&path),
+                    Err(error) => {
+                        self.status = t!("shell.scratch.error", error = error).into_owned();
+                    }
+                }
+            }
+            Some(RowAction::ShowFile) => {
+                if let Some(file) = self.http.history_file.clone() {
+                    self.open_tab(&file);
+                }
+            }
+            None => {}
+        }
     }
 
     /// A request that is on its way, or why it did not give a response.
@@ -266,8 +329,16 @@ impl App {
             });
     }
 
-    /// `HTTP 200 OK · 142 ms · 188 B · application/json`, the request's name and Copy.
-    fn status_row(ui: &mut Ui, text: &str, parsed: &Parsed<'_>, status: &Status<'_>) {
+    /// `HTTP 200 OK · 142 ms · 188 B · application/json` and the buttons that copy the
+    /// response, open it in an editor tab and show the file of the history.
+    fn status_row(
+        ui: &mut Ui,
+        text: &str,
+        parsed: &Parsed<'_>,
+        status: &Status<'_>,
+        has_file: bool,
+    ) -> Option<RowAction> {
+        let mut action = None;
         let row = Frame::new()
             .inner_margin(egui::Margin::symmetric(16, 7))
             .show(ui, |ui| {
@@ -289,15 +360,29 @@ impl App {
                         );
                     }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ui
+                            .add_enabled(
+                                has_file,
+                                crate::theme::compact(t!("http.response.show_file")),
+                            )
+                            .clicked()
+                        {
+                            action = Some(RowAction::ShowFile);
+                        }
+                        if ui
+                            .add(crate::theme::compact(t!("http.response.open_editor")))
+                            .clicked()
+                        {
+                            action = Some(RowAction::OpenInEditor);
+                        }
                         if ui.add(crate::theme::compact(t!("common.copy"))).clicked() {
                             ui.ctx().copy_text(text.to_owned());
                         }
-                        let name = RichText::new(parsed.name).size(12.0).color(pal().muted);
-                        ui.add(egui::Label::new(name).truncate());
                     });
                 });
             });
         crate::chrome::bottom_border(ui, row.response.rect, pal().soft_line);
+        action
     }
 
     /// The headers, folded under their count.

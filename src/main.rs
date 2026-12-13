@@ -473,7 +473,6 @@ enum Sidebar {
     Specs,
     Plugins,
     Scratches,
-    Http,
     Reviews,
     Databases,
 }
@@ -2239,8 +2238,12 @@ impl App {
         if self.sidebar_open {
             self.project_sidebar(root);
         }
+        // The agent and the HTTP panel share the right side: the agent wins when both are asked for.
         if self.agent {
+            self.http.shown = false;
             self.agent_panel(root);
+        } else if self.http.shown {
+            self.http_side_panel(root);
         }
         self.workbench(root);
         self.dialogs(ctx);
@@ -2277,6 +2280,13 @@ impl App {
 }
 
 fn main() -> eframe::Result {
+    // The script worker is this same program without a window; it must be told apart first.
+    if std::env::args_os()
+        .nth(1)
+        .is_some_and(|flag| flag == http::script::FLAG)
+    {
+        std::process::exit(http::script::worker_main());
+    }
     if let Some(scripts) = qa::live::scripts_from_args(std::env::args_os()) {
         return qa::live::run(scripts);
     }

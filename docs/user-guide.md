@@ -99,6 +99,50 @@ A body with `Content-Type: multipart/form-data; boundary=B` is written as parts:
 
 Pasting a cURL command into a `.http` file converts it into a request and keeps the command above it as a comment. Method, headers, `-d`, `--data-urlencode`, `-F` fields, `-u` with `--basic` or `--digest`, `-b`, `-L`, `-G`, `-m`, `-o` and the URL are understood; a command without `-L` gets `# @no-redirect`. **Copy as cURL** in the context menu copies the request under the caret, and **Import Postman collection…** in the HTTP panel converts a v2.x collection file into a `.http` file: folders become separators with the folder in each request name, and collection variables become `@name = value`.
 
+**Scripts.** A request can run JavaScript before it is sent and after the response arrives. Put `< {% … %}` above the request line, or `< scripts/prepare.js` to take the code from a file, and `> {% … %}` or `> scripts/check.js` below the request; inline code may span lines up to `%}`. A response handler is written where the response target `>> file` goes, after the body.
+
+```http
+### Login
+< {% request.variables.set("ts", Date.now()) %}
+POST {{base_url}}/api/login
+Content-Type: application/json
+
+{ "user": "{{user}}", "password": "{{password}}" }
+
+> {%
+  client.global.set("token", response.body.token)
+  client.test("Status 200", () => client.assert(response.status === 200))
+%}
+```
+
+What scripts can use:
+
+- `request.variables.get/set/clear/clearAll` read and set the variables of this request; a variable set before the request wins over every other one in `{{name}}`. `request.iteration` holds `variable`, `value` and `index` for a `# @foreach` request.
+- `response.status`, `response.body` (parsed when the content type is JSON), `response.headers.valueOf(name)` and `response.headers.valuesOf(name)` (every value of a header), `response.contentType.mimeType`.
+- `client.global.set/get/clear/clearAll/isEmpty` are variables that live until the application closes and are read as `{{name}}` by later requests. `client.log(…)`, `client.test(name, fn)` with `client.assert(condition, message)`, and `client.sleep(ms)`. The results of the tests are in the **Tests** tab next to the response; the output and errors of each script have their own tabs.
+- `jsonPath(object, "$.a.b[0]")` (keys and indexes), `xpath(xml, expression)` (a list of strings for nodes, otherwise a string, number or boolean), `crypto.md5/sha1/sha256/sha384/sha512(text, "hex" | "base64")`, `crypto.hmac.sha256(key, text)` and the same for the other hashes, `crypto.base64.encode/decode`, `$env.NAME` (the selected environment's variables only; the application's own environment is not exposed), `$uuid`, `$timestamp`, `$isoTimestamp`, `$randomInt`, `$random.uuid` and `$random.integer(from, to)`.
+- `setTimeout(fn, ms)` and top-level `await`. A script with `import { x } from "./lib.js"` is a module: only relative paths to `.js` or `.mjs` files inside the project are followed.
+
+Scripts run in QuickJS inside a separate worker process that exists only while scripts are being run: it is started by the first script, ends by itself after a minute of nothing to do, and is ended if it does not answer. A script has no file system or network of its own, a heap of 64 MiB, and as much processor time as **Settings › HTTP › Script time limit** allows (5 s by default); time spent in `client.sleep` or `setTimeout` does not count, but all delays together are limited to 30 s. A script that fails or runs out of its limits is reported in its tab, with the line and column in the file and a **Go to line** button, and the run goes on with the next request. A failed pre-request script means the request is not sent. Scripts run code that comes with the project, so they stay off until you trust it: sending a request that has scripts asks **Trust and run** or **Don't run** first, the HTTP panel shows **Trust project scripts** for a file that has scripts, and the choice is remembered per project; until then nothing with scripts is sent.
+
+**OAuth 2.0.** Describe a way to get a token in `http-client.env.json` or `http-client.private.env.json` under `Security` › `Auth`, and use it as `{{$auth.token("example-api")}}`:
+
+```json
+{"dev": {"Security": {"Auth": {"example-api": {
+  "Grant Type": "Authorization Code",
+  "Auth URL": "https://auth.example.com/authorize",
+  "Token URL": "https://auth.example.com/oauth/token",
+  "Client ID": "kern-ide",
+  "Client Secret": "{{client_secret}}",
+  "Scope": "repo read:user",
+  "PKCE": true
+}}}}}
+```
+
+`Grant Type` is `Authorization Code` (with `"PKCE": true`, or `"Code Challenge Method": "S256"` or `"Plain"`), `Client Credentials`, `Device Authorization` (also needs `Device Auth URL`), `Implicit` or `Password` (with `Username` and `Password`). `"Client Credentials": "in body"` sends the client id and secret in the form instead of as Basic authentication. `Redirect URL` defaults to `http://localhost:8765/callback` and must point to localhost with a port. `Custom Request Parameters` adds parameters to the requests: `{"audience": "api"}` goes to both, and `{"prompt": {"Auth Request": "consent"}}` or `"Token Request"` to one. Values may use `{{variables}}`.
+
+A flow that needs a person opens the browser and receives the redirect on the local port; Neruvik waits up to five minutes. The token is kept in the system's credential store (for the session only where there is none), used while it works, refreshed with its refresh token when it expires, and asked for again when that fails. The **Authentication** tab under a response shows the tokens the request used, how long each works, and a log of every step with secrets as `***`; its buttons get a token again, refresh it and delete it. The HTTP panel lists the tokens of the environment, and **Get OAuth token** and **Refresh OAuth token** in the editor's context menu act on the request under the caret.
+
 Settings › HTTP sets the proxy (the system's, none, or a host and port with an optional user whose password is kept in the credential store) and how many requests the history keeps. Client certificates and skipping the check of the host's certificate belong to an environment, in an `SSLConfiguration` object of `http-client.private.env.json`: `{"dev": {"SSLConfiguration": {"verifyHostCertificate": false, "clientCertificate": "certs/client.p12", "clientCertificateKey": "certs/client.key", "clientCertificatePassphrase": "…"}}}`. The certificate can be PEM, DER or PKCS#12 (`.p12`, `.pfx`, which holds its own key); paths are relative to that file.
 
 **History** above the editor opens the saved HAR files of `.neruvik/http/history` as a tab: time, method, address, status and duration, filtered by text, file and status. A selected entry shows the request and the response; **Run again** sends it from the file it came from, **To .http file** adds it to that file, and **As cURL** copies a command (values from secrets are `***`, as in the file). Check two entries and **Compare** to see their headers and bodies side by side, with what changed marked. A request that got no response is saved too, with the error.

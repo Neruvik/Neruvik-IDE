@@ -320,9 +320,336 @@ http.compare.headers_label:
 http.compare.body_label:
   en: "Body"
   pl: "Treść"
-http.bar.history:
-  en: "History"
-  pl: "Historia"
-http.bar.history.tooltip:
-  en: "Browse the requests saved in .neruvik/http/history"
-  pl: "Przeglądaj żądania zapisane w .neruvik/http/history"
+http.bar.panel:
+  en: "HTTP panel"
+  pl: "Panel HTTP"
+http.bar.panel.tooltip:
+  en: "Show or hide the HTTP panel: requests, variables, secrets and tokens"
+  pl: "Pokaż lub ukryj panel HTTP: żądania, zmienne, sekrety i tokeny"
+http.script.unterminated:
+  en: "The script that starts at line %{line} has no closing %}"
+  pl: "Skrypt zaczynający się w wierszu %{line} nie ma zamykającego %}"
+http.script.import.relative:
+  en: "Cannot import '%{name}' in %{file}: only relative paths to project files can be imported"
+  pl: "Nie można zaimportować '%{name}' w %{file}: importować można tylko pliki projektu podane ścieżką względną"
+http.script.import.limit:
+  en: "A script may import at most %{max} files"
+  pl: "Skrypt może zaimportować najwyżej %{max} plików"
+http.script.import.failed:
+  en: "Cannot import '%{name}': %{why}"
+  pl: "Nie można zaimportować '%{name}': %{why}"
+http.script.import.missing:
+  en: "%{path} is not a file of the project"
+  pl: "%{path} nie jest plikiem projektu"
+http.script.import.large:
+  en: "%{path} is larger than 1 MiB"
+  pl: "%{path} jest większy niż 1 MiB"
+http.script.file.failed:
+  en: "Cannot read the script %{path}: %{why}"
+  pl: "Nie można odczytać skryptu %{path}: %{why}"
+http.script.worker.start:
+  en: "The script worker could not be started: %{error}"
+  pl: "Nie udało się uruchomić procesu skryptów: %{error}"
+http.script.worker.gone:
+  en: "The script worker ended unexpectedly"
+  pl: "Proces skryptów zakończył się nieoczekiwanie"
+http.script.pre_failed:
+  en: "The request was not sent: its pre-request script failed. %{error}"
+  pl: "Żądanie nie zostało wysłane: skrypt wstępny zakończył się błędem. %{error}"
+http.script.stopped.time:
+  en: "Script stopped: the time limit was exceeded"
+  pl: "Skrypt zatrzymany: przekroczono limit czasu"
+http.script.stopped.memory:
+  en: "Script stopped: the memory limit was exceeded"
+  pl: "Skrypt zatrzymany: przekroczono limit pamięci"
+http.script.stopped.delay:
+  en: "Script stopped: its delays added up to too much"
+  pl: "Skrypt zatrzymany: suma opóźnień jest zbyt duża"
+http.script.stopped.killed:
+  en: "Script stopped: the script worker did not answer and was ended"
+  pl: "Skrypt zatrzymany: proces skryptów nie odpowiedział i został zakończony"
+http.tab.response:
+  en: "Response"
+  pl: "Odpowiedź"
+http.tab.tests:
+  en: "Tests"
+  pl: "Testy"
+http.tab.pre:
+  en: "Pre-request script"
+  pl: "Skrypt wstępny"
+http.tab.post:
+  en: "Response handler"
+  pl: "Obsługa odpowiedzi"
+http.tab.auth:
+  en: "Authentication"
+  pl: "Uwierzytelnianie"
+http.tests.none:
+  en: "No test ran. Add client.test(\"name\", () => …) to a response handler."
+  pl: "Żaden test nie został uruchomiony. Dodaj client.test(\"nazwa\", () => …) w obsłudze odpowiedzi."
+http.tests.count.one:
+  en: "%{n} test"
+  pl: "%{n} test"
+http.tests.count.few:
+  en: "%{n} tests"
+  pl: "%{n} testy"
+http.tests.count.many:
+  en: "%{n} tests"
+  pl: "%{n} testów"
+http.tests.passed.one:
+  en: "%{n} passed"
+  pl: "%{n} zaliczony"
+http.tests.passed.few:
+  en: "%{n} passed"
+  pl: "%{n} zaliczone"
+http.tests.passed.many:
+  en: "%{n} passed"
+  pl: "%{n} zaliczonych"
+http.tests.failed.one:
+  en: "%{n} failed"
+  pl: "%{n} niezaliczony"
+http.tests.failed.few:
+  en: "%{n} failed"
+  pl: "%{n} niezaliczone"
+http.tests.failed.many:
+  en: "%{n} failed"
+  pl: "%{n} niezaliczonych"
+http.tests.assert.false:
+  en: "The assertion failed"
+  pl: "Asercja nie powiodła się"
+http.tests.assert.missing:
+  en: "Expected a value, got %{got}"
+  pl: "Oczekiwano wartości, otrzymano %{got}"
+http.script.variables:
+  en: "Variables set by the script"
+  pl: "Zmienne ustawione przez skrypt"
+http.script.output:
+  en: "SCRIPT OUTPUT"
+  pl: "WYJŚCIE SKRYPTU"
+http.script.none.pre:
+  en: "This request has no pre-request script."
+  pl: "To żądanie nie ma skryptu wstępnego."
+http.script.none.post:
+  en: "This request has no response handler."
+  pl: "To żądanie nie ma obsługi odpowiedzi."
+http.script.done.pre:
+  en: "Script finished in %{ms} ms before the request was sent"
+  pl: "Skrypt wykonany w %{ms} ms przed wysłaniem żądania"
+http.script.done.post:
+  en: "Script finished in %{ms} ms after the response arrived"
+  pl: "Skrypt wykonany w %{ms} ms po otrzymaniu odpowiedzi"
+http.script.errors_note:
+  en: "Script errors do not stop the next requests of this run."
+  pl: "Błędy skryptów nie przerywają wysyłania kolejnych żądań w tym uruchomieniu."
+http.script.goto:
+  en: "Go to line"
+  pl: "Przejdź do wiersza"
+http.script.at_line:
+  en: "script at line %{line}"
+  pl: "skrypt w wierszu %{line}"
+http.script.stopped.time_limit:
+  en: "Script stopped: the time limit (%{secs} s) was exceeded"
+  pl: "Skrypt zatrzymany: przekroczono limit czasu (%{secs} s)"
+http.auth.none:
+  en: "No token was used for this request."
+  pl: "To żądanie nie użyło tokena."
+http.tab.access:
+  en: "Response tab: %{name}"
+  pl: "Karta odpowiedzi: %{name}"
+http.auth.log.stored:
+  en: "Used the stored token"
+  pl: "Użyto zapisanego tokena"
+http.auth.log.refresh_failed:
+  en: "Refreshing the token failed"
+  pl: "Odświeżenie tokena nie powiodło się"
+http.auth.log.refused:
+  en: "The server refused"
+  pl: "Serwer odmówił"
+http.auth.log.saved_keyring:
+  en: "Saved the token in the system's credential store"
+  pl: "Zapisano token w pęku kluczy systemu"
+http.auth.log.saved_session:
+  en: "Kept the token for this session only: the system has no credential store"
+  pl: "Token zachowany tylko na czas tej sesji: system nie ma pęku kluczy"
+http.auth.log.save_failed:
+  en: "The token could not be saved"
+  pl: "Nie udało się zapisać tokena"
+http.auth.log.credentials:
+  en: "Got a token with the client credentials"
+  pl: "Pobrano token za pomocą danych klienta"
+http.auth.log.password:
+  en: "Got a token with the user's password"
+  pl: "Pobrano token za pomocą hasła użytkownika"
+http.auth.log.refreshed:
+  en: "Refreshed the token"
+  pl: "Odświeżono token"
+http.auth.log.exchanged_code:
+  en: "Exchanged the code for a token"
+  pl: "Wymieniono kod na token"
+http.auth.log.opened:
+  en: "Opened the browser"
+  pl: "Otwarto przeglądarkę"
+http.auth.log.redirect:
+  en: "Received the redirect"
+  pl: "Odebrano przekierowanie"
+http.auth.log.device:
+  en: "Asked for a device code"
+  pl: "Poproszono o kod urządzenia"
+http.auth.log.device_code:
+  en: "Enter the code %{code} in the browser"
+  pl: "Wpisz kod %{code} w przeglądarce"
+http.auth.log.polled:
+  en: "Waited for the device to be approved"
+  pl: "Poczekano na zatwierdzenie urządzenia"
+http.auth.error.unknown:
+  en: "No authentication entry named '%{name}' under Security.Auth in the environment files"
+  pl: "Brak wpisu uwierzytelniania '%{name}' w Security.Auth w plikach środowiska"
+http.auth.error.grant:
+  en: "Authentication '%{name}': unknown Grant Type '%{grant}'. Use Authorization Code, Client Credentials, Device Authorization, Implicit or Password"
+  pl: "Uwierzytelnianie '%{name}': nieznany Grant Type '%{grant}'. Użyj Authorization Code, Client Credentials, Device Authorization, Implicit lub Password"
+http.auth.error.missing:
+  en: "Authentication '%{name}' needs a '%{field}'"
+  pl: "Uwierzytelnianie '%{name}' wymaga pola '%{field}'"
+http.auth.error.request:
+  en: "Request to %{url} failed: %{error}"
+  pl: "Żądanie do %{url} nie powiodło się: %{error}"
+http.auth.error.not_json:
+  en: "The server did not answer with JSON: %{answer}"
+  pl: "Serwer nie odpowiedział JSON-em: %{answer}"
+http.auth.error.no_token:
+  en: "The answer has no access_token"
+  pl: "Odpowiedź nie zawiera access_token"
+http.auth.error.no_code:
+  en: "The redirect has no code"
+  pl: "Przekierowanie nie zawiera code"
+http.auth.error.url:
+  en: "'%{url}' is not a valid URL: %{error}"
+  pl: "'%{url}' nie jest poprawnym adresem URL: %{error}"
+http.auth.error.redirect:
+  en: "The Redirect URL '%{url}' must point to localhost with a port, such as http://localhost:8765/callback"
+  pl: "Redirect URL '%{url}' musi wskazywać localhost z portem, np. http://localhost:8765/callback"
+http.auth.error.port:
+  en: "Port %{port} for the redirect is not available: %{error}"
+  pl: "Port %{port} dla przekierowania jest niedostępny: %{error}"
+http.auth.error.timeout:
+  en: "Nobody finished the sign-in within %{secs} s"
+  pl: "Nikt nie dokończył logowania w ciągu %{secs} s"
+http.auth.error.state:
+  en: "The redirect came back with the wrong state; the sign-in was refused"
+  pl: "Przekierowanie wróciło z niewłaściwym state; logowanie odrzucono"
+http.auth.error.device:
+  en: "The server gave no device code"
+  pl: "Serwer nie podał kodu urządzenia"
+http.auth.error.not_acquired:
+  en: "The token '%{name}' was not acquired"
+  pl: "Token '%{name}' nie został pobrany"
+http.auth.error.token:
+  en: "The request was not sent: no token for '%{name}'. %{error}"
+  pl: "Żądanie nie zostało wysłane: brak tokena dla '%{name}'. %{error}"
+http.auth.scope:
+  en: "scope: %{scope}"
+  pl: "zakres: %{scope}"
+http.auth.no_token:
+  en: "No token yet"
+  pl: "Brak tokena"
+http.auth.no_expiry:
+  en: "The token does not say when it expires"
+  pl: "Token nie podaje daty wygaśnięcia"
+http.auth.valid:
+  en: "Token valid for %{span} more (expires %{at})"
+  pl: "Token ważny jeszcze %{span} (wygasa %{at})"
+http.auth.expired:
+  en: "The token expired at %{at}"
+  pl: "Token wygasł o %{at}"
+http.auth.kept.keyring:
+  en: "kept in the system's credential store"
+  pl: "przechowywany w pęku kluczy systemu"
+http.auth.kept.session:
+  en: "kept for this session only"
+  pl: "przechowywany tylko w tej sesji"
+http.auth.get:
+  en: "Get token"
+  pl: "Pobierz token"
+http.auth.refresh:
+  en: "Refresh token"
+  pl: "Odśwież token"
+http.auth.forget:
+  en: "Delete token"
+  pl: "Usuń token"
+http.auth.log:
+  en: "AUTHENTICATION LOG"
+  pl: "DZIENNIK UWIERZYTELNIANIA"
+http.auth.error.no_file:
+  en: "Open a .http file first"
+  pl: "Najpierw otwórz plik .http"
+http.auth.no_token_here:
+  en: "The request under the cursor uses no {{$auth.token(\"name\")}}"
+  pl: "Żądanie pod kursorem nie używa {{$auth.token(\"nazwa\")}}"
+http.tokens.title:
+  en: "TOKENS"
+  pl: "TOKENY"
+http.tokens.none:
+  en: "none"
+  pl: "brak"
+http.tokens.expired:
+  en: "expired"
+  pl: "wygasł"
+http.tokens.no_expiry:
+  en: "no expiry"
+  pl: "bez wygaśnięcia"
+http.menu.get_token:
+  en: "Get OAuth token"
+  pl: "Pobierz token OAuth"
+http.menu.refresh_token:
+  en: "Refresh OAuth token"
+  pl: "Odśwież token OAuth"
+prefs.http.script_limit:
+  en: "Script time limit"
+  pl: "Limit czasu skryptu"
+http.response.open_editor:
+  en: "Open in editor"
+  pl: "Otwórz w edytorze"
+http.response.show_file:
+  en: "Show file"
+  pl: "Pokaż plik"
+http.panel.requests:
+  en: "REQUESTS"
+  pl: "ŻĄDANIA"
+http.script.untrusted:
+  en: "Scripts are off until you trust this project. Use the button in the HTTP panel."
+  pl: "Skrypty są wyłączone, dopóki nie zaufasz temu projektowi. Użyj przycisku w panelu HTTP."
+http.trust.notice:
+  en: "This file has scripts. They run code from the project, so they stay off until you trust it."
+  pl: "Ten plik ma skrypty. Uruchamiają kod z projektu, więc są wyłączone, dopóki mu nie zaufasz."
+http.trust.title:
+  en: "Trust this project's scripts?"
+  pl: "Zaufać skryptom tego projektu?"
+http.trust.explain:
+  en: "This request has scripts. They run JavaScript from the project, in a separate sandboxed process, and can change variables and read the response. If you trust the project, its scripts will run from now on without asking again. Otherwise nothing is sent."
+  pl: "To żądanie ma skrypty. Uruchamiają JavaScript z projektu, w osobnym procesie z piaskownicą, i mogą zmieniać zmienne oraz czytać odpowiedź. Jeśli zaufasz projektowi, jego skrypty będą się od teraz uruchamiać bez ponownego pytania. W przeciwnym razie nic nie zostanie wysłane."
+http.trust.run:
+  en: "Trust and run"
+  pl: "Zaufaj i uruchom"
+http.trust.cancel:
+  en: "Don't run"
+  pl: "Nie uruchamiaj"
+http.trust.button:
+  en: "Trust project scripts"
+  pl: "Zaufaj skryptom projektu"
+http.panel.files:
+  en: "FILES"
+  pl: "PLIKI"
+http.panel.variables:
+  en: "VARIABLES"
+  pl: "ZMIENNE"
+http.panel.secrets:
+  en: "SECRETS"
+  pl: "SEKRETY"
+http.secret.save_keychain:
+  en: "Save to keychain"
+  pl: "Zapisz w pęku kluczy"
+http.secret.help:
+  en: "The value goes to the system's credential store, never to a file. At least 4 characters."
+  pl: "Wartość trafia do pęku kluczy systemu, nigdy do pliku. Minimum 4 znaki."
+http.tokens.empty:
+  en: "No OAuth entries under Security.Auth in the environment files"
+  pl: "Brak wpisów OAuth w Security.Auth w plikach środowiska"

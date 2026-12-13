@@ -153,7 +153,7 @@ fn path_steps(path: &str) -> Result<Vec<Step>, String> {
 }
 
 /// The value `path` points to, or `None` when the document has nothing there.
-fn follow<'a>(json: &'a Json, path: &str) -> Result<Option<&'a Json>, String> {
+pub(super) fn follow<'a>(json: &'a Json, path: &str) -> Result<Option<&'a Json>, String> {
     let mut current = json;
     for step in path_steps(path)? {
         let next = match step {

@@ -3,6 +3,7 @@
 use super::{
     body, digest,
     scope::Scope,
+    script::Script,
     syntax::{Origin, Request, blocks, split},
     vars::substitute,
 };
@@ -95,8 +96,8 @@ pub fn request_at(
         .or_else(|| all.iter().find(|block| split(block).is_some()))
         .ok_or_else(|| t!("http.error.no_request_in_file").into_owned())?;
     let parts = split(block).ok_or_else(|| t!("http.error.no_request").into_owned())?;
-    if parts.script {
-        return Err(t!("http.error.scripts").into_owned());
+    if let Some(error) = parts.script_errors.first() {
+        return Err(error.clone());
     }
     let captures = parts.captures.into_iter().collect::<Result<Vec<_>, _>>()?;
     let mut masked = Vec::new();
@@ -161,6 +162,40 @@ pub fn request_at(
         origin: Origin::default(),
     };
     Ok((name, request))
+}
+
+/// The scripts of one request, and why any could not be read.
+pub struct Scripts {
+    pub pre: Vec<Script>,
+    pub post: Vec<Script>,
+    pub name: String,
+    pub errors: Vec<String>,
+    /// The tokens the request asks for with `{{$auth.token("name")}}`.
+    pub tokens: Vec<String>,
+}
+
+/// The scripts of the request at `line`, found the way [`request_at`] finds the request.
+pub fn scripts_at(text: &str, line: usize) -> Option<Scripts> {
+    let all = blocks(text);
+    let block = all
+        .iter()
+        .rev()
+        .find(|block| block.start <= line && split(block).is_some())
+        .or_else(|| all.iter().find(|block| split(block).is_some()))?;
+    let parts = split(block)?;
+    let own: String = block
+        .lines
+        .iter()
+        .map(|(_, line)| *line)
+        .collect::<Vec<_>>()
+        .join("\n");
+    Some(Scripts {
+        pre: parts.pre,
+        post: parts.post,
+        name: block.name.clone(),
+        errors: parts.script_errors,
+        tokens: super::vars::auth_names(&own),
+    })
 }
 
 #[cfg(test)]
@@ -288,9 +323,17 @@ https://example.com/plain
     }
 
     #[test]
-    fn scripts_are_refused_instead_of_ignored() {
-        let text = "GET http://a.test\n\n> {% client.log(1) %}\n";
-        let error = request_at(text, 0, &BTreeMap::new(), Path::new(".")).unwrap_err();
-        assert_ne!(error, "");
+    fn scripts_are_read_apart_from_the_request_and_never_sent() {
+        let text = "### A\n< {% request.variables.set('x', 1) %}\nPOST http://a.test\nContent-Type: text/plain\n\nbody\n\n> {%\n  client.log(1)\n%}\n";
+        let (_, request) = request_at(text, 2, &BTreeMap::new(), Path::new(".")).unwrap();
+        assert_eq!(request.body, b"body");
+        assert_eq!(request.headers.len(), 1);
+        let found = scripts_at(text, 2).expect("a request");
+        assert_eq!((found.pre.len(), found.post.len()), (1, 1));
+        assert_eq!(found.pre[0].line, 1);
+        assert_eq!(found.post[0].line, 7);
+        let open = "GET http://a.test\n\n> {% client.log(1)\n";
+        let error = request_at(open, 0, &BTreeMap::new(), Path::new(".")).unwrap_err();
+        assert!(error.contains("%}"), "{error}");
     }
 }
