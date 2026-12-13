@@ -614,6 +614,9 @@ http.response.show_file:
 http.panel.requests:
   en: "REQUESTS"
   pl: "ŻĄDANIA"
+http.panel.files:
+  en: "FILES"
+  pl: "PLIKI"
 http.panel.variables:
   en: "VARIABLES"
   pl: "ZMIENNE"

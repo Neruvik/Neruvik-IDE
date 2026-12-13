@@ -189,6 +189,20 @@ fn delays_do_not_use_up_the_time_limit_and_timers_run_in_order() {
 }
 
 #[test]
+fn async_test_bodies_report_rejections() {
+    let report = execute(&job(
+        "client.test('late', async () => { await client.sleep(1); client.assert(false, 'nope'); });\nclient.test('fine', async () => { await Promise.resolve(); });",
+    ));
+    assert_eq!(report.error, None);
+    let passed: Vec<(&str, bool)> = report
+        .tests
+        .iter()
+        .map(|test| (test.name.as_str(), test.passed))
+        .collect();
+    assert_eq!(passed, [("late", false), ("fine", true)]);
+}
+
+#[test]
 fn helpers_hash_sign_query_and_generate() {
     let mut input = job(
         "const out = (k, v) => client.global.set(k, v);\nout('sha', crypto.sha256('abc'));\nout('md5', crypto.md5('abc'));\nout('hmac', crypto.hmac.sha256('key', 'The quick brown fox jumps over the lazy dog'));\nout('b64', crypto.sha256('abc', 'base64'));\nout('enc', crypto.base64.encode('hi'));\nout('dec', crypto.base64.decode('aGk='));\nout('path', jsonPath({a: {b: [1, {c: 'x'}]}}, '$.a.b[1].c'));\nout('gone', String(jsonPath({a: 1}, '$.b')));\nout('xml', xpath('<r><i>1</i><i>2</i></r>', '//i').join(','));\nout('uuid', $uuid);\nout('rnd', $random.integer(5, 6));\nout('env', $env.base_url);\nout('osenv', String($env.NERUVIK_SURELY_UNSET_VARIABLE));\nout('ts', typeof $timestamp);",

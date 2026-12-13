@@ -182,7 +182,7 @@ impl App {
     }
 
     fn tests_tab(&mut self, ui: &mut Ui) -> Option<Goto> {
-        let runs = self.http.scripts.clone();
+        let runs = std::mem::take(&mut self.http.scripts);
         let mut goto = None;
         egui::ScrollArea::vertical()
             .id_salt("http-tests")
@@ -220,6 +220,7 @@ impl App {
                 goto = Self::script_errors(ui, &runs, None);
                 output_section(ui, &runs, None);
             });
+        self.http.scripts = runs;
         goto
     }
 

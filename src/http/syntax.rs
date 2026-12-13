@@ -253,14 +253,22 @@ fn script_at(
         Ok(found) => Some(found),
         Err(error) => {
             errors.push(error);
-            // Nothing after an unclosed script can be told apart from its code.
+            // Code that is never closed runs up to the next line that starts a request, so
+            // the request below it survives; after a request there is nothing to save.
+            let taken = match phase {
+                Phase::Pre => lines[at + 1..]
+                    .iter()
+                    .position(|(_, line)| request_line(line.trim()).is_some())
+                    .map_or(lines.len() - at, |found| found + 1),
+                Phase::Post => lines.len() - at,
+            };
             Some((
                 Script {
                     phase,
                     source: script::Source::File(String::new()),
                     line: lines[at].0,
                 },
-                lines.len() - at,
+                taken,
             ))
         }
     }
@@ -423,6 +431,14 @@ mod tests {
         let custom = request_line("PURGE https://x.test/a HTTP/1.1");
         assert_eq!(custom, Some(("PURGE".into(), "https://x.test/a".into())));
         assert_eq!(request_line("Hello there"), None);
+    }
+
+    #[test]
+    fn an_unclosed_pre_request_script_keeps_the_request() {
+        let text = "< {%\nclient.log(1);\nGET http://a.test\n";
+        let parts = split(&blocks(text)[0]).expect("the request survives");
+        assert_eq!(parts.target, "http://a.test");
+        assert_eq!(parts.script_errors.len(), 1);
     }
 
     #[test]

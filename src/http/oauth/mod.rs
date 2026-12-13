@@ -39,6 +39,8 @@ pub struct Used {
     pub name: String,
     pub grant: Grant,
     pub scope: String,
+    /// Whether the code is proven with PKCE.
+    pub pkce: bool,
     /// Whether there is a token, and until when it works.
     pub validity: Validity,
     /// Where the token is kept.
@@ -83,6 +85,7 @@ impl Kit {
             name: config.name.clone(),
             grant: config.grant,
             scope: config.scope.clone(),
+            pkce: config.pkce.is_some(),
             validity: result.as_ref().map_or(Validity::Missing, |token| {
                 token
                     .expires_at

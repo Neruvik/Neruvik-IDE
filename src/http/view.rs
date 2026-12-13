@@ -218,7 +218,13 @@ impl App {
     /// The response in `self.http.result`: its status, headers and body, and the tabs of the
     /// scripts that ran for it.
     pub(super) fn http_single_response(&mut self, ui: &mut Ui) {
-        let text = self.http.result.clone();
+        // Taken for the frame instead of copied; the response can be large.
+        let text = std::mem::take(&mut self.http.result);
+        self.single_response(ui, &text);
+        self.http.result = text;
+    }
+
+    fn single_response(&mut self, ui: &mut Ui, text: &str) {
         if text.is_empty() {
             let message = RichText::new(t!("dock.http.empty")).color(pal().muted);
             Frame::new()
@@ -226,7 +232,7 @@ impl App {
                 .show(ui, |ui| ui.label(message));
             return;
         }
-        let parsed = parse(&text);
+        let parsed = parse(text);
         let tabs = self.http.has_tabs();
         let Some(status) = &parsed.status else {
             if tabs {
@@ -239,7 +245,7 @@ impl App {
             }
             return;
         };
-        let action = Self::status_row(ui, &text, &parsed, status, self.http.history_file.is_some());
+        let action = Self::status_row(ui, text, &parsed, status, self.http.history_file.is_some());
         self.apply_row_action(action, &parsed);
         if tabs {
             self.tab_strip(ui);

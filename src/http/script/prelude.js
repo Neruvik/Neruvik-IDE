@@ -55,6 +55,7 @@
     };
   };
 
+  const pendingTests = [];
   const show = (args) => args.map(text).join(' ');
   const client = {
     global: store(job.globals, out.globals),
@@ -65,15 +66,23 @@
       const result = { name: text(name), passed: true };
       try {
         if (typeof body !== 'function') throw new TypeError('client.test needs a function');
-        body();
+        const returned = body();
+        if (returned !== null && typeof returned === 'object' && typeof returned.then === 'function') {
+          // An async body passes only when its promise does.
+          pendingTests.push(Promise.resolve(returned).then(() => finish(), (error) => { fail(error); finish(); }));
+        }
       } catch (error) {
+        fail(error);
+      }
+      function fail(error) {
         result.passed = false;
         const e = error !== null && typeof error === 'object' ? error : { message: text(error) };
         if (e.neruvikAssertion && !e.custom) result.assertion = e.neruvikAssertion;
         else result.message = e.neruvikAssertion ? e.message : (e.name ? e.name + ': ' : '') + (e.message === undefined ? text(error) : e.message);
         Object.assign(result, where(e.stack));
       }
-      result.elapsed_ms = Math.round(host.now() - started);
+      function finish() { result.elapsed_ms = Math.round(host.now() - started); }
+      finish();
       out.tests.push(result);
     },
     assert: (condition, message) => {
@@ -123,9 +132,7 @@
   g.$env = new Proxy(Object.freeze({ ...job.environment }), {
     get: (target, name) => {
       if (typeof name !== 'string') return undefined;
-      if (Object.prototype.hasOwnProperty.call(target, name)) return target[name];
-      const value = host.env(name);
-      return value === null ? undefined : value;
+      return Object.prototype.hasOwnProperty.call(target, name) ? target[name] : undefined;
     },
   });
 
@@ -169,6 +176,8 @@
       timer.callback(...timer.args);
       return true;
     },
+    // Settles once every async test body has; the tests list is complete after it.
+    drain: () => Promise.all(pendingTests.splice(0)),
     output: () => JSON.stringify(out),
   };
 });

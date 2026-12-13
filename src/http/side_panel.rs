@@ -2,7 +2,7 @@
 //! variables, the secrets and the OAuth tokens.
 
 use super::{Scope, Source, is_http_file, summaries, ui::Vars};
-use crate::{App, Color32, Frame, RichText, Ui, language, pal};
+use crate::{App, Color32, Frame, PathBuf, RichText, Ui, language, pal};
 use egui::{FontId, Rect, Sense, Stroke, vec2};
 
 /// The width of the panel, as in the design.
@@ -170,6 +170,7 @@ impl App {
         };
         let mut folded = self.http.folded;
         let mut goto = None;
+        let mut open_file = None;
         let requests = summaries(&text);
         let selected = requests.iter().rposition(|summary| summary.line <= cursor);
         if section_header(
@@ -181,6 +182,29 @@ impl App {
             for (index, summary) in requests.iter().enumerate() {
                 if request_row(ui, summary, selected == Some(index)) {
                     goto = Some(summary.line);
+                }
+            }
+        }
+        let others: Vec<PathBuf> = self.workspace.as_ref().map_or_default(|workspace| {
+            workspace
+                .files
+                .iter()
+                .filter(|path| is_http_file(path) && **path != relative)
+                .cloned()
+                .collect()
+        });
+        if !others.is_empty() {
+            separator(ui);
+            if section_header(
+                ui,
+                &mut folded[4],
+                &t!("http.panel.files"),
+                &others.len().to_string(),
+            ) {
+                for path in &others {
+                    if file_row(ui, path) {
+                        open_file = Some(path.clone());
+                    }
                 }
             }
         }
@@ -196,7 +220,7 @@ impl App {
             self.secrets_form(ui, &relative);
         }
         separator(ui);
-        let count = self.token_count();
+        let count = self.token_count(&ui.ctx().clone());
         if section_header(
             ui,
             &mut folded[3],
@@ -206,6 +230,9 @@ impl App {
             self.http_tokens_section(ui);
         }
         self.http.folded = folded;
+        if let Some(path) = open_file {
+            self.open_tab(&path);
+        }
         if let Some(line) = goto {
             self.open_at(&relative, language::Position { line, character: 0 });
         }
@@ -262,6 +289,20 @@ impl App {
                     FontId::proportional(10.0),
                     pal().muted,
                 );
+            } else if response.hovered() && !captured.contains_key(name) {
+                // The context menu has this too; the button is for whoever does not look there.
+                let lock = Rect::from_center_size(at, vec2(18.0, 18.0));
+                let hit = ui.interact(lock, ui.scope_id().with(("lock", name)), Sense::click());
+                ui.painter().text(
+                    at,
+                    egui::Align2::CENTER_CENTER,
+                    "🔒",
+                    FontId::proportional(10.0),
+                    pal().muted,
+                );
+                if hit.on_hover_text(t!("http.secret.make")).clicked() {
+                    action = Some(Vars::Make(name.clone(), value.text.clone()));
+                }
             } else if captured.contains_key(name) {
                 let clear = Rect::from_center_size(at, vec2(16.0, 16.0));
                 let hit = ui.interact(clear, ui.scope_id().with(("clear", name)), Sense::click());
@@ -360,6 +401,26 @@ fn trim_to(text: &str, width: usize) -> String {
                 .collect::<String>()
         )
     }
+}
+
+/// Another `.http` file of the project; whether it was clicked.
+fn file_row(ui: &mut Ui, path: &std::path::Path) -> bool {
+    let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 24.0), Sense::click());
+    if response.hovered() {
+        ui.painter().rect_filled(rect, 5.0, pal().hover);
+    }
+    let shown = path.to_string_lossy();
+    ui.painter().text(
+        egui::pos2(rect.left() + 10.0, rect.center().y),
+        egui::Align2::LEFT_CENTER,
+        trim_to(&shown, 30),
+        FontId::proportional(12.0),
+        pal().ink,
+    );
+    response.widget_info(|| {
+        egui::WidgetInfo::labeled(egui::Role::Button, true, format!("Open file: {shown}"))
+    });
+    response.on_hover_text(shown.as_ref()).clicked()
 }
 
 /// One request of the list; whether it was clicked.

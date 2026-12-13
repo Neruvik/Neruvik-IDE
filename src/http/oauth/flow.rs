@@ -425,25 +425,37 @@ fn redirect(
     );
     (flow.browser)(url);
     let deadline = Instant::now() + flow.wait;
-    loop {
-        match listener.accept() {
-            Ok((stream, _)) => {
-                if let Some(params) = serve(stream, target.path(), state, fragment, flow)? {
-                    return Ok(params);
+    let (sender, receiver) = std::sync::mpsc::channel();
+    // Each connection has its own thread: a browser that connects and says nothing must not
+    // keep the real redirect waiting.
+    std::thread::scope(|scope| {
+        loop {
+            match listener.accept() {
+                Ok((stream, _)) => {
+                    let sender = sender.clone();
+                    let path = target.path();
+                    scope.spawn(move || {
+                        let _ = sender.send(serve(stream, path, state, fragment, flow));
+                    });
                 }
-            }
-            Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
-                if Instant::now() > deadline {
-                    let message =
-                        t!("http.auth.error.timeout", secs = flow.wait.as_secs()).into_owned();
-                    flow.log.add(false, t!("http.auth.log.redirect"), &message);
-                    return Err(message);
+                Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                    match receiver.try_recv() {
+                        Ok(Ok(Some(params))) => return Ok(params),
+                        Ok(Err(message)) => return Err(message),
+                        Ok(Ok(None)) | Err(_) => {}
+                    }
+                    if Instant::now() > deadline {
+                        let message =
+                            t!("http.auth.error.timeout", secs = flow.wait.as_secs()).into_owned();
+                        flow.log.add(false, t!("http.auth.log.redirect"), &message);
+                        return Err(message);
+                    }
+                    std::thread::sleep(Duration::from_millis(30));
                 }
-                std::thread::sleep(Duration::from_millis(30));
+                Err(error) => return Err(error.to_string()),
             }
-            Err(error) => return Err(error.to_string()),
         }
-    }
+    })
 }
 
 fn respond(mut stream: std::net::TcpStream, status: &str, body: &str) {
@@ -467,7 +479,7 @@ fn serve(
         .set_nonblocking(false)
         .map_err(|error| error.to_string())?;
     stream
-        .set_read_timeout(Some(Duration::from_secs(5)))
+        .set_read_timeout(Some(Duration::from_secs(2)))
         .map_err(|error| error.to_string())?;
     let mut head = Vec::new();
     let mut buffer = [0_u8; 2048];
@@ -516,9 +528,7 @@ fn serve(
             None => error.clone(),
         });
     }
-    if params.get("state").is_some_and(|got| got != state)
-        || (!params.contains_key("state") && !fragment)
-    {
+    if params.get("state").map(String::as_str) != Some(state) {
         respond(
             stream,
             "400 Bad Request",

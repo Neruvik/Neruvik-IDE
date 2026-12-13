@@ -172,14 +172,30 @@ fn execute_in(
     let api: Object<'_> = install.call((host, input)).map_err(thrown)?;
     let main = start(ctx, job).map_err(thrown)?;
     let timer: Function<'_> = api.get("timer").map_err(thrown)?;
+    settle(ctx, &main, &timer)?;
+    let drain: Function<'_> = api.get("drain").map_err(thrown)?;
+    // Async test bodies finish after the script does; their results are recorded then.
+    let pending = drain.call::<_, Promise<'_>>(()).map_err(thrown)?;
+    settle(ctx, &pending, &timer)?;
+    let output: Function<'_> = api.get("output").map_err(thrown)?;
+    output.call::<_, String>(()).map_err(thrown)
+}
+
+/// Runs jobs and timers until `promise` is settled and no timer is left.
+fn settle<'js>(
+    ctx: &Ctx<'js>,
+    promise: &Promise<'js>,
+    timer: &Function<'js>,
+) -> Result<(), Failure> {
+    let thrown = |error: Error| describe(ctx, &error);
     loop {
-        match main.finish::<Value<'_>>() {
+        match promise.finish::<Value<'js>>() {
             Ok(_) => {
                 // The script is done; timers it left behind still count.
                 if timer.call::<_, bool>(()).map_err(thrown)? {
                     continue;
                 }
-                break;
+                return Ok(());
             }
             Err(Error::WouldBlock) => {
                 if !timer.call::<_, bool>(()).map_err(thrown)? {
@@ -193,8 +209,6 @@ fn execute_in(
             Err(error) => return Err(thrown(error)),
         }
     }
-    let output: Function<'_> = api.get("output").map_err(thrown)?;
-    output.call::<_, String>(()).map_err(thrown)
 }
 
 /// Starts the script, as a module when it imports, and as plain code otherwise. Plain code
@@ -333,11 +347,11 @@ fn host<'js>(
             },
         )?,
     )?;
-    natives(ctx, &host, job)?;
+    natives(ctx, &host)?;
     Ok(host)
 }
 
-fn natives<'js>(ctx: &Ctx<'js>, host: &Object<'js>, job: &Job) -> rquickjs::Result<()> {
+fn natives<'js>(ctx: &Ctx<'js>, host: &Object<'js>) -> rquickjs::Result<()> {
     host.set(
         "sha",
         Function::new(
@@ -382,16 +396,6 @@ fn natives<'js>(ctx: &Ctx<'js>, host: &Object<'js>, job: &Job) -> rquickjs::Resu
         "dynamic",
         Function::new(ctx.clone(), |ctx: Ctx<'js>, name: String| {
             vars::dynamic(&name).map_err(|error| throw(&ctx, &error))
-        })?,
-    )?;
-    let environment = job.environment.clone();
-    host.set(
-        "env",
-        Function::new(ctx.clone(), move |name: String| -> Option<String> {
-            environment
-                .get(&name)
-                .cloned()
-                .or_else(|| std::env::var(&name).ok())
         })?,
     )?;
     host.set(

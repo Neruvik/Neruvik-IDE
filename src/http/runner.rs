@@ -97,6 +97,8 @@ pub struct Batch {
     stopped: Option<String>,
     /// The row whose response is open.
     pub opened: Option<usize>,
+    /// The row whose data the response view holds now.
+    shown: Option<usize>,
     steps: usize,
     environment: Option<String>,
 }
@@ -112,6 +114,7 @@ impl Batch {
             elapsed: None,
             stopped: None,
             opened: None,
+            shown: None,
             steps: 0,
             environment,
         }
@@ -715,21 +718,21 @@ impl App {
                     ui.link(format!("← {}", t!("http.run.results"))).clicked()
                 })
                 .inner;
-            let text = batch.rows[open].text.clone();
-            let notes = batch.rows[open].notes.clone();
-            let scripts = batch.rows[open].scripts.clone();
-            let auth = batch.rows[open].auth.clone();
             if back {
                 batch.opened = None;
-            }
-            self.http.result = text;
-            self.http.notes = notes;
-            if self.http.scripts.len() != scripts.len() {
+                batch.shown = None;
+            } else if batch.shown != Some(open) {
+                // The row's data is copied when it is opened, not on every frame.
+                let row = &batch.rows[open];
+                let scripts = row.scripts.clone();
+                self.http.result = row.text.clone();
+                self.http.notes = row.notes.clone();
                 self.http.tab =
                     super::script_view::failed_tab(&scripts).unwrap_or(super::tabs::Tab::Response);
+                self.http.scripts = scripts;
+                self.http.auth = row.auth.clone();
+                batch.shown = Some(open);
             }
-            self.http.scripts = scripts;
-            self.http.auth = auth;
             self.http_single_response(ui);
             return;
         }
@@ -756,6 +759,7 @@ impl App {
             });
         if open.is_some() {
             batch.opened = open.filter(|index| !batch.rows[*index].text.is_empty());
+            batch.shown = None;
         }
     }
 }

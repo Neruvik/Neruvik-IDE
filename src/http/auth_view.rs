@@ -5,7 +5,7 @@ use super::{
     Scope, is_http_file,
     oauth::{self, Force, Grant, Kept, Used},
     script_view::{SIDE, heading, note, rule},
-    ui::{TokenRow, TokenStatus},
+    ui::{TokenRead, TokenRow, TokenStatus},
 };
 use crate::{App, Context, Frame, PathBuf, RichText, Ui, pal};
 use egui::{FontId, vec2};
@@ -130,6 +130,7 @@ impl App {
                         name: entry.clone(),
                         grant: config.grant,
                         scope: config.scope.clone(),
+                        pkce: config.pkce.is_some(),
                         validity: oauth::Validity::Missing,
                         kept: None,
                         events: Vec::new(),
@@ -158,6 +159,7 @@ impl App {
         };
         self.http.tokens.job = None;
         *self.http.tokens.status.borrow_mut() = None;
+        *self.http.tokens.reading.borrow_mut() = None;
         match self
             .http
             .auth
@@ -189,7 +191,7 @@ impl App {
 
     /// The Authentication tab: each token the request used, its buttons and its log.
     pub(super) fn auth_tab(&mut self, ui: &mut Ui) {
-        let used = self.http.auth.clone();
+        let used = std::mem::take(&mut self.http.auth);
         let busy = self.http.tokens.job.is_some();
         let mut asked = None;
         egui::ScrollArea::vertical()
@@ -202,22 +204,20 @@ impl App {
                     return;
                 }
                 for entry in &used {
-                    if let Some(action) = self.auth_entry(ui, entry, busy) {
+                    if let Some(action) = Self::auth_entry(ui, entry, busy) {
                         asked = Some((entry.name.clone(), action));
                     }
                 }
             });
+        self.http.auth = used;
         if let Some((name, action)) = asked {
             let ctx = ui.ctx().clone();
             self.start_token_job(&name, action, &ctx);
         }
     }
 
-    fn auth_entry(&self, ui: &mut Ui, entry: &Used, busy: bool) -> Option<TokenAction> {
+    fn auth_entry(ui: &mut Ui, entry: &Used, busy: bool) -> Option<TokenAction> {
         let mut asked = None;
-        let pkce = self
-            .token_config(&entry.name)
-            .is_ok_and(|config| config.pkce.is_some());
         Frame::new()
             .inner_margin(egui::Margin {
                 left: SIDE,
@@ -236,7 +236,7 @@ impl App {
                                 .color(pal().ink),
                         );
                         ui.add_space(3.0);
-                        let line = grant_line(entry.grant, pkce, &entry.scope);
+                        let line = grant_line(entry.grant, entry.pkce, &entry.scope);
                         ui.label(RichText::new(line).size(12.0).color(pal().muted));
                     });
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::TOP), |ui| {
@@ -281,7 +281,7 @@ impl App {
     }
 
     /// The tokens of the environment of the active file, read now and then, not every frame.
-    fn token_rows(&self) -> Vec<TokenRow> {
+    fn token_rows(&self, ctx: &egui::Context) -> Vec<TokenRow> {
         let Some((file, text, selected)) = self.active_http() else {
             return Vec::new();
         };
@@ -296,6 +296,33 @@ impl App {
         {
             return status.rows.clone();
         }
+        if let Some(read) = self
+            .http
+            .tokens
+            .reading
+            .borrow()
+            .as_ref()
+            .filter(|read| read.key == key)
+        {
+            {
+                match read.tokens.try_recv() {
+                    Ok(tokens) => {
+                        let mut rows = read.rows.clone();
+                        for (row, token) in rows.iter_mut().zip(tokens) {
+                            row.token = token;
+                        }
+                        *self.http.tokens.status.borrow_mut() = Some(TokenStatus {
+                            at: Instant::now(),
+                            key,
+                            rows: rows.clone(),
+                        });
+                        return rows;
+                    }
+                    Err(mpsc::TryRecvError::Empty) => return read.rows.clone(),
+                    Err(mpsc::TryRecvError::Disconnected) => {}
+                }
+            }
+        }
         let loaded = self.http_environment_at(&file, selected.as_deref());
         let scope = Scope::new(&text, &self.http.captured, &loaded.environment);
         let values: BTreeMap<String, String> = scope
@@ -309,31 +336,39 @@ impl App {
             .map(|name| {
                 let fill = |value: &str| super::vars::substitute(value, &scope, &mut Vec::new());
                 let config = oauth::config::read(&name, &values, &fill);
-                let token = kit.status(&name);
                 TokenRow {
                     problem: config.err(),
-                    token,
+                    token: None,
                     name,
                 }
             })
             .collect();
-        *self.http.tokens.status.borrow_mut() = Some(TokenStatus {
-            at: Instant::now(),
+        // The keyring can be slow, or ask the person to unlock it: it is read in a thread.
+        let (sender, receiver) = mpsc::channel();
+        let names: Vec<String> = rows.iter().map(|row| row.name.clone()).collect();
+        let ctx = ctx.clone();
+        std::thread::spawn(move || {
+            let tokens = names.iter().map(|name| kit.status(name)).collect();
+            let _ = sender.send(tokens);
+            ctx.request_repaint();
+        });
+        *self.http.tokens.reading.borrow_mut() = Some(TokenRead {
             key,
             rows: rows.clone(),
+            tokens: receiver,
         });
         rows
     }
 
     /// How many entries the environment of the active file has.
-    pub(super) fn token_count(&self) -> usize {
-        self.token_rows().len()
+    pub(super) fn token_count(&self, ctx: &egui::Context) -> usize {
+        self.token_rows(ctx).len()
     }
 
     /// The entries of the environment, how long each token works, and a button to get or
     /// refresh it.
     pub(super) fn http_tokens_section(&mut self, ui: &mut Ui) {
-        let rows = self.token_rows();
+        let rows = self.token_rows(&ui.ctx().clone());
         if rows.is_empty() {
             ui.add_space(4.0);
             ui.label(

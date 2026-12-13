@@ -92,6 +92,16 @@ pub(super) struct Tokens {
     pub(super) job: Option<(String, Receiver<oauth::Used>)>,
     /// What is known about the tokens of the entries, read again now and then.
     pub(super) status: RefCell<Option<TokenStatus>>,
+    /// The keyring is read off the interface thread: the rows as far as known, and the tokens
+    /// when they arrive.
+    pub(super) reading: RefCell<Option<TokenRead>>,
+}
+
+/// A read of the stored tokens that is under way.
+pub(super) struct TokenRead {
+    pub(super) key: (PathBuf, Option<String>),
+    pub(super) rows: Vec<TokenRow>,
+    pub(super) tokens: Receiver<Vec<Option<oauth::Token>>>,
 }
 
 impl Default for Tokens {
@@ -101,6 +111,7 @@ impl Default for Tokens {
             browser: None,
             job: None,
             status: RefCell::new(None),
+            reading: RefCell::new(None),
         }
     }
 }
@@ -178,8 +189,8 @@ pub struct Panel {
     pub(super) proxy_password: String,
     /// Whether the HTTP panel shows on the right, in the place of the agent.
     pub(crate) shown: bool,
-    /// Which sections of the panel are folded: requests, variables, secrets, tokens.
-    pub(super) folded: [bool; 4],
+    /// Which sections of the panel are folded: requests, variables, secrets, tokens, other files.
+    pub(super) folded: [bool; 5],
     /// Whether the person was asked to add the private files to `.gitignore`.
     confirm_ignore: bool,
     /// Open the list of environments on the next frame.
@@ -577,6 +588,7 @@ impl App {
         self.http.scripts.clone_from(&finished.effects.runs);
         self.http.auth.clone_from(&finished.effects.auth);
         *self.http.tokens.status.borrow_mut() = None;
+        *self.http.tokens.reading.borrow_mut() = None;
         self.http.tab = super::script_view::failed_tab(&self.http.scripts).unwrap_or_else(|| {
             if self.http.auth.iter().any(|used| used.error.is_some()) {
                 super::tabs::Tab::Auth
