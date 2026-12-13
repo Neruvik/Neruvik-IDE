@@ -168,6 +168,7 @@ impl App {
             );
             return;
         };
+        self.scripts_trust_notice(ui, &text);
         let mut folded = self.http.folded;
         let mut goto = None;
         let mut open_file = None;
@@ -236,6 +237,31 @@ impl App {
         if let Some(line) = goto {
             self.open_at(&relative, language::Position { line, character: 0 });
         }
+    }
+
+    /// Scripts run code from the project, so they stay off until the project is trusted.
+    fn scripts_trust_notice(&mut self, ui: &mut Ui, text: &str) {
+        let trusted = self
+            .workspace
+            .as_ref()
+            .is_none_or(|workspace| workspace.trust.http_scripts);
+        if trusted || !(text.contains("{%") || text.contains("> ") || text.contains("< ")) {
+            return;
+        }
+        ui.add_space(6.0);
+        ui.label(
+            RichText::new(t!("http.trust.notice"))
+                .size(12.0)
+                .color(pal().muted),
+        );
+        ui.add_space(4.0);
+        if ui.button(t!("http.trust.button")).clicked() {
+            if let Some(workspace) = &mut self.workspace {
+                workspace.trust.http_scripts = true;
+            }
+            self.save_trust();
+        }
+        ui.add_space(6.0);
     }
 
     fn variables_rows(&mut self, ui: &mut Ui, relative: &std::path::Path, text: &str) {

@@ -188,6 +188,33 @@ fn delays_do_not_use_up_the_time_limit_and_timers_run_in_order() {
     assert_eq!(texts, ["main", "a", "awaited", "b"]);
 }
 
+fn trusted() -> Input {
+    Input {
+        trusted: true,
+        ..Input::default()
+    }
+}
+
+#[test]
+fn an_untrusted_project_runs_no_script() {
+    let dir = tempfile::tempdir().expect("dir");
+    let inline = Script {
+        phase: Phase::Pre,
+        source: Source::Inline {
+            code: "client.global.set('a', '1');".into(),
+            line: 0,
+            column: 0,
+        },
+        line: 0,
+    };
+    let ran = run(&inline, dir.path(), Path::new("api.http"), Input::default());
+    assert_eq!(
+        ran.report.error.map(|error| error.kind),
+        Some("Untrusted".into())
+    );
+    assert!(ran.report.globals.set.is_empty());
+}
+
 #[test]
 fn async_test_bodies_report_rejections() {
     let report = execute(&job(
@@ -273,12 +300,7 @@ fn modules_are_imported_from_the_project_and_a_script_can_come_from_a_file() -> 
         source: Source::File("scripts/prepare.js".into()),
         line: 0,
     };
-    let ran = run(
-        &from_file,
-        dir.path(),
-        Path::new("api.http"),
-        Input::default(),
-    );
+    let ran = run(&from_file, dir.path(), Path::new("api.http"), trusted());
     assert_eq!(ran.report.error, None, "{:?}", ran.report.error);
     assert_eq!(ran.report.variables.set["sig"], "k:a");
     assert_eq!(ran.name, "scripts/prepare.js");
@@ -292,7 +314,7 @@ fn modules_are_imported_from_the_project_and_a_script_can_come_from_a_file() -> 
         },
         line: 3,
     };
-    let ran = run(&inline, dir.path(), Path::new("api.http"), Input::default());
+    let ran = run(&inline, dir.path(), Path::new("api.http"), trusted());
     assert_eq!(
         ran.report.variables.set["s"], "k:1",
         "{:?}",
@@ -303,12 +325,7 @@ fn modules_are_imported_from_the_project_and_a_script_can_come_from_a_file() -> 
         source: Source::File("scripts/none.js".into()),
         line: 0,
     };
-    let ran = run(
-        &missing,
-        dir.path(),
-        Path::new("api.http"),
-        Input::default(),
-    );
+    let ran = run(&missing, dir.path(), Path::new("api.http"), trusted());
     assert!(
         ran.report
             .error
@@ -329,14 +346,7 @@ fn scripts_run_in_a_separate_process_that_is_replaced_after_it_is_stopped() {
         line: 0,
     };
     let dir = tempfile::tempdir().expect("a folder");
-    let go = |code: &str| {
-        run(
-            &script(code),
-            dir.path(),
-            Path::new("a.http"),
-            Input::default(),
-        )
-    };
+    let go = |code: &str| run(&script(code), dir.path(), Path::new("a.http"), trusted());
     let first = go("client.global.set('pid', 'x');");
     assert_eq!(first.report.error, None, "{:?}", first.report.error);
     let before = host::pid().expect("the first script starts the worker");

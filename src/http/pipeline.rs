@@ -55,6 +55,7 @@ pub(super) struct Session {
     pub environment: BTreeMap<String, String>,
     pub iteration: Option<Iteration>,
     pub limits: Limits,
+    pub trusted: bool,
 }
 
 impl Session {
@@ -66,6 +67,7 @@ impl Session {
             iteration: self.iteration.clone(),
             response: None,
             limits: self.limits,
+            trusted: self.trusted,
         }
     }
 }
@@ -123,7 +125,7 @@ pub(super) fn build(
     deferred: Deferred,
     scripts: &Scripts,
     paths: (&Path, &Path, &Path),
-    (limits, kit): (Limits, &oauth::Kit),
+    (limits, kit, trusted): (Limits, &oauth::Kit, bool),
     effects: &mut Effects,
 ) -> Result<Built, Refused> {
     let (file, root, directory) = paths;
@@ -142,6 +144,7 @@ pub(super) fn build(
         environment: BTreeMap::new(),
         iteration: scripts.iteration.clone(),
         limits,
+        trusted,
     };
     session.environment.clone_from(&session.variables);
     if let Some(request) = request {

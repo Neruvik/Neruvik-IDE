@@ -202,10 +202,29 @@ pub struct Input {
     pub iteration: Option<Iteration>,
     pub response: Option<ResponseData>,
     pub limits: Limits,
+    /// Whether the person trusts the project; its scripts do not run until they do.
+    pub trusted: bool,
 }
 
 /// Runs `script` and returns what it did. Blocks until it is done or stopped.
 pub fn run(script: &Script, root: &Path, file: &Path, input: Input) -> Run {
+    if !input.trusted {
+        return Run {
+            phase: script.phase,
+            name: slashed(file),
+            source: String::new(),
+            modules: BTreeMap::new(),
+            limits: input.limits,
+            report: Report {
+                error: Some(Failure {
+                    kind: "Untrusted".into(),
+                    message: t!("http.script.untrusted").into_owned(),
+                    ..Failure::default()
+                }),
+                ..Report::default()
+            },
+        };
+    }
     let prepared = match script.prepare(root, file) {
         Ok(prepared) => prepared,
         Err(message) => {

@@ -614,6 +614,15 @@ http.response.show_file:
 http.panel.requests:
   en: "REQUESTS"
   pl: "ŻĄDANIA"
+http.script.untrusted:
+  en: "Scripts are off until you trust this project. Use the button in the HTTP panel."
+  pl: "Skrypty są wyłączone, dopóki nie zaufasz temu projektowi. Użyj przycisku w panelu HTTP."
+http.trust.notice:
+  en: "This file has scripts. They run code from the project, so they stay off until you trust it."
+  pl: "Ten plik ma skrypty. Uruchamiają kod z projektu, więc są wyłączone, dopóki mu nie zaufasz."
+http.trust.button:
+  en: "Trust project scripts"
+  pl: "Zaufaj skryptom projektu"
 http.panel.files:
   en: "FILES"
   pl: "PLIKI"

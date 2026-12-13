@@ -26,6 +26,8 @@ pub struct Project {
     pub agent_allow: Vec<String>,
     /// Load the project's `.claude` settings and `.mcp.json` into the agent.
     pub claude_settings: bool,
+    /// Run the scripts of the project's `.http` files.
+    pub http_scripts: bool,
     /// Additional Elasticsearch roots, scoped to this project and environment.
     pub elastic_ca: BTreeMap<String, ElasticCa>,
 }

@@ -13,19 +13,77 @@
     }
   },
   "steps": [
-    {"open": "requests.http"},
-    {"frames": 5},
-    {"caret": [3, 1]},
-    {"frames": 5},
-    {"keys": "Mod+Enter"},
-    {"expect": {"visible": "Response tab: Tests", "timeout_ms": 20000}},
-    {"click": "Response tab: Tests"},
-    {"expect": {"visible": "Status 200"}},
-    {"expect": {"visible": "Returns the user"}},
-    {"expect": {"visible": "Expected a value, got undefined  ·  requests.http:11"}},
-    {"click": "Response tab: Pre-request script"},
-    {"expect": {"visible": "request.variables.set"}},
-    {"click": "Response tab: Response handler"},
-    {"expect": {"visible": "client.global.set"}}
+    {
+      "open": "requests.http"
+    },
+    {
+      "frames": 5
+    },
+    {
+      "click": "◧  HTTP panel"
+    },
+    {
+      "expect": {
+        "visible": "Trust project scripts"
+      }
+    },
+    {
+      "click": "Trust project scripts"
+    },
+    {
+      "frames": 3
+    },
+    {
+      "caret": [
+        3,
+        1
+      ]
+    },
+    {
+      "frames": 5
+    },
+    {
+      "click": "▶  Send"
+    },
+    {
+      "expect": {
+        "visible": "Response tab: Tests",
+        "timeout_ms": 20000
+      }
+    },
+    {
+      "click": "Response tab: Tests"
+    },
+    {
+      "expect": {
+        "visible": "Status 200"
+      }
+    },
+    {
+      "expect": {
+        "visible": "Returns the user"
+      }
+    },
+    {
+      "expect": {
+        "visible": "Expected a value, got undefined  ·  requests.http:11"
+      }
+    },
+    {
+      "click": "Response tab: Pre-request script"
+    },
+    {
+      "expect": {
+        "visible": "request.variables.set"
+      }
+    },
+    {
+      "click": "Response tab: Response handler"
+    },
+    {
+      "expect": {
+        "visible": "client.global.set"
+      }
+    }
   ]
 }

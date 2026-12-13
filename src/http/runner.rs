@@ -592,11 +592,21 @@ impl App {
         let limit = self.preferences.http.limit();
         let limits = self.preferences.http.script_limits();
         let kit = self.http_auth_kit(ready.selected.as_deref(), ctx);
+        let trusted = self
+            .workspace
+            .as_ref()
+            .is_some_and(|workspace| workspace.trust.http_scripts);
         let _ = batch;
         let (tx, rx) = mpsc::channel();
         let ctx = ctx.clone();
         std::thread::spawn(move || {
-            let finished = send_one(ready, &root, &directory, &transport, (limit, limits, kit));
+            let finished = send_one(
+                ready,
+                &root,
+                &directory,
+                &transport,
+                (limit, limits, kit, trusted),
+            );
             let _ = tx.send(finished);
             ctx.request_repaint();
         });
@@ -784,7 +794,7 @@ fn send_one(
     root: &Path,
     directory: &Path,
     transport: &Transport,
-    (limit, limits, kit): (usize, Limits, oauth::Kit),
+    (limit, limits, kit, trusted): (usize, Limits, oauth::Kit, bool),
 ) -> Finished {
     let Ready {
         name,
@@ -803,7 +813,7 @@ fn send_one(
         deferred,
         &scripts,
         paths,
-        (limits, &kit),
+        (limits, &kit, trusted),
         &mut effects,
     );
     let (name, outcome) = match built {
@@ -1154,6 +1164,9 @@ mod tests {
         app.recent_path = None;
         app.preferences_path = None;
         app.open_project(root, &ctx);
+        if let Some(workspace) = app.workspace.as_mut() {
+            workspace.trust.http_scripts = true;
+        }
         app.open_tab(Path::new(file));
         (app, ctx)
     }
@@ -1351,6 +1364,11 @@ mod tests {
         );
         fs::write(project.path().join("api.http"), text)?;
         let (mut app, ctx) = app_in(project.path(), "api.http");
+        app.workspace
+            .as_mut()
+            .expect("workspace")
+            .trust
+            .http_scripts = true;
         app.preferences.http.script_time_limit = 1;
         app.run_all_http(&ctx);
         wait(&mut app, &ctx);
