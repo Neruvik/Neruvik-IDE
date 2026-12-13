@@ -369,6 +369,88 @@ mod tests {
         assert!(send(&bad).is_err());
     }
 
+    fn transport_with_jar() -> (Transport, Arc<Jar>) {
+        let jar = Arc::new(Jar::default());
+        let transport = Transport {
+            jar: Some((Arc::clone(&jar), PathBuf::from("unused/cookies.json"))),
+            ..Transport::default()
+        };
+        (transport, jar)
+    }
+
+    #[test]
+    fn a_received_cookie_goes_with_the_next_request_and_a_custom_one_is_merged() {
+        let cookie = "HTTP/1.1 200 OK\r\nSet-Cookie: sid=abc; Path=/\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+        let empty = json_reply("200 OK", "{}");
+        let (port, server) = serve(vec![cookie.into(), empty.clone(), empty]);
+        let (transport, jar) = transport_with_jar();
+        send_with(&request(port, "POST", "/login"), &transport).unwrap();
+        assert_eq!(jar.len(), 1);
+        let response = send_with(&request(port, "GET", "/me"), &transport).unwrap();
+        assert_eq!(response.sent_cookie.as_deref(), Some("sid=abc"));
+        let mut custom = request(port, "GET", "/me");
+        custom.headers = vec![("Cookie".into(), "theme=dark; sid=mine".into())];
+        send_with(&custom, &transport).unwrap();
+        let seen = server.join().unwrap();
+        assert!(!seen[0].to_ascii_lowercase().contains("cookie:"), "{}", seen[0]);
+        assert!(seen[1].contains("sid=abc"), "{}", seen[1]);
+        assert!(seen[2].contains("theme=dark; sid=mine"), "{}", seen[2]);
+        assert!(!seen[2].contains("sid=abc"), "{}", seen[2]);
+    }
+
+    #[test]
+    fn no_cookie_jar_keeps_the_cookies_of_one_request_out() {
+        let cookie = "HTTP/1.1 200 OK\r\nSet-Cookie: tracking=1\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+        let (port, server) = serve(vec![cookie.into()]);
+        let (transport, jar) = transport_with_jar();
+        let mut sent = request(port, "GET", "/");
+        sent.directives.no_cookie_jar = true;
+        send_with(&sent, &transport).unwrap();
+        server.join().unwrap();
+        assert!(jar.is_empty());
+    }
+
+    #[test]
+    fn a_cookie_set_by_a_redirect_is_kept() {
+        let redirect = "HTTP/1.1 302 Found\r\nLocation: /home\r\nSet-Cookie: sid=hop\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+        let (port, server) = serve(vec![redirect.into(), json_reply("200 OK", "{}")]);
+        let (transport, jar) = transport_with_jar();
+        send_with(&request(port, "POST", "/login"), &transport).unwrap();
+        let seen = server.join().unwrap();
+        assert!(seen[1].contains("sid=hop"), "{}", seen[1]);
+        assert_eq!(jar.len(), 1);
+    }
+
+    #[test]
+    fn a_multipart_upload_reaches_the_wire_with_its_boundary() {
+        let (port, server) = serve(vec![json_reply("200 OK", "{}")]);
+        let mut sent = request(port, "POST", "/upload");
+        sent.headers = vec![(
+            "Content-Type".into(),
+            "multipart/form-data; boundary=B".into(),
+        )];
+        sent.body = b"--B\r\nContent-Disposition: form-data; name=\"file\"; filename=\"a.bin\"\r\n\r\n\x00\x01\r\n--B--\r\n".to_vec();
+        send(&sent).unwrap();
+        let seen = server.join().unwrap().remove(0);
+        assert!(seen.contains("multipart/form-data; boundary=B"), "{seen}");
+        assert!(seen.contains("filename=\"a.bin\""), "{seen}");
+        assert!(seen.contains("content-length: 81"), "{seen}");
+    }
+
+    #[test]
+    fn a_digest_challenge_is_answered_with_the_credentials() {
+        let challenge = "HTTP/1.1 401 Unauthorized\r\nWWW-Authenticate: Digest realm=\"r\", nonce=\"n1\", qop=\"auth\"\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+        let (port, server) = serve(vec![challenge.into(), json_reply("200 OK", "{}")]);
+        let mut sent = request(port, "GET", "/secure?a=1");
+        sent.digest = Some(("ada".into(), "pw".into()));
+        let response = send(&sent).unwrap();
+        let seen = server.join().unwrap();
+        assert_eq!(response.status, 200);
+        assert!(!seen[0].to_ascii_lowercase().contains("authorization"), "{}", seen[0]);
+        assert!(seen[1].contains("Digest username=\"ada\""), "{}", seen[1]);
+        assert!(seen[1].contains("uri=\"/secure?a=1\""), "{}", seen[1]);
+    }
+
     #[test]
     fn the_query_method_and_a_basic_header_reach_the_wire() {
         let (port, server) = serve(vec![json_reply("200 OK", "[]")]);

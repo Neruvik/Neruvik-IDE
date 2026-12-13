@@ -2779,7 +2779,7 @@ mod completion_tests {
         for line in [0, 8, 12] {
             app.execute_http_at(line, &ctx);
             for _ in 0..500 {
-                app.poll_http();
+                app.poll_http(&ctx);
                 if app.http.job.is_none() {
                     break;
                 }

@@ -58,7 +58,11 @@ pub(super) fn substitute(
         };
         let name = rest[start + 2..start + end].trim();
         if name.starts_with('$') {
-            out.push_str(&dynamic(name)?);
+            // `$index` and the like are set by `# @foreach`; the rest are dynamic.
+            match scope.get(name) {
+                Some(value) => out.push_str(&value.text),
+                None => out.push_str(&dynamic(name)?),
+            }
         } else {
             let value = scope
                 .get(name)

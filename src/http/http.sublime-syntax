@@ -13,6 +13,10 @@ contexts:
         1: keyword.other.directive.http
     - match: '^\s*(?:#|//).*$'
       scope: comment.line.http
+    - match: '^\s*(run|import)\b(.*)$'
+      captures:
+        1: keyword.other.directive.http
+        2: string.unquoted.path.http
     - match: '^\s*(@[\w.-]+)\s*(=)'
       captures:
         1: variable.other.http
@@ -76,10 +80,20 @@ contexts:
       captures:
         1: keyword.operator.redirect.http
         2: string.unquoted.path.http
-    - match: '^(\s*<)(\s+\S.*)$'
+    - match: '^(\s*<@?)(\s+\S.*)$'
       captures:
         1: keyword.operator.redirect.http
         2: string.unquoted.path.http
+    - match: '^--[\w''()+,./:=?-]+(?:--)?\s*$'
+      scope: keyword.operator.redirect.http
+    - match: '^(?i:(Content-(?:Disposition|Type|Transfer-Encoding|ID)))(:)'
+      captures:
+        1: entity.name.function.header.http
+        2: punctuation.separator.http
+    - match: '(?:^\s*|&)([\w.%\[\]-]+)(=)'
+      captures:
+        1: entity.name.function.key.http
+        2: keyword.operator.assignment.http
     - match: '\{\{[^}]*\}\}'
       scope: constant.numeric.template.http
     - match: '"(?:[^"\\\n]|\\.)*"(?=\s*:)'

@@ -188,8 +188,17 @@ fn string_end(text: &str) -> usize {
 }
 
 impl App {
-    /// The dock's view of the last response.
-    pub(crate) fn http_response(&self, ui: &mut Ui) {
+    /// The dock's view of the last response, or of the results of a run.
+    pub(crate) fn http_response(&mut self, ui: &mut Ui) {
+        if self.http.batch.as_ref().is_some_and(|batch| batch.multi) {
+            self.http_batch_view(ui);
+        } else {
+            self.http_single_response(ui);
+        }
+    }
+
+    /// The response in `self.http.result`: its status, headers and body.
+    pub(super) fn http_single_response(&self, ui: &mut Ui) {
         let text = &self.http.result;
         if text.is_empty() {
             let message = RichText::new(t!("dock.http.empty")).color(pal().muted);

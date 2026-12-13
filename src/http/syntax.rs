@@ -244,20 +244,26 @@ pub(super) struct Parts {
     /// The path of `< path`, when the whole body is read from a file.
     pub(super) body_file: Option<String>,
     pub(super) script: bool,
+    /// `# @foreach name in list`: what follows the directive.
+    pub(super) foreach: Option<String>,
 }
 
 pub(super) fn split(block: &Block<'_>) -> Option<Parts> {
     let mut directives = Directives::default();
     let mut script = false;
     let mut captures = Vec::new();
+    let mut foreach = None;
     let mut lines = block.lines.iter();
     let (number, first) = loop {
         let &(number, line) = lines.next()?;
-        if line.trim().is_empty() || variable(line).is_some() {
+        if line.trim().is_empty() || variable(line).is_some() || super::plan::is_statement(line) {
             continue;
         }
         if is_comment(line) {
             read_directive(line, &mut directives);
+            if let Some(text) = directive(line, "foreach") {
+                foreach = Some(text.to_owned());
+            }
             if let Some(text) = directive(line, "capture") {
                 captures.push(Capture::parse(text));
             }
@@ -322,6 +328,7 @@ pub(super) fn split(block: &Block<'_>) -> Option<Parts> {
         captures,
         body_file,
         script,
+        foreach,
     })
 }
 

@@ -5,6 +5,7 @@ use serde_json::{Value, json};
 use std::{
     fs, io,
     path::{Path, PathBuf},
+    time::SystemTime,
 };
 
 /// Where the history of a project lives, below its data folder.
@@ -15,6 +16,53 @@ fn pairs(items: &[(String, String)]) -> Vec<Value> {
         .iter()
         .map(|(name, value)| json!({"name": name, "value": value}))
         .collect()
+}
+
+/// The cookies of a `Cookie` header, as HAR `cookies`.
+fn request_cookies(header: Option<&str>) -> Vec<Value> {
+    header
+        .into_iter()
+        .flat_map(|header| header.split(';'))
+        .filter_map(|pair| pair.split_once('='))
+        .map(|(name, value)| json!({"name": name.trim(), "value": value.trim()}))
+        .collect()
+}
+
+/// The cookies of the `Set-Cookie` headers, as HAR `cookies`.
+fn response_cookies(headers: &[(String, String)]) -> Vec<Value> {
+    headers
+        .iter()
+        .filter(|(name, _)| name.eq_ignore_ascii_case("set-cookie"))
+        .filter_map(|(_, value)| {
+            let mut parts = value.split(';');
+            let (name, text) = parts.next()?.split_once('=')?;
+            let mut cookie = json!({"name": name.trim(), "value": text.trim()});
+            for attribute in parts {
+                let (key, text) = attribute.split_once('=').unwrap_or((attribute, ""));
+                match key.trim().to_ascii_lowercase().as_str() {
+                    "path" => cookie["path"] = json!(text.trim()),
+                    "domain" => cookie["domain"] = json!(text.trim()),
+                    "expires" => cookie["expires"] = json!(text.trim()),
+                    "httponly" => cookie["httpOnly"] = json!(true),
+                    "secure" => cookie["secure"] = json!(true),
+                    _ => {}
+                }
+            }
+            Some(cookie)
+        })
+        .collect()
+}
+
+/// Where the request was written, in the `_neruvik` field of the HAR entry. Other HAR tools
+/// ignore custom fields that start with an underscore.
+fn origin_field(request: &Request) -> Value {
+    let origin = &request.origin;
+    json!({
+        "file": origin.file,
+        "line": origin.line,
+        "name": origin.name,
+        "environment": origin.environment,
+    })
 }
 
 /// The HAR document for one exchange.
@@ -31,7 +79,7 @@ pub fn document(request: &Request, response: &Response) -> Value {
         "method": request.method,
         "url": request.url,
         "httpVersion": "HTTP/1.1",
-        "cookies": [],
+        "cookies": request_cookies(response.sent_cookie.as_deref()),
         "headers": pairs(&request.headers),
         "queryString": pairs(&query),
         "headersSize": -1,
@@ -57,7 +105,7 @@ pub fn document(request: &Request, response: &Response) -> Value {
                 "status": response.status,
                 "statusText": response.reason,
                 "httpVersion": response.version,
-                "cookies": [],
+                "cookies": response_cookies(&response.headers),
                 "headers": pairs(&response.headers),
                 "content": {"size": response.body.len(), "mimeType": mime, "text": response.text()},
                 "redirectURL": response.header("location").unwrap_or_default(),
@@ -66,6 +114,7 @@ pub fn document(request: &Request, response: &Response) -> Value {
             },
             "cache": {},
             "timings": {"send": 0, "wait": response.elapsed_ms, "receive": 0},
+            "_neruvik": origin_field(request),
         }],
     }})
 }
@@ -111,7 +160,8 @@ pub fn masked_document(request: &Request, response: &Response, also: &[String]) 
 }
 
 /// Writes the exchange as a new `.har` file in `history`, named by its time and method.
-/// Private values, and the values in `also`, are replaced by [`MASK`].
+/// Private values, and the values in `also`, are replaced by [`MASK`]. The history keeps at
+/// most `limit` files: the oldest ones are removed.
 ///
 /// # Errors
 ///
@@ -121,12 +171,56 @@ pub fn save(
     request: &Request,
     response: &Response,
     also: &[String],
+    limit: usize,
+) -> io::Result<PathBuf> {
+    let document = masked_document(request, response, also);
+    write(history, response.started, &request.method, &document, limit)
+}
+
+/// Writes a request that got no response, with status 0 and the error in `_error`, so that
+/// the history shows what failed.
+///
+/// # Errors
+///
+/// Fails when the folder or the file cannot be written.
+pub fn save_failure(
+    history: &Path,
+    request: &Request,
+    error: &str,
+    limit: usize,
+) -> io::Result<PathBuf> {
+    let started = SystemTime::now();
+    let response = Response {
+        version: "HTTP/1.1".into(),
+        status: 0,
+        reason: String::new(),
+        headers: Vec::new(),
+        body: Vec::new(),
+        elapsed_ms: 0,
+        started,
+        sent_cookie: None,
+    };
+    let mut document = masked_document(request, &response, &[]);
+    let mut secrets: Vec<&str> = request.masked.iter().map(String::as_str).collect();
+    secrets.retain(|secret| secret.len() >= MIN_MASKED);
+    let mut message = Value::String(error.to_owned());
+    mask(&mut message, &secrets);
+    document["log"]["entries"][0]["_error"] = message;
+    write(history, started, &request.method, &document, limit)
+}
+
+fn write(
+    history: &Path,
+    started: SystemTime,
+    method: &str,
+    document: &Value,
+    limit: usize,
 ) -> io::Result<PathBuf> {
     fs::create_dir_all(history)?;
     let stem = format!(
         "{}-{}",
-        clock::file_stamp(response.started),
-        request.method.to_ascii_lowercase()
+        clock::file_stamp(started),
+        method.to_ascii_lowercase()
     );
     let mut path = history.join(format!("{stem}.har"));
     for n in 1.. {
@@ -135,9 +229,35 @@ pub fn save(
         }
         path = history.join(format!("{stem}-{n}.har"));
     }
-    let text = serde_json::to_string_pretty(&masked_document(request, response, also))?;
-    fs::write(&path, text)?;
+    fs::write(&path, serde_json::to_string_pretty(document)?)?;
+    prune(history, limit);
     Ok(path)
+}
+
+/// The `.har` files of `history`, the oldest first.
+pub fn files(history: &Path) -> Vec<PathBuf> {
+    let mut files: Vec<PathBuf> = fs::read_dir(history)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|entry| entry.path())
+        .filter(|path| {
+            path.extension()
+                .is_some_and(|extension| extension.eq_ignore_ascii_case("har"))
+        })
+        .collect();
+    files.sort();
+    files
+}
+
+/// Removes the oldest files so that `limit` are left.
+pub fn prune(history: &Path, limit: usize) {
+    let files = files(history);
+    let excess = files.len().saturating_sub(limit.max(1));
+    for old in files.into_iter().take(excess) {
+        // A file that cannot be removed stays in the history.
+        let _ = fs::remove_file(old);
+    }
 }
 
 #[cfg(test)]
@@ -197,7 +317,7 @@ mod tests {
         request.body = "{\"password\":\"hunter22\",\"id\":42}".into();
         request.masked = vec!["hunter22".into(), "42".into()];
         response.body = b"{\"token\":\"fresh-token\",\"you\":\"hunter22\"}".to_vec();
-        let path = save(dir.path(), &request, &response, &["fresh-token".to_owned()])?;
+        let path = save(dir.path(), &request, &response, &["fresh-token".to_owned()], 200)?;
         let text = fs::read_to_string(path)?;
         assert!(!text.contains("hunter22"), "{text}");
         assert!(!text.contains("fresh-token"), "{text}");
@@ -211,8 +331,8 @@ mod tests {
         let dir = tempfile::tempdir()?;
         let history = dir.path().join("http/history");
         let (request, response) = exchange();
-        let first = save(&history, &request, &response, &[])?;
-        let second = save(&history, &request, &response, &[])?;
+        let first = save(&history, &request, &response, &[], 200)?;
+        let second = save(&history, &request, &response, &[], 200)?;
         assert_ne!(first, second);
         assert_eq!(first.extension().and_then(|e| e.to_str()), Some("har"));
         let text = fs::read_to_string(&second)?;

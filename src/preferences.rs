@@ -30,6 +30,8 @@ pub struct Preferences {
     pub(super) auto_save: AutoSave,
     pub window: Option<Window>,
     pub language: crate::i18n::Language,
+    /// The proxy and the history of the HTTP client.
+    pub http: crate::http::Settings,
 }
 
 #[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
@@ -99,6 +101,7 @@ impl Default for Preferences {
             auto_save: AutoSave::Off,
             window: None,
             language: crate::i18n::Language::System,
+            http: crate::http::Settings::default(),
         }
     }
 }

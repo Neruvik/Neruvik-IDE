@@ -11,3 +11,54 @@ http.error.certificate:
 http.error.certificate_no_key:
   en: "The file holds no private key"
   pl: "Plik nie zawiera klucza prywatnego"
+http.bar.run_all:
+  en: "Run all"
+  pl: "Uruchom wszystkie"
+http.bar.run_all.tooltip:
+  en: "Run every request of the file in order; stops at the first connection error"
+  pl: "Uruchom po kolei wszystkie żądania pliku; zatrzymuje się na pierwszym błędzie połączenia"
+http.run.title:
+  en: "Ran %{done} of %{total} requests"
+  pl: "Uruchomiono %{done} z %{total} żądań"
+http.run.results:
+  en: "Results"
+  pl: "Wyniki"
+http.run.errors.one:
+  en: "%{n} error"
+  pl: "%{n} błąd"
+http.run.errors.few:
+  en: "%{n} errors"
+  pl: "%{n} błędy"
+http.run.errors.many:
+  en: "%{n} errors"
+  pl: "%{n} błędów"
+http.run.error:
+  en: "Error"
+  pl: "Błąd"
+http.run.skipped:
+  en: "skipped"
+  pl: "pominięto"
+http.run.captured:
+  en: "captured: %{names}"
+  pl: "przechwycono: %{names}"
+http.run.stopped:
+  en: "The run stopped at the first connection error: %{error}"
+  pl: "Uruchomienie zatrzymane po pierwszym błędzie połączenia: %{error}"
+http.run.too_many:
+  en: "A run takes at most %{max} requests; does a file run itself?"
+  pl: "Uruchomienie obejmuje najwyżej %{max} żądań; czy plik uruchamia sam siebie?"
+http.run.no_file:
+  en: "Cannot read %{path}"
+  pl: "Nie można odczytać %{path}"
+http.run.no_request:
+  en: "No request named #%{name} in this file or the files it imports"
+  pl: "Brak żądania o nazwie #%{name} w tym pliku ani w importowanych"
+http.run.empty_list:
+  en: "@foreach: the list for %{name} has no elements"
+  pl: "@foreach: lista dla %{name} jest pusta"
+http.cookies.cleared:
+  en: "Cleared %{count} cookies"
+  pl: "Usunięto ciasteczka: %{count}"
+http.cookies.failed:
+  en: "Cookie jar: %{error}"
+  pl: "Ciasteczka: %{error}"

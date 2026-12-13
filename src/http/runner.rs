@@ -1,0 +1,985 @@
+//! Running more than one request: "Run all", `run` and `import` lines, and `# @foreach`.
+//!
+//! A run is a queue of steps. Each step is turned into a request just before it is sent, so
+//! a request sees what the requests before it captured and the cookies they received. The
+//! run stops at the first transport error; an answer with an error status does not stop it.
+
+use super::{
+    Choice, Request, Scope, Transport, cookies,
+    network::{Network, Proxy},
+    plan::{self, Item, Run, Target},
+    summaries,
+    ui::{Finished, run},
+    vars::substitute,
+};
+use crate::{App, Color32, Context, Dock, Frame, PathBuf, RichText, Ui, mpsc, pal};
+use std::{
+    collections::{BTreeMap, VecDeque},
+    path::{Component, Path},
+    sync::Arc,
+    time::{Duration, Instant},
+};
+
+/// The most steps one run takes, so that a file that runs itself ends.
+const MAX_STEPS: usize = 500;
+
+/// The service name of the proxy password in the system's credential store.
+const SERVICE: &str = "neruvik-http";
+
+/// What is known about a request that was sent.
+#[derive(Clone, Debug, Default)]
+pub struct Meta {
+    pub method: String,
+    pub url: String,
+    pub status: Option<u16>,
+    pub elapsed_ms: u128,
+}
+
+#[derive(Clone, Debug)]
+pub(super) enum Kind {
+    /// The request whose request line is at this line.
+    Request(usize),
+    /// Every request of the file.
+    File,
+    /// The request of this name, in the file or one of its imports.
+    Named(String),
+}
+
+/// One thing the run will do.
+#[derive(Clone, Debug)]
+pub(super) struct Step {
+    file: PathBuf,
+    kind: Kind,
+    overrides: BTreeMap<String, String>,
+    /// Whether `# @foreach` was already applied to this step.
+    expanded: bool,
+}
+
+/// How a request of the run ended.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum State {
+    Done { status: u16, elapsed_ms: u128 },
+    Failed(String),
+    Skipped,
+}
+
+/// A line of the results.
+#[derive(Clone, Debug)]
+pub struct Row {
+    pub name: String,
+    pub method: String,
+    pub target: String,
+    pub state: State,
+    /// The response as the dock shows it, behind the name.
+    pub text: String,
+    pub notes: Vec<String>,
+    pub captured: Vec<String>,
+}
+
+/// The requests of one run and what came of them.
+pub struct Batch {
+    title: String,
+    queue: VecDeque<Step>,
+    pub rows: Vec<Row>,
+    /// Whether the results are shown as a list, and not as one response.
+    pub multi: bool,
+    started: Instant,
+    elapsed: Option<Duration>,
+    /// The transport error that ended the run.
+    stopped: Option<String>,
+    /// The row whose response is open.
+    pub opened: Option<usize>,
+    steps: usize,
+    environment: Option<String>,
+}
+
+impl Batch {
+    fn new(title: String, steps: Vec<Step>, multi: bool, environment: Option<String>) -> Self {
+        Self {
+            title,
+            queue: steps.into(),
+            rows: Vec::new(),
+            multi,
+            started: Instant::now(),
+            elapsed: None,
+            stopped: None,
+            opened: None,
+            steps: 0,
+            environment,
+        }
+    }
+
+    pub fn finished(&self) -> bool {
+        self.elapsed.is_some()
+    }
+
+    fn finish(&mut self) {
+        self.elapsed = Some(self.started.elapsed());
+    }
+
+    fn fail(&mut self, name: String, error: String) {
+        self.rows.push(Row {
+            name,
+            method: String::new(),
+            target: String::new(),
+            state: State::Failed(error),
+            text: String::new(),
+            notes: Vec::new(),
+            captured: Vec::new(),
+        });
+    }
+
+    fn errors(&self) -> usize {
+        self.rows
+            .iter()
+            .filter(|row| matches!(row.state, State::Failed(_)))
+            .count()
+    }
+
+    fn sent(&self) -> usize {
+        self.rows
+            .iter()
+            .filter(|row| row.state != State::Skipped)
+            .count()
+    }
+}
+
+/// `dir/./a/../b.http` as `dir/b.http`, without asking the file system.
+fn normalize(path: &Path) -> PathBuf {
+    let mut out = PathBuf::new();
+    for part in path.components() {
+        match part {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                out.pop();
+            }
+            other => out.push(other.as_os_str()),
+        }
+    }
+    out
+}
+
+/// The file `target` names, from the folder of the file `from`.
+fn sibling(from: &Path, target: &str) -> PathBuf {
+    normalize(&from.parent().unwrap_or(Path::new("")).join(target))
+}
+
+fn step_for_run(file: &Path, run: &Run, inherited: &BTreeMap<String, String>) -> Step {
+    let mut overrides = inherited.clone();
+    overrides.extend(run.overrides.clone());
+    match &run.target {
+        Target::File(path) => Step {
+            file: sibling(file, path),
+            kind: Kind::File,
+            overrides,
+            expanded: false,
+        },
+        Target::Named(name) => Step {
+            file: file.to_path_buf(),
+            kind: Kind::Named(name.clone()),
+            overrides,
+            expanded: false,
+        },
+    }
+}
+
+/// `/path?query` of a URL, which is what the results list shows.
+fn short_target(url: &str) -> String {
+    url::Url::parse(url).map_or_else(
+        |_| url.to_owned(),
+        |parsed| match parsed.query() {
+            Some(query) => format!("{}?{query}", parsed.path()),
+            None => parsed.path().to_owned(),
+        },
+    )
+}
+
+impl App {
+    /// The text of a `.http` file: what the open tab holds, or the file.
+    fn http_text(&self, relative: &Path) -> Option<String> {
+        if let Some(tab) = self.tabs.iter().find(|tab| tab.relative == relative) {
+            return Some(tab.text.clone());
+        }
+        let root = self.workspace.as_ref()?.root();
+        std::fs::read_to_string(root.join(relative)).ok()
+    }
+
+    /// The cookie jar of the project.
+    pub(super) fn http_jar(&self) -> Option<(Arc<cookies::Jar>, PathBuf)> {
+        let root = self.workspace.as_ref()?.root();
+        let path = cookies::path(root);
+        let mut slot = self.http.jar.borrow_mut();
+        let jar = slot.get_or_insert_with(|| Arc::new(cookies::Jar::load(&path)));
+        Some((Arc::clone(jar), path))
+    }
+
+    /// Forgets every cookie of the project.
+    pub(crate) fn clear_http_cookies(&mut self, _: &str) {
+        if let Some((jar, path)) = self.http_jar() {
+            let count = jar.len();
+            jar.clear();
+            self.status = match jar.save(&path) {
+                Ok(()) => t!("http.cookies.cleared", count = count).into_owned(),
+                Err(error) => t!("http.cookies.failed", error = error).into_owned(),
+            };
+        }
+    }
+
+    /// The proxy of the settings, with its password from the credential store.
+    fn http_proxy(&self) -> Proxy {
+        let settings = &self.preferences.http;
+        let mut proxy = Proxy {
+            mode: settings.proxy_mode,
+            host: settings.proxy_host.clone(),
+            port: settings.proxy_port,
+            user: settings.proxy_user.clone(),
+            password: String::new(),
+        };
+        if !proxy.user.is_empty()
+            && let Ok(entry) = crate::credentials::entry(SERVICE, "proxy")
+            && let Ok(password) = entry.get_password()
+        {
+            proxy.password = password;
+        }
+        proxy
+    }
+
+    fn http_transport(&self, file: &Path, selected: Option<&str>) -> Transport {
+        let root = self.workspace.as_ref().map(|w| w.root().to_path_buf());
+        let ssl = root.as_ref().map_or_else(Default::default, |root| {
+            let directory = root.join(file);
+            let directory = directory.parent().unwrap_or(root);
+            super::network::Ssl::read(directory, root, selected)
+        });
+        Transport {
+            network: Network {
+                proxy: self.http_proxy(),
+                ssl,
+            },
+            jar: self.http_jar(),
+        }
+    }
+
+    /// Sends the request under `line`, or runs what the `run` line there says.
+    pub(super) fn start_http(&mut self, line: usize, selected: Option<&str>, ctx: &Context) {
+        let Some(tab) = self.active.and_then(|index| self.tabs.get(index)) else {
+            return;
+        };
+        let file = tab.relative.clone();
+        let step = plan::items(&tab.text)
+            .into_iter()
+            .find_map(|item| match item {
+                Item::Run(run) if run.line == line => {
+                    Some(step_for_run(&file, &run, &BTreeMap::new()))
+                }
+                _ => None,
+            });
+        let (step, multi) = match step {
+            Some(step) => (step, true),
+            None => (
+                Step {
+                    file: file.clone(),
+                    kind: Kind::Request(line),
+                    overrides: BTreeMap::new(),
+                    expanded: false,
+                },
+                false,
+            ),
+        };
+        self.begin_batch(&file, vec![step], multi, selected, ctx);
+    }
+
+    /// Runs every request of the active `.http` file, in the order of the file.
+    pub(crate) fn run_all_http(&mut self, ctx: &Context) {
+        let Some(tab) = self.active.and_then(|index| self.tabs.get(index)) else {
+            return;
+        };
+        if !super::is_http_file(&tab.relative) || self.http.job.is_some() {
+            return;
+        }
+        match self.http.choice(&tab.relative) {
+            Choice::Ask => self.http.asking_all = true,
+            choice => self.run_all_http_in(choice.name(), ctx),
+        }
+    }
+
+    /// Runs every request of the active `.http` file in the environment `selected`.
+    pub(super) fn run_all_http_in(&mut self, selected: Option<&str>, ctx: &Context) {
+        let Some(tab) = self.active.and_then(|index| self.tabs.get(index)) else {
+            return;
+        };
+        let file = tab.relative.clone();
+        let step = Step {
+            file: file.clone(),
+            kind: Kind::File,
+            overrides: BTreeMap::new(),
+            expanded: false,
+        };
+        self.begin_batch(&file, vec![step], true, selected, ctx);
+    }
+
+    fn begin_batch(
+        &mut self,
+        file: &Path,
+        steps: Vec<Step>,
+        multi: bool,
+        selected: Option<&str>,
+        ctx: &Context,
+    ) {
+        let title = file.display().to_string();
+        let batch = Batch::new(title, steps, multi, selected.map(str::to_owned));
+        self.http.batch = Some(batch);
+        self.http.notes.clear();
+        self.dock = Some(Dock::Http);
+        self.advance_http(ctx);
+    }
+
+    /// Takes the next step of the run that can be sent, and sends it; ends the run when
+    /// there is none.
+    pub(super) fn advance_http(&mut self, ctx: &Context) {
+        let Some(mut batch) = self.http.batch.take() else {
+            return;
+        };
+        while let Some(step) = batch.queue.pop_front() {
+            batch.steps += 1;
+            if batch.steps > MAX_STEPS {
+                let error = t!("http.run.too_many", max = MAX_STEPS).into_owned();
+                batch.fail(batch.title.clone(), error);
+                batch.queue.clear();
+                break;
+            }
+            if let Some(ready) = self.expand_step(&mut batch, step) {
+                self.http.result = format!("{}\n{}", ready.name, t!("http.sending"));
+                self.send_ready(ready, &batch, ctx);
+                self.http.batch = Some(batch);
+                return;
+            }
+        }
+        batch.finish();
+        // A single request is shown as the response itself.
+        let single = !batch.multi && batch.rows.len() <= 1;
+        let message = batch.rows.first().and_then(|row| match &row.state {
+            State::Failed(error) if row.text.is_empty() => Some(error.clone()),
+            _ => None,
+        });
+        if single {
+            if let Some(error) = message {
+                self.http.result = format!("{}\n{error}", batch.title);
+            }
+            self.http.batch = None;
+        } else {
+            self.http.batch = Some(batch);
+        }
+    }
+
+    /// Turns a step into a request that can be sent, or into more steps in front of the queue
+    /// or into a failed row. Only a request is returned.
+    fn expand_step(&self, batch: &mut Batch, step: Step) -> Option<Ready> {
+        match step.kind.clone() {
+            Kind::File => {
+                let Some(text) = self.http_text(&step.file) else {
+                    let error = t!("http.run.no_file", path = step.file.display()).into_owned();
+                    batch.fail(step.file.display().to_string(), error);
+                    return None;
+                };
+                let steps: Vec<Step> = plan::items(&text)
+                    .into_iter()
+                    .map(|item| match item {
+                        Item::Request { line, .. } => Step {
+                            file: step.file.clone(),
+                            kind: Kind::Request(line),
+                            overrides: step.overrides.clone(),
+                            expanded: false,
+                        },
+                        Item::Run(run) => step_for_run(&step.file, &run, &step.overrides),
+                    })
+                    .collect();
+                for next in steps.into_iter().rev() {
+                    batch.queue.push_front(next);
+                }
+                None
+            }
+            Kind::Named(name) => {
+                match self.find_named(&step.file, &name) {
+                    Some((file, line)) => batch.queue.push_front(Step {
+                        file,
+                        kind: Kind::Request(line),
+                        overrides: step.overrides,
+                        expanded: false,
+                    }),
+                    None => batch.fail(
+                        format!("#{name}"),
+                        t!("http.run.no_request", name = name).into_owned(),
+                    ),
+                }
+                None
+            }
+            Kind::Request(line) => self.expand_request(batch, step, line),
+        }
+    }
+
+    /// The file and line of the request `name`: in `file`, then in the files it imports.
+    fn find_named(&self, file: &Path, name: &str) -> Option<(PathBuf, usize)> {
+        let text = self.http_text(file)?;
+        if let Some(line) = plan::named(&text, name) {
+            return Some((file.to_path_buf(), line));
+        }
+        plan::imports(&text).into_iter().find_map(|path| {
+            let imported = sibling(file, &path);
+            let line = plan::named(&self.http_text(&imported)?, name)?;
+            Some((imported, line))
+        })
+    }
+
+    fn expand_request(&self, batch: &mut Batch, step: Step, line: usize) -> Option<Ready> {
+        let selected = batch.environment.clone();
+        let label = || format!("{}:{}", step.file.display(), line + 1);
+        let Some(text) = self.http_text(&step.file) else {
+            let error = t!("http.run.no_file", path = step.file.display()).into_owned();
+            batch.fail(step.file.display().to_string(), error);
+            return None;
+        };
+        if !step.expanded
+            && let Some(each) = plan::foreach(&text, line)
+        {
+            let loaded = self.http_environment_at(&step.file, selected.as_deref());
+            let scope = Scope::new(&text, &self.http.captured, &loaded.environment)
+                .with_overrides(step.overrides.clone());
+            let source = if each.source.contains("{{") {
+                substitute(&each.source, &scope, &mut Vec::new())
+            } else {
+                Ok(scope
+                    .get(&each.source)
+                    .map_or_else(|| each.source.clone(), |value| value.text))
+            };
+            let list = match source {
+                Ok(text) => plan::elements(&text),
+                Err(error) => {
+                    batch.fail(label(), error);
+                    return None;
+                }
+            };
+            if list.is_empty() {
+                batch.fail(label(), t!("http.run.empty_list", name = each.variable).into_owned());
+                return None;
+            }
+            batch.multi = true;
+            for (index, element) in list.into_iter().enumerate().rev() {
+                let mut overrides = step.overrides.clone();
+                overrides.insert(each.variable.clone(), element);
+                overrides.insert(plan::INDEX.to_owned(), index.to_string());
+                batch.queue.push_front(Step {
+                    overrides,
+                    expanded: true,
+                    ..step.clone()
+                });
+            }
+            return None;
+        }
+        match self.http_request_in(&step.file, &text, line, selected.as_deref(), step.overrides) {
+            Ok((name, request)) => Some(Ready {
+                name,
+                request,
+                file: step.file,
+                selected,
+            }),
+            Err(error) => {
+                batch.fail(label(), error);
+                None
+            }
+        }
+    }
+
+    fn send_ready(&mut self, ready: Ready, batch: &Batch, ctx: &Context) {
+        let Some(root) = self.workspace.as_ref().map(|w| w.root().to_path_buf()) else {
+            return;
+        };
+        let directory = root.join(&ready.file);
+        let directory = directory.parent().map_or_else(|| root.clone(), PathBuf::from);
+        let transport = self.http_transport(&ready.file, ready.selected.as_deref());
+        let limit = self.preferences.http.limit();
+        let _ = batch;
+        let (tx, rx) = mpsc::channel();
+        let ctx = ctx.clone();
+        let Ready { name, request, .. } = ready;
+        std::thread::spawn(move || {
+            let outcome = run(&request, &root, &directory, &transport, limit);
+            let _ = tx.send(Finished {
+                name,
+                result: outcome.result,
+                captured: outcome.captured,
+                notes: outcome.notes,
+                meta: outcome.meta,
+            });
+            ctx.request_repaint();
+        });
+        self.http.job = Some(rx);
+    }
+
+    /// Adds the finished request to the results, then goes on or ends the run.
+    pub(super) fn finish_http_request(&mut self, finished: Finished, ctx: &Context) {
+        let Some(batch) = self.http.batch.as_mut() else {
+            return;
+        };
+        let meta = &finished.meta;
+        let (state, text) = match &finished.result {
+            Ok(response) => (
+                State::Done {
+                    status: meta.status.unwrap_or_default(),
+                    elapsed_ms: meta.elapsed_ms,
+                },
+                format!("{}\n{response}", finished.name),
+            ),
+            Err(error) => (State::Failed(error.clone()), String::new()),
+        };
+        let transport_error = matches!(state, State::Failed(_));
+        batch.rows.push(Row {
+            name: finished.name,
+            method: meta.method.clone(),
+            target: short_target(&meta.url),
+            state,
+            text,
+            notes: finished.notes,
+            captured: finished.captured.into_iter().map(|(name, _)| name).collect(),
+        });
+        if transport_error {
+            let error = match &batch.rows.last().map(|row| &row.state) {
+                Some(State::Failed(error)) => error.clone(),
+                _ => String::new(),
+            };
+            batch.stopped = Some(error);
+            self.skip_rest();
+        } else {
+            self.advance_http(ctx);
+        }
+    }
+
+    /// Lists what the run did not get to as skipped, and ends it.
+    fn skip_rest(&mut self) {
+        let Some(mut batch) = self.http.batch.take() else {
+            return;
+        };
+        let mut work: VecDeque<Step> = std::mem::take(&mut batch.queue);
+        let mut seen = 0;
+        while let Some(step) = work.pop_front() {
+            seen += 1;
+            if seen > MAX_STEPS {
+                break;
+            }
+            let Some(text) = self.http_text(&step.file) else {
+                continue;
+            };
+            match step.kind {
+                Kind::File => {
+                    for item in plan::items(&text).into_iter().rev() {
+                        work.push_front(match item {
+                            Item::Request { line, .. } => Step {
+                                kind: Kind::Request(line),
+                                ..step.clone()
+                            },
+                            Item::Run(run) => step_for_run(&step.file, &run, &step.overrides),
+                        });
+                    }
+                }
+                Kind::Named(name) => {
+                    if let Some((file, line)) = self.find_named(&step.file, &name) {
+                        work.push_front(Step {
+                            file,
+                            kind: Kind::Request(line),
+                            ..step
+                        });
+                    }
+                }
+                Kind::Request(line) => {
+                    let found = summaries(&text).into_iter().find(|s| s.line == line);
+                    if let Some(found) = found {
+                        batch.rows.push(Row {
+                            name: found.name,
+                            method: found.method,
+                            target: short_target(&found.target),
+                            state: State::Skipped,
+                            text: String::new(),
+                            notes: Vec::new(),
+                            captured: Vec::new(),
+                        });
+                    }
+                }
+            }
+        }
+        batch.finish();
+        self.http.batch = Some(batch);
+    }
+
+    /// The results of a run, as the dock shows them.
+    pub(crate) fn http_batch_view(&mut self, ui: &mut Ui) {
+        let Some(batch) = self.http.batch.as_mut() else {
+            return;
+        };
+        if let Some(open) = batch.opened.filter(|open| *open < batch.rows.len()) {
+            let back = ui
+                .horizontal(|ui| {
+                    ui.add_space(12.0);
+                    ui.link(format!("← {}", t!("http.run.results"))).clicked()
+                })
+                .inner;
+            let text = batch.rows[open].text.clone();
+            let notes = batch.rows[open].notes.clone();
+            if back {
+                batch.opened = None;
+            }
+            self.http.result = text;
+            self.http.notes = notes;
+            self.http_single_response(ui);
+            return;
+        }
+        let mut open = None;
+        batch_header(ui, batch);
+        egui::ScrollArea::vertical()
+            .id_salt("http-run-rows")
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                ui.spacing_mut().item_spacing.y = 0.0;
+                for (index, row) in batch.rows.iter().enumerate() {
+                    if row_view(ui, row) {
+                        open = Some(index);
+                    }
+                }
+                if let Some(error) = &batch.stopped {
+                    ui.add_space(8.0);
+                    let note = t!("http.run.stopped", error = error.lines().next().unwrap_or(""));
+                    ui.horizontal(|ui| {
+                        ui.add_space(16.0);
+                        ui.label(RichText::new(note).size(12.0).color(pal().muted));
+                    });
+                }
+            });
+        if open.is_some() {
+            batch.opened = open.filter(|index| !batch.rows[*index].text.is_empty());
+        }
+    }
+}
+
+/// A request that is ready to be sent.
+pub(super) struct Ready {
+    name: String,
+    request: Request,
+    file: PathBuf,
+    selected: Option<String>,
+}
+
+fn status_color(state: &State) -> Color32 {
+    match state {
+        State::Done {
+            status: 200..=299, ..
+        } => pal().green,
+        State::Done { status: 500.., .. } | State::Failed(_) => pal().error,
+        State::Done { .. } => pal().amber,
+        State::Skipped => pal().muted,
+    }
+}
+
+fn method_color(method: &str) -> Color32 {
+    match method {
+        "GET" => pal().blue,
+        "POST" => pal().green,
+        "DELETE" => pal().error,
+        "PUT" | "PATCH" => pal().amber,
+        _ => pal().purple,
+    }
+}
+
+/// `Ran 3 of 4 requests · 1 error · requests.http · 1.4 s`.
+fn batch_header(ui: &mut Ui, batch: &Batch) {
+    let total = batch.rows.len() + batch.queue.len();
+    let line = Frame::new()
+        .inner_margin(egui::Margin::symmetric(16, 8))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 8.0;
+                if !batch.finished() {
+                    ui.spinner();
+                }
+                let title = t!("http.run.title", done = batch.sent(), total = total);
+                ui.label(RichText::new(title).strong().size(12.5));
+                let errors = batch.errors();
+                let mut facts = Vec::new();
+                if errors > 0 {
+                    facts.push((crate::i18n::plural("http.run.errors", errors), pal().error));
+                }
+                facts.push((batch.title.clone(), pal().muted));
+                let elapsed = batch.elapsed.unwrap_or_else(|| batch.started.elapsed());
+                facts.push((format!("{:.1} s", elapsed.as_secs_f32()), pal().muted));
+                for (text, color) in facts {
+                    ui.label(RichText::new("·").size(12.5).color(pal().muted));
+                    ui.label(RichText::new(text).size(12.5).color(color));
+                }
+            });
+            ui.horizontal(|ui| {
+                ui.label(RichText::new(t!("http.run.results")).strong().size(12.0));
+                ui.label(
+                    RichText::new(batch.rows.len().to_string())
+                        .size(11.5)
+                        .color(pal().muted),
+                );
+            });
+        });
+    crate::chrome::bottom_border(ui, line.response.rect, pal().soft_line);
+}
+
+/// One result; whether it was clicked.
+fn row_view(ui: &mut Ui, row: &Row) -> bool {
+    let failed = matches!(row.state, State::Failed(_));
+    let height = if failed && !row.method.is_empty() { 50.0 } else { 34.0 };
+    let (rect, response) =
+        ui.allocate_exact_size(egui::vec2(ui.available_width(), height), egui::Sense::click());
+    let clickable = !row.text.is_empty();
+    if clickable && response.hovered() {
+        ui.painter().rect_filled(rect, 0.0, pal().hover);
+    }
+    let painter = ui.painter();
+    let width = rect.width();
+    let mid = rect.top() + 17.0;
+    let at = |x: f32| egui::pos2(rect.left() + x, mid);
+    let (icon, color) = match &row.state {
+        State::Done { .. } => ("✓", pal().green),
+        State::Failed(_) => ("✕", pal().error),
+        State::Skipped => ("—", pal().muted),
+    };
+    let proportional = egui::FontId::proportional(12.5);
+    let mono = egui::FontId::monospace(11.5);
+    painter.text(at(16.0), egui::Align2::LEFT_CENTER, icon, proportional.clone(), color);
+    painter.text(
+        at(50.0),
+        egui::Align2::LEFT_CENTER,
+        &row.method,
+        egui::FontId::monospace(10.5),
+        if row.state == State::Skipped {
+            pal().muted
+        } else {
+            method_color(&row.method)
+        },
+    );
+    let name_color = if row.state == State::Skipped { pal().muted } else { pal().ink };
+    painter.text(at(110.0), egui::Align2::LEFT_CENTER, &row.name, proportional.clone(), name_color);
+    painter.text(at(width * 0.33), egui::Align2::LEFT_CENTER, &row.target, mono, pal().muted);
+    let (status, time) = match &row.state {
+        State::Done { status, elapsed_ms } => {
+            (status.to_string() + " " + &reason(*status), format!("{elapsed_ms} ms"))
+        }
+        State::Failed(_) => (t!("http.run.error").into_owned(), "—".to_owned()),
+        State::Skipped => (t!("http.run.skipped").into_owned(), "—".to_owned()),
+    };
+    painter.text(
+        at(width * 0.66),
+        egui::Align2::LEFT_CENTER,
+        status,
+        egui::FontId::proportional(12.5),
+        status_color(&row.state),
+    );
+    painter.text(at(width * 0.77), egui::Align2::LEFT_CENTER, time, proportional.clone(), pal().muted);
+    if !row.captured.is_empty() {
+        let note = t!("http.run.captured", names = row.captured.join(", "));
+        painter.text(
+            egui::pos2(rect.right() - 16.0, mid),
+            egui::Align2::RIGHT_CENTER,
+            note,
+            egui::FontId::proportional(11.5),
+            pal().muted,
+        );
+    }
+    if let State::Failed(error) = &row.state {
+        painter.text(
+            egui::pos2(rect.left() + 110.0, rect.top() + 36.0),
+            egui::Align2::LEFT_CENTER,
+            error.lines().next().unwrap_or(""),
+            egui::FontId::proportional(11.5),
+            pal().error,
+        );
+    }
+    painter.hline(rect.x_range(), rect.bottom(), egui::Stroke::new(1.0, pal().soft_line));
+    clickable && response.clicked()
+}
+
+/// The reason phrase of a status code.
+fn reason(status: u16) -> String {
+    reqwest::StatusCode::from_u16(status)
+        .ok()
+        .and_then(|code| code.canonical_reason())
+        .unwrap_or_default()
+        .to_owned()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::{
+        fs,
+        io::{self, Read as _, Write as _},
+        net::TcpListener,
+    };
+
+    /// Answers each connection with the next canned reply and returns the requests it saw.
+    fn serve(replies: Vec<String>) -> (u16, std::thread::JoinHandle<Vec<String>>) {
+        let listener = TcpListener::bind("127.0.0.1:0").expect("a port");
+        let port = listener.local_addr().expect("an address").port();
+        let handle = std::thread::spawn(move || {
+            let mut seen = Vec::new();
+            for reply in replies {
+                let (mut stream, _) = listener.accept().expect("a connection");
+                let mut buffer = [0_u8; 8192];
+                let read = stream.read(&mut buffer).expect("a request");
+                seen.push(String::from_utf8_lossy(&buffer[..read]).into_owned());
+                stream.write_all(reply.as_bytes()).expect("a reply");
+            }
+            seen
+        });
+        (port, handle)
+    }
+
+    fn reply(extra: &str, body: &str) -> String {
+        format!(
+            "HTTP/1.1 200 OK\r\n{extra}Content-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+        )
+    }
+
+    fn app_in(root: &Path, file: &str) -> (App, Context) {
+        let ctx = Context::default();
+        let mut app = App::new(&ctx, None);
+        app.recent_path = None;
+        app.preferences_path = None;
+        app.open_project(root, &ctx);
+        app.open_tab(Path::new(file));
+        (app, ctx)
+    }
+
+    fn wait(app: &mut App, ctx: &Context) {
+        for _ in 0..1000 {
+            app.poll_http(ctx);
+            if app.http.job.is_none() {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        panic!("the run did not finish: {}", app.http.result);
+    }
+
+    #[test]
+    fn run_all_sends_every_request_with_the_cookie_the_upload_and_each_list_element() -> io::Result<()> {
+        let (port, server) = serve(vec![
+            reply("Set-Cookie: sid=abc; Path=/\r\n", "{}"),
+            reply("", "{}"),
+            reply("", "{}"),
+            reply("", "{}"),
+            reply("", "{}"),
+        ]);
+        let project = tempfile::tempdir()?;
+        let root = project.path();
+        fs::write(root.join("note.txt"), "file content")?;
+        let text = [
+            format!("@host = http://127.0.0.1:{port}"),
+            "@ids = [\"a\", \"b\"]".to_owned(),
+            String::new(),
+            "### Login".to_owned(),
+            "POST {{host}}/login".to_owned(),
+            String::new(),
+            "### Me".to_owned(),
+            "GET {{host}}/me".to_owned(),
+            String::new(),
+            "### Upload".to_owned(),
+            "POST {{host}}/upload".to_owned(),
+            "Content-Type: multipart/form-data; boundary=WebAppBoundary".to_owned(),
+            String::new(),
+            "--WebAppBoundary".to_owned(),
+            "Content-Disposition: form-data; name=\"title\"".to_owned(),
+            String::new(),
+            "Hello".to_owned(),
+            "--WebAppBoundary".to_owned(),
+            "Content-Disposition: form-data; name=\"note\"; filename=\"note.txt\"".to_owned(),
+            String::new(),
+            "< ./note.txt".to_owned(),
+            "--WebAppBoundary--".to_owned(),
+            String::new(),
+            "### Each".to_owned(),
+            "# @foreach id in {{ids}}".to_owned(),
+            "GET {{host}}/items/{{id}}?position={{$index}}".to_owned(),
+        ]
+        .join("\n");
+        fs::write(root.join("api.http"), text)?;
+        let (mut app, ctx) = app_in(root, "api.http");
+        app.run_all_http(&ctx);
+        wait(&mut app, &ctx);
+        let batch = app.http.batch.as_ref().expect("the results of the run");
+        let names: Vec<&str> = batch.rows.iter().map(|row| row.name.as_str()).collect();
+        assert_eq!(names, ["Login", "Me", "Upload", "Each", "Each"], "{:?}", batch.rows);
+        assert!(batch.finished() && batch.multi);
+        let seen = server.join().expect("the server finished");
+        assert!(!seen[0].to_ascii_lowercase().contains("cookie:"), "{}", seen[0]);
+        assert!(seen[1].contains("sid=abc"), "{}", seen[1]);
+        assert!(seen[2].contains("filename=\"note.txt\""), "{}", seen[2]);
+        assert!(seen[2].contains("file content"), "{}", seen[2]);
+        assert!(seen[3].starts_with("GET /items/a?position=0"), "{}", seen[3]);
+        assert!(seen[4].starts_with("GET /items/b?position=1"), "{}", seen[4]);
+        let jar = fs::read_to_string(root.join(".neruvik/http/cookies.json"))?;
+        assert!(jar.contains("sid"), "{jar}");
+        let history = root.join(".neruvik/http/history");
+        assert_eq!(super::super::har::files(&history).len(), 5);
+        Ok(())
+    }
+
+    #[test]
+    fn a_run_stops_at_the_first_connection_error_and_lists_the_rest_as_skipped() -> io::Result<()> {
+        let (port, server) = serve(vec![reply("", "{}")]);
+        // Nothing listens on the second port: the connection is refused.
+        let closed = {
+            let listener = TcpListener::bind("127.0.0.1:0")?;
+            listener.local_addr()?.port()
+        };
+        let project = tempfile::tempdir()?;
+        let text = format!(
+            "### One\nGET http://127.0.0.1:{port}/one\n\n### Two\nGET http://127.0.0.1:{closed}/two\n\n### Three\nGET http://127.0.0.1:{port}/three\n"
+        );
+        fs::write(project.path().join("api.http"), text)?;
+        let (mut app, ctx) = app_in(project.path(), "api.http");
+        app.run_all_http(&ctx);
+        wait(&mut app, &ctx);
+        let rows = &app.http.batch.as_ref().expect("results").rows;
+        assert!(matches!(rows[0].state, State::Done { status: 200, .. }));
+        assert!(matches!(rows[1].state, State::Failed(_)), "{:?}", rows[1].state);
+        assert_eq!(rows[2].state, State::Skipped);
+        assert_eq!(rows[2].name, "Three");
+        server.join().expect("the server finished");
+        Ok(())
+    }
+
+    #[test]
+    fn run_lines_run_another_file_and_named_requests_with_overrides() -> io::Result<()> {
+        let (port, server) = serve(vec![reply("", "{}"), reply("", "{}"), reply("", "{}")]);
+        let project = tempfile::tempdir()?;
+        let root = project.path();
+        fs::create_dir_all(root.join("lib"))?;
+        fs::write(
+            root.join("lib/auth.http"),
+            format!("@host = http://nowhere.invalid\n\n### Login\nPOST {{{{host}}}}/login?user={{{{user}}}}\n"),
+        )?;
+        fs::write(
+            root.join("other.http"),
+            format!("### Ping\nGET http://127.0.0.1:{port}/ping\n"),
+        )?;
+        let text = format!(
+            "import ./lib/auth.http\n\n### Other file\nrun ./other.http\n\n### Login\nrun #Login (@host=http://127.0.0.1:{port}, @user=ada)\n\n### Last\nGET http://127.0.0.1:{port}/last\n"
+        );
+        fs::write(root.join("main.http"), text)?;
+        let (mut app, ctx) = app_in(root, "main.http");
+        app.run_all_http(&ctx);
+        wait(&mut app, &ctx);
+        let rows = &app.http.batch.as_ref().expect("results").rows;
+        assert_eq!(rows.len(), 3, "{rows:?}");
+        let seen = server.join().expect("the server finished");
+        assert!(seen[0].starts_with("GET /ping"), "{}", seen[0]);
+        assert!(seen[1].starts_with("POST /login?user=ada"), "{}", seen[1]);
+        assert!(seen[2].starts_with("GET /last"), "{}", seen[2]);
+        Ok(())
+    }
+}

@@ -1,13 +1,14 @@
 use super::{
     Captured, Choice, Environment, Request, Response, Scope, Source, SuggestionKind, Summary,
-    Value, har, ignore, is_http_file, request_at, save_body, secrets, send, summaries,
+    Transport, Value, cookies, har, ignore, is_http_file, plan, request_at, runner, save_body,
+    secrets, send_with, summaries,
 };
 use crate::{
     App, Color32, Context, Dock, Document, Frame, PathBuf, Receiver, RichText, TryRecvError, Ui,
     completion::Local,
     fs,
     gutter::GutterMark,
-    language, mpsc, pal,
+    language, pal,
     problems::{Fix, Problem, Report},
 };
 use neruvik::DATA_DIR;
@@ -15,6 +16,7 @@ use std::{
     cell::RefCell,
     collections::BTreeMap,
     rc::Rc,
+    sync::Arc,
     time::{Duration, Instant},
 };
 
@@ -51,20 +53,22 @@ Content-Type: application/json
 }
 
 /// What sending one request gave.
-struct Outcome {
-    result: Result<String, String>,
-    captured: Vec<(String, String)>,
-    notes: Vec<String>,
+pub(super) struct Outcome {
+    pub(super) result: Result<String, String>,
+    pub(super) captured: Vec<(String, String)>,
+    pub(super) notes: Vec<String>,
+    pub(super) meta: runner::Meta,
 }
 
 /// What a finished request hands back to the application.
 pub struct Finished {
-    name: String,
-    result: Result<String, String>,
+    pub(super) name: String,
+    pub(super) result: Result<String, String>,
     /// The values `# @capture` took from the response.
-    captured: Vec<(String, String)>,
+    pub(super) captured: Vec<(String, String)>,
     /// What happened besides the response: captures, the saved body, the history entry.
-    notes: Vec<String>,
+    pub(super) notes: Vec<String>,
+    pub(super) meta: runner::Meta,
 }
 
 /// The secrets of one environment, or why they could not be read.
@@ -75,10 +79,10 @@ struct Stored {
 }
 
 /// The environment files read for one file and one choice.
-struct Loaded {
+pub(super) struct Loaded {
     key: (PathBuf, Option<String>),
     at: Instant,
-    environment: Environment,
+    pub(super) environment: Environment,
     /// Files with private values that Git does not ignore.
     unignored: Vec<PathBuf>,
 }
@@ -90,12 +94,18 @@ pub struct Panel {
     /// The lines shown under the response: what was captured, saved and kept.
     pub notes: Vec<String>,
     pub collection: Option<Vec<(PathBuf, Vec<Summary>)>>,
+    /// The requests of a run, and what came of them so far.
+    pub(super) batch: Option<runner::Batch>,
+    /// The cookie jar of the project, read from its file when first needed.
+    pub(super) jar: RefCell<Option<Arc<cookies::Jar>>>,
     /// Values taken from responses in this session; they are never written to disk.
     pub captured: Captured,
     /// The environment picked above each `.http` file.
     pub choices: BTreeMap<PathBuf, Choice>,
     /// The line of a request that waits for the environment to run in.
     asking: Option<usize>,
+    /// Whether `Run all` waits for the environment to run in.
+    pub(super) asking_all: bool,
     /// Whether the person was asked to add the private files to `.gitignore`.
     confirm_ignore: bool,
     /// Open the list of environments on the next frame.
@@ -181,13 +191,22 @@ impl App {
         }
         match self.http.choice(&tab.relative) {
             Choice::Ask => self.http.asking = Some(line),
-            choice => self.send_http(line, choice.name(), ctx),
+            choice => self.start_http(line, choice.name(), ctx),
         }
     }
 
     /// The environment files for `tab`, read again when they are older than [`RELOAD`].
     fn http_environment(&self, tab: &Document, selected: Option<&str>) -> Rc<Loaded> {
-        let key = (tab.relative.clone(), selected.map(str::to_owned));
+        self.http_environment_at(&tab.relative, selected)
+    }
+
+    /// The environment files for the `.http` file `relative`.
+    pub(super) fn http_environment_at(
+        &self,
+        relative: &std::path::Path,
+        selected: Option<&str>,
+    ) -> Rc<Loaded> {
+        let key = (relative.to_path_buf(), selected.map(str::to_owned));
         if let Some(loaded) = self
             .http
             .loaded
@@ -204,7 +223,7 @@ impl App {
             unignored: Vec::new(),
         };
         if let Some(root) = self.workspace.as_ref().map(crate::Workspace::root) {
-            let directory = root.join(&tab.relative);
+            let directory = root.join(relative);
             let directory = directory.parent().unwrap_or(root);
             loaded.environment = Environment::load(directory, root, selected, &self.variables());
             loaded.unignored = ignore::unignored(root, &loaded.environment.keep_private);
@@ -336,57 +355,41 @@ impl App {
         line: usize,
         selected: Option<&str>,
     ) -> Result<(String, Request), String> {
+        self.http_request_in(&tab.relative, &tab.text, line, selected, BTreeMap::new())
+    }
+
+    /// The request at `line` of the `.http` file `relative`, whose text is `text`.
+    /// `overrides` are variables of a `run` line or of one pass of `# @foreach`.
+    pub(super) fn http_request_in(
+        &self,
+        relative: &std::path::Path,
+        text: &str,
+        line: usize,
+        selected: Option<&str>,
+        overrides: BTreeMap<String, String>,
+    ) -> Result<(String, Request), String> {
         *self.http.loaded.borrow_mut() = None;
-        let loaded = self.http_environment(tab, selected);
+        let loaded = self.http_environment_at(relative, selected);
         let root = self.workspace.as_ref().map(|w| w.root().to_path_buf());
         let directory = root
             .as_ref()
-            .and_then(|root| root.join(&tab.relative).parent().map(PathBuf::from));
-        let scope = Scope::new(&tab.text, &self.http.captured, &loaded.environment);
-        request_at(&tab.text, line, &scope, &directory.unwrap_or_default())
+            .and_then(|root| root.join(relative).parent().map(PathBuf::from));
+        let scope =
+            Scope::new(text, &self.http.captured, &loaded.environment).with_overrides(overrides);
+        let (name, mut request) =
+            request_at(text, line, &scope, &directory.unwrap_or_default())?;
+        request.origin = super::Origin {
+            file: relative.display().to_string(),
+            line,
+            name: name.clone(),
+            environment: selected.map(str::to_owned),
+        };
+        Ok((name, request))
     }
 
-    /// Sends the request at `line` of the active tab in the environment `selected`.
-    fn send_http(&mut self, line: usize, selected: Option<&str>, ctx: &Context) {
-        let Some(tab) = self.active.and_then(|index| self.tabs.get(index)) else {
-            return;
-        };
-        let Some(root) = self.workspace.as_ref().map(|w| w.root().to_path_buf()) else {
-            return;
-        };
-        let directory = root.join(&tab.relative).parent().map(PathBuf::from);
-        let directory = directory.unwrap_or_else(|| root.clone());
-        let request = self.http_request(tab, line, selected);
-        self.dock = Some(Dock::Http);
-        let (name, request) = match request {
-            Ok(found) => found,
-            Err(error) => {
-                self.http.result = error;
-                return;
-            }
-        };
-        let (tx, rx) = mpsc::channel();
-        let ctx = ctx.clone();
-        self.http.result = format!("{name}\n{}", t!("http.sending"));
-        self.http.notes.clear();
-        std::thread::spawn(move || {
-            let Outcome {
-                result,
-                captured,
-                notes,
-            } = run(&request, &root, &directory);
-            let _ = tx.send(Finished {
-                name,
-                result,
-                captured,
-                notes,
-            });
-            ctx.request_repaint();
-        });
-        self.http.job = Some(rx);
-    }
-
-    pub(crate) fn poll_http(&mut self) {
+    /// Takes what a finished request handed back: the captured values, the notes and the
+    /// response (or error) the dock shows.
+    pub(crate) fn poll_http(&mut self, ctx: &Context) {
         let Some(received) = self.http.job.as_ref().map(Receiver::try_recv) else {
             return;
         };
@@ -398,19 +401,27 @@ impl App {
                 result: Err(t!("http.error.no_result").into_owned()),
                 captured: Vec::new(),
                 notes: Vec::new(),
+                meta: runner::Meta::default(),
             },
         };
         self.http.job = None;
-        for (name, text) in finished.captured {
+        for (name, text) in &finished.captured {
             let source = Source::Captured(finished.name.clone());
-            self.http.captured.insert(name, Value { text, source });
+            self.http.captured.insert(
+                name.clone(),
+                Value {
+                    text: text.clone(),
+                    source,
+                },
+            );
         }
-        self.http.notes = finished.notes;
-        self.http.result = match finished.result {
+        self.http.notes.clone_from(&finished.notes);
+        self.http.result = match &finished.result {
             Ok(response) => format!("{}\n{response}", finished.name),
             Err(error) => format!("{}\n{error}", finished.name),
         };
         self.dock = Some(Dock::Http);
+        self.finish_http_request(finished, ctx);
     }
 
     /// Remembers the environment picked above a `.http` file.
@@ -464,6 +475,7 @@ impl App {
             None => {}
             Some(Bar::Pick(choice)) => self.choose_http_environment(relative, choice),
             Some(Bar::Send) => self.execute_http_at(line, ctx),
+            Some(Bar::RunAll) => self.run_all_http(ctx),
             Some(Bar::CancelIgnore) => self.http.confirm_ignore = false,
             Some(Bar::AddIgnore) => {
                 self.http.confirm_ignore = false;
@@ -523,7 +535,8 @@ impl App {
 
     /// Asks which environment to send in, when the file's choice is to ask.
     fn http_environment_prompt(&mut self, ctx: &Context) {
-        let (Some(line), Some(index)) = (self.http.asking, self.active) else {
+        let all = self.http.asking_all;
+        let (Some(line), Some(index)) = (self.http.asking.or(all.then_some(0)), self.active) else {
             return;
         };
         let tab = &self.tabs[index];
@@ -547,10 +560,16 @@ impl App {
             });
         if !open {
             self.http.asking = None;
+            self.http.asking_all = false;
         }
         if let Some(selected) = picked {
             self.http.asking = None;
-            self.send_http(line, selected.as_deref(), ctx);
+            self.http.asking_all = false;
+            if all {
+                self.run_all_http_in(selected.as_deref(), ctx);
+            } else {
+                self.start_http(line, selected.as_deref(), ctx);
+            }
         }
     }
 
@@ -751,17 +770,38 @@ impl App {
 /// Sends the request, takes what `# @capture` asks for, keeps the exchange in the history
 /// and saves the body where `>>` points. What the dock shows is the response, then what was
 /// written where. The captured values come back for the application to remember.
-fn run(request: &Request, root: &std::path::Path, directory: &std::path::Path) -> Outcome {
-    let response = match send(request) {
+pub(super) fn run(
+    request: &Request,
+    root: &std::path::Path,
+    directory: &std::path::Path,
+    transport: &Transport,
+    limit: usize,
+) -> Outcome {
+    let mut meta = runner::Meta {
+        method: request.method.clone(),
+        url: request.url.clone(),
+        ..runner::Meta::default()
+    };
+    let response = match send_with(request, transport) {
         Ok(response) => response,
         Err(error) => {
+            let mut notes = Vec::new();
+            if !request.directives.no_log {
+                let history = root.join(DATA_DIR).join(har::HISTORY_DIR);
+                if let Err(failed) = har::save_failure(&history, request, &error, limit) {
+                    notes.push(t!("http.history.failed", error = failed).into_owned());
+                }
+            }
             return Outcome {
                 result: Err(error),
                 captured: Vec::new(),
-                notes: Vec::new(),
+                notes,
+                meta,
             };
         }
     };
+    meta.status = Some(response.status);
+    meta.elapsed_ms = response.elapsed_ms;
     let shown = response.display();
     let mut captured = Vec::new();
     let mut lines = Vec::new();
@@ -775,11 +815,12 @@ fn run(request: &Request, root: &std::path::Path, directory: &std::path::Path) -
         }
     }
     let hidden: Vec<String> = captured.iter().map(|(_, text)| text.clone()).collect();
-    notes(request, &response, root, directory, &hidden, &mut lines);
+    notes(request, &response, root, directory, &hidden, limit, &mut lines);
     Outcome {
         result: Ok(shown),
         captured,
         notes: lines,
+        meta,
     }
 }
 
@@ -789,6 +830,7 @@ fn notes(
     root: &std::path::Path,
     directory: &std::path::Path,
     hidden: &[String],
+    limit: usize,
     lines: &mut Vec<String>,
 ) {
     if let Some(save) = &request.save {
@@ -799,7 +841,7 @@ fn notes(
     }
     if !request.directives.no_log {
         let history = root.join(DATA_DIR).join(har::HISTORY_DIR);
-        match har::save(&history, request, response, hidden) {
+        match har::save(&history, request, response, hidden, limit) {
             Ok(path) => {
                 let path = path.strip_prefix(root).unwrap_or(&path);
                 lines.push(t!("http.history.saved", path = path.display()).into_owned());
@@ -953,7 +995,10 @@ pub fn gutter_marks(_app: &App, tab: &Document) -> Vec<GutterMark> {
     if !is_http_file(&tab.relative) {
         return Vec::new();
     }
-    super::request_lines(&tab.text)
+    let mut lines = super::request_lines(&tab.text);
+    lines.extend(plan::run_lines(&tab.text));
+    lines.sort_unstable();
+    lines
         .into_iter()
         .map(|line| GutterMark {
             line,
@@ -989,6 +1034,7 @@ enum Vars {
 enum Bar {
     Pick(Choice),
     Send,
+    RunAll,
     AddIgnore,
     CancelIgnore,
 }
@@ -1028,6 +1074,15 @@ fn request_controls(
         "Ctrl ↵"
     };
     ui.label(RichText::new(shortcut).size(12.0).color(pal().muted));
+    let run_all = ui
+        .add_enabled(
+            !busy,
+            crate::theme::compact(format!("⏭  {}", t!("http.bar.run_all"))).min_size(egui::vec2(0.0, 26.0)),
+        )
+        .on_hover_text(t!("http.bar.run_all.tooltip"));
+    if run_all.clicked() {
+        action = Some(Bar::RunAll);
+    }
     action
 }
 
