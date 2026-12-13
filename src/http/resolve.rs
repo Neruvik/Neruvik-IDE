@@ -170,6 +170,8 @@ pub struct Scripts {
     pub post: Vec<Script>,
     pub name: String,
     pub errors: Vec<String>,
+    /// The tokens the request asks for with `{{$auth.token("name")}}`.
+    pub tokens: Vec<String>,
 }
 
 /// The scripts of the request at `line`, found the way [`request_at`] finds the request.
@@ -181,11 +183,18 @@ pub fn scripts_at(text: &str, line: usize) -> Option<Scripts> {
         .find(|block| block.start <= line && split(block).is_some())
         .or_else(|| all.iter().find(|block| split(block).is_some()))?;
     let parts = split(block)?;
+    let own: String = block
+        .lines
+        .iter()
+        .map(|(_, line)| *line)
+        .collect::<Vec<_>>()
+        .join("\n");
     Some(Scripts {
         pre: parts.pre,
         post: parts.post,
         name: block.name.clone(),
         errors: parts.script_errors,
+        tokens: super::vars::auth_names(&own),
     })
 }
 

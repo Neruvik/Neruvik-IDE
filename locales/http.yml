@@ -539,3 +539,66 @@ http.auth.error.state:
 http.auth.error.device:
   en: "The server gave no device code"
   pl: "Serwer nie podał kodu urządzenia"
+http.auth.error.not_acquired:
+  en: "The token '%{name}' was not acquired"
+  pl: "Token '%{name}' nie został pobrany"
+http.auth.error.token:
+  en: "The request was not sent: no token for '%{name}'. %{error}"
+  pl: "Żądanie nie zostało wysłane: brak tokena dla '%{name}'. %{error}"
+http.auth.scope:
+  en: "scope: %{scope}"
+  pl: "zakres: %{scope}"
+http.auth.no_token:
+  en: "No token yet"
+  pl: "Brak tokena"
+http.auth.no_expiry:
+  en: "The token does not say when it expires"
+  pl: "Token nie podaje daty wygaśnięcia"
+http.auth.valid:
+  en: "Token valid for %{span} more (expires %{at})"
+  pl: "Token ważny jeszcze %{span} (wygasa %{at})"
+http.auth.expired:
+  en: "The token expired at %{at}"
+  pl: "Token wygasł o %{at}"
+http.auth.kept.keyring:
+  en: "kept in the system's credential store"
+  pl: "przechowywany w pęku kluczy systemu"
+http.auth.kept.session:
+  en: "kept for this session only"
+  pl: "przechowywany tylko w tej sesji"
+http.auth.get:
+  en: "Get token"
+  pl: "Pobierz token"
+http.auth.refresh:
+  en: "Refresh token"
+  pl: "Odśwież token"
+http.auth.forget:
+  en: "Delete token"
+  pl: "Usuń token"
+http.auth.log:
+  en: "AUTHENTICATION LOG"
+  pl: "DZIENNIK UWIERZYTELNIANIA"
+http.auth.error.no_file:
+  en: "Open a .http file first"
+  pl: "Najpierw otwórz plik .http"
+http.auth.no_token_here:
+  en: "The request under the cursor uses no {{$auth.token(\"name\")}}"
+  pl: "Żądanie pod kursorem nie używa {{$auth.token(\"nazwa\")}}"
+http.tokens.title:
+  en: "TOKENS"
+  pl: "TOKENY"
+http.tokens.none:
+  en: "none"
+  pl: "brak"
+http.tokens.expired:
+  en: "expired"
+  pl: "wygasł"
+http.tokens.no_expiry:
+  en: "no expiry"
+  pl: "bez wygaśnięcia"
+http.menu.get_token:
+  en: "Get OAuth token"
+  pl: "Pobierz token OAuth"
+http.menu.refresh_token:
+  en: "Refresh OAuth token"
+  pl: "Odśwież token OAuth"

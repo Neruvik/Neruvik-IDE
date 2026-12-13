@@ -1,4 +1,5 @@
 use super::{
+    oauth,
     Captured,
     pipeline::{self, Effects, Session},
     script, Choice, Environment, Request, Response, Scope, Source, SuggestionKind, Summary,
@@ -24,7 +25,7 @@ use std::{
 
 /// The grammar that colors `.http` files, offered to the editor's highlighter.
 pub static GRAMMAR: crate::grammars::Grammar =
-    crate::grammars::Grammar::new(&["http", "rest"], include_str!("http.sublime-syntax"));
+    crate::grammars::Grammar::embedding(&["http", "rest"], include_str!("http.sublime-syntax"));
 
 const DIR: &str = "http";
 
@@ -80,6 +81,47 @@ pub struct Finished {
     pub(super) refused: bool,
 }
 
+/// What the application keeps for OAuth tokens.
+pub(super) struct Tokens {
+    pub(super) store: Arc<dyn oauth::Store>,
+    /// Opens the browser; replaced in tests, which have none.
+    pub(super) browser: Option<Arc<dyn Fn(&str) + Send + Sync>>,
+    /// A button's work in progress: the name of its entry, and the answer when it is done.
+    pub(super) job: Option<(String, Receiver<oauth::Used>)>,
+    /// What is known about the tokens of the entries, read again now and then.
+    pub(super) status: RefCell<Option<TokenStatus>>,
+}
+
+impl Default for Tokens {
+    fn default() -> Self {
+        Self {
+            store: Arc::new(oauth::Keyring::default()),
+            browser: None,
+            job: None,
+            status: RefCell::new(None),
+        }
+    }
+}
+
+/// The tokens of the entries of one environment, as read at one moment.
+pub(super) struct TokenStatus {
+    pub(super) at: Instant,
+    pub(super) key: (PathBuf, Option<String>),
+    pub(super) rows: Vec<TokenRow>,
+}
+
+/// One entry in the list of tokens.
+#[derive(Clone)]
+pub(super) struct TokenRow {
+    pub(super) name: String,
+    pub(super) grant: oauth::Grant,
+    pub(super) scope: String,
+    pub(super) token: Option<oauth::Token>,
+    pub(super) kept: Option<oauth::Kept>,
+    /// Why the entry cannot be used, when it cannot.
+    pub(super) problem: Option<String>,
+}
+
 /// The secrets of one environment, or why they could not be read.
 struct Stored {
     environment: Option<String>,
@@ -106,6 +148,10 @@ pub struct Panel {
     pub result: String,
     /// The scripts that ran for the response shown, with their output.
     pub scripts: Vec<script::Run>,
+    /// The tokens the request of the response shown used.
+    pub(super) auth: Vec<oauth::Used>,
+    /// Where tokens are kept, how a browser is opened, and the button that is working.
+    pub(super) tokens: Tokens,
     /// The tab of the response view that is open.
     pub(crate) tab: super::tabs::Tab,
     /// The lines shown under the response: what was captured, saved and kept.
@@ -145,7 +191,7 @@ pub struct Panel {
 impl Panel {
     /// Whether the response has tabs: it does when a script ran for it or a token was used.
     pub(super) fn has_tabs(&self) -> bool {
-        !self.scripts.is_empty()
+        !self.scripts.is_empty() || !self.auth.is_empty()
     }
 
     pub fn choice(&self, relative: &std::path::Path) -> Choice {
@@ -515,9 +561,32 @@ impl App {
         Ok((name, request))
     }
 
+    /// The tools of an OAuth flow: where tokens are kept and how a browser is opened.
+    pub(super) fn http_auth_kit(&self, selected: Option<&str>, ctx: &Context) -> oauth::Kit {
+        let root = self
+            .workspace
+            .as_ref()
+            .map(|workspace| workspace.root().display().to_string())
+            .unwrap_or_default();
+        let ctx = ctx.clone();
+        let browser = self.http.tokens.browser.clone().unwrap_or_else(|| {
+            Arc::new(move |url: &str| {
+                ctx.open_url(egui::OpenUrl::new_tab(url));
+                ctx.request_repaint();
+            })
+        });
+        oauth::Kit {
+            store: Arc::clone(&self.http.tokens.store),
+            browser,
+            scope: format!("{root}|{}", selected.unwrap_or_default()),
+            wait: Duration::from_secs(300),
+        }
+    }
+
     /// Takes what a finished request handed back: the captured values, the notes and the
     /// response (or error) the dock shows.
     pub(crate) fn poll_http(&mut self, ctx: &Context) {
+        self.poll_token_job();
         let Some(received) = self.http.job.as_ref().map(Receiver::try_recv) else {
             return;
         };
@@ -543,8 +612,15 @@ impl App {
             self.http.captured.remove(name);
         }
         self.http.scripts.clone_from(&finished.effects.runs);
-        self.http.tab = super::script_view::failed_tab(&self.http.scripts)
-            .unwrap_or(super::tabs::Tab::Response);
+        self.http.auth.clone_from(&finished.effects.auth);
+        *self.http.tokens.status.borrow_mut() = None;
+        self.http.tab = super::script_view::failed_tab(&self.http.scripts).unwrap_or_else(|| {
+            if self.http.auth.iter().any(|used| used.error.is_some()) {
+                super::tabs::Tab::Auth
+            } else {
+                super::tabs::Tab::Response
+            }
+        });
         for (name, text) in &finished.captured {
             let source = Source::Captured(finished.name.clone());
             self.http.captured.insert(
@@ -728,7 +804,9 @@ impl App {
         };
         let choice = self.http.choice(&tab.relative);
         let loaded = self.http_environment(tab, choice.name());
-        let all = Scope::new(&tab.text, &self.http.captured, &loaded.environment).all();
+        let mut all = Scope::new(&tab.text, &self.http.captured, &loaded.environment).all();
+        // The settings of the OAuth entries are not variables a request refers to.
+        all.retain(|name, _| !name.starts_with("Security."));
         let captured = self.http.captured.clone();
         let mut reveal = self.http.reveal;
         let mut draft = self.http.secret_draft.clone();
@@ -874,6 +952,7 @@ impl App {
                     }
                 });
             self.http_variables(ui);
+            self.http_tokens_section(ui);
             ui.add_space(10.0);
             create = ui.button(t!("http.panel.new_file")).clicked();
             if ui.button(t!("http.postman.import")).clicked() {

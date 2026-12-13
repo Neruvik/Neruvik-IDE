@@ -7,6 +7,7 @@
 use super::{
     Choice, Request, Scope, Transport, cookies,
     network::{Network, Proxy},
+    oauth,
     pipeline::{self, Deferred, Effects, Scripts},
     plan::{self, Item, Run, Target},
     resolve::scripts_at,
@@ -79,6 +80,8 @@ pub struct Row {
     pub captured: Vec<String>,
     /// The scripts that ran for the request, with their output.
     pub scripts: Vec<super::script::Run>,
+    /// The tokens the request used.
+    pub auth: Vec<oauth::Used>,
 }
 
 /// The requests of one run and what came of them.
@@ -132,6 +135,7 @@ impl Batch {
             notes: Vec::new(),
             captured: Vec::new(),
             scripts: Vec::new(),
+            auth: Vec::new(),
         });
     }
 
@@ -514,6 +518,7 @@ impl App {
             name = found.name;
             scripts.pre = found.pre;
             scripts.post = found.post;
+            scripts.tokens = found.tokens;
         }
         if step.expanded
             && let Some(each) = plan::foreach(&text, line)
@@ -539,7 +544,7 @@ impl App {
             captured: self.http.captured.clone(),
         };
         // A request that needs a script or a token first is built in the sending thread.
-        let request = if scripts.pre.is_empty() && !text.contains("$auth.") {
+        let request = if !scripts.first() {
             match self.http_request_in(&step.file, &text, line, selected.as_deref(), step.overrides)
             {
                 Ok((built, request)) => {
@@ -579,11 +584,12 @@ impl App {
         let transport = self.http_transport(&ready.file, ready.selected.as_deref());
         let limit = self.preferences.http.limit();
         let limits = self.preferences.http.script_limits();
+        let kit = self.http_auth_kit(ready.selected.as_deref(), ctx);
         let _ = batch;
         let (tx, rx) = mpsc::channel();
         let ctx = ctx.clone();
         std::thread::spawn(move || {
-            let finished = send_one(ready, &root, &directory, &transport, (limit, limits));
+            let finished = send_one(ready, &root, &directory, &transport, (limit, limits, kit));
             let _ = tx.send(finished);
             ctx.request_repaint();
         });
@@ -621,6 +627,7 @@ impl App {
                 .map(|(name, _)| name)
                 .collect(),
             scripts: finished.effects.runs,
+            auth: finished.effects.auth,
         });
         if transport_error {
             let error = match &batch.rows.last().map(|row| &row.state) {
@@ -682,6 +689,7 @@ impl App {
                             notes: Vec::new(),
                             captured: Vec::new(),
                             scripts: Vec::new(),
+                            auth: Vec::new(),
                         });
                     }
                 }
@@ -706,6 +714,7 @@ impl App {
             let text = batch.rows[open].text.clone();
             let notes = batch.rows[open].notes.clone();
             let scripts = batch.rows[open].scripts.clone();
+            let auth = batch.rows[open].auth.clone();
             if back {
                 batch.opened = None;
             }
@@ -716,6 +725,7 @@ impl App {
                     .unwrap_or(super::tabs::Tab::Response);
             }
             self.http.scripts = scripts;
+            self.http.auth = auth;
             self.http_single_response(ui);
             return;
         }
@@ -766,7 +776,7 @@ fn send_one(
     root: &Path,
     directory: &Path,
     transport: &Transport,
-    (limit, limits): (usize, Limits),
+    (limit, limits, kit): (usize, Limits, oauth::Kit),
 ) -> Finished {
     let Ready {
         name,
@@ -779,7 +789,7 @@ fn send_one(
     } = ready;
     let mut effects = Effects::default();
     let paths = (file.as_path(), root, directory);
-    let built = pipeline::build(name, request, deferred, &scripts, paths, limits, &mut effects);
+    let built = pipeline::build(name, request, deferred, &scripts, paths, (limits, &kit), &mut effects);
     let (name, outcome) = match built {
         Ok(built) => {
             let stage = Stage {
@@ -1326,6 +1336,78 @@ mod tests {
         let seen = server.join().expect("the server finished");
         let paths: Vec<&str> = seen.iter().filter_map(|text| text.split_whitespace().nth(1)).collect();
         assert_eq!(paths, ["/one", "/two", "/three"], "the request of the failed pre-script is not sent");
+        Ok(())
+    }
+
+    #[test]
+    fn a_request_gets_its_token_from_the_environment_and_a_stale_one_is_refreshed_in_the_run()
+    -> io::Result<()> {
+        let token = |access: &str| {
+            reply(
+                "",
+                &format!("{{\"access_token\": \"{access}\", \"expires_in\": 1, \"refresh_token\": \"r1\"}}"),
+            )
+        };
+        let (port, server) = serve(vec![
+            token("tok-one-aaaa"),
+            reply("", "{}"),
+            token("tok-two-bbbb"),
+            reply("", "{}"),
+        ]);
+        let project = tempfile::tempdir()?;
+        let root = project.path();
+        let environment = format!(
+            "{{\"dev\": {{\"host\": \"http://127.0.0.1:{port}\", \"Security\": {{\"Auth\": {{\"api\": {{\"Grant Type\": \"Client Credentials\", \"Token URL\": \"http://127.0.0.1:{port}/oauth/token\", \"Client ID\": \"kern\", \"Client Secret\": \"{{{{secret}}}}\", \"Scope\": \"read\"}}}}}}, \"secret\": \"s3cret-value\"}}}}"
+        );
+        fs::write(root.join("http-client.env.json"), environment)?;
+        fs::write(
+            root.join("api.http"),
+            "### One\nGET {{host}}/one\nAuthorization: Bearer {{$auth.token(\"api\")}}\n\n### Two\nGET {{host}}/two\nAuthorization: Bearer {{$auth.token(\"api\")}}\n",
+        )?;
+        let (mut app, ctx) = app_in(root, "api.http");
+        app.http.tokens.store = Arc::new(oauth::Memory::default());
+        app.http
+            .choices
+            .insert(PathBuf::from("api.http"), Choice::Named("dev".into()));
+        app.run_all_http(&ctx);
+        wait(&mut app, &ctx);
+        let seen = server.join().expect("the server finished");
+        assert!(seen[0].starts_with("POST /oauth/token"), "{}", seen[0]);
+        assert!(seen[0].contains("grant_type=client_credentials"), "{}", seen[0]);
+        assert!(seen[1].contains("Bearer tok-one-aaaa"), "{}", seen[1]);
+        assert!(seen[2].contains("grant_type=refresh_token") && seen[2].contains("refresh_token=r1"), "{}", seen[2]);
+        assert!(seen[3].contains("Bearer tok-two-bbbb"), "{}", seen[3]);
+        let rows = &app.http.batch.as_ref().expect("results").rows;
+        assert_eq!(rows.len(), 2, "{rows:?}");
+        let used = &rows[1].auth[0];
+        assert_eq!(used.name, "api");
+        assert!(used.events.iter().any(|event| event.title.contains("Refreshed")), "{:?}", used.events);
+        let details: String = rows
+            .iter()
+            .flat_map(|row| row.auth.iter().flat_map(|used| &used.events))
+            .map(|event| event.detail.clone())
+            .collect();
+        assert!(!details.contains("s3cret-value"), "{details}");
+        let history = fs::read_dir(root.join(".neruvik/http/history"))?
+            .flatten()
+            .map(|entry| fs::read_to_string(entry.path()).unwrap_or_default())
+            .collect::<String>();
+        assert!(!history.contains("tok-one-aaaa") && !history.contains("tok-two-bbbb"), "tokens stay out of the history: {history}");
+        Ok(())
+    }
+
+    #[test]
+    fn a_request_whose_token_cannot_be_got_is_not_sent_and_says_why() -> io::Result<()> {
+        let project = tempfile::tempdir()?;
+        let root = project.path();
+        fs::write(
+            root.join("api.http"),
+            "### One\nGET http://127.0.0.1:9/one\nAuthorization: Bearer {{$auth.token(\"missing\")}}\n",
+        )?;
+        let (mut app, ctx) = app_in(root, "api.http");
+        app.start_http(0, None, &ctx);
+        wait(&mut app, &ctx);
+        assert!(app.http.result.contains("missing"), "{}", app.http.result);
         Ok(())
     }
 }

@@ -21,6 +21,8 @@ pub struct Scope<'a> {
     captured: &'a Captured,
     file: BTreeMap<String, String>,
     environment: &'a Environment,
+    /// The tokens of `{{$auth.token("name")}}`, by name, got before the request is built.
+    tokens: BTreeMap<String, String>,
 }
 
 impl<'a> Scope<'a> {
@@ -31,7 +33,20 @@ impl<'a> Scope<'a> {
             captured,
             file: variables(text),
             environment,
+            tokens: BTreeMap::new(),
         }
+    }
+
+    /// The same scope that also knows the tokens of `{{$auth.token("name")}}`.
+    #[must_use]
+    pub fn with_tokens(mut self, tokens: BTreeMap<String, String>) -> Self {
+        self.tokens = tokens;
+        self
+    }
+
+    /// The access token got for the entry `name`.
+    pub fn token(&self, name: &str) -> Option<String> {
+        self.tokens.get(name).cloned()
     }
 
     /// The same scope with `overrides` in front of every other layer.

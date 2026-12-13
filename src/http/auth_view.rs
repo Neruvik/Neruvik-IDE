@@ -1,0 +1,401 @@
+//! OAuth in the interface: the Authentication tab under a response, the list of tokens in
+//! the HTTP panel, and the buttons that get, refresh and forget a token.
+
+use super::{
+    Scope, is_http_file,
+    oauth::{self, Force, Grant, Kept, Used},
+    script_view::{SIDE, heading, note, rule},
+    ui::{TokenRow, TokenStatus},
+};
+use crate::{App, Context, Frame, PathBuf, RichText, Ui, pal};
+use egui::{FontId, vec2};
+use std::{collections::BTreeMap, sync::mpsc, time::{Duration, Instant}};
+
+/// How long what was read about the tokens is trusted.
+const STALE: Duration = Duration::from_secs(5);
+
+/// What a button asks for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TokenAction {
+    Get,
+    Refresh,
+    Forget,
+}
+
+/// `59 min`, `2 h 5 min`, `45 s`.
+fn span(seconds: u64) -> String {
+    match seconds {
+        0..=59 => format!("{seconds} s"),
+        60..=3599 => format!("{} min", seconds / 60),
+        _ => format!("{} h {} min", seconds / 3600, seconds % 3600 / 60),
+    }
+}
+
+/// `11:30:09`, local time.
+fn clock(seconds: u64) -> String {
+    let (_, _, _, hour, minute, second) = super::history::local_time(seconds);
+    format!("{hour:02}:{minute:02}:{second:02}")
+}
+
+/// `Authorization Code (PKCE)  ·  scope: repo read:user`.
+fn grant_line(grant: Grant, pkce: bool, scope: &str) -> String {
+    let mut line = grant.name().to_owned();
+    if pkce {
+        line.push_str(" (PKCE)");
+    }
+    if !scope.is_empty() {
+        line.push_str(&format!("   ·   {}", t!("http.auth.scope", scope = scope)));
+    }
+    line
+}
+
+/// How long the token works, and where it is kept.
+fn validity(expires_at: Option<Option<u64>>, kept: Option<Kept>) -> String {
+    let now = oauth::unix_now();
+    let first = match expires_at {
+        None => t!("http.auth.no_token").into_owned(),
+        Some(None) => t!("http.auth.no_expiry").into_owned(),
+        Some(Some(at)) if at > now => {
+            t!("http.auth.valid", span = span(at - now), at = clock(at)).into_owned()
+        }
+        Some(Some(at)) => t!("http.auth.expired", at = clock(at)).into_owned(),
+    };
+    match kept {
+        Some(Kept::Keyring) => format!("{first}   ·   {}", t!("http.auth.kept.keyring")),
+        Some(Kept::Session) => format!("{first}   ·   {}", t!("http.auth.kept.session")),
+        None => first,
+    }
+}
+
+impl App {
+    /// The `.http` file in the active tab and the environment picked for it.
+    fn active_http(&self) -> Option<(PathBuf, String, Option<String>)> {
+        let tab = self
+            .active
+            .and_then(|index| self.tabs.get(index))
+            .filter(|tab| is_http_file(&tab.relative))?;
+        let choice = self.http.choice(&tab.relative);
+        Some((tab.relative.clone(), tab.text.clone(), choice.name().map(str::to_owned)))
+    }
+
+    /// The entry `name` of the active file's environment.
+    fn token_config(&self, name: &str) -> Result<oauth::Config, String> {
+        let (file, text, selected) = self
+            .active_http()
+            .ok_or_else(|| t!("http.auth.error.no_file").into_owned())?;
+        let loaded = self.http_environment_at(&file, selected.as_deref());
+        let scope = Scope::new(&text, &self.http.captured, &loaded.environment);
+        let values: BTreeMap<String, String> = scope
+            .all()
+            .into_iter()
+            .map(|(key, value)| (key, value.text))
+            .collect();
+        let fill = |value: &str| super::vars::substitute(value, &scope, &mut Vec::new());
+        oauth::config::read(name, &values, &fill)
+    }
+
+    /// Starts getting, refreshing or forgetting the token of `name` in a thread; the answer
+    /// shows in the tabs when it is in.
+    pub(crate) fn start_token_job(&mut self, name: &str, action: TokenAction, ctx: &Context) {
+        if self.http.tokens.job.is_some() {
+            return;
+        }
+        let selected = self.active_http().and_then(|(_, _, selected)| selected);
+        let kit = self.http_auth_kit(selected.as_deref(), ctx);
+        let config = match self.token_config(name) {
+            Ok(config) => config,
+            Err(error) => {
+                self.status = error;
+                return;
+            }
+        };
+        let (sender, receiver) = mpsc::channel();
+        let ctx = ctx.clone();
+        let entry = name.to_owned();
+        std::thread::spawn(move || {
+            let used = match action {
+                TokenAction::Get => kit.token(&config, Force::Acquire).1,
+                TokenAction::Refresh => kit.token(&config, Force::Refresh).1,
+                TokenAction::Forget => {
+                    let error = kit.forget(&entry).err();
+                    Used {
+                        name: entry.clone(),
+                        grant: config.grant,
+                        scope: config.scope.clone(),
+                        expires_at: None,
+                        kept: None,
+                        events: Vec::new(),
+                        error,
+                    }
+                }
+            };
+            let _ = sender.send(used);
+            ctx.request_repaint();
+        });
+        self.http.tokens.job = Some((name.to_owned(), receiver));
+    }
+
+    /// Takes the answer of a finished button.
+    pub(crate) fn poll_token_job(&mut self) {
+        let Some((_, receiver)) = &self.http.tokens.job else {
+            return;
+        };
+        let used = match receiver.try_recv() {
+            Ok(used) => used,
+            Err(mpsc::TryRecvError::Empty) => return,
+            Err(mpsc::TryRecvError::Disconnected) => {
+                self.http.tokens.job = None;
+                return;
+            }
+        };
+        self.http.tokens.job = None;
+        *self.http.tokens.status.borrow_mut() = None;
+        match self.http.auth.iter_mut().find(|known| known.name == used.name) {
+            Some(known) => *known = used,
+            None => self.http.auth.push(used),
+        }
+    }
+
+    /// The command that gets, or refreshes, the token the request under the cursor uses.
+    pub(crate) fn token_command(&mut self, action: TokenAction, ctx: &Context) {
+        let Some(tab) = self.active.and_then(|index| self.tabs.get(index)) else {
+            return;
+        };
+        let line = tab.cursor_position().line;
+        let name = super::resolve::scripts_at(&tab.text, line)
+            .and_then(|found| found.tokens.into_iter().next());
+        match name {
+            Some(name) => {
+                self.dock = Some(crate::Dock::Http);
+                self.http.tab = super::tabs::Tab::Auth;
+                self.start_token_job(&name, action, ctx);
+            }
+            None => self.status = t!("http.auth.no_token_here").into_owned(),
+        }
+    }
+
+    /// The Authentication tab: each token the request used, its buttons and its log.
+    pub(super) fn auth_tab(&mut self, ui: &mut Ui) {
+        let used = self.http.auth.clone();
+        let busy = self.http.tokens.job.is_some();
+        let mut asked = None;
+        egui::ScrollArea::vertical()
+            .id_salt("http-auth")
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                ui.spacing_mut().item_spacing.y = 0.0;
+                if used.is_empty() {
+                    note(ui, &t!("http.auth.none"));
+                    return;
+                }
+                for entry in &used {
+                    if let Some(action) = self.auth_entry(ui, entry, busy) {
+                        asked = Some((entry.name.clone(), action));
+                    }
+                }
+            });
+        if let Some((name, action)) = asked {
+            let ctx = ui.ctx().clone();
+            self.start_token_job(&name, action, &ctx);
+        }
+    }
+
+    fn auth_entry(&self, ui: &mut Ui, entry: &Used, busy: bool) -> Option<TokenAction> {
+        let mut asked = None;
+        let pkce = self.token_config(&entry.name).is_ok_and(|config| config.pkce.is_some());
+        Frame::new()
+            .inner_margin(egui::Margin { left: SIDE, top: 12, bottom: 0, right: SIDE })
+            .show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.horizontal_top(|ui| {
+                    ui.vertical(|ui| {
+                        ui.label(RichText::new(&entry.name).size(13.0).strong().color(pal().ink));
+                        ui.add_space(3.0);
+                        let line = grant_line(entry.grant, pkce, &entry.scope);
+                        ui.label(RichText::new(line).size(12.0).color(pal().muted));
+                    });
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::TOP), |ui| {
+                        ui.spacing_mut().item_spacing.x = 8.0;
+                        let forget = crate::theme::compact(t!("http.auth.forget"));
+                        if ui.add_enabled(!busy, forget).clicked() {
+                            asked = Some(TokenAction::Forget);
+                        }
+                        let refresh = crate::theme::compact(t!("http.auth.refresh"));
+                        if ui.add_enabled(!busy, refresh).clicked() {
+                            asked = Some(TokenAction::Refresh);
+                        }
+                        let get = egui::Button::new(RichText::new(t!("http.auth.get")).strong());
+                        if ui.add_enabled(!busy, crate::theme::primary(get)).clicked() {
+                            asked = Some(TokenAction::Get);
+                        }
+                        if busy {
+                            ui.spinner();
+                        }
+                    });
+                });
+                ui.add_space(8.0);
+                let status = validity(entry.expires_at, entry.kept);
+                ui.label(RichText::new(status).size(12.0).color(pal().muted));
+                if let Some(error) = &entry.error {
+                    ui.add_space(4.0);
+                    ui.add(egui::Label::new(RichText::new(error).size(12.0).color(pal().error)).wrap());
+                }
+                ui.add_space(14.0);
+                heading(ui, t!("http.auth.log"));
+                ui.add_space(8.0);
+            });
+        for (index, event) in entry.events.iter().enumerate() {
+            if index > 0 {
+                rule(ui);
+            }
+            event_row(ui, event);
+        }
+        asked
+    }
+
+    /// The tokens of the environment of the active file, read now and then, not every frame.
+    fn token_rows(&self) -> Vec<TokenRow> {
+        let Some((file, text, selected)) = self.active_http() else {
+            return Vec::new();
+        };
+        let key = (file.clone(), selected.clone());
+        if let Some(status) = self
+            .http
+            .tokens
+            .status
+            .borrow()
+            .as_ref()
+            .filter(|status| status.key == key && status.at.elapsed() < STALE)
+        {
+            return status.rows.clone();
+        }
+        let loaded = self.http_environment_at(&file, selected.as_deref());
+        let scope = Scope::new(&text, &self.http.captured, &loaded.environment);
+        let values: BTreeMap<String, String> = scope
+            .all()
+            .into_iter()
+            .map(|(name, value)| (name, value.text))
+            .collect();
+        let kit = self.http_auth_kit(selected.as_deref(), &Context::default());
+        let rows: Vec<TokenRow> = oauth::config::names(&values)
+            .into_iter()
+            .map(|name| {
+                let fill = |value: &str| super::vars::substitute(value, &scope, &mut Vec::new());
+                let config = oauth::config::read(&name, &values, &fill);
+                let token = kit.status(&name);
+                TokenRow {
+                    kept: token.as_ref().and_then(|_| kit.store.kept(&kit.key(&name))),
+                    grant: config.as_ref().map_or(Grant::ClientCredentials, |config| config.grant),
+                    scope: config.as_ref().map(|config| config.scope.clone()).unwrap_or_default(),
+                    problem: config.err(),
+                    token,
+                    name,
+                }
+            })
+            .collect();
+        *self.http.tokens.status.borrow_mut() = Some(TokenStatus {
+            at: Instant::now(),
+            key,
+            rows: rows.clone(),
+        });
+        rows
+    }
+
+    /// `TOKENS`: the entries of the environment, how long each token works, and a button to
+    /// get or refresh it.
+    pub(super) fn http_tokens_section(&mut self, ui: &mut Ui) {
+        let rows = self.token_rows();
+        if rows.is_empty() {
+            return;
+        }
+        let busy = self.http.tokens.job.as_ref().map(|(name, _)| name.clone());
+        let mut asked = None;
+        ui.add_space(10.0);
+        ui.horizontal(|ui| {
+            ui.label(RichText::new(t!("http.tokens.title")).size(11.0).strong().color(pal().muted));
+            ui.label(RichText::new(rows.len().to_string()).size(11.0).color(pal().muted));
+        });
+        ui.add_space(4.0);
+        let now = oauth::unix_now();
+        for row in &rows {
+            let (dot, text) = match (&row.token, &row.problem) {
+                (_, Some(problem)) => (pal().error, problem.clone()),
+                (None, _) => (pal().muted, t!("http.tokens.none").into_owned()),
+                (Some(token), _) => match token.expires_at {
+                    Some(at) if at <= now => (pal().amber, t!("http.tokens.expired").into_owned()),
+                    Some(at) => (pal().green, span(at - now)),
+                    None => (pal().green, t!("http.tokens.no_expiry").into_owned()),
+                },
+            };
+            ui.horizontal(|ui| {
+                ui.set_width(ui.available_width());
+                let (rect, _) = ui.allocate_exact_size(vec2(8.0, 14.0), egui::Sense::hover());
+                ui.painter().circle_filled(rect.center(), 3.5, dot);
+                ui.label(RichText::new(&row.name).size(12.5).color(pal().ink));
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    let working = busy.as_deref() == Some(row.name.as_str());
+                    let (icon, hint, action) = if row.token.is_some() {
+                        ("⟳", t!("http.auth.refresh"), TokenAction::Refresh)
+                    } else {
+                        ("⤓", t!("http.auth.get"), TokenAction::Get)
+                    };
+                    if working {
+                        ui.spinner();
+                    } else if ui
+                        .add_enabled(busy.is_none(), egui::Button::new(icon).frame(false))
+                        .on_hover_text(hint)
+                        .clicked()
+                    {
+                        asked = Some((row.name.clone(), action));
+                    }
+                    ui.label(RichText::new(text).size(11.5).color(pal().muted));
+                });
+            });
+        }
+        if let Some((name, action)) = asked {
+            let ctx = ui.ctx().clone();
+            self.start_token_job(&name, action, &ctx);
+            self.http.tab = super::tabs::Tab::Auth;
+            self.dock = Some(crate::Dock::Http);
+        }
+    }
+}
+
+/// One step of the log: the time, a mark, what happened and the detail below it.
+fn event_row(ui: &mut Ui, event: &oauth::Event) {
+    Frame::new()
+        .inner_margin(egui::Margin { left: SIDE, top: 9, bottom: 9, right: SIDE })
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.horizontal_top(|ui| {
+                ui.spacing_mut().item_spacing.x = 0.0;
+                ui.label(
+                    RichText::new(&event.at)
+                        .font(FontId::monospace(11.0))
+                        .color(pal().muted),
+                );
+                ui.add_space(24.0);
+                let (mark, color) = if event.ok {
+                    ("✓", pal().green)
+                } else {
+                    ("✕", pal().error)
+                };
+                ui.label(RichText::new(mark).color(color));
+                ui.add_space(16.0);
+                ui.vertical(|ui| {
+                    ui.spacing_mut().item_spacing.y = 2.0;
+                    ui.label(RichText::new(&event.title).size(13.0).color(pal().ink));
+                    if !event.detail.is_empty() {
+                        ui.add(
+                            egui::Label::new(
+                                RichText::new(&event.detail)
+                                    .font(FontId::monospace(11.0))
+                                    .color(pal().muted),
+                            )
+                            .wrap(),
+                        );
+                    }
+                });
+            });
+        });
+}

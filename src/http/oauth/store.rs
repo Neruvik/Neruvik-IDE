@@ -3,10 +3,29 @@
 //! for the session only, and the log says so.
 
 use super::flow::Token;
-use std::{collections::BTreeMap, sync::Mutex};
+use std::{
+    collections::BTreeMap,
+    sync::{
+        Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
+};
 
 /// The service name in the system's credential store.
 const SERVICE: &str = "neruvik-http";
+
+/// Whether tokens stay in memory whatever the system offers. QA runs set this, so that a
+/// scenario never writes to a person's Keychain.
+static SESSION_ONLY: AtomicBool = AtomicBool::new(false);
+
+/// Keeps tokens in memory only (`true`), or lets the credential store keep them (`false`).
+pub fn session_only(on: bool) {
+    SESSION_ONLY.store(on, Ordering::SeqCst);
+}
+
+fn in_memory() -> bool {
+    SESSION_ONLY.load(Ordering::SeqCst)
+}
 
 /// Where a token was put.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -49,6 +68,7 @@ impl Store for Keyring {
     fn load(&self, key: &str) -> Option<Token> {
         let stored = entry(key)
             .ok()
+            .filter(|_| !in_memory())
             .and_then(|entry| entry.get_password().ok())
             .and_then(|text| serde_json::from_str(&text).ok());
         stored.or_else(|| self.session.lock().ok()?.get(key).cloned())
@@ -56,7 +76,11 @@ impl Store for Keyring {
 
     fn save(&self, key: &str, token: &Token) -> Result<Kept, String> {
         let text = serde_json::to_string(token).map_err(|error| error.to_string())?;
-        let saved = entry(key).and_then(|entry| entry.set_password(&text).map_err(|e| e.to_string()));
+        let saved = if in_memory() {
+            Err(String::new())
+        } else {
+            entry(key).and_then(|entry| entry.set_password(&text).map_err(|e| e.to_string()))
+        };
         let mut session = self.session.lock().map_err(|e| e.to_string())?;
         if saved.is_ok() {
             session.remove(key);
@@ -71,6 +95,9 @@ impl Store for Keyring {
         if let Ok(mut session) = self.session.lock() {
             session.remove(key);
         }
+        if in_memory() {
+            return Ok(());
+        }
         match entry(key).map(|entry| entry.delete_credential()) {
             Ok(Ok(()) | Err(keyring::Error::NoEntry)) | Err(_) => Ok(()),
             Ok(Err(error)) => Err(error.to_string()),
@@ -78,7 +105,7 @@ impl Store for Keyring {
     }
 
     fn kept(&self, key: &str) -> Option<Kept> {
-        if entry(key).ok().is_some_and(|entry| entry.get_password().is_ok()) {
+        if !in_memory() && entry(key).ok().is_some_and(|entry| entry.get_password().is_ok()) {
             Some(Kept::Keyring)
         } else if self.session.lock().ok()?.contains_key(key) {
             Some(Kept::Session)

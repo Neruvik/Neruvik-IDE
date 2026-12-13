@@ -11,7 +11,7 @@ use egui::{FontId, Rect, Sense, Stroke, vec2};
 use std::path::PathBuf;
 
 /// How far the content is set in from the dock's edge, as in the design.
-const SIDE: i8 = 19;
+pub(super) const SIDE: i8 = 19;
 
 /// A place in a file the person asked to go to.
 pub(super) struct Goto {
@@ -39,7 +39,7 @@ pub(super) fn failed_tab(runs: &[Run]) -> Option<Tab> {
     })
 }
 
-fn heading(ui: &mut Ui, text: impl Into<String>) {
+pub(super) fn heading(ui: &mut Ui, text: impl Into<String>) {
     ui.label(
         RichText::new(text.into())
             .size(11.0)
@@ -48,7 +48,7 @@ fn heading(ui: &mut Ui, text: impl Into<String>) {
     );
 }
 
-fn mono(text: impl Into<String>, color: Color32) -> RichText {
+pub(super) fn mono(text: impl Into<String>, color: Color32) -> RichText {
     RichText::new(text.into()).font(FontId::monospace(12.0)).color(color)
 }
 
@@ -62,7 +62,7 @@ fn output_line(ui: &mut Ui, source: &str, text: &str, color: Color32) {
     });
 }
 
-fn rule(ui: &mut Ui) {
+pub(super) fn rule(ui: &mut Ui) {
     let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 1.0), Sense::hover());
     ui.painter()
         .hline(rect.x_range(), rect.center().y, Stroke::new(1.0_f32, pal().soft_line));
@@ -121,7 +121,7 @@ impl App {
             let item = Rect::from_min_size(egui::pos2(x, rect.top()), vec2(total, 30.0));
             let response = ui.interact(item, ui.id().with(("http-tab", index)), Sense::click());
             response.widget_info(|| {
-                egui::WidgetInfo::labeled(egui::WidgetType::Button, true, label_text.as_str())
+                egui::WidgetInfo::labeled(egui::Role::Button, true, label_text.as_str())
             });
             if response.clicked() {
                 self.http.tab = tab;
@@ -295,7 +295,7 @@ impl App {
     }
 }
 
-fn note(ui: &mut Ui, text: &str) {
+pub(super) fn note(ui: &mut Ui, text: &str) {
     Frame::new()
         .inner_margin(egui::Margin { left: SIDE, top: 12, bottom: 8, right: SIDE })
         .show(ui, |ui| {
@@ -526,9 +526,3 @@ fn code_line(ui: &mut Ui, number: usize, code: &str, column: Option<usize>) {
     }
 }
 
-impl App {
-    /// The Authentication tab: the token in use and the log of how it was got.
-    pub(super) fn auth_tab(&mut self, ui: &mut Ui) {
-        note(ui, &t!("http.auth.none"));
-    }
-}

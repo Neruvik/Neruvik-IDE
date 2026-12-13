@@ -27,6 +27,7 @@ pub mod postman;
 pub mod script;
 mod resolve;
 mod runner;
+mod auth_view;
 mod script_view;
 mod scope;
 mod secrets;
@@ -39,6 +40,7 @@ mod ui;
 mod vars;
 mod view;
 
+pub use auth_view::TokenAction;
 pub use env::{Choice, Environment, Source, Value};
 pub use format::format_document;
 pub use resolve::request_at;

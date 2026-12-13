@@ -10,6 +10,8 @@ use syntect::parsing::{SyntaxDefinition, SyntaxSet, SyntaxSetBuilder};
 pub(crate) struct Grammar {
     extensions: &'static [&'static str],
     source: &'static str,
+    /// Whether the grammar embeds others, so that the bundled ones are in its set too.
+    embeds: bool,
     set: OnceLock<SyntaxSet>,
 }
 
@@ -18,6 +20,20 @@ impl Grammar {
         Self {
             extensions,
             source,
+            embeds: false,
+            set: OnceLock::new(),
+        }
+    }
+
+    /// A grammar that embeds the bundled ones, such as JavaScript inside `{% … %}`.
+    pub(crate) const fn embedding(
+        extensions: &'static [&'static str],
+        source: &'static str,
+    ) -> Self {
+        Self {
+            extensions,
+            source,
+            embeds: true,
             set: OnceLock::new(),
         }
     }
@@ -25,8 +41,13 @@ impl Grammar {
     /// The grammar alone, with plain text; built the first time it is asked for.
     pub(crate) fn set(&self) -> &SyntaxSet {
         self.set.get_or_init(|| {
-            let mut builder = SyntaxSetBuilder::new();
-            builder.add_plain_text_syntax();
+            let mut builder = if self.embeds {
+                SyntaxSet::load_defaults_newlines().into_builder()
+            } else {
+                let mut builder = SyntaxSetBuilder::new();
+                builder.add_plain_text_syntax();
+                builder
+            };
             match SyntaxDefinition::load_from_str(self.source, true, None) {
                 Ok(grammar) => builder.add(grammar),
                 Err(error) => debug_assert!(false, "an embedded grammar is invalid: {error}"),

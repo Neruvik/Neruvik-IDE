@@ -5,7 +5,7 @@
 //! Nothing here touches the editor, so the module can move into a plugin.
 
 use super::{
-    Captured, Environment, Request, Scope, Source, Value, request_at,
+    Captured, Environment, Request, Scope, Source, Value, oauth, request_at,
     script::{self, Changes, Input, Iteration, Limits, Script},
     syntax::Origin,
 };
@@ -20,11 +20,14 @@ pub(super) struct Scripts {
     pub pre: Vec<Script>,
     pub post: Vec<Script>,
     pub iteration: Option<Iteration>,
+    /// The tokens the request asks for.
+    pub tokens: Vec<String>,
 }
 
 impl Scripts {
-    pub fn is_empty(&self) -> bool {
-        self.pre.is_empty() && self.post.is_empty()
+    /// Whether anything has to happen before the request can be built.
+    pub fn first(&self) -> bool {
+        !self.pre.is_empty() || !self.tokens.is_empty()
     }
 }
 
@@ -42,6 +45,8 @@ pub(super) struct Deferred {
 #[derive(Default)]
 pub struct Effects {
     pub runs: Vec<script::Run>,
+    /// The tokens the request used.
+    pub auth: Vec<oauth::Used>,
     /// What the scripts did to `client.global`, in the end.
     pub globals: Changes,
 }
@@ -121,7 +126,7 @@ pub(super) fn build(
     deferred: Deferred,
     scripts: &Scripts,
     paths: (&Path, &Path, &Path),
-    limits: Limits,
+    (limits, kit): (Limits, &oauth::Kit),
     effects: &mut Effects,
 ) -> Result<Built, Refused> {
     let (file, root, directory) = paths;
@@ -177,7 +182,10 @@ pub(super) fn build(
             captured.insert(name.clone(), value);
         }
     }
-    let scope = Scope::new(&text, &captured, &environment).with_overrides(overrides);
+    let tokens = acquire_tokens(&scripts.tokens, kit, &text, &captured, &environment, &overrides, effects)?;
+    let scope = Scope::new(&text, &captured, &environment)
+        .with_overrides(overrides)
+        .with_tokens(tokens);
     let (built, mut request) =
         request_at(&text, line, &scope, directory).map_err(|error| Refused { error })?;
     request.origin = Origin {
@@ -191,6 +199,41 @@ pub(super) fn build(
         request,
         session,
     })
+}
+
+/// Gets the tokens a request asks for, blocking while a person signs in when that is needed.
+fn acquire_tokens(
+    names: &[String],
+    kit: &oauth::Kit,
+    text: &str,
+    captured: &Captured,
+    environment: &Environment,
+    overrides: &BTreeMap<String, String>,
+    effects: &mut Effects,
+) -> Result<BTreeMap<String, String>, Refused> {
+    let mut tokens = BTreeMap::new();
+    if names.is_empty() {
+        return Ok(tokens);
+    }
+    let scope = Scope::new(text, captured, environment).with_overrides(overrides.clone());
+    let values = texts(&scope.all());
+    let fill = |value: &str| super::vars::substitute(value, &scope, &mut Vec::new());
+    for name in names {
+        let config = oauth::config::read(name, &values, &fill).map_err(|error| Refused { error })?;
+        let (result, used) = kit.token(&config, oauth::Force::No);
+        effects.auth.push(used);
+        match result {
+            Ok(token) => {
+                tokens.insert(name.clone(), token.access_token);
+            }
+            Err(error) => {
+                return Err(Refused {
+                    error: t!("http.auth.error.token", name = name, error = error).into_owned(),
+                });
+            }
+        }
+    }
+    Ok(tokens)
 }
 
 /// `ReferenceError: x is not defined (requests.http:9:30)`.
