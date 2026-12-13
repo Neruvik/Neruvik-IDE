@@ -78,9 +78,17 @@ const MEDIA_TYPES: [&str; 8] = [
     "text/xml",
 ];
 
-const DIRECTIVES: [(&str, &str); 6] = [
+const DIRECTIVES: [(&str, &str); 8] = [
     ("no-redirect", "Return a redirect instead of following it"),
     ("no-log", "Keep the request out of the history"),
+    (
+        "no-cookie-jar",
+        "Keep the cookies of the response out of the jar",
+    ),
+    (
+        "foreach",
+        "Send the request once for each element of a list",
+    ),
     ("timeout", "Seconds to wait for the response"),
     ("connection-timeout", "Seconds to wait for the connection"),
     ("name", "Name the request"),

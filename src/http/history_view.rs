@@ -131,35 +131,31 @@ fn history_dir(root: &std::path::Path) -> PathBuf {
 impl App {
     /// Opens the history tab, listing the HAR files of the project.
     pub(crate) fn open_http_history(&mut self) {
-        let entries = self
-            .workspace
-            .as_ref()
-            .map_or_default(|w| history::load(&history_dir(w.root())));
-        let view = self.http.history.get_or_insert_with(View::default);
-        view.entries = entries;
-        let known: BTreeSet<PathBuf> = view.entries.iter().map(|e| e.path.clone()).collect();
-        view.checked.retain(|path| known.contains(path));
-        if view
-            .selected
-            .as_ref()
-            .is_some_and(|path| !known.contains(path))
-        {
-            view.selected = None;
-            view.detail = None;
+        self.http.history.get_or_insert_with(View::default);
+        self.refresh_http_history();
+        if let Some(view) = self.http.history.as_mut() {
+            let known: BTreeSet<PathBuf> = view.entries.iter().map(|e| e.path.clone()).collect();
+            view.checked.retain(|path| known.contains(path));
+            if view
+                .selected
+                .as_ref()
+                .is_some_and(|path| !known.contains(path))
+            {
+                view.selected = None;
+                view.detail = None;
+            }
         }
         self.show_tool(tools::Tool::HttpHistory);
     }
 
     /// Lists the history again when its tab is open: a request just added to it.
     pub(super) fn refresh_http_history(&mut self) {
-        if self.http.history.is_some() {
-            let entries = self
-                .workspace
-                .as_ref()
-                .map_or_default(|w| history::load(&history_dir(w.root())));
-            if let Some(view) = self.http.history.as_mut() {
-                view.entries = entries;
-            }
+        let Some(root) = self.workspace.as_ref().map(|w| w.root().to_path_buf()) else {
+            return;
+        };
+        if let Some(view) = self.http.history.as_mut() {
+            let known = std::mem::take(&mut view.entries);
+            view.entries = history::refresh(&history_dir(&root), known);
         }
     }
 
@@ -499,7 +495,11 @@ fn entry_list(
         .resizable(false)
         .frame(Frame::new().inner_margin(egui::Margin::symmetric(16, 8)))
         .show(ui, |ui| {
-            let text = t!("http.history.footer", count = total, limit = limit);
+            let text = t!(
+                "http.history.footer",
+                count = crate::i18n::plural("http.history.entries", total),
+                limit = crate::i18n::plural("http.history.limit", limit)
+            );
             ui.label(RichText::new(text).size(11.5).color(pal().muted));
         });
     list_header(ui, all_checked, action);

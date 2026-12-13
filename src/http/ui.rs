@@ -546,7 +546,9 @@ impl App {
 
     /// The bar above a `.http` file: the environment, the send button, and what is wrong.
     pub(crate) fn http_bar(&mut self, ui: &mut Ui, ctx: &Context, index: usize) {
-        self.convert_pasted_curl(ctx, index);
+        if self.editor_focused(ctx) {
+            self.convert_pasted_curl(ctx, index);
+        }
         let tab = &self.tabs[index];
         let choice = self.http.choice(&tab.relative);
         let loaded = self.http_environment(tab, choice.name());

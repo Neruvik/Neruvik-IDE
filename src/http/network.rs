@@ -172,7 +172,8 @@ impl Ssl {
                 let mut pem = to_pem(&bytes, "CERTIFICATE");
                 if let Some(key) = &self.key {
                     pem.push(b'\n');
-                    pem.extend(to_pem(&read(key)?, "PRIVATE KEY"));
+                    let key = read(key)?;
+                    pem.extend(to_pem(&key, key_label(&key)));
                 }
                 pem
             }
@@ -198,6 +199,25 @@ fn pem_block(label: &str, der: &[u8]) -> Vec<u8> {
     }
     out.push_str(&format!("-----END {label}-----\n"));
     out.into_bytes()
+}
+
+/// The PEM label of a DER private key: PKCS#8 (`SEQUENCE { 0, SEQUENCE … }`), PKCS#1 for
+/// RSA (`SEQUENCE { 0, INTEGER … }`) or SEC1 for EC (`SEQUENCE { 1, … }`).
+fn key_label(der: &[u8]) -> &'static str {
+    let Some(rest) = der.strip_prefix(&[0x30]) else {
+        return "PRIVATE KEY";
+    };
+    // The length of the sequence takes one byte, or a count byte and that many.
+    let body = match rest.first() {
+        Some(length) if length & 0x80 != 0 => rest.get(1 + usize::from(length & 0x7f)..),
+        Some(_) => rest.get(1..),
+        None => None,
+    };
+    match body {
+        Some([0x02, 0x01, 0x00, 0x02, ..]) => "RSA PRIVATE KEY",
+        Some([0x02, 0x01, 0x01, 0x04, ..]) => "EC PRIVATE KEY",
+        _ => "PRIVATE KEY",
+    }
 }
 
 /// `bytes` as PEM: text that already is PEM stays, DER is wrapped in a `label` block.
@@ -235,7 +255,8 @@ pub struct Network {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::io;
+    use crate::http::{Request, Transport, send_with};
+    use std::{io, net::TcpListener};
 
     #[test]
     fn the_private_file_sets_the_certificate_of_an_environment() -> io::Result<()> {
@@ -279,6 +300,233 @@ mod tests {
         let error = ssl.identity().unwrap_err();
         assert!(error.contains("client.pem"), "{error}");
         assert!(Ssl::default().identity().unwrap().is_none());
+    }
+
+    #[test]
+    fn der_keys_are_labelled_by_their_shape() {
+        assert_eq!(
+            key_label(&[0x30, 0x0a, 0x02, 0x01, 0x00, 0x30, 0x03]),
+            "PRIVATE KEY"
+        );
+        assert_eq!(
+            key_label(&[0x30, 0x0a, 0x02, 0x01, 0x00, 0x02, 0x03]),
+            "RSA PRIVATE KEY"
+        );
+        assert_eq!(
+            key_label(&[0x30, 0x82, 0x01, 0x00, 0x02, 0x01, 0x01, 0x04, 0x01]),
+            "EC PRIVATE KEY"
+        );
+        assert_eq!(key_label(&[0x01, 0x02]), "PRIVATE KEY");
+    }
+
+    /// Runs `openssl` with `arguments` in `dir`.
+    fn openssl(dir: &Path, arguments: &[&str]) {
+        let status = std::process::Command::new("openssl")
+            .args(arguments)
+            .current_dir(dir)
+            .stderr(std::process::Stdio::null())
+            .status()
+            .expect("openssl runs");
+        assert!(status.success(), "openssl {arguments:?}");
+    }
+
+    /// A CA, a server certificate and a client certificate in every form `Ssl` reads.
+    fn certificates(dir: &Path) {
+        // Version 3 certificates: rustls does not take the version 1 ones `x509` makes alone.
+        fs::write(dir.join("ext.cnf"), "basicConstraints=CA:FALSE\n").unwrap();
+        let run = |arguments: &[&str]| openssl(dir, arguments);
+        run(&[
+            "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout", "ca.key", "-out", "ca.pem",
+            "-subj", "/CN=ca", "-days", "2",
+        ]);
+        for (name, subject) in [("server", "/CN=localhost"), ("client", "/CN=client")] {
+            let (key, request, certificate) = (
+                format!("{name}.key"),
+                format!("{name}.csr"),
+                format!("{name}.pem"),
+            );
+            run(&[
+                "req", "-newkey", "rsa:2048", "-nodes", "-keyout", &key, "-out", &request, "-subj",
+                subject,
+            ]);
+            run(&[
+                "x509",
+                "-req",
+                "-in",
+                &request,
+                "-CA",
+                "ca.pem",
+                "-CAkey",
+                "ca.key",
+                "-CAcreateserial",
+                "-extfile",
+                "ext.cnf",
+                "-out",
+                &certificate,
+                "-days",
+                "2",
+            ]);
+        }
+        run(&[
+            "x509",
+            "-in",
+            "client.pem",
+            "-outform",
+            "DER",
+            "-out",
+            "client.der",
+        ]);
+        run(&[
+            "pkey",
+            "-in",
+            "client.key",
+            "-outform",
+            "DER",
+            "-out",
+            "client-pkcs8.der",
+        ]);
+        run(&[
+            "rsa",
+            "-in",
+            "client.key",
+            "-outform",
+            "DER",
+            "-out",
+            "client-pkcs1.der",
+        ]);
+        run(&[
+            "rsa",
+            "-in",
+            "client.key",
+            "-traditional",
+            "-out",
+            "client-rsa.key",
+        ]);
+        let export = [
+            "pkcs12",
+            "-export",
+            "-in",
+            "client.pem",
+            "-inkey",
+            "client.key",
+        ];
+        let modern = [
+            &export[..],
+            &["-out", "modern.p12", "-passout", "pass:secret"],
+        ]
+        .concat();
+        run(&modern);
+        let legacy = [
+            &export[..],
+            &["-legacy", "-out", "legacy.p12", "-passout", "pass:secret"],
+        ]
+        .concat();
+        run(&legacy);
+    }
+
+    /// A TLS server that demands a client certificate signed by the CA; its port.
+    fn tls_server(dir: &Path) -> (std::process::Child, u16) {
+        let port = TcpListener::bind("127.0.0.1:0")
+            .unwrap()
+            .local_addr()
+            .unwrap()
+            .port();
+        let server = std::process::Command::new("openssl")
+            .args([
+                "s_server",
+                "-accept",
+                &port.to_string(),
+                "-cert",
+                "server.pem",
+                "-key",
+                "server.key",
+                "-CAfile",
+                "ca.pem",
+                "-Verify",
+                "1",
+                "-www",
+                "-quiet",
+            ])
+            .current_dir(dir)
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .expect("the server starts");
+        std::thread::sleep(std::time::Duration::from_millis(500));
+        (server, port)
+    }
+
+    /// Presents each kind of client certificate to a real TLS server that demands one.
+    #[test]
+    #[ignore = "needs the openssl command"]
+    fn every_kind_of_client_certificate_is_presented_to_a_server_that_asks_for_one() {
+        let dir = tempfile::tempdir().unwrap();
+        certificates(dir.path());
+        let (mut server, port) = tls_server(dir.path());
+        let send = |ssl: &Ssl| {
+            let transport = Transport {
+                network: Network {
+                    ssl: ssl.clone(),
+                    ..Network::default()
+                },
+                ..Transport::default()
+            };
+            let request = Request {
+                method: "GET".into(),
+                url: format!("https://127.0.0.1:{port}/"),
+                ..Request::default()
+            };
+            send_with(&request, &transport)
+        };
+        let ssl = |certificate: &str, key: Option<&str>| Ssl {
+            verify_host: false,
+            certificate: Some(dir.path().join(certificate)),
+            key: key.map(|key| dir.path().join(key)),
+            passphrase: "secret".into(),
+        };
+        let without = Ssl {
+            verify_host: false,
+            ..Ssl::default()
+        };
+        assert!(send(&without).is_err(), "the server demands a certificate");
+        let strict = Ssl {
+            verify_host: true,
+            ..ssl("client.pem", Some("client.key"))
+        };
+        assert!(
+            send(&strict).is_err(),
+            "a self-signed host is refused when verifying"
+        );
+        let cases = [
+            (
+                "PEM with a PKCS#8 key",
+                ssl("client.pem", Some("client.key")),
+            ),
+            (
+                "PEM with an RSA key",
+                ssl("client.pem", Some("client-rsa.key")),
+            ),
+            (
+                "DER with a PKCS#8 key",
+                ssl("client.der", Some("client-pkcs8.der")),
+            ),
+            (
+                "DER with a PKCS#1 key",
+                ssl("client.der", Some("client-pkcs1.der")),
+            ),
+            ("PKCS#12", ssl("modern.p12", None)),
+            ("legacy PKCS#12", ssl("legacy.p12", None)),
+        ];
+        let failures: Vec<String> = cases
+            .iter()
+            .filter_map(|(name, ssl)| match send(ssl) {
+                Ok(response) if response.status == 200 => None,
+                other => Some(format!("{name}: {other:?}")),
+            })
+            .collect();
+        server.kill().unwrap();
+        server.wait().unwrap();
+        assert!(failures.is_empty(), "{failures:#?}");
     }
 
     #[test]

@@ -44,7 +44,7 @@
     },
     {
       "expect": {
-        "visible": "1 entries  ·  limit 200 entries (Settings › HTTP)",
+        "visible": "1 entry  ·  limit 200 entries (Settings › HTTP)",
         "timeout_ms": 3000
       }
     },

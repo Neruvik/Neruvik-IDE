@@ -341,7 +341,7 @@ impl App {
         }
     }
 
-    fn editor_focused(&self, ctx: &Context) -> bool {
+    pub(crate) fn editor_focused(&self, ctx: &Context) -> bool {
         self.active.is_some_and(|index| {
             let id = editor_id(
                 self.workspace.as_ref().map(Workspace::root),

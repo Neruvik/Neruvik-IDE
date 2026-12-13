@@ -85,7 +85,7 @@ contexts:
         1: keyword.operator.redirect.http
         2: string.unquoted.path.http
     - match: '^--[\w''()+,./:=?-]+(?:--)?\s*$'
-      scope: keyword.operator.redirect.http
+      scope: entity.name.tag.boundary.http
     - match: '^(?i:(Content-(?:Disposition|Type|Transfer-Encoding|ID)))(:)'
       captures:
         1: entity.name.function.header.http

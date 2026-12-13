@@ -144,13 +144,21 @@ pub fn read(path: &Path) -> Option<Detail> {
     })
 }
 
-/// The exchanges of `history`, the newest first.
-pub fn load(history: &Path) -> Vec<Summary> {
-    let mut entries: Vec<Summary> = har::files(history)
+/// `known` brought up to date with the files of `history`: a HAR file is never changed after
+/// it is written, so only the new ones are read; the ones that are gone are dropped.
+pub fn refresh(history: &Path, known: Vec<Summary>) -> Vec<Summary> {
+    let files = har::files(history);
+    let mut entries: Vec<Summary> = known
+        .into_iter()
+        .filter(|entry| files.contains(&entry.path))
+        .collect();
+    let new: Vec<Summary> = files
         .iter()
+        .filter(|path| !entries.iter().any(|entry| &entry.path == *path))
         .filter_map(|path| read(path))
         .map(|detail| detail.summary)
         .collect();
+    entries.extend(new);
     entries.sort_by(|a, b| b.started.cmp(&a.started).then(b.path.cmp(&a.path)));
     entries
 }
@@ -423,7 +431,7 @@ mod tests {
         har::save(dir.path(), &request, &response, &[], 200).unwrap();
         let (request, _) = exchange(0, "");
         har::save_failure(dir.path(), &request, "connection refused", 200).unwrap();
-        let entries = load(dir.path());
+        let entries = refresh(dir.path(), Vec::new());
         assert_eq!(entries.len(), 2);
         let ok = entries.iter().find(|entry| entry.status == 200).unwrap();
         assert_eq!(
@@ -439,7 +447,7 @@ mod tests {
         let detail = read(&ok.path).unwrap();
         assert_eq!(detail.response_body, "{\"id\": 42}");
         assert_eq!(clear(dir.path()), 2);
-        assert_eq!(load(dir.path()), []);
+        assert_eq!(refresh(dir.path(), Vec::new()), []);
     }
 
     #[test]

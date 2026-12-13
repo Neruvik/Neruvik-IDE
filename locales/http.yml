@@ -201,8 +201,26 @@ http.history.yesterday:
   en: "Yesterday"
   pl: "Wczoraj"
 http.history.footer:
-  en: "%{count} entries  ·  limit %{limit} entries (Settings › HTTP)"
-  pl: "Wpisów: %{count}  ·  limit %{limit} wpisów (Ustawienia › HTTP)"
+  en: "%{count}  ·  %{limit} (Settings › HTTP)"
+  pl: "%{count}  ·  %{limit} (Ustawienia › HTTP)"
+http.history.entries.one:
+  en: "%{n} entry"
+  pl: "%{n} wpis"
+http.history.entries.few:
+  en: "%{n} entries"
+  pl: "%{n} wpisy"
+http.history.entries.many:
+  en: "%{n} entries"
+  pl: "%{n} wpisów"
+http.history.limit.one:
+  en: "limit %{n} entry"
+  pl: "limit %{n} wpis"
+http.history.limit.few:
+  en: "limit %{n} entries"
+  pl: "limit %{n} wpisy"
+http.history.limit.many:
+  en: "limit %{n} entries"
+  pl: "limit %{n} wpisów"
 http.history.empty:
   en: "The history is empty. Send a request and it appears here."
   pl: "Historia jest pusta. Wyślij żądanie, a pojawi się tutaj."
