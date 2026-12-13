@@ -6,7 +6,8 @@
   "steps": [
     {"open": "src/lib.rs"},
     {"keys": "Mod+Comma"},
-    {"click": "Appearance"},
+    {"click": "Interface and code"},
+    {"expect": {"visible": "Highlight current line"}},
     {"click": "Search settings and shortcuts"},
     {"type": "save FORMAT"},
     {"expect": {"visible": "Format on save", "hidden": "Highlight current line"}},

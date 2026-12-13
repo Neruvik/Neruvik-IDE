@@ -2250,7 +2250,6 @@ impl App {
         self.editing_dialogs(ctx);
         self.project_search(ctx);
         self.run_editor_window(ctx);
-        self.preferences_window(ctx);
         self.shelves_window(ctx);
         self.proposal_window(ctx);
         self.trace_window(ctx);
@@ -2259,7 +2258,7 @@ impl App {
         self.prune_tools();
         if self
             .tool
-            .is_some_and(|tool| tool != tools::Tool::Elasticsearch)
+            .is_some_and(|tool| !matches!(tool, tools::Tool::Elasticsearch | tools::Tool::Settings))
             && self.tool_rect.is_none()
             && !(self.dock.is_some() && self.dock_max)
         {

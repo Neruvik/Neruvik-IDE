@@ -95,6 +95,9 @@ prefs.http.proxy.password:
 prefs.http.proxy.password.hint:
   en: "stored in the keychain"
   pl: "zapisane w magazynie kluczy"
+prefs.http.proxy.save:
+  en: "Save"
+  pl: "Zapisz"
 prefs.http.proxy.saved:
   en: "Proxy password saved in the system keychain"
   pl: "Hasło proxy zapisane w systemowym magazynie kluczy"

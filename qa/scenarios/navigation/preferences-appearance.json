@@ -6,12 +6,12 @@
   "steps": [
     {"open": "src/lib.rs"},
     {"keys": "Mod+Comma"},
-    {"click": "Appearance"},
+    {"click": "Interface and code"},
     {"click": "Relaxed"},
     {"click": "Highlight current line"},
     {"click": "Editor"},
     {"expect": {"visible": "Line numbers"}},
-    {"click": "Appearance"},
+    {"click": "Interface and code"},
     {"click": "Normal"},
     {"click": "Highlight current line"}
   ]

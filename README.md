@@ -27,7 +27,7 @@
 
 Neruvik is a native desktop IDE written in Rust and built with egui. It brings an editor, project navigation, Git, terminals, language servers, and optional AI-assisted workflows together in one application.
 
-> **Early development.** Neruvik is young and moving fast. The interface is in English, with Polish available under Preferences → Appearance → Language. Feedback and contributions are very welcome.
+> **Early development.** Neruvik is young and moving fast. The interface is in English, with Polish available under Settings → Appearance → Language. Feedback and contributions are very welcome.
 
 ## Why Neruvik?
 

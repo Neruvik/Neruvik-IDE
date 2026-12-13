@@ -49,6 +49,11 @@ impl App {
                     self.elastic_workspace_ui(ui, ctx);
                     return;
                 }
+                if self.tool == Some(tools::Tool::Settings) {
+                    self.tool_rect = None;
+                    self.settings_view(ui, ctx);
+                    return;
+                }
                 if self.tool == Some(tools::Tool::HttpHistory) {
                     self.tool_rect = None;
                     self.http_history_ui(ui, ctx);
@@ -725,24 +730,10 @@ impl App {
                             }
                         }
                         for &tool in &self.tools {
-                            ui.add_space(4.0);
-                            let tab = chrome::tab(
-                                ui,
-                                None,
-                                None,
-                                &tool.title(),
-                                self.tool == Some(tool),
-                                None,
-                                false,
-                            );
-                            if tab.clicked() {
-                                tool_select = Some(tool);
-                            }
-                            if tab.middle_clicked()
-                                || chrome::tab_button(ui, atlas, 11, &t!("editor.tab.close"), true)
-                                    .clicked()
-                            {
-                                tool_close = Some(tool);
+                            match tool_tab(ui, atlas, tool, self.tool == Some(tool)) {
+                                Some(TabClick::Open) => tool_select = Some(tool),
+                                Some(TabClick::Close) => tool_close = Some(tool),
+                                Some(TabClick::CloseAll) | None => {}
                             }
                         }
                         ui.add_space(5.0);
@@ -2392,22 +2383,72 @@ enum TabClick {
     CloseAll,
 }
 
-/// One file tab: badge, name, the unsaved dot or the close button.
-fn file_tab(
+/// What stands before a tab's name.
+enum TabGlyph<'a> {
+    /// The two-letter mark of a file type, in the color of the type.
+    Badge(&'a str, Color32),
+    /// The gear of the settings.
+    Gear,
+    /// Nothing: the name starts at the tab's edge.
+    None,
+}
+
+impl TabGlyph<'_> {
+    /// Where the name starts, from the tab's left edge.
+    fn inset(&self) -> f32 {
+        match self {
+            Self::Badge(..) | Self::Gear => 34.0,
+            Self::None => 14.0,
+        }
+    }
+}
+
+/// How one closable tab looks.
+struct TabLook<'a> {
+    label: &'a str,
+    glyph: TabGlyph<'a>,
+    tooltip: String,
+    active: bool,
+    /// Unsaved changes: an amber dot takes the place of the close button until the pointer
+    /// comes over it.
+    dirty: bool,
+}
+
+/// The two hit areas of a closable tab.
+struct TabHit {
+    open: egui::Response,
+    dismiss: egui::Response,
+}
+
+impl TabHit {
+    /// A click on the close button, or a middle click anywhere on the tab, closes it.
+    fn closes(&self) -> bool {
+        self.dismiss.clicked() || self.open.middle_clicked() || self.dismiss.middle_clicked()
+    }
+}
+
+/// A closable tab, the one shape that file tabs and tool tabs (Settings, Runs…) share: the
+/// name and the close button are one element, so the hover fill, the active underline and the
+/// middle click act on all of it.
+fn closable_tab(
     ui: &mut Ui,
     atlas: Option<&egui::TextureHandle>,
-    tab: &Document,
-    index: usize,
-    active: bool,
-) -> Option<TabClick> {
-    let label = name(&tab.relative);
-    let (badge, color) = file_badge(&tab.relative);
+    id: egui::Id,
+    look: &TabLook<'_>,
+) -> TabHit {
+    let TabLook {
+        label,
+        glyph,
+        active,
+        ..
+    } = look;
     let text_width = ui
         .painter()
-        .layout_no_wrap(label.clone(), FontId::proportional(13.0), pal().ink)
+        .layout_no_wrap((*label).to_owned(), FontId::proportional(13.0), pal().ink)
         .size()
         .x;
-    let width = (text_width + 87.0).clamp(127.0, 245.0);
+    let inset = glyph.inset();
+    let width = (text_width + inset + 53.0).clamp(127.0, 245.0);
     let (rect, _) =
         ui.allocate_exact_size(egui::vec2(width, chrome::TAB_HEIGHT), egui::Sense::hover());
     // A square as tall as the tab, flush with its right edge.
@@ -2418,23 +2459,15 @@ fn file_tab(
     let open_rect =
         egui::Rect::from_min_max(rect.min, egui::pos2(close_rect.left(), rect.bottom()));
     let open = ui
-        .interact(
-            open_rect,
-            ui.scope_id().with(("select", index)),
-            egui::Sense::click(),
-        )
-        .on_hover_text(tab.relative.display().to_string());
+        .interact(open_rect, id.with("select"), egui::Sense::click())
+        .on_hover_text(&look.tooltip);
     let dismiss = ui
-        .interact(
-            close_rect,
-            ui.scope_id().with(("close", index)),
-            egui::Sense::click(),
-        )
+        .interact(close_rect, id.with("close"), egui::Sense::click())
         .on_hover_text(t!("editor.tab.close"));
-    if active || open.hovered() || dismiss.hovered() {
+    if *active || open.hovered() || dismiss.hovered() {
         ui.painter().rect_filled(rect, 0.0, pal().card);
     }
-    open.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, active, &label));
+    open.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, *active, label));
     dismiss.widget_info(|| {
         egui::WidgetInfo::labeled(egui::Role::Button, true, t!("editor.tab.close"))
     });
@@ -2445,10 +2478,21 @@ fn file_tab(
             chrome::close_fill(dismiss.is_pointer_button_down_on()),
         );
     }
-    let ink = if active { pal().ink } else { pal().muted };
-    paint_clipped(ui, open_rect, 12.0, badge, FontId::monospace(10.0), color);
-    paint_clipped(ui, open_rect, 34.0, &label, FontId::proportional(13.0), ink);
-    if tab.dirty() && !dismiss.hovered() {
+    let ink = if *active { pal().ink } else { pal().muted };
+    match glyph {
+        TabGlyph::Badge(badge, color) => {
+            paint_clipped(ui, open_rect, 12.0, badge, FontId::monospace(10.0), *color);
+        }
+        TabGlyph::Gear => chrome::paint_gear(
+            ui,
+            egui::pos2(open_rect.left() + 21.0, open_rect.center().y),
+            0.9,
+            if *active { pal().accent } else { pal().muted },
+        ),
+        TabGlyph::None => {}
+    }
+    paint_clipped(ui, open_rect, inset, label, FontId::proportional(13.0), ink);
+    if look.dirty && !dismiss.hovered() {
         ui.painter()
             .circle_filled(close_rect.center(), 3.0, pal().amber);
     } else {
@@ -2464,11 +2508,36 @@ fn file_tab(
         rect.y_range(),
         Stroke::new(1.0_f32, pal().soft_line),
     );
-    if active {
+    if *active {
         chrome::underline(ui, rect, 9.0);
     }
+    TabHit { open, dismiss }
+}
+
+/// One file tab: badge, name, the unsaved dot or the close button.
+fn file_tab(
+    ui: &mut Ui,
+    atlas: Option<&egui::TextureHandle>,
+    tab: &Document,
+    index: usize,
+    active: bool,
+) -> Option<TabClick> {
+    let label = name(&tab.relative);
+    let (badge, color) = file_badge(&tab.relative);
+    let hit = closable_tab(
+        ui,
+        atlas,
+        ui.scope_id().with(("file-tab", index)),
+        &TabLook {
+            label: &label,
+            glyph: TabGlyph::Badge(badge, color),
+            tooltip: tab.relative.display().to_string(),
+            active,
+            dirty: tab.dirty(),
+        },
+    );
     let mut action = None;
-    open.context_menu(|ui| {
+    hit.open.context_menu(|ui| {
         if ui.button(t!("editor.tab.close")).clicked() {
             action = Some(TabClick::Close);
             ui.close();
@@ -2478,12 +2547,45 @@ fn file_tab(
             ui.close();
         }
     });
-    if dismiss.clicked() || open.middle_clicked() {
+    if hit.closes() {
         Some(TabClick::Close)
-    } else if open.clicked() {
+    } else if hit.open.clicked() {
         Some(TabClick::Open)
     } else {
         action
+    }
+}
+
+/// One tool tab (Settings, Runs…), drawn like a file tab.
+fn tool_tab(
+    ui: &mut Ui,
+    atlas: Option<&egui::TextureHandle>,
+    tool: tools::Tool,
+    active: bool,
+) -> Option<TabClick> {
+    let title = tool.title();
+    let hit = closable_tab(
+        ui,
+        atlas,
+        ui.scope_id().with(("tool-tab", tool.id())),
+        &TabLook {
+            label: &title,
+            glyph: if tool == tools::Tool::Settings {
+                TabGlyph::Gear
+            } else {
+                TabGlyph::None
+            },
+            tooltip: title.to_string(),
+            active,
+            dirty: false,
+        },
+    );
+    if hit.closes() {
+        Some(TabClick::Close)
+    } else if hit.open.clicked() {
+        Some(TabClick::Open)
+    } else {
+        None
     }
 }
 
@@ -2911,6 +3013,82 @@ mod completion_tests {
         assert_eq!(app.tabs[0].text, "  function name() {}");
         assert_eq!(app.tabs[0].pending_destination(), Some(&(11..15)));
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tab_tests {
+    use super::*;
+    use crate::RunUiQuiet as _;
+    use egui::{Event, Modifiers, PointerButton, Pos2};
+
+    /// One frame with a closable tab: its rect, whether it asks to close and whether a click
+    /// opened it.
+    fn frame(ctx: &Context, events: Vec<Event>) -> (egui::Rect, bool, bool) {
+        let look = TabLook {
+            label: "Settings",
+            glyph: TabGlyph::Gear,
+            tooltip: String::new(),
+            active: false,
+            dirty: false,
+        };
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                Pos2::ZERO,
+                egui::vec2(800.0, 400.0),
+            )),
+            events,
+            ..Default::default()
+        };
+        let mut seen = (egui::Rect::NOTHING, false, false);
+        ctx.run_ui_quiet(input, |ui| {
+            let id = ui.scope_id().with("tab");
+            let hit = closable_tab(ui, None, id, &look);
+            seen = (
+                hit.open.rect.union(hit.dismiss.rect),
+                hit.closes(),
+                hit.open.clicked(),
+            );
+        });
+        seen
+    }
+
+    /// Presses and releases `button` at a place on the tab, and reports what the release did:
+    /// whether the tab asks to close, and whether it was opened by a click.
+    fn gesture(button: PointerButton, at: impl Fn(egui::Rect) -> Pos2) -> (bool, bool) {
+        let ctx = Context::default();
+        let (rect, ..) = frame(&ctx, vec![]);
+        let at = at(rect);
+        frame(&ctx, vec![Event::PointerMoved(at)]);
+        let mut last = (rect, false, false);
+        for pressed in [true, false] {
+            last = frame(
+                &ctx,
+                vec![Event::PointerButton {
+                    pos: at,
+                    button,
+                    pressed,
+                    modifiers: Modifiers::NONE,
+                }],
+            );
+        }
+        (last.1, last.2)
+    }
+
+    #[test]
+    fn a_middle_click_on_the_name_or_the_close_button_closes_the_tab() {
+        let name = |rect: egui::Rect| rect.left_center() + egui::vec2(40.0, 0.0);
+        let cross = |rect: egui::Rect| rect.right_center() - egui::vec2(10.0, 0.0);
+        assert_eq!(gesture(PointerButton::Middle, name), (true, false));
+        assert_eq!(gesture(PointerButton::Middle, cross), (true, false));
+    }
+
+    #[test]
+    fn a_click_closes_the_tab_only_on_the_close_button() {
+        let name = |rect: egui::Rect| rect.left_center() + egui::vec2(40.0, 0.0);
+        let cross = |rect: egui::Rect| rect.right_center() - egui::vec2(10.0, 0.0);
+        assert_eq!(gesture(PointerButton::Primary, name), (false, true));
+        assert_eq!(gesture(PointerButton::Primary, cross), (true, false));
     }
 }
 

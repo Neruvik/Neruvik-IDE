@@ -39,8 +39,8 @@ prefs.system_shell:
   en: "System default"
   pl: "Domyślna systemowa"
 prefs.shell_missing:
-  en: "Could not find %{shell}. Install it or choose another shell in Preferences → Project."
-  pl: "Nie znaleziono powłoki %{shell}. Zainstaluj ją lub wybierz inną w Preferencjach → Projekt."
+  en: "Could not find %{shell}. Install it or choose another shell in Settings → Project → Terminal and agent."
+  pl: "Nie znaleziono powłoki %{shell}. Zainstaluj ją lub wybierz inną w Ustawieniach → Projekt → Terminal i agent."
 prefs.project:
   en: "PROJECT"
   pl: "PROJEKT"
@@ -386,3 +386,69 @@ prefs.display:
 prefs.saving:
   en: "SAVING FILES"
   pl: "ZAPISYWANIE PLIKÓW"
+prefs.language.interface:
+  en: "Interface language"
+  pl: "Język interfejsu"
+prefs.nav.language:
+  en: "Language"
+  pl: "Język"
+prefs.nav.interface:
+  en: "Interface and code"
+  pl: "Interfejs i kod"
+prefs.nav.theme:
+  en: "Theme"
+  pl: "Motyw"
+prefs.nav.editor:
+  en: "Editor"
+  pl: "Edytor"
+prefs.nav.saving:
+  en: "Saving files"
+  pl: "Zapisywanie plików"
+prefs.nav.run:
+  en: "Run"
+  pl: "Uruchamianie"
+prefs.nav.terminal:
+  en: "Terminal and agent"
+  pl: "Terminal i agent"
+prefs.nav.proxy:
+  en: "Proxy"
+  pl: "Proxy"
+prefs.nav.history:
+  en: "History and cookies"
+  pl: "Historia i ciasteczka"
+prefs.sub.language:
+  en: "Language of the application interface"
+  pl: "Język interfejsu aplikacji"
+prefs.sub.interface:
+  en: "Sidebar, current line and spacing in the editor"
+  pl: "Pasek boczny, bieżący wiersz i odstępy w edytorze"
+prefs.sub.theme:
+  en: "Color scheme of the interface and the editor"
+  pl: "Schemat kolorów interfejsu i edytora"
+prefs.sub.editor:
+  en: "Font, indentation and elements of the editor window"
+  pl: "Czcionka, wcięcia i elementy okna edytora"
+prefs.sub.saving:
+  en: "Formatting and autosave"
+  pl: "Formatowanie i autozapis"
+prefs.sub.run:
+  en: "Environment and run configuration of the project"
+  pl: "Środowisko i konfiguracja uruchamiania projektu"
+prefs.sub.terminal:
+  en: "Terminal shell and the daily agent limit"
+  pl: "Powłoka terminala i dzienny limit agenta"
+prefs.sub.proxy:
+  en: "Proxy server of the HTTP client"
+  pl: "Serwer proxy klienta HTTP"
+prefs.sub.history:
+  en: "Limit of the request history and the project's cookies"
+  pl: "Limit historii żądań i ciasteczka projektu"
+prefs.sub.shortcuts:
+  en: "Keyboard shortcuts of the editor and the application"
+  pl: "Skróty klawiszowe edytora i aplikacji"
+prefs.group.expanded:
+  en: "%{title}, expanded"
+  pl: "%{title}, rozwinięte"
+prefs.group.collapsed:
+  en: "%{title}, collapsed"
+  pl: "%{title}, zwinięte"

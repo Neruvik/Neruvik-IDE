@@ -1,0 +1,17 @@
+{
+  "name": "A middle click on a tab closes it",
+  "feature": "navigation.tabs",
+  "fixture": "rust-basic",
+  "modes": ["headless"],
+  "notes": "The project tree is hidden first: it lists the same file names as the tabs, and a click needs exactly one widget with the name.",
+  "steps": [
+    {"click": "Project"},
+    {"open": "src/lib.rs"},
+    {"open": "src/main.rs"},
+    {"expect": {"tabs": ["src/lib.rs", "src/main.rs"], "active": "src/main.rs"}},
+    {"middle_click": "lib.rs"},
+    {"expect": {"tabs": ["src/main.rs"]}},
+    {"middle_click": "main.rs"},
+    {"expect": {"tabs": []}}
+  ]
+}

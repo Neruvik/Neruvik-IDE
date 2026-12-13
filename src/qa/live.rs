@@ -288,8 +288,8 @@ impl eframe::App for Live {
             }
             Input::WindowFocus(focused) => self.focused = focused,
             Input::Drop(paths) => self.dropped = paths,
-            Input::Click(_) => {
-                let problem = "`click` runs only headless".into();
+            Input::Click(_) | Input::MiddleClick(_) => {
+                let problem = "`click` and `middle_click` run only headless".into();
                 current.runner.fail(problem, Some(&current.app), ctx);
             }
         }
