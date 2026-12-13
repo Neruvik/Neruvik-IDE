@@ -3,7 +3,7 @@ use std::borrow::Cow;
 use crate::chrome::paint_icon;
 use crate::{
     App, CCursor, CCursorRange, Context, Dock, Frame, Key, Location, Path, RichText, Stream, Ui,
-    chrome, fixes, git, language, make, pal, workspace,
+    chrome, fixes, language, make, pal, workspace,
 };
 
 impl App {
@@ -86,15 +86,23 @@ impl App {
                                     }
                                     let count = match dock {
                                         Dock::Git => {
-                                            self.git.status.as_ref().map(git::Status::count)
+                                            self.git.status.as_ref().map(|status| chrome::Badge {
+                                                count: status.count(),
+                                                warning: false,
+                                            })
                                         }
                                         Dock::Problems => {
                                             let (errors, warnings) = self.problem_counts();
-                                            Some(errors + warnings).filter(|total| *total > 0)
+                                            Some(errors + warnings).filter(|total| *total > 0).map(
+                                                |count| chrome::Badge {
+                                                    count,
+                                                    warning: true,
+                                                },
+                                            )
                                         }
                                         _ => None,
                                     };
-                                    if chrome::tab(
+                                    if chrome::tab_with_badge(
                                         ui,
                                         atlas,
                                         Some(icon),
