@@ -48,6 +48,7 @@ mod map_graph;
 mod permission;
 mod phpdoc;
 mod preferences;
+mod problems;
 mod proposal;
 mod pty;
 mod qa;
@@ -217,6 +218,7 @@ fn file_badge(path: &Path) -> (&'static str, Color32) {
         Some("js" | "jsx") => ("js", pal().amber),
         Some("vue" | "css" | "html") => ("web", pal().green),
         Some("json" | "toml" | "yaml" | "yml") => ("{}", pal().amber),
+        Some("http") => ("api", pal().green),
         _ => ("·", pal().muted),
     }
 }
@@ -1390,6 +1392,7 @@ impl App {
         self.poll_elasticsearch();
         self.poll_elastic_workspace();
         self.poll_http();
+        self.refresh_problems();
         self.poll_database();
         self.poll_runtimes(ctx);
         self.poll_reviews(ctx);

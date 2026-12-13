@@ -349,6 +349,7 @@ pub fn gutter_marks(app: &crate::App, tab: &crate::Document) -> Vec<crate::gutte
                 color,
                 tooltip: None,
                 action: App::run_test_at,
+                boxed: false,
             }
         })
         .collect()

@@ -124,9 +124,22 @@ pub struct Environment {
     pub dotenv: Variables,
     pub project: Variables,
     /// Files that could not be read, and `.env` lines that could not be parsed.
-    pub problems: Vec<String>,
+    pub problems: Vec<Problem>,
     /// Files with values that must stay out of version control, relative to the project.
     pub keep_private: Vec<PathBuf>,
+}
+
+/// A file of the environment that could not be read.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Problem {
+    /// The file, relative to the project.
+    pub file: PathBuf,
+    /// The line, counted from one, when the problem is in one line.
+    pub line: Option<usize>,
+    /// What could not be done: `Cannot read .env.dev`.
+    pub title: String,
+    /// Why it could not.
+    pub detail: String,
 }
 
 /// The folders from the project root down to `directory`, the farthest first.
@@ -179,7 +192,7 @@ fn read_json(
     relative: &Path,
     source: &dyn Fn(PathBuf) -> Source,
     into: &mut Environments,
-    problems: &mut Vec<String>,
+    problems: &mut Vec<Problem>,
 ) {
     let Ok(text) = fs::read_to_string(path) else {
         return;
@@ -188,24 +201,32 @@ fn read_json(
     let parsed: Json = match serde_json::from_str(&text) {
         Ok(parsed) => parsed,
         Err(error) => {
-            problems.push(t!("http.env.error.json", file = name, error = error).into_owned());
+            problems.push(Problem {
+                file: relative.to_path_buf(),
+                line: None,
+                title: t!("http.env.error.file", file = name).into_owned(),
+                detail: t!("http.env.error.json", error = error).into_owned(),
+            });
             return;
         }
     };
     let Json::Object(environments) = parsed else {
-        problems.push(t!("http.env.error.json_shape", file = name).into_owned());
+        problems.push(Problem {
+            file: relative.to_path_buf(),
+            line: None,
+            title: t!("http.env.error.file", file = name).into_owned(),
+            detail: t!("http.env.error.json_shape").into_owned(),
+        });
         return;
     };
     for (environment, variables) in environments {
         let Json::Object(variables) = variables else {
-            problems.push(
-                t!(
-                    "http.env.error.json_environment",
-                    file = name,
-                    name = environment
-                )
-                .into_owned(),
-            );
+            problems.push(Problem {
+                file: relative.to_path_buf(),
+                line: None,
+                title: t!("http.env.error.file", file = name).into_owned(),
+                detail: t!("http.env.error.json_environment", name = environment).into_owned(),
+            });
             continue;
         };
         let mut flat = BTreeMap::new();
@@ -306,15 +327,12 @@ impl Environment {
         }
         let parsed = dotenv::parse(&text, known);
         for problem in parsed.problems {
-            self.problems.push(
-                t!(
-                    "http.env.error.line",
-                    file = relative.display(),
-                    line = problem.line,
-                    message = problem.message
-                )
-                .into_owned(),
-            );
+            self.problems.push(Problem {
+                file: relative.to_path_buf(),
+                line: Some(problem.line),
+                title: t!("http.env.error.row", file = relative.display()).into_owned(),
+                detail: problem.message,
+            });
         }
         for (key, text) in parsed.entries {
             known.insert(key.clone(), text.clone());
@@ -411,7 +429,7 @@ mod tests {
         write(root, PRIVATE_FILE, r#"{"dev": 5, "ok": {"a": "1"}}"#)?;
         let environment = Environment::load(root, root, Some("ok"), &BTreeMap::new());
         assert_eq!(environment.problems.len(), 2, "{:?}", environment.problems);
-        assert!(environment.problems[0].contains(PUBLIC_FILE));
+        assert_eq!(environment.problems[0].file, Path::new(PUBLIC_FILE));
         assert_eq!(text(&environment.private, "a"), Some("1"));
         Ok(())
     }
@@ -467,12 +485,8 @@ mod tests {
         // The root's `.env.local` was read first, so the nearer `.env` replaces it.
         assert_eq!(text(&environment.dotenv, "BASE"), Some("b"));
         assert_eq!(environment.problems.len(), 1);
-        assert!(
-            environment.problems[0].contains(&Path::new("api").join(".env").display().to_string())
-                && environment.problems[0].contains('2'),
-            "{:?}",
-            environment.problems
-        );
+        assert_eq!(environment.problems[0].file, Path::new("api").join(".env"));
+        assert_eq!(environment.problems[0].line, Some(2));
         Ok(())
     }
 

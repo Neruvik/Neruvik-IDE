@@ -37,6 +37,12 @@
       "keys": "Mod+Enter"
     },
     {
+      "click": "Headers 3"
+    },
+    {
+      "frames": 2
+    },
+    {
       "expect": {
         "visible": "content-type: application/json"
       }

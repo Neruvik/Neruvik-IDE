@@ -58,7 +58,7 @@
       "click": "Problems"
     },
     {
-      "click": "src/lib.rs:1:8  rust-analyzer · unused function"
+      "click": "rust-analyzer · unused function"
     },
     {
       "expect": {
