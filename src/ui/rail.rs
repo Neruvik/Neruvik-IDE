@@ -1,6 +1,6 @@
 use std::borrow::Cow;
 
-use crate::chrome::paint_icon;
+use crate::chrome::{paint_gear, paint_icon};
 use crate::{
     App, Color32, Context, Dock, FontId, Sidebar, Stream, Stroke, Ui, bar, pal, preferences,
     search, tools,
@@ -31,7 +31,7 @@ impl App {
                         atlas,
                         None,
                         &t!("rail.settings"),
-                        false,
+                        self.tool == Some(tools::Tool::Settings),
                         false,
                         icons_only,
                     ) {
@@ -218,22 +218,6 @@ fn rail_button(
         ink,
     );
     response.clicked()
-}
-
-fn paint_gear(ui: &Ui, center: egui::Pos2, scale: f32, ink: Color32) {
-    let stroke = Stroke::new(1.4_f32, ink);
-    ui.painter().circle_stroke(center, 2.4 * scale, stroke);
-    ui.painter().circle_stroke(center, 5.2 * scale, stroke);
-    for step in 0..8 {
-        let direction = egui::Vec2::angled(step as f32 * std::f32::consts::FRAC_PI_4);
-        ui.painter().line_segment(
-            [
-                center + direction * 5.2 * scale,
-                center + direction * 7.6 * scale,
-            ],
-            stroke,
-        );
-    }
 }
 
 #[cfg(test)]

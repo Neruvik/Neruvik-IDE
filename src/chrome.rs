@@ -976,6 +976,23 @@ pub fn paint_icon(
     }
 }
 
+/// The gear of the settings: a hub, a ring and eight teeth, centered on `center`.
+pub fn paint_gear(ui: &Ui, center: egui::Pos2, scale: f32, ink: Color32) {
+    let stroke = Stroke::new(1.4_f32, ink);
+    ui.painter().circle_stroke(center, 2.4 * scale, stroke);
+    ui.painter().circle_stroke(center, 5.2 * scale, stroke);
+    for step in 0..8 {
+        let direction = egui::Vec2::angled(step as f32 * std::f32::consts::FRAC_PI_4);
+        ui.painter().line_segment(
+            [
+                center + direction * 5.2 * scale,
+                center + direction * 7.6 * scale,
+            ],
+            stroke,
+        );
+    }
+}
+
 pub fn paint_small_icon(ui: &mut Ui, atlas: Option<&egui::TextureHandle>, icon: usize) {
     let (rect, _) = ui.allocate_exact_size(egui::vec2(16.0, 16.0), egui::Sense::hover());
     paint_icon(ui, atlas, icon, rect.center(), 13.0, pal().muted);

@@ -108,6 +108,8 @@ pub enum Step {
     /// Click the widget whose accessible label is exactly this text, once it is on
     /// screen. Headless only.
     Click(String),
+    /// Like `click`, with the middle button: it closes a tab. Headless only.
+    MiddleClick(String),
     /// Click a place in the active editor's text.
     ClickText(ClickText),
     /// Drag with the left button from one place in the active editor's text to another.

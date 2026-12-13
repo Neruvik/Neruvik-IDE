@@ -188,7 +188,7 @@ pub struct Panel {
     /// A run with scripts that waits for the person to trust the project.
     pub(super) trust_ask: Option<super::runner::TrustAsk>,
     /// The proxy password typed in Settings, until it is saved to the credential store.
-    pub(super) proxy_password: String,
+    pub(crate) proxy_password: String,
     /// Whether the HTTP panel shows on the right, in the place of the agent.
     pub(crate) shown: bool,
     /// Which sections of the panel are folded: requests, variables, secrets, tokens, other files.

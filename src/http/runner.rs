@@ -245,7 +245,7 @@ impl App {
     }
 
     /// The cookie jar of the project.
-    pub(super) fn http_jar(&self) -> Option<(Arc<cookies::Jar>, PathBuf)> {
+    pub(crate) fn http_jar(&self) -> Option<(Arc<cookies::Jar>, PathBuf)> {
         let root = self.workspace.as_ref()?.root();
         let path = cookies::path(root);
         let mut slot = self.http.jar.borrow_mut();
@@ -1056,111 +1056,19 @@ fn reason(status: u16) -> String {
 }
 
 impl App {
-    /// Settings › HTTP: the proxy, the length of the history and the cookie jar.
-    pub(crate) fn http_settings(&mut self, ui: &mut Ui) {
-        use super::network::ProxyMode;
-        crate::caption(ui, &t!("prefs.http.title"));
-        let mut settings = self.preferences.http.clone();
-        let mut password = std::mem::take(&mut self.http.proxy_password);
-        let mut save_password = false;
-        egui::Grid::new("http-settings")
-            .num_columns(2)
-            .spacing([18.0, 12.0])
-            .show(ui, |ui| {
-                ui.label(t!("prefs.http.proxy"));
-                egui::ComboBox::from_id_salt("http-proxy-mode")
-                    .selected_text(match settings.proxy_mode {
-                        ProxyMode::System => t!("prefs.http.proxy.system"),
-                        ProxyMode::Direct => t!("prefs.http.proxy.direct"),
-                        ProxyMode::Manual => t!("prefs.http.proxy.manual"),
-                    })
-                    .show_ui(ui, |ui| {
-                        for (mode, label) in [
-                            (ProxyMode::System, t!("prefs.http.proxy.system")),
-                            (ProxyMode::Direct, t!("prefs.http.proxy.direct")),
-                            (ProxyMode::Manual, t!("prefs.http.proxy.manual")),
-                        ] {
-                            ui.selectable_value(&mut settings.proxy_mode, mode, label);
-                        }
-                    });
-                ui.end_row();
-                if settings.proxy_mode == ProxyMode::Manual {
-                    ui.label(t!("prefs.http.proxy.host"));
-                    ui.horizontal(|ui| {
-                        ui.add(
-                            crate::theme::input(&mut settings.proxy_host)
-                                .hint_text("proxy.example.org")
-                                .desired_width(190.0),
-                        );
-                        ui.label(":");
-                        ui.add(egui::DragValue::new(&mut settings.proxy_port).range(1..=65535));
-                    });
-                    ui.end_row();
-                    ui.label(t!("prefs.http.proxy.user"));
-                    ui.add(
-                        crate::theme::input(&mut settings.proxy_user)
-                            .hint_text(t!("prefs.http.proxy.user.hint"))
-                            .desired_width(240.0),
-                    );
-                    ui.end_row();
-                    ui.label(t!("prefs.http.proxy.password"));
-                    ui.horizontal(|ui| {
-                        ui.add(
-                            crate::theme::input(&mut password)
-                                .password(true)
-                                .hint_text(t!("prefs.http.proxy.password.hint"))
-                                .desired_width(160.0),
-                        );
-                        save_password = ui.button(t!("http.secret.save")).clicked();
-                    });
-                    ui.end_row();
-                }
-                ui.label(t!("prefs.http.history_limit"));
-                ui.add(
-                    egui::DragValue::new(&mut settings.history_limit)
-                        .range(1..=super::settings::MAX_HISTORY_LIMIT),
-                );
-                ui.end_row();
-                ui.label(t!("prefs.http.script_limit"));
-                ui.add(
-                    egui::DragValue::new(&mut settings.script_time_limit)
-                        .range(1..=60)
-                        .suffix(" s"),
-                );
-                ui.end_row();
-                ui.label(t!("prefs.http.cookies"));
-                ui.horizontal(|ui| {
-                    let jar = self.http_jar();
-                    let count = jar.as_ref().map_or(0, |(jar, _)| jar.len());
-                    let empty = jar.as_ref().is_none_or(|(jar, _)| jar.is_empty());
-                    ui.label(
-                        RichText::new(t!("prefs.http.cookies.count", count = count))
-                            .color(pal().muted),
-                    );
-                    let clear = ui.add_enabled(!empty, egui::Button::new(t!("http.cookies.clear")));
-                    if clear.clicked() {
-                        self.clear_http_cookies("");
-                    }
-                });
-                ui.end_row();
-            });
-        ui.add_space(6.0);
-        ui.label(
-            RichText::new(t!("prefs.http.network.help"))
-                .size(11.5)
-                .color(pal().muted),
-        );
-        if save_password && !password.is_empty() {
-            self.status = match crate::credentials::entry(SERVICE, "proxy")
-                .and_then(|entry| entry.set_password(&password).map_err(|e| e.to_string()))
-            {
-                Ok(()) => t!("prefs.http.proxy.saved").into_owned(),
-                Err(error) => t!("http.secret.failed", error = error).into_owned(),
-            };
-            password.clear();
+    /// Keeps the proxy password in the system keychain when the person asked to save it, and
+    /// forgets it afterwards.
+    pub(crate) fn save_proxy_password(&mut self, password: &mut String, save: bool) {
+        if !save || password.is_empty() {
+            return;
         }
-        self.http.proxy_password = password;
-        self.preferences.http = settings;
+        self.status = match crate::credentials::entry(SERVICE, "proxy")
+            .and_then(|entry| entry.set_password(password).map_err(|e| e.to_string()))
+        {
+            Ok(()) => t!("prefs.http.proxy.saved").into_owned(),
+            Err(error) => t!("http.secret.failed", error = error).into_owned(),
+        };
+        password.clear();
     }
 }
 
