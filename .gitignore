@@ -4,3 +4,4 @@
 .neruvik/
 # The same folder from before the rename, until Neruvik moves it.
 .kern/
+*.orig
