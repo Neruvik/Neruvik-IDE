@@ -230,6 +230,13 @@ impl Panel {
         !self.scripts.is_empty() || !self.auth.is_empty()
     }
 
+    /// Whether a stream is open and can be stopped. A request that is only waiting for its
+    /// response has a session too, but nothing to stop yet; and a stream that has closed only
+    /// waits for its handlers and its history entry.
+    pub(super) fn stream_open(&self) -> bool {
+        self.live.is_some() && self.stream.as_ref().is_some_and(live::View::is_open)
+    }
+
     pub fn choice(&self, relative: &std::path::Path) -> Choice {
         self.choices.get(relative).cloned().unwrap_or_default()
     }
@@ -369,7 +376,7 @@ impl App {
 
     /// A request cannot be sent while a stream is open: says so, and how to end it.
     pub(super) fn tell_if_streaming(&mut self) {
-        if self.http.live.is_some() {
+        if self.http.stream_open() {
             self.status = t!("http.stream.busy").into_owned();
         }
     }
@@ -675,7 +682,7 @@ impl App {
         };
         let mut action = None;
         let busy = self.http.job.is_some();
-        let streaming = self.http.live.is_some() && self.http.stream.is_some();
+        let streaming = self.http.stream_open();
         let panel_open = self.http.shown;
         let open = std::mem::take(&mut self.http.open_picker);
         let bar = Frame::new()

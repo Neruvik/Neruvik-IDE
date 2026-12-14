@@ -41,6 +41,15 @@
       "expect": {
         "visible": "Results"
       }
+    },
+    {
+      "click": "SSE Events"
+    },
+    {
+      "expect": {
+        "visible": "The server answered with an event stream. A run does not follow events, so the stream was closed, and its capture and response handlers were skipped. Send the request on its own to follow it.",
+        "timeout_ms": 3000
+      }
     }
   ]
 }

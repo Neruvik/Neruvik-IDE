@@ -696,10 +696,10 @@ impl App {
         let transport_error = matches!(state, State::Failed(_)) && !finished.refused;
         batch.rows.push(Row {
             name: finished.name,
-            method: if meta.protocol == super::Protocol::GraphQl {
-                "GQL".to_owned()
-            } else {
-                meta.method.clone()
+            method: match meta.protocol {
+                super::Protocol::GraphQl => "GQL".to_owned(),
+                super::Protocol::Sse => "SSE".to_owned(),
+                super::Protocol::Http => meta.method.clone(),
             },
             target: short_target(&meta.url),
             state,
@@ -998,6 +998,14 @@ fn row_view(ui: &mut Ui, row: &Row) -> bool {
         egui::Sense::click(),
     );
     let clickable = !row.text.is_empty();
+    // What a screen reader says and a QA scenario clicks: `SSE Events`.
+    response.widget_info(|| {
+        egui::WidgetInfo::labeled(
+            egui::Role::Button,
+            clickable,
+            format!("{} {}", row.method, row.name),
+        )
+    });
     if clickable && response.hovered() {
         ui.painter().rect_filled(rect, 0.0, pal().hover);
     }

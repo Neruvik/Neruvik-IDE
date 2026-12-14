@@ -29,6 +29,10 @@ enum Step {
 /// Serves one stream on a free port. The thread returns the request it saw, and whether the
 /// client hung up on its own.
 fn stream_server(steps: Vec<Step>) -> (u16, JoinHandle<(String, bool)>) {
+    stream_server_with(HEAD, steps)
+}
+
+fn stream_server_with(head: &'static str, steps: Vec<Step>) -> (u16, JoinHandle<(String, bool)>) {
     let listener = TcpListener::bind("127.0.0.1:0").expect("a port");
     let port = listener.local_addr().expect("an address").port();
     let handle = thread::spawn(move || {
@@ -36,7 +40,7 @@ fn stream_server(steps: Vec<Step>) -> (u16, JoinHandle<(String, bool)>) {
         let mut buffer = [0_u8; 8192];
         let read = stream.read(&mut buffer).expect("a request");
         let seen = String::from_utf8_lossy(&buffer[..read]).into_owned();
-        stream.write_all(HEAD.as_bytes()).expect("the head");
+        stream.write_all(head.as_bytes()).expect("the head");
         let mut hung_up = false;
         for step in steps {
             match step {
@@ -397,5 +401,113 @@ fn a_capture_on_a_stream_is_reported_as_unsupported() -> io::Result<()> {
         app.http.notes
     );
     assert!(app.http.captured.is_empty());
+    Ok(())
+}
+
+#[test]
+fn stop_ends_a_server_that_stays_completely_silent() -> io::Result<()> {
+    // No comment, no event: nothing wakes the reader, and the request's own timeout is longer
+    // than the test waits.
+    let (port, server) = stream_server(vec![Step::Wait(3000)]);
+    let project = tempfile::tempdir()?;
+    fs::write(
+        project.path().join("api.http"),
+        format!("# @timeout 2\nGET http://127.0.0.1:{port}/events\n"),
+    )?;
+    let (mut app, ctx) = app_in(project.path(), "api.http");
+    app.start_http(1, None, &ctx);
+    until(&mut app, &ctx, "the connection", |app| {
+        app.http.stream.is_some()
+    });
+    thread::sleep(Duration::from_millis(300));
+    let stopped = Instant::now();
+    app.stop_http_stream();
+    until(&mut app, &ctx, "the stop", |app| app.http.job.is_none());
+    assert!(
+        stopped.elapsed() < Duration::from_secs(1),
+        "{:?}",
+        stopped.elapsed()
+    );
+    assert_eq!(
+        app.http.stream.as_ref().map(|view| view.state.clone()),
+        Some(State::Closed(Reason::Stopped))
+    );
+    assert_eq!(
+        history_entry(project.path())["log"]["entries"][0]["_neruvik"]["events"],
+        0
+    );
+    server.join().expect("the server");
+    Ok(())
+}
+
+#[test]
+fn a_connection_that_breaks_mid_stream_is_an_error_that_keeps_what_was_received() -> io::Result<()>
+{
+    // The head promises 10,000 bytes and the server hangs up after one event.
+    let head = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: 10000\r\nConnection: close\r\n\r\n";
+    let (port, server) = stream_server_with(head, vec![Step::Send("data: kept\n\n")]);
+    let project = tempfile::tempdir()?;
+    fs::write(
+        project.path().join("api.http"),
+        format!("GET http://127.0.0.1:{port}/events\n"),
+    )?;
+    let (mut app, ctx) = app_in(project.path(), "api.http");
+    app.start_http(0, None, &ctx);
+    until(&mut app, &ctx, "the stream to end", |app| {
+        app.http.job.is_none()
+    });
+    server.join().expect("the server");
+    let view = app.http.stream.as_ref().expect("the stream");
+    assert!(
+        matches!(view.state, State::Closed(Reason::Failed(_))),
+        "{:?}",
+        view.state
+    );
+    assert_eq!(data_of(&app), ["kept"]);
+    assert!(
+        app.http
+            .notes
+            .iter()
+            .any(|note| note.contains("The stream was interrupted")),
+        "{:?}",
+        app.http.notes
+    );
+    let entry = history_entry(project.path());
+    assert_eq!(entry["log"]["entries"][0]["_neruvik"]["events"], 1);
+    assert!(
+        entry["log"]["entries"][0]["response"]["content"]["text"]
+            .as_str()
+            .is_some_and(|text| text.contains("data: kept"))
+    );
+    Ok(())
+}
+
+#[test]
+fn an_ordinary_request_that_is_slow_is_not_called_a_stream() -> io::Result<()> {
+    let listener = TcpListener::bind("127.0.0.1:0")?;
+    let port = listener.local_addr()?.port();
+    let server = thread::spawn(move || {
+        let (mut stream, _) = listener.accept().expect("a connection");
+        let mut buffer = [0_u8; 4096];
+        let _ = stream.read(&mut buffer);
+        thread::sleep(Duration::from_millis(500));
+        let reply = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}";
+        stream.write_all(reply.as_bytes()).expect("a reply");
+    });
+    let project = tempfile::tempdir()?;
+    fs::write(
+        project.path().join("api.http"),
+        format!("GET http://127.0.0.1:{port}/slow\n"),
+    )?;
+    let (mut app, ctx) = app_in(project.path(), "api.http");
+    app.start_http(0, None, &ctx);
+    assert!(app.http.job.is_some());
+    app.execute_http_at(0, &ctx);
+    app.run_all_http(&ctx);
+    assert!(!app.status.contains("stream"), "{}", app.status);
+    assert!(!app.http.stream_open());
+    until(&mut app, &ctx, "the response", |app| app.http.job.is_none());
+    server.join().expect("the server");
+    assert!(app.http.stream.is_none());
     Ok(())
 }
