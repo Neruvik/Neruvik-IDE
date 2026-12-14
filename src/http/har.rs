@@ -440,6 +440,7 @@ pub fn prune(history: &Path, limit: usize) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use base64::Engine as _;
     use std::time::SystemTime;
 
     fn exchange() -> (Request, Response) {
@@ -553,6 +554,85 @@ mod tests {
         let text = fs::read_to_string(&second)?;
         let parsed: Value = serde_json::from_str(&text)?;
         assert_eq!(parsed["log"]["entries"][0]["response"]["status"], 201);
+        Ok(())
+    }
+
+    #[test]
+    fn a_websocket_session_is_one_entry_and_a_secret_is_hidden_in_every_message() -> io::Result<()>
+    {
+        use crate::http::websocket::{Direction, Kind, Message};
+        let dir = tempfile::tempdir()?;
+        let (mut request, mut response) = exchange();
+        request.protocol = crate::http::Protocol::WebSocket;
+        request.method = "GET".into();
+        request.url = "ws://a.test/chat".into();
+        request.masked = vec!["hunter22".into()];
+        response.status = 101;
+        response.reason = "Switching Protocols".into();
+        response.body = Vec::new();
+        let mut transcript = Transcript::default();
+        transcript.push(Message::new(
+            Direction::Sent,
+            Kind::Text,
+            b"{\"password\":\"hunter22\"}".to_vec(),
+        ));
+        // The server sends the secret back, as text and inside a binary frame.
+        transcript.push(Message::new(
+            Direction::Received,
+            Kind::Text,
+            b"you are hunter22".to_vec(),
+        ));
+        transcript.push(Message::new(
+            Direction::Received,
+            Kind::Binary,
+            [&[0_u8, 1][..], b"hunter22", &[255]].concat(),
+        ));
+        let facts = SocketFacts {
+            messages: 3,
+            duration_ms: 42_000,
+            close: Some(Close {
+                by_server: true,
+                code: 1001,
+                reason: "going away".into(),
+            }),
+            dropped: 0,
+            truncated: 0,
+        };
+        let path = save_websocket(dir.path(), &request, &response, &transcript, &facts, 200)?;
+        assert!(
+            path.to_string_lossy().ends_with("-websocket.har"),
+            "{path:?}"
+        );
+        let text = fs::read_to_string(&path)?;
+        assert!(!text.contains("hunter22"), "{text}");
+        let parsed: Value = serde_json::from_str(&text)?;
+        let entry = &parsed["log"]["entries"][0];
+        assert_eq!(entry["response"]["status"], 101);
+        assert_eq!(entry["_neruvik"]["kind"], "websocket");
+        assert_eq!(entry["_neruvik"]["messages"], 3);
+        assert_eq!(entry["_neruvik"]["durationMs"], 42_000);
+        assert_eq!(entry["_neruvik"]["closeCode"], 1001);
+        assert_eq!(entry["_neruvik"]["closedBy"], "server");
+        let messages = entry["_webSocketMessages"].as_array().expect("messages");
+        assert_eq!(messages.len(), 3);
+        assert_eq!(messages[0]["type"], "send");
+        assert_eq!(messages[0]["data"], "{\"password\":\"***\"}");
+        assert_eq!(messages[1]["data"], "you are ***");
+        // Chrome writes the time in seconds and a binary frame as base64.
+        assert!(
+            messages[0]["time"]
+                .as_f64()
+                .is_some_and(|time| time > 1.0e9)
+        );
+        assert_eq!(
+            (messages[2]["opcode"].as_u64(), messages[2]["type"].as_str()),
+            (Some(2), Some("receive"))
+        );
+        let data = messages[2]["data"].as_str().unwrap_or_default();
+        let bytes = base64::engine::general_purpose::STANDARD
+            .decode(data)
+            .expect("base64");
+        assert_eq!(bytes, [&[0_u8, 1][..], b"***", &[255]].concat());
         Ok(())
     }
 }
