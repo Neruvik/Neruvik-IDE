@@ -480,11 +480,14 @@ fn clean(answer: &str, line: &str, after: &str) -> Option<String> {
     if text.trim() == NOTHING || text.trim().is_empty() {
         return None;
     }
-    let typed = line.trim_start();
-    if line.trim().is_empty() {
-        // The caret already stands after the indentation.
-        text = text.trim_start_matches([' ', '\t']).to_owned();
-    } else if let Some(rest) = text.strip_prefix(typed) {
+    // The answer may repeat the line up to the caret: its indentation on an empty
+    // line, or the code typed so far.
+    let typed = if line.trim().is_empty() {
+        line
+    } else {
+        line.trim_start()
+    };
+    if let Some(rest) = text.strip_prefix(typed) {
         text = rest.to_owned();
     }
     let mut lines: Vec<&str> = text.lines().map(str::trim_end).take(MAX_LINES).collect();
@@ -561,6 +564,11 @@ mod tests {
             Some("map(f);".into())
         );
         assert_eq!(clean("    a + b", "    ", ""), Some("a + b".into()));
+        assert_eq!(
+            clean("    a + b", "", ""),
+            Some("    a + b".into()),
+            "keeps the indent"
+        );
     }
 
     #[test]
