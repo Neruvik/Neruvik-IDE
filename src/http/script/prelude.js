@@ -106,7 +106,28 @@
     const header = (name) => all.filter(([key]) => key.toLowerCase() === String(name).toLowerCase()).map(([, value]) => value);
     const type = header('content-type')[0] || '';
     let body = raw.body;
-    if (/json/i.test(type) || /^\s*[{[]/.test(raw.body)) {
+    if (raw.stream) {
+      // A stream is handed over when it has ended: its lines and events are all here, and
+      // the callbacks are called for each of them in the order they arrived.
+      const each = (items) => (callback) => {
+        if (typeof callback !== 'function') throw new TypeError('the handler needs a function');
+        let open = true;
+        const unsubscribe = () => { open = false; };
+        for (const item of items) {
+          if (!open) break;
+          callback(item, unsubscribe);
+        }
+      };
+      const events = raw.stream.events.map((e) => ({ event: e.event, data: e.data, id: e.id, json: () => JSON.parse(e.data) }));
+      body = {
+        text: raw.body,
+        lines: raw.stream.lines,
+        events,
+        onEachLine: each(raw.stream.lines),
+        onEachEvent: each(events),
+        toString: () => raw.body,
+      };
+    } else if (/json/i.test(type) || /^\s*[{[]/.test(raw.body)) {
       try { body = JSON.parse(raw.body); } catch (_) { /* not JSON after all: keep the text */ }
     }
     const [mime, ...parameters] = type.split(';').map((part) => part.trim());

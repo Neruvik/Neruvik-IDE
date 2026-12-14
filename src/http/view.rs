@@ -10,7 +10,7 @@ use egui::{FontId, TextFormat, text::LayoutJob};
 
 /// What the buttons of the status row ask for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum RowAction {
+pub(super) enum RowAction {
     OpenInEditor,
     ShowFile,
 }
@@ -27,7 +27,7 @@ struct Status<'a> {
 
 /// The parts of what `Response::display` made, behind the name of the request.
 #[derive(Debug, PartialEq)]
-struct Parsed<'a> {
+pub(super) struct Parsed<'a> {
     name: &'a str,
     status: Option<Status<'a>>,
     headers: Vec<(&'a str, &'a str)>,
@@ -36,7 +36,7 @@ struct Parsed<'a> {
     message: &'a str,
 }
 
-fn parse(text: &str) -> Parsed<'_> {
+pub(super) fn parse(text: &str) -> Parsed<'_> {
     // An error has no request name before it.
     let (name, rest) = text.split_once('\n').unwrap_or(("", text));
     let (first, after) = rest.split_once('\n').unwrap_or((rest, ""));
@@ -73,6 +73,11 @@ fn parse(text: &str) -> Parsed<'_> {
         body,
         message: "",
     }
+}
+
+/// The body of a response as the dock keeps it (name, status line, headers, body).
+pub(super) fn response_body(text: &str) -> &str {
+    parse(text).body
 }
 
 /// The errors of a GraphQL response as the dock shows it (name, status line, headers, body);
@@ -124,7 +129,7 @@ pub(super) fn plain_line_indented(line: &str, size: f32, indent: f32) -> LayoutJ
 }
 
 /// `Headers 7`: the name in the text color, the count muted.
-fn headers_title(count: usize) -> LayoutJob {
+pub(super) fn headers_title(count: usize) -> LayoutJob {
     let mut job = LayoutJob::default();
     let name = format!("{} ", t!("http.response.headers"));
     for (text, color) in [(name, pal().ink), (count.to_string(), pal().muted)] {
@@ -238,6 +243,10 @@ impl App {
     }
 
     fn single_response(&mut self, ui: &mut Ui, text: &str) {
+        if self.http.stream.is_some() {
+            self.stream_response(ui, text);
+            return;
+        }
         if text.is_empty() {
             let message = RichText::new(t!("dock.http.empty")).color(pal().muted);
             Frame::new()
@@ -268,27 +277,34 @@ impl App {
             return;
         }
         Self::header_rows(ui, &parsed);
-        if !self.http.notes.is_empty() {
-            egui::Panel::bottom("http-notes")
-                .resizable(false)
-                .frame(
-                    Frame::new()
-                        .fill(pal().terminal)
-                        .inner_margin(egui::Margin::symmetric(16, 6)),
-                )
-                .show(ui, |ui| {
-                    for note in &self.http.notes {
-                        let note = RichText::new(note).monospace().size(11.5);
-                        ui.add(egui::Label::new(note.color(pal().muted)).extend());
-                    }
-                });
-        }
+        Self::notes_panel(ui, self.http.notes.iter());
         let errors = self.http.graphql_errors.take();
         if let Some(errors) = &errors {
             Self::error_banner(ui, errors);
         }
         Self::body_rows(ui, &parsed, errors.as_ref());
         self.http.graphql_errors = errors;
+    }
+
+    /// The lines under the response: what was captured, saved and kept.
+    pub(super) fn notes_panel<'a>(ui: &mut Ui, notes: impl Iterator<Item = &'a String>) {
+        let mut notes = notes.peekable();
+        if notes.peek().is_none() {
+            return;
+        }
+        egui::Panel::bottom("http-notes")
+            .resizable(false)
+            .frame(
+                Frame::new()
+                    .fill(pal().terminal)
+                    .inner_margin(egui::Margin::symmetric(16, 6)),
+            )
+            .show(ui, |ui| {
+                for note in notes {
+                    let note = RichText::new(note).monospace().size(11.5);
+                    ui.add(egui::Label::new(note.color(pal().muted)).extend());
+                }
+            });
     }
 
     /// `1 GraphQL error: Cannot read field owner`, on a red band above the body.
@@ -309,7 +325,7 @@ impl App {
     }
 
     /// Opens the body in a scratch tab, or the file of the history in a tab.
-    fn apply_row_action(&mut self, action: Option<RowAction>, parsed: &Parsed<'_>) {
+    pub(super) fn apply_row_action(&mut self, action: Option<RowAction>, parsed: &Parsed<'_>) {
         match action {
             Some(RowAction::OpenInEditor) => {
                 let json = content_type(&parsed.headers).is_some_and(|kind| kind.contains("json"));

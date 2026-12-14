@@ -1,0 +1,102 @@
+{
+  "name": "A server-sent event stream shows its events as they arrive and Stop ends it",
+  "feature": "data.http-stream",
+  "fixture": "rust-basic",
+  "notes": "The request is an ordinary GET; the response's Content-Type makes it a stream. The stand-in keeps the connection open after the last event, so only Stop can end it.",
+  "files": {
+    "events.http": "### Events\nGET ${HTTP}/events\nAccept: text/event-stream\n"
+  },
+  "http": {
+    "GET /events": {
+      "stay_open": true,
+      "stream": [
+        {
+          "event": "message",
+          "data": "{\"text\":\"connected\"}",
+          "id": "7"
+        },
+        {
+          "event": "progress",
+          "data": "{\"percent\": 20}",
+          "id": "8",
+          "delay_ms": 100
+        },
+        {
+          "event": "progress",
+          "data": "{\"percent\": 40}",
+          "id": "9",
+          "delay_ms": 100
+        }
+      ]
+    }
+  },
+  "modes": [
+    "headless"
+  ],
+  "steps": [
+    {
+      "open": "events.http"
+    },
+    {
+      "frames": 5
+    },
+    {
+      "caret": [
+        2,
+        1
+      ]
+    },
+    {
+      "frames": 5
+    },
+    {
+      "keys": "Mod+Enter"
+    },
+    {
+      "expect": {
+        "visible": "Receiving stream",
+        "timeout_ms": 5000
+      }
+    },
+    {
+      "expect": {
+        "visible": "3 events",
+        "timeout_ms": 5000
+      }
+    },
+    {
+      "expect": {
+        "visible": "message: {\"text\":\"connected\"} (id 7)"
+      }
+    },
+    {
+      "expect": {
+        "visible": "progress: {\"percent\": 20} (id 8)"
+      }
+    },
+    {
+      "expect": {
+        "visible": "progress: {\"percent\": 40} (id 9)"
+      }
+    },
+    {
+      "click": "Stop"
+    },
+    {
+      "expect": {
+        "visible": "Stream stopped",
+        "timeout_ms": 5000
+      }
+    },
+    {
+      "expect": {
+        "hidden": "Stop"
+      }
+    },
+    {
+      "expect": {
+        "visible": "Show file"
+      }
+    }
+  ]
+}

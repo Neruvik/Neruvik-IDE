@@ -5,7 +5,7 @@
 //! run stops at the first transport error; an answer with an error status does not stop it.
 
 use super::{
-    Choice, Request, Scope, Transport, cookies,
+    Choice, Request, Scope, Transport, cookies, live,
     network::{Network, Proxy},
     oauth,
     pipeline::{self, Deferred, Effects, Scripts},
@@ -337,7 +337,11 @@ impl App {
         let Some(tab) = self.active.and_then(|index| self.tabs.get(index)) else {
             return;
         };
-        if !super::is_http_file(&tab.relative) || self.http.job.is_some() {
+        if !super::is_http_file(&tab.relative) {
+            return;
+        }
+        if self.http.job.is_some() {
+            self.tell_if_streaming();
             return;
         }
         match self.http.choice(&tab.relative) {
@@ -387,6 +391,10 @@ impl App {
         selected: Option<&str>,
         ctx: &Context,
     ) {
+        if self.http.job.is_some() {
+            self.tell_if_streaming();
+            return;
+        }
         let trusted = self
             .workspace
             .as_ref()
@@ -405,6 +413,7 @@ impl App {
         let batch = Batch::new(title, steps, multi, selected.map(str::to_owned));
         self.http.batch = Some(batch);
         self.http.notes.clear();
+        self.http.stream = None;
         self.dock = Some(Dock::Http);
         self.advance_http(ctx);
     }
@@ -639,7 +648,17 @@ impl App {
             .workspace
             .as_ref()
             .is_some_and(|workspace| workspace.trust.http_scripts);
-        let _ = batch;
+        // A stream is followed only when it is the one request that was sent; in a run it is
+        // closed as soon as it is recognised.
+        let (handle, link) = if batch.multi {
+            (None, None)
+        } else {
+            let wake = ctx.clone();
+            let (handle, link) = live::channel(move || wake.request_repaint());
+            (Some(handle), Some(link))
+        };
+        self.http.live = handle;
+        self.http.stream = None;
         let (tx, rx) = mpsc::channel();
         let ctx = ctx.clone();
         std::thread::spawn(move || {
@@ -649,6 +668,7 @@ impl App {
                 &directory,
                 &transport,
                 (limit, limits, kit, trusted),
+                link,
             );
             let _ = tx.send(finished);
             ctx.request_repaint();
@@ -846,6 +866,7 @@ fn send_one(
     directory: &Path,
     transport: &Transport,
     (limit, limits, kit, trusted): (usize, Limits, oauth::Kit, bool),
+    live: Option<live::Link>,
 ) -> Finished {
     let Ready {
         name,
@@ -874,6 +895,7 @@ fn send_one(
                 post: scripts.post,
                 session: built.session,
                 effects,
+                live,
             };
             let outcome = run(&built.request, root, directory, transport, limit, stage);
             (built.name, outcome)

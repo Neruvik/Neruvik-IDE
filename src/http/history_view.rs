@@ -4,6 +4,7 @@ use super::{
     history::{self, Comparison, Detail, Hunk, Summary},
     plan::{self, Item},
     runner::Step,
+    syntax::Protocol,
     view::{header_line, json_line_indented, mono, plain_line_indented, status_color},
 };
 use crate::{App, Color32, Context, Frame, PathBuf, RichText, Ui, pal, tools};
@@ -463,6 +464,15 @@ fn day_label(started: u64, today: i64) -> String {
     }
 }
 
+/// How long an exchange took: milliseconds, and `mm:ss` for a stream, which lasts seconds.
+fn duration_text(entry: &Summary) -> String {
+    if entry.protocol == Protocol::Sse {
+        super::stream_view::clock_text(std::time::Duration::from_millis(entry.elapsed_ms))
+    } else {
+        format!("{} ms", entry.elapsed_ms)
+    }
+}
+
 fn size_text(bytes: u64) -> String {
     if bytes < 1024 {
         format!("{bytes} B")
@@ -611,7 +621,7 @@ fn day_row(ui: &mut Ui, label: &str) {
 fn method_color(method: &str) -> Color32 {
     match method {
         "GET" => pal().blue,
-        "POST" => pal().green,
+        "POST" | "SSE" => pal().green,
         "DELETE" => pal().error,
         "PUT" | "PATCH" => pal().amber,
         _ => pal().purple,
@@ -675,7 +685,7 @@ fn entry_row(
     let duration = if entry.status == 0 {
         "—".to_owned()
     } else {
-        format!("{} ms", entry.elapsed_ms)
+        duration_text(entry)
     };
     ui.painter().text(
         at(elapsed),
@@ -746,7 +756,10 @@ fn detail_panel(ui: &mut Ui, view: &mut View, action: &mut Option<Action>) {
                 clock_text(summary.started)
             )];
             facts.extend(summary.origin.environment.clone());
-            facts.push(format!("{} ms", summary.elapsed_ms));
+            facts.push(duration_text(summary));
+            if let Some(events) = summary.events {
+                facts.push(crate::i18n::plural("http.stream.events", events));
+            }
             facts.push(size_text(summary.size));
             ui.label(
                 RichText::new(facts.join("  ·  "))

@@ -35,6 +35,7 @@ fn json_response(body: &str) -> Option<ResponseData> {
             ("set-cookie".into(), "b=2".into()),
         ],
         body: body.into(),
+        stream: None,
     })
 }
 
@@ -71,6 +72,58 @@ fn the_response_is_parsed_and_headers_have_all_their_values() {
     assert_eq!(set["one"], "application/json; charset=utf-8");
     assert_eq!(set["none"], "null");
     assert_eq!(set["status"], "200");
+}
+
+#[expect(clippy::unnecessary_wraps, reason = "the shape of `Job::response`")]
+fn stream_response() -> Option<ResponseData> {
+    use super::protocol::{StreamData, StreamEvent};
+    let event = |name: &str, data: &str, id: Option<&str>| StreamEvent {
+        event: name.into(),
+        data: data.into(),
+        id: id.map(Into::into),
+    };
+    Some(ResponseData {
+        status: 200,
+        headers: vec![("Content-Type".into(), "text/event-stream".into())],
+        body: "data: 1\n\nevent: end\ndata: {\"done\": true}\n\n".into(),
+        stream: Some(StreamData {
+            lines: vec![
+                "data: 1".into(),
+                String::new(),
+                "event: end".into(),
+                "data: {\"done\": true}".into(),
+                String::new(),
+            ],
+            events: vec![
+                event("message", "1", None),
+                event("end", "{\"done\": true}", Some("2")),
+            ],
+        }),
+    })
+}
+
+#[test]
+fn a_stream_body_calls_back_for_each_event_and_line_until_unsubscribed() {
+    let report = execute(&Job {
+        response: stream_response(),
+        ..job(
+            "response.body.onEachEvent((e) => client.log(e.event + '/' + e.data + '/' + e.id))\n\
+             response.body.onEachLine((line, unsubscribe) => { client.log('line ' + line); if (line === '') unsubscribe() })\n\
+             client.log(response.body.events[1].json().done + ' ' + response.body.lines.length + ' ' + response.status)",
+        )
+    });
+    assert!(report.error.is_none(), "{:?}", report.error);
+    let logs: Vec<&str> = report.logs.iter().map(|log| log.text.as_str()).collect();
+    assert_eq!(
+        logs,
+        [
+            "message/1/null",
+            "end/{\"done\": true}/2",
+            "line data: 1",
+            "line ",
+            "true 5 200"
+        ]
+    );
 }
 
 #[test]

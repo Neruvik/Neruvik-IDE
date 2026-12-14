@@ -1,8 +1,8 @@
 use super::{
-    Captured, Choice, Environment, Request, Response, Scope, Source, SuggestionKind, Summary,
-    Transport, Value, cookies, har, ignore, is_http_file, oauth,
+    Captured, Choice, Environment, Reply, Request, Response, Scope, Source, SuggestionKind,
+    Summary, Transport, Value, cookies, har, ignore, is_http_file, live, oauth,
     pipeline::{self, Effects, Session},
-    plan, request_at, runner, save_body, script, secrets, send_with,
+    plan, request_at, runner, save_body, script, secrets, send_reply, stream,
 };
 use crate::{
     App, Context, Dock, Document, Frame, PathBuf, Receiver, RichText, TryRecvError, Ui,
@@ -155,6 +155,11 @@ pub(super) struct Loaded {
 )]
 pub struct Panel {
     pub job: Option<Receiver<Finished>>,
+    /// The session of a stream that is being followed: what the thread of the request tells
+    /// the interface, and where the interface asks it to stop.
+    pub(super) live: Option<live::Handle>,
+    /// The events of the stream shown, kept after it ends until the next request is sent.
+    pub(super) stream: Option<live::View>,
     pub result: String,
     /// What the request of the response shown spoke.
     pub(super) protocol: super::Protocol,
@@ -349,12 +354,23 @@ impl App {
         let Some(tab) = self.active.and_then(|index| self.tabs.get(index)) else {
             return;
         };
-        if !is_http_file(&tab.relative) || self.http.job.is_some() {
+        if !is_http_file(&tab.relative) {
+            return;
+        }
+        if self.http.job.is_some() {
+            self.tell_if_streaming();
             return;
         }
         match self.http.choice(&tab.relative) {
             Choice::Ask => self.http.asking = Some(line),
             choice => self.start_http(line, choice.name(), ctx),
+        }
+    }
+
+    /// A request cannot be sent while a stream is open: says so, and how to end it.
+    pub(super) fn tell_if_streaming(&mut self) {
+        if self.http.live.is_some() {
+            self.status = t!("http.stream.busy").into_owned();
         }
     }
 
@@ -574,6 +590,7 @@ impl App {
     /// response (or error) the dock shows.
     pub(crate) fn poll_http(&mut self, ctx: &Context) {
         self.poll_token_job();
+        self.poll_live();
         let Some(received) = self.http.job.as_ref().map(Receiver::try_recv) else {
             return;
         };
@@ -592,6 +609,9 @@ impl App {
             },
         };
         self.http.job = None;
+        // What the stream said before it ended comes first.
+        self.poll_live();
+        self.http.live = None;
         self.http.history_file.clone_from(&finished.history);
         let changes = &finished.effects.globals;
         if changes.cleared_all {
@@ -655,6 +675,7 @@ impl App {
         };
         let mut action = None;
         let busy = self.http.job.is_some();
+        let streaming = self.http.live.is_some() && self.http.stream.is_some();
         let panel_open = self.http.shown;
         let open = std::mem::take(&mut self.http.open_picker);
         let bar = Frame::new()
@@ -666,7 +687,7 @@ impl App {
                         ui,
                         &loaded.environment.names,
                         &choice,
-                        busy,
+                        (busy, streaming),
                         open,
                         panel_open,
                     )
@@ -694,6 +715,7 @@ impl App {
             None => {}
             Some(Bar::Pick(choice)) => self.choose_http_environment(relative, choice),
             Some(Bar::Send) => self.execute_http_at(line, ctx),
+            Some(Bar::Stop) => self.stop_http_stream(),
             Some(Bar::RunAll) => self.run_all_http(ctx),
             Some(Bar::Panel) => {
                 self.http.shown = !self.http.shown;
@@ -904,12 +926,44 @@ pub(super) struct Stage {
     pub(super) post: Vec<script::Script>,
     pub(super) session: Session,
     pub(super) effects: Effects,
+    /// Where a response that turns out to be an event stream is followed. Without one, as in a
+    /// run of several requests, a stream is closed as soon as it is recognised.
+    pub(super) live: Option<live::Link>,
+}
+
+/// A request that got no response: what the history and the dock say about it.
+fn failure(
+    request: &Request,
+    error: String,
+    root: &std::path::Path,
+    limit: usize,
+    (meta, effects): (runner::Meta, Effects),
+) -> Outcome {
+    let mut notes = Vec::new();
+    if !request.directives.no_log {
+        let history = root.join(DATA_DIR).join(har::HISTORY_DIR);
+        if let Err(failed) = har::save_failure(&history, request, &error, limit) {
+            notes.push(t!("http.history.failed", error = failed).into_owned());
+        }
+    }
+    Outcome {
+        result: Err(error),
+        captured: Vec::new(),
+        notes,
+        meta,
+        effects,
+        refused: false,
+        history: None,
+    }
 }
 
 /// Sends the request, takes what `# @capture` asks for, runs the handlers below it, keeps the
 /// exchange in the history and saves the body where `>>` points. What the dock shows is the
 /// response, then what was written where. The captured values come back for the application
 /// to remember.
+///
+/// A response that is an event stream is followed to its end on the stage's link, and what it
+/// received is its body.
 pub(super) fn run(
     request: &Request,
     root: &std::path::Path,
@@ -924,46 +978,33 @@ pub(super) fn run(
         protocol: request.protocol,
         ..runner::Meta::default()
     };
-    let response = match send_with(request, transport) {
-        Ok(response) => response,
-        Err(error) => {
-            let mut notes = Vec::new();
-            if !request.directives.no_log {
-                let history = root.join(DATA_DIR).join(har::HISTORY_DIR);
-                if let Err(failed) = har::save_failure(&history, request, &error, limit) {
-                    notes.push(t!("http.history.failed", error = failed).into_owned());
-                }
-            }
-            return Outcome {
-                result: Err(error),
-                captured: Vec::new(),
-                notes,
-                meta,
-                effects: stage.effects,
-                refused: false,
-                history: None,
-            };
+    let reply = match send_reply(request, transport) {
+        Ok(reply) => reply,
+        Err(error) => return failure(request, error, root, limit, (meta, stage.effects)),
+    };
+    let mut lines = Vec::new();
+    let (response, streamed) = match reply {
+        Reply::Whole(response) => (response, None),
+        Reply::Stream(opened) => {
+            meta.protocol = super::Protocol::Sse;
+            let (response, streamed) = stream::receive(opened, stage.live.as_ref(), &mut lines);
+            (response, Some(streamed))
         }
     };
     meta.status = Some(response.status);
     meta.elapsed_ms = response.elapsed_ms;
     let shown = response.display();
     let mut captured = Vec::new();
-    let mut lines = Vec::new();
-    for capture in &request.captures {
-        match capture.extract(&response) {
-            Ok(text) => {
-                lines.push(t!("http.capture.done", name = capture.name).into_owned());
-                stage
-                    .session
-                    .globals
-                    .insert(capture.name.clone(), text.clone());
-                captured.push((capture.name.clone(), text));
-            }
-            Err(error) => lines.push(error),
+    if streamed.is_some() {
+        if !request.captures.is_empty() {
+            lines.push(t!("http.stream.no_capture").into_owned());
         }
+    } else {
+        capture_values(request, &response, &mut stage, &mut captured, &mut lines);
     }
-    handle(&response, root, &mut stage);
+    if streamed.as_ref().is_none_or(|streamed| streamed.followed) {
+        handle(&response, root, &mut stage, streamed.is_some());
+    }
     // What the handlers set is kept like a capture; it never reaches the history.
     let from_scripts: Vec<(String, String)> = stage
         .effects
@@ -975,8 +1016,23 @@ pub(super) fn run(
     captured.retain(|(name, _)| !from_scripts.iter().any(|(set, _)| set == name));
     captured.extend(from_scripts);
     let hidden: Vec<String> = captured.iter().map(|(_, text)| text.clone()).collect();
+    let marked;
+    let kept = if streamed.is_some() {
+        marked = Request {
+            protocol: super::Protocol::Sse,
+            ..request.clone()
+        };
+        &marked
+    } else {
+        request
+    };
     let history = notes(
-        request, &response, root, directory, &hidden, limit, &mut lines,
+        (kept, &response),
+        (root, directory),
+        &hidden,
+        limit,
+        streamed.as_ref().map(|streamed| streamed.facts),
+        &mut lines,
     );
     Outcome {
         result: Ok(shown),
@@ -989,12 +1045,49 @@ pub(super) fn run(
     }
 }
 
-/// Runs the scripts below a request with its response.
-fn handle(response: &Response, root: &std::path::Path, stage: &mut Stage) {
+/// Takes what `# @capture` asks for, and tells the scripts about it.
+fn capture_values(
+    request: &Request,
+    response: &Response,
+    stage: &mut Stage,
+    captured: &mut Vec<(String, String)>,
+    lines: &mut Vec<String>,
+) {
+    for capture in &request.captures {
+        match capture.extract(response) {
+            Ok(text) => {
+                lines.push(t!("http.capture.done", name = capture.name).into_owned());
+                stage
+                    .session
+                    .globals
+                    .insert(capture.name.clone(), text.clone());
+                captured.push((capture.name.clone(), text));
+            }
+            Err(error) => lines.push(error),
+        }
+    }
+}
+
+/// Runs the scripts below a request with its response. For a stream the response is the lines
+/// it received, and the script can walk through its lines and events.
+fn handle(response: &Response, root: &std::path::Path, stage: &mut Stage, stream: bool) {
+    let text = response.text();
+    let stream = stream.then(|| script::protocol::StreamData {
+        lines: text.lines().map(str::to_owned).collect(),
+        events: super::sse::events(&text)
+            .into_iter()
+            .map(|event| script::protocol::StreamEvent {
+                event: event.name,
+                data: event.data,
+                id: event.id,
+            })
+            .collect(),
+    });
     let data = script::protocol::ResponseData {
         status: response.status,
         headers: response.headers.clone(),
-        body: response.text(),
+        body: text,
+        stream,
     };
     for script in std::mem::take(&mut stage.post) {
         let mut input = stage.session.input();
@@ -1012,12 +1105,11 @@ fn handle(response: &Response, root: &std::path::Path, stage: &mut Stage) {
 }
 
 fn notes(
-    request: &Request,
-    response: &Response,
-    root: &std::path::Path,
-    directory: &std::path::Path,
+    (request, response): (&Request, &Response),
+    (root, directory): (&std::path::Path, &std::path::Path),
     hidden: &[String],
     limit: usize,
+    stream: Option<har::StreamFacts>,
     lines: &mut Vec<String>,
 ) -> Option<std::path::PathBuf> {
     let mut kept = None;
@@ -1029,7 +1121,11 @@ fn notes(
     }
     if !request.directives.no_log {
         let history = root.join(DATA_DIR).join(har::HISTORY_DIR);
-        match har::save(&history, request, response, hidden, limit) {
+        let saved = match stream {
+            Some(facts) => har::save_stream(&history, request, response, facts, hidden, limit),
+            None => har::save(&history, request, response, hidden, limit),
+        };
+        match saved {
             Ok(path) => {
                 let path = path.strip_prefix(root).unwrap_or(&path).to_path_buf();
                 lines.push(t!("http.history.saved", path = path.display()).into_owned());
@@ -1215,6 +1311,8 @@ pub(super) enum Vars {
 enum Bar {
     Pick(Choice),
     Send,
+    /// End the stream that is open.
+    Stop,
     RunAll,
     Panel,
     AddIgnore,
@@ -1226,7 +1324,7 @@ fn request_controls(
     ui: &mut Ui,
     names: &[String],
     choice: &Choice,
-    busy: bool,
+    (busy, streaming): (bool, bool),
     open: bool,
     panel_open: bool,
 ) -> Option<Bar> {
@@ -1251,12 +1349,25 @@ fn request_controls(
     if send.clicked() {
         action = Some(Bar::Send);
     }
+    if streaming {
+        let stop = crate::theme::compact(format!("■  {}", t!("http.stream.stop")))
+            .min_size(egui::vec2(0.0, 26.0));
+        if ui
+            .add(stop)
+            .on_hover_text(t!("http.stream.stop.tooltip"))
+            .clicked()
+        {
+            action = Some(Bar::Stop);
+        }
+    }
     let shortcut = if cfg!(target_os = "macos") {
         "⌘ ↵"
     } else {
         "Ctrl ↵"
     };
-    ui.label(RichText::new(shortcut).size(12.0).color(pal().muted));
+    if !streaming {
+        ui.label(RichText::new(shortcut).size(12.0).color(pal().muted));
+    }
     let run_all = ui
         .add_enabled(
             !busy,

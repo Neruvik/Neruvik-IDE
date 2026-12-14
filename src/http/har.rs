@@ -120,6 +120,18 @@ pub fn document(request: &Request, response: &Response) -> Value {
     }})
 }
 
+/// What a followed event stream adds to its entry, in the `_neruvik` field.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct StreamFacts {
+    /// How many events arrived.
+    pub events: usize,
+    /// How long the stream lasted after its headers, in milliseconds.
+    pub duration_ms: u128,
+    /// How many of the oldest lines the entry does not hold, because the stream was longer than
+    /// the history keeps.
+    pub dropped_lines: usize,
+}
+
 /// What replaces a private value in the history.
 pub const MASK: &str = "***";
 
@@ -175,6 +187,31 @@ pub fn save(
     limit: usize,
 ) -> io::Result<PathBuf> {
     let document = masked_document(request, response, also);
+    write(history, response.started, &request.method, &document, limit)
+}
+
+/// Writes a followed event stream as one entry: `response.content.text` holds the lines
+/// received, `_neruvik.kind` is `sse`, and the event count and the duration are in `_neruvik`.
+/// Private values are replaced as in [`save`].
+///
+/// # Errors
+///
+/// Fails when the folder or the file cannot be written.
+pub fn save_stream(
+    history: &Path,
+    request: &Request,
+    response: &Response,
+    facts: StreamFacts,
+    also: &[String],
+    limit: usize,
+) -> io::Result<PathBuf> {
+    let mut document = masked_document(request, response, also);
+    let entry = &mut document["log"]["entries"][0]["_neruvik"];
+    entry["events"] = json!(facts.events);
+    entry["durationMs"] = json!(facts.duration_ms);
+    if facts.dropped_lines > 0 {
+        entry["droppedLines"] = json!(facts.dropped_lines);
+    }
     write(history, response.started, &request.method, &document, limit)
 }
 
@@ -330,6 +367,38 @@ mod tests {
         assert!(!text.contains("fresh-token"), "{text}");
         assert!(text.contains("Bearer ***"), "{text}");
         assert!(text.contains("\\\"id\\\":42"), "short values stay: {text}");
+        Ok(())
+    }
+
+    #[test]
+    fn a_stream_is_one_entry_with_its_lines_its_kind_and_its_facts() -> io::Result<()> {
+        let dir = tempfile::tempdir()?;
+        let (mut request, mut response) = exchange();
+        request.protocol = crate::http::Protocol::Sse;
+        request.masked = vec!["hunter22".into()];
+        response.body = b"event: login\ndata: {\"token\": \"hunter22\"}\nid: 1\n\n".to_vec();
+        response.headers = vec![("Content-Type".into(), "text/event-stream".into())];
+        let facts = StreamFacts {
+            events: 1,
+            duration_ms: 18_000,
+            dropped_lines: 3,
+        };
+        let path = save_stream(dir.path(), &request, &response, facts, &[], 200)?;
+        let text = fs::read_to_string(path)?;
+        assert!(!text.contains("hunter22"), "{text}");
+        let parsed: Value = serde_json::from_str(&text)?;
+        let entry = &parsed["log"]["entries"][0];
+        assert_eq!(entry["_neruvik"]["kind"], "sse");
+        assert_eq!(entry["_neruvik"]["events"], 1);
+        assert_eq!(entry["_neruvik"]["durationMs"], 18_000);
+        assert_eq!(entry["_neruvik"]["droppedLines"], 3);
+        let lines = entry["response"]["content"]["text"]
+            .as_str()
+            .unwrap_or_default();
+        assert!(
+            lines.starts_with("event: login\ndata: {\"token\": \"***\"}"),
+            "{lines}"
+        );
         Ok(())
     }
 

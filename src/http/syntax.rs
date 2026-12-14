@@ -60,6 +60,9 @@ pub enum Protocol {
     Http,
     /// A `GRAPHQL` request: a `POST` with a JSON body made of the query and its variables.
     GraphQl,
+    /// A request whose response is a server-sent event stream. Nothing in the request says
+    /// so: the response does, by its `Content-Type`.
+    Sse,
 }
 
 impl Protocol {
@@ -68,16 +71,16 @@ impl Protocol {
         match self {
             Self::Http => "http",
             Self::GraphQl => "graphql",
+            Self::Sse => "sse",
         }
     }
 
     /// The protocol a history file names; anything unknown is an ordinary request.
     pub fn from_name(name: &str) -> Self {
-        if name == Self::GraphQl.name() {
-            Self::GraphQl
-        } else {
-            Self::Http
-        }
+        [Self::GraphQl, Self::Sse]
+            .into_iter()
+            .find(|protocol| protocol.name() == name)
+            .unwrap_or(Self::Http)
     }
 }
 

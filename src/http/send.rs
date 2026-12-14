@@ -10,9 +10,13 @@ use super::{
 use reqwest::header::HeaderValue;
 use std::{
     fs,
-    io::Read,
+    io::{self, Read},
     path::{Path, PathBuf},
-    sync::Arc,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+        mpsc,
+    },
     time::{Duration, Instant, SystemTime},
 };
 
@@ -62,6 +66,115 @@ impl Response {
             pretty_body(&self.text(), self.header("content-type"))
         )
     }
+}
+
+/// What came back: the whole response, or the start of an endless one.
+pub enum Reply {
+    Whole(Response),
+    /// A `text/event-stream` response: its status and headers are in, its body is still coming.
+    Stream(Opened),
+}
+
+impl Reply {
+    fn head_mut(&mut self) -> &mut Response {
+        match self {
+            Self::Whole(response) => response,
+            Self::Stream(opened) => &mut opened.head,
+        }
+    }
+}
+
+/// A response whose body is read as it arrives, with no limit on its size or its length in time.
+pub struct Opened {
+    /// The status and the headers, with an empty body.
+    pub head: Response,
+    body: reqwest::blocking::Response,
+}
+
+/// One piece of a streamed body.
+pub enum Chunk {
+    Data(Vec<u8>),
+    /// The server closed the stream.
+    End,
+    Failed(String),
+}
+
+/// The body of a stream, read by a thread of its own and handed over piece by piece.
+///
+/// reqwest's blocking client cannot wait for a read for less than its request timeout, and a
+/// timed-out wait is not an error for a stream. So the thread reads, and the reader of the
+/// pieces waits for them for a short time, which is how it notices that it was told to stop.
+pub struct Chunks {
+    pub pieces: mpsc::Receiver<Chunk>,
+    stop: Arc<AtomicBool>,
+}
+
+impl Chunks {
+    /// Ends the thread at its next wake-up, which closes the connection. A server that is
+    /// silent keeps the connection until the request's timeout (`# @timeout`, 60 s by
+    /// default) or its next event.
+    pub fn stop(&self) {
+        self.stop.store(true, Ordering::SeqCst);
+    }
+}
+
+impl Drop for Chunks {
+    fn drop(&mut self) {
+        self.stop();
+    }
+}
+
+impl Opened {
+    /// Gives up on the body, which closes the connection, and keeps the status and the headers.
+    pub fn into_head(self) -> Response {
+        self.head
+    }
+
+    /// Starts reading the body.
+    pub fn chunks(self) -> Chunks {
+        let (sender, pieces) = mpsc::channel();
+        let stop = Arc::new(AtomicBool::new(false));
+        let stopped = Arc::clone(&stop);
+        let mut body = self.body;
+        std::thread::spawn(move || {
+            let mut buffer = [0_u8; 8192];
+            while !stopped.load(Ordering::SeqCst) {
+                let piece = match body.read(&mut buffer) {
+                    Ok(0) => Chunk::End,
+                    Ok(read) => Chunk::Data(buffer[..read].to_vec()),
+                    // The wait ran out and nothing arrived: wait on, the stream is not over.
+                    Err(error) if is_timeout(&error) => continue,
+                    Err(error) => Chunk::Failed(error.to_string()),
+                };
+                let last = !matches!(piece, Chunk::Data(_));
+                if sender.send(piece).is_err() || last {
+                    break;
+                }
+            }
+        });
+        Chunks { pieces, stop }
+    }
+}
+
+/// Whether a read failed only because the request's timeout ran out while the server was silent.
+/// reqwest reports that as a `decode` error with the timeout as its source, in an `io::Error`
+/// of kind `Other`.
+fn is_timeout(error: &io::Error) -> bool {
+    error.kind() == io::ErrorKind::TimedOut
+        || error
+            .get_ref()
+            .and_then(|inner| inner.downcast_ref::<reqwest::Error>())
+            .is_some_and(reqwest::Error::is_timeout)
+}
+
+/// Whether a response is a server-sent event stream: a success whose `Content-Type` says so.
+fn is_event_stream(status: reqwest::StatusCode, headers: &[(String, String)]) -> bool {
+    status.is_success()
+        && headers
+            .iter()
+            .find(|(name, _)| name.eq_ignore_ascii_case("content-type"))
+            .and_then(|(_, value)| value.split(';').next())
+            .is_some_and(|kind| kind.trim().eq_ignore_ascii_case("text/event-stream"))
 }
 
 /// The cookie store of one request: it gives out every cookie of the jar, and takes in the
@@ -156,13 +269,29 @@ pub fn send(request: &Request) -> Result<Response, String> {
     send_with(request, &Transport::default())
 }
 
-/// Sends `request` through `transport`: the cookies of the jar go with it, the cookies of the
-/// response are kept, and a digest challenge is answered.
+/// Sends `request` through `transport` and waits for the whole response. A stream is not
+/// followed: only its status and headers are returned and the connection is closed.
 ///
 /// # Errors
 ///
 /// As [`send`], and when the proxy or the certificate cannot be used.
+#[cfg(test)]
 pub fn send_with(request: &Request, transport: &Transport) -> Result<Response, String> {
+    Ok(match send_reply(request, transport)? {
+        Reply::Whole(response) => response,
+        Reply::Stream(opened) => opened.head,
+    })
+}
+
+/// Sends `request` through `transport`: the cookies of the jar go with it, the cookies of the
+/// response are kept, and a digest challenge is answered. An event stream is handed back as
+/// soon as its headers are in.
+///
+/// # Errors
+///
+/// Fails when the URL or method is not usable, the connection fails, or the response is
+/// larger than 2 MiB.
+pub fn send_reply(request: &Request, transport: &Transport) -> Result<Reply, String> {
     let url = url::Url::parse(&request.url)
         .map_err(|e| t!("http.error.url", url = request.url, error = e).into_owned())?;
     if !matches!(url.scheme(), "http" | "https") {
@@ -192,10 +321,11 @@ pub fn send_with(request: &Request, transport: &Transport) -> Result<Response, S
             authorization,
         )
     };
-    let mut response = attempt(None)?;
+    let mut reply = attempt(None)?;
     if let Some((user, password)) = &request.digest
-        && response.status == 401
-        && let Some(challenge) = response
+        && reply.head_mut().status == 401
+        && let Some(challenge) = reply
+            .head_mut()
             .header("www-authenticate")
             .and_then(Challenge::parse)
     {
@@ -204,14 +334,14 @@ pub fn send_with(request: &Request, transport: &Transport) -> Result<Response, S
             None => url.path().to_owned(),
         };
         let answer = challenge.answer(user, password, &request.method, &uri);
-        response = attempt(Some(answer))?;
+        reply = attempt(Some(answer))?;
     }
-    response.sent_cookie = cookie.or(jar_cookie);
+    reply.head_mut().sent_cookie = cookie.or(jar_cookie);
     if let Some((jar, path)) = &transport.jar {
         // A jar that cannot be written is not worth failing the request for.
         let _ = jar.save(path);
     }
-    Ok(response)
+    Ok(reply)
 }
 
 /// An error with every cause behind it: `builder error: bad certificate`.
@@ -252,7 +382,7 @@ fn exchange(
     method: &reqwest::Method,
     cookie: Option<&str>,
     authorization: Option<String>,
-) -> Result<Response, String> {
+) -> Result<Reply, String> {
     let mut builder = client.request(method.clone(), url.clone());
     for (name, value) in &request.headers {
         if !name.eq_ignore_ascii_case("cookie") {
@@ -274,7 +404,7 @@ fn exchange(
         .map_err(|e| t!("http.error.connection", error = cause(&e, url)).into_owned())?;
     let status = response.status();
     let version = format!("{:?}", response.version());
-    let headers = response
+    let headers: Vec<(String, String)> = response
         .headers()
         .iter()
         .map(|(name, value)| {
@@ -285,6 +415,22 @@ fn exchange(
             (name.to_string(), value)
         })
         .collect();
+    let head = |body: Vec<u8>| Response {
+        version: version.clone(),
+        status: status.as_u16(),
+        reason: status.canonical_reason().unwrap_or_default().to_owned(),
+        headers: headers.clone(),
+        body,
+        elapsed_ms: clock.elapsed().as_millis(),
+        started,
+        sent_cookie: None,
+    };
+    if is_event_stream(status, &headers) {
+        return Ok(Reply::Stream(Opened {
+            head: head(Vec::new()),
+            body: response,
+        }));
+    }
     let mut body = Vec::new();
     response
         .take(MAX_RESPONSE + 1)
@@ -293,16 +439,7 @@ fn exchange(
     if body.len() as u64 > MAX_RESPONSE {
         return Err(t!("http.error.too_large").into_owned());
     }
-    Ok(Response {
-        version,
-        status: status.as_u16(),
-        reason: status.canonical_reason().unwrap_or_default().to_owned(),
-        headers,
-        body,
-        elapsed_ms: clock.elapsed().as_millis(),
-        started,
-        sent_cookie: None,
-    })
+    Ok(Reply::Whole(head(body)))
 }
 
 /// The first of `path`, `path-1`, `path-2`... (suffix before the extension) that is free.

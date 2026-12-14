@@ -51,6 +51,54 @@ pub struct HttpReply {
     status: u16,
     #[serde(default)]
     body: Value,
+    /// Answer with a server-sent event stream: these events, one after another. The reply's
+    /// `body` is then not used.
+    #[serde(default)]
+    stream: Option<Vec<StreamEvent>>,
+    /// With a `stream`: after the last event keep the connection open, sending a comment now
+    /// and then, until the client hangs up or the run ends.
+    #[serde(default)]
+    stay_open: bool,
+}
+
+/// One event of a stream reply.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct StreamEvent {
+    #[serde(default)]
+    event: Option<String>,
+    data: String,
+    #[serde(default)]
+    id: Option<String>,
+    /// How long to wait before sending it.
+    #[serde(default)]
+    delay_ms: u64,
+}
+
+impl StreamEvent {
+    /// The event as the wire carries it.
+    fn wire(&self) -> String {
+        let mut text = String::new();
+        if let Some(event) = &self.event {
+            text.push_str(&format!("event: {event}\n"));
+        }
+        for line in self.data.lines() {
+            text.push_str(&format!("data: {line}\n"));
+        }
+        if let Some(id) = &self.id {
+            text.push_str(&format!("id: {id}\n"));
+        }
+        text.push('\n');
+        text
+    }
+}
+
+/// What the server answers to one path.
+struct Prepared {
+    status: u16,
+    body: String,
+    stream: Option<Vec<StreamEvent>>,
+    stay_open: bool,
 }
 
 fn ok() -> u16 {
@@ -235,7 +283,7 @@ impl HttpServer {
         let listener = TcpListener::bind(("127.0.0.1", 0))?;
         let address = listener.local_addr()?;
         let stop = Arc::new(AtomicBool::new(false));
-        let replies: BTreeMap<String, (u16, String)> = replies
+        let replies: BTreeMap<String, Prepared> = replies
             .iter()
             .map(|(key, reply)| {
                 let body = match &reply.body {
@@ -243,17 +291,29 @@ impl HttpServer {
                     Value::String(text) => text.clone(),
                     value => value.to_string(),
                 };
-                (key.clone(), (reply.status, body))
+                let prepared = Prepared {
+                    status: reply.status,
+                    body,
+                    stream: reply.stream.clone(),
+                    stay_open: reply.stay_open,
+                };
+                (key.clone(), prepared)
             })
             .collect();
+        let replies = Arc::new(replies);
         let stopped = Arc::clone(&stop);
         let thread = std::thread::spawn(move || {
             for stream in listener.incoming() {
                 if stopped.load(Ordering::SeqCst) {
                     break;
                 }
-                // A client that hangs up early is its own problem, not the server's.
-                let _ = stream.and_then(|stream| answer(stream, &replies));
+                // Each connection has a thread of its own: a stream that stays open must not
+                // keep the other requests waiting.
+                let (replies, stop) = (Arc::clone(&replies), Arc::clone(&stopped));
+                std::thread::spawn(move || {
+                    // A client that hangs up early is its own problem, not the server's.
+                    let _ = stream.and_then(|stream| answer(stream, &replies, &stop));
+                });
             }
         });
         Ok(Self {
@@ -275,7 +335,11 @@ impl Drop for HttpServer {
     }
 }
 
-fn answer(stream: TcpStream, replies: &BTreeMap<String, (u16, String)>) -> io::Result<()> {
+fn answer(
+    stream: TcpStream,
+    replies: &BTreeMap<String, Prepared>,
+    stop: &AtomicBool,
+) -> io::Result<()> {
     stream.set_read_timeout(Some(Duration::from_secs(5)))?;
     let mut reader = BufReader::new(stream);
     let mut request = String::new();
@@ -297,8 +361,17 @@ fn answer(stream: TcpStream, replies: &BTreeMap<String, (u16, String)>) -> io::R
     let method = words.next().unwrap_or_default();
     let path = words.next().unwrap_or_default();
     let path = path.split('?').next().unwrap_or_default();
-    let missing = (404, format!("no reply for {method} {path}"));
-    let (status, body) = replies.get(&format!("{method} {path}")).unwrap_or(&missing);
+    let missing = Prepared {
+        status: 404,
+        body: format!("no reply for {method} {path}"),
+        stream: None,
+        stay_open: false,
+    };
+    let reply = replies.get(&format!("{method} {path}")).unwrap_or(&missing);
+    if let Some(events) = &reply.stream {
+        return stream_events(reader.into_inner(), events, reply.stay_open, stop);
+    }
+    let (status, body) = (reply.status, &reply.body);
     let kind = if serde_json::from_str::<Value>(body).is_ok() {
         "application/json"
     } else {
@@ -312,9 +385,68 @@ fn answer(stream: TcpStream, replies: &BTreeMap<String, (u16, String)>) -> io::R
     )
 }
 
+/// Sends a server-sent event stream: the events in turn, then, when asked, comments until the
+/// client hangs up or the run ends.
+fn stream_events(
+    mut stream: TcpStream,
+    events: &[StreamEvent],
+    stay_open: bool,
+    stop: &AtomicBool,
+) -> io::Result<()> {
+    stream.write_all(
+        b"HTTP/1.1 200 QA\r\nContent-Type: text/event-stream\r\nCache-Control: no-cache\r\n\
+          Connection: close\r\n\r\n",
+    )?;
+    for event in events {
+        std::thread::sleep(Duration::from_millis(event.delay_ms));
+        stream.write_all(event.wire().as_bytes())?;
+        stream.flush()?;
+    }
+    while stay_open && !stop.load(Ordering::SeqCst) {
+        std::thread::sleep(Duration::from_millis(100));
+        stream.write_all(b": keep-alive\n\n")?;
+        stream.flush()?;
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_http_server_streams_events_while_other_requests_are_answered()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let replies = serde_json::from_value(json!({
+            "GET /events": {"stay_open": true, "stream": [
+                {"event": "progress", "data": "{\"percent\": 20}", "id": "8"},
+                {"data": "two\nlines", "delay_ms": 20}
+            ]},
+            "GET /users": {"body": []}
+        }))?;
+        let server = HttpServer::start(&replies)?;
+        let address = server.address;
+        let mut events = TcpStream::connect(address)?;
+        events.set_read_timeout(Some(Duration::from_secs(5)))?;
+        events.write_all(b"GET /events HTTP/1.1\r\n\r\n")?;
+        let mut text = String::new();
+        let mut reader = BufReader::new(events);
+        while !text.contains("data: two\ndata: lines\n") {
+            let mut line = String::new();
+            assert_ne!(reader.read_line(&mut line)?, 0, "{text}");
+            text.push_str(&line);
+        }
+        assert!(text.contains("text/event-stream"), "{text}");
+        assert!(
+            text.contains("event: progress\ndata: {\"percent\": 20}\nid: 8\n\n"),
+            "{text}"
+        );
+        // The stream is still open, and another request is answered meanwhile.
+        let users = reqwest::blocking::get(format!("http://{address}/users"))?;
+        assert_eq!(users.status().as_u16(), 200);
+        drop(server);
+        Ok(())
+    }
 
     #[test]
     fn the_http_server_answers_known_paths_and_stops() -> Result<(), Box<dyn std::error::Error>> {

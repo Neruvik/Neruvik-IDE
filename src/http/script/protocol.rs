@@ -50,6 +50,24 @@ pub struct ResponseData {
     pub status: u16,
     pub headers: Vec<(String, String)>,
     pub body: String,
+    /// What a server-sent event stream received, when the response was one.
+    #[serde(default)]
+    pub stream: Option<StreamData>,
+}
+
+/// The lines and the events of a stream that ended or was stopped, in the order they came.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct StreamData {
+    pub lines: Vec<String>,
+    pub events: Vec<StreamEvent>,
+}
+
+/// One event of a stream.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct StreamEvent {
+    pub event: String,
+    pub data: String,
+    pub id: Option<String>,
 }
 
 /// One script to run.
