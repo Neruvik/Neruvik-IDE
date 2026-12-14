@@ -249,4 +249,13 @@ mod tests {
         assert_eq!(pretty_body("<a/>", Some("text/xml")), "<a/>");
         assert_eq!(pretty_body("not json", None), "not json");
     }
+
+    #[test]
+    fn a_websocket_request_keeps_its_messages_and_formats_once() {
+        let text = "websocket   {{host}}/chat  \nauthorization:Bearer t\n\n\n{\"type\":  \"hello\"}  \n=== wait-for-server\n{\"type\": \"join\"}\n===\nbye\n";
+        let expected = "WEBSOCKET {{host}}/chat\nauthorization: Bearer t\n\n{\"type\":  \"hello\"}\n=== wait-for-server\n{\"type\": \"join\"}\n===\nbye\n";
+        let formatted = format_document(text);
+        assert_eq!(formatted, expected);
+        assert_eq!(format_document(&formatted), formatted);
+    }
 }

@@ -243,6 +243,11 @@ impl App {
     }
 
     fn single_response(&mut self, ui: &mut Ui, text: &str) {
+        if self.http.socket.is_some() {
+            let ctx = ui.ctx().clone();
+            self.socket_response(ui, &ctx);
+            return;
+        }
         if self.http.stream.is_some() {
             self.stream_response(ui, text);
             return;

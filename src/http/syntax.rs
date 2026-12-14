@@ -9,12 +9,15 @@ use super::{
 use std::{collections::BTreeMap, time::Duration};
 
 /// Methods that are recognised without looking at what follows them.
-pub(super) const METHODS: [&str; 10] = [
+pub(super) const METHODS: [&str; 11] = [
     "GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS", "QUERY", "TRACE", GRAPHQL,
+    WEBSOCKET,
 ];
 
 /// The word that starts a GraphQL request: `GRAPHQL https://host/graphql`.
 pub(super) const GRAPHQL: &str = "GRAPHQL";
+
+pub(super) use super::websocket::WEBSOCKET;
 
 /// A request found in a file, for the list in the sidebar.
 #[derive(Clone, Debug, PartialEq)]
@@ -63,6 +66,8 @@ pub enum Protocol {
     /// A request whose response is a server-sent event stream. Nothing in the request says
     /// so: the response does, by its `Content-Type`.
     Sse,
+    /// A `WEBSOCKET` request: a connection kept open, with the messages of the body sent over it.
+    WebSocket,
 }
 
 impl Protocol {
@@ -72,12 +77,13 @@ impl Protocol {
             Self::Http => "http",
             Self::GraphQl => "graphql",
             Self::Sse => "sse",
+            Self::WebSocket => "websocket",
         }
     }
 
     /// The protocol a history file names; anything unknown is an ordinary request.
     pub fn from_name(name: &str) -> Self {
-        [Self::GraphQl, Self::Sse]
+        [Self::GraphQl, Self::Sse, Self::WebSocket]
             .into_iter()
             .find(|protocol| protocol.name() == name)
             .unwrap_or(Self::Http)

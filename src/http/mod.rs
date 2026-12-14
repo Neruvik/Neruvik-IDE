@@ -36,6 +36,7 @@ mod secrets;
 mod send;
 pub mod settings;
 mod side_panel;
+mod socket_view;
 pub mod sse;
 mod stream;
 mod stream_view;
@@ -45,6 +46,9 @@ mod tabs;
 mod ui;
 mod vars;
 mod view;
+pub mod websocket;
+mod ws_connect;
+mod ws_session;
 
 pub use auth_view::TokenAction;
 pub use env::{Choice, Environment, Source, Value};
@@ -67,3 +71,7 @@ pub fn is_http_file(path: &std::path::Path) -> bool {
 
 #[cfg(test)]
 mod stream_tests;
+#[cfg(test)]
+mod test_certificates;
+#[cfg(test)]
+mod websocket_tests;

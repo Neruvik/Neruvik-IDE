@@ -1,8 +1,8 @@
 //! Live sessions: a response that does not end by itself, followed while it arrives.
 //!
-//! A server-sent event stream is the first one; a WebSocket will use the same pieces. The
-//! thread that follows the session sends [`Up`] messages to the interface over a channel, and
-//! the interface sends [`Down`] messages back, so far only a request to stop. Nothing here
+//! A server-sent event stream is the first one, a WebSocket the second. The thread that follows
+//! the session sends [`Up`] messages to the interface over a channel, and the interface sends
+//! [`Down`] messages back: a request to stop, and for a WebSocket a message to send. Nothing here
 //! knows about the editor: the interface gives [`channel`] a function that wakes it.
 //!
 //! [`View`] is what the interface keeps of a session: the events it received, bounded, and the
@@ -12,6 +12,7 @@
 use super::{
     send::{Chunk, Opened, Response},
     sse,
+    websocket::{self, Close},
 };
 use std::{
     collections::VecDeque,
@@ -30,10 +31,12 @@ pub const MAX_EVENTS: usize = 5_000;
 pub const MAX_TRANSCRIPT: usize = 2 * 1024 * 1024;
 
 /// What the interface can ask of a session.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Down {
-    /// End the session now and keep what was received.
+    /// End the session now and keep what was received. A WebSocket is closed with a close frame.
     Stop,
+    /// Send this text as a message of a WebSocket session. A stream ignores it.
+    Send(String),
 }
 
 /// An event with the time it arrived.
@@ -62,6 +65,8 @@ pub struct Closing {
     pub bytes: u64,
     /// How long the session lasted after the headers came, in milliseconds.
     pub elapsed_ms: u128,
+    /// How a WebSocket was closed, when it was.
+    pub close: Option<Close>,
 }
 
 /// What the thread of a session tells the interface.
@@ -78,6 +83,8 @@ pub enum Up {
         notes: Vec<String>,
     },
     Closed(Closing),
+    /// What only a WebSocket session says.
+    Socket(websocket::Event),
 }
 
 /// The interface's end of a session.
@@ -123,17 +130,29 @@ pub fn channel(wake: impl Fn() + Send + 'static) -> (Handle, Link) {
 }
 
 impl Link {
-    fn emit(&self, message: Up) {
+    pub(super) fn emit(&self, message: Up) {
         let _ = self.up.send(message);
         (self.wake)();
     }
 
-    /// Whether the interface asked to stop, or is gone and cannot ask anything any more.
-    fn stop_requested(&self) -> bool {
+    /// The next message of the interface, if one came. An interface that is gone cannot ask
+    /// anything any more, which counts as a request to stop.
+    pub(super) fn next_down(&self) -> Option<Down> {
         match self.down.try_recv() {
-            Ok(Down::Stop) | Err(TryRecvError::Disconnected) => true,
-            Err(TryRecvError::Empty) => false,
+            Ok(message) => Some(message),
+            Err(TryRecvError::Disconnected) => Some(Down::Stop),
+            Err(TryRecvError::Empty) => None,
         }
+    }
+
+    /// Whether the interface asked to stop. Other messages are not for a stream and are dropped.
+    fn stop_requested(&self) -> bool {
+        while let Some(message) = self.next_down() {
+            if message == Down::Stop {
+                return true;
+            }
+        }
+        false
     }
 }
 
@@ -221,6 +240,7 @@ pub fn follow(link: &Link, opened: Opened) -> Followed {
         events,
         bytes,
         elapsed_ms: started.elapsed().as_millis(),
+        close: None,
     };
     link.emit(Up::Closed(closing.clone()));
     Followed {
@@ -307,6 +327,7 @@ impl View {
                     self.state = State::Receiving;
                 }
             }
+            Up::Socket(_) => {}
             Up::Closed(closing) => {
                 self.bytes = closing.bytes;
                 self.count = closing.events;
@@ -388,6 +409,7 @@ mod tests {
             events: MAX_EVENTS + 3,
             bytes: 12,
             elapsed_ms: 1500,
+            close: None,
         }));
         assert!(over && !view.is_open());
         assert_eq!(view.duration(), Duration::from_millis(1500));

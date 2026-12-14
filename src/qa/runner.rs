@@ -432,7 +432,9 @@ pub fn prepare_project(file: &Path, scenario: &Scenario) -> Result<Project, Stri
     for (path, text) in &scenario.files {
         write(
             &root.join(probe::native(path)),
-            &text.replace("${HTTP}", &http),
+            &text
+                .replace("${HTTP}", &http)
+                .replace("${WS}", &http.replacen("http://", "ws://", 1)),
         )
         .map_err(|e| format!("{}: {e}", path.display()))?;
     }

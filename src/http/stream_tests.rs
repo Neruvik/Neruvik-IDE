@@ -68,7 +68,7 @@ fn hold_open(stream: &mut TcpStream) -> bool {
     false
 }
 
-fn app_in(root: &Path, file: &str) -> (App, Context) {
+pub(super) fn app_in(root: &Path, file: &str) -> (App, Context) {
     let ctx = Context::default();
     let mut app = App::new(&ctx, None);
     app.recent_path = None;
@@ -82,7 +82,7 @@ fn app_in(root: &Path, file: &str) -> (App, Context) {
 }
 
 /// Polls like the frame loop does until `done` holds.
-fn until(app: &mut App, ctx: &Context, what: &str, done: impl Fn(&App) -> bool) {
+pub(super) fn until(app: &mut App, ctx: &Context, what: &str, done: impl Fn(&App) -> bool) {
     let started = Instant::now();
     while started.elapsed() < Duration::from_secs(15) {
         app.poll_http(ctx);
@@ -103,7 +103,7 @@ fn data_of(app: &App) -> Vec<String> {
     })
 }
 
-fn history_entry(root: &Path) -> serde_json::Value {
+pub(super) fn history_entry(root: &Path) -> serde_json::Value {
     let files = har::files(&root.join(".neruvik/http/history"));
     assert_eq!(files.len(), 1, "{files:?}");
     let text = fs::read_to_string(&files[0]).expect("a HAR file");

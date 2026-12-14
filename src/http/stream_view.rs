@@ -8,6 +8,7 @@ use super::{
     live::{self, Down, Reason, State, Up},
     tabs::Tab,
     view::{self, RowAction},
+    websocket,
 };
 use crate::{App, Color32, Dock, Frame, RichText, Ui, pal};
 use egui::{FontId, text::LayoutJob};
@@ -36,7 +37,12 @@ impl App {
             return;
         };
         for message in handle.drain() {
-            if let Up::Opened(response) = message {
+            if let Up::Socket(websocket::Event::Connecting(url)) = &message {
+                self.http.socket = Some(websocket::View::new(url.clone()));
+                self.dock = Some(Dock::Http);
+            } else if let Some(socket) = &mut self.http.socket {
+                socket.apply(message);
+            } else if let Up::Opened(response) = message {
                 self.http.stream = Some(live::View::new(response));
                 self.dock = Some(Dock::Http);
             } else if let Some(view) = &mut self.http.stream {
@@ -257,7 +263,7 @@ pub(super) fn clock_text(elapsed: Duration) -> String {
 }
 
 /// `10:52:01.004` on the clock of the person.
-fn time_text(at: SystemTime) -> String {
+pub(super) fn time_text(at: SystemTime) -> String {
     let (_, _, _, hour, minute, second) = super::clock::local_civil(at);
     let millis = at
         .duration_since(UNIX_EPOCH)
