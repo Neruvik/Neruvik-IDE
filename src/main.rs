@@ -1325,12 +1325,17 @@ impl App {
     }
 
     fn reset_suggestions(&mut self) {
+        self.reset_popups();
+        self.suggest.dismiss();
+    }
+
+    /// Close the lists and hints over the editor, leaving the suggestion after the caret.
+    fn reset_popups(&mut self) {
         self.dismiss_references();
         self.clear_completions();
         self.hover = None;
         self.queued = None;
         self.code_actions = code_actions::CodeActions::default();
-        self.suggest.dismiss();
     }
 
     fn clear_completions(&mut self) {

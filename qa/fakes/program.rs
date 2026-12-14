@@ -88,18 +88,33 @@ fn field<'t>(text: &'t str, start: &str, end: char) -> Option<&'t str> {
     Some(&rest[..rest.find([end, '}'])?])
 }
 
-/// Play the next turn of the script the way `claude -p` does with stream-json: read the
-/// prompt, ask for permission if the script says so, change files, answer, and wait for the
-/// editor to close the input.
+/// Play the script's turns the way `claude -p` does with stream-json: read a prompt, ask
+/// for permission if the script says so, change files, answer, and go on with the next
+/// prompt until the editor closes the input. Interrupts are ignored, as by a turn that
+/// already ended, and the warm-up turn of a suggestion session is answered with nothing.
 fn agent(dir: &Path) -> io::Result<()> {
     let mut input = io::stdin().lock();
-    let mut prompt = String::new();
-    input.read_line(&mut prompt)?;
+    loop {
+        let mut prompt = String::new();
+        if input.read_line(&mut prompt)? == 0 {
+            return Ok(());
+        }
+        if prompt.contains("\"control_request\"") {
+            continue;
+        }
+        if prompt.contains("warm-up.rs") {
+            say(r#"{"type":"result","subtype":"success","is_error":false,"result":"<none>"}"#)?;
+            continue;
+        }
+        turn(dir, &mut input, &prompt)?;
+    }
+}
 
+fn turn(dir: &Path, input: &mut impl BufRead, prompt: &str) -> io::Result<()> {
     let turn = (0..)
         .find(|turn| !dir.join(format!("{turn}.done")).exists())
         .unwrap_or_default();
-    fs::write(dir.join(format!("{turn}.done")), &prompt)?;
+    fs::write(dir.join(format!("{turn}.done")), prompt)?;
     let part = |name: &str| dir.join(format!("{turn}.{name}"));
     let answer = fs::read_to_string(part("answer"))
         .map_err(|_| io::Error::other(format!("the scenario has no answer number {}", turn + 1)))?;
@@ -119,9 +134,7 @@ fn agent(dir: &Path) -> io::Result<()> {
     if allowed {
         copy(&part("files"), Path::new("."))?;
     }
-    say(&answer)?;
-    io::copy(&mut input, &mut io::sink())?;
-    Ok(())
+    say(&answer)
 }
 
 fn say(line: &str) -> io::Result<()> {

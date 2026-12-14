@@ -515,12 +515,17 @@ impl App {
     }
 
     pub(super) fn editor_changed(&mut self, ctx: &Context) {
-        self.reset_suggestions();
+        self.reset_popups();
         self.completion.last_edit = Instant::now();
         // Completion would only reach the primary caret.
         self.completion.auto = !self.carets.is_multi();
-        if self.preferences.suggestions {
-            self.suggest.edited();
+        let ghost = self.suggest.take_ghost();
+        match self.active.map(|index| &self.tabs[index]) {
+            Some(tab) if self.preferences.suggestions => {
+                self.suggest
+                    .edited(ghost, &tab.relative, &tab.text, tab.cursor);
+            }
+            _ => self.suggest.dismiss(),
         }
         ctx.request_repaint_after(Duration::from_millis(300));
         if self.extensions.active() {

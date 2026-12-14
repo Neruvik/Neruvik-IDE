@@ -1,5 +1,5 @@
 {
-  "name": "A suggestion appears after a pause in typing and Tab inserts it",
+  "name": "A suggestion appears after a pause in typing, stays while typed along with, and Tab inserts the rest",
   "feature": "editing.suggestions",
   "fixture": "rust-basic",
   "files": {
@@ -31,6 +31,15 @@
       "expect": {
         "suggestion": " + b",
         "line": [2, "    a"]
+      }
+    },
+    {
+      "type": " +"
+    },
+    {
+      "expect": {
+        "suggestion": " b",
+        "line": [2, "    a +"]
       }
     },
     {
