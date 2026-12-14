@@ -75,9 +75,11 @@ fn parse(text: &str) -> Parsed<'_> {
     }
 }
 
-/// The errors of a GraphQL response body, when it is small enough to read on every frame.
-fn graphql_errors(body: &str) -> Option<Errors> {
+/// The errors of a GraphQL response as the dock shows it (name, status line, headers, body);
+/// none for a body too large to read.
+pub(super) fn graphql_errors(text: &str) -> Option<Errors> {
     const MAX_READ: usize = 1 << 20;
+    let body = parse(text).body;
     (body.len() <= MAX_READ)
         .then(|| graphql::errors(body))
         .flatten()
@@ -281,13 +283,12 @@ impl App {
                     }
                 });
         }
-        let errors = (self.http.protocol == super::Protocol::GraphQl)
-            .then(|| graphql_errors(parsed.body))
-            .flatten();
+        let errors = self.http.graphql_errors.take();
         if let Some(errors) = &errors {
             Self::error_banner(ui, errors);
         }
         Self::body_rows(ui, &parsed, errors.as_ref());
+        self.http.graphql_errors = errors;
     }
 
     /// `1 GraphQL error: Cannot read field owner`, on a red band above the body.

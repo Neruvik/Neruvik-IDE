@@ -158,6 +158,8 @@ pub struct Panel {
     pub result: String,
     /// What the request of the response shown spoke.
     pub(super) protocol: super::Protocol,
+    /// The errors of a GraphQL response shown, found once when the response arrives.
+    pub(super) graphql_errors: Option<super::graphql::Errors>,
     /// The scripts that ran for the response shown, with their output.
     pub scripts: Vec<script::Run>,
     /// The tokens the request of the response shown used.
@@ -209,6 +211,15 @@ pub struct Panel {
 }
 
 impl Panel {
+    /// Says what the request of `result` spoke, and for GraphQL reads the errors of the
+    /// response once, so that drawing a frame does not parse it again.
+    pub(super) fn show_protocol(&mut self, protocol: super::Protocol) {
+        self.protocol = protocol;
+        self.graphql_errors = (protocol == super::Protocol::GraphQl)
+            .then(|| super::view::graphql_errors(&self.result))
+            .flatten();
+    }
+
     /// Whether the response has tabs: it does when a script ran for it or a token was used.
     pub(super) fn has_tabs(&self) -> bool {
         !self.scripts.is_empty() || !self.auth.is_empty()
@@ -611,11 +622,11 @@ impl App {
             );
         }
         self.http.notes.clone_from(&finished.notes);
-        self.http.protocol = finished.meta.protocol;
         self.http.result = match &finished.result {
             Ok(response) => format!("{}\n{response}", finished.name),
             Err(error) => format!("{}\n{error}", finished.name),
         };
+        self.http.show_protocol(finished.meta.protocol);
         self.dock = Some(Dock::Http);
         self.finish_http_request(finished, ctx);
     }

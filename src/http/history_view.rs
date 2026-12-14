@@ -93,9 +93,15 @@ impl View {
             })
             .filter(|entry| {
                 needle.is_empty()
-                    || format!("{} {} {}", entry.method, entry.url, entry.status)
-                        .to_lowercase()
-                        .contains(&needle)
+                    || format!(
+                        "{} {} {} {}",
+                        entry.method,
+                        entry.label(),
+                        entry.url,
+                        entry.status
+                    )
+                    .to_lowercase()
+                    .contains(&needle)
             })
             .collect()
     }

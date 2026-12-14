@@ -785,13 +785,14 @@ impl App {
                 let row = &batch.rows[open];
                 let scripts = row.scripts.clone();
                 self.http.result = row.text.clone();
+                let protocol = row.protocol;
                 self.http.notes = row.notes.clone();
                 self.http.tab =
                     super::script_view::failed_tab(&scripts).unwrap_or(super::tabs::Tab::Response);
                 self.http.scripts = scripts;
                 self.http.auth = row.auth.clone();
-                self.http.protocol = row.protocol;
                 batch.shown = Some(open);
+                self.http.show_protocol(protocol);
             }
             self.http_single_response(ui);
             return;
@@ -1522,6 +1523,26 @@ mod tests {
             "{}",
             detail.to_http()
         );
+        Ok(())
+    }
+
+    #[test]
+    fn a_graphql_request_with_a_pre_request_script_is_built_the_same_way() -> io::Result<()> {
+        let (port, server) = serve(vec![reply("", r#"{"data":{}}"#)]);
+        let dir = tempfile::tempdir()?;
+        let text = format!(
+            "< {{% request.variables.set('id', '7') %}}\nGRAPHQL http://127.0.0.1:{port}/graphql\n\nquery {{ a }}\n\n{{ \"id\": \"{{{{id}}}}\" }}\n"
+        );
+        fs::write(dir.path().join("api.http"), text)?;
+        let (mut app, ctx) = app_in(dir.path(), "api.http");
+        app.start_http(2, None, &ctx);
+        wait(&mut app, &ctx);
+        let seen = server.join().expect("the server");
+        assert!(seen[0].starts_with("POST /graphql HTTP/1.1"), "{}", seen[0]);
+        let body: serde_json::Value =
+            serde_json::from_str(seen[0].split("\r\n\r\n").nth(1).unwrap_or_default())
+                .map_err(io::Error::other)?;
+        assert_eq!(body["variables"], serde_json::json!({"id": "7"}));
         Ok(())
     }
 }
