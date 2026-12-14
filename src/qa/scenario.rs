@@ -194,6 +194,8 @@ pub struct Expect {
     pub shown_lacks: Option<String>,
     /// The agent's last answer contains this.
     pub answer_contains: Option<String>,
+    /// The gray suggestion after the caret, exactly.
+    pub suggestion: Option<String>,
     /// The project's Git repository.
     pub git: Option<GitExpect>,
     #[serde(default = "default_timeout")]

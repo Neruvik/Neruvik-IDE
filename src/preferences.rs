@@ -29,6 +29,9 @@ pub struct Preferences {
     pub wrap: bool,
     /// Ask the language server to format a file before it is saved.
     pub format_on_save: bool,
+    /// Suggest code after the caret while typing, through the Claude CLI.
+    pub suggestions: bool,
+    pub suggestion_model: crate::suggest::Model,
     pub(super) auto_save: AutoSave,
     pub window: Option<Window>,
     pub language: crate::i18n::Language,
@@ -100,6 +103,8 @@ impl Default for Preferences {
             minimap: true,
             wrap: false,
             format_on_save: true,
+            suggestions: false,
+            suggestion_model: crate::suggest::Model::Haiku,
             auto_save: AutoSave::Off,
             window: None,
             language: crate::i18n::Language::System,

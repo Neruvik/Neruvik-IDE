@@ -362,6 +362,18 @@ editor.docs.title:
 editor.completion.title:
   en: "Completions"
   pl: "Podpowiedzi"
+editor.suggest.failed:
+  en: "Suggestions stopped: %{error}"
+  pl: "Podpowiedzi wstrzymane: %{error}"
+editor.suggest.missing:
+  en: "the claude program was not found; install Claude Code and sign in"
+  pl: "nie znaleziono programu claude; zainstaluj Claude Code i zaloguj się"
+editor.suggest.ended:
+  en: "Claude Code closed unexpectedly; check that you are signed in"
+  pl: "Claude Code nieoczekiwanie się zamknął; sprawdź logowanie w Claude Code"
+editor.suggest.timeout:
+  en: "Claude Code did not answer within %{seconds} s"
+  pl: "Claude Code nie odpowiedział w ciągu %{seconds} s"
 editor.menu.usages:
   en: "Show Usages"
   pl: "Pokaż użycia"

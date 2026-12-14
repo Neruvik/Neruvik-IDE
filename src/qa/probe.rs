@@ -27,6 +27,8 @@ pub struct State {
     pub shown: String,
     /// The agent's last answer.
     pub answer: Option<String>,
+    /// The gray suggestion after the caret.
+    pub suggestion: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -64,6 +66,10 @@ impl State {
                 .and_then(|_| Layout::load(ctx))
                 .map_or_else(String::new, |layout| layout.text().to_owned()),
             answer: app.agent_turns.last().map(|turn| turn.answer.clone()),
+            suggestion: app
+                .active
+                .and_then(|index| app.ghost_text(index))
+                .map(str::to_owned),
         }
     }
 
@@ -145,6 +151,14 @@ impl State {
             let answer = self.answer.as_deref().unwrap_or_default();
             check(answer.contains(part.as_str()), &|| {
                 format!("the agent's answer is {answer:?}, which lacks {part:?}")
+            });
+        }
+        if let Some(suggestion) = &expect.suggestion {
+            check(self.suggestion.as_ref() == Some(suggestion), &|| {
+                format!(
+                    "the suggestion is {:?}, expected {suggestion:?}",
+                    self.suggestion
+                )
             });
         }
         for (path, text) in &expect.files {

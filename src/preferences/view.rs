@@ -233,6 +233,12 @@ impl App {
         if self.preferences.theme != before.theme {
             theme::apply(ctx, &self.preferences.theme);
         }
+        if self.preferences.suggestions != before.suggestions
+            || self.preferences.suggestion_model != before.suggestion_model
+        {
+            // Turning suggestions on again retries a CLI that failed.
+            self.suggest.stop();
+        }
         if self.preferences.language != before.language {
             crate::i18n::apply(self.preferences.language);
             ctx.request_repaint();
@@ -582,6 +588,23 @@ impl App {
                 toggle(ui, value, &label);
             });
         }
+        let label = t!("prefs.suggestions");
+        setting_row(
+            ui,
+            &label,
+            Some(&t!("prefs.suggestions.tooltip")),
+            22.0,
+            |ui| {
+                toggle(ui, &mut prefs.suggestions, &label);
+            },
+        );
+        setting_row(ui, &t!("prefs.suggestion_model"), None, 32.0, |ui| {
+            ui.add_enabled_ui(prefs.suggestions, |ui| {
+                let options =
+                    crate::suggest::Model::ALL.map(|model| (model, model.label().into_owned()));
+                segmented(ui, &mut prefs.suggestion_model, &options);
+            });
+        });
         ui.add_space(24.0);
         self.editor_preview(ui);
         ui.add_space(24.0);

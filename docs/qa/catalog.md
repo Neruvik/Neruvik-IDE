@@ -20,6 +20,7 @@ Coverage values:
 | `editing.folding` | Fold and unfold code | `folding.rs`, `foldview.rs`, `ui/line_rows.rs` | `editing/fold-all-keeps-text-on-save`, `editing/fold-and-unfold` | covered |
 | `editing.brackets` | Bracket matching and line wrapping | `brackets.rs`, `ui/editor.rs` | | none |
 | `editing.completion` | Completion while typing or Ctrl+Space | `language.rs`, `ui/editor.rs` | `language/complete-word`, `language/phpdoc` | partial |
+| `editing.suggestions` | Code suggested by Claude Code while typing, Tab to accept | `suggest.rs`, `ui/editor.rs` | `editing/suggest-while-typing` | partial |
 | `editing.formatting` | Format the file | `formatting.rs` | `language/format-on-save` | covered |
 | `navigation.goto-line` | Go to a line or line:column | `editing.rs` | `navigation/goto-column-past-line-end`, `navigation/goto-line-emoji-column`, `navigation/goto-line-focus-on-first-open`, `navigation/goto-line-only` | covered |
 | `navigation.find-in-file` | Find in the current file | `ui/editor.rs`, `main.rs` (`find_next`) | `navigation/find-enter-keeps-going`, `navigation/find-in-file`, `navigation/find-next-wraps` | covered |

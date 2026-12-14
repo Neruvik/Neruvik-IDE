@@ -147,7 +147,9 @@
     "faq.q6": "Z jakich zewnętrznych narzędzi korzysta Neruvik?",
     "faq.a6": "Neruvik pozostaje mały, bo korzysta z narzędzi, które pewnie już masz: serwerów językowych, gita, GitHub CLI (gh) do pull requestów oraz Claude Code lub Codex jako agenta. Każda funkcja działa, gdy jej narzędzie jest w PATH. Z PostgreSQL, MySQL/MariaDB i SQLite łączy się samodzielnie, bez klientów baz.",
     "pr.pass": "Kontrole przeszły",
-    "pr.fail": "CI: błąd"
+    "pr.fail": "CI: błąd",
+    "sug.h": "Podpowiedzi podczas pisania",
+    "sug.p": "Zatrzymaj się na końcu wiersza, a Claude Code podpowie na szaro, co dalej. Tab wstawia podpowiedź, Esc ją odrzuca. Działa na Twojej subskrypcji, z Haiku, Sonnetem albo Opusem, i jest wyłączona, dopóki nie włączysz jej w Ustawieniach."
   },
   "replace": [
     [

@@ -61,6 +61,7 @@ mod search;
 mod shelves;
 mod single;
 mod specs;
+mod suggest;
 mod tasks;
 mod testing;
 mod text_edit;
@@ -634,6 +635,8 @@ struct App {
     code_actions: code_actions::CodeActions,
     /// The agent rewriting a fragment in the editor (Ctrl+I).
     inline: inline_agent::Inline,
+    /// Code suggested while typing, shown after the caret.
+    suggest: suggest::Suggest,
     /// The project's tests and their last results.
     tests: testing::Explorer,
     /// The conflicted file being resolved.
@@ -733,6 +736,10 @@ fn server_error(error: &Value) -> String {
 }
 
 impl App {
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one line for each field of the application state"
+    )]
     fn new(ctx: &Context, initial: Option<PathBuf>) -> Self {
         let recent_path = workspace::recent_path();
         let preferences_path = preferences::path();
@@ -775,6 +782,7 @@ impl App {
             tasks: tasks::Board::default(),
             code_actions: code_actions::CodeActions::default(),
             inline: inline_agent::Inline::default(),
+            suggest: suggest::Suggest::default(),
             tests: testing::Explorer::default(),
             conflict: None,
             debugger: debugger::Debugger::default(),
@@ -1341,6 +1349,12 @@ impl App {
     }
 
     fn reset_suggestions(&mut self) {
+        self.reset_popups();
+        self.suggest.dismiss();
+    }
+
+    /// Close the lists and hints over the editor, leaving the suggestion after the caret.
+    fn reset_popups(&mut self) {
         self.dismiss_references();
         self.clear_completions();
         self.hover = None;
@@ -1434,6 +1448,7 @@ impl App {
         self.poll_pending_saves(ctx);
         self.poll_single_save(ctx);
         self.poll_inline();
+        self.poll_suggest(ctx);
         self.poll_tests(ctx);
         self.poll_debugger(ctx);
     }

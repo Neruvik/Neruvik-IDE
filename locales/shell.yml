@@ -50,6 +50,15 @@ statusbar.open_git:
 statusbar.show_problems:
   en: "Show problems"
   pl: "Pokaż problemy"
+statusbar.suggest.on:
+  en: "Code suggestions are on (Claude Code)"
+  pl: "Podpowiedzi kodu są włączone (Claude Code)"
+statusbar.suggest.busy:
+  en: "Fetching a code suggestion…"
+  pl: "Pobieranie podpowiedzi kodu…"
+statusbar.suggest.failed:
+  en: "Code suggestions stopped; turn them off and on in Settings to retry"
+  pl: "Podpowiedzi kodu wstrzymane; wyłącz je i włącz ponownie w Ustawieniach, aby spróbować jeszcze raz"
 statusbar.project_settings:
   en: "Project settings"
   pl: "Ustawienia projektu"

@@ -57,6 +57,7 @@ impl App {
                         if self.agent_usage_item(ui) {
                             action = Some(StatusAction::Agent);
                         }
+                        self.suggest_item(ui);
                         if let Some(tab) = self.active.map(|index| &self.tabs[index]) {
                             status_separator(ui);
                             let language::Position { line, character } = tab.cursor_position();
@@ -179,6 +180,23 @@ pub(crate) fn language_name(path: &Path) -> String {
         other => return other.to_uppercase(),
     }
     .into()
+}
+
+impl App {
+    /// Whether suggestions while typing are on, fetching, or stopped by a failure.
+    fn suggest_item(&self, ui: &mut Ui) {
+        if !self.preferences.suggestions || self.workspace.is_none() {
+            return;
+        }
+        let (label, hint) = if self.suggest.failed() {
+            ("AI ✕", t!("statusbar.suggest.failed"))
+        } else if self.suggest.busy() {
+            ("AI …", t!("statusbar.suggest.busy"))
+        } else {
+            ("AI", t!("statusbar.suggest.on"))
+        };
+        status_item(ui, self.icon_atlas.as_ref(), None, label).on_hover_text(hint);
+    }
 }
 
 fn status_text(ui: &mut Ui, text: &str) {

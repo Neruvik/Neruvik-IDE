@@ -386,6 +386,13 @@ staging
       <div class="explain"><span class="sel-code">fn choose_with(…)</span><p data-i18n="explain.a">Picks the agent engine: the setting in <code>config.json</code> first, then the first installed program.</p></div>
     </article>
     <article class="card reveal">
+      <h3 data-i18n="sug.h">Suggestions while typing</h3>
+      <p data-i18n="sug.p">Pause at the end of a line and Claude Code suggests what comes next, in gray. Tab inserts it, Esc dismisses it. It runs on your own subscription, with Haiku, Sonnet or Opus, and stays off until you turn it on in Settings.</p>
+      <pre class="out suggest-demo">pub fn in_stock(items: &amp;[Item]) -&gt; u32 {
+    <span class="caret"></span><span class="ghost">items.iter().map(|item| item.quantity).sum()</span>
+}</pre>
+    </article>
+    <article class="card reveal">
       <h3 data-i18n="prop.h">Propose a change</h3>
       <p data-i18n="prop.p">In Propose mode the agent only reads your code and returns the new files. You review the diff and nothing is written until you click Apply. If the code changed meanwhile, Neruvik asks for a fresh proposal.</p>
       <div class="prop-demo">
