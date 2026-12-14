@@ -58,6 +58,7 @@ mod search;
 mod shelves;
 mod single;
 mod specs;
+mod suggest;
 mod tasks;
 mod testing;
 mod text_edit;
@@ -626,6 +627,8 @@ struct App {
     code_actions: code_actions::CodeActions,
     /// The agent rewriting a fragment in the editor (Ctrl+I).
     inline: inline_agent::Inline,
+    /// Code suggested while typing, shown after the caret.
+    suggest: suggest::Suggest,
     /// The project's tests and their last results.
     tests: testing::Explorer,
     /// The conflicted file being resolved.
@@ -757,6 +760,7 @@ impl App {
             tasks: tasks::Board::default(),
             code_actions: code_actions::CodeActions::default(),
             inline: inline_agent::Inline::default(),
+            suggest: suggest::Suggest::default(),
             tests: testing::Explorer::default(),
             conflict: None,
             debugger: debugger::Debugger::default(),
@@ -1326,6 +1330,7 @@ impl App {
         self.hover = None;
         self.queued = None;
         self.code_actions = code_actions::CodeActions::default();
+        self.suggest.dismiss();
     }
 
     fn clear_completions(&mut self) {
@@ -1410,6 +1415,7 @@ impl App {
         self.poll_pending_saves(ctx);
         self.poll_single_save(ctx);
         self.poll_inline();
+        self.poll_suggest(ctx);
         self.poll_tests(ctx);
         self.poll_debugger(ctx);
     }

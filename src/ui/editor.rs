@@ -9,7 +9,7 @@ use crate::{
     App, CCursor, CCursorRange, Color32, Context, Document, Duration, FontId, Frame, Instant, Key,
     Operation, Path, RichText, Stroke, SyntaxSet, Ui, Workspace,
     carets::{Caret, Carets},
-    chrome, file_badge, language, name, pal, preferences, search, tools,
+    chrome, file_badge, language, name, pal, preferences, search, suggest, tools,
 };
 use egui::text::CharIndex;
 use std::sync::Arc;
@@ -191,7 +191,10 @@ impl App {
             ctx.memory_mut(|mem| mem.request_focus(id));
         }
         let carets = self.caret_input(ctx, id, index, jumped);
-        let indented = carets.changed || self.indent_on_tab(ctx, id, index);
+        let indented = carets.changed
+            || self.accept_ghost(ctx, id, index)
+            || self.indent_on_tab(ctx, id, index);
+        let ghost = self.ghost_text(index).map(str::to_owned);
         let show_map = self.preferences.minimap && ui.available_width() > 425.0;
         let minimap = show_map.then(|| minimap_rect(ui));
         let editor_right = minimap.map_or(ui.max_rect().right(), |rect| rect.left());
@@ -232,6 +235,7 @@ impl App {
                 Scroll::Stay
             },
             indented,
+            ghost: ghost.as_deref(),
         };
         let mut edit = Edit::default();
         ui.scope(|ui| {
@@ -515,6 +519,9 @@ impl App {
         self.completion.last_edit = Instant::now();
         // Completion would only reach the primary caret.
         self.completion.auto = !self.carets.is_multi();
+        if self.preferences.suggestions {
+            self.suggest.edited();
+        }
         ctx.request_repaint_after(Duration::from_millis(300));
         if self.extensions.active() {
             ctx.request_repaint();
@@ -647,6 +654,55 @@ impl App {
                 Key::Backslash,
             ) || input.consume_key(egui::Modifiers::CTRL | egui::Modifiers::SHIFT, Key::M)
         });
+    }
+
+    /// The suggestion to show after the caret of tab `index`: one asked for this very
+    /// text and caret, while no completion list covers it.
+    pub(crate) fn ghost_text(&self, index: usize) -> Option<&str> {
+        let tab = &self.tabs[index];
+        if !self.preferences.suggestions
+            || !self.suggest.has_ghost()
+            || self.carets.is_multi()
+            || !self.completion.items.is_empty()
+        {
+            return None;
+        }
+        self.suggest
+            .ghost(&suggest::Key::new(&tab.relative, &tab.text, tab.cursor))
+    }
+
+    /// Tab inserts the suggestion after the caret and Esc dismisses it; true if Tab did.
+    fn accept_ghost(&mut self, ctx: &Context, id: egui::Id, index: usize) -> bool {
+        if self.ghost_text(index).is_none() || !ctx.memory(|memory| memory.has_focus(id)) {
+            return false;
+        }
+        let single = editor_selection(ctx, id, &self.tabs[index].view)
+            .is_none_or(|(anchor, head)| anchor == head);
+        if !single {
+            return false;
+        }
+        if ctx.input_mut(|input| input.consume_key(egui::Modifiers::NONE, Key::Escape)) {
+            self.suggest.dismiss();
+            return false;
+        }
+        if !ctx.input_mut(|input| input.consume_key(egui::Modifiers::NONE, Key::Tab)) {
+            return false;
+        }
+        let tab = &mut self.tabs[index];
+        let key = suggest::Key::new(&tab.relative, &tab.text, tab.cursor);
+        let Some(insert) = self.suggest.accept(&key) else {
+            return false;
+        };
+        let byte = tab
+            .text
+            .char_indices()
+            .nth(tab.cursor)
+            .map_or(tab.text.len(), |(byte, _)| byte);
+        tab.text.insert_str(byte, &insert);
+        tab.cursor += insert.chars().count();
+        refresh_folds(ctx, id, tab);
+        set_editor_selection(ctx, id, &tab.view, tab.cursor, tab.cursor);
+        true
     }
 
     /// Tab without a selection inserts indentation in the focused editor; true if it did.
@@ -1208,6 +1264,8 @@ struct CodeView<'app> {
     scroll: Scroll,
     /// The text changed before the frame, by indentation, a line edit or the carets.
     indented: bool,
+    /// The suggestion to draw after the caret, in gray.
+    ghost: Option<&'app str>,
     /// Lines of test functions with their last result; a click there runs the test.
     marks: &'app [(usize, crate::gutter::GutterMark)],
     /// Lines with a breakpoint, and the line where the debugged program stopped.
@@ -1614,6 +1672,60 @@ impl CodeView<'_> {
         (toggle, click)
     }
 
+    /// Takes the caret and selection from the text edit, and draws the suggestion after
+    /// a visible caret.
+    fn follow_caret(
+        &self,
+        ui: &Ui,
+        output: &crate::text_edit::TextEditOutput,
+        tab: &mut Document,
+        edit: &mut Edit,
+    ) {
+        let Some(cursor) = output.cursor_range else {
+            return;
+        };
+        tab.cursor = cursor.primary.index.0;
+        edit.selection = Some((cursor.secondary.index.0, tab.cursor));
+        let scene = output
+            .galley
+            .pos_from_cursor(cursor.primary)
+            .translate(output.galley_pos.to_vec2());
+        if ui.clip_rect().intersects(scene.expand(1.0)) {
+            edit.caret = Some(scene.left_bottom());
+            if let Some(ghost) = self.ghost.filter(|_| output.response.has_focus()) {
+                self.paint_ghost(ui, ghost, scene, output.galley_pos.x);
+            }
+        }
+    }
+
+    /// Draws a suggestion in gray: its first line after the caret, the others on the rows
+    /// below, over the code there, which a backdrop hides while the suggestion shows.
+    fn paint_ghost(&self, ui: &Ui, ghost: &str, caret: egui::Rect, text_left: f32) {
+        let painter = ui.painter();
+        let color = pal().muted.gamma_multiply(0.85);
+        for (row, line) in ghost.split('\n').enumerate() {
+            let left = if row == 0 { caret.left() } else { text_left };
+            #[expect(
+                clippy::cast_precision_loss,
+                reason = "a suggestion has at most a few lines"
+            )]
+            let top = caret.top() + self.row_height * row as f32;
+            let galley = painter.layout_no_wrap(line.to_owned(), self.font.clone(), color);
+            if row > 0 {
+                let backdrop = egui::Rect::from_min_size(
+                    egui::pos2(left, top),
+                    egui::vec2(
+                        (ui.clip_rect().right() - left).max(galley.size().x),
+                        self.row_height,
+                    ),
+                );
+                painter.rect_filled(backdrop, 0.0, pal().base);
+            }
+            let y = top + (self.row_height - galley.size().y) / 2.0;
+            painter.galley(egui::pos2(left, y), galley, color);
+        }
+    }
+
     /// Puts the caret at `target` and scrolls it into view.
     fn move_caret(&self, ui: &Ui, output: &crate::text_edit::TextEditOutput, target: usize) {
         let mut state =
@@ -1785,17 +1897,7 @@ impl CodeView<'_> {
             changes,
             ..Edit::default()
         };
-        if let Some(cursor) = output.cursor_range {
-            tab.cursor = cursor.primary.index.0;
-            edit.selection = Some((cursor.secondary.index.0, tab.cursor));
-            let scene = output
-                .galley
-                .pos_from_cursor(cursor.primary)
-                .translate(output.galley_pos.to_vec2());
-            if ui.clip_rect().intersects(scene.expand(1.0)) {
-                edit.caret = Some(scene.left_bottom());
-            }
-        }
+        self.follow_caret(ui, &output, tab, &mut edit);
         let pair = Self::paint_brackets(ui, &output, tab.highlight.as_mut());
         if let Some(target) = pair
             .filter(|_| self.jump_bracket && !carets.is_multi())

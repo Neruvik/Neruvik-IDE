@@ -1,0 +1,46 @@
+{
+  "name": "A suggestion appears after a pause in typing and Tab inserts it",
+  "feature": "editing.suggestions",
+  "fixture": "rust-basic",
+  "files": {
+    "src/math.rs": "pub fn add(a: i32, b: i32) -> i32 {\n    \n}\n"
+  },
+  "preferences": {
+    "suggestions": true
+  },
+  "agent": [
+    {
+      "prompt_contains": "    a<CURSOR>",
+      "answer": " + b"
+    }
+  ],
+  "modes": [
+    "headless"
+  ],
+  "steps": [
+    {
+      "open": "src/math.rs"
+    },
+    {
+      "caret": [2, 5]
+    },
+    {
+      "type": "a"
+    },
+    {
+      "expect": {
+        "suggestion": " + b",
+        "line": [2, "    a"]
+      }
+    },
+    {
+      "keys": "Tab"
+    },
+    {
+      "expect": {
+        "line": [2, "    a + b"],
+        "cursor": [2, 10]
+      }
+    }
+  ]
+}

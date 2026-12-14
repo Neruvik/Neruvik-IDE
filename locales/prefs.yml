@@ -71,6 +71,12 @@ prefs.format_on_save:
 prefs.format_on_save.tooltip:
   en: "The language server formats the file before saving (rustfmt, prettier…); without a server the file is saved unchanged"
   pl: "Serwer językowy formatuje plik przed zapisem (rustfmt, prettier…); bez serwera plik zapisuje się bez zmian"
+prefs.suggestions:
+  en: "Suggest code while typing"
+  pl: "Podpowiadaj kod podczas pisania"
+prefs.suggestions.tooltip:
+  en: "After a pause in typing at the end of a line, Claude Code (Haiku, your subscription) suggests what comes next in gray; Tab inserts it, Esc dismisses it. Every suggestion counts toward your plan's limits and the project's usage"
+  pl: "Po przerwie w pisaniu na końcu wiersza Claude Code (Haiku, Twoja subskrypcja) podpowiada na szaro dalszy kod; Tab go wstawia, Esc odrzuca. Każda podpowiedź liczy się do limitów planu i użycia projektu"
 prefs.auto_save:
   en: "Autosave"
   pl: "Autozapis"
