@@ -99,6 +99,26 @@ A body with `Content-Type: multipart/form-data; boundary=B` is written as parts:
 
 A `GRAPHQL` request sends a query: `GRAPHQL {{base_url}}/graphql`, the headers, a blank line and the query. A JSON object after one more blank line holds the variables, and `{{name}}` works in both. It goes out as a `POST` with a JSON body (`{"query": …, "variables": …}`) and `Content-Type: application/json` unless you set one; a file with `< query.graphql` holds the query and, after a blank line, its variables. A response with `errors` shows them on a red band under a banner with their count and the first message. The history lists the request as `GQL`, and **To .http file** writes it back as a `GRAPHQL` request. Subscriptions need a WebSocket and are refused with a message for now.
 
+**Server-sent events.** A response with `Content-Type: text/event-stream` is a stream, whatever the request looked like, so write it as an ordinary `GET` (with `Accept: text/event-stream` if the server wants it). The HTTP panel follows it while it arrives: the status row says `Receiving stream · 12 events · 4.1 KB · 00:18` with a **Stop** button, and each event is a row with its time, a pill with its type (`event:`, `message` when the server names none), its data (several `data:` lines are joined with `⏎`) and its `id`. Before the first event it says `Connected, waiting for events`. A stream has no total timeout and no size limit; `# @timeout` does not end it, and `# @connection-timeout` still applies to connecting. The panel keeps the newest 5,000 events in memory and says how many it dropped, and the history entry keeps the newest 2 MiB of lines. While a stream is open another request cannot be sent: press **Stop** first. **Stop** (also in the bar above the file) ends the session at once and keeps what was received. The connection itself is closed when the thread that reads it wakes up: at the server's next event, or, for a server that stays silent, when the request's timeout (60 s by default) runs out. `>>` saves the lines received.
+
+When the stream ends (or is stopped) it is saved as one history entry, listed as `SSE` with its duration as `mm:ss`: `response.content.text` holds the lines received, `_neruvik.kind` is `sse`, and `_neruvik.events` and `_neruvik.durationMs` hold the event count and the duration. Private values are masked as in every other entry.
+
+A **response handler** (`> {% … %}`) of a stream runs once, when the stream has ended or was stopped, not while it runs: the lines reach the script worker as one job, which keeps the worker free for other scripts and keeps one slow handler from stalling the connection. `response.body` is then an object with `lines` (every line, as text), `events` (a list of `{event, data, id, json()}`, where `json()` parses `data`), `text` (all of it), and two functions that call you for each item in the order it arrived: `response.body.onEachLine((line, unsubscribe) => …)` and `response.body.onEachEvent((event, unsubscribe) => …)`. Calling `unsubscribe()` ends the calls. They can use `client.global`, `client.log`, `client.test` and everything else a handler can; what they set in `client.global` is available to the requests after the stream. For example:
+
+```http
+### Events
+GET {{base_url}}/events
+
+> {%
+  let last = null
+  response.body.onEachEvent((event) => { last = event.json().percent })
+  client.global.set("percent", String(last))
+  client.test("Finished", () => client.assert(last === 100))
+%}
+```
+
+What a stream does not do: `# @capture` is skipped with a note (use a handler), the server's `retry:` is reported and the stream is not reconnected, and no `Last-Event-ID` is sent. In **Run all** (and in `run` lines and `# @foreach`) a stream is sent and recognised from its response, so it is listed as sent with a note that its events are not followed; the connection is closed, its capture and handlers are skipped, and the run goes on. Send the request on its own to follow it.
+
 Pasting a cURL command into a `.http` file converts it into a request and keeps the command above it as a comment. Method, headers, `-d`, `--data-urlencode`, `-F` fields, `-u` with `--basic` or `--digest`, `-b`, `-L`, `-G`, `-m`, `-o` and the URL are understood; a command without `-L` gets `# @no-redirect`. **Copy as cURL** in the context menu copies the request under the caret, and **Import Postman collection…** in the HTTP panel converts a v2.x collection file into a `.http` file: folders become separators with the folder in each request name, and collection variables become `@name = value`.
 
 **Scripts.** A request can run JavaScript before it is sent and after the response arrives. Put `< {% … %}` above the request line, or `< scripts/prepare.js` to take the code from a file, and `> {% … %}` or `> scripts/check.js` below the request; inline code may span lines up to `%}`. A response handler is written where the response target `>> file` goes, after the body.

@@ -33,13 +33,16 @@ pub struct Summary {
     /// Where the request was written; empty for a HAR file from another tool.
     pub origin: Origin,
     pub protocol: Protocol,
+    /// How many events a followed stream received.
+    pub events: Option<usize>,
 }
 
 impl Summary {
-    /// What the list shows in the method column: `GQL` for a GraphQL request.
+    /// What the list shows in the method column: `GQL` for a GraphQL request, `SSE` for a stream.
     pub fn label(&self) -> &str {
         match self.protocol {
             Protocol::GraphQl => "GQL",
+            Protocol::Sse => "SSE",
             Protocol::Http => &self.method,
         }
     }
@@ -139,6 +142,9 @@ pub fn read(path: &Path) -> Option<Detail> {
                 environment: origin["environment"].as_str().map(str::to_owned),
             },
             protocol: Protocol::from_name(origin["kind"].as_str().unwrap_or_default()),
+            events: origin["events"]
+                .as_u64()
+                .and_then(|events| usize::try_from(events).ok()),
         },
         status_text: response["statusText"]
             .as_str()

@@ -21,6 +21,7 @@ pub mod har;
 pub mod history;
 mod history_view;
 mod ignore;
+pub mod live;
 pub mod network;
 pub mod oauth;
 pub mod pipeline;
@@ -35,6 +36,9 @@ mod secrets;
 mod send;
 pub mod settings;
 mod side_panel;
+pub mod sse;
+mod stream;
+mod stream_view;
 mod suggest;
 mod syntax;
 mod tabs;
@@ -47,7 +51,9 @@ pub use env::{Choice, Environment, Source, Value};
 pub use format::format_document;
 pub use resolve::request_at;
 pub use scope::{Captured, Scope};
-pub use send::{Response, Transport, save_body, send_with};
+#[cfg(test)]
+pub use send::send_with;
+pub use send::{Reply, Response, Transport, save_body, send_reply};
 pub use settings::Settings;
 pub use suggest::{Kind as SuggestionKind, suggestions};
 pub use syntax::{Origin, Protocol, Request, Summary, request_lines, summaries};
@@ -58,3 +64,6 @@ pub fn is_http_file(path: &std::path::Path) -> bool {
     path.extension()
         .is_some_and(|extension| extension.eq_ignore_ascii_case("http"))
 }
+
+#[cfg(test)]
+mod stream_tests;

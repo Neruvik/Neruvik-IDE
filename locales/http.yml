@@ -674,3 +674,60 @@ http.graphql.errors.few:
 http.graphql.errors.many:
   en: "%{n} GraphQL errors"
   pl: "%{n} błędów GraphQL"
+http.stream.waiting:
+  en: "Connected, waiting for events"
+  pl: "Połączono, czekam na zdarzenia"
+http.stream.receiving:
+  en: "Receiving stream"
+  pl: "Odbieranie strumienia"
+http.stream.closed:
+  en: "Stream closed by the server"
+  pl: "Strumień zamknięty przez serwer"
+http.stream.stopped:
+  en: "Stream stopped"
+  pl: "Strumień zatrzymany"
+http.stream.error:
+  en: "Stream interrupted"
+  pl: "Strumień przerwany"
+http.stream.stop:
+  en: "Stop"
+  pl: "Zatrzymaj"
+http.stream.events.one:
+  en: "%{n} event"
+  pl: "%{n} zdarzenie"
+http.stream.events.few:
+  en: "%{n} events"
+  pl: "%{n} zdarzenia"
+http.stream.events.many:
+  en: "%{n} events"
+  pl: "%{n} zdarzeń"
+http.stream.id:
+  en: "id %{id}"
+  pl: "id %{id}"
+http.stream.empty_closed:
+  en: "The server closed the stream without sending an event."
+  pl: "Serwer zamknął strumień, nie wysyłając żadnego zdarzenia."
+http.stream.dropped:
+  en: "Showing the newest %{shown} of %{n} events; older ones are not kept in memory."
+  pl: "Widać %{shown} najnowszych z %{n} zdarzeń; starsze nie są trzymane w pamięci."
+http.stream.busy:
+  en: "A stream is open: press Stop in the HTTP panel before sending another request"
+  pl: "Strumień jest otwarty: zatrzymaj go w panelu HTTP, zanim wyślesz kolejne żądanie"
+http.stream.retry:
+  en: "The server asks to reconnect after %{ms} ms; reconnecting is not supported, so the stream stays closed once it ends"
+  pl: "Serwer prosi o ponowne połączenie po %{ms} ms; ponowne łączenie nie jest obsługiwane, więc strumień po zakończeniu pozostaje zamknięty"
+http.stream.not_followed:
+  en: "The server answered with an event stream. A run does not follow events, so the stream was closed, and its capture and response handlers were skipped. Send the request on its own to follow it."
+  pl: "Serwer odpowiedział strumieniem zdarzeń. Uruchomienie wielu żądań nie śledzi zdarzeń, więc strumień zamknięto, a jego capture i handlery odpowiedzi pominięto. Wyślij to żądanie osobno, żeby śledzić strumień."
+http.stream.no_capture:
+  en: "# @capture is not supported for an event stream and was skipped"
+  pl: "# @capture nie jest obsługiwane dla strumienia zdarzeń i zostało pominięte"
+http.stream.truncated:
+  en: "The history keeps the newest 2 MiB of the stream; %{lines} older lines are not in the entry"
+  pl: "Historia zachowuje najnowsze 2 MiB strumienia; %{lines} starszych linii nie ma we wpisie"
+http.stream.failed:
+  en: "The stream was interrupted: %{error}"
+  pl: "Strumień został przerwany: %{error}"
+http.stream.stop.tooltip:
+  en: "Close the connection and keep the events received"
+  pl: "Zamknij połączenie i zachowaj odebrane zdarzenia"
