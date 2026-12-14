@@ -272,6 +272,20 @@ impl Suggest {
         };
     }
 
+    /// Wakes the UI when the earliest running turn passes [`TURN_LIMIT`], so a
+    /// turn that never ends is noticed even without input.
+    fn watch(&self, ctx: &egui::Context) {
+        let left = self
+            .sessions
+            .iter()
+            .filter(|session| !matches!(session.turn, Turn::Idle))
+            .map(|session| TURN_LIMIT.saturating_sub(session.since.elapsed()))
+            .min();
+        if let Some(left) = left {
+            ctx.request_repaint_after(left + Duration::from_millis(10));
+        }
+    }
+
     pub fn busy(&self) -> bool {
         self.queued.is_some()
             || self
@@ -505,17 +519,21 @@ impl crate::App {
                 }
             }
         }
-        if self.suggest.busy() {
-            // A turn that never ends is noticed even without input.
-            ctx.request_repaint_after(TURN_LIMIT);
-        }
-        if usage::over_budget(&self.usage_today, budget).is_some() {
+        self.suggest.watch(ctx);
+        let over = usage::over_budget(&self.usage_today, budget).is_some();
+        // Only for the file editor on screen, with no list over it.
+        let covered = self.tool.is_some() || !self.completion.items.is_empty();
+        if over || covered {
             self.suggest.hold();
+        } else {
+            self.suggest.dispatch();
+        }
+        if over {
             return;
         }
-        self.suggest.dispatch();
         let model = self.preferences.suggestion_model;
         self.suggest.warm(model, &root);
+        self.suggest.watch(ctx);
         if !self.suggest.wanted {
             return;
         }
@@ -528,12 +546,7 @@ impl crate::App {
         let Some(tab) = self.active.map(|index| &self.tabs[index]) else {
             return;
         };
-        // Only for the file editor on screen, with no list over it.
-        if self.carets.is_multi()
-            || tab.external()
-            || self.tool.is_some()
-            || !self.completion.items.is_empty()
-        {
+        if self.carets.is_multi() || tab.external() || covered {
             return;
         }
         self.suggest
