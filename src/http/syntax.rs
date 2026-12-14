@@ -519,4 +519,22 @@ mod tests {
         assert_eq!(names, [("First".to_owned(), 1), ("second".to_owned(), 2)]);
         assert_eq!(request_lines(text), [1, 5]);
     }
+
+    #[test]
+    fn a_websocket_request_is_a_request_with_a_play_button_and_a_name_in_the_list() {
+        let text = "### Chat\nWEBSOCKET {{host}}/chat\nAuthorization: Bearer t\n\nhi\n=== wait-for-server\nthere\n\n### Plain\nGET http://a.test/x\n";
+        assert_eq!(request_lines(text), [1, 9]);
+        let found = summaries(text);
+        assert_eq!(found[0].method, "WEBSOCKET");
+        assert_eq!(found[0].target, "{{host}}/chat");
+        assert_eq!(
+            request_line("websocket wss://a.test/x HTTP/1.1"),
+            Some(("WEBSOCKET".into(), "wss://a.test/x".into()))
+        );
+        assert_eq!(Protocol::from_name("websocket"), Protocol::WebSocket);
+        assert_eq!(Protocol::WebSocket.name(), "websocket");
+        // The body keeps the separators for the messages.
+        let parts = split(&blocks(text)[1]).expect("a request");
+        assert_eq!(parts.body, ["hi", "=== wait-for-server", "there"]);
+    }
 }

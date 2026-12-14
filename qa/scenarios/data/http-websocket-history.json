@@ -1,0 +1,120 @@
+{
+  "name": "A closed WebSocket session is a WS entry of the history with its messages and headers",
+  "feature": "data.http-websocket",
+  "fixture": "rust-basic",
+  "notes": "The detail view of a session opens on its messages; Reconnect sends the request again from its file.",
+  "files": {
+    "chat.http": "### Chat\nWEBSOCKET ${WS}/chat\nAuthorization: Bearer token\n\n{\"type\":\"hello\"}\n"
+  },
+  "http": {
+    "GET /chat": {
+      "websocket": {
+        "replies": {
+          "{\"type\":\"hello\"}": [
+            "{\"type\":\"welcome\"}"
+          ]
+        },
+        "close_after": 1
+      }
+    }
+  },
+  "modes": [
+    "headless"
+  ],
+  "steps": [
+    {
+      "open": "chat.http"
+    },
+    {
+      "frames": 5
+    },
+    {
+      "caret": [
+        2,
+        1
+      ]
+    },
+    {
+      "frames": 5
+    },
+    {
+      "keys": "Mod+Enter"
+    },
+    {
+      "expect": {
+        "visible": "Disconnected",
+        "timeout_ms": 5000
+      }
+    },
+    {
+      "expect": {
+        "visible": "the server closed the connection (code 1000: bye)"
+      }
+    },
+    {
+      "expect": {
+        "visible": "Reconnect"
+      }
+    },
+    {
+      "click": "◧  HTTP panel"
+    },
+    {
+      "click": "Open HTTP history"
+    },
+    {
+      "expect": {
+        "visible": "1 entry  ·  limit 200 entries (Settings › HTTP)",
+        "timeout_ms": 3000
+      }
+    },
+    {
+      "click": "WS /chat"
+    },
+    {
+      "expect": {
+        "visible": "Messages",
+        "timeout_ms": 3000
+      }
+    },
+    {
+      "expect": {
+        "visible": "Headers"
+      }
+    },
+    {
+      "expect": {
+        "visible": "Export HAR"
+      }
+    },
+    {
+      "expect": {
+        "visible": "To .http file"
+      }
+    },
+    {
+      "expect": {
+        "visible": "Reconnect"
+      }
+    },
+    {
+      "expect": {
+        "visible": "sent {\"type\":\"hello\"}"
+      }
+    },
+    {
+      "expect": {
+        "visible": "received {\"type\":\"welcome\"}"
+      }
+    },
+    {
+      "click": "Headers"
+    },
+    {
+      "expect": {
+        "visible": "HTTP 101 Switching Protocols",
+        "timeout_ms": 2000
+      }
+    }
+  ]
+}

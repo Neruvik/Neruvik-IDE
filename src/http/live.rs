@@ -425,4 +425,21 @@ mod tests {
         drop(handle);
         assert!(link.stop_requested());
     }
+
+    #[test]
+    fn a_message_to_send_is_not_a_request_to_stop_a_stream() {
+        let (handle, link) = channel(|| {});
+        handle.send(Down::Send("hello".to_owned()));
+        assert!(!link.stop_requested(), "a stream has nothing to send");
+        handle.send(Down::Send("again".to_owned()));
+        handle.send(Down::Stop);
+        assert!(link.stop_requested());
+        // A WebSocket session reads every message in order.
+        let (handle, link) = channel(|| {});
+        handle.send(Down::Send("one".to_owned()));
+        handle.send(Down::Stop);
+        assert_eq!(link.next_down(), Some(Down::Send("one".to_owned())));
+        assert_eq!(link.next_down(), Some(Down::Stop));
+        assert_eq!(link.next_down(), None);
+    }
 }

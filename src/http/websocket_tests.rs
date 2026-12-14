@@ -26,11 +26,11 @@ use tungstenite::{
 
 /// What a server saw of one connection.
 #[derive(Debug, Default)]
-struct Seen {
+pub(super) struct Seen {
     /// The headers of the handshake.
     headers: Vec<(String, String)>,
     /// The text messages it received, in order.
-    messages: Vec<String>,
+    pub(super) messages: Vec<String>,
     /// The close frame it received, if any.
     close: Option<(u16, String)>,
 }
@@ -50,7 +50,7 @@ impl Seen {
     clippy::result_large_err,
     reason = "the callback's type is tungstenite's, and its error is a whole HTTP response"
 )]
-fn serve<F>(run: F) -> (u16, JoinHandle<Seen>)
+pub(super) fn serve<F>(run: F) -> (u16, JoinHandle<Seen>)
 where
     F: FnOnce(&mut WebSocket<TcpStream>, &mut Seen) + Send + 'static,
 {
@@ -100,7 +100,7 @@ fn next_text(socket: &mut WebSocket<TcpStream>, seen: &mut Seen) -> Option<Strin
 }
 
 /// Reads until the client has closed, or the connection is over.
-fn until_closed(socket: &mut WebSocket<TcpStream>, seen: &mut Seen) {
+pub(super) fn until_closed(socket: &mut WebSocket<TcpStream>, seen: &mut Seen) {
     while next_text(socket, seen).is_some() {}
     let _ = socket.flush();
 }
@@ -113,7 +113,7 @@ fn closing(code: u16, reason: &str) -> Message {
 }
 
 /// A project with one `.http` file, and the private variables of its environment `dev`.
-fn project(file: &str, private: &str) -> io::Result<tempfile::TempDir> {
+pub(super) fn project(file: &str, private: &str) -> io::Result<tempfile::TempDir> {
     let project = tempfile::tempdir()?;
     fs::write(project.path().join("chat.http"), file)?;
     if !private.is_empty() {
@@ -125,7 +125,7 @@ fn project(file: &str, private: &str) -> io::Result<tempfile::TempDir> {
     Ok(project)
 }
 
-fn rows(app: &App) -> Vec<(Direction, String)> {
+pub(super) fn rows(app: &App) -> Vec<(Direction, String)> {
     app.http.socket.as_ref().map_or_else(Vec::new, |view| {
         view.items
             .iter()
@@ -175,7 +175,7 @@ fn chat_server(wait: mpsc::Receiver<()>) -> (u16, JoinHandle<Seen>) {
         );
         assert_eq!(
             next_text(socket, seen).as_deref(),
-            Some("{\"type\":\"message\",\"text\":\"cześć\"}")
+            Some("{\"type\":\"message\",\"text\":\"grüße\"}")
         );
         say(socket, "{\"type\":\"joined\"}");
         say(socket, "{\"type\":\"ack\"}");
@@ -194,7 +194,7 @@ fn check_workspace(app: &App) {
             "{\"type\":\"welcome\",\"token\":\"tok-12345\"}",
         ),
         (Direction::Sent, "{\"type\":\"join\",\"room\":\"neruvik\"}"),
-        (Direction::Sent, "{\"type\":\"message\",\"text\":\"cześć\"}"),
+        (Direction::Sent, "{\"type\":\"message\",\"text\":\"grüße\"}"),
         (Direction::Received, "{\"type\":\"joined\"}"),
         (Direction::Received, "{\"type\":\"ack\"}"),
     ];
@@ -247,7 +247,7 @@ fn check_history(root: &Path, port: u16) -> io::Result<()> {
             ("send", 1, "{\"type\":\"hello\",\"user\":\"***\"}"),
             ("receive", 1, "{\"type\":\"welcome\",\"token\":\"***\"}"),
             ("send", 1, "{\"type\":\"join\",\"room\":\"neruvik\"}"),
-            ("send", 1, "{\"type\":\"message\",\"text\":\"cześć\"}"),
+            ("send", 1, "{\"type\":\"message\",\"text\":\"grüße\"}"),
             ("receive", 1, "{\"type\":\"joined\"}"),
             ("receive", 1, "{\"type\":\"ack\"}"),
         ]
@@ -302,7 +302,7 @@ fn three_messages_with_a_wait_show_in_the_workspace_and_in_the_history() -> io::
     let (go, wait) = mpsc::channel::<()>();
     let (port, server) = chat_server(wait);
     let text = format!(
-        "### Czat\nWEBSOCKET ws://127.0.0.1:{port}/chat?room=1\nAuthorization: Bearer {{{{token}}}}\n\n{{\"type\":\"hello\",\"user\":\"{{{{user}}}}\"}}\n=== wait-for-server\n{{\"type\":\"join\",\"room\":\"neruvik\"}}\n===\n{{\"type\":\"message\",\"text\":\"cześć\"}}\n"
+        "### Czat\nWEBSOCKET ws://127.0.0.1:{port}/chat?room=1\nAuthorization: Bearer {{{{token}}}}\n\n{{\"type\":\"hello\",\"user\":\"{{{{user}}}}\"}}\n=== wait-for-server\n{{\"type\":\"join\",\"room\":\"neruvik\"}}\n===\n{{\"type\":\"message\",\"text\":\"grüße\"}}\n"
     );
     let dir = project(&text, "{\"token\": \"tok-12345\", \"user\": \"michal\"}")?;
     let (mut app, ctx) = app_in(dir.path(), "chat.http");
@@ -735,6 +735,53 @@ fn tls_server(dir: &Path) -> (u16, JoinHandle<Option<bool>>) {
         Some(presented)
     });
     (port, handle)
+}
+
+#[test]
+#[expect(
+    clippy::result_large_err,
+    reason = "the callback's type is tungstenite's, and its error is a whole HTTP response"
+)]
+fn the_cookies_of_the_jar_go_with_the_handshake_and_the_ones_it_answers_with_are_kept()
+-> io::Result<()> {
+    let listener = TcpListener::bind("127.0.0.1:0")?;
+    let port = listener.local_addr()?.port();
+    let server = thread::spawn(move || {
+        let mut cookies = Vec::new();
+        for _ in 0..2 {
+            let (stream, _) = listener.accept().expect("a connection");
+            stream
+                .set_read_timeout(Some(Duration::from_secs(10)))
+                .expect("a timeout");
+            let mut socket = accept_hdr(stream, |request: &Request, mut response: Response| {
+                let sent = request.headers().get("cookie");
+                cookies.push(
+                    sent.and_then(|value| value.to_str().ok())
+                        .map(str::to_owned),
+                );
+                response.headers_mut().append(
+                    "set-cookie",
+                    "sid=from-the-101; Path=/".parse().expect("a header"),
+                );
+                Ok(response)
+            })
+            .expect("a handshake");
+            let mut seen = Seen::default();
+            until_closed(&mut socket, &mut seen);
+        }
+        cookies
+    });
+    let dir = project(&format!("WEBSOCKET ws://127.0.0.1:{port}/\n\nhi\n"), "")?;
+    let (mut app, ctx) = app_in(dir.path(), "chat.http");
+    for _ in 0..2 {
+        app.start_http(0, None, &ctx);
+        until(&mut app, &ctx, "the message", |app| rows(app).len() == 1);
+        app.stop_http_stream();
+        until(&mut app, &ctx, "the close", |app| app.http.job.is_none());
+    }
+    let cookies = server.join().expect("the server");
+    assert_eq!(cookies, [None, Some("sid=from-the-101".to_owned())]);
+    Ok(())
 }
 
 #[test]

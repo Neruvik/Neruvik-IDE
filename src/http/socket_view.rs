@@ -101,23 +101,13 @@ impl App {
                 ui.set_width(ui.available_width());
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 8.0;
-                    let size = 12.5;
-                    ui.label(RichText::new("●").size(size).color(color));
-                    ui.label(
-                        RichText::new(label)
-                            .monospace()
-                            .size(size)
-                            .strong()
-                            .color(color),
-                    );
-                    for fact in facts(view) {
-                        let separator = RichText::new("·").monospace().size(size);
-                        ui.label(separator.color(pal().muted));
-                        let text = RichText::new(fact).monospace().size(size);
-                        ui.label(text.color(pal().muted));
-                    }
+                    // The button sits at the right edge; what remains to its left holds the
+                    // facts, and a fact that does not fit is cut, with the whole of it on hover.
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         action = button(ui, view, busy);
+                        ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                            status_facts(ui, view, &label, color);
+                        });
                     });
                 });
             });
@@ -197,6 +187,30 @@ impl App {
                 });
             });
         action
+    }
+}
+
+/// `● Connected · ws://host/chat · 00:42 · 6 messages`, as far as it fits.
+fn status_facts(ui: &mut Ui, view: &View, label: &str, color: Color32) {
+    let size = 12.5;
+    ui.label(RichText::new("●").size(size).color(color));
+    ui.label(
+        RichText::new(label)
+            .monospace()
+            .size(size)
+            .strong()
+            .color(color),
+    );
+    for fact in facts(view) {
+        // What does not fit is left out, so that nothing runs under the button.
+        if ui.available_width() < 64.0 {
+            break;
+        }
+        let separator = RichText::new("·").monospace().size(size);
+        ui.label(separator.color(pal().muted));
+        let text = RichText::new(&fact).monospace().size(size);
+        ui.add(egui::Label::new(text.color(pal().muted)).truncate())
+            .on_hover_text(fact);
     }
 }
 

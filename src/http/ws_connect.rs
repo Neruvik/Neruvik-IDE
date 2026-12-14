@@ -6,7 +6,7 @@
 //! There is no async runtime: the thread of the session waits on the socket.
 
 use super::{
-    network::{Hop, Ssl},
+    network::{Hop, ProxyMode, Ssl},
     send::{Response, Transport, cookie_header},
     syntax::Request,
     websocket::MAX_MESSAGE,
@@ -402,6 +402,11 @@ pub(super) fn connect(request: &Request, transport: &Transport) -> Result<Connec
     if let Some(hop) = &hop {
         tunnel(&mut socket, hop, &host, port)?;
         notes.push(t!("http.ws.via_proxy", host = hop.host, port = hop.port).into_owned());
+    } else if transport.network.proxy.mode == ProxyMode::System
+        && cfg!(any(target_os = "macos", target_os = "windows"))
+    {
+        // Other requests may follow the network settings of the system; a tunnel cannot.
+        notes.push(t!("http.ws.system_proxy").into_owned());
     }
     let stream = if url.scheme() == "wss" {
         let config = tls_config(&transport.network.ssl)?;

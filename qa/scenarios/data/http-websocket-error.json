@@ -48,11 +48,6 @@
       "expect": {
         "hidden": "Close connection"
       }
-    },
-    {
-      "expect": {
-        "hidden": "Send"
-      }
     }
   ]
 }

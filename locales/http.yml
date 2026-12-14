@@ -920,3 +920,6 @@ http.run.skipped_count.few:
 http.run.skipped_count.many:
   en: "%{n} skipped"
   pl: "%{n} pominiętych"
+http.ws.system_proxy:
+  en: "The network settings of the system are not used for WebSocket: a proxy is read from HTTP_PROXY, HTTPS_PROXY and ALL_PROXY, or from Settings › HTTP"
+  pl: "Ustawienia sieciowe systemu nie są używane dla WebSocket: proxy jest czytane ze zmiennych HTTP_PROXY, HTTPS_PROXY i ALL_PROXY albo z Ustawień › HTTP"

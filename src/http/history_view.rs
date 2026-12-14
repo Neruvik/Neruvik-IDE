@@ -61,7 +61,7 @@ impl StatusFilter {
     }
 }
 
-#[derive(Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 enum DetailTab {
     #[default]
     Request,
@@ -688,6 +688,14 @@ fn entry_row(
 ) {
     let (rect, response) =
         ui.allocate_exact_size(egui::vec2(ui.available_width(), ROW), Sense::click());
+    // What a screen reader says and a QA scenario clicks: `WS /chat`.
+    response.widget_info(|| {
+        egui::WidgetInfo::labeled(
+            egui::Role::Button,
+            true,
+            format!("{} {}", entry.label(), entry.target()),
+        )
+    });
     let is_selected = selected == Some(&entry.path);
     if is_selected {
         ui.painter().rect_filled(rect, 0.0, pal().active);
@@ -1234,4 +1242,85 @@ fn columns(ui: &mut Ui, comparison: &Comparison) {
                     });
                 });
         });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::http::{
+        stream_tests::{app_in, until},
+        websocket_tests::{project, until_closed},
+    };
+    use std::io;
+
+    /// A closed session of the history is read back as a session: it opens on its messages, can
+    /// be written into a `.http` file, and starts again from the file it came from.
+    #[test]
+    fn a_session_of_the_history_opens_on_its_messages_and_can_be_written_and_reconnected()
+    -> io::Result<()> {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0")?;
+        let port = listener.local_addr()?.port();
+        let server = std::thread::spawn(move || {
+            let mut all = Vec::new();
+            for _ in 0..2 {
+                let (stream, _) = listener.accept().expect("a connection");
+                stream
+                    .set_read_timeout(Some(std::time::Duration::from_secs(10)))
+                    .expect("a timeout");
+                let mut socket = tungstenite::accept(stream).expect("a handshake");
+                let mut seen = crate::http::websocket_tests::Seen::default();
+                until_closed(&mut socket, &mut seen);
+                all.extend(seen.messages);
+            }
+            all
+        });
+        let dir = project(
+            &format!("WEBSOCKET ws://127.0.0.1:{port}/chat\n\nhello\n"),
+            "",
+        )?;
+        let (mut app, ctx) = app_in(dir.path(), "chat.http");
+        app.start_http(0, None, &ctx);
+        until(&mut app, &ctx, "the message", |app| {
+            app.http.socket.as_ref().is_some_and(|view| view.count == 1)
+        });
+        app.stop_http_stream();
+        until(&mut app, &ctx, "the close", |app| app.http.job.is_none());
+
+        app.open_http_history();
+        let path = app
+            .http
+            .history
+            .as_ref()
+            .and_then(|view| view.entries.first())
+            .map(|entry| entry.path.clone())
+            .expect("the session is in the history");
+        app.apply_history_action(Action::Select(path), &ctx);
+        let view = app.http.history.as_ref().expect("the history");
+        assert_eq!(view.tab, DetailTab::Messages);
+        let detail = view.detail.as_ref().expect("a detail");
+        assert_eq!(detail.summary.label(), "WS");
+        assert!(detail.messages.iter().any(|m| m.data == b"hello"));
+
+        // Written back, the request is added to the file it came from.
+        app.apply_history_action(Action::ToHttp, &ctx);
+        let text = app.tabs[app.active.expect("a tab")].text.clone();
+        let written = format!("WEBSOCKET ws://127.0.0.1:{port}/chat\n\nhello\n");
+        assert_eq!(text.matches(&written).count(), 2, "{text}");
+
+        // Reconnect starts the request of the file again.
+        app.apply_history_action(Action::Rerun, &ctx);
+        until(&mut app, &ctx, "the second session", |app| {
+            app.http.socket.as_ref().is_some_and(|view| view.count == 1)
+        });
+        app.stop_http_stream();
+        until(&mut app, &ctx, "the second close", |app| {
+            app.http.job.is_none()
+        });
+        assert_eq!(server.join().expect("the server"), ["hello", "hello"]);
+        assert_eq!(
+            crate::http::har::files(&dir.path().join(".neruvik/http/history")).len(),
+            2
+        );
+        Ok(())
+    }
 }
