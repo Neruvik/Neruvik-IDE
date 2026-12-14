@@ -27,12 +27,12 @@
   "steps": [
     {"open": "demo.php"},
     {"caret": [3, 7]},
-    {"keys": "Mod+Space"},
+    {"keys": "Ctrl+Space"},
     {"expect": {"visible": "@param"}},
     {"keys": "Enter"},
     {"expect": {"line": [3, " * @param"]}},
     {"caret": [6, 4]},
-    {"keys": "Mod+Space"},
+    {"keys": "Ctrl+Space"},
     {"expect": {"visible": "Greet the named user."}}
   ]
 }
