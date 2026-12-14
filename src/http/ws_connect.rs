@@ -464,8 +464,9 @@ mod tests {
     fn an_io_error_reads_as_a_short_phrase() {
         let refused = io::Error::from(io::ErrorKind::ConnectionRefused);
         assert_eq!(io_text(&refused), "connection refused");
-        let other = io::Error::from_raw_os_error(2);
-        assert_eq!(io_text(&other), "no such file or directory");
+        // The text of an operating system's error differs, so the shape is what is checked.
+        let other = io::Error::other("Broken pipe (os error 32)");
+        assert_eq!(io_text(&other), "broken pipe");
     }
 
     #[test]
