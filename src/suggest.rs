@@ -198,6 +198,8 @@ pub struct Suggest {
     reported: bool,
     /// The model the processes run; another one starts them again.
     model: Model,
+    /// A suggestion was just inserted: the edit that follows is that insertion.
+    accepted: bool,
     /// Repainted when a reply arrives, so it shows without polling.
     context: Option<egui::Context>,
 }
@@ -214,6 +216,7 @@ impl Default for Suggest {
             failed: None,
             reported: false,
             model: Model::default(),
+            accepted: false,
             context: None,
         }
     }
@@ -288,9 +291,17 @@ impl Suggest {
 
     /// Take the suggestion to insert it.
     pub fn accept(&mut self, key: &Key) -> Option<String> {
-        self.ghost
+        let text = self
+            .ghost
             .take_if(|ghost| ghost.at == *key)
-            .map(|ghost| ghost.rest().to_owned())
+            .map(|ghost| ghost.rest().to_owned());
+        self.accepted = text.is_some();
+        text
+    }
+
+    /// Whether the last edit inserted a suggestion; asking clears it.
+    pub fn take_accepted(&mut self) -> bool {
+        std::mem::take(&mut self.accepted)
     }
 
     /// Wake the application through `context` when a reply arrives.
@@ -754,14 +765,15 @@ fn clean(answer: &str, line: &str, after: &str) -> Option<String> {
     if text.trim() == NOTHING || text.trim().is_empty() {
         return None;
     }
-    // The answer may repeat the line up to the caret: its indentation on an empty
-    // line, or the code typed so far.
-    let typed = if line.trim().is_empty() {
-        line
-    } else {
-        line.trim_start()
-    };
-    if let Some(rest) = text.strip_prefix(typed) {
+    // The answer may repeat the line up to the caret: the whole of it with its
+    // indentation, or the code typed so far without it.
+    let repeated = text.strip_prefix(line).or_else(|| {
+        let typed = line.trim_start();
+        (!typed.is_empty())
+            .then(|| text.strip_prefix(typed))
+            .flatten()
+    });
+    if let Some(rest) = repeated {
         text = rest.to_owned();
     }
     let mut lines: Vec<&str> = text.lines().map(str::trim_end).take(MAX_LINES).collect();
@@ -851,6 +863,11 @@ mod tests {
             Some("map(f);".into())
         );
         assert_eq!(clean("    a + b", "    ", ""), Some("a + b".into()));
+        assert_eq!(
+            clean("    items.len()", "    i", ""),
+            Some("tems.len()".into()),
+            "the whole line repeated with its indent"
+        );
         assert_eq!(
             clean("    a + b", "", ""),
             Some("    a + b".into()),

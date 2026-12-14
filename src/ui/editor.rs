@@ -527,6 +527,11 @@ impl App {
             }
             _ => self.suggest.dismiss(),
         }
+        // Typing along a suggestion, the completion list would cover it and take Tab;
+        // after Tab inserted one, a list over the new code only gets in the way.
+        if self.suggest.take_accepted() || self.suggest.has_ghost() {
+            self.completion.auto = false;
+        }
         ctx.request_repaint_after(Duration::from_millis(300));
         if self.extensions.active() {
             ctx.request_repaint();
