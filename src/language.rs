@@ -198,7 +198,8 @@ impl Client {
             "workspaceFolders":[{"uri":root_uri,"name":root.file_name().unwrap_or_default().to_string_lossy()}],
             "capabilities":{"general":{"positionEncodings":["utf-16"]},
                 "workspace":{"applyEdit":true,"workspaceEdit":{"documentChanges":true}},
-                "textDocument":{"completion":{"completionItem":{"snippetSupport":false}},"callHierarchy":{"dynamicRegistration":false},
+                "textDocument":{"completion":{"completionItem":{"snippetSupport":false,"documentationFormat":["markdown","plaintext"]}},"callHierarchy":{"dynamicRegistration":false},
+                "hover":{"contentFormat":["markdown","plaintext"]},
                 "implementation":{"dynamicRegistration":false,"linkSupport":true},
                 "formatting":{"dynamicRegistration":false},
                 "foldingRange":{"dynamicRegistration":false,"lineFoldingOnly":true},
@@ -566,7 +567,7 @@ fn end_all(mut process: Process) {
 }
 
 #[cfg(windows)]
-mod windows {
+pub(crate) mod windows {
     use std::{
         io,
         os::windows::{io::AsRawHandle, process::CommandExt},

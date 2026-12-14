@@ -1,0 +1,145 @@
+{
+  "name": "A WebSocket session shows its messages in order, waits for the server, sends a typed message and closes",
+  "feature": "data.http-websocket",
+  "fixture": "rust-basic",
+  "notes": "The second message waits for the server (=== wait-for-server). The stand-in answers each message it knows and echoes the rest, and keeps the connection open until the client closes it. The panel is small, so the list scrolls to its newest rows and the first ones are checked by the count.",
+  "files": {
+    "chat.http": "### Chat\nWEBSOCKET ${WS}/chat\nAuthorization: Bearer token\n\n{\"type\":\"hello\"}\n=== wait-for-server\n{\"type\":\"join\"}\n===\n{\"type\":\"say\"}\n"
+  },
+  "http": {
+    "GET /chat": {
+      "websocket": {
+        "replies": {
+          "{\"type\":\"hello\"}": [
+            "{\"type\":\"welcome\"}"
+          ],
+          "{\"type\":\"join\"}": [
+            "{\"type\":\"joined\"}"
+          ]
+        },
+        "echo": true
+      }
+    }
+  },
+  "modes": [
+    "headless"
+  ],
+  "steps": [
+    {
+      "open": "chat.http"
+    },
+    {
+      "frames": 5
+    },
+    {
+      "caret": [
+        2,
+        1
+      ]
+    },
+    {
+      "frames": 5
+    },
+    {
+      "keys": "Mod+Enter"
+    },
+    {
+      "expect": {
+        "visible": "Connected",
+        "timeout_ms": 5000
+      }
+    },
+    {
+      "expect": {
+        "visible": "6 messages",
+        "timeout_ms": 5000
+      }
+    },
+    {
+      "expect": {
+        "visible": "sent {\"type\":\"say\"}"
+      }
+    },
+    {
+      "expect": {
+        "visible": "received echo: {\"type\":\"say\"}"
+      }
+    },
+    {
+      "expect": {
+        "visible": "Close connection"
+      }
+    },
+    {
+      "click": "Message to send"
+    },
+    {
+      "type": "typed by hand\n"
+    },
+    {
+      "expect": {
+        "visible": "sent typed by hand",
+        "timeout_ms": 3000
+      }
+    },
+    {
+      "expect": {
+        "visible": "received echo: typed by hand",
+        "timeout_ms": 3000
+      }
+    },
+    {
+      "expect": {
+        "visible": "8 messages"
+      }
+    },
+    {
+      "click": "Close connection"
+    },
+    {
+      "expect": {
+        "visible": "Disconnected",
+        "timeout_ms": 5000
+      }
+    },
+    {
+      "expect": {
+        "visible": "closed (code 1000)"
+      }
+    },
+    {
+      "expect": {
+        "hidden": "Close connection"
+      }
+    },
+    {
+      "expect": {
+        "visible": "Reconnect"
+      }
+    },
+    {
+      "click": "Reconnect"
+    },
+    {
+      "expect": {
+        "visible": "Connected",
+        "timeout_ms": 5000
+      }
+    },
+    {
+      "expect": {
+        "visible": "6 messages",
+        "timeout_ms": 5000
+      }
+    },
+    {
+      "click": "Close connection"
+    },
+    {
+      "expect": {
+        "visible": "Disconnected",
+        "timeout_ms": 5000
+      }
+    }
+  ]
+}

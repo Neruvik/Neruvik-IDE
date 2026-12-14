@@ -1,6 +1,6 @@
 //! Stand-ins for what a scenario cannot rely on: language servers, the agent's CLI and
 //! HTTP services. Programs are copies of `qa/fakes/program.rs` that answer from a script;
-//! HTTP requests go to a small server in this process.
+//! HTTP requests, event streams and WebSocket sessions go to a small server in this process.
 use std::collections::BTreeMap;
 use std::fs;
 use std::hash::{DefaultHasher, Hash, Hasher};
@@ -51,6 +51,77 @@ pub struct HttpReply {
     status: u16,
     #[serde(default)]
     body: Value,
+    /// Answer with a server-sent event stream: these events, one after another. The reply's
+    /// `body` is then not used.
+    #[serde(default)]
+    stream: Option<Vec<StreamEvent>>,
+    /// With a `stream`: after the last event keep the connection open, sending a comment now
+    /// and then, until the client hangs up or the run ends.
+    #[serde(default)]
+    stay_open: bool,
+    /// Accept a WebSocket upgrade on this path and talk like this. The reply's `body` and
+    /// `stream` are then not used.
+    #[serde(default)]
+    websocket: Option<SocketScript>,
+}
+
+/// What a WebSocket stand-in says. It stays connected until the client closes or the run ends.
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SocketScript {
+    /// Texts sent as soon as the connection is made.
+    #[serde(default)]
+    greeting: Vec<String>,
+    /// What to send back to a message: the text received, and the texts to answer with.
+    #[serde(default)]
+    replies: BTreeMap<String, Vec<String>>,
+    /// Answer a message that `replies` does not name with `echo: <text>`.
+    #[serde(default)]
+    echo: bool,
+    /// Close the connection (code 1000, reason `bye`) after this many messages from the client.
+    #[serde(default)]
+    close_after: Option<usize>,
+}
+
+/// One event of a stream reply.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct StreamEvent {
+    #[serde(default)]
+    event: Option<String>,
+    data: String,
+    #[serde(default)]
+    id: Option<String>,
+    /// How long to wait before sending it.
+    #[serde(default)]
+    delay_ms: u64,
+}
+
+impl StreamEvent {
+    /// The event as the wire carries it.
+    fn wire(&self) -> String {
+        let mut text = String::new();
+        if let Some(event) = &self.event {
+            text.push_str(&format!("event: {event}\n"));
+        }
+        for line in self.data.lines() {
+            text.push_str(&format!("data: {line}\n"));
+        }
+        if let Some(id) = &self.id {
+            text.push_str(&format!("id: {id}\n"));
+        }
+        text.push('\n');
+        text
+    }
+}
+
+/// What the server answers to one path.
+struct Prepared {
+    status: u16,
+    body: String,
+    stream: Option<Vec<StreamEvent>>,
+    stay_open: bool,
+    websocket: Option<SocketScript>,
 }
 
 fn ok() -> u16 {
@@ -65,6 +136,7 @@ pub struct Fakes {
 
 impl Drop for Fakes {
     fn drop(&mut self) {
+        crate::http::oauth::store::session_only(false);
         workspace::set_tools_dir(None);
     }
 }
@@ -99,6 +171,8 @@ pub fn start(file: &Path, scenario: &Scenario, root: &Path) -> Result<(Fakes, St
     let address = http
         .as_ref()
         .map_or_else(String::new, |server| format!("http://{}", server.address));
+    // A run never writes a token to the person's credential store.
+    crate::http::oauth::store::session_only(true);
     // Even without any: a run never starts the person's own agent.
     workspace::set_tools_dir(Some(programs.path().to_path_buf()));
     let fakes = Fakes {
@@ -232,7 +306,7 @@ impl HttpServer {
         let listener = TcpListener::bind(("127.0.0.1", 0))?;
         let address = listener.local_addr()?;
         let stop = Arc::new(AtomicBool::new(false));
-        let replies: BTreeMap<String, (u16, String)> = replies
+        let replies: BTreeMap<String, Prepared> = replies
             .iter()
             .map(|(key, reply)| {
                 let body = match &reply.body {
@@ -240,17 +314,30 @@ impl HttpServer {
                     Value::String(text) => text.clone(),
                     value => value.to_string(),
                 };
-                (key.clone(), (reply.status, body))
+                let prepared = Prepared {
+                    status: reply.status,
+                    body,
+                    stream: reply.stream.clone(),
+                    stay_open: reply.stay_open,
+                    websocket: reply.websocket.clone(),
+                };
+                (key.clone(), prepared)
             })
             .collect();
+        let replies = Arc::new(replies);
         let stopped = Arc::clone(&stop);
         let thread = std::thread::spawn(move || {
             for stream in listener.incoming() {
                 if stopped.load(Ordering::SeqCst) {
                     break;
                 }
-                // A client that hangs up early is its own problem, not the server's.
-                let _ = stream.and_then(|stream| answer(stream, &replies));
+                // Each connection has a thread of its own: a stream that stays open must not
+                // keep the other requests waiting.
+                let (replies, stop) = (Arc::clone(&replies), Arc::clone(&stopped));
+                std::thread::spawn(move || {
+                    // A client that hangs up early is its own problem, not the server's.
+                    let _ = stream.and_then(|stream| answer(stream, &replies, &stop));
+                });
             }
         });
         Ok(Self {
@@ -272,8 +359,43 @@ impl Drop for HttpServer {
     }
 }
 
-fn answer(stream: TcpStream, replies: &BTreeMap<String, (u16, String)>) -> io::Result<()> {
+/// The request head of a connection that has not been read yet: the bytes up to the blank line.
+fn peek_head(stream: &TcpStream) -> io::Result<String> {
+    let mut buffer = [0_u8; 8192];
+    for _ in 0..100 {
+        let read = stream.peek(&mut buffer)?;
+        if let Some(end) = buffer[..read].windows(4).position(|w| w == b"\r\n\r\n") {
+            return Ok(String::from_utf8_lossy(&buffer[..end]).into_owned());
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    Err(io::Error::from(io::ErrorKind::TimedOut))
+}
+
+/// Whether a request head asks for a WebSocket, and for which `METHOD path` it does.
+fn upgrade_key(head: &str) -> Option<String> {
+    let mut lines = head.lines();
+    let mut words = lines.next()?.split_whitespace();
+    let (method, path) = (words.next()?, words.next()?);
+    let asks = lines.any(|line| {
+        line.split_once(':').is_some_and(|(name, value)| {
+            name.eq_ignore_ascii_case("upgrade") && value.trim().eq_ignore_ascii_case("websocket")
+        })
+    });
+    asks.then(|| format!("{method} {}", path.split('?').next().unwrap_or_default()))
+}
+
+fn answer(
+    stream: TcpStream,
+    replies: &BTreeMap<String, Prepared>,
+    stop: &AtomicBool,
+) -> io::Result<()> {
     stream.set_read_timeout(Some(Duration::from_secs(5)))?;
+    if let Some(key) = upgrade_key(&peek_head(&stream)?)
+        && let Some(script) = replies.get(&key).and_then(|reply| reply.websocket.as_ref())
+    {
+        return talk(stream, script, stop);
+    }
     let mut reader = BufReader::new(stream);
     let mut request = String::new();
     reader.read_line(&mut request)?;
@@ -294,8 +416,18 @@ fn answer(stream: TcpStream, replies: &BTreeMap<String, (u16, String)>) -> io::R
     let method = words.next().unwrap_or_default();
     let path = words.next().unwrap_or_default();
     let path = path.split('?').next().unwrap_or_default();
-    let missing = (404, format!("no reply for {method} {path}"));
-    let (status, body) = replies.get(&format!("{method} {path}")).unwrap_or(&missing);
+    let missing = Prepared {
+        status: 404,
+        body: format!("no reply for {method} {path}"),
+        stream: None,
+        stay_open: false,
+        websocket: None,
+    };
+    let reply = replies.get(&format!("{method} {path}")).unwrap_or(&missing);
+    if let Some(events) = &reply.stream {
+        return stream_events(reader.into_inner(), events, reply.stay_open, stop);
+    }
+    let (status, body) = (reply.status, &reply.body);
     let kind = if serde_json::from_str::<Value>(body).is_ok() {
         "application/json"
     } else {
@@ -309,9 +441,154 @@ fn answer(stream: TcpStream, replies: &BTreeMap<String, (u16, String)>) -> io::R
     )
 }
 
+/// Accepts the WebSocket upgrade and plays `script` until the client closes or the run ends.
+fn talk(stream: TcpStream, script: &SocketScript, stop: &AtomicBool) -> io::Result<()> {
+    use tungstenite::{Error, Message};
+    let failed = |error: Error| io::Error::other(error.to_string());
+    let mut socket = tungstenite::accept(stream).map_err(|e| io::Error::other(e.to_string()))?;
+    for text in &script.greeting {
+        socket.send(Message::text(text.clone())).map_err(failed)?;
+    }
+    // A short wait on the socket, so that the end of the run is noticed.
+    socket
+        .get_ref()
+        .set_read_timeout(Some(Duration::from_millis(100)))?;
+    let mut received = 0;
+    while !stop.load(Ordering::SeqCst) {
+        match socket.read() {
+            Ok(Message::Text(text)) => {
+                received += 1;
+                let answers = script
+                    .replies
+                    .get(text.as_str())
+                    .cloned()
+                    .or_else(|| script.echo.then(|| vec![format!("echo: {text}")]));
+                for answer in answers.unwrap_or_default() {
+                    socket.send(Message::text(answer)).map_err(failed)?;
+                }
+                if script.close_after.is_some_and(|limit| received >= limit) {
+                    let frame = tungstenite::protocol::CloseFrame {
+                        code: tungstenite::protocol::frame::coding::CloseCode::Normal,
+                        reason: "bye".into(),
+                    };
+                    socket.close(Some(frame)).map_err(failed)?;
+                }
+            }
+            Ok(_) => {}
+            Err(Error::Io(error))
+                if matches!(
+                    error.kind(),
+                    io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
+                ) => {}
+            // The client closed, or went away.
+            Err(_) => break,
+        }
+    }
+    Ok(())
+}
+
+/// Sends a server-sent event stream: the events in turn, then, when asked, comments until the
+/// client hangs up or the run ends.
+fn stream_events(
+    mut stream: TcpStream,
+    events: &[StreamEvent],
+    stay_open: bool,
+    stop: &AtomicBool,
+) -> io::Result<()> {
+    stream.write_all(
+        b"HTTP/1.1 200 QA\r\nContent-Type: text/event-stream\r\nCache-Control: no-cache\r\n\
+          Connection: close\r\n\r\n",
+    )?;
+    for event in events {
+        std::thread::sleep(Duration::from_millis(event.delay_ms));
+        stream.write_all(event.wire().as_bytes())?;
+        stream.flush()?;
+    }
+    while stay_open && !stop.load(Ordering::SeqCst) {
+        std::thread::sleep(Duration::from_millis(100));
+        stream.write_all(b": keep-alive\n\n")?;
+        stream.flush()?;
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_http_server_streams_events_while_other_requests_are_answered()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let replies = serde_json::from_value(json!({
+            "GET /events": {"stay_open": true, "stream": [
+                {"event": "progress", "data": "{\"percent\": 20}", "id": "8"},
+                {"data": "two\nlines", "delay_ms": 20}
+            ]},
+            "GET /users": {"body": []}
+        }))?;
+        let server = HttpServer::start(&replies)?;
+        let address = server.address;
+        let mut events = TcpStream::connect(address)?;
+        events.set_read_timeout(Some(Duration::from_secs(5)))?;
+        events.write_all(b"GET /events HTTP/1.1\r\n\r\n")?;
+        let mut text = String::new();
+        let mut reader = BufReader::new(events);
+        while !text.contains("data: two\ndata: lines\n") {
+            let mut line = String::new();
+            assert_ne!(reader.read_line(&mut line)?, 0, "{text}");
+            text.push_str(&line);
+        }
+        assert!(text.contains("text/event-stream"), "{text}");
+        assert!(
+            text.contains("event: progress\ndata: {\"percent\": 20}\nid: 8\n\n"),
+            "{text}"
+        );
+        // The stream is still open, and another request is answered meanwhile.
+        let users = reqwest::blocking::get(format!("http://{address}/users"))?;
+        assert_eq!(users.status().as_u16(), 200);
+        drop(server);
+        Ok(())
+    }
+
+    #[test]
+    fn the_http_server_speaks_websocket_and_answers_plain_requests_on_the_same_port()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let replies = serde_json::from_value(json!({
+            "GET /chat": {"websocket": {
+                "greeting": ["hi"],
+                "replies": {"hello": ["welcome", "second"]},
+                "echo": true,
+                "close_after": 3
+            }},
+            "GET /users": {"body": []}
+        }))?;
+        let server = HttpServer::start(&replies)?;
+        let address = server.address;
+        let (mut socket, _) = tungstenite::connect(format!("ws://{address}/chat"))?;
+        let next =
+            |socket: &mut tungstenite::WebSocket<_>| -> Result<String, Box<dyn std::error::Error>> {
+                Ok(socket.read()?.into_text()?.to_string())
+            };
+        assert_eq!(next(&mut socket)?, "hi");
+        socket.send(tungstenite::Message::text("hello"))?;
+        assert_eq!(
+            (next(&mut socket)?, next(&mut socket)?),
+            ("welcome".to_owned(), "second".to_owned())
+        );
+        socket.send(tungstenite::Message::text("other"))?;
+        assert_eq!(next(&mut socket)?, "echo: other");
+        socket.send(tungstenite::Message::text("third"))?;
+        assert_eq!(next(&mut socket)?, "echo: third");
+        // The third message closes the connection.
+        assert!(matches!(socket.read()?, tungstenite::Message::Close(_)));
+        let users = reqwest::blocking::get(format!("http://{address}/users"))?;
+        assert_eq!(users.status().as_u16(), 200);
+        // A path with no WebSocket script is answered as an ordinary request.
+        let plain = reqwest::blocking::get(format!("http://{address}/chat"))?;
+        assert_eq!(plain.status().as_u16(), 200);
+        drop(server);
+        Ok(())
+    }
 
     #[test]
     fn the_http_server_answers_known_paths_and_stops() -> Result<(), Box<dyn std::error::Error>> {

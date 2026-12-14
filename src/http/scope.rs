@@ -16,26 +16,55 @@ pub type Captured = BTreeMap<String, Value>;
 
 /// Everything `{{name}}` can mean for one file.
 pub struct Scope<'a> {
+    /// Variables of a `run` line or of one pass of `# @foreach`; they win over everything.
+    overrides: BTreeMap<String, String>,
     captured: &'a Captured,
     file: BTreeMap<String, String>,
     environment: &'a Environment,
+    /// The tokens of `{{$auth.token("name")}}`, by name, got before the request is built.
+    tokens: BTreeMap<String, String>,
 }
 
 impl<'a> Scope<'a> {
     /// The scope of the `.http` file `text`.
     pub fn new(text: &str, captured: &'a Captured, environment: &'a Environment) -> Self {
         Self {
+            overrides: BTreeMap::new(),
             captured,
             file: variables(text),
             environment,
+            tokens: BTreeMap::new(),
         }
+    }
+
+    /// The same scope that also knows the tokens of `{{$auth.token("name")}}`.
+    #[must_use]
+    pub fn with_tokens(mut self, tokens: BTreeMap<String, String>) -> Self {
+        self.tokens = tokens;
+        self
+    }
+
+    /// The access token got for the entry `name`.
+    pub fn token(&self, name: &str) -> Option<String> {
+        self.tokens.get(name).cloned()
+    }
+
+    /// The same scope with `overrides` in front of every other layer.
+    #[must_use]
+    pub fn with_overrides(mut self, overrides: BTreeMap<String, String>) -> Self {
+        self.overrides = overrides;
+        self
     }
 
     /// The value of `name`, from the first layer that has it.
     pub fn get(&self, name: &str) -> Option<Value> {
-        self.captured
+        self.overrides
             .get(name)
-            .cloned()
+            .map(|text| Value {
+                text: text.clone(),
+                source: Source::File,
+            })
+            .or_else(|| self.captured.get(name).cloned())
             .or_else(|| {
                 self.file.get(name).map(|text| Value {
                     text: text.clone(),
@@ -73,17 +102,33 @@ impl<'a> Scope<'a> {
             )
         }));
         all.extend(self.captured.iter().map(|(k, v)| (k.clone(), v.clone())));
+        all.extend(self.overrides.iter().map(|(name, text)| {
+            (
+                name.clone(),
+                Value {
+                    text: text.clone(),
+                    source: Source::File,
+                },
+            )
+        }));
         all
     }
 }
 
-/// The names that `# @capture` directives of `text` will set once their requests have run.
+/// The names that `# @capture` directives of `text` will set once their requests have run,
+/// and the variables `# @foreach` gives to each pass of its request.
 fn declared(text: &str) -> Vec<String> {
-    text.lines()
+    let captured = text
+        .lines()
         .filter_map(|line| directive(line, "capture"))
         .filter_map(|rest| Capture::parse(rest).ok())
-        .map(|capture| capture.name)
-        .collect()
+        .map(|capture| capture.name);
+    let each = text
+        .lines()
+        .filter_map(|line| directive(line, "foreach"))
+        .filter_map(|rest| rest.split_once(" in "))
+        .map(|(name, _)| name.trim().to_owned());
+    captured.chain(each).collect()
 }
 
 impl Scope<'_> {
@@ -189,5 +234,15 @@ mod tests {
         let unresolved = scope.unresolved(text);
         let names: Vec<&str> = unresolved.iter().map(|(name, _)| name.as_str()).collect();
         assert_eq!(names, ["b"]);
+    }
+
+    #[test]
+    fn the_variable_of_a_foreach_directive_is_not_unresolved() {
+        let text = "# @foreach id in 1,2\nGET http://a.test/{{id}}/{{$index}}/{{other}}\n";
+        let (captured, environment) = (Captured::new(), Environment::default());
+        let scope = Scope::new(text, &captured, &environment);
+        let unresolved = scope.unresolved(text);
+        let names: Vec<&str> = unresolved.iter().map(|(name, _)| name.as_str()).collect();
+        assert_eq!(names, ["other"]);
     }
 }

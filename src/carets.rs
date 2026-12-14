@@ -5,9 +5,11 @@
 //! text edit sees them; editing and movement keys are applied to every caret and
 //! removed, everything else goes back to the queue.
 
+use crate::text_edit::LineBreak;
 use crate::undo::{Snapshot, Undo};
 use egui::text::{CCursor, CCursorRange};
 use egui::{Event, Galley, Key, Modifiers, PointerButton, Response, Ui, Vec2};
+use std::cell::Cell;
 use std::hash::{Hash, Hasher};
 use std::ops::Range;
 use std::path::PathBuf;
@@ -1148,6 +1150,10 @@ pub struct Pointer<'a> {
     pub mac: bool,
     pub row_height: f32,
     pub char_width: f32,
+    /// The file is PHP, where Enter also writes and continues doc blocks.
+    pub php: bool,
+    /// The state before Enter wrote a whole doc block, to undo it in one step.
+    pub expanded: Cell<Option<Snapshot>>,
 }
 
 impl Pointer<'_> {
@@ -1178,21 +1184,44 @@ fn row_start_column(galley: &Galley, y: f32) -> usize {
 }
 
 impl crate::text_edit::Extension for Pointer<'_> {
-    fn line_break(&self, text: &str, selection: Range<usize>) -> String {
-        let prefix = &text[..crate::byte_at(text, selection.start)];
-        let prefix = match self.fold {
-            // Earlier events in this frame can already have changed the display text.
-            // Its original projection is usable where the prefix still matches.
-            Some((projection, real)) if projection.text().starts_with(prefix) => {
+    fn line_break(&self, text: &str, selection: Range<usize>) -> LineBreak {
+        // While something is folded the widget holds the display text; the real one has
+        // what is hidden. Earlier events in this frame can already have changed the display
+        // text, and then the original projection only still serves the text before the caret.
+        let before = &text[..crate::byte_at(text, selection.start)];
+        let (source, at, whole) = match self.fold {
+            Some((projection, real)) if projection.text().starts_with(before) => {
                 let cursor = projection
                     .range_to_real(selection.start, selection.end)
                     .start;
-                &real[..crate::byte_at(real, cursor)]
+                (real, cursor, projection.text() == text)
             }
-            _ => prefix,
+            Some(_) => (text, selection.start, false),
+            None => (text, selection.start, true),
         };
-        let line_prefix = prefix.rsplit('\n').next().unwrap_or_default();
-        crate::text_edit::indented_newline(line_prefix.chars())
+        if self.php {
+            let block = (whole && selection.is_empty())
+                .then(|| crate::phpdoc::block(source, at))
+                .flatten();
+            if block.is_some() {
+                self.expanded
+                    .set(Some(Snapshot::new(source, &[Caret::at(at)])));
+            }
+            if let Some(line_break) = block.or_else(|| crate::phpdoc::continuation(source, at)) {
+                return line_break;
+            }
+        }
+        let line_prefix = source[..crate::byte_at(source, at)]
+            .rsplit('\n')
+            .next()
+            .unwrap_or_default();
+        let text = crate::text_edit::indented_newline(line_prefix.chars());
+        let caret = text.chars().count();
+        LineBreak {
+            text,
+            caret,
+            replaced: 0,
+        }
     }
 
     fn pointer(

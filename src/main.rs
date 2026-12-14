@@ -19,6 +19,7 @@ mod database;
 mod dataflow;
 mod debugger;
 mod diagnostics;
+mod documentation;
 mod drop;
 mod editing;
 mod elastic_workspace;
@@ -45,7 +46,9 @@ mod make;
 mod map;
 mod map_graph;
 mod permission;
+mod phpdoc;
 mod preferences;
+mod problems;
 mod proposal;
 mod pty;
 mod qa;
@@ -216,6 +219,7 @@ fn file_badge(path: &Path) -> (&'static str, Color32) {
         Some("js" | "jsx") => ("js", pal().amber),
         Some("vue" | "css" | "html") => ("web", pal().green),
         Some("json" | "toml" | "yaml" | "yml") => ("{}", pal().amber),
+        Some("http") => ("api", pal().green),
         _ => ("·", pal().muted),
     }
 }
@@ -470,7 +474,6 @@ enum Sidebar {
     Specs,
     Plugins,
     Scratches,
-    Http,
     Reviews,
     Databases,
 }
@@ -554,6 +557,9 @@ enum Closing {
 struct Completion {
     items: Vec<completion::Item>,
     index: usize,
+    /// The server that sent the items, to ask it about one of them.
+    server: String,
+    documented: Option<completion::Documented>,
     /// Scroll the list to the selected item on the next frame.
     scroll_to_selection: bool,
     /// Ask for suggestions once typing pauses.
@@ -566,6 +572,8 @@ impl Default for Completion {
         Self {
             items: Vec::new(),
             index: 0,
+            server: String::new(),
+            documented: None,
             scroll_to_selection: false,
             auto: false,
             last_edit: Instant::now(),
@@ -646,6 +654,7 @@ struct App {
     preferences_path: Option<PathBuf>,
     preferences_open: bool,
     preferences_page: preferences::Page,
+    preferences_search: String,
     shelves_open: bool,
     shelves: Vec<shelves::Stored>,
     shelf_name: String,
@@ -688,7 +697,9 @@ struct App {
     references: Option<ui::references::Peek>,
     diagnostics: diagnostics::LanguageServers,
     extensions: extension_host::Extensions,
-    hover: Option<String>,
+    /// The documentation the last hover request brought.
+    hover: Option<Vec<documentation::Part>>,
+    markdown: egui_commonmark::CommonMarkCache,
     focus_editor: bool,
     custom_lsp: bool,
     syntax: SyntaxSet,
@@ -717,7 +728,18 @@ struct App {
     language_servers: bool,
 }
 
+/// What the status bar says about a language server's error reply.
+fn server_error(error: &Value) -> String {
+    error["message"]
+        .as_str()
+        .map_or_else(|| t!("app.status.server_error").into_owned(), str::to_owned)
+}
+
 impl App {
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one line for each field of the application state"
+    )]
     fn new(ctx: &Context, initial: Option<PathBuf>) -> Self {
         let recent_path = workspace::recent_path();
         let preferences_path = preferences::path();
@@ -775,6 +797,7 @@ impl App {
             preferences_path,
             preferences_open: false,
             preferences_page: preferences::Page::default(),
+            preferences_search: String::new(),
             shelves_open: false,
             shelves: Vec::new(),
             shelf_name: String::new(),
@@ -812,6 +835,7 @@ impl App {
             diagnostics: diagnostics::LanguageServers::default(),
             extensions: extension_host::Extensions::default(),
             hover: None,
+            markdown: egui_commonmark::CommonMarkCache::default(),
             focus_editor: false,
             custom_lsp: false,
             syntax: SyntaxSet::load_defaults_newlines(),
@@ -1340,6 +1364,7 @@ impl App {
 
     fn clear_completions(&mut self) {
         self.completion.items.clear();
+        self.completion.documented = None;
         self.completion.auto = false;
         self.requests
             .retain(|request| request.operation != Operation::Complete);
@@ -1379,7 +1404,8 @@ impl App {
     fn poll(&mut self, ctx: &Context) {
         self.poll_elasticsearch();
         self.poll_elastic_workspace();
-        self.poll_http();
+        self.poll_http(ctx);
+        self.refresh_problems();
         self.poll_database();
         self.poll_runtimes(ctx);
         self.poll_reviews(ctx);
@@ -1391,7 +1417,9 @@ impl App {
             let delay = Duration::from_millis(300);
             if self.completion.last_edit.elapsed() >= delay {
                 self.completion.auto = false;
-                self.request(Operation::Complete, ctx, true);
+                if !self.completion_is_silenced() {
+                    self.request(Operation::Complete, ctx, true);
+                }
             } else {
                 ctx.request_repaint_after(
                     delay.saturating_sub(self.completion.last_edit.elapsed()),
@@ -1489,7 +1517,9 @@ impl App {
                     Err(()) => unusable.push(key),
                 }
             } else if let Some(id) = message["id"].as_u64() {
-                if self.finish_formatted_save(&key, id, &message, ctx) {
+                if self.finish_formatted_save(&key, id, &message, ctx)
+                    || self.item_resolved(&key, id, &message)
+                {
                     continue;
                 }
                 if let Some(pending) = self.trace.pending.remove(&id) {
@@ -1944,9 +1974,7 @@ impl App {
             return;
         }
         if let Some(error) = message.get("error") {
-            self.status = error["message"]
-                .as_str()
-                .map_or_else(|| t!("app.status.server_error").into_owned(), str::to_owned);
+            self.status = server_error(error);
             return;
         }
         let result = &message["result"];
@@ -1954,6 +1982,7 @@ impl App {
         match request.operation {
             Operation::Complete => {
                 if let Some(items) = result.as_array().or_else(|| result["items"].as_array()) {
+                    self.completion.server.clone_from(&request.server);
                     let remaining = 50_usize.saturating_sub(self.completion.items.len());
                     self.completion.items.extend(
                         items
@@ -1988,17 +2017,8 @@ impl App {
             Operation::Format => self.formatted(result),
             Operation::FoldingRange => {}
             Operation::Hover => {
-                let content = &result["contents"];
-                let items = content
-                    .as_array()
-                    .cloned()
-                    .unwrap_or_else(|| vec![content.clone()]);
-                let text = items
-                    .iter()
-                    .filter_map(|item| item.as_str().or_else(|| item["value"].as_str()))
-                    .collect::<Vec<_>>()
-                    .join("\n\n");
-                self.hover = (!text.is_empty()).then_some(text);
+                let parts = documentation::hover_parts(&result["contents"]);
+                self.hover = (!parts.is_empty()).then_some(parts);
             }
         }
     }
@@ -2233,15 +2253,18 @@ impl App {
         if self.sidebar_open {
             self.project_sidebar(root);
         }
+        // The agent and the HTTP panel share the right side: the agent wins when both are asked for.
         if self.agent {
+            self.http.shown = false;
             self.agent_panel(root);
+        } else if self.http.shown {
+            self.http_side_panel(root);
         }
         self.workbench(root);
         self.dialogs(ctx);
         self.editing_dialogs(ctx);
         self.project_search(ctx);
         self.run_editor_window(ctx);
-        self.preferences_window(ctx);
         self.shelves_window(ctx);
         self.proposal_window(ctx);
         self.trace_window(ctx);
@@ -2250,7 +2273,7 @@ impl App {
         self.prune_tools();
         if self
             .tool
-            .is_some_and(|tool| tool != tools::Tool::Elasticsearch)
+            .is_some_and(|tool| !matches!(tool, tools::Tool::Elasticsearch | tools::Tool::Settings))
             && self.tool_rect.is_none()
             && !(self.dock.is_some() && self.dock_max)
         {
@@ -2271,6 +2294,13 @@ impl App {
 }
 
 fn main() -> eframe::Result {
+    // The script worker is this same program without a window; it must be told apart first.
+    if std::env::args_os()
+        .nth(1)
+        .is_some_and(|flag| flag == http::script::FLAG)
+    {
+        std::process::exit(http::script::worker_main());
+    }
     if let Some(scripts) = qa::live::scripts_from_args(std::env::args_os()) {
         return qa::live::run(scripts);
     }
@@ -2849,6 +2879,36 @@ mod tests {
         panic!("No expected Phpactor result received: {}", editor.status);
     }
 
+    fn counts_the_matches(part: &documentation::Part) -> bool {
+        matches!(part, documentation::Part::Markdown(text) if text.contains("Counts the matches."))
+    }
+
+    /// Selects the suggestion and waits for the server to resolve its documentation.
+    fn expect_documentation(
+        editor: &mut App,
+        ctx: &Context,
+        wanted: impl Fn(&completion::Item) -> bool,
+    ) {
+        editor.completion.index = editor
+            .completion
+            .items
+            .iter()
+            .position(wanted)
+            .expect("a suggestion to document");
+        editor.document_selected();
+        let deadline = Instant::now() + Duration::from_secs(15);
+        while Instant::now() < deadline {
+            editor.poll(ctx);
+            let documented = editor.completion.documented.as_ref();
+            if documented.is_some_and(|documented| documented.parts.iter().any(counts_the_matches))
+            {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        panic!("No documentation received: {}", editor.status);
+    }
+
     const PHP_DECLARATION: &str =
         "<?php\nnamespace Demo;\nclass Search { public function find(): int { return 1; } }\n";
     const PHP_ACTION: &str =
@@ -2893,15 +2953,24 @@ mod tests {
         let ctx = Context::default();
         let mut editor = App::new(&ctx, None);
         editor.recent_path = None;
+        // Documented here only, so that the positions the other tests look for stay.
+        fs::write(
+            root.join(search_path),
+            PHP_DECLARATION.replace(
+                "public function",
+                "/** Counts the matches. */ public function",
+            ),
+        )?;
         editor.open_project(root, &ctx);
         editor.open_tab(Path::new("src/Action.php"));
         editor.tabs[0].cursor = PHP_ACTION.find("find").expect("method name in fixture") + 2;
+        let is_find = |item: &completion::Item| item.presentation().0.starts_with("find");
         wait_for_php(&mut editor, &ctx, Operation::Complete, |editor| {
-            editor
-                .completion
-                .items
-                .iter()
-                .any(|item| item.presentation().0.starts_with("find"))
+            editor.completion.items.iter().any(is_find)
+        });
+        expect_documentation(&mut editor, &ctx, is_find);
+        wait_for_php(&mut editor, &ctx, Operation::Hover, |editor| {
+            editor.hover.iter().flatten().any(counts_the_matches)
         });
         wait_for_php(&mut editor, &ctx, Operation::Definition, |editor| {
             editor

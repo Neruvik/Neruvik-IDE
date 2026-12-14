@@ -2,7 +2,7 @@
 //! line comments and a summary as drafts. Nothing reaches the forge until the person
 //! keeps, edits and sends the comments; the verdict stays theirs.
 
-use super::{DiffLine, Kind, Review, Target, comment_args, gh, glab};
+use super::{DiffLine, Kind, Target, comment_args, gh, glab};
 use crate::{
     App, Context, RichText, Ui,
     agent::{self, Access, Engine},
@@ -35,6 +35,7 @@ struct Answer {
 
 #[derive(Default)]
 pub struct Assist {
+    collapsed: bool,
     job: Option<Job>,
     turn: Option<AgentTurn>,
     pub drafts: Vec<Draft>,
@@ -47,9 +48,13 @@ impl Assist {
         self.job.is_some()
     }
 
+    fn has_result(&self) -> bool {
+        self.summary.is_some() || !self.drafts.is_empty()
+    }
+
     /// Room the drafts take under the diff.
     pub fn height(&self) -> f32 {
-        if self.drafts.is_empty() && self.summary.is_none() {
+        if self.collapsed || !self.has_result() {
             40.0
         } else {
             300.0
@@ -133,9 +138,8 @@ pub enum Click {
 }
 
 /// The button, the agent's progress, and its drafts to keep, edit or drop.
-pub fn assist_box(ui: &mut Ui, review: &mut Review) -> Option<Click> {
+pub fn assist_box(ui: &mut Ui, assist: &mut Assist, diff_ready: bool) -> Option<Click> {
     let mut click = None;
-    let assist = &mut review.assist;
     ui.horizontal(|ui| {
         if assist.busy() {
             ui.spinner();
@@ -143,12 +147,19 @@ pub fn assist_box(ui: &mut Ui, review: &mut Review) -> Option<Click> {
             if ui.button(t!("common.stop")).clicked() {
                 click = Some(Click::Stop);
             }
+        } else if assist.has_result() {
+            let label = if assist.collapsed {
+                t!("assist.show", count = assist.drafts.len())
+            } else {
+                t!("assist.hide", count = assist.drafts.len())
+            };
+            if ui.button(label).clicked() {
+                assist.collapsed = !assist.collapsed;
+            }
         } else if ui
-            .add_enabled(
-                matches!(review.diff, Some(Ok(_))),
-                egui::Button::new(t!("assist.start")),
-            )
+            .add_enabled(diff_ready, egui::Button::new(t!("assist.start")))
             .on_hover_text(t!("assist.start.tooltip"))
+            .on_disabled_hover_text(t!("assist.needs_diff"))
             .clicked()
         {
             click = Some(Click::Start);
@@ -157,32 +168,37 @@ pub fn assist_box(ui: &mut Ui, review: &mut Review) -> Option<Click> {
             ui.label(RichText::new(error).color(pal().amber));
         }
     });
-    if assist.drafts.is_empty() && assist.summary.is_none() {
+    if assist.collapsed || !assist.has_result() {
         return click;
-    }
-    if let Some(summary) = &assist.summary {
-        ui.label(RichText::new(summary).color(pal().ink));
     }
     egui::ScrollArea::vertical()
         .id_salt("assist-drafts")
         .max_height(180.0)
         .show(ui, |ui| {
+            if let Some(summary) = &assist.summary {
+                ui.label(RichText::new(summary).color(pal().ink));
+            }
             for (index, draft) in assist.drafts.iter_mut().enumerate() {
-                ui.horizontal(|ui| {
-                    ui.checkbox(&mut draft.keep, "");
-                    ui.label(
-                        RichText::new(format!("{}:{}", draft.path, draft.line))
-                            .monospace()
-                            .size(12.0)
-                            .color(pal().accent),
-                    );
-                });
+                let location = ui
+                    .horizontal(|ui| {
+                        let keep = ui.checkbox(&mut draft.keep, "");
+                        let label = ui.label(
+                            RichText::new(format!("{}:{}", draft.path, draft.line))
+                                .monospace()
+                                .size(12.0)
+                                .color(pal().accent),
+                        );
+                        keep.labelled_by(label.id);
+                        label.id
+                    })
+                    .inner;
                 ui.add(
                     crate::theme::textarea(&mut draft.body)
                         .id_salt(("assist-draft", index))
                         .desired_rows(2)
                         .desired_width(f32::INFINITY),
-                );
+                )
+                .labelled_by(location);
             }
         });
     let kept = assist.drafts.iter().filter(|draft| draft.keep).count();
@@ -207,15 +223,9 @@ impl App {
     pub(super) fn assist_click(&mut self, click: Click, ctx: &Context) {
         match click {
             Click::Start => self.start_assist(ctx),
-            Click::Stop => {
+            Click::Stop | Click::Discard => {
                 if let Some(review) = &mut self.reviews.review {
                     review.assist = Assist::default();
-                }
-            }
-            Click::Discard => {
-                if let Some(review) = &mut self.reviews.review {
-                    review.assist.drafts.clear();
-                    review.assist.summary = None;
                 }
             }
             Click::Send => self.send_assist(ctx),
@@ -399,9 +409,41 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::review::parse_diff;
+    use crate::review::{Review, parse_diff};
 
     const DIFF: &str = "diff --git a/src/a.rs b/src/a.rs\n--- a/src/a.rs\n+++ b/src/a.rs\n@@ -1,2 +1,3 @@\n keep\n-old\n+new\n+more\n";
+
+    #[test]
+    fn completed_review_can_be_reopened_without_restarting() {
+        use egui_kittest::{Harness, kittest::Queryable};
+        let assist = Assist {
+            summary: Some("Review summary".into()),
+            drafts: vec![Draft {
+                path: "src/a.rs".into(),
+                line: 2,
+                body: "Edited draft".into(),
+                keep: true,
+            }],
+            ..Assist::default()
+        };
+        let mut harness = Harness::new_ui_state(
+            |ui, state| {
+                assert!(assist_box(ui, state, true).is_none());
+            },
+            assist,
+        );
+        assert!(harness.query_by_label(&t!("assist.start")).is_none());
+        harness.get_by_label("Review summary");
+        harness.get_by_label(&t!("assist.hide", count = 1)).click();
+        harness.run();
+        assert!(harness.query_by_label("Review summary").is_none());
+        harness.get_by_label(&t!("assist.show", count = 1)).click();
+        harness.run();
+        harness.get_by_label("Review summary");
+
+        assert_eq!(harness.state().drafts[0].body, "Edited draft");
+        assert!(harness.state().drafts[0].keep);
+    }
 
     #[test]
     fn the_diff_carries_new_line_numbers() {

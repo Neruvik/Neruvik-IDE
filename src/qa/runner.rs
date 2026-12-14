@@ -25,6 +25,8 @@ pub enum Input {
     Events(Vec<Event>),
     /// Click the widget with this accessible label.
     Click(String),
+    /// Click the widget with this accessible label with the middle button.
+    MiddleClick(String),
     /// Files dropped on the window.
     Drop(Vec<PathBuf>),
     /// The window gains or loses the system's focus, until told otherwise.
@@ -214,6 +216,10 @@ impl Runner {
             }
             Step::Click(label) if self.mode == Mode::Headless => Input::Click(label.clone()),
             Step::Click(_) => return Err("`click` runs only headless".into()),
+            Step::MiddleClick(label) if self.mode == Mode::Headless => {
+                Input::MiddleClick(label.clone())
+            }
+            Step::MiddleClick(_) => return Err("`middle_click` runs only headless".into()),
             Step::ClickText(click) => {
                 let held = scenario::modifiers(&click.modifiers, self.os)?;
                 let at = text_position(ctx, click.at)?;
@@ -426,7 +432,9 @@ pub fn prepare_project(file: &Path, scenario: &Scenario) -> Result<Project, Stri
     for (path, text) in &scenario.files {
         write(
             &root.join(probe::native(path)),
-            &text.replace("${HTTP}", &http),
+            &text
+                .replace("${HTTP}", &http)
+                .replace("${WS}", &http.replacen("http://", "ws://", 1)),
         )
         .map_err(|e| format!("{}: {e}", path.display()))?;
     }

@@ -28,7 +28,7 @@ pub struct Suggestion {
     pub insert: String,
 }
 
-const METHODS: [(&str, &str); 9] = [
+const METHODS: [(&str, &str); 11] = [
     ("GET", "Read a resource"),
     ("POST", "Create or submit"),
     ("PUT", "Replace a resource"),
@@ -38,6 +38,17 @@ const METHODS: [(&str, &str); 9] = [
     ("OPTIONS", "Allowed methods"),
     ("QUERY", "Safe request with a body"),
     ("TRACE", "Echo the request"),
+    ("GRAPHQL", "GraphQL query with variables"),
+    ("WEBSOCKET", "WebSocket session with messages"),
+];
+
+/// The lines that separate the messages of a `WEBSOCKET` request.
+const SEPARATORS: [(&str, &str); 2] = [
+    ("===", "Start the next message"),
+    (
+        "=== wait-for-server",
+        "Send the next message after the server has sent one",
+    ),
 ];
 
 const HEADERS: [&str; 24] = [
@@ -78,9 +89,17 @@ const MEDIA_TYPES: [&str; 8] = [
     "text/xml",
 ];
 
-const DIRECTIVES: [(&str, &str); 6] = [
+const DIRECTIVES: [(&str, &str); 8] = [
     ("no-redirect", "Return a redirect instead of following it"),
     ("no-log", "Keep the request out of the history"),
+    (
+        "no-cookie-jar",
+        "Keep the cookies of the response out of the jar",
+    ),
+    (
+        "foreach",
+        "Send the request once for each element of a list",
+    ),
     ("timeout", "Seconds to wait for the response"),
     ("connection-timeout", "Seconds to wait for the connection"),
     ("name", "Name the request"),
@@ -249,8 +268,29 @@ pub fn suggestions(text: &str, cursor: usize, environment: &[(String, String)]) 
             })
             .collect(),
         Part::Headers => header_suggestions(trimmed, &at(trimmed)),
+        Part::Body if in_websocket_request(above) => SEPARATORS
+            .iter()
+            .filter(|(label, _)| matching(trimmed, label))
+            .map(|(label, detail)| Suggestion {
+                label: (*label).to_owned(),
+                detail: (*detail).to_owned(),
+                kind: Kind::Directive,
+                replace: at(trimmed),
+                insert: (*label).to_owned(),
+            })
+            .collect(),
         _ => Vec::new(),
     }
+}
+
+/// Whether the request that `before` ends in is a `WEBSOCKET` one.
+fn in_websocket_request(before: &str) -> bool {
+    let block = before.rsplit("###").next().unwrap_or(before);
+    block
+        .lines()
+        .map(str::trim)
+        .find_map(request_line)
+        .is_some_and(|(method, _)| method == super::syntax::WEBSOCKET)
 }
 
 /// A header's name before its colon, and its value after it.
@@ -354,6 +394,22 @@ mod tests {
         assert_eq!(
             (method[0].replace.clone(), method[0].insert.as_str()),
             (4..7, "GET ")
+        );
+    }
+
+    #[test]
+    fn websocket_is_a_method_and_its_body_offers_the_separators() {
+        assert!(labels("WEBS|").contains(&"WEBSOCKET".to_owned()));
+        let body = "WEBSOCKET ws://a.test/x\n\nhi\n=|";
+        assert_eq!(labels(body), ["===", "=== wait-for-server"]);
+        assert_eq!(
+            labels("WEBSOCKET ws://a.test/x\n\nhi\n===|"),
+            ["=== wait-for-server"]
+        );
+        // An ordinary body offers nothing.
+        assert_eq!(
+            labels("POST http://a.test/x\n\nhi\n=|"),
+            Vec::<String>::new()
         );
     }
 }

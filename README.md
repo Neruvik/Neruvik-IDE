@@ -27,7 +27,7 @@
 
 Neruvik is a native desktop IDE written in Rust and built with egui. It brings an editor, project navigation, Git, terminals, language servers, and optional AI-assisted workflows together in one application.
 
-> **Early development.** Neruvik is young and moving fast. The interface is in English, with Polish available under Preferences → Appearance → Language. Feedback and contributions are very welcome.
+> **Early development.** Neruvik is young and moving fast. The interface is in English, with Polish available under Settings → Appearance → Language. Feedback and contributions are very welcome.
 
 ## Why Neruvik?
 
@@ -151,10 +151,10 @@ For a fuller overview of shortcuts, project configuration, agent modes, and inte
 
 ### PHP setup
 
-Neruvik starts `phpactor language-server` for PHP. PHP editing and syntax highlighting are available without the server. The installer installs the Phpactor release named by `PHPACTOR_VERSION` in [`scripts/language-tools.versions`](scripts/language-tools.versions) and checks the download against `PHPACTOR_SHA256`. Phpactor permits commercial use under the [MIT license](https://github.com/phpactor/phpactor/blob/2026.11.22.0/LICENSE).
+Neruvik starts `phpactor language-server` for PHP. PHP editing, syntax highlighting and [writing PHPDoc blocks](docs/user-guide.md#phpdoc) are available without the server. The installer installs the Phpactor release named by `PHPACTOR_VERSION` in [`scripts/language-tools.versions`](scripts/language-tools.versions) and checks the download against `PHPACTOR_SHA256`. Phpactor permits commercial use under the [MIT license](https://github.com/phpactor/phpactor/blob/2026.11.22.0/LICENSE).
 
 - **macOS and Linux:** Install PHP CLI `PHP_MIN` or newer (see the versions file) with `mbstring`, `posix`, `tokenizer`, and `phar`. For example, use `brew install php` on macOS, or `sudo apt install php-cli php-mbstring` on Debian 12+ or Ubuntu 24.04+. Run `sh scripts/install-language-tools.sh php` to install Phpactor. For a PHP-only install, put the executable on `PATH` or in `~/.local/bin` using [Phpactor's PHAR instructions](https://phpactor.readthedocs.io/en/master/usage/standalone.html).
-- **Windows:** Run the Linux build of Neruvik with WSLg and install PHP and Phpactor inside the same WSL distribution. The native Windows build provides PHP editing and syntax highlighting only. See the [Phpactor platform requirements](https://github.com/phpactor/phpactor/blob/2026.11.22.0/README.md#requirements).
+- **Windows:** Run the Linux build of Neruvik with WSLg and install PHP and Phpactor inside the same WSL distribution. The native Windows build provides PHP editing, syntax highlighting and PHPDoc block writing only. See the [Phpactor platform requirements](https://github.com/phpactor/phpactor/blob/2026.11.22.0/README.md#requirements).
 
 For Composer projects, install the project's dependencies with `composer install` and open the directory containing `composer.json`. Check the server with `phpactor --version` if you installed it on `PATH`, or with `~/.local/share/neruvik/tools/bin/phpactor --version` if you ran the installer. Phpactor can miss usages in PHP files at the project root or in projects opened from dot-prefixed directories. For PHP built-ins, the PHAR can return definitions inside the archive. Neruvik opens definitions backed by files on disk.
 

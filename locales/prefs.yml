@@ -39,8 +39,8 @@ prefs.system_shell:
   en: "System default"
   pl: "Domyślna systemowa"
 prefs.shell_missing:
-  en: "Could not find %{shell}. Install it or choose another shell in Preferences → Project."
-  pl: "Nie znaleziono powłoki %{shell}. Zainstaluj ją lub wybierz inną w Preferencjach → Projekt."
+  en: "Could not find %{shell}. Install it or choose another shell in Settings → Project → Terminal and agent."
+  pl: "Nie znaleziono powłoki %{shell}. Zainstaluj ją lub wybierz inną w Ustawieniach → Projekt → Terminal i agent."
 prefs.project:
   en: "PROJECT"
   pl: "PROJEKT"
@@ -75,14 +75,11 @@ prefs.suggestions:
   en: "Suggest code while typing"
   pl: "Podpowiadaj kod podczas pisania"
 prefs.suggestions.tooltip:
-  en: "After a pause in typing at the end of a line, Claude Code (the model below, your subscription) suggests what comes next in gray; Tab inserts it, Esc dismisses it. Every suggestion counts toward your plan's limits and the project's usage"
-  pl: "Po przerwie w pisaniu na końcu wiersza Claude Code (model poniżej, Twoja subskrypcja) podpowiada na szaro dalszy kod; Tab go wstawia, Esc odrzuca. Każda podpowiedź liczy się do limitów planu i użycia projektu"
+  en: "Gray code from Claude Code after a pause at the end of a line; Tab inserts it. It counts toward your plan's limits"
+  pl: "Szary kod od Claude Code po przerwie na końcu wiersza; Tab go wstawia. Liczy się do limitów planu"
 prefs.suggestion_model:
   en: "Suggestion model"
   pl: "Model podpowiedzi"
-prefs.suggestion_model.tooltip:
-  en: "Haiku answers in under a second and uses the least of your plan's limits; Sonnet and Opus suggest better code but take longer and use more"
-  pl: "Haiku odpowiada w niecałą sekundę i najmniej obciąża limity planu; Sonnet i Opus podpowiadają lepszy kod, ale wolniej i kosztem większej części limitów"
 prefs.suggestion_model.haiku:
   en: "Haiku (fastest)"
   pl: "Haiku (najszybszy)"
@@ -377,3 +374,99 @@ prefs.shortcut.matching_bracket:
 prefs.http.help:
   en: "HTTP variables, first match wins: values captured from responses, @name lines of the .http file, http-client.private.env.json, http-client.env.json, .env files (.env, .env.local, .env.<environment>, .env.<environment>.local, the last wins; a file nearer the .http file wins), the variables of the project environment above, then dynamic ones such as $uuid. Pick the environment above each .http file."
   pl: "Zmienne HTTP, pierwsze trafienie wygrywa: wartości przechwycone z odpowiedzi, linie @nazwa w pliku .http, http-client.private.env.json, http-client.env.json, pliki .env (.env, .env.local, .env.<środowisko>, .env.<środowisko>.local, ostatni wygrywa; plik bliżej pliku .http wygrywa), zmienne środowiska projektu powyżej, na końcu dynamiczne, np. $uuid. Środowisko wybierasz nad każdym plikiem .http."
+prefs.highlight_current_line:
+  en: "Highlight current line"
+  pl: "Podświetlaj bieżący wiersz"
+prefs.spacing:
+  en: "Line spacing"
+  pl: "Odstępy między wierszami"
+prefs.spacing.compact:
+  en: "Compact"
+  pl: "Małe"
+prefs.spacing.normal:
+  en: "Normal"
+  pl: "Normalne"
+prefs.spacing.relaxed:
+  en: "Relaxed"
+  pl: "Duże"
+prefs.search:
+  en: "Search settings and shortcuts"
+  pl: "Szukaj ustawień i skrótów"
+prefs.clear:
+  en: "Clear search"
+  pl: "Wyczyść"
+prefs.no_matches:
+  en: "No settings or shortcuts found."
+  pl: "Nie znaleziono ustawień ani skrótów."
+prefs.display:
+  en: "INTERFACE AND CODE"
+  pl: "INTERFEJS I KOD"
+prefs.saving:
+  en: "SAVING FILES"
+  pl: "ZAPISYWANIE PLIKÓW"
+prefs.language.interface:
+  en: "Interface language"
+  pl: "Język interfejsu"
+prefs.nav.language:
+  en: "Language"
+  pl: "Język"
+prefs.nav.interface:
+  en: "Interface and code"
+  pl: "Interfejs i kod"
+prefs.nav.theme:
+  en: "Theme"
+  pl: "Motyw"
+prefs.nav.editor:
+  en: "Editor"
+  pl: "Edytor"
+prefs.nav.saving:
+  en: "Saving files"
+  pl: "Zapisywanie plików"
+prefs.nav.run:
+  en: "Run"
+  pl: "Uruchamianie"
+prefs.nav.terminal:
+  en: "Terminal and agent"
+  pl: "Terminal i agent"
+prefs.nav.proxy:
+  en: "Proxy"
+  pl: "Proxy"
+prefs.nav.history:
+  en: "History and cookies"
+  pl: "Historia i ciasteczka"
+prefs.sub.language:
+  en: "Language of the application interface"
+  pl: "Język interfejsu aplikacji"
+prefs.sub.interface:
+  en: "Sidebar, current line and spacing in the editor"
+  pl: "Pasek boczny, bieżący wiersz i odstępy w edytorze"
+prefs.sub.theme:
+  en: "Color scheme of the interface and the editor"
+  pl: "Schemat kolorów interfejsu i edytora"
+prefs.sub.editor:
+  en: "Font, indentation and elements of the editor window"
+  pl: "Czcionka, wcięcia i elementy okna edytora"
+prefs.sub.saving:
+  en: "Formatting and autosave"
+  pl: "Formatowanie i autozapis"
+prefs.sub.run:
+  en: "Environment and run configuration of the project"
+  pl: "Środowisko i konfiguracja uruchamiania projektu"
+prefs.sub.terminal:
+  en: "Terminal shell and the daily agent limit"
+  pl: "Powłoka terminala i dzienny limit agenta"
+prefs.sub.proxy:
+  en: "Proxy server of the HTTP client"
+  pl: "Serwer proxy klienta HTTP"
+prefs.sub.history:
+  en: "Limit of the request history and the project's cookies"
+  pl: "Limit historii żądań i ciasteczka projektu"
+prefs.sub.shortcuts:
+  en: "Keyboard shortcuts of the editor and the application"
+  pl: "Skróty klawiszowe edytora i aplikacji"
+prefs.group.expanded:
+  en: "%{title}, expanded"
+  pl: "%{title}, rozwinięte"
+prefs.group.collapsed:
+  en: "%{title}, collapsed"
+  pl: "%{title}, zwinięte"

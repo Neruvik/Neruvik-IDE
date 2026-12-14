@@ -1,0 +1,57 @@
+{
+  "name": "A stream with no events yet says it is connected and waiting",
+  "feature": "data.http-stream",
+  "fixture": "rust-basic",
+  "files": {
+    "events.http": "### Events\nGET ${HTTP}/events\n"
+  },
+  "http": {
+    "GET /events": {
+      "stay_open": true,
+      "stream": []
+    }
+  },
+  "modes": [
+    "headless"
+  ],
+  "steps": [
+    {
+      "open": "events.http"
+    },
+    {
+      "frames": 5
+    },
+    {
+      "caret": [
+        2,
+        1
+      ]
+    },
+    {
+      "frames": 5
+    },
+    {
+      "keys": "Mod+Enter"
+    },
+    {
+      "expect": {
+        "visible": "Connected, waiting for events",
+        "timeout_ms": 5000
+      }
+    },
+    {
+      "expect": {
+        "visible": "0 events"
+      }
+    },
+    {
+      "click": "Stop"
+    },
+    {
+      "expect": {
+        "visible": "Stream stopped",
+        "timeout_ms": 5000
+      }
+    }
+  ]
+}

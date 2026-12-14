@@ -25,7 +25,7 @@ pub struct Scenario {
     #[serde(default)]
     pub git: bool,
     /// Text files added to the copy of the fixture, before the Git commit. `${HTTP}` in
-    /// them is the address of the `http` server.
+    /// them is the address of the `http` server, and `${WS}` the same address as `ws://`.
     #[serde(default)]
     pub files: BTreeMap<PathBuf, String>,
     /// `git` and `write_file` steps that prepare the project before the app opens it.
@@ -108,6 +108,8 @@ pub enum Step {
     /// Click the widget whose accessible label is exactly this text, once it is on
     /// screen. Headless only.
     Click(String),
+    /// Like `click`, with the middle button: it closes a tab. Headless only.
+    MiddleClick(String),
     /// Click a place in the active editor's text.
     ClickText(ClickText),
     /// Drag with the left button from one place in the active editor's text to another.

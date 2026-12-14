@@ -108,11 +108,20 @@ assist.error.unreadable:
   en: "Could not read the agent's answer: %{error}"
   pl: "Nie można odczytać odpowiedzi agenta: %{error}"
 assist.busy:
-  en: "The agent is reviewing the changes…"
-  pl: "Agent przegląda zmiany…"
+  en: "Reviewing changes… Drafts will appear here."
+  pl: "Agent przegląda zmiany… Tutaj pojawią się szkice."
 assist.start:
   en: "✦ Review with Agent"
   pl: "✦ Przejrzyj z agentem"
+assist.needs_diff:
+  en: "The agent needs a loaded diff to start a review."
+  pl: "Aby rozpocząć przegląd, agent potrzebuje wczytanych zmian."
+assist.show:
+  en: "Show agent review · Draft comments (%{count})"
+  pl: "Pokaż przegląd agenta · Szkice komentarzy (%{count})"
+assist.hide:
+  en: "Hide agent review · Draft comments (%{count})"
+  pl: "Ukryj przegląd agenta · Szkice komentarzy (%{count})"
 assist.start.tooltip:
   en: "The agent writes comments as a draft; you send only the ones you keep"
   pl: "Agent pisze komentarze jako szkic; wysyłasz tylko te, które zostawisz"

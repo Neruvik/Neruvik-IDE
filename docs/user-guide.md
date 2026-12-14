@@ -1,6 +1,6 @@
 # User guide
 
-Neruvik is evolving quickly. The interface is in English by default. Polish is available under Preferences → Appearance → Language, where System follows the language of your operating system. See the [README](../README.md) for setup and external dependencies.
+Neruvik is evolving quickly. The interface is in English by default. Polish is available under Settings → Appearance → Language, where System follows the language of your operating system. See the [README](../README.md) for setup and external dependencies.
 
 ## Editing and navigation
 
@@ -16,11 +16,46 @@ Multiple cursors include Alt+Shift+click, rectangular selection with Alt+drag, a
 
 Open **Settings → Shortcuts** to see the bindings for your operating system. Settings (`Cmd/Ctrl+,`) include themes, font size, indentation, line numbers, minimap, and wrapping of long lines. Shelves save open tabs, unsaved edits, and cursor positions under `.neruvik/shelves/`; conflicting restored versions open as separate copies. Scratch files are stored under `.neruvik/scratches/`.
 
+## PHPDoc
+
+In a PHP file, type `/**` on a line of its own above a declaration and press Enter. Neruvik writes the block from the code below, without a language server, lines it up with that code even if `/**` was typed at another column, and puts the cursor on the summary line:
+
+```php
+/**
+ * 
+ *
+ * @param mixed $id
+ * @return mixed
+ * @throws NotFound
+ */
+public function load($id, int $limit = 10)
+{
+    return $this->find($id, $limit) ?? throw new NotFound();
+}
+```
+
+A tag is written only where the signature does not say the type precisely: a missing type (written as `mixed`), or one that includes `mixed`, `array`, `iterable`, `object`, `callable` or `Closure`. Scalars such as `int` and class names get no tag. Without a return type, `@return` is `mixed` when the body returns a value or yields, or when there is no body, and `void` otherwise; a constructor or destructor without a return type gets no `@return`. Each class in a `throw new` written directly in the body gets `@throws`. Above a property or an assignment to a local variable the tag is `@var`. Above a class, interface, trait or enum the block has only the summary line.
+
+Enter inside a doc block starts the next line with ` * `. With several cursors Enter only starts a new line. One undo removes a block just written. In doc comments completion opens by itself only while a tag such as `@pa` is being typed; `Ctrl+Space` works as elsewhere. `@param`, `@return`, `@var`, `@throws` and `@deprecated` are suggested without a language server. Tags are highlighted in every `/** */` comment, one-line ones included.
+
+Types are not inferred from elsewhere. With Phpactor running, quick fixes (`Cmd/Ctrl+.`) offer "Add missing @param tags", which changes and saves the whole file, not only the declaration at the cursor.
+
+Limitations of Phpactor's documentation:
+
+- the description of a one-line `/** @var Type[] Description */` is not shown;
+- members declared with `@property` or `@method` show the description of the class;
+- some bold text loses part of its markers;
+- hovering a type inside a doc comment can show an internal name instead of documentation.
+
+## Documentation from language servers
+
+**Type and Documentation** in the editor's context menu shows what the server says about the symbol at the cursor, and the completion list shows the documentation of the selected suggestion beside it, or below it in a narrow window. Markdown is formatted and the text can be selected. Only `http` and `https` links open, and images appear as their alternative text.
+
 ## Projects, tasks, terminal, and Git
 
 Project configuration lives in `.neruvik/config.json`, and tab state in `.neruvik/session.json`. Environments are defined by the `environments` object; their variables are passed to tasks and terminal commands. Values are stored in plain text and must not contain secrets. Run configurations can specify a program, arguments, working directory, variables, and an optional Make target to run first. Templates include Cargo, Go, npm, Pytest, PHPUnit, Symfony Console, and Make.
 
-Choose **Preferences → Project → Shell for new terminals** to override the system default on this computer. The choice applies to new interactive sessions across projects. To restart an existing session, type `exit` and press Enter again after the shell exits. Command mode runs individual commands independently. The Make panel lists and runs targets. The Git panel shows status, diffs, and history, and supports staging, fast-forward pulls, and pushes. Git authentication must work without a password prompt. Open tabs' unsaved edits are reflected in their displayed diff.
+Choose **Settings → Project → Terminal and agent → Shell for new terminals** to override the system default on this computer. The choice applies to new interactive sessions across projects. To restart an existing session, type `exit` and press Enter again after the shell exits. Command mode runs individual commands independently. The Make panel lists and runs targets. The Git panel shows status, diffs, and history, and supports staging, fast-forward pulls, and pushes. Git authentication must work without a password prompt. Open tabs' unsaved edits are reflected in their displayed diff.
 
 The PR panel uses the authenticated GitHub CLI (`gh`) or GitLab CLI (`glab`) depending on `origin`. It can display diffs, checks, discussions, and review actions. Review actions operate through the corresponding CLI as the signed-in user. Local agent actions use the currently checked-out code; verify the branch before applying them.
 
@@ -54,6 +89,106 @@ Keep a part of a response with `# @capture name = source` above the request line
 
 The private JSON file, `.env.local` and `.env.*.local` hold values that must not be committed. Neruvik offers to add them to `.gitignore` (and asks first), and the history leaves out values that came from them or from responses. It never writes secrets to a file you might commit.
 
-Secrets live in the system's credential store (macOS Keychain, Windows Credential Manager, or the Secret Service on Linux, for example KDE Wallet or GNOME Keyring). In the HTTP panel, **Make secret** moves a variable's value there (a captured value too, so it survives a restart), and **Add secret** stores a new one. A secret is per environment, hidden in the panel, in the history and in saved HAR files, and only its name is kept in `.neruvik/http/secrets.json`. Secrets need at least 4 characters. Requests have a 30-second limit and a 2 MiB response limit and do not follow redirects.
+Secrets live in the system's credential store (macOS Keychain, Windows Credential Manager, or the Secret Service on Linux, for example KDE Wallet or GNOME Keyring). In the HTTP panel, **Make secret** moves a variable's value there (a captured value too, so it survives a restart), and **Add secret** stores a new one. A secret is per environment, hidden in the panel, in the history and in saved HAR files, and only its name is kept in `.neruvik/http/secrets.json`. Secrets need at least 4 characters. Requests have a 60-second limit (`# @timeout` changes it) and a 2 MiB response limit, and follow up to 10 redirects unless `# @no-redirect` says otherwise.
+
+**Run all** above the editor sends every request of the file in order, and the HTTP panel lists what came of each one: status, time, and the values a request captured. A run stops at the first connection error and marks the rest as skipped; an answer with an error status does not stop it. `run ./other.http` runs every request of another file, and `import ./other.http` followed by `run #name` runs the request with that name, from the file itself or from an imported one. Variables for what is run go in parentheses: `run #login (@host=example.org, @user=ada)`. `# @foreach id in {{ids}}` above a request sends it once for each element of a JSON array or comma-separated list (a variable, or the list written out), with the element in `{{id}}` and its position, from 0, in `{{$index}}`. The gutter's play button also works on a `run` line.
+
+Cookies received from responses, redirects included, go into a cookie jar in `.neruvik/http/cookies.json` (at most 500 cookies, the oldest go first) and are sent back to the hosts, paths and schemes they match. An explicit `Cookie:` header adds to them and wins for the names it sets. `# @no-cookie-jar` above a request keeps the cookies of that response out of the jar. **Clear cookie jar** is in the editor's context menu and in Settings › HTTP.
+
+A body with `Content-Type: multipart/form-data; boundary=B` is written as parts: lines `--B`, then the headers of the part (`Content-Disposition: form-data; name="title"`, add `filename="a.pdf"` for an upload), an empty line, and the content. A part whose content is `< ./file` reads that file as it is (`<@ ./file` also fills in variables). Formatting the file lays out the parts, and the editor colors them. With `Content-Type: application/x-www-form-urlencoded` write `name=value` pairs on one line or one per line starting with `&`; reserved characters are escaped, and what is already escaped (`%20`) stays. `Authorization: Digest user password` answers the server's digest challenge.
+
+A `GRAPHQL` request sends a query: `GRAPHQL {{base_url}}/graphql`, the headers, a blank line and the query. A JSON object after one more blank line holds the variables, and `{{name}}` works in both. It goes out as a `POST` with a JSON body (`{"query": …, "variables": …}`) and `Content-Type: application/json` unless you set one; a file with `< query.graphql` holds the query and, after a blank line, its variables. A response with `errors` shows them on a red band under a banner with their count and the first message. The history lists the request as `GQL`, and **To .http file** writes it back as a `GRAPHQL` request. Subscriptions are refused with a message: they need the `graphql-transport-ws` protocol, which a `WEBSOCKET` request does not speak (it sends plain messages).
+
+**Server-sent events.** A response with `Content-Type: text/event-stream` is a stream, whatever the request looked like, so write it as an ordinary `GET` (with `Accept: text/event-stream` if the server wants it). The HTTP panel follows it while it arrives: the status row says `Receiving stream · 12 events · 4.1 KB · 00:18` with a **Stop** button, and each event is a row with its time, a pill with its type (`event:`, `message` when the server names none), its data (several `data:` lines are joined with `⏎`) and its `id`. Before the first event it says `Connected, waiting for events`. A stream has no total timeout and no size limit; `# @timeout` does not end it, and `# @connection-timeout` still applies to connecting. The panel keeps the newest 5,000 events in memory and says how many it dropped, and the history entry keeps the newest 2 MiB of lines. While a stream is open another request cannot be sent: press **Stop** first. **Stop** (also in the bar above the file) ends the session at once and keeps what was received. The connection itself is closed when the thread that reads it wakes up: at the server's next event, or, for a server that stays silent, when the request's timeout (60 s by default) runs out. `>>` saves the lines received.
+
+When the stream ends (or is stopped) it is saved as one history entry, listed as `SSE` with its duration as `mm:ss`: `response.content.text` holds the lines received, `_neruvik.kind` is `sse`, and `_neruvik.events` and `_neruvik.durationMs` hold the event count and the duration. Private values are masked as in every other entry.
+
+A **response handler** (`> {% … %}`) of a stream runs once, when the stream has ended or was stopped, not while it runs: the lines reach the script worker as one job, which keeps the worker free for other scripts and keeps one slow handler from stalling the connection. `response.body` is then an object with `lines` (every line, as text), `events` (a list of `{event, data, id, json()}`, where `json()` parses `data`), `text` (all of it), and two functions that call you for each item in the order it arrived: `response.body.onEachLine((line, unsubscribe) => …)` and `response.body.onEachEvent((event, unsubscribe) => …)`. Calling `unsubscribe()` ends the calls. They can use `client.global`, `client.log`, `client.test` and everything else a handler can; what they set in `client.global` is available to the requests after the stream. For example:
+
+```http
+### Events
+GET {{base_url}}/events
+
+> {%
+  let last = null
+  response.body.onEachEvent((event) => { last = event.json().percent })
+  client.global.set("percent", String(last))
+  client.test("Finished", () => client.assert(last === 100))
+%}
+```
+
+What a stream does not do: `# @capture` is skipped with a note (use a handler), the server's `retry:` is reported and the stream is not reconnected, and no `Last-Event-ID` is sent. In **Run all** (and in `run` lines and `# @foreach`) a stream is sent and recognised from its response, so it is listed as sent with a note that its events are not followed; the connection is closed, its capture and handlers are skipped, and the run goes on. Send the request on its own to follow it.
+
+**WebSocket.** A `WEBSOCKET` request opens a connection and keeps it open: `WEBSOCKET {{base_url}}/chat` (the address must be `ws://` or `wss://`), the headers, a blank line and the messages to send. Separate several messages with a line that holds only `===`. A separator written `=== wait-for-server` makes the message after it wait until the server has sent a message that no earlier wait has used, so a greeting that came before your first message also counts. `{{name}}` works in the headers and in the messages, and a message is sent as one text message exactly as written (a JSON message may span lines). A request with no message, a separator followed by anything else, or a `wait-for-server` with no message after it is an error. For example:
+
+```http
+### Chat
+WEBSOCKET {{base_url}}/chat
+Authorization: Bearer {{token}}
+
+{"type": "hello", "user": "{{user}}"}
+=== wait-for-server
+{"type": "join", "room": "neruvik"}
+===
+{"type": "message", "text": "hi"}
+```
+
+Send it with the play button next to its line, like any request. The HTTP panel shows the live session: the status row says `Connected · ws://host/chat · 00:42 · 6 messages` with a **Close connection** button, and each message is a row with its time (to the millisecond), an arrow (up for what you sent, down for what came), its text on one line and its size. While a message waits for the server the row says `Waiting for the server · message 2 of 3 waits for the server to answer`. The field under the list sends one more message (**Send**, or Enter); it works while the connection is open. **Close connection** (also **Stop** in the bar above the file) sends a close frame with code 1000 and waits up to two seconds for the server's. When the connection ends the row says `Disconnected · closed (code 1000)`, or says that the server closed it, with the code and the reason it gave; a connection that breaks without a close frame is code 1006. **Reconnect** starts the same request again from its file. A connection that cannot be made (refused, a certificate that is not accepted, a server that answers with something other than `101`) shows `Connection error` with the reason and **Try again**; it is kept in the history like any failed request. A connection cannot be cancelled while it is being made: `# @connection-timeout` (60 s by default) ends the wait.
+
+The panel keeps the newest 5,000 rows in memory and says how many it dropped; the history keeps the newest 2 MiB of message data and cuts a single message to 256 KiB, with a note when it does. A message larger than 16 MiB closes the connection. Binary messages are shown as hex with their size and cannot be edited or sent from here. A ping is shown with the pong that answers it (the client answers automatically), and a close frame as a row with its code and reason.
+
+The connection uses what other requests use: the proxy of Settings › HTTP, the client certificate and `verifyHostCertificate` of the environment's `SSLConfiguration`, the headers, and the cookies of the jar (a cookie the server sets with the `101` answer is kept unless `# @no-cookie-jar`). Not everything carries over, and what does not is reported, never skipped quietly: a tunnel is opened only through an `http://` proxy (a SOCKS proxy or a proxy reached over TLS is an error that names it); the proxy of the system is read from `HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY` and `NO_PROXY` (loopback addresses are never proxied), and the network settings of the operating system are not read; `Authorization: Digest` is not sent; redirects are not followed; `# @capture`, `>>` and response handlers have nothing to work on and are skipped with a note. `Upgrade`, `Connection` and `Sec-WebSocket-Key`/`-Version` are written by the client and cannot be replaced.
+
+A session is saved as one history entry when it ends, listed as `WS`: the handshake is the request and the answer (`101`), the messages are in Chrome's `_webSocketMessages` extension (`type` `send` or `receive`, `time` in seconds, `opcode` 1 for text, 2 for binary, 8, 9 and 10 for close, ping and pong, `data` as text, or base64 for the rest), and `_neruvik` holds `kind` `websocket`, `messages`, `durationMs`, `closeCode`, `closeReason` and `closedBy`. The file is named `…-websocket.har`. Private values are masked in the headers, the request body and every message, so a secret the server sends back is hidden too (in a binary message too, before it is encoded). The detail view has the tabs **Messages** and **Headers**, and the buttons **Reconnect**, **To .http file** (writes `WEBSOCKET url`, the headers and the messages with `===`, as the request was written) and **Export HAR** (copies the masked file). **Run all** does not start live sessions: a `WEBSOCKET` request is listed as skipped, with a line under the list saying so, and the run goes on; start it with its own play button.
+
+Pasting a cURL command into a `.http` file converts it into a request and keeps the command above it as a comment. Method, headers, `-d`, `--data-urlencode`, `-F` fields, `-u` with `--basic` or `--digest`, `-b`, `-L`, `-G`, `-m`, `-o` and the URL are understood; a command without `-L` gets `# @no-redirect`. **Copy as cURL** in the context menu copies the request under the caret, and **Import Postman collection…** in the HTTP panel converts a v2.x collection file into a `.http` file: folders become separators with the folder in each request name, and collection variables become `@name = value`.
+
+**Scripts.** A request can run JavaScript before it is sent and after the response arrives. Put `< {% … %}` above the request line, or `< scripts/prepare.js` to take the code from a file, and `> {% … %}` or `> scripts/check.js` below the request; inline code may span lines up to `%}`. A response handler is written where the response target `>> file` goes, after the body.
+
+```http
+### Login
+< {% request.variables.set("ts", Date.now()) %}
+POST {{base_url}}/api/login
+Content-Type: application/json
+
+{ "user": "{{user}}", "password": "{{password}}" }
+
+> {%
+  client.global.set("token", response.body.token)
+  client.test("Status 200", () => client.assert(response.status === 200))
+%}
+```
+
+What scripts can use:
+
+- `request.variables.get/set/clear/clearAll` read and set the variables of this request; a variable set before the request wins over every other one in `{{name}}`. `request.iteration` holds `variable`, `value` and `index` for a `# @foreach` request.
+- `response.status`, `response.body` (parsed when the content type is JSON), `response.headers.valueOf(name)` and `response.headers.valuesOf(name)` (every value of a header), `response.contentType.mimeType`.
+- `client.global.set/get/clear/clearAll/isEmpty` are variables that live until the application closes and are read as `{{name}}` by later requests. `client.log(…)`, `client.test(name, fn)` with `client.assert(condition, message)`, and `client.sleep(ms)`. The results of the tests are in the **Tests** tab next to the response; the output and errors of each script have their own tabs.
+- `jsonPath(object, "$.a.b[0]")` (keys and indexes), `xpath(xml, expression)` (a list of strings for nodes, otherwise a string, number or boolean), `crypto.md5/sha1/sha256/sha384/sha512(text, "hex" | "base64")`, `crypto.hmac.sha256(key, text)` and the same for the other hashes, `crypto.base64.encode/decode`, `$env.NAME` (the selected environment's variables only; the application's own environment is not exposed), `$uuid`, `$timestamp`, `$isoTimestamp`, `$randomInt`, `$random.uuid` and `$random.integer(from, to)`.
+- `setTimeout(fn, ms)` and top-level `await`. A script with `import { x } from "./lib.js"` is a module: only relative paths to `.js` or `.mjs` files inside the project are followed.
+
+Scripts run in QuickJS inside a separate worker process that exists only while scripts are being run: it is started by the first script, ends by itself after a minute of nothing to do, and is ended if it does not answer. A script has no file system or network of its own, a heap of 64 MiB, and as much processor time as **Settings › HTTP › Script time limit** allows (5 s by default); time spent in `client.sleep` or `setTimeout` does not count, but all delays together are limited to 30 s. A script that fails or runs out of its limits is reported in its tab, with the line and column in the file and a **Go to line** button, and the run goes on with the next request. A failed pre-request script means the request is not sent. Scripts run code that comes with the project, so they stay off until you trust it: sending a request that has scripts asks **Trust and run** or **Don't run** first, the HTTP panel shows **Trust project scripts** for a file that has scripts, and the choice is remembered per project; until then nothing with scripts is sent.
+
+**OAuth 2.0.** Describe a way to get a token in `http-client.env.json` or `http-client.private.env.json` under `Security` › `Auth`, and use it as `{{$auth.token("example-api")}}`:
+
+```json
+{"dev": {"Security": {"Auth": {"example-api": {
+  "Grant Type": "Authorization Code",
+  "Auth URL": "https://auth.example.com/authorize",
+  "Token URL": "https://auth.example.com/oauth/token",
+  "Client ID": "kern-ide",
+  "Client Secret": "{{client_secret}}",
+  "Scope": "repo read:user",
+  "PKCE": true
+}}}}}
+```
+
+`Grant Type` is `Authorization Code` (with `"PKCE": true`, or `"Code Challenge Method": "S256"` or `"Plain"`), `Client Credentials`, `Device Authorization` (also needs `Device Auth URL`), `Implicit` or `Password` (with `Username` and `Password`). `"Client Credentials": "in body"` sends the client id and secret in the form instead of as Basic authentication. `Redirect URL` defaults to `http://localhost:8765/callback` and must point to localhost with a port. `Custom Request Parameters` adds parameters to the requests: `{"audience": "api"}` goes to both, and `{"prompt": {"Auth Request": "consent"}}` or `"Token Request"` to one. Values may use `{{variables}}`.
+
+A flow that needs a person opens the browser and receives the redirect on the local port; Neruvik waits up to five minutes. The token is kept in the system's credential store (for the session only where there is none), used while it works, refreshed with its refresh token when it expires, and asked for again when that fails. The **Authentication** tab under a response shows the tokens the request used, how long each works, and a log of every step with secrets as `***`; its buttons get a token again, refresh it and delete it. The HTTP panel lists the tokens of the environment, and **Get OAuth token** and **Refresh OAuth token** in the editor's context menu act on the request under the caret.
+
+Settings › HTTP sets the proxy (the system's, none, or a host and port with an optional user whose password is kept in the credential store) and how many requests the history keeps. Client certificates and skipping the check of the host's certificate belong to an environment, in an `SSLConfiguration` object of `http-client.private.env.json`: `{"dev": {"SSLConfiguration": {"verifyHostCertificate": false, "clientCertificate": "certs/client.p12", "clientCertificateKey": "certs/client.key", "clientCertificatePassphrase": "…"}}}`. The certificate can be PEM, DER or PKCS#12 (`.p12`, `.pfx`, which holds its own key); paths are relative to that file.
+
+**History** above the editor opens the saved HAR files of `.neruvik/http/history` as a tab: time, method, address, status and duration, filtered by text, file and status. A selected entry shows the request and the response; **Run again** sends it from the file it came from, **To .http file** adds it to that file, and **As cURL** copies a command (values from secrets are `***`, as in the file). Check two entries and **Compare** to see their headers and bodies side by side, with what changed marked. A request that got no response is saved too, with the error.
 
 The Elasticsearch view supports cluster overview, indices, aliases, documents, and REST requests. `.es` files contain a method and path followed by an optional body. Authentication supports no credentials, username/password, or an API key. Credentials are stored in the system credential store; authenticated remote connections require HTTPS. For a private HTTPS cluster, enter the absolute path to a trusted PEM certificate or bundle in **Additional CA file**, test the connection and save it. Keep the file outside the checkout. The path is stored locally for this project, environment and server origin. Public roots and hostname checks remain enabled. Clear the field to use only the standard roots. The visual search displays up to 10,000 results. Administrative features outside the visual client can be accessed through REST.

@@ -1,0 +1,27 @@
+{
+  "name": "Find and change a setting from a different page and search for shortcuts",
+  "feature": "project.preferences",
+  "fixture": "rust-basic",
+  "modes": ["headless"],
+  "steps": [
+    {"open": "src/lib.rs"},
+    {"keys": "Mod+Comma"},
+    {"click": "Interface and code"},
+    {"expect": {"visible": "Highlight current line"}},
+    {"click": "Search settings and shortcuts"},
+    {"type": "save FORMAT"},
+    {"expect": {"visible": "Format on save", "hidden": "Highlight current line"}},
+    {"click": "Format on save"},
+    {"click": "Clear search"},
+    {"expect": {"visible": "Highlight current line"}},
+    {"click": "Search settings and shortcuts"},
+    {"type": "xyzzy"},
+    {"expect": {"visible": "No settings or shortcuts found."}},
+    {"click": "Clear search"},
+    {"click": "Search settings and shortcuts"},
+    {"type": "breakpoint"},
+    {"expect": {"visible": "Toggle breakpoint"}},
+    {"click": "Editor"},
+    {"expect": {"visible": "Minimap", "hidden": "Clear search"}}
+  ]
+}

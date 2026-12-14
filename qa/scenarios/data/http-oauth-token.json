@@ -1,0 +1,42 @@
+{
+  "name": "A request gets an OAuth token from the environment and the log hides its secrets",
+  "feature": "data.http-oauth",
+  "fixture": "rust-basic",
+  "files": {
+    "http-client.env.json": "{\"dev\": {\"base_url\": \"${HTTP}\", \"client_secret\": \"very-secret-value\", \"Security\": {\"Auth\": {\"example-api\": {\"Grant Type\": \"Client Credentials\", \"Token URL\": \"${HTTP}/oauth/token\", \"Client ID\": \"kern-ide\", \"Client Secret\": \"{{client_secret}}\", \"Scope\": \"repo read:user\"}}}}}",
+    "requests.http": "### List repositories\nGET {{base_url}}/v1/repos\nAuthorization: Bearer {{$auth.token(\"example-api\")}}\nAccept: application/json\n"
+  },
+  "http": {
+    "POST /oauth/token": {
+      "body": {
+        "access_token": "abcdef0123456789",
+        "token_type": "Bearer",
+        "expires_in": 3600
+      }
+    },
+    "GET /v1/repos": {
+      "body": [
+        {
+          "name": "kern"
+        }
+      ]
+    }
+  },
+  "steps": [
+    {"open": "requests.http"},
+    {"frames": 5},
+    {"click": "No environment"},
+    {"click": "dev"},
+    {"caret": [2, 1]},
+    {"frames": 5},
+    {"click": "▶  Send"},
+    {"expect": {"visible": "Response tab: Authentication", "timeout_ms": 20000}},
+    {"click": "Response tab: Authentication"},
+    {"expect": {"visible": "example-api"}},
+    {"expect": {"visible": "Got a token with the client credentials"}},
+    {"expect": {"visible": "POST /oauth/token  ·  200 OK  ·  Authorization: Basic ***"}},
+    {"expect": {"visible": "Get token"}},
+    {"click": "Response tab: Response"},
+    {"expect": {"visible": "    \"name\": \"kern\""}}
+  ]
+}

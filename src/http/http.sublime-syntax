@@ -4,47 +4,77 @@ name: HTTP Request
 file_extensions: [http, rest]
 scope: source.http
 contexts:
+  # `< {% … %}` and `> {% … %}` hold JavaScript; `< file.js` and `> file.js` name a script.
+  script:
+    - match: '^(\s*[<>])(\s*)(\{%)'
+      captures:
+        1: constant.numeric.template.http
+        3: constant.numeric.template.http
+      embed: scope:source.js
+      embed_scope: meta.embedded.script.http
+      escape: '%\}'
+      escape_captures:
+        0: constant.numeric.template.http
+    - match: '^(\s*[<>])(\s+)(\S+\.m?js)\s*$'
+      captures:
+        1: constant.numeric.template.http
+        3: string.unquoted.path.http
+
   main:
+    - include: script
     - match: '^\s*###.*$'
-      scope: entity.name.section.http
+      scope: punctuation.definition.comment.section.http
     - match: '^\s*(?:#|//)\s*(@[\w-]+)(.*)$'
       captures:
         0: comment.line.http
         1: keyword.other.directive.http
     - match: '^\s*(?:#|//).*$'
       scope: comment.line.http
+    - match: '^\s*(run|import)\b(.*)$'
+      captures:
+        1: keyword.other.directive.http
+        2: string.unquoted.path.http
     - match: '^\s*(@[\w.-]+)\s*(=)'
       captures:
         1: variable.other.http
         2: keyword.operator.assignment.http
       push: value
-    - match: '^\s*([A-Z]{3,}|[Gg][Ee][Tt]|[Pp][Oo][Ss][Tt]|[Pp][Uu][Tt]|[Pp][Aa][Tt][Cc][Hh]|[Dd][Ee][Ll][Ee][Tt][Ee]|[Hh][Ee][Aa][Dd]|[Oo][Pp][Tt][Ii][Oo][Nn][Ss])(?=\s+(?:https?://|\{\{|/))'
+    - match: '^\s*(GRAPHQL)(?=\s+(?:https?://|\{\{|/))'
       captures:
-        1: keyword.control.method.http
+        1: entity.name.tag.method.http
+      push: gql-line
+    - match: '^\s*(WEBSOCKET)(?=\s+(?:wss?://|\{\{|/))'
+      captures:
+        1: entity.name.tag.method.http
+      push: ws-line
+    - match: '^\s*([A-Z]{3,}|[Gg][Ee][Tt]|[Pp][Oo][Ss][Tt]|[Pp][Uu][Tt]|[Pp][Aa][Tt][Cc][Hh]|[Dd][Ee][Ll][Ee][Tt][Ee]|[Hh][Ee][Aa][Dd]|[Oo][Pp][Tt][Ii][Oo][Nn][Ss])(?=\s+(?:(?:https?|wss?)://|\{\{|/))'
+      captures:
+        1: entity.name.tag.method.http
       push: headers-after-line
     - match: '^\s*(?=https?://|\{\{)'
       push: headers-after-line
 
   value:
     - match: '\{\{[^}]*\}\}'
-      scope: variable.parameter.template.http
+      scope: constant.numeric.template.http
     - match: '$'
       pop: true
 
   # The rest of the request line, then the headers.
   headers-after-line:
-    - meta_content_scope: string.unquoted.url.http
+    - meta_content_scope: meta.path.url.http
     - match: '\{\{[^}]*\}\}'
-      scope: variable.parameter.template.http
+      scope: constant.numeric.template.http
     - match: '\s+(HTTP/[\d.]+)\s*$'
       captures:
-        1: constant.numeric.version.http
+        1: meta.version.http
     - match: '\n'
       set: headers
 
   headers:
+    - include: script
     - match: '^\s+[?&/]\S*'
-      scope: string.unquoted.url.http
+      scope: meta.path.url.http
     - match: '^\s*(?:#|//).*$'
       scope: comment.line.http
     - match: '^\s*(?=###)'
@@ -57,7 +87,7 @@ contexts:
         2: string.unquoted.path.http
     - match: '^([^:\s][^:]*)(:)'
       captures:
-        1: entity.name.tag.header.http
+        1: entity.name.function.header.http
         2: punctuation.separator.http
       push: header-value
     - match: '.+$'
@@ -65,28 +95,159 @@ contexts:
 
   header-value:
     - match: '\{\{[^}]*\}\}'
-      scope: variable.parameter.template.http
+      scope: constant.numeric.template.http
     - match: '$'
       pop: true
 
   body:
     - match: '^\s*(?=###)'
       pop: true
+    - include: script
     - match: '^(\s*>>!?)(.*)$'
       captures:
         1: keyword.operator.redirect.http
         2: string.unquoted.path.http
-    - match: '^(\s*<)(\s+\S.*)$'
+    - match: '^(\s*<@?)(\s+\S.*)$'
+      captures:
+        1: keyword.operator.redirect.http
+        2: string.unquoted.path.http
+    - match: '^--[\w''()+,./:=?-]+(?:--)?\s*$'
+      scope: entity.name.tag.boundary.http
+    - match: '^(?i:(Content-(?:Disposition|Type|Transfer-Encoding|ID)))(:)'
+      captures:
+        1: entity.name.function.header.http
+        2: punctuation.separator.http
+    - match: '(?:^\s*|&)([\w.%\[\]-]+)(=)'
+      captures:
+        1: entity.name.function.key.http
+        2: keyword.operator.assignment.http
+    - match: '\{\{[^}]*\}\}'
+      scope: constant.numeric.template.http
+    - match: '"(?:[^"\\\n]|\\.)*"(?=\s*:)'
+      scope: entity.name.function.key.http
+    - match: '"(?:[^"\\\n]|\\.)*"'
+      scope: string.quoted.double.http
+    - match: '\b(?:true|false|null)\b'
+      scope: variable.language.constant.http
+    - match: '-?\b\d+(?:\.\d+)?(?:[eE][+-]?\d+)?\b'
+      scope: constant.numeric.http
+
+  # A `WEBSOCKET` request: the line, the headers, then messages separated by `===`.
+  ws-line:
+    - meta_content_scope: meta.path.url.http
+    - match: '\{\{[^}]*\}\}'
+      scope: constant.numeric.template.http
+    - match: '\s+(HTTP/[\d.]+)\s*$'
+      captures:
+        1: meta.version.http
+    - match: '\n'
+      set: ws-headers
+
+  ws-headers:
+    - include: script
+    - match: '^\s+[?&/]\S*'
+      scope: meta.path.url.http
+    - match: '^\s*(?:#|//).*$'
+      scope: comment.line.http
+    - match: '^\s*(?=###)'
+      pop: true
+    - match: '^\s*$'
+      set: ws-body
+    - match: '^([^:\s][^:]*)(:)'
+      captures:
+        1: entity.name.function.header.http
+        2: punctuation.separator.http
+      push: header-value
+    - match: '.+$'
+      scope: invalid.illegal.http
+
+  ws-body:
+    - match: '^\s*(?=###)'
+      pop: true
+    - include: script
+    - match: '^\s*===(?:\s+wait-for-server)?\s*$'
+      scope: keyword.other.directive.http
+    - match: '^(\s*<@?)(\s+\S.*)$'
       captures:
         1: keyword.operator.redirect.http
         2: string.unquoted.path.http
     - match: '\{\{[^}]*\}\}'
-      scope: variable.parameter.template.http
+      scope: constant.numeric.template.http
     - match: '"(?:[^"\\\n]|\\.)*"(?=\s*:)'
-      scope: entity.name.tag.key.http
+      scope: entity.name.function.key.http
     - match: '"(?:[^"\\\n]|\\.)*"'
       scope: string.quoted.double.http
     - match: '\b(?:true|false|null)\b'
-      scope: constant.language.http
+      scope: variable.language.constant.http
     - match: '-?\b\d+(?:\.\d+)?(?:[eE][+-]?\d+)?\b'
       scope: constant.numeric.http
+
+  # A `GRAPHQL` request: the line, the headers, then a query and a JSON object of variables.
+  gql-line:
+    - meta_content_scope: meta.path.url.http
+    - match: '\{\{[^}]*\}\}'
+      scope: constant.numeric.template.http
+    - match: '\s+(HTTP/[\d.]+)\s*$'
+      captures:
+        1: meta.version.http
+    - match: '\n'
+      set: gql-headers
+
+  gql-headers:
+    - include: script
+    - match: '^\s+[?&/]\S*'
+      scope: meta.path.url.http
+    - match: '^\s*(?:#|//).*$'
+      scope: comment.line.http
+    - match: '^\s*(?=###)'
+      pop: true
+    - match: '^\s*$'
+      set: gql-body
+    - match: '^(\s*>>!?)(.*)$'
+      captures:
+        1: keyword.operator.redirect.http
+        2: string.unquoted.path.http
+    - match: '^([^:\s][^:]*)(:)'
+      captures:
+        1: entity.name.function.header.http
+        2: punctuation.separator.http
+      push: header-value
+    - match: '.+$'
+      scope: invalid.illegal.http
+
+  gql-body:
+    - match: '^\s*(?=###)'
+      pop: true
+    - include: script
+    - match: '^(\s*>>!?)(.*)$'
+      captures:
+        1: keyword.operator.redirect.http
+        2: string.unquoted.path.http
+    - match: '^(\s*<@?)(\s+\S.*)$'
+      captures:
+        1: keyword.operator.redirect.http
+        2: string.unquoted.path.http
+    - match: '#.*$'
+      scope: comment.line.number-sign.graphql
+    - match: '\{\{[^}]*\}\}'
+      scope: constant.numeric.template.http
+    - match: '"(?:[^"\\\n]|\\.)*"(?=\s*:)'
+      scope: entity.name.function.key.http
+    - match: '"(?:[^"\\\n]|\\.)*"'
+      scope: string.quoted.double.http
+    - match: '\b(?:query|mutation|subscription|fragment|on|extend|schema|type|interface|union|enum|input|scalar|directive|implements|repeatable)\b'
+      scope: keyword.control.graphql
+    - match: '\$[A-Za-z_]\w*'
+      scope: variable.other.graphql
+    - match: '@[A-Za-z_]\w*'
+      scope: entity.name.function.directive.graphql
+    - match: '\.\.\.'
+      scope: keyword.operator.spread.graphql
+    - match: '\b(?:true|false|null)\b'
+      scope: variable.language.constant.http
+    - match: '-?\b\d+(?:\.\d+)?(?:[eE][+-]?\d+)?\b'
+      scope: constant.numeric.http
+    - match: '\b[A-Z]\w*\b'
+      scope: storage.type.graphql
+    - match: '[A-Za-z_]\w*(?=\s*:)'
+      scope: entity.name.function.key.http

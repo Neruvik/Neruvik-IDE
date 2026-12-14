@@ -1,0 +1,51 @@
+{
+  "name": "A GRAPHQL request sends its query and shows the errors of the response",
+  "feature": "data.http-graphql",
+  "fixture": "rust-basic",
+  "files": {
+    "api.http": "### Project\nGRAPHQL ${HTTP}/graphql\n\nquery Project($id: ID!) {\n  project(id: $id) { name }\n}\n\n{ \"id\": \"42\" }\n"
+  },
+  "http": {
+    "POST /graphql": {
+      "body": {
+        "data": {
+          "project": null
+        },
+        "errors": [
+          {
+            "message": "Cannot read field owner"
+          }
+        ]
+      }
+    }
+  },
+  "modes": [
+    "headless"
+  ],
+  "steps": [
+    {
+      "open": "api.http"
+    },
+    {
+      "frames": 5
+    },
+    {
+      "caret": [
+        2,
+        1
+      ]
+    },
+    {
+      "frames": 5
+    },
+    {
+      "keys": "Mod+Enter"
+    },
+    {
+      "expect": {
+        "visible": "1 GraphQL error: Cannot read field owner",
+        "timeout_ms": 5000
+      }
+    }
+  ]
+}

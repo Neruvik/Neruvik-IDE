@@ -24,7 +24,7 @@ Coverage values:
 | `editing.formatting` | Format the file | `formatting.rs` | `language/format-on-save` | covered |
 | `navigation.goto-line` | Go to a line or line:column | `editing.rs` | `navigation/goto-column-past-line-end`, `navigation/goto-line-emoji-column`, `navigation/goto-line-focus-on-first-open`, `navigation/goto-line-only` | covered |
 | `navigation.find-in-file` | Find in the current file | `ui/editor.rs`, `main.rs` (`find_next`) | `navigation/find-enter-keeps-going`, `navigation/find-in-file`, `navigation/find-next-wraps` | covered |
-| `navigation.tabs` | Close, switch and pick tabs by number | `main.rs`, `ui.rs` | `files/close-unsaved-tab-asks`, `navigation/close-tab`, `navigation/next-tab`, `navigation/select-tab-by-number` | covered |
+| `navigation.tabs` | Close (also with the middle button), switch and pick tabs by number | `main.rs`, `ui.rs` | `files/close-unsaved-tab-asks`, `navigation/close-tab`, `navigation/middle-click-closes-tab`, `navigation/next-tab`, `navigation/select-tab-by-number` | covered |
 | `navigation.palette` | Command palette and double Shift | `ui.rs`, `search.rs` | `navigation/palette-opens-file` | partial |
 | `navigation.jump-history` | Back and forward between jumps | `main.rs`, `editing.rs` | `navigation/jump-back-and-forward` | covered |
 | `navigation.definition` | Go to definition, find usages, rename, call hierarchy | `language.rs`, `ui/references.rs` | `language/go-to-definition`, `language/rename-across-files` | partial |
@@ -37,7 +37,7 @@ Coverage values:
 | `files.scratch` | Scratch files | `main.rs` | `files/create-scratch` | partial |
 | `files.drop` | Drop files on the window | `drop.rs` | `files/drop-opens-tab` | partial |
 | `project.open` | Open a project or a single file, welcome screen | `workspace.rs`, `welcome.rs`, `single.rs` | | none |
-| `project.preferences` | Theme, font size, indentation, minimap, language and shortcuts | `preferences.rs`, `theme.rs`, `i18n.rs` | `editing/indent-follows-preference`, `navigation/shortcut-reference` | partial |
+| `project.preferences` | Theme, font size, indentation, minimap, language and shortcuts | `preferences.rs`, `theme.rs`, `i18n.rs` | `editing/indent-follows-preference`, `navigation/shortcut-reference`, `navigation/preferences-appearance`, `navigation/preferences-search` | partial |
 | `run.tasks` | Run configurations, environments, Make | `runs.rs`, `execution.rs`, `make.rs` | `run/run-configuration`, `run/picker-targets` | partial |
 | `run.terminal` | Terminal and command mode | `pty.rs`, `ui/dock.rs` | | none (live only) |
 | `run.tests` | Test explorer | `testing.rs`, `ui/tests_panel.rs` | | none |
@@ -45,12 +45,21 @@ Coverage values:
 | `git.panel` | Status, diff, stage, commit, pull, push, history | `git.rs`, `history.rs`, `hunks.rs`, `commit.rs` | `git/stage-and-commit`, `git/stage-and-unstage-one-file` | partial |
 | `git.conflicts` | Resolve merge conflicts | `conflicts.rs` | `git/resolve-conflict-with-both`, `git/resolve-conflict-with-theirs` | partial |
 | `review.pull-requests` | PR panel with `gh` or `glab` | `review.rs`, `gitlab.rs`, `review/` | | manual (GitHub, GitLab) |
+| `review.agent` | Start Review with Agent, check progress, hide and reopen the result with draft edits intact | `review/assist.rs` | `completed_review_can_be_reopened_without_restarting` (widget test) | manual (live forge and agent) |
 | `agent.panel` | Ask, Plan, Propose, Execute | `agent.rs`, `ui/agent_panel.rs`, `proposal.rs`, `guard.rs`, `permission.rs` | `agent/apply-proposal`, `agent/ask`, `agent/execute-and-undo`, `agent/not-installed` | partial |
 | `agent.permission` | Allow or deny what the agent wants to run | `permission.rs`, `guard.rs` | `agent/allow-command`, `agent/deny-command` | partial |
 | `agent.tasks` | Parallel tasks in worktrees | `tasks.rs`, `worktree.rs`, `ui/tasks_panel.rs` | | manual (agent CLI) |
 | `agent.recipes` | Prompt recipes | `recipes.rs` | | none |
 | `data.database` | Database queries | `database.rs`, `database/` | | manual (database clients) |
-| `data.http` | HTTP client for `.http` files: environments, `.env` files, captures | `http/` | `data/send-http-request`, `editing/http-capture-directive` | partial |
+| `data.http` | HTTP client for `.http` files: environments, `.env` files, captures | `http/` | `data/send-http-request`, `data/http-problems`, `editing/http-capture-directive` | partial |
+| `data.http-run` | Run all requests of a file, `run`/`import` lines, `# @foreach` | `http/runner.rs`, `http/plan.rs` | `data/http-run-all`, `data/http-run-stops-at-connection-error` | partial |
+| `data.http-convert` | Paste cURL, multipart and form bodies, formatting | `http/curl.rs`, `http/body.rs`, `http/format.rs` | `editing/http-paste-curl`, `editing/http-format-multipart` | partial |
+| `data.http-history` | Browse and compare the saved HAR history | `http/history.rs`, `http/history_view.rs` | `data/http-history` | partial |
+| `data.http-scripts` | Pre-request scripts and response handlers in `.http` files: variables, `client.global`, tests, errors, limits | `http/script/`, `http/pipeline.rs`, `http/script_view.rs` | `data/http-script-tests` | partial |
+| `data.http-oauth` | OAuth 2.0 tokens from the environment: `{{$auth.token("name")}}`, the Authentication tab, the token list | `http/oauth/`, `http/auth_view.rs` | `data/http-oauth-token` | partial: Authorization Code, Device and Implicit need a browser and run in unit tests against a local server |
+| `data.http-graphql` | `GRAPHQL` requests: a query with JSON variables sent as a POST, the errors of the response, `GQL` in the history | `http/graphql.rs`, `http/resolve.rs`, `http/view.rs` | `data/http-graphql` | partial |
+| `data.http-stream` | Server-sent event streams: detected from the response, followed live with a Stop button, the empty state, Run all not following them, `SSE` in the history | `http/sse.rs`, `http/live.rs`, `http/send.rs`, `http/stream_view.rs` | `data/http-stream`, `data/http-stream-empty`, `data/http-stream-run-all` | partial: the order of the events, the history entry and handlers run in unit tests against a local server |
+| `data.http-websocket` | WebSocket sessions: messages in order with times, `=== wait-for-server`, sending a typed message, closing and reconnecting, the connection error state, Run all skipping the request, `WS` in the history with its Messages and Headers tabs | `http/websocket.rs`, `http/ws_connect.rs`, `http/ws_session.rs`, `http/socket_view.rs`, `http/live.rs` | `data/http-websocket`, `data/http-websocket-error`, `data/http-websocket-history`, `data/http-websocket-run-all` | partial: the exchange with a local server, close from the window and from the server, a refused connection, a broken one, binary frames, wss with the project's certificates, the proxy errors and the history entry run in unit tests |
 | `data.elasticsearch` | Elasticsearch views | `elasticsearch.rs`, `elastic_workspace/` | `data/elasticsearch-overview`, `data/elasticsearch-operations`, `data/elasticsearch-details`, `data/elasticsearch-response`, `data/elasticsearch-diagnostics`, `data/elasticsearch-hits`, `data/elasticsearch-error`, `data/elasticsearch-completion` | partial |
 | `extensions` | VS Code extensions | `extension_host.rs`, `extension_host/` | | manual (Node.js) |
 

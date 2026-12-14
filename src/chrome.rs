@@ -151,6 +151,31 @@ pub fn tab(
     count: Option<usize>,
     icons_only: bool,
 ) -> egui::Response {
+    let badge = count.map(|count| Badge {
+        count,
+        warning: false,
+    });
+    tab_with_badge(ui, atlas, icon, title, active, badge, icons_only)
+}
+
+/// The number beside a tab's title; a warning one is filled with the amber of the palette.
+#[derive(Clone, Copy)]
+pub struct Badge {
+    pub count: usize,
+    pub warning: bool,
+}
+
+pub fn tab_with_badge(
+    ui: &mut Ui,
+    atlas: Option<&egui::TextureHandle>,
+    icon: Option<usize>,
+    title: &str,
+    active: bool,
+    count: Option<Badge>,
+    icons_only: bool,
+) -> egui::Response {
+    let warning = count.is_some_and(|badge| badge.warning);
+    let count = count.map(|badge| badge.count);
     let icons_only = icons_only && atlas.is_some() && icon.is_some();
     let font = FontId::proportional(12.5);
     let galley = ui.painter().layout_no_wrap(
@@ -162,9 +187,14 @@ pub fn tab(
         font,
         if active { pal().ink } else { pal().muted },
     );
+    let (fill, badge_ink) = match (warning, pal().is_light()) {
+        (false, _) => (pal().active, pal().ink),
+        (true, true) => (pal().amber, Color32::WHITE),
+        (true, false) => (pal().amber, pal().base),
+    };
     let badge = count.map(|count| {
         ui.painter()
-            .layout_no_wrap(count.to_string(), FontId::proportional(10.5), pal().ink)
+            .layout_no_wrap(count.to_string(), FontId::proportional(10.5), badge_ink)
     });
     let badge_width = badge
         .as_ref()
@@ -206,9 +236,9 @@ pub fn tab(
             egui::pos2(text_end + 6.0, rect.center().y - 8.0),
             egui::vec2(badge_width - 6.0, 16.0),
         );
-        ui.painter().rect_filled(pill, 8.0, pal().active);
+        ui.painter().rect_filled(pill, 8.0, fill);
         ui.painter()
-            .galley(pill.center() - badge.size() / 2.0, badge, pal().ink);
+            .galley(pill.center() - badge.size() / 2.0, badge, badge_ink);
     }
     if active {
         underline(ui, rect, 9.0);
@@ -942,6 +972,23 @@ pub fn paint_icon(
             egui::Rect::from_center_size(center, egui::vec2(size, size)),
             egui::Rect::from_min_max(egui::pos2(start, 0.0), egui::pos2(end, 1.0)),
             tint,
+        );
+    }
+}
+
+/// The gear of the settings: a hub, a ring and eight teeth, centered on `center`.
+pub fn paint_gear(ui: &Ui, center: egui::Pos2, scale: f32, ink: Color32) {
+    let stroke = Stroke::new(1.4_f32, ink);
+    ui.painter().circle_stroke(center, 2.4 * scale, stroke);
+    ui.painter().circle_stroke(center, 5.2 * scale, stroke);
+    for step in 0..8 {
+        let direction = egui::Vec2::angled(step as f32 * std::f32::consts::FRAC_PI_4);
+        ui.painter().line_segment(
+            [
+                center + direction * 5.2 * scale,
+                center + direction * 7.6 * scale,
+            ],
+            stroke,
         );
     }
 }

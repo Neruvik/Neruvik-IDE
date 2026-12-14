@@ -1,0 +1,41 @@
+{
+  "name": "A run stops at the first connection error and lists the rest as skipped",
+  "feature": "data.http-run",
+  "fixture": "rust-basic",
+  "files": {
+    "api.http": "### Users\nGET ${HTTP}/users\n\n### Down\nGET http://127.0.0.1:9/down\n\n### Posts\nGET ${HTTP}/posts\n"
+  },
+  "http": {
+    "GET /users": {
+      "body": []
+    },
+    "GET /posts": {
+      "body": []
+    }
+  },
+  "modes": [
+    "headless"
+  ],
+  "steps": [
+    {
+      "open": "api.http"
+    },
+    {
+      "frames": 5
+    },
+    {
+      "click": "⏭  Run all"
+    },
+    {
+      "expect": {
+        "visible": "Ran 2 of 3 requests",
+        "timeout_ms": 5000
+      }
+    },
+    {
+      "expect": {
+        "visible": "1 error"
+      }
+    }
+  ]
+}

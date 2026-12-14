@@ -218,6 +218,33 @@ dock.problems.fix:
 dock.problems.fix_tooltip:
   en: "The agent fixes the code based on errors from language servers"
   pl: "Agent poprawia kod na podstawie błędów z serwerów językowych"
+dock.problems.total.one:
+  en: "%{n} problem"
+  pl: "%{n} problem"
+dock.problems.total.few:
+  en: "%{n} problems"
+  pl: "%{n} problemy"
+dock.problems.total.many:
+  en: "%{n} problems"
+  pl: "%{n} problemów"
+dock.problems.warnings.one:
+  en: "%{n} warning"
+  pl: "%{n} ostrzeżenie"
+dock.problems.warnings.few:
+  en: "%{n} warnings"
+  pl: "%{n} ostrzeżenia"
+dock.problems.warnings.many:
+  en: "%{n} warnings"
+  pl: "%{n} ostrzeżeń"
+dock.problems.errors.one:
+  en: "%{n} error"
+  pl: "%{n} błąd"
+dock.problems.errors.few:
+  en: "%{n} errors"
+  pl: "%{n} błędy"
+dock.problems.errors.many:
+  en: "%{n} errors"
+  pl: "%{n} błędów"
 dock.problems.empty:
   en: "Language servers reported no problems."
   pl: "Serwery językowe nie zgłosiły problemów."

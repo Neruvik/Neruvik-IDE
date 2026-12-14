@@ -3,9 +3,9 @@
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use egui::Modifiers;
 use egui::accesskit::Role;
 use egui::os::OperatingSystem;
+use egui::{Modifiers, PointerButton};
 use egui_kittest::kittest::{By, NodeT, Queryable};
 use egui_kittest::{Harness, Node};
 
@@ -59,7 +59,7 @@ pub fn run(file: &Path) -> Result<Option<Report>, String> {
     );
     let start = Instant::now();
     // The label of the widget to click once it is on screen, and since when.
-    let mut clicking: Option<(String, f64)> = None;
+    let mut clicking: Option<(String, f64, PointerButton)> = None;
     let mut seen_at = None;
     while clicking.is_some() || !runner.done() {
         let now = start.elapsed().as_secs_f64();
@@ -89,13 +89,14 @@ pub fn run(file: &Path) -> Result<Option<Report>, String> {
                 typed = events;
             }
             Input::WindowFocus(focused) => harness.input_mut().focused = focused,
-            Input::Click(label) => clicking = Some((label, now)),
+            Input::Click(label) => clicking = Some((label, now, PointerButton::Primary)),
+            Input::MiddleClick(label) => clicking = Some((label, now, PointerButton::Middle)),
             Input::Drop(paths) => {
                 harness.input_mut().dropped_files = runner::dropped(paths);
             }
         }
-        if let Some((label, since)) = &clicking {
-            match click(&harness, label, &mut seen_at) {
+        if let Some((label, since, button)) = &clicking {
+            match click(&harness, label, *button, &mut seen_at) {
                 Ok(true) => (clicking, seen_at) = (None, None),
                 Err(problem) if now - since >= CLICK_TIMEOUT => {
                     runner.fail_click(problem, harness.state().as_ref(), &ctx);
@@ -163,7 +164,7 @@ fn named<'h>(
         .filter(move |node| name(node).is_some_and(|name| slashed(&name) == slashed(label)))
 }
 
-/// Click the only widget with this label. A heading or a caption may share the text of the
+/// Click the only widget with this label with `button`. A heading or a caption may share the text of the
 /// button it belongs to, so plain text gives way to other widgets.
 ///
 /// Returns `false` while the widget still moves, as when a list above it loads: a person
@@ -175,6 +176,7 @@ fn named<'h>(
 fn click(
     harness: &Harness<'_, Option<App>>,
     label: &str,
+    button: PointerButton,
     seen_at: &mut Option<egui::Rect>,
 ) -> Result<bool, String> {
     let mut nodes: Vec<_> = named(harness, label).collect();
@@ -188,7 +190,7 @@ fn click(
         [node] => {
             let still = seen_at.replace(node.rect()) == Some(node.rect());
             if still {
-                node.click();
+                node.click_button(button);
             }
             Ok(still)
         }

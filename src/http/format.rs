@@ -57,6 +57,27 @@ fn variable_text(line: &str) -> String {
     )
 }
 
+/// A line of a multipart body: the boundary lines and the headers of a part are laid out
+/// like the headers of a request, the content of a part stays as written.
+fn multipart_line(trimmed: &str, raw: &str, boundary: &str, in_headers: &mut bool) -> String {
+    if trimmed == format!("--{boundary}") {
+        *in_headers = true;
+        return trimmed.to_owned();
+    }
+    if trimmed == format!("--{boundary}--") {
+        *in_headers = false;
+        return trimmed.to_owned();
+    }
+    if *in_headers {
+        if trimmed.is_empty() {
+            *in_headers = false;
+            return String::new();
+        }
+        return header_text(trimmed);
+    }
+    raw.to_owned()
+}
+
 /// Formats a whole `.http` file: one blank line between requests and between the head
 /// of a request and its body, `Name: value` headers, indented URL continuations and no
 /// trailing spaces. Bodies are left as written. Formatting twice changes nothing more.
@@ -64,6 +85,8 @@ pub fn format_document(text: &str) -> String {
     let mut out: Vec<String> = Vec::new();
     let mut part = Part::Head;
     let mut pending_blank = false;
+    // The boundary of a multipart body, and whether the lines are the headers of a part.
+    let mut multipart: Option<(String, bool)> = None;
     let blank_ok = |out: &[String]| {
         out.last()
             .is_some_and(|last| !last.is_empty() && !last.starts_with("###"))
@@ -81,6 +104,7 @@ pub fn format_document(text: &str) -> String {
             out.push(format!("### {}", name.trim()).trim_end().to_owned());
             part = Part::Head;
             pending_blank = false;
+            multipart = None;
             continue;
         }
         match part {
@@ -112,7 +136,29 @@ pub fn format_document(text: &str) -> String {
                 {
                     out.push(trimmed.to_owned());
                 } else {
-                    out.push(header_text(trimmed));
+                    let text = header_text(trimmed);
+                    if let Some(("content-type", value)) = text
+                        .split_once(": ")
+                        .map(|(name, value)| (name.to_ascii_lowercase(), value))
+                        .as_ref()
+                        .map(|(name, value)| (name.as_str(), *value))
+                        && let Some(boundary) = super::body::boundary(value)
+                    {
+                        multipart = Some((boundary, false));
+                    }
+                    out.push(text);
+                }
+            }
+            Part::Body if multipart.is_some() => {
+                if trimmed.is_empty() && pending_blank {
+                    continue;
+                }
+                if pending_blank {
+                    out.push(String::new());
+                    pending_blank = false;
+                }
+                if let Some((boundary, headers)) = &mut multipart {
+                    out.push(multipart_line(trimmed, line, boundary, headers));
                 }
             }
             Part::Body => {
@@ -151,6 +197,14 @@ mod tests {
     }
 
     #[test]
+    fn a_graphql_request_keeps_its_query_and_variables() {
+        let text = "graphql {{host}}/graphql\nauthorization:  Bearer t\n\nquery P($id: ID!) {\n  project(id: $id) {\n    name\n  }\n}\n\n{ \"id\": \"42\" }\n";
+        let expected = "GRAPHQL {{host}}/graphql\nauthorization: Bearer t\n\nquery P($id: ID!) {\n  project(id: $id) {\n    name\n  }\n}\n\n{ \"id\": \"42\" }\n";
+        assert_eq!(format_document(text), expected);
+        assert_eq!(format_document(expected), expected);
+    }
+
+    #[test]
     fn formatting_twice_changes_nothing() {
         let once = format_document(MESSY);
         assert_eq!(format_document(&once), once);
@@ -158,6 +212,14 @@ mod tests {
         assert_eq!(format_document(plain), plain);
         assert_eq!(format_document(""), "");
         assert_eq!(format_document("\n\n"), "");
+    }
+
+    #[test]
+    fn multipart_parts_are_laid_out_like_headers() {
+        let text = "POST http://a.test/up\nContent-Type: multipart/form-data; boundary=B\n\n--B  \ncontent-disposition:form-data; name=\"a\"\n\n  keep   me  \n--B\nContent-Disposition: form-data; name=\"f\"; filename=\"x.json\"\nContent-Type:application/json\n\n< ./x.json\n--B--\n";
+        let expected = "POST http://a.test/up\nContent-Type: multipart/form-data; boundary=B\n\n--B\ncontent-disposition: form-data; name=\"a\"\n\n  keep   me\n--B\nContent-Disposition: form-data; name=\"f\"; filename=\"x.json\"\nContent-Type: application/json\n\n< ./x.json\n--B--\n";
+        assert_eq!(format_document(text), expected);
+        assert_eq!(format_document(expected), expected);
     }
 
     #[test]
@@ -186,5 +248,14 @@ mod tests {
         );
         assert_eq!(pretty_body("<a/>", Some("text/xml")), "<a/>");
         assert_eq!(pretty_body("not json", None), "not json");
+    }
+
+    #[test]
+    fn a_websocket_request_keeps_its_messages_and_formats_once() {
+        let text = "websocket   {{host}}/chat  \nauthorization:Bearer t\n\n\n{\"type\":  \"hello\"}  \n=== wait-for-server\n{\"type\": \"join\"}\n===\nbye\n";
+        let expected = "WEBSOCKET {{host}}/chat\nauthorization: Bearer t\n\n{\"type\":  \"hello\"}\n=== wait-for-server\n{\"type\": \"join\"}\n===\nbye\n";
+        let formatted = format_document(text);
+        assert_eq!(formatted, expected);
+        assert_eq!(format_document(&formatted), formatted);
     }
 }

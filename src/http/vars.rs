@@ -3,8 +3,38 @@
 use super::{clock, scope::Scope};
 use std::time::SystemTime;
 
+/// `example-api` for `$auth.token("example-api")`.
+pub(super) fn auth_name(expression: &str) -> Option<String> {
+    let inside = expression
+        .trim()
+        .strip_prefix("$auth.token(")?
+        .strip_suffix(')')?
+        .trim();
+    let quote = inside.chars().next().filter(|c| matches!(c, '"' | '\''))?;
+    let name = inside.strip_prefix(quote)?.strip_suffix(quote)?;
+    (!name.is_empty()).then(|| name.to_owned())
+}
+
+/// The names of the tokens a text asks for with `{{$auth.token("name")}}`, in order.
+pub(super) fn auth_names(text: &str) -> Vec<String> {
+    let mut names = Vec::new();
+    let mut rest = text;
+    while let Some(start) = rest.find("{{") {
+        let Some(end) = rest[start..].find("}}") else {
+            break;
+        };
+        if let Some(name) = auth_name(&rest[start + 2..start + end])
+            && !names.contains(&name)
+        {
+            names.push(name);
+        }
+        rest = &rest[start + end + 2..];
+    }
+    names
+}
+
 /// The value of a dynamic variable such as `$uuid` or `$random.integer(1, 9)`.
-fn dynamic(name: &str) -> Result<String, String> {
+pub(super) fn dynamic(name: &str) -> Result<String, String> {
     let now = SystemTime::now();
     let text = match name {
         "$uuid" | "$random.uuid" => clock::uuid(),
@@ -57,8 +87,21 @@ pub(super) fn substitute(
             return Err(t!("http.error.unclosed").into_owned());
         };
         let name = rest[start + 2..start + end].trim();
-        if name.starts_with('$') {
-            out.push_str(&dynamic(name)?);
+        if let Some(entry) = auth_name(name) {
+            // The token was got before the request was built; a token is a secret.
+            let token = scope
+                .token(&entry)
+                .ok_or_else(|| t!("http.auth.error.not_acquired", name = entry).into_owned())?;
+            if !sensitive.contains(&token) {
+                sensitive.push(token.clone());
+            }
+            out.push_str(&token);
+        } else if name.starts_with('$') {
+            // `$index` and the like are set by `# @foreach`; the rest are dynamic.
+            match scope.get(name) {
+                Some(value) => out.push_str(&value.text),
+                None => out.push_str(&dynamic(name)?),
+            }
         } else {
             let value = scope
                 .get(name)

@@ -49,6 +49,21 @@ impl App {
                     self.elastic_workspace_ui(ui, ctx);
                     return;
                 }
+                if self.tool == Some(tools::Tool::Settings) {
+                    self.tool_rect = None;
+                    self.settings_view(ui, ctx);
+                    return;
+                }
+                if self.tool == Some(tools::Tool::HttpHistory) {
+                    self.tool_rect = None;
+                    self.http_history_ui(ui, ctx);
+                    return;
+                }
+                if self.tool == Some(tools::Tool::HttpCompare) {
+                    self.tool_rect = None;
+                    self.http_compare_ui(ui);
+                    return;
+                }
                 if self.tool.is_some() || self.active.is_none() {
                     let mut rect = ui.available_rect_before_wrap();
                     if self.dock.is_some() {
@@ -173,6 +188,26 @@ impl App {
         }
     }
 
+    /// What a choice of the editor's context menu does, other than reloading the file.
+    fn editor_menu_action(&mut self, action: Option<EditorMenuAction>, ctx: &Context) {
+        match action {
+            Some(EditorMenuAction::InlineAgent) => self.open_inline(ctx),
+            Some(EditorMenuAction::Save) => self.save(ctx),
+            Some(EditorMenuAction::RunRequest) => self.execute_http_tab(ctx),
+            Some(EditorMenuAction::RunAll) => self.run_all_http(ctx),
+            Some(EditorMenuAction::CopyCurl) => self.copy_http_as_curl(ctx),
+            Some(EditorMenuAction::ClearCookies) => self.clear_http_cookies(""),
+            Some(EditorMenuAction::History) => self.open_http_history(),
+            Some(EditorMenuAction::GetToken) => {
+                self.token_command(crate::http::TokenAction::Get, ctx);
+            }
+            Some(EditorMenuAction::RefreshToken) => {
+                self.token_command(crate::http::TokenAction::Refresh, ctx);
+            }
+            Some(EditorMenuAction::Reload) | None => {}
+        }
+    }
+
     /// The text of the active tab with its gutter and minimap, and what follows an edit.
     fn code_editor(
         &mut self,
@@ -191,9 +226,7 @@ impl App {
             ctx.memory_mut(|mem| mem.request_focus(id));
         }
         let carets = self.caret_input(ctx, id, index, jumped);
-        let indented = carets.changed
-            || self.accept_ghost(ctx, id, index)
-            || self.indent_on_tab(ctx, id, index);
+        let indented = carets.changed || self.tab_key(ctx, id, index);
         let ghost = self.ghost_text(index).map(str::to_owned);
         let show_map = self.preferences.minimap && ui.available_width() > 425.0;
         let minimap = show_map.then(|| minimap_rect(ui));
@@ -207,6 +240,7 @@ impl App {
         let diagnostics = self.editor_diagnostics(&self.tabs[index]);
         let jump_bracket = Self::bracket_jump_requested(ctx, id);
         let trace = self.can_trace(index);
+        let http = crate::http::is_http_file(&self.tabs[index].relative);
         let tab = &mut self.tabs[index];
         let blocks = tab.view.blocks(&tab.text);
         let previous_cursor = tab.cursor;
@@ -224,8 +258,10 @@ impl App {
             font: FontId::monospace(self.preferences.font_size),
             row_height: self.preferences.row_height(),
             line_numbers: self.preferences.line_numbers,
+            highlight_current_line: self.preferences.highlight_current_line,
             wrap: self.preferences.wrap,
             trace,
+            http,
             jump_bracket,
             scroll: if jumped {
                 Scroll::Line
@@ -282,10 +318,8 @@ impl App {
             self.request(operation, ctx, false);
         }
         match edit.menu_action {
-            Some(EditorMenuAction::InlineAgent) => self.open_inline(ctx),
-            Some(EditorMenuAction::Save) => self.save(ctx),
             Some(EditorMenuAction::Reload) => return self.revert(),
-            None => {}
+            action => self.editor_menu_action(action, ctx),
         }
         self.apply_folding(ctx, id, index, &edit);
         self.ask_for_folding(ctx, index);
@@ -304,17 +338,7 @@ impl App {
     }
 
     fn editor_diagnostics(&self, tab: &Document) -> Vec<DiagnosticMark> {
-        let mut marks = self.server_diagnostics(tab);
-        marks.extend(
-            crate::http::warnings(self, tab)
-                .into_iter()
-                .map(|(range, label)| DiagnosticMark {
-                    range,
-                    label,
-                    color: pal().amber,
-                }),
-        );
-        marks
+        self.server_diagnostics(tab)
     }
 
     fn server_diagnostics(&self, tab: &Document) -> Vec<DiagnosticMark> {
@@ -682,6 +706,11 @@ impl App {
             .ghost(&suggest::Key::new(&tab.relative, &tab.text, tab.cursor))
     }
 
+    /// Tab accepts a suggestion, or else indents; true if it changed the text.
+    fn tab_key(&mut self, ctx: &Context, id: egui::Id, index: usize) -> bool {
+        self.accept_ghost(ctx, id, index) || self.indent_on_tab(ctx, id, index)
+    }
+
     /// Tab inserts the suggestion after the caret and Esc dismisses it; true if Tab did.
     fn accept_ghost(&mut self, ctx: &Context, id: egui::Id, index: usize) -> bool {
         if self.ghost_text(index).is_none() || !ctx.memory(|memory| memory.has_focus(id)) {
@@ -778,24 +807,10 @@ impl App {
                             }
                         }
                         for &tool in &self.tools {
-                            ui.add_space(4.0);
-                            let tab = chrome::tab(
-                                ui,
-                                None,
-                                None,
-                                &tool.title(),
-                                self.tool == Some(tool),
-                                None,
-                                false,
-                            );
-                            if tab.clicked() {
-                                tool_select = Some(tool);
-                            }
-                            if tab.middle_clicked()
-                                || chrome::tab_button(ui, atlas, 11, &t!("editor.tab.close"), true)
-                                    .clicked()
-                            {
-                                tool_close = Some(tool);
+                            match tool_tab(ui, atlas, tool, self.tool == Some(tool)) {
+                                Some(TabClick::Open) => tool_select = Some(tool),
+                                Some(TabClick::Close) => tool_close = Some(tool),
+                                Some(TabClick::CloseAll) | None => {}
                             }
                         }
                         ui.add_space(5.0);
@@ -911,8 +926,8 @@ impl App {
                     egui::ScrollArea::vertical()
                         .max_height(240.0)
                         .show(ui, |ui| {
-                            if let Some(text) = &self.hover {
-                                ui.add(egui::Label::new(text).selectable(true).wrap());
+                            if let Some(parts) = &self.hover {
+                                crate::documentation::show(ui, &mut self.markdown, parts);
                             }
                         });
                 });
@@ -922,8 +937,12 @@ impl App {
             return;
         }
 
-        let mut choose = None;
+        self.document_selected();
         let scroll_to_selection = std::mem::take(&mut self.completion.scroll_to_selection);
+        let width = 380.0_f32.min((ctx.content_rect().width() - 24.0).max(100.0));
+        // Without room for both side by side the documentation goes below the list.
+        let beside = ctx.content_rect().width() >= width + DOCS_WIDTH + 48.0;
+        let mut choose = None;
         egui::Window::new(t!("editor.completion.title"))
             .id(egui::Id::unique("completion-popup"))
             .fixed_pos(caret + egui::vec2(0.0, 4.0))
@@ -931,51 +950,46 @@ impl App {
             .title_bar(false)
             .movable(false)
             .resizable(false)
-            .frame(
-                Frame::new()
-                    .fill(pal().panel)
-                    .corner_radius(10.0)
-                    .stroke(Stroke::new(1.0_f32, pal().line))
-                    .inner_margin(5.0)
-                    .shadow(egui::epaint::Shadow {
-                        offset: [0, 6],
-                        blur: 18,
-                        spread: 0,
-                        color: Color32::from_black_alpha(90),
-                    }),
-            )
+            .frame(popup_frame())
             .show(ctx, |ui| {
-                ui.set_width(380.0_f32.min((ctx.content_rect().width() - 24.0).max(100.0)));
                 ui.spacing_mut().item_spacing.y = 2.0;
-                egui::ScrollArea::vertical()
-                    .id_salt("completion-list")
-                    .max_height(262.0)
-                    .auto_shrink([false, true])
-                    .show(ui, |ui| {
-                        for (index, suggestion) in self.completion.items.iter().enumerate() {
-                            let selected = index == self.completion.index;
-                            let response = completion_row(ui, suggestion, selected);
-                            if selected && scroll_to_selection {
-                                ui.scroll_to_rect(response.rect, None);
-                            }
-                            if response.clicked() {
-                                choose = Some(index);
-                            }
-                        }
-                    });
-                if let Some(docs) = self
+                let documented = self
                     .completion
-                    .items
-                    .get(self.completion.index)
-                    .and_then(crate::completion::Item::documentation)
-                {
+                    .documented
+                    .as_ref()
+                    .filter(|documented| !documented.parts.is_empty());
+                let mut list = |ui: &mut Ui| {
+                    ui.set_width(width);
+                    choose = completion_list(ui, &self.completion, scroll_to_selection);
+                };
+                let mut docs = |ui: &mut Ui, width: f32| {
+                    if let Some(documented) = documented {
+                        ui.set_width(width);
+                        egui::ScrollArea::vertical()
+                            .id_salt(("completion-docs", self.completion.index))
+                            .max_height(262.0)
+                            .auto_shrink([false, true])
+                            .show(ui, |ui| {
+                                crate::documentation::show(
+                                    ui,
+                                    &mut self.markdown,
+                                    &documented.parts,
+                                );
+                            });
+                    }
+                };
+                if documented.is_none() {
+                    list(ui);
+                } else if beside {
+                    ui.horizontal_top(|ui| {
+                        ui.vertical(&mut list);
+                        ui.separator();
+                        ui.vertical(|ui| docs(ui, DOCS_WIDTH));
+                    });
+                } else {
+                    list(ui);
                     ui.separator();
-                    egui::ScrollArea::vertical()
-                        .id_salt(("completion-docs", self.completion.index))
-                        .max_height(120.0)
-                        .show(ui, |ui| {
-                            ui.add(egui::Label::new(docs).wrap());
-                        });
+                    docs(ui, width);
                 }
             });
         if let Some(index) = choose {
@@ -1017,6 +1031,45 @@ impl App {
         }
         self.shift_down = shift;
     }
+}
+
+/// The width of the documentation shown with the completion list.
+const DOCS_WIDTH: f32 = 340.0;
+
+fn popup_frame() -> Frame {
+    Frame::new()
+        .fill(pal().panel)
+        .corner_radius(10.0)
+        .stroke(Stroke::new(1.0_f32, pal().line))
+        .inner_margin(5.0)
+        .shadow(egui::epaint::Shadow {
+            offset: [0, 6],
+            blur: 18,
+            spread: 0,
+            color: Color32::from_black_alpha(90),
+        })
+}
+
+/// The suggestions; the one clicked is returned.
+fn completion_list(ui: &mut Ui, completion: &crate::Completion, scroll: bool) -> Option<usize> {
+    let mut choose = None;
+    egui::ScrollArea::vertical()
+        .id_salt("completion-list")
+        .max_height(262.0)
+        .auto_shrink([false, true])
+        .show(ui, |ui| {
+            for (index, suggestion) in completion.items.iter().enumerate() {
+                let selected = index == completion.index;
+                let response = completion_row(ui, suggestion, selected);
+                if selected && scroll {
+                    ui.scroll_to_rect(response.rect, None);
+                }
+                if response.clicked() {
+                    choose = Some(index);
+                }
+            }
+        });
+    choose
 }
 
 pub(crate) fn editor_id(root: Option<&Path>, path: &Path) -> egui::Id {
@@ -1273,8 +1326,11 @@ struct CodeView<'app> {
     font: FontId,
     row_height: f32,
     line_numbers: bool,
+    highlight_current_line: bool,
     /// Long lines continue on the next row instead of running off the right edge.
     wrap: bool,
+    /// The file is a `.http` file, whose menu has the request actions.
+    http: bool,
     /// The file's server can answer a trace.
     trace: bool,
     /// The jump to the matching bracket was asked for this frame.
@@ -1295,6 +1351,29 @@ struct CodeView<'app> {
 
 /// Points from the gutter's left edge to the center of a breakpoint's dot.
 const BREAKPOINT_X: f32 = 15.0;
+/// The middle of a mark that sits at the gutter's left edge, from that edge.
+const MARK_X: f32 = 5.0;
+
+/// The middle of a mark from the gutter's left edge: a boxed mark follows the line number.
+fn mark_x(mark: &crate::gutter::GutterMark, width: f32) -> f32 {
+    if mark.boxed {
+        width - ARROW_WIDTH - 8.5
+    } else {
+        MARK_X
+    }
+}
+
+/// How much wider the gutter is for the boxed marks.
+const MARK_SLOT: f32 = 17.0;
+
+/// Whether a point `x` from the gutter's left edge is on the mark.
+fn on_mark(mark: &crate::gutter::GutterMark, x: f32, width: f32) -> bool {
+    if mark.boxed {
+        (width - ARROW_WIDTH - 17.0..width - ARROW_WIDTH).contains(&x)
+    } else {
+        x < 10.0
+    }
+}
 
 /// Points at the gutter's right edge that a click on a header line folds or opens.
 const ARROW_WIDTH: f32 = 16.0;
@@ -1309,10 +1388,18 @@ fn gutter_width(line_numbers: bool, font_size: f32) -> f32 {
     }
 }
 
+#[derive(Clone, Copy)]
 enum EditorMenuAction {
     InlineAgent,
     Save,
     Reload,
+    RunRequest,
+    RunAll,
+    CopyCurl,
+    ClearCookies,
+    GetToken,
+    RefreshToken,
+    History,
 }
 
 /// What happened in the code editor during a frame.
@@ -1338,7 +1425,16 @@ struct Edit {
 
 impl CodeView<'_> {
     fn gutter_width(&self) -> f32 {
-        gutter_width(self.line_numbers, self.font.size)
+        gutter_width(self.line_numbers, self.font.size) + self.mark_slot()
+    }
+
+    /// The room between the line numbers and the fold arrows for the boxed marks.
+    fn mark_slot(&self) -> f32 {
+        if self.line_numbers && self.marks.iter().any(|(_, mark)| mark.boxed) {
+            MARK_SLOT
+        } else {
+            0.0
+        }
     }
 
     /// Test marks at the gutter's left edge, breakpoints and the debugger's stop next to
@@ -1369,11 +1465,23 @@ impl CodeView<'_> {
             );
         }
         for (line, mark) in self.marks {
+            let x = mark_x(mark, gutter.width());
+            if mark.boxed {
+                let button =
+                    egui::Rect::from_center_size(center(*line, x), egui::Vec2::splat(15.0));
+                ui.painter().rect(
+                    button,
+                    4,
+                    pal().card,
+                    egui::Stroke::new(1.0, pal().line),
+                    egui::StrokeKind::Inside,
+                );
+            }
             ui.painter().text(
-                center(*line, 5.0),
+                center(*line, x),
                 egui::Align2::CENTER_CENTER,
                 mark.glyph,
-                FontId::proportional(self.font.size * 0.8),
+                FontId::proportional(self.font.size * if mark.boxed { 0.6 } else { 0.8 }),
                 mark.color,
             );
         }
@@ -1382,7 +1490,9 @@ impl CodeView<'_> {
             let tooltip = self
                 .marks
                 .iter()
-                .find(|(mark, _)| *mark == line && hover.x < gutter.left() + 10.0)
+                .find(|(at, mark)| {
+                    *at == line && on_mark(mark, hover.x - gutter.left(), gutter.width())
+                })
                 .and_then(|(_, mark)| mark.tooltip.as_deref());
             if let Some(tooltip) = tooltip {
                 response.clone().on_hover_text(tooltip);
@@ -1396,7 +1506,9 @@ impl CodeView<'_> {
         let action = self
             .marks
             .iter()
-            .find(|(mark, _)| *mark == line && pointer.x < gutter.left() + 10.0)
+            .find(|(at, mark)| {
+                *at == line && on_mark(mark, pointer.x - gutter.left(), gutter.width())
+            })
             .map(|(_, mark)| mark.action);
         Some((line, action))
     }
@@ -1413,7 +1525,10 @@ impl CodeView<'_> {
         let viewport = ui.clip_rect();
         for line in rows.visible(viewport.top() - text_top, viewport.bottom() - text_top) {
             ui.painter().text(
-                egui::pos2(gutter.right() - 18.0, text_top + rows.first_center(line)),
+                egui::pos2(
+                    gutter.right() - 18.0 - self.mark_slot(),
+                    text_top + rows.first_center(line),
+                ),
                 egui::Align2::RIGHT_CENTER,
                 fold.map_or(line, |projection| projection.real_line(line)) + 1,
                 self.font.clone(),
@@ -1671,12 +1786,14 @@ impl CodeView<'_> {
         );
         let (line_top, line_bottom) = rows.span(active_line);
         let top = output.galley_pos.y + line_top;
-        self.paint_active_row(
-            ui,
-            gutter,
-            active_row,
-            (top, output.galley_pos.y + line_bottom),
-        );
+        if self.highlight_current_line {
+            self.paint_active_row(
+                ui,
+                gutter,
+                active_row,
+                (top, output.galley_pos.y + line_bottom),
+            );
+        }
         if self.scroll == Scroll::Line {
             self.center_row(ui, egui::pos2(output.galley_pos.x, top));
         }
@@ -1827,6 +1944,25 @@ impl CodeView<'_> {
         })
     }
 
+    /// What the text edit asks about pointer gestures, extra carets and Enter.
+    fn pointer<'a>(
+        &self,
+        ui: &Ui,
+        path: &Path,
+        carets: &'a mut Carets,
+        fold: Option<Folded<'a>>,
+    ) -> crate::carets::Pointer<'a> {
+        crate::carets::Pointer {
+            fold: fold.map(|fold| (fold.projection, fold.real)),
+            carets,
+            mac: ui.ctx().os() == egui::os::OperatingSystem::Mac,
+            row_height: self.row_height,
+            char_width: ui.fonts_mut(|fonts| fonts.glyph_width(&self.font, ' ')),
+            php: crate::phpdoc::is_php(path),
+            expanded: std::cell::Cell::default(),
+        }
+    }
+
     fn show(
         &self,
         ui: &mut Ui,
@@ -1863,13 +1999,7 @@ impl CodeView<'_> {
                 .get_or_insert_with(Highlight::default)
                 .galley(ui, text.as_str(), &source)
         };
-        let mut pointer = crate::carets::Pointer {
-            fold: fold.map(|fold| (fold.projection, fold.real)),
-            carets: &mut *carets,
-            mac: ui.ctx().os() == egui::os::OperatingSystem::Mac,
-            row_height,
-            char_width: ui.fonts_mut(|fonts| fonts.glyph_width(&self.font, ' ')),
-        };
+        let mut pointer = self.pointer(ui, &tab.relative, carets, fold);
         let selection = widget_selection(ui.ctx(), self.id);
         let mut recorder = crate::foldview::Recorder::new(&mut tab.text, selection);
         let output = crate::text_edit::TextEdit::multiline(&mut recorder)
@@ -1884,6 +2014,9 @@ impl CodeView<'_> {
             .show(ui);
         let changes = recorder.into_changes();
         Layout::of(&output).store(ui.ctx());
+        if let Some(before) = pointer.expanded.take() {
+            tab.undo.checkpoint(&before);
+        }
         let reveal = (self.scroll == Scroll::Caret).then_some(row_height);
         let real = fold.map_or(tab.text.as_str(), |fold| fold.real);
         follow_carets(
@@ -1945,7 +2078,7 @@ impl CodeView<'_> {
         }
         output
             .response
-            .context_menu(|ui| editor_menu(ui, self.trace, &mut edit));
+            .context_menu(|ui| editor_menu(ui, self.trace, self.http, &mut edit));
         edit
     }
 }
@@ -2098,7 +2231,7 @@ fn minimap_rect(ui: &Ui) -> egui::Rect {
 
 /// The editor's context menu for language, folding, agent and file actions. The call
 /// hierarchy is left out where a `trace` cannot work.
-fn editor_menu(ui: &mut Ui, trace: bool, edit: &mut Edit) {
+fn editor_menu(ui: &mut Ui, trace: bool, http: bool, edit: &mut Edit) {
     for (operation, title) in [
         (Operation::Complete, t!("editor.menu.completions")),
         (Operation::References, t!("editor.menu.usages")),
@@ -2127,6 +2260,26 @@ fn editor_menu(ui: &mut Ui, trace: bool, edit: &mut Edit) {
         if ui.button(t!(title)).clicked() {
             edit.fold_command = Some(command);
             ui.close();
+        }
+    }
+    if http {
+        ui.separator();
+        for (action, title) in [
+            (EditorMenuAction::RunRequest, t!("editor.menu.http.run")),
+            (EditorMenuAction::RunAll, t!("http.bar.run_all")),
+            (EditorMenuAction::CopyCurl, t!("editor.menu.http.copy_curl")),
+            (EditorMenuAction::ClearCookies, t!("http.cookies.clear")),
+            (EditorMenuAction::History, t!("http.history.open")),
+            (EditorMenuAction::GetToken, t!("http.menu.get_token")),
+            (
+                EditorMenuAction::RefreshToken,
+                t!("http.menu.refresh_token"),
+            ),
+        ] {
+            if ui.button(title).clicked() {
+                edit.menu_action = Some(action);
+                ui.close();
+            }
         }
     }
     ui.separator();
@@ -2353,22 +2506,72 @@ enum TabClick {
     CloseAll,
 }
 
-/// One file tab: badge, name, the unsaved dot or the close button.
-fn file_tab(
+/// What stands before a tab's name.
+enum TabGlyph<'a> {
+    /// The two-letter mark of a file type, in the color of the type.
+    Badge(&'a str, Color32),
+    /// The gear of the settings.
+    Gear,
+    /// Nothing: the name starts at the tab's edge.
+    None,
+}
+
+impl TabGlyph<'_> {
+    /// Where the name starts, from the tab's left edge.
+    fn inset(&self) -> f32 {
+        match self {
+            Self::Badge(..) | Self::Gear => 34.0,
+            Self::None => 14.0,
+        }
+    }
+}
+
+/// How one closable tab looks.
+struct TabLook<'a> {
+    label: &'a str,
+    glyph: TabGlyph<'a>,
+    tooltip: String,
+    active: bool,
+    /// Unsaved changes: an amber dot takes the place of the close button until the pointer
+    /// comes over it.
+    dirty: bool,
+}
+
+/// The two hit areas of a closable tab.
+struct TabHit {
+    open: egui::Response,
+    dismiss: egui::Response,
+}
+
+impl TabHit {
+    /// A click on the close button, or a middle click anywhere on the tab, closes it.
+    fn closes(&self) -> bool {
+        self.dismiss.clicked() || self.open.middle_clicked() || self.dismiss.middle_clicked()
+    }
+}
+
+/// A closable tab, the one shape that file tabs and tool tabs (Settings, Runs…) share: the
+/// name and the close button are one element, so the hover fill, the active underline and the
+/// middle click act on all of it.
+fn closable_tab(
     ui: &mut Ui,
     atlas: Option<&egui::TextureHandle>,
-    tab: &Document,
-    index: usize,
-    active: bool,
-) -> Option<TabClick> {
-    let label = name(&tab.relative);
-    let (badge, color) = file_badge(&tab.relative);
+    id: egui::Id,
+    look: &TabLook<'_>,
+) -> TabHit {
+    let TabLook {
+        label,
+        glyph,
+        active,
+        ..
+    } = look;
     let text_width = ui
         .painter()
-        .layout_no_wrap(label.clone(), FontId::proportional(13.0), pal().ink)
+        .layout_no_wrap((*label).to_owned(), FontId::proportional(13.0), pal().ink)
         .size()
         .x;
-    let width = (text_width + 87.0).clamp(127.0, 245.0);
+    let inset = glyph.inset();
+    let width = (text_width + inset + 53.0).clamp(127.0, 245.0);
     let (rect, _) =
         ui.allocate_exact_size(egui::vec2(width, chrome::TAB_HEIGHT), egui::Sense::hover());
     // A square as tall as the tab, flush with its right edge.
@@ -2379,23 +2582,15 @@ fn file_tab(
     let open_rect =
         egui::Rect::from_min_max(rect.min, egui::pos2(close_rect.left(), rect.bottom()));
     let open = ui
-        .interact(
-            open_rect,
-            ui.scope_id().with(("select", index)),
-            egui::Sense::click(),
-        )
-        .on_hover_text(tab.relative.display().to_string());
+        .interact(open_rect, id.with("select"), egui::Sense::click())
+        .on_hover_text(&look.tooltip);
     let dismiss = ui
-        .interact(
-            close_rect,
-            ui.scope_id().with(("close", index)),
-            egui::Sense::click(),
-        )
+        .interact(close_rect, id.with("close"), egui::Sense::click())
         .on_hover_text(t!("editor.tab.close"));
-    if active || open.hovered() || dismiss.hovered() {
+    if *active || open.hovered() || dismiss.hovered() {
         ui.painter().rect_filled(rect, 0.0, pal().card);
     }
-    open.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, active, &label));
+    open.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, *active, label));
     dismiss.widget_info(|| {
         egui::WidgetInfo::labeled(egui::Role::Button, true, t!("editor.tab.close"))
     });
@@ -2406,10 +2601,21 @@ fn file_tab(
             chrome::close_fill(dismiss.is_pointer_button_down_on()),
         );
     }
-    let ink = if active { pal().ink } else { pal().muted };
-    paint_clipped(ui, open_rect, 12.0, badge, FontId::monospace(10.0), color);
-    paint_clipped(ui, open_rect, 34.0, &label, FontId::proportional(13.0), ink);
-    if tab.dirty() && !dismiss.hovered() {
+    let ink = if *active { pal().ink } else { pal().muted };
+    match glyph {
+        TabGlyph::Badge(badge, color) => {
+            paint_clipped(ui, open_rect, 12.0, badge, FontId::monospace(10.0), *color);
+        }
+        TabGlyph::Gear => chrome::paint_gear(
+            ui,
+            egui::pos2(open_rect.left() + 21.0, open_rect.center().y),
+            0.9,
+            if *active { pal().accent } else { pal().muted },
+        ),
+        TabGlyph::None => {}
+    }
+    paint_clipped(ui, open_rect, inset, label, FontId::proportional(13.0), ink);
+    if look.dirty && !dismiss.hovered() {
         ui.painter()
             .circle_filled(close_rect.center(), 3.0, pal().amber);
     } else {
@@ -2425,11 +2631,36 @@ fn file_tab(
         rect.y_range(),
         Stroke::new(1.0_f32, pal().soft_line),
     );
-    if active {
+    if *active {
         chrome::underline(ui, rect, 9.0);
     }
+    TabHit { open, dismiss }
+}
+
+/// One file tab: badge, name, the unsaved dot or the close button.
+fn file_tab(
+    ui: &mut Ui,
+    atlas: Option<&egui::TextureHandle>,
+    tab: &Document,
+    index: usize,
+    active: bool,
+) -> Option<TabClick> {
+    let label = name(&tab.relative);
+    let (badge, color) = file_badge(&tab.relative);
+    let hit = closable_tab(
+        ui,
+        atlas,
+        ui.scope_id().with(("file-tab", index)),
+        &TabLook {
+            label: &label,
+            glyph: TabGlyph::Badge(badge, color),
+            tooltip: tab.relative.display().to_string(),
+            active,
+            dirty: tab.dirty(),
+        },
+    );
     let mut action = None;
-    open.context_menu(|ui| {
+    hit.open.context_menu(|ui| {
         if ui.button(t!("editor.tab.close")).clicked() {
             action = Some(TabClick::Close);
             ui.close();
@@ -2439,12 +2670,45 @@ fn file_tab(
             ui.close();
         }
     });
-    if dismiss.clicked() || open.middle_clicked() {
+    if hit.closes() {
         Some(TabClick::Close)
-    } else if open.clicked() {
+    } else if hit.open.clicked() {
         Some(TabClick::Open)
     } else {
         action
+    }
+}
+
+/// One tool tab (Settings, Runs…), drawn like a file tab.
+fn tool_tab(
+    ui: &mut Ui,
+    atlas: Option<&egui::TextureHandle>,
+    tool: tools::Tool,
+    active: bool,
+) -> Option<TabClick> {
+    let title = tool.title();
+    let hit = closable_tab(
+        ui,
+        atlas,
+        ui.scope_id().with(("tool-tab", tool.id())),
+        &TabLook {
+            label: &title,
+            glyph: if tool == tools::Tool::Settings {
+                TabGlyph::Gear
+            } else {
+                TabGlyph::None
+            },
+            tooltip: title.to_string(),
+            active,
+            dirty: false,
+        },
+    );
+    if hit.closes() {
+        Some(TabClick::Close)
+    } else if hit.open.clicked() {
+        Some(TabClick::Open)
+    } else {
+        None
     }
 }
 
@@ -2685,13 +2949,13 @@ mod completion_tests {
         let resolve = |app: &App| app.http_request(&app.tabs[0], 0, app.http.choice(path).name());
         // No environment: `host` has no value.
         assert!(resolve(&app).is_err());
-        assert_eq!(crate::http::warnings(&app, &app.tabs[0]).len(), 2);
+        assert_eq!(crate::http::problems(&app, &app.tabs[0]).problems.len(), 2);
         app.http
             .choices
             .insert(path.into(), crate::http::Choice::Named("dev".into()));
         let (_, dev) = resolve(&app).map_err(io::Error::other)?;
         assert_eq!(dev.url, "http://dev.test/x?u=me&m=from-dotenv");
-        assert_eq!(crate::http::warnings(&app, &app.tabs[0]).len(), 0);
+        assert_eq!(crate::http::problems(&app, &app.tabs[0]).problems.len(), 0);
         app.http
             .choices
             .insert(path.into(), crate::http::Choice::Named("prod".into()));
@@ -2800,7 +3064,7 @@ mod completion_tests {
         for line in [0, 8, 12] {
             app.execute_http_at(line, &ctx);
             for _ in 0..500 {
-                app.poll_http();
+                app.poll_http(&ctx);
                 if app.http.job.is_none() {
                     break;
                 }
@@ -2872,6 +3136,82 @@ mod completion_tests {
         assert_eq!(app.tabs[0].text, "  function name() {}");
         assert_eq!(app.tabs[0].pending_destination(), Some(&(11..15)));
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tab_tests {
+    use super::*;
+    use crate::RunUiQuiet as _;
+    use egui::{Event, Modifiers, PointerButton, Pos2};
+
+    /// One frame with a closable tab: its rect, whether it asks to close and whether a click
+    /// opened it.
+    fn frame(ctx: &Context, events: Vec<Event>) -> (egui::Rect, bool, bool) {
+        let look = TabLook {
+            label: "Settings",
+            glyph: TabGlyph::Gear,
+            tooltip: String::new(),
+            active: false,
+            dirty: false,
+        };
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                Pos2::ZERO,
+                egui::vec2(800.0, 400.0),
+            )),
+            events,
+            ..Default::default()
+        };
+        let mut seen = (egui::Rect::NOTHING, false, false);
+        ctx.run_ui_quiet(input, |ui| {
+            let id = ui.scope_id().with("tab");
+            let hit = closable_tab(ui, None, id, &look);
+            seen = (
+                hit.open.rect.union(hit.dismiss.rect),
+                hit.closes(),
+                hit.open.clicked(),
+            );
+        });
+        seen
+    }
+
+    /// Presses and releases `button` at a place on the tab, and reports what the release did:
+    /// whether the tab asks to close, and whether it was opened by a click.
+    fn gesture(button: PointerButton, at: impl Fn(egui::Rect) -> Pos2) -> (bool, bool) {
+        let ctx = Context::default();
+        let (rect, ..) = frame(&ctx, vec![]);
+        let at = at(rect);
+        frame(&ctx, vec![Event::PointerMoved(at)]);
+        let mut last = (rect, false, false);
+        for pressed in [true, false] {
+            last = frame(
+                &ctx,
+                vec![Event::PointerButton {
+                    pos: at,
+                    button,
+                    pressed,
+                    modifiers: Modifiers::NONE,
+                }],
+            );
+        }
+        (last.1, last.2)
+    }
+
+    #[test]
+    fn a_middle_click_on_the_name_or_the_close_button_closes_the_tab() {
+        let name = |rect: egui::Rect| rect.left_center() + egui::vec2(40.0, 0.0);
+        let cross = |rect: egui::Rect| rect.right_center() - egui::vec2(10.0, 0.0);
+        assert_eq!(gesture(PointerButton::Middle, name), (true, false));
+        assert_eq!(gesture(PointerButton::Middle, cross), (true, false));
+    }
+
+    #[test]
+    fn a_click_closes_the_tab_only_on_the_close_button() {
+        let name = |rect: egui::Rect| rect.left_center() + egui::vec2(40.0, 0.0);
+        let cross = |rect: egui::Rect| rect.right_center() - egui::vec2(10.0, 0.0);
+        assert_eq!(gesture(PointerButton::Primary, name), (false, true));
+        assert_eq!(gesture(PointerButton::Primary, cross), (true, false));
     }
 }
 
@@ -3581,6 +3921,421 @@ mod caret_tests {
         Ok(())
     }
 
+    fn php(text: &str) -> io::Result<Harness> {
+        let os = egui::os::OperatingSystem::Nix;
+        let mut harness = Harness::with_file(text, os, Path::new("a.php"))?;
+        // No server: what is tested here works from the text alone.
+        harness.app.failed_servers.insert("phpactor".into());
+        Ok(harness)
+    }
+
+    fn enter(harness: &mut Harness) {
+        harness.frame(vec![key(Key::Enter, Modifiers::NONE)], Modifiers::NONE);
+    }
+
+    const LOAD: &str = "<?php\n\nfunction load($id) {\n    return $id;\n}\n";
+
+    #[test]
+    fn enter_after_a_doc_opener_writes_the_block() -> io::Result<()> {
+        let mut harness = php(LOAD)?;
+        jump(&mut harness, 6, 6);
+        type_text(&mut harness, "/**");
+        enter(&mut harness);
+        let written = "<?php\n/**\n * \n *\n * @param mixed $id\n * @return mixed\n */\nfunction load($id) {\n    return $id;\n}\n";
+        assert_eq!(harness.text(), written);
+        assert_eq!(harness.app.tabs[0].cursor, offset_of(written, "\n *\n"));
+        type_text(&mut harness, "Loads.");
+        assert!(harness.text().starts_with("<?php\n/**\n * Loads.\n *\n"));
+        // Enter inside the block continues it.
+        enter(&mut harness);
+        assert!(
+            harness
+                .text()
+                .starts_with("<?php\n/**\n * Loads.\n * \n *\n")
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn one_undo_takes_back_a_block_written_right_after_typing() -> io::Result<()> {
+        let mut harness = php(LOAD)?;
+        jump(&mut harness, 6, 6);
+        // Faster than the history's own steps.
+        harness.step = 0.05;
+        type_text(&mut harness, "/**");
+        enter(&mut harness);
+        assert!(harness.text().contains("@param mixed $id"));
+        let undo = Modifiers::COMMAND | Modifiers::CTRL;
+        harness.frame(vec![key(Key::Z, undo)], undo);
+        assert_eq!(
+            harness.text(),
+            "<?php\n/**\nfunction load($id) {\n    return $id;\n}\n"
+        );
+        assert_eq!(harness.app.tabs[0].cursor, 9);
+        Ok(())
+    }
+
+    #[test]
+    fn a_block_moves_to_the_indentation_of_the_method_below() -> io::Result<()> {
+        let typed = "<?php\nclass A\n{\n\n    public function load($id) {}\n}\n";
+        let mut harness = php(typed)?;
+        jump(&mut harness, 16, 16);
+        harness.step = 0.05;
+        type_text(&mut harness, "/**");
+        enter(&mut harness);
+        let written = "<?php\nclass A\n{\n    /**\n     * \n     *\n     * @param mixed $id\n     * @return void\n     */\n    public function load($id) {}\n}\n";
+        assert_eq!(harness.text(), written);
+        assert_eq!(harness.app.tabs[0].cursor, offset_of(written, "\n     *\n"));
+        // One undo puts `/**` back where it was typed.
+        let undo = Modifiers::COMMAND | Modifiers::CTRL;
+        harness.frame(vec![key(Key::Z, undo)], undo);
+        assert_eq!(
+            harness.text(),
+            "<?php\nclass A\n{\n/**\n    public function load($id) {}\n}\n"
+        );
+        assert_eq!(harness.app.tabs[0].cursor, 19);
+        Ok(())
+    }
+
+    #[test]
+    fn a_block_is_written_from_a_folded_declaration() -> io::Result<()> {
+        let mut harness = php("<?php\n/**\nfunction f($a) {\n    return $a;\n}\n$x;\n")?;
+        let tab = &mut harness.app.tabs[0];
+        assert!(tab.view.toggle(&tab.text, 2));
+        harness.frame(vec![], Modifiers::NONE);
+        harness.frame(vec![], Modifiers::NONE);
+        jump(&mut harness, 9, 9);
+        assert!(display(&harness).is_some_and(|shown| !shown.contains("return")));
+        enter(&mut harness);
+        let written = "<?php\n/**\n * \n *\n * @param mixed $a\n * @return mixed\n */\nfunction f($a) {\n    return $a;\n}\n$x;\n";
+        assert_eq!(harness.text(), written);
+        assert_eq!(harness.app.tabs[0].cursor, offset_of(written, "\n *\n"));
+        assert!(display(&harness).is_some_and(|shown| !shown.contains("return $a")));
+        Ok(())
+    }
+
+    #[test]
+    fn enter_stays_a_new_line_outside_php_doc_blocks() -> io::Result<()> {
+        let mut harness = Harness::new("/**\nfn f() {}\n", egui::os::OperatingSystem::Nix)?;
+        jump(&mut harness, 3, 3);
+        enter(&mut harness);
+        assert_eq!(harness.text(), "/**\n\nfn f() {}\n");
+
+        // With a selection no block is written; the open one is only continued.
+        let mut harness = php("<?php\n/**x\nfunction f($a) {}\n")?;
+        jump(&mut harness, 9, 10);
+        enter(&mut harness);
+        assert_eq!(harness.text(), "<?php\n/**\n * \nfunction f($a) {}\n");
+        Ok(())
+    }
+
+    #[test]
+    fn several_carets_get_plain_new_lines() -> io::Result<()> {
+        let mut harness = php("<?php\n/**\n/**\n")?;
+        let (start, row) = harness.origin();
+        let at = |line: f32| start + egui::vec2(harness.char_width() * 8.0, row * line);
+        let (first, second) = (at(1.0), at(2.0));
+        harness.click(first, Modifiers::NONE);
+        harness.click(second, Modifiers::ALT | Modifiers::SHIFT);
+        assert_eq!(harness.app.carets.len(), 2);
+        harness.frame(vec![], Modifiers::NONE);
+        enter(&mut harness);
+        assert_eq!(harness.text(), "<?php\n/**\n\n/**\n\n");
+        Ok(())
+    }
+
+    fn suggestion(label: &str) -> crate::completion::Item {
+        crate::completion::Item::Server(serde_json::json!({"label": label}))
+    }
+
+    #[test]
+    fn enter_that_writes_a_block_takes_no_suggestion() -> io::Result<()> {
+        let mut harness = php(LOAD)?;
+        jump(&mut harness, 6, 6);
+        type_text(&mut harness, "/**");
+        harness.app.completion.items = vec![suggestion("private")];
+        enter(&mut harness);
+        assert!(harness.text().starts_with("<?php\n/**\n * \n *\n * @param"));
+        assert!(!harness.text().contains("private"));
+        assert!(harness.app.completion.items.is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn accepting_a_tag_keeps_one_at_sign() -> io::Result<()> {
+        for (typed, label, expected) in [
+            ("@pa", "@param", "@param"),
+            ("@", "@return", "@return"),
+            ("@pa", "param", "@param"),
+            ("$na", "$name", "$name"),
+            ("@phpstan-ty", "@phpstan-type", "@phpstan-type"),
+            (r"@ORM\Col", r"@ORM\Column", r"@ORM\Column"),
+            (r"@ORM\Col", r"ORM\Column", r"@ORM\Column"),
+            // Only a tag reaches back over a dash.
+            ("$a-na", "name", "$a-name"),
+            ("a@b-c", "cd", "a@b-cd"),
+        ] {
+            let text = format!("<?php\n/**\n * {typed}\n */\n");
+            let mut harness = php(&text)?;
+            let at = offset_of(&text, "\n */");
+            jump(&mut harness, at, at);
+            harness.app.completion.items = vec![suggestion(label)];
+            harness.app.insert_completion(0);
+            assert_eq!(harness.text(), format!("<?php\n/**\n * {expected}\n */\n"));
+        }
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn completion_is_not_asked_for_in_doc_prose() -> io::Result<()> {
+        let _serial = crate::language::one_at_a_time();
+        for (typed, asks) in [
+            ("/**", false),
+            ("/** Us", false),
+            ("/** @pa", true),
+            ("us", true),
+        ] {
+            let mut harness = php("<?php\n\n")?;
+            harness.app.failed_servers.clear();
+            let root = harness.project.path().to_path_buf();
+            let client = crate::language::Client::start(
+                &root,
+                "phpactor",
+                &["cat".to_owned()],
+                harness.ctx.clone(),
+            )?;
+            harness.app.clients.insert("phpactor".into(), client);
+            jump(&mut harness, 6, 6);
+            type_text(&mut harness, typed);
+            harness.app.completion.last_edit = Instant::now()
+                .checked_sub(Duration::from_millis(300))
+                .expect("the editor's idle period");
+            harness.app.poll(&harness.ctx);
+            // A server that has not answered initialize keeps the request waiting.
+            assert_eq!(harness.app.queued.is_some(), asks, "{typed}");
+            // Asking by hand works everywhere.
+            harness
+                .app
+                .request(crate::Operation::Complete, &harness.ctx, false);
+            assert!(harness.app.queued.is_some(), "{typed}");
+        }
+        Ok(())
+    }
+
+    /// A PHP file with a list of two suggestions from a server that resolves them.
+    #[cfg(unix)]
+    fn suggestions(resolves: bool) -> io::Result<Harness> {
+        let mut harness = php("<?php\n\n")?;
+        let root = harness.project.path().to_path_buf();
+        let ctx = harness.ctx.clone();
+        let cat = ["cat".to_owned()];
+        let mut client = crate::language::Client::start(&root, "phpactor", &cat, ctx)?;
+        client.capabilities =
+            serde_json::json!({"completionProvider": {"resolveProvider": resolves}});
+        harness.app.clients.insert("phpactor".into(), client);
+        harness.app.completion.server = "phpactor".into();
+        harness.app.completion.items = vec![suggestion("first"), suggestion("second")];
+        Ok(harness)
+    }
+
+    #[cfg(unix)]
+    fn documented(harness: &Harness) -> Vec<crate::documentation::Part> {
+        let documented = harness.app.completion.documented.as_ref();
+        documented.map_or_else(Vec::new, |documented| documented.parts.clone())
+    }
+
+    #[cfg(unix)]
+    fn reply(documentation: &str) -> serde_json::Value {
+        serde_json::json!({"result": {
+            "label": "x",
+            "documentation": {"kind": "markdown", "value": documentation},
+        }})
+    }
+
+    /// The id the next request gets.
+    #[cfg(unix)]
+    fn next_id(harness: &Harness) -> u64 {
+        harness.app.next_id
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_selected_suggestion_is_resolved() -> io::Result<()> {
+        let _serial = crate::language::one_at_a_time();
+        let mut harness = suggestions(true)?;
+        let first = next_id(&harness);
+        harness.app.document_selected();
+        assert_eq!(next_id(&harness), first + 1, "asked once");
+        harness.app.document_selected();
+        assert_eq!(next_id(&harness), first + 1, "and not again");
+
+        // The selection moves on before the answer.
+        harness.app.completion.index = 1;
+        harness.app.document_selected();
+        assert!(
+            !harness
+                .app
+                .item_resolved("phpactor", first, &reply("of the first"))
+        );
+        assert_eq!(documented(&harness), []);
+        assert!(
+            !harness
+                .app
+                .item_resolved("other", first + 1, &reply("of another server"))
+        );
+        assert!(
+            harness
+                .app
+                .item_resolved("phpactor", first + 1, &reply("of the second"))
+        );
+        assert_eq!(
+            documented(&harness),
+            [crate::documentation::Part::Markdown("of the second".into())]
+        );
+
+        // A closed list takes no answer, and accepting does not wait for one.
+        harness.app.completion.index = 0;
+        harness.app.document_selected();
+        harness.app.insert_completion(0);
+        assert!(harness.text().contains("first"));
+        assert!(
+            !harness
+                .app
+                .item_resolved("phpactor", first + 2, &reply("too late"))
+        );
+        assert!(harness.app.completion.documented.is_none());
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_server_without_resolve_is_not_asked() -> io::Result<()> {
+        let _serial = crate::language::one_at_a_time();
+        let mut harness = suggestions(false)?;
+        let first = next_id(&harness);
+        harness.app.document_selected();
+        assert_eq!(next_id(&harness), first);
+        assert_eq!(documented(&harness), []);
+        // What an item carries itself is shown.
+        harness.app.completion.documented = None;
+        harness.app.completion.items = vec![crate::completion::Item::Server(serde_json::json!({
+            "label": "a", "detail": "a(): int", "documentation": "Counts."
+        }))];
+        harness.app.document_selected();
+        assert_eq!(
+            documented(&harness),
+            [
+                crate::documentation::Part::Plain("a(): int".into()),
+                crate::documentation::Part::Plain("Counts.".into()),
+            ]
+        );
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_failed_resolve_is_reported() -> io::Result<()> {
+        let _serial = crate::language::one_at_a_time();
+        for (error, shown) in [
+            (
+                serde_json::json!({"message": "Index is broken"}),
+                "Index is broken".into(),
+            ),
+            (
+                serde_json::json!({"code": -32603}),
+                t!("app.status.server_error").into_owned(),
+            ),
+        ] {
+            let mut harness = suggestions(true)?;
+            let first = next_id(&harness);
+            harness.app.document_selected();
+            let message = serde_json::json!({"error": error});
+            assert!(harness.app.item_resolved("phpactor", first, &message));
+            assert_eq!(harness.app.status, shown);
+            assert_eq!(documented(&harness), []);
+        }
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_resolve_that_cannot_be_sent_is_reported() -> io::Result<()> {
+        let _serial = crate::language::one_at_a_time();
+        let mut harness = suggestions(true)?;
+        // A server that reads nothing, so that the queue to it fills up.
+        let root = harness.project.path().to_path_buf();
+        let ctx = harness.ctx.clone();
+        let sleep = ["sleep".to_owned(), "60".to_owned()];
+        let mut client = crate::language::Client::start(&root, "phpactor", &sleep, ctx)?;
+        client.capabilities = serde_json::json!({"completionProvider": {"resolveProvider": true}});
+        let large = serde_json::json!({"text": "x".repeat(1 << 18)});
+        while client.send(large.clone()).is_ok() {}
+        // The writer takes one more before the pipe blocks it.
+        std::thread::sleep(Duration::from_millis(200));
+        while client.send(large.clone()).is_ok() {}
+        harness.app.clients.insert("phpactor".into(), client);
+        let first = next_id(&harness);
+        harness.app.document_selected();
+        assert_eq!(
+            harness.app.status,
+            io::Error::from(io::ErrorKind::WouldBlock).to_string()
+        );
+        assert_eq!(next_id(&harness), first);
+        assert_eq!(documented(&harness), []);
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn documentation_is_drawn_beside_the_list() -> io::Result<()> {
+        let _serial = crate::language::one_at_a_time();
+        let mut harness = suggestions(true)?;
+        let width = |harness: &Harness| {
+            let popup = egui::Id::unique("completion-popup");
+            let rect = harness.ctx.memory(|memory| memory.area_rect(popup));
+            rect.expect("the list is open").width()
+        };
+        let first = next_id(&harness);
+        for _ in 0..3 {
+            harness.frame(vec![], Modifiers::NONE);
+        }
+        let alone = width(&harness);
+        assert!(
+            harness
+                .app
+                .item_resolved("phpactor", first, &reply("# Counts"))
+        );
+        for _ in 0..3 {
+            harness.frame(vec![], Modifiers::NONE);
+        }
+        assert!(
+            width(&harness) > alone + 300.0,
+            "{alone} {}",
+            width(&harness)
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn long_documentation_keeps_the_hover_panel_narrow_and_on_screen() -> io::Result<()> {
+        let mut harness = php("<?php\n")?;
+        let long = "word ".repeat(200);
+        let markdown = format!("### Title\n\n{long}\n\n```php\n{long}\n```\n\n- **$a**: {long}");
+        harness.app.hover = Some(crate::documentation::hover_parts(&serde_json::json!(
+            markdown
+        )));
+        for _ in 0..5 {
+            harness.frame(vec![], Modifiers::NONE);
+        }
+        let popup = egui::Id::unique("language-popup");
+        let rect = harness.ctx.memory(|memory| memory.area_rect(popup));
+        let rect = rect.expect("the panel is open");
+        assert!(rect.width() < 450.0, "{rect:?}");
+        assert!(rect.height() < 320.0, "{rect:?}");
+        Ok(())
+    }
+
     #[test]
     fn maximized_dock_hides_the_editor_until_restored() -> io::Result<()> {
         let mut harness = Harness::new("fn main() {}\n", egui::os::OperatingSystem::Nix)?;
@@ -4232,13 +4987,9 @@ mod caret_tests {
         harness.frame(vec![], Modifiers::NONE);
         harness.step = 0.05;
         let (origin, row) = harness.origin();
-        let width = super::gutter_width(
-            harness.app.preferences.line_numbers,
-            harness.app.preferences.font_size,
-        );
         let spacing = harness.ctx.global_style().spacing.item_spacing.x;
-        // The mark of the second request, on line 5.
-        let mark = origin + egui::vec2(-4.0 - 2.0 - spacing - width + 5.0, row * 5.0);
+        // The mark of the second request, on line 5, after its number.
+        let mark = origin + egui::vec2(-4.0 - 2.0 - spacing - 16.0 - 8.5, row * 5.0);
         harness.click(mark, Modifiers::NONE);
         harness.frame(vec![], Modifiers::NONE);
         assert!(
@@ -4986,6 +5737,33 @@ mod caret_tests {
         assert!(delay <= Duration::from_secs(10), "{delay:?}");
         assert!(delay > Duration::from_secs(8), "{delay:?}");
         app.clients.clear();
+        Ok(())
+    }
+
+    #[test]
+    fn line_appearance_controls_change_the_painted_band() -> io::Result<()> {
+        use crate::preferences::LineSpacing;
+        let mut harness = Harness::new("one\ntwo", egui::os::OperatingSystem::Nix)?;
+        for (spacing, enabled) in [
+            (LineSpacing::Compact, true),
+            (LineSpacing::Relaxed, true),
+            (LineSpacing::Relaxed, false),
+        ] {
+            harness.app.preferences.line_spacing = spacing;
+            harness.app.preferences.highlight_current_line = enabled;
+            harness.frame(vec![], Modifiers::NONE);
+            let app = &mut harness.app;
+            let output = harness
+                .ctx
+                .run_ui_quiet(egui::RawInput::default(), |ui| app.workbench(ui));
+            let height = output.shapes.iter().find_map(|shape| match &shape.shape {
+                egui::Shape::Rect(rect) if rect.fill == pal().current_line => {
+                    Some(rect.rect.height())
+                }
+                _ => None,
+            });
+            assert_eq!(height, enabled.then(|| app.preferences.row_height()));
+        }
         Ok(())
     }
 

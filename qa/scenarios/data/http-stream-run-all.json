@@ -1,0 +1,55 @@
+{
+  "name": "Run all lists a stream as sent, does not follow its events and goes on",
+  "feature": "data.http-stream",
+  "fixture": "rust-basic",
+  "files": {
+    "api.http": "### Events\nGET ${HTTP}/events\n\n### Users\nGET ${HTTP}/users\n"
+  },
+  "http": {
+    "GET /events": {
+      "stay_open": true,
+      "stream": [
+        {
+          "data": "one"
+        }
+      ]
+    },
+    "GET /users": {
+      "body": []
+    }
+  },
+  "modes": [
+    "headless"
+  ],
+  "steps": [
+    {
+      "open": "api.http"
+    },
+    {
+      "frames": 5
+    },
+    {
+      "click": "⏭  Run all"
+    },
+    {
+      "expect": {
+        "visible": "Ran 2 of 2 requests",
+        "timeout_ms": 5000
+      }
+    },
+    {
+      "expect": {
+        "visible": "Results"
+      }
+    },
+    {
+      "click": "SSE Events"
+    },
+    {
+      "expect": {
+        "visible": "The server answered with an event stream. A run does not follow events, so the stream was closed, and its capture and response handlers were skipped. Send the request on its own to follow it.",
+        "timeout_ms": 3000
+      }
+    }
+  ]
+}

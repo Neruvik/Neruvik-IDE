@@ -1394,7 +1394,14 @@ fn events(
                         extension.line_break(text.as_str(), start.index.0..end.index.0)
                     });
                     let mut ccursor = text.delete_selected(&cursor_range);
-                    text.insert_text_at(&mut ccursor, line_break.as_deref().unwrap_or("\n"), char_limit);
+                    let replaced = line_break.as_ref().map_or(0, |b| b.replaced);
+                    let start = ccursor.index.0.saturating_sub(replaced).into();
+                    text.delete_char_range(start..ccursor.index);
+                    ccursor.index = start;
+                    text.insert_text_at(&mut ccursor, line_break.as_ref().map_or("\n", |b| &b.text), char_limit);
+                    if let Some(line_break) = &line_break {
+                        ccursor.index = (start.0 + line_break.caret).into();
+                    }
                     Some(CursorMutation::Selection(CCursorRange::one(ccursor)))
                 } else {
                     ui.memory_mut(|mem| mem.surrender_focus(id)); // End input with enter

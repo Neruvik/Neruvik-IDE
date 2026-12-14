@@ -1,13 +1,22 @@
 //! Sends a request and keeps the response in parts.
 
 use super::{
+    cookies::Jar,
+    digest::Challenge,
     format::pretty_body,
+    network::{Network, ProxyMode},
     syntax::{Request, Save},
 };
+use reqwest::header::HeaderValue;
 use std::{
     fs,
-    io::Read,
+    io::{self, Read},
     path::{Path, PathBuf},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+        mpsc,
+    },
     time::{Duration, Instant, SystemTime},
 };
 
@@ -24,6 +33,8 @@ pub struct Response {
     pub body: Vec<u8>,
     pub elapsed_ms: u128,
     pub started: SystemTime,
+    /// The `Cookie` header that went with the request, from the jar and the file.
+    pub sent_cookie: Option<String>,
 }
 
 impl Response {
@@ -57,28 +68,249 @@ impl Response {
     }
 }
 
-fn client(request: &Request) -> Result<reqwest::blocking::Client, String> {
+/// What came back: the whole response, or the start of an endless one.
+pub enum Reply {
+    Whole(Response),
+    /// A `text/event-stream` response: its status and headers are in, its body is still coming.
+    Stream(Opened),
+}
+
+impl Reply {
+    fn head_mut(&mut self) -> &mut Response {
+        match self {
+            Self::Whole(response) => response,
+            Self::Stream(opened) => &mut opened.head,
+        }
+    }
+}
+
+/// A response whose body is read as it arrives, with no limit on its size or its length in time.
+pub struct Opened {
+    /// The status and the headers, with an empty body.
+    pub head: Response,
+    body: reqwest::blocking::Response,
+}
+
+/// One piece of a streamed body.
+pub enum Chunk {
+    Data(Vec<u8>),
+    /// The server closed the stream.
+    End,
+    Failed(String),
+}
+
+/// The body of a stream, read by a thread of its own and handed over piece by piece.
+///
+/// reqwest's blocking client cannot wait for a read for less than its request timeout, and a
+/// timed-out wait is not an error for a stream. So the thread reads, and the reader of the
+/// pieces waits for them for a short time, which is how it notices that it was told to stop.
+pub struct Chunks {
+    pub pieces: mpsc::Receiver<Chunk>,
+    stop: Arc<AtomicBool>,
+}
+
+impl Chunks {
+    /// Ends the thread at its next wake-up, which closes the connection. A server that is
+    /// silent keeps the connection until the request's timeout (`# @timeout`, 60 s by
+    /// default) or its next event.
+    pub fn stop(&self) {
+        self.stop.store(true, Ordering::SeqCst);
+    }
+}
+
+impl Drop for Chunks {
+    fn drop(&mut self) {
+        self.stop();
+    }
+}
+
+impl Opened {
+    /// Gives up on the body, which closes the connection, and keeps the status and the headers.
+    pub fn into_head(self) -> Response {
+        self.head
+    }
+
+    /// Starts reading the body.
+    pub fn chunks(self) -> Chunks {
+        let (sender, pieces) = mpsc::channel();
+        let stop = Arc::new(AtomicBool::new(false));
+        let stopped = Arc::clone(&stop);
+        let mut body = self.body;
+        std::thread::spawn(move || {
+            let mut buffer = [0_u8; 8192];
+            while !stopped.load(Ordering::SeqCst) {
+                let piece = match body.read(&mut buffer) {
+                    Ok(0) => Chunk::End,
+                    Ok(read) => Chunk::Data(buffer[..read].to_vec()),
+                    // The wait ran out and nothing arrived: wait on, the stream is not over.
+                    Err(error) if is_timeout(&error) => continue,
+                    Err(error) => Chunk::Failed(error.to_string()),
+                };
+                let last = !matches!(piece, Chunk::Data(_));
+                if sender.send(piece).is_err() || last {
+                    break;
+                }
+            }
+        });
+        Chunks { pieces, stop }
+    }
+}
+
+/// Whether a read failed only because the request's timeout ran out while the server was silent.
+/// reqwest reports that as a `decode` error with the timeout as its source, in an `io::Error`
+/// of kind `Other`.
+fn is_timeout(error: &io::Error) -> bool {
+    error.kind() == io::ErrorKind::TimedOut
+        || error
+            .get_ref()
+            .and_then(|inner| inner.downcast_ref::<reqwest::Error>())
+            .is_some_and(reqwest::Error::is_timeout)
+}
+
+/// Whether a response is a server-sent event stream: a success whose `Content-Type` says so.
+fn is_event_stream(status: reqwest::StatusCode, headers: &[(String, String)]) -> bool {
+    status.is_success()
+        && headers
+            .iter()
+            .find(|(name, _)| name.eq_ignore_ascii_case("content-type"))
+            .and_then(|(_, value)| value.split(';').next())
+            .is_some_and(|kind| kind.trim().eq_ignore_ascii_case("text/event-stream"))
+}
+
+/// The cookie store of one request: it gives out every cookie of the jar, and takes in the
+/// cookies of the responses unless the request says `# @no-cookie-jar`.
+struct Recorder {
+    jar: Arc<Jar>,
+    save: bool,
+}
+
+impl reqwest::cookie::CookieStore for Recorder {
+    fn set_cookies(&self, headers: &mut dyn Iterator<Item = &HeaderValue>, url: &url::Url) {
+        if self.save {
+            let texts: Vec<&str> = headers.filter_map(|value| value.to_str().ok()).collect();
+            self.jar.store(texts, url);
+        }
+    }
+
+    fn cookies(&self, url: &url::Url) -> Option<HeaderValue> {
+        self.jar
+            .header(url)
+            .and_then(|text| HeaderValue::from_str(&text).ok())
+    }
+}
+
+/// What the client needs besides the request: the network settings, and the cookie jar
+/// with the file it is saved in.
+#[derive(Clone, Default)]
+pub struct Transport {
+    pub network: Network,
+    pub jar: Option<(Arc<Jar>, PathBuf)>,
+}
+
+fn client(request: &Request, transport: &Transport) -> Result<reqwest::blocking::Client, String> {
     let directives = &request.directives;
     let redirects = if directives.no_redirect {
         reqwest::redirect::Policy::none()
     } else {
         reqwest::redirect::Policy::limited(10)
     };
-    reqwest::blocking::Client::builder()
+    let mut builder = reqwest::blocking::Client::builder()
         .timeout(directives.timeout.unwrap_or(DEFAULT_TIMEOUT))
         .connect_timeout(directives.connection_timeout.unwrap_or(DEFAULT_TIMEOUT))
-        .redirect(redirects)
+        .redirect(redirects);
+    let network = &transport.network;
+    builder = match network.proxy.build()? {
+        Some(proxy) => builder.proxy(proxy),
+        None if network.proxy.mode == ProxyMode::Direct => builder.no_proxy(),
+        None => builder,
+    };
+    if !network.ssl.verify_host {
+        builder = builder.danger_accept_invalid_certs(true);
+    }
+    if let Some(identity) = network.ssl.identity()? {
+        builder = builder.identity(identity);
+    }
+    if let Some((jar, _)) = &transport.jar {
+        builder = builder.cookie_provider(Arc::new(Recorder {
+            jar: Arc::clone(jar),
+            save: !directives.no_cookie_jar,
+        }));
+    }
+    builder
         .build()
-        .map_err(|e| t!("http.error.client", error = e).into_owned())
+        .map_err(|e| t!("http.error.client", error = chain(&e)).into_owned())
 }
 
-/// Sends `request` and waits for the whole response.
+/// The explicit `Cookie` header with the cookies of the jar that it does not name itself.
+fn merged_cookie(explicit: &str, jar: &str) -> String {
+    let named: Vec<&str> = explicit
+        .split(';')
+        .filter_map(|pair| pair.split_once('=').map(|(name, _)| name.trim()))
+        .collect();
+    let extra = jar.split("; ").filter(|pair| {
+        pair.split_once('=')
+            .is_some_and(|(name, _)| !named.contains(&name))
+    });
+    std::iter::once(explicit.trim())
+        .chain(extra)
+        .collect::<Vec<_>>()
+        .join("; ")
+}
+
+/// The `Cookie` header a request sends for `url`: the cookies it names itself, then the cookies
+/// of the jar that it does not name. Without a header of its own, the jar's alone.
+pub(super) fn cookie_header(
+    headers: &[(String, String)],
+    jar: Option<&Jar>,
+    url: &url::Url,
+) -> Option<String> {
+    let from_jar = jar.and_then(|jar| jar.header(url));
+    let explicit = headers
+        .iter()
+        .find(|(name, _)| name.eq_ignore_ascii_case("cookie"))
+        .map(|(_, value)| value.as_str());
+    match (explicit, from_jar) {
+        (Some(explicit), Some(jar)) => Some(merged_cookie(explicit, &jar)),
+        (Some(explicit), None) => Some(explicit.to_owned()),
+        (None, jar) => jar,
+    }
+}
+
+/// Sends `request` and waits for the whole response, with the default network settings and
+/// no cookie jar.
 ///
 /// # Errors
 ///
 /// Fails when the URL or method is not usable, the connection fails, or the response
 /// is larger than 2 MiB.
+#[cfg(test)]
 pub fn send(request: &Request) -> Result<Response, String> {
+    send_with(request, &Transport::default())
+}
+
+/// Sends `request` through `transport` and waits for the whole response. A stream is not
+/// followed: only its status and headers are returned and the connection is closed.
+///
+/// # Errors
+///
+/// As [`send`], and when the proxy or the certificate cannot be used.
+#[cfg(test)]
+pub fn send_with(request: &Request, transport: &Transport) -> Result<Response, String> {
+    Ok(match send_reply(request, transport)? {
+        Reply::Whole(response) => response,
+        Reply::Stream(opened) => opened.head,
+    })
+}
+
+/// Sends `request` through `transport`: the cookies of the jar go with it, the cookies of the
+/// response are kept, and a digest challenge is answered. An event stream is handed back as
+/// soon as its headers are in.
+///
+/// # Errors
+///
+/// Fails when the URL or method is not usable, the connection fails, or the response is
+/// larger than 2 MiB.
+pub fn send_reply(request: &Request, transport: &Transport) -> Result<Reply, String> {
     let url = url::Url::parse(&request.url)
         .map_err(|e| t!("http.error.url", url = request.url, error = e).into_owned())?;
     if !matches!(url.scheme(), "http" | "https") {
@@ -86,9 +318,101 @@ pub fn send(request: &Request) -> Result<Response, String> {
     }
     let method = reqwest::Method::from_bytes(request.method.as_bytes())
         .map_err(|e| t!("http.error.method", error = e).into_owned())?;
-    let mut builder = client(request)?.request(method, url);
+    let client = client(request, transport)?;
+    let jar_cookie = transport.jar.as_ref().and_then(|(jar, _)| jar.header(&url));
+    let explicit = request
+        .headers
+        .iter()
+        .find(|(name, _)| name.eq_ignore_ascii_case("cookie"))
+        .map(|(_, value)| value.as_str());
+    let cookie = match (explicit, &jar_cookie) {
+        (Some(explicit), Some(jar)) => Some(merged_cookie(explicit, jar)),
+        (Some(explicit), None) => Some(explicit.to_owned()),
+        (None, _) => None,
+    };
+    let attempt = |authorization: Option<String>| {
+        exchange(
+            &client,
+            request,
+            &url,
+            &method,
+            cookie.as_deref(),
+            authorization,
+        )
+    };
+    let mut reply = attempt(None)?;
+    if let Some((user, password)) = &request.digest
+        && reply.head_mut().status == 401
+        && let Some(challenge) = reply
+            .head_mut()
+            .header("www-authenticate")
+            .and_then(Challenge::parse)
+    {
+        let uri = match url.query() {
+            Some(query) => format!("{}?{query}", url.path()),
+            None => url.path().to_owned(),
+        };
+        let answer = challenge.answer(user, password, &request.method, &uri);
+        reply = attempt(Some(answer))?;
+    }
+    reply.head_mut().sent_cookie = cookie.or(jar_cookie);
+    if let Some((jar, path)) = &transport.jar {
+        // A jar that cannot be written is not worth failing the request for.
+        let _ = jar.save(path);
+    }
+    Ok(reply)
+}
+
+/// An error with every cause behind it: `builder error: bad certificate`.
+fn chain(error: &dyn std::error::Error) -> String {
+    let mut text = error.to_string();
+    let mut source = error.source();
+    while let Some(cause) = source {
+        text.push_str(": ");
+        text.push_str(&cause.to_string());
+        source = cause.source();
+    }
+    text
+}
+
+/// What went wrong with a request: the innermost cause (`connection refused`), which says
+/// more than reqwest's own `error sending request`, and the host and port it was sent to.
+fn cause(error: &reqwest::Error, url: &url::Url) -> String {
+    let mut root: &dyn std::error::Error = error;
+    while let Some(source) = root.source() {
+        root = source;
+    }
+    let text = if std::ptr::addr_eq(root, error) {
+        error.to_string()
+    } else {
+        root.to_string()
+    };
+    match (url.host_str(), url.port_or_known_default()) {
+        (Some(host), Some(port)) => format!("{text} ({host}:{port})"),
+        _ => text,
+    }
+}
+
+/// One round trip.
+fn exchange(
+    client: &reqwest::blocking::Client,
+    request: &Request,
+    url: &url::Url,
+    method: &reqwest::Method,
+    cookie: Option<&str>,
+    authorization: Option<String>,
+) -> Result<Reply, String> {
+    let mut builder = client.request(method.clone(), url.clone());
     for (name, value) in &request.headers {
-        builder = builder.header(name, value);
+        if !name.eq_ignore_ascii_case("cookie") {
+            builder = builder.header(name, value);
+        }
+    }
+    if let Some(cookie) = cookie {
+        builder = builder.header("Cookie", cookie);
+    }
+    if let Some(authorization) = authorization {
+        builder = builder.header("Authorization", authorization);
     }
     if !request.body.is_empty() {
         builder = builder.body(request.body.clone());
@@ -96,10 +420,10 @@ pub fn send(request: &Request) -> Result<Response, String> {
     let (started, clock) = (SystemTime::now(), Instant::now());
     let response = builder
         .send()
-        .map_err(|e| t!("http.error.connection", error = e.without_url()).into_owned())?;
+        .map_err(|e| t!("http.error.connection", error = cause(&e, url)).into_owned())?;
     let status = response.status();
     let version = format!("{:?}", response.version());
-    let headers = response
+    let headers: Vec<(String, String)> = response
         .headers()
         .iter()
         .map(|(name, value)| {
@@ -110,6 +434,22 @@ pub fn send(request: &Request) -> Result<Response, String> {
             (name.to_string(), value)
         })
         .collect();
+    let head = |body: Vec<u8>| Response {
+        version: version.clone(),
+        status: status.as_u16(),
+        reason: status.canonical_reason().unwrap_or_default().to_owned(),
+        headers: headers.clone(),
+        body,
+        elapsed_ms: clock.elapsed().as_millis(),
+        started,
+        sent_cookie: None,
+    };
+    if is_event_stream(status, &headers) {
+        return Ok(Reply::Stream(Opened {
+            head: head(Vec::new()),
+            body: response,
+        }));
+    }
     let mut body = Vec::new();
     response
         .take(MAX_RESPONSE + 1)
@@ -118,15 +458,7 @@ pub fn send(request: &Request) -> Result<Response, String> {
     if body.len() as u64 > MAX_RESPONSE {
         return Err(t!("http.error.too_large").into_owned());
     }
-    Ok(Response {
-        version,
-        status: status.as_u16(),
-        reason: status.canonical_reason().unwrap_or_default().to_owned(),
-        headers,
-        body,
-        elapsed_ms: clock.elapsed().as_millis(),
-        started,
-    })
+    Ok(Reply::Whole(head(body)))
 }
 
 /// The first of `path`, `path-1`, `path-2`... (suffix before the extension) that is free.
@@ -231,6 +563,99 @@ mod tests {
         assert!(send(&bad).is_err());
     }
 
+    /// A transport with an empty jar that is saved in a folder of its own, which goes
+    /// when the returned handle is dropped.
+    fn transport_with_jar() -> (Transport, Arc<Jar>, tempfile::TempDir) {
+        let jar = Arc::new(Jar::default());
+        let folder = tempfile::tempdir().expect("a temporary folder");
+        let transport = Transport {
+            jar: Some((Arc::clone(&jar), folder.path().join("cookies.json"))),
+            ..Transport::default()
+        };
+        (transport, jar, folder)
+    }
+
+    #[test]
+    fn a_received_cookie_goes_with_the_next_request_and_a_custom_one_is_merged() {
+        let cookie = "HTTP/1.1 200 OK\r\nSet-Cookie: sid=abc; Path=/\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+        let empty = json_reply("200 OK", "{}");
+        let (port, server) = serve(vec![cookie.into(), empty.clone(), empty]);
+        let (transport, jar, _folder) = transport_with_jar();
+        send_with(&request(port, "POST", "/login"), &transport).unwrap();
+        assert_eq!(jar.len(), 1);
+        let response = send_with(&request(port, "GET", "/me"), &transport).unwrap();
+        assert_eq!(response.sent_cookie.as_deref(), Some("sid=abc"));
+        let mut custom = request(port, "GET", "/me");
+        custom.headers = vec![("Cookie".into(), "theme=dark; sid=mine".into())];
+        send_with(&custom, &transport).unwrap();
+        let seen = server.join().unwrap();
+        assert!(
+            !seen[0].to_ascii_lowercase().contains("cookie:"),
+            "{}",
+            seen[0]
+        );
+        assert!(seen[1].contains("sid=abc"), "{}", seen[1]);
+        assert!(seen[2].contains("theme=dark; sid=mine"), "{}", seen[2]);
+        assert!(!seen[2].contains("sid=abc"), "{}", seen[2]);
+    }
+
+    #[test]
+    fn no_cookie_jar_keeps_the_cookies_of_one_request_out() {
+        let cookie = "HTTP/1.1 200 OK\r\nSet-Cookie: tracking=1\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+        let (port, server) = serve(vec![cookie.into()]);
+        let (transport, jar, _folder) = transport_with_jar();
+        let mut sent = request(port, "GET", "/");
+        sent.directives.no_cookie_jar = true;
+        send_with(&sent, &transport).unwrap();
+        server.join().unwrap();
+        assert!(jar.is_empty());
+    }
+
+    #[test]
+    fn a_cookie_set_by_a_redirect_is_kept() {
+        let redirect = "HTTP/1.1 302 Found\r\nLocation: /home\r\nSet-Cookie: sid=hop\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+        let (port, server) = serve(vec![redirect.into(), json_reply("200 OK", "{}")]);
+        let (transport, jar, _folder) = transport_with_jar();
+        send_with(&request(port, "POST", "/login"), &transport).unwrap();
+        let seen = server.join().unwrap();
+        assert!(seen[1].contains("sid=hop"), "{}", seen[1]);
+        assert_eq!(jar.len(), 1);
+    }
+
+    #[test]
+    fn a_multipart_upload_reaches_the_wire_with_its_boundary() {
+        let (port, server) = serve(vec![json_reply("200 OK", "{}")]);
+        let mut sent = request(port, "POST", "/upload");
+        sent.headers = vec![(
+            "Content-Type".into(),
+            "multipart/form-data; boundary=B".into(),
+        )];
+        sent.body = b"--B\r\nContent-Disposition: form-data; name=\"file\"; filename=\"a.bin\"\r\n\r\n\x00\x01\r\n--B--\r\n".to_vec();
+        send(&sent).unwrap();
+        let seen = server.join().unwrap().remove(0);
+        assert!(seen.contains("multipart/form-data; boundary=B"), "{seen}");
+        assert!(seen.contains("filename=\"a.bin\""), "{seen}");
+        assert!(seen.contains("content-length: 81"), "{seen}");
+    }
+
+    #[test]
+    fn a_digest_challenge_is_answered_with_the_credentials() {
+        let challenge = "HTTP/1.1 401 Unauthorized\r\nWWW-Authenticate: Digest realm=\"r\", nonce=\"n1\", qop=\"auth\"\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+        let (port, server) = serve(vec![challenge.into(), json_reply("200 OK", "{}")]);
+        let mut sent = request(port, "GET", "/secure?a=1");
+        sent.digest = Some(("ada".into(), "pw".into()));
+        let response = send(&sent).unwrap();
+        let seen = server.join().unwrap();
+        assert_eq!(response.status, 200);
+        assert!(
+            !seen[0].to_ascii_lowercase().contains("authorization"),
+            "{}",
+            seen[0]
+        );
+        assert!(seen[1].contains("Digest username=\"ada\""), "{}", seen[1]);
+        assert!(seen[1].contains("uri=\"/secure?a=1\""), "{}", seen[1]);
+    }
+
     #[test]
     fn the_query_method_and_a_basic_header_reach_the_wire() {
         let (port, server) = serve(vec![json_reply("200 OK", "[]")]);
@@ -272,6 +697,7 @@ mod tests {
             body: b"one".to_vec(),
             elapsed_ms: 1,
             started: SystemTime::now(),
+            sent_cookie: None,
         };
         let first = save_body(&Save::Keep("out/r.json".into()), &response, dir.path())
             .map_err(io::Error::other)?;

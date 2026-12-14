@@ -29,6 +29,8 @@ struct Snapshot {
     color: HighlightState,
     /// The scopes open at the boundary, to tell strings and comments from code.
     scopes: ScopeStack,
+    /// The boundary is inside a comment that opened with `/**`.
+    doc: bool,
 }
 
 struct Line {
@@ -129,6 +131,7 @@ impl Highlight {
                 parse: ParseState::new(source.syntax),
                 color: HighlightState::new(&highlighter, ScopeStack::new()),
                 scopes: ScopeStack::new(),
+                doc: false,
             });
         let mut converged = false;
         for (index, text) in new_lines.iter().enumerate().skip(prefix) {
@@ -239,10 +242,17 @@ fn color_line(
     let mut inert = Vec::new();
     let colored = match state.parse.parse_line(text, source.syntax_set) {
         Ok(ops) => {
-            inert = inert_ranges(text.len(), &ops, &mut state.scopes);
-            RangedHighlightIterator::new(&mut state.color, &ops, text, highlighter)
-                .map(|(style, _, range)| (range, syntax_color(style.foreground)))
-                .collect::<Vec<_>>()
+            let zones = zones(text, &ops, &mut state.scopes, &mut state.doc);
+            inert = zones.inert;
+            let colored = RangedHighlightIterator::new(&mut state.color, &ops, text, highlighter)
+                .map(|(style, _, range)| (range, syntax_color(style.foreground, pal())))
+                .collect::<Vec<_>>();
+            // The PHP grammar sees a doc comment only when its first line ends at `/**`.
+            if source.syntax.name == "PHP" {
+                color_tags(colored, &tags(text, &zones.doc), highlighter)
+            } else {
+                colored
+            }
         }
         Err(_) => vec![(0..text.len(), pal().muted)],
     };
@@ -269,61 +279,162 @@ fn color_line(
     }
 }
 
-/// The byte ranges of a line that lie inside a string or a comment, following the scopes
-/// the parser opens and closes along the line.
-fn inert_ranges(
-    length: usize,
+/// Where a line is not code.
+#[derive(Default)]
+struct Zones {
+    /// Byte ranges inside a string or a comment.
+    inert: Vec<Range<usize>>,
+    /// Byte ranges inside a comment that opened with `/**`.
+    doc: Vec<Range<usize>>,
+}
+
+/// Follows the scopes the parser opens and closes along the line. `doc` carries over
+/// whether the comment open at the start of the line is a doc comment.
+fn zones(
+    text: &str,
     ops: &[(usize, syntect::parsing::ScopeStackOp)],
     scopes: &mut ScopeStack,
-) -> Vec<Range<usize>> {
+    doc: &mut bool,
+) -> Zones {
+    let mut zones = Zones::default();
     let (Ok(string), Ok(comment)) = (Scope::new("string"), Scope::new("comment")) else {
-        return Vec::new();
+        return zones;
     };
-    let inert = |scopes: &ScopeStack| {
+    let within = |scopes: &ScopeStack, outer: Scope| {
         scopes
             .as_slice()
             .iter()
-            .any(|scope| string.is_prefix_of(*scope) || comment.is_prefix_of(*scope))
-    };
-    let mut ranges: Vec<Range<usize>> = Vec::new();
-    let mut add = |range: Range<usize>| {
-        if range.is_empty() {
-            return;
-        }
-        match ranges.last_mut() {
-            Some(last) if last.end == range.start => last.end = range.end,
-            _ => ranges.push(range),
-        }
+            .any(|scope| outer.is_prefix_of(*scope))
     };
     let mut position = 0;
     for (at, op) in ops {
-        let at = (*at).min(length);
-        if inert(scopes) {
-            add(position..at);
+        let at = (*at).min(text.len());
+        let commented = within(scopes, comment);
+        if commented || within(scopes, string) {
+            extend(&mut zones.inert, position..at);
+        }
+        if commented && *doc {
+            extend(&mut zones.doc, position..at);
         }
         position = at;
         if scopes.apply(op).is_err() {
             break;
         }
+        match (commented, within(scopes, comment)) {
+            (false, true) => {
+                let opener = &text[at..];
+                *doc = opener.starts_with("/**") && !opener.starts_with("/**/");
+            }
+            (true, false) => *doc = false,
+            _ => {}
+        }
     }
-    if inert(scopes) {
-        add(position..length);
+    let commented = within(scopes, comment);
+    if commented || within(scopes, string) {
+        extend(&mut zones.inert, position..text.len());
     }
-    ranges
+    if commented && *doc {
+        extend(&mut zones.doc, position..text.len());
+    }
+    zones
 }
 
-fn syntax_color(color: syntect::highlighting::Color) -> Color32 {
+fn extend(ranges: &mut Vec<Range<usize>>, range: Range<usize>) {
+    if range.is_empty() {
+        return;
+    }
+    match ranges.last_mut() {
+        Some(last) if last.end == range.start => last.end = range.end,
+        _ => ranges.push(range),
+    }
+}
+
+/// The `@tag` words of the doc comment ranges of a line.
+fn tags(text: &str, doc: &[Range<usize>]) -> Vec<Range<usize>> {
+    let name = |c: char| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '\\');
+    doc.iter()
+        .flat_map(|range| {
+            text[range.clone()]
+                .match_indices('@')
+                .map(move |(at, _)| range.start + at)
+        })
+        .filter(|&at| {
+            let opens = text[..at]
+                .chars()
+                .next_back()
+                .is_none_or(|c| c.is_whitespace() || matches!(c, '*' | '{'));
+            opens && text[at + 1..].starts_with(|c: char| c.is_ascii_alphabetic())
+        })
+        .map(|at| {
+            let rest = &text[at + 1..];
+            let length = rest.find(|c| !name(c)).unwrap_or(rest.len());
+            at..at + 1 + length
+        })
+        .collect()
+}
+
+/// The theme's color of a tag in a doc block.
+fn tag_color(highlighter: &Highlighter<'_>) -> Color32 {
+    let stack: Vec<Scope> = [
+        "source.php",
+        "comment.block.documentation.phpdoc.php",
+        "keyword.other.phpdoc.php",
+    ]
+    .into_iter()
+    .filter_map(|scope| Scope::new(scope).ok())
+    .collect();
+    syntax_color(highlighter.style_for_stack(&stack).foreground, pal())
+}
+
+/// Splits the colored pieces so that each tag has the theme's color for one.
+fn color_tags(
+    parts: Vec<(Range<usize>, Color32)>,
+    tags: &[Range<usize>],
+    highlighter: &Highlighter<'_>,
+) -> Vec<(Range<usize>, Color32)> {
+    if tags.is_empty() {
+        return parts;
+    }
+    let color = tag_color(highlighter);
+    let mut split = Vec::with_capacity(parts.len() + tags.len() * 2);
+    for (part, base) in parts {
+        let mut from = part.start;
+        for tag in tags {
+            let inside = tag.start.max(from)..tag.end.min(part.end);
+            if inside.is_empty() {
+                continue;
+            }
+            if from < inside.start {
+                split.push((from..inside.start, base));
+            }
+            from = inside.end;
+            split.push((inside, color));
+        }
+        if from < part.end {
+            split.push((from..part.end, base));
+        }
+    }
+    split
+}
+
+fn syntax_color(color: syntect::highlighting::Color, palette: &crate::theme::Palette) -> Color32 {
+    // Adjust only editor tokens, keeping the shared UI accents unchanged.
+    let readable = |token: Color32| match palette.id {
+        "darcula" => token.lerp_to_gamma(palette.ink, 0.45),
+        "light" => token.lerp_to_gamma(palette.ink, 0.35),
+        _ => token,
+    };
     match (color.r, color.g, color.b) {
-        (180, 142, 173) | (208, 135, 112) => pal().amber,
-        (191, 97, 106) => pal().purple,
-        (163, 190, 140) => pal().green,
-        (143, 161, 179) | (235, 203, 139) => pal().blue,
-        (101, 115, 126) => pal().comment,
-        (192, 197, 206) if pal().is_light() => pal().ink.lerp_to_gamma(pal().muted, 0.4),
+        (180, 142, 173) | (208, 135, 112) => readable(palette.amber),
+        (191, 97, 106) => readable(palette.purple),
+        (163, 190, 140) => readable(palette.green),
+        (143, 161, 179) | (235, 203, 139) => palette.blue,
+        (101, 115, 126) => readable(palette.comment),
+        (192, 197, 206) if palette.is_light() => palette.ink.lerp_to_gamma(palette.muted, 0.4),
         _ => legible(
             Color32::from_rgb(color.r, color.g, color.b),
-            pal().is_light(),
-            pal().muted,
+            palette.is_light(),
+            palette.muted,
         ),
     }
 }
@@ -359,6 +470,50 @@ mod tests {
         assert_eq!(legible(dark, true, soft), dark);
     }
     use syntect::highlighting::ThemeSet;
+
+    #[test]
+    fn syntax_tokens_stay_readable_on_editor_backgrounds() {
+        let syntaxes = SyntaxSet::load_defaults_newlines();
+        let themes = ThemeSet::load_defaults();
+        let theme = &themes.themes["base16-ocean.dark"];
+        for (extension, keyword, line) in [
+            ("rs", "fn", r#"fn greet() { "hello" } // note"#),
+            ("py", "def", r#"def greet(): return "hello" # note"#),
+            (
+                "js",
+                "function",
+                r#"function greet() { return "hello" } // note"#,
+            ),
+        ] {
+            let syntax = syntaxes
+                .find_syntax_by_extension(extension)
+                .expect("syntax");
+            let mut highlighter = syntect::easy::HighlightLines::new(syntax, theme);
+            let tokens = highlighter.highlight_line(line, &syntaxes).expect("tokens");
+            for word in [keyword, "greet", "hello", "note"] {
+                let (style, _) = tokens
+                    .iter()
+                    .find(|(_, part)| part.contains(word))
+                    .expect("token");
+                for palette in &crate::theme::PALETTES {
+                    let color = syntax_color(style.foreground, palette);
+                    for background in [palette.base, palette.current_line] {
+                        let ratio = contrast(color, background);
+                        assert!(ratio >= 4.5, "{} {extension} {word}: {ratio}", palette.id);
+                    }
+                }
+            }
+        }
+    }
+
+    fn contrast(a: Color32, b: Color32) -> f32 {
+        let luminance = |color| {
+            let rgb = egui::Rgba::from(color);
+            0.2126 * rgb.r() + 0.7152 * rgb.g() + 0.0722 * rgb.b()
+        };
+        let (a, b) = (luminance(a), luminance(b));
+        (a.max(b) + 0.05) / (a.min(b) + 0.05)
+    }
 
     fn sample() -> String {
         let mut text = String::from("use std::fmt;\n/* header */\n");
@@ -549,5 +704,121 @@ mod tests {
             f32::INFINITY
         );
         assert!((rust_highlight(text, 120.0).job.wrap.max_width - 120.0).abs() < f32::EPSILON);
+    }
+
+    fn php_highlight(text: &str, highlight: &mut Highlight) {
+        let syntaxes = SyntaxSet::load_defaults_newlines();
+        let themes = ThemeSet::load_defaults();
+        let font = FontId::monospace(14.0);
+        let source = Source {
+            syntax: syntaxes
+                .find_syntax_by_extension("php")
+                .expect("php syntax"),
+            syntax_set: &syntaxes,
+            theme: &themes.themes["base16-ocean.dark"],
+            font: &font,
+            row_height: 18.0,
+            gaps: &[],
+            wrap: f32::INFINITY,
+        };
+        highlight.update_if_changed(text, &source);
+    }
+
+    /// The pieces in the color of a tag in a multi-line doc block.
+    fn tagged(text: &str) -> Vec<String> {
+        let mut reference = Highlight::default();
+        php_highlight("<?php\n/**\n * @param\n */\n", &mut reference);
+        let color_of = |highlight: &Highlight, word: &str| {
+            let at = highlight.job.text.find(word).expect("in the text");
+            highlight
+                .job
+                .sections
+                .iter()
+                .find(|section| {
+                    (section.byte_range.start.0..section.byte_range.end.0).contains(&at)
+                })
+                .map(|section| section.format.color)
+                .expect("colored")
+        };
+        let tag = color_of(&reference, "@param");
+        assert_ne!(
+            tag,
+            color_of(&reference, " */"),
+            "the theme tells tags apart"
+        );
+        let mut highlight = Highlight::default();
+        php_highlight(text, &mut highlight);
+        highlight
+            .job
+            .sections
+            .iter()
+            .filter(|section| section.format.color == tag)
+            .map(|section| {
+                highlight.job.text[section.byte_range.start.0..section.byte_range.end.0].to_owned()
+            })
+            .filter(|piece| piece.starts_with('@'))
+            .collect()
+    }
+
+    #[test]
+    fn tags_are_colored_in_every_doc_comment() {
+        assert_eq!(tagged("<?php\n/** @var User $user */\n$a = 1;\n"), ["@var"]);
+        assert_eq!(
+            tagged("<?php\nclass A {\n    /** Finds users.\n     * @return int\n     */\n}\n"),
+            ["@return"]
+        );
+        assert_eq!(
+            tagged("<?php\n/**\n * @phpstan-type Id int\n * {@see A} @ORM\\Column\n */\n"),
+            ["@phpstan-type", "@see", "@ORM\\Column"]
+        );
+        assert_eq!(tagged("<?php\n/** mail a@b.com */\n"), [""; 0]);
+    }
+
+    #[test]
+    fn tags_are_not_colored_outside_doc_comments() {
+        for text in [
+            "<?php\n/* @param a */\n",
+            "<?php\n/*\n @param a\n */\n",
+            "<?php\n// @param a\n",
+            "<?php\n/**/ $a = 1; // @param\n",
+            "<?php\n$a = '/** @param */';\n",
+            "<?php\n// /** @param\n",
+        ] {
+            assert_eq!(tagged(text), [""; 0], "{text:?}");
+        }
+    }
+
+    #[test]
+    fn incremental_matches_full_highlight_of_doc_comments() {
+        let mut text = String::from("<?php\n");
+        for index in 0..12 {
+            text.push_str(&format!(
+                "/** @var int $a{index} */\n$a = {index};\n/** Text\n * @return int\n */\n/* @x */\n"
+            ));
+        }
+        let mut incremental = Highlight::default();
+        php_highlight(&text, &mut incremental);
+        for (at, insert) in [
+            (6, "/*"),
+            (40, "*/"),
+            (6, "/** "),
+            (90, "\n"),
+            (12, "*/"),
+            (6, "'"),
+        ] {
+            let mut at = at.min(text.len());
+            while !text.is_char_boundary(at) {
+                at -= 1;
+            }
+            text.insert_str(at, insert);
+            php_highlight(&text, &mut incremental);
+            let mut full = Highlight::default();
+            php_highlight(&text, &mut full);
+            assert_eq!(
+                incremental.job.sections, full.job.sections,
+                "after {insert:?}"
+            );
+            assert_eq!(incremental.inert, full.inert);
+        }
     }
 }

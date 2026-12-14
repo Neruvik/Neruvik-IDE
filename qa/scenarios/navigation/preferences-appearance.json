@@ -1,0 +1,18 @@
+{
+  "name": "Choose line spacing and toggle the current line highlight",
+  "feature": "project.preferences",
+  "fixture": "rust-basic",
+  "modes": ["headless"],
+  "steps": [
+    {"open": "src/lib.rs"},
+    {"keys": "Mod+Comma"},
+    {"click": "Interface and code"},
+    {"click": "Relaxed"},
+    {"click": "Highlight current line"},
+    {"click": "Editor"},
+    {"expect": {"visible": "Line numbers"}},
+    {"click": "Interface and code"},
+    {"click": "Normal"},
+    {"click": "Highlight current line"}
+  ]
+}

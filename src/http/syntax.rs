@@ -2,13 +2,22 @@
 //!
 //! Nothing here touches the editor or the network, so the module can move into a plugin.
 
-use super::capture::Capture;
+use super::{
+    capture::Capture,
+    script::{self, Phase, Script},
+};
 use std::{collections::BTreeMap, time::Duration};
 
 /// Methods that are recognised without looking at what follows them.
-pub(super) const METHODS: [&str; 9] = [
-    "GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS", "QUERY", "TRACE",
+pub(super) const METHODS: [&str; 11] = [
+    "GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS", "QUERY", "TRACE", GRAPHQL,
+    WEBSOCKET,
 ];
+
+/// The word that starts a GraphQL request: `GRAPHQL https://host/graphql`.
+pub(super) const GRAPHQL: &str = "GRAPHQL";
+
+pub(super) use super::websocket::WEBSOCKET;
 
 /// A request found in a file, for the list in the sidebar.
 #[derive(Clone, Debug, PartialEq)]
@@ -29,6 +38,8 @@ pub struct Directives {
     pub no_redirect: bool,
     /// `# @no-log`: keep the request out of the history.
     pub no_log: bool,
+    /// `# @no-cookie-jar`: do not keep the cookies this request receives.
+    pub no_cookie_jar: bool,
     /// `# @timeout`: how long to wait for the response.
     pub timeout: Option<Duration>,
     /// `# @connection-timeout`: how long to wait for the connection.
@@ -44,19 +55,78 @@ pub enum Save {
     Overwrite(String),
 }
 
+/// What a request speaks, which decides how the history and the response are shown.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Protocol {
+    /// An ordinary request and response.
+    #[default]
+    Http,
+    /// A `GRAPHQL` request: a `POST` with a JSON body made of the query and its variables.
+    GraphQl,
+    /// A request whose response is a server-sent event stream. Nothing in the request says
+    /// so: the response does, by its `Content-Type`.
+    Sse,
+    /// A `WEBSOCKET` request: a connection kept open, with the messages of the body sent over it.
+    WebSocket,
+}
+
+impl Protocol {
+    /// The name kept in the history file.
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Http => "http",
+            Self::GraphQl => "graphql",
+            Self::Sse => "sse",
+            Self::WebSocket => "websocket",
+        }
+    }
+
+    /// The protocol a history file names; anything unknown is an ordinary request.
+    pub fn from_name(name: &str) -> Self {
+        [Self::GraphQl, Self::Sse, Self::WebSocket]
+            .into_iter()
+            .find(|protocol| protocol.name() == name)
+            .unwrap_or(Self::Http)
+    }
+}
+
 /// A request with its variables resolved, ready to send.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Request {
     pub method: String,
     pub url: String,
     pub headers: Vec<(String, String)>,
-    pub body: String,
+    pub body: Vec<u8>,
     pub directives: Directives,
     pub save: Option<Save>,
     /// `# @capture` directives: what to keep from the response.
     pub captures: Vec<Capture>,
     /// Values filled in from private sources or responses, which the history must not keep.
     pub masked: Vec<String>,
+    /// The user and password of `Authorization: Digest user password`; the header itself is
+    /// built once the server has sent its challenge.
+    pub digest: Option<(String, String)>,
+    /// Where the request was written, for the history.
+    pub origin: Origin,
+    pub protocol: Protocol,
+}
+
+/// The file, line and environment a request came from.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Origin {
+    /// The `.http` file, relative to the project.
+    pub file: String,
+    /// The line of the request line, counted from zero.
+    pub line: usize,
+    pub name: String,
+    pub environment: Option<String>,
+}
+
+impl Request {
+    /// The body as text; bytes that are not UTF-8 become replacement characters.
+    pub fn body_text(&self) -> String {
+        String::from_utf8_lossy(&self.body).into_owned()
+    }
 }
 
 pub(super) struct Block<'a> {
@@ -121,6 +191,8 @@ fn read_directive(line: &str, directives: &mut Directives) {
         directives.no_redirect = true;
     } else if directive(line, "no-log").is_some() {
         directives.no_log = true;
+    } else if directive(line, "no-cookie-jar").is_some() {
+        directives.no_cookie_jar = true;
     } else if let Some(value) = directive(line, "connection-timeout") {
         directives.connection_timeout = duration(value);
     } else if let Some(value) = directive(line, "timeout") {
@@ -191,19 +263,6 @@ pub(super) fn request_line(line: &str) -> Option<(String, String)> {
     custom.then(|| (first.to_owned(), target.to_owned()))
 }
 
-/// A line that starts a script, which Neruvik does not run.
-fn is_script(line: &str) -> bool {
-    let line = line.trim();
-    line.strip_prefix("< {%").is_some()
-        || line.strip_prefix("> {%").is_some()
-        || line.strip_prefix("> ").is_some_and(|path| {
-            !path.contains(char::is_whitespace)
-                && std::path::Path::new(path)
-                    .extension()
-                    .is_some_and(|e| e.eq_ignore_ascii_case("js"))
-        })
-}
-
 pub(super) struct Parts {
     pub(super) line: usize,
     pub(super) method: String,
@@ -216,27 +275,79 @@ pub(super) struct Parts {
     pub(super) captures: Vec<Result<Capture, String>>,
     /// The path of `< path`, when the whole body is read from a file.
     pub(super) body_file: Option<String>,
-    pub(super) script: bool,
+    /// The scripts above the request (`< {% … %}`) and below it (`> {% … %}`), in order.
+    pub(super) pre: Vec<Script>,
+    pub(super) post: Vec<Script>,
+    /// Scripts that cannot be read, such as one that is never closed.
+    pub(super) script_errors: Vec<String>,
+    /// `# @foreach name in list`: what follows the directive.
+    pub(super) foreach: Option<String>,
+}
+
+/// The script at `lines[at]` of the given phase, with the lines it covers.
+fn script_at(
+    lines: &[(usize, &str)],
+    at: usize,
+    phase: Phase,
+    errors: &mut Vec<String>,
+) -> Option<(Script, usize)> {
+    match script::read(lines, at, phase)? {
+        Ok(found) => Some(found),
+        Err(error) => {
+            errors.push(error);
+            // Code that is never closed runs up to the next line that starts a request, so
+            // the request below it survives; after a request there is nothing to save.
+            let taken = match phase {
+                Phase::Pre => lines[at + 1..]
+                    .iter()
+                    .position(|(_, line)| request_line(line.trim()).is_some())
+                    .map_or(lines.len() - at, |found| found + 1),
+                Phase::Post => lines.len() - at,
+            };
+            Some((
+                Script {
+                    phase,
+                    source: script::Source::File(String::new()),
+                    line: lines[at].0,
+                },
+                taken,
+            ))
+        }
+    }
 }
 
 pub(super) fn split(block: &Block<'_>) -> Option<Parts> {
     let mut directives = Directives::default();
-    let mut script = false;
+    let mut pre = Vec::new();
+    let mut post = Vec::new();
+    let mut script_errors = Vec::new();
     let mut captures = Vec::new();
-    let mut lines = block.lines.iter();
+    let mut foreach = None;
+    let lines = block.lines.as_slice();
+    let mut at = 0;
     let (number, first) = loop {
-        let &(number, line) = lines.next()?;
-        if line.trim().is_empty() || variable(line).is_some() {
+        let &(number, line) = lines.get(at)?;
+        if let Some((found, taken)) = script_at(lines, at, Phase::Pre, &mut script_errors) {
+            if script_errors.is_empty() {
+                pre.push(found);
+            }
+            at += taken;
+            continue;
+        }
+        at += 1;
+        if line.trim().is_empty() || variable(line).is_some() || super::plan::is_statement(line) {
             continue;
         }
         if is_comment(line) {
             read_directive(line, &mut directives);
+            if let Some(text) = directive(line, "foreach") {
+                foreach = Some(text.to_owned());
+            }
             if let Some(text) = directive(line, "capture") {
                 captures.push(Capture::parse(text));
             }
             continue;
         }
-        script |= is_script(line);
         break (number, line);
     };
     let (method, mut target) = request_line(first)?;
@@ -244,15 +355,21 @@ pub(super) fn split(block: &Block<'_>) -> Option<Parts> {
     let mut body = Vec::new();
     let mut save = None;
     let mut in_body = false;
-    for &(_, line) in lines {
+    while let Some(&(_, line)) = lines.get(at) {
+        if let Some((found, taken)) = script_at(lines, at, Phase::Post, &mut script_errors) {
+            if script_errors.is_empty() {
+                post.push(found);
+            }
+            at += taken;
+            continue;
+        }
+        at += 1;
         let trimmed = line.trim();
         if in_body {
             if let Some(path) = trimmed.strip_prefix(">>!") {
                 save = Some(Save::Overwrite(path.trim().to_owned()));
             } else if let Some(path) = trimmed.strip_prefix(">>") {
                 save = Some(Save::Keep(path.trim().to_owned()));
-            } else if is_script(line) {
-                script = true;
             } else {
                 body.push(line.to_owned());
             }
@@ -262,8 +379,6 @@ pub(super) fn split(block: &Block<'_>) -> Option<Parts> {
             if headers.is_empty() {
                 target.push_str(trimmed);
             }
-        } else if is_script(line) {
-            script = true;
         } else if let Some(path) = trimmed.strip_prefix(">>!") {
             save = Some(Save::Overwrite(path.trim().to_owned()));
         } else if let Some(path) = trimmed.strip_prefix(">>") {
@@ -294,7 +409,10 @@ pub(super) fn split(block: &Block<'_>) -> Option<Parts> {
         save,
         captures,
         body_file,
-        script,
+        pre,
+        post,
+        script_errors,
+        foreach,
     })
 }
 
@@ -358,6 +476,14 @@ mod tests {
     }
 
     #[test]
+    fn an_unclosed_pre_request_script_keeps_the_request() {
+        let text = "< {%\nclient.log(1);\nGET http://a.test\n";
+        let parts = split(&blocks(text)[0]).expect("the request survives");
+        assert_eq!(parts.target, "http://a.test");
+        assert_eq!(parts.script_errors.len(), 1);
+    }
+
+    #[test]
     fn directives_set_redirects_logging_and_timeouts() {
         let text = "# @no-redirect\n# @no-log\n# @timeout 600\n# @connection-timeout 2 m\nGET http://a.test\n";
         let directives = split(&blocks(text)[0]).expect("a request").directives;
@@ -380,7 +506,7 @@ mod tests {
         let keep = split(&blocks("GET http://a.test\n\n>> out.json\n")[0]).expect("a request");
         assert_eq!(keep.save, Some(Save::Keep("out.json".into())));
         let script = split(&blocks("GET http://a.test\n\n> {% client.log(1) %}\n")[0]);
-        assert!(script.is_some_and(|parts| parts.script));
+        assert!(script.is_some_and(|parts| parts.post.len() == 1 && parts.body.is_empty()));
     }
 
     #[test]
@@ -392,5 +518,23 @@ mod tests {
             .collect();
         assert_eq!(names, [("First".to_owned(), 1), ("second".to_owned(), 2)]);
         assert_eq!(request_lines(text), [1, 5]);
+    }
+
+    #[test]
+    fn a_websocket_request_is_a_request_with_a_play_button_and_a_name_in_the_list() {
+        let text = "### Chat\nWEBSOCKET {{host}}/chat\nAuthorization: Bearer t\n\nhi\n=== wait-for-server\nthere\n\n### Plain\nGET http://a.test/x\n";
+        assert_eq!(request_lines(text), [1, 9]);
+        let found = summaries(text);
+        assert_eq!(found[0].method, "WEBSOCKET");
+        assert_eq!(found[0].target, "{{host}}/chat");
+        assert_eq!(
+            request_line("websocket wss://a.test/x HTTP/1.1"),
+            Some(("WEBSOCKET".into(), "wss://a.test/x".into()))
+        );
+        assert_eq!(Protocol::from_name("websocket"), Protocol::WebSocket);
+        assert_eq!(Protocol::WebSocket.name(), "websocket");
+        // The body keeps the separators for the messages.
+        let parts = split(&blocks(text)[1]).expect("a request");
+        assert_eq!(parts.body, ["hi", "=== wait-for-server", "there"]);
     }
 }

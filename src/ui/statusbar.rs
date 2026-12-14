@@ -90,7 +90,7 @@ impl App {
                 self.agent = true;
                 self.agent_activity = true;
             }
-            Some(StatusAction::Settings) => self.open_preferences(preferences::Page::Project),
+            Some(StatusAction::Settings) => self.open_preferences(preferences::Page::Run),
             None => {}
         }
     }

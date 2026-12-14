@@ -1,0 +1,925 @@
+_version: 2
+http.error.proxy:
+  en: "Proxy %{address}: %{error}"
+  pl: "Proxy %{address}: %{error}"
+http.error.certificate_file:
+  en: "Client certificate %{path}: %{error}"
+  pl: "Certyfikat klienta %{path}: %{error}"
+http.error.certificate:
+  en: "Client certificate: %{error}"
+  pl: "Certyfikat klienta: %{error}"
+http.error.certificate_no_key:
+  en: "The file holds no private key"
+  pl: "Plik nie zawiera klucza prywatnego"
+http.bar.run_all:
+  en: "Run all"
+  pl: "Uruchom wszystkie"
+http.bar.run_all.tooltip:
+  en: "Run every request of the file in order; stops at the first connection error"
+  pl: "Uruchom po kolei wszystkie żądania pliku; zatrzymuje się na pierwszym błędzie połączenia"
+http.run.title:
+  en: "Ran %{done} of %{total} requests"
+  pl: "Uruchomiono %{done} z %{total} żądań"
+http.run.results:
+  en: "Results"
+  pl: "Wyniki"
+http.run.errors.one:
+  en: "%{n} error"
+  pl: "%{n} błąd"
+http.run.errors.few:
+  en: "%{n} errors"
+  pl: "%{n} błędy"
+http.run.errors.many:
+  en: "%{n} errors"
+  pl: "%{n} błędów"
+http.run.error:
+  en: "Error"
+  pl: "Błąd"
+http.run.skipped:
+  en: "skipped"
+  pl: "pominięto"
+http.run.captured:
+  en: "captured: %{names}"
+  pl: "przechwycono: %{names}"
+http.run.stopped:
+  en: "The run stopped at the first connection error."
+  pl: "Uruchomienie zatrzymane po pierwszym błędzie połączenia."
+http.run.too_many:
+  en: "A run takes at most %{max} requests; does a file run itself?"
+  pl: "Uruchomienie obejmuje najwyżej %{max} żądań; czy plik uruchamia sam siebie?"
+http.run.no_file:
+  en: "Cannot read %{path}"
+  pl: "Nie można odczytać %{path}"
+http.run.no_request:
+  en: "No request named #%{name} in this file or the files it imports"
+  pl: "Brak żądania o nazwie #%{name} w tym pliku ani w importowanych"
+http.run.empty_list:
+  en: "@foreach: the list for %{name} has no elements"
+  pl: "@foreach: lista dla %{name} jest pusta"
+http.cookies.cleared:
+  en: "Cleared %{count} cookies"
+  pl: "Usunięto ciasteczka: %{count}"
+http.cookies.failed:
+  en: "Cookie jar: %{error}"
+  pl: "Ciasteczka: %{error}"
+prefs.page.http:
+  en: "HTTP"
+  pl: "HTTP"
+prefs.http.title:
+  en: "HTTP client"
+  pl: "Klient HTTP"
+prefs.http.proxy:
+  en: "Proxy"
+  pl: "Serwer proxy"
+prefs.http.proxy.system:
+  en: "System proxy"
+  pl: "Proxy systemowe"
+prefs.http.proxy.direct:
+  en: "No proxy"
+  pl: "Bez proxy"
+prefs.http.proxy.manual:
+  en: "Manual"
+  pl: "Ręczne"
+prefs.http.proxy.host:
+  en: "Host and port"
+  pl: "Host i port"
+prefs.http.proxy.user:
+  en: "User"
+  pl: "Użytkownik"
+prefs.http.proxy.user.hint:
+  en: "optional"
+  pl: "opcjonalnie"
+prefs.http.proxy.password:
+  en: "Password"
+  pl: "Hasło"
+prefs.http.proxy.password.hint:
+  en: "stored in the keychain"
+  pl: "zapisane w magazynie kluczy"
+prefs.http.proxy.save:
+  en: "Save"
+  pl: "Zapisz"
+prefs.http.proxy.saved:
+  en: "Proxy password saved in the system keychain"
+  pl: "Hasło proxy zapisane w systemowym magazynie kluczy"
+prefs.http.history_limit:
+  en: "History limit"
+  pl: "Limit historii"
+prefs.http.cookies:
+  en: "Cookie jar"
+  pl: "Ciasteczka"
+prefs.http.cookies.count:
+  en: "%{count} cookies in this project"
+  pl: "Ciasteczka w projekcie: %{count}"
+prefs.http.network.help:
+  en: "Client certificates and skipping host certificate checks are set per environment in the SSLConfiguration object of http-client.private.env.json."
+  pl: "Certyfikaty klienta i pominięcie weryfikacji certyfikatu hosta ustawia się dla środowiska w obiekcie SSLConfiguration pliku http-client.private.env.json."
+http.cookies.clear:
+  en: "Clear cookie jar"
+  pl: "Wyczyść ciasteczka"
+http.curl.unclosed:
+  en: "The cURL command has an unclosed quote"
+  pl: "Polecenie cURL ma niezamknięty cudzysłów"
+http.curl.missing_value:
+  en: "The cURL option %{option} needs a value"
+  pl: "Opcja cURL %{option} wymaga wartości"
+http.curl.no_url:
+  en: "The cURL command has no URL"
+  pl: "Polecenie cURL nie ma adresu URL"
+http.curl.insecure:
+  en: "curl --insecure: set verifyHostCertificate to false in the environment's SSLConfiguration"
+  pl: "curl --insecure: ustaw verifyHostCertificate na false w SSLConfiguration środowiska"
+http.postman.json:
+  en: "The file is not valid JSON: %{error}"
+  pl: "Plik nie jest poprawnym JSON-em: %{error}"
+http.postman.not_collection:
+  en: "The file is not a Postman collection (it has no \"item\" list)"
+  pl: "Plik nie jest kolekcją Postmana (brak listy \"item\")"
+editor.menu.http.run:
+  en: "Send request"
+  pl: "Wyślij żądanie"
+editor.menu.http.copy_curl:
+  en: "Copy as cURL"
+  pl: "Kopiuj jako cURL"
+http.curl.copied:
+  en: "Request copied as a cURL command"
+  pl: "Skopiowano żądanie jako polecenie cURL"
+http.postman.import:
+  en: "Import Postman collection…"
+  pl: "Importuj kolekcję Postmana…"
+http.postman.read:
+  en: "Cannot read %{path}: %{error}"
+  pl: "Nie można odczytać %{path}: %{error}"
+http.postman.done:
+  en: "Converted %{count} requests into %{path}"
+  pl: "Przekonwertowano żądania: %{count} do pliku %{path}"
+http.history.open:
+  en: "Open HTTP history"
+  pl: "Otwórz historię HTTP"
+http.history.title:
+  en: "HTTP history"
+  pl: "Historia HTTP"
+http.compare.tab:
+  en: "Comparison"
+  pl: "Porównanie"
+http.history.filter:
+  en: "Filter: URL, method, status"
+  pl: "Filtruj: adres, metoda, status"
+http.history.all_files:
+  en: "All files"
+  pl: "Wszystkie pliki"
+http.history.status.any:
+  en: "Any status"
+  pl: "Każdy status"
+http.history.status.2xx:
+  en: "2xx success"
+  pl: "2xx sukces"
+http.history.status.3xx:
+  en: "3xx redirect"
+  pl: "3xx przekierowanie"
+http.history.status.4xx:
+  en: "4xx client error"
+  pl: "4xx błąd klienta"
+http.history.status.5xx:
+  en: "5xx server error"
+  pl: "5xx błąd serwera"
+http.history.status.failed:
+  en: "Connection error"
+  pl: "Błąd połączenia"
+http.history.compare:
+  en: "Compare (%{count})"
+  pl: "Porównaj (%{count})"
+http.history.clear:
+  en: "Clear history"
+  pl: "Wyczyść historię"
+http.history.clear_confirm:
+  en: "Click again to clear"
+  pl: "Kliknij ponownie, aby wyczyścić"
+http.history.cleared:
+  en: "Removed %{count} history entries"
+  pl: "Usunięto wpisy historii: %{count}"
+http.history.today:
+  en: "Today"
+  pl: "Dzisiaj"
+http.history.yesterday:
+  en: "Yesterday"
+  pl: "Wczoraj"
+http.history.footer:
+  en: "%{count}  ·  %{limit} (Settings › HTTP)"
+  pl: "%{count}  ·  %{limit} (Ustawienia › HTTP)"
+http.history.entries.one:
+  en: "%{n} entry"
+  pl: "%{n} wpis"
+http.history.entries.few:
+  en: "%{n} entries"
+  pl: "%{n} wpisy"
+http.history.entries.many:
+  en: "%{n} entries"
+  pl: "%{n} wpisów"
+http.history.limit.one:
+  en: "limit %{n} entry"
+  pl: "limit %{n} wpis"
+http.history.limit.few:
+  en: "limit %{n} entries"
+  pl: "limit %{n} wpisy"
+http.history.limit.many:
+  en: "limit %{n} entries"
+  pl: "limit %{n} wpisów"
+http.history.empty:
+  en: "The history is empty. Send a request and it appears here."
+  pl: "Historia jest pusta. Wyślij żądanie, a pojawi się tutaj."
+http.history.pick:
+  en: "Select an entry to see the request and the response."
+  pl: "Wybierz wpis, aby zobaczyć żądanie i odpowiedź."
+http.history.col.time:
+  en: "Time"
+  pl: "Czas"
+http.history.col.method:
+  en: "Method"
+  pl: "Metoda"
+http.history.col.url:
+  en: "URL"
+  pl: "Adres"
+http.history.col.status:
+  en: "Status"
+  pl: "Status"
+http.history.col.elapsed:
+  en: "Duration"
+  pl: "Czas trw."
+http.history.rerun:
+  en: "Run again"
+  pl: "Uruchom ponownie"
+http.history.rerun_missing:
+  en: "The request is not in %{file} any more. Use \"To .http file\" and run it from there."
+  pl: "Żądania nie ma już w pliku %{file}. Użyj „Do pliku .http” i uruchom je stamtąd."
+http.history.to_http:
+  en: "To .http file"
+  pl: "Do pliku .http"
+http.history.as_curl:
+  en: "As cURL"
+  pl: "Jako cURL"
+http.history.curl_copied:
+  en: "Copied as a cURL command; secrets are masked (***)"
+  pl: "Skopiowano jako polecenie cURL; sekrety są zamaskowane (***)"
+http.history.added:
+  en: "Added the request to %{file}"
+  pl: "Dodano żądanie do pliku %{file}"
+http.history.request:
+  en: "Request"
+  pl: "Żądanie"
+http.history.response:
+  en: "Response"
+  pl: "Odpowiedź"
+http.history.show_file:
+  en: "Show file"
+  pl: "Pokaż plik"
+http.history.masked:
+  en: "Values from secrets and responses are masked (***)."
+  pl: "Wartości z sekretów i odpowiedzi są zamaskowane (***)."
+http.compare.title:
+  en: "Compare responses"
+  pl: "Porównanie odpowiedzi"
+http.compare.swap:
+  en: "Swap sides"
+  pl: "Zamień strony"
+http.compare.back:
+  en: "Back to history"
+  pl: "Wróć do historii"
+http.compare.status:
+  en: "Status %{a} → %{b}"
+  pl: "Status %{a} → %{b}"
+http.compare.time:
+  en: "Time %{a} → %{b} ms"
+  pl: "Czas %{a} → %{b} ms"
+http.compare.size:
+  en: "Size %{a} → %{b}"
+  pl: "Rozmiar %{a} → %{b}"
+http.compare.headers:
+  en: "Headers: %{count}"
+  pl: "Nagłówki: %{count}"
+http.compare.body:
+  en: "Body: %{count}"
+  pl: "Treść: %{count}"
+http.compare.changed.one:
+  en: "%{n} changed"
+  pl: "%{n} zmieniony"
+http.compare.changed.few:
+  en: "%{n} changed"
+  pl: "%{n} zmienione"
+http.compare.changed.many:
+  en: "%{n} changed"
+  pl: "%{n} zmienionych"
+http.compare.changes.one:
+  en: "%{n} change"
+  pl: "%{n} zmiana"
+http.compare.changes.few:
+  en: "%{n} changes"
+  pl: "%{n} zmiany"
+http.compare.changes.many:
+  en: "%{n} changes"
+  pl: "%{n} zmian"
+http.compare.headers_label:
+  en: "Headers"
+  pl: "Nagłówki"
+http.compare.body_label:
+  en: "Body"
+  pl: "Treść"
+http.bar.panel:
+  en: "HTTP panel"
+  pl: "Panel HTTP"
+http.bar.panel.tooltip:
+  en: "Show or hide the HTTP panel: requests, variables, secrets and tokens"
+  pl: "Pokaż lub ukryj panel HTTP: żądania, zmienne, sekrety i tokeny"
+http.script.unterminated:
+  en: "The script that starts at line %{line} has no closing %}"
+  pl: "Skrypt zaczynający się w wierszu %{line} nie ma zamykającego %}"
+http.script.import.relative:
+  en: "Cannot import '%{name}' in %{file}: only relative paths to project files can be imported"
+  pl: "Nie można zaimportować '%{name}' w %{file}: importować można tylko pliki projektu podane ścieżką względną"
+http.script.import.limit:
+  en: "A script may import at most %{max} files"
+  pl: "Skrypt może zaimportować najwyżej %{max} plików"
+http.script.import.failed:
+  en: "Cannot import '%{name}': %{why}"
+  pl: "Nie można zaimportować '%{name}': %{why}"
+http.script.import.missing:
+  en: "%{path} is not a file of the project"
+  pl: "%{path} nie jest plikiem projektu"
+http.script.import.large:
+  en: "%{path} is larger than 1 MiB"
+  pl: "%{path} jest większy niż 1 MiB"
+http.script.file.failed:
+  en: "Cannot read the script %{path}: %{why}"
+  pl: "Nie można odczytać skryptu %{path}: %{why}"
+http.script.worker.start:
+  en: "The script worker could not be started: %{error}"
+  pl: "Nie udało się uruchomić procesu skryptów: %{error}"
+http.script.worker.gone:
+  en: "The script worker ended unexpectedly"
+  pl: "Proces skryptów zakończył się nieoczekiwanie"
+http.script.pre_failed:
+  en: "The request was not sent: its pre-request script failed. %{error}"
+  pl: "Żądanie nie zostało wysłane: skrypt wstępny zakończył się błędem. %{error}"
+http.script.stopped.time:
+  en: "Script stopped: the time limit was exceeded"
+  pl: "Skrypt zatrzymany: przekroczono limit czasu"
+http.script.stopped.memory:
+  en: "Script stopped: the memory limit was exceeded"
+  pl: "Skrypt zatrzymany: przekroczono limit pamięci"
+http.script.stopped.delay:
+  en: "Script stopped: its delays added up to too much"
+  pl: "Skrypt zatrzymany: suma opóźnień jest zbyt duża"
+http.script.stopped.killed:
+  en: "Script stopped: the script worker did not answer and was ended"
+  pl: "Skrypt zatrzymany: proces skryptów nie odpowiedział i został zakończony"
+http.tab.response:
+  en: "Response"
+  pl: "Odpowiedź"
+http.tab.tests:
+  en: "Tests"
+  pl: "Testy"
+http.tab.pre:
+  en: "Pre-request script"
+  pl: "Skrypt wstępny"
+http.tab.post:
+  en: "Response handler"
+  pl: "Obsługa odpowiedzi"
+http.tab.auth:
+  en: "Authentication"
+  pl: "Uwierzytelnianie"
+http.tests.none:
+  en: "No test ran. Add client.test(\"name\", () => …) to a response handler."
+  pl: "Żaden test nie został uruchomiony. Dodaj client.test(\"nazwa\", () => …) w obsłudze odpowiedzi."
+http.tests.count.one:
+  en: "%{n} test"
+  pl: "%{n} test"
+http.tests.count.few:
+  en: "%{n} tests"
+  pl: "%{n} testy"
+http.tests.count.many:
+  en: "%{n} tests"
+  pl: "%{n} testów"
+http.tests.passed.one:
+  en: "%{n} passed"
+  pl: "%{n} zaliczony"
+http.tests.passed.few:
+  en: "%{n} passed"
+  pl: "%{n} zaliczone"
+http.tests.passed.many:
+  en: "%{n} passed"
+  pl: "%{n} zaliczonych"
+http.tests.failed.one:
+  en: "%{n} failed"
+  pl: "%{n} niezaliczony"
+http.tests.failed.few:
+  en: "%{n} failed"
+  pl: "%{n} niezaliczone"
+http.tests.failed.many:
+  en: "%{n} failed"
+  pl: "%{n} niezaliczonych"
+http.tests.assert.false:
+  en: "The assertion failed"
+  pl: "Asercja nie powiodła się"
+http.tests.assert.missing:
+  en: "Expected a value, got %{got}"
+  pl: "Oczekiwano wartości, otrzymano %{got}"
+http.script.variables:
+  en: "Variables set by the script"
+  pl: "Zmienne ustawione przez skrypt"
+http.script.output:
+  en: "SCRIPT OUTPUT"
+  pl: "WYJŚCIE SKRYPTU"
+http.script.none.pre:
+  en: "This request has no pre-request script."
+  pl: "To żądanie nie ma skryptu wstępnego."
+http.script.none.post:
+  en: "This request has no response handler."
+  pl: "To żądanie nie ma obsługi odpowiedzi."
+http.script.done.pre:
+  en: "Script finished in %{ms} ms before the request was sent"
+  pl: "Skrypt wykonany w %{ms} ms przed wysłaniem żądania"
+http.script.done.post:
+  en: "Script finished in %{ms} ms after the response arrived"
+  pl: "Skrypt wykonany w %{ms} ms po otrzymaniu odpowiedzi"
+http.script.errors_note:
+  en: "Script errors do not stop the next requests of this run."
+  pl: "Błędy skryptów nie przerywają wysyłania kolejnych żądań w tym uruchomieniu."
+http.script.goto:
+  en: "Go to line"
+  pl: "Przejdź do wiersza"
+http.script.at_line:
+  en: "script at line %{line}"
+  pl: "skrypt w wierszu %{line}"
+http.script.stopped.time_limit:
+  en: "Script stopped: the time limit (%{secs} s) was exceeded"
+  pl: "Skrypt zatrzymany: przekroczono limit czasu (%{secs} s)"
+http.auth.none:
+  en: "No token was used for this request."
+  pl: "To żądanie nie użyło tokena."
+http.tab.access:
+  en: "Response tab: %{name}"
+  pl: "Karta odpowiedzi: %{name}"
+http.auth.log.stored:
+  en: "Used the stored token"
+  pl: "Użyto zapisanego tokena"
+http.auth.log.refresh_failed:
+  en: "Refreshing the token failed"
+  pl: "Odświeżenie tokena nie powiodło się"
+http.auth.log.refused:
+  en: "The server refused"
+  pl: "Serwer odmówił"
+http.auth.log.saved_keyring:
+  en: "Saved the token in the system's credential store"
+  pl: "Zapisano token w pęku kluczy systemu"
+http.auth.log.saved_session:
+  en: "Kept the token for this session only: the system has no credential store"
+  pl: "Token zachowany tylko na czas tej sesji: system nie ma pęku kluczy"
+http.auth.log.save_failed:
+  en: "The token could not be saved"
+  pl: "Nie udało się zapisać tokena"
+http.auth.log.credentials:
+  en: "Got a token with the client credentials"
+  pl: "Pobrano token za pomocą danych klienta"
+http.auth.log.password:
+  en: "Got a token with the user's password"
+  pl: "Pobrano token za pomocą hasła użytkownika"
+http.auth.log.refreshed:
+  en: "Refreshed the token"
+  pl: "Odświeżono token"
+http.auth.log.exchanged_code:
+  en: "Exchanged the code for a token"
+  pl: "Wymieniono kod na token"
+http.auth.log.opened:
+  en: "Opened the browser"
+  pl: "Otwarto przeglądarkę"
+http.auth.log.redirect:
+  en: "Received the redirect"
+  pl: "Odebrano przekierowanie"
+http.auth.log.device:
+  en: "Asked for a device code"
+  pl: "Poproszono o kod urządzenia"
+http.auth.log.device_code:
+  en: "Enter the code %{code} in the browser"
+  pl: "Wpisz kod %{code} w przeglądarce"
+http.auth.log.polled:
+  en: "Waited for the device to be approved"
+  pl: "Poczekano na zatwierdzenie urządzenia"
+http.auth.error.unknown:
+  en: "No authentication entry named '%{name}' under Security.Auth in the environment files"
+  pl: "Brak wpisu uwierzytelniania '%{name}' w Security.Auth w plikach środowiska"
+http.auth.error.grant:
+  en: "Authentication '%{name}': unknown Grant Type '%{grant}'. Use Authorization Code, Client Credentials, Device Authorization, Implicit or Password"
+  pl: "Uwierzytelnianie '%{name}': nieznany Grant Type '%{grant}'. Użyj Authorization Code, Client Credentials, Device Authorization, Implicit lub Password"
+http.auth.error.missing:
+  en: "Authentication '%{name}' needs a '%{field}'"
+  pl: "Uwierzytelnianie '%{name}' wymaga pola '%{field}'"
+http.auth.error.request:
+  en: "Request to %{url} failed: %{error}"
+  pl: "Żądanie do %{url} nie powiodło się: %{error}"
+http.auth.error.not_json:
+  en: "The server did not answer with JSON: %{answer}"
+  pl: "Serwer nie odpowiedział JSON-em: %{answer}"
+http.auth.error.no_token:
+  en: "The answer has no access_token"
+  pl: "Odpowiedź nie zawiera access_token"
+http.auth.error.no_code:
+  en: "The redirect has no code"
+  pl: "Przekierowanie nie zawiera code"
+http.auth.error.url:
+  en: "'%{url}' is not a valid URL: %{error}"
+  pl: "'%{url}' nie jest poprawnym adresem URL: %{error}"
+http.auth.error.redirect:
+  en: "The Redirect URL '%{url}' must point to localhost with a port, such as http://localhost:8765/callback"
+  pl: "Redirect URL '%{url}' musi wskazywać localhost z portem, np. http://localhost:8765/callback"
+http.auth.error.port:
+  en: "Port %{port} for the redirect is not available: %{error}"
+  pl: "Port %{port} dla przekierowania jest niedostępny: %{error}"
+http.auth.error.timeout:
+  en: "Nobody finished the sign-in within %{secs} s"
+  pl: "Nikt nie dokończył logowania w ciągu %{secs} s"
+http.auth.error.state:
+  en: "The redirect came back with the wrong state; the sign-in was refused"
+  pl: "Przekierowanie wróciło z niewłaściwym state; logowanie odrzucono"
+http.auth.error.device:
+  en: "The server gave no device code"
+  pl: "Serwer nie podał kodu urządzenia"
+http.auth.error.not_acquired:
+  en: "The token '%{name}' was not acquired"
+  pl: "Token '%{name}' nie został pobrany"
+http.auth.error.token:
+  en: "The request was not sent: no token for '%{name}'. %{error}"
+  pl: "Żądanie nie zostało wysłane: brak tokena dla '%{name}'. %{error}"
+http.auth.scope:
+  en: "scope: %{scope}"
+  pl: "zakres: %{scope}"
+http.auth.no_token:
+  en: "No token yet"
+  pl: "Brak tokena"
+http.auth.no_expiry:
+  en: "The token does not say when it expires"
+  pl: "Token nie podaje daty wygaśnięcia"
+http.auth.valid:
+  en: "Token valid for %{span} more (expires %{at})"
+  pl: "Token ważny jeszcze %{span} (wygasa %{at})"
+http.auth.expired:
+  en: "The token expired at %{at}"
+  pl: "Token wygasł o %{at}"
+http.auth.kept.keyring:
+  en: "kept in the system's credential store"
+  pl: "przechowywany w pęku kluczy systemu"
+http.auth.kept.session:
+  en: "kept for this session only"
+  pl: "przechowywany tylko w tej sesji"
+http.auth.get:
+  en: "Get token"
+  pl: "Pobierz token"
+http.auth.refresh:
+  en: "Refresh token"
+  pl: "Odśwież token"
+http.auth.forget:
+  en: "Delete token"
+  pl: "Usuń token"
+http.auth.log:
+  en: "AUTHENTICATION LOG"
+  pl: "DZIENNIK UWIERZYTELNIANIA"
+http.auth.error.no_file:
+  en: "Open a .http file first"
+  pl: "Najpierw otwórz plik .http"
+http.auth.no_token_here:
+  en: "The request under the cursor uses no {{$auth.token(\"name\")}}"
+  pl: "Żądanie pod kursorem nie używa {{$auth.token(\"nazwa\")}}"
+http.tokens.title:
+  en: "TOKENS"
+  pl: "TOKENY"
+http.tokens.none:
+  en: "none"
+  pl: "brak"
+http.tokens.expired:
+  en: "expired"
+  pl: "wygasł"
+http.tokens.no_expiry:
+  en: "no expiry"
+  pl: "bez wygaśnięcia"
+http.menu.get_token:
+  en: "Get OAuth token"
+  pl: "Pobierz token OAuth"
+http.menu.refresh_token:
+  en: "Refresh OAuth token"
+  pl: "Odśwież token OAuth"
+prefs.http.script_limit:
+  en: "Script time limit"
+  pl: "Limit czasu skryptu"
+http.response.open_editor:
+  en: "Open in editor"
+  pl: "Otwórz w edytorze"
+http.response.show_file:
+  en: "Show file"
+  pl: "Pokaż plik"
+http.panel.requests:
+  en: "REQUESTS"
+  pl: "ŻĄDANIA"
+http.script.untrusted:
+  en: "Scripts are off until you trust this project. Use the button in the HTTP panel."
+  pl: "Skrypty są wyłączone, dopóki nie zaufasz temu projektowi. Użyj przycisku w panelu HTTP."
+http.trust.notice:
+  en: "This file has scripts. They run code from the project, so they stay off until you trust it."
+  pl: "Ten plik ma skrypty. Uruchamiają kod z projektu, więc są wyłączone, dopóki mu nie zaufasz."
+http.trust.title:
+  en: "Trust this project's scripts?"
+  pl: "Zaufać skryptom tego projektu?"
+http.trust.explain:
+  en: "This request has scripts. They run JavaScript from the project, in a separate sandboxed process, and can change variables and read the response. If you trust the project, its scripts will run from now on without asking again. Otherwise nothing is sent."
+  pl: "To żądanie ma skrypty. Uruchamiają JavaScript z projektu, w osobnym procesie z piaskownicą, i mogą zmieniać zmienne oraz czytać odpowiedź. Jeśli zaufasz projektowi, jego skrypty będą się od teraz uruchamiać bez ponownego pytania. W przeciwnym razie nic nie zostanie wysłane."
+http.trust.run:
+  en: "Trust and run"
+  pl: "Zaufaj i uruchom"
+http.trust.cancel:
+  en: "Don't run"
+  pl: "Nie uruchamiaj"
+http.trust.button:
+  en: "Trust project scripts"
+  pl: "Zaufaj skryptom projektu"
+http.panel.files:
+  en: "FILES"
+  pl: "PLIKI"
+http.panel.variables:
+  en: "VARIABLES"
+  pl: "ZMIENNE"
+http.panel.secrets:
+  en: "SECRETS"
+  pl: "SEKRETY"
+http.secret.save_keychain:
+  en: "Save to keychain"
+  pl: "Zapisz w pęku kluczy"
+http.secret.help:
+  en: "The value goes to the system's credential store, never to a file. At least 4 characters."
+  pl: "Wartość trafia do pęku kluczy systemu, nigdy do pliku. Minimum 4 znaki."
+http.tokens.empty:
+  en: "No OAuth entries under Security.Auth in the environment files"
+  pl: "Brak wpisów OAuth w Security.Auth w plikach środowiska"
+http.graphql.variables:
+  en: "GraphQL variables must be a JSON object: %{error}"
+  pl: "Zmienne GraphQL muszą być obiektem JSON: %{error}"
+http.graphql.no_query:
+  en: "A GRAPHQL request needs a query under the request line"
+  pl: "Żądanie GRAPHQL potrzebuje zapytania pod linią żądania"
+http.graphql.subscription:
+  en: "GraphQL subscriptions are not supported: they need the graphql-transport-ws protocol, and a WEBSOCKET request sends plain messages only"
+  pl: "Subskrypcje GraphQL nie są obsługiwane: wymagają protokołu graphql-transport-ws, a żądanie WEBSOCKET wysyła tylko zwykłe wiadomości"
+http.graphql.errors.one:
+  en: "%{n} GraphQL error"
+  pl: "%{n} błąd GraphQL"
+http.graphql.errors.few:
+  en: "%{n} GraphQL errors"
+  pl: "%{n} błędy GraphQL"
+http.graphql.errors.many:
+  en: "%{n} GraphQL errors"
+  pl: "%{n} błędów GraphQL"
+http.stream.waiting:
+  en: "Connected, waiting for events"
+  pl: "Połączono, czekam na zdarzenia"
+http.stream.receiving:
+  en: "Receiving stream"
+  pl: "Odbieranie strumienia"
+http.stream.closed:
+  en: "Stream closed by the server"
+  pl: "Strumień zamknięty przez serwer"
+http.stream.stopped:
+  en: "Stream stopped"
+  pl: "Strumień zatrzymany"
+http.stream.error:
+  en: "Stream interrupted"
+  pl: "Strumień przerwany"
+http.stream.stop:
+  en: "Stop"
+  pl: "Zatrzymaj"
+http.stream.events.one:
+  en: "%{n} event"
+  pl: "%{n} zdarzenie"
+http.stream.events.few:
+  en: "%{n} events"
+  pl: "%{n} zdarzenia"
+http.stream.events.many:
+  en: "%{n} events"
+  pl: "%{n} zdarzeń"
+http.stream.id:
+  en: "id %{id}"
+  pl: "id %{id}"
+http.stream.empty_closed:
+  en: "The server closed the stream without sending an event."
+  pl: "Serwer zamknął strumień, nie wysyłając żadnego zdarzenia."
+http.stream.dropped:
+  en: "Showing the newest %{shown} of %{n} events; older ones are not kept in memory."
+  pl: "Widać %{shown} najnowszych z %{n} zdarzeń; starsze nie są trzymane w pamięci."
+http.stream.busy:
+  en: "A stream is open: press Stop in the HTTP panel before sending another request"
+  pl: "Strumień jest otwarty: zatrzymaj go w panelu HTTP, zanim wyślesz kolejne żądanie"
+http.stream.retry:
+  en: "The server asks to reconnect after %{ms} ms; reconnecting is not supported, so the stream stays closed once it ends"
+  pl: "Serwer prosi o ponowne połączenie po %{ms} ms; ponowne łączenie nie jest obsługiwane, więc strumień po zakończeniu pozostaje zamknięty"
+http.stream.not_followed:
+  en: "The server answered with an event stream. A run does not follow events, so the stream was closed, and its capture and response handlers were skipped. Send the request on its own to follow it."
+  pl: "Serwer odpowiedział strumieniem zdarzeń. Uruchomienie wielu żądań nie śledzi zdarzeń, więc strumień zamknięto, a jego capture i handlery odpowiedzi pominięto. Wyślij to żądanie osobno, żeby śledzić strumień."
+http.stream.no_capture:
+  en: "# @capture is not supported for an event stream and was skipped"
+  pl: "# @capture nie jest obsługiwane dla strumienia zdarzeń i zostało pominięte"
+http.stream.truncated:
+  en: "The history keeps the newest 2 MiB of the stream; %{lines} older lines are not in the entry"
+  pl: "Historia zachowuje najnowsze 2 MiB strumienia; %{lines} starszych linii nie ma we wpisie"
+http.stream.failed:
+  en: "The stream was interrupted: %{error}"
+  pl: "Strumień został przerwany: %{error}"
+http.stream.stop.tooltip:
+  en: "Close the connection and keep the events received"
+  pl: "Zamknij połączenie i zachowaj odebrane zdarzenia"
+http.ws.scheme:
+  en: "A WEBSOCKET request needs a ws:// or wss:// address"
+  pl: "Żądanie WEBSOCKET potrzebuje adresu ws:// lub wss://"
+http.ws.no_messages:
+  en: "A WEBSOCKET request needs at least one message under its headers; separate several messages with ==="
+  pl: "Żądanie WEBSOCKET potrzebuje co najmniej jednej wiadomości pod nagłówkami; kilka wiadomości oddziel linią ==="
+http.ws.separator:
+  en: "Unknown text after ===: \"%{text}\". Write === alone, or === %{wait}"
+  pl: "Nieznany tekst po ===: \"%{text}\". Napisz samo === albo === %{wait}"
+http.ws.wait_without_message:
+  en: "=== %{wait} needs a message after it"
+  pl: "=== %{wait} wymaga wiadomości po sobie"
+http.ws.ping:
+  en: "ping"
+  pl: "ping"
+http.ws.pong:
+  en: "pong"
+  pl: "pong"
+http.ws.binary:
+  en: "binary"
+  pl: "binarna"
+http.ws.binary_hint:
+  en: "A binary message is shown as hex. Binary messages cannot be edited or sent from here."
+  pl: "Wiadomość binarna jest pokazana jako hex. Wiadomości binarnych nie można tu edytować ani wysyłać."
+http.ws.close_with:
+  en: "close %{code}: %{reason}"
+  pl: "zamknięcie %{code}: %{reason}"
+http.ws.close_code:
+  en: "close %{code}"
+  pl: "zamknięcie %{code}"
+http.ws.close_plain:
+  en: "close"
+  pl: "zamknięcie"
+http.ws.proxy_unsupported:
+  en: "WebSocket requests cannot use the proxy %{address}: only http:// proxies are supported. Choose Direct or an http:// proxy in Settings › HTTP."
+  pl: "Żądania WebSocket nie mogą używać proxy %{address}: obsługiwane są tylko proxy http://. Wybierz Bezpośrednio albo proxy http:// w Ustawieniach › HTTP."
+http.ws.proxy_failed:
+  en: "Proxy %{host}: %{error}"
+  pl: "Proxy %{host}: %{error}"
+http.ws.proxy_answer:
+  en: "Proxy %{host} sent an answer that is not an HTTP response"
+  pl: "Proxy %{host} odpowiedziało czymś, co nie jest odpowiedzią HTTP"
+http.ws.proxy_refused:
+  en: "Proxy %{host} refused the tunnel: %{status}"
+  pl: "Proxy %{host} odrzuciło tunel: %{status}"
+http.ws.via_proxy:
+  en: "Connected through the proxy %{host}:%{port}"
+  pl: "Połączono przez proxy %{host}:%{port}"
+http.ws.request:
+  en: "The handshake request cannot be made: %{error}"
+  pl: "Nie można zbudować żądania połączenia: %{error}"
+http.ws.header:
+  en: "Header %{name} cannot be sent: %{error}"
+  pl: "Nagłówka %{name} nie można wysłać: %{error}"
+http.ws.header_fixed:
+  en: "The header %{name} is written by the client and was not sent as written"
+  pl: "Nagłówek %{name} ustawia klient i nie został wysłany tak, jak go napisano"
+http.ws.not_upgraded:
+  en: "the server did not switch to WebSocket: HTTP %{status} %{reason}"
+  pl: "serwer nie przełączył się na WebSocket: HTTP %{status} %{reason}"
+http.ws.interrupted:
+  en: "the handshake was interrupted"
+  pl: "uzgadnianie połączenia zostało przerwane"
+http.ws.no_digest:
+  en: "Digest authentication is not supported for WebSocket; the credentials were not sent"
+  pl: "Uwierzytelnianie Digest nie jest obsługiwane dla WebSocket; dane logowania nie zostały wysłane"
+http.ws.no_capture:
+  en: "# @capture is not supported for a WebSocket session and was skipped"
+  pl: "# @capture nie jest obsługiwane dla sesji WebSocket i zostało pominięte"
+http.ws.no_save:
+  en: "The >> and >>! targets are not supported for a WebSocket session and were skipped"
+  pl: "Cele >> i >>! nie są obsługiwane dla sesji WebSocket i zostały pominięte"
+http.ws.no_handlers:
+  en: "Response handlers are not supported for a WebSocket session and were skipped"
+  pl: "Handlery odpowiedzi nie są obsługiwane dla sesji WebSocket i zostały pominięte"
+http.ws.skipped:
+  en: "A run does not start live sessions, so this WebSocket request was skipped. Send it on its own with the button next to its line."
+  pl: "Uruchomienie wielu żądań nie rozpoczyna sesji na żywo, więc to żądanie WebSocket pominięto. Wyślij je osobno przyciskiem przy jego wierszu."
+http.ws.truncated:
+  en: "The history keeps the newest 2 MiB of the session; %{messages} older messages are not in the entry"
+  pl: "Historia zachowuje najnowsze 2 MiB sesji; %{messages} starszych wiadomości nie ma we wpisie"
+http.ws.cut:
+  en: "%{messages} messages were longer than 256 KiB and are cut in the history entry"
+  pl: "%{messages} wiadomości było dłuższych niż 256 KiB i we wpisie historii są obcięte"
+http.ws.failed:
+  en: "The connection was interrupted: %{error}"
+  pl: "Połączenie zostało przerwane: %{error}"
+http.ws.connecting:
+  en: "Connecting"
+  pl: "Łączenie"
+http.ws.connected:
+  en: "Connected"
+  pl: "Połączono"
+http.ws.waiting:
+  en: "Waiting for the server"
+  pl: "Oczekiwanie na serwer"
+http.ws.waiting_for:
+  en: "message %{n} of %{total} waits for the server to answer"
+  pl: "wiadomość %{n} z %{total} czeka na odpowiedź serwera"
+http.ws.disconnected:
+  en: "Disconnected"
+  pl: "Rozłączono"
+http.ws.failed_state:
+  en: "Connection error"
+  pl: "Błąd połączenia"
+http.ws.closed:
+  en: "closed (code %{code})"
+  pl: "zamknięto (kod %{code})"
+http.ws.closed_reason:
+  en: "closed (code %{code}: %{reason})"
+  pl: "zamknięto (kod %{code}: %{reason})"
+http.ws.closed_by_server:
+  en: "the server closed the connection (code %{code})"
+  pl: "serwer zamknął połączenie (kod %{code})"
+http.ws.closed_by_server_reason:
+  en: "the server closed the connection (code %{code}: %{reason})"
+  pl: "serwer zamknął połączenie (kod %{code}: %{reason})"
+http.ws.broken:
+  en: "the connection broke (code 1006: %{reason})"
+  pl: "połączenie zostało zerwane (kod 1006: %{reason})"
+http.ws.close:
+  en: "Close connection"
+  pl: "Zamknij połączenie"
+http.ws.reconnect:
+  en: "Reconnect"
+  pl: "Połącz ponownie"
+http.ws.retry:
+  en: "Try again"
+  pl: "Spróbuj ponownie"
+http.ws.draft:
+  en: "Message to send"
+  pl: "Wiadomość do wysłania"
+http.ws.send:
+  en: "Send"
+  pl: "Wyślij"
+http.ws.sent:
+  en: "sent"
+  pl: "wysłano"
+http.ws.received:
+  en: "received"
+  pl: "odebrano"
+http.ws.dropped:
+  en: "Showing the newest %{shown} of %{n} messages; older ones are not kept in memory."
+  pl: "Widać %{shown} najnowszych z %{n} wiadomości; starsze nie są trzymane w pamięci."
+http.ws.messages.one:
+  en: "%{n} message"
+  pl: "%{n} wiadomość"
+http.ws.messages.few:
+  en: "%{n} messages"
+  pl: "%{n} wiadomości"
+http.ws.messages.many:
+  en: "%{n} messages"
+  pl: "%{n} wiadomości"
+http.run.live_skipped:
+  en: "Live sessions (WebSocket) are skipped in a run. Start them on their own with the button next to the line."
+  pl: "Sesje na żywo (WebSocket) są pomijane w serii. Uruchom je osobno przyciskiem przy wierszu."
+http.history.reconnect:
+  en: "Reconnect"
+  pl: "Połącz ponownie"
+http.history.export_har:
+  en: "Export HAR"
+  pl: "Eksportuj HAR"
+http.history.messages:
+  en: "Messages"
+  pl: "Wiadomości"
+http.history.headers:
+  en: "Headers"
+  pl: "Nagłówki"
+http.history.no_messages:
+  en: "The session sent and received no messages."
+  pl: "W tej sesji nie wysłano ani nie odebrano żadnych wiadomości."
+http.history.ws_note:
+  en: "The session is saved in a HAR file, its messages in _webSocketMessages, secrets masked (***)."
+  pl: "Sesja zapisana w pliku HAR, wiadomości w _webSocketMessages, sekrety zamaskowane (***)."
+http.history.har_exported:
+  en: "HAR saved to %{path}"
+  pl: "Zapisano HAR w %{path}"
+http.history.har_failed:
+  en: "The HAR file could not be saved: %{error}"
+  pl: "Nie udało się zapisać pliku HAR: %{error}"
+http.run.skipped_count.one:
+  en: "%{n} skipped"
+  pl: "%{n} pominięte"
+http.run.skipped_count.few:
+  en: "%{n} skipped"
+  pl: "%{n} pominięte"
+http.run.skipped_count.many:
+  en: "%{n} skipped"
+  pl: "%{n} pominiętych"
+http.ws.system_proxy:
+  en: "The network settings of the system are not used for WebSocket: a proxy is read from HTTP_PROXY, HTTPS_PROXY and ALL_PROXY, or from Settings › HTTP"
+  pl: "Ustawienia sieciowe systemu nie są używane dla WebSocket: proxy jest czytane ze zmiennych HTTP_PROXY, HTTPS_PROXY i ALL_PROXY albo z Ustawień › HTTP"
