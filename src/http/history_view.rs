@@ -866,6 +866,14 @@ fn detail_panel(ui: &mut Ui, view: &mut View, action: &mut Option<Action>) {
         .resizable(false)
         .frame(Frame::new().inner_margin(egui::Margin::symmetric(24, 10)))
         .show(ui, |ui| {
+            if detail.summary.protocol == Protocol::WebSocket {
+                ui.label(
+                    RichText::new(t!("http.history.ws_note"))
+                        .size(11.0)
+                        .color(pal().muted),
+                );
+                ui.add_space(6.0);
+            }
             let path = detail
                 .summary
                 .path
@@ -914,11 +922,6 @@ fn message_list(ui: &mut Ui, detail: &Detail) {
                 socket_view::message_row(ui, &message.item());
             }
         });
-    ui.label(
-        RichText::new(t!("http.history.ws_note"))
-            .size(11.0)
-            .color(pal().muted),
-    );
 }
 
 fn tabs(ui: &mut Ui, view: &mut View, protocol: Protocol) {

@@ -738,6 +738,30 @@ fn tls_server(dir: &Path) -> (u16, JoinHandle<Option<bool>>) {
 }
 
 #[test]
+fn a_websocket_request_with_a_pre_request_script_is_built_in_the_thread_and_sent() -> io::Result<()>
+{
+    let (port, server) = serve(|socket, seen| {
+        until_closed(socket, seen);
+    });
+    let dir = project(
+        &format!(
+            "< {{% request.variables.set('who', 'me') %}}\nWEBSOCKET ws://127.0.0.1:{port}/\n\nhi {{{{who}}}}\n"
+        ),
+        "",
+    )?;
+    let (mut app, ctx) = app_in(dir.path(), "chat.http");
+    app.start_http(1, None, &ctx);
+    until(&mut app, &ctx, "the message", |app| rows(app).len() == 1);
+    assert_eq!(rows(&app), [(Direction::Sent, "hi me".to_owned())]);
+    app.stop_http_stream();
+    until(&mut app, &ctx, "the close", |app| app.http.job.is_none());
+    assert_eq!(server.join().expect("the server").messages, ["hi me"]);
+    // The script that ran is listed with the session, so its tab shows once it is over.
+    assert!(app.http.has_tabs(), "{:?}", app.http.scripts.len());
+    Ok(())
+}
+
+#[test]
 #[expect(
     clippy::result_large_err,
     reason = "the callback's type is tungstenite's, and its error is a whole HTTP response"

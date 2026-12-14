@@ -9,6 +9,7 @@ use super::{
     live::Down,
     runner::Step,
     stream_view::{clock_text, time_text},
+    tabs::Tab,
     view,
     websocket::{self, Close, Direction, Item, Kind, State, View},
 };
@@ -48,11 +49,20 @@ impl App {
         let Some(mut view) = self.http.socket.take() else {
             return;
         };
+        // The tabs of the scripts that ran for the request show once the session is over.
+        let tabs = self.http.has_tabs() && !view.is_live();
         let mut action = Self::socket_input(ui, &mut view);
         Self::notes_panel(ui, view.notes.iter().chain(&self.http.notes));
         action = Self::socket_status(ui, &view, self.http.job.is_some()).or(action);
-        Self::socket_headers(ui, &view);
-        Self::socket_rows(ui, &view);
+        if tabs {
+            self.tab_strip(ui);
+        }
+        if tabs && self.http.tab != Tab::Response {
+            self.http_tab_content(ui);
+        } else {
+            Self::socket_headers(ui, &view);
+            Self::socket_rows(ui, &view);
+        }
         if view.is_live() {
             // The clock in the status row moves.
             ui.ctx().request_repaint_after(Duration::from_millis(250));

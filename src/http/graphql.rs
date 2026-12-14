@@ -53,7 +53,8 @@ pub(super) fn payload(query: &str, variables: Option<Map<String, Value>>) -> Vec
     body.to_string().into_bytes()
 }
 
-/// Whether the document holds a `subscription`, which needs a WebSocket and is not sent.
+/// Whether the document holds a `subscription`, which needs the `graphql-transport-ws`
+/// protocol and is refused: a `WEBSOCKET` request sends plain messages only.
 pub(super) fn has_subscription(query: &str) -> bool {
     let mut depth = 0_usize;
     let mut chars = query.char_indices().peekable();

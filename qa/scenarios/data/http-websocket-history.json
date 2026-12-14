@@ -112,6 +112,11 @@
     },
     {
       "expect": {
+        "visible": "The session is saved in a HAR file, its messages in _webSocketMessages, secrets masked (***)."
+      }
+    },
+    {
+      "expect": {
         "visible": "HTTP 101 Switching Protocols",
         "timeout_ms": 2000
       }
