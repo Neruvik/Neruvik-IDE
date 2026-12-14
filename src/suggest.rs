@@ -1,6 +1,7 @@
 //! Code suggested while typing: gray text after the caret that Tab accepts.
 //!
-//! The suggestions come from the person's Claude subscription through the `claude` CLI.
+//! The suggestions come from the person's Claude subscription through the `claude` CLI,
+//! with the model chosen in the preferences (Haiku by default).
 //! A new process per suggestion takes seconds to start, so one process stays open and
 //! every request is a new turn of its session; after `TURNS` turns it is replaced by a
 //! process started a few turns earlier, so the growing history does not slow the
@@ -8,6 +9,7 @@
 //! excerpt around the caret goes in.
 
 use crate::{usage, workspace};
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::hash::{Hash, Hasher};
 use std::io::{BufRead, BufReader, Write};
@@ -27,7 +29,6 @@ const MAX_LINES: usize = 8;
 const TURNS: u32 = 20;
 /// The turn after which the replacement starts, so that it is ready in time.
 const SPARE_AT: u32 = TURNS - 3;
-const MODEL: &str = "haiku";
 const NOTHING: &str = "<none>";
 const CURSOR: &str = "<CURSOR>";
 
@@ -36,6 +37,38 @@ holds an excerpt of a file with a <CURSOR> marker. Reply with exactly the text t
 at <CURSOR>: no explanation, no code fences, no text that is already before or after the \
 marker. Finish the current statement or block in the file's style, at most 8 lines. \
 If nothing fits, reply <none>.";
+
+/// The model that suggests, chosen in the editor preferences.
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Model {
+    /// The fastest, and the lightest on the plan's limits.
+    #[default]
+    Haiku,
+    Sonnet,
+    Opus,
+}
+
+impl Model {
+    pub const ALL: [Self; 3] = [Self::Haiku, Self::Sonnet, Self::Opus];
+
+    /// The alias the `claude` CLI takes for `--model`.
+    fn cli(self) -> &'static str {
+        match self {
+            Self::Haiku => "haiku",
+            Self::Sonnet => "sonnet",
+            Self::Opus => "opus",
+        }
+    }
+
+    pub fn label(self) -> std::borrow::Cow<'static, str> {
+        match self {
+            Self::Haiku => t!("prefs.suggestion_model.haiku"),
+            Self::Sonnet => t!("prefs.suggestion_model.sonnet"),
+            Self::Opus => t!("prefs.suggestion_model.opus"),
+        }
+    }
+}
 
 /// Where a suggestion applies: a document's text and caret when it was asked for.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -90,6 +123,8 @@ pub struct Suggest {
     /// Why the CLI failed; nothing is asked until suggestions are turned on again.
     failed: Option<String>,
     reported: bool,
+    /// The model the processes run; another one starts them again.
+    model: Model,
 }
 
 impl Default for Suggest {
@@ -104,6 +139,7 @@ impl Default for Suggest {
             last_edit: Instant::now(),
             failed: None,
             reported: false,
+            model: Model::default(),
         }
     }
 }
@@ -159,7 +195,7 @@ impl Suggest {
 
     /// Ask for a suggestion at the caret. A request already running is answered first
     /// and its answer dropped; only the newest one waits.
-    pub fn ask(&mut self, root: &Path, path: &Path, text: &str, cursor: usize) {
+    pub fn ask(&mut self, model: Model, root: &Path, path: &Path, text: &str, cursor: usize) {
         if self.failed.is_some() {
             return;
         }
@@ -170,11 +206,13 @@ impl Suggest {
             .session
             .as_ref()
             .is_some_and(|session| session.root != root)
+            || self.model != model
         {
             self.session = None;
             self.spare = None;
             self.asked = None;
         }
+        self.model = model;
         self.queued = Some(request);
         self.send(root);
     }
@@ -187,7 +225,11 @@ impl Suggest {
             return;
         };
         if self.session.is_none() {
-            match self.spare.take().map_or_else(|| Session::start(root), Ok) {
+            match self
+                .spare
+                .take()
+                .map_or_else(|| Session::start(root, self.model), Ok)
+            {
                 Ok(session) => self.session = Some(session),
                 Err(error) => return self.fail(error),
             }
@@ -199,7 +241,7 @@ impl Suggest {
             return self.fail(error);
         }
         if session.turns > SPARE_AT && self.spare.is_none() {
-            self.spare = Session::start(root).ok();
+            self.spare = Session::start(root, self.model).ok();
         }
         self.asked = Some(request);
     }
@@ -302,8 +344,9 @@ impl crate::App {
         {
             return;
         }
+        let model = self.preferences.suggestion_model;
         self.suggest
-            .ask(&root, &tab.relative, &tab.text, tab.cursor);
+            .ask(model, &root, &tab.relative, &tab.text, tab.cursor);
         ctx.request_repaint_after(Duration::from_millis(50));
     }
 }
@@ -329,13 +372,13 @@ struct Session {
 }
 
 impl Session {
-    fn start(root: &Path) -> Result<Self, String> {
+    fn start(root: &Path, model: Model) -> Result<Self, String> {
         if workspace::locate("claude").is_none() {
             return Err(t!("editor.suggest.missing").into_owned());
         }
         let mut command = workspace::tool("claude");
         command
-            .args(arguments())
+            .args(arguments(model))
             .current_dir(root)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -393,11 +436,11 @@ impl Drop for Session {
     }
 }
 
-fn arguments() -> Vec<&'static str> {
+fn arguments(model: Model) -> Vec<&'static str> {
     vec![
         "-p",
         "--model",
-        MODEL,
+        model.cli(),
         "--input-format",
         "stream-json",
         "--output-format",
@@ -519,6 +562,19 @@ mod tests {
     use super::*;
 
     #[test]
+    fn the_chosen_model_reaches_the_cli_and_the_preferences_file() {
+        let args = arguments(Model::Sonnet);
+        let at = args.iter().position(|arg| *arg == "--model").unwrap();
+        assert_eq!(args[at + 1], "sonnet");
+        assert_eq!(serde_json::to_string(&Model::Opus).unwrap(), "\"opus\"");
+        let stored: crate::preferences::Preferences =
+            serde_json::from_str(r#"{"suggestion_model": "sonnet"}"#).unwrap();
+        assert_eq!(stored.suggestion_model, Model::Sonnet);
+        let fresh: crate::preferences::Preferences = serde_json::from_str("{}").unwrap();
+        assert_eq!(fresh.suggestion_model, Model::Haiku);
+    }
+
+    #[test]
     fn asks_only_at_the_end_of_a_line() {
         let path = Path::new("src/a.rs");
         let text = "fn add(a: i32) -> i32 {\n    a\n}\n";
@@ -626,7 +682,7 @@ mod tests {
             let cursor = text.chars().count();
             let key = Key::new(path, text, cursor);
             let started = Instant::now();
-            suggest.ask(&root, path, text, cursor);
+            suggest.ask(Model::Haiku, &root, path, text, cursor);
             while suggest.busy() && started.elapsed() < Duration::from_secs(30) {
                 for event in suggest.poll(&root) {
                     assert!(matches!(event, Event::Used(_)), "{event:?}");

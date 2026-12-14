@@ -27,6 +27,7 @@ pub struct Preferences {
     pub format_on_save: bool,
     /// Suggest code after the caret while typing, through the Claude CLI.
     pub suggestions: bool,
+    pub suggestion_model: crate::suggest::Model,
     pub(super) auto_save: AutoSave,
     pub window: Option<Window>,
     pub language: crate::i18n::Language,
@@ -76,6 +77,7 @@ impl Default for Preferences {
             wrap: false,
             format_on_save: true,
             suggestions: false,
+            suggestion_model: crate::suggest::Model::Haiku,
             auto_save: AutoSave::Off,
             window: None,
             language: crate::i18n::Language::System,
@@ -405,7 +407,9 @@ impl App {
             crate::i18n::apply(self.preferences.language);
             ctx.request_repaint();
         }
-        if self.preferences.suggestions != before.suggestions {
+        if self.preferences.suggestions != before.suggestions
+            || self.preferences.suggestion_model != before.suggestion_model
+        {
             // Turning suggestions on again retries a CLI that failed.
             self.suggest.stop();
         }
@@ -537,6 +541,23 @@ impl App {
                 ui.label(t!("prefs.suggestions"));
                 ui.checkbox(&mut self.preferences.suggestions, "")
                     .on_hover_text(t!("prefs.suggestions.tooltip"));
+                ui.end_row();
+                ui.label(t!("prefs.suggestion_model"));
+                ui.add_enabled_ui(self.preferences.suggestions, |ui| {
+                    egui::ComboBox::from_id_salt("suggestion-model")
+                        .selected_text(self.preferences.suggestion_model.label())
+                        .show_ui(ui, |ui| {
+                            for model in crate::suggest::Model::ALL {
+                                ui.selectable_value(
+                                    &mut self.preferences.suggestion_model,
+                                    model,
+                                    model.label(),
+                                );
+                            }
+                        })
+                        .response
+                        .on_hover_text(t!("prefs.suggestion_model.tooltip"));
+                });
                 ui.end_row();
                 ui.label(t!("prefs.auto_save"));
                 egui::ComboBox::from_id_salt("auto-save")

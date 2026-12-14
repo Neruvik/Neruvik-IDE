@@ -75,8 +75,23 @@ prefs.suggestions:
   en: "Suggest code while typing"
   pl: "Podpowiadaj kod podczas pisania"
 prefs.suggestions.tooltip:
-  en: "After a pause in typing at the end of a line, Claude Code (Haiku, your subscription) suggests what comes next in gray; Tab inserts it, Esc dismisses it. Every suggestion counts toward your plan's limits and the project's usage"
-  pl: "Po przerwie w pisaniu na końcu wiersza Claude Code (Haiku, Twoja subskrypcja) podpowiada na szaro dalszy kod; Tab go wstawia, Esc odrzuca. Każda podpowiedź liczy się do limitów planu i użycia projektu"
+  en: "After a pause in typing at the end of a line, Claude Code (the model below, your subscription) suggests what comes next in gray; Tab inserts it, Esc dismisses it. Every suggestion counts toward your plan's limits and the project's usage"
+  pl: "Po przerwie w pisaniu na końcu wiersza Claude Code (model poniżej, Twoja subskrypcja) podpowiada na szaro dalszy kod; Tab go wstawia, Esc odrzuca. Każda podpowiedź liczy się do limitów planu i użycia projektu"
+prefs.suggestion_model:
+  en: "Suggestion model"
+  pl: "Model podpowiedzi"
+prefs.suggestion_model.tooltip:
+  en: "Haiku answers in under a second and uses the least of your plan's limits; Sonnet and Opus suggest better code but take longer and use more"
+  pl: "Haiku odpowiada w niecałą sekundę i najmniej obciąża limity planu; Sonnet i Opus podpowiadają lepszy kod, ale wolniej i kosztem większej części limitów"
+prefs.suggestion_model.haiku:
+  en: "Haiku (fastest)"
+  pl: "Haiku (najszybszy)"
+prefs.suggestion_model.sonnet:
+  en: "Sonnet"
+  pl: "Sonnet"
+prefs.suggestion_model.opus:
+  en: "Opus (slowest)"
+  pl: "Opus (najwolniejszy)"
 prefs.auto_save:
   en: "Autosave"
   pl: "Autozapis"

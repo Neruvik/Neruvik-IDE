@@ -386,6 +386,13 @@ staging
       <div class="explain"><span class="sel-code">fn choose_with(…)</span><p data-i18n="explain.a">Wybiera silnik agenta: najpierw ustawienie z <code>config.json</code>, potem pierwszy zainstalowany program.</p></div>
     </article>
     <article class="card reveal">
+      <h3 data-i18n="sug.h">Podpowiedzi podczas pisania</h3>
+      <p data-i18n="sug.p">Zatrzymaj się na końcu wiersza, a Claude Code podpowie na szaro, co dalej. Tab wstawia podpowiedź, Esc ją odrzuca. Działa na Twojej subskrypcji, z Haiku, Sonnetem albo Opusem, i jest wyłączona, dopóki nie włączysz jej w Ustawieniach.</p>
+      <pre class="out suggest-demo">pub fn in_stock(items: &amp;[Item]) -&gt; u32 {
+    <span class="caret"></span><span class="ghost">items.iter().map(|item| item.quantity).sum()</span>
+}</pre>
+    </article>
+    <article class="card reveal">
       <h3 data-i18n="prop.h">Propozycja zmiany</h3>
       <p data-i18n="prop.p">W trybie propozycji agent tylko czyta kod i zwraca nowe wersje plików. Przeglądasz diff, a nic nie zostaje zapisane, dopóki nie klikniesz Zastosuj. Jeśli kod zmienił się w międzyczasie, Neruvik prosi o nową propozycję.</p>
       <div class="prop-demo">
