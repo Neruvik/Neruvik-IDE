@@ -7,7 +7,7 @@ use super::{
     clock, curl,
     format::pretty_body,
     har,
-    syntax::{Origin, Request},
+    syntax::{GRAPHQL, Origin, Protocol, Request},
 };
 use serde_json::Value;
 use std::{
@@ -32,9 +32,18 @@ pub struct Summary {
     pub size: u64,
     /// Where the request was written; empty for a HAR file from another tool.
     pub origin: Origin,
+    pub protocol: Protocol,
 }
 
 impl Summary {
+    /// What the list shows in the method column: `GQL` for a GraphQL request.
+    pub fn label(&self) -> &str {
+        match self.protocol {
+            Protocol::GraphQl => "GQL",
+            Protocol::Http => &self.method,
+        }
+    }
+
     /// `/path?query` of the URL, as the list shows it.
     pub fn target(&self) -> String {
         url::Url::parse(&self.url).map_or_else(
@@ -129,6 +138,7 @@ pub fn read(path: &Path) -> Option<Detail> {
                 name: origin["name"].as_str().unwrap_or_default().to_owned(),
                 environment: origin["environment"].as_str().map(str::to_owned),
             },
+            protocol: Protocol::from_name(origin["kind"].as_str().unwrap_or_default()),
         },
         status_text: response["statusText"]
             .as_str()
@@ -187,12 +197,28 @@ impl Detail {
             headers: self.request_headers.clone(),
             body: self.request_body.clone().into_bytes(),
             origin: self.summary.origin.clone(),
+            protocol: self.summary.protocol,
             ..Request::default()
         }
     }
 
+    /// The query and the variables of a GraphQL request, from its JSON body.
+    fn graphql_parts(&self) -> Option<(String, Option<String>)> {
+        if self.summary.protocol != Protocol::GraphQl {
+            return None;
+        }
+        let body: Value = serde_json::from_str(&self.request_body).ok()?;
+        let query = body.get("query")?.as_str()?.to_owned();
+        let variables = body
+            .get("variables")
+            .filter(|variables| !variables.is_null())
+            .map(Value::to_string);
+        Some((query, variables))
+    }
+
     /// The request as text for a `.http` file, under a `###` line with its name.
     pub fn to_http(&self) -> String {
+        let graphql = self.graphql_parts();
         let name = if self.summary.origin.name.is_empty() {
             format!("{} {}", self.summary.method, self.summary.target())
         } else {
@@ -200,18 +226,38 @@ impl Detail {
         };
         let mut lines = vec![
             format!("### {name}"),
-            format!("{} {}", self.summary.method, self.summary.url),
+            format!(
+                "{} {}",
+                if graphql.is_some() {
+                    GRAPHQL
+                } else {
+                    &self.summary.method
+                },
+                self.summary.url
+            ),
         ];
         lines.extend(
             self.request_headers
                 .iter()
-                .filter(|(name, _)| {
-                    !name.eq_ignore_ascii_case("content-length")
-                        && !name.eq_ignore_ascii_case("host")
+                .filter(|(name, value)| {
+                    // A GRAPHQL request adds its JSON content type itself.
+                    let added = graphql.is_some()
+                        && name.eq_ignore_ascii_case("content-type")
+                        && value.eq_ignore_ascii_case("application/json");
+                    let known = name.eq_ignore_ascii_case("content-length")
+                        || name.eq_ignore_ascii_case("host");
+                    !(known || added)
                 })
                 .map(|(name, value)| format!("{name}: {value}")),
         );
-        if !self.request_body.is_empty() {
+        if let Some((query, variables)) = graphql {
+            lines.push(String::new());
+            lines.extend(query.lines().map(str::to_owned));
+            if let Some(variables) = variables {
+                lines.push(String::new());
+                lines.push(variables);
+            }
+        } else if !self.request_body.is_empty() {
             lines.push(String::new());
             lines.extend(self.request_body.lines().map(str::to_owned));
         }

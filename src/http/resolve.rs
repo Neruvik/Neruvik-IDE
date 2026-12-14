@@ -1,10 +1,10 @@
 //! Turns the request under a line of a `.http` file into something that can be sent.
 
 use super::{
-    body, digest,
+    body, digest, graphql,
     scope::Scope,
     script::Script,
-    syntax::{Origin, Request, blocks, split},
+    syntax::{GRAPHQL, Origin, Protocol, Request, blocks, split},
     vars::substitute,
 };
 use base64::Engine as _;
@@ -74,6 +74,39 @@ fn build_body(
     Ok(filled.join("\n").into_bytes())
 }
 
+/// The body of a `GRAPHQL` request, as the JSON a server expects, and the header that says so.
+///
+/// `text` is what was written under the request line, variables filled in.
+fn graphql_body(
+    text: &[u8],
+    headers: &mut Vec<(String, String)>,
+    masked: &mut Vec<String>,
+) -> Result<Vec<u8>, String> {
+    let (query, variables) = graphql::split(&String::from_utf8_lossy(text))?;
+    if query.is_empty() {
+        return Err(t!("http.graphql.no_query").into_owned());
+    }
+    if graphql::has_subscription(&query) {
+        return Err(t!("http.graphql.subscription").into_owned());
+    }
+    if !headers
+        .iter()
+        .any(|(name, _)| name.eq_ignore_ascii_case("content-type"))
+    {
+        headers.push(("Content-Type".into(), "application/json".into()));
+    }
+    // A private value that JSON writes differently (a quote or a backslash in it) must be
+    // found in the history by the way it is written there.
+    let escaped: Vec<String> = masked
+        .iter()
+        .filter_map(|secret| serde_json::to_string(secret).ok())
+        .filter_map(|json| json.get(1..json.len() - 1).map(str::to_owned))
+        .filter(|json| !masked.contains(json))
+        .collect();
+    masked.extend(escaped);
+    Ok(graphql::payload(&query, variables))
+}
+
 /// The request at `line` (or the first one when that line is above all of them), with
 /// the variables of `scope` filled in. A body read from `< path` is looked up under
 /// `directory`.
@@ -131,10 +164,12 @@ pub fn request_at(
             name.eq_ignore_ascii_case("authorization") && digest::credentials(value).is_some()
         })
         .and_then(|at| digest::credentials(&headers.remove(at).1));
+    let is_graphql = parts.method.eq_ignore_ascii_case(GRAPHQL);
     let content_type = headers
         .iter()
         .find(|(name, _)| name.eq_ignore_ascii_case("content-type"))
-        .map(|(_, value)| value.as_str());
+        .map(|(_, value)| value.as_str())
+        .filter(|_| !is_graphql);
     let body = build_body(
         &parts.body,
         parts.body_file.as_deref(),
@@ -143,11 +178,20 @@ pub fn request_at(
         sensitive,
         directory,
     )?;
-    let method = parts.method;
+    let mut method = parts.method;
     let name = if block.name.is_empty() {
         format!("{method} {url}")
     } else {
         block.name.clone()
+    };
+    let (body, protocol) = if is_graphql {
+        method = "POST".to_owned();
+        (
+            graphql_body(&body, &mut headers, sensitive)?,
+            Protocol::GraphQl,
+        )
+    } else {
+        (body, Protocol::Http)
     };
     let request = Request {
         method,
@@ -160,6 +204,7 @@ pub fn request_at(
         masked,
         digest,
         origin: Origin::default(),
+        protocol,
     };
     Ok((name, request))
 }
@@ -335,5 +380,81 @@ https://example.com/plain
         let open = "GET http://a.test\n\n> {% client.log(1)\n";
         let error = request_at(open, 0, &BTreeMap::new(), Path::new(".")).unwrap_err();
         assert!(error.contains("%}"), "{error}");
+    }
+
+    fn graphql(text: &str) -> Result<(String, Request), String> {
+        let mut project = BTreeMap::new();
+        project.insert("host".to_owned(), "http://api.test".to_owned());
+        project.insert("id".to_owned(), "42".to_owned());
+        request_at(text, 0, &project, Path::new("."))
+    }
+
+    #[test]
+    fn a_graphql_request_becomes_a_post_with_the_query_and_the_variables() {
+        let text = "GRAPHQL {{host}}/graphql\nAuthorization: Bearer t\n\nquery P($id: ID!) {\n  project(id: $id) { name }\n}\n\n{ \"id\": \"{{id}}\" }\n";
+        let (name, request) = graphql(text).expect("a request");
+        assert_eq!(name, "GRAPHQL http://api.test/graphql");
+        assert_eq!(
+            (request.method.as_str(), request.protocol),
+            ("POST", Protocol::GraphQl)
+        );
+        assert_eq!(request.url, "http://api.test/graphql");
+        assert!(
+            request
+                .headers
+                .contains(&("Content-Type".to_owned(), "application/json".to_owned()))
+        );
+        let body: serde_json::Value = serde_json::from_slice(&request.body).expect("json");
+        assert_eq!(body["variables"], serde_json::json!({"id": "42"}));
+        assert!(
+            body["query"]
+                .as_str()
+                .is_some_and(|q| q.starts_with("query P($id: ID!) {"))
+        );
+    }
+
+    #[test]
+    fn a_graphql_request_without_variables_or_with_its_own_content_type() {
+        let text = "GRAPHQL {{host}}/g\nContent-Type: application/graphql-response+json\n\n{ viewer { id } }\n";
+        let (_, request) = graphql(text).expect("a request");
+        let body: serde_json::Value = serde_json::from_slice(&request.body).expect("json");
+        assert_eq!(body, serde_json::json!({"query": "{ viewer { id } }"}));
+        assert_eq!(request.headers.len(), 1);
+    }
+
+    #[test]
+    fn a_graphql_request_that_cannot_be_sent_says_why() {
+        let broken = graphql("GRAPHQL {{host}}/g\n\nquery { a }\n\n{ \"id\": }\n").unwrap_err();
+        assert!(broken.contains("ariables"), "{broken}");
+        let empty = graphql("GRAPHQL {{host}}/g\n").unwrap_err();
+        assert!(empty.contains("query"), "{empty}");
+        let subscription = graphql("GRAPHQL {{host}}/g\n\nsubscription { tick }\n").unwrap_err();
+        assert!(subscription.contains("WebSocket"), "{subscription}");
+    }
+
+    #[test]
+    fn a_secret_in_a_graphql_body_is_masked_the_way_json_writes_it() {
+        let mut environment = Environment::default();
+        environment.project.insert(
+            "key".to_owned(),
+            Value {
+                text: "ab\"cd".to_owned(),
+                source: Source::Private(std::path::PathBuf::from("p.json")),
+            },
+        );
+        let captured = Captured::new();
+        let text = "GRAPHQL http://a.test/g\n\nquery { a(k: {{key}}) }\n";
+        let (_, request) = super::request_at(
+            text,
+            0,
+            &Scope::new(text, &captured, &environment),
+            Path::new("."),
+        )
+        .expect("a request");
+        assert!(
+            request.masked.contains(&"ab\\\"cd".to_owned()),
+            "{:?}",
+            request.masked
+        );
     }
 }

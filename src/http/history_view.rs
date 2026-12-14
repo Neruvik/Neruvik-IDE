@@ -93,9 +93,15 @@ impl View {
             })
             .filter(|entry| {
                 needle.is_empty()
-                    || format!("{} {} {}", entry.method, entry.url, entry.status)
-                        .to_lowercase()
-                        .contains(&needle)
+                    || format!(
+                        "{} {} {} {}",
+                        entry.method,
+                        entry.label(),
+                        entry.url,
+                        entry.status
+                    )
+                    .to_lowercase()
+                    .contains(&needle)
             })
             .collect()
     }
@@ -640,9 +646,9 @@ fn entry_row(
     painter.text(
         at(method),
         Align2::LEFT_CENTER,
-        &entry.method,
+        entry.label(),
         FontId::monospace(10.5),
-        method_color(&entry.method),
+        method_color(entry.label()),
     );
     let target = entry.target();
     let url_width = (status - url - 12.0).max(40.0);
@@ -730,7 +736,7 @@ fn detail_panel(ui: &mut Ui, view: &mut View, action: &mut Option<Action>) {
         .inner_margin(egui::Margin::symmetric(24, 16))
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
-            let title = format!("{} {}", summary.method, summary.target());
+            let title = format!("{} {}", summary.label(), summary.target());
             ui.add(
                 egui::Label::new(RichText::new(title).monospace().strong().size(15.0)).truncate(),
             );

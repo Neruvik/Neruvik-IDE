@@ -28,7 +28,7 @@ pub struct Suggestion {
     pub insert: String,
 }
 
-const METHODS: [(&str, &str); 9] = [
+const METHODS: [(&str, &str); 10] = [
     ("GET", "Read a resource"),
     ("POST", "Create or submit"),
     ("PUT", "Replace a resource"),
@@ -38,6 +38,7 @@ const METHODS: [(&str, &str); 9] = [
     ("OPTIONS", "Allowed methods"),
     ("QUERY", "Safe request with a body"),
     ("TRACE", "Echo the request"),
+    ("GRAPHQL", "GraphQL query with variables"),
 ];
 
 const HEADERS: [&str; 24] = [

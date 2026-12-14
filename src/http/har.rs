@@ -62,6 +62,7 @@ fn origin_field(request: &Request) -> Value {
         "line": origin.line,
         "name": origin.name,
         "environment": origin.environment,
+        "kind": request.protocol.name(),
     })
 }
 

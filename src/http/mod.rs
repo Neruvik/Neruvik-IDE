@@ -16,6 +16,7 @@ mod digest;
 mod dotenv;
 pub mod env;
 pub mod format;
+pub mod graphql;
 pub mod har;
 pub mod history;
 mod history_view;
@@ -49,7 +50,7 @@ pub use scope::{Captured, Scope};
 pub use send::{Response, Transport, save_body, send_with};
 pub use settings::Settings;
 pub use suggest::{Kind as SuggestionKind, suggestions};
-pub use syntax::{Origin, Request, Summary, request_lines, summaries};
+pub use syntax::{Origin, Protocol, Request, Summary, request_lines, summaries};
 pub use ui::{GRAMMAR, Panel, completions, gutter_marks, problems};
 
 /// Whether a file is a request file, going by its extension.
