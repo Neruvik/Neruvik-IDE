@@ -18,10 +18,11 @@ use crate::{usage, workspace};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::hash::{Hash, Hasher};
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Stdio};
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 /// The pause in typing after which a suggestion is asked for.
@@ -42,6 +43,8 @@ const POOL: usize = 2;
 /// The longest a turn may take: a session stuck longer is replaced, and one that cannot
 /// even finish its warm-up stops suggestions.
 const TURN_LIMIT: Duration = Duration::from_secs(30);
+/// How long a closed session waits for the rest of its stderr.
+const STDERR_GRACE: Duration = Duration::from_millis(200);
 /// Characters of the CLI's error output kept to explain why it closed.
 const STDERR_TAIL: usize = 500;
 const NOTHING: &str = "<none>";
@@ -597,17 +600,24 @@ impl Session {
             let _ = child.kill();
             return Err(t!("editor.suggest.ended").into_owned());
         };
-        // The CLI explains a rejected launch only there.
-        let errors = std::thread::spawn(move || {
-            let mut tail = String::new();
-            for line in BufReader::new(stderr).lines().map_while(Result::ok) {
-                tail.push_str(line.trim());
-                tail.push(' ');
-                if let Some((cut, _)) = tail.char_indices().rev().nth(STDERR_TAIL) {
-                    tail.drain(..cut);
+        // The CLI explains a rejected launch only there. The tail is shared, so a
+        // helper process that keeps stderr open cannot hold back the report.
+        let tail = Arc::new(Mutex::new(String::new()));
+        let errors = std::thread::spawn({
+            let tail = Arc::clone(&tail);
+            move || {
+                let mut stderr = stderr;
+                let mut chunk = [0; 512];
+                while let Ok(read @ 1..) = stderr.read(&mut chunk) {
+                    let Ok(mut tail) = tail.lock() else {
+                        return;
+                    };
+                    tail.push_str(&String::from_utf8_lossy(&chunk[..read]));
+                    if let Some((cut, _)) = tail.char_indices().rev().nth(STDERR_TAIL) {
+                        tail.drain(..cut);
+                    }
                 }
             }
-            tail.trim().to_owned()
         });
         let (sender, replies) = channel();
         std::thread::spawn(move || {
@@ -626,7 +636,15 @@ impl Session {
                 }
                 wake();
             }
-            let _ = sender.send(Reply::Ended(errors.join().unwrap_or_default()));
+            let deadline = Instant::now() + STDERR_GRACE;
+            while !errors.is_finished() && Instant::now() < deadline {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            let reason = tail.lock().map_or_else(
+                |_| String::new(),
+                |tail| tail.split_whitespace().collect::<Vec<_>>().join(" "),
+            );
+            let _ = sender.send(Reply::Ended(reason));
             wake();
         });
         let mut session = Self {
