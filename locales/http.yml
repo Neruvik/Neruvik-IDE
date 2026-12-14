@@ -656,3 +656,21 @@ http.secret.help:
 http.tokens.empty:
   en: "No OAuth entries under Security.Auth in the environment files"
   pl: "Brak wpisów OAuth w Security.Auth w plikach środowiska"
+http.graphql.variables:
+  en: "GraphQL variables must be a JSON object: %{error}"
+  pl: "Zmienne GraphQL muszą być obiektem JSON: %{error}"
+http.graphql.no_query:
+  en: "A GRAPHQL request needs a query under the request line"
+  pl: "Żądanie GRAPHQL potrzebuje zapytania pod linią żądania"
+http.graphql.subscription:
+  en: "A GraphQL subscription needs a WebSocket and is not supported yet"
+  pl: "Subskrypcja GraphQL wymaga WebSocketu i nie jest jeszcze obsługiwana"
+http.graphql.errors.one:
+  en: "%{n} GraphQL error"
+  pl: "%{n} błąd GraphQL"
+http.graphql.errors.few:
+  en: "%{n} GraphQL errors"
+  pl: "%{n} błędy GraphQL"
+http.graphql.errors.many:
+  en: "%{n} GraphQL errors"
+  pl: "%{n} błędów GraphQL"

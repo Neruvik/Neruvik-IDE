@@ -37,6 +37,7 @@ pub struct Meta {
     pub url: String,
     pub status: Option<u16>,
     pub elapsed_ms: u128,
+    pub protocol: super::Protocol,
 }
 
 #[derive(Clone, Debug)]
@@ -90,6 +91,7 @@ pub struct Row {
     pub scripts: Vec<super::script::Run>,
     /// The tokens the request used.
     pub auth: Vec<oauth::Used>,
+    pub protocol: super::Protocol,
 }
 
 /// The requests of one run and what came of them.
@@ -147,6 +149,7 @@ impl Batch {
             captured: Vec::new(),
             scripts: Vec::new(),
             auth: Vec::new(),
+            protocol: super::Protocol::default(),
         });
     }
 
@@ -673,7 +676,11 @@ impl App {
         let transport_error = matches!(state, State::Failed(_)) && !finished.refused;
         batch.rows.push(Row {
             name: finished.name,
-            method: meta.method.clone(),
+            method: if meta.protocol == super::Protocol::GraphQl {
+                "GQL".to_owned()
+            } else {
+                meta.method.clone()
+            },
             target: short_target(&meta.url),
             state,
             text,
@@ -685,6 +692,7 @@ impl App {
                 .collect(),
             scripts: finished.effects.runs,
             auth: finished.effects.auth,
+            protocol: meta.protocol,
         });
         if transport_error {
             let error = match &batch.rows.last().map(|row| &row.state) {
@@ -747,6 +755,7 @@ impl App {
                             captured: Vec::new(),
                             scripts: Vec::new(),
                             auth: Vec::new(),
+                            protocol: super::Protocol::default(),
                         });
                     }
                 }
@@ -781,6 +790,7 @@ impl App {
                     super::script_view::failed_tab(&scripts).unwrap_or(super::tabs::Tab::Response);
                 self.http.scripts = scripts;
                 self.http.auth = row.auth.clone();
+                self.http.protocol = row.protocol;
                 batch.shown = Some(open);
             }
             self.http_single_response(ui);
@@ -1458,6 +1468,60 @@ mod tests {
         app.start_http(0, None, &ctx);
         wait(&mut app, &ctx);
         assert!(app.http.result.contains("missing"), "{}", app.http.result);
+        Ok(())
+    }
+
+    #[test]
+    fn a_graphql_request_reaches_the_server_as_json_and_is_kept_as_graphql_in_the_history()
+    -> io::Result<()> {
+        let errors =
+            r#"{"data":{"project":null},"errors":[{"message":"Cannot read field owner"}]}"#;
+        let (port, server) = serve(vec![reply("", errors)]);
+        let dir = tempfile::tempdir()?;
+        let text = format!(
+            "GRAPHQL http://127.0.0.1:{port}/graphql\nAuthorization: Bearer t\n\nquery P($id: ID!) {{\n  project(id: $id) {{ name }}\n}}\n\n{{ \"id\": \"42\" }}\n"
+        );
+        fs::write(dir.path().join("api.http"), text)?;
+        let (mut app, ctx) = app_in(dir.path(), "api.http");
+        app.start_http(0, None, &ctx);
+        wait(&mut app, &ctx);
+        let seen = server.join().expect("the server");
+        let request = &seen[0];
+        assert!(request.starts_with("POST /graphql HTTP/1.1"), "{request}");
+        assert!(
+            request
+                .to_ascii_lowercase()
+                .contains("content-type: application/json"),
+            "{request}"
+        );
+        let body: serde_json::Value =
+            serde_json::from_str(request.split("\r\n\r\n").nth(1).unwrap_or_default())
+                .map_err(io::Error::other)?;
+        assert_eq!(body["variables"], serde_json::json!({"id": "42"}));
+        assert!(
+            body["query"]
+                .as_str()
+                .is_some_and(|q| q.contains("project(id: $id)"))
+        );
+        assert_eq!(app.http.protocol, super::super::Protocol::GraphQl);
+        assert!(app.http.result.contains("HTTP 200"), "{}", app.http.result);
+        let history = dir.path().join(".neruvik/http/history");
+        let files = super::super::har::files(&history);
+        let detail = super::super::history::read(&files[0]).expect("a HAR file");
+        assert_eq!(detail.summary.label(), "GQL");
+        assert!(
+            detail
+                .to_http()
+                .starts_with("### GRAPHQL http://127.0.0.1:"),
+            "{}",
+            detail.to_http()
+        );
+        assert!(detail.to_http().contains("\nGRAPHQL http://127.0.0.1:"));
+        assert!(
+            detail.to_http().contains("{\"id\":\"42\"}"),
+            "{}",
+            detail.to_http()
+        );
         Ok(())
     }
 }

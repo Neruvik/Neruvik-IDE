@@ -9,9 +9,12 @@ use super::{
 use std::{collections::BTreeMap, time::Duration};
 
 /// Methods that are recognised without looking at what follows them.
-pub(super) const METHODS: [&str; 9] = [
-    "GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS", "QUERY", "TRACE",
+pub(super) const METHODS: [&str; 10] = [
+    "GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS", "QUERY", "TRACE", GRAPHQL,
 ];
+
+/// The word that starts a GraphQL request: `GRAPHQL https://host/graphql`.
+pub(super) const GRAPHQL: &str = "GRAPHQL";
 
 /// A request found in a file, for the list in the sidebar.
 #[derive(Clone, Debug, PartialEq)]
@@ -49,6 +52,35 @@ pub enum Save {
     Overwrite(String),
 }
 
+/// What a request speaks, which decides how the history and the response are shown.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Protocol {
+    /// An ordinary request and response.
+    #[default]
+    Http,
+    /// A `GRAPHQL` request: a `POST` with a JSON body made of the query and its variables.
+    GraphQl,
+}
+
+impl Protocol {
+    /// The name kept in the history file.
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Http => "http",
+            Self::GraphQl => "graphql",
+        }
+    }
+
+    /// The protocol a history file names; anything unknown is an ordinary request.
+    pub fn from_name(name: &str) -> Self {
+        if name == Self::GraphQl.name() {
+            Self::GraphQl
+        } else {
+            Self::Http
+        }
+    }
+}
+
 /// A request with its variables resolved, ready to send.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Request {
@@ -67,6 +99,7 @@ pub struct Request {
     pub digest: Option<(String, String)>,
     /// Where the request was written, for the history.
     pub origin: Origin,
+    pub protocol: Protocol,
 }
 
 /// The file, line and environment a request came from.

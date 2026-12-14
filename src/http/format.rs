@@ -197,6 +197,14 @@ mod tests {
     }
 
     #[test]
+    fn a_graphql_request_keeps_its_query_and_variables() {
+        let text = "graphql {{host}}/graphql\nauthorization:  Bearer t\n\nquery P($id: ID!) {\n  project(id: $id) {\n    name\n  }\n}\n\n{ \"id\": \"42\" }\n";
+        let expected = "GRAPHQL {{host}}/graphql\nauthorization: Bearer t\n\nquery P($id: ID!) {\n  project(id: $id) {\n    name\n  }\n}\n\n{ \"id\": \"42\" }\n";
+        assert_eq!(format_document(text), expected);
+        assert_eq!(format_document(expected), expected);
+    }
+
+    #[test]
     fn formatting_twice_changes_nothing() {
         let once = format_document(MESSY);
         assert_eq!(format_document(&once), once);

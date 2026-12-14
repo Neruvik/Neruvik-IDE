@@ -156,6 +156,8 @@ pub(super) struct Loaded {
 pub struct Panel {
     pub job: Option<Receiver<Finished>>,
     pub result: String,
+    /// What the request of the response shown spoke.
+    pub(super) protocol: super::Protocol,
     /// The scripts that ran for the response shown, with their output.
     pub scripts: Vec<script::Run>,
     /// The tokens the request of the response shown used.
@@ -609,6 +611,7 @@ impl App {
             );
         }
         self.http.notes.clone_from(&finished.notes);
+        self.http.protocol = finished.meta.protocol;
         self.http.result = match &finished.result {
             Ok(response) => format!("{}\n{response}", finished.name),
             Err(error) => format!("{}\n{error}", finished.name),
@@ -907,6 +910,7 @@ pub(super) fn run(
     let mut meta = runner::Meta {
         method: request.method.clone(),
         url: request.url.clone(),
+        protocol: request.protocol,
         ..runner::Meta::default()
     };
     let response = match send_with(request, transport) {

@@ -1,7 +1,10 @@
 //! The response of the last request, drawn in the dock: the status line, the headers
 //! folded under it, the body, and the notes about what was captured, saved and kept.
 
-use super::tabs::Tab;
+use super::{
+    graphql::{self, Errors},
+    tabs::Tab,
+};
 use crate::{App, Color32, Frame, RichText, Ui, pal};
 use egui::{FontId, TextFormat, text::LayoutJob};
 
@@ -70,6 +73,14 @@ fn parse(text: &str) -> Parsed<'_> {
         body,
         message: "",
     }
+}
+
+/// The errors of a GraphQL response body, when it is small enough to read on every frame.
+fn graphql_errors(body: &str) -> Option<Errors> {
+    const MAX_READ: usize = 1 << 20;
+    (body.len() <= MAX_READ)
+        .then(|| graphql::errors(body))
+        .flatten()
 }
 
 pub(super) fn status_color(code: u16) -> Color32 {
@@ -270,7 +281,30 @@ impl App {
                     }
                 });
         }
-        Self::body_rows(ui, &parsed);
+        let errors = (self.http.protocol == super::Protocol::GraphQl)
+            .then(|| graphql_errors(parsed.body))
+            .flatten();
+        if let Some(errors) = &errors {
+            Self::error_banner(ui, errors);
+        }
+        Self::body_rows(ui, &parsed, errors.as_ref());
+    }
+
+    /// `1 GraphQL error: Cannot read field owner`, on a red band above the body.
+    fn error_banner(ui: &mut Ui, errors: &Errors) {
+        let text = format!(
+            "{}: {}",
+            crate::i18n::plural("http.graphql.errors", errors.count),
+            errors.message
+        );
+        Frame::new()
+            .fill(pal().error.gamma_multiply(0.18))
+            .inner_margin(egui::Margin::symmetric(16, 6))
+            .show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                let text = RichText::new(text).monospace().size(12.5).strong();
+                ui.add(egui::Label::new(text.color(pal().error)).truncate());
+            });
     }
 
     /// Opens the body in a scratch tab, or the file of the history in a tab.
@@ -413,7 +447,7 @@ impl App {
     }
 
     /// The body in rows: only the ones in view are laid out.
-    fn body_rows(ui: &mut Ui, parsed: &Parsed<'_>) {
+    fn body_rows(ui: &mut Ui, parsed: &Parsed<'_>, errors: Option<&Errors>) {
         let size = 12.5;
         let json = content_type(&parsed.headers).is_none_or(|kind| kind.contains("json"));
         let lines: Vec<&str> = parsed.body.lines().collect();
@@ -425,13 +459,25 @@ impl App {
             .show_rows(ui, row, lines.len(), |ui, range| {
                 ui.spacing_mut().item_spacing.y = 0.0;
                 ui.add_space(0.0);
-                for line in &lines[range] {
+                for (at, line) in range.clone().zip(&lines[range]) {
                     let job = if json {
                         json_line(line, size)
                     } else {
                         plain_line(line, size)
                     };
-                    ui.add(egui::Label::new(job).extend());
+                    // The errors of a GraphQL response stand out on a band the width of the view.
+                    let band = errors
+                        .is_some_and(|errors| errors.lines.contains(&at))
+                        .then(|| ui.painter().add(egui::Shape::Noop));
+                    let label = ui.add(egui::Label::new(job).extend());
+                    if let Some(band) = band {
+                        let clip = ui.clip_rect();
+                        let rect =
+                            egui::Rect::from_x_y_ranges(clip.x_range(), label.rect.y_range());
+                        let fill = pal().error.gamma_multiply(0.18);
+                        ui.painter()
+                            .set(band, egui::Shape::rect_filled(rect, 0.0, fill));
+                    }
                 }
             });
     }

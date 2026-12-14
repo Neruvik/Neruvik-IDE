@@ -39,6 +39,10 @@ contexts:
         1: variable.other.http
         2: keyword.operator.assignment.http
       push: value
+    - match: '^\s*(GRAPHQL)(?=\s+(?:https?://|\{\{|/))'
+      captures:
+        1: entity.name.tag.method.http
+      push: gql-line
     - match: '^\s*([A-Z]{3,}|[Gg][Ee][Tt]|[Pp][Oo][Ss][Tt]|[Pp][Uu][Tt]|[Pp][Aa][Tt][Cc][Hh]|[Dd][Ee][Ll][Ee][Tt][Ee]|[Hh][Ee][Aa][Dd]|[Oo][Pp][Tt][Ii][Oo][Nn][Ss])(?=\s+(?:https?://|\{\{|/))'
       captures:
         1: entity.name.tag.method.http
@@ -123,3 +127,73 @@ contexts:
       scope: variable.language.constant.http
     - match: '-?\b\d+(?:\.\d+)?(?:[eE][+-]?\d+)?\b'
       scope: constant.numeric.http
+
+  # A `GRAPHQL` request: the line, the headers, then a query and a JSON object of variables.
+  gql-line:
+    - meta_content_scope: meta.path.url.http
+    - match: '\{\{[^}]*\}\}'
+      scope: constant.numeric.template.http
+    - match: '\s+(HTTP/[\d.]+)\s*$'
+      captures:
+        1: meta.version.http
+    - match: '\n'
+      set: gql-headers
+
+  gql-headers:
+    - include: script
+    - match: '^\s+[?&/]\S*'
+      scope: meta.path.url.http
+    - match: '^\s*(?:#|//).*$'
+      scope: comment.line.http
+    - match: '^\s*(?=###)'
+      pop: true
+    - match: '^\s*$'
+      set: gql-body
+    - match: '^(\s*>>!?)(.*)$'
+      captures:
+        1: keyword.operator.redirect.http
+        2: string.unquoted.path.http
+    - match: '^([^:\s][^:]*)(:)'
+      captures:
+        1: entity.name.function.header.http
+        2: punctuation.separator.http
+      push: header-value
+    - match: '.+$'
+      scope: invalid.illegal.http
+
+  gql-body:
+    - match: '^\s*(?=###)'
+      pop: true
+    - include: script
+    - match: '^(\s*>>!?)(.*)$'
+      captures:
+        1: keyword.operator.redirect.http
+        2: string.unquoted.path.http
+    - match: '^(\s*<@?)(\s+\S.*)$'
+      captures:
+        1: keyword.operator.redirect.http
+        2: string.unquoted.path.http
+    - match: '#.*$'
+      scope: comment.line.number-sign.graphql
+    - match: '\{\{[^}]*\}\}'
+      scope: constant.numeric.template.http
+    - match: '"(?:[^"\\\n]|\\.)*"(?=\s*:)'
+      scope: entity.name.function.key.http
+    - match: '"(?:[^"\\\n]|\\.)*"'
+      scope: string.quoted.double.http
+    - match: '\b(?:query|mutation|subscription|fragment|on|extend|schema|type|interface|union|enum|input|scalar|directive|implements|repeatable)\b'
+      scope: keyword.control.graphql
+    - match: '\$[A-Za-z_]\w*'
+      scope: variable.other.graphql
+    - match: '@[A-Za-z_]\w*'
+      scope: entity.name.function.directive.graphql
+    - match: '\.\.\.'
+      scope: keyword.operator.spread.graphql
+    - match: '\b(?:true|false|null)\b'
+      scope: variable.language.constant.http
+    - match: '-?\b\d+(?:\.\d+)?(?:[eE][+-]?\d+)?\b'
+      scope: constant.numeric.http
+    - match: '\b[A-Z]\w*\b'
+      scope: storage.type.graphql
+    - match: '[A-Za-z_]\w*(?=\s*:)'
+      scope: entity.name.function.key.http

@@ -56,6 +56,7 @@ Coverage values:
 | `data.http-history` | Browse and compare the saved HAR history | `http/history.rs`, `http/history_view.rs` | `data/http-history` | partial |
 | `data.http-scripts` | Pre-request scripts and response handlers in `.http` files: variables, `client.global`, tests, errors, limits | `http/script/`, `http/pipeline.rs`, `http/script_view.rs` | `data/http-script-tests` | partial |
 | `data.http-oauth` | OAuth 2.0 tokens from the environment: `{{$auth.token("name")}}`, the Authentication tab, the token list | `http/oauth/`, `http/auth_view.rs` | `data/http-oauth-token` | partial: Authorization Code, Device and Implicit need a browser and run in unit tests against a local server |
+| `data.http-graphql` | `GRAPHQL` requests: a query with JSON variables sent as a POST, the errors of the response, `GQL` in the history | `http/graphql.rs`, `http/resolve.rs`, `http/view.rs` | `data/http-graphql` | partial |
 | `data.elasticsearch` | Elasticsearch views | `elasticsearch.rs`, `elastic_workspace/` | `data/elasticsearch-overview`, `data/elasticsearch-operations`, `data/elasticsearch-details`, `data/elasticsearch-response`, `data/elasticsearch-diagnostics`, `data/elasticsearch-hits`, `data/elasticsearch-error`, `data/elasticsearch-completion` | partial |
 | `extensions` | VS Code extensions | `extension_host.rs`, `extension_host/` | | manual (Node.js) |
 
