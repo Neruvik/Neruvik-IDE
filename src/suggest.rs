@@ -39,6 +39,11 @@ const MAX_LINES: usize = 8;
 const TURNS: u32 = 8;
 /// Sessions kept warm.
 const POOL: usize = 2;
+/// The longest a turn may take: a session stuck longer is replaced, and one that cannot
+/// even finish its warm-up stops suggestions.
+const TURN_LIMIT: Duration = Duration::from_secs(30);
+/// Characters of the CLI's error output kept to explain why it closed.
+const STDERR_TAIL: usize = 500;
 const NOTHING: &str = "<none>";
 const CURSOR: &str = "<CURSOR>";
 /// The first turn of every session, answered while nobody waits.
@@ -164,8 +169,8 @@ impl Ghost {
 /// What a finished turn brings to the application.
 #[derive(Debug)]
 pub enum Event {
-    /// A turn's tokens and cost, for the project's usage.
-    Used(usage::Usage),
+    /// A turn's tokens and cost, for the usage of the project the session ran in.
+    Used(PathBuf, usage::Usage),
     /// The CLI cannot answer: suggestions stop until they are turned on again.
     Failed(String),
 }
@@ -304,6 +309,17 @@ impl Suggest {
         std::mem::take(&mut self.accepted)
     }
 
+    /// Send the queued request, once the usage of the finished turns is recorded and the
+    /// project is still within its budget.
+    pub fn dispatch(&mut self) {
+        self.send();
+    }
+
+    /// Drop the queued request, as when the project reached its budget.
+    pub fn hold(&mut self) {
+        self.queued = None;
+    }
+
     /// Wake the application through `context` when a reply arrives.
     pub fn attach(&mut self, context: &egui::Context) {
         if self.context.is_none() {
@@ -382,8 +398,9 @@ impl Suggest {
         self.reported = reported;
     }
 
-    /// Take the sessions' replies, send the newest waiting request, and return what the
-    /// application has to handle. Worn sessions go once free; `warm` replaces them.
+    /// Take the sessions' replies and return what the application has to handle; the
+    /// newest request waits for `dispatch`. Worn and stuck sessions go, and `warm`
+    /// replaces them.
     pub fn poll(&mut self) -> Vec<Event> {
         let mut events = Vec::new();
         for index in 0..self.sessions.len() {
@@ -398,7 +415,8 @@ impl Suggest {
                         }
                     }
                     Reply::Answer { text, usage } => {
-                        events.push(Event::Used(charge(&mut session.cost, usage)));
+                        let used = charge(&mut session.cost, usage);
+                        events.push(Event::Used(session.root.clone(), used));
                         let turn = std::mem::replace(&mut session.turn, Turn::Idle);
                         if let Turn::Asked(asked) = turn
                             && self.queued.is_none()
@@ -406,12 +424,8 @@ impl Suggest {
                             show(&mut self.ghost, &asked, &text);
                         }
                     }
-                    Reply::Error(error) => {
+                    Reply::Error(error) | Reply::Ended(error) => {
                         self.fail(error);
-                        break;
-                    }
-                    Reply::Ended => {
-                        self.fail(String::new());
                         break;
                     }
                 }
@@ -420,9 +434,15 @@ impl Suggest {
                 break;
             }
         }
-        self.sessions
-            .retain(|session| session.turns < TURNS || !matches!(session.turn, Turn::Idle));
-        self.send();
+        if self.sessions.iter().any(|session| {
+            matches!(session.turn, Turn::WarmingUp) && session.since.elapsed() > TURN_LIMIT
+        }) {
+            self.fail(t!("editor.suggest.timeout", seconds = TURN_LIMIT.as_secs()).into_owned());
+        }
+        self.sessions.retain(|session| match session.turn {
+            Turn::Idle => session.turns < TURNS,
+            _ => session.since.elapsed() <= TURN_LIMIT,
+        });
         if let Some(error) = self.failed.as_ref().filter(|_| !self.reported) {
             self.reported = true;
             let error = if error.is_empty() {
@@ -468,8 +488,10 @@ impl crate::App {
         self.suggest.attach(ctx);
         for event in self.suggest.poll() {
             match event {
-                Event::Used(run) => match usage::record(&root, &run) {
-                    Ok(total) => self.usage_today = total,
+                Event::Used(ran_in, run) => match usage::record(&ran_in, &run) {
+                    // A session of the previous project may finish after a switch.
+                    Ok(total) if ran_in == root => self.usage_today = total,
+                    Ok(_) => {}
                     Err(error) => {
                         self.status =
                             t!("app.status.usage_save_failed", error = error).into_owned();
@@ -480,9 +502,15 @@ impl crate::App {
                 }
             }
         }
+        if self.suggest.busy() {
+            // A turn that never ends is noticed even without input.
+            ctx.request_repaint_after(TURN_LIMIT);
+        }
         if usage::over_budget(&self.usage_today, budget).is_some() {
+            self.suggest.hold();
             return;
         }
+        self.suggest.dispatch();
         let model = self.preferences.suggestion_model;
         self.suggest.warm(model, &root);
         if !self.suggest.wanted {
@@ -497,7 +525,12 @@ impl crate::App {
         let Some(tab) = self.active.map(|index| &self.tabs[index]) else {
             return;
         };
-        if self.carets.is_multi() || tab.external() {
+        // Only for the file editor on screen, with no list over it.
+        if self.carets.is_multi()
+            || tab.external()
+            || self.tool.is_some()
+            || !self.completion.items.is_empty()
+        {
             return;
         }
         self.suggest
@@ -515,8 +548,8 @@ enum Reply {
         usage: Option<usage::Usage>,
     },
     Error(String),
-    /// The process closed its output.
-    Ended,
+    /// The process closed its output, with the end of its error output, if any.
+    Ended(String),
 }
 
 /// What a session's current turn is for.
@@ -532,10 +565,13 @@ enum Turn {
 /// One `claude` process and the turns it answered.
 struct Session {
     root: PathBuf,
-    child: Child,
+    /// Taken by `drop`, which waits for the process off the UI thread.
+    child: Option<Child>,
     stdin: ChildStdin,
     replies: Receiver<Reply>,
     turn: Turn,
+    /// When the current turn was sent.
+    since: Instant,
     turns: u32,
     /// The CLI reports the session's cost so far; a turn costs the difference.
     cost: f64,
@@ -553,12 +589,26 @@ impl Session {
             .current_dir(root)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
-            .stderr(Stdio::null());
+            .stderr(Stdio::piped());
         let mut child = command.spawn().map_err(|error| error.to_string())?;
-        let (Some(stdin), Some(stdout)) = (child.stdin.take(), child.stdout.take()) else {
+        let (Some(stdin), Some(stdout), Some(stderr)) =
+            (child.stdin.take(), child.stdout.take(), child.stderr.take())
+        else {
             let _ = child.kill();
             return Err(t!("editor.suggest.ended").into_owned());
         };
+        // The CLI explains a rejected launch only there.
+        let errors = std::thread::spawn(move || {
+            let mut tail = String::new();
+            for line in BufReader::new(stderr).lines().map_while(Result::ok) {
+                tail.push_str(line.trim());
+                tail.push(' ');
+                if let Some((cut, _)) = tail.char_indices().rev().nth(STDERR_TAIL) {
+                    tail.drain(..cut);
+                }
+            }
+            tail.trim().to_owned()
+        });
         let (sender, replies) = channel();
         std::thread::spawn(move || {
             let wake = || {
@@ -576,15 +626,16 @@ impl Session {
                 }
                 wake();
             }
-            let _ = sender.send(Reply::Ended);
+            let _ = sender.send(Reply::Ended(errors.join().unwrap_or_default()));
             wake();
         });
         let mut session = Self {
             root: root.to_path_buf(),
-            child,
+            child: Some(child),
             stdin,
             replies,
             turn: Turn::Idle,
+            since: Instant::now(),
             turns: 0,
             cost: 0.0,
         };
@@ -599,6 +650,7 @@ impl Session {
             .and_then(|()| self.stdin.flush())
             .map_err(|error| error.to_string())?;
         self.turns += 1;
+        self.since = Instant::now();
         Ok(())
     }
 
@@ -610,7 +662,7 @@ impl Session {
                 Ok(reply) => replies.push(reply),
                 Err(TryRecvError::Empty) => break,
                 Err(TryRecvError::Disconnected) => {
-                    replies.push(Reply::Ended);
+                    replies.push(Reply::Ended(String::new()));
                     break;
                 }
             }
@@ -621,8 +673,10 @@ impl Session {
 
 impl Drop for Session {
     fn drop(&mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
+        if let Some(mut child) = self.child.take() {
+            let _ = child.kill();
+            std::thread::spawn(move || child.wait());
+        }
     }
 }
 
@@ -761,7 +815,21 @@ fn request(path: &Path, text: &str, cursor: usize) -> Option<Request> {
 
 /// The text to show from the model's answer, or none when there is nothing to add.
 fn clean(answer: &str, line: &str, after: &str) -> Option<String> {
-    let mut text = crate::inline_agent::code(answer);
+    // Only an answer wrapped in a fence is unwrapped: backticks may be the code itself.
+    let fenced = answer
+        .trim_start()
+        .strip_prefix("```")
+        .and_then(|rest| rest.split_once('\n'))
+        .is_some_and(|(tag, _)| {
+            tag.trim()
+                .chars()
+                .all(|c| c.is_alphanumeric() || "+-_#.".contains(c))
+        });
+    let mut text = if fenced {
+        crate::inline_agent::code(answer)
+    } else {
+        answer.trim_matches('\n').to_owned()
+    };
     if text.trim() == NOTHING || text.trim().is_empty() {
         return None;
     }
@@ -850,6 +918,11 @@ mod tests {
     #[test]
     fn clean_drops_nothing_and_fences() {
         assert_eq!(clean("<none>", "let x", ""), None);
+        assert_eq!(
+            clean("```\";", "let fence = \"", ""),
+            Some("```\";".into()),
+            "backticks in the code"
+        );
         assert_eq!(
             clean("```rust\na + b\n```", "    ", ""),
             Some("a + b".into())
@@ -1042,8 +1115,10 @@ mod tests {
             let started = Instant::now();
             suggest.ask(Model::Haiku, &root, path, text, cursor);
             while suggest.busy() && started.elapsed() < Duration::from_secs(30) {
-                for event in suggest.poll() {
-                    assert!(matches!(event, Event::Used(_)), "{event:?}");
+                let events = suggest.poll();
+                suggest.dispatch();
+                for event in events {
+                    assert!(matches!(event, Event::Used(..)), "{event:?}");
                 }
                 std::thread::sleep(Duration::from_millis(20));
             }
@@ -1070,9 +1145,12 @@ mod tests {
         duration.as_millis()
     }
 
-    fn median(mut values: Vec<u128>) -> u128 {
+    /// The middle value, or a note when no trial produced one.
+    fn median(mut values: Vec<u128>) -> String {
         values.sort_unstable();
-        values[values.len() / 2]
+        values
+            .get(values.len() / 2)
+            .map_or_else(|| "no samples".into(), u128::to_string)
     }
 
     /// What one pause in typing brought: when the suggestion showed, when its turn ended,
@@ -1100,9 +1178,11 @@ mod tests {
             used: Vec::new(),
         };
         loop {
-            for event in suggest.poll() {
+            let events = suggest.poll();
+            suggest.dispatch();
+            for event in events {
                 match event {
-                    Event::Used(used) => pause.used.push(used),
+                    Event::Used(_, used) => pause.used.push(used),
                     Event::Failed(error) => panic!("{error}"),
                 }
             }
@@ -1133,7 +1213,7 @@ mod tests {
             .iter()
             .any(|session| !matches!(session.turn, Turn::Idle))
         {
-            assert!(suggest.poll().iter().all(|e| matches!(e, Event::Used(_))));
+            assert!(suggest.poll().iter().all(|e| matches!(e, Event::Used(..))));
             assert!(started.elapsed() < Duration::from_secs(30), "no warm-up");
             std::thread::sleep(Duration::from_millis(5));
         }

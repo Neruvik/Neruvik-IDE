@@ -672,6 +672,7 @@ impl App {
         let tab = &self.tabs[index];
         if !self.preferences.suggestions
             || !self.suggest.has_ghost()
+            || self.tool.is_some()
             || self.carets.is_multi()
             || !self.completion.items.is_empty()
         {
@@ -695,7 +696,14 @@ impl App {
             self.suggest.dismiss();
             return false;
         }
-        if !ctx.input_mut(|input| input.consume_key(egui::Modifiers::NONE, Key::Tab)) {
+        // Text typed in the same frame is applied after this; Tab would come first.
+        let typed = ctx.input(|input| {
+            input
+                .events
+                .iter()
+                .any(|event| matches!(event, egui::Event::Text(_) | egui::Event::Paste(_)))
+        });
+        if typed || !ctx.input_mut(|input| input.consume_key(egui::Modifiers::NONE, Key::Tab)) {
             return false;
         }
         let tab = &mut self.tabs[index];

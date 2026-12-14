@@ -371,6 +371,9 @@ editor.suggest.missing:
 editor.suggest.ended:
   en: "Claude Code closed unexpectedly; check that you are signed in"
   pl: "Claude Code nieoczekiwanie się zamknął; sprawdź logowanie w Claude Code"
+editor.suggest.timeout:
+  en: "Claude Code did not answer within %{seconds} s"
+  pl: "Claude Code nie odpowiedział w ciągu %{seconds} s"
 editor.menu.usages:
   en: "Show Usages"
   pl: "Pokaż użycia"
