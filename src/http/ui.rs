@@ -160,6 +160,10 @@ pub struct Panel {
     pub(super) live: Option<live::Handle>,
     /// The events of the stream shown, kept after it ends until the next request is sent.
     pub(super) stream: Option<live::View>,
+    /// The WebSocket session shown: its messages stay after it ends, until the next request.
+    pub(super) socket: Option<super::websocket::View>,
+    /// Where the request of the session shown was sent from, so that it can be sent again.
+    pub(super) socket_origin: Option<super::socket_view::Origin>,
     pub result: String,
     /// What the request of the response shown spoke.
     pub(super) protocol: super::Protocol,
@@ -234,7 +238,12 @@ impl Panel {
     /// response has a session too, but nothing to stop yet; and a stream that has closed only
     /// waits for its handlers and its history entry.
     pub(super) fn stream_open(&self) -> bool {
-        self.live.is_some() && self.stream.as_ref().is_some_and(live::View::is_open)
+        self.live.is_some()
+            && (self.stream.as_ref().is_some_and(live::View::is_open)
+                || self
+                    .socket
+                    .as_ref()
+                    .is_some_and(super::websocket::View::is_live))
     }
 
     pub fn choice(&self, relative: &std::path::Path) -> Choice {
@@ -939,7 +948,7 @@ pub(super) struct Stage {
 }
 
 /// A request that got no response: what the history and the dock say about it.
-fn failure(
+pub(super) fn failure(
     request: &Request,
     error: String,
     root: &std::path::Path,
@@ -979,6 +988,9 @@ pub(super) fn run(
     limit: usize,
     mut stage: Stage,
 ) -> Outcome {
+    if request.protocol == super::Protocol::WebSocket {
+        return super::ws_session::run(request, root, transport, limit, stage);
+    }
     let mut meta = runner::Meta {
         method: request.method.clone(),
         url: request.url.clone(),

@@ -1,11 +1,16 @@
 //! The request history, saved as HAR 1.2 files so other tools can read it too.
 
-use super::{clock, send::Response, syntax::Request};
+use super::{
+    clock,
+    send::Response,
+    syntax::{Protocol, Request},
+    websocket::{Close, Kind, Message, Transcript},
+};
 use serde_json::{Value, json};
 use std::{
     fs, io,
     path::{Path, PathBuf},
-    time::SystemTime,
+    time::{SystemTime, UNIX_EPOCH},
 };
 
 /// Where the history of a project lives, below its data folder.
@@ -155,9 +160,9 @@ fn mask(value: &mut Value, secrets: &[&str]) {
     }
 }
 
-/// The HAR document with the values of `request.masked` and `also` (what the response
-/// handed over) replaced by [`MASK`], so that the history holds no private value.
-pub fn masked_document(request: &Request, response: &Response, also: &[String]) -> Value {
+/// The private values to hide, the longest first, so that a value which contains another is
+/// hidden whole.
+fn secrets_of<'a>(request: &'a Request, also: &'a [String]) -> Vec<&'a str> {
     let mut secrets: Vec<&str> = request
         .masked
         .iter()
@@ -165,8 +170,14 @@ pub fn masked_document(request: &Request, response: &Response, also: &[String]) 
         .map(String::as_str)
         .filter(|secret| secret.len() >= MIN_MASKED)
         .collect();
-    // The longest first, so that a value which contains another is hidden whole.
     secrets.sort_by_key(|secret| std::cmp::Reverse(secret.len()));
+    secrets
+}
+
+/// The HAR document with the values of `request.masked` and `also` (what the response
+/// handed over) replaced by [`MASK`], so that the history holds no private value.
+pub fn masked_document(request: &Request, response: &Response, also: &[String]) -> Value {
+    let secrets = secrets_of(request, also);
     let mut document = document(request, response);
     mask(&mut document, &secrets);
     document
@@ -187,7 +198,13 @@ pub fn save(
     limit: usize,
 ) -> io::Result<PathBuf> {
     let document = masked_document(request, response, also);
-    write(history, response.started, &request.method, &document, limit)
+    write(
+        history,
+        response.started,
+        stem_of(request),
+        &document,
+        limit,
+    )
 }
 
 /// Writes a followed event stream as one entry: `response.content.text` holds the lines
@@ -212,7 +229,130 @@ pub fn save_stream(
     if facts.dropped_lines > 0 {
         entry["droppedLines"] = json!(facts.dropped_lines);
     }
-    write(history, response.started, &request.method, &document, limit)
+    write(
+        history,
+        response.started,
+        stem_of(request),
+        &document,
+        limit,
+    )
+}
+
+/// What a WebSocket session adds to its entry, in the `_neruvik` field.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SocketFacts {
+    /// How many text and binary messages were sent and received.
+    pub messages: usize,
+    /// How long the connection lasted, in milliseconds.
+    pub duration_ms: u128,
+    /// How the session closed.
+    pub close: Option<Close>,
+    /// How many of the oldest messages the entry does not hold.
+    pub dropped: usize,
+    /// How many payloads were cut to fit.
+    pub truncated: usize,
+}
+
+/// The bytes of `data` with every secret in them replaced by [`MASK`].
+fn mask_bytes(data: &[u8], secrets: &[&str]) -> Vec<u8> {
+    let mut data = data.to_vec();
+    for secret in secrets {
+        let secret = secret.as_bytes();
+        let mut at = 0;
+        while at + secret.len() <= data.len() {
+            if data[at..].starts_with(secret) {
+                data.splice(at..at + secret.len(), MASK.bytes());
+                at += MASK.len();
+            } else {
+                at += 1;
+            }
+        }
+    }
+    data
+}
+
+/// A message of a session as Chrome's `_webSocketMessages` writes it: its direction, the time
+/// in seconds since 1970, the opcode, and the data, which is base64 unless the frame is text.
+fn message_json(message: &Message, secrets: &[&str]) -> Value {
+    let data = if message.kind == Kind::Text {
+        message.har_data()
+    } else {
+        Message {
+            data: mask_bytes(&message.data, secrets),
+            ..message.clone()
+        }
+        .har_data()
+    };
+    let time = message
+        .at
+        .duration_since(UNIX_EPOCH)
+        .map_or(0.0, |since| since.as_secs_f64());
+    json!({
+        "type": message.direction.name(),
+        "time": time,
+        "opcode": message.kind.opcode(),
+        "data": data,
+    })
+}
+
+/// Writes a WebSocket session as one entry: the handshake as the request and the response
+/// (status 101), the messages in `_webSocketMessages`, and what the session adds in
+/// `_neruvik` (`kind`, `messages`, `durationMs`, how it closed). Private values are replaced
+/// by [`MASK`] in the headers, the body and every message, the messages included after they
+/// were added, so that a secret the server sent back is hidden too.
+///
+/// # Errors
+///
+/// Fails when the folder or the file cannot be written.
+pub fn save_websocket(
+    history: &Path,
+    request: &Request,
+    response: &Response,
+    transcript: &Transcript,
+    facts: &SocketFacts,
+    limit: usize,
+) -> io::Result<PathBuf> {
+    let secrets = secrets_of(request, &[]);
+    let mut document = document(request, response);
+    let entry = &mut document["log"]["entries"][0];
+    entry["_webSocketMessages"] = Value::Array(
+        transcript
+            .messages()
+            .map(|message| message_json(message, &secrets))
+            .collect(),
+    );
+    entry["time"] = json!(response.elapsed_ms + facts.duration_ms);
+    let neruvik = &mut entry["_neruvik"];
+    neruvik["messages"] = json!(facts.messages);
+    neruvik["durationMs"] = json!(facts.duration_ms);
+    if let Some(close) = &facts.close {
+        neruvik["closeCode"] = json!(close.code);
+        neruvik["closeReason"] = json!(close.reason);
+        neruvik["closedBy"] = json!(if close.by_server { "server" } else { "client" });
+    }
+    if facts.dropped > 0 {
+        neruvik["droppedMessages"] = json!(facts.dropped);
+    }
+    if facts.truncated > 0 {
+        neruvik["truncatedMessages"] = json!(facts.truncated);
+    }
+    mask(&mut document, &secrets);
+    write(
+        history,
+        response.started,
+        stem_of(request),
+        &document,
+        limit,
+    )
+}
+
+/// What names a history file besides its time: the method, or `websocket` for a session.
+fn stem_of(request: &Request) -> &str {
+    if request.protocol == Protocol::WebSocket {
+        "websocket"
+    } else {
+        &request.method
+    }
 }
 
 /// Writes a request that got no response, with status 0 and the error in `_error`, so that
@@ -239,18 +379,17 @@ pub fn save_failure(
         sent_cookie: None,
     };
     let mut document = masked_document(request, &response, &[]);
-    let mut secrets: Vec<&str> = request.masked.iter().map(String::as_str).collect();
-    secrets.retain(|secret| secret.len() >= MIN_MASKED);
+    let secrets = secrets_of(request, &[]);
     let mut message = Value::String(error.to_owned());
     mask(&mut message, &secrets);
     document["log"]["entries"][0]["_error"] = message;
-    write(history, started, &request.method, &document, limit)
+    write(history, started, stem_of(request), &document, limit)
 }
 
 fn write(
     history: &Path,
     started: SystemTime,
-    method: &str,
+    name: &str,
     document: &Value,
     limit: usize,
 ) -> io::Result<PathBuf> {
@@ -258,7 +397,7 @@ fn write(
     let stem = format!(
         "{}-{}",
         clock::file_stamp(started),
-        method.to_ascii_lowercase()
+        name.to_ascii_lowercase()
     );
     let mut path = history.join(format!("{stem}.har"));
     for n in 1.. {
@@ -301,6 +440,7 @@ pub fn prune(history: &Path, limit: usize) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use base64::Engine as _;
     use std::time::SystemTime;
 
     fn exchange() -> (Request, Response) {
@@ -414,6 +554,85 @@ mod tests {
         let text = fs::read_to_string(&second)?;
         let parsed: Value = serde_json::from_str(&text)?;
         assert_eq!(parsed["log"]["entries"][0]["response"]["status"], 201);
+        Ok(())
+    }
+
+    #[test]
+    fn a_websocket_session_is_one_entry_and_a_secret_is_hidden_in_every_message() -> io::Result<()>
+    {
+        use crate::http::websocket::{Direction, Kind, Message};
+        let dir = tempfile::tempdir()?;
+        let (mut request, mut response) = exchange();
+        request.protocol = crate::http::Protocol::WebSocket;
+        request.method = "GET".into();
+        request.url = "ws://a.test/chat".into();
+        request.masked = vec!["hunter22".into()];
+        response.status = 101;
+        response.reason = "Switching Protocols".into();
+        response.body = Vec::new();
+        let mut transcript = Transcript::default();
+        transcript.push(Message::new(
+            Direction::Sent,
+            Kind::Text,
+            b"{\"password\":\"hunter22\"}".to_vec(),
+        ));
+        // The server sends the secret back, as text and inside a binary frame.
+        transcript.push(Message::new(
+            Direction::Received,
+            Kind::Text,
+            b"you are hunter22".to_vec(),
+        ));
+        transcript.push(Message::new(
+            Direction::Received,
+            Kind::Binary,
+            [&[0_u8, 1][..], b"hunter22", &[255]].concat(),
+        ));
+        let facts = SocketFacts {
+            messages: 3,
+            duration_ms: 42_000,
+            close: Some(Close {
+                by_server: true,
+                code: 1001,
+                reason: "going away".into(),
+            }),
+            dropped: 0,
+            truncated: 0,
+        };
+        let path = save_websocket(dir.path(), &request, &response, &transcript, &facts, 200)?;
+        assert!(
+            path.to_string_lossy().ends_with("-websocket.har"),
+            "{path:?}"
+        );
+        let text = fs::read_to_string(&path)?;
+        assert!(!text.contains("hunter22"), "{text}");
+        let parsed: Value = serde_json::from_str(&text)?;
+        let entry = &parsed["log"]["entries"][0];
+        assert_eq!(entry["response"]["status"], 101);
+        assert_eq!(entry["_neruvik"]["kind"], "websocket");
+        assert_eq!(entry["_neruvik"]["messages"], 3);
+        assert_eq!(entry["_neruvik"]["durationMs"], 42_000);
+        assert_eq!(entry["_neruvik"]["closeCode"], 1001);
+        assert_eq!(entry["_neruvik"]["closedBy"], "server");
+        let messages = entry["_webSocketMessages"].as_array().expect("messages");
+        assert_eq!(messages.len(), 3);
+        assert_eq!(messages[0]["type"], "send");
+        assert_eq!(messages[0]["data"], "{\"password\":\"***\"}");
+        assert_eq!(messages[1]["data"], "you are ***");
+        // Chrome writes the time in seconds and a binary frame as base64.
+        assert!(
+            messages[0]["time"]
+                .as_f64()
+                .is_some_and(|time| time > 1.0e9)
+        );
+        assert_eq!(
+            (messages[2]["opcode"].as_u64(), messages[2]["type"].as_str()),
+            (Some(2), Some("receive"))
+        );
+        let data = messages[2]["data"].as_str().unwrap_or_default();
+        let bytes = base64::engine::general_purpose::STANDARD
+            .decode(data)
+            .expect("base64");
+        assert_eq!(bytes, [&[0_u8, 1][..], b"***", &[255]].concat());
         Ok(())
     }
 }

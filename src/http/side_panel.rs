@@ -458,10 +458,16 @@ fn request_row(ui: &mut Ui, summary: &super::Summary, selected: bool) -> bool {
     } else if response.hovered() {
         painter.rect_filled(rect, 5.0, pal().hover);
     }
+    // The word is too long for the column, and the history and the results say `WS` too.
+    let method = if summary.method == super::syntax::WEBSOCKET {
+        "WS"
+    } else {
+        &summary.method
+    };
     painter.text(
         egui::pos2(rect.left() + 26.0, rect.center().y),
         egui::Align2::LEFT_CENTER,
-        &summary.method,
+        method,
         FontId::proportional(10.0),
         method_color(&summary.method),
     );

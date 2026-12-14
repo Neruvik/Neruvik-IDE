@@ -4,6 +4,7 @@ use super::{
     history::{self, Comparison, Detail, Hunk, Summary},
     plan::{self, Item},
     runner::Step,
+    socket_view,
     syntax::Protocol,
     view::{header_line, json_line_indented, mono, plain_line_indented, status_color},
 };
@@ -60,11 +61,26 @@ impl StatusFilter {
     }
 }
 
-#[derive(Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 enum DetailTab {
     #[default]
     Request,
     Response,
+    /// The messages of a WebSocket session.
+    Messages,
+    /// The headers of a WebSocket session's handshake.
+    Headers,
+}
+
+impl DetailTab {
+    /// The tab an entry opens on.
+    fn first_for(protocol: Protocol) -> Self {
+        if protocol == Protocol::WebSocket {
+            Self::Messages
+        } else {
+            Self::Request
+        }
+    }
 }
 
 /// The state of the history tab.
@@ -129,6 +145,7 @@ enum Action {
     ToHttp,
     AsCurl,
     ShowFile,
+    ExportHar,
 }
 
 fn history_dir(root: &std::path::Path) -> PathBuf {
@@ -194,6 +211,10 @@ impl App {
         match action {
             Action::Select(path) => {
                 view.detail = history::read(&path);
+                view.tab = view
+                    .detail
+                    .as_ref()
+                    .map_or_default(|detail| DetailTab::first_for(detail.summary.protocol));
                 view.selected = Some(path);
             }
             Action::Toggle(path) => {
@@ -227,6 +248,7 @@ impl App {
                     self.status = t!("http.history.curl_copied").into_owned();
                 }
             }
+            Action::ExportHar => self.export_history_har(),
             Action::ShowFile => {
                 let path = view.detail.as_ref().map(|d| d.summary.path.clone());
                 let root = self.workspace.as_ref().map(|w| w.root().to_path_buf());
@@ -236,6 +258,34 @@ impl App {
                 }
             }
         }
+    }
+
+    /// Asks where to save the open entry as a HAR file, and copies it there. The entry is
+    /// already masked, so no private value leaves with it.
+    fn export_history_har(&mut self) {
+        let Some(path) = self
+            .http
+            .history
+            .as_ref()
+            .and_then(|view| view.detail.as_ref())
+            .map(|detail| detail.summary.path.clone())
+        else {
+            return;
+        };
+        let name = path
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned());
+        let Some(target) = rfd::FileDialog::new()
+            .add_filter("HAR", &["har"])
+            .set_file_name(name.unwrap_or_else(|| "session.har".to_owned()))
+            .save_file()
+        else {
+            return;
+        };
+        self.status = match std::fs::copy(&path, &target) {
+            Ok(_) => t!("http.history.har_exported", path = target.display()).into_owned(),
+            Err(error) => t!("http.history.har_failed", error = error).into_owned(),
+        };
     }
 
     fn clear_http_history(&mut self) {
@@ -464,9 +514,10 @@ fn day_label(started: u64, today: i64) -> String {
     }
 }
 
-/// How long an exchange took: milliseconds, and `mm:ss` for a stream, which lasts seconds.
+/// How long an exchange took: milliseconds, and `mm:ss` for a stream or a session, which last
+/// seconds.
 fn duration_text(entry: &Summary) -> String {
-    if entry.protocol == Protocol::Sse {
+    if matches!(entry.protocol, Protocol::Sse | Protocol::WebSocket) {
         super::stream_view::clock_text(std::time::Duration::from_millis(entry.elapsed_ms))
     } else {
         format!("{} ms", entry.elapsed_ms)
@@ -637,6 +688,14 @@ fn entry_row(
 ) {
     let (rect, response) =
         ui.allocate_exact_size(egui::vec2(ui.available_width(), ROW), Sense::click());
+    // What a screen reader says and a QA scenario clicks: `WS /chat`.
+    response.widget_info(|| {
+        egui::WidgetInfo::labeled(
+            egui::Role::Button,
+            true,
+            format!("{} {}", entry.label(), entry.target()),
+        )
+    });
     let is_selected = selected == Some(&entry.path);
     if is_selected {
         ui.painter().rect_filled(rect, 0.0, pal().active);
@@ -746,7 +805,12 @@ fn detail_panel(ui: &mut Ui, view: &mut View, action: &mut Option<Action>) {
         .inner_margin(egui::Margin::symmetric(24, 16))
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
-            let title = format!("{} {}", summary.label(), summary.target());
+            let socket = summary.protocol == Protocol::WebSocket;
+            let title = if socket {
+                format!("{} {}", super::syntax::WEBSOCKET, summary.url)
+            } else {
+                format!("{} {}", summary.label(), summary.target())
+            };
             ui.add(
                 egui::Label::new(RichText::new(title).monospace().strong().size(15.0)).truncate(),
             );
@@ -760,7 +824,15 @@ fn detail_panel(ui: &mut Ui, view: &mut View, action: &mut Option<Action>) {
             if let Some(events) = summary.events {
                 facts.push(crate::i18n::plural("http.stream.events", events));
             }
-            facts.push(size_text(summary.size));
+            if let Some(messages) = summary.messages {
+                facts.push(crate::i18n::plural("http.ws.messages", messages));
+            }
+            if let Some(close) = &detail.close {
+                facts.push(socket_view::close_text(close));
+            }
+            if !socket {
+                facts.push(size_text(summary.size));
+            }
             ui.label(
                 RichText::new(facts.join("  ·  "))
                     .size(11.5)
@@ -768,23 +840,40 @@ fn detail_panel(ui: &mut Ui, view: &mut View, action: &mut Option<Action>) {
             );
             ui.add_space(10.0);
             ui.horizontal_wrapped(|ui| {
-                let rerun = crate::theme::primary(egui::Button::new(t!("http.history.rerun")));
+                let rerun = if socket {
+                    t!("http.history.reconnect")
+                } else {
+                    t!("http.history.rerun")
+                };
+                let rerun = crate::theme::primary(egui::Button::new(rerun));
                 if ui.add(rerun).clicked() {
                     *action = Some(Action::Rerun);
                 }
                 if ui.button(t!("http.history.to_http")).clicked() {
                     *action = Some(Action::ToHttp);
                 }
-                if ui.button(t!("http.history.as_curl")).clicked() {
+                if socket {
+                    if ui.button(t!("http.history.export_har")).clicked() {
+                        *action = Some(Action::ExportHar);
+                    }
+                } else if ui.button(t!("http.history.as_curl")).clicked() {
                     *action = Some(Action::AsCurl);
                 }
             });
         });
-    tabs(ui, view);
+    tabs(ui, view, summary.protocol);
     let footer = egui::Panel::bottom("http-history-detail-footer")
         .resizable(false)
         .frame(Frame::new().inner_margin(egui::Margin::symmetric(24, 10)))
         .show(ui, |ui| {
+            if detail.summary.protocol == Protocol::WebSocket {
+                ui.label(
+                    RichText::new(t!("http.history.ws_note"))
+                        .size(11.0)
+                        .color(pal().muted),
+                );
+                ui.add_space(6.0);
+            }
             let path = detail
                 .summary
                 .path
@@ -801,6 +890,10 @@ fn detail_panel(ui: &mut Ui, view: &mut View, action: &mut Option<Action>) {
             }
         });
     let _ = footer;
+    if detail.summary.protocol == Protocol::WebSocket && view.tab == DetailTab::Messages {
+        message_list(ui, &detail);
+        return;
+    }
     egui::ScrollArea::both()
         .id_salt("http-history-detail-body")
         .auto_shrink([false, false])
@@ -811,16 +904,44 @@ fn detail_panel(ui: &mut Ui, view: &mut View, action: &mut Option<Action>) {
         });
 }
 
-fn tabs(ui: &mut Ui, view: &mut View) {
+/// The messages of a session, one row each; only the rows in sight are laid out.
+fn message_list(ui: &mut Ui, detail: &Detail) {
+    if detail.messages.is_empty() {
+        let text = RichText::new(t!("http.history.no_messages")).color(pal().muted);
+        Frame::new()
+            .inner_margin(egui::Margin::symmetric(24, 10))
+            .show(ui, |ui| ui.label(text));
+        return;
+    }
+    egui::ScrollArea::vertical()
+        .id_salt("http-history-messages")
+        .auto_shrink([false, false])
+        .show_rows(ui, socket_view::ROW, detail.messages.len(), |ui, range| {
+            ui.spacing_mut().item_spacing.y = 0.0;
+            for message in &detail.messages[range] {
+                socket_view::message_row(ui, &message.item());
+            }
+        });
+}
+
+fn tabs(ui: &mut Ui, view: &mut View, protocol: Protocol) {
     let bar = Frame::new()
         .inner_margin(egui::Margin::symmetric(24, 0))
         .show(ui, |ui| {
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 18.0;
-                for (tab, label) in [
-                    (DetailTab::Request, t!("http.history.request")),
-                    (DetailTab::Response, t!("http.history.response")),
-                ] {
+                let labels = if protocol == Protocol::WebSocket {
+                    [
+                        (DetailTab::Messages, t!("http.history.messages")),
+                        (DetailTab::Headers, t!("http.history.headers")),
+                    ]
+                } else {
+                    [
+                        (DetailTab::Request, t!("http.history.request")),
+                        (DetailTab::Response, t!("http.history.response")),
+                    ]
+                };
+                for (tab, label) in labels {
                     let active = view.tab == tab;
                     let color = if active { pal().ink } else { pal().muted };
                     let response = ui.add(
@@ -848,6 +969,10 @@ fn tabs(ui: &mut Ui, view: &mut View) {
 fn detail_text(ui: &mut Ui, tab: DetailTab, detail: &Detail) {
     ui.spacing_mut().item_spacing.y = 1.0;
     let (first, headers, body) = match tab {
+        DetailTab::Headers | DetailTab::Messages => {
+            socket_headers(ui, detail);
+            return;
+        }
         DetailTab::Request => (
             format!("{} {}", detail.summary.method, detail.summary.url),
             &detail.request_headers,
@@ -873,7 +998,7 @@ fn detail_text(ui: &mut Ui, tab: DetailTab, detail: &Detail) {
         ),
     };
     let color = match tab {
-        DetailTab::Request => pal().ink,
+        DetailTab::Request | DetailTab::Headers | DetailTab::Messages => pal().ink,
         DetailTab::Response if detail.summary.status == 0 => pal().error,
         DetailTab::Response => status_color(detail.summary.status),
     };
@@ -886,6 +1011,38 @@ fn detail_text(ui: &mut Ui, tab: DetailTab, detail: &Detail) {
         for line in body.lines() {
             ui.add(egui::Label::new(json_line_indented(line, 12.0, 0.0)).wrap());
         }
+    }
+    ui.add_space(16.0);
+    ui.label(
+        RichText::new(t!("http.history.masked"))
+            .size(11.0)
+            .color(pal().muted),
+    );
+}
+
+/// The handshake of a session: the request line and headers, then the server's answer.
+fn socket_headers(ui: &mut Ui, detail: &Detail) {
+    let request = format!("{} {}", super::syntax::WEBSOCKET, detail.summary.url);
+    ui.add(egui::Label::new(RichText::new(request).monospace().size(12.0)).wrap());
+    for (name, value) in &detail.request_headers {
+        ui.add(egui::Label::new(header_line(name, value)).wrap());
+    }
+    ui.add_space(8.0);
+    let status = if detail.summary.status == 0 {
+        detail.summary.error.clone().unwrap_or_default()
+    } else {
+        format!("HTTP {} {}", detail.summary.status, detail.status_text)
+            .trim_end()
+            .to_owned()
+    };
+    let color = if detail.summary.status == 0 {
+        pal().error
+    } else {
+        status_color(detail.summary.status)
+    };
+    ui.add(egui::Label::new(RichText::new(status).monospace().size(12.0).color(color)).wrap());
+    for (name, value) in &detail.response_headers {
+        ui.add(egui::Label::new(header_line(name, value)).wrap());
     }
     ui.add_space(16.0);
     ui.label(
@@ -1088,4 +1245,85 @@ fn columns(ui: &mut Ui, comparison: &Comparison) {
                     });
                 });
         });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::http::{
+        stream_tests::{app_in, until},
+        websocket_tests::{project, until_closed},
+    };
+    use std::io;
+
+    /// A closed session of the history is read back as a session: it opens on its messages, can
+    /// be written into a `.http` file, and starts again from the file it came from.
+    #[test]
+    fn a_session_of_the_history_opens_on_its_messages_and_can_be_written_and_reconnected()
+    -> io::Result<()> {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0")?;
+        let port = listener.local_addr()?.port();
+        let server = std::thread::spawn(move || {
+            let mut all = Vec::new();
+            for _ in 0..2 {
+                let (stream, _) = listener.accept().expect("a connection");
+                stream
+                    .set_read_timeout(Some(std::time::Duration::from_secs(10)))
+                    .expect("a timeout");
+                let mut socket = tungstenite::accept(stream).expect("a handshake");
+                let mut seen = crate::http::websocket_tests::Seen::default();
+                until_closed(&mut socket, &mut seen);
+                all.extend(seen.messages);
+            }
+            all
+        });
+        let dir = project(
+            &format!("WEBSOCKET ws://127.0.0.1:{port}/chat\n\nhello\n"),
+            "",
+        )?;
+        let (mut app, ctx) = app_in(dir.path(), "chat.http");
+        app.start_http(0, None, &ctx);
+        until(&mut app, &ctx, "the message", |app| {
+            app.http.socket.as_ref().is_some_and(|view| view.count == 1)
+        });
+        app.stop_http_stream();
+        until(&mut app, &ctx, "the close", |app| app.http.job.is_none());
+
+        app.open_http_history();
+        let path = app
+            .http
+            .history
+            .as_ref()
+            .and_then(|view| view.entries.first())
+            .map(|entry| entry.path.clone())
+            .expect("the session is in the history");
+        app.apply_history_action(Action::Select(path), &ctx);
+        let view = app.http.history.as_ref().expect("the history");
+        assert_eq!(view.tab, DetailTab::Messages);
+        let detail = view.detail.as_ref().expect("a detail");
+        assert_eq!(detail.summary.label(), "WS");
+        assert!(detail.messages.iter().any(|m| m.data == b"hello"));
+
+        // Written back, the request is added to the file it came from.
+        app.apply_history_action(Action::ToHttp, &ctx);
+        let text = app.tabs[app.active.expect("a tab")].text.clone();
+        let written = format!("WEBSOCKET ws://127.0.0.1:{port}/chat\n\nhello\n");
+        assert_eq!(text.matches(&written).count(), 2, "{text}");
+
+        // Reconnect starts the request of the file again.
+        app.apply_history_action(Action::Rerun, &ctx);
+        until(&mut app, &ctx, "the second session", |app| {
+            app.http.socket.as_ref().is_some_and(|view| view.count == 1)
+        });
+        app.stop_http_stream();
+        until(&mut app, &ctx, "the second close", |app| {
+            app.http.job.is_none()
+        });
+        assert_eq!(server.join().expect("the server"), ["hello", "hello"]);
+        assert_eq!(
+            crate::http::har::files(&dir.path().join(".neruvik/http/history")).len(),
+            2
+        );
+        Ok(())
+    }
 }

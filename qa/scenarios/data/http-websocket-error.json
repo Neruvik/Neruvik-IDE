@@ -1,0 +1,53 @@
+{
+  "name": "A WebSocket connection the server refuses shows the error and a way to try again",
+  "feature": "data.http-websocket",
+  "fixture": "rust-basic",
+  "notes": "The stand-in has no WebSocket on /missing and answers it as an ordinary request, so the handshake fails.",
+  "files": {
+    "chat.http": "### Chat\nWEBSOCKET ${WS}/missing\n\nhi\n"
+  },
+  "http": {
+    "GET /chat": {
+      "websocket": {}
+    }
+  },
+  "modes": [
+    "headless"
+  ],
+  "steps": [
+    {
+      "open": "chat.http"
+    },
+    {
+      "frames": 5
+    },
+    {
+      "caret": [
+        2,
+        1
+      ]
+    },
+    {
+      "frames": 5
+    },
+    {
+      "keys": "Mod+Enter"
+    },
+    {
+      "expect": {
+        "visible": "Connection error",
+        "timeout_ms": 5000
+      }
+    },
+    {
+      "expect": {
+        "visible": "Try again"
+      }
+    },
+    {
+      "expect": {
+        "hidden": "Close connection"
+      }
+    }
+  ]
+}

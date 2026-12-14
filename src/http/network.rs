@@ -67,6 +67,160 @@ impl Proxy {
     }
 }
 
+/// A proxy that a tunnel is opened through, as an address and the credentials for it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Hop {
+    pub host: String,
+    pub port: u16,
+    pub auth: Option<(String, String)>,
+}
+
+/// The environment variables that name the proxy for a target, the first one set wins.
+fn proxy_variables(tls: bool) -> [&'static str; 4] {
+    if tls {
+        ["HTTPS_PROXY", "https_proxy", "ALL_PROXY", "all_proxy"]
+    } else {
+        ["HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy"]
+    }
+}
+
+/// Whether `host` is an address of this computer, which no proxy is asked about.
+fn is_loopback(host: &str) -> bool {
+    host.eq_ignore_ascii_case("localhost")
+        || host
+            .parse::<std::net::IpAddr>()
+            .is_ok_and(|address| address.is_loopback())
+}
+
+/// Whether `address` lies in the network `net` (`10.0.0.0/8`).
+fn in_network(address: std::net::IpAddr, net: &str) -> bool {
+    let Some((base, bits)) = net.split_once('/') else {
+        return false;
+    };
+    let (Ok(base), Ok(bits)) = (base.parse::<std::net::IpAddr>(), bits.parse::<u32>()) else {
+        return false;
+    };
+    let widen = |address: std::net::IpAddr| match address {
+        std::net::IpAddr::V4(v4) => (u128::from(u32::from(v4)), 32),
+        std::net::IpAddr::V6(v6) => (u128::from(v6), 128),
+    };
+    let ((a, a_bits), (b, b_bits)) = (widen(address), widen(base));
+    if a_bits != b_bits || bits > a_bits {
+        return false;
+    }
+    let shift = a_bits - bits;
+    shift == 128 || a >> shift == b >> shift
+}
+
+/// Whether `no_proxy` (the list in `NO_PROXY`) names `host`: loopback addresses always do.
+fn bypassed(host: &str, no_proxy: &str) -> bool {
+    let host = host.trim_matches(['[', ']']).to_ascii_lowercase();
+    if is_loopback(&host) {
+        return true;
+    }
+    let address = host.parse::<std::net::IpAddr>().ok();
+    no_proxy
+        .split(',')
+        .map(|entry| entry.trim().to_ascii_lowercase())
+        .filter(|entry| !entry.is_empty())
+        .any(|entry| {
+            let domain = entry.trim_start_matches("*.").trim_start_matches('.');
+            entry == "*"
+                || host == domain
+                || host.ends_with(&format!(".{domain}"))
+                || address.is_some_and(|address| in_network(address, &entry))
+        })
+}
+
+/// The proxy named by `address` (`http://user:pw@host:3128`, or only `host:3128`).
+fn hop_of(address: &str, credentials: Option<(&str, &str)>) -> Result<Hop, String> {
+    let text = if address.contains("://") {
+        address.to_owned()
+    } else {
+        format!("http://{address}")
+    };
+    let url = url::Url::parse(&text)
+        .map_err(|e| t!("http.error.proxy", address = address, error = e).into_owned())?;
+    if url.scheme() != "http" {
+        return Err(t!("http.ws.proxy_unsupported", address = address).into_owned());
+    }
+    let host = url
+        .host_str()
+        .ok_or_else(|| t!("http.error.proxy", address = address, error = "no host").into_owned())?;
+    let auth = credentials
+        .map(|(user, password)| (user.to_owned(), password.to_owned()))
+        .or_else(|| {
+            (!url.username().is_empty()).then(|| {
+                (
+                    url.username().to_owned(),
+                    url.password().unwrap_or_default().to_owned(),
+                )
+            })
+        });
+    Ok(Hop {
+        host: host.trim_matches(['[', ']']).to_owned(),
+        port: url.port_or_known_default().unwrap_or(80),
+        auth,
+    })
+}
+
+impl Proxy {
+    /// The proxy a WebSocket connection to `target` goes through, or none for a direct one.
+    ///
+    /// A tunnel is opened through an `http://` proxy only. A proxy of another kind (SOCKS, or
+    /// one reached over TLS) is an error and is never skipped quietly. The proxy of the system
+    /// is read from the `HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY` and `NO_PROXY` variables; the
+    /// network settings of the operating system are not read.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the proxy is of a kind that cannot be used, or its address is not one.
+    pub fn tunnel(&self, target: &url::Url) -> Result<Option<Hop>, String> {
+        self.tunnel_with(target, &|name| std::env::var(name).ok())
+    }
+
+    fn tunnel_with(
+        &self,
+        target: &url::Url,
+        env: &dyn Fn(&str) -> Option<String>,
+    ) -> Result<Option<Hop>, String> {
+        let host = target.host_str().unwrap_or_default();
+        match self.mode {
+            ProxyMode::Direct => Ok(None),
+            ProxyMode::Manual => {
+                let host = self.host.trim();
+                if host.is_empty() {
+                    return Ok(None);
+                }
+                let address = if host.contains("://") {
+                    host.to_owned()
+                } else {
+                    format!("{host}:{}", self.port)
+                };
+                let credentials =
+                    (!self.user.is_empty()).then_some((self.user.as_str(), self.password.as_str()));
+                hop_of(&address, credentials).map(Some)
+            }
+            ProxyMode::System => {
+                let tls = matches!(target.scheme(), "wss" | "https");
+                let named = proxy_variables(tls)
+                    .into_iter()
+                    .find_map(|name| env(name).filter(|value| !value.trim().is_empty()));
+                let Some(address) = named else {
+                    return Ok(None);
+                };
+                let no_proxy = env("NO_PROXY")
+                    .or_else(|| env("no_proxy"))
+                    .unwrap_or_default();
+                if bypassed(host, &no_proxy) {
+                    return Ok(None);
+                }
+                hop_of(address.trim(), None).map(Some)
+            }
+        }
+    }
+}
+
 /// The certificate settings of one environment.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Ssl {
@@ -147,12 +301,12 @@ impl Ssl {
         }
     }
 
-    /// The identity to present to the host, when a certificate is configured.
+    /// The client certificate and its key as one PEM text, when a certificate is configured.
     ///
     /// # Errors
     ///
     /// Fails when a file cannot be read or does not hold a certificate and its key.
-    pub fn identity(&self) -> Result<Option<reqwest::Identity>, String> {
+    pub fn identity_pem(&self) -> Result<Option<Vec<u8>>, String> {
         let Some(certificate) = &self.certificate else {
             return Ok(None);
         };
@@ -166,7 +320,7 @@ impl Ssl {
             })
         };
         let bytes = read(certificate)?;
-        let pem = match extension(certificate).as_str() {
+        Ok(Some(match extension(certificate).as_str() {
             "p12" | "pfx" => pkcs12_to_pem(&bytes, &self.passphrase)?,
             _ => {
                 let mut pem = to_pem(&bytes, "CERTIFICATE");
@@ -177,6 +331,17 @@ impl Ssl {
                 }
                 pem
             }
+        }))
+    }
+
+    /// The identity to present to the host, when a certificate is configured.
+    ///
+    /// # Errors
+    ///
+    /// Fails when a file cannot be read or does not hold a certificate and its key.
+    pub fn identity(&self) -> Result<Option<reqwest::Identity>, String> {
+        let Some(pem) = self.identity_pem()? else {
+            return Ok(None);
         };
         reqwest::Identity::from_pem(&pem)
             .map(Some)
@@ -255,7 +420,7 @@ pub struct Network {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::http::{Request, Transport, send_with};
+    use crate::http::{Request, Transport, send_with, test_certificates::certificates};
     use std::{io, net::TcpListener};
 
     #[test]
@@ -317,111 +482,6 @@ mod tests {
             "EC PRIVATE KEY"
         );
         assert_eq!(key_label(&[0x01, 0x02]), "PRIVATE KEY");
-    }
-
-    /// Runs `openssl` with `arguments` in `dir`.
-    fn openssl(dir: &Path, arguments: &[&str]) {
-        let status = std::process::Command::new("openssl")
-            .args(arguments)
-            .current_dir(dir)
-            .stderr(std::process::Stdio::null())
-            .status()
-            .expect("openssl runs");
-        assert!(status.success(), "openssl {arguments:?}");
-    }
-
-    /// A CA, a server certificate and a client certificate in every form `Ssl` reads.
-    fn certificates(dir: &Path) {
-        // Version 3 certificates: rustls does not take the version 1 ones `x509` makes alone.
-        fs::write(dir.join("ext.cnf"), "basicConstraints=CA:FALSE\n").unwrap();
-        let run = |arguments: &[&str]| openssl(dir, arguments);
-        run(&[
-            "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout", "ca.key", "-out", "ca.pem",
-            "-subj", "/CN=ca", "-days", "2",
-        ]);
-        for (name, subject) in [("server", "/CN=localhost"), ("client", "/CN=client")] {
-            let (key, request, certificate) = (
-                format!("{name}.key"),
-                format!("{name}.csr"),
-                format!("{name}.pem"),
-            );
-            run(&[
-                "req", "-newkey", "rsa:2048", "-nodes", "-keyout", &key, "-out", &request, "-subj",
-                subject,
-            ]);
-            run(&[
-                "x509",
-                "-req",
-                "-in",
-                &request,
-                "-CA",
-                "ca.pem",
-                "-CAkey",
-                "ca.key",
-                "-CAcreateserial",
-                "-extfile",
-                "ext.cnf",
-                "-out",
-                &certificate,
-                "-days",
-                "2",
-            ]);
-        }
-        run(&[
-            "x509",
-            "-in",
-            "client.pem",
-            "-outform",
-            "DER",
-            "-out",
-            "client.der",
-        ]);
-        run(&[
-            "pkey",
-            "-in",
-            "client.key",
-            "-outform",
-            "DER",
-            "-out",
-            "client-pkcs8.der",
-        ]);
-        run(&[
-            "rsa",
-            "-in",
-            "client.key",
-            "-outform",
-            "DER",
-            "-out",
-            "client-pkcs1.der",
-        ]);
-        run(&[
-            "rsa",
-            "-in",
-            "client.key",
-            "-traditional",
-            "-out",
-            "client-rsa.key",
-        ]);
-        let export = [
-            "pkcs12",
-            "-export",
-            "-in",
-            "client.pem",
-            "-inkey",
-            "client.key",
-        ];
-        let modern = [
-            &export[..],
-            &["-out", "modern.p12", "-passout", "pass:secret"],
-        ]
-        .concat();
-        run(&modern);
-        let legacy = [
-            &export[..],
-            &["-legacy", "-out", "legacy.p12", "-passout", "pass:secret"],
-        ]
-        .concat();
-        run(&legacy);
     }
 
     /// A TLS server that demands a client certificate signed by the CA; its port.
@@ -545,5 +605,61 @@ mod tests {
             ..manual
         };
         assert!(bad.build().is_err());
+    }
+
+    #[test]
+    fn a_tunnel_goes_through_an_http_proxy_and_says_no_to_the_other_kinds() {
+        let target = url::Url::parse("wss://chat.test/socket").unwrap();
+        let none = |_: &str| None;
+        assert_eq!(Proxy::default().tunnel_with(&target, &none), Ok(None));
+        let manual = Proxy {
+            mode: ProxyMode::Manual,
+            host: "proxy.test".into(),
+            port: 3128,
+            user: "ada".into(),
+            password: "pw".into(),
+        };
+        let hop = manual.tunnel_with(&target, &none).unwrap().unwrap();
+        assert_eq!((hop.host.as_str(), hop.port), ("proxy.test", 3128));
+        assert_eq!(hop.auth, Some(("ada".into(), "pw".into())));
+        let socks = Proxy {
+            host: "socks5://proxy.test:1080".into(),
+            ..manual.clone()
+        };
+        let error = socks.tunnel_with(&target, &none).unwrap_err();
+        assert!(error.contains("socks5://proxy.test:1080"), "{error}");
+        let direct = Proxy {
+            mode: ProxyMode::Direct,
+            ..manual
+        };
+        assert_eq!(direct.tunnel_with(&target, &none), Ok(None));
+    }
+
+    #[test]
+    fn the_system_proxy_comes_from_the_environment_and_no_proxy_is_honoured() {
+        let env = |name: &str| match name {
+            "HTTPS_PROXY" => Some("http://u:p@secure.test:8443".to_owned()),
+            "HTTP_PROXY" => Some("plain.test:3128".to_owned()),
+            "NO_PROXY" => Some("internal.test, .corp.test, 10.0.0.0/8".to_owned()),
+            _ => None,
+        };
+        let system = Proxy::default();
+        let tunnel = |url: &str| system.tunnel_with(&url::Url::parse(url).unwrap(), &env);
+        let secure = tunnel("wss://chat.test/").unwrap().unwrap();
+        assert_eq!((secure.host.as_str(), secure.port), ("secure.test", 8443));
+        assert_eq!(secure.auth, Some(("u".into(), "p".into())));
+        let plain = tunnel("ws://chat.test/").unwrap().unwrap();
+        assert_eq!((plain.host.as_str(), plain.port), ("plain.test", 3128));
+        for host in [
+            "internal.test",
+            "a.corp.test",
+            "10.2.3.4",
+            "127.0.0.1",
+            "localhost",
+        ] {
+            assert_eq!(tunnel(&format!("ws://{host}/")), Ok(None), "{host}");
+        }
+        assert!(tunnel("ws://corp.test.example/").unwrap().is_some());
+        assert!(tunnel("ws://11.2.3.4/").unwrap().is_some());
     }
 }

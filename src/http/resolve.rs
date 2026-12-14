@@ -4,8 +4,9 @@ use super::{
     body, digest, graphql,
     scope::Scope,
     script::Script,
-    syntax::{GRAPHQL, Origin, Protocol, Request, blocks, split},
+    syntax::{GRAPHQL, Origin, Protocol, Request, WEBSOCKET, blocks, split},
     vars::substitute,
+    websocket,
 };
 use base64::Engine as _;
 use std::{fs, path::Path};
@@ -107,6 +108,18 @@ fn graphql_body(
     Ok(graphql::payload(&query, variables))
 }
 
+/// The body of a `WEBSOCKET` request: its messages, one after another, with the separators
+/// that make some of them wait. `url` must be a `ws` or `wss` address.
+fn websocket_body(url: &str, text: &[u8]) -> Result<Vec<u8>, String> {
+    let parsed = url::Url::parse(url)
+        .map_err(|e| t!("http.error.url", url = url, error = e).into_owned())?;
+    if !matches!(parsed.scheme(), "ws" | "wss") {
+        return Err(t!("http.ws.scheme").into_owned());
+    }
+    let messages = websocket::messages(&String::from_utf8_lossy(text))?;
+    Ok(websocket::body(&messages).into_bytes())
+}
+
 /// The request at `line` (or the first one when that line is above all of them), with
 /// the variables of `scope` filled in. A body read from `< path` is looked up under
 /// `directory`.
@@ -165,11 +178,12 @@ pub fn request_at(
         })
         .and_then(|at| digest::credentials(&headers.remove(at).1));
     let is_graphql = parts.method.eq_ignore_ascii_case(GRAPHQL);
+    let is_websocket = parts.method.eq_ignore_ascii_case(WEBSOCKET);
     let content_type = headers
         .iter()
         .find(|(name, _)| name.eq_ignore_ascii_case("content-type"))
         .map(|(_, value)| value.as_str())
-        .filter(|_| !is_graphql);
+        .filter(|_| !is_graphql && !is_websocket);
     let body = build_body(
         &parts.body,
         parts.body_file.as_deref(),
@@ -190,6 +204,10 @@ pub fn request_at(
             graphql_body(&body, &mut headers, sensitive)?,
             Protocol::GraphQl,
         )
+    } else if is_websocket {
+        // The handshake is a GET; the messages stay in the body.
+        method = "GET".to_owned();
+        (websocket_body(&url, &body)?, Protocol::WebSocket)
     } else {
         (body, Protocol::Http)
     };
@@ -429,7 +447,7 @@ https://example.com/plain
         let empty = graphql("GRAPHQL {{host}}/g\n").unwrap_err();
         assert!(empty.contains("query"), "{empty}");
         let subscription = graphql("GRAPHQL {{host}}/g\n\nsubscription { tick }\n").unwrap_err();
-        assert!(subscription.contains("WebSocket"), "{subscription}");
+        assert!(subscription.contains("not supported"), "{subscription}");
     }
 
     #[test]
@@ -456,5 +474,41 @@ https://example.com/plain
             "{:?}",
             request.masked
         );
+    }
+
+    fn websocket(text: &str) -> Result<(String, Request), String> {
+        let mut project = BTreeMap::new();
+        project.insert("host".to_owned(), "ws://chat.test".to_owned());
+        project.insert("user".to_owned(), "michal".to_owned());
+        request_at(text, 0, &project, Path::new("."))
+    }
+
+    #[test]
+    fn a_websocket_request_keeps_its_messages_with_the_variables_filled_in() {
+        let text = "WEBSOCKET {{host}}/chat\nAuthorization: Bearer {{user}}\nContent-Type: application/x-www-form-urlencoded\n\n{\"user\": \"{{user}}\"}\n=== wait-for-server\n{\"type\": \"join\"}\n";
+        let (name, request) = websocket(text).expect("a request");
+        assert_eq!(name, "WEBSOCKET ws://chat.test/chat");
+        assert_eq!(
+            (request.method.as_str(), request.protocol),
+            ("GET", Protocol::WebSocket)
+        );
+        assert_eq!(request.url, "ws://chat.test/chat");
+        assert_eq!(request.headers[0].1, "Bearer michal");
+        let messages = crate::http::websocket::messages(&request.body_text()).expect("messages");
+        assert_eq!(messages.len(), 2);
+        assert_eq!(messages[0].text, "{\"user\": \"michal\"}");
+        assert!(messages[1].wait, "{messages:?}");
+    }
+
+    #[test]
+    fn a_websocket_request_with_no_message_or_a_wrong_scheme_says_so() {
+        let empty = websocket("WEBSOCKET {{host}}/chat\nAuthorization: Bearer t\n").unwrap_err();
+        assert!(empty.contains("message"), "{empty}");
+        let scheme = websocket("WEBSOCKET http://chat.test/chat\n\nhi\n").unwrap_err();
+        assert!(scheme.contains("ws://"), "{scheme}");
+        let separator = websocket("WEBSOCKET {{host}}/chat\n\nhi\n=== later\nthere\n").unwrap_err();
+        assert!(separator.contains("later"), "{separator}");
+        let waits = websocket("WEBSOCKET {{host}}/chat\n\nhi\n=== wait-for-server\n").unwrap_err();
+        assert!(waits.contains("wait-for-server"), "{waits}");
     }
 }

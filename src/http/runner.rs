@@ -38,6 +38,8 @@ pub struct Meta {
     pub status: Option<u16>,
     pub elapsed_ms: u128,
     pub protocol: super::Protocol,
+    /// The request was not sent, because a run does not start live sessions.
+    pub skipped: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -111,6 +113,8 @@ pub struct Batch {
     shown: Option<usize>,
     steps: usize,
     environment: Option<String>,
+    /// Whether a live session was left out, which the list explains under its rows.
+    pub(super) skipped_live: bool,
 }
 
 impl Batch {
@@ -127,6 +131,7 @@ impl Batch {
             shown: None,
             steps: 0,
             environment,
+            skipped_live: false,
         }
     }
 
@@ -151,6 +156,43 @@ impl Batch {
             auth: Vec::new(),
             protocol: super::Protocol::default(),
         });
+    }
+
+    /// Lists the request at `line` as skipped when a run is not to send it: a run does not start
+    /// live sessions, so the row says so and the run goes on. Whether it was.
+    fn skip_live(&mut self, text: &str, line: usize) -> bool {
+        let found = self.multi.then(|| {
+            summaries(text)
+                .into_iter()
+                .find(|found| found.line == line && found.method == super::syntax::WEBSOCKET)
+        });
+        let Some(Some(found)) = found else {
+            return false;
+        };
+        self.skip(found.name, found.method, &found.target);
+        true
+    }
+
+    /// Lists a request that a run does not send; a WebSocket session is the only one so far.
+    fn skip(&mut self, name: String, method: String, target: &str) {
+        let socket = method == super::syntax::WEBSOCKET;
+        self.rows.push(Row {
+            name,
+            method: if socket { "WS".to_owned() } else { method },
+            target: short_target(target),
+            state: State::Skipped,
+            text: String::new(),
+            notes: Vec::new(),
+            captured: Vec::new(),
+            scripts: Vec::new(),
+            auth: Vec::new(),
+            protocol: if socket {
+                super::Protocol::WebSocket
+            } else {
+                super::Protocol::default()
+            },
+        });
+        self.skipped_live |= socket;
     }
 
     fn errors(&self) -> usize {
@@ -414,6 +456,7 @@ impl App {
         self.http.batch = Some(batch);
         self.http.notes.clear();
         self.http.stream = None;
+        self.http.socket = None;
         self.dock = Some(Dock::Http);
         self.advance_http(ctx);
     }
@@ -523,6 +566,9 @@ impl App {
             batch.fail(step.file.display().to_string(), error);
             return None;
         };
+        if batch.skip_live(&text, line) {
+            return None;
+        }
         if !step.expanded
             && let Some(each) = plan::foreach(&text, line)
         {
@@ -659,6 +705,12 @@ impl App {
         };
         self.http.live = handle;
         self.http.stream = None;
+        self.http.socket = None;
+        self.http.socket_origin = Some(super::socket_view::Origin {
+            file: ready.file.clone(),
+            line: ready.deferred.line,
+            selected: ready.selected.clone(),
+        });
         let (tx, rx) = mpsc::channel();
         let ctx = ctx.clone();
         std::thread::spawn(move || {
@@ -684,6 +736,7 @@ impl App {
         };
         let meta = &finished.meta;
         let (state, text) = match &finished.result {
+            Ok(_) if meta.skipped => (State::Skipped, String::new()),
             Ok(response) => (
                 State::Done {
                     status: meta.status.unwrap_or_default(),
@@ -693,12 +746,14 @@ impl App {
             ),
             Err(error) => (State::Failed(error.clone()), String::new()),
         };
+        batch.skipped_live |= meta.skipped;
         let transport_error = matches!(state, State::Failed(_)) && !finished.refused;
         batch.rows.push(Row {
             name: finished.name,
             method: match meta.protocol {
                 super::Protocol::GraphQl => "GQL".to_owned(),
                 super::Protocol::Sse => "SSE".to_owned(),
+                super::Protocol::WebSocket => "WS".to_owned(),
                 super::Protocol::Http => meta.method.clone(),
             },
             target: short_target(&meta.url),
@@ -765,18 +820,7 @@ impl App {
                 Kind::Request(line) => {
                     let found = summaries(&text).into_iter().find(|s| s.line == line);
                     if let Some(found) = found {
-                        batch.rows.push(Row {
-                            name: found.name,
-                            method: found.method,
-                            target: short_target(&found.target),
-                            state: State::Skipped,
-                            text: String::new(),
-                            notes: Vec::new(),
-                            captured: Vec::new(),
-                            scripts: Vec::new(),
-                            auth: Vec::new(),
-                            protocol: super::Protocol::default(),
-                        });
+                        batch.skip(found.name, found.method, &found.target);
                     }
                 }
             }
@@ -819,6 +863,15 @@ impl App {
         }
         let mut open = None;
         batch_header(ui, batch);
+        if batch.skipped_live {
+            egui::Panel::bottom("http-run-live-note")
+                .resizable(false)
+                .frame(Frame::new().inner_margin(egui::Margin::symmetric(16, 8)))
+                .show(ui, |ui| {
+                    let note = RichText::new(t!("http.run.live_skipped")).size(12.0);
+                    ui.label(note.color(pal().muted));
+                });
+        }
         egui::ScrollArea::vertical()
             .id_salt("http-run-rows")
             .auto_shrink([false, false])
@@ -964,6 +1017,11 @@ fn batch_header(ui: &mut Ui, batch: &Batch) {
                 let mut facts = Vec::new();
                 if errors > 0 {
                     facts.push((crate::i18n::plural("http.run.errors", errors), pal().error));
+                }
+                let skipped = batch.rows.len() - batch.sent();
+                if skipped > 0 {
+                    let text = crate::i18n::plural("http.run.skipped_count", skipped);
+                    facts.push((text, pal().amber));
                 }
                 facts.push((batch.title.clone(), pal().muted));
                 let elapsed = batch.elapsed.unwrap_or_else(|| batch.started.elapsed());

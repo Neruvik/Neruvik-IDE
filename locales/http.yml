@@ -663,8 +663,8 @@ http.graphql.no_query:
   en: "A GRAPHQL request needs a query under the request line"
   pl: "Żądanie GRAPHQL potrzebuje zapytania pod linią żądania"
 http.graphql.subscription:
-  en: "A GraphQL subscription needs a WebSocket and is not supported yet"
-  pl: "Subskrypcja GraphQL wymaga WebSocketu i nie jest jeszcze obsługiwana"
+  en: "GraphQL subscriptions are not supported: they need the graphql-transport-ws protocol, and a WEBSOCKET request sends plain messages only"
+  pl: "Subskrypcje GraphQL nie są obsługiwane: wymagają protokołu graphql-transport-ws, a żądanie WEBSOCKET wysyła tylko zwykłe wiadomości"
 http.graphql.errors.one:
   en: "%{n} GraphQL error"
   pl: "%{n} błąd GraphQL"
@@ -731,3 +731,195 @@ http.stream.failed:
 http.stream.stop.tooltip:
   en: "Close the connection and keep the events received"
   pl: "Zamknij połączenie i zachowaj odebrane zdarzenia"
+http.ws.scheme:
+  en: "A WEBSOCKET request needs a ws:// or wss:// address"
+  pl: "Żądanie WEBSOCKET potrzebuje adresu ws:// lub wss://"
+http.ws.no_messages:
+  en: "A WEBSOCKET request needs at least one message under its headers; separate several messages with ==="
+  pl: "Żądanie WEBSOCKET potrzebuje co najmniej jednej wiadomości pod nagłówkami; kilka wiadomości oddziel linią ==="
+http.ws.separator:
+  en: "Unknown text after ===: \"%{text}\". Write === alone, or === %{wait}"
+  pl: "Nieznany tekst po ===: \"%{text}\". Napisz samo === albo === %{wait}"
+http.ws.wait_without_message:
+  en: "=== %{wait} needs a message after it"
+  pl: "=== %{wait} wymaga wiadomości po sobie"
+http.ws.ping:
+  en: "ping"
+  pl: "ping"
+http.ws.pong:
+  en: "pong"
+  pl: "pong"
+http.ws.binary:
+  en: "binary"
+  pl: "binarna"
+http.ws.binary_hint:
+  en: "A binary message is shown as hex. Binary messages cannot be edited or sent from here."
+  pl: "Wiadomość binarna jest pokazana jako hex. Wiadomości binarnych nie można tu edytować ani wysyłać."
+http.ws.close_with:
+  en: "close %{code}: %{reason}"
+  pl: "zamknięcie %{code}: %{reason}"
+http.ws.close_code:
+  en: "close %{code}"
+  pl: "zamknięcie %{code}"
+http.ws.close_plain:
+  en: "close"
+  pl: "zamknięcie"
+http.ws.proxy_unsupported:
+  en: "WebSocket requests cannot use the proxy %{address}: only http:// proxies are supported. Choose Direct or an http:// proxy in Settings › HTTP."
+  pl: "Żądania WebSocket nie mogą używać proxy %{address}: obsługiwane są tylko proxy http://. Wybierz Bezpośrednio albo proxy http:// w Ustawieniach › HTTP."
+http.ws.proxy_failed:
+  en: "Proxy %{host}: %{error}"
+  pl: "Proxy %{host}: %{error}"
+http.ws.proxy_answer:
+  en: "Proxy %{host} sent an answer that is not an HTTP response"
+  pl: "Proxy %{host} odpowiedziało czymś, co nie jest odpowiedzią HTTP"
+http.ws.proxy_refused:
+  en: "Proxy %{host} refused the tunnel: %{status}"
+  pl: "Proxy %{host} odrzuciło tunel: %{status}"
+http.ws.via_proxy:
+  en: "Connected through the proxy %{host}:%{port}"
+  pl: "Połączono przez proxy %{host}:%{port}"
+http.ws.request:
+  en: "The handshake request cannot be made: %{error}"
+  pl: "Nie można zbudować żądania połączenia: %{error}"
+http.ws.header:
+  en: "Header %{name} cannot be sent: %{error}"
+  pl: "Nagłówka %{name} nie można wysłać: %{error}"
+http.ws.header_fixed:
+  en: "The header %{name} is written by the client and was not sent as written"
+  pl: "Nagłówek %{name} ustawia klient i nie został wysłany tak, jak go napisano"
+http.ws.not_upgraded:
+  en: "the server did not switch to WebSocket: HTTP %{status} %{reason}"
+  pl: "serwer nie przełączył się na WebSocket: HTTP %{status} %{reason}"
+http.ws.interrupted:
+  en: "the handshake was interrupted"
+  pl: "uzgadnianie połączenia zostało przerwane"
+http.ws.no_digest:
+  en: "Digest authentication is not supported for WebSocket; the credentials were not sent"
+  pl: "Uwierzytelnianie Digest nie jest obsługiwane dla WebSocket; dane logowania nie zostały wysłane"
+http.ws.no_capture:
+  en: "# @capture is not supported for a WebSocket session and was skipped"
+  pl: "# @capture nie jest obsługiwane dla sesji WebSocket i zostało pominięte"
+http.ws.no_save:
+  en: "The >> and >>! targets are not supported for a WebSocket session and were skipped"
+  pl: "Cele >> i >>! nie są obsługiwane dla sesji WebSocket i zostały pominięte"
+http.ws.no_handlers:
+  en: "Response handlers are not supported for a WebSocket session and were skipped"
+  pl: "Handlery odpowiedzi nie są obsługiwane dla sesji WebSocket i zostały pominięte"
+http.ws.skipped:
+  en: "A run does not start live sessions, so this WebSocket request was skipped. Send it on its own with the button next to its line."
+  pl: "Uruchomienie wielu żądań nie rozpoczyna sesji na żywo, więc to żądanie WebSocket pominięto. Wyślij je osobno przyciskiem przy jego wierszu."
+http.ws.truncated:
+  en: "The history keeps the newest 2 MiB of the session; %{messages} older messages are not in the entry"
+  pl: "Historia zachowuje najnowsze 2 MiB sesji; %{messages} starszych wiadomości nie ma we wpisie"
+http.ws.cut:
+  en: "%{messages} messages were longer than 256 KiB and are cut in the history entry"
+  pl: "%{messages} wiadomości było dłuższych niż 256 KiB i we wpisie historii są obcięte"
+http.ws.failed:
+  en: "The connection was interrupted: %{error}"
+  pl: "Połączenie zostało przerwane: %{error}"
+http.ws.connecting:
+  en: "Connecting"
+  pl: "Łączenie"
+http.ws.connected:
+  en: "Connected"
+  pl: "Połączono"
+http.ws.waiting:
+  en: "Waiting for the server"
+  pl: "Oczekiwanie na serwer"
+http.ws.waiting_for:
+  en: "message %{n} of %{total} waits for the server to answer"
+  pl: "wiadomość %{n} z %{total} czeka na odpowiedź serwera"
+http.ws.disconnected:
+  en: "Disconnected"
+  pl: "Rozłączono"
+http.ws.failed_state:
+  en: "Connection error"
+  pl: "Błąd połączenia"
+http.ws.closed:
+  en: "closed (code %{code})"
+  pl: "zamknięto (kod %{code})"
+http.ws.closed_reason:
+  en: "closed (code %{code}: %{reason})"
+  pl: "zamknięto (kod %{code}: %{reason})"
+http.ws.closed_by_server:
+  en: "the server closed the connection (code %{code})"
+  pl: "serwer zamknął połączenie (kod %{code})"
+http.ws.closed_by_server_reason:
+  en: "the server closed the connection (code %{code}: %{reason})"
+  pl: "serwer zamknął połączenie (kod %{code}: %{reason})"
+http.ws.broken:
+  en: "the connection broke (code 1006: %{reason})"
+  pl: "połączenie zostało zerwane (kod 1006: %{reason})"
+http.ws.close:
+  en: "Close connection"
+  pl: "Zamknij połączenie"
+http.ws.reconnect:
+  en: "Reconnect"
+  pl: "Połącz ponownie"
+http.ws.retry:
+  en: "Try again"
+  pl: "Spróbuj ponownie"
+http.ws.draft:
+  en: "Message to send"
+  pl: "Wiadomość do wysłania"
+http.ws.send:
+  en: "Send"
+  pl: "Wyślij"
+http.ws.sent:
+  en: "sent"
+  pl: "wysłano"
+http.ws.received:
+  en: "received"
+  pl: "odebrano"
+http.ws.dropped:
+  en: "Showing the newest %{shown} of %{n} messages; older ones are not kept in memory."
+  pl: "Widać %{shown} najnowszych z %{n} wiadomości; starsze nie są trzymane w pamięci."
+http.ws.messages.one:
+  en: "%{n} message"
+  pl: "%{n} wiadomość"
+http.ws.messages.few:
+  en: "%{n} messages"
+  pl: "%{n} wiadomości"
+http.ws.messages.many:
+  en: "%{n} messages"
+  pl: "%{n} wiadomości"
+http.run.live_skipped:
+  en: "Live sessions (WebSocket) are skipped in a run. Start them on their own with the button next to the line."
+  pl: "Sesje na żywo (WebSocket) są pomijane w serii. Uruchom je osobno przyciskiem przy wierszu."
+http.history.reconnect:
+  en: "Reconnect"
+  pl: "Połącz ponownie"
+http.history.export_har:
+  en: "Export HAR"
+  pl: "Eksportuj HAR"
+http.history.messages:
+  en: "Messages"
+  pl: "Wiadomości"
+http.history.headers:
+  en: "Headers"
+  pl: "Nagłówki"
+http.history.no_messages:
+  en: "The session sent and received no messages."
+  pl: "W tej sesji nie wysłano ani nie odebrano żadnych wiadomości."
+http.history.ws_note:
+  en: "The session is saved in a HAR file, its messages in _webSocketMessages, secrets masked (***)."
+  pl: "Sesja zapisana w pliku HAR, wiadomości w _webSocketMessages, sekrety zamaskowane (***)."
+http.history.har_exported:
+  en: "HAR saved to %{path}"
+  pl: "Zapisano HAR w %{path}"
+http.history.har_failed:
+  en: "The HAR file could not be saved: %{error}"
+  pl: "Nie udało się zapisać pliku HAR: %{error}"
+http.run.skipped_count.one:
+  en: "%{n} skipped"
+  pl: "%{n} pominięte"
+http.run.skipped_count.few:
+  en: "%{n} skipped"
+  pl: "%{n} pominięte"
+http.run.skipped_count.many:
+  en: "%{n} skipped"
+  pl: "%{n} pominiętych"
+http.ws.system_proxy:
+  en: "The network settings of the system are not used for WebSocket: a proxy is read from HTTP_PROXY, HTTPS_PROXY and ALL_PROXY, or from Settings › HTTP"
+  pl: "Ustawienia sieciowe systemu nie są używane dla WebSocket: proxy jest czytane ze zmiennych HTTP_PROXY, HTTPS_PROXY i ALL_PROXY albo z Ustawień › HTTP"

@@ -257,6 +257,25 @@ fn merged_cookie(explicit: &str, jar: &str) -> String {
         .join("; ")
 }
 
+/// The `Cookie` header a request sends for `url`: the cookies it names itself, then the cookies
+/// of the jar that it does not name. Without a header of its own, the jar's alone.
+pub(super) fn cookie_header(
+    headers: &[(String, String)],
+    jar: Option<&Jar>,
+    url: &url::Url,
+) -> Option<String> {
+    let from_jar = jar.and_then(|jar| jar.header(url));
+    let explicit = headers
+        .iter()
+        .find(|(name, _)| name.eq_ignore_ascii_case("cookie"))
+        .map(|(_, value)| value.as_str());
+    match (explicit, from_jar) {
+        (Some(explicit), Some(jar)) => Some(merged_cookie(explicit, &jar)),
+        (Some(explicit), None) => Some(explicit.to_owned()),
+        (None, jar) => jar,
+    }
+}
+
 /// Sends `request` and waits for the whole response, with the default network settings and
 /// no cookie jar.
 ///

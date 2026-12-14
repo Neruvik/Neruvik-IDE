@@ -9,12 +9,15 @@ use super::{
 use std::{collections::BTreeMap, time::Duration};
 
 /// Methods that are recognised without looking at what follows them.
-pub(super) const METHODS: [&str; 10] = [
+pub(super) const METHODS: [&str; 11] = [
     "GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS", "QUERY", "TRACE", GRAPHQL,
+    WEBSOCKET,
 ];
 
 /// The word that starts a GraphQL request: `GRAPHQL https://host/graphql`.
 pub(super) const GRAPHQL: &str = "GRAPHQL";
+
+pub(super) use super::websocket::WEBSOCKET;
 
 /// A request found in a file, for the list in the sidebar.
 #[derive(Clone, Debug, PartialEq)]
@@ -63,6 +66,8 @@ pub enum Protocol {
     /// A request whose response is a server-sent event stream. Nothing in the request says
     /// so: the response does, by its `Content-Type`.
     Sse,
+    /// A `WEBSOCKET` request: a connection kept open, with the messages of the body sent over it.
+    WebSocket,
 }
 
 impl Protocol {
@@ -72,12 +77,13 @@ impl Protocol {
             Self::Http => "http",
             Self::GraphQl => "graphql",
             Self::Sse => "sse",
+            Self::WebSocket => "websocket",
         }
     }
 
     /// The protocol a history file names; anything unknown is an ordinary request.
     pub fn from_name(name: &str) -> Self {
-        [Self::GraphQl, Self::Sse]
+        [Self::GraphQl, Self::Sse, Self::WebSocket]
             .into_iter()
             .find(|protocol| protocol.name() == name)
             .unwrap_or(Self::Http)
@@ -512,5 +518,23 @@ mod tests {
             .collect();
         assert_eq!(names, [("First".to_owned(), 1), ("second".to_owned(), 2)]);
         assert_eq!(request_lines(text), [1, 5]);
+    }
+
+    #[test]
+    fn a_websocket_request_is_a_request_with_a_play_button_and_a_name_in_the_list() {
+        let text = "### Chat\nWEBSOCKET {{host}}/chat\nAuthorization: Bearer t\n\nhi\n=== wait-for-server\nthere\n\n### Plain\nGET http://a.test/x\n";
+        assert_eq!(request_lines(text), [1, 9]);
+        let found = summaries(text);
+        assert_eq!(found[0].method, "WEBSOCKET");
+        assert_eq!(found[0].target, "{{host}}/chat");
+        assert_eq!(
+            request_line("websocket wss://a.test/x HTTP/1.1"),
+            Some(("WEBSOCKET".into(), "wss://a.test/x".into()))
+        );
+        assert_eq!(Protocol::from_name("websocket"), Protocol::WebSocket);
+        assert_eq!(Protocol::WebSocket.name(), "websocket");
+        // The body keeps the separators for the messages.
+        let parts = split(&blocks(text)[1]).expect("a request");
+        assert_eq!(parts.body, ["hi", "=== wait-for-server", "there"]);
     }
 }

@@ -7,8 +7,10 @@ use super::{
     clock, curl,
     format::pretty_body,
     har,
-    syntax::{GRAPHQL, Origin, Protocol, Request},
+    syntax::{GRAPHQL, Origin, Protocol, Request, WEBSOCKET},
+    websocket::{self, Close, Direction, Kind, Message, Outgoing},
 };
+use base64::Engine as _;
 use serde_json::Value;
 use std::{
     fs,
@@ -35,6 +37,8 @@ pub struct Summary {
     pub protocol: Protocol,
     /// How many events a followed stream received.
     pub events: Option<usize>,
+    /// How many text and binary messages a WebSocket session sent and received.
+    pub messages: Option<usize>,
 }
 
 impl Summary {
@@ -43,6 +47,7 @@ impl Summary {
         match self.protocol {
             Protocol::GraphQl => "GQL",
             Protocol::Sse => "SSE",
+            Protocol::WebSocket => "WS",
             Protocol::Http => &self.method,
         }
     }
@@ -68,6 +73,10 @@ pub struct Detail {
     pub request_body: String,
     pub response_headers: Vec<(String, String)>,
     pub response_body: String,
+    /// The messages of a WebSocket session, in order.
+    pub messages: Vec<Message>,
+    /// How a WebSocket session closed.
+    pub close: Option<Close>,
 }
 
 fn headers(list: &Value) -> Vec<(String, String)> {
@@ -145,6 +154,9 @@ pub fn read(path: &Path) -> Option<Detail> {
             events: origin["events"]
                 .as_u64()
                 .and_then(|events| usize::try_from(events).ok()),
+            messages: origin["messages"]
+                .as_u64()
+                .and_then(|messages| usize::try_from(messages).ok()),
         },
         status_text: response["statusText"]
             .as_str()
@@ -157,6 +169,53 @@ pub fn read(path: &Path) -> Option<Detail> {
             .to_owned(),
         response_headers: headers(&response["headers"]),
         response_body: body.to_owned(),
+        messages: entry["_webSocketMessages"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(socket_message)
+            .collect(),
+        close: socket_close(origin),
+    })
+}
+
+/// A message of Chrome's `_webSocketMessages`: its direction, time, opcode and data.
+fn socket_message(entry: &Value) -> Option<Message> {
+    let direction = match entry["type"].as_str()? {
+        "send" => Direction::Sent,
+        "receive" => Direction::Received,
+        _ => return None,
+    };
+    let kind = Kind::from_opcode(entry["opcode"].as_u64()?)?;
+    let text = entry["data"].as_str().unwrap_or_default();
+    let data = if kind == Kind::Text {
+        text.as_bytes().to_vec()
+    } else {
+        base64::engine::general_purpose::STANDARD
+            .decode(text)
+            .unwrap_or_default()
+    };
+    let seconds = entry["time"].as_f64().unwrap_or(0.0).max(0.0);
+    let at = UNIX_EPOCH + Duration::from_secs_f64(seconds);
+    Some(Message {
+        at,
+        direction,
+        kind,
+        size: data.len(),
+        data,
+    })
+}
+
+/// How a session closed, from the `_neruvik` field.
+fn socket_close(origin: &Value) -> Option<Close> {
+    let code = u16::try_from(origin["closeCode"].as_u64()?).ok()?;
+    Some(Close {
+        by_server: origin["closedBy"].as_str() == Some("server"),
+        code,
+        reason: origin["closeReason"]
+            .as_str()
+            .unwrap_or_default()
+            .to_owned(),
     })
 }
 
@@ -222,8 +281,27 @@ impl Detail {
         Some((query, variables))
     }
 
+    /// The messages of a WebSocket request, as written under it: the body of the request, or,
+    /// for an entry that came from another tool, the text messages that were sent.
+    fn websocket_body(&self) -> String {
+        if !self.request_body.trim().is_empty() {
+            return self.request_body.clone();
+        }
+        let sent: Vec<Outgoing> = self
+            .messages
+            .iter()
+            .filter(|message| message.direction == Direction::Sent && message.kind == Kind::Text)
+            .map(|message| Outgoing {
+                wait: false,
+                text: String::from_utf8_lossy(&message.data).into_owned(),
+            })
+            .collect();
+        websocket::body(&sent)
+    }
+
     /// The request as text for a `.http` file, under a `###` line with its name.
     pub fn to_http(&self) -> String {
+        let socket = self.summary.protocol == Protocol::WebSocket;
         let graphql = self.graphql_parts();
         let name = if self.summary.origin.name.is_empty() {
             format!("{} {}", self.summary.method, self.summary.target())
@@ -236,6 +314,8 @@ impl Detail {
                 "{} {}",
                 if graphql.is_some() {
                     GRAPHQL
+                } else if socket {
+                    WEBSOCKET
                 } else {
                     &self.summary.method
                 },
@@ -252,7 +332,13 @@ impl Detail {
                         && value.eq_ignore_ascii_case("application/json");
                     let known = name.eq_ignore_ascii_case("content-length")
                         || name.eq_ignore_ascii_case("host");
-                    !(known || added)
+                    // The client writes these itself.
+                    let upgrade = socket
+                        && (name.eq_ignore_ascii_case("connection")
+                            || name.eq_ignore_ascii_case("upgrade")
+                            || name.to_ascii_lowercase().starts_with("sec-websocket-")
+                                && !name.eq_ignore_ascii_case("sec-websocket-protocol"));
+                    !(known || added || upgrade)
                 })
                 .map(|(name, value)| format!("{name}: {value}")),
         );
@@ -263,6 +349,9 @@ impl Detail {
                 lines.push(String::new());
                 lines.push(variables);
             }
+        } else if socket {
+            lines.push(String::new());
+            lines.extend(self.websocket_body().lines().map(str::to_owned));
         } else if !self.request_body.is_empty() {
             lines.push(String::new());
             lines.extend(self.request_body.lines().map(str::to_owned));
