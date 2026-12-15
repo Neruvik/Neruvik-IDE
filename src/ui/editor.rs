@@ -198,6 +198,7 @@ impl App {
             Some(EditorMenuAction::CopyCurl) => self.copy_http_as_curl(ctx),
             Some(EditorMenuAction::ClearCookies) => self.clear_http_cookies(""),
             Some(EditorMenuAction::History) => self.open_http_history(),
+            Some(EditorMenuAction::ClearHistory) => self.ask_to_clear_http_history(),
             Some(EditorMenuAction::GetToken) => {
                 self.token_command(crate::http::TokenAction::Get, ctx);
             }
@@ -1397,6 +1398,7 @@ enum EditorMenuAction {
     RunAll,
     CopyCurl,
     ClearCookies,
+    ClearHistory,
     GetToken,
     RefreshToken,
     History,
@@ -2270,6 +2272,7 @@ fn editor_menu(ui: &mut Ui, trace: bool, http: bool, edit: &mut Edit) {
             (EditorMenuAction::CopyCurl, t!("editor.menu.http.copy_curl")),
             (EditorMenuAction::ClearCookies, t!("http.cookies.clear")),
             (EditorMenuAction::History, t!("http.history.open")),
+            (EditorMenuAction::ClearHistory, t!("http.history.clear")),
             (EditorMenuAction::GetToken, t!("http.menu.get_token")),
             (
                 EditorMenuAction::RefreshToken,
@@ -3084,16 +3087,19 @@ mod completion_tests {
         assert!(seen[2].contains("tenant=dev-local"), "{}", seen[2]);
         // No history entry holds the private password or the token.
         let history = root.join(".neruvik/http/history");
-        let mut files = 0;
+        // Each exchange is a folder: its HAR file, its request and its response file.
+        let mut exchanges = 0;
         for entry in fs::read_dir(history)? {
-            let text = fs::read_to_string(entry?.path())?;
-            assert!(
-                !text.contains("hunter2-real") && !text.contains("tok-9f8e7d"),
-                "{text}"
-            );
-            files += 1;
+            exchanges += 1;
+            for file in fs::read_dir(entry?.path())? {
+                let text = fs::read_to_string(file?.path())?;
+                assert!(
+                    !text.contains("hunter2-real") && !text.contains("tok-9f8e7d"),
+                    "{text}"
+                );
+            }
         }
-        assert_eq!(files, 3);
+        assert_eq!(exchanges, 3);
         Ok(())
     }
 

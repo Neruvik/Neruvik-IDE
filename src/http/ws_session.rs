@@ -359,7 +359,7 @@ pub(super) fn run(
     request: &Request,
     root: &Path,
     transport: &Transport,
-    limit: usize,
+    limit: super::har::Retention,
     stage: Stage,
 ) -> Outcome {
     let meta = Meta {
@@ -381,6 +381,7 @@ pub(super) fn run(
             effects: stage.effects,
             refused: false,
             history: None,
+            body: None,
         };
     };
     let followed = follow(link, request, transport);
@@ -432,5 +433,6 @@ pub(super) fn run(
         effects: stage.effects,
         refused: false,
         history,
+        body: None,
     }
 }

@@ -69,7 +69,9 @@ impl App {
         match action {
             Some(Action::Stop) => self.stop_http_stream(),
             Some(Action::Copy) => ui.ctx().copy_text(view::response_body(text).to_owned()),
-            Some(Action::Row(row)) => self.apply_row_action(Some(row), &view::parse(text)),
+            Some(Action::Row(row)) => {
+                self.apply_row_action(ui.ctx(), Some(row), &view::parse(text));
+            }
             None => {}
         }
         if tabs {

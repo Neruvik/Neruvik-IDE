@@ -1,7 +1,7 @@
 //! The request history, saved as HAR 1.2 files so other tools can read it too.
 
 use super::{
-    clock,
+    body_file, clock, history,
     send::Response,
     syntax::{Protocol, Request},
     websocket::{Close, Kind, Message, Transcript},
@@ -100,6 +100,15 @@ pub fn document(request: &Request, response: &Response) -> Value {
         har_request["postData"] = json!({"mimeType": mime, "text": request.body_text()});
     }
     let mime = response.header("content-type").unwrap_or_default();
+    // A body read from the network is a file of its own; only a small text is also kept here,
+    // so that other HAR tools can read the entry. What was built in memory has no file.
+    let mut content = json!({"size": response.size(), "mimeType": mime});
+    let small_text = response.kind() == body_file::Kind::Text
+        && response.size() <= body_file::HAR_TEXT_LIMIT
+        && !response.is_partial();
+    if response.stored.is_none() || small_text {
+        content["text"] = json!(response.text());
+    }
     json!({"log": {
         "version": "1.2",
         "creator": {"name": "Neruvik", "version": env!("CARGO_PKG_VERSION")},
@@ -113,10 +122,10 @@ pub fn document(request: &Request, response: &Response) -> Value {
                 "httpVersion": response.version,
                 "cookies": response_cookies(&response.headers),
                 "headers": pairs(&response.headers),
-                "content": {"size": response.body.len(), "mimeType": mime, "text": response.text()},
+                "content": content,
                 "redirectURL": response.header("location").unwrap_or_default(),
                 "headersSize": -1,
-                "bodySize": response.body.len(),
+                "bodySize": response.size(),
             },
             "cache": {},
             "timings": {"send": 0, "wait": response.elapsed_ms, "receive": 0},
@@ -135,6 +144,23 @@ pub struct StreamFacts {
     /// How many of the oldest lines the entry does not hold, because the stream was longer than
     /// the history keeps.
     pub dropped_lines: usize,
+}
+
+/// How much of the history is kept: the newest exchanges within a count and a total size.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Retention {
+    /// The most exchanges kept; the oldest ones go first.
+    pub entries: usize,
+    /// The most bytes all the exchanges take together; 0 for no limit. The newest exchange
+    /// stays whatever its size.
+    pub bytes: u64,
+}
+
+impl Retention {
+    #[cfg(test)]
+    pub const fn entries(entries: usize) -> Self {
+        Self { entries, bytes: 0 }
+    }
 }
 
 /// What replaces a private value in the history.
@@ -195,16 +221,38 @@ pub fn save(
     request: &Request,
     response: &Response,
     also: &[String],
-    limit: usize,
+    limit: Retention,
 ) -> io::Result<PathBuf> {
-    let document = masked_document(request, response, also);
+    let mut document = masked_document(request, response, also);
+    let body = body_of(request, response, also);
     write(
         history,
         response.started,
         stem_of(request),
-        &document,
-        limit,
+        &mut document,
+        (body, limit),
     )
+}
+
+/// What goes into the file of the body of an exchange.
+enum Body<'a> {
+    /// The streamed file, moved into place as it is.
+    Stored(&'a body_file::Stored, &'static str),
+    /// A body that is small enough to be held in memory, with its private values replaced.
+    Masked(Vec<u8>, &'static str),
+}
+
+fn body_of<'a>(request: &Request, response: &'a Response, also: &[String]) -> Option<Body<'a>> {
+    let extension = body_file::extension(response.header("content-type"));
+    let stored = response.stored.as_ref()?;
+    let secrets = secrets_of(request, also);
+    if response.kind() == body_file::Kind::Text && !response.is_partial() && !secrets.is_empty() {
+        let masked = mask_bytes(&response.body, &secrets);
+        if masked != response.body {
+            return Some(Body::Masked(masked, extension));
+        }
+    }
+    Some(Body::Stored(stored, extension))
 }
 
 /// Writes a followed event stream as one entry: `response.content.text` holds the lines
@@ -220,7 +268,7 @@ pub fn save_stream(
     response: &Response,
     facts: StreamFacts,
     also: &[String],
-    limit: usize,
+    limit: Retention,
 ) -> io::Result<PathBuf> {
     let mut document = masked_document(request, response, also);
     let entry = &mut document["log"]["entries"][0]["_neruvik"];
@@ -233,8 +281,8 @@ pub fn save_stream(
         history,
         response.started,
         stem_of(request),
-        &document,
-        limit,
+        &mut document,
+        (None, limit),
     )
 }
 
@@ -310,7 +358,7 @@ pub fn save_websocket(
     response: &Response,
     transcript: &Transcript,
     facts: &SocketFacts,
-    limit: usize,
+    limit: Retention,
 ) -> io::Result<PathBuf> {
     let secrets = secrets_of(request, &[]);
     let mut document = document(request, response);
@@ -341,8 +389,8 @@ pub fn save_websocket(
         history,
         response.started,
         stem_of(request),
-        &document,
-        limit,
+        &mut document,
+        (None, limit),
     )
 }
 
@@ -365,7 +413,7 @@ pub fn save_failure(
     history: &Path,
     request: &Request,
     error: &str,
-    limit: usize,
+    limit: Retention,
 ) -> io::Result<PathBuf> {
     let started = SystemTime::now();
     let response = Response {
@@ -374,6 +422,7 @@ pub fn save_failure(
         reason: String::new(),
         headers: Vec::new(),
         body: Vec::new(),
+        stored: None,
         elapsed_ms: 0,
         started,
         sent_cookie: None,
@@ -383,15 +432,27 @@ pub fn save_failure(
     let mut message = Value::String(error.to_owned());
     mask(&mut message, &secrets);
     document["log"]["entries"][0]["_error"] = message;
-    write(history, started, stem_of(request), &document, limit)
+    write(
+        history,
+        started,
+        stem_of(request),
+        &mut document,
+        (None, limit),
+    )
 }
+
+/// The name of the HAR file in the folder of an exchange.
+pub const EXCHANGE_FILE: &str = "exchange.har";
+
+/// The name of the request, as a `.http` file, in the folder of an exchange.
+pub const REQUEST_FILE: &str = "request.http";
 
 fn write(
     history: &Path,
     started: SystemTime,
     name: &str,
-    document: &Value,
-    limit: usize,
+    document: &mut Value,
+    (body, limit): (Option<Body<'_>>, Retention),
 ) -> io::Result<PathBuf> {
     fs::create_dir_all(history)?;
     let stem = format!(
@@ -399,41 +460,152 @@ fn write(
         clock::file_stamp(started),
         name.to_ascii_lowercase()
     );
-    let mut path = history.join(format!("{stem}.har"));
+    let mut folder = history.join(&stem);
     for n in 1.. {
-        if !path.exists() {
+        if !folder.exists() && !history.join(format!("{stem}.har")).exists() {
             break;
         }
-        path = history.join(format!("{stem}-{n}.har"));
+        folder = history.join(format!("{stem}-{n}"));
     }
-    fs::write(&path, serde_json::to_string_pretty(document)?)?;
+    fs::create_dir_all(&folder)?;
+    let written = write_entry(&folder, document, body);
+    if written.is_err() {
+        let _ = fs::remove_dir_all(&folder);
+    }
+    let path = written?;
     prune(history, limit);
     Ok(path)
 }
 
-/// The `.har` files of `history`, the oldest first.
+fn write_entry(folder: &Path, document: &mut Value, body: Option<Body<'_>>) -> io::Result<PathBuf> {
+    let file = match body {
+        Some(Body::Stored(stored, extension)) => Some(body_file::place(stored, folder, extension)?),
+        Some(Body::Masked(data, extension)) => {
+            let path = folder.join(format!("{}.{extension}", body_file::STEM));
+            fs::write(&path, data)?;
+            Some(path)
+        }
+        None => None,
+    };
+    if let Some(name) = file.as_ref().and_then(|path| path.file_name()) {
+        document["log"]["entries"][0]["response"]["content"]["_file"] =
+            json!(name.to_string_lossy());
+    }
+    let path = folder.join(EXCHANGE_FILE);
+    fs::write(&path, serde_json::to_string_pretty(document)?)?;
+    // The request next to the exchange, as the `.http` file that sends it again; it is made from
+    // the masked document, so it holds no private value either.
+    if let Some(detail) = history::read(&path) {
+        fs::write(folder.join(REQUEST_FILE), detail.to_http())?;
+    }
+    Ok(path)
+}
+
+/// What an exchange is made of on disk: its folder, or a `.har` file of an older version or
+/// another tool.
+fn entry_root(har: &Path) -> PathBuf {
+    if har.file_name().is_some_and(|name| name == EXCHANGE_FILE) {
+        har.parent()
+            .map_or_else(|| har.to_path_buf(), Path::to_path_buf)
+    } else {
+        har.to_path_buf()
+    }
+}
+
+/// The `.har` files of `history`, the oldest first: `<time>-<method>/exchange.har`, and the
+/// flat `.har` files that older versions and other tools write.
 pub fn files(history: &Path) -> Vec<PathBuf> {
-    let mut files: Vec<PathBuf> = fs::read_dir(history)
+    let mut files: Vec<(String, PathBuf)> = fs::read_dir(history)
         .into_iter()
         .flatten()
         .flatten()
-        .map(|entry| entry.path())
-        .filter(|path| {
-            path.extension()
+        .filter_map(|entry| {
+            let path = entry.path();
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if path.is_dir() {
+                let har = path.join(EXCHANGE_FILE);
+                har.is_file().then_some((name, har))
+            } else if path
+                .extension()
                 .is_some_and(|extension| extension.eq_ignore_ascii_case("har"))
+            {
+                let key = name.strip_suffix(".har").unwrap_or(&name).to_owned();
+                Some((key, path))
+            } else {
+                None
+            }
         })
         .collect();
     files.sort();
-    files
+    files.into_iter().map(|(_, path)| path).collect()
 }
 
-/// Removes the oldest files so that `limit` are left.
-pub fn prune(history: &Path, limit: usize) {
+/// How many bytes a file or a folder takes.
+fn size_of(path: &Path) -> u64 {
+    let Ok(meta) = fs::symlink_metadata(path) else {
+        return 0;
+    };
+    if meta.is_dir() {
+        fs::read_dir(path)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .map(|entry| size_of(&entry.path()))
+            .sum()
+    } else {
+        meta.len()
+    }
+}
+
+/// Removes an exchange with everything that belongs to it.
+pub fn remove(har: &Path) -> io::Result<()> {
+    let root = entry_root(har);
+    if root.is_dir() {
+        fs::remove_dir_all(root)
+    } else {
+        fs::remove_file(root)
+    }
+}
+
+/// The file that holds the body of the exchange of `har`, when it has one.
+pub fn body_path(har: &Path) -> Option<PathBuf> {
+    let text = fs::read_to_string(har).ok()?;
+    let document: Value = serde_json::from_str(&text).ok()?;
+    let name = document["log"]["entries"][0]["response"]["content"]["_file"].as_str()?;
+    // Only a file in the folder of the exchange: a HAR file of another tool can say anything.
+    let name = Path::new(name);
+    let plain = name.components().count() == 1
+        && name
+            .components()
+            .all(|part| matches!(part, std::path::Component::Normal(_)));
+    let path = har.parent()?.join(name);
+    (plain && path.is_file()).then_some(path)
+}
+
+/// Removes the oldest exchanges so that no more than `limit.entries` are left, and, when
+/// `limit.bytes` is set, so that they take no more than that together. The newest one stays.
+pub fn prune(history: &Path, limit: Retention) {
     let files = files(history);
-    let excess = files.len().saturating_sub(limit.max(1));
-    for old in files.into_iter().take(excess) {
-        // A file that cannot be removed stays in the history.
-        let _ = fs::remove_file(old);
+    let excess = files.len().saturating_sub(limit.entries.max(1));
+    let mut kept = files.len() - excess;
+    // A file that cannot be removed stays in the history.
+    for old in files.iter().take(excess) {
+        let _ = remove(old);
+    }
+    if limit.bytes == 0 {
+        return;
+    }
+    let rest = &files[excess..];
+    let mut total: u64 = rest.iter().map(|har| size_of(&entry_root(har))).sum();
+    for old in rest {
+        if total <= limit.bytes || kept <= 1 {
+            break;
+        }
+        let size = size_of(&entry_root(old));
+        if remove(old).is_ok() {
+            total = total.saturating_sub(size);
+            kept -= 1;
+        }
     }
 }
 
@@ -457,6 +629,7 @@ mod tests {
             reason: "Created".into(),
             headers: vec![("Content-Type".into(), "application/json".into())],
             body: b"{\"ok\":true}".to_vec(),
+            stored: None,
             elapsed_ms: 12,
             started: SystemTime::now(),
             sent_cookie: None,
@@ -500,7 +673,7 @@ mod tests {
             &request,
             &response,
             &["fresh-token".to_owned()],
-            200,
+            Retention::entries(200),
         )?;
         let text = fs::read_to_string(path)?;
         assert!(!text.contains("hunter22"), "{text}");
@@ -523,7 +696,14 @@ mod tests {
             duration_ms: 18_000,
             dropped_lines: 3,
         };
-        let path = save_stream(dir.path(), &request, &response, facts, &[], 200)?;
+        let path = save_stream(
+            dir.path(),
+            &request,
+            &response,
+            facts,
+            &[],
+            Retention::entries(200),
+        )?;
         let text = fs::read_to_string(path)?;
         assert!(!text.contains("hunter22"), "{text}");
         let parsed: Value = serde_json::from_str(&text)?;
@@ -547,8 +727,8 @@ mod tests {
         let dir = tempfile::tempdir()?;
         let history = dir.path().join("http/history");
         let (request, response) = exchange();
-        let first = save(&history, &request, &response, &[], 200)?;
-        let second = save(&history, &request, &response, &[], 200)?;
+        let first = save(&history, &request, &response, &[], Retention::entries(200))?;
+        let second = save(&history, &request, &response, &[], Retention::entries(200))?;
         assert_ne!(first, second);
         assert_eq!(first.extension().and_then(|e| e.to_str()), Some("har"));
         let text = fs::read_to_string(&second)?;
@@ -598,9 +778,17 @@ mod tests {
             dropped: 0,
             truncated: 0,
         };
-        let path = save_websocket(dir.path(), &request, &response, &transcript, &facts, 200)?;
+        let path = save_websocket(
+            dir.path(),
+            &request,
+            &response,
+            &transcript,
+            &facts,
+            Retention::entries(200),
+        )?;
         assert!(
-            path.to_string_lossy().ends_with("-websocket.har"),
+            path.parent()
+                .is_some_and(|folder| folder.to_string_lossy().ends_with("-websocket")),
             "{path:?}"
         );
         let text = fs::read_to_string(&path)?;
@@ -633,6 +821,182 @@ mod tests {
             .decode(data)
             .expect("base64");
         assert_eq!(bytes, [&[0_u8, 1][..], b"***", &[255]].concat());
+        Ok(())
+    }
+
+    /// A response whose body was streamed to a file, as `send` hands it back.
+    fn streamed(
+        spool: &Path,
+        content_type: &str,
+        data: &[u8],
+        memory: usize,
+    ) -> io::Result<Response> {
+        let (_, mut response) = exchange();
+        response
+            .headers
+            .retain(|(name, _)| !name.eq_ignore_ascii_case("content-type"));
+        response
+            .headers
+            .push(("Content-Type".into(), content_type.into()));
+        let (head, stored) = body_file::receive(data, spool, (memory, 1 << 30))?;
+        response.body = head;
+        response.stored = Some(stored);
+        Ok(response)
+    }
+
+    #[test]
+    fn an_exchange_is_a_folder_with_the_request_the_har_file_and_the_body() -> io::Result<()> {
+        let dir = tempfile::tempdir()?;
+        let history = dir.path().join("http/history");
+        let (request, _) = exchange();
+        let response = streamed(
+            &dir.path().join("spool"),
+            "application/json",
+            b"{\"a\": 1}",
+            1024,
+        )?;
+        let path = save(&history, &request, &response, &[], Retention::entries(10))?;
+        let folder = path.parent().expect("a folder");
+        assert!(
+            folder
+                .file_name()
+                .is_some_and(|name| name.to_string_lossy().ends_with("-post"))
+        );
+        assert_eq!(
+            path.file_name().and_then(|n| n.to_str()),
+            Some(EXCHANGE_FILE)
+        );
+        assert_eq!(fs::read(folder.join("response.json"))?, b"{\"a\": 1}");
+        assert!(folder.join(REQUEST_FILE).is_file());
+        let har: Value = serde_json::from_str(&fs::read_to_string(&path)?)?;
+        let content = &har["log"]["entries"][0]["response"]["content"];
+        assert_eq!(content["_file"], "response.json");
+        assert_eq!(content["size"], 8);
+        assert_eq!(content["mimeType"], "application/json");
+        assert_eq!(content["text"], "{\"a\": 1}");
+        assert_eq!(body_path(&path), Some(folder.join("response.json")));
+        Ok(())
+    }
+
+    #[test]
+    fn a_large_or_binary_body_is_only_referenced_from_the_har_file() -> io::Result<()> {
+        let dir = tempfile::tempdir()?;
+        let history = dir.path().join("history");
+        let spool = dir.path().join("spool");
+        let (request, _) = exchange();
+        let big = vec![b'x'; 300 * 1024];
+        let png = [0x89, b'P', b'N', b'G', 0, 1, 2, 3];
+        for (kind, data, name) in [
+            ("text/plain", big.as_slice(), "response.txt"),
+            ("image/png", png.as_slice(), "response.png"),
+            ("application/x-thing", png.as_slice(), "response.bin"),
+        ] {
+            let response = streamed(&spool, kind, data, 1 << 20)?;
+            let path = save(&history, &request, &response, &[], Retention::entries(10))?;
+            let har: Value = serde_json::from_str(&fs::read_to_string(&path)?)?;
+            let content = &har["log"]["entries"][0]["response"]["content"];
+            assert!(content.get("text").is_none(), "{kind}");
+            assert_eq!(content["_file"], name);
+            assert_eq!(content["size"], data.len());
+            assert_eq!(fs::read(path.with_file_name(name))?, data);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_secret_is_masked_in_the_body_file_of_a_small_text() -> io::Result<()> {
+        let dir = tempfile::tempdir()?;
+        let (mut request, _) = exchange();
+        request.masked = vec!["hunter22".into()];
+        let response = streamed(
+            &dir.path().join("spool"),
+            "application/json",
+            b"{\"you\":\"hunter22\"}",
+            1024,
+        )?;
+        let path = save(
+            &dir.path().join("h"),
+            &request,
+            &response,
+            &[],
+            Retention::entries(10),
+        )?;
+        let body = fs::read_to_string(path.with_file_name("response.json"))?;
+        assert_eq!(body, "{\"you\":\"***\"}");
+        Ok(())
+    }
+
+    #[test]
+    fn the_limits_remove_the_oldest_folders_with_their_files() -> io::Result<()> {
+        let dir = tempfile::tempdir()?;
+        let history = dir.path().join("history");
+        let spool = dir.path().join("spool");
+        let (request, _) = exchange();
+        let mut paths = Vec::new();
+        for n in 0..4_u64 {
+            let mut response = streamed(&spool, "text/plain", &vec![b'a'; 10_000], 100)?;
+            response.started = UNIX_EPOCH + std::time::Duration::from_secs(1_800_000_000 + n);
+            paths.push(save(
+                &history,
+                &request,
+                &response,
+                &[],
+                Retention::entries(100),
+            )?);
+        }
+        assert_eq!(files(&history).len(), 4);
+        prune(&history, Retention::entries(3));
+        assert!(!paths[0].exists() && !paths[0].parent().expect("a folder").exists());
+        assert_eq!(files(&history).len(), 3);
+        // Two exchanges of about 10 KB fit in 25 KB; the newest always stays.
+        prune(
+            &history,
+            Retention {
+                entries: 100,
+                bytes: 25_000,
+            },
+        );
+        assert_eq!(files(&history), paths[2..].to_vec());
+        prune(
+            &history,
+            Retention {
+                entries: 100,
+                bytes: 1,
+            },
+        );
+        assert_eq!(files(&history), paths[3..].to_vec());
+        assert_eq!(history::clear(&history), 1);
+        assert_eq!(files(&history).len(), 0);
+        Ok(())
+    }
+
+    #[test]
+    fn a_flat_har_file_of_another_tool_is_still_read_and_pruned() -> io::Result<()> {
+        let dir = tempfile::tempdir()?;
+        let (request, response) = exchange();
+        let document = document(&request, &response);
+        fs::write(
+            dir.path().join("20200101-000000-get.har"),
+            document.to_string(),
+        )?;
+        let path = save(dir.path(), &request, &response, &[], Retention::entries(10))?;
+        assert_eq!(files(dir.path()).len(), 2);
+        assert!(history::read(&files(dir.path())[0]).is_some());
+        prune(dir.path(), Retention::entries(1));
+        assert_eq!(files(dir.path()), vec![path]);
+        Ok(())
+    }
+
+    #[test]
+    fn a_body_file_outside_the_folder_of_the_exchange_is_not_followed() -> io::Result<()> {
+        let dir = tempfile::tempdir()?;
+        fs::write(dir.path().join("secret.txt"), "x")?;
+        let har = dir.path().join("sub").join(EXCHANGE_FILE);
+        fs::create_dir_all(har.parent().expect("a folder"))?;
+        let document =
+            json!({"log": {"entries": [{"response": {"content": {"_file": "../secret.txt"}}}]}});
+        fs::write(&har, document.to_string())?;
+        assert_eq!(body_path(&har), None);
         Ok(())
     }
 }

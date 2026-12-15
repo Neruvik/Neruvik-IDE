@@ -1,0 +1,45 @@
+{
+  "name": "A PNG response is shown as a preview with its format and size",
+  "feature": "data.http-response",
+  "fixture": "rust-basic",
+  "files": {
+    "api.http": "### Logo\nGET ${HTTP}/logo.png\n"
+  },
+  "http": {
+    "GET /logo.png": {
+      "content_type": "image/png",
+      "base64": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=="
+    }
+  },
+  "modes": [
+    "headless"
+  ],
+  "steps": [
+    {
+      "open": "api.http"
+    },
+    {
+      "frames": 5
+    },
+    {
+      "caret": [
+        2,
+        1
+      ]
+    },
+    {
+      "keys": "Mod+Enter"
+    },
+    {
+      "expect": {
+        "visible": "PNG · 1 × 1 px",
+        "timeout_ms": 5000
+      }
+    },
+    {
+      "expect": {
+        "visible": "Show file"
+      }
+    }
+  ]
+}

@@ -145,6 +145,7 @@ enum Action {
     ToHttp,
     AsCurl,
     ShowFile,
+    ShowBody,
     ExportHar,
 }
 
@@ -185,7 +186,11 @@ impl App {
 
     /// The history tab.
     pub(crate) fn http_history_ui(&mut self, ui: &mut Ui, ctx: &Context) {
-        let limit = self.preferences.http.limit();
+        let settings = &self.preferences.http;
+        let mut limit = crate::i18n::plural("http.history.limit", settings.limit());
+        if settings.history_megabytes > 0 {
+            limit.push_str(&format!(" · {} MB", settings.history_megabytes));
+        }
         let Some(view) = self.http.history.as_mut() else {
             return;
         };
@@ -198,7 +203,7 @@ impl App {
             .frame(Frame::new().fill(pal().base))
             .show_separator_line(true)
             .show(ui, |ui| detail_panel(ui, view, &mut action));
-        entry_list(ui, view, limit, selected.as_ref(), &mut action);
+        entry_list(ui, view, &limit, selected.as_ref(), &mut action);
         if let Some(action) = action {
             self.apply_history_action(action, ctx);
         }
@@ -251,10 +256,17 @@ impl App {
             Action::ExportHar => self.export_history_har(),
             Action::ShowFile => {
                 let path = view.detail.as_ref().map(|d| d.summary.path.clone());
+                if let Some(path) = path
+                    && let Err(error) = super::system::reveal(&path)
+                {
+                    self.status = t!("http.response.reveal_failed", error = error).into_owned();
+                }
+            }
+            Action::ShowBody => {
+                let file = view.detail.as_ref().and_then(|d| d.response_file.clone());
                 let root = self.workspace.as_ref().map(|w| w.root().to_path_buf());
-                if let (Some(path), Some(root)) = (path, root) {
-                    let relative = path.strip_prefix(&root).unwrap_or(&path).to_path_buf();
-                    self.open_tab(&relative);
+                if let (Some(file), Some(root)) = (file, root) {
+                    self.open_history_body(&root, &file);
                 }
             }
         }
@@ -272,9 +284,23 @@ impl App {
         else {
             return;
         };
-        let name = path
+        // An exchange is `<time>-<method>/exchange.har`: the export is named after the folder.
+        let name = if path
             .file_name()
-            .map(|name| name.to_string_lossy().into_owned());
+            .is_some_and(|name| name == super::har::EXCHANGE_FILE)
+        {
+            path.parent().and_then(|folder| folder.file_name())
+        } else {
+            path.file_name()
+        }
+        .map(|name| {
+            let name = name.to_string_lossy();
+            if name.ends_with(".har") {
+                name.into_owned()
+            } else {
+                format!("{name}.har")
+            }
+        });
         let Some(target) = rfd::FileDialog::new()
             .add_filter("HAR", &["har"])
             .set_file_name(name.unwrap_or_else(|| "session.har".to_owned()))
@@ -286,6 +312,14 @@ impl App {
             Ok(_) => t!("http.history.har_exported", path = target.display()).into_owned(),
             Err(error) => t!("http.history.har_failed", error = error).into_owned(),
         };
+    }
+
+    /// Opens the history with the question that clears it, so that the next click does.
+    pub(crate) fn ask_to_clear_http_history(&mut self) {
+        self.open_http_history();
+        if let Some(view) = self.http.history.as_mut() {
+            view.confirm_clear = true;
+        }
     }
 
     fn clear_http_history(&mut self) {
@@ -346,6 +380,22 @@ impl App {
 
     /// Adds the request of the open entry to the end of the file it came from, or to a new
     /// file when that is gone.
+    /// Opens the file of a saved body: in an editor tab when it is text the editor can hold,
+    /// otherwise with the program the system has for it.
+    fn open_history_body(&mut self, root: &std::path::Path, file: &std::path::Path) {
+        let relative = file.strip_prefix(root).unwrap_or(file).to_path_buf();
+        let small = std::fs::metadata(file).is_ok_and(|meta| meta.len() <= crate::MAX_FILE);
+        let text = std::fs::read(file).is_ok_and(|data| {
+            let head = &data[..data.len().min(8192)];
+            super::body_file::kind(None, head) == super::body_file::Kind::Text
+        });
+        if small && text {
+            self.open_tab(&relative);
+        } else if let Err(error) = super::system::open(file) {
+            self.status = t!("http.response.reveal_failed", error = error).into_owned();
+        }
+    }
+
     fn history_entry_to_http(&mut self) {
         let Some(detail) = self
             .http
@@ -540,7 +590,7 @@ enum Line<'a> {
 fn entry_list(
     ui: &mut Ui,
     view: &mut View,
-    limit: usize,
+    limit: &str,
     selected: Option<&PathBuf>,
     action: &mut Option<Action>,
 ) {
@@ -565,7 +615,7 @@ fn entry_list(
             let text = t!(
                 "http.history.footer",
                 count = crate::i18n::plural("http.history.entries", total),
-                limit = crate::i18n::plural("http.history.limit", limit)
+                limit = limit
             );
             ui.label(RichText::new(text).size(11.5).color(pal().muted));
         });
@@ -791,6 +841,54 @@ fn fit(ui: &Ui, text: &str, width: f32) -> String {
     "…".to_owned()
 }
 
+/// The foot of the detail: what the exchange is called on disk, and the links that show its files.
+fn detail_footer(ui: &mut Ui, detail: &Detail, action: &mut Option<Action>) {
+    egui::Panel::bottom("http-history-detail-footer")
+        .resizable(false)
+        .frame(Frame::new().inner_margin(egui::Margin::symmetric(24, 10)))
+        .show(ui, |ui| {
+            if detail.summary.protocol == Protocol::WebSocket {
+                ui.label(
+                    RichText::new(t!("http.history.ws_note"))
+                        .size(11.0)
+                        .color(pal().muted),
+                );
+                ui.add_space(6.0);
+            }
+            // The folder of the exchange, or the file of an older entry.
+            let named = if detail
+                .summary
+                .path
+                .file_name()
+                .is_some_and(|name| name == super::har::EXCHANGE_FILE)
+            {
+                detail.summary.path.parent()
+            } else {
+                Some(detail.summary.path.as_path())
+            };
+            let path = named
+                .and_then(|path| path.file_name())
+                .map(|name| name.to_string_lossy().into_owned());
+            ui.label(
+                RichText::new(path.unwrap_or_default())
+                    .monospace()
+                    .size(11.0)
+                    .color(pal().muted),
+            );
+            ui.horizontal(|ui| {
+                if ui.link(t!("http.history.show_file")).clicked() {
+                    *action = Some(Action::ShowFile);
+                }
+                if detail.response_file.is_some() {
+                    ui.add_space(8.0);
+                    if ui.link(t!("http.history.show_body")).clicked() {
+                        *action = Some(Action::ShowBody);
+                    }
+                }
+            });
+        });
+}
+
 fn detail_panel(ui: &mut Ui, view: &mut View, action: &mut Option<Action>) {
     let Some(detail) = view.detail.clone() else {
         ui.add_space(24.0);
@@ -862,34 +960,7 @@ fn detail_panel(ui: &mut Ui, view: &mut View, action: &mut Option<Action>) {
             });
         });
     tabs(ui, view, summary.protocol);
-    let footer = egui::Panel::bottom("http-history-detail-footer")
-        .resizable(false)
-        .frame(Frame::new().inner_margin(egui::Margin::symmetric(24, 10)))
-        .show(ui, |ui| {
-            if detail.summary.protocol == Protocol::WebSocket {
-                ui.label(
-                    RichText::new(t!("http.history.ws_note"))
-                        .size(11.0)
-                        .color(pal().muted),
-                );
-                ui.add_space(6.0);
-            }
-            let path = detail
-                .summary
-                .path
-                .file_name()
-                .map(|name| name.to_string_lossy().into_owned());
-            ui.label(
-                RichText::new(path.unwrap_or_default())
-                    .monospace()
-                    .size(11.0)
-                    .color(pal().muted),
-            );
-            if ui.link(t!("http.history.show_file")).clicked() {
-                *action = Some(Action::ShowFile);
-            }
-        });
-    let _ = footer;
+    detail_footer(ui, &detail, action);
     if detail.summary.protocol == Protocol::WebSocket && view.tab == DetailTab::Messages {
         message_list(ui, &detail);
         return;

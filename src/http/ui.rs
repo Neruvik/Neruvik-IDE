@@ -64,6 +64,8 @@ pub(super) struct Outcome {
     pub(super) refused: bool,
     /// The file of the history that holds the exchange.
     pub(super) history: Option<PathBuf>,
+    /// The file that holds the body of the response, and how the view shows it.
+    pub(super) body: Option<super::body_file::Info>,
 }
 
 /// What a finished request hands back to the application.
@@ -81,6 +83,8 @@ pub struct Finished {
     pub(super) refused: bool,
     /// The file of the history that holds the exchange.
     pub(super) history: Option<PathBuf>,
+    /// The file that holds the body of the response, and how the view shows it.
+    pub(super) body: Option<super::body_file::Info>,
 }
 
 /// What the application keeps for OAuth tokens.
@@ -177,6 +181,8 @@ pub struct Panel {
     pub(super) tokens: Tokens,
     /// The history file of the response shown, relative to the project.
     pub(super) history_file: Option<PathBuf>,
+    /// The body of the response shown: its file, the colored lines, the picture and the search.
+    pub(super) response: super::response_body::Shown,
     /// The tab of the response view that is open.
     pub(crate) tab: super::tabs::Tab,
     /// The lines shown under the response: what was captured, saved and kept.
@@ -622,6 +628,7 @@ impl App {
                 effects: Effects::default(),
                 refused: false,
                 history: None,
+                body: None,
             },
         };
         self.http.job = None;
@@ -629,6 +636,7 @@ impl App {
         self.poll_live();
         self.http.live = None;
         self.http.history_file.clone_from(&finished.history);
+        self.http.response = super::response_body::Shown::new(finished.body.clone());
         let changes = &finished.effects.globals;
         if changes.cleared_all {
             self.http.captured.clear();
@@ -952,7 +960,7 @@ pub(super) fn failure(
     request: &Request,
     error: String,
     root: &std::path::Path,
-    limit: usize,
+    limit: super::har::Retention,
     (meta, effects): (runner::Meta, Effects),
 ) -> Outcome {
     let mut notes = Vec::new();
@@ -970,6 +978,7 @@ pub(super) fn failure(
         effects,
         refused: false,
         history: None,
+        body: None,
     }
 }
 
@@ -985,7 +994,7 @@ pub(super) fn run(
     root: &std::path::Path,
     directory: &std::path::Path,
     transport: &Transport,
-    limit: usize,
+    limit: super::har::Retention,
     mut stage: Stage,
 ) -> Outcome {
     if request.protocol == super::Protocol::WebSocket {
@@ -1013,6 +1022,16 @@ pub(super) fn run(
     meta.status = Some(response.status);
     meta.elapsed_ms = response.elapsed_ms;
     let shown = response.display();
+    if response.is_partial() && streamed.is_none() {
+        lines.push(
+            t!(
+                "http.response.partial_body",
+                size = super::body_file::size_text(response.size()),
+                seen = super::body_file::size_text(response.body.len() as u64)
+            )
+            .into_owned(),
+        );
+    }
     let mut captured = Vec::new();
     if streamed.is_some() {
         if !request.captures.is_empty() {
@@ -1045,7 +1064,7 @@ pub(super) fn run(
     } else {
         request
     };
-    let history = notes(
+    let (history, body) = notes(
         (kept, &response),
         (root, directory),
         &hidden,
@@ -1061,6 +1080,7 @@ pub(super) fn run(
         effects: stage.effects,
         refused: false,
         history,
+        body,
     }
 }
 
@@ -1123,15 +1143,19 @@ fn handle(response: &Response, root: &std::path::Path, stage: &mut Stage, stream
     }
 }
 
+/// What the exchange left on disk: the history entry, and the file of the body.
+type Kept = (Option<std::path::PathBuf>, Option<super::body_file::Info>);
+
 fn notes(
     (request, response): (&Request, &Response),
     (root, directory): (&std::path::Path, &std::path::Path),
     hidden: &[String],
-    limit: usize,
+    limit: har::Retention,
     stream: Option<har::StreamFacts>,
     lines: &mut Vec<String>,
-) -> Option<std::path::PathBuf> {
+) -> Kept {
     let mut kept = None;
+    let mut file = None;
     if let Some(save) = &request.save {
         match save_body(save, response, directory) {
             Ok(path) => lines.push(t!("http.saved_response", path = path.display()).into_owned()),
@@ -1146,6 +1170,8 @@ fn notes(
         };
         match saved {
             Ok(path) => {
+                file = har::body_path(&path)
+                    .map(|body| body.strip_prefix(root).unwrap_or(&body).to_path_buf());
                 let path = path.strip_prefix(root).unwrap_or(&path).to_path_buf();
                 lines.push(t!("http.history.saved", path = path.display()).into_owned());
                 kept = Some(path);
@@ -1153,7 +1179,54 @@ fn notes(
             Err(error) => lines.push(t!("http.history.failed", error = error).into_owned()),
         }
     }
-    kept
+    if file.is_none() {
+        file = keep_last(response, root, lines);
+    }
+    if let Some(stored) = response.stored.as_ref().filter(|_| file.is_none()) {
+        // Nowhere to keep it: do not leave the spool file behind.
+        let _ = fs::remove_file(&stored.path);
+    }
+    let info = file.map(|file| body_info(response, file));
+    (kept, info)
+}
+
+/// The body of a response that is not in the history: it stays in a folder of its own, which
+/// holds only the last one.
+fn keep_last(
+    response: &Response,
+    root: &std::path::Path,
+    lines: &mut Vec<String>,
+) -> Option<std::path::PathBuf> {
+    let stored = response
+        .stored
+        .as_ref()
+        .filter(|stored| stored.path.exists())?;
+    let folder = root.join(DATA_DIR).join(super::body_file::LAST_DIR);
+    let _ = fs::remove_dir_all(&folder);
+    let extension = super::body_file::extension(response.header("content-type"));
+    match super::body_file::place(stored, &folder, extension) {
+        Ok(path) => Some(path.strip_prefix(root).unwrap_or(&path).to_path_buf()),
+        Err(error) => {
+            lines.push(t!("http.response.file_failed", error = error).into_owned());
+            None
+        }
+    }
+}
+
+fn body_info(response: &Response, file: std::path::PathBuf) -> super::body_file::Info {
+    use super::body_file::{FULL_VIEW_LIMIT, Kind, media_type};
+    let kind = response.kind();
+    super::body_file::Info {
+        file,
+        size: response.size(),
+        mime: media_type(response.header("content-type")),
+        kind,
+        preview_only: kind == Kind::Text && response.size() > FULL_VIEW_LIMIT,
+        limit_hit: response
+            .stored
+            .as_ref()
+            .is_some_and(|stored| stored.limit_hit),
+    }
 }
 
 /// Where a value came from, and the value itself unless it is private.

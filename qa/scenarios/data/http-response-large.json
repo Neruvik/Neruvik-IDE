@@ -1,0 +1,58 @@
+{
+  "name": "A body of several megabytes is collapsed and opens in an editor tab",
+  "feature": "data.http-response",
+  "fixture": "rust-basic",
+  "files": {
+    "api.http": "### Big\nGET ${HTTP}/big\n"
+  },
+  "http": {
+    "GET /big": {
+      "content_type": "text/plain",
+      "body": "a line of the large response body\n",
+      "repeat": 150000
+    }
+  },
+  "modes": [
+    "headless"
+  ],
+  "steps": [
+    {
+      "open": "api.http"
+    },
+    {
+      "frames": 5
+    },
+    {
+      "caret": [
+        2,
+        1
+      ]
+    },
+    {
+      "keys": "Mod+Enter"
+    },
+    {
+      "click": "Maximize panel"
+    },
+    {
+      "expect": {
+        "visible": "Open the file in the editor",
+        "timeout_ms": 8000
+      }
+    },
+    {
+      "expect": {
+        "visible": "Show in the file manager"
+      }
+    },
+    {
+      "click": "Open the file in the editor"
+    },
+    {
+      "expect": {
+        "status_contains": "the start of the body is open",
+        "timeout_ms": 5000
+      }
+    }
+  ]
+}
