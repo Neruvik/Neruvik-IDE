@@ -180,6 +180,7 @@ mod tests {
             reason: "Created".into(),
             headers: vec![("X-Token".into(), "abc".into())],
             body: body.as_bytes().to_vec(),
+            stored: None,
             elapsed_ms: 1,
             started: SystemTime::now(),
             sent_cookie: None,

@@ -2,7 +2,9 @@
 //! folded under it, the body, and the notes about what was captured, saved and kept.
 
 use super::{
+    body_file,
     graphql::{self, Errors},
+    response_body,
     tabs::Tab,
 };
 use crate::{App, Color32, Frame, RichText, Ui, pal};
@@ -13,6 +15,19 @@ use egui::{FontId, TextFormat, text::LayoutJob};
 pub(super) enum RowAction {
     OpenInEditor,
     ShowFile,
+    CopyBody,
+    Search,
+}
+
+/// What decides which buttons the status row has and which of them work.
+#[derive(Clone, Copy)]
+struct RowState {
+    /// There is a file to show: the body's, or the history entry's.
+    has_file: bool,
+    /// The body can be opened in an editor tab.
+    can_edit: bool,
+    /// The response has a body to search.
+    can_search: bool,
 }
 
 /// The first line of a response: `HTTP 200 OK · 142 ms · 188 B`.
@@ -28,12 +43,12 @@ struct Status<'a> {
 /// The parts of what `Response::display` made, behind the name of the request.
 #[derive(Debug, PartialEq)]
 pub(super) struct Parsed<'a> {
-    name: &'a str,
+    pub(super) name: &'a str,
     status: Option<Status<'a>>,
     headers: Vec<(&'a str, &'a str)>,
-    body: &'a str,
+    pub(super) body: &'a str,
     /// The text after the name when it is not a response: a message or an error.
-    message: &'a str,
+    pub(super) message: &'a str,
 }
 
 pub(super) fn parse(text: &str) -> Parsed<'_> {
@@ -160,6 +175,9 @@ pub(super) fn header_line(name: &str, value: &str) -> LayoutJob {
     job
 }
 
+/// Below this height the dock drops what it can do without.
+const LOW_DOCK: f32 = 260.0;
+
 /// How far the body is set in from the dock's edge.
 const ROW_INDENT: f32 = 16.0;
 
@@ -272,8 +290,14 @@ impl App {
             }
             return;
         };
-        let action = Self::status_row(ui, text, &parsed, status, self.http.history_file.is_some());
-        self.apply_row_action(action, &parsed);
+        let info = self.http.response.info.as_ref();
+        let state = RowState {
+            has_file: info.is_some() || self.http.history_file.is_some(),
+            can_edit: info.is_none_or(|info| info.kind == body_file::Kind::Text),
+            can_search: info.is_none_or(|info| info.kind == body_file::Kind::Text),
+        };
+        let action = Self::status_row(ui, &parsed, status, state);
+        self.apply_row_action(ui.ctx(), action, &parsed);
         if tabs {
             self.tab_strip(ui);
         }
@@ -282,12 +306,12 @@ impl App {
             return;
         }
         Self::header_rows(ui, &parsed);
-        Self::notes_panel(ui, self.http.notes.iter());
+        self.response_foot(ui);
         let errors = self.http.graphql_errors.take();
         if let Some(errors) = &errors {
             Self::error_banner(ui, errors);
         }
-        Self::body_rows(ui, &parsed, errors.as_ref());
+        self.response_body_section(ui, &parsed, errors.as_ref());
         self.http.graphql_errors = errors;
     }
 
@@ -330,34 +354,49 @@ impl App {
     }
 
     /// Opens the body in a scratch tab, or the file of the history in a tab.
-    pub(super) fn apply_row_action(&mut self, action: Option<RowAction>, parsed: &Parsed<'_>) {
-        match action {
-            Some(RowAction::OpenInEditor) => {
-                let json = content_type(&parsed.headers).is_some_and(|kind| kind.contains("json"));
-                let stamp = std::time::SystemTime::now()
-                    .duration_since(std::time::UNIX_EPOCH)
-                    .map_or(0, |since| since.as_secs());
-                let name = format!("response-{stamp}.{}", if json { "json" } else { "txt" });
-                let Some(workspace) = &self.workspace else {
-                    return;
-                };
-                let made = workspace.project.create_scratch(&name).and_then(|path| {
-                    workspace.project.save_scratch(&name, parsed.body)?;
-                    Ok(path)
-                });
-                match made {
-                    Ok(path) => self.open_tab(&path),
-                    Err(error) => {
-                        self.status = t!("shell.scratch.error", error = error).into_owned();
-                    }
-                }
+    pub(super) fn apply_row_action(
+        &mut self,
+        ctx: &egui::Context,
+        action: Option<RowAction>,
+        parsed: &Parsed<'_>,
+    ) {
+        let info = self.http.response.info.clone();
+        match (action, info) {
+            (Some(RowAction::Search), _) => self.http.response.find.toggle(),
+            (Some(RowAction::CopyBody), _) => self.copy_response_body(ctx, parsed),
+            (Some(RowAction::OpenInEditor), Some(info)) => self.open_response_file(&info),
+            (Some(RowAction::ShowFile), Some(info)) => {
+                self.apply_card(Some(response_body::Card::Reveal), &info);
             }
-            Some(RowAction::ShowFile) => {
+            (Some(RowAction::OpenInEditor), None) => self.open_body_as_scratch(parsed),
+            (Some(RowAction::ShowFile), None) => {
                 if let Some(file) = self.http.history_file.clone() {
                     self.open_tab(&file);
                 }
             }
-            None => {}
+            (None, _) => {}
+        }
+    }
+
+    /// Opens a body that has no file in a scratch tab.
+    fn open_body_as_scratch(&mut self, parsed: &Parsed<'_>) {
+        let json = content_type(&parsed.headers).is_some_and(|kind| kind.contains("json"));
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |since| since.as_secs());
+        let name = format!("response-{stamp}.{}", if json { "json" } else { "txt" });
+        let Some(workspace) = &self.workspace else {
+            return;
+        };
+        let made = workspace.project.create_scratch(&name).and_then(|path| {
+            workspace.project.save_scratch(&name, parsed.body)?;
+            Ok(path)
+        });
+        match made {
+            Ok(path) => self.open_tab(&path),
+            Err(error) => {
+                self.status = t!("shell.scratch.error", error = error).into_owned();
+            }
         }
     }
 
@@ -385,60 +424,156 @@ impl App {
             });
     }
 
-    /// `HTTP 200 OK · 142 ms · 188 B · application/json` and the buttons that copy the
-    /// response, open it in an editor tab and show the file of the history.
+    /// `HTTP 200 OK · 142 ms · 188 B · application/json` and the buttons that copy the body,
+    /// open it in an editor tab, show its file and search it. In a narrow dock the buttons
+    /// go to a row of their own, so that they never cover the facts.
     fn status_row(
         ui: &mut Ui,
-        text: &str,
         parsed: &Parsed<'_>,
         status: &Status<'_>,
-        has_file: bool,
+        state: RowState,
     ) -> Option<RowAction> {
         let mut action = None;
+        let buttons = [
+            (RowAction::CopyBody, t!("common.copy"), true),
+            (
+                RowAction::OpenInEditor,
+                t!("http.response.open_editor"),
+                state.can_edit,
+            ),
+            (
+                RowAction::ShowFile,
+                t!("http.response.show_file"),
+                state.has_file,
+            ),
+            (
+                RowAction::Search,
+                t!("http.response.find"),
+                state.can_search,
+            ),
+        ];
         let row = Frame::new()
             .inner_margin(egui::Margin::symmetric(16, 7))
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
-                ui.horizontal(|ui| {
+                // The buttons keep their room on the right; the facts take what is left and are
+                // cut with an ellipsis, so that the two never cover each other.
+                let size = egui::vec2(ui.available_width(), 23.0);
+                let layout = egui::Layout::right_to_left(egui::Align::Center);
+                ui.allocate_ui_with_layout(size, layout, |ui| {
                     ui.spacing_mut().item_spacing.x = 8.0;
-                    let size = 12.5;
-                    let line = RichText::new(status.line).monospace().size(size).strong();
-                    ui.label(line.color(status_color(status.code)));
-                    let kind = content_type(&parsed.headers);
-                    for fact in status.facts.iter().copied().chain(kind) {
-                        let separator = RichText::new("·").monospace().size(size);
-                        ui.label(separator.color(pal().muted));
-                        ui.label(
-                            RichText::new(fact)
-                                .monospace()
-                                .size(size)
-                                .color(pal().muted),
-                        );
+                    for (kind, label, enabled) in buttons.iter().rev() {
+                        if ui
+                            .add_enabled(*enabled, crate::theme::compact(label.as_ref()))
+                            .clicked()
+                        {
+                            action = Some(*kind);
+                        }
                     }
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if ui
-                            .add_enabled(
-                                has_file,
-                                crate::theme::compact(t!("http.response.show_file")),
-                            )
-                            .clicked()
-                        {
-                            action = Some(RowAction::ShowFile);
-                        }
-                        if ui
-                            .add(crate::theme::compact(t!("http.response.open_editor")))
-                            .clicked()
-                        {
-                            action = Some(RowAction::OpenInEditor);
-                        }
-                        if ui.add(crate::theme::compact(t!("common.copy"))).clicked() {
-                            ui.ctx().copy_text(text.to_owned());
-                        }
+                    ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                        ui.add(egui::Label::new(Self::status_facts(parsed, status)).truncate());
                     });
                 });
             });
         crate::chrome::bottom_border(ui, row.response.rect, pal().soft_line);
         action
+    }
+
+    /// `HTTP 200 OK · 142 ms · 188 B · application/json`, as one line of colored text.
+    fn status_facts(parsed: &Parsed<'_>, status: &Status<'_>) -> LayoutJob {
+        let mut job = LayoutJob::default();
+        let size = 12.5;
+        let mut add = |text: &str, color: Color32| {
+            let format = TextFormat {
+                font_id: mono(size),
+                color,
+                ..TextFormat::default()
+            };
+            job.append(text, 0.0, format);
+        };
+        add(status.line, status_color(status.code));
+        for fact in status
+            .facts
+            .iter()
+            .copied()
+            .chain(content_type(&parsed.headers))
+        {
+            add(" · ", pal().muted);
+            add(fact, pal().muted);
+        }
+        job
+    }
+
+    /// What stands under the body: the card of a body that is too long to lay out, the path of
+    /// its file with the link that opens it, and the notes about what was captured, saved and kept.
+    /// One panel holds all of it, so that a low dock gives the body as much room as it can.
+    fn response_foot(&mut self, ui: &mut Ui) {
+        let Some(info) = self.http.response.info.clone() else {
+            Self::notes_panel(ui, self.http.notes.iter());
+            return;
+        };
+        let mut card = None;
+        let notes = &self.http.notes;
+        let low = ui.available_height() < LOW_DOCK;
+        egui::Panel::bottom("http-response-foot")
+            .resizable(false)
+            .frame(Frame::new())
+            .show(ui, |ui| {
+                let large = info.preview_only && info.kind == body_file::Kind::Text;
+                if large {
+                    let shown = (body_file::PREVIEW_LIMIT as u64).min(info.size);
+                    card = response_body::large_card(ui, &info, shown, low);
+                }
+                let band = Frame::new()
+                    .fill(pal().terminal)
+                    .inner_margin(egui::Margin::symmetric(16, 6))
+                    .show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        // The card of a large body has the buttons that open the file already.
+                        if !(low && large)
+                            && let Some(clicked) = Self::file_row(ui, &info)
+                        {
+                            card = Some(clicked);
+                        }
+                        Self::note_lines(ui, notes, low);
+                    });
+                let _ = band;
+            });
+        self.apply_card(card, &info);
+    }
+
+    /// The notes, a line each; in a low dock all on one line, cut where it does not fit.
+    fn note_lines(ui: &mut Ui, notes: &[String], low: bool) {
+        if low && notes.len() > 1 {
+            let text = RichText::new(notes.join("  ·  ")).monospace().size(11.5);
+            ui.add(egui::Label::new(text.color(pal().muted)).truncate());
+            return;
+        }
+        for note in notes {
+            let note = RichText::new(note).monospace().size(11.5);
+            ui.add(egui::Label::new(note.color(pal().muted)).extend());
+        }
+    }
+
+    /// The path of the file of the body, and the link that opens it.
+    fn file_row(ui: &mut Ui, info: &body_file::Info) -> Option<response_body::Card> {
+        let mut card = None;
+        ui.horizontal(|ui| {
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if ui.link(t!("http.response.open_file")).clicked() {
+                    card = Some(if info.kind == body_file::Kind::Text {
+                        response_body::Card::OpenInEditor
+                    } else {
+                        response_body::Card::OpenWithSystem
+                    });
+                }
+                let path = RichText::new(info.file.display().to_string())
+                    .monospace()
+                    .size(11.5);
+                ui.add(egui::Label::new(path.color(pal().muted)).truncate());
+            });
+        });
+        card
     }
 
     /// The headers, folded under their count.
@@ -469,7 +604,7 @@ impl App {
     }
 
     /// The body in rows: only the ones in view are laid out.
-    fn body_rows(ui: &mut Ui, parsed: &Parsed<'_>, errors: Option<&Errors>) {
+    pub(super) fn body_rows(ui: &mut Ui, parsed: &Parsed<'_>, errors: Option<&Errors>) {
         let size = 12.5;
         let json = content_type(&parsed.headers).is_none_or(|kind| kind.contains("json"));
         let lines: Vec<&str> = parsed.body.lines().collect();

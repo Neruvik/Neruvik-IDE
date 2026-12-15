@@ -6,6 +6,7 @@ mod debug_panel;
 mod dock;
 pub(crate) mod editor;
 mod highlight;
+pub(crate) use highlight::colored_lines;
 pub(crate) mod line_rows;
 mod problem_rows;
 mod rail;

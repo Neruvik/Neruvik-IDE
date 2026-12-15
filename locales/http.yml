@@ -923,3 +923,63 @@ http.run.skipped_count.many:
 http.ws.system_proxy:
   en: "The network settings of the system are not used for WebSocket: a proxy is read from HTTP_PROXY, HTTPS_PROXY and ALL_PROXY, or from Settings › HTTP"
   pl: "Ustawienia sieciowe systemu nie są używane dla WebSocket: proxy jest czytane ze zmiennych HTTP_PROXY, HTTPS_PROXY i ALL_PROXY albo z Ustawień › HTTP"
+http.response.find:
+  en: "Find"
+  pl: "Znajdź"
+http.response.find.hint:
+  en: "Search in the response"
+  pl: "Szukaj w odpowiedzi"
+http.response.find.none:
+  en: "No matches"
+  pl: "Brak wyników"
+http.response.open_file:
+  en: "Open file"
+  pl: "Otwórz plik"
+http.response.open_system:
+  en: "Open"
+  pl: "Otwórz"
+http.response.reveal_failed:
+  en: "Could not open the file manager: %{error}"
+  pl: "Nie udało się otworzyć menedżera plików: %{error}"
+http.response.copied_path:
+  en: "The body is too large to copy; its path is on the clipboard"
+  pl: "Treść jest za duża, żeby ją skopiować; w schowku jest jej ścieżka"
+http.response.opened_start:
+  en: "The editor holds files up to %{size}: the start of the body is open. The whole body is in %{path}"
+  pl: "Edytor otwiera pliki do %{size}: otwarto początek treści. Cała treść jest w %{path}"
+http.response.limit_hit:
+  en: "Only the first %{size} of the response was saved: it is longer than the limit."
+  pl: "Zapisano tylko pierwsze %{size} odpowiedzi: jest dłuższa niż limit."
+http.response.large.title:
+  en: "The body is %{size}: only its start (%{shown}) is shown."
+  pl: "Treść ma %{size} — pokazano tylko początek (%{shown})."
+http.response.large.note:
+  en: "Large responses are not laid out whole. The whole file is saved on disk."
+  pl: "Duże odpowiedzi nie są układane w całości. Cały plik jest zapisany na dysku."
+http.response.large.open:
+  en: "Open the file in the editor"
+  pl: "Otwórz plik w edytorze"
+http.response.large.reveal:
+  en: "Show in the file manager"
+  pl: "Pokaż w menedżerze plików"
+http.response.binary.title:
+  en: "Binary body, %{size}"
+  pl: "Treść binarna, %{size}"
+http.response.binary.unknown:
+  en: "unknown type"
+  pl: "nieznany typ"
+http.response.image_failed:
+  en: "The image cannot be shown: %{error}"
+  pl: "Nie można pokazać obrazu: %{error}"
+http.response.file_failed:
+  en: "The body file was not kept: %{error}"
+  pl: "Nie zachowano pliku treści: %{error}"
+prefs.http.history_size:
+  en: "History size limit (0 = none)"
+  pl: "Limit rozmiaru historii (0 = brak)"
+http.history.show_body:
+  en: "Open response file"
+  pl: "Otwórz plik odpowiedzi"
+http.response.partial_body:
+  en: "The body is %{size}: scripts and captures see only its first %{seen}."
+  pl: "Treść ma %{size}: skrypty i przechwytywanie widzą tylko jej pierwsze %{seen}."
