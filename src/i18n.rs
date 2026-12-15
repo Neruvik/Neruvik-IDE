@@ -191,7 +191,8 @@ mod tests {
         let keys: BTreeSet<String> = entries().into_keys().collect();
         let call = regex::Regex::new(r#"\b(t!|plural)\(\s*"([^"]+)""#).expect("regex");
         let mut missing = Vec::new();
-        let mut stack = vec![Path::new(env!("CARGO_MANIFEST_DIR")).join("src")];
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+        let mut stack = vec![root.join("src"), root.join("crates")];
         while let Some(dir) = stack.pop() {
             for entry in fs::read_dir(dir).expect("source directory") {
                 let path = entry.expect("source entry").path();
@@ -223,7 +224,8 @@ mod tests {
         let literal = regex::Regex::new(r#""(?:[^"\\]|\\.)*[ąćęłńóśźżĄĆĘŁŃÓŚŹŻ](?:[^"\\]|\\.)*""#)
             .expect("regex");
         let mut found = Vec::new();
-        let mut stack = vec![Path::new(env!("CARGO_MANIFEST_DIR")).join("src")];
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+        let mut stack = vec![root.join("src"), root.join("crates")];
         while let Some(dir) = stack.pop() {
             for entry in fs::read_dir(dir).expect("source directory") {
                 let path = entry.expect("source entry").path();

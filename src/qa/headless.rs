@@ -22,6 +22,9 @@ const CLICK_TIMEOUT: f64 = 3.0;
 /// Run one scenario file, or return `None` when it does not run headless.
 pub fn run(file: &Path) -> Result<Option<Report>, String> {
     let scenario = Scenario::load(file)?;
+    if !cfg!(feature = "http-scripts") && scenario.feature == "data.http-scripts" {
+        return Ok(None);
+    }
     if !scenario.modes.contains(&Mode::Headless) {
         return Ok(None);
     }

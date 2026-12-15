@@ -1370,6 +1370,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(feature = "http-scripts")]
     fn a_script_logs_in_stores_the_token_and_tests_the_status_of_the_next_request() -> io::Result<()>
     {
         let (port, server) = serve(vec![reply("", "{\"token\": \"abc\"}"), reply("", "{}")]);
@@ -1421,6 +1422,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(feature = "http-scripts")]
     fn a_failing_or_endless_script_does_not_stop_the_run_and_a_failed_pre_script_skips_its_request()
     -> io::Result<()> {
         let (port, server) = serve(vec![reply("", "{}"), reply("", "{}"), reply("", "{}")]);
@@ -1615,6 +1617,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(feature = "http-scripts")]
     fn a_graphql_request_with_a_pre_request_script_is_built_the_same_way() -> io::Result<()> {
         let (port, server) = serve(vec![reply("", r#"{"data":{}}"#)]);
         let dir = tempfile::tempdir()?;

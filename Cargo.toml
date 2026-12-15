@@ -5,10 +5,27 @@ edition = "2024"
 rust-version = "1.100"
 license = "MIT"
 
+[workspace]
+members = ["crates/*"]
+resolver = "3"
+
+[features]
+default = ["eframe/default", "mysql", "postgres", "sqlite", "http-scripts"]
+minimal = ["eframe/glow"]
+mysql = ["neruvik-database/mysql"]
+postgres = ["neruvik-database/postgres"]
+sqlite = ["neruvik-database/sqlite", "dep:rusqlite"]
+http-scripts = ["dep:rquickjs", "dep:sxd-document", "dep:sxd-xpath", "dep:hmac", "dep:sha1"]
+
 [dependencies]
+neruvik-elastic = { path = "crates/elastic" }
+neruvik-database = { path = "crates/database" }
+neruvik-http = { path = "crates/http" }
+neruvik-editor = { path = "crates/editor" }
+neruvik-locales = { path = "crates/locales" }
 directories = "6"
 dunce = "1"
-eframe = "0.38"
+eframe = { version = "0.38", default-features = false, features = ["clipboard", "default_fonts", "links", "system_fonts", "wayland", "x11"] }
 egui = "0.38"
 egui_commonmark = { version = "0.27", default-features = false, features = ["pulldown_cmark"] }
 egui_extras = "0.38"
@@ -32,20 +49,15 @@ arboard = { version = "3", default-features = false, features = ["image-data"] }
 base64 = "0.23"
 rust-i18n = "4"
 sys-locale = "0.3"
-rusqlite = { version = "0.43", features = ["bundled", "hooks"] }
-tokio = { version = "1", features = ["rt", "net", "time"] }
-tokio-postgres = "0.7"
-tokio-postgres-rustls = { version = "0.14", features = ["ring"] }
+rusqlite = { version = "0.43", features = ["bundled", "hooks"], optional = true }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 webpki-roots = "1"
-futures-util = { version = "0.3", default-features = false }
-mysql = { version = "28", default-features = false, features = ["minimal-rust", "rustls-tls-ring"] }
 zip = { version = "9.9", default-features = false, features = ["deflate-flate2-zlib-rs"] }
-rquickjs = { version = "0.15", features = ["loader"] }
-hmac = "0.13"
-sxd-document = "0.3"
-sxd-xpath = "0.4"
-sha1 = "0.11"
+rquickjs = { version = "0.15", features = ["loader"], optional = true }
+hmac = { version = "0.13", optional = true }
+sxd-document = { version = "0.3", optional = true }
+sxd-xpath = { version = "0.4", optional = true }
+sha1 = { version = "0.11", optional = true }
 getrandom = "0.3"
 tungstenite = { version = "0.30.0", default-features = false, features = ["handshake"] }
 
@@ -61,11 +73,11 @@ embed-resource = "3.0.12"
 
 # Lints from BeautifulRust (https://github.com/morganlinton/BeautifulRust, MIT),
 # without the library-only ones: Neruvik is an application.
-[lints.rust]
+[workspace.lints.rust]
 unsafe_op_in_unsafe_fn = "warn"
 rust_2018_idioms = { level = "warn", priority = -1 }
 
-[lints.clippy]
+[workspace.lints.clippy]
 all = { level = "warn", priority = -1 }
 pedantic = { level = "warn", priority = -1 }
 unwrap_used = "warn"
@@ -96,6 +108,9 @@ format_collect = "allow"
 # Flags `self` next to `shelf` and similar; rarely a real mix-up.
 similar_names = "allow"
 
+[lints]
+workspace = true
+
 [profile.release]
 lto = "thin"
 codegen-units = 1
@@ -105,8 +120,15 @@ strip = true
 [profile.dev]
 debug = "line-tables-only"
 
-# egui and syntect crawl at opt-level 0; optimize dependencies in dev builds.
-[profile.dev.package."*"]
+# Keep drawing and syntax highlighting responsive. Avoid optimizing unrelated
+# dependencies, including proc macros, in every local build.
+[profile.dev.package.egui]
+opt-level = 2
+
+[profile.dev.package.epaint]
+opt-level = 2
+
+[profile.dev.package.syntect]
 opt-level = 2
 
 [dev-dependencies]

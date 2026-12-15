@@ -7,9 +7,9 @@
 //! pieces they ask for (see [`crate::gutter`] and [`crate::grammars`]).
 
 mod auth_view;
-mod body;
+use neruvik_http::body;
 mod capture;
-mod clock;
+use neruvik_http::clock;
 pub mod cookies;
 pub mod curl;
 mod digest;
@@ -32,12 +32,12 @@ mod runner;
 mod scope;
 pub mod script;
 mod script_view;
-mod secrets;
+use neruvik_http::secrets;
 mod send;
 pub mod settings;
 mod side_panel;
 mod socket_view;
-pub mod sse;
+pub use neruvik_http::sse;
 mod stream;
 mod stream_view;
 mod suggest;

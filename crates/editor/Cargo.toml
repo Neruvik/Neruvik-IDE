@@ -1,0 +1,14 @@
+[package]
+name = "neruvik-editor"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.100"
+license = "MIT"
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+regex = "1"
+egui = "0.38"

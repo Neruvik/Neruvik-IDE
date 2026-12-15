@@ -24,6 +24,8 @@ pub struct Sqlite {
 impl Sqlite {
     /// Opens the database file, relative to the project root, creating it like `sqlite3` does;
     /// `:memory:` opens a database that lives only as long as the connection.
+    /// # Errors
+    /// Returns the SQLite error if the path is invalid or the file cannot be opened.
     pub fn open(root: &Path, path: &str) -> Result<Self, String> {
         let path = path.trim();
         if path.is_empty() {

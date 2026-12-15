@@ -518,6 +518,9 @@ impl<'t> TextEdit<'t> {
     ///
     /// This is what [`egui::CompletionPopup`] uses to wrap a [`TextEdit`].
     /// Use it to build your own widgets that edit the text after showing it.
+    ///
+    /// # Panics
+    /// Panics if the layout produces no galley for the editor.
     pub fn show_returning_text(self, ui: &mut Ui) -> (TextEditOutput, &'t mut dyn TextBuffer) {
         let TextEdit {
             text,

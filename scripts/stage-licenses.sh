@@ -11,7 +11,7 @@ fi
 
 mkdir -p "$destination"
 cp "$root/LICENSE" "$destination/Neruvik-MIT.txt"
-cp "$root/src/text_edit/LICENSE-egui-MIT" "$destination/egui-MIT.txt"
+cp "$root/crates/editor/src/text_edit/LICENSE-egui-MIT" "$destination/egui-MIT.txt"
 cp "$root/licenses/NOTICE.md" "$root/licenses/dependencies.html" "$root/licenses/additional-notices.txt" "$destination/"
 sysroot=$(rustc --print sysroot | tr -d '\r')
 cp "$sysroot/share/doc/rust/COPYRIGHT-library.html" "$destination/Rust-COPYRIGHT-library.html"

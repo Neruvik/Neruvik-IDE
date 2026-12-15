@@ -6,14 +6,19 @@
 //! the first script, ended when a script runs too long, and ends by itself when idle. The
 //! editor's own process never runs a line of a script.
 
+#[cfg(feature = "http-scripts")]
 mod engine;
+#[cfg(feature = "http-scripts")]
 mod host;
 mod modules;
 pub mod protocol;
+#[cfg(feature = "http-scripts")]
 mod worker;
+#[cfg(feature = "http-scripts")]
 mod xpath;
 
 pub use protocol::{Assertion, Changes, Failure, Iteration, Level, Limits, Phase, Report, Stop};
+#[cfg(feature = "http-scripts")]
 pub use worker::{FLAG, main as worker_main};
 
 use protocol::{Job, ResponseData};
@@ -269,5 +274,48 @@ pub fn run(script: &Script, root: &Path, file: &Path, input: Input) -> Run {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "http-scripts"))]
 mod tests;
+
+#[cfg(not(feature = "http-scripts"))]
+mod host {
+    use super::{Failure, Job, Report};
+
+    pub fn run(_: &Job) -> Report {
+        Report {
+            error: Some(Failure {
+                kind: "Unsupported".into(),
+                message: t!("http.script.disabled").into_owned(),
+                ..Failure::default()
+            }),
+            ..Report::default()
+        }
+    }
+}
+
+#[cfg(all(test, not(feature = "http-scripts")))]
+mod disabled_tests {
+    use super::*;
+
+    #[test]
+    fn disabled_scripts_fail_explicitly() {
+        let script = Script {
+            phase: Phase::Pre,
+            source: Source::Inline {
+                code: "throw 1".into(),
+                line: 0,
+                column: 0,
+            },
+            line: 0,
+        };
+        let input = Input {
+            trusted: true,
+            ..Input::default()
+        };
+        let outcome = run(&script, Path::new("."), Path::new("x.http"), input);
+        assert_eq!(
+            outcome.report.error.expect("script unavailable").kind,
+            "Unsupported"
+        );
+    }
+}

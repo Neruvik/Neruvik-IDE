@@ -21,11 +21,11 @@ Install Git and stable Rust with rustfmt and Clippy. See the [build instructions
 
 ```sh
 cargo fmt --all -- --check
-cargo clippy --locked --all-targets -- -D warnings
-cargo test --locked
+cargo clippy --locked --workspace --all-targets -- -D warnings
+cargo test --locked --workspace
 ```
 
-CI runs these checks on Linux and Windows for every pull request and push to `main`; the release workflow runs them on macOS before packaging. Branch protection requires the Linux and Windows checks, together with one approving review, before merging. Some integration tests require external tools or services. For example, `NERUVIK_TEST_LSP=rust,php,go,typescript cargo test real_servers -- --ignored --nocapture` requires those language servers on `PATH`. Database tests connect to the servers given as `host:port:user:password:database` in `NERUVIK_TEST_POSTGRES` and `NERUVIK_TEST_MYSQL`, for example `NERUVIK_TEST_POSTGRES=127.0.0.1:5432:user:password:db NERUVIK_TEST_MYSQL=127.0.0.1:3306:user:password:db cargo test database`; without them only SQLite is tested. `NERUVIK_TEST_POSTGRES_SELF_SIGNED=1` adds a TLS check against a PostgreSQL server with a self-signed certificate.
+CI runs these checks on Linux and Windows for every pull request and push to `main`; the release workflow runs them on macOS before packaging. Branch protection requires the Linux and Windows checks, together with one approving review, before merging. Some integration tests require external tools or services. For example, `NERUVIK_TEST_LSP=rust,php,go,typescript cargo test real_servers -- --ignored --nocapture` requires those language servers on `PATH`. Database tests connect to the servers given as `host:port:user:password:database` in `NERUVIK_TEST_POSTGRES` and `NERUVIK_TEST_MYSQL`, for example `NERUVIK_TEST_POSTGRES=127.0.0.1:5432:user:password:db NERUVIK_TEST_MYSQL=127.0.0.1:3306:user:password:db cargo test -p neruvik-database --all-features`; without them only SQLite is tested. `NERUVIK_TEST_POSTGRES_SELF_SIGNED=1` adds a TLS check against a PostgreSQL server with a self-signed certificate.
 
 ## Review and merge bots
 
@@ -43,7 +43,7 @@ CI runs these checks on Linux and Windows for every pull request and push to `ma
 
 Read [AGENTS.md](AGENTS.md) for repository conventions. Follow the [BeautifulRust guidelines](.claude/skills/rust-best-practices/SKILL.md) and use the [Rust review checklist](.claude/skills/rust-review/SKILL.md) for review. The `[lints]` tables in [Cargo.toml](Cargo.toml) set lint levels, and [clippy.toml](clippy.toml) sets thresholds and disallowed methods. Keep functions under 120 lines. For egui panels, split rendering into methods that return user actions and handle those actions after drawing.
 
-Keep credentials and runtime data out of commits. Project settings and environment values may contain sensitive information. Do not edit the vendored egui text editor in `src/text_edit/upstream/` by hand. Add new editor behavior through the `Extension` trait. Put any necessary changes to the widget hooks in `scripts/text_edit.patch`, then run `sh scripts/vendor-text-edit.sh` to regenerate the files from the egui version in `Cargo.lock`. Pass `--check` to verify the generated files.
+Keep credentials and runtime data out of commits. Project settings and environment values may contain sensitive information. Do not edit the vendored egui text editor in `crates/editor/src/text_edit/upstream/` by hand. Add new editor behavior through the `Extension` trait. Put any necessary changes to the widget hooks in `scripts/text_edit.patch`, then run `sh scripts/vendor-text-edit.sh` to regenerate the files from the egui version in `Cargo.lock`. Pass `--check` to verify the generated files.
 
 By submitting a contribution, you confirm that you have the right to license it and agree to its distribution under the project's [MIT License](LICENSE). If rights to any part belong to an employer, client, or other party, obtain permission before submitting it. Keep third-party attribution and license notices intact, and identify the origin and license of any third-party material in the pull request.
 
@@ -54,7 +54,7 @@ When changing `Cargo.lock`, including through a dependency bump or a merge that 
 | Area | Where to start |
 | --- | --- |
 | Application and window | [`src/main.rs`](src/main.rs) defines `App`, owns open documents, and coordinates the egui update loop. [`src/ui.rs`](src/ui.rs) and [`src/ui/`](src/ui/) contain the window layout and panels, including the project sidebar, editor, dock, and status bar. |
-| Editor and storage | [`src/ui/editor.rs`](src/ui/editor.rs) draws and connects the editor to the document. [`src/text_edit/`](src/text_edit/) contains the egui widget and its extension hooks. [`src/workspace.rs`](src/workspace.rs) holds project settings and file operations, and [`src/save.rs`](src/save.rs) handles manual saves and autosave. |
+| Editor and storage | [`src/ui/editor.rs`](src/ui/editor.rs) draws and connects the editor to the document. [`crates/editor/src/text_edit/`](crates/editor/src/text_edit/) contains the egui widget and its extension hooks. [`src/workspace.rs`](src/workspace.rs) holds project settings and file operations, and [`src/save.rs`](src/save.rs) handles manual saves and autosave. |
 | Language servers and extensions | [`src/language.rs`](src/language.rs) manages language-server processes and LSP messages. [`src/editing.rs`](src/editing.rs) applies editor and workspace edits. [`src/diagnostics.rs`](src/diagnostics.rs) groups diagnostics by producer, and [`src/extension_host.rs`](src/extension_host.rs) connects VSIX extensions to the editor. See the [extension host protocol](docs/extension-host-protocol.md) for document synchronization and live diagnostics. |
 | Agent and permissions | [`src/agent.rs`](src/agent.rs) coordinates agent turns and results. [`src/permission.rs`](src/permission.rs) handles agent permission prompts, and [`src/trust.rs`](src/trust.rs) stores per-project trust decisions in the user's settings. |
 | Git | [`src/git.rs`](src/git.rs) wraps Git operations for the app. [`src/history.rs`](src/history.rs) implements the history graph, and [`src/worktree.rs`](src/worktree.rs) manages task worktrees and integration of their changes. |

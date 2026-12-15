@@ -1,4 +1,7 @@
 _version: 2
+database.error.driver_disabled:
+  en: "This build does not include the %{driver} driver."
+  pl: "Ta kompilacja nie zawiera sterownika %{driver}."
 database.error.sqlite_path_missing:
   en: "Enter the path to the SQLite database file"
   pl: "Podaj ścieżkę do pliku bazy SQLite"

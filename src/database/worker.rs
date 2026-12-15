@@ -461,7 +461,7 @@ impl Session<'_> {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "sqlite"))]
 pub(crate) mod tests {
     use super::super::sqlite::Sqlite;
     use super::*;

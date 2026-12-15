@@ -1,13 +1,14 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
+// Use the shared catalog with rust-i18n's default (unminified) keys.
+use neruvik_locales::_rust_i18n_try_translate;
+use rust_i18n::_tr as _rust_i18n_t;
 #[macro_use]
 extern crate rust_i18n;
 
-i18n!("locales", fallback = "en");
-
 mod agent;
 mod autosave;
-mod brackets;
+use neruvik_editor::brackets;
 mod carets;
 mod chrome;
 mod code_actions;
@@ -16,7 +17,7 @@ mod completion;
 mod conflicts;
 mod credentials;
 mod database;
-mod dataflow;
+use neruvik_editor::dataflow;
 mod debugger;
 mod diagnostics;
 mod documentation;
@@ -64,7 +65,7 @@ mod specs;
 mod suggest;
 mod tasks;
 mod testing;
-mod text_edit;
+use neruvik_editor::text_edit;
 mod theme;
 mod tools;
 mod trace;
@@ -2179,7 +2180,7 @@ impl eframe::App for App {
         pal().line.to_normalized_gamma_f32()
     }
 
-    fn on_exit(&mut self) {
+    fn on_exit(&mut self, #[cfg(feature = "minimal")] _gl: Option<&eframe::glow::Context>) {
         if self.window_changed.is_some() {
             self.save_preferences();
         }
@@ -2294,6 +2295,7 @@ impl App {
 }
 
 fn main() -> eframe::Result {
+    #[cfg(feature = "http-scripts")]
     // The script worker is this same program without a window; it must be told apart first.
     if std::env::args_os()
         .nth(1)

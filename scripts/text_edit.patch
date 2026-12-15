@@ -1,9 +1,9 @@
 Neruvik changes to egui's TextEdit, applied by scripts/vendor-text-edit.sh.
 Each change is marked "// neruvik" and only calls into crate::text_edit::Extension.
 
-diff -ru a/src/text_edit/upstream/builder.rs b/src/text_edit/upstream/builder.rs
---- a/src/text_edit/upstream/builder.rs
-+++ b/src/text_edit/upstream/builder.rs
+diff -ru a/crates/editor/src/text_edit/upstream/builder.rs b/crates/editor/src/text_edit/upstream/builder.rs
+--- a/crates/editor/src/text_edit/upstream/builder.rs
++++ b/crates/editor/src/text_edit/upstream/builder.rs
 @@ -97,6 +97,7 @@
      char_limit: usize,
      return_key: Option<KeyboardShortcut>,
@@ -34,6 +34,16 @@ diff -ru a/src/text_edit/upstream/builder.rs b/src/text_edit/upstream/builder.rs
  }
  
  // ----------------------------------------------------------------------------
+@@ -509,6 +518,9 @@
+     ///
+     /// This is what [`egui::CompletionPopup`] uses to wrap a [`TextEdit`].
+     /// Use it to build your own widgets that edit the text after showing it.
++    ///
++    /// # Panics
++    /// Panics if the layout produces no galley for the editor.
+     pub fn show_returning_text(self, ui: &mut Ui) -> (TextEditOutput, &'t mut dyn TextBuffer) {
+         let TextEdit {
+             text,
 @@ -535,6 +544,7 @@
              char_limit,
              return_key,
@@ -147,3 +157,10 @@ diff -ru a/src/text_edit/upstream/builder.rs b/src/text_edit/upstream/builder.rs
                      Some(CursorMutation::Selection(CCursorRange::one(ccursor)))
                  } else {
                      ui.memory_mut(|mem| mem.surrender_focus(id)); // End input with enter
+--- a/crates/editor/src/text_edit/upstream/state.rs
++++ b/crates/editor/src/text_edit/upstream/state.rs
+@@ -75,4 +75,3 @@
+-    #[expect(clippy::needless_pass_by_ref_mut)] // Intentionally hide interiority of mutability
+     pub fn set_undoer(&mut self, undoer: TextEditUndoer) {
+         *self.undoer.lock() = undoer;
+     }

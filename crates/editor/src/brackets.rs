@@ -10,10 +10,10 @@ const REACH: usize = 200_000;
 
 /// A bracket and the one it pairs with, as character offsets.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct Pair {
+pub struct Pair {
     /// The bracket next to the caret.
-    pub(crate) at: usize,
-    pub(crate) mate: usize,
+    pub at: usize,
+    pub mate: usize,
 }
 
 /// The pair of the bracket just before `caret`, or else the one just after it.
@@ -21,7 +21,7 @@ pub(crate) struct Pair {
 /// `inert` holds the character ranges of strings and comments, in order. A bracket in one
 /// only pairs with brackets of the same string or comment, and one in code only with
 /// brackets in code, so a `(` in a string does not unbalance the code around it.
-pub(crate) fn pair(text: &str, caret: usize, inert: &[Range<usize>]) -> Option<Pair> {
+pub fn pair(text: &str, caret: usize, inert: &[Range<usize>]) -> Option<Pair> {
     let from = caret.saturating_sub(1);
     let window: Vec<char> = text.chars().skip(from).take(2).collect();
     let before = (caret > 0).then(|| window.first().copied()).flatten();
