@@ -900,6 +900,63 @@ es.queries.error:
   en: "Query failed. %{reason}"
   pl: "Zapytanie nie powiodło się. %{reason}"
 
-elasticsearch.error.worker:
-  en: "Elasticsearch worker failed. Run cargo build -p neruvik-elastic. %{error}"
-  pl: "Błąd procesu Elasticsearch. Uruchom cargo build -p neruvik-elastic. %{error}"
+elastic_plugin.enable:
+  en: "Enable Elasticsearch"
+  pl: "Włącz Elasticsearch"
+elastic_plugin.preferences:
+  en: "Manage installed integrations for all projects"
+  pl: "Zarządzaj zainstalowanymi integracjami dla wszystkich projektów"
+elastic_plugin.checking:
+  en: "Checking installation…"
+  pl: "Sprawdzanie instalacji…"
+elastic_plugin.idle:
+  en: "Idle · v%{version}"
+  pl: "Bezczynny · v%{version}"
+elastic_plugin.starting:
+  en: "Starting Elasticsearch…"
+  pl: "Uruchamianie Elasticsearch…"
+elastic_plugin.running:
+  en: "Running · v%{version} · PID %{pid}"
+  pl: "Uruchomiony · v%{version} · PID %{pid}"
+elastic_plugin.disabled:
+  en: "Elasticsearch is disabled. Enable it in Plugins."
+  pl: "Elasticsearch jest wyłączony. Włącz go w panelu Wtyczki."
+elastic_plugin.stopped:
+  en: "Elasticsearch is stopped. Select Restart in Plugins to resume."
+  pl: "Elasticsearch jest zatrzymany. Wybierz Uruchom ponownie w panelu Wtyczki."
+elastic_plugin.stopping:
+  en: "Elasticsearch is stopping. Wait for the worker to exit."
+  pl: "Zatrzymywanie Elasticsearch. Poczekaj na zakończenie procesu."
+elastic_plugin.missing:
+  en: "Elasticsearch plugin is missing. Install the matching full release or stage a local build."
+  pl: "Brak wtyczki Elasticsearch. Zainstaluj zgodną pełną wersję lub przygotuj lokalną kompilację."
+elastic_plugin.installation:
+  en: "Invalid Elasticsearch installation. Reinstall the plugin and select Restart."
+  pl: "Nieprawidłowa instalacja Elasticsearch. Zainstaluj wtyczkę ponownie i wybierz Uruchom ponownie."
+elastic_plugin.incompatible:
+  en: "The Elasticsearch plugin is incompatible. Install a matching version and select Restart."
+  pl: "Wtyczka Elasticsearch jest niezgodna. Zainstaluj pasującą wersję i wybierz Uruchom ponownie."
+elastic_plugin.startup_failed:
+  en: "Elasticsearch could not start. Check the installation and select Restart in Plugins."
+  pl: "Nie udało się uruchomić Elasticsearch. Sprawdź instalację i wybierz Uruchom ponownie w panelu Wtyczki."
+elastic_plugin.failed:
+  en: "Connection to the Elasticsearch worker was lost. Select Restart in Plugins."
+  pl: "Utracono połączenie z procesem Elasticsearch. Wybierz Uruchom ponownie w panelu Wtyczki."
+elastic_plugin.busy:
+  en: "Elasticsearch has too many requests in progress."
+  pl: "Elasticsearch obsługuje zbyt wiele żądań jednocześnie."
+elastic_plugin.oversized:
+  en: "The Elasticsearch request exceeds the 32 MiB plugin message limit."
+  pl: "Żądanie Elasticsearch przekracza limit wiadomości wtyczki wynoszący 32 MiB."
+elastic_plugin.timeout:
+  en: "The Elasticsearch worker did not reply in time."
+  pl: "Proces Elasticsearch nie odpowiedział na czas."
+elastic_plugin.outcome_unknown:
+  en: "The write outcome is unknown. Check the cluster before retrying."
+  pl: "Wynik zapisu jest nieznany. Sprawdź stan klastra przed ponowieniem."
+elastic_plugin.stop:
+  en: "Stop"
+  pl: "Zatrzymaj"
+elastic_plugin.restart:
+  en: "Restart"
+  pl: "Uruchom ponownie"

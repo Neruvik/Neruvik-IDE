@@ -18,7 +18,8 @@ sqlite = ["neruvik-database/sqlite", "dep:rusqlite"]
 http-scripts = ["dep:rquickjs", "dep:sxd-document", "dep:sxd-xpath", "dep:hmac", "dep:sha1"]
 
 [dependencies]
-neruvik-elastic = { path = "crates/elastic" }
+neruvik-plugin-api = { path = "crates/plugin-api" }
+neruvik-plugin-host = { path = "crates/plugin-host" }
 neruvik-database = { path = "crates/database" }
 neruvik-http = { path = "crates/http" }
 neruvik-editor = { path = "crates/editor" }

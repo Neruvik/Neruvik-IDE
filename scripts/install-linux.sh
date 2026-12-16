@@ -1,11 +1,13 @@
 #!/bin/sh
 set -eu
 cd "$(dirname "$0")/.."
-cargo build --release --locked
+cargo build --release --locked -p neruvik -p neruvik-elastic
 bin="${HOME}/.local/bin"
 data="${XDG_DATA_HOME:-$HOME/.local/share}"
 sh scripts/stage-licenses.sh "$data/doc/neruvik"
 install -Dm755 target/release/neruvik "$bin/neruvik"
+install -Dm755 target/release/neruvik-elastic "$bin/neruvik-elastic"
+sh scripts/stage-elastic-plugin.sh "$bin"
 install -Dm644 assets/neruvik.svg "$data/icons/hicolor/scalable/apps/neruvik-ide.svg"
 install -Dm644 assets/neruvik-icon.png "$data/icons/hicolor/256x256/apps/neruvik-ide.png"
 mkdir -p "$data/applications"

@@ -1,11 +1,68 @@
 use super::{App, Context, Dock, Path, Receiver, TryRecvError, credentials, mpsc};
 use serde::{Deserialize, Serialize};
 
-use neruvik_elastic::request_body;
-pub(super) use neruvik_elastic::{
-    Auth, Config, HttpResponse, check_transport, endpoint, parse_query, request,
-    request_with_headers,
+use neruvik_plugin_api::Execute;
+use neruvik_plugin_api::elastic::request_body;
+pub(super) use neruvik_plugin_api::elastic::{
+    Auth, Config, HttpResponse, check_transport, endpoint, parse_query,
 };
+pub(super) use neruvik_plugin_host::Client;
+use neruvik_plugin_host::Error;
+
+pub(super) fn request_with_headers(
+    client: &Client,
+    config: &Config,
+    secret: Option<&str>,
+    method: &reqwest::Method,
+    path: &str,
+    body: &str,
+) -> Result<HttpResponse, String> {
+    client
+        .execute(
+            &Execute::new(config, secret, method, path, body),
+            &rust_i18n::locale(),
+        )
+        .map_err(plugin_error)
+}
+
+pub(super) fn request(
+    client: &Client,
+    config: &Config,
+    secret: Option<&str>,
+    method: &reqwest::Method,
+    path: &str,
+    body: &str,
+) -> Result<(u16, String), String> {
+    let response = request_with_headers(client, config, secret, method, path, body)?;
+    Ok((response.code, response.body))
+}
+
+fn plugin_error(error: Error) -> String {
+    let key = match error {
+        Error::Disabled => "elastic_plugin.disabled",
+        Error::Stopped => "elastic_plugin.stopped",
+        Error::Stopping => "elastic_plugin.stopping",
+        Error::Missing => "elastic_plugin.missing",
+        Error::Installation => "elastic_plugin.installation",
+        Error::Incompatible => "elastic_plugin.incompatible",
+        Error::Startup => "elastic_plugin.startup_failed",
+        Error::Failed => "elastic_plugin.failed",
+        Error::Busy => "elastic_plugin.busy",
+        Error::Oversized => "elastic_plugin.oversized",
+        Error::Timeout => "elastic_plugin.timeout",
+        Error::OutcomeUnknown => "elastic_plugin.outcome_unknown",
+        Error::Backend(message) => return message,
+    };
+    t!(key).into_owned()
+}
+
+#[cfg(test)]
+pub(super) fn test_host() -> neruvik_plugin_host::Host {
+    let directory = std::env::var_os("NERUVIK_TEST_ELASTIC_PLUGIN_DIR")
+        .expect("set NERUVIK_TEST_ELASTIC_PLUGIN_DIR to a trusted staged install");
+    neruvik_plugin_host::Host::installed_at(std::path::PathBuf::from(directory))
+}
+
 #[cfg(test)]
 use serde_json::Value;
 #[derive(Default)]
@@ -133,14 +190,93 @@ pub(super) fn read_secret(
     unbind_secret(&stored, &config.url).map(Some)
 }
 
-fn fetch(config: &Config, root: &Path, environment: &str, query: &str) -> Result<String, String> {
+fn fetch(
+    client: &Client,
+    config: &Config,
+    root: &Path,
+    environment: &str,
+    query: &str,
+) -> Result<String, String> {
     let (method, path, body) = parse_query(query)?;
     let secret = read_secret(config, root, environment)?;
-    let (status, response) = request(config, secret.as_deref(), method, &path, &body)?;
+    let (status, response) = request(client, config, secret.as_deref(), &method, &path, &body)?;
     Ok(format!("HTTP {status}\n\n{response}"))
 }
 
 impl App {
+    pub(super) fn elastic_plugin_ui(&mut self, ui: &mut egui::Ui) {
+        use neruvik_plugin_host::Status;
+
+        self.elastic_host.inspect();
+        let status = self.elastic_host.status();
+        let mut enabled = self.preferences.elasticsearch_enabled;
+        if ui
+            .checkbox(&mut enabled, t!("elastic_plugin.enable"))
+            .changed()
+        {
+            self.note_pending_elastic_write();
+            self.preferences.elasticsearch_enabled = enabled;
+            self.elastic_host.set_enabled(enabled);
+            if !enabled {
+                self.close_tool(crate::tools::Tool::Elasticsearch);
+                self.elastic = Panel::default();
+                if self.dock == Some(Dock::Elasticsearch) {
+                    self.dock = None;
+                }
+            }
+        }
+        if matches!(
+            status,
+            Status::Starting | Status::Stopping | Status::Idle { version: None }
+        ) {
+            ui.ctx()
+                .request_repaint_after(std::time::Duration::from_millis(100));
+        }
+        ui.label(match &status {
+            Status::Disabled => t!("elastic_plugin.disabled").into_owned(),
+            Status::Stopped => t!("elastic_plugin.stopped").into_owned(),
+            Status::Idle { version: None } => t!("elastic_plugin.checking").into_owned(),
+            Status::Idle {
+                version: Some(version),
+            } => t!("elastic_plugin.idle", version = version).into_owned(),
+            Status::Starting => t!("elastic_plugin.starting").into_owned(),
+            Status::Running { version, pid } => {
+                t!("elastic_plugin.running", version = version, pid = pid).into_owned()
+            }
+            Status::Stopping => t!("elastic_plugin.stopping").into_owned(),
+            Status::Failed(error) => plugin_error(error.clone()),
+        });
+        if enabled {
+            ui.horizontal_wrapped(|ui| {
+                let can_stop = matches!(
+                    status,
+                    Status::Running { .. } | Status::Starting | Status::Idle { .. }
+                );
+                let can_restart = status != Status::Stopping;
+                if ui
+                    .add_enabled(can_stop, egui::Button::new(t!("elastic_plugin.stop")))
+                    .clicked()
+                {
+                    self.note_pending_elastic_write();
+                    self.elastic_host.stop();
+                }
+                if ui
+                    .add_enabled(can_restart, egui::Button::new(t!("elastic_plugin.restart")))
+                    .clicked()
+                {
+                    self.note_pending_elastic_write();
+                    self.elastic_host.restart();
+                }
+            });
+        }
+    }
+
+    fn note_pending_elastic_write(&mut self) {
+        if self.elastic_host.pending_write() {
+            self.status = plugin_error(Error::OutcomeUnknown);
+        }
+    }
+
     fn sync_elastic_environment(&mut self) {
         if self.elastic.environment != self.environment {
             self.elastic = Panel {
@@ -152,7 +288,7 @@ impl App {
 
     fn start_elastic(&mut self, ctx: &Context, query: String) {
         self.sync_elastic_environment();
-        if self.elastic.job.is_some() {
+        if !self.preferences.elasticsearch_enabled || self.elastic.job.is_some() {
             return;
         }
         let Some(workspace) = &self.workspace else {
@@ -171,8 +307,9 @@ impl App {
         let environment = self.environment.clone();
         let (tx, rx) = mpsc::channel();
         let ctx = ctx.clone();
+        let client = self.elastic_host.client();
         std::thread::spawn(move || {
-            let result = fetch(&config, &root, &environment, &query);
+            let result = fetch(&client, &config, &root, &environment, &query);
             let _ = tx.send(result);
             ctx.request_repaint();
         });
@@ -216,10 +353,6 @@ impl App {
 mod tests {
     use super::*;
     use std::io;
-    use std::{
-        io::{Read, Write},
-        net::TcpListener,
-    };
 
     #[test]
     fn only_local_trust_can_supply_a_ca_for_the_same_environment_and_origin() -> io::Result<()> {
@@ -260,106 +393,6 @@ mod tests {
         reopened.elasticsearch.get_mut("Local").unwrap().url = "https://elsewhere.test".into();
         restore_ca_files(&mut reopened, &restored);
         assert_eq!(reopened.elasticsearch["Local"].ca_file, "");
-        Ok(())
-    }
-
-    #[test]
-    fn an_invalid_ca_fails_before_sending_a_request() -> io::Result<()> {
-        let dir = tempfile::tempdir()?;
-        let file = dir.path().join("ca.pem");
-        let mut config = Config {
-            ca_file: file.display().to_string(),
-            ..Config::default()
-        };
-        let https = endpoint("https://example.test", "/").unwrap();
-        assert!(config.client(&https).is_err());
-        std::fs::write(&file, "not a certificate")?;
-        assert!(config.client(&https).is_err());
-        assert!(
-            config
-                .client(&endpoint("http://localhost", "/").unwrap())
-                .is_err()
-        );
-        config.ca_file = "relative.pem".into();
-        assert!(config.client(&https).is_err());
-        Ok(())
-    }
-
-    #[cfg(target_os = "linux")]
-    #[test]
-    fn https_needs_the_selected_root() -> Result<(), Box<dyn std::error::Error>> {
-        use rustls::pki_types::{CertificateDer, PrivateKeyDer, pem::PemObject};
-        use std::time::Duration;
-        let dir = tempfile::tempdir()?;
-        // Generate a short-lived self-signed server certificate. No test key lives in the repo.
-        let generated = std::process::Command::new("openssl")
-            .current_dir(dir.path())
-            .args([
-                "req",
-                "-x509",
-                "-newkey",
-                "ec",
-                "-pkeyopt",
-                "ec_paramgen_curve:prime256v1",
-                "-nodes",
-                "-days",
-                "1",
-                "-keyout",
-                "key.pem",
-                "-out",
-                "server.pem",
-                "-subj",
-                "/CN=localhost",
-                "-addext",
-                "subjectAltName=IP:127.0.0.1",
-                "-addext",
-                "basicConstraints=critical,CA:FALSE",
-            ])
-            .output()?;
-        assert!(
-            generated.status.success(),
-            "{}",
-            String::from_utf8_lossy(&generated.stderr)
-        );
-        let certificate = dir.path().join("server.pem");
-        let server = rustls::ServerConfig::builder_with_provider(
-            rustls::crypto::ring::default_provider().into(),
-        )
-        .with_safe_default_protocol_versions()?
-        .with_no_client_auth()
-        .with_single_cert(
-            vec![CertificateDer::from_pem_file(&certificate)?],
-            PrivateKeyDer::from_pem_file(dir.path().join("key.pem"))?,
-        )?;
-        let listener = TcpListener::bind("127.0.0.1:0")?;
-        let mut config = Config {
-            url: format!("https://{}", listener.local_addr()?),
-            ..Config::default()
-        };
-        let worker = std::thread::spawn(move || -> io::Result<()> {
-            let server = std::sync::Arc::new(server);
-            for _ in 0..2 {
-                let (socket, _) = listener.accept()?;
-                socket.set_read_timeout(Some(Duration::from_secs(5)))?;
-                let connection = rustls::ServerConnection::new(std::sync::Arc::clone(&server))
-                    .map_err(io::Error::other)?;
-                let mut stream = rustls::StreamOwned::new(connection, socket);
-                let mut header = [0; 4];
-                if stream.read_exact(&mut header).is_ok() {
-                    assert_eq!(&header, b"GET ");
-                    stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n{}")?;
-                    stream.flush()?;
-                }
-            }
-            Ok(())
-        });
-        assert!(request(&config, None, reqwest::Method::GET, "/", "").is_err());
-        config.ca_file = certificate.display().to_string();
-        assert_eq!(
-            request(&config, None, reqwest::Method::GET, "/", "")?.0,
-            200
-        );
-        worker.join().unwrap()?;
         Ok(())
     }
 
@@ -467,54 +500,6 @@ mod tests {
     }
 
     #[test]
-    fn indices_and_queries_use_real_http_and_preserve_status() -> io::Result<()> {
-        let listener = TcpListener::bind("127.0.0.1:0")?;
-        let address = listener.local_addr()?;
-        let server = std::thread::spawn(move || {
-            for (expected, status, body) in [
-                (
-                    "GET /_cat/indices?format=json&h=index,docs.count",
-                    "200 OK",
-                    r#"[{"index":"products","docs.count":"42"}]"#,
-                ),
-                (
-                    "GET /products/_mapping",
-                    "403 Forbidden",
-                    r#"{"error":"forbidden"}"#,
-                ),
-            ] {
-                let (mut stream, _) = listener.accept().unwrap();
-                let mut bytes = [0; 4096];
-                let count = stream.read(&mut bytes).unwrap();
-                let received = String::from_utf8_lossy(&bytes[..count]);
-                assert!(received.starts_with(expected), "{received}");
-                write!(stream, "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).unwrap();
-            }
-        });
-        let config = Config {
-            url: format!("http://{address}"),
-            ..Config::default()
-        };
-        let indices = fetch(
-            &config,
-            Path::new("."),
-            "Local",
-            "GET /_cat/indices?format=json&h=index,docs.count",
-        )
-        .unwrap();
-        assert!(indices.starts_with("HTTP 200"));
-        assert!(indices.contains("products"));
-        assert!(indices.contains("42"));
-
-        let response = fetch(&config, Path::new("."), "Local", "GET /products/_mapping").unwrap();
-        assert!(response.starts_with("HTTP 403"));
-        assert!(response.contains("forbidden"));
-
-        server.join().unwrap();
-        Ok(())
-    }
-
-    #[test]
     #[ignore = "requires an isolated unauthenticated Elasticsearch cluster"]
     fn real_cluster_document_lifecycle() {
         let config = Config {
@@ -523,7 +508,11 @@ mod tests {
             ..Config::default()
         };
         let index = format!("neruvik-test-{}", std::process::id());
-        let send = |method, path: &str, body| request(&config, None, method, path, body).unwrap();
+        let host = test_host();
+        let client = host.client();
+        let send = |method, path: &str, body| {
+            request(&client, &config, None, &method, path, body).unwrap()
+        };
         let (status, _) = send(reqwest::Method::PUT, &format!("/{index}"), "{}");
         assert_eq!(status, 200);
         let (status, _) = send(
@@ -567,7 +556,10 @@ mod tests {
                 .expect("set NERUVIK_TEST_ELASTICSEARCH_URL"),
             ..Config::default()
         };
+        let host = test_host();
+        let client = host.client();
         let indices = fetch(
+            &client,
             &config,
             Path::new("."),
             "Local",
@@ -575,7 +567,14 @@ mod tests {
         )
         .unwrap();
         assert!(indices.starts_with("HTTP 200"));
-        let response = fetch(&config, Path::new("."), "Local", "GET /_cluster/health").unwrap();
+        let response = fetch(
+            &client,
+            &config,
+            Path::new("."),
+            "Local",
+            "GET /_cluster/health",
+        )
+        .unwrap();
         assert!(response.starts_with("HTTP 200"), "{response}");
         assert!(response.contains("cluster_name"), "{response}");
     }

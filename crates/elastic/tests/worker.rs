@@ -1,68 +1,263 @@
-use neruvik_elastic::worker::{Reply, Request};
-use neruvik_elastic::{Auth, Config};
+use neruvik_plugin_api::elastic::{Auth, Config};
+use neruvik_plugin_api::{Execute, Identity, Manifest};
+use neruvik_plugin_host::{Error, Host, Status};
+use reqwest::Method;
 use std::io::{self, Read, Write};
-use std::net::TcpListener;
-use std::path::Path;
+use std::net::{TcpListener, TcpStream};
+use std::time::{Duration, Instant};
 
 const WORKER: &str = env!("CARGO_BIN_EXE_neruvik-elastic");
 
-#[test]
-fn the_worker_returns_status_and_a_reply_larger_than_a_pipe() -> io::Result<()> {
-    let listener = TcpListener::bind("127.0.0.1:0")?;
-    let config = Config {
+fn installation() -> io::Result<tempfile::TempDir> {
+    let dir = tempfile::tempdir()?;
+    let executable = format!("neruvik-elastic{}", std::env::consts::EXE_SUFFIX);
+    std::fs::copy(WORKER, dir.path().join(&executable))?;
+    let identity = Identity::elastic();
+    let manifest = Manifest {
+        id: identity.id,
+        name: "Elasticsearch".into(),
+        version: env!("CARGO_PKG_VERSION").into(),
+        protocol_version: identity.protocol_version,
+        capabilities: identity.capabilities,
+        executable,
+    };
+    std::fs::write(
+        dir.path().join("neruvik-elastic.json"),
+        serde_json::to_vec(&manifest)?,
+    )?;
+    Ok(dir)
+}
+
+fn config(listener: &TcpListener) -> io::Result<Config> {
+    Ok(Config {
         url: format!("http://{}", listener.local_addr()?),
         ..Config::default()
+    })
+}
+
+fn headers(stream: &mut TcpStream) -> io::Result<String> {
+    stream.set_read_timeout(Some(Duration::from_secs(3)))?;
+    let mut header = Vec::new();
+    while !header.ends_with(b"\r\n\r\n") {
+        let mut byte = [0];
+        stream.read_exact(&mut byte)?;
+        header.push(byte[0]);
+    }
+    String::from_utf8(header).map_err(io::Error::other)
+}
+
+fn accept(listener: &TcpListener) -> io::Result<TcpStream> {
+    listener.set_nonblocking(true)?;
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        match listener.accept() {
+            Ok((socket, _)) => return Ok(socket),
+            Err(error)
+                if error.kind() == io::ErrorKind::WouldBlock && Instant::now() < deadline =>
+            {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            Err(error) => return Err(error),
+        }
+    }
+}
+
+fn respond(socket: &mut TcpStream, status: &str, body: &str) -> io::Result<()> {
+    write!(
+        socket,
+        "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        body.len()
+    )
+}
+
+fn pid(host: &Host) -> u32 {
+    let Status::Running { pid, .. } = host.status() else {
+        panic!("expected running worker, got {:?}", host.status());
     };
-    let server = std::thread::spawn(move || -> io::Result<()> {
-        let (mut socket, _) = listener.accept()?;
-        let mut buf = [0; 4096];
-        let count = socket.read(&mut buf)?;
-        assert!(buf[..count].starts_with(b"GET /_search "));
-        let body = "x".repeat(256 * 1024);
-        write!(
-            socket,
-            "HTTP/1.1 403 Forbidden\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
-            body.len()
-        )
-    });
-    let job = Request::new(&config, None, &reqwest::Method::GET, "/_search", "");
-    let Reply::V1(result) = job.send(Path::new(WORKER))?;
-    let response = result.expect("local server");
-    assert_eq!(response.code, 403);
-    assert_eq!(response.body.len(), 256 * 1024);
-    server.join().expect("server thread")
+    pid
+}
+
+fn wait_stopped(host: &Host) {
+    let deadline = Instant::now() + Duration::from_secs(4);
+    while host.status() == Status::Stopping && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_ne!(host.status(), Status::Stopping);
 }
 
 #[test]
-fn no_auth_discards_secrets_and_missing_workers_fail() -> io::Result<()> {
+fn simultaneous_first_requests_match_reversed_replies_and_keep_one_worker() -> io::Result<()> {
+    let install = installation()?;
+    let host = Host::installed_at(install.path().to_owned());
+    let listener = TcpListener::bind("127.0.0.1:0")?;
+    let config = config(&listener)?;
+    let server = std::thread::spawn(move || -> io::Result<()> {
+        let mut first = accept(&listener)?;
+        let first_headers = headers(&mut first)?;
+        let mut second = accept(&listener)?;
+        let second_headers = headers(&mut second)?;
+        for (request, socket) in [(second_headers, &mut second), (first_headers, &mut first)] {
+            if request.starts_with("GET /_search ") {
+                respond(socket, "403 Forbidden", &"x".repeat(256 * 1024))?;
+            } else {
+                assert!(request.starts_with("GET /_cat/indices "));
+                respond(
+                    socket,
+                    "200 OK",
+                    r#"[{"index":"products","docs.count":"42"}]"#,
+                )?;
+            }
+        }
+        let mut third = accept(&listener)?;
+        assert!(headers(&mut third)?.starts_with("GET / "));
+        respond(&mut third, "200 OK", "{}")
+    });
+    let client = host.client();
+    std::thread::scope(|scope| {
+        let search = scope.spawn(|| {
+            client
+                .execute(
+                    &Execute::new(&config, None, &Method::GET, "/_search", ""),
+                    "en",
+                )
+                .expect("search reply")
+        });
+        let indices = client
+            .execute(
+                &Execute::new(&config, None, &Method::GET, "/_cat/indices", ""),
+                "en",
+            )
+            .expect("indices reply");
+        let search = search.join().expect("search thread");
+        assert_eq!(search.code, 403);
+        assert_eq!(search.body.len(), 256 * 1024);
+        assert_eq!(indices.code, 200);
+        assert!(indices.body.contains("products"));
+        assert!(indices.headers.iter().any(|(key, _)| key == "content-type"));
+    });
+    let running = pid(&host);
+    assert_eq!(
+        client
+            .execute(&Execute::new(&config, None, &Method::GET, "/", ""), "en")
+            .unwrap()
+            .code,
+        200
+    );
+    assert_eq!(pid(&host), running);
+    server.join().unwrap()
+}
+
+#[test]
+fn disable_during_write_discards_late_replies_and_reenable_uses_a_new_worker() -> io::Result<()> {
+    let install = installation()?;
+    let mut host = Host::installed_at(install.path().to_owned());
+    let listener = TcpListener::bind("127.0.0.1:0")?;
+    let config = config(&listener)?;
+    let (observed, wrote) = std::sync::mpsc::channel();
+    let (release, proceed) = std::sync::mpsc::channel();
+    let server = std::thread::spawn(move || -> io::Result<()> {
+        let mut write = accept(&listener)?;
+        assert!(headers(&mut write)?.starts_with("POST /_bulk "));
+        observed.send(()).unwrap();
+        proceed.recv_timeout(Duration::from_secs(5)).unwrap();
+        let _ = respond(&mut write, "200 OK", "{}");
+        let mut read = accept(&listener)?;
+        assert!(headers(&mut read)?.starts_with("GET / "));
+        respond(&mut read, "200 OK", "{}")
+    });
+    let old = host.client();
+    let first = std::thread::scope(|scope| {
+        let outcome = scope.spawn(|| {
+            old.execute(
+                &Execute::new(&config, None, &Method::POST, "/_bulk", "{\"index\":{}}\n{}"),
+                "en",
+            )
+        });
+        wrote.recv_timeout(Duration::from_secs(5)).unwrap();
+        let first = pid(&host);
+        host.set_enabled(false);
+        assert!(matches!(
+            outcome.join().unwrap(),
+            Err(Error::OutcomeUnknown)
+        ));
+        assert_eq!(host.status(), Status::Disabled);
+        assert!(matches!(
+            host.client()
+                .execute(&Execute::new(&config, None, &Method::GET, "/", ""), "en"),
+            Err(Error::Disabled)
+        ));
+        first
+    });
+    release.send(()).unwrap();
+    host.set_enabled(true);
+    wait_stopped(&host);
+    assert!(matches!(
+        old.execute(&Execute::new(&config, None, &Method::GET, "/", ""), "en"),
+        Err(Error::Stopped)
+    ));
+    assert_eq!(
+        host.client()
+            .execute(&Execute::new(&config, None, &Method::GET, "/", ""), "en")
+            .unwrap()
+            .code,
+        200
+    );
+    assert_ne!(pid(&host), first);
+    server.join().unwrap()
+}
+
+#[test]
+fn anonymous_credentials_are_omitted_and_trusted_ca_stays_out_of_settings() -> io::Result<()> {
     let config = Config {
+        url: "https://localhost".into(),
         auth: Auth::None,
+        ca_file: "relative.pem".into(),
         ..Config::default()
     };
-    let job = Request::new(&config, Some("unused"), &reqwest::Method::GET, "/", "");
-    assert!(!serde_json::to_string(&job)?.contains("unused"));
+    let request = Execute::new(&config, Some("secret-sentinel"), &Method::GET, "/", "");
+    let project = serde_json::to_string(&config)?;
+    let wire = serde_json::to_value(&request)?;
+    assert!(!project.contains("relative.pem"));
+    assert_eq!(wire["trusted_ca"], "relative.pem");
+    assert!(!wire.to_string().contains("secret-sentinel"));
+    assert!(wire.get("secret").is_none());
+    let install = installation()?;
+    let host = Host::installed_at(install.path().to_owned());
     assert!(
-        job.send(&Path::new(WORKER).with_extension("missing"))
-            .is_err()
+        matches!(host.client().execute(&request, "en"), Err(Error::Backend(message)) if message.contains("absolute"))
     );
     Ok(())
 }
 
 #[test]
-fn local_trust_path_survives_the_wire_but_not_project_serialization() -> io::Result<()> {
-    let config = Config {
-        url: "https://localhost".into(),
-        ca_file: "relative.pem".into(),
-        ..Config::default()
-    };
-    assert!(!serde_json::to_string(&config)?.contains("relative.pem"));
-    let job = Request::new(&config, None, &reqwest::Method::GET, "/", "");
-    let Reply::V1(result) = job.send(Path::new(WORKER))?;
-    assert_eq!(
-        result.err(),
-        config
-            .ca_path(&url::Url::parse(&config.url).expect("url"))
-            .err()
+fn a_write_with_a_lost_http_reply_is_never_replayed() -> io::Result<()> {
+    let install = installation()?;
+    let host = Host::installed_at(install.path().to_owned());
+    let listener = TcpListener::bind("127.0.0.1:0")?;
+    let config = config(&listener)?;
+    let (accepted, received) = std::sync::mpsc::channel();
+    let (check, reply_finished) = std::sync::mpsc::channel();
+    let server = std::thread::spawn(move || {
+        let mut socket = accept(&listener).unwrap();
+        assert!(headers(&mut socket).unwrap().starts_with("POST /_bulk "));
+        // Drain the small body so the request has reached the fixture before the reset.
+        let mut body = [0; 3];
+        socket.read_exact(&mut body).unwrap();
+        assert_eq!(&body, b"{}\n");
+        drop(socket);
+        accepted.send(()).unwrap();
+        reply_finished.recv_timeout(Duration::from_secs(3)).unwrap();
+        assert!(
+            matches!(listener.accept(), Err(error) if error.kind() == io::ErrorKind::WouldBlock)
+        );
+    });
+    let outcome = host.client().execute(
+        &Execute::new(&config, None, &Method::POST, "/_bulk", "{}"),
+        "en",
     );
+    received.recv_timeout(Duration::from_secs(3)).unwrap();
+    assert!(matches!(outcome, Err(Error::OutcomeUnknown)));
+    check.send(()).unwrap();
+    server.join().unwrap();
     Ok(())
 }

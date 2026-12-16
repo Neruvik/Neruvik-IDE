@@ -136,6 +136,7 @@ impl Dashboard {
     pub(super) fn start(
         &mut self,
         ctx: &Context,
+        client: elasticsearch::Client,
         config: elasticsearch::Config,
         root: PathBuf,
         environment: String,
@@ -151,6 +152,7 @@ impl Dashboard {
         let ctx = ctx.clone();
         std::thread::spawn(move || {
             let result = read_cluster(
+                &client,
                 &config,
                 &root,
                 &environment,
@@ -1182,6 +1184,7 @@ fn draw_grid(painter: &egui::Painter, plot: egui::Rect, minutes: u16) {
 }
 
 fn read_cluster(
+    client: &elasticsearch::Client,
     config: &elasticsearch::Config,
     root: &std::path::Path,
     environment: &str,
@@ -1190,9 +1193,15 @@ fn read_cluster(
 ) -> Result<Reading, String> {
     let secret = elasticsearch::read_secret(config, root, environment)?;
     let get = |path| -> Result<Value, (u16, String)> {
-        let (code, response) =
-            elasticsearch::request(config, secret.as_deref(), reqwest::Method::GET, path, "")
-                .map_err(|error| (0, error))?;
+        let (code, response) = elasticsearch::request(
+            client,
+            config,
+            secret.as_deref(),
+            &reqwest::Method::GET,
+            path,
+            "",
+        )
+        .map_err(|error| (0, error))?;
         if !(200..300).contains(&code) {
             return Err((code, format!("HTTP {code}")));
         }
@@ -1306,8 +1315,15 @@ mod tests {
                 .map_err(|error| error.to_string())?,
             ..Default::default()
         };
-        let reading =
-            super::read_cluster(&config, std::path::Path::new("."), "Local", true, false)?;
+        let host = crate::elasticsearch::test_host();
+        let reading = super::read_cluster(
+            &host.client(),
+            &config,
+            std::path::Path::new("."),
+            "Local",
+            true,
+            false,
+        )?;
         assert!(reading.version.is_some());
         assert!(
             reading.health?["number_of_nodes"]

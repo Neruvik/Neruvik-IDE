@@ -1,0 +1,18 @@
+[package]
+name = "neruvik-plugin-host"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.100"
+license = "MIT"
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+dunce = "1"
+neruvik-plugin-api = { path = "../plugin-api" }
+serde_json = "1"
+
+[dev-dependencies]
+tempfile = "3"

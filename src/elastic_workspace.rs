@@ -226,6 +226,9 @@ impl Panel {
 
 impl App {
     pub(super) fn open_elastic_workspace(&mut self, ctx: &Context) {
+        if !self.preferences.elasticsearch_enabled {
+            return;
+        }
         if !self.elastic_workspace.is_open() {
             self.select_elastic_environment(self.environment.clone(), ctx);
         }
@@ -233,6 +236,9 @@ impl App {
     }
 
     pub(super) fn configure_elastic_environment(&mut self, ctx: &Context) {
+        if !self.preferences.elasticsearch_enabled {
+            return;
+        }
         self.select_elastic_environment(self.environment.clone(), ctx);
         self.show_tool(tools::Tool::Elasticsearch);
     }
@@ -266,7 +272,7 @@ impl App {
         mode: &'static str,
     ) {
         let window = &mut self.elastic_workspace;
-        if window.job.is_some() {
+        if !self.preferences.elasticsearch_enabled || window.job.is_some() {
             return;
         }
         let Some(workspace) = &self.workspace else {
@@ -290,20 +296,22 @@ impl App {
         let environment = window.environment.clone();
         let (tx, rx) = mpsc::channel();
         let ctx = ctx.clone();
+        let client = self.elastic_host.client();
         std::thread::spawn(move || {
             let result = (|| {
                 let secret = elasticsearch::read_secret(&config, &root, &environment)?;
                 let start = Instant::now();
                 let response = elasticsearch::request_with_headers(
+                    &client,
                     &config,
                     secret.as_deref(),
-                    method,
+                    &method,
                     &path,
                     &body,
                 )?;
                 let elapsed = start.elapsed().as_millis();
                 let supplement = if response.success() || mode == "index-detail" {
-                    indices::supplement(&config, secret.as_deref(), mode, &path)
+                    indices::supplement(&client, &config, secret.as_deref(), mode, &path)
                 } else {
                     indices::Supplement::None
                 };
@@ -508,12 +516,16 @@ impl App {
     }
 
     fn start_elastic_dashboard(&mut self, ctx: &Context) {
+        if !self.preferences.elasticsearch_enabled {
+            return;
+        }
         let panel = &mut self.elastic_workspace;
         if let Some(workspace) = &self.workspace
             && let Some(config) = workspace.settings.elasticsearch.get(&panel.environment)
         {
             panel.dashboard.start(
                 ctx,
+                self.elastic_host.client(),
                 config.clone(),
                 workspace.root().to_path_buf(),
                 panel.environment.clone(),

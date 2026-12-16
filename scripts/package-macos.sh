@@ -2,23 +2,29 @@
 set -eu
 cd "$(dirname "$0")/.."
 version="$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n 1)"
-binary=target/release/neruvik
+binary_dir=target/release
 if [ "${1:-}" = "--universal" ]; then
     rustup target add aarch64-apple-darwin x86_64-apple-darwin
-    cargo build --release --locked --target aarch64-apple-darwin
-    cargo build --release --locked --target x86_64-apple-darwin
-    binary=target/universal/neruvik
-    mkdir -p target/universal
-    lipo -create -output "$binary" \
-        target/aarch64-apple-darwin/release/neruvik \
-        target/x86_64-apple-darwin/release/neruvik
+    cargo build --release --locked -p neruvik -p neruvik-elastic --target aarch64-apple-darwin
+    cargo build --release --locked -p neruvik -p neruvik-elastic --target x86_64-apple-darwin
+    binary_dir=target/universal
+    mkdir -p "$binary_dir"
+    for executable in neruvik neruvik-elastic; do
+        lipo -create -output "$binary_dir/$executable" \
+            "target/aarch64-apple-darwin/release/$executable" \
+            "target/x86_64-apple-darwin/release/$executable"
+    done
 else
-    cargo build --release --locked
+    cargo build --release --locked -p neruvik -p neruvik-elastic
 fi
 bundle="target/Neruvik.app"
 rm -rf "$bundle"
 mkdir -p "$bundle/Contents/MacOS" "$bundle/Contents/Resources"
-install -m 755 "$binary" "$bundle/Contents/MacOS/neruvik"
+for executable in neruvik neruvik-elastic; do
+    install -m 755 "$binary_dir/$executable" "$bundle/Contents/MacOS/$executable"
+done
+sh scripts/stage-elastic-plugin.sh "$bundle/Contents/MacOS"
+codesign --force --sign - "$bundle/Contents/MacOS/neruvik-elastic"
 install -m 644 assets/neruvik.icns "$bundle/Contents/Resources/neruvik.icns"
 sh scripts/stage-licenses.sh "$bundle/Contents/Resources/licenses"
 cat > "$bundle/Contents/Info.plist" <<PLIST

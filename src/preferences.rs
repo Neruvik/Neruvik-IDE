@@ -35,6 +35,7 @@ pub struct Preferences {
     pub(super) auto_save: AutoSave,
     pub window: Option<Window>,
     pub language: crate::i18n::Language,
+    pub elasticsearch_enabled: bool,
     /// The proxy and the history of the HTTP client.
     pub http: crate::http::Settings,
 }
@@ -108,6 +109,7 @@ impl Default for Preferences {
             auto_save: AutoSave::Off,
             window: None,
             language: crate::i18n::Language::System,
+            elasticsearch_enabled: true,
             http: crate::http::Settings::default(),
         }
     }
@@ -429,6 +431,16 @@ mod tests {
         prefs.navigation_icons_only = true;
         let restored: Preferences = serde_json::from_str(&serde_json::to_string(&prefs)?)?;
         assert!(restored.navigation_icons_only);
+        Ok(())
+    }
+
+    #[test]
+    fn elasticsearch_defaults_to_enabled_and_persists_a_disable() -> serde_json::Result<()> {
+        let mut preferences: Preferences = serde_json::from_str("{}")?;
+        assert!(preferences.elasticsearch_enabled);
+        preferences.elasticsearch_enabled = false;
+        let restored: Preferences = serde_json::from_str(&serde_json::to_string(&preferences)?)?;
+        assert!(!restored.elasticsearch_enabled);
         Ok(())
     }
 

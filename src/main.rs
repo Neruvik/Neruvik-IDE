@@ -713,6 +713,7 @@ struct App {
     /// The carets of the active editor while there are several, and their gestures.
     carets: carets::Carets,
     elastic: elasticsearch::Panel,
+    elastic_host: neruvik_plugin_host::Host,
     elastic_workspace: elastic_workspace::Panel,
     git: git::Panel,
     welcome: welcome::Screen,
@@ -744,6 +745,8 @@ impl App {
     fn new(ctx: &Context, initial: Option<PathBuf>) -> Self {
         let recent_path = workspace::recent_path();
         let preferences_path = preferences::path();
+        let preferences = preferences::Preferences::load(preferences_path.as_deref());
+        let elastic_host = neruvik_plugin_host::Host::new(preferences.elasticsearch_enabled);
         let mut app = Self {
             palette: ui::Palette::default(),
             find: ui::LineDialog::default(),
@@ -794,7 +797,7 @@ impl App {
             command_line: String::new(),
             command_history: execution::History::default(),
             make: None,
-            preferences: preferences::Preferences::load(preferences_path.as_deref()),
+            preferences,
             preferences_path,
             preferences_open: false,
             preferences_page: preferences::Page::default(),
@@ -848,6 +851,7 @@ impl App {
             shift_down: false,
             carets: carets::Carets::default(),
             elastic: elasticsearch::Panel::default(),
+            elastic_host,
             elastic_workspace: elastic_workspace::Panel::default(),
             git: git::Panel::default(),
             welcome: welcome::Screen::default(),
@@ -908,6 +912,7 @@ impl App {
         self.task = 0;
         self.search = search::Panel::default();
         self.run_editor = None;
+        self.elastic_host.close_project();
         self.elastic = elasticsearch::Panel::default();
         self.elastic_workspace = elastic_workspace::Panel::default();
         self.git = git::Panel::default();
@@ -2203,6 +2208,7 @@ impl eframe::App for App {
 impl App {
     /// Stop the extension host and the language servers.
     fn shutdown(&mut self) {
+        self.elastic_host.stop();
         self.extensions.stop();
         language::stop_all(self.clients.drain().map(|(_, client)| client));
     }

@@ -614,8 +614,11 @@ mod tests {
                 .map_err(|error| error.to_string())?,
             ..Config::default()
         };
+        let host = elasticsearch::test_host();
+        let client = host.client();
         let request = |method, path: &str, body: &str| {
-            let response = elasticsearch::request_with_headers(&config, None, method, path, body)?;
+            let response =
+                elasticsearch::request_with_headers(&client, &config, None, &method, path, body)?;
             if response.success() {
                 Ok(response)
             } else {

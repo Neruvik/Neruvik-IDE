@@ -27,6 +27,7 @@ pub enum Page {
     Saving,
     Run,
     Terminal,
+    Plugins,
     Proxy,
     History,
     Shortcuts,
@@ -57,7 +58,7 @@ impl Group {
         match self {
             Self::Appearance => &[Page::Language, Page::Interface, Page::Theme],
             Self::Editor => &[Page::Editor, Page::Saving],
-            Self::Project => &[Page::Run, Page::Terminal],
+            Self::Project => &[Page::Run, Page::Terminal, Page::Plugins],
             Self::Http => &[Page::Proxy, Page::History],
         }
     }
@@ -79,6 +80,7 @@ impl Page {
             Self::Saving => t!("prefs.nav.saving"),
             Self::Run => t!("prefs.nav.run"),
             Self::Terminal => t!("prefs.nav.terminal"),
+            Self::Plugins => t!("sidebar.plugins.title"),
             Self::Proxy => t!("prefs.nav.proxy"),
             Self::History => t!("prefs.nav.history"),
             Self::Shortcuts => t!("prefs.page.shortcuts"),
@@ -94,6 +96,7 @@ impl Page {
             Self::Saving => t!("prefs.sub.saving"),
             Self::Run => t!("prefs.sub.run"),
             Self::Terminal => t!("prefs.sub.terminal"),
+            Self::Plugins => t!("elastic_plugin.preferences"),
             Self::Proxy => t!("prefs.sub.proxy"),
             Self::History => t!("prefs.sub.history"),
             Self::Shortcuts => t!("prefs.sub.shortcuts"),
@@ -152,6 +155,7 @@ impl Page {
                 "prefs.agent_budget",
                 "prefs.page.project",
             ],
+            Self::Plugins => &["sidebar.plugins.title", "elastic_plugin.enable"],
             Self::Proxy => &[
                 "prefs.nav.proxy",
                 "prefs.http.title",
@@ -408,6 +412,7 @@ impl App {
             Page::Saving,
             Page::Run,
             Page::Terminal,
+            Page::Plugins,
             Page::Proxy,
             Page::History,
             Page::Shortcuts,
@@ -442,6 +447,7 @@ impl App {
             Page::Saving => self.saving_page(ui),
             Page::Run => return self.run_page(ui),
             Page::Terminal => return self.terminal_page(ui),
+            Page::Plugins => self.elastic_plugin_ui(ui),
             Page::Proxy => self.proxy_page(ui),
             Page::History => self.history_page(ui),
             Page::Shortcuts => shortcuts_table(ui, query),

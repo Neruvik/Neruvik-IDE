@@ -61,8 +61,16 @@ jobs:
       - run: cargo clippy --locked --workspace --all-targets -- -D warnings
         working-directory: ${{ env.WORKDIR }}
       # Clippy with --all-targets already checks the non-test build.
+      - name: Stage Elasticsearch for integration QA
+        shell: bash
+        working-directory: ${{ env.WORKDIR }}
+        run: |
+          cargo build --locked -p neruvik-elastic
+          sh scripts/stage-elastic-plugin.sh target/debug
       - run: cargo test --locked --workspace
         working-directory: ${{ env.WORKDIR }}
+        env:
+          NERUVIK_QA_ELASTIC_PLUGIN_DIR: ${{ env.WORKDIR }}/target/debug
 
   minimal:
     runs-on: ubuntu-latest
@@ -77,4 +85,10 @@ jobs:
       - run: sh scripts/check-minimal.sh
       - run: cargo fast --locked
       - run: cargo clippy --locked --workspace --all-targets --no-default-features --features minimal -- -D warnings
+      - name: Stage Elasticsearch for integration QA
+        run: |
+          cargo build --locked -p neruvik-elastic
+          sh scripts/stage-elastic-plugin.sh target/debug
       - run: cargo test --locked --workspace --no-default-features --features minimal
+        env:
+          NERUVIK_QA_ELASTIC_PLUGIN_DIR: ${{ github.workspace }}/target/debug
