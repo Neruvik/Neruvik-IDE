@@ -1,0 +1,70 @@
+{
+  "name": "A response is saved as a file, shown in sections, and searched",
+  "feature": "data.http-response",
+  "fixture": "rust-basic",
+  "files": {
+    "api.http": "### Users\nGET ${HTTP}/users\n"
+  },
+  "http": {
+    "GET /users": {
+      "body": [
+        {
+          "name": "Ada"
+        },
+        {
+          "name": "Grace"
+        }
+      ]
+    }
+  },
+  "modes": [
+    "headless"
+  ],
+  "steps": [
+    {
+      "open": "api.http"
+    },
+    {
+      "frames": 5
+    },
+    {
+      "caret": [
+        2,
+        1
+      ]
+    },
+    {
+      "keys": "Mod+Enter"
+    },
+    {
+      "expect": {
+        "visible": "Headers 3",
+        "timeout_ms": 5000
+      }
+    },
+    {
+      "expect": {
+        "visible": "Open file"
+      }
+    },
+    {
+      "click": "Find"
+    },
+    {
+      "type": "grace"
+    },
+    {
+      "expect": {
+        "visible": "1 / 1"
+      }
+    },
+    {
+      "type": "zzz"
+    },
+    {
+      "expect": {
+        "visible": "No matches"
+      }
+    }
+  ]
+}

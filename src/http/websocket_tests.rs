@@ -258,10 +258,11 @@ fn check_history(root: &Path, port: u16) -> io::Result<()> {
     );
     let files = har::files(&root.join(".neruvik/http/history"));
     let name = files[0]
-        .file_name()
+        .parent()
+        .and_then(|folder| folder.file_name())
         .and_then(|name| name.to_str())
         .unwrap_or_default();
-    assert!(name.ends_with("-websocket.har"), "{name}");
+    assert!(name.ends_with("-websocket"), "{name}");
     let text = fs::read_to_string(&files[0])?;
     assert!(
         !text.contains("tok-12345"),
@@ -435,7 +436,11 @@ fn a_connection_that_is_refused_is_an_error_state_and_stays_in_the_history() -> 
         "{first}"
     );
     let files = har::files(&dir.path().join(".neruvik/http/history"));
-    assert!(files[0].to_string_lossy().ends_with("-websocket.har"));
+    assert!(
+        files[0]
+            .parent()
+            .is_some_and(|folder| folder.to_string_lossy().ends_with("-websocket"))
+    );
     Ok(())
 }
 

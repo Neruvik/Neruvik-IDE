@@ -1,9 +1,9 @@
 //! Sends a request and keeps the response in parts.
 
 use super::{
+    body_file::{self, Stored},
     cookies::Jar,
     digest::Challenge,
-    format::pretty_body,
     network::{Network, ProxyMode},
     syntax::{Request, Save},
 };
@@ -20,7 +20,6 @@ use std::{
     time::{Duration, Instant, SystemTime},
 };
 
-const MAX_RESPONSE: u64 = 2 * 1024 * 1024;
 const DEFAULT_TIMEOUT: Duration = Duration::from_secs(60);
 
 /// What came back, with how long it took.
@@ -30,7 +29,11 @@ pub struct Response {
     pub status: u16,
     pub reason: String,
     pub headers: Vec<(String, String)>,
+    /// The start of the body, up to [`body_file::MEMORY_LIMIT`] bytes; the scripts, the captures
+    /// and the view read it. The whole body is in [`Response::stored`].
     pub body: Vec<u8>,
+    /// The file the body was streamed to, when it was read from the network.
+    pub stored: Option<Stored>,
     pub elapsed_ms: u128,
     pub started: SystemTime,
     /// The `Cookie` header that went with the request, from the jar and the file.
@@ -49,6 +52,40 @@ impl Response {
         String::from_utf8_lossy(&self.body).into_owned()
     }
 
+    /// How many bytes the body has, which can be more than [`Response::body`] holds.
+    pub fn size(&self) -> u64 {
+        self.stored
+            .as_ref()
+            .map_or(self.body.len() as u64, |stored| stored.size)
+    }
+
+    /// Whether [`Response::body`] holds only the start of the body.
+    pub fn is_partial(&self) -> bool {
+        self.size() > self.body.len() as u64
+    }
+
+    /// What the body is, going by its type and its start.
+    pub fn kind(&self) -> body_file::Kind {
+        body_file::kind(self.header("content-type"), &self.body)
+    }
+
+    /// The text the view lays out: the whole body when it is small, otherwise its start; none
+    /// for an image or a file.
+    pub fn shown_text(&self) -> String {
+        if self.kind() != body_file::Kind::Text {
+            return String::new();
+        }
+        if self.size() <= body_file::FULL_VIEW_LIMIT {
+            return super::format::pretty_body(&self.text(), self.header("content-type"));
+        }
+        let mut end = self.body.len().min(body_file::PREVIEW_LIMIT);
+        // Whole lines, and no half of a character.
+        if let Some(line) = self.body[..end].iter().rposition(|byte| *byte == b'\n') {
+            end = line;
+        }
+        String::from_utf8_lossy(&self.body[..end]).into_owned()
+    }
+
     /// The status line, the headers and the body, as shown in the dock.
     pub fn display(&self) -> String {
         let headers: Vec<String> = self
@@ -57,13 +94,13 @@ impl Response {
             .map(|(name, value)| format!("{name}: {value}"))
             .collect();
         format!(
-            "HTTP {} {} · {} ms · {} B\n\n{}\n\n{}",
+            "HTTP {} {} · {} ms · {}\n\n{}\n\n{}",
             self.status,
             self.reason,
             self.elapsed_ms,
-            self.body.len(),
+            body_file::size_text(self.size()),
             headers.join("\n"),
-            pretty_body(&self.text(), self.header("content-type"))
+            self.shown_text()
         )
     }
 }
@@ -205,6 +242,16 @@ impl reqwest::cookie::CookieStore for Recorder {
 pub struct Transport {
     pub network: Network,
     pub jar: Option<(Arc<Jar>, PathBuf)>,
+    /// Where a body is written while it arrives; the temporary folder when none is given.
+    pub spool: Option<PathBuf>,
+}
+
+impl Transport {
+    fn spool_dir(&self) -> PathBuf {
+        self.spool
+            .clone()
+            .unwrap_or_else(|| std::env::temp_dir().join("neruvik-http"))
+    }
 }
 
 fn client(request: &Request, transport: &Transport) -> Result<reqwest::blocking::Client, String> {
@@ -281,8 +328,7 @@ pub(super) fn cookie_header(
 ///
 /// # Errors
 ///
-/// Fails when the URL or method is not usable, the connection fails, or the response
-/// is larger than 2 MiB.
+/// Fails when the URL or method is not usable, or the connection fails.
 #[cfg(test)]
 pub fn send(request: &Request) -> Result<Response, String> {
     send_with(request, &Transport::default())
@@ -308,8 +354,8 @@ pub fn send_with(request: &Request, transport: &Transport) -> Result<Response, S
 ///
 /// # Errors
 ///
-/// Fails when the URL or method is not usable, the connection fails, or the response is
-/// larger than 2 MiB.
+/// Fails when the URL or method is not usable, the connection fails, or the body cannot be
+/// written to disk.
 pub fn send_reply(request: &Request, transport: &Transport) -> Result<Reply, String> {
     let url = url::Url::parse(&request.url)
         .map_err(|e| t!("http.error.url", url = request.url, error = e).into_owned())?;
@@ -338,6 +384,7 @@ pub fn send_reply(request: &Request, transport: &Transport) -> Result<Reply, Str
             &method,
             cookie.as_deref(),
             authorization,
+            &transport.spool_dir(),
         )
     };
     let mut reply = attempt(None)?;
@@ -353,6 +400,13 @@ pub fn send_reply(request: &Request, transport: &Transport) -> Result<Reply, Str
             None => url.path().to_owned(),
         };
         let answer = challenge.answer(user, password, &request.method, &uri);
+        if let Reply::Whole(Response {
+            stored: Some(first),
+            ..
+        }) = &reply
+        {
+            let _ = fs::remove_file(&first.path);
+        }
         reply = attempt(Some(answer))?;
     }
     reply.head_mut().sent_cookie = cookie.or(jar_cookie);
@@ -401,6 +455,7 @@ fn exchange(
     method: &reqwest::Method,
     cookie: Option<&str>,
     authorization: Option<String>,
+    spool: &Path,
 ) -> Result<Reply, String> {
     let mut builder = client.request(method.clone(), url.clone());
     for (name, value) in &request.headers {
@@ -440,6 +495,7 @@ fn exchange(
         reason: status.canonical_reason().unwrap_or_default().to_owned(),
         headers: headers.clone(),
         body,
+        stored: None,
         elapsed_ms: clock.elapsed().as_millis(),
         started,
         sent_cookie: None,
@@ -450,15 +506,12 @@ fn exchange(
             body: response,
         }));
     }
-    let mut body = Vec::new();
-    response
-        .take(MAX_RESPONSE + 1)
-        .read_to_end(&mut body)
+    let limits = (body_file::MEMORY_LIMIT, body_file::SAVE_LIMIT);
+    let (body, stored) = body_file::receive(response, spool, limits)
         .map_err(|e| t!("http.error.read", error = e).into_owned())?;
-    if body.len() as u64 > MAX_RESPONSE {
-        return Err(t!("http.error.too_large").into_owned());
-    }
-    Ok(Reply::Whole(head(body)))
+    let mut whole = head(body);
+    whole.stored = Some(stored);
+    Ok(Reply::Whole(whole))
 }
 
 /// The first of `path`, `path-1`, `path-2`... (suffix before the extension) that is free.
@@ -494,7 +547,10 @@ pub fn save_body(save: &Save, response: &Response, directory: &Path) -> Result<P
         if let Some(parent) = path.parent() {
             fs::create_dir_all(parent)?;
         }
-        fs::write(&path, &response.body)
+        match &response.stored {
+            Some(stored) => fs::copy(&stored.path, &path).map(drop),
+            None => fs::write(&path, &response.body),
+        }
     };
     write().map_err(|e| t!("http.error.save", path = path.display(), error = e).into_owned())?;
     Ok(path)
@@ -695,6 +751,7 @@ mod tests {
             reason: "OK".into(),
             headers: Vec::new(),
             body: b"one".to_vec(),
+            stored: None,
             elapsed_ms: 1,
             started: SystemTime::now(),
             sent_cookie: None,
@@ -754,5 +811,98 @@ mod tests {
         send(&me).unwrap();
         let seen = server.join().unwrap();
         assert!(seen[1].contains("Bearer tok-123"), "{}", seen[1]);
+    }
+
+    fn reply_with(kind: &str, body: &[u8]) -> Vec<u8> {
+        let mut reply = format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: {kind}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+            body.len()
+        )
+        .into_bytes();
+        reply.extend_from_slice(body);
+        reply
+    }
+
+    /// Serves one canned response of raw bytes.
+    fn serve_bytes(reply: Vec<u8>) -> u16 {
+        let listener = TcpListener::bind("127.0.0.1:0").expect("a free port");
+        let port = listener.local_addr().expect("an address").port();
+        std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().expect("a connection");
+            let mut buffer = [0_u8; 8192];
+            let _ = stream.read(&mut buffer);
+            let _ = stream.write_all(&reply);
+        });
+        port
+    }
+
+    #[test]
+    fn a_body_of_several_megabytes_is_saved_whole_and_only_its_start_is_kept_in_memory() {
+        let spool = tempfile::tempdir().expect("a folder");
+        let line = "{\"id\": 1, \"name\": \"alpha\"},\n";
+        let body: String = line.repeat(8_400_000 / line.len());
+        let port = serve_bytes(reply_with("application/json", body.as_bytes()));
+        let transport = Transport {
+            spool: Some(spool.path().to_path_buf()),
+            ..Transport::default()
+        };
+        let response = send_with(&request(port, "GET", "/big"), &transport).expect("a response");
+        let stored = response.stored.as_ref().expect("a stored body");
+        assert_eq!(stored.size, body.len() as u64);
+        assert!(!stored.limit_hit);
+        assert_eq!(response.size(), body.len() as u64);
+        assert!(response.is_partial());
+        assert_eq!(response.body.len(), body_file::MEMORY_LIMIT);
+        assert_eq!(fs::read(&stored.path).expect("the file"), body.as_bytes());
+        // The view gets only the start of it, in whole lines.
+        let shown = response.shown_text();
+        assert!(
+            shown.len() <= body_file::PREVIEW_LIMIT && shown.ends_with("},"),
+            "{}",
+            shown.len()
+        );
+        assert!(
+            response.display().contains("8.0 MB"),
+            "{}",
+            response.display().lines().next().unwrap_or_default()
+        );
+    }
+
+    #[test]
+    fn an_image_has_no_text_in_the_view_and_a_file_of_its_own() {
+        let spool = tempfile::tempdir().expect("a folder");
+        let mut png = Vec::new();
+        image::RgbaImage::from_pixel(8, 8, image::Rgba([1, 2, 3, 255]))
+            .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+            .expect("a png");
+        let port = serve_bytes(reply_with("image/png", &png));
+        let transport = Transport {
+            spool: Some(spool.path().to_path_buf()),
+            ..Transport::default()
+        };
+        let response =
+            send_with(&request(port, "GET", "/logo.png"), &transport).expect("a response");
+        assert_eq!(response.kind(), body_file::Kind::Image);
+        assert_eq!(response.shown_text(), "");
+        assert_eq!(response.size(), png.len() as u64);
+        let stored = response.stored.expect("a stored body");
+        assert_eq!(fs::read(stored.path).expect("the file"), png);
+    }
+
+    #[test]
+    fn the_body_goes_where_save_points_as_well() {
+        let spool = tempfile::tempdir().expect("a folder");
+        let out = tempfile::tempdir().expect("a folder");
+        let port = serve_bytes(reply_with("application/json", b"{\"a\":1}"));
+        let transport = Transport {
+            spool: Some(spool.path().to_path_buf()),
+            ..Transport::default()
+        };
+        let response = send_with(&request(port, "GET", "/a"), &transport).expect("a response");
+        let path =
+            save_body(&Save::Keep("out/a.json".into()), &response, out.path()).expect("saved");
+        assert_eq!(fs::read(path).expect("the file"), b"{\"a\":1}");
+        // The spool file is still there for the history.
+        assert!(response.stored.is_some_and(|stored| stored.path.exists()));
     }
 }

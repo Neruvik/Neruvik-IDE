@@ -417,6 +417,43 @@ fn color_tags(
     split
 }
 
+/// The lines of `text` colored by the grammar of `syntax`, one laid-out line each with no line
+/// ending, the first token of each set in by `indent`. For text that is read, not edited: the
+/// whole text is colored at once, so it is meant for a few hundred kilobytes.
+pub(crate) fn colored_lines(
+    text: &str,
+    (syntax, set, theme): (&SyntaxReference, &SyntaxSet, &Theme),
+    (size, indent): (f32, f32),
+) -> Vec<LayoutJob> {
+    let palette = pal();
+    let mut highlighter = syntect::easy::HighlightLines::new(syntax, theme);
+    LinesWithEndings::from(text)
+        .map(|line| {
+            let mut job = LayoutJob::default();
+            let mut indent = indent;
+            let tokens = highlighter
+                .highlight_line(line, set)
+                .unwrap_or_else(|_| vec![(syntect::highlighting::Style::default(), line)]);
+            for (style, token) in tokens {
+                let token = token.trim_end_matches(['\n', '\r']);
+                if token.is_empty() {
+                    continue;
+                }
+                job.append(
+                    token,
+                    std::mem::take(&mut indent),
+                    TextFormat {
+                        font_id: FontId::monospace(size),
+                        color: syntax_color(style.foreground, palette),
+                        ..TextFormat::default()
+                    },
+                );
+            }
+            job
+        })
+        .collect()
+}
+
 fn syntax_color(color: syntect::highlighting::Color, palette: &crate::theme::Palette) -> Color32 {
     // Adjust only editor tokens, keeping the shared UI accents unchanged.
     let readable = |token: Color32| match palette.id {

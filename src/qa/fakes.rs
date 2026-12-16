@@ -59,6 +59,16 @@ pub struct HttpReply {
     /// and then, until the client hangs up or the run ends.
     #[serde(default)]
     stay_open: bool,
+    /// The `Content-Type` of the reply; by default `application/json` for a body that is JSON
+    /// and `text/plain` for any other.
+    #[serde(default)]
+    content_type: Option<String>,
+    /// Send the text of `body` this many times in a row, for a body of several megabytes.
+    #[serde(default)]
+    repeat: Option<usize>,
+    /// The body as base64, for bytes that are not text such as an image. `body` is then not used.
+    #[serde(default)]
+    base64: Option<String>,
     /// Accept a WebSocket upgrade on this path and talk like this. The reply's `body` and
     /// `stream` are then not used.
     #[serde(default)]
@@ -118,7 +128,8 @@ impl StreamEvent {
 /// What the server answers to one path.
 struct Prepared {
     status: u16,
-    body: String,
+    body: Vec<u8>,
+    content_type: Option<String>,
     stream: Option<Vec<StreamEvent>>,
     stay_open: bool,
     websocket: Option<SocketScript>,
@@ -309,21 +320,31 @@ impl HttpServer {
         let replies: BTreeMap<String, Prepared> = replies
             .iter()
             .map(|(key, reply)| {
-                let body = match &reply.body {
+                let text = match &reply.body {
                     Value::Null => String::new(),
                     Value::String(text) => text.clone(),
                     value => value.to_string(),
                 };
+                let body = match &reply.base64 {
+                    Some(encoded) => {
+                        base64::Engine::decode(&base64::engine::general_purpose::STANDARD, encoded)
+                            .map_err(|error| {
+                                io::Error::new(io::ErrorKind::InvalidData, error.to_string())
+                            })?
+                    }
+                    None => text.repeat(reply.repeat.unwrap_or(1)).into_bytes(),
+                };
                 let prepared = Prepared {
                     status: reply.status,
                     body,
+                    content_type: reply.content_type.clone(),
                     stream: reply.stream.clone(),
                     stay_open: reply.stay_open,
                     websocket: reply.websocket.clone(),
                 };
-                (key.clone(), prepared)
+                Ok((key.clone(), prepared))
             })
-            .collect();
+            .collect::<io::Result<_>>()?;
         let replies = Arc::new(replies);
         let stopped = Arc::clone(&stop);
         let thread = std::thread::spawn(move || {
@@ -418,7 +439,8 @@ fn answer(
     let path = path.split('?').next().unwrap_or_default();
     let missing = Prepared {
         status: 404,
-        body: format!("no reply for {method} {path}"),
+        body: format!("no reply for {method} {path}").into_bytes(),
+        content_type: None,
         stream: None,
         stay_open: false,
         websocket: None,
@@ -428,17 +450,21 @@ fn answer(
         return stream_events(reader.into_inner(), events, reply.stay_open, stop);
     }
     let (status, body) = (reply.status, &reply.body);
-    let kind = if serde_json::from_str::<Value>(body).is_ok() {
-        "application/json"
-    } else {
-        "text/plain"
-    };
+    let kind = reply.content_type.as_deref().unwrap_or_else(|| {
+        if serde_json::from_slice::<Value>(body).is_ok() {
+            "application/json"
+        } else {
+            "text/plain"
+        }
+    });
+    let mut out = reader.into_inner();
     write!(
-        reader.into_inner(),
+        out,
         "HTTP/1.1 {status} QA\r\nContent-Type: {kind}\r\nContent-Length: {}\r\n\
-         Connection: close\r\n\r\n{body}",
+         Connection: close\r\n\r\n",
         body.len()
-    )
+    )?;
+    out.write_all(body)
 }
 
 /// Accepts the WebSocket upgrade and plays `script` until the client closes or the run ends.

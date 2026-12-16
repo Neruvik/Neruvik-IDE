@@ -4,7 +4,7 @@
 //! Nothing here touches the editor or the network, so the module can move into a plugin.
 
 use super::{
-    clock, curl,
+    body_file, clock, curl,
     format::pretty_body,
     har,
     syntax::{GRAPHQL, Origin, Protocol, Request, WEBSOCKET},
@@ -73,6 +73,8 @@ pub struct Detail {
     pub request_body: String,
     pub response_headers: Vec<(String, String)>,
     pub response_body: String,
+    /// The file that holds the body, when the exchange has one: `content._file` of the HAR entry.
+    pub response_file: Option<PathBuf>,
     /// The messages of a WebSocket session, in order.
     pub messages: Vec<Message>,
     /// How a WebSocket session closed.
@@ -121,6 +123,20 @@ fn parse_started(text: &str) -> u64 {
         + second
 }
 
+/// The start of a body file that holds text, as much as the history shows.
+fn text_start(file: &Path, mime: Option<&str>) -> String {
+    use std::io::Read as _;
+    let mut head = Vec::new();
+    let read = fs::File::open(file)
+        .and_then(|file| file.take(body_file::HAR_TEXT_LIMIT).read_to_end(&mut head))
+        .is_ok();
+    if read && body_file::kind(mime, &head) == body_file::Kind::Text {
+        String::from_utf8_lossy(&head).into_owned()
+    } else {
+        String::new()
+    }
+}
+
 /// Reads a HAR file; none when it is not one or has no entry.
 pub fn read(path: &Path) -> Option<Detail> {
     let text = fs::read_to_string(path).ok()?;
@@ -130,7 +146,13 @@ pub fn read(path: &Path) -> Option<Detail> {
     let response = &entry["response"];
     let origin = &entry["_neruvik"];
     let status = u16::try_from(response["status"].as_u64().unwrap_or(0)).unwrap_or(0);
-    let body = response["content"]["text"].as_str().unwrap_or_default();
+    let file = har::body_path(path);
+    let body = match response["content"]["text"].as_str() {
+        Some(text) => text.to_owned(),
+        None => file.as_deref().map_or_else(String::new, |file| {
+            text_start(file, response["content"]["mimeType"].as_str())
+        }),
+    };
     let size = response["content"]["size"]
         .as_u64()
         .unwrap_or(body.len() as u64);
@@ -168,7 +190,8 @@ pub fn read(path: &Path) -> Option<Detail> {
             .unwrap_or_default()
             .to_owned(),
         response_headers: headers(&response["headers"]),
-        response_body: body.to_owned(),
+        response_body: body,
+        response_file: file,
         messages: entry["_webSocketMessages"]
             .as_array()
             .into_iter()
@@ -238,11 +261,11 @@ pub fn refresh(history: &Path, known: Vec<Summary>) -> Vec<Summary> {
     entries
 }
 
-/// Removes every file of the history; how many went.
+/// Removes every exchange of the history, with the files of its folder; how many went.
 pub fn clear(history: &Path) -> usize {
     har::files(history)
         .into_iter()
-        .filter(|path| fs::remove_file(path).is_ok())
+        .filter(|path| har::remove(path).is_ok())
         .count()
 }
 
@@ -558,6 +581,7 @@ mod tests {
             reason: String::new(),
             headers: vec![("Content-Type".into(), "application/json".into())],
             body: body.as_bytes().to_vec(),
+            stored: None,
             elapsed_ms: 142,
             started: SystemTime::now(),
             sent_cookie: None,
@@ -569,9 +593,22 @@ mod tests {
     fn saved_exchanges_are_read_back_with_where_they_came_from() {
         let dir = tempfile::tempdir().unwrap();
         let (request, response) = exchange(200, "{\"id\": 42}");
-        har::save(dir.path(), &request, &response, &[], 200).unwrap();
+        har::save(
+            dir.path(),
+            &request,
+            &response,
+            &[],
+            har::Retention::entries(200),
+        )
+        .unwrap();
         let (request, _) = exchange(0, "");
-        har::save_failure(dir.path(), &request, "connection refused", 200).unwrap();
+        har::save_failure(
+            dir.path(),
+            &request,
+            "connection refused",
+            har::Retention::entries(200),
+        )
+        .unwrap();
         let entries = refresh(dir.path(), Vec::new());
         assert_eq!(entries.len(), 2);
         let ok = entries.iter().find(|entry| entry.status == 200).unwrap();
@@ -595,7 +632,14 @@ mod tests {
     fn an_entry_goes_back_into_a_http_file_and_into_curl() {
         let dir = tempfile::tempdir().unwrap();
         let (request, response) = exchange(200, "{}");
-        let path = har::save(dir.path(), &request, &response, &[], 200).unwrap();
+        let path = har::save(
+            dir.path(),
+            &request,
+            &response,
+            &[],
+            har::Retention::entries(200),
+        )
+        .unwrap();
         let detail = read(&path).unwrap();
         assert_eq!(
             detail.to_http(),
@@ -619,12 +663,26 @@ mod tests {
         );
         bad.headers
             .push(("Date".into(), "Sat, 12 Dec 2026 10:28:42 GMT".into()));
-        let first = har::save(dir.path(), &request, &bad, &[], 200).unwrap();
+        let first = har::save(
+            dir.path(),
+            &request,
+            &bad,
+            &[],
+            har::Retention::entries(200),
+        )
+        .unwrap();
         let (request, mut good) =
             exchange(200, "{\"id\": 42, \"name\": \"kern\", \"private\": true}");
         good.headers
             .push(("Date".into(), "Sat, 12 Dec 2026 10:31:07 GMT".into()));
-        let second = har::save(dir.path(), &request, &good, &[], 200).unwrap();
+        let second = har::save(
+            dir.path(),
+            &request,
+            &good,
+            &[],
+            har::Retention::entries(200),
+        )
+        .unwrap();
         let compared = compare(read(&first).unwrap(), read(&second).unwrap());
         assert_eq!(changes(&compared.headers), 1);
         assert_eq!(changes(&compared.body), 3);

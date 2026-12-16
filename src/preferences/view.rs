@@ -161,6 +161,7 @@ impl Page {
             Self::History => &[
                 "prefs.nav.history",
                 "prefs.http.history_limit",
+                "prefs.http.history_size",
                 "prefs.http.script_limit",
                 "prefs.http.cookies",
                 "prefs.page.http",
@@ -856,6 +857,18 @@ impl App {
                 pad: 12,
             };
             number_field(ui, &spec, &mut settings.history_limit);
+        });
+        setting_row(ui, &t!("prefs.http.history_size"), None, 32.0, |ui| {
+            let spec = Number {
+                id: "history-size",
+                min: 0,
+                max: crate::http::settings::MAX_HISTORY_MEGABYTES,
+                decimals: 0,
+                suffix: " MB",
+                width: 110.0,
+                pad: 12,
+            };
+            number_field(ui, &spec, &mut settings.history_megabytes);
         });
         setting_row(ui, &t!("prefs.http.script_limit"), None, 32.0, |ui| {
             let spec = Number {

@@ -94,6 +94,8 @@ pub struct Row {
     /// The tokens the request used.
     pub auth: Vec<oauth::Used>,
     pub protocol: super::Protocol,
+    /// The file of the body of the response, and how the view shows it.
+    pub body: Option<super::body_file::Info>,
 }
 
 /// The requests of one run and what came of them.
@@ -155,6 +157,7 @@ impl Batch {
             scripts: Vec::new(),
             auth: Vec::new(),
             protocol: super::Protocol::default(),
+            body: None,
         });
     }
 
@@ -191,6 +194,7 @@ impl Batch {
             } else {
                 super::Protocol::default()
             },
+            body: None,
         });
         self.skipped_live |= socket;
     }
@@ -342,6 +346,10 @@ impl App {
                 ssl,
             },
             jar: self.http_jar(),
+            spool: root.map(|root| {
+                root.join(neruvik::DATA_DIR)
+                    .join(super::body_file::SPOOL_DIR)
+            }),
         }
     }
 
@@ -687,7 +695,7 @@ impl App {
             .parent()
             .map_or_else(|| root.clone(), PathBuf::from);
         let transport = self.http_transport(&ready.file, ready.selected.as_deref());
-        let limit = self.preferences.http.limit();
+        let limit = self.preferences.http.retention();
         let limits = self.preferences.http.script_limits();
         let kit = self.http_auth_kit(ready.selected.as_deref(), ctx);
         let trusted = self
@@ -768,6 +776,7 @@ impl App {
             scripts: finished.effects.runs,
             auth: finished.effects.auth,
             protocol: meta.protocol,
+            body: finished.body,
         });
         if transport_error {
             let error = match &batch.rows.last().map(|row| &row.state) {
@@ -849,6 +858,7 @@ impl App {
                 let row = &batch.rows[open];
                 let scripts = row.scripts.clone();
                 self.http.result = row.text.clone();
+                self.http.response = super::response_body::Shown::new(row.body.clone());
                 let protocol = row.protocol;
                 self.http.notes = row.notes.clone();
                 self.http.tab =
@@ -918,7 +928,7 @@ fn send_one(
     root: &Path,
     directory: &Path,
     transport: &Transport,
-    (limit, limits, kit, trusted): (usize, Limits, oauth::Kit, bool),
+    (limit, limits, kit, trusted): (super::har::Retention, Limits, oauth::Kit, bool),
     live: Option<live::Link>,
 ) -> Finished {
     let Ready {
@@ -963,6 +973,7 @@ fn send_one(
                 effects,
                 refused: true,
                 history: None,
+                body: None,
             },
         ),
     };
@@ -975,6 +986,7 @@ fn send_one(
         effects: outcome.effects,
         refused: outcome.refused,
         history: outcome.history,
+        body: outcome.body,
     }
 }
 
@@ -1536,10 +1548,11 @@ mod tests {
             .map(|event| event.detail.clone())
             .collect();
         assert!(!details.contains("s3cret-value"), "{details}");
-        let history = fs::read_dir(root.join(".neruvik/http/history"))?
-            .flatten()
-            .map(|entry| fs::read_to_string(entry.path()).unwrap_or_default())
+        let history = super::super::har::files(&root.join(".neruvik/http/history"))
+            .iter()
+            .map(|path| fs::read_to_string(path).unwrap_or_default())
             .collect::<String>();
+        assert!(!history.is_empty(), "the history has an entry");
         assert!(
             !history.contains("tok-one-aaaa") && !history.contains("tok-two-bbbb"),
             "tokens stay out of the history: {history}"
@@ -1634,6 +1647,150 @@ mod tests {
             serde_json::from_str(seen[0].split("\r\n\r\n").nth(1).unwrap_or_default())
                 .map_err(io::Error::other)?;
         assert_eq!(body["variables"], serde_json::json!({"id": "7"}));
+        Ok(())
+    }
+
+    #[test]
+    fn a_response_is_saved_as_a_file_next_to_its_history_entry_and_the_view_knows_it()
+    -> io::Result<()> {
+        let (port, server) = serve(vec![reply("", "{\"id\": 42}")]);
+        let dir = tempfile::tempdir()?;
+        fs::write(
+            dir.path().join("api.http"),
+            format!("### One\nGET http://127.0.0.1:{port}/one\n"),
+        )?;
+        let (mut app, ctx) = app_in(dir.path(), "api.http");
+        app.start_http(0, None, &ctx);
+        wait(&mut app, &ctx);
+        server.join().expect("the server");
+        let history = dir.path().join(".neruvik/http/history");
+        let files = super::super::har::files(&history);
+        assert_eq!(files.len(), 1);
+        let folder = files[0].parent().expect("a folder");
+        assert_eq!(
+            fs::read_to_string(folder.join("response.json"))?,
+            "{\"id\": 42}"
+        );
+        assert!(folder.join("request.http").is_file());
+        let info = app
+            .http
+            .response
+            .info
+            .clone()
+            .expect("the file of the body");
+        assert_eq!(info.kind, super::super::body_file::Kind::Text);
+        assert!(!info.preview_only);
+        assert_eq!(dir.path().join(&info.file), folder.join("response.json"));
+        // Nothing is left in the spool folder.
+        let spool = dir.path().join(".neruvik/http/spool");
+        assert_eq!(fs::read_dir(spool).map_or(0, Iterator::count), 0);
+        Ok(())
+    }
+
+    #[test]
+    fn a_body_of_several_megabytes_is_collapsed_and_its_file_holds_all_of_it() -> io::Result<()> {
+        let line = "{\"id\": 1, \"name\": \"alpha\"},\n";
+        let body = line.repeat(5_000_000 / line.len());
+        let (port, server) = serve(vec![reply("", &body)]);
+        let dir = tempfile::tempdir()?;
+        fs::write(
+            dir.path().join("api.http"),
+            format!("### Big\nGET http://127.0.0.1:{port}/big\n"),
+        )?;
+        let (mut app, ctx) = app_in(dir.path(), "api.http");
+        app.start_http(0, None, &ctx);
+        wait(&mut app, &ctx);
+        server.join().expect("the server");
+        let info = app
+            .http
+            .response
+            .info
+            .clone()
+            .expect("the file of the body");
+        assert!(info.preview_only);
+        assert_eq!(info.size, body.len() as u64);
+        assert_eq!(fs::read(dir.path().join(&info.file))?.len(), body.len());
+        let parsed = super::super::view::parse(&app.http.result);
+        assert!(parsed.body.len() <= super::super::body_file::PREVIEW_LIMIT);
+        assert!(
+            app.http.result.contains("4.8 MB"),
+            "{}",
+            &app.http.result[..80]
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn a_request_that_is_not_logged_keeps_its_body_in_a_folder_of_its_own() -> io::Result<()> {
+        let (port, server) = serve(vec![reply("", "{\"a\": 1}"), reply("", "{\"b\": 2}")]);
+        let dir = tempfile::tempdir()?;
+        fs::write(
+            dir.path().join("api.http"),
+            format!("### One\n# @no-log\nGET http://127.0.0.1:{port}/one\n"),
+        )?;
+        let (mut app, ctx) = app_in(dir.path(), "api.http");
+        for _ in 0..2 {
+            app.start_http(1, None, &ctx);
+            wait(&mut app, &ctx);
+        }
+        server.join().expect("the server");
+        assert_eq!(
+            super::super::har::files(&dir.path().join(".neruvik/http/history")).len(),
+            0
+        );
+        let info = app
+            .http
+            .response
+            .info
+            .clone()
+            .expect("the file of the body");
+        assert!(
+            info.file.starts_with(".neruvik/http/last"),
+            "{:?}",
+            info.file
+        );
+        // Only the last one stays.
+        assert_eq!(
+            fs::read_to_string(dir.path().join(&info.file))?,
+            "{\"b\": 2}"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn a_large_body_opens_its_start_in_a_scratch_tab_and_a_small_one_opens_its_file()
+    -> io::Result<()> {
+        let line = "{\"id\": 1, \"name\": \"alpha\"},\n";
+        let body = line.repeat(1_000_000 / line.len());
+        let (port, server) = serve(vec![reply("", &body), reply("", "{\"a\": 1}")]);
+        let dir = tempfile::tempdir()?;
+        fs::write(
+            dir.path().join("api.http"),
+            format!("### One\nGET http://127.0.0.1:{port}/one\n"),
+        )?;
+        let (mut app, ctx) = app_in(dir.path(), "api.http");
+        for _ in 0..2 {
+            app.open_tab(Path::new("api.http"));
+            app.start_http(0, None, &ctx);
+            wait(&mut app, &ctx);
+            let info = app
+                .http
+                .response
+                .info
+                .clone()
+                .expect("the file of the body");
+            app.open_response_file(&info);
+            let tab = &app.tabs[app.active.expect("a tab")];
+            if info.preview_only {
+                assert!(app.status.contains("start of the body"), "{}", app.status);
+                assert!(tab.text.len() as u64 <= crate::MAX_FILE);
+                assert!(tab.text.ends_with("},\n"));
+            } else {
+                assert_eq!(tab.relative, info.file);
+                assert_eq!(tab.text, "{\"a\": 1}");
+            }
+        }
+        server.join().expect("the server");
         Ok(())
     }
 }

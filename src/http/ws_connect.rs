@@ -349,6 +349,7 @@ fn answer(
             .to_owned(),
         headers,
         body: Vec::new(),
+        stored: None,
         elapsed_ms: started.1.elapsed().as_millis(),
         started: started.0,
         sent_cookie: None,

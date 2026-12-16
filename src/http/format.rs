@@ -3,13 +3,106 @@
 use super::syntax::{METHODS, request_line, variable};
 use serde_json::Value;
 
-/// A JSON body indented, anything else as it came.
+/// A JSON or XML body indented, anything else as it came. Only the view is indented: the saved
+/// file keeps the bytes that were received.
 pub(super) fn pretty_body(text: &str, content_type: Option<&str>) -> String {
+    let kind = super::body_file::media_type(content_type);
+    if kind.ends_with("xml") && !kind.contains("html") {
+        return pretty_xml(text).unwrap_or_else(|| text.to_owned());
+    }
     let json = content_type.is_none_or(|kind| kind.contains("json") || kind.contains("text/plain"));
     json.then(|| serde_json::from_str::<Value>(text).ok())
         .flatten()
         .and_then(|value| serde_json::to_string_pretty(&value).ok())
         .unwrap_or_else(|| text.to_owned())
+}
+
+/// A piece of an XML document.
+enum Piece<'a> {
+    Open(&'a str),
+    Close(&'a str),
+    /// A declaration, a comment, a CDATA section or an element that closes itself.
+    Whole(&'a str),
+    Text(&'a str),
+}
+
+/// Cuts an XML document into tags and text; none when a tag is not closed.
+fn xml_pieces(text: &str) -> Option<Vec<Piece<'_>>> {
+    let mut pieces = Vec::new();
+    let mut rest = text;
+    while !rest.is_empty() {
+        if let Some(tag) = rest.strip_prefix('<') {
+            let end = if tag.starts_with("!--") {
+                rest.find("-->")? + 3
+            } else if tag.starts_with("![CDATA[") {
+                rest.find("]]>")? + 3
+            } else {
+                rest.find('>')? + 1
+            };
+            let (piece, tail) = rest.split_at(end);
+            pieces.push(if piece.starts_with("</") {
+                Piece::Close(piece)
+            } else if piece.starts_with("<?") || piece.starts_with("<!") || piece.ends_with("/>") {
+                Piece::Whole(piece)
+            } else {
+                Piece::Open(piece)
+            });
+            rest = tail;
+        } else {
+            let end = rest.find('<').unwrap_or(rest.len());
+            let (piece, tail) = rest.split_at(end);
+            if !piece.trim().is_empty() {
+                pieces.push(Piece::Text(piece.trim()));
+            }
+            rest = tail;
+        }
+    }
+    Some(pieces)
+}
+
+/// An XML document with one tag to a line and two spaces for each level. A document that is
+/// already laid out in lines, or is not well balanced, is left as it is.
+fn pretty_xml(text: &str) -> Option<String> {
+    let text = text.trim();
+    if !text.starts_with('<') || text.lines().count() > 3 {
+        return None;
+    }
+    let pieces = xml_pieces(text)?;
+    let (mut out, mut depth, mut at) = (String::new(), 0_usize, 0);
+    let mut line = |depth: usize, parts: &[&str]| {
+        if !out.is_empty() {
+            out.push('\n');
+        }
+        out.push_str(&"  ".repeat(depth));
+        for part in parts {
+            out.push_str(part);
+        }
+    };
+    while let Some(piece) = pieces.get(at) {
+        match piece {
+            Piece::Open(open) => match (pieces.get(at + 1), pieces.get(at + 2)) {
+                (Some(Piece::Text(inner)), Some(Piece::Close(close))) => {
+                    line(depth, &[open, inner, close]);
+                    at += 2;
+                }
+                (Some(Piece::Close(close)), _) => {
+                    line(depth, &[open, close]);
+                    at += 1;
+                }
+                _ => {
+                    line(depth, &[open]);
+                    depth += 1;
+                }
+            },
+            Piece::Close(close) => {
+                depth = depth.checked_sub(1)?;
+                line(depth, &[close]);
+            }
+            Piece::Whole(tag) | Piece::Text(tag) => line(depth, &[tag]),
+        }
+        at += 1;
+    }
+    (depth == 0).then_some(out)
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -257,5 +350,20 @@ mod tests {
         let formatted = format_document(text);
         assert_eq!(formatted, expected);
         assert_eq!(format_document(&formatted), formatted);
+    }
+
+    #[test]
+    fn xml_is_indented_for_the_view_and_a_laid_out_document_is_left_alone() {
+        let kind = Some("application/xml; charset=utf-8");
+        let text = r#"<?xml version="1.0"?><a><b id="1">x</b><c/><d><e></e></d><!-- n --></a>"#;
+        assert_eq!(
+            pretty_body(text, kind),
+            "<?xml version=\"1.0\"?>\n<a>\n  <b id=\"1\">x</b>\n  <c/>\n  <d>\n    <e></e>\n  </d>\n  <!-- n -->\n</a>"
+        );
+        let laid_out = "<a>\n  <b/>\n  <c/>\n  <d/>\n</a>";
+        assert_eq!(pretty_body(laid_out, kind), laid_out);
+        // Not balanced, not XML, and HTML are untouched.
+        assert_eq!(pretty_body("<a><b></a>", kind), "<a><b></a>");
+        assert_eq!(pretty_body("<a><b/></a>", Some("text/html")), "<a><b/></a>");
     }
 }

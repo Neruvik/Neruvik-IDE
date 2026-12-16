@@ -146,9 +146,6 @@ http.error.connection:
 http.error.read:
   en: "Reading the response: %{error}"
   pl: "Odczyt odpowiedzi: %{error}"
-http.error.too_large:
-  en: "The response exceeds the 2 MiB limit"
-  pl: "Odpowiedź przekracza limit 2 MiB"
 http.error.no_result:
   en: "The request finished without a result"
   pl: "Żądanie zakończyło się bez wyniku"

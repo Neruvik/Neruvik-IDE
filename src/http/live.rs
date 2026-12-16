@@ -378,6 +378,7 @@ mod tests {
             reason: "OK".into(),
             headers: Vec::new(),
             body: Vec::new(),
+            stored: None,
             elapsed_ms: 1,
             started: SystemTime::now(),
             sent_cookie: None,

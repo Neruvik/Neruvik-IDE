@@ -8,8 +8,6 @@ pub(super) use neruvik_elastic::{
 };
 #[cfg(test)]
 use serde_json::Value;
-#[cfg(test)]
-use std::time::Duration;
 #[derive(Default)]
 pub struct Panel {
     environment: String,
@@ -291,6 +289,7 @@ mod tests {
     #[test]
     fn https_needs_the_selected_root() -> Result<(), Box<dyn std::error::Error>> {
         use rustls::pki_types::{CertificateDer, PrivateKeyDer, pem::PemObject};
+        use std::time::Duration;
         let dir = tempfile::tempdir()?;
         // Generate a short-lived self-signed server certificate. No test key lives in the repo.
         let generated = std::process::Command::new("openssl")
