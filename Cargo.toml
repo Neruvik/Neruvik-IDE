@@ -128,6 +128,13 @@ opt-level = 2
 [profile.dev.package.epaint]
 opt-level = 2
 
+# Text shaping runs for every syntax span when laying out a large edit.
+[profile.dev.package.harfrust]
+opt-level = 2
+
+[profile.dev.package.read-fonts]
+opt-level = 2
+
 [profile.dev.package.syntect]
 opt-level = 2
 

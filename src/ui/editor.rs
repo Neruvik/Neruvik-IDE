@@ -1714,9 +1714,18 @@ impl CodeView<'_> {
         ui: &Ui,
         output: &crate::text_edit::TextEditOutput,
         projection: &Projection,
+        rows: &LineRows,
     ) -> Option<usize> {
         let mut clicked = None;
+        // Cursor lookup scans the galley from the first row. Skip offscreen folds
+        // before that lookup, using the same wrapped lines as the gutter.
+        let clip = ui.clip_rect();
+        let top = output.galley_pos.y;
+        let visible = rows.visible(clip.top() - top, clip.bottom() - top);
         for badge in projection.badges() {
+            if !visible.contains(&badge.line) {
+                continue;
+            }
             let caret = output
                 .galley
                 .pos_from_cursor(CCursor::new(badge.at))
@@ -1770,12 +1779,12 @@ impl CodeView<'_> {
         ui: &mut Ui,
         (origin, active_row): (egui::Pos2, egui::layers::ShapeIdx),
         output: &crate::text_edit::TextEditOutput,
+        rows: &LineRows,
         (active_line, fold): (usize, Option<Folded<'_>>),
     ) -> (
         Option<usize>,
         Option<(usize, Option<crate::gutter::Action>)>,
     ) {
-        let rows = LineRows::new(&output.galley, self.row_height);
         let gutter = egui::Rect::from_min_size(
             origin,
             egui::vec2(self.gutter_width(), output.galley.size().y + 8.0),
@@ -1799,7 +1808,7 @@ impl CodeView<'_> {
         if self.scroll == Scroll::Line {
             self.center_row(ui, egui::pos2(output.galley_pos.x, top));
         }
-        let text_rows = (output.galley_pos.y, &rows);
+        let text_rows = (output.galley_pos.y, rows);
         let projection = fold.map(|fold| fold.projection);
         if self.line_numbers {
             self.paint_line_numbers(ui, gutter, text_rows, active_line, projection);
@@ -1934,12 +1943,15 @@ impl CodeView<'_> {
     /// Where the layout leaves room for the marker of each closed fold.
     fn badge_gaps(&self, ui: &Ui, projection: Option<&Projection>) -> Vec<(usize, f32)> {
         projection.map_or_else(Vec::new, |projection| {
+            let mut widths = std::collections::BTreeMap::new();
             projection
                 .badges()
                 .iter()
                 .filter(|badge| badge.kind == Kind::Closed)
                 .map(|badge| {
-                    let width = self.badge_galley(ui, badge.hidden).size().x;
+                    let width = *widths
+                        .entry(badge.hidden)
+                        .or_insert_with(|| self.badge_galley(ui, badge.hidden).size().x);
                     (badge.at, width + BADGE_PADDING * 2.0)
                 })
                 .collect()
@@ -2036,17 +2048,19 @@ impl CodeView<'_> {
                 || language::position(&tab.text, tab.cursor).line,
                 |line| DisplayLines(fold.map(|f| f.projection)).display(line),
             );
+        let rows = LineRows::new(&output.galley, row_height);
         let (toggle, click) = self.paint_gutter(
             ui,
             (gutter_origin, active_row),
             &output,
+            &rows,
             (active_line, fold),
         );
         let mut edit = Edit {
             changed: output.response.changed() || self.indented,
             gutter_click: click.filter(|_| toggle.is_none()),
             toggle,
-            unfold: fold.and_then(|fold| self.paint_badges(ui, &output, fold.projection)),
+            unfold: fold.and_then(|fold| self.paint_badges(ui, &output, fold.projection, &rows)),
             changes,
             ..Edit::default()
         };
