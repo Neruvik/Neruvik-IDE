@@ -3119,7 +3119,7 @@ dependencies = [
  "egui_extras",
  "egui_kittest",
  "embed-resource",
- "getrandom 0.3.4",
+ "getrandom 0.4.3",
  "hmac 0.13.0",
  "image",
  "keyring",
