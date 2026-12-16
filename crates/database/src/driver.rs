@@ -166,6 +166,8 @@ pub fn system_user() -> String {
 }
 
 /// A port typed in the form, or the default one when it is empty.
+/// # Errors
+/// Rejects a non-numeric port or a number outside the port range.
 pub fn port(text: &str, default: u16) -> Result<u16, String> {
     let text = text.trim();
     if text.is_empty() {

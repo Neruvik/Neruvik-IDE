@@ -7,7 +7,7 @@
 use std::path::Path;
 
 /// The boundary of a `multipart/form-data` content type, when it is one.
-pub(super) fn boundary(content_type: &str) -> Option<String> {
+pub fn boundary(content_type: &str) -> Option<String> {
     let mut parts = content_type.split(';');
     let kind = parts.next()?.trim();
     if !kind.eq_ignore_ascii_case("multipart/form-data") {
@@ -23,7 +23,7 @@ pub(super) fn boundary(content_type: &str) -> Option<String> {
 }
 
 /// Whether the content type is `application/x-www-form-urlencoded`.
-pub(super) fn is_urlencoded(content_type: &str) -> bool {
+pub fn is_urlencoded(content_type: &str) -> bool {
     content_type.split(';').next().is_some_and(|kind| {
         kind.trim()
             .eq_ignore_ascii_case("application/x-www-form-urlencoded")
@@ -68,7 +68,7 @@ fn encode(text: &str) -> String {
 
 /// `name=value` pairs written on one or several lines, joined by `&` and with the reserved
 /// characters of each name and value escaped.
-pub(super) fn urlencoded(lines: &[String]) -> String {
+pub fn urlencoded(lines: &[String]) -> String {
     let joined: String = lines.iter().map(|line| line.trim()).collect();
     joined
         .split('&')
@@ -82,7 +82,7 @@ pub(super) fn urlencoded(lines: &[String]) -> String {
 }
 
 /// The file reads a part can ask for: the path and whether variables are filled in.
-pub(super) type ReadFile<'a> = dyn FnMut(&str, bool) -> Result<Vec<u8>, String> + 'a;
+pub type ReadFile<'a> = dyn FnMut(&str, bool) -> Result<Vec<u8>, String> + 'a;
 
 /// What a part says about its content: `< path` reads the file, `<@ path` reads it and
 /// fills in the variables.
@@ -167,7 +167,7 @@ fn parts(lines: &[String], boundary: &str) -> Vec<Part> {
 /// # Errors
 ///
 /// Fails when a part reads a file that cannot be read.
-pub(super) fn multipart(
+pub fn multipart(
     lines: &[String],
     boundary: &str,
     read: &mut ReadFile<'_>,

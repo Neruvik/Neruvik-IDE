@@ -409,7 +409,7 @@ fn result_buttons(ui: &mut Ui, output: &Output, busy: bool) -> Option<Action> {
     action
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "sqlite"))]
 mod tests {
     use super::super::driver::Connection;
     use super::super::sqlite::Sqlite;

@@ -341,6 +341,7 @@ fn a_run_lists_a_stream_as_sent_and_does_not_wait_for_it() -> io::Result<()> {
 }
 
 #[test]
+#[cfg(feature = "http-scripts")]
 fn a_handler_walks_through_the_events_of_the_ended_stream() -> io::Result<()> {
     let (port, server) = stream_server(vec![Step::Send(
         "event: progress\ndata: {\"percent\": 40}\n\nevent: done\ndata: {\"percent\": 100}\n\n",

@@ -899,3 +899,7 @@ es.queries.inspect:
 es.queries.error:
   en: "Query failed. %{reason}"
   pl: "Zapytanie nie powiodło się. %{reason}"
+
+elasticsearch.error.worker:
+  en: "Elasticsearch worker failed. Run cargo build -p neruvik-elastic. %{error}"
+  pl: "Błąd procesu Elasticsearch. Uruchom cargo build -p neruvik-elastic. %{error}"

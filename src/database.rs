@@ -1,9 +1,10 @@
+use neruvik_database::driver;
+use neruvik_database::open;
+#[cfg(all(test, feature = "sqlite"))]
+use neruvik_database::sqlite;
+pub use neruvik_database::{Kind, Source, Tls};
 mod csv;
-mod driver;
-mod mysql;
-mod postgres;
 mod result;
-mod sqlite;
 mod worker;
 
 use super::{
@@ -11,10 +12,8 @@ use super::{
     caption, credentials, fs, pal, workspace,
 };
 use csv::Fate;
-use driver::{Connection, Row};
+use driver::Row;
 use result::{Output, Rest};
-use serde::{Deserialize, Serialize};
-use std::borrow::Cow;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, Sender};
@@ -27,103 +26,6 @@ const MAX_ROWS: usize = 100_000;
 /// The most table names listed for one source.
 const LISTED_TABLES: usize = 10_000;
 const DIR: &str = ".neruvik/sql";
-
-#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq)]
-#[serde(rename_all = "lowercase")]
-pub enum Kind {
-    #[default]
-    Postgres,
-    Mysql,
-    Sqlite,
-}
-
-impl Kind {
-    fn title(self) -> &'static str {
-        match self {
-            Self::Postgres => "PostgreSQL",
-            Self::Mysql => "MySQL / MariaDB",
-            Self::Sqlite => "SQLite",
-        }
-    }
-
-    fn tables(self) -> &'static str {
-        match self {
-            Self::Postgres => {
-                "SELECT table_schema, table_name FROM information_schema.tables WHERE table_schema NOT IN ('pg_catalog', 'information_schema') ORDER BY 1, 2"
-            }
-            Self::Mysql => {
-                "SELECT table_name AS name FROM information_schema.tables WHERE table_schema = DATABASE() ORDER BY 1"
-            }
-            Self::Sqlite => {
-                "SELECT name FROM sqlite_master WHERE type IN ('table', 'view') AND name NOT LIKE 'sqlite_%' ORDER BY 1"
-            }
-        }
-    }
-}
-
-/// Encryption of a server connection, named after `psql`'s `sslmode`.
-#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
-#[serde(rename_all = "kebab-case")]
-pub enum Tls {
-    Disable,
-    /// Encrypted when the server offers it, without checking its certificate.
-    #[default]
-    Prefer,
-    /// Always encrypted, without checking the certificate.
-    Require,
-    /// Encrypted, with the certificate checked against public authorities and the host name.
-    VerifyFull,
-}
-
-impl Tls {
-    const ALL: [Self; 4] = [Self::Disable, Self::Prefer, Self::Require, Self::VerifyFull];
-
-    /// The mode a libpq `sslmode` asks for. `verify-ca` checks more here, against the
-    /// public authorities and the host name, so a private CA fails instead of passing.
-    fn from_pgsslmode(mode: Option<&str>) -> Self {
-        match mode.map(str::trim) {
-            Some("disable") => Self::Disable,
-            Some("require") => Self::Require,
-            Some("verify-ca" | "verify-full") => Self::VerifyFull,
-            _ => Self::Prefer,
-        }
-    }
-
-    fn title(self) -> Cow<'static, str> {
-        match self {
-            Self::Disable => t!("database.tls.disable"),
-            Self::Prefer => t!("database.tls.prefer"),
-            Self::Require => t!("database.tls.require"),
-            Self::VerifyFull => t!("database.tls.verify_full"),
-        }
-    }
-}
-
-#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
-#[serde(default)]
-pub struct Source {
-    pub name: String,
-    pub kind: Kind,
-    pub host: String,
-    pub port: String,
-    pub user: String,
-    pub database: String,
-    pub path: String,
-    /// Missing in sources saved before the encryption setting existed.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub tls: Option<Tls>,
-}
-
-impl Source {
-    /// The encryption of the connection. A PostgreSQL source saved without one keeps
-    /// following `PGSSLMODE`, which `psql` read for it, and `prefer` without it.
-    pub fn encryption(&self) -> Tls {
-        self.tls.unwrap_or_else(|| match self.kind {
-            Kind::Postgres => Tls::from_pgsslmode(std::env::var("PGSSLMODE").ok().as_deref()),
-            Kind::Mysql | Kind::Sqlite => Tls::Prefer,
-        })
-    }
-}
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Table {
@@ -300,17 +202,6 @@ fn notify(notices: &Sender<Report>, ctx: &Context, key: String, id: u64, notice:
     ctx.request_repaint();
 }
 
-/// A version string shortened to its number.
-pub fn short_version(value: &str) -> Option<String> {
-    let value = value.trim();
-    let short = value
-        .split_whitespace()
-        .find(|word| word.chars().next().is_some_and(|c| c.is_ascii_digit()))
-        .unwrap_or(value)
-        .trim_end_matches(',');
-    (!short.is_empty()).then(|| short.to_owned())
-}
-
 /// The connection of one source, held open by its worker thread.
 struct Link {
     source: Source,
@@ -358,18 +249,6 @@ impl Drop for Panel {
     }
 }
 
-fn open(
-    root: &Path,
-    source: &Source,
-    password: Option<&str>,
-) -> Result<Box<dyn Connection>, String> {
-    Ok(match source.kind {
-        Kind::Sqlite => Box::new(sqlite::Sqlite::open(root, &source.path)?),
-        Kind::Postgres => Box::new(postgres::Postgres::connect(source, password)?),
-        Kind::Mysql => Box::new(mysql::Mysql::connect(source, password)?),
-    })
-}
-
 impl Panel {
     /// The worker of a source, started again when its settings changed.
     fn link(
@@ -391,11 +270,9 @@ impl Panel {
             let (root, environment, settings) =
                 (root.to_path_buf(), environment.to_owned(), source.clone());
             let connect = Box::new(move || {
-                let secret = match settings.kind {
-                    Kind::Sqlite => None,
-                    Kind::Postgres | Kind::Mysql => password(&root, &environment, &settings.name),
-                };
-                open(&root, &settings, secret.as_deref())
+                open(&root, &settings, || {
+                    password(&root, &environment, &settings.name)
+                })
             });
             let wake = ctx.clone();
             let worker = worker::spawn(connect, move || wake.request_repaint());
@@ -1091,7 +968,7 @@ impl Panel {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "sqlite"))]
 mod tests {
     use super::*;
     use std::time::Duration;
@@ -1415,6 +1292,7 @@ mod tests {
 
     #[test]
     fn versions_are_shortened() {
+        use neruvik_database::short_version;
         assert_eq!(
             short_version("16.2 (Debian 16.2-1.pgdg120+2)").as_deref(),
             Some("16.2")
@@ -1461,12 +1339,42 @@ mod tests {
             path: "app.db".into(),
             ..Source::default()
         };
-        let connection = open(&root, &source, None);
+        let connection = open(&root, &source, || None);
         assert!(connection.is_ok());
         let missing = Source {
             path: String::new(),
             ..source
         };
-        assert!(open(&root, &missing, None).is_err());
+        assert!(open(&root, &missing, || None).is_err());
+    }
+}
+
+#[cfg(all(
+    test,
+    not(any(feature = "sqlite", feature = "postgres", feature = "mysql"))
+))]
+mod disabled_tests {
+    use super::*;
+
+    #[test]
+    fn disabled_drivers_preserve_settings_and_refuse_connections() {
+        for kind in [Kind::Sqlite, Kind::Postgres, Kind::Mysql] {
+            let source = Source {
+                kind,
+                host: "localhost".to_owned(),
+                ..Source::default()
+            };
+            let saved = serde_json::to_string(&source).expect("settings");
+            assert_eq!(
+                serde_json::from_str::<Source>(&saved).expect("restore"),
+                source
+            );
+            let error = open(Path::new("."), &source, || {
+                panic!("disabled drivers must not read secrets")
+            })
+            .err()
+            .expect("disabled");
+            assert!(error.contains(kind.title()), "{error}");
+        }
     }
 }

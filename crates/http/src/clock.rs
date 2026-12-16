@@ -11,7 +11,7 @@ fn since_epoch(time: SystemTime) -> Duration {
 }
 
 /// Whole seconds since 1970.
-pub(super) fn unix_seconds(time: SystemTime) -> u64 {
+pub fn unix_seconds(time: SystemTime) -> u64 {
     since_epoch(time).as_secs()
 }
 
@@ -40,14 +40,14 @@ fn civil(time: SystemTime) -> (i64, u32, u32, u32, u32, u32) {
 }
 
 /// `2026-12-12T09:30:00.123Z`, the form HAR files and `{{$isoTimestamp}}` use.
-pub(super) fn iso8601(time: SystemTime) -> String {
+pub fn iso8601(time: SystemTime) -> String {
     let (year, month, day, hour, minute, second) = civil(time);
     let millis = since_epoch(time).subsec_millis();
     format!("{year:04}-{month:02}-{day:02}T{hour:02}:{minute:02}:{second:02}.{millis:03}Z")
 }
 
 /// `20261212-093000`, for file names that sort by time.
-pub(super) fn file_stamp(time: SystemTime) -> String {
+pub fn file_stamp(time: SystemTime) -> String {
     let (year, month, day, hour, minute, second) = civil(time);
     format!("{year:04}{month:02}{day:02}-{hour:02}{minute:02}{second:02}")
 }
@@ -64,7 +64,7 @@ fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
 }
 
 /// The seconds since 1970 at the start of a civil date in UTC.
-pub(super) fn seconds_of(year: i64, month: i64, day: i64) -> u64 {
+pub fn seconds_of(year: i64, month: i64, day: i64) -> u64 {
     u64::try_from(days_from_civil(year, month, day) * 86_400).unwrap_or(0)
 }
 
@@ -88,7 +88,7 @@ fn utc_offset(_: SystemTime) -> i64 {
 }
 
 /// The date and time at `time` on the clock of the person.
-pub(super) fn local_civil(time: SystemTime) -> (i64, u32, u32, u32, u32, u32) {
+pub fn local_civil(time: SystemTime) -> (i64, u32, u32, u32, u32, u32) {
     let offset = utc_offset(time);
     let shifted = if offset >= 0 {
         time + Duration::from_secs(offset.unsigned_abs())
@@ -100,7 +100,7 @@ pub(super) fn local_civil(time: SystemTime) -> (i64, u32, u32, u32, u32, u32) {
 
 /// The seconds since 1970 of an HTTP date such as `Sat, 12 Dec 2026 10:28:42 GMT` (also the
 /// `12-Dec-26` form old servers send in `Set-Cookie`).
-pub(super) fn parse_http_date(text: &str) -> Option<u64> {
+pub fn parse_http_date(text: &str) -> Option<u64> {
     const MONTHS: [&str; 12] = [
         "jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec",
     ];
@@ -132,14 +132,14 @@ pub(super) fn parse_http_date(text: &str) -> Option<u64> {
 }
 
 /// A random number; not for secrets.
-pub(super) fn random_u64() -> u64 {
+pub fn random_u64() -> u64 {
     let mut hasher = RandomState::new().build_hasher();
     hasher.write_u128(since_epoch(SystemTime::now()).as_nanos());
     hasher.finish()
 }
 
 /// A random version 4 UUID.
-pub(super) fn uuid() -> String {
+pub fn uuid() -> String {
     let mut bytes = [0_u8; 16];
     bytes[..8].copy_from_slice(&random_u64().to_le_bytes());
     bytes[8..].copy_from_slice(&random_u64().to_le_bytes());

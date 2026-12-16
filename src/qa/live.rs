@@ -296,7 +296,7 @@ impl eframe::App for Live {
         ctx.request_repaint();
     }
 
-    fn on_exit(&mut self) {
+    fn on_exit(&mut self, #[cfg(feature = "minimal")] _gl: Option<&eframe::glow::Context>) {
         if let Some(current) = self.current.as_mut() {
             current.app.shutdown();
         }

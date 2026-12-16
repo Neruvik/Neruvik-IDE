@@ -27,7 +27,7 @@ reviews:
     - "!licenses/dependencies.html"
     - "!licenses/cargo-lock.git-hash"
     - "!site/pl/index.html"
-    - "!src/text_edit/upstream/**"
+    - "!crates/editor/src/text_edit/upstream/**"
     - "!**/*.png"
     - "!**/*.icns"
     - "!**/*.ico"
@@ -41,9 +41,9 @@ reviews:
         - Blocking work (git, processes, file I/O over many files, network) must not run on the UI thread.
         - Credentials and runtime data must not be written outside .neruvik or logged.
         - New behavior needs tests.
-    - path: "src/text_edit/**"
+    - path: "crates/editor/src/text_edit/**"
       instructions: |
-        src/text_edit/upstream/ is vendored egui code refreshed by scripts/vendor-text-edit.sh and must not be edited by hand. New editor behavior belongs in the Extension trait.
+        crates/editor/src/text_edit/upstream/ is vendored egui code refreshed by scripts/vendor-text-edit.sh and must not be edited by hand. New editor behavior belongs in the Extension trait.
     - path: "Cargo.lock"
       instructions: |
         A Cargo.lock change must come with a regenerated license report (licenses/dependencies.html and licenses/cargo-lock.git-hash, from scripts/update-license-report.sh). Flag new dependencies whose license or bundled native code may need a notice in licenses/additional-notices.txt.

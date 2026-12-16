@@ -617,6 +617,9 @@ http.response.show_file:
 http.panel.requests:
   en: "REQUESTS"
   pl: "ŻĄDANIA"
+http.script.disabled:
+  en: "This build does not include HTTP scripting. Enable the http-scripts feature."
+  pl: "Ta kompilacja nie obsługuje skryptów HTTP. Włącz funkcję http-scripts."
 http.script.untrusted:
   en: "Scripts are off until you trust this project. Use the button in the HTTP panel."
   pl: "Skrypty są wyłączone, dopóki nie zaufasz temu projektowi. Użyj przycisku w panelu HTTP."

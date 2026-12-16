@@ -72,7 +72,7 @@ pub struct LineBreak {
 }
 
 /// Copy the leading whitespace before the caret, including on whitespace-only lines.
-pub(crate) fn indented_newline(line_prefix: impl Iterator<Item = char>) -> String {
+pub fn indented_newline(line_prefix: impl Iterator<Item = char>) -> String {
     std::iter::once('\n')
         .chain(line_prefix.take_while(|character| matches!(character, ' ' | '\t')))
         .collect()

@@ -1,13 +1,13 @@
 #!/bin/sh
-# Copy egui's TextEdit into src/text_edit/upstream and apply Neruvik's changes.
+# Copy egui's TextEdit into crates/editor/src/text_edit/upstream and apply Neruvik's changes.
 #
 # Usage: sh scripts/vendor-text-edit.sh [--check]
 #
 # The egui version comes from Cargo.lock. To update: bump egui in Cargo.toml,
 # run `cargo update -p egui`, run this script and fix scripts/text_edit.patch
 # where it no longer applies. --check regenerates into a temporary directory and
-# fails when src/text_edit/upstream differs, so the copy is never edited by hand.
-# Check src/text_edit/LICENSE-egui-MIT against the matching upstream egui tag
+# fails when crates/editor/src/text_edit/upstream differs, so the copy is never edited by hand.
+# Check crates/editor/src/text_edit/LICENSE-egui-MIT against the matching upstream egui tag
 # when updating egui.
 set -eu
 
@@ -36,7 +36,7 @@ fi
 
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
-mkdir -p "$work/src/text_edit/upstream"
+mkdir -p "$work/crates/editor/src/text_edit/upstream"
 # visuals.rs is copied for paint_ime_preedit_text_visuals, which egui keeps private.
 for entry in widgets/text_edit/builder.rs widgets/text_edit/output.rs widgets/text_edit/state.rs text_selection/visuals.rs; do
     file=$(basename "$entry")
@@ -61,18 +61,18 @@ for entry in widgets/text_edit/builder.rs widgets/text_edit/output.rs widgets/te
             -e '/^ *#\[cfg\(feature = "accesskit"\)\]$/d' \
             -e '/^ *#\[cfg_attr\(feature = "serde", .*\)\]$/d' \
             "$source/$entry"
-    } >"$work/src/text_edit/upstream/$file"
+    } >"$work/crates/editor/src/text_edit/upstream/$file"
 done
 (cd "$work" && patch -s -p1 --no-backup-if-mismatch <"$root/scripts/text_edit.patch")
 
 if $check; then
-    if ! diff -r -u "$root/src/text_edit/upstream" "$work/src/text_edit/upstream"; then
-        echo "src/text_edit/upstream differs from egui $version with scripts/text_edit.patch" >&2
+    if ! diff -r -u "$root/crates/editor/src/text_edit/upstream" "$work/crates/editor/src/text_edit/upstream"; then
+        echo "crates/editor/src/text_edit/upstream differs from egui $version with scripts/text_edit.patch" >&2
         exit 1
     fi
-    echo "src/text_edit/upstream matches egui $version with scripts/text_edit.patch"
+    echo "crates/editor/src/text_edit/upstream matches egui $version with scripts/text_edit.patch"
 else
-    rm -rf "$root/src/text_edit/upstream"
-    cp -R "$work/src/text_edit/upstream" "$root/src/text_edit/upstream"
+    rm -rf "$root/crates/editor/src/text_edit/upstream"
+    cp -R "$work/crates/editor/src/text_edit/upstream" "$root/crates/editor/src/text_edit/upstream"
     echo "Copied TextEdit from egui $version"
 fi

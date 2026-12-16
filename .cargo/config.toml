@@ -1,0 +1,4 @@
+[alias]
+fast = "build --no-default-features --features minimal"
+quick = "check --no-default-features --features minimal"
+start = "run --no-default-features --features minimal"

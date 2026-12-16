@@ -596,6 +596,7 @@ fn a_run_skips_a_websocket_request_and_goes_on() -> io::Result<()> {
 }
 
 #[test]
+#[cfg(feature = "http-scripts")]
 fn a_request_with_a_script_in_a_run_is_skipped_too_when_it_turns_out_to_be_a_websocket()
 -> io::Result<()> {
     let listener = TcpListener::bind("127.0.0.1:0")?;
@@ -743,6 +744,7 @@ fn tls_server(dir: &Path) -> (u16, JoinHandle<Option<bool>>) {
 }
 
 #[test]
+#[cfg(feature = "http-scripts")]
 fn a_websocket_request_with_a_pre_request_script_is_built_in_the_thread_and_sent() -> io::Result<()>
 {
     let (port, server) = serve(|socket, seen| {
