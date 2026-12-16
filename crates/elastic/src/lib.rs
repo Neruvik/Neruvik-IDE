@@ -144,11 +144,9 @@ pub fn execute(
 
 #[cfg(test)]
 mod tests {
-    use super::{Config, client, endpoint, execute};
-    use std::{
-        io::{self, Read, Write},
-        net::TcpListener,
-    };
+    use super::{Config, client, endpoint};
+    use std::io;
+
     #[test]
     fn an_invalid_ca_fails_before_sending_a_request() -> io::Result<()> {
         let dir = tempfile::tempdir()?;
@@ -170,8 +168,13 @@ mod tests {
     #[cfg(target_os = "linux")]
     #[test]
     fn https_needs_the_selected_root() -> Result<(), Box<dyn std::error::Error>> {
+        use super::execute;
         use rustls::pki_types::{CertificateDer, PrivateKeyDer, pem::PemObject};
         use std::time::Duration;
+        use std::{
+            io::{Read, Write},
+            net::TcpListener,
+        };
         let dir = tempfile::tempdir()?;
         // Generate a short-lived self-signed server certificate. No test key lives in the repo.
         let generated = std::process::Command::new("openssl")
