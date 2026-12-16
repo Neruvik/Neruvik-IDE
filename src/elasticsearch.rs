@@ -236,16 +236,23 @@ impl App {
             Status::Disabled => t!("elastic_plugin.disabled").into_owned(),
             Status::Stopped => t!("elastic_plugin.stopped").into_owned(),
             Status::Idle { version: None } => t!("elastic_plugin.checking").into_owned(),
-            Status::Idle {
-                version: Some(version),
-            } => t!("elastic_plugin.idle", version = version).into_owned(),
+            Status::Idle { version: Some(_) } => t!("elastic_plugin.idle").into_owned(),
             Status::Starting => t!("elastic_plugin.starting").into_owned(),
-            Status::Running { version, pid } => {
-                t!("elastic_plugin.running", version = version, pid = pid).into_owned()
-            }
+            Status::Running { .. } => t!("elastic_plugin.running").into_owned(),
             Status::Stopping => t!("elastic_plugin.stopping").into_owned(),
             Status::Failed(error) => plugin_error(error.clone()),
         });
+        match &status {
+            Status::Idle {
+                version: Some(version),
+            } => {
+                ui.label(format!("v{version}"));
+            }
+            Status::Running { version, pid } => {
+                ui.label(format!("v{version} · PID {pid}"));
+            }
+            _ => {}
+        }
         if enabled {
             ui.horizontal_wrapped(|ui| {
                 let can_stop = matches!(

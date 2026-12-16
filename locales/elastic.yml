@@ -910,14 +910,14 @@ elastic_plugin.checking:
   en: "Checking installation…"
   pl: "Sprawdzanie instalacji…"
 elastic_plugin.idle:
-  en: "Idle · v%{version}"
-  pl: "Bezczynny · v%{version}"
+  en: "Idle"
+  pl: "Bezczynny"
 elastic_plugin.starting:
   en: "Starting Elasticsearch…"
   pl: "Uruchamianie Elasticsearch…"
 elastic_plugin.running:
-  en: "Running · v%{version} · PID %{pid}"
-  pl: "Uruchomiony · v%{version} · PID %{pid}"
+  en: "Running"
+  pl: "Uruchomiony"
 elastic_plugin.disabled:
   en: "Elasticsearch is disabled. Enable it in Plugins."
   pl: "Elasticsearch jest wyłączony. Włącz go w panelu Wtyczki."
