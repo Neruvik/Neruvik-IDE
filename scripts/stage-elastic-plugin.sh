@@ -7,10 +7,17 @@ version=$(sed -n 's/^version = "\(.*\)"$/\1/p' "$script_directory/../crates/elas
 case "$version" in
     ''|*[!0-9A-Za-z.+-]*) echo "Invalid Elasticsearch plugin version" >&2; exit 1 ;;
 esac
-executable=neruvik-elastic
-if [ ! -f "$directory/$executable" ]; then
-    executable=neruvik-elastic.exe
-fi
+# MSYS can resolve an extensionless filename to an existing .exe. Select the
+# Windows launcher explicitly so the manifest records the actual filename.
+case "$(uname -s)" in
+    MINGW*|MSYS*|CYGWIN*) executable=neruvik-elastic.exe ;;
+    *)
+        executable=neruvik-elastic
+        if [ ! -f "$directory/$executable" ]; then
+            executable=neruvik-elastic.exe
+        fi
+        ;;
+esac
 if [ ! -f "$directory/$executable" ]; then
     echo "Missing Elasticsearch worker in $directory" >&2
     exit 1
@@ -30,3 +37,4 @@ cat > "$manifest" <<EOF_MANIFEST
 EOF_MANIFEST
 chmod 644 "$manifest"
 mv -f "$manifest" "$directory/neruvik-elastic.json"
+printf 'Staged Elasticsearch plugin %s (%s) in %s\n' "$version" "$executable" "$directory"
