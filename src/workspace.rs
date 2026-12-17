@@ -1,4 +1,3 @@
-use neruvik::Project;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::Value;
 use std::cell::RefCell;
@@ -33,6 +32,8 @@ pub struct Settings {
     pub tasks_parallel: usize,
     /// A Debug Adapter Protocol command used instead of the one Neruvik picks.
     pub debug_adapter: Vec<String>,
+    /// Directories, relative to the project, that the tree shows but no listing enters.
+    pub excluded_dirs: Vec<PathBuf>,
 }
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
@@ -681,10 +682,6 @@ fn execute(
         ));
     }
     Ok(JobResult::Exited(status))
-}
-
-pub fn list(project: &Project) -> io::Result<Vec<PathBuf>> {
-    project.find_files("")
 }
 
 /// How long the output readers may stay idle in `read` after the task's process has

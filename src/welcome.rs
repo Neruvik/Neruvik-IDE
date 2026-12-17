@@ -392,7 +392,8 @@ mod tests {
 
     #[test]
     fn a_single_recent_project_opens_and_closing_returns_to_the_list() -> io::Result<()> {
-        let project = tempfile::tempdir()?;
+        // Not in a temporary folder, which a project is not remembered from.
+        let project = tempfile::tempdir_in(Path::new(env!("CARGO_MANIFEST_DIR")).join("target"))?;
         let ctx = Context::default();
         let mut app = App::new(&ctx, None);
         app.recent_path = None;

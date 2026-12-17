@@ -1,0 +1,33 @@
+{
+  "name": "A name already taken keeps the field open and says so",
+  "feature": "files.tree",
+  "fixture": "rust-basic",
+  "modes": [
+    "headless"
+  ],
+  "steps": [
+    {
+      "click": "src"
+    },
+    {
+      "right_click": "lib.rs"
+    },
+    {
+      "click": "Rename…"
+    },
+    {
+      "type": "main"
+    },
+    {
+      "keys": "Enter"
+    },
+    {
+      "expect": {
+        "visible": "Something with this name already exists here",
+        "files": {
+          "src/lib.rs": "pub fn greet(name: &str) -> String {\n    format!(\"Hello, {name}!\")\n}\n"
+        }
+      }
+    }
+  ]
+}

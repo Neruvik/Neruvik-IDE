@@ -37,7 +37,7 @@ impl App {
                         return;
                     }
                 }
-                if self.tabs.is_empty() && self.tools.is_empty() {
+                if self.tabs.is_empty() && self.tools.is_empty() && self.open_problem.is_none() {
                     self.tool_rect = None;
                     self.empty_editor(ui, ctx);
                     return;
@@ -62,6 +62,11 @@ impl App {
                 if self.tool == Some(tools::Tool::HttpCompare) {
                     self.tool_rect = None;
                     self.http_compare_ui(ui);
+                    return;
+                }
+                if self.tool.is_none() && self.open_problem.is_some() {
+                    self.tool_rect = None;
+                    self.problem_card(ui, ctx);
                     return;
                 }
                 if self.tool.is_some() || self.active.is_none() {

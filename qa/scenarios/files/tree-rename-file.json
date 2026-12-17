@@ -1,0 +1,33 @@
+{
+  "name": "Renaming a file in the tree changes its name on disk",
+  "feature": "files.tree",
+  "fixture": "rust-basic",
+  "notes": "The field selects the name without its extension, so typing replaces only the name. Tabs that follow a rename are covered by the unit tests: a tab and a tree row share a name, which a click cannot tell apart.",
+  "modes": [
+    "headless"
+  ],
+  "steps": [
+    {
+      "click": "src"
+    },
+    {
+      "right_click": "lib.rs"
+    },
+    {
+      "click": "Rename…"
+    },
+    {
+      "type": "core"
+    },
+    {
+      "keys": "Enter"
+    },
+    {
+      "expect": {
+        "files": {
+          "src/core.rs": "pub fn greet(name: &str) -> String {\n    format!(\"Hello, {name}!\")\n}\n"
+        }
+      }
+    }
+  ]
+}

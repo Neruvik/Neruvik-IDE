@@ -8,6 +8,8 @@ pub(crate) mod editor;
 mod highlight;
 pub(crate) use highlight::colored_lines;
 pub(crate) mod line_rows;
+mod menu_icons;
+mod problem_card;
 mod problem_rows;
 mod rail;
 pub(super) mod references;
@@ -16,6 +18,7 @@ pub(crate) mod statusbar;
 mod tasks_panel;
 mod tests_panel;
 mod titlebar;
+pub(crate) mod tree_menu;
 
 use super::{
     App, Closing, Context, Dock, Frame, Key, Operation, RichText, Stroke, Workspace, pal,

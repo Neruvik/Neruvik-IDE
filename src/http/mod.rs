@@ -44,7 +44,7 @@ mod stream;
 mod stream_view;
 mod suggest;
 mod syntax;
-mod system;
+pub(crate) mod system;
 mod tabs;
 mod ui;
 mod vars;
