@@ -322,18 +322,19 @@ mod tests {
         fs::write(root.join("dist/deep/map.js"), "")?;
         let project = Project::open(&root)?;
         let scan = project.scan(&[PathBuf::from("dist")])?;
+        // Compared as paths, not as text: Windows separates the components with `\`.
         let listed: Vec<_> = scan
             .directories
             .iter()
-            .map(|directory| (directory.path.to_str().unwrap_or(""), directory.excluded))
+            .map(|directory| (directory.path.clone(), directory.excluded))
             .collect();
         assert_eq!(
             listed,
             [
-                ("dist", true),
-                ("empty", false),
-                ("src", false),
-                ("src/ui", false)
+                (PathBuf::from("dist"), true),
+                (PathBuf::from("empty"), false),
+                (PathBuf::from("src"), false),
+                (Path::new("src").join("ui"), false),
             ]
         );
         assert_eq!(scan.files, vec![PathBuf::from("src/main.rs")]);

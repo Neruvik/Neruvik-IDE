@@ -734,6 +734,8 @@ mod tests {
     #[test]
     fn copied_paths_reach_the_clipboard_in_both_forms() {
         let (dir, mut app, ctx) = project();
+        // Built from its parts, as the tree holds paths: Windows joins them with `\`.
+        let lib = Path::new("src").join("lib.rs");
         for (style, expected) in [
             (PathStyle::Relative, "src/lib.rs".to_owned()),
             (
@@ -744,11 +746,7 @@ mod tests {
                     .to_string(),
             ),
         ] {
-            act(
-                &mut app,
-                &ctx,
-                MenuAction::CopyPath("src/lib.rs".into(), style),
-            );
+            act(&mut app, &ctx, MenuAction::CopyPath(lib.clone(), style));
             let copied = ctx.output(|output| {
                 output
                     .commands
