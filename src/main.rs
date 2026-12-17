@@ -27,6 +27,7 @@ mod elastic_workspace;
 mod elasticsearch;
 mod execution;
 mod extension_host;
+mod file_kind;
 mod fixes;
 mod folding;
 mod foldview;
@@ -46,6 +47,7 @@ mod language;
 mod make;
 mod map;
 mod map_graph;
+mod open_problem;
 mod permission;
 mod phpdoc;
 mod preferences;
@@ -69,6 +71,8 @@ use neruvik_editor::text_edit;
 mod theme;
 mod tools;
 mod trace;
+mod tree_actions;
+mod tree_ops;
 mod trust;
 mod ui;
 mod undo;
@@ -105,17 +109,26 @@ const MAX_RESTARTS: u32 = 3;
 struct Tree {
     folders: BTreeMap<std::ffi::OsString, Tree>,
     files: BTreeMap<String, PathBuf>,
+    /// Marked as left out of listings and search.
+    excluded: bool,
+    /// The system refused to list it.
+    unreadable: bool,
+    /// For an excluded directory: what is in it has been read.
+    loaded: bool,
 }
 
 enum TreeAction {
     Open(PathBuf),
     Search(PathBuf),
+    Menu(ui::tree_menu::MenuAction),
 }
 
 #[derive(Clone, Copy)]
 struct TreeSelection<'a> {
     current: Option<&'a Path>,
     reveal: bool,
+    atlas: Option<&'a egui::TextureHandle>,
+    git: &'a git::Panel,
 }
 
 impl Tree {
@@ -130,6 +143,37 @@ impl Tree {
             }
         }
         node.files.insert(name(path), path.into());
+    }
+
+    /// Add a directory the files do not lead to: an empty one, or one left out of the listing.
+    fn insert_dir(&mut self, directory: &neruvik::Directory) {
+        let mut node = self;
+        for part in directory.path.components() {
+            node = node
+                .folders
+                .entry(part.as_os_str().to_os_string())
+                .or_default();
+        }
+        node.excluded = directory.excluded;
+        node.unreadable = directory.unreadable;
+    }
+
+    /// Add what was read inside the directory `directory`, and note that it has been read.
+    fn insert_contents(&mut self, directory: &Path, scan: &neruvik::Scan) {
+        for entry in &scan.directories {
+            self.insert_dir(entry);
+        }
+        for file in &scan.files {
+            self.insert(file);
+        }
+        let mut node = self;
+        for part in directory.components() {
+            node = node
+                .folders
+                .entry(part.as_os_str().to_os_string())
+                .or_default();
+        }
+        node.loaded = true;
     }
 
     /// Update hidden descendants too, so reopening a collapsed root starts one level deep.
@@ -149,13 +193,16 @@ impl Tree {
         ui: &mut Ui,
         selection: TreeSelection<'_>,
         prefix: &Path,
-        atlas: Option<&egui::TextureHandle>,
-        git: &git::Panel,
         targets: &mut Vec<(egui::Rect, PathBuf)>,
+        state: &mut ui::tree_menu::TreeState,
     ) -> Option<TreeAction> {
+        let TreeSelection { atlas, git, .. } = selection;
         let mut selected = None;
         let depth = prefix.components().count();
         let visual = chrome::TreeStyle { atlas, depth };
+        if state.new_entry_parent() == Some(prefix) {
+            selected = state.draw_new_entry(ui, atlas, depth).or(selected);
+        }
         for (folder, children) in &self.folders {
             let path = prefix.join(folder);
             let ancestor = selection
@@ -166,37 +213,83 @@ impl Tree {
                 .ctx()
                 .data(|data| data.get_temp::<bool>(id))
                 .unwrap_or(ancestor);
-            if selection.reveal && ancestor {
+            let receives_entry = state.new_entry_parent() == Some(path.as_path());
+            if (selection.reveal && ancestor) || receives_entry {
                 expanded = true;
                 ui.data_mut(|data| data.insert_temp(id, true));
             }
-            let row = visual.folder(ui, id, &folder.to_string_lossy(), expanded);
-            targets.push((row.rect, path.clone()));
-            if row.search {
-                selected = Some(TreeAction::Search(path.clone()));
+            if state.is_renaming(&path) {
+                selected = state.draw_rename(ui, atlas, depth, true).or(selected);
+            } else {
+                let look = chrome::RowLook {
+                    cut: state.is_cut(&path),
+                    excluded: children.excluded,
+                    unreadable: children.unreadable,
+                };
+                let row = visual.folder(ui, id, &folder.to_string_lossy(), expanded, look);
+                targets.push((row.rect, path.clone()));
+                let menu = ui::tree_menu::Target {
+                    path: &path,
+                    directory: true,
+                    excluded: children.excluded,
+                    can_paste: state.clipboard.is_some(),
+                };
+                let mut chosen = None;
+                row.row
+                    .context_menu(|ui| chosen = ui::tree_menu::context_menu(ui, &menu));
+                if let Some(action) = chosen {
+                    selected = Some(TreeAction::Menu(action));
+                }
+                if row.search {
+                    selected = Some(TreeAction::Search(path.clone()));
+                }
+                if row.toggle {
+                    expanded = !expanded;
+                    ui.ctx().data_mut(|data| data.insert_temp(id, expanded));
+                }
             }
-            if row.toggle {
-                expanded = !expanded;
-                ui.ctx().data_mut(|data| data.insert_temp(id, expanded));
+            if expanded && children.excluded && !children.loaded && !state.loading.contains(&path) {
+                // What is in an excluded directory is read when it is opened.
+                selected = selected.or(Some(TreeAction::Menu(
+                    ui::tree_menu::MenuAction::LoadExcluded(path.clone()),
+                )));
             }
             if expanded {
                 selected = children
-                    .show(ui, selection, &path, atlas, git, targets)
+                    .show(ui, selection, &path, targets, state)
                     .or(selected);
             }
         }
         for (label, path) in &self.files {
+            if state.is_renaming(path) {
+                selected = state.draw_rename(ui, atlas, depth, false).or(selected);
+                continue;
+            }
             let active = selection.current == Some(path);
             let mark = git
                 .status
                 .as_ref()
                 .and_then(|status| status.tree_mark(path));
-            let row = visual.file(ui, path, label, active, mark);
+            let look = chrome::RowLook {
+                cut: state.is_cut(path),
+                ..chrome::RowLook::default()
+            };
+            let row = visual.file_with(ui, path, label, active, mark, look);
             if selection.reveal && active {
                 row.scroll_to_me(Some(egui::Align::Center));
             }
             targets.push((row.rect, prefix.to_path_buf()));
-            if row.clicked() {
+            let menu = ui::tree_menu::Target {
+                path,
+                directory: false,
+                excluded: false,
+                can_paste: state.clipboard.is_some(),
+            };
+            let mut chosen = None;
+            row.context_menu(|ui| chosen = ui::tree_menu::context_menu(ui, &menu));
+            if let Some(action) = chosen {
+                selected = Some(TreeAction::Menu(action));
+            } else if row.clicked() {
                 selected = Some(TreeAction::Open(path.clone()));
             }
         }
@@ -225,7 +318,15 @@ fn file_badge(path: &Path) -> (&'static str, Color32) {
     }
 }
 
-type Indexing = Receiver<io::Result<(Vec<PathBuf>, Tree, Option<String>)>>;
+/// What reading the project gives: the indexed files, the tree, the branch, and the contents
+/// of the excluded directories that have been read.
+type Indexed = (
+    Vec<PathBuf>,
+    Tree,
+    Option<String>,
+    BTreeMap<PathBuf, neruvik::Scan>,
+);
+type Indexing = Receiver<io::Result<Indexed>>;
 
 #[derive(Clone, Copy)]
 enum RunTarget {
@@ -240,6 +341,9 @@ struct Workspace {
     tree: Tree,
     indexing: Option<Indexing>,
     branch: Option<String>,
+    /// What is in the excluded directories that were opened or reloaded. A reading of the
+    /// project that nothing asked for keeps it as it is: an excluded directory is not watched.
+    excluded_contents: BTreeMap<PathBuf, neruvik::Scan>,
     settings: Settings,
     /// What the person allowed the agent in this project, kept outside the project.
     trust: trust::Project,
@@ -253,20 +357,60 @@ impl Workspace {
         self.project.root()
     }
 
+    /// Read the project again. The excluded directories keep what was read from them.
     fn refresh(&mut self, ctx: &Context) {
+        self.refresh_reading(ctx, Vec::new());
+    }
+
+    /// Read the project again because the person asked for it: the excluded directories that
+    /// were opened are read again too, and so is `also`, if it is inside one.
+    fn refresh_forced(&mut self, ctx: &Context, also: Option<&Path>) {
+        let mut again: Vec<PathBuf> = self.excluded_contents.keys().cloned().collect();
+        if let Some(inside) = also
+            && let Some(excluded) = self
+                .settings
+                .excluded_dirs
+                .iter()
+                .find(|directory| inside.starts_with(directory))
+            && !again.contains(excluded)
+        {
+            again.push(excluded.clone());
+        }
+        self.refresh_reading(ctx, again);
+    }
+
+    fn refresh_reading(&mut self, ctx: &Context, again: Vec<PathBuf>) {
         let (sender, receiver) = mpsc::channel();
         let root = self.root().to_path_buf();
+        let excluded = self.settings.excluded_dirs.clone();
+        // What stays: the contents of directories that are still excluded.
+        let mut kept = self.excluded_contents.clone();
+        kept.retain(|directory, _| excluded.contains(directory));
         let ctx = ctx.clone();
         std::thread::spawn(move || {
-            let result = Project::open(&root)
-                .and_then(|project| workspace::list(&project))
-                .map(|files| {
-                    let mut tree = Tree::default();
-                    for file in &files {
-                        tree.insert(file);
+            let result = Project::open(&root).and_then(|project| {
+                let scan = project.scan(&excluded)?;
+                for directory in again
+                    .iter()
+                    .filter(|directory| excluded.contains(directory))
+                {
+                    // A directory that cannot be read now is left as it was.
+                    if let Ok(contents) = project.scan_directory(directory) {
+                        kept.insert(directory.clone(), contents);
                     }
-                    (files, tree, workspace::git_branch(&root))
-                });
+                }
+                let mut tree = Tree::default();
+                for directory in &scan.directories {
+                    tree.insert_dir(directory);
+                }
+                for file in &scan.files {
+                    tree.insert(file);
+                }
+                for (directory, contents) in &kept {
+                    tree.insert_contents(directory, contents);
+                }
+                Ok((scan.files, tree, workspace::git_branch(&root), kept))
+            });
             let _ = sender.send(result);
             ctx.request_repaint();
         });
@@ -720,6 +864,13 @@ struct App {
     single: Option<single::File>,
     /// Where files dragged onto the window can land.
     drops: drop::Drops,
+    tree_state: ui::tree_menu::TreeState,
+    /// The change to the disk that a tree operation is making on a worker thread.
+    tree_job: Option<tree_actions::Job>,
+    /// The file the person last asked for that could not be opened, shown in place of the editor.
+    open_problem: Option<open_problem::OpenProblem>,
+    /// Why the last `load_tab` failed, for `open_tab` to show.
+    last_problem: Option<open_problem::OpenProblem>,
     fix: Option<agent::FixLoop>,
     views: agent::Views,
     specs: specs::Panel,
@@ -853,6 +1004,10 @@ impl App {
             welcome: welcome::Screen::default(),
             single: None,
             drops: drop::Drops::default(),
+            tree_state: ui::tree_menu::TreeState::default(),
+            tree_job: None,
+            open_problem: None,
+            last_problem: None,
             fix: None,
             views: agent::Views::default(),
             specs: specs::Panel::new(),
@@ -1017,6 +1172,7 @@ impl App {
             tree: Tree::default(),
             indexing: None,
             branch: None,
+            excluded_contents: BTreeMap::new(),
         };
         elasticsearch::restore_ca_files(&mut opened.settings, &opened.trust);
         opened.refresh(ctx);
@@ -1059,9 +1215,13 @@ impl App {
                 .position(|tab| tab.relative == path)
                 .or(self.active);
         }
+        // A project in a temporary folder is not worth coming back to: one already in the
+        // list goes, and this one is not added.
         self.recent.retain(|p| p != &root);
-        self.recent.insert(0, root);
-        self.recent.truncate(20);
+        if !is_temporary(&root, &std::env::temp_dir()) {
+            self.recent.insert(0, root);
+            self.recent.truncate(20);
+        }
         self.save_recent();
     }
 
@@ -1169,6 +1329,7 @@ impl App {
         let Some(workspace) = &self.workspace else {
             return false;
         };
+        let mut seen_size = None;
         let result = (|| -> io::Result<_> {
             let full = dunce::canonicalize(workspace.root().join(path))?;
             // An absolute path from outside the project opens as an external tab; a
@@ -1182,13 +1343,32 @@ impl App {
                 return Ok(index);
             }
             let metadata = full.metadata()?;
-            if !metadata.is_file() || metadata.len() > MAX_FILE {
+            seen_size = Some(metadata.len());
+            if let Some(kind) = open_problem::Kind::by_name(&full) {
+                return Err(io::Error::new(io::ErrorKind::InvalidData, kind));
+            }
+            if !metadata.is_file() {
                 return Err(io::Error::other(t!("single.error.too_large")));
             }
-            let disk = fs::read_to_string(&full)?;
+            if metadata.len() > MAX_FILE {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    open_problem::Kind::TooLarge,
+                ));
+            }
+            let bytes = fs::read(&full)?;
+            let disk = String::from_utf8(bytes).map_err(|error| {
+                io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    open_problem::Kind::of_bytes(error.as_bytes()),
+                )
+            })?;
             let (text, crlf) = split_line_endings(disk.clone());
             if text.contains('\0') {
-                return Err(io::Error::other(t!("app.error.binary")));
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    open_problem::Kind::Binary,
+                ));
             }
             let index = self.tabs.len();
             self.tabs.push(Document {
@@ -1221,12 +1401,19 @@ impl App {
             }
             Err(error) => {
                 self.status = format!("{} · {error}", path.display());
+                self.last_problem =
+                    open_problem::Kind::of_error(&error).map(|kind| open_problem::OpenProblem {
+                        path: path.to_path_buf(),
+                        kind,
+                        size: seen_size,
+                    });
                 false
             }
         }
     }
 
     fn select(&mut self, index: usize) {
+        self.open_problem = None;
         self.tool = None;
         if self.active != Some(index) {
             self.active = Some(index);
@@ -1238,9 +1425,15 @@ impl App {
     /// Open a file the user asked for. A message left by an earlier open goes, unlike
     /// when many tabs are restored at once, where every failure is reported.
     fn open_tab(&mut self, path: &Path) {
+        self.last_problem = None;
         if self.load_tab(path) {
             self.status.clear();
+            self.open_problem = None;
             self.persist_session();
+        } else if let Some(problem) = self.last_problem.take() {
+            // Say so where the file would have opened, not only in the status bar.
+            self.tool = None;
+            self.open_problem = Some(problem);
         }
     }
 
@@ -1411,6 +1604,7 @@ impl App {
         self.poll_runtimes(ctx);
         self.poll_reviews(ctx);
         self.poll_indexing(ctx);
+        self.poll_tree_job(ctx);
         self.poll_work_job(ctx);
         self.poll_language_servers(ctx);
         self.poll_extensions(ctx);
@@ -1468,10 +1662,11 @@ impl App {
         };
         workspace.indexing = None;
         match result {
-            Ok((files, tree, branch)) => {
+            Ok((files, tree, branch, excluded_contents)) => {
                 workspace.files = files;
                 workspace.tree = tree;
                 workspace.branch = branch;
+                workspace.excluded_contents = excluded_contents;
                 self.git.wanted = true;
                 self.make = None;
                 self.http.collection = None;
@@ -2112,10 +2307,40 @@ fn start_server(
     })
 }
 
-/// The recent projects, or none when the list is missing or unreadable.
+/// Whether `path` is in `/tmp` or in the system's temporary folder, which scratch projects,
+/// downloads and test runs live in.
+fn is_temporary(path: &Path, temp_dir: &Path) -> bool {
+    let temp_dir = dunce::canonicalize(temp_dir).unwrap_or_else(|_| temp_dir.to_path_buf());
+    [
+        Path::new("/tmp"),
+        Path::new("/private/tmp"),
+        temp_dir.as_path(),
+    ]
+    .iter()
+    .any(|temporary| path.starts_with(temporary))
+}
+
+/// The recent projects, or none when the list is missing or unreadable. Projects in
+/// temporary folders are dropped, and the list is saved again without them.
 fn read_recent(path: Option<&Path>) -> Vec<PathBuf> {
-    path.and_then(|path| workspace::read_json(path).ok())
-        .unwrap_or_default()
+    read_recent_without(path, &std::env::temp_dir())
+}
+
+fn read_recent_without(path: Option<&Path>, temp_dir: &Path) -> Vec<PathBuf> {
+    let listed: Vec<PathBuf> = path
+        .and_then(|path| workspace::read_json(path).ok())
+        .unwrap_or_default();
+    let kept: Vec<PathBuf> = listed
+        .iter()
+        .filter(|project| !is_temporary(project, temp_dir))
+        .cloned()
+        .collect();
+    if kept.len() != listed.len()
+        && let Some(path) = path
+    {
+        let _ = workspace::write_json(path, &kept);
+    }
+    kept
 }
 
 fn request_language(
@@ -3029,6 +3254,60 @@ mod tests {
                 .pending_jump
                 .is_some()
         );
+        Ok(())
+    }
+
+    #[test]
+    fn projects_in_temporary_folders_are_not_remembered() {
+        let temp = Path::new("/var/scratch");
+        assert!(is_temporary(Path::new("/tmp/project"), temp));
+        assert!(is_temporary(Path::new("/private/tmp/project"), temp));
+        assert!(is_temporary(Path::new("/var/scratch/a/b"), temp));
+        assert!(!is_temporary(Path::new("/home/me/tmp/project"), temp));
+        assert!(!is_temporary(Path::new("/tmpfs/project"), temp));
+        assert!(!is_temporary(Path::new("/home/me/project"), temp));
+    }
+
+    #[test]
+    fn opening_a_temporary_project_leaves_the_recent_list_without_it() -> io::Result<()> {
+        let kept = tempfile::tempdir()?;
+        let ctx = Context::default();
+        let mut editor = App::new(&ctx, None);
+        editor.recent_path = None;
+        // The test's own folders are temporary too, so seed the list with one of them
+        // plus a project that is not.
+        let home_project = PathBuf::from("/home/someone/project");
+        let root = dunce::canonicalize(kept.path())?;
+        editor.recent = vec![root, home_project.clone()];
+        editor.open_project(kept.path(), &ctx);
+        assert_eq!(editor.recent, vec![home_project]);
+        Ok(())
+    }
+
+    #[test]
+    fn temporary_projects_already_in_the_recent_list_are_dropped_at_startup() -> io::Result<()> {
+        let dir = tempfile::tempdir()?;
+        let list = dir.path().join("recent.json");
+        let temp = Path::new("/var/scratch");
+        let projects = [
+            "/tmp/old-checkout",
+            "/home/me/project",
+            "/var/scratch/a",
+            "/work/other",
+        ];
+        workspace::write_json(&list, &projects)?;
+        let kept = read_recent_without(Some(&list), temp);
+        assert_eq!(
+            kept,
+            [
+                PathBuf::from("/home/me/project"),
+                PathBuf::from("/work/other")
+            ]
+        );
+        // The file no longer holds them either, so they do not come back.
+        let saved: Vec<PathBuf> = workspace::read_json(&list)?;
+        assert_eq!(saved, kept);
+        assert_eq!(read_recent_without(None, temp), Vec::<PathBuf>::new());
         Ok(())
     }
 }

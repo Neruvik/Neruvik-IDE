@@ -1,0 +1,18 @@
+{
+  "name": "Deleting a file in the tree asks first and removes it",
+  "feature": "files.tree",
+  "fixture": "rust-basic",
+  "modes": ["headless"],
+  "steps": [
+    {"click": "src"},
+    {"right_click": "lib.rs"},
+    {"click": "Delete…"},
+    {"expect": {"visible": "Delete the file “lib.rs”? This cannot be undone."}},
+    {"click": "Cancel"},
+    {"expect": {"visible": "lib.rs"}},
+    {"right_click": "lib.rs"},
+    {"click": "Delete…"},
+    {"click": "Delete"},
+    {"expect": {"hidden": "lib.rs"}}
+  ]
+}

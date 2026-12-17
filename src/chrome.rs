@@ -1,4 +1,4 @@
-use super::{Color32, Context, FontId, Path, PathBuf, Stroke, Ui, file_badge, fs, git, pal};
+use super::{Color32, Context, FontId, Path, PathBuf, Stroke, Ui, fs, git, pal};
 
 pub fn icon_button(
     ui: &mut Ui,
@@ -837,6 +837,25 @@ pub(super) struct FolderRow {
     pub rect: egui::Rect,
     pub toggle: bool,
     pub search: bool,
+    /// The row itself, which the context menu opens on.
+    pub row: egui::Response,
+}
+
+/// How a row differs from an ordinary one.
+#[derive(Clone, Copy, Default)]
+pub struct RowLook {
+    /// Waiting to be pasted somewhere else.
+    pub cut: bool,
+    /// Left out of listings and search.
+    pub excluded: bool,
+    /// The system refused to list it.
+    pub unreadable: bool,
+}
+
+impl RowLook {
+    fn tint(self) -> f32 {
+        if self.cut || self.excluded { 0.55 } else { 1.0 }
+    }
 }
 
 impl TreeStyle<'_> {
@@ -859,6 +878,7 @@ impl TreeStyle<'_> {
         id: egui::Id,
         label: &str,
         expanded: bool,
+        look: RowLook,
     ) -> FolderRow {
         let (_, rect) = ui.allocate_space(egui::vec2(ui.available_width(), 29.0));
         let split = (rect.right() - 29.0).max(rect.left());
@@ -899,26 +919,42 @@ impl TreeStyle<'_> {
                 .collect(),
             Stroke::new(1.0_f32, pal().muted),
         ));
+        let icon = if look.unreadable {
+            pal().error
+        } else {
+            pal().muted
+        };
         paint_icon(
             ui,
             self.atlas,
             8,
             egui::pos2(x + 19.0, y),
             14.0,
-            pal().muted,
+            icon.gamma_multiply(look.tint()),
         );
+        let ink = if look.unreadable {
+            pal().error
+        } else {
+            pal().ink
+        };
         paint_clipped(
             ui,
             body,
             x + 33.0 - rect.left(),
             label,
             FontId::proportional(13.0),
-            pal().ink,
+            ink.gamma_multiply(look.tint()),
         );
+        if look.excluded {
+            paint_pill(ui, body, &t!("tree.excluded"));
+        } else if look.unreadable {
+            paint_pill(ui, body, &t!("tree.unreadable"));
+        }
         FolderRow {
             rect,
             toggle: row.clicked(),
             search: search.clicked(),
+            row,
         }
     }
 
@@ -929,6 +965,18 @@ impl TreeStyle<'_> {
         label: &str,
         selected: bool,
         mark: Option<char>,
+    ) -> egui::Response {
+        self.file_with(ui, path, label, selected, mark, RowLook::default())
+    }
+
+    pub fn file_with(
+        &self,
+        ui: &mut Ui,
+        path: &Path,
+        label: &str,
+        selected: bool,
+        mark: Option<char>,
+        look: RowLook,
     ) -> egui::Response {
         let (mut rect, response) = Self::row(ui, selected, label);
         if let Some(mark) = mark {
@@ -942,17 +990,43 @@ impl TreeStyle<'_> {
             rect.max.x -= 20.0;
         }
         let x = 14.0 + self.depth.min(12) as f32 * 15.0;
-        let (badge, color) = file_badge(path);
-        paint_clipped(ui, rect, x, badge, FontId::monospace(10.0), color);
+        crate::file_kind::paint(
+            ui,
+            egui::pos2(
+                rect.left() + x + crate::file_kind::ICON_CENTER,
+                rect.center().y,
+            ),
+            crate::file_kind::FileKind::of(path),
+            look.tint(),
+        );
+        // Where a folder's name starts, so files and folders read as one column.
         paint_clipped(
             ui,
             rect,
-            x + 26.0,
+            x + 31.0,
             label,
             FontId::proportional(13.0),
-            pal().ink,
+            pal().ink.gamma_multiply(look.tint()),
         );
         response
+    }
+}
+
+/// A small label at the right end of a row, left of where the row's own button shows.
+fn paint_pill(ui: &Ui, row: egui::Rect, text: &str) {
+    let font = FontId::proportional(10.0);
+    let galley = ui
+        .painter()
+        .layout_no_wrap(text.to_owned(), font, pal().muted);
+    let size = galley.size() + egui::vec2(12.0, 4.0);
+    let rect = egui::Rect::from_center_size(
+        egui::pos2(row.right() - size.x / 2.0 - 8.0, row.center().y),
+        size,
+    );
+    if rect.left() > row.left() + 90.0 {
+        ui.painter().rect_filled(rect, size.y / 2.0, pal().hover);
+        ui.painter()
+            .galley(rect.center() - galley.size() / 2.0, galley, pal().muted);
     }
 }
 

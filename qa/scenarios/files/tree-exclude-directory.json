@@ -1,0 +1,22 @@
+{
+  "name": "An excluded directory is not searched but can still be browsed",
+  "feature": "files.tree",
+  "fixture": "rust-basic",
+  "notes": "Excluded means not watched: the directory is read when it is opened, and again only when the person reloads.",
+  "modes": ["headless"],
+  "steps": [
+    {"keys": "Mod+P"},
+    {"type": "lib.rs"},
+    {"expect": {"visible": "src/lib.rs"}},
+    {"keys": "Escape"},
+    {"right_click": "src"},
+    {"click": "Mark Directory As"},
+    {"click": "Excluded"},
+    {"keys": "Mod+P"},
+    {"type": "lib.rs"},
+    {"expect": {"hidden": "src/lib.rs"}},
+    {"keys": "Escape"},
+    {"click": "src"},
+    {"expect": {"visible": "lib.rs"}}
+  ]
+}

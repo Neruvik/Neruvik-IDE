@@ -94,6 +94,7 @@ pub fn run(file: &Path) -> Result<Option<Report>, String> {
             Input::WindowFocus(focused) => harness.input_mut().focused = focused,
             Input::Click(label) => clicking = Some((label, now, PointerButton::Primary)),
             Input::MiddleClick(label) => clicking = Some((label, now, PointerButton::Middle)),
+            Input::RightClick(label) => clicking = Some((label, now, PointerButton::Secondary)),
             Input::Drop(paths) => {
                 harness.input_mut().dropped_files = runner::dropped(paths);
             }

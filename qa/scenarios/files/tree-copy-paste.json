@@ -1,0 +1,33 @@
+{
+  "name": "Copy and paste in the tree makes a copy under a free name",
+  "feature": "files.tree",
+  "fixture": "rust-basic",
+  "modes": [
+    "headless"
+  ],
+  "steps": [
+    {
+      "click": "src"
+    },
+    {
+      "right_click": "main.rs"
+    },
+    {
+      "click": "Copy"
+    },
+    {
+      "right_click": "main.rs"
+    },
+    {
+      "click": "Paste"
+    },
+    {
+      "expect": {
+        "files": {
+          "src/main.rs": "fn main() {\n    let total = add(2, 3);\n    println!(\"{total}\");\n}\n\nfn add(left: i32, right: i32) -> i32 {\n    left + right\n}\n",
+          "src/main copy.rs": "fn main() {\n    let total = add(2, 3);\n    println!(\"{total}\");\n}\n\nfn add(left: i32, right: i32) -> i32 {\n    left + right\n}\n"
+        }
+      }
+    }
+  ]
+}
