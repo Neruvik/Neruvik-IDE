@@ -11,27 +11,45 @@ Use the repository root. The default build includes WGPU, accessibility, all thr
 | Test HTTP body encoding, SSE, clock and secret metadata | `cargo test -p neruvik-http` |
 | Test database drivers | `cargo test -p neruvik-database --all-features` |
 | Test the Elasticsearch client and worker | `cargo test -p neruvik-elastic` |
-| Build the full IDE | `cargo build --locked` |
+| Build the full IDE and Elasticsearch worker | `cargo build --locked -p neruvik -p neruvik-elastic` |
 | Run all default tests | `cargo test --locked --workspace` |
 
-The minimal aliases select `--no-default-features --features minimal`. They use OpenGL via Glow and omit the default accessibility backend. Add `mysql`, `postgres`, `sqlite` or `http-scripts` as needed. Saved connections retain their settings. A missing driver or script engine reports an error. The HTTP client, including WebSocket support, and Elasticsearch still share network libraries with the IDE. Run `sh scripts/check-minimal.sh` to check the dependency graph on your platform.
+The minimal aliases select `--no-default-features --features minimal`. They use OpenGL via Glow and omit the default accessibility backend. Add `mysql`, `postgres`, `sqlite` or `http-scripts` as needed. Saved connections retain their settings. A missing driver or script engine reports an error. The Elasticsearch executable builds separately in both configurations. The IDE still uses Reqwest for HTTP and other features. Run `sh scripts/check-minimal.sh` to check the dependency graph on your platform.
 
 Cargo caches each feature combination separately. Stick to one during a work session. The dev profile optimizes egui, epaint, harfrust, read-fonts and syntect while keeping most dependencies at the default development optimization level. The release profile is unchanged. The translation catalog lives in `neruvik-locales` and is regenerated when files under `locales/` change.
 
 ## Iterate on Elasticsearch with the editor open
 
-In a trusted local checkout, build the worker and start the debug IDE from the same target directory.
+In a trusted local checkout, build the worker and stage its manifest beside the IDE binary.
 
 ```sh
 cargo build --locked -p neruvik-elastic
-NERUVIK_ELASTIC_WORKER=1 cargo start
+sh scripts/stage-elastic-plugin.sh target/debug
+cargo start
 ```
 
-In PowerShell set `$env:NERUVIK_ELASTIC_WORKER = "1"` before `cargo start`. Rebuild with `cargo build --locked -p neruvik-elastic` after editing the request execution code. The running IDE starts the new executable on the next request. On Windows, wait for the active request to finish before replacing the executable.
+On Windows, run the staging script from Git Bash. Substitute your target directory if you set `CARGO_TARGET_DIR` or build for a specific target. The `NERUVIK_ELASTIC_WORKER` development flag has been retired. The IDE starts the installed worker on the first Elasticsearch operation.
 
-This development mode trusts the sibling `neruvik-elastic` executable in the IDE build directory. Use only a directory you control. No search of PATH or project settings is involved. Each process receives a single versioned JSON request over stdin, including the selected connection's credential if authentication requires it. It writes one JSON reply to stdout and exits. The client timeout is 30 seconds and the host terminates the worker after 40 seconds. An unavailable or incompatible worker fails the request without automatic retries. Restart without the environment variable to use the embedded client.
+1. Open **Project Plugins** from the command palette or **Plugins** in Preferences.
+2. Select **Stop** and wait for **Stopped** before rebuilding. This releases the executable on Windows.
+3. Edit `crates/elastic` and run `cargo build --locked -p neruvik-elastic`. If the manifest version or protocol changed, run the staging script again.
+4. Select **Restart** and execute an Elasticsearch request. The worker starts with a new PID. The IDE keeps running.
 
-Changes to the panel, shared protocol, client-side parsing, credential handling or application state still require rebuilding the IDE. The release build uses the embedded client. Database and HTTP packages remain linked into the IDE.
+Backend changes under `crates/elastic` do not require rebuilding the IDE. Changes to the panels, shared protocol and validation, credential lookup, or translation catalog can rebuild the IDE. See the [native plugin protocol](native-plugin-protocol.md) for trusted roots and limits.
+
+For the ignored live-cluster tests, set `NERUVIK_TEST_ELASTIC_PLUGIN_DIR` to an absolute staged installation path and `NERUVIK_TEST_ELASTICSEARCH_URL` to an isolated cluster. Some of these tests create and remove test indices.
+
+### Install, upgrade and remove the worker
+
+Full distributions bundle the manifest and matching worker in the same directory as the IDE executable.
+
+| Distribution | Installed location |
+| --- | --- |
+| Linux AppImage | `usr/bin` within the image |
+| macOS app bundle | `Neruvik.app/Contents/MacOS` |
+| Windows ZIP | Next to `neruvik.exe` |
+
+Upgrade with a matching full release. For an unpacked installation you control, stop the worker and replace its binary and manifest together. For a signed macOS bundle or a Linux AppImage, replace the whole bundle or image. To remove the plugin from an unpacked build, stop it and remove `neruvik-elastic.json` and `neruvik-elastic` (or `neruvik-elastic.exe`). A user-level disable works across projects and restarts. Saved project connections, local CA decisions, and keyring entries are retained.
 
 ## Compare changes
 

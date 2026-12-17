@@ -34,6 +34,15 @@ license = "ISC"
 path = "LICENSE"
 checksum = "5b698ca13897be3afdb7174256fa1574f8c6892b8bea1a66dd6469d3fe27885a"
 
+# Keep the published package entry tied to the project's root license. The tree
+# also contains third-party MIT notices for bundled fonts and editor assets.
+[neruvik.clarify]
+license = "MIT"
+
+[[neruvik.clarify.files]]
+path = "LICENSE"
+checksum = "783ee40761a5b89c7a449dfb61df3487c9cae25eef15f106f2c585d676b34f65"
+
 # Local workspace crates ship under the project license, outside crates.io.
 [private]
 ignore = true

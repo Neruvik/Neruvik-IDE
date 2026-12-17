@@ -1,0 +1,71 @@
+# Native integration plugin protocol
+
+Neruvik currently recognizes the Elasticsearch plugin ID, `neruvik.elasticsearch`. The IDE owns the UI, project settings, credential store and process lifetime. The worker performs requests to the configured Elasticsearch server.
+
+## Installation and trust
+
+The IDE resolves a single approved manifest, `neruvik-elastic.json`, in the executable directory of the running IDE. The only approved launcher for this ID is `neruvik-elastic` or `neruvik-elastic.exe` on Windows. The manifest and launcher must be regular files that resolve inside that directory. The host checks both on every launch. The fixed slot prevents duplicate registrations. Additional manifests and paths in project settings, the current directory and PATH are outside discovery.
+
+```json
+{
+  "id": "neruvik.elasticsearch",
+  "name": "Elasticsearch",
+  "version": "0.1.0",
+  "protocol_version": 1,
+  "capabilities": ["elasticsearch/execute"],
+  "executable": "neruvik-elastic"
+}
+```
+
+Version identifies the installed worker release. Protocol version and capabilities must match the host and be confirmed by the worker before the host sends a request. Native workers run with the local user's permissions. Install them only in a directory you trust and control.
+
+The child environment is cleared. On Windows it receives the operating system locations `SystemRoot` and `WINDIR` when available. Worker stderr is drained and discarded. Diagnostics report fixed transport or installation errors. Stdin carries only the selected connection and its required secret. Anonymous requests omit the secret. The IDE resolves stored credentials against their saved origin and keeps local CA trust separate from the project JSON. The worker validates the endpoint and CA and disables redirects and automatic HTTP retries. See [local builds](builds.md) for installation and recovery.
+
+## Transport
+
+Use JSON-RPC 2.0 over stdin and stdout. Stdout carries protocol messages exclusively. Keep the streams open for the process lifetime. As in the [VSIX transport](extension-host-protocol.md), prepend a single `Content-Length` header and a blank line. The length counts UTF-8 bytes. Native workers run directly, without Node.js, and omit the VSIX project URI. The native host shares the framing convention and shutdown sequence with the VSIX host. It uses separate process code so it can bound the header and request queues, keep credentials out of stderr logs, and require a successful handshake before accepting work.
+
+The following notification is 62 bytes. Each header line ends with CRLF, including the blank line before the body.
+
+```text
+Content-Length: 62
+
+{"jsonrpc":"2.0","method":"$/cancelRequest","params":{"id":3}}
+```
+
+The header is limited to 128 bytes and the JSON body to 32 MiB. Elasticsearch HTTP responses retain the existing 2 MiB raw response limit. Requests retain NDJSON bulk encoding, including the terminating newline. Four calls can be in flight per worker. Excess requests return a busy error. Reply IDs let the host handle out-of-order results. Unknown IDs and replies to expired calls are discarded.
+
+## Methods and errors
+
+| Method | Parameters | Result |
+| --- | --- | --- |
+| `initialize` | `id`, `protocol_version`, `capabilities`, `locale` | Identity object with `id`, `protocol_version`, `capabilities` |
+| `elasticsearch/execute` | `config` with `url`, `username`, `auth` (`none`, `basic`, `api_key`), `trusted_ca`, optional `secret`, `method`, `path`, `body` | `code` (HTTP status), `body` (text), `headers` (list of name/value pairs) |
+| `$/cancelRequest` | `id` of the in-flight call | Notification |
+| `shutdown` | Omitted | `null` |
+| `exit` | Omitted | Notification |
+
+A successful protocol result can carry any Elasticsearch HTTP status, including 4xx or 5xx.
+
+```json
+{"jsonrpc":"2.0","id":3,"result":{"code":403,"body":"{\"error\":\"forbidden\"}","headers":[["content-type","application/json"]]}}
+```
+
+| Error code | Meaning |
+| --- | --- |
+| `-32600` | Invalid call for the current state |
+| `-32601` | Unknown method |
+| `-32602` | Invalid parameters |
+| `-32001` | Incompatible protocol or capabilities |
+| `-32002` | Elasticsearch validation, transport or response error |
+| `-32003` | Worker at capacity |
+| `-32004` | Worker has not initialized or is shutting down |
+| `-32005` | A potentially mutating request was dispatched without a confirmed result |
+
+Malformed framing or undecodable messages terminate the session. A future capability may negotiate notifications such as `$/progress`, with `params.id` equal to the originating request ID and a `params.value` payload. Protocol 1 Elasticsearch workers do not emit progress or stream messages.
+
+## Process lifetime
+
+The host launches at most one Elasticsearch worker per IDE instance, on demand. Startup has a five-second handshake deadline. Each call builds its HTTP client from the selected origin, authentication and TLS settings. The HTTP client bounds execution to 30 seconds and the host bounds the request exchange to 40 seconds. On timeout, the host stops waiting, sends a cancellation notification and discards late results. The blocking HTTP call can continue until its network deadline. Cancellation cannot confirm a rollback on the server.
+
+Stop, restart, disable, project close and exit invalidate outstanding calls. The supervisor gives the worker 500 ms to acknowledge `shutdown`, sends `exit`, then allows up to 500 ms for the process to exit before killing and reaping it. Closing during startup can terminate the child before a handshake completes. No generation can settle requests issued to another. Recovery from a failed process requires an explicit restart. If a potentially mutating request loses its reply, the error tells the user to check the cluster before retrying.

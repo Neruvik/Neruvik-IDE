@@ -19,13 +19,15 @@ pub(super) enum Supplement {
 }
 
 pub(super) fn supplement(
+    client: &elasticsearch::Client,
     config: &elasticsearch::Config,
     secret: Option<&str>,
     mode: &str,
     path: &str,
 ) -> Supplement {
     let get = |path: &str| {
-        let (status, body) = elasticsearch::request(config, secret, Method::GET, path, "")?;
+        let (status, body) =
+            elasticsearch::request(client, config, secret, &Method::GET, path, "")?;
         if !(200..300).contains(&status) {
             return Err(format!("HTTP {status}"));
         }

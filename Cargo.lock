@@ -3127,9 +3127,10 @@ dependencies = [
  "md-5",
  "neruvik-database",
  "neruvik-editor",
- "neruvik-elastic",
  "neruvik-http",
  "neruvik-locales",
+ "neruvik-plugin-api",
+ "neruvik-plugin-host",
  "p12-keystore",
  "portable-pty",
  "pulldown-cmark",
@@ -3190,10 +3191,14 @@ name = "neruvik-elastic"
 version = "0.1.0"
 dependencies = [
  "neruvik-locales",
+ "neruvik-plugin-api",
+ "neruvik-plugin-host",
  "reqwest",
  "rust-i18n",
+ "rustls",
  "serde",
  "serde_json",
+ "tempfile",
  "url",
 ]
 
@@ -3211,6 +3216,28 @@ name = "neruvik-locales"
 version = "0.1.0"
 dependencies = [
  "rust-i18n",
+]
+
+[[package]]
+name = "neruvik-plugin-api"
+version = "0.1.0"
+dependencies = [
+ "http",
+ "neruvik-locales",
+ "rust-i18n",
+ "serde",
+ "serde_json",
+ "url",
+]
+
+[[package]]
+name = "neruvik-plugin-host"
+version = "0.1.0"
+dependencies = [
+ "dunce",
+ "neruvik-plugin-api",
+ "serde_json",
+ "tempfile",
 ]
 
 [[package]]

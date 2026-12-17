@@ -160,7 +160,8 @@ impl App {
         let mut map = false;
         let mut elastic = false;
         ui.horizontal_wrapped(|ui| {
-            elastic = ui.button("Elasticsearch").clicked();
+            elastic =
+                self.preferences.elasticsearch_enabled && ui.button("Elasticsearch").clicked();
             map = ui
                 .button(t!("sidebar.project.map"))
                 .on_hover_text(t!("sidebar.project.map_tooltip"))
@@ -470,6 +471,12 @@ impl App {
 
     fn plugin_panel(&mut self, ui: &mut Ui) {
         self.sidebar_header(ui, &t!("sidebar.plugins.title"));
+        let enabled = self.preferences.elasticsearch_enabled;
+        self.elastic_plugin_ui(ui);
+        if enabled != self.preferences.elasticsearch_enabled {
+            self.save_preferences();
+        }
+        ui.separator();
         let Some(workspace) = &mut self.workspace else {
             ui.label(t!("sidebar.plugins.open_folder"));
             return;

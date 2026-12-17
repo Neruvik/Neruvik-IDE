@@ -229,6 +229,11 @@ fn isolated_app(
     app.recent_path = None;
     app.preferences_path = None;
     app.preferences = preferences;
+    if let Some(directory) = std::env::var_os("NERUVIK_QA_ELASTIC_PLUGIN_DIR") {
+        app.elastic_host = neruvik_plugin_host::Host::installed_at(PathBuf::from(directory));
+    }
+    app.elastic_host
+        .set_enabled(app.preferences.elasticsearch_enabled);
     app.language_servers = !scenario.language_servers.is_empty();
     app.open_project(root, ctx);
     app

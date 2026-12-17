@@ -72,13 +72,17 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - run: rustup toolchain install stable --profile minimal
-      - run: cargo build --release --locked
+      - run: cargo build --release --locked -p neruvik -p neruvik-elastic
       - name: Stage release licenses
         shell: bash
         run: sh scripts/stage-licenses.sh target/windows-release/licenses
+      - name: Stage native binaries and plugin manifest
+        shell: bash
+        run: |
+          cp target/release/neruvik.exe target/release/neruvik-elastic.exe target/windows-release/
+          sh scripts/stage-elastic-plugin.sh target/windows-release
       - shell: pwsh
         run: |
-          Copy-Item target/release/neruvik.exe target/windows-release/
           Compress-Archive -Path target/windows-release/* -DestinationPath "Neruvik-${{ needs.version.outputs.version }}-windows-x64.zip"
       - uses: actions/upload-artifact@v7
         with:
