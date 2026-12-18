@@ -938,6 +938,7 @@ impl App {
             compare: changed,
             trace: self.can_trace(index),
             blame: (!tab.external() && self.git.status.is_some()).then_some(self.blame.on),
+            history: self.git.status.is_some() && !tab.external(),
         };
         let mut action = None;
         let toolbar = Frame::new()
@@ -959,6 +960,10 @@ impl App {
             Some(ToolbarAction::Compare) => {
                 let path = self.tabs[index].relative.clone();
                 self.open_compare(&path, crate::compare::Version::Head, ui.ctx());
+            }
+            Some(ToolbarAction::FileHistory) => {
+                let path = self.tabs[index].relative.clone();
+                self.open_file_history(&path);
             }
             None => {}
         }
@@ -2992,6 +2997,7 @@ enum ToolbarAction {
     Explain,
     Compare,
     Blame,
+    FileHistory,
 }
 
 /// A flat, muted text button of the editor toolbar.
@@ -3075,6 +3081,8 @@ struct Offered {
     trace: bool,
     /// The file is in a Git repository: the blame toggle, and whether it is on.
     blame: Option<bool>,
+    /// The file is in a repository, so its commits can be listed.
+    history: bool,
 }
 
 /// The editor toolbar, laid out right to left, ending with the file's breadcrumbs.
@@ -3117,6 +3125,15 @@ fn toolbar_buttons(
         && blame_toggle(ui, on)
     {
         action = Some(ToolbarAction::Blame);
+    }
+    if offered.history
+        && toolbar_text(
+            ui,
+            &t!("editor.toolbar.file_history"),
+            &t!("editor.toolbar.file_history.tooltip"),
+        )
+    {
+        action = Some(ToolbarAction::FileHistory);
     }
     let (rect, response) =
         ui.allocate_exact_size(egui::vec2(ui.available_width(), 39.0), egui::Sense::hover());
@@ -3914,6 +3931,7 @@ mod caret_tests {
                 compare: false,
                 trace,
                 blame: None,
+                history: false,
             };
             let ctx = Context::default();
             let output = ctx.run_ui_quiet(egui::RawInput::default(), |ui| {
@@ -3938,6 +3956,7 @@ mod caret_tests {
             compare: false,
             trace: true,
             blame: None,
+            history: false,
         };
         let ctx = Context::default();
         let output = ctx.run_ui_quiet(egui::RawInput::default(), |ui| {

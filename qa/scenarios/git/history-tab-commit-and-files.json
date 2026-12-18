@@ -1,0 +1,86 @@
+{
+  "name": "The History tab lists commits and shows the files of the selected one",
+  "feature": "git.history",
+  "fixture": "rust-basic",
+  "git": true,
+  "files": {
+    ".gitignore": ".neruvik/\n"
+  },
+  "setup": [
+    {
+      "write_file": {
+        "path": "docs/notes.txt",
+        "text": "one\ntwo\n"
+      }
+    },
+    {
+      "git": ["add", "."]
+    },
+    {
+      "git": ["commit", "--quiet", "--message=Add notes file"]
+    }
+  ],
+  "modes": [
+    "headless"
+  ],
+  "steps": [
+    {
+      "open": "src/lib.rs"
+    },
+    {
+      "click": "File history"
+    },
+    {
+      "click": "\u00d7"
+    },
+    {
+      "expect": {
+        "visible": "Add notes file"
+      }
+    },
+    {
+      "expect": {
+        "visible": "All Branches"
+      }
+    },
+    {
+      "expect": {
+        "visible": "Author"
+      }
+    },
+    {
+      "expect": {
+        "visible": "Date"
+      }
+    },
+    {
+      "click": "Add notes file"
+    },
+    {
+      "expect": {
+        "visible": "Compare with working dir"
+      }
+    },
+    {
+      "expect": {
+        "visible": "docs/notes.txt"
+      }
+    },
+    {
+      "click": "Tree"
+    },
+    {
+      "expect": {
+        "visible": "docs/notes.txt"
+      }
+    },
+    {
+      "click": "docs/notes.txt"
+    },
+    {
+      "expect": {
+        "visible": "Open File"
+      }
+    }
+  ]
+}

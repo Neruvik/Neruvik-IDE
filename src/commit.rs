@@ -212,7 +212,6 @@ pub fn side_by_side(lines: &[Line]) -> Vec<(Option<&Line>, Option<&Line>)> {
 }
 
 pub struct View {
-    pub hash: String,
     pub commit: Option<Result<Commit, String>>,
     selected: usize,
     split: bool,
@@ -282,7 +281,6 @@ impl App {
         });
         let split = self.preferences.diff.layout == crate::diff_view::Layout::Split;
         self.commit_view = Some(View {
-            hash: hash.to_owned(),
             commit: None,
             selected: 0,
             split,
@@ -703,6 +701,11 @@ fn file_diff(ui: &mut Ui, file: &FileDiff, split: bool, clicks: &mut Vec<Click>)
         });
     });
     ui.add_space(6.0);
+    diff_body(ui, file, split);
+}
+
+/// The lines of one file's change, unified or side by side, in a scrolling frame.
+pub(crate) fn diff_body(ui: &mut Ui, file: &FileDiff, split: bool) {
     if file.binary {
         ui.label(RichText::new(t!("commit.binary")).color(pal().muted));
         return;
