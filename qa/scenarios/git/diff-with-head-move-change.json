@@ -1,0 +1,40 @@
+{
+  "fixture": "rust-basic",
+  "git": true,
+  "files": {
+    ".gitignore": ".neruvik/\n"
+  },
+  "modes": [
+    "headless"
+  ],
+  "name": "Diff with HEAD moves a change from HEAD into the working copy",
+  "feature": "git.diff-with-head",
+  "steps": [
+    {
+      "write_file": {
+        "path": "src/lib.rs",
+        "text": "pub fn greet(name: &str) -> String {\n    format!(\"Hi, {name}!\")\n}\n"
+      }
+    },
+    {
+      "open": "src/lib.rs"
+    },
+    {
+      "compare": "src/lib.rs"
+    },
+    {
+      "expect": {
+        "visible": "Move change to working copy"
+      }
+    },
+    {
+      "click": "Move change to working copy"
+    },
+    {
+      "expect": {
+        "text": "pub fn greet(name: &str) -> String {\n    format!(\"Hello, {name}!\")\n}\n",
+        "dirty": true
+      }
+    }
+  ]
+}

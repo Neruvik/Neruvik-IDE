@@ -34,6 +34,8 @@ pub struct Settings {
     pub debug_adapter: Vec<String>,
     /// Directories, relative to the project, that the tree shows but no listing enters.
     pub excluded_dirs: Vec<PathBuf>,
+    /// How diffs are drawn in this project, when it keeps its own.
+    pub diff: Option<crate::diff_view::Look>,
 }
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]

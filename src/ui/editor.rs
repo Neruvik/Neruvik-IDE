@@ -863,7 +863,8 @@ impl App {
                     }
                     reorder = drag_tabs(ui, &rects, dragging, dropped);
                     for &tool in &self.tools {
-                        let out = tool_tab(ui, atlas, tool, self.tool == Some(tool));
+                        let title = self.tool_title(tool);
+                        let out = tool_tab(ui, atlas, tool, &title, self.tool == Some(tool));
                         match out.click {
                             Some(TabClick::Open) => tool_select = Some(tool),
                             Some(TabClick::Close) => tool_close = Some(tool),
@@ -944,7 +945,7 @@ impl App {
             Some(ToolbarAction::Explain) => self.explain_selection(index, ui.ctx()),
             Some(ToolbarAction::Compare) => {
                 let path = self.tabs[index].relative.clone();
-                self.compare_with_head(&path, ui.ctx());
+                self.open_compare(&path, crate::compare::Version::Head, ui.ctx());
             }
             None => {}
         }
@@ -2801,15 +2802,15 @@ fn tool_tab(
     ui: &mut Ui,
     atlas: Option<&egui::TextureHandle>,
     tool: tools::Tool,
+    title: &str,
     active: bool,
 ) -> TabOut {
-    let title = tool.title();
     let hit = closable_tab(
         ui,
         atlas,
         ui.scope_id().with(("tool-tab", tool.id())),
         &TabLook {
-            label: &title,
+            label: title,
             glyph: if tool == tools::Tool::Settings {
                 TabGlyph::Gear
             } else {

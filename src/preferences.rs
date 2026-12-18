@@ -25,6 +25,10 @@ pub struct Preferences {
     pub max_tabs: usize,
     /// Show the files of the Git panel as a directory tree instead of a flat list.
     pub git_tree: bool,
+    /// How tall the commit message of the commit view is, in points; what is longer scrolls.
+    pub commit_message_height: f32,
+    /// Inline or side by side, and the whitespace mode, of the diff tab.
+    pub diff: crate::diff_view::Look,
     pub font_size: f32,
     pub(super) line_spacing: LineSpacing,
     pub highlight_current_line: bool,
@@ -106,6 +110,8 @@ impl Default for Preferences {
             confirm_quit: true,
             max_tabs: DEFAULT_MAX_TABS,
             git_tree: false,
+            commit_message_height: crate::commit::MESSAGE_HEIGHT,
+            diff: crate::diff_view::Look::default(),
             font_size: 14.0,
             line_spacing: LineSpacing::default(),
             highlight_current_line: true,

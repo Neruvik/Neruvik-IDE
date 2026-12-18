@@ -204,6 +204,18 @@ impl Runner {
                 app.open_tab(&probe::native(path));
                 Input::Nothing
             }
+            Step::Diff(path) => {
+                app.show_changes_diff(&probe::native(path), ctx);
+                Input::Nothing
+            }
+            Step::Compare(path) => {
+                app.open_compare(&probe::native(path), crate::compare::Version::Head, ctx);
+                Input::Nothing
+            }
+            Step::Commit(revision) => {
+                app.show_commit(revision, ctx);
+                Input::Nothing
+            }
             Step::Keys(keys) => Input::Events(
                 scenario::chords(keys, self.os)?
                     .iter()

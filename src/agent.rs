@@ -1066,7 +1066,7 @@ impl App {
         let root = self.workspace.as_ref().map(|w| w.root().to_path_buf());
         match reply {
             WorkJob::Diff(Ok(diff)) => {
-                self.git.diff = Some(diff);
+                self.git.set_diff(diff);
                 self.show_tool(tools::Tool::Diff);
             }
             WorkJob::Diff(Err(error)) => self.status = error,

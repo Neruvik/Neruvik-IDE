@@ -723,7 +723,7 @@ impl App {
             Ok(patch) => {
                 task.reviewed = true;
                 let title = t!("tasks.review.diff_title", title = task.title).into_owned();
-                self.git.diff = Some(git::patch_diff(&title, &patch));
+                self.git.set_diff(git::patch_diff(&title, &patch));
                 self.show_tool(tools::Tool::Diff);
             }
             Err(error) => task.error = Some(error),
