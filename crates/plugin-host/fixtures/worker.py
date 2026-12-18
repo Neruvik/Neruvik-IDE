@@ -9,6 +9,7 @@ import time
 stdin = sys.stdin.buffer
 stdout = sys.stdout.buffer
 mode = Path("mode").read_text()
+Path("started").write_text(str(os.getpid()))
 
 
 def send(request_id, result):
@@ -41,6 +42,8 @@ while header := stdin.readline():
         trace = Path("execute")
         with trace.open("a") as log:
             log.write("call\n")
+        if mode == "crash":
+            os._exit(1)
         if mode == "corrupt":
             stdout.write(b"Content-Length: 42\r\n\r\n{")
             stdout.flush()

@@ -445,6 +445,25 @@ mod tests {
     }
 
     #[test]
+    fn disabled_elasticsearch_stays_disabled_on_next_app_start() -> std::io::Result<()> {
+        let temp = tempfile::tempdir()?;
+        let path = temp.path().join("preferences.json");
+        {
+            let mut app = App::with_preferences_path(&Context::default(), None, Some(path.clone()));
+            assert!(app.preferences.elasticsearch_enabled);
+            app.preferences.elasticsearch_enabled = false;
+            app.save_preferences();
+        }
+        let reopened = App::with_preferences_path(&Context::default(), None, Some(path));
+        assert!(!reopened.preferences.elasticsearch_enabled);
+        assert_eq!(
+            reopened.elastic_host.status(),
+            neruvik_plugin_host::Status::Disabled
+        );
+        Ok(())
+    }
+
+    #[test]
     fn shortcut_keys_resolve_in_every_locale() {
         for (combo, action) in shortcuts(false).chain(shortcuts(true)) {
             let keys = [action]

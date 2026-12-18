@@ -114,3 +114,85 @@ fn stop_reaps_worker_that_ignores_shutdown_and_exit() -> io::Result<()> {
     assert!(!std::path::Path::new("/proc").join(pid.to_string()).exists());
     Ok(())
 }
+
+fn wait_for(condition: impl Fn() -> bool) {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !condition() {
+        assert!(Instant::now() < deadline, "worker transition timed out");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+#[test]
+fn disabling_interrupts_an_active_read_and_blocks_new_requests() -> io::Result<()> {
+    let (mut host, dir) = worker("late")?;
+    let client = host.client();
+    let pending = std::thread::spawn(move || {
+        let mut request = execute("GET");
+        request.path = "/slow".into();
+        client.execute_with_timeout(&request, "en", Duration::from_secs(10))
+    });
+    let trace = dir.path().join("execute");
+    wait_for(|| trace.is_file());
+    let Status::Running { pid, .. } = host.status() else {
+        panic!("expected an active worker");
+    };
+    host.set_enabled(false);
+    assert!(matches!(pending.join().unwrap(), Err(Error::Stopped)));
+    assert_eq!(host.status(), Status::Disabled);
+    wait_for(|| !std::path::Path::new("/proc").join(pid.to_string()).exists());
+    assert!(matches!(
+        host.client().execute(&execute("GET"), "en"),
+        Err(Error::Disabled)
+    ));
+    assert_eq!(std::fs::read_to_string(&trace)?, "call\n");
+
+    host.set_enabled(true);
+    wait_for(|| matches!(host.status(), Status::Idle { .. }));
+    let reply = host.client().execute(&execute("GET"), "en").unwrap();
+    assert_eq!(reply.body, "current");
+    Ok(())
+}
+
+#[test]
+fn crashed_worker_recovers_only_after_explicit_restart() -> io::Result<()> {
+    let (mut host, dir) = worker("crash")?;
+    let client = host.client();
+    let request = execute("GET");
+    assert!(matches!(client.execute(&request, "en"), Err(Error::Failed)));
+    assert_eq!(host.status(), Status::Failed(Error::Failed));
+    let started = dir.path().join("started");
+    let old_pid = std::fs::read_to_string(&started)?;
+    std::fs::write(dir.path().join("mode"), "normal")?;
+    assert!(matches!(client.execute(&request, "en"), Err(Error::Failed)));
+    host.restart();
+    assert!(matches!(
+        client.execute(&request, "en"),
+        Err(Error::Stopped)
+    ));
+    assert_eq!(
+        host.client().execute(&request, "en").unwrap().body,
+        "current"
+    );
+    assert_ne!(std::fs::read_to_string(started)?, old_pid);
+    assert_eq!(
+        std::fs::read_to_string(dir.path().join("execute"))?,
+        "call\ncall\n"
+    );
+    Ok(())
+}
+
+#[test]
+fn incompatible_manifest_prevents_process_launch() -> io::Result<()> {
+    let (host, dir) = worker("normal")?;
+    let path = dir.path().join("neruvik-elastic.json");
+    let mut manifest: Manifest = serde_json::from_slice(&std::fs::read(&path)?)?;
+    manifest.protocol_version += 1;
+    std::fs::write(path, serde_json::to_vec(&manifest)?)?;
+    assert!(matches!(
+        host.client().execute(&execute("GET"), "en"),
+        Err(Error::Incompatible)
+    ));
+    assert!(!dir.path().join("started").exists());
+    Ok(())
+}

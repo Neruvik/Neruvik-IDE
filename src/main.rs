@@ -738,13 +738,20 @@ fn server_error(error: &Value) -> String {
 }
 
 impl App {
+    fn new(ctx: &Context, initial: Option<PathBuf>) -> Self {
+        Self::with_preferences_path(ctx, initial, preferences::path())
+    }
+
     #[expect(
         clippy::too_many_lines,
         reason = "one line for each field of the application state"
     )]
-    fn new(ctx: &Context, initial: Option<PathBuf>) -> Self {
+    fn with_preferences_path(
+        ctx: &Context,
+        initial: Option<PathBuf>,
+        preferences_path: Option<PathBuf>,
+    ) -> Self {
         let recent_path = workspace::recent_path();
-        let preferences_path = preferences::path();
         let preferences = preferences::Preferences::load(preferences_path.as_deref());
         let elastic_host = neruvik_plugin_host::Host::new(preferences.elasticsearch_enabled);
         let mut app = Self {
