@@ -52,7 +52,25 @@ pub struct Caps {
     pub revert_file: bool,
     /// Where the file is among the changed files: its place and how many there are.
     pub file: Option<(usize, usize)>,
+    /// Move single changes, or the selected lines, into the working directory.
+    pub move_changes: Option<Move>,
+    /// The last move can be taken back.
+    pub can_undo: bool,
 }
+
+/// Where a change goes when it is moved out of the diff.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Move {
+    /// From a version of a comparison into the working directory, which is on the left when
+    /// `work_left`.
+    ToWork { work_left: bool },
+    /// From a stash into the working directory.
+    Apply,
+}
+
+/// A line of the diff: its hunk, whether it is an added line, and its number in the text it is
+/// in.
+pub type Line = (usize, bool, usize);
 
 /// What the diff asks the application to do.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -64,6 +82,13 @@ pub enum Event {
     UnstageFile,
     RevertFile,
     OpenFile,
+    /// Move a whole hunk into the working directory.
+    MoveHunk(usize),
+    /// Move these lines, a change or the selected ones, into the working directory.
+    MoveLines(Vec<Line>),
+    /// The title bar asked to move the selected lines; the diff turns it into `MoveLines`.
+    MoveSelected,
+    MoveUndo,
     /// A file `1` or `-1` places away in the list of changes.
     File(isize),
     /// Stepping past the first or last change of the file: the neighbouring file's last or
@@ -88,6 +113,9 @@ pub struct State {
     /// The next diff opens at its last (`true`) or first change: the person stepped past an edge.
     pub arrive: Option<bool>,
     h_offset: f32,
+    /// The lines picked to be moved, and the entry the last pick was at.
+    selected: HashSet<Line>,
+    anchor: Option<usize>,
     /// The entries on screen in the last frame, to jump only when the target is out of view.
     visible: std::ops::Range<usize>,
     built: Option<Built>,
@@ -130,6 +158,8 @@ impl State {
             self.folded.clear();
         }
         self.expanded.clear();
+        self.selected.clear();
+        self.anchor = None;
         self.jump = Some(self.current);
         self.revision += 1;
     }
@@ -244,12 +274,20 @@ impl State {
     pub fn show(&mut self, ui: &mut Ui, diff: &Diff, caps: Caps) -> Vec<Event> {
         self.build(diff);
         let mut events = Vec::new();
-        bars::title(ui, diff, caps, &mut events);
+        bars::title(ui, diff, caps, self.selected.len(), &mut events);
         bars::options(ui, self, caps, &mut events);
         if self.look.layout == Layout::Split {
             bars::side_labels(ui, diff);
         }
         draw::body(ui, self, diff, caps, &mut events);
+        for event in &mut events {
+            if *event == Event::MoveSelected {
+                let mut lines: Vec<Line> = self.selected.drain().collect();
+                lines.sort_unstable();
+                *event = Event::MoveLines(lines);
+                self.anchor = None;
+            }
+        }
         events
     }
 }
@@ -284,6 +322,30 @@ impl Colors {
                 changed: Color32::from_rgb(0x2a, 0x32, 0x45),
                 word_added: Color32::from_rgb(0x2b, 0x5c, 0x44),
                 word_removed: Color32::from_rgb(0x6a, 0x32, 0x3b),
+                filler: Color32::from_rgb(0x1b, 0x1e, 0x27),
+            }
+        }
+    }
+
+    /// A side-by-side comparison where changes can be moved: lines that have a partner on the
+    /// other side are tinted as changed, with their words marked.
+    pub fn moves() -> Self {
+        if pal().is_light() {
+            Self {
+                added: Color32::from_rgb(0xe1, 0xf1, 0xe6),
+                removed: Color32::from_rgb(0xfb, 0xe3, 0xe3),
+                changed: Color32::from_rgb(0xfd, 0xf0, 0xd5),
+                word_added: Color32::from_rgb(0xf7, 0xdd, 0xa8),
+                word_removed: Color32::from_rgb(0xf7, 0xdd, 0xa8),
+                filler: Color32::from_rgb(0xf4, 0xf5, 0xf7),
+            }
+        } else {
+            Self {
+                added: Color32::from_rgb(0x1c, 0x33, 0x29),
+                removed: Color32::from_rgb(0x3f, 0x24, 0x29),
+                changed: Color32::from_rgb(0x3b, 0x33, 0x22),
+                word_added: Color32::from_rgb(0x5e, 0x4a, 0x2a),
+                word_removed: Color32::from_rgb(0x5e, 0x4a, 0x2a),
                 filler: Color32::from_rgb(0x1b, 0x1e, 0x27),
             }
         }
@@ -356,6 +418,10 @@ pub(crate) enum Icon {
     Minus,
     Undo,
     Open,
+    /// An arrow to the left against a bar: the change goes into the working directory.
+    Pull,
+    /// A bent arrow: apply.
+    Enter,
 }
 
 impl Icon {
@@ -381,6 +447,8 @@ impl Icon {
                 painter.line_segment([at + vec2(1.5, -5.0), at + vec2(5.0, -5.0)], stroke);
                 painter.line_segment([at + vec2(5.0, -5.0), at + vec2(5.0, -1.5)], stroke);
             }
+            Self::Pull => pull_arrow(painter, at, stroke),
+            Self::Enter => enter_arrow(painter, at, stroke),
             Self::Undo => {
                 painter.add(egui::Shape::line(
                     vec![
@@ -428,4 +496,42 @@ pub(crate) fn crumbs(path: &Path) -> (String, String) {
         .filter(|dir| !dir.as_os_str().is_empty())
         .map_or_default(|dir| format!("{}/", dir.display()));
     (dir, name)
+}
+
+/// An arrow pointing left that ends at a bar.
+pub(crate) fn pull_arrow(painter: &egui::Painter, at: egui::Pos2, stroke: Stroke) {
+    painter.line_segment([at + vec2(-5.0, -4.5), at + vec2(-5.0, 4.5)], stroke);
+    painter.line_segment([at + vec2(-4.0, 0.0), at + vec2(5.0, 0.0)], stroke);
+    painter.line_segment([at + vec2(-4.0, 0.0), at + vec2(-0.5, -3.5)], stroke);
+    painter.line_segment([at + vec2(-4.0, 0.0), at + vec2(-0.5, 3.5)], stroke);
+}
+
+/// A bent arrow: down, then left.
+pub(crate) fn enter_arrow(painter: &egui::Painter, at: egui::Pos2, stroke: Stroke) {
+    painter.add(egui::Shape::line(
+        vec![
+            at + vec2(5.0, -4.5),
+            at + vec2(5.0, 1.0),
+            at + vec2(-4.5, 1.0),
+        ],
+        stroke,
+    ));
+    painter.line_segment([at + vec2(-4.5, 1.0), at + vec2(-1.5, -2.0)], stroke);
+    painter.line_segment([at + vec2(-4.5, 1.0), at + vec2(-1.5, 4.0)], stroke);
+}
+
+/// A double arrow, `»` or `«`.
+pub(crate) fn double_chevron(painter: &egui::Painter, at: egui::Pos2, right: bool, stroke: Stroke) {
+    let sign = if right { 1.0 } else { -1.0 };
+    for shift in [-2.5_f32, 2.5] {
+        let x = at.x + shift;
+        painter.add(egui::Shape::line(
+            vec![
+                pos2(x - 2.0 * sign, at.y - 3.5),
+                pos2(x + 1.0 * sign, at.y),
+                pos2(x - 2.0 * sign, at.y + 3.5),
+            ],
+            stroke,
+        ));
+    }
 }

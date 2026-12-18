@@ -285,6 +285,8 @@ pub enum HunkAction {
     Stage,
     Unstage,
     Revert,
+    /// Put the hunk into the working tree, as it is in the patch.
+    Apply,
 }
 
 /// Apply one hunk, as git printed it: its paths are relative to the repository.
@@ -293,6 +295,7 @@ pub fn apply_hunk(root: &Path, patch: &str, action: HunkAction) -> Result<(), St
         HunkAction::Stage => &["--cached"],
         HunkAction::Unstage => &["--cached", "-R"],
         HunkAction::Revert => &["-R"],
+        HunkAction::Apply => &[],
     };
     let args: Vec<String> = args.iter().map(|arg| (*arg).to_owned()).collect();
     apply_patch(root, patch, &args)
@@ -725,6 +728,43 @@ pub struct Diff {
     pub labels: Option<((String, String), (String, String))>,
     /// The two sides of a comparison, shown as "base → other" before the file's name.
     pub sides: Option<(String, String)>,
+    /// What the diff shows, when its changes can be moved into the working directory.
+    pub source: Option<Box<Source>>,
+}
+
+/// Where a diff that can move its changes into the working directory comes from.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Source {
+    /// A file between two sides of the Compare tab; the patch goes from the first to the second.
+    Compare {
+        from: stash::Rev,
+        to: stash::Rev,
+        change: Change,
+    },
+    /// A file of a stash against the commit it was made on.
+    Stash { index: usize, change: Change },
+}
+
+/// One move of changes into the working directory, as it was applied.
+#[derive(Clone, Debug)]
+pub struct Moved {
+    patch: String,
+    action: HunkAction,
+    source: Source,
+}
+
+impl Moved {
+    /// The same patch applied the other way takes the move back.
+    fn undone(&self) -> Self {
+        let action = match self.action {
+            HunkAction::Apply => HunkAction::Revert,
+            _ => HunkAction::Apply,
+        };
+        Self {
+            action,
+            ..self.clone()
+        }
+    }
 }
 
 static DIFF_SERIAL: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
@@ -760,6 +800,7 @@ impl Diff {
             unsaved: false,
             labels: None,
             sides: None,
+            source: None,
         }
     }
 
@@ -837,6 +878,12 @@ enum Action {
         patch: String,
         action: HunkAction,
     },
+    /// Move changes of a diff into the working directory, or take such a move back.
+    Move {
+        patch: String,
+        action: HunkAction,
+        undo: bool,
+    },
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -845,6 +892,8 @@ enum Done {
     CommitPush,
     Push,
     Pull,
+    Moved,
+    Undone,
     Stashed,
     Applied,
     Dropped,
@@ -890,6 +939,12 @@ pub struct Panel {
     reopen: Option<(Change, Place)>,
     /// A file whose diff opens as soon as the status is known.
     pending_diff: Option<PathBuf>,
+    /// Changes moved into the working directory from a diff, the last one at the end.
+    moves: Vec<Moved>,
+    /// A move or undo asked for while another git action was running; it starts after it.
+    queued_move: Option<diff_view::Event>,
+    /// The move or undo that is running.
+    moving: Option<(Moved, bool)>,
     /// A hunk the person is asked to confirm reverting.
     confirm_hunk: Option<(String, Change)>,
     pub history: Vec<history::Row>,
@@ -1019,6 +1074,14 @@ impl App {
                 }
                 Action::Checkout(branch) => (stash::checkout(&root, branch), Some(Done::Switched)),
                 Action::Hunk { patch, action } => (apply_hunk(&root, patch, *action), None),
+                Action::Move {
+                    patch,
+                    action,
+                    undo,
+                } => (
+                    apply_hunk(&root, patch, *action),
+                    Some(if *undo { Done::Undone } else { Done::Moved }),
+                ),
             };
             let done = done.filter(|_| outcome.is_ok());
             let _ = sender.send((
@@ -1185,31 +1248,28 @@ impl App {
                 Some(Done::Stashed) => {
                     self.git.stash_message.clear();
                     self.status = t!("git.status.stashed").into_owned();
-                    self.git
-                        .reload
-                        .extend(self.tabs.iter().map(|tab| tab.relative.clone()));
+                    self.reload_open_tabs();
                 }
                 Some(Done::Applied) => {
                     self.status = t!("git.status.stash_applied").into_owned();
-                    self.git
-                        .reload
-                        .extend(self.tabs.iter().map(|tab| tab.relative.clone()));
+                    self.reload_open_tabs();
                 }
                 Some(Done::Dropped) => self.status = t!("git.status.stash_dropped").into_owned(),
                 Some(Done::Switched) => {
                     self.status = t!("git.status.switched").into_owned();
-                    self.git
-                        .reload
-                        .extend(self.tabs.iter().map(|tab| tab.relative.clone()));
+                    self.reload_open_tabs();
                 }
                 Some(Done::Pull) => {
                     self.status = t!("git.status.pulled").into_owned();
-                    let open: Vec<PathBuf> =
-                        self.tabs.iter().map(|tab| tab.relative.clone()).collect();
-                    self.git.reload.extend(open);
+                    self.reload_open_tabs();
+                }
+                Some(done @ (Done::Moved | Done::Undone)) => {
+                    self.finish_move(done == Done::Undone, ctx);
                 }
                 None => {}
             }
+            // A move that failed leaves nothing to undo or to show again.
+            self.git.moving = None;
             if let Some((change, place)) = self.git.reopen.take() {
                 self.open_diff_with(&change, place, true, ctx);
             }
@@ -1224,6 +1284,11 @@ impl App {
                     }
                 }
             }
+        }
+        if self.git.job.is_none()
+            && let Some(event) = self.git.queued_move.take()
+        {
+            self.move_event(&event, ctx);
         }
         if self.git.job.is_none() && std::mem::take(&mut self.git.wanted) {
             self.run_git(Action::Refresh, ctx);
@@ -1408,6 +1473,8 @@ impl App {
         {
             return diff_view::Caps {
                 file: self.compare_position(diff.path.as_deref()),
+                move_changes: self.move_kind(),
+                can_undo: !self.git.moves.is_empty(),
                 ..diff_view::Caps::default()
             };
         }
@@ -1416,7 +1483,11 @@ impl App {
                 .as_ref()
                 .map(|(change, place)| (change.clone(), *place, diff.unsaved))
         }) else {
-            return diff_view::Caps::default();
+            return diff_view::Caps {
+                move_changes: self.move_kind(),
+                can_undo: !self.git.moves.is_empty(),
+                ..diff_view::Caps::default()
+            };
         };
         // A diff of unsaved text does not match the file on disk, so its hunks and file cannot be
         // staged or reverted; moving between files still works.
@@ -1428,6 +1499,8 @@ impl App {
             .iter()
             .position(|(other, there)| other.path == change.path && *there == place);
         diff_view::Caps {
+            move_changes: None,
+            can_undo: false,
             stage_hunk: place == Place::Work && plain,
             unstage_hunk: place == Place::Staged && plain,
             revert_hunk: place == Place::Work && tracked,
@@ -1457,6 +1530,9 @@ impl App {
                     }
                     Event::File(step) => self.compare_step(step, false, ctx),
                     Event::Neighbor(step) => self.compare_step(step, true, ctx),
+                    Event::MoveHunk(_) | Event::MoveLines(_) | Event::MoveUndo => {
+                        self.move_event(&event, ctx);
+                    }
                     _ => {}
                 }
                 continue;
@@ -1514,7 +1590,144 @@ impl App {
                     }
                 }
                 Event::Look { keep } => self.remember_look(keep),
+                Event::MoveHunk(_)
+                | Event::MoveLines(_)
+                | Event::MoveSelected
+                | Event::MoveUndo => {}
             }
+        }
+    }
+
+    /// Read every open file again once the git action is done.
+    fn reload_open_tabs(&mut self) {
+        let open: Vec<PathBuf> = self.tabs.iter().map(|tab| tab.relative.clone()).collect();
+        self.git.reload.extend(open);
+    }
+
+    /// Where the open diff can move its changes: into the working directory, or from a stash.
+    fn move_kind(&self) -> Option<diff_view::Move> {
+        let diff = self.git.diff.as_ref().filter(|diff| !diff.unsaved)?;
+        match diff.source.as_deref()? {
+            Source::Compare { from, to, change } => {
+                if change.original.is_some() || !matches!(change.mark, 'M' | 'A' | 'D' | 'T') {
+                    return None;
+                }
+                match (from, to) {
+                    (stash::Rev::Ref(_), stash::Rev::Work) => {
+                        Some(diff_view::Move::ToWork { work_left: false })
+                    }
+                    (stash::Rev::Work, stash::Rev::Ref(_)) => {
+                        Some(diff_view::Move::ToWork { work_left: true })
+                    }
+                    _ => None,
+                }
+            }
+            Source::Stash { .. } => Some(diff_view::Move::Apply),
+        }
+    }
+
+    /// Move a hunk or lines of the open diff into the working directory, or take the last move
+    /// back.
+    fn move_event(&mut self, event: &diff_view::Event, ctx: &Context) {
+        use diff_view::Event;
+        if self.git.job.is_some() {
+            self.git.queued_move.get_or_insert_with(|| event.clone());
+            return;
+        }
+        let Some(kind) = self.move_kind() else { return };
+        if matches!(*event, Event::MoveUndo) {
+            if let Some(last) = self.git.moves.last() {
+                let undo = last.undone();
+                self.start_move(undo, true, ctx);
+            }
+            return;
+        }
+        let Some(diff) = &self.git.diff else { return };
+        let Some(source) = diff.source.as_deref().cloned() else {
+            return;
+        };
+        // A patch from the commit to the working directory goes into the working directory by
+        // being taken back out of it.
+        let reverse = matches!(kind, diff_view::Move::ToWork { work_left: false });
+        let patch = match event {
+            Event::MoveHunk(index) => diff.hunk(*index).map(crate::hunks::Hunk::patch),
+            Event::MoveLines(lines) => {
+                let mut picked: Vec<(&crate::hunks::Hunk, std::collections::HashSet<_>)> =
+                    Vec::new();
+                for (index, added, number) in lines {
+                    let Some(hunk) = diff.hunk(*index) else {
+                        continue;
+                    };
+                    match picked
+                        .iter_mut()
+                        .find(|(other, _)| std::ptr::eq(*other, hunk))
+                    {
+                        Some((_, chosen)) => {
+                            chosen.insert((*added, *number));
+                        }
+                        None => picked.push((hunk, [(*added, *number)].into_iter().collect())),
+                    }
+                }
+                crate::hunks::pick_patch(&picked, reverse)
+            }
+            _ => None,
+        };
+        let Some(patch) = patch else { return };
+        let action = if reverse {
+            HunkAction::Revert
+        } else {
+            HunkAction::Apply
+        };
+        self.start_move(
+            Moved {
+                patch,
+                action,
+                source,
+            },
+            false,
+            ctx,
+        );
+    }
+
+    fn start_move(&mut self, moved: Moved, undo: bool, ctx: &Context) {
+        let path = match &moved.source {
+            Source::Compare { change, .. } | Source::Stash { change, .. } => change.path.clone(),
+        };
+        if self
+            .tabs
+            .iter()
+            .any(|tab| tab.relative == path && tab.dirty())
+        {
+            self.status = t!("diff.move_unsaved", path = path.display()).into_owned();
+            return;
+        }
+        self.git.reload.push(path);
+        self.git.moving = Some((moved.clone(), undo));
+        self.run_git(
+            Action::Move {
+                patch: moved.patch,
+                action: moved.action,
+                undo,
+            },
+            ctx,
+        );
+    }
+
+    /// A move or an undo went through: keep it for undoing, and show the diff again.
+    fn finish_move(&mut self, undone: bool, ctx: &Context) {
+        let Some((moved, _)) = self.git.moving.take() else {
+            return;
+        };
+        if undone {
+            self.git.moves.pop();
+            self.status = t!("diff.move_undone").into_owned();
+        } else {
+            self.status = t!("diff.moved").into_owned();
+            self.git.moves.push(moved.undone().undone());
+        }
+        match moved.source {
+            Source::Compare { change, .. } => self.open_compare_diff(change, ctx),
+            Source::Stash { index, change } => self.open_stash_diff(index, change, ctx),
         }
     }
 
@@ -1699,6 +1912,51 @@ mod tests {
         let text = fs::read_to_string(root.join("a.txt"))?;
         assert!(text.contains("line 2\n") && text.contains("line 29 changed"));
         assert!(apply_hunk(&root, &first, HunkAction::Revert).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn chosen_lines_move_between_the_commit_and_the_working_tree() -> io::Result<()> {
+        use std::collections::HashSet;
+        let temp = tempfile::tempdir()?;
+        let root = temp.path();
+        init_repo(root, &[]);
+        fs::write(root.join("a.txt"), "one\ntwo\nthree\nfour\nfive\n")?;
+        git_in(root, &["add", "-A"]);
+        git_in(root, &["commit", "-q", "-m", "init"]);
+        fs::write(root.join("a.txt"), "one\nTWO\nthree\nFOUR\nfive\nsix\n")?;
+        let file = change("a.txt", 'M');
+        let text =
+            stash::compare_diff(root, &stash::Rev::head(), &stash::Rev::Work, &file).unwrap();
+        let diff = Diff::new("a.txt".into(), "", &text);
+        let hunk = diff.hunk(0).unwrap();
+        // Take only the removal of "two" and the line "TWO" back to the commit's version.
+        let chosen: HashSet<_> = [(false, 2), (true, 2)].into_iter().collect();
+        let patch = crate::hunks::pick_patch(&[(hunk, chosen)], true).unwrap();
+        apply_hunk(root, &patch, HunkAction::Revert).unwrap();
+        assert_eq!(
+            fs::read_to_string(root.join("a.txt"))?,
+            "one\ntwo\nthree\nFOUR\nfive\nsix\n"
+        );
+        // Undoing puts the change back.
+        apply_hunk(root, &patch, HunkAction::Apply).unwrap();
+        assert_eq!(
+            fs::read_to_string(root.join("a.txt"))?,
+            "one\nTWO\nthree\nFOUR\nfive\nsix\n"
+        );
+        // Moving a whole change that was left alone, forward: the stash-like direction.
+        apply_hunk(root, &diff.hunk(0).unwrap().patch(), HunkAction::Revert).unwrap();
+        assert_eq!(
+            fs::read_to_string(root.join("a.txt"))?,
+            "one\ntwo\nthree\nfour\nfive\n"
+        );
+        let chosen: HashSet<_> = [(false, 4), (true, 4)].into_iter().collect();
+        let patch = crate::hunks::pick_patch(&[(hunk, chosen)], false).unwrap();
+        apply_hunk(root, &patch, HunkAction::Apply).unwrap();
+        assert_eq!(
+            fs::read_to_string(root.join("a.txt"))?,
+            "one\ntwo\nthree\nFOUR\nfive\n"
+        );
         Ok(())
     }
 

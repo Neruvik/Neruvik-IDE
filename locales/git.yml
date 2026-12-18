@@ -528,8 +528,8 @@ git.compare.swap:
   en: "Swap the two sides"
   pl: "Zamień strony miejscami"
 git.compare.hint:
-  en: "Open a file to see how it differs between the two sides."
-  pl: "Otwórz plik, żeby zobaczyć, czym różni się między stronami."
+  en: "Click the arrow next to a change in the diff to move it to the working directory. You can also select lines."
+  pl: "Kliknij strzałkę przy zmianie w diffie, aby przenieść ją do katalogu roboczego. Możesz też zaznaczyć linie."
 git.compare.export:
   en: "Export differences"
   pl: "Eksportuj różnice"
@@ -794,3 +794,39 @@ diff.previous:
 compare.take:
   en: "Move change to working copy"
   pl: "Przenieś zmianę do kopii roboczej"
+diff.move_hunk:
+  en: "Move hunk"
+  pl: "Przenieś fragment"
+diff.apply_hunk:
+  en: "Apply hunk"
+  pl: "Zastosuj fragment"
+diff.move_selected:
+  en: "Move selected lines"
+  pl: "Przenieś zaznaczone linie"
+diff.apply_selected:
+  en: "Apply selected lines"
+  pl: "Zastosuj zaznaczone linie"
+diff.undo_move:
+  en: "Undo move"
+  pl: "Cofnij przeniesienie"
+diff.move_change:
+  en: "Move this change to the working directory"
+  pl: "Przenieś tę zmianę do katalogu roboczego"
+diff.apply_change:
+  en: "Apply this change to the working directory"
+  pl: "Zastosuj tę zmianę w katalogu roboczym"
+diff.hint_move:
+  en: "moves the change to the working directory"
+  pl: "przenosi zmianę do katalogu roboczego"
+diff.hint_apply:
+  en: "applies the change to the working directory"
+  pl: "stosuje zmianę w katalogu roboczym"
+diff.move_unsaved:
+  en: "Save %{path} first: it has unsaved changes."
+  pl: "Najpierw zapisz %{path}: ma niezapisane zmiany."
+diff.moved:
+  en: "Change moved to the working directory."
+  pl: "Zmiana przeniesiona do katalogu roboczego."
+diff.move_undone:
+  en: "Move undone."
+  pl: "Przeniesienie cofnięte."
