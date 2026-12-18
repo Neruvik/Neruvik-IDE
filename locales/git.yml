@@ -848,3 +848,46 @@ blame.error:
 blame.error.unexpected:
   en: "Unexpected line in the output of git blame: %{line}"
   pl: "Nieoczekiwana linia w wyniku git blame: %{line}"
+
+git.export.tooltip:
+  en: "Export changes"
+  pl: "Eksportuj zmiany"
+git.export.scope:
+  en: "Export scope"
+  pl: "Zakres eksportu"
+git.export.all:
+  en: "All changes (%{count})"
+  pl: "Wszystkie zmiany (%{count})"
+git.export.staged:
+  en: "Staged only (%{count})"
+  pl: "Tylko w poczekalni (%{count})"
+git.export.selected:
+  en: "Selected files (%{count})"
+  pl: "Zaznaczone pliki (%{count})"
+git.export.current:
+  en: "Current file: %{name}"
+  pl: "Bieżący plik: %{name}"
+git.export.untracked:
+  en: "Include untracked files"
+  pl: "Dołącz nieśledzone pliki"
+git.export.copy:
+  en: "Copy to clipboard as text"
+  pl: "Kopiuj do schowka jako tekst"
+git.export.save_patch:
+  en: "Save as patch file (.patch)…"
+  pl: "Zapisz jako plik łatki (.patch)…"
+git.export.save_text:
+  en: "Save to text file (.diff)…"
+  pl: "Zapisz do pliku tekstowego (.diff)…"
+git.export.files:
+  en: "%{count} files"
+  pl: "Pliki: %{count}"
+git.export.nothing:
+  en: "Nothing to export."
+  pl: "Brak zmian do wyeksportowania."
+git.export.commit_save:
+  en: "Save commit as patch…"
+  pl: "Zapisz commit jako łatkę…"
+git.export.commit_copy:
+  en: "Copy patch to clipboard"
+  pl: "Kopiuj łatkę do schowka"

@@ -483,6 +483,8 @@ pub(crate) enum CommitChoice {
     Head,
     Another,
     CopyHash,
+    CopyPatch,
+    SavePatch,
 }
 
 fn commit_menu(ui: &mut Ui, commit: &Commit) -> Option<(String, CommitChoice)> {
@@ -500,6 +502,8 @@ fn commit_menu(ui: &mut Ui, commit: &Commit) -> Option<(String, CommitChoice)> {
         (CommitChoice::Head, t!("git.compare.menu.head")),
         (CommitChoice::Another, t!("git.compare.menu.commit")),
         (CommitChoice::CopyHash, t!("git.compare.menu.copy_hash")),
+        (CommitChoice::SavePatch, t!("git.export.commit_save")),
+        (CommitChoice::CopyPatch, t!("git.export.commit_copy")),
     ] {
         if item_is_copy(item) {
             ui.separator();
@@ -524,6 +528,12 @@ impl App {
             CommitChoice::Work => self.compare_sides(from, Rev::Work),
             CommitChoice::Head => self.compare_sides(from, Rev::head()),
             CommitChoice::Another => self.compare_with_another(from),
+            CommitChoice::CopyPatch => {
+                self.export_commit(hash, crate::git::export::Target::Clipboard, ctx);
+            }
+            CommitChoice::SavePatch => {
+                self.export_commit(hash, crate::git::export::Target::Patch, ctx);
+            }
             CommitChoice::CopyHash => {
                 ctx.copy_text(hash.to_owned());
                 self.status = t!("commit.hash_copied").into_owned();

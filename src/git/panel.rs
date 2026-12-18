@@ -3,7 +3,7 @@
 
 use super::{
     Action, App, Change, Color32, Context, FontId, Key, Path, PathBuf, Place, RichText, Side,
-    Status, Stroke, Ui, chrome, mark_color, mpsc, name, pal, stash,
+    Status, Stroke, Ui, chrome, export, mark_color, mpsc, name, pal, stash,
 };
 use crate::caption;
 use std::collections::{BTreeMap, HashSet};
@@ -203,6 +203,8 @@ enum Click {
     Toggle(Vec<Change>, bool),
     Fold(String),
     Discard(Change),
+    /// Add the file to the selection, or take it out, with Ctrl or Cmd and a click.
+    Pick(PathBuf),
 }
 
 /// How a file list is drawn.
@@ -211,6 +213,8 @@ struct Look<'a> {
     scope: &'a str,
     /// The file whose diff is open.
     selected: Option<&'a Path>,
+    /// Files picked for an export.
+    picked: Option<&'a HashSet<PathBuf>>,
     /// `Some(staged)` gives every row a checkbox that stages or unstages it.
     checks: Option<bool>,
     can_discard: bool,
@@ -380,7 +384,10 @@ fn file_row(
     depth: usize,
     flat: bool,
 ) -> Option<Click> {
-    let selected = look.selected == Some(change.path.as_path());
+    let selected = look.selected == Some(change.path.as_path())
+        || look
+            .picked
+            .is_some_and(|picked| picked.contains(&change.path));
     let (rect, row) = row_frame(ui, selected);
     let file_name = name(&change.path);
     row.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &file_name));
@@ -449,7 +456,9 @@ fn file_row(
         }
     }
     let row = row.on_hover_text(change.path.display().to_string());
-    if row.clicked() && !toggled {
+    if row.clicked() && !toggled && ui.input(|input| input.modifiers.command) {
+        click = Some(Click::Pick(change.path.clone()));
+    } else if row.clicked() && !toggled {
         let place = if look.checks == Some(true) {
             Place::Staged
         } else {
@@ -614,6 +623,7 @@ enum Glyph {
     Expand,
     Collapse,
     Copy,
+    Share,
 }
 
 fn paint_glyph(ui: &Ui, glyph: Glyph, center: egui::Pos2, color: Color32) {
@@ -628,6 +638,15 @@ fn paint_glyph(ui: &Ui, glyph: Glyph, center: egui::Pos2, color: Color32) {
                 .rect_stroke(back, 1.5, stroke, egui::StrokeKind::Inside);
             ui.painter()
                 .rect(front, 1.5, pal().side, stroke, egui::StrokeKind::Inside);
+        }
+        Glyph::Share => {
+            line(at(0.0, -5.5), at(0.0, 2.0));
+            ui.painter()
+                .line(vec![at(-3.0, -2.5), at(0.0, -5.5), at(3.0, -2.5)], stroke);
+            ui.painter().line(
+                vec![at(-5.0, 0.0), at(-5.0, 5.5), at(5.0, 5.5), at(5.0, 0.0)],
+                stroke,
+            );
         }
         Glyph::List => {
             for y in [-4.5, 0.0, 4.5] {
@@ -933,8 +952,10 @@ impl App {
         ui: &mut Ui,
         directories: &[String],
         summary: Option<&(String, (usize, usize))>,
-    ) {
+        export: Option<&Status>,
+    ) -> Option<export::Request> {
         let tree = self.preferences.git_tree;
+        let mut request = None;
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 3.0;
             let list = glyph_button(ui, Glyph::List, !tree, &t!("git.view.list")).clicked();
@@ -969,6 +990,12 @@ impl App {
             };
             ui.label(RichText::new(label).size(12.0).color(pal().muted));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if let Some(status) = export {
+                    let button = glyph_button(ui, Glyph::Share, false, &t!("git.export.tooltip"));
+                    egui::Popup::menu(&button)
+                        .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+                        .show(|ui| request = self.export_menu(ui, status));
+                }
                 if glyph_button(
                     ui,
                     Glyph::Filter,
@@ -1012,6 +1039,7 @@ impl App {
             );
         }
         ui.add_space(2.0);
+        request
     }
 
     fn changes_tab(
@@ -1030,7 +1058,10 @@ impl App {
             .iter()
             .flat_map(|(section, changes)| directory_keys(changes, section.key()))
             .collect();
-        self.list_toolbar(ui, &directories, None);
+        if let Some(request) = self.list_toolbar(ui, &directories, None, Some(status)) {
+            self.export_changes(status, request.target, ctx);
+        }
+        self.export_shortcut(ui, status, ctx);
         let height = (ui.available_height() - COMMIT_HEIGHT).max(90.0);
         let selected = self.git.diff.as_ref().and_then(|diff| diff.path.clone());
         let mut action = None;
@@ -1068,6 +1099,7 @@ impl App {
                         tree: self.preferences.git_tree,
                         scope: section.key(),
                         selected: selected.as_deref(),
+                        picked: Some(&self.git.export.selection),
                         checks: Some(*section == Section::Staged),
                         can_discard: *section == Section::Changed,
                         busy,
@@ -1098,6 +1130,11 @@ impl App {
                 }
             }
             Some(Click::Discard(change)) => self.git.confirm = Some(change),
+            Some(Click::Pick(path)) => {
+                if !self.git.export.selection.remove(&path) {
+                    self.git.export.selection.insert(path);
+                }
+            }
             Some(Click::Open(change, _)) if change.mark == '!' => {
                 self.open_conflict(&change.path);
             }
@@ -1266,7 +1303,7 @@ impl App {
                 listing.totals(),
             )
         });
-        self.list_toolbar(ui, &[], summary.as_ref());
+        self.list_toolbar(ui, &[], summary.as_ref(), None);
         let height = (ui.available_height() - 104.0).max(60.0);
         let mut click = None;
         egui::ScrollArea::vertical()
@@ -1284,6 +1321,7 @@ impl App {
                     tree: self.preferences.git_tree,
                     scope: &scope,
                     selected: None,
+                    picked: None,
                     checks: None,
                     can_discard: false,
                     busy,

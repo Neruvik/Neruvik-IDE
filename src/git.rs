@@ -4,6 +4,7 @@ use super::{
 };
 use std::process::{Command, Stdio};
 
+pub(crate) mod export;
 mod panel;
 pub(crate) use panel::ago;
 pub mod stash;
@@ -996,6 +997,8 @@ pub struct Panel {
     compare_filter: String,
     /// Open the menu of the second side as soon as the tab is drawn.
     compare_pick: bool,
+    /// The export menu of the Changes tab.
+    export: export::State,
 }
 
 impl Panel {
