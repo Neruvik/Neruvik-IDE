@@ -357,8 +357,8 @@ git.push.tooltip:
   en: "Push · %{hint}"
   pl: "Wypchnij · %{hint}"
 git.pull.tooltip:
-  en: "Pull · git pull --ff-only (no merge commit)"
-  pl: "Pobierz · git pull --ff-only (bez commita scalającego)"
+  en: "Pull · git pull %{flags} (%{strategy}) · right-click to change the strategy"
+  pl: "Pobierz · git pull %{flags} (%{strategy}) · prawy przycisk zmienia strategię"
 git.pull.disabled:
   en: "The branch does not track a remote branch"
   pl: "Gałąź nie śledzi gałęzi zdalnej"
@@ -891,3 +891,91 @@ git.export.commit_save:
 git.export.commit_copy:
   en: "Copy patch to clipboard"
   pl: "Kopiuj łatkę do schowka"
+
+git.pull.strategy:
+  en: "Pull strategy"
+  pl: "Strategia pobierania"
+git.pull.merge:
+  en: "Merge"
+  pl: "Scal (merge)"
+git.pull.rebase:
+  en: "Rebase"
+  pl: "Rebase"
+git.pull.ff_only:
+  en: "Fast-forward only"
+  pl: "Tylko fast-forward"
+git.push.title:
+  en: "Push branch"
+  pl: "Wypchnij gałąź"
+git.push.count:
+  en: "Commits to push: %{count}"
+  pl: "Commity do wypchnięcia: %{count}"
+git.push.rejected_behind:
+  en: "Push rejected: the remote branch has new commits"
+  pl: "Push odrzucony: gałąź zdalna ma nowe commity"
+git.push.rejected_stale:
+  en: "Push rejected: the remote branch changed since the last fetch"
+  pl: "Push odrzucony: gałąź zdalna zmieniła się od ostatniego pobrania"
+git.push.fetch_rebase:
+  en: "Fetch and rebase"
+  pl: "Pobierz i zrób rebase"
+git.push.fetch_merge:
+  en: "Fetch and merge"
+  pl: "Pobierz i scal"
+git.push.integrated:
+  en: "The remote commits are joined. Check the list and push again."
+  pl: "Commity ze zdalnej gałęzi zostały dołączone. Sprawdź listę i wypchnij ponownie."
+git.push.failed:
+  en: "Push failed"
+  pl: "Push nie powiódł się"
+git.push.running:
+  en: "Working…"
+  pl: "Trwa operacja…"
+git.push.done:
+  en: "Pushed"
+  pl: "Wypchnięto"
+git.push.remote:
+  en: "Remote"
+  pl: "Zdalne repozytorium"
+git.push.branch:
+  en: "Remote branch"
+  pl: "Gałąź zdalna"
+git.push.no_remote:
+  en: "This repository has no remote. Add one with git remote add."
+  pl: "To repozytorium nie ma zdalnego repozytorium. Dodaj je przez git remote add."
+git.push.to_push:
+  en: "TO PUSH"
+  pl: "DO WYPCHNIĘCIA"
+git.push.nothing:
+  en: "Nothing to push: the remote branch has every commit."
+  pl: "Nic do wypchnięcia: gałąź zdalna ma wszystkie commity."
+git.push.upstream:
+  en: "Set as upstream"
+  pl: "Ustaw jako gałąź nadrzędną (upstream)"
+git.push.upstream_hint:
+  en: "Future push and pull will use %{target}."
+  pl: "Kolejny push i pull użyją %{target}."
+git.push.tags:
+  en: "Also push tags"
+  pl: "Wypchnij też tagi"
+git.push.lease:
+  en: "Force with --force-with-lease"
+  pl: "Wymuś z --force-with-lease"
+git.push.lease_hint:
+  en: "Overwrites the remote branch only if nobody else changed it. Recommended after a rebase."
+  pl: "Nadpisuje gałąź zdalną tylko wtedy, gdy nikt inny jej nie zmienił. Zalecane po rebase."
+git.push.hook:
+  en: "Hook runs before the push: %{name}"
+  pl: "Hook uruchomiony przed pushem: %{name}"
+git.push.hook_output:
+  en: "Output, including the %{name} hook"
+  pl: "Wynik, razem z hookiem %{name}"
+git.push.button:
+  en: "Push"
+  pl: "Wypchnij"
+git.push.button_force:
+  en: "Force push"
+  pl: "Wymuś push"
+git.hooks.title:
+  en: "Git hook output"
+  pl: "Wynik hooków Gita"

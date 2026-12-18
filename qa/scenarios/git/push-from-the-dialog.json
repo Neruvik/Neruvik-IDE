@@ -1,0 +1,36 @@
+{
+  "name": "Push the branch from the push dialog, with a rejected push in between",
+  "feature": "git.push",
+  "fixture": "rust-basic",
+  "git": true,
+  "files": {
+    ".gitignore": ".neruvik/\n"
+  },
+  "setup": [
+    {"git": ["init", "-q", "--bare", "-b", "main", ".neruvik/origin.git"]},
+    {"git": ["branch", "-M", "main"]},
+    {"git": ["remote", "add", "origin", ".neruvik/origin.git"]},
+    {"git": ["push", "-q", "-u", "origin", "main"]},
+    {"git": ["clone", "-q", ".neruvik/origin.git", ".neruvik/other"]},
+    {"git": ["-C", ".neruvik/other", "-c", "user.name=Other", "-c", "user.email=other@example.invalid", "commit", "-q", "--allow-empty", "-m", "Theirs"]},
+    {"git": ["-C", ".neruvik/other", "push", "-q", "origin", "main"]},
+    {"write_file": {"path": "mine.txt", "text": "mine\n"}},
+    {"git": ["add", "mine.txt"]},
+    {"git": ["-c", "user.name=Me", "-c", "user.email=me@example.invalid", "commit", "-q", "-m", "Mine"]}
+  ],
+  "modes": [
+    "headless"
+  ],
+  "steps": [
+    {"keys": "Mod+J"},
+    {"click": "Git"},
+    {"click": "↑ 1"},
+    {"expect": {"visible": "Push branch"}},
+    {"click": "Push"},
+    {"expect": {"visible": "Fetch and rebase"}},
+    {"click": "Fetch and rebase"},
+    {"expect": {"visible": "The remote commits are joined. Check the list and push again."}},
+    {"click": "Push"},
+    {"expect": {"visible": "Pushed", "status_contains": "Changes pushed"}}
+  ]
+}

@@ -1106,6 +1106,7 @@ impl App {
         self.agent_turns.clear();
         self.agent_threads.clear();
         self.work_before = None;
+        self.pending_work = None;
         self.work = None;
         self.agent_activity = false;
         self.attachment = None;
@@ -2614,6 +2615,8 @@ impl App {
         self.discard_window(ctx);
         self.hunk_window(ctx);
         self.guard_window(ctx);
+        self.push_window(ctx);
+        self.hook_window(ctx);
         self.hunks_window(ctx);
         self.conflict_window(ctx);
         self.agent_windows(ctx);
