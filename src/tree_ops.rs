@@ -168,35 +168,56 @@ pub fn move_into(source: &Path, directory: &Path) -> io::Result<PathBuf> {
             "the name is taken",
         ));
     }
-    if fs::rename(source, &target).is_err() {
-        // Another disk: copy, then remove what was copied.
-        copy_recursive(source, &target)?;
-        if source.is_dir() {
+    relocate(source, &target)?;
+    Ok(target)
+}
+
+/// Rename `source` to `target`, or copy and remove it when they are on different disks.
+fn relocate(source: &Path, target: &Path) -> io::Result<()> {
+    if fs::rename(source, target).is_err() {
+        copy_recursive(source, target)?;
+        if fs::symlink_metadata(source)?.is_dir() {
             fs::remove_dir_all(source)?;
         } else {
             fs::remove_file(source)?;
         }
     }
-    Ok(target)
+    Ok(())
 }
 
-/// Remove a file, or a directory with everything in it. A link is removed, not what it
-/// points to.
+/// Where `discard` puts what the person deleted.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum Disposal {
+    /// The system trash: the Trash on macOS and Linux, the Recycle Bin on Windows.
+    #[default]
+    Trash,
+    /// A folder that stands in for the trash, so a test or a QA run does not fill the
+    /// person's own.
+    Folder(PathBuf),
+}
+
+/// Take a file, or a directory with everything in it, out of the project: into the system
+/// trash, so it can be put back. A link goes, not what it points to. When the trash cannot
+/// take it, nothing is deleted.
 ///
 /// # Errors
 ///
-/// Fails for the project root itself (an empty or `.` path) or when removing fails.
-pub fn delete(path: &Path) -> io::Result<()> {
-    if path.file_name().is_none() {
-        return Err(io::Error::new(
+/// Fails for the project root itself (an empty or `.` path), for a path that does not exist,
+/// or when the trash refuses the entry.
+pub fn discard(path: &Path, disposal: &Disposal) -> io::Result<()> {
+    let name = path.file_name().ok_or_else(|| {
+        io::Error::new(
             io::ErrorKind::InvalidInput,
             "refusing to delete a directory without a name",
-        ));
-    }
-    if fs::symlink_metadata(path)?.is_dir() {
-        fs::remove_dir_all(path)
-    } else {
-        fs::remove_file(path)
+        )
+    })?;
+    fs::symlink_metadata(path)?;
+    match disposal {
+        Disposal::Trash => trash::delete(path).map_err(io::Error::other),
+        Disposal::Folder(folder) => {
+            fs::create_dir_all(folder)?;
+            relocate(path, &free_name(folder, &name.to_string_lossy()))
+        }
     }
 }
 
@@ -332,33 +353,53 @@ mod tests {
     }
 
     #[test]
-    fn delete_removes_files_and_whole_directories_but_never_the_root() -> io::Result<()> {
+    fn discard_moves_files_and_whole_directories_out_but_never_the_root() -> io::Result<()> {
         let dir = temporary();
+        let bin = temporary();
+        let disposal = Disposal::Folder(bin.path().join("trash"));
         let file = create(dir.path(), "a.txt", false)?;
-        delete(&file)?;
+        discard(&file, &disposal)?;
         assert!(!file.exists());
+        assert!(bin.path().join("trash/a.txt").exists());
         let tree = create(dir.path(), "tree", true)?;
         fs::create_dir(tree.join("deep"))?;
         fs::write(tree.join("deep").join("x"), "x")?;
-        delete(&tree)?;
+        discard(&tree, &disposal)?;
         assert!(!tree.exists());
-        assert!(delete(&dir.path().join("missing")).is_err());
-        assert!(delete(Path::new("")).is_err());
-        assert!(delete(Path::new("..")).is_err());
+        assert!(bin.path().join("trash/tree/deep/x").exists());
+        assert!(discard(&dir.path().join("missing"), &disposal).is_err());
+        assert!(discard(Path::new(""), &disposal).is_err());
+        assert!(discard(Path::new(".."), &disposal).is_err());
         assert!(dir.path().exists());
+        Ok(())
+    }
+
+    #[test]
+    fn discarding_twice_keeps_both_in_the_trash() -> io::Result<()> {
+        let dir = temporary();
+        let bin = temporary();
+        let disposal = Disposal::Folder(bin.path().to_path_buf());
+        for text in ["one", "two"] {
+            let file = dir.path().join("a.txt");
+            fs::write(&file, text)?;
+            discard(&file, &disposal)?;
+        }
+        assert_eq!(fs::read_to_string(bin.path().join("a.txt"))?, "one");
+        assert_eq!(fs::read_to_string(bin.path().join("a copy.txt"))?, "two");
         Ok(())
     }
 
     #[cfg(unix)]
     #[test]
-    fn deleting_a_link_leaves_what_it_points_to() -> io::Result<()> {
+    fn discarding_a_link_leaves_what_it_points_to() -> io::Result<()> {
         let dir = temporary();
+        let bin = temporary();
         let target = create(dir.path(), "real", true)?;
         fs::write(target.join("keep"), "x")?;
         let link = dir.path().join("link");
         std::os::unix::fs::symlink(&target, &link)?;
-        delete(&link)?;
-        assert!(!link.exists());
+        discard(&link, &Disposal::Folder(bin.path().to_path_buf()))?;
+        assert!(fs::symlink_metadata(&link).is_err());
         assert!(target.join("keep").exists());
         Ok(())
     }

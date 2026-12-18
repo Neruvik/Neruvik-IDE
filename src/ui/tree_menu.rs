@@ -18,6 +18,11 @@ pub(crate) enum MenuAction {
     Copy(PathBuf),
     CopyPath(PathBuf, PathStyle),
     Paste(PathBuf),
+    /// Move an entry into a directory, as dragging it there does.
+    Move {
+        path: PathBuf,
+        into: PathBuf,
+    },
     Rename(PathBuf),
     /// Ask before removing an entry; `directory` says what it is.
     Delete {
@@ -75,6 +80,8 @@ pub(crate) struct TreeState {
     pub confirm_delete: Option<(PathBuf, bool)>,
     /// Excluded directories whose contents are being read.
     pub loading: std::collections::BTreeSet<PathBuf>,
+    /// Where a deleted entry goes: the system trash, unless a test or a QA run says otherwise.
+    pub disposal: crate::tree_ops::Disposal,
 }
 
 impl TreeState {
@@ -361,13 +368,74 @@ fn edit_entries(ui: &mut Ui, target: &Target<'_>) -> Option<MenuAction> {
     action
 }
 
-/// Ask whether to remove `path`, which cannot be undone.
+/// Whether dragging `path` into `into` would change anything: not into itself or one of
+/// its own directories, and not into the directory it is already in.
+fn can_move_into(path: &Path, into: &Path) -> bool {
+    !into.starts_with(path) && path.parent() != Some(into)
+}
+
+/// Let a row be dragged. Returns what to do with an entry that was dropped on `row`, a
+/// directory (or the empty space under the tree, for the project itself) named `into`.
+pub(crate) fn drag_and_drop(
+    ui: &Ui,
+    row: &egui::Response,
+    dragged: Option<&Path>,
+    into: Option<&Path>,
+) -> Option<MenuAction> {
+    if let Some(path) = dragged {
+        row.dnd_set_drag_payload(path.to_path_buf());
+    }
+    let into = into?;
+    if let Some(hovered) = row.dnd_hover_payload::<PathBuf>()
+        && can_move_into(&hovered, into)
+    {
+        ui.painter().rect_stroke(
+            row.rect,
+            7.0,
+            Stroke::new(1.0_f32, pal().accent),
+            egui::StrokeKind::Inside,
+        );
+    }
+    let dropped = row.dnd_release_payload::<PathBuf>()?;
+    can_move_into(&dropped, into).then(|| MenuAction::Move {
+        path: dropped.as_ref().clone(),
+        into: into.to_path_buf(),
+    })
+}
+
+/// Name what is being dragged next to the pointer.
+pub(crate) fn drag_label(ctx: &egui::Context) {
+    let Some(path) = egui::DragAndDrop::payload::<PathBuf>(ctx) else {
+        return;
+    };
+    egui::Tooltip::always_open(
+        ctx.clone(),
+        egui::LayerId::new(egui::Order::Tooltip, egui::Id::unique("tree-drag")),
+        egui::Id::unique("tree-drag-label"),
+        egui::PopupAnchor::Pointer,
+    )
+    .show(|ui| {
+        ui.label(crate::name(&path));
+    });
+}
+
+/// What the system calls the place deleted files go to.
+fn bin_name() -> String {
+    if cfg!(windows) {
+        t!("tree.delete.bin_windows").into_owned()
+    } else {
+        t!("tree.delete.bin").into_owned()
+    }
+}
+
+/// Ask whether to move `path` to the system trash.
 pub(crate) fn delete_dialog(
     ctx: &egui::Context,
     path: &Path,
     directory: bool,
 ) -> Option<MenuAction> {
     let name = crate::name(path);
+    let bin = bin_name();
     let mut choice = None;
     egui::Window::new(t!("tree.delete.title"))
         .collapsible(false)
@@ -376,15 +444,16 @@ pub(crate) fn delete_dialog(
         .show(ctx, |ui| {
             ui.set_max_width(340.0);
             let message = if directory {
-                t!("tree.delete.directory", name = name)
+                t!("tree.delete.directory", name = name, bin = bin)
             } else {
-                t!("tree.delete.file", name = name)
+                t!("tree.delete.file", name = name, bin = bin)
             };
             ui.label(message);
             ui.add_space(10.0);
             ui.horizontal(|ui| {
                 let delete = egui::Button::new(
-                    egui::RichText::new(t!("tree.delete.confirm")).color(pal().on_accent),
+                    egui::RichText::new(t!("tree.delete.confirm", bin = bin))
+                        .color(pal().on_accent),
                 )
                 .fill(pal().error);
                 if ui.add(delete).clicked() {
@@ -509,6 +578,17 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_drop_must_change_something() {
+        assert!(can_move_into(Path::new("README.md"), Path::new("src")));
+        assert!(can_move_into(Path::new("src/lib.rs"), Path::new("")));
+        assert!(!can_move_into(Path::new("src/lib.rs"), Path::new("src")));
+        assert!(!can_move_into(Path::new("README.md"), Path::new("")));
+        assert!(!can_move_into(Path::new("src"), Path::new("src/ui")));
+        assert!(!can_move_into(Path::new("src"), Path::new("src")));
+        assert!(can_move_into(Path::new("src"), Path::new("srcs")));
+    }
+
+    #[test]
     fn a_cut_directory_dims_what_is_inside_it() {
         let state = TreeState {
             clipboard: Some(Clipboard {
@@ -518,6 +598,7 @@ mod tests {
             edit: None,
             confirm_delete: None,
             loading: std::collections::BTreeSet::default(),
+            disposal: crate::tree_ops::Disposal::default(),
         };
         assert!(state.is_cut(Path::new("src")));
         assert!(state.is_cut(Path::new("src/lib.rs")));
@@ -530,6 +611,7 @@ mod tests {
             edit: None,
             confirm_delete: None,
             loading: std::collections::BTreeSet::default(),
+            disposal: crate::tree_ops::Disposal::default(),
         };
         assert!(!copied.is_cut(Path::new("src")));
     }

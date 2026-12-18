@@ -206,6 +206,9 @@ fn start(file: &Path, ctx: &Context) -> Result<Option<Current>, String> {
     app.preferences = preferences;
     app.language_servers = !scenario.language_servers.is_empty();
     theme::apply(ctx, &app.preferences.theme);
+    // A deleted file goes to a folder of the project, not into the person's own trash.
+    app.tree_state.disposal =
+        crate::tree_ops::Disposal::Folder(project.root.join(".neruvik").join("trash"));
     app.open_project(&project.root, ctx);
     let runner = Runner::new(
         scenario,

@@ -150,14 +150,20 @@ tree.delete.title:
   en: "Confirm Deletion"
   pl: "Potwierdź usunięcie"
 tree.delete.file:
-  en: "Delete the file “%{name}”? This cannot be undone."
-  pl: "Usunąć plik „%{name}”? Tego nie można cofnąć."
+  en: "Move the file “%{name}” to the %{bin}?"
+  pl: "Przenieść plik „%{name}” do %{bin}?"
 tree.delete.directory:
-  en: "Delete the directory “%{name}” with everything in it? This cannot be undone."
-  pl: "Usunąć katalog „%{name}” wraz z całą zawartością? Tego nie można cofnąć."
+  en: "Move the directory “%{name}” with everything in it to the %{bin}?"
+  pl: "Przenieść katalog „%{name}” wraz z całą zawartością do %{bin}?"
+tree.delete.bin:
+  en: "Trash"
+  pl: "kosza"
+tree.delete.bin_windows:
+  en: "Recycle Bin"
+  pl: "kosza"
 tree.delete.confirm:
-  en: "Delete"
-  pl: "Usuń"
+  en: "Move to %{bin}"
+  pl: "Przenieś do %{bin}"
 tree.delete.cancel:
   en: "Cancel"
   pl: "Anuluj"
@@ -165,8 +171,8 @@ tree.status.unsaved_delete:
   en: "Save or close the unsaved files in it first"
   pl: "Najpierw zapisz lub zamknij niezapisane pliki w nim"
 tree.status.delete_failed:
-  en: "Could not delete: %{error}"
-  pl: "Nie udało się usunąć: %{error}"
+  en: "Could not move it to the trash: %{error}"
+  pl: "Nie udało się przenieść do kosza: %{error}"
 tree.status.load_failed:
   en: "Could not read the excluded directory: %{error}"
   pl: "Nie udało się odczytać wykluczonego katalogu: %{error}"

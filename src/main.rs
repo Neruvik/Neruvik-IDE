@@ -228,6 +228,11 @@ impl Tree {
                 };
                 let row = visual.folder(ui, id, &folder.to_string_lossy(), expanded, look);
                 targets.push((row.rect, path.clone()));
+                if let Some(action) =
+                    ui::tree_menu::drag_and_drop(ui, &row.row, Some(&path), Some(&path))
+                {
+                    selected = Some(TreeAction::Menu(action));
+                }
                 let menu = ui::tree_menu::Target {
                     path: &path,
                     directory: true,
@@ -279,6 +284,7 @@ impl Tree {
                 row.scroll_to_me(Some(egui::Align::Center));
             }
             targets.push((row.rect, prefix.to_path_buf()));
+            ui::tree_menu::drag_and_drop(ui, &row, Some(path), None);
             let menu = ui::tree_menu::Target {
                 path,
                 directory: false,
