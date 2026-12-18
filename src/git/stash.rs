@@ -2,7 +2,100 @@
 //! Compare tabs of the Git panel.
 
 use super::{Change, Path, PathBuf, git, run, workspace};
+use std::collections::HashMap;
 use std::process::Stdio;
+
+/// The files of a stash or comparison, with the lines each added and removed.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Listing {
+    pub files: Vec<Change>,
+    pub stats: HashMap<PathBuf, (usize, usize)>,
+}
+
+impl Listing {
+    /// Lines added and removed over all files.
+    pub fn totals(&self) -> (usize, usize) {
+        self.stats
+            .values()
+            .fold((0, 0), |(added, removed), (a, r)| (added + a, removed + r))
+    }
+}
+
+/// Parse `--numstat -z`: `added<TAB>removed<TAB>path`, and for a rename an empty path followed
+/// by the old and the new path. Binary files count as no lines.
+pub fn parse_numstat(output: &[u8]) -> HashMap<PathBuf, (usize, usize)> {
+    let mut parts = output.split(|byte| *byte == 0).map(|part| {
+        String::from_utf8_lossy(part)
+            .trim_start_matches('\n')
+            .to_owned()
+    });
+    let mut stats = HashMap::new();
+    while let Some(part) = parts.next() {
+        let mut fields = part.splitn(3, '\t');
+        let (Some(added), Some(removed), Some(path)) =
+            (fields.next(), fields.next(), fields.next())
+        else {
+            continue;
+        };
+        let path = if path.is_empty() {
+            let (_old, Some(new)) = (parts.next(), parts.next()) else {
+                break;
+            };
+            new
+        } else {
+            path.to_owned()
+        };
+        stats.insert(
+            PathBuf::from(path),
+            (added.parse().unwrap_or(0), removed.parse().unwrap_or(0)),
+        );
+    }
+    stats
+}
+
+fn numstat(root: &Path, args: &[&str]) -> HashMap<PathBuf, (usize, usize)> {
+    let mut command = git(root);
+    command.args(["--no-pager"]).args(args);
+    run(command, &[]).map_or_else(|_| HashMap::new(), |out| parse_numstat(&out))
+}
+
+/// A stash's files and their line counts.
+pub fn stash_listing(root: &Path, index: usize) -> Result<Listing, String> {
+    let name = format!("stash@{{{index}}}");
+    let files = files(root, index)?;
+    let mut stats = numstat(
+        root,
+        &["diff", "--numstat", "-z", "-M", &format!("{name}^1"), &name],
+    );
+    for (path, lines) in numstat(
+        root,
+        &["show", "--numstat", "-z", "--format=", &format!("{name}^3")],
+    ) {
+        stats.entry(path).or_insert(lines);
+    }
+    Ok(Listing { files, stats })
+}
+
+/// The files that differ from `base`, with their line counts.
+pub fn compare_listing(root: &Path, base: &str, untracked: bool) -> Result<Listing, String> {
+    let files = compare(root, base, untracked)?;
+    let mut stats = numstat(root, &["diff", "--numstat", "-z", "-M", base, "--", "."]);
+    for change in files.iter().filter(|change| change.mark == 'U') {
+        let lines =
+            std::fs::read_to_string(root.join(&change.path)).map_or(0, |text| text.lines().count());
+        stats.insert(change.path.clone(), (lines, 0));
+    }
+    Ok(Listing { files, stats })
+}
+
+/// Create a branch from a stash and apply it there, dropping the stash.
+pub fn branch(root: &Path, index: usize, name: &str) -> Result<(), String> {
+    let mut command = plain(root);
+    command
+        .args(["stash", "branch", name])
+        .arg(format!("stash@{{{index}}}"));
+    run(command, &[]).map(drop)
+}
 
 /// Git without `--literal-pathspecs`: `git stash push --include-untracked` runs `git clean` with
 /// the pathspec `:/` inside, and a literal `:/` matches no file, so the untracked files would
@@ -384,6 +477,38 @@ mod tests {
             compare_diff(root, "v1", &changes[2])
                 .unwrap()
                 .contains("+new")
+        );
+    }
+
+    #[test]
+    fn numstat_reads_counts_and_renames() {
+        let stats = parse_numstat(b"3\t1\tsrc/a.rs\0-\t-\timg.png\x000\t0\t\0old.rs\0new.rs\0");
+        assert_eq!(stats[Path::new("src/a.rs")], (3, 1));
+        assert_eq!(stats[Path::new("img.png")], (0, 0));
+        assert_eq!(stats[Path::new("new.rs")], (0, 0));
+        assert_eq!(stats.len(), 3);
+    }
+
+    #[test]
+    fn listings_count_lines_and_a_stash_becomes_a_branch() {
+        let dir = repo();
+        let root = dir.path();
+        std::fs::write(root.join("a.txt"), "one\nmore\n").unwrap();
+        std::fs::write(root.join("new.txt"), "x\ny\nz\n").unwrap();
+        save(root, "park", true).unwrap();
+        let listing = stash_listing(root, 0).unwrap();
+        assert_eq!(listing.stats[Path::new("a.txt")], (1, 0));
+        assert_eq!(listing.stats[Path::new("new.txt")], (3, 0));
+        assert_eq!(listing.totals(), (4, 0));
+        let compared = compare_listing(root, "HEAD", false).unwrap();
+        assert_eq!(compared, Listing::default());
+        branch(root, 0, "from-stash").unwrap();
+        assert_eq!(list(root).unwrap(), Vec::new());
+        let mut command = git(root);
+        command.args(["rev-parse", "--abbrev-ref", "HEAD"]);
+        assert_eq!(
+            String::from_utf8_lossy(&run(command, &[]).unwrap()).trim(),
+            "from-stash"
         );
     }
 

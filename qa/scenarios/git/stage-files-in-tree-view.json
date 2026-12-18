@@ -1,5 +1,5 @@
 {
-  "name": "Stage every changed file of a directory in the tree view",
+  "name": "Stage files in the tree view and unstage one in the flat list",
   "feature": "git.panel",
   "fixture": "rust-basic",
   "git": true,
@@ -32,7 +32,10 @@
       "click": "Directory tree"
     },
     {
-      "click": "Stage · src"
+      "click": "Stage · lib.rs"
+    },
+    {
+      "click": "Stage · main.rs"
     },
     {
       "expect": {

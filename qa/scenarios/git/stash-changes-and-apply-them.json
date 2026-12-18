@@ -26,13 +26,13 @@
       "click": "Stash"
     },
     {
-      "click": "Stash message (optional)"
+      "click": "New stash message"
     },
     {
       "type": "Parked"
     },
     {
-      "click": "Stash changes"
+      "click": "Save"
     },
     {
       "expect": {
@@ -44,7 +44,9 @@
       }
     },
     {
-      "click": "Parked"
+      "expect": {
+        "visible": "Parked"
+      }
     },
     {
       "click": "Apply"

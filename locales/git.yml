@@ -465,14 +465,14 @@ git.status.switched:
   en: "Branch switched"
   pl: "Gałąź przełączona"
 git.stash.hint:
-  en: "Stash message (optional)"
-  pl: "Opis schowka (opcjonalnie)"
+  en: "New stash message"
+  pl: "Nowy opis schowka"
 git.stash.untracked:
   en: "Include untracked"
   pl: "Z nieśledzonymi"
 git.stash.save:
-  en: "Stash changes"
-  pl: "Odłóż zmiany"
+  en: "Save"
+  pl: "Zapisz"
 git.stash.nothing:
   en: "There are no changes to stash"
   pl: "Brak zmian do odłożenia"
@@ -486,8 +486,8 @@ git.stash.pop:
   en: "Pop"
   pl: "Zastosuj i usuń"
 git.stash.drop:
-  en: "Drop"
-  pl: "Usuń"
+  en: "Drop stash"
+  pl: "Usuń schowek"
 git.stash.on:
   en: "on %{branch}"
   pl: "na %{branch}"
@@ -498,11 +498,47 @@ git.diff.compare:
   en: "Changes since %{base}"
   pl: "Zmiany od %{base}"
 git.compare.base:
-  en: "Compare with"
-  pl: "Porównaj z"
+  en: "Base commit"
+  pl: "Commit bazowy"
 git.compare.untracked:
   en: "Include untracked files"
   pl: "Z nieśledzonymi plikami"
 git.compare.empty:
   en: "No differences from %{base}"
   pl: "Brak różnic względem %{base}"
+git.compare.with:
+  en: "Compare with"
+  pl: "Porównaj z"
+git.compare.working:
+  en: "Working directory"
+  pl: "Katalog roboczy"
+git.compare.working_hint:
+  en: "saved and unsaved changes in the editor"
+  pl: "zapisane i niezapisane zmiany w edytorze"
+git.stash.branch:
+  en: "Branch from stash"
+  pl: "Gałąź ze schowka"
+git.stash.branch_name:
+  en: "Name of the new branch"
+  pl: "Nazwa nowej gałęzi"
+git.stash.branch_hint:
+  en: "branch name"
+  pl: "nazwa gałęzi"
+git.stash.branch_create:
+  en: "Create branch"
+  pl: "Utwórz gałąź"
+git.ago.now:
+  en: "just now"
+  pl: "przed chwilą"
+git.ago.minutes:
+  en: "%{count} min ago"
+  pl: "%{count} min temu"
+git.ago.hours:
+  en: "%{count} h ago"
+  pl: "%{count} godz. temu"
+git.ago.days:
+  en: "%{count} d ago"
+  pl: "%{count} d temu"
+git.ago.months:
+  en: "%{count} mo ago"
+  pl: "%{count} mies. temu"

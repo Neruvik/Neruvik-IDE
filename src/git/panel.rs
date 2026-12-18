@@ -5,6 +5,7 @@ use super::{
     Action, App, Change, Color32, Context, FontId, Key, Path, PathBuf, Place, RichText, Side,
     Status, Stroke, Ui, chrome, mark_color, mpsc, name, pal, stash,
 };
+use crate::caption;
 use std::collections::{BTreeMap, HashSet};
 use std::sync::Arc;
 
@@ -212,6 +213,8 @@ struct Look<'a> {
     checks: Option<bool>,
     can_discard: bool,
     busy: bool,
+    /// Lines added and removed per file, shown at the end of each row.
+    stats: Option<&'a std::collections::HashMap<PathBuf, (usize, usize)>>,
 }
 
 fn clipped(ui: &Ui, text: &str, font: FontId, color: Color32, width: f32) -> Arc<egui::Galley> {
@@ -344,6 +347,29 @@ fn check_target(
     toggle
 }
 
+/// `+added −removed`, right-aligned to `right`; returns where the text starts.
+fn paint_stat(ui: &Ui, right: f32, center_y: f32, added: usize, removed: usize) -> f32 {
+    let minus = clipped(
+        ui,
+        &format!("−{removed}"),
+        FontId::monospace(11.0),
+        pal().error,
+        60.0,
+    );
+    let plus = clipped(
+        ui,
+        &format!("+{added}"),
+        FontId::monospace(11.0),
+        pal().green,
+        60.0,
+    );
+    let left_minus = right - minus.size().x;
+    paint_text(ui, minus, left_minus, center_y);
+    let left_plus = left_minus - 8.0 - plus.size().x;
+    paint_text(ui, plus, left_plus, center_y);
+    left_plus
+}
+
 /// A file row; returns the click it asks for.
 fn file_row(
     ui: &mut Ui,
@@ -392,20 +418,29 @@ fn file_row(
     }
     paint_badge(ui, egui::pos2(x + 8.5, center_y), change.mark);
     x += 24.0;
-    let room = rect.right() - x - 6.0;
-    let text = clipped(ui, &file_name, FontId::proportional(13.0), pal().ink, room);
+    let mut right = rect.right() - 6.0;
+    if let Some((added, removed)) = look.stats.and_then(|stats| stats.get(&change.path)) {
+        right = paint_stat(ui, right, center_y, *added, *removed);
+    }
+    let room = right - x - 4.0;
+    let ink = if selected {
+        pal().active_ink
+    } else {
+        pal().ink
+    };
+    let text = clipped(ui, &file_name, FontId::proportional(13.0), ink, room);
     let end = paint_text(ui, text, x, center_y);
     if flat {
         let parent = change.path.parent().filter(|p| !p.as_os_str().is_empty());
         if let Some(parent) = parent {
-            let left = rect.right() - end - 6.0 - 14.0;
+            let left = right - end - 6.0 - 14.0;
             if left > 24.0 {
                 let galley = clipped(
                     ui,
                     &parent.display().to_string(),
                     FontId::proportional(11.5),
                     pal().muted,
-                    rect.right() - end - 14.0,
+                    right - end - 14.0,
                 );
                 paint_text(ui, galley, end + 8.0, center_y);
             }
@@ -443,33 +478,11 @@ fn dir_row(
     let (rect, row) = row_frame(ui, false);
     row.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, expanded, label));
     let mut click = None;
+    let _ = look;
     let mut x = rect.left() + 6.0 + depth as f32 * INDENT;
     let center_y = rect.center().y;
     paint_chevron(ui, egui::pos2(x + 5.0, center_y), expanded, pal().muted);
     x += INDENT;
-    let mut toggled = false;
-    if let Some(staged) = look.checks {
-        let verb = if staged {
-            t!("git.change.unstage")
-        } else {
-            t!("git.change.stage")
-        };
-        let id = ui.scope_id().with(("git-dir-check", look.scope, key));
-        let toggle = check_target(
-            ui,
-            rect,
-            egui::pos2(x + 8.0, center_y),
-            id,
-            staged,
-            &format!("{verb} · {label}"),
-            look.busy,
-        );
-        toggled = toggle.clicked() && !look.busy;
-        if toggled {
-            click = Some(Click::Toggle(files.to_vec(), staged));
-        }
-        x += 22.0;
-    }
     paint_folder(ui, egui::pos2(x + 8.0, center_y));
     x += 24.0;
     let count = files.len().to_string();
@@ -479,7 +492,7 @@ fn dir_row(
     let text = clipped(ui, label, FontId::proportional(13.0), pal().ink, room);
     paint_text(ui, text, x, center_y);
     paint_text(ui, count_galley, rect.right() - count_width - 8.0, center_y);
-    if row.clicked() && !toggled {
+    if row.clicked() {
         click = Some(Click::Fold(key.to_owned()));
     }
     click
@@ -530,6 +543,7 @@ fn section_header(
     let title = section.title();
     response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, !folded, &title));
     let center_y = rect.center().y;
+    ui.painter().rect_filled(rect, 0.0, pal().chrome);
     paint_chevron(
         ui,
         egui::pos2(rect.left() + 10.0, center_y),
@@ -555,7 +569,7 @@ fn section_header(
         egui::pos2(after + 7.0, center_y - 8.0),
         egui::vec2(pill.size().x + 10.0, 16.0),
     );
-    ui.painter().rect_filled(pill_rect, 8.0, pal().hover);
+    ui.painter().rect_filled(pill_rect, 8.0, pal().soft_line);
     paint_text(ui, pill, pill_rect.left() + 5.0, center_y);
     let label = section.action();
     let action_galley = clipped(ui, &label, FontId::proportional(11.5), pal().accent, 120.0);
@@ -682,14 +696,14 @@ fn tab_bar(ui: &mut Ui, current: Tab, counts: [usize; 3]) -> Option<Tab> {
         [rect.left_bottom(), rect.right_bottom()],
         Stroke::new(1.0_f32, pal().line),
     );
-    let mut x = rect.left() + 4.0;
+    let mut x = rect.left();
     for (tab, title, count) in [
         (Tab::Changes, t!("git.tab.changes"), counts[0]),
         (Tab::Stash, t!("git.tab.stash"), counts[1]),
         (Tab::Compare, t!("git.tab.compare"), counts[2]),
     ] {
         let selected = tab == current;
-        let color = if selected { pal().ink } else { pal().muted };
+        let color = if selected { pal().accent } else { pal().muted };
         let font = FontId::proportional(13.0);
         let galley = clipped(ui, &title, font, color, 120.0);
         let badge = (count > 0).then(|| {
@@ -701,7 +715,7 @@ fn tab_bar(ui: &mut Ui, current: Tab, counts: [usize; 3]) -> Option<Tab> {
                 40.0,
             )
         });
-        let width = galley.size().x + badge.as_ref().map_or(0.0, |b| b.size().x + 5.0) + 16.0;
+        let width = galley.size().x + badge.as_ref().map_or(0.0, |b| b.size().x + 5.0) + 12.0;
         let cell = egui::Rect::from_min_size(egui::pos2(x, rect.top()), egui::vec2(width, 30.0));
         let response = ui.interact(
             cell,
@@ -715,7 +729,7 @@ fn tab_bar(ui: &mut Ui, current: Tab, counts: [usize; 3]) -> Option<Tab> {
                 .rect_filled(cell.shrink2(egui::vec2(0.0, 3.0)), 6.0, pal().card);
         }
         let center_y = cell.center().y - 1.0;
-        let end = paint_text(ui, galley, cell.left() + 8.0, center_y);
+        let end = paint_text(ui, galley, cell.left() + 6.0, center_y);
         if let Some(badge) = badge {
             paint_text(ui, badge, end + 5.0, center_y + 1.0);
         }
@@ -731,7 +745,7 @@ fn tab_bar(ui: &mut Ui, current: Tab, counts: [usize; 3]) -> Option<Tab> {
         if response.clicked() {
             picked = Some(tab);
         }
-        x += width + 6.0;
+        x += width + 2.0;
     }
     picked
 }
@@ -867,7 +881,7 @@ impl App {
             self.git
                 .compare_files
                 .as_ref()
-                .map_or(0, |files| files.as_ref().map_or(0, Vec::len)),
+                .map_or(0, |listing| listing.as_ref().map_or(0, |l| l.files.len())),
         ];
         if let Some(tab) = tab_bar(ui, self.git.tab, counts) {
             self.git.tab = tab;
@@ -886,7 +900,12 @@ impl App {
     }
 
     /// The flat or tree toggle, expand and collapse, and the filter; shared by every tab.
-    fn list_toolbar(&mut self, ui: &mut Ui, directories: &[String]) {
+    fn list_toolbar(
+        &mut self,
+        ui: &mut Ui,
+        directories: &[String],
+        summary: Option<&(String, (usize, usize))>,
+    ) {
         let tree = self.preferences.git_tree;
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 3.0;
@@ -895,6 +914,25 @@ impl App {
             if (list && tree) || (dirs && !tree) {
                 self.preferences.git_tree = !tree;
                 self.save_preferences();
+            }
+            if let Some((text, (added, removed))) = summary {
+                ui.add_space(4.0);
+                ui.label(RichText::new(text).size(12.0).color(pal().muted));
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.label(
+                        RichText::new(format!("−{removed}"))
+                            .monospace()
+                            .size(11.5)
+                            .color(pal().error),
+                    );
+                    ui.label(
+                        RichText::new(format!("+{added}"))
+                            .monospace()
+                            .size(11.5)
+                            .color(pal().green),
+                    );
+                });
+                return;
             }
             let label = if tree {
                 t!("git.view.tree.label")
@@ -964,7 +1002,7 @@ impl App {
             .iter()
             .flat_map(|(section, changes)| directory_keys(changes, section.key()))
             .collect();
-        self.list_toolbar(ui, &directories);
+        self.list_toolbar(ui, &directories, None);
         let height = (ui.available_height() - COMMIT_HEIGHT).max(90.0);
         let selected = self.git.diff.as_ref().and_then(|diff| diff.path.clone());
         let mut action = None;
@@ -1005,6 +1043,7 @@ impl App {
                         checks: Some(*section == Section::Staged),
                         can_discard: *section == Section::Changed,
                         busy,
+                        stats: None,
                     };
                     click = file_list(ui, &shown, &look, &self.git.collapsed).or(click.take());
                 }
@@ -1122,34 +1161,31 @@ impl App {
         busy: bool,
     ) -> Option<Action> {
         let mut action = None;
-        ui.add(
-            crate::theme::input(&mut self.git.stash_message)
-                .hint_text(t!("git.stash.hint"))
-                .desired_width(f32::INFINITY),
-        );
         ui.horizontal(|ui| {
-            ui.checkbox(&mut self.git.stash_untracked, t!("git.stash.untracked"));
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let can = !busy && status.count() > 0;
-                if ui
-                    .add_enabled(
-                        can,
-                        crate::theme::primary(egui::Button::new(t!("git.stash.save"))),
-                    )
-                    .on_disabled_hover_text(t!("git.stash.nothing"))
-                    .clicked()
-                {
-                    action = Some(Action::StashSave {
-                        message: self.git.stash_message.clone(),
-                        untracked: self.git.stash_untracked,
-                    });
-                }
-            });
+            ui.spacing_mut().item_spacing.x = 6.0;
+            ui.add(
+                crate::theme::input(&mut self.git.stash_message)
+                    .hint_text(t!("git.stash.hint"))
+                    .desired_width((ui.available_width() - 72.0).max(60.0)),
+            );
+            let can = !busy && status.count() > 0;
+            if ui
+                .add_enabled(
+                    can,
+                    crate::theme::primary(
+                        egui::Button::new(t!("git.stash.save")).min_size(egui::vec2(64.0, 31.0)),
+                    ),
+                )
+                .on_disabled_hover_text(t!("git.stash.nothing"))
+                .clicked()
+            {
+                action = Some(Action::StashSave {
+                    message: self.git.stash_message.clone(),
+                    untracked: false,
+                });
+            }
         });
-        ui.add_space(4.0);
-        let all: Vec<Change> = self.git.stash_files.values().flatten().cloned().collect();
-        let directories = directory_keys(&all, "stash");
-        self.list_toolbar(ui, &directories);
+        ui.add_space(6.0);
         if self.git.stashes.is_empty() {
             ui.add_space(8.0);
             ui.label(
@@ -1159,106 +1195,191 @@ impl App {
             );
             return action;
         }
+        let selected = self.git.stash_open.unwrap_or(0);
+        if self.git.stash_open.is_none() {
+            self.git.stash_open = Some(0);
+        }
+        if !self.git.stash_files.contains_key(&selected) && self.git.side_job.is_none() {
+            self.request_stash_files(selected, ctx);
+        }
         let stashes = self.git.stashes.clone();
         let mut pick = None;
         egui::ScrollArea::vertical()
-            .id_salt("git-stash")
-            .auto_shrink([false, false])
+            .id_salt("git-stash-list")
+            .auto_shrink([false, true])
+            .max_height(146.0)
             .show(ui, |ui| {
                 for entry in &stashes {
-                    let open = self.git.stash_open == Some(entry.index);
-                    if stash_header(ui, entry, open).clicked() {
+                    if stash_row(ui, entry, entry.index == selected).clicked() {
                         pick = Some(entry.index);
-                    }
-                    if !open {
-                        continue;
-                    }
-                    if let Some(next) = self.stash_body(ui, ctx, entry, busy) {
-                        action = Some(next);
                     }
                 }
             });
         if let Some(index) = pick {
-            if self.git.stash_open == Some(index) {
-                self.git.stash_open = None;
-            } else {
-                self.git.stash_open = Some(index);
-                if !self.git.stash_files.contains_key(&index) {
-                    self.request_stash_files(index, ctx);
-                }
-            }
+            self.git.stash_open = Some(index);
         }
-        action
-    }
-
-    /// The buttons and the files of an opened stash.
-    fn stash_body(
-        &mut self,
-        ui: &mut Ui,
-        ctx: &Context,
-        entry: &stash::Stash,
-        busy: bool,
-    ) -> Option<Action> {
-        let mut action = None;
-        ui.horizontal(|ui| {
-            ui.add_space(8.0);
-            ui.spacing_mut().item_spacing.x = 4.0;
-            for (label, pop) in [(t!("git.stash.apply"), false), (t!("git.stash.pop"), true)] {
-                if ui
-                    .add_enabled(!busy, crate::theme::compact(label))
-                    .clicked()
-                {
-                    action = Some(Action::StashApply {
-                        index: entry.index,
-                        pop,
-                    });
-                }
-            }
-            if ui
-                .add_enabled(
-                    !busy,
-                    crate::theme::compact(RichText::new(t!("git.stash.drop")).color(pal().error)),
-                )
-                .clicked()
-            {
-                action = Some(Action::StashDrop(entry.index));
-            }
-        });
-        let Some(files) = self.git.stash_files.get(&entry.index).cloned() else {
-            ui.horizontal(|ui| {
-                ui.add_space(12.0);
-                ui.spinner();
-            });
+        let Some(entry) = self
+            .git
+            .stashes
+            .iter()
+            .find(|e| e.index == selected)
+            .cloned()
+        else {
             return action;
         };
-        let shown = filtered(&files, &self.git.filter);
-        let scope = format!("stash{}", entry.index);
-        let look = Look {
-            tree: self.preferences.git_tree,
-            scope: &scope,
-            selected: None,
-            checks: None,
-            can_discard: false,
-            busy,
-        };
-        match file_list(ui, &shown, &look, &self.git.collapsed) {
+        let listing = self.git.stash_files.get(&selected).cloned();
+        let summary = listing.as_ref().map(|listing| {
+            (
+                format!(
+                    "{} · {}",
+                    entry.name(),
+                    crate::i18n::plural("common.files", listing.files.len())
+                ),
+                listing.totals(),
+            )
+        });
+        self.list_toolbar(ui, &[], summary.as_ref());
+        let height = (ui.available_height() - 104.0).max(60.0);
+        let mut click = None;
+        egui::ScrollArea::vertical()
+            .id_salt("git-stash-files")
+            .auto_shrink([false, false])
+            .max_height(height)
+            .min_scrolled_height(height)
+            .show(ui, |ui| {
+                let Some(listing) = &listing else {
+                    ui.spinner();
+                    return;
+                };
+                let scope = format!("stash{selected}");
+                let look = Look {
+                    tree: self.preferences.git_tree,
+                    scope: &scope,
+                    selected: None,
+                    checks: None,
+                    can_discard: false,
+                    busy,
+                    stats: Some(&listing.stats),
+                };
+                click = file_list(ui, &listing.files, &look, &self.git.collapsed);
+            });
+        match click {
             Some(Click::Fold(key)) => {
                 if !self.git.collapsed.remove(&key) {
                     self.git.collapsed.insert(key);
                 }
             }
             Some(Click::Open(change, _)) => {
-                let index = entry.index;
                 let title = t!("git.diff.stash", name = entry.name()).into_owned();
                 let path = change.path.clone();
                 self.open_text_diff(path, title, ctx, move |root| {
-                    stash::file_diff(root, index, &change)
+                    stash::file_diff(root, selected, &change)
                 });
             }
             _ => {}
         }
         ui.add_space(4.0);
+        self.stash_actions(ui, selected, busy).or(action)
+    }
+
+    /// Apply, pop and drop the chosen stash, or branch from it.
+    fn stash_actions(&mut self, ui: &mut Ui, index: usize, busy: bool) -> Option<Action> {
+        let mut action = None;
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 6.0;
+            let width = (ui.available_width() - 32.0 - 12.0) / 2.0;
+            if ui
+                .add_enabled(
+                    !busy,
+                    crate::theme::primary(
+                        egui::Button::new(t!("git.stash.apply")).min_size(egui::vec2(width, 31.0)),
+                    ),
+                )
+                .clicked()
+            {
+                action = Some(Action::StashApply { index, pop: false });
+            }
+            if ui
+                .add_enabled(
+                    !busy,
+                    egui::Button::new(t!("git.stash.pop")).min_size(egui::vec2(width, 31.0)),
+                )
+                .clicked()
+            {
+                action = Some(Action::StashApply { index, pop: true });
+            }
+            if danger_button(ui, &t!("git.stash.drop"), !busy).clicked() {
+                action = Some(Action::StashDrop(index));
+            }
+        });
+        if ui
+            .add_enabled(
+                !busy,
+                egui::Button::new(t!("git.stash.branch"))
+                    .min_size(egui::vec2(ui.available_width(), 31.0)),
+            )
+            .clicked()
+        {
+            self.git.stash_branch = Some((index, String::new()));
+        }
         action
+    }
+
+    /// The window that asks for the name of the branch a stash becomes.
+    pub(crate) fn stash_branch_window(&mut self, ctx: &Context) {
+        let Some((index, name)) = &mut self.git.stash_branch else {
+            return;
+        };
+        let index = *index;
+        let mut decision = None;
+        egui::Window::new(t!("git.stash.branch"))
+            .id(egui::Id::unique("git-stash-branch"))
+            .collapsible(false)
+            .resizable(false)
+            .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+            .show(ctx, |ui| {
+                ui.label(t!("git.stash.branch_name"));
+                let input = ui.add(
+                    crate::theme::input(name)
+                        .hint_text(t!("git.stash.branch_hint"))
+                        .desired_width(260.0),
+                );
+                input.request_focus();
+                let ready = !name.trim().is_empty();
+                ui.horizontal(|ui| {
+                    if ui
+                        .add_enabled(
+                            ready,
+                            crate::theme::primary(egui::Button::new(t!("git.stash.branch_create"))),
+                        )
+                        .clicked()
+                        || (ready
+                            && input.lost_focus()
+                            && ui.input(|input| input.key_pressed(Key::Enter)))
+                    {
+                        decision = Some(true);
+                    }
+                    if ui.button(t!("common.cancel")).clicked() {
+                        decision = Some(false);
+                    }
+                });
+            });
+        match decision {
+            Some(true) => {
+                if let Some((_, name)) = self.git.stash_branch.take() {
+                    self.git.error = None;
+                    self.guarded_git(
+                        Action::StashBranch {
+                            index,
+                            name: name.trim().to_owned(),
+                        },
+                        ctx,
+                    );
+                }
+            }
+            Some(false) => self.git.stash_branch = None,
+            None => {}
+        }
     }
 
     fn compare_tab(
@@ -1272,30 +1393,32 @@ impl App {
             self.git.compare_base = status.upstream.clone().unwrap_or_else(|| "HEAD".to_owned());
         }
         let mut changed = false;
-        ui.horizontal(|ui| {
-            ui.label(
-                RichText::new(t!("git.compare.base"))
-                    .size(12.0)
-                    .color(pal().muted),
-            );
-            let current = self.git.compare_base.clone();
-            egui::ComboBox::from_id_salt("git-compare-base")
-                .selected_text(RichText::new(&current).monospace().size(12.0))
-                .width(ui.available_width().max(60.0))
-                .truncate()
-                .show_ui(ui, |ui| {
-                    let mut options = vec!["HEAD".to_owned()];
-                    options.extend(self.git.bases.iter().cloned());
-                    for option in options {
-                        if ui.selectable_label(option == current, &option).clicked()
-                            && option != current
-                        {
-                            self.git.compare_base = option;
-                            changed = true;
-                        }
+        caption(ui, &t!("git.compare.base"));
+        let current = self.git.compare_base.clone();
+        egui::ComboBox::from_id_salt("git-compare-base")
+            .selected_text(RichText::new(&current).monospace().size(12.0))
+            .width(ui.available_width().max(60.0))
+            .truncate()
+            .show_ui(ui, |ui| {
+                let mut options = vec!["HEAD".to_owned()];
+                options.extend(self.git.bases.iter().cloned());
+                for option in options {
+                    if ui.selectable_label(option == current, &option).clicked()
+                        && option != current
+                    {
+                        self.git.compare_base = option;
+                        changed = true;
                     }
-                });
-        });
+                }
+            });
+        ui.add_space(6.0);
+        caption(ui, &t!("git.compare.with"));
+        ui.label(RichText::new(t!("git.compare.working")).size(13.0));
+        ui.label(
+            RichText::new(t!("git.compare.working_hint"))
+                .size(11.5)
+                .color(pal().muted),
+        );
         if ui
             .checkbox(&mut self.git.compare_untracked, t!("git.compare.untracked"))
             .changed()
@@ -1308,8 +1431,8 @@ impl App {
         if self.git.compare_files.is_none() && self.git.side_job.is_none() {
             self.request_compare(ctx);
         }
-        let files = match &self.git.compare_files {
-            Some(Ok(files)) => files.clone(),
+        let listing = match &self.git.compare_files {
+            Some(Ok(listing)) => listing.clone(),
             Some(Err(error)) => {
                 ui.add(egui::Label::new(RichText::new(error).color(pal().error).size(12.0)).wrap());
                 return None;
@@ -1319,9 +1442,12 @@ impl App {
                 return None;
             }
         };
-        let directories = directory_keys(&files, "compare");
-        self.list_toolbar(ui, &directories);
-        if files.is_empty() {
+        let summary = (
+            crate::i18n::plural("common.files", listing.files.len()),
+            listing.totals(),
+        );
+        self.list_toolbar(ui, &[], Some(&summary));
+        if listing.files.is_empty() {
             ui.label(
                 RichText::new(t!(
                     "git.compare.empty",
@@ -1332,7 +1458,6 @@ impl App {
             );
             return None;
         }
-        let shown = filtered(&files, &self.git.filter);
         let selected = self.git.diff.as_ref().and_then(|diff| diff.path.clone());
         let mut click = None;
         egui::ScrollArea::vertical()
@@ -1346,8 +1471,9 @@ impl App {
                     checks: None,
                     can_discard: false,
                     busy,
+                    stats: Some(&listing.stats),
                 };
-                click = file_list(ui, &shown, &look, &self.git.collapsed);
+                click = file_list(ui, &listing.files, &look, &self.git.collapsed);
             });
         match click {
             Some(Click::Fold(key)) => {
@@ -1391,7 +1517,7 @@ impl App {
 
     fn request_stash_files(&mut self, index: usize, ctx: &Context) {
         self.spawn_side(ctx, move |root| {
-            Side::StashFiles(index, stash::files(root, index))
+            Side::StashFiles(index, stash::stash_listing(root, index))
         });
     }
 
@@ -1399,7 +1525,7 @@ impl App {
         let base = self.git.compare_base.clone();
         let untracked = self.git.compare_untracked;
         self.spawn_side(ctx, move |root| Side::Compare {
-            files: stash::compare(root, &base, untracked),
+            files: stash::compare_listing(root, &base, untracked),
             bases: stash::bases(root).unwrap_or_default(),
             base,
         });
@@ -1430,8 +1556,8 @@ impl App {
         };
         self.git.side_job = None;
         match side {
-            Side::StashFiles(index, Ok(files)) => {
-                self.git.stash_files.insert(index, files);
+            Side::StashFiles(index, Ok(listing)) => {
+                self.git.stash_files.insert(index, listing);
             }
             Side::StashFiles(_, Err(error)) => self.git.error = Some(error),
             Side::Compare { base, files, bases } => {
@@ -1509,62 +1635,165 @@ fn split_button(
     } else {
         pal().on_accent.gamma_multiply(0.6)
     };
-    ui.painter().text(
-        main_rect.center(),
-        egui::Align2::CENTER_CENTER,
+    let galley = clipped(
+        ui,
         label,
         FontId::proportional(13.0),
         ink,
+        main_rect.width() - 34.0,
     );
+    let left = main_rect.center().x - f32::midpoint(galley.size().x, 22.0);
+    let mid = egui::pos2(left + 7.0, main_rect.center().y);
+    ui.painter().line(
+        vec![
+            mid + egui::vec2(-4.5, 0.5),
+            mid + egui::vec2(-1.5, 3.5),
+            mid + egui::vec2(4.5, -3.5),
+        ],
+        Stroke::new(1.6_f32, ink),
+    );
+    paint_text(ui, galley, left + 20.0, main_rect.center().y);
     paint_chevron(ui, arrow_rect.center(), true, pal().on_accent);
     (main, arrow.on_hover_text(more))
 }
 
-fn stash_header(ui: &mut Ui, entry: &stash::Stash, open: bool) -> egui::Response {
+/// How long ago `time` (seconds since the epoch) was, in the largest fitting unit.
+fn ago(time: i64) -> String {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |elapsed| i64::try_from(elapsed.as_secs()).unwrap_or(0));
+    let seconds = (now - time).max(0);
+    match seconds {
+        0..=59 => t!("git.ago.now").into_owned(),
+        60..=3599 => t!("git.ago.minutes", count = seconds / 60).into_owned(),
+        3600..=86_399 => t!("git.ago.hours", count = seconds / 3600).into_owned(),
+        86_400..=2_591_999 => t!("git.ago.days", count = seconds / 86_400).into_owned(),
+        _ => t!("git.ago.months", count = seconds / 2_592_000).into_owned(),
+    }
+}
+
+fn paint_archive(ui: &Ui, center: egui::Pos2, color: Color32) {
+    let stroke = Stroke::new(1.2_f32, color);
+    let lid = egui::Rect::from_center_size(center + egui::vec2(0.0, -3.5), egui::vec2(14.0, 4.5));
+    let body = egui::Rect::from_min_max(
+        egui::pos2(center.x - 6.0, lid.bottom()),
+        egui::pos2(center.x + 6.0, center.y + 7.0),
+    );
+    ui.painter()
+        .rect_stroke(lid, 1.5, stroke, egui::StrokeKind::Inside);
+    ui.painter()
+        .rect_stroke(body, 1.5, stroke, egui::StrokeKind::Inside);
+    ui.painter().line_segment(
+        [
+            egui::pos2(center.x - 2.5, body.top() + 3.5),
+            egui::pos2(center.x + 2.5, body.top() + 3.5),
+        ],
+        stroke,
+    );
+}
+
+/// An icon-only button for a destructive action: red outline, trash can.
+fn danger_button(ui: &mut Ui, label: &str, enabled: bool) -> egui::Response {
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(32.0, 31.0), egui::Sense::click());
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, label));
+    let color = if enabled {
+        pal().error
+    } else {
+        pal().error.gamma_multiply(0.4)
+    };
+    ui.painter().rect(
+        rect,
+        8.0,
+        if response.hovered() && enabled {
+            color.gamma_multiply(0.15)
+        } else {
+            pal().card
+        },
+        Stroke::new(1.0_f32, color),
+        egui::StrokeKind::Inside,
+    );
+    let c = rect.center();
+    let stroke = Stroke::new(1.3_f32, color);
+    ui.painter().line_segment(
+        [c + egui::vec2(-6.0, -4.5), c + egui::vec2(6.0, -4.5)],
+        stroke,
+    );
+    ui.painter().line_segment(
+        [c + egui::vec2(-2.0, -6.5), c + egui::vec2(2.0, -6.5)],
+        stroke,
+    );
+    ui.painter().line(
+        vec![
+            c + egui::vec2(-4.5, -4.5),
+            c + egui::vec2(-3.8, 6.0),
+            c + egui::vec2(3.8, 6.0),
+            c + egui::vec2(4.5, -4.5),
+        ],
+        stroke,
+    );
+    response.on_hover_text(label)
+}
+
+/// A stash in the list: icon, message, branch and age, and its number.
+fn stash_row(ui: &mut Ui, entry: &stash::Stash, selected: bool) -> egui::Response {
     let (rect, response) =
-        ui.allocate_exact_size(egui::vec2(ui.available_width(), 40.0), egui::Sense::click());
+        ui.allocate_exact_size(egui::vec2(ui.available_width(), 46.0), egui::Sense::click());
     let title = if entry.message.is_empty() {
         entry.name()
     } else {
         entry.message.clone()
     };
-    response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, open, &title));
-    if open {
-        ui.painter().rect_filled(rect, 6.0, pal().active);
+    response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, selected, &title));
+    if selected {
+        ui.painter().rect_filled(rect, 0.0, pal().active);
     } else if response.hovered() {
-        ui.painter().rect_filled(rect, 6.0, pal().card);
+        ui.painter().rect_filled(rect, 0.0, pal().card);
     }
-    paint_chevron(
+    paint_archive(
         ui,
-        egui::pos2(rect.left() + 12.0, rect.center().y),
-        open,
+        egui::pos2(rect.left() + 18.0, rect.center().y),
+        if selected {
+            pal().active_ink
+        } else {
+            pal().muted
+        },
+    );
+    let number = clipped(
+        ui,
+        &format!("{{{}}}", entry.index),
+        FontId::monospace(11.0),
         pal().muted,
+        50.0,
     );
-    let text = clipped(
+    let number_width = number.size().x;
+    paint_text(
         ui,
-        &title,
-        FontId::proportional(13.0),
-        pal().ink,
-        rect.width() - 30.0,
+        number,
+        rect.right() - number_width - 10.0,
+        rect.top() + 15.0,
     );
-    paint_text(ui, text, rect.left() + 24.0, rect.top() + 13.0);
-    let branch = entry.branch.as_deref().map_or_else(String::new, |branch| {
-        format!("{} · ", t!("git.stash.on", branch = branch))
-    });
-    let detail = format!(
-        "{}{} · {}",
-        branch,
-        entry.name(),
-        crate::commit::date(entry.time)
-    );
+    let room = rect.width() - 38.0 - number_width - 24.0;
+    let ink = if selected {
+        pal().active_ink
+    } else {
+        pal().ink
+    };
+    let text = clipped(ui, &title, FontId::proportional(13.0), ink, room);
+    paint_text(ui, text, rect.left() + 36.0, rect.top() + 15.0);
+    let branch = entry.branch.as_deref().unwrap_or_default();
+    let detail = if branch.is_empty() {
+        ago(entry.time)
+    } else {
+        format!("{branch} · {}", ago(entry.time))
+    };
     let galley = clipped(
         ui,
         &detail,
-        FontId::proportional(11.0),
+        FontId::proportional(11.5),
         pal().muted,
-        rect.width() - 30.0,
+        rect.width() - 50.0,
     );
-    paint_text(ui, galley, rect.left() + 24.0, rect.top() + 28.0);
+    paint_text(ui, galley, rect.left() + 36.0, rect.top() + 32.0);
     response
 }
 

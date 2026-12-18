@@ -714,6 +714,10 @@ enum Action {
         pop: bool,
     },
     StashDrop(usize),
+    StashBranch {
+        index: usize,
+        name: String,
+    },
     Checkout(String),
 }
 
@@ -739,10 +743,10 @@ type Reply = (
 
 /// An answer to a lookup the panel asks for when a stash is opened or a comparison chosen.
 enum Side {
-    StashFiles(usize, Result<Vec<Change>, String>),
+    StashFiles(usize, Result<stash::Listing, String>),
     Compare {
         base: String,
-        files: Result<Vec<Change>, String>,
+        files: Result<stash::Listing, String>,
         bases: Vec<String>,
     },
 }
@@ -784,13 +788,14 @@ pub struct Panel {
     collapsed: std::collections::HashSet<String>,
     stashes: Vec<stash::Stash>,
     stash_message: String,
-    stash_untracked: bool,
+    /// The stash being turned into a branch, and the name typed so far.
+    stash_branch: Option<(usize, String)>,
     stash_open: Option<usize>,
-    stash_files: std::collections::HashMap<usize, Vec<Change>>,
+    stash_files: std::collections::HashMap<usize, stash::Listing>,
     bases: Vec<String>,
     compare_base: String,
     compare_untracked: bool,
-    compare_files: Option<Result<Vec<Change>, String>>,
+    compare_files: Option<Result<stash::Listing, String>>,
 }
 
 impl Panel {
@@ -862,6 +867,9 @@ impl App {
                     (stash::apply(&root, *index, *pop), Some(Done::Applied))
                 }
                 Action::StashDrop(index) => (stash::drop_stash(&root, *index), Some(Done::Dropped)),
+                Action::StashBranch { index, name } => {
+                    (stash::branch(&root, *index, name), Some(Done::Switched))
+                }
                 Action::Checkout(branch) => (stash::checkout(&root, branch), Some(Done::Switched)),
             };
             let done = done.filter(|_| outcome.is_ok());
