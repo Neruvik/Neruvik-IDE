@@ -1,0 +1,44 @@
+{
+  "fixture": "rust-basic",
+  "git": true,
+  "files": {
+    ".gitignore": ".neruvik/\n"
+  },
+  "modes": [
+    "headless"
+  ],
+  "name": "Switch a diff between inline and side by side",
+  "feature": "git.diff",
+  "steps": [
+    {
+      "write_file": {
+        "path": "src/lib.rs",
+        "text": "pub fn greet(name: &str) -> String {\n    format!(\"Hi, {name}!\")\n}\n"
+      }
+    },
+    {
+      "diff": "src/lib.rs"
+    },
+    {
+      "expect": {
+        "visible": "Side by side"
+      }
+    },
+    {
+      "click": "Side by side"
+    },
+    {
+      "expect": {
+        "visible": "Next change"
+      }
+    },
+    {
+      "click": "Inline"
+    },
+    {
+      "expect": {
+        "visible": "Stage hunk"
+      }
+    }
+  ]
+}

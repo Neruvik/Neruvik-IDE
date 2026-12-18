@@ -127,6 +127,13 @@ pub enum Step {
     WriteFile { path: PathBuf, text: String },
     /// Whether the window has the system's focus, as when switching apps and back.
     WindowFocus(bool),
+    /// Open the Git panel and the diff of a changed file of the project, as clicking the
+    /// file in the Changes list does.
+    Diff(PathBuf),
+    /// Open the comparison of an open file with its HEAD version, as the editor toolbar does.
+    Compare(PathBuf),
+    /// Open the view of a commit, by hash or revision such as `HEAD`.
+    Commit(String),
     /// Let frames pass without input.
     Frames(u32),
     /// Wait until the app shows this state; fails after the timeout.

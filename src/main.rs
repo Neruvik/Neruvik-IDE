@@ -13,6 +13,7 @@ mod carets;
 mod chrome;
 mod code_actions;
 mod commit;
+mod compare;
 mod completion;
 mod conflicts;
 mod credentials;
@@ -20,6 +21,7 @@ mod database;
 use neruvik_editor::dataflow;
 mod debugger;
 mod diagnostics;
+mod diff_view;
 mod documentation;
 mod drop;
 mod editing;
@@ -890,6 +892,7 @@ struct App {
     elastic: elasticsearch::Panel,
     elastic_workspace: elastic_workspace::Panel,
     git: git::Panel,
+    compare: Option<compare::Compare>,
     welcome: welcome::Screen,
     /// A file opened on its own, outside any project.
     single: Option<single::File>,
@@ -1039,6 +1042,7 @@ impl App {
             elastic: elasticsearch::Panel::default(),
             elastic_workspace: elastic_workspace::Panel::default(),
             git: git::Panel::default(),
+            compare: None,
             welcome: welcome::Screen::default(),
             single: None,
             drops: drop::Drops::default(),
@@ -2600,8 +2604,10 @@ impl App {
             ctx.request_repaint();
         }
         self.diff_window(ctx);
+        self.compare_window(ctx);
         self.stash_branch_window(ctx);
         self.discard_window(ctx);
+        self.hunk_window(ctx);
         self.guard_window(ctx);
         self.hunks_window(ctx);
         self.conflict_window(ctx);

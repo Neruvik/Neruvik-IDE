@@ -542,3 +542,192 @@ git.ago.days:
 git.ago.months:
   en: "%{count} mo ago"
   pl: "%{count} mies. temu"
+diff.inline:
+  en: "Inline"
+  pl: "W linii"
+diff.side_by_side:
+  en: "Side by side"
+  pl: "Obok siebie"
+diff.change:
+  en: "Change"
+  pl: "Zmiana"
+diff.file:
+  en: "File"
+  pl: "Plik"
+diff.binary:
+  en: "Binary file: no text to compare"
+  pl: "Plik binarny: brak tekstu do porównania"
+diff.show:
+  en: "Show"
+  pl: "Pokaż"
+diff.whitespace_only:
+  en: "This hunk only changes whitespace"
+  pl: "Ten fragment zmienia tylko białe znaki"
+diff.stage_hunk:
+  en: "Stage hunk"
+  pl: "Dodaj fragment"
+diff.unstage_hunk:
+  en: "Unstage hunk"
+  pl: "Cofnij fragment"
+diff.revert_hunk:
+  en: "Revert hunk"
+  pl: "Cofnij zmiany"
+diff.stage_file:
+  en: "Stage file"
+  pl: "Dodaj plik"
+diff.unstage_file:
+  en: "Unstage file"
+  pl: "Cofnij dodanie pliku"
+diff.revert_changes:
+  en: "Revert changes"
+  pl: "Cofnij zmiany"
+diff.revert_title:
+  en: "Revert this hunk?"
+  pl: "Cofnąć ten fragment?"
+diff.revert_body:
+  en: "This hunk of %{path} will go back to the index state. This cannot be undone."
+  pl: "Ten fragment pliku %{path} wróci do stanu z indeksu. Tej operacji nie można cofnąć."
+diff.side.previous:
+  en: "previous version"
+  pl: "poprzednia wersja"
+diff.side.index:
+  en: "Index"
+  pl: "Indeks"
+diff.side.staged:
+  en: "staged version"
+  pl: "wersja dodana"
+diff.side.work:
+  en: "Working directory"
+  pl: "Katalog roboczy"
+diff.side.modified:
+  en: "modified"
+  pl: "zmieniona"
+diff.ws.label:
+  en: "Whitespace:"
+  pl: "Białe znaki:"
+diff.ws.show:
+  en: "show"
+  pl: "pokaż"
+diff.ws.short_eol:
+  en: "ignore at end of line"
+  pl: "pomiń na końcu linii"
+diff.ws.short_amount:
+  en: "ignore amount"
+  pl: "pomiń ilość"
+diff.ws.short_all:
+  en: "ignore all"
+  pl: "pomiń wszystkie"
+diff.ws.short_blank:
+  en: "ignore blank lines"
+  pl: "pomiń puste linie"
+diff.ws.keep:
+  en: "Do not ignore"
+  pl: "Nie pomijaj"
+diff.ws.keep_hint:
+  en: "Every difference is a change"
+  pl: "Każda różnica jest zmianą"
+diff.ws.eol:
+  en: "Ignore at end of line"
+  pl: "Pomiń na końcu linii"
+diff.ws.amount:
+  en: "Ignore amount of whitespace"
+  pl: "Pomiń ilość białych znaków"
+diff.ws.all:
+  en: "Ignore all whitespace"
+  pl: "Pomiń wszystkie białe znaki"
+diff.ws.blank:
+  en: "Ignore blank lines"
+  pl: "Pomiń puste linie"
+diff.ws.chars:
+  en: "Show whitespace characters (· →)"
+  pl: "Pokaż białe znaki (· →)"
+diff.ws.remember:
+  en: "Remember for this project"
+  pl: "Zapamiętaj dla tego projektu"
+compare.title:
+  en: "Diff with HEAD"
+  pl: "Różnice z HEAD"
+compare.left:
+  en: "Left"
+  pl: "Lewa"
+compare.right:
+  en: "Right"
+  pl: "Prawa"
+compare.work:
+  en: "Working copy"
+  pl: "Kopia robocza"
+compare.work_hint:
+  en: "The file as it is in the editor"
+  pl: "Plik taki, jaki jest w edytorze"
+compare.menu_title:
+  en: "Compare this side with"
+  pl: "Porównaj tę stronę z"
+compare.head:
+  en: "HEAD"
+  pl: "HEAD"
+compare.head_hint:
+  en: "Last commit on this branch"
+  pl: "Ostatni commit na tej gałęzi"
+compare.index_hint:
+  en: "Staged version of the file"
+  pl: "Wersja pliku dodana do indeksu"
+compare.previous:
+  en: "Previous commit (HEAD~1)"
+  pl: "Poprzedni commit (HEAD~1)"
+compare.previous_hint:
+  en: "Version before the last commit"
+  pl: "Wersja sprzed ostatniego commita"
+compare.reference:
+  en: "Branch or tag…"
+  pl: "Gałąź lub tag…"
+compare.reference_hint:
+  en: "Pick a branch, tag or remote"
+  pl: "Wybierz gałąź, tag lub zdalną gałąź"
+compare.commit:
+  en: "Commit…"
+  pl: "Commit…"
+compare.commit_hint:
+  en: "Pick any commit from the history"
+  pl: "Wybierz dowolny commit z historii"
+compare.pick_ref:
+  en: "Branch or tag"
+  pl: "Gałąź lub tag"
+compare.pick_commit:
+  en: "Commit"
+  pl: "Commit"
+compare.filter:
+  en: "Filter"
+  pl: "Filtr"
+compare.hint:
+  en: "moves the change to the working copy"
+  pl: "przenosi zmianę do kopii roboczej"
+compare.note.head:
+  en: "last commit"
+  pl: "ostatni commit"
+compare.note.previous:
+  en: "before the last commit"
+  pl: "sprzed ostatniego commita"
+compare.note.reference:
+  en: "branch or tag"
+  pl: "gałąź lub tag"
+compare.note.commit:
+  en: "commit"
+  pl: "commit"
+compare.note.work:
+  en: "editable"
+  pl: "do edycji"
+compare.unsaved:
+  en: "unsaved changes"
+  pl: "niezapisane zmiany"
+diff.revert_confirm:
+  en: "Revert"
+  pl: "Cofnij"
+diff.next:
+  en: "Next %{what}"
+  pl: "Następny %{what}"
+diff.previous:
+  en: "Previous %{what}"
+  pl: "Poprzedni %{what}"
+compare.take:
+  en: "Move change to working copy"
+  pl: "Przenieś zmianę do kopii roboczej"
