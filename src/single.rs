@@ -342,18 +342,33 @@ impl App {
         if self.closing != Closing::Asking {
             return;
         }
-        egui::Window::new(t!("single.unsaved.title"))
+        let unsaved = self.single.as_ref().is_some_and(File::dirty);
+        let title = if unsaved {
+            t!("single.unsaved.title")
+        } else {
+            t!("shell.closing.confirm_title")
+        };
+        egui::Window::new(title)
             .id(egui::Id::unique("unsaved_changes"))
             .collapsible(false)
             .resizable(false)
             .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
             .show(ctx, |ui| {
-                ui.label(t!("single.unsaved.message"));
+                ui.label(if unsaved {
+                    t!("single.unsaved.message")
+                } else {
+                    t!("shell.closing.confirm")
+                });
                 ui.horizontal(|ui| {
                     if ui.button(t!("single.unsaved.back")).clicked() {
                         self.closing = Closing::No;
                     }
-                    if ui.button(t!("single.unsaved.close")).clicked() {
+                    let close = if unsaved {
+                        t!("single.unsaved.close")
+                    } else {
+                        t!("shell.closing.quit")
+                    };
+                    if ui.button(close).clicked() {
                         self.closing = Closing::Allowed;
                         ctx.send_viewport_cmd(egui::ViewportCommand::Close);
                     }

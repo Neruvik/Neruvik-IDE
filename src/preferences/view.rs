@@ -111,6 +111,8 @@ impl Page {
             Self::Interface => &[
                 "prefs.nav.interface",
                 "prefs.navigation_icons_only",
+                "prefs.confirm_quit",
+                "prefs.max_tabs",
                 "prefs.highlight_current_line",
                 "prefs.spacing",
                 "prefs.spacing.compact",
@@ -473,6 +475,28 @@ impl App {
         setting_row(ui, &label, None, 22.0, |ui| {
             toggle(ui, &mut prefs.navigation_icons_only, &label);
         });
+        let label = t!("prefs.confirm_quit");
+        setting_row(ui, &label, None, 22.0, |ui| {
+            toggle(ui, &mut prefs.confirm_quit, &label);
+        });
+        setting_row(
+            ui,
+            &t!("prefs.max_tabs"),
+            Some(&t!("prefs.max_tabs.tooltip")),
+            32.0,
+            |ui| {
+                let spec = Number {
+                    id: "max-tabs",
+                    min: 1,
+                    max: super::MAX_TABS,
+                    decimals: 0,
+                    suffix: "",
+                    width: 96.0,
+                    pad: 12,
+                };
+                number_field(ui, &spec, &mut prefs.max_tabs);
+            },
+        );
         let label = t!("prefs.highlight_current_line");
         setting_row(ui, &label, None, 22.0, |ui| {
             toggle(ui, &mut prefs.highlight_current_line, &label);

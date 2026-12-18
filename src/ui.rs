@@ -117,7 +117,7 @@ impl App {
     }
 
     /// Asks before closing when files are unsaved or background tasks are working.
-    fn closing_window(&mut self, ctx: &Context) {
+    pub(super) fn closing_window(&mut self, ctx: &Context) {
         let files = match &self.closing {
             Closing::Files { revisions, .. } => Some(revisions.len()),
             Closing::Asking => None,
@@ -129,7 +129,10 @@ impl App {
         } else {
             self.tasks.running()
         };
-        let title = if running > 0 {
+        let plain = files.is_none() && !unsaved && running == 0;
+        let title = if plain {
+            t!("shell.closing.confirm_title")
+        } else if running > 0 {
             t!("shell.closing.tasks_title")
         } else {
             t!("shell.closing.unsaved_title")
@@ -144,6 +147,16 @@ impl App {
                     ui.label(t!("editor.tab.confirm_close", count = count));
                 } else if unsaved {
                     ui.label(t!("shell.closing.unsaved"));
+                } else if plain {
+                    ui.label(t!("shell.closing.confirm"));
+                    let mut silent = !self.preferences.confirm_quit;
+                    if ui
+                        .checkbox(&mut silent, t!("shell.closing.dont_ask"))
+                        .changed()
+                    {
+                        self.preferences.confirm_quit = !silent;
+                        self.save_preferences();
+                    }
                 }
                 if running > 0 {
                     ui.label(t!("shell.closing.running", running = running));
@@ -154,6 +167,7 @@ impl App {
                         self.closing = Closing::No;
                     }
                     let label = match (unsaved, running > 0) {
+                        _ if plain => t!("shell.closing.quit"),
                         (true, true) => t!("shell.closing.discard_and_stop"),
                         (false, true) => t!("shell.closing.stop"),
                         _ => t!("shell.closing.discard"),
