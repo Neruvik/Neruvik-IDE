@@ -284,7 +284,10 @@ impl Tree {
                 row.scroll_to_me(Some(egui::Align::Center));
             }
             targets.push((row.rect, prefix.to_path_buf()));
-            ui::tree_menu::drag_and_drop(ui, &row, Some(path), None);
+            // Dropping beside the files of a directory puts the entry in that directory.
+            if let Some(action) = ui::tree_menu::drag_and_drop(ui, &row, Some(path), Some(prefix)) {
+                selected = Some(TreeAction::Menu(action));
+            }
             let menu = ui::tree_menu::Target {
                 path,
                 directory: false,

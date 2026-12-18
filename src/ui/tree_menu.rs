@@ -374,8 +374,9 @@ fn can_move_into(path: &Path, into: &Path) -> bool {
     !into.starts_with(path) && path.parent() != Some(into)
 }
 
-/// Let a row be dragged. Returns what to do with an entry that was dropped on `row`, a
-/// directory (or the empty space under the tree, for the project itself) named `into`.
+/// Let a row be dragged. Returns what to do with an entry that was dropped on `row`, which
+/// stands for the directory `into`: a directory row, a file row (its own directory), or the
+/// empty space under the tree (the project itself).
 pub(crate) fn drag_and_drop(
     ui: &Ui,
     row: &egui::Response,
