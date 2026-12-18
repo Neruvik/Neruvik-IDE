@@ -1,16 +1,26 @@
 //! The rows of a diff: hunk headers, numbered lines inline, and the two halves side by side.
 
 use super::model::{Cell, Kind, Row, Shown};
-use super::{Caps, Colors, Entry, Event, Icon, Layout, ROW, State, pill, pill_width};
+use super::{
+    Built, Caps, Colors, Entry, Event, Icon, Layout, Line, Move, ROW, State, double_chevron,
+    enter_arrow, pill, pill_width, pull_arrow,
+};
 use crate::git::Diff;
 use crate::{Color32, FontId, Stroke, Ui, pal};
 use egui::text::{LayoutJob, TextFormat};
 use egui::{Align2, Rect, Sense, pos2, vec2};
+use std::collections::HashSet;
 
 /// Width of the line numbers and the sign before the text, inline.
 const INLINE_TEXT: f32 = 104.0;
-/// The same for one half of a side-by-side diff.
-const SPLIT_TEXT: f32 = 64.0;
+/// The same for one half of a side-by-side diff: the line numbers and the arrow in the middle
+/// take this much of it, and the text a margin more.
+const SPLIT_TEXT: f32 = 70.0;
+/// Where the numbers and the arrow sit around the middle of a side-by-side diff.
+const LEFT_NUMBER: f32 = -26.0;
+const RIGHT_NUMBER: f32 = 52.0;
+const LEFT_TEXT_END: f32 = -54.0;
+const RIGHT_TEXT: f32 = 64.0;
 
 /// What the painters of the rows share.
 struct Paint<'a> {
@@ -24,6 +34,11 @@ struct Paint<'a> {
     shown: &'a [Shown],
     /// The hunk of the change the person jumped to.
     current: Option<usize>,
+    selected: &'a HashSet<Line>,
+    moves: Option<Move>,
+    /// A comparison: numbers and the move arrow in the middle, changed lines tinted as such.
+    gutter: bool,
+    pairs: &'a [Vec<(Cell, Cell)>],
 }
 
 pub(super) fn body(
@@ -52,8 +67,10 @@ pub(super) fn body(
     }
     let area = ui.available_rect_before_wrap();
     let split = state.look.layout == Layout::Split;
+    let gutter =
+        caps.move_changes.is_some() || diff.sides.as_ref().is_some_and(|sides| !sides.1.is_empty());
     let text_width = if split {
-        area.width() / 2.0 - SPLIT_TEXT
+        area.width() / 2.0 - if gutter { SPLIT_TEXT } else { 64.0 }
     } else {
         area.width() - INLINE_TEXT
     };
@@ -64,7 +81,12 @@ pub(super) fn body(
     }
     state.h_offset = state.h_offset.min(reach);
     let paint = Paint {
-        colors: Colors::changes(),
+        colors: if gutter && split {
+            Colors::moves()
+        } else {
+            Colors::changes()
+        },
+        gutter,
         show_chars: state.look.show_chars,
         char_width,
         h_offset: state.h_offset,
@@ -73,6 +95,9 @@ pub(super) fn body(
         diff_serial: diff.serial,
         shown: &built.shown,
         current: built.changes.get(state.current).copied(),
+        selected: &state.selected,
+        moves: caps.move_changes,
+        pairs: &built.pairs,
     };
     let mut scroll = egui::ScrollArea::vertical()
         .id_salt(("diff-view", diff.serial))
@@ -86,6 +111,7 @@ pub(super) fn body(
     }
     let mut toggled = None;
     let mut expanded = None;
+    let mut picked: Option<(usize, bool)> = None;
     let mut seen = 0..0;
     ui.scope(|ui| {
         ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
@@ -109,11 +135,20 @@ pub(super) fn body(
                         }
                     }
                     Entry::Line(hunk, row) => {
-                        inline_row(ui, rect, &paint, &built.shown[*hunk].rows[*row]);
+                        let at = (*hunk, *row);
+                        picked = pick_row(ui, rect, &paint, &entry_lines(&built, index))
+                            .map(|shift| (index, shift))
+                            .or(picked);
+                        let block = inline_block(&built.shown[*hunk].rows, at);
+                        inline_row(ui, rect, &paint, at, block, events);
                     }
                     Entry::Pair(hunk, pair) => {
-                        let (left, right) = &built.pairs[*hunk][*pair];
-                        pair_row(ui, rect, &paint, left, right);
+                        let at = (*hunk, *pair);
+                        picked = pick_row(ui, rect, &paint, &entry_lines(&built, index))
+                            .map(|shift| (index, shift))
+                            .or(picked);
+                        let block = pair_block(&built.pairs[*hunk], at);
+                        pair_row(ui, rect, &paint, at, block, events);
                     }
                     Entry::File(file) => file_row(ui, rect, diff, *file),
                     Entry::Binary => {
@@ -132,6 +167,16 @@ pub(super) fn body(
     });
     state.visible = seen;
     state.built = Some(built);
+    apply_clicks(state, toggled, expanded, picked);
+}
+
+/// Do what the clicks on the rows asked: fold, show a whitespace-only hunk, pick lines.
+fn apply_clicks(
+    state: &mut State,
+    toggled: Option<usize>,
+    expanded: Option<usize>,
+    picked: Option<(usize, bool)>,
+) {
     if let Some(hunk) = toggled
         && !state.folded.remove(&hunk)
     {
@@ -143,6 +188,165 @@ pub(super) fn body(
     if let Some(hunk) = expanded {
         state.expanded.insert(hunk);
         state.revision += 1;
+    }
+    if let Some((index, range)) = picked
+        && let Some(built) = state.built.take()
+    {
+        select(state, &built, index, range);
+        state.built = Some(built);
+    }
+}
+
+impl Move {
+    fn icon(self) -> Icon {
+        match self {
+            Self::ToWork { .. } => Icon::Pull,
+            Self::Apply => Icon::Enter,
+        }
+    }
+
+    fn hunk_label(self) -> String {
+        match self {
+            Self::ToWork { .. } => t!("diff.move_hunk"),
+            Self::Apply => t!("diff.apply_hunk"),
+        }
+        .into_owned()
+    }
+}
+
+/// The lines of the change an inline row starts, when it starts one.
+fn inline_block(rows: &[Row], (hunk, row): (usize, usize)) -> Option<Vec<Line>> {
+    let starts =
+        rows[row].kind != Kind::Context && (row == 0 || rows[row - 1].kind == Kind::Context);
+    starts.then(|| {
+        rows[row..]
+            .iter()
+            .take_while(|row| row.kind != Kind::Context)
+            .filter_map(|row| line_id(hunk, row))
+            .collect()
+    })
+}
+
+/// The same for a row of a side-by-side diff.
+fn pair_block(pairs: &[(Cell, Cell)], (hunk, pair): (usize, usize)) -> Option<Vec<Line>> {
+    let starts = changed(&pairs[pair]) && (pair == 0 || !changed(&pairs[pair - 1]));
+    starts.then(|| {
+        pairs[pair..]
+            .iter()
+            .take_while(|pair| changed(pair))
+            .flat_map(|(left, right)| [left, right])
+            .flatten()
+            .filter_map(|row| line_id(hunk, row))
+            .collect()
+    })
+}
+
+/// A line of a row, when the row changes something.
+fn line_id(hunk: usize, row: &Row) -> Option<Line> {
+    match row.kind {
+        Kind::Added => row.new.map(|number| (hunk, true, number)),
+        Kind::Removed => row.old.map(|number| (hunk, false, number)),
+        Kind::Context => None,
+    }
+}
+
+/// Whether a row of a side-by-side diff has a changed line on either side.
+fn changed((left, right): &(Cell, Cell)) -> bool {
+    [left, right]
+        .into_iter()
+        .flatten()
+        .any(|row| row.kind != Kind::Context)
+}
+
+/// The changed lines on an entry, the ones that can be picked.
+fn entry_lines(built: &Built, index: usize) -> Vec<Line> {
+    match &built.entries[index] {
+        Entry::Line(hunk, row) => line_id(*hunk, &built.shown[*hunk].rows[*row])
+            .into_iter()
+            .collect(),
+        Entry::Pair(hunk, pair) => {
+            let (left, right) = &built.pairs[*hunk][*pair];
+            [left, right]
+                .into_iter()
+                .flatten()
+                .filter_map(|row| line_id(*hunk, row))
+                .collect()
+        }
+        _ => Vec::new(),
+    }
+}
+
+/// Pick the lines of an entry, or everything between it and the last pick when `range`.
+fn select(state: &mut State, built: &Built, index: usize, range: bool) {
+    let lines = entry_lines(built, index);
+    if lines.is_empty() {
+        return;
+    }
+    match state.anchor.filter(|_| range) {
+        Some(anchor) => {
+            let (from, to) = (anchor.min(index), anchor.max(index));
+            for entry in from..=to {
+                state.selected.extend(entry_lines(built, entry));
+            }
+        }
+        None if lines.iter().all(|line| state.selected.contains(line)) => {
+            for line in &lines {
+                state.selected.remove(line);
+            }
+        }
+        None => state.selected.extend(lines),
+    }
+    state.anchor = Some(index);
+}
+
+/// A click on a row that can be picked: `Some(true)` when it held Shift.
+fn pick_row(ui: &Ui, rect: Rect, paint: &Paint<'_>, lines: &[Line]) -> Option<bool> {
+    if paint.moves.is_none() || lines.is_empty() {
+        return None;
+    }
+    let id = ui.make_persistent_id(("diff-pick", lines[0]));
+    let response = ui.interact(rect, id, Sense::click());
+    response
+        .clicked()
+        .then(|| ui.input(|input| input.modifiers.shift))
+}
+
+/// The arrow next to a change that moves it into the working directory.
+fn gutter_arrow(
+    ui: &Ui,
+    center: egui::Pos2,
+    paint: &Paint<'_>,
+    lines: Vec<Line>,
+    events: &mut Vec<Event>,
+) {
+    let Some(kind) = paint.moves else { return };
+    let rect = Rect::from_center_size(center, vec2(22.0, 16.0));
+    let id = ui.make_persistent_id(("diff-arrow", lines[0]));
+    let response = ui.interact(rect, id, Sense::click());
+    let label = match kind {
+        Move::ToWork { .. } => t!("diff.move_change"),
+        Move::Apply => t!("diff.apply_change"),
+    };
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label.to_string()));
+    ui.painter().rect_filled(rect, 4, pal().accent);
+    if response.hovered() {
+        ui.painter().rect_stroke(
+            rect,
+            4,
+            Stroke::new(1.5_f32, pal().ink),
+            egui::StrokeKind::Outside,
+        );
+    }
+    let stroke = Stroke::new(1.5_f32, pal().on_accent);
+    match (kind, paint.state_look.layout) {
+        (Move::ToWork { work_left }, Layout::Split) => {
+            double_chevron(ui.painter(), center, !work_left, stroke);
+        }
+        (Move::ToWork { .. }, Layout::Inline) => pull_arrow(ui.painter(), center, stroke),
+        (Move::Apply, _) => enter_arrow(ui.painter(), center, stroke),
+    }
+    if response.on_hover_text(label).clicked() {
+        events.push(Event::MoveLines(lines));
     }
 }
 
@@ -157,20 +361,8 @@ fn file_row(ui: &Ui, rect: Rect, diff: &Diff, file: usize) {
     );
 }
 
-/// A hunk's header: fold arrow, the `@@` range and its function, and the hunk's actions.
-/// Gives `Some` when the arrow, or "Show" on a whitespace-only hunk, was clicked.
-fn hunk_header(
-    ui: &mut Ui,
-    rect: Rect,
-    paint: &Paint<'_>,
-    hunk: usize,
-    folded: bool,
-    whitespace_only: bool,
-    events: &mut Vec<Event>,
-) -> Option<usize> {
-    let shown = &paint.shown[hunk];
-    let mut result = None;
-    ui.painter().rect_filled(rect, 0.0, pal().rail);
+/// The fold arrow at the left of a hunk header: `true` when clicked.
+fn fold_arrow(ui: &Ui, rect: Rect, paint: &Paint<'_>, hunk: usize, folded: bool) -> bool {
     let arrow = Rect::from_center_size(pos2(rect.left() + 20.0, rect.center().y), vec2(22.0, ROW));
     let response = ui.interact(
         arrow,
@@ -192,7 +384,24 @@ fn hunk_header(
         vec![center + first, center + tip, center + last],
         Stroke::new(1.3_f32, tone),
     ));
-    if response.clicked() {
+    response.clicked()
+}
+
+/// A hunk's header: fold arrow, the `@@` range and its function, and the hunk's actions.
+/// Gives `Some` when the arrow, or "Show" on a whitespace-only hunk, was clicked.
+fn hunk_header(
+    ui: &mut Ui,
+    rect: Rect,
+    paint: &Paint<'_>,
+    hunk: usize,
+    folded: bool,
+    whitespace_only: bool,
+    events: &mut Vec<Event>,
+) -> Option<usize> {
+    let shown = &paint.shown[hunk];
+    let mut result = None;
+    ui.painter().rect_filled(rect, 0.0, pal().rail);
+    if fold_arrow(ui, rect, paint, hunk, folded) {
         result = Some(hunk);
     }
     let mut cursor = rect.left() + 38.0;
@@ -260,6 +469,11 @@ fn hunk_header(
             icon,
         )
     };
+    if let Some(kind) = paint.moves
+        && button(ui, kind.hunk_label(), kind.icon(), "move")
+    {
+        events.push(Event::MoveHunk(hunk));
+    }
     if paint.caps.revert_hunk
         && button(
             ui,
@@ -322,7 +536,15 @@ fn sign(ui: &Ui, x: f32, y: f32, kind: Kind) {
     );
 }
 
-fn inline_row(ui: &Ui, rect: Rect, paint: &Paint<'_>, row: &Row) {
+fn inline_row(
+    ui: &Ui,
+    rect: Rect,
+    paint: &Paint<'_>,
+    at: (usize, usize),
+    block: Option<Vec<Line>>,
+    events: &mut Vec<Event>,
+) {
+    let row = &paint.shown[at.0].rows[at.1];
     if let Some(color) = fill(row.kind, &paint.colors) {
         ui.painter().rect_filled(rect, 0.0, color);
     }
@@ -341,54 +563,97 @@ fn inline_row(ui: &Ui, rect: Rect, paint: &Paint<'_>, row: &Row) {
         paint,
         row,
     );
+    mark_selected(ui, rect, paint, line_id(at.0, row));
+    if let Some(lines) = block {
+        gutter_arrow(ui, pos2(rect.left() + 90.0, y), paint, lines, events);
+    }
 }
 
-fn pair_row(ui: &Ui, rect: Rect, paint: &Paint<'_>, left: &Cell, right: &Cell) {
-    let half = rect.width() / 2.0;
+/// Tint a row whose line is picked, over what is drawn.
+fn mark_selected(ui: &Ui, rect: Rect, paint: &Paint<'_>, line: Option<Line>) {
+    if !line.is_some_and(|line| paint.selected.contains(&line)) {
+        return;
+    }
+    let accent = pal().accent;
+    ui.painter().rect_filled(
+        rect,
+        0.0,
+        Color32::from_rgba_unmultiplied(accent.r(), accent.g(), accent.b(), 56),
+    );
+    ui.painter().rect_stroke(
+        rect.shrink(0.5),
+        0.0,
+        Stroke::new(1.0_f32, accent),
+        egui::StrokeKind::Inside,
+    );
+}
+
+/// The fill of one side of a compared row: changed lines that have a partner are `changed`,
+/// and the gap opposite an added or removed line is tinted for what the other side has.
+fn comparison_fill(cell: Option<&Row>, other: Option<&Row>, colors: &Colors) -> Option<Color32> {
+    let changed = |row: &Row| row.kind != Kind::Context;
+    match (cell, other) {
+        (Some(row), Some(partner)) if changed(row) && changed(partner) => Some(colors.changed),
+        (Some(row), _) => fill(row.kind, colors),
+        (None, Some(partner)) if partner.kind == Kind::Added => Some(colors.added),
+        (None, _) => Some(colors.filler),
+    }
+}
+
+/// One row of a side-by-side diff: the old text, the numbers around the arrow, the new text.
+fn pair_row(
+    ui: &Ui,
+    rect: Rect,
+    paint: &Paint<'_>,
+    at: (usize, usize),
+    block: Option<Vec<Line>>,
+    events: &mut Vec<Event>,
+) {
+    if !paint.gutter {
+        plain_pair_row(ui, rect, paint, at);
+        return;
+    }
+    let (left, right) = &paint.pairs[at.0][at.1];
+    let mid = rect.center().x;
+    let y = rect.center().y;
     let sides = [
-        (Rect::from_min_size(rect.min, vec2(half, ROW)), left, true),
         (
-            Rect::from_min_size(pos2(rect.left() + half, rect.top()), vec2(half, ROW)),
+            Rect::from_min_max(rect.min, pos2(mid, rect.bottom())),
+            left,
+            true,
+        ),
+        (
+            Rect::from_min_max(pos2(mid, rect.top()), rect.max),
             right,
             false,
         ),
     ];
     for (cell_rect, cell, old) in sides {
-        let color = match cell {
-            Some(row) => fill(row.kind, &paint.colors),
-            None => Some(paint.colors.filler),
-        };
-        if let Some(color) = color {
+        let other = if old { right } else { left };
+        if let Some(color) = comparison_fill(cell.as_ref(), other.as_ref(), &paint.colors) {
             ui.painter().rect_filled(cell_rect, 0.0, color);
         }
         let Some(row) = cell else { continue };
-        let y = cell_rect.center().y;
-        number(
-            ui,
-            cell_rect.left() + 34.0,
-            y,
-            if old { row.old } else { row.new },
-        );
-        sign(ui, cell_rect.left() + 48.0, y, row.kind);
-        let clip = Rect::from_min_max(
-            pos2(cell_rect.left() + SPLIT_TEXT - 4.0, cell_rect.top()),
-            cell_rect.right_bottom(),
-        );
-        text(
-            ui,
-            clip,
-            pos2(cell_rect.left() + SPLIT_TEXT, cell_rect.top()),
-            paint,
-            row,
-        );
+        let (number_at, clip, start) = if old {
+            (
+                mid + LEFT_NUMBER,
+                Rect::from_min_max(rect.min, pos2(mid + LEFT_TEXT_END, rect.bottom())),
+                rect.left() + 14.0,
+            )
+        } else {
+            (
+                mid + RIGHT_NUMBER,
+                Rect::from_min_max(pos2(mid + RIGHT_TEXT - 4.0, rect.top()), rect.max),
+                mid + RIGHT_TEXT,
+            )
+        };
+        number(ui, number_at, y, if old { row.old } else { row.new });
+        text(ui, clip, pos2(start, rect.top()), paint, row);
+        mark_selected(ui, cell_rect, paint, line_id(at.0, row));
     }
-    ui.painter().line_segment(
-        [
-            pos2(rect.left() + half, rect.top()),
-            pos2(rect.left() + half, rect.bottom()),
-        ],
-        Stroke::new(1.0_f32, pal().line),
-    );
+    if let Some(lines) = block {
+        gutter_arrow(ui, pos2(mid, y), paint, lines, events);
+    }
 }
 
 /// The text of a row, with changed words marked and, if asked, blanks made visible.
@@ -457,4 +722,54 @@ fn mark_current(ui: &Ui, rect: Rect, paint: &Paint<'_>, entry: &Entry) {
     );
     ui.painter()
         .rect_filled(Rect::from_min_size(rect.min, vec2(3.0, ROW)), 0.0, accent);
+}
+
+/// A row of a side-by-side diff with a number and a sign in each half.
+fn plain_pair_row(ui: &Ui, rect: Rect, paint: &Paint<'_>, at: (usize, usize)) {
+    let (left, right) = &paint.pairs[at.0][at.1];
+    let half = rect.width() / 2.0;
+    let sides = [
+        (Rect::from_min_size(rect.min, vec2(half, ROW)), left, true),
+        (
+            Rect::from_min_size(pos2(rect.left() + half, rect.top()), vec2(half, ROW)),
+            right,
+            false,
+        ),
+    ];
+    for (cell_rect, cell, old) in sides {
+        let color = match cell {
+            Some(row) => fill(row.kind, &paint.colors),
+            None => Some(paint.colors.filler),
+        };
+        if let Some(color) = color {
+            ui.painter().rect_filled(cell_rect, 0.0, color);
+        }
+        let Some(row) = cell else { continue };
+        let y = cell_rect.center().y;
+        number(
+            ui,
+            cell_rect.left() + 34.0,
+            y,
+            if old { row.old } else { row.new },
+        );
+        sign(ui, cell_rect.left() + 48.0, y, row.kind);
+        let clip = Rect::from_min_max(
+            pos2(cell_rect.left() + 60.0, cell_rect.top()),
+            cell_rect.right_bottom(),
+        );
+        text(
+            ui,
+            clip,
+            pos2(cell_rect.left() + 64.0, cell_rect.top()),
+            paint,
+            row,
+        );
+    }
+    ui.painter().line_segment(
+        [
+            pos2(rect.left() + half, rect.top()),
+            pos2(rect.left() + half, rect.bottom()),
+        ],
+        Stroke::new(1.0_f32, pal().line),
+    );
 }

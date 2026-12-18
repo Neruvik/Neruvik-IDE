@@ -410,6 +410,11 @@ impl App {
                 diff.sides = Some(sides);
                 diff.labels = Some(labels);
                 diff.unsaved = unsaved.is_some();
+                diff.source = Some(Box::new(crate::git::Source::Compare {
+                    from: from.clone(),
+                    to: to.clone(),
+                    change: change.clone(),
+                }));
                 diff
             });
             let _ = sender.send(result);

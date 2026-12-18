@@ -1298,11 +1298,7 @@ impl App {
                 }
             }
             Some(Click::Open(change, _)) => {
-                let title = t!("git.diff.stash", name = entry.name()).into_owned();
-                let path = change.path.clone();
-                self.open_text_diff(path, title, ctx, move |root| {
-                    stash::file_diff(root, selected, &change)
-                });
+                self.open_stash_diff(selected, change, ctx);
             }
             _ => {}
         }
@@ -1410,21 +1406,28 @@ impl App {
         }
     }
 
-    /// Show a diff computed on a worker thread in the diff tab.
-    fn open_text_diff(
-        &mut self,
-        path: PathBuf,
-        title: String,
-        ctx: &Context,
-        produce: impl FnOnce(&Path) -> Result<String, String> + Send + 'static,
-    ) {
+    /// Show one file of a stash against the commit it was made on.
+    pub(in crate::git) fn open_stash_diff(&mut self, index: usize, change: Change, ctx: &Context) {
         let Some(root) = self.workspace.as_ref().map(|w| w.root().to_path_buf()) else {
             return;
         };
+        let name = self
+            .git
+            .stashes
+            .iter()
+            .find(|entry| entry.index == index)
+            .map_or_else(|| format!("stash@{{{index}}}"), stash::Stash::name);
+        let title = t!("git.diff.stash", name = name.as_str()).into_owned();
         let (sender, receiver) = mpsc::channel();
         let ctx = ctx.clone();
         std::thread::spawn(move || {
-            let result = produce(&root).map(|text| super::Diff::new(path, &title, &text));
+            let name = format!("stash@{{{index}}}");
+            let result = stash::file_diff(&root, index, &change).map(|text| {
+                let mut diff = super::Diff::new(change.path.clone(), &title, &text);
+                diff.sides = Some((name, String::new()));
+                diff.source = Some(Box::new(super::Source::Stash { index, change }));
+                diff
+            });
             let _ = sender.send(result);
             ctx.request_repaint();
         });

@@ -1,6 +1,9 @@
 //! The two rows above a diff: the file and what can be done with it, and the view options.
 
-use super::{Caps, Event, Icon, Layout, State, Whitespace, crumbs, mode_label, pill, pill_width};
+use super::{
+    Caps, Event, Icon, Layout, Move, State, Whitespace, crumbs, double_chevron, mode_label, pill,
+    pill_width,
+};
 use crate::git::Diff;
 use crate::{Color32, FontId, Stroke, Ui, chrome, pal};
 use egui::{Align2, Rect, Sense, pos2, vec2};
@@ -8,7 +11,13 @@ use egui::{Align2, Rect, Sense, pos2, vec2};
 const BAR: f32 = 44.0;
 
 /// The file name with its counts on the left, the file's actions on the right.
-pub(super) fn title(ui: &mut Ui, diff: &Diff, caps: Caps, events: &mut Vec<Event>) {
+pub(super) fn title(
+    ui: &mut Ui,
+    diff: &Diff,
+    caps: Caps,
+    selected: usize,
+    events: &mut Vec<Event>,
+) {
     let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), BAR), Sense::hover());
     let painter = ui.painter();
     let mut x = rect.left() + 14.0;
@@ -69,6 +78,9 @@ pub(super) fn title(ui: &mut Ui, diff: &Diff, caps: Caps, events: &mut Vec<Event
     {
         events.push(Event::OpenFile);
     }
+    if let Some(kind) = caps.move_changes {
+        move_buttons(ui, kind, caps.can_undo, selected, &mut place, events);
+    }
     if caps.revert_file
         && place(
             ui,
@@ -104,12 +116,25 @@ fn chip(ui: &Ui, x: &mut f32, y: f32, from: &str, to: &str) {
         ui.painter()
             .layout_no_wrap(text.to_owned(), font.clone(), pal().ink)
     };
-    let (left, arrow, right) = (bold(from), bold("\u{2192}"), bold(to));
+    let (left, arrow, right) = if to.is_empty() {
+        (
+            bold(from),
+            bold(""),
+            bold(&t!("git.compare.note.read_only")),
+        )
+    } else {
+        (bold(from), bold("\u{2192}"), bold(to))
+    };
     let width = left.size().x + arrow.size().x + right.size().x + 30.0;
     let rect = Rect::from_min_size(pos2(*x, y - 11.0), vec2(width, 22.0));
     ui.painter().rect_filled(rect, 11, pal().hover);
     let mut at = rect.left() + 10.0;
-    for (galley, color) in [(left, pal().ink), (arrow, pal().muted), (right, pal().ink)] {
+    let last = if to.is_empty() {
+        pal().muted
+    } else {
+        pal().ink
+    };
+    for (galley, color) in [(left, pal().ink), (arrow, pal().muted), (right, last)] {
         let size = galley.size();
         ui.painter()
             .galley(pos2(at, y - size.y / 2.0), galley, color);
@@ -167,6 +192,23 @@ pub(super) fn options(ui: &mut Ui, state: &mut State, caps: Caps, events: &mut V
     }
     let room = (right - x - 12.0).max(60.0);
     whitespace(ui, state, pos2(x, top), room, events);
+    if state.look.layout == Layout::Split
+        && let Some(kind) = caps.move_changes
+    {
+        let label = format!(
+            "{} {}",
+            t!("diff.ws.label"),
+            mode_label(state.look.whitespace)
+        );
+        let width = ui
+            .painter()
+            .layout_no_wrap(label, FontId::proportional(12.5), pal().ink)
+            .size()
+            .x
+            + 52.0;
+        let used = width.max(150.0).min(room) + 10.0;
+        arrow_hint(ui, pos2(x + used, top), room - used, kind);
+    }
     if state.look != looked {
         events.push(Event::Look { keep: None });
     }
@@ -465,4 +507,87 @@ pub(super) fn side_labels(ui: &mut Ui, diff: &Diff) {
             pal().muted,
         );
     }
+}
+
+/// "Move selected lines" and "Undo move": the pills for moving lines out of the diff. The first
+/// is dimmed until a line is picked, and a stash offers it only then.
+fn move_buttons(
+    ui: &mut Ui,
+    kind: Move,
+    can_undo: bool,
+    selected: usize,
+    place: &mut impl FnMut(&mut Ui, String, Icon, &str) -> bool,
+    events: &mut Vec<Event>,
+) {
+    let (label, icon) = match kind {
+        Move::ToWork { .. } => (t!("diff.move_selected"), Icon::Pull),
+        Move::Apply => (t!("diff.apply_selected"), Icon::Enter),
+    };
+    if matches!(kind, Move::ToWork { .. }) || selected > 0 {
+        let clicked = ui
+            .scope(|ui| {
+                if selected == 0 {
+                    ui.set_opacity(0.5);
+                }
+                place(ui, label.into_owned(), icon, "move-selected")
+            })
+            .inner;
+        if clicked && selected > 0 {
+            events.push(Event::MoveSelected);
+        }
+    }
+    if can_undo
+        && place(
+            ui,
+            t!("diff.undo_move").into_owned(),
+            Icon::Undo,
+            "undo-move",
+        )
+    {
+        events.push(Event::MoveUndo);
+    }
+}
+
+/// The note next to the whitespace button of a side-by-side diff that has move arrows.
+fn arrow_hint(ui: &Ui, at: egui::Pos2, room: f32, kind: Move) {
+    let text = match kind {
+        Move::ToWork { .. } => t!("diff.hint_move"),
+        Move::Apply => t!("diff.hint_apply"),
+    };
+    let galley =
+        ui.painter()
+            .layout_no_wrap(text.to_string(), FontId::proportional(12.0), pal().muted);
+    let width = galley.size().x + 40.0;
+    if width > room {
+        return;
+    }
+    let rect = Rect::from_min_size(at, vec2(width, 30.0));
+    ui.painter().rect(
+        rect,
+        8,
+        pal().rail,
+        Stroke::new(1.0_f32, pal().line),
+        egui::StrokeKind::Inside,
+    );
+    let stroke = Stroke::new(1.4_f32, pal().muted);
+    match kind {
+        Move::ToWork { work_left } => {
+            double_chevron(
+                ui.painter(),
+                pos2(rect.left() + 16.0, rect.center().y),
+                !work_left,
+                stroke,
+            );
+        }
+        Move::Apply => super::enter_arrow(
+            ui.painter(),
+            pos2(rect.left() + 16.0, rect.center().y),
+            stroke,
+        ),
+    }
+    ui.painter().galley(
+        pos2(rect.left() + 30.0, rect.center().y - galley.size().y / 2.0),
+        galley,
+        pal().muted,
+    );
 }
