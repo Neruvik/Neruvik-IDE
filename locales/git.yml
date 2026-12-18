@@ -440,6 +440,15 @@ git.commit.amend_button:
 git.commit.push:
   en: "Commit and push"
   pl: "Commit i wypchnij"
+git.commit.sync:
+  en: "Commit and sync (pull, then push)"
+  pl: "Commit i synchronizuj (pobierz, potem wypchnij)"
+git.commit.all:
+  en: "Stage all and commit"
+  pl: "Dodaj wszystko i zrób commit"
+git.commit.more:
+  en: "More commit actions"
+  pl: "Więcej akcji commita"
 git.status.committed_pushed:
   en: "Committed and pushed"
   pl: "Zatwierdzono i wypchnięto"

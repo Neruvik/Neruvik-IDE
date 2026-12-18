@@ -1065,40 +1065,50 @@ impl App {
         }
         ui.add_space(4.0);
         let amend = self.git.amend;
-        let ready = !busy && !message.is_empty() && (staged > 0 || amend);
+        let has_message = !busy && !message.is_empty();
+        let ready = has_message && (staged > 0 || amend);
         let label = if amend {
             t!("git.commit.amend_button", count = staged_files).into_owned()
         } else {
             t!("git.commit.button", count = staged_files).into_owned()
         };
+        let make = |stage: Vec<Change>, pull: bool, push: Option<bool>| Action::Commit {
+            message: message.clone(),
+            amend,
+            stage,
+            pull,
+            push,
+        };
+        let upstream = status.upstream.is_some();
         let mut action = None;
-        ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 6.0;
-            let width = ui.available_width();
-            let commit = ui.add_enabled(
-                ready,
-                crate::theme::primary(
-                    egui::Button::new(label).min_size(egui::vec2(width * 0.45, 31.0)),
+        let (commit, more) = split_button(ui, &label, ready, &t!("git.commit.more"));
+        if (commit.clicked() || submit) && ready {
+            action = Some(make(Vec::new(), false, None));
+        }
+        egui::Popup::menu(&more).show(|ui| {
+            ui.set_min_width(210.0);
+            let items = [
+                (
+                    t!("git.commit.push"),
+                    ready,
+                    (Vec::new(), false, Some(upstream)),
                 ),
-            );
-            let push = ui.add_enabled(
-                ready,
-                egui::Button::new(t!("git.commit.push"))
-                    .corner_radius(14)
-                    .min_size(egui::vec2(ui.available_width(), 31.0)),
-            );
-            if (commit.clicked() || submit) && ready {
-                action = Some(Action::Commit {
-                    message: message.clone(),
-                    amend,
-                    push: None,
-                });
-            } else if push.clicked() && ready {
-                action = Some(Action::Commit {
-                    message: message.clone(),
-                    amend,
-                    push: Some(status.upstream.is_some()),
-                });
+                (
+                    t!("git.commit.sync"),
+                    ready && upstream,
+                    (Vec::new(), true, Some(true)),
+                ),
+                (
+                    t!("git.commit.all"),
+                    has_message && !status.work.is_empty(),
+                    (status.work.clone(), false, None),
+                ),
+            ];
+            for (label, enabled, (stage, pull, push)) in items {
+                if ui.add_enabled(enabled, egui::Button::new(label)).clicked() {
+                    action = Some(make(stage, pull, push));
+                    ui.close();
+                }
             }
         });
         action
@@ -1432,6 +1442,82 @@ impl App {
             }
         }
     }
+}
+
+/// A button with a menu arrow joined to it: one rounded rectangle in two sections. Returns the
+/// main section and the arrow.
+fn split_button(
+    ui: &mut Ui,
+    label: &str,
+    enabled: bool,
+    more: &str,
+) -> (egui::Response, egui::Response) {
+    const ARROW: f32 = 30.0;
+    let (rect, _) =
+        ui.allocate_exact_size(egui::vec2(ui.available_width(), 31.0), egui::Sense::hover());
+    let main_rect =
+        egui::Rect::from_min_max(rect.min, egui::pos2(rect.right() - ARROW, rect.max.y));
+    let arrow_rect =
+        egui::Rect::from_min_max(egui::pos2(rect.right() - ARROW, rect.min.y), rect.max);
+    let id = ui.scope_id().with(("git-split", label));
+    let main = ui.interact(main_rect, id, egui::Sense::click());
+    main.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, label));
+    let arrow = ui.interact(arrow_rect, id.with("more"), egui::Sense::click());
+    arrow.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, more));
+    let fill = |hovered: bool| {
+        let base = if enabled {
+            pal().accent
+        } else {
+            pal().accent.gamma_multiply(0.4)
+        };
+        if hovered {
+            base.lerp_to_gamma(Color32::WHITE, 0.16)
+        } else {
+            base
+        }
+    };
+    let radius = 8;
+    ui.painter().rect_filled(
+        main_rect,
+        egui::CornerRadius {
+            nw: radius,
+            sw: radius,
+            ne: 0,
+            se: 0,
+        },
+        fill(main.hovered() && enabled),
+    );
+    ui.painter().rect_filled(
+        arrow_rect,
+        egui::CornerRadius {
+            nw: 0,
+            sw: 0,
+            ne: radius,
+            se: radius,
+        },
+        fill(arrow.hovered() || egui::Popup::is_any_open(ui.ctx())),
+    );
+    ui.painter().line_segment(
+        [
+            egui::pos2(arrow_rect.left(), rect.top() + 6.0),
+            egui::pos2(arrow_rect.left(), rect.bottom() - 6.0),
+        ],
+        Stroke::new(1.0_f32, pal().on_accent.gamma_multiply(0.45)),
+    );
+    let ink = if enabled {
+        pal().on_accent
+    } else {
+        pal().on_accent.gamma_multiply(0.6)
+    };
+    ui.painter().text(
+        main_rect.center(),
+        egui::Align2::CENTER_CENTER,
+        label,
+        FontId::proportional(13.0),
+        ink,
+    );
+    paint_chevron(ui, arrow_rect.center(), true, pal().on_accent);
+    (main, arrow.on_hover_text(more))
 }
 
 fn stash_header(ui: &mut Ui, entry: &stash::Stash, open: bool) -> egui::Response {

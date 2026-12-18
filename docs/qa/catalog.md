@@ -44,7 +44,7 @@ Coverage values:
 | `run.terminal` | Terminal and command mode | `pty.rs`, `ui/dock.rs` | | none (live only) |
 | `run.tests` | Test explorer | `testing.rs`, `ui/tests_panel.rs` | | none |
 | `run.debugger` | Breakpoints and debugging | `debugger.rs`, `ui/debug_panel.rs` | | manual (debugger) |
-| `git.panel` | Changes grouped into Staged, Changed and Untracked, flat or tree view, stage by checkbox, commit, amend, commit and push, pull, push, history | `git.rs`, `git/panel.rs`, `history.rs`, `hunks.rs`, `commit.rs` | `git/stage-and-commit`, `git/stage-and-unstage-one-file`, `git/stage-a-directory-in-tree-view`, `git/amend-the-previous-commit` | partial |
+| `git.panel` | Changes grouped into Staged, Changed and Untracked, flat or tree view, stage by checkbox, commit, amend, commit and push, pull, push, history | `git.rs`, `git/panel.rs`, `history.rs`, `hunks.rs`, `commit.rs` | `git/stage-and-commit`, `git/stage-and-unstage-one-file`, `git/stage-a-directory-in-tree-view`, `git/amend-the-previous-commit`, `git/commit-everything-from-the-menu` | partial |
 | `git.stash` | Stash tab: save, list, apply, pop and drop; Compare tab: files changed since a branch, tag or commit | `git/stash.rs`, `git/panel.rs` | `git/stash-changes-and-apply-them` | partial: Compare has no scenario yet |
 | `git.conflicts` | Resolve merge conflicts | `conflicts.rs` | `git/resolve-conflict-with-both`, `git/resolve-conflict-with-theirs` | partial |
 | `review.pull-requests` | PR panel with `gh` or `glab` | `review.rs`, `gitlab.rs`, `review/` | | manual (GitHub, GitLab) |

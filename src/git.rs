@@ -694,11 +694,13 @@ enum Action {
     Discard(Change),
     StageMany(Vec<Change>),
     UnstageMany(Vec<Change>),
-    /// Commit the staged changes; `push` also pushes afterwards, and says whether the branch
-    /// already has an upstream.
+    /// Commit the staged changes, after staging `stage`. `pull` fast-forwards from the upstream
+    /// first, and `push` pushes afterwards and says whether the branch already has an upstream.
     Commit {
         message: String,
         amend: bool,
+        stage: Vec<Change>,
+        pull: bool,
         push: Option<bool>,
     },
     Push(bool),
@@ -837,16 +839,20 @@ impl App {
                 Action::Commit {
                     message,
                     amend,
-                    push: Some(upstream),
+                    stage,
+                    pull: pull_first,
+                    push: published,
                 } => (
-                    commit_with(&root, message, *amend).and_then(|()| push(&root, *upstream)),
-                    Some(Done::CommitPush),
+                    stage_many(&root, stage)
+                        .and_then(|()| commit_with(&root, message, *amend))
+                        .and_then(|()| if *pull_first { pull(&root) } else { Ok(()) })
+                        .and_then(|()| published.map_or(Ok(()), |upstream| push(&root, upstream))),
+                    Some(if published.is_some() {
+                        Done::CommitPush
+                    } else {
+                        Done::Commit
+                    }),
                 ),
-                Action::Commit {
-                    message,
-                    amend,
-                    push: None,
-                } => (commit_with(&root, message, *amend), Some(Done::Commit)),
                 Action::Push(upstream) => (push(&root, *upstream), Some(Done::Push)),
                 Action::Pull => (pull(&root), Some(Done::Pull)),
                 Action::StashSave { message, untracked } => {
@@ -1041,6 +1047,7 @@ impl App {
             return;
         };
         let patch = match &action {
+            Action::Commit { stage, .. } if !stage.is_empty() => Some(head_patch(&root)),
             Action::Commit { .. } => Some(staged_patch(&root)),
             Action::Push(_) => Some(outgoing_patch(&root)),
             _ => None,

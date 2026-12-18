@@ -1,0 +1,54 @@
+{
+  "name": "Stage everything and commit from the commit menu",
+  "feature": "git.panel",
+  "fixture": "rust-basic",
+  "git": true,
+  "files": {
+    ".gitignore": ".neruvik/\n"
+  },
+  "modes": [
+    "headless"
+  ],
+  "steps": [
+    {
+      "write_file": {
+        "path": "src/lib.rs",
+        "text": "pub fn changed() {}\n"
+      }
+    },
+    {
+      "write_file": {
+        "path": "notes.txt",
+        "text": "new\n"
+      }
+    },
+    {
+      "keys": "Mod+J"
+    },
+    {
+      "click": "Git"
+    },
+    {
+      "click": "Commit message"
+    },
+    {
+      "type": "Everything at once"
+    },
+    {
+      "click": "More commit actions"
+    },
+    {
+      "click": "Stage all and commit"
+    },
+    {
+      "expect": {
+        "git": {
+          "subject": "Everything at once",
+          "staged": [],
+          "unstaged": [],
+          "untracked": []
+        }
+      }
+    }
+  ]
+}
