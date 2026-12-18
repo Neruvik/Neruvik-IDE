@@ -377,6 +377,7 @@ mod tests {
     fn repo() -> tempfile::TempDir {
         let dir = tempfile::tempdir().unwrap();
         run_git(dir.path(), &["init", "-q", "-b", "main"]);
+        run_git(dir.path(), &["config", "core.autocrlf", "false"]);
         run_git(dir.path(), &["config", "user.name", "Neruvik"]);
         run_git(
             dir.path(),
