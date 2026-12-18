@@ -1,0 +1,15 @@
+{
+  "name": "Delete in the tree asks first, as the menu does",
+  "feature": "files.tree",
+  "fixture": "rust-basic",
+  "modes": ["headless"],
+  "steps": [
+    {"click": "src"},
+    {"keys": "Delete"},
+    {"expect": {"visible": "Move the directory “src” with everything in it to the trash?"}},
+    {"click": "Cancel"},
+    {"keys": "Delete"},
+    {"click": "Move to trash"},
+    {"expect": {"hidden": "lib.rs"}}
+  ]
+}

@@ -6,6 +6,7 @@ use egui::{Button, Key, Sense, Stroke, TextEdit, Ui, vec2};
 
 use super::menu_icons::{self, MenuIcon};
 
+use crate::shortcuts::{CommandId, Scope, tree};
 use crate::tree_ops::{NameError, PathStyle};
 use crate::{FontId, TreeAction, chrome, pal};
 
@@ -82,6 +83,16 @@ pub(crate) struct TreeState {
     pub loading: std::collections::BTreeSet<PathBuf>,
     /// Where a deleted entry goes: the system trash, unless a test or a QA run says otherwise.
     pub disposal: crate::tree_ops::Disposal,
+    /// The row the keyboard shortcuts act on: the last one clicked.
+    pub selected: Option<PathBuf>,
+    /// The rows drawn this frame, from the top, for the arrow keys.
+    pub visible: Vec<(PathBuf, bool)>,
+    /// Where the tree was drawn last frame, to tell a press in it from one elsewhere.
+    pub area: Option<egui::Rect>,
+    /// The directories drawn open this frame.
+    pub open: std::collections::BTreeSet<PathBuf>,
+    /// A folding the keyboard asked for, which the row of that directory applies.
+    pub fold: Option<(PathBuf, bool)>,
 }
 
 impl TreeState {
@@ -93,6 +104,93 @@ impl TreeState {
                 ..
             }) => Some(parent),
             _ => None,
+        }
+    }
+
+    /// A click, or a click that opens the menu, picks the row for the keyboard.
+    pub fn pick_on_click(&mut self, path: &Path, response: &egui::Response) {
+        if response.clicked() || response.secondary_clicked() {
+            self.selected = Some(path.to_path_buf());
+        }
+    }
+
+    /// Apply a folding asked for by the keyboard to the directory that is being drawn.
+    pub fn apply_fold(&mut self, ui: &Ui, id: egui::Id, path: &Path, expanded: &mut bool) {
+        if let Some((_, open)) = self.fold.take_if(|(target, _)| target == path) {
+            *expanded = open;
+            ui.data_mut(|data| data.insert_temp(id, open));
+        }
+    }
+
+    /// Left closes an open directory, or goes to the one holding the row; Right opens a
+    /// closed directory, or goes into an open one.
+    pub fn step_sideways(&mut self, right: bool) {
+        let Some((path, directory)) = self
+            .selection()
+            .map(|(path, dir)| (path.to_path_buf(), dir))
+        else {
+            return;
+        };
+        let open = directory && self.open.contains(&path);
+        if right {
+            if directory && !open {
+                self.fold = Some((path, true));
+            } else if open {
+                let index = self.visible.iter().position(|(row, _)| *row == path);
+                if let Some((child, _)) = index.and_then(|index| self.visible.get(index + 1))
+                    && child.starts_with(&path)
+                {
+                    self.selected = Some(child.clone());
+                }
+            }
+        } else if open {
+            self.fold = Some((path, false));
+        } else if let Some(parent) = path
+            .parent()
+            .filter(|parent| !parent.as_os_str().is_empty())
+        {
+            self.selected = Some(parent.to_path_buf());
+        }
+    }
+
+    pub fn is_picked(&self, path: &Path) -> bool {
+        self.selected.as_deref() == Some(path)
+    }
+
+    /// Move the selected row by `step` rows, or pick the first one when there is none.
+    pub fn move_selection(&mut self, step: isize) {
+        let current = self
+            .selected
+            .as_ref()
+            .and_then(|path| self.visible.iter().position(|(row, _)| row == path));
+        let next = match current {
+            Some(index) => index
+                .saturating_add_signed(step)
+                .min(self.visible.len().saturating_sub(1)),
+            None => 0,
+        };
+        if let Some((path, _)) = self.visible.get(next) {
+            self.selected = Some(path.clone());
+        }
+    }
+
+    /// The selected row and whether it is a directory, when it is on screen.
+    pub fn selection(&self) -> Option<(&Path, bool)> {
+        let selected = self.selected.as_deref()?;
+        self.visible
+            .iter()
+            .find(|(row, _)| row == selected)
+            .map(|(row, directory)| (row.as_path(), *directory))
+    }
+
+    /// An entry was moved or renamed: the selection goes with it.
+    pub fn follow(&mut self, old: &Path, new: &Path) {
+        if let Some(rest) = self
+            .selected
+            .as_deref()
+            .and_then(|path| path.strip_prefix(old).ok())
+        {
+            self.selected = Some(new.join(rest));
         }
     }
 
@@ -143,6 +241,7 @@ pub(crate) struct Target<'a> {
     pub directory: bool,
     pub excluded: bool,
     pub can_paste: bool,
+    pub shortcuts: &'a crate::shortcuts::Registry,
 }
 
 impl Target<'_> {
@@ -237,7 +336,39 @@ fn mark(ui: &Ui, response: &egui::Response, icon: Option<MenuIcon>, enabled: boo
 }
 
 fn entry(ui: &mut Ui, label: &str, icon: Option<MenuIcon>, enabled: bool) -> bool {
-    let response = ui.add_enabled(enabled, Button::new(label));
+    shortcut_entry(ui, label, icon, enabled, None)
+}
+
+/// An entry of the tree menu with the shortcut its command has when the tree has the focus.
+fn keyed(
+    ui: &mut Ui,
+    target: &Target<'_>,
+    command: &CommandId,
+    label: &str,
+    icon: Option<MenuIcon>,
+    enabled: bool,
+) -> bool {
+    let keys = target
+        .shortcuts
+        .shortcut_of(Scope::Tree, command)
+        .map(|shortcut| ui.ctx().format_shortcut(&shortcut));
+    shortcut_entry(ui, label, icon, enabled, keys)
+}
+
+fn shortcut_entry(
+    ui: &mut Ui,
+    label: &str,
+    icon: Option<MenuIcon>,
+    enabled: bool,
+    shortcut: Option<String>,
+) -> bool {
+    let mut button = Button::new(label);
+    if let Some(shortcut) = shortcut {
+        button = button.shortcut_text(shortcut);
+    }
+    let response = ui.add_enabled(enabled, button);
+    // The name of the entry stays its label, whatever shortcut is drawn beside it.
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, label));
     mark(ui, &response, icon, enabled);
     let clicked = response.clicked();
     if clicked {
@@ -294,8 +425,10 @@ pub(crate) fn context_menu(ui: &mut Ui, target: &Target<'_>) -> Option<MenuActio
     if !target.is_root() {
         action = clipboard_entries(ui, target).or(action);
     }
-    if entry(
+    if keyed(
         ui,
+        target,
+        &tree::PASTE,
         &t!("tree.menu.paste"),
         Some(MenuIcon::Paste),
         target.can_paste,
@@ -334,10 +467,24 @@ pub(crate) fn context_menu(ui: &mut Ui, target: &Target<'_>) -> Option<MenuActio
 /// Cut, Copy and Copy Path, which only an entry of the project has.
 fn clipboard_entries(ui: &mut Ui, target: &Target<'_>) -> Option<MenuAction> {
     let mut action = None;
-    if entry(ui, &t!("tree.menu.cut"), Some(MenuIcon::Scissors), true) {
+    if keyed(
+        ui,
+        target,
+        &tree::CUT,
+        &t!("tree.menu.cut"),
+        Some(MenuIcon::Scissors),
+        true,
+    ) {
         action = Some(MenuAction::Cut(target.path.to_path_buf()));
     }
-    if entry(ui, &t!("tree.menu.copy"), Some(MenuIcon::Copy), true) {
+    if keyed(
+        ui,
+        target,
+        &tree::COPY,
+        &t!("tree.menu.copy"),
+        Some(MenuIcon::Copy),
+        true,
+    ) {
         action = Some(MenuAction::Copy(target.path.to_path_buf()));
     }
     submenu(ui, t!("tree.menu.copy_path").into_owned(), None, |ui| {
@@ -356,10 +503,24 @@ fn clipboard_entries(ui: &mut Ui, target: &Target<'_>) -> Option<MenuAction> {
 /// Rename and Delete.
 fn edit_entries(ui: &mut Ui, target: &Target<'_>) -> Option<MenuAction> {
     let mut action = None;
-    if entry(ui, &t!("tree.menu.rename"), None, true) {
+    if keyed(
+        ui,
+        target,
+        &tree::RENAME,
+        &t!("tree.menu.rename"),
+        None,
+        true,
+    ) {
         action = Some(MenuAction::Rename(target.path.to_path_buf()));
     }
-    if entry(ui, &t!("tree.menu.delete"), Some(MenuIcon::Trash), true) {
+    if keyed(
+        ui,
+        target,
+        &tree::DELETE,
+        &t!("tree.menu.delete"),
+        Some(MenuIcon::Trash),
+        true,
+    ) {
         action = Some(MenuAction::Delete {
             path: target.path.to_path_buf(),
             directory: target.directory,
@@ -589,6 +750,7 @@ mod tests {
             confirm_delete: None,
             loading: std::collections::BTreeSet::default(),
             disposal: crate::tree_ops::Disposal::default(),
+            ..TreeState::default()
         };
         assert!(state.is_cut(Path::new("src")));
         assert!(state.is_cut(Path::new("src/lib.rs")));
@@ -602,17 +764,20 @@ mod tests {
             confirm_delete: None,
             loading: std::collections::BTreeSet::default(),
             disposal: crate::tree_ops::Disposal::default(),
+            ..TreeState::default()
         };
         assert!(!copied.is_cut(Path::new("src")));
     }
 
     #[test]
     fn paste_and_new_land_in_the_directory_or_beside_the_file() {
+        let shortcuts = crate::shortcuts::Registry::default();
         let directory = Target {
             path: Path::new("src/ui"),
             directory: true,
             excluded: false,
             can_paste: true,
+            shortcuts: &shortcuts,
         };
         assert_eq!(directory.container(), Path::new("src/ui"));
         let file = Target {
@@ -620,6 +785,7 @@ mod tests {
             directory: false,
             excluded: false,
             can_paste: true,
+            shortcuts: &shortcuts,
         };
         assert_eq!(file.container(), Path::new("src"));
         let top = Target {
@@ -627,7 +793,51 @@ mod tests {
             directory: false,
             excluded: false,
             can_paste: false,
+            shortcuts: &shortcuts,
         };
         assert_eq!(top.container(), Path::new(""));
+    }
+
+    #[test]
+    fn arrows_move_the_selection_and_stop_at_the_ends() {
+        let mut state = TreeState {
+            visible: ["a", "b", "c"]
+                .map(|name| (PathBuf::from(name), false))
+                .to_vec(),
+            ..TreeState::default()
+        };
+        state.move_selection(1);
+        assert_eq!(state.selected.as_deref(), Some(Path::new("a")));
+        state.move_selection(1);
+        state.move_selection(1);
+        state.move_selection(1);
+        assert_eq!(state.selected.as_deref(), Some(Path::new("c")));
+        state.move_selection(-1);
+        assert_eq!(state.selected.as_deref(), Some(Path::new("b")));
+        state.follow(Path::new("b"), Path::new("d"));
+        assert_eq!(state.selected.as_deref(), Some(Path::new("d")));
+    }
+
+    #[test]
+    fn left_and_right_fold_or_walk_the_tree() {
+        let mut state = TreeState {
+            visible: vec![
+                (PathBuf::from("src"), true),
+                (PathBuf::from("src/lib.rs"), false),
+            ],
+            open: [PathBuf::from("src")].into(),
+            selected: Some(PathBuf::from("src")),
+            ..TreeState::default()
+        };
+        state.step_sideways(false);
+        assert_eq!(state.fold, Some((PathBuf::from("src"), false)));
+        state.fold = None;
+        state.step_sideways(true);
+        assert_eq!(state.selected.as_deref(), Some(Path::new("src/lib.rs")));
+        state.step_sideways(false);
+        assert_eq!(state.selected.as_deref(), Some(Path::new("src")));
+        state.open.clear();
+        state.step_sideways(true);
+        assert_eq!(state.fold, Some((PathBuf::from("src"), true)));
     }
 }

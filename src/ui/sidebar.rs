@@ -168,6 +168,8 @@ impl App {
         });
         let current = marked_file(self.open_problem.as_ref(), &self.tabs, self.active);
         let mut targets = Vec::new();
+        self.tree_state.visible.clear();
+        self.tree_state.open.clear();
         let tree = egui::ScrollArea::vertical()
             .id_salt(workspace.root())
             .auto_shrink(false)
@@ -191,6 +193,7 @@ impl App {
                         reveal: command == Some(ProjectAction::Reveal),
                         atlas: self.icon_atlas.as_ref(),
                         git: &self.git,
+                        shortcuts: &self.shortcut_registry,
                     },
                     Path::new(""),
                     &mut targets,
@@ -204,6 +207,7 @@ impl App {
                     directory: true,
                     excluded: false,
                     can_paste: self.tree_state.clipboard.is_some(),
+                    shortcuts: &self.shortcut_registry,
                 };
                 let mut chosen = None;
                 rest.context_menu(|ui| chosen = tree_menu::context_menu(ui, &menu));
@@ -211,6 +215,7 @@ impl App {
             });
         let action = tree.inner;
         tree_menu::drag_label(ctx);
+        self.tree_state.area = Some(tree.inner_rect);
         self.drops.tree = Some((tree.inner_rect, targets));
         if command == Some(ProjectAction::Refresh)
             && let Some(workspace) = &mut self.workspace
@@ -638,6 +643,7 @@ mod tests {
                             if let Some(value) = expanded {
                                 tree.set_expanded(ui, Path::new(""), value);
                             }
+                            let shortcuts = crate::shortcuts::Registry::default();
                             let _ = tree.show(
                                 ui,
                                 TreeSelection {
@@ -645,6 +651,7 @@ mod tests {
                                     reveal,
                                     atlas: None,
                                     git: &git,
+                                    shortcuts: &shortcuts,
                                 },
                                 Path::new(""),
                                 &mut rows,

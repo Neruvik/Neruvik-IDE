@@ -62,6 +62,7 @@ mod runtime;
 mod save;
 mod search;
 mod shelves;
+mod shortcuts;
 mod single;
 mod specs;
 mod suggest;
@@ -129,6 +130,7 @@ struct TreeSelection<'a> {
     reveal: bool,
     atlas: Option<&'a egui::TextureHandle>,
     git: &'a git::Panel,
+    shortcuts: &'a shortcuts::Registry,
 }
 
 impl Tree {
@@ -196,7 +198,12 @@ impl Tree {
         targets: &mut Vec<(egui::Rect, PathBuf)>,
         state: &mut ui::tree_menu::TreeState,
     ) -> Option<TreeAction> {
-        let TreeSelection { atlas, git, .. } = selection;
+        let TreeSelection {
+            atlas,
+            git,
+            shortcuts,
+            ..
+        } = selection;
         let mut selected = None;
         let depth = prefix.components().count();
         let visual = chrome::TreeStyle { atlas, depth };
@@ -218,6 +225,7 @@ impl Tree {
                 expanded = true;
                 ui.data_mut(|data| data.insert_temp(id, true));
             }
+            state.apply_fold(ui, id, &path, &mut expanded);
             if state.is_renaming(&path) {
                 selected = state.draw_rename(ui, atlas, depth, true).or(selected);
             } else {
@@ -225,9 +233,12 @@ impl Tree {
                     cut: state.is_cut(&path),
                     excluded: children.excluded,
                     unreadable: children.unreadable,
+                    picked: state.is_picked(&path),
                 };
                 let row = visual.folder(ui, id, &folder.to_string_lossy(), expanded, look);
                 targets.push((row.rect, path.clone()));
+                state.visible.push((path.clone(), true));
+                state.pick_on_click(&path, &row.row);
                 if let Some(action) =
                     ui::tree_menu::drag_and_drop(ui, &row.row, Some(&path), Some(&path))
                 {
@@ -238,6 +249,7 @@ impl Tree {
                     directory: true,
                     excluded: children.excluded,
                     can_paste: state.clipboard.is_some(),
+                    shortcuts,
                 };
                 let mut chosen = None;
                 row.row
@@ -260,6 +272,7 @@ impl Tree {
                 )));
             }
             if expanded {
+                state.open.insert(path.clone());
                 selected = children
                     .show(ui, selection, &path, targets, state)
                     .or(selected);
@@ -277,6 +290,7 @@ impl Tree {
                 .and_then(|status| status.tree_mark(path));
             let look = chrome::RowLook {
                 cut: state.is_cut(path),
+                picked: state.is_picked(path),
                 ..chrome::RowLook::default()
             };
             let row = visual.file_with(ui, path, label, active, mark, look);
@@ -284,6 +298,8 @@ impl Tree {
                 row.scroll_to_me(Some(egui::Align::Center));
             }
             targets.push((row.rect, prefix.to_path_buf()));
+            state.visible.push((path.clone(), false));
+            state.pick_on_click(path, &row);
             // Dropping beside the files of a directory puts the entry in that directory.
             if let Some(action) = ui::tree_menu::drag_and_drop(ui, &row, Some(path), Some(prefix)) {
                 selected = Some(TreeAction::Menu(action));
@@ -293,6 +309,7 @@ impl Tree {
                 directory: false,
                 excluded: false,
                 can_paste: state.clipboard.is_some(),
+                shortcuts,
             };
             let mut chosen = None;
             row.context_menu(|ui| chosen = ui::tree_menu::context_menu(ui, &menu));
@@ -874,6 +891,12 @@ struct App {
     /// Where files dragged onto the window can land.
     drops: drop::Drops,
     tree_state: ui::tree_menu::TreeState,
+    /// The registered keyboard shortcuts, asked for the focused part of the window first.
+    shortcut_registry: shortcuts::Registry,
+    /// The part of the window the keyboard belongs to.
+    focus: shortcuts::Focus,
+    /// The editor had the keyboard last frame; a change to having it moves the focus there.
+    editor_was_focused: bool,
     /// The change to the disk that a tree operation is making on a worker thread.
     tree_job: Option<tree_actions::Job>,
     /// The file the person last asked for that could not be opened, shown in place of the editor.
@@ -1014,6 +1037,9 @@ impl App {
             single: None,
             drops: drop::Drops::default(),
             tree_state: ui::tree_menu::TreeState::default(),
+            shortcut_registry: shortcuts::Registry::with_tree_shortcuts(cfg!(target_os = "macos")),
+            focus: shortcuts::Focus::default(),
+            editor_was_focused: false,
             tree_job: None,
             open_problem: None,
             last_problem: None,

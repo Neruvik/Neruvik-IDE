@@ -843,6 +843,10 @@ pub(super) struct FolderRow {
 
 /// How a row differs from an ordinary one.
 #[derive(Clone, Copy, Default)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each flag is an independent way a row is drawn"
+)]
 pub struct RowLook {
     /// Waiting to be pasted somewhere else.
     pub cut: bool,
@@ -850,6 +854,8 @@ pub struct RowLook {
     pub excluded: bool,
     /// The system refused to list it.
     pub unreadable: bool,
+    /// The row the tree's keyboard shortcuts act on.
+    pub picked: bool,
 }
 
 impl RowLook {
@@ -893,8 +899,16 @@ impl TreeStyle<'_> {
         let search = ui.interact(action, id.with("search"), egui::Sense::click());
         let search_label = t!("sidebar.search_folder");
         search.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &search_label));
-        if row.hovered() || search.contains_pointer() || row.has_focus() || search.has_focus() {
+        if look.picked {
+            ui.painter().rect_filled(rect, 7.0, pal().hover);
+        } else if row.hovered()
+            || search.contains_pointer()
+            || row.has_focus()
+            || search.has_focus()
+        {
             ui.painter().rect_filled(rect, 7.0, pal().card);
+        }
+        if row.hovered() || search.contains_pointer() || row.has_focus() || search.has_focus() {
             let color = if search.hovered() || search.has_focus() {
                 ui.painter()
                     .rect_filled(action.shrink(2.0), 5.0, pal().hover);
@@ -981,6 +995,9 @@ impl TreeStyle<'_> {
         look: RowLook,
     ) -> egui::Response {
         let (mut rect, response) = Self::row(ui, selected, label);
+        if look.picked && !selected {
+            ui.painter().rect_filled(rect, 7.0, pal().hover);
+        }
         if let Some(mark) = mark {
             ui.painter().text(
                 egui::pos2(rect.right() - 12.0, rect.center().y),

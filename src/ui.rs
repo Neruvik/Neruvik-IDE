@@ -173,6 +173,8 @@ impl App {
     pub(super) fn shortcuts(&mut self, ctx: &Context) {
         // Caret shortcuts in the editor win over the app's: ⌃G on macOS is not go to line,
         // Ctrl+Alt+Shift+J does not toggle the panel and ⌥⌥↑ clones instead of moving lines.
+        // The tree comes first when it has the focus; the editor and the global keys follow.
+        self.tree_shortcuts(ctx);
         let claimed = self.caret_keys(ctx);
         // Before the global keys: ⌘/Ctrl+K would otherwise also take ⌘/Ctrl+Shift+K.
         if let Some(index) = self
