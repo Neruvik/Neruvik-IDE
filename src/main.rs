@@ -446,6 +446,9 @@ impl Workspace {
 
 struct Document {
     relative: PathBuf,
+    /// When the tab was last switched to, by [`App::view_clock`]: the oldest closes first
+    /// once more tabs are open than the setting allows.
+    viewed: u64,
     text: String,
     saved: String,
     disk: String,
@@ -772,6 +775,8 @@ struct App {
     tabs: Vec<Document>,
     save_writer: save::Writer,
     active: Option<usize>,
+    /// Counts the switches to a tab, to tell which one was looked at longest ago.
+    view_clock: u64,
     recent: Vec<PathBuf>,
     recent_path: Option<PathBuf>,
     logo: Option<egui::TextureHandle>,
@@ -1025,6 +1030,7 @@ impl App {
             syntax: SyntaxSet::load_defaults_newlines(),
             themes: ThemeSet::load_defaults(),
             closing: Closing::No,
+            view_clock: 0,
             search: search::Panel::default(),
             run_editor: None,
             shift_tap: None,
@@ -1249,6 +1255,10 @@ impl App {
                 .iter()
                 .position(|tab| tab.relative == path)
                 .or(self.active);
+            if let Some(index) = self.active {
+                self.view_clock += 1;
+                self.tabs[index].viewed = self.view_clock;
+            }
         }
         // A project in a temporary folder is not worth coming back to: one already in the
         // list goes, and this one is not added.
@@ -1408,6 +1418,7 @@ impl App {
             let index = self.tabs.len();
             self.tabs.push(Document {
                 relative,
+                viewed: 0,
                 text: text.clone(),
                 saved: text,
                 disk,
@@ -1432,6 +1443,7 @@ impl App {
         match result {
             Ok(index) => {
                 self.select(index);
+                self.close_excess_tabs();
                 true
             }
             Err(error) => {
@@ -1450,11 +1462,52 @@ impl App {
     fn select(&mut self, index: usize) {
         self.open_problem = None;
         self.tool = None;
+        self.view_clock += 1;
+        if let Some(tab) = self.tabs.get_mut(index) {
+            tab.viewed = self.view_clock;
+        }
         if self.active != Some(index) {
             self.active = Some(index);
             self.reset_suggestions();
             self.focus_editor = true;
         }
+    }
+
+    /// Closes the tabs over the limit, the one switched to longest ago first. Tabs with
+    /// unsaved changes and the tab in front stay, so nothing is lost.
+    fn close_excess_tabs(&mut self) {
+        if self.closing != Closing::No {
+            return;
+        }
+        while self.tabs.len() > self.preferences.max_tabs {
+            let oldest = self
+                .tabs
+                .iter()
+                .enumerate()
+                .filter(|&(index, tab)| {
+                    self.active != Some(index)
+                        && !tab.dirty()
+                        && !tab.saving()
+                        && tab.pending_save.is_none()
+                })
+                .min_by_key(|(_, tab)| tab.viewed)
+                .map(|(index, _)| index);
+            let Some(index) = oldest else { break };
+            self.remove_file_tab(index);
+        }
+    }
+
+    /// Moves a file tab to `to`, keeping the same tab in front.
+    fn move_tab(&mut self, from: usize, to: usize) {
+        if self.closing != Closing::No || from == to || from >= self.tabs.len() {
+            return;
+        }
+        let to = to.min(self.tabs.len() - 1);
+        let front = self.active.map(|active| self.tabs[active].relative.clone());
+        let tab = self.tabs.remove(from);
+        self.tabs.insert(to, tab);
+        self.active = front.and_then(|path| self.tabs.iter().position(|tab| tab.relative == path));
+        self.persist_session();
     }
 
     /// Open a file the user asked for. A message left by an earlier open goes, unlike
@@ -2427,6 +2480,11 @@ impl App {
             || self.single.as_ref().is_some_and(single::File::saving)
     }
 
+    /// Whether closing the window asks first: the setting, or something that would be lost.
+    fn close_needs_asking(&self) -> bool {
+        self.preferences.confirm_quit || self.close_requires_confirmation()
+    }
+
     fn close_requires_confirmation(&self) -> bool {
         self.tabs.iter().any(Document::dirty)
             || self.single.as_ref().is_some_and(single::File::dirty)
@@ -2476,14 +2534,14 @@ impl App {
                 ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
                 self.status = t!("app.status.saving").into_owned();
                 self.closing = Closing::AfterSave;
-            } else if self.close_requires_confirmation() {
+            } else if self.close_needs_asking() {
                 ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
                 self.closing = Closing::Asking;
             }
         }
         self.poll(ctx);
         if self.closing == Closing::AfterSave && !self.saving_files() {
-            if self.close_requires_confirmation() {
+            if self.close_needs_asking() {
                 self.closing = Closing::Asking;
             } else {
                 self.closing = Closing::No;
@@ -2504,6 +2562,7 @@ impl App {
         }
         if self.workspace.is_none() {
             self.welcome(root);
+            self.closing_window(ctx);
             chrome::resize_edges(ctx);
             return;
         }

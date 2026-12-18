@@ -9,7 +9,7 @@ use crate::{
     App, CCursor, CCursorRange, Color32, Context, Document, Duration, FontId, Frame, Instant, Key,
     Operation, Path, RichText, Stroke, SyntaxSet, Ui, Workspace,
     carets::{Caret, Carets},
-    chrome, file_badge, language, name, pal, preferences, search, suggest, tools,
+    chrome, language, name, pal, preferences, search, suggest, tools,
 };
 use egui::text::CharIndex;
 use std::sync::Arc;
@@ -142,11 +142,15 @@ impl App {
             search,
             tool_select,
             tool_close,
+            reorder,
         } = actions;
         if search {
             self.palette.open = false;
             self.search.kind = search::Kind::Files;
             self.open_project_search(ctx, None);
+        }
+        if let Some((from, to)) = reorder {
+            self.move_tab(from, to);
         }
         if let Some(tool) = tool_select {
             self.tool = Some(tool);
@@ -794,38 +798,96 @@ impl App {
         let mut search = false;
         let mut tool_select = None;
         let mut tool_close = None;
+        let mut reorder = None;
+        let state_id = egui::Id::unique("editor-tabs-state");
+        let (offset, scrolled_to) = ui.data(|data| {
+            data.get_temp::<(f32, Option<String>)>(state_id)
+                .unwrap_or_default()
+        });
+        // The wheel scrolls the strip sideways while the pointer is over it.
+        let strip = egui::Rect::from_min_size(
+            ui.cursor().min,
+            egui::vec2(ui.available_width(), chrome::TAB_HEIGHT),
+        );
+        let wheel = if ui.rect_contains_pointer(strip) {
+            ui.input(|input| {
+                let delta = input.smooth_scroll_delta;
+                if delta.x == 0.0 { delta.y } else { 0.0 }
+            })
+        } else {
+            0.0
+        };
+        let front = if self.tool.is_none() {
+            self.active
+                .and_then(|index| self.tabs.get(index))
+                .map(|tab| format!("file:{}", tab.relative.display()))
+        } else {
+            self.tool.map(|tool| format!("tool:{}", tool.id()))
+        };
+        let mut front_rect = None;
+        let mut new_offset = offset;
         let bar = Frame::new().fill(pal().side).show(ui, |ui| {
             ui.set_min_width(ui.available_width());
-            egui::ScrollArea::horizontal()
+            let mut area = egui::ScrollArea::horizontal()
                 .id_salt("tabs")
                 .auto_shrink([false, true])
-                .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
-                .show(ui, |ui| {
-                    ui.horizontal(|ui| {
-                        ui.spacing_mut().item_spacing.x = 0.0;
-                        for (index, tab) in self.tabs.iter().enumerate() {
-                            let active = self.active == Some(index) && self.tool.is_none();
-                            match file_tab(ui, atlas, tab, index, active) {
-                                Some(TabClick::Open) => select = Some(index),
-                                Some(TabClick::Close) => close = Some(FileClose::One(index)),
-                                Some(TabClick::CloseAll) => close = Some(FileClose::All),
-                                None => {}
-                            }
+                .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden);
+            if wheel != 0.0 {
+                area = area.horizontal_scroll_offset((offset - wheel).max(0.0));
+            }
+            let output = area.show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 0.0;
+                    let mut rects = Vec::new();
+                    let mut dragging = None;
+                    let mut dropped = None;
+                    for (index, tab) in self.tabs.iter().enumerate() {
+                        let active = self.active == Some(index) && self.tool.is_none();
+                        let out = file_tab(ui, atlas, tab, index, active);
+                        match out.click {
+                            Some(TabClick::Open) => select = Some(index),
+                            Some(TabClick::Close) => close = Some(FileClose::One(index)),
+                            Some(TabClick::CloseAll) => close = Some(FileClose::All),
+                            None => {}
                         }
-                        for &tool in &self.tools {
-                            match tool_tab(ui, atlas, tool, self.tool == Some(tool)) {
-                                Some(TabClick::Open) => tool_select = Some(tool),
-                                Some(TabClick::Close) => tool_close = Some(tool),
-                                Some(TabClick::CloseAll) | None => {}
-                            }
+                        if active {
+                            front_rect = Some(out.rect);
                         }
-                        ui.add_space(5.0);
-                        search =
-                            chrome::tab_button(ui, atlas, 9, &t!("editor.tab.find_file"), false)
-                                .clicked();
-                    });
+                        if out.dragging {
+                            dragging = Some(index);
+                        }
+                        if out.dropped {
+                            dropped = Some(index);
+                        }
+                        rects.push(out.rect);
+                    }
+                    reorder = drag_tabs(ui, &rects, dragging, dropped);
+                    for &tool in &self.tools {
+                        let out = tool_tab(ui, atlas, tool, self.tool == Some(tool));
+                        match out.click {
+                            Some(TabClick::Open) => tool_select = Some(tool),
+                            Some(TabClick::Close) => tool_close = Some(tool),
+                            Some(TabClick::CloseAll) | None => {}
+                        }
+                        if self.tool == Some(tool) {
+                            front_rect = Some(out.rect);
+                        }
+                    }
+                    ui.add_space(5.0);
+                    search = chrome::tab_button(ui, atlas, 9, &t!("editor.tab.find_file"), false)
+                        .clicked();
                 });
+                // A tab that came to the front, by a click, a new file or a shortcut, is
+                // brought into view: with many tabs the new one is far past the visible part.
+                if front != scrolled_to
+                    && let Some(rect) = front_rect
+                {
+                    ui.scroll_to_rect(rect, None);
+                }
+            });
+            new_offset = output.state.unclamped_offset().x;
         });
+        ui.data_mut(|data| data.insert_temp(state_id, (new_offset, front)));
         chrome::bottom_border(ui, bar.response.rect, pal().line);
         TabActions {
             select,
@@ -833,6 +895,7 @@ impl App {
             search,
             tool_select,
             tool_close,
+            reorder,
         }
     }
 
@@ -1207,6 +1270,8 @@ struct TabActions {
     search: bool,
     tool_select: Option<tools::Tool>,
     tool_close: Option<tools::Tool>,
+    /// A file tab dragged from one place to another.
+    reorder: Option<(usize, usize)>,
 }
 
 /// What the carets did with the frame's input before the text edit ran.
@@ -2529,20 +2594,21 @@ enum TabClick {
 }
 
 /// What stands before a tab's name.
-enum TabGlyph<'a> {
-    /// The two-letter mark of a file type, in the color of the type.
-    Badge(&'a str, Color32),
+enum TabGlyph {
+    /// The icon of a file type, as in the project tree.
+    File(crate::file_kind::FileKind),
     /// The gear of the settings.
     Gear,
     /// Nothing: the name starts at the tab's edge.
     None,
 }
 
-impl TabGlyph<'_> {
+impl TabGlyph {
     /// Where the name starts, from the tab's left edge.
     fn inset(&self) -> f32 {
         match self {
-            Self::Badge(..) | Self::Gear => 34.0,
+            Self::File(_) => 44.0,
+            Self::Gear => 34.0,
             Self::None => 14.0,
         }
     }
@@ -2551,7 +2617,7 @@ impl TabGlyph<'_> {
 /// How one closable tab looks.
 struct TabLook<'a> {
     label: &'a str,
-    glyph: TabGlyph<'a>,
+    glyph: TabGlyph,
     tooltip: String,
     active: bool,
     /// Unsaved changes: an amber dot takes the place of the close button until the pointer
@@ -2563,6 +2629,7 @@ struct TabLook<'a> {
 struct TabHit {
     open: egui::Response,
     dismiss: egui::Response,
+    rect: egui::Rect,
 }
 
 impl TabHit {
@@ -2604,7 +2671,7 @@ fn closable_tab(
     let open_rect =
         egui::Rect::from_min_max(rect.min, egui::pos2(close_rect.left(), rect.bottom()));
     let open = ui
-        .interact(open_rect, id.with("select"), egui::Sense::click())
+        .interact(open_rect, id.with("select"), egui::Sense::click_and_drag())
         .on_hover_text(&look.tooltip);
     let dismiss = ui
         .interact(close_rect, id.with("close"), egui::Sense::click())
@@ -2625,9 +2692,12 @@ fn closable_tab(
     }
     let ink = if *active { pal().ink } else { pal().muted };
     match glyph {
-        TabGlyph::Badge(badge, color) => {
-            paint_clipped(ui, open_rect, 12.0, badge, FontId::monospace(10.0), *color);
-        }
+        TabGlyph::File(kind) => crate::file_kind::paint(
+            ui,
+            egui::pos2(open_rect.left() + 22.0, open_rect.center().y),
+            *kind,
+            if *active { 1.0 } else { 0.8 },
+        ),
         TabGlyph::Gear => chrome::paint_gear(
             ui,
             egui::pos2(open_rect.left() + 21.0, open_rect.center().y),
@@ -2656,7 +2726,11 @@ fn closable_tab(
     if *active {
         chrome::underline(ui, rect, 9.0);
     }
-    TabHit { open, dismiss }
+    TabHit {
+        open,
+        dismiss,
+        rect,
+    }
 }
 
 /// One file tab: badge, name, the unsaved dot or the close button.
@@ -2666,16 +2740,15 @@ fn file_tab(
     tab: &Document,
     index: usize,
     active: bool,
-) -> Option<TabClick> {
+) -> TabOut {
     let label = name(&tab.relative);
-    let (badge, color) = file_badge(&tab.relative);
     let hit = closable_tab(
         ui,
         atlas,
         ui.scope_id().with(("file-tab", index)),
         &TabLook {
             label: &label,
-            glyph: TabGlyph::Badge(badge, color),
+            glyph: TabGlyph::File(crate::file_kind::FileKind::of(&tab.relative)),
             tooltip: tab.relative.display().to_string(),
             active,
             dirty: tab.dirty(),
@@ -2692,12 +2765,34 @@ fn file_tab(
             ui.close();
         }
     });
-    if hit.closes() {
+    let click = if hit.closes() {
         Some(TabClick::Close)
     } else if hit.open.clicked() {
         Some(TabClick::Open)
     } else {
         action
+    };
+    TabOut::new(click, &hit)
+}
+
+/// What one tab did in a frame.
+struct TabOut {
+    click: Option<TabClick>,
+    rect: egui::Rect,
+    /// The tab is being dragged.
+    dragging: bool,
+    /// The drag ended on this frame.
+    dropped: bool,
+}
+
+impl TabOut {
+    fn new(click: Option<TabClick>, hit: &TabHit) -> Self {
+        Self {
+            click,
+            rect: hit.rect,
+            dragging: hit.open.dragged(),
+            dropped: hit.open.drag_stopped(),
+        }
     }
 }
 
@@ -2707,7 +2802,7 @@ fn tool_tab(
     atlas: Option<&egui::TextureHandle>,
     tool: tools::Tool,
     active: bool,
-) -> Option<TabClick> {
+) -> TabOut {
     let title = tool.title();
     let hit = closable_tab(
         ui,
@@ -2725,13 +2820,14 @@ fn tool_tab(
             dirty: false,
         },
     );
-    if hit.closes() {
+    let click = if hit.closes() {
         Some(TabClick::Close)
     } else if hit.open.clicked() {
         Some(TabClick::Open)
     } else {
         None
-    }
+    };
+    TabOut::new(click, &hit)
 }
 
 enum ToolbarAction {
@@ -5929,4 +6025,41 @@ mod caret_tests {
         assert!(delay > Duration::from_secs(2), "{delay:?}");
         Ok(())
     }
+}
+
+/// The gap a dragged tab would drop into, drawn as a line, and the move once it is dropped.
+/// Near an edge of the strip the drag scrolls it. Returns `(from, to)` on a drop.
+fn drag_tabs(
+    ui: &Ui,
+    rects: &[egui::Rect],
+    dragging: Option<usize>,
+    dropped: Option<usize>,
+) -> Option<(usize, usize)> {
+    let from = dragging.or(dropped)?;
+    let pointer = ui.input(|input| input.pointer.interact_pos())?;
+    let gap = rects
+        .iter()
+        .filter(|rect| rect.center().x < pointer.x)
+        .count();
+    let to = if gap > from { gap - 1 } else { gap };
+    if dropped.is_some() {
+        return (to != from).then_some((from, to));
+    }
+    let x = if gap == 0 {
+        rects.first().map(egui::Rect::left)
+    } else {
+        rects.get(gap - 1).map(egui::Rect::right)
+    }?;
+    if to != from {
+        ui.painter()
+            .vline(x, rects[0].y_range(), Stroke::new(2.0_f32, pal().accent));
+    }
+    let view = ui.clip_rect();
+    if pointer.x < view.left() + 32.0 {
+        ui.scroll_with_delta(egui::vec2(16.0, 0.0));
+    } else if pointer.x > view.right() - 32.0 {
+        ui.scroll_with_delta(egui::vec2(-16.0, 0.0));
+    }
+    ui.ctx().request_repaint();
+    None
 }

@@ -23,6 +23,15 @@ prefs.page.shortcuts:
 prefs.navigation_icons_only:
   en: "Show only icons in the sidebar and bottom panel tabs"
   pl: "Pokazuj tylko ikony na pasku bocznym i kartach dolnego panelu"
+prefs.confirm_quit:
+  en: "Ask before quitting Neruvik"
+  pl: "Pytaj przed zamknięciem Neruvika"
+prefs.max_tabs:
+  en: "Maximum open editor tabs"
+  pl: "Maksymalna liczba otwartych kart edytora"
+prefs.max_tabs.tooltip:
+  en: "Past the limit, the tab you looked at longest ago closes. Tabs with unsaved changes stay open."
+  pl: "Po przekroczeniu limitu zamyka się karta, do której zaglądałeś najdawniej. Karty z niezapisanymi zmianami zostają."
 prefs.theme:
   en: "THEME"
   pl: "MOTYW"
