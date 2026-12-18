@@ -264,3 +264,45 @@ fn a_write_with_a_lost_http_reply_is_never_replayed() -> io::Result<()> {
     server.join().unwrap();
     Ok(())
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn restart_loads_a_replaced_executable_in_the_same_host() -> io::Result<()> {
+    let install = installation()?;
+    let executable = install.path().join("neruvik-elastic");
+    std::fs::write(
+        &executable,
+        include_bytes!("../../plugin-host/fixtures/worker.py"),
+    )?;
+    std::fs::write(install.path().join("mode"), "normal")?;
+
+    let mut host = Host::installed_at(install.path().to_owned());
+    let listener = TcpListener::bind("127.0.0.1:0")?;
+    let request = Execute::new(&config(&listener)?, None, &Method::GET, "/", "");
+    let old = host.client();
+    assert_eq!(old.execute(&request, "en").unwrap().body, "current");
+    let first = pid(&host);
+    host.stop();
+    wait_stopped(&host);
+    assert_eq!(host.status(), Status::Stopped);
+    assert!(
+        !std::path::Path::new("/proc")
+            .join(first.to_string())
+            .exists()
+    );
+
+    std::fs::copy(WORKER, executable)?;
+    host.restart();
+    assert!(matches!(old.execute(&request, "en"), Err(Error::Stopped)));
+    let server = std::thread::spawn(move || -> io::Result<()> {
+        let mut socket = accept(&listener)?;
+        assert!(headers(&mut socket)?.starts_with("GET / "));
+        respond(&mut socket, "200 OK", r#"{"version":"replacement"}"#)
+    });
+    let reply = host.client().execute(&request, "en").unwrap();
+    server.join().unwrap()?;
+    let body: serde_json::Value = serde_json::from_str(&reply.body)?;
+    assert_eq!(body["version"], "replacement");
+    assert_ne!(pid(&host), first);
+    Ok(())
+}

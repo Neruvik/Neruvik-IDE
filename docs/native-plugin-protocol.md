@@ -64,6 +64,56 @@ A successful protocol result can carry any Elasticsearch HTTP status, including 
 
 Malformed framing or undecodable messages terminate the session. A future capability may negotiate notifications such as `$/progress`, with `params.id` equal to the originating request ID and a `params.value` payload. Protocol 1 Elasticsearch workers do not emit progress or stream messages.
 
+## Example session
+
+Each JSON line below is one message body. Frame each body separately as shown under Transport. The host reserves IDs 1 and 2 for initialization and shutdown. Execution IDs start at 3.
+
+The host sends the expected identity and locale. The worker confirms its identity before it receives any connection details.
+
+```json
+{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"id":"neruvik.elasticsearch","protocol_version":1,"capabilities":["elasticsearch/execute"],"locale":"en"}}
+```
+
+```json
+{"jsonrpc":"2.0","id":1,"result":{"id":"neruvik.elasticsearch","protocol_version":1,"capabilities":["elasticsearch/execute"]}}
+```
+
+The host requests cluster health anonymously. The empty `trusted_ca` selects the default trust configuration. Both `trusted_ca` and the optional `secret` belong directly in `params`, alongside `config`.
+
+```json
+{"jsonrpc":"2.0","id":3,"method":"elasticsearch/execute","params":{"config":{"url":"http://127.0.0.1:9200","username":"","auth":"none"},"trusted_ca":"","method":"GET","path":"/_cluster/health","body":""}}
+```
+
+The worker returns the HTTP body as text and pretty-prints this JSON response. If the call times out instead, the host sends the cancellation notification shown above for ID 3.
+
+```json
+{"jsonrpc":"2.0","id":3,"result":{"code":200,"body":"{\n  \"status\": \"green\"\n}","headers":[["content-type","application/json"]]}}
+```
+
+A malformed execution request, for example one missing `method` inside `params`, receives a JSON-RPC error with the same request ID.
+
+```json
+{"jsonrpc":"2.0","id":4,"method":"elasticsearch/execute","params":{}}
+```
+
+```json
+{"jsonrpc":"2.0","id":4,"error":{"code":-32602,"message":"Invalid Elasticsearch request"}}
+```
+
+Finally the host requests shutdown, receives the acknowledgment and sends the exit notification. The worker exits without replying to the notification.
+
+```json
+{"jsonrpc":"2.0","id":2,"method":"shutdown"}
+```
+
+```json
+{"jsonrpc":"2.0","id":2,"result":null}
+```
+
+```json
+{"jsonrpc":"2.0","method":"exit"}
+```
+
 ## Process lifetime
 
 The host launches at most one Elasticsearch worker per IDE instance, on demand. Startup has a five-second handshake deadline. Each call builds its HTTP client from the selected origin, authentication and TLS settings. The HTTP client bounds execution to 30 seconds and the host bounds the request exchange to 40 seconds. On timeout, the host stops waiting, sends a cancellation notification and discards late results. The blocking HTTP call can continue until its network deadline. Cancellation cannot confirm a rollback on the server.

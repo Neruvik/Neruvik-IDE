@@ -53,10 +53,29 @@ Upgrade with a matching full release. For an unpacked installation you control, 
 
 ## Compare changes
 
-Use Python 3.12 or later and run `cargo fetch --locked` for both revisions first. Run `python3 scripts/bench-build.py --baseline 744e045` with that commit available locally, or omit the option to measure only the new builds. Keep the toolchain, hardware, linker, environment and concurrent load constant. The script runs offline, sequentially, with fresh target directories. It changes editor spacing and the Elasticsearch response limit in temporary copies. Worker setup is timed separately from backend iteration. For persistent Cargo reports run `cargo fast --timings` or `cargo build --timings` and open the HTML report in `target/cargo-timings/`.
+Use Python 3.12 or later and run `cargo fetch --locked` for both revisions first. Run `python3 scripts/bench-build.py --baseline 744e045` with that commit available locally, or omit the option to measure only the new builds. Keep the toolchain, hardware, linker, environment and concurrent load constant. The script runs offline, sequentially, with fresh target directories. It changes editor spacing and the Elasticsearch response limit in temporary copies. Worker setup is timed separately from backend iteration. Each edit series defaults to five builds. Editor spacing cycles through 6, 7 and 8 pixels and the response cap through 2, 3 and 4 MiB. The script prints each elapsed time, the median and the minimum and maximum. Clean and worker setup are single measurements. Each time covers the whole Cargo invocation including linking.
+
+Run `python3 scripts/bench-build.py --mode full --samples 5` for the default IDE and standalone worker, or use `--mode minimal` for the minimal IDE and worker. If supplied, the baseline runs first and measures the embedded backend.
+
+For persistent Cargo reports run `cargo fast --timings` or `cargo build --timings` and open the HTML report in `target/cargo-timings/`.
 
 ### Measurements on Linux
 
 At `c4c5b4a`, using Rust 1.100.1 on x86-64 Linux with two CPUs and 8 GiB of RAM, sequential offline dev builds with fresh target directories took 263.3 seconds for the full IDE and 187.3 seconds for the minimal IDE. The minimal configuration saved 76 seconds (29%) compared with the full configuration at this revision.
 
 In a separate warm-cache run the editor spacing change took 6.03 seconds in the minimal IDE. Building the standalone Elasticsearch worker initially took 29.9 seconds after the editor build. The subsequent response-limit edit took 0.58 seconds to rebuild the worker alone. These are single observations. [PR #249](https://github.com/Neruvik/Neruvik-IDE/pull/249) includes a later comparison against the pre-split revision. These measurements predate the font optimizations.
+
+### Five edits per target on Linux
+
+With application sources at `50eb24b`, a full offline dev build took 499.103 s from a fresh target directory. Building the standalone worker in that directory after the editor series took 45.650 s. This run used Rust 1.100.1 on Linux x86-64 with a two-CPU quota and 8 GiB of RAM.
+
+```sh
+CARGO_INCREMENTAL=0 CARGO_PROFILE_DEV_DEBUG=0 python3 scripts/bench-build.py --mode full --samples 5
+```
+
+| Warm target | Samples in order (s) | Median (s) | Range (s) |
+| --- | --- | --- | --- |
+| IDE after editor edit | 52.575, 48.100, 53.374, 42.551, 46.297 | 48.100 | 42.551–53.374 |
+| Worker after response limit edit | 1.691, 1.207, 2.214, 2.098, 2.186 | 2.098 | 1.207–2.214 |
+
+These measurements include linking. The run reused compiled dependencies with Rust incremental compilation disabled. It did not measure a pre-split baseline under the same conditions.
