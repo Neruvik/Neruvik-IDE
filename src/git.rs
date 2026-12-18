@@ -941,6 +941,8 @@ pub struct Panel {
     pending_diff: Option<PathBuf>,
     /// Changes moved into the working directory from a diff, the last one at the end.
     moves: Vec<Moved>,
+    /// A move or undo asked for while another git action was running; it starts after it.
+    queued_move: Option<diff_view::Event>,
     /// The move or undo that is running.
     moving: Option<(Moved, bool)>,
     /// A hunk the person is asked to confirm reverting.
@@ -1283,6 +1285,11 @@ impl App {
                 }
             }
         }
+        if self.git.job.is_none()
+            && let Some(event) = self.git.queued_move.take()
+        {
+            self.move_event(&event, ctx);
+        }
         if self.git.job.is_none() && std::mem::take(&mut self.git.wanted) {
             self.run_git(Action::Refresh, ctx);
         }
@@ -1624,6 +1631,7 @@ impl App {
     fn move_event(&mut self, event: &diff_view::Event, ctx: &Context) {
         use diff_view::Event;
         if self.git.job.is_some() {
+            self.git.queued_move.get_or_insert_with(|| event.clone());
             return;
         }
         let Some(kind) = self.move_kind() else { return };
