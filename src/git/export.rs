@@ -527,7 +527,14 @@ mod tests {
         let clone = tempfile::tempdir().unwrap();
         run_git(
             clone.path(),
-            &["clone", "-q", dir.path().to_str().unwrap(), "."],
+            &[
+                "clone",
+                "-q",
+                "-c",
+                "core.autocrlf=false",
+                dir.path().to_str().unwrap(),
+                ".",
+            ],
         );
         std::fs::write(clone.path().join("export.patch"), text).unwrap();
         run_git(clone.path(), &["apply", "export.patch"]);
