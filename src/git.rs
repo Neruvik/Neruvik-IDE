@@ -2180,6 +2180,11 @@ mod tests {
                 "two",
             ],
         );
+        // A rebase makes commits, so both clones need an identity of their own.
+        for clone in [&one, &two] {
+            git_in(clone, &["config", "user.name", "Neruvik"]);
+            git_in(clone, &["config", "user.email", "neruvik@example.invalid"]);
+        }
         Ok((one, two))
     }
 
@@ -2286,6 +2291,7 @@ mod tests {
             force_with_lease: false,
         };
         let log = remote::push_with(&one, &options).unwrap();
+        let _ = &log;
         #[cfg(unix)]
         assert!(log.contains("checked by the hook"), "{log}");
         assert_eq!(remote::outgoing(&one, "origin", "main").unwrap().len(), 0);
