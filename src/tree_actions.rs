@@ -11,6 +11,7 @@ use std::{
 };
 
 use crate::http::system;
+use crate::shortcuts::{CommandId, Focus, tree};
 use crate::tree_ops::{self, PathStyle};
 use crate::ui::tree_menu::{Clipboard, Edit, EditKind, MenuAction, name_error};
 use crate::workspace::Settings;
@@ -207,6 +208,92 @@ impl App {
         }
     }
 
+    /// Decide who has the keyboard from where the pointer last pressed: a press in the
+    /// project tree gives it to the tree, and one anywhere else, or the editor taking the
+    /// keyboard, gives it back. A text field in a panel does not change it.
+    pub(crate) fn track_focus(&mut self, ctx: &Context) {
+        let editor = self.editor_focused(ctx);
+        if editor && !self.editor_was_focused {
+            self.focus = Focus::Editor;
+        }
+        self.editor_was_focused = editor;
+        let pressed = ctx.input(|input| {
+            input
+                .pointer
+                .any_pressed()
+                .then(|| input.pointer.interact_pos())
+                .flatten()
+        });
+        // Pressing a button of the delete dialog hands the keyboard back to the tree after it.
+        let pressed = pressed.filter(|_| self.tree_state.confirm_delete.is_none());
+        if let Some(position) = pressed {
+            let in_tree = self.sidebar_open
+                && self.sidebar == crate::Sidebar::Project
+                && self
+                    .tree_state
+                    .area
+                    .is_some_and(|area| area.contains(position));
+            self.focus = if in_tree { Focus::Tree } else { Focus::Editor };
+        }
+    }
+
+    /// Route the shortcuts of the project tree, when it has the focus.
+    pub(crate) fn tree_shortcuts(&mut self, ctx: &Context) {
+        self.track_focus(ctx);
+        let busy_with_text = self.tree_state.edit.is_some()
+            || self.tree_state.confirm_delete.is_some()
+            || ctx.egui_wants_keyboard_input();
+        if self.focus != Focus::Tree || self.sidebar != crate::Sidebar::Project || busy_with_text {
+            return;
+        }
+        let registry = &self.shortcut_registry;
+        let Some(command) = ctx.input_mut(|input| registry.route(Focus::Tree, input)) else {
+            return;
+        };
+        self.tree_command(&command, ctx);
+    }
+
+    fn tree_command(&mut self, command: &CommandId, ctx: &Context) {
+        if *command == tree::LEFT || *command == tree::RIGHT {
+            self.tree_state.step_sideways(*command == tree::RIGHT);
+            return;
+        }
+        if *command == tree::UP || *command == tree::DOWN {
+            self.tree_state
+                .move_selection(if *command == tree::UP { -1 } else { 1 });
+            return;
+        }
+        let selected = self
+            .tree_state
+            .selection()
+            .map(|(path, directory)| (path.to_path_buf(), directory));
+        let action = if *command == tree::PASTE {
+            // Into the selected directory, beside the selected file, or into the project.
+            let into = selected.as_ref().map_or_default(|(path, directory)| {
+                if *directory {
+                    path.clone()
+                } else {
+                    path.parent().map_or_default(Path::to_path_buf)
+                }
+            });
+            self.tree_state
+                .clipboard
+                .is_some()
+                .then_some(MenuAction::Paste(into))
+        } else {
+            selected.and_then(|(path, directory)| match () {
+                () if *command == tree::RENAME => Some(MenuAction::Rename(path)),
+                () if *command == tree::DELETE => Some(MenuAction::Delete { path, directory }),
+                () if *command == tree::COPY => Some(MenuAction::Copy(path)),
+                () if *command == tree::CUT => Some(MenuAction::Cut(path)),
+                () => None,
+            })
+        };
+        if let Some(action) = action {
+            self.tree_action(action, ctx);
+        }
+    }
+
     fn set_clipboard(&mut self, path: PathBuf, cut: bool) {
         self.tree_state.clipboard = Some(Clipboard {
             paths: vec![path],
@@ -364,6 +451,14 @@ impl App {
 
     /// Close the tabs of what was deleted, and forget it on the tree's clipboard.
     fn forget(&mut self, removed: &Path) {
+        if self
+            .tree_state
+            .selected
+            .as_deref()
+            .is_some_and(|path| path.starts_with(removed))
+        {
+            self.tree_state.selected = None;
+        }
         for index in (0..self.tabs.len()).rev() {
             if self.tabs[index].relative.starts_with(removed) {
                 self.remove_file_tab(index);
@@ -460,6 +555,7 @@ impl App {
             return;
         };
         for (old, new) in &outcome.moved {
+            self.tree_state.follow(old, new);
             self.follow_move(old, new);
         }
         if let Some((directory, scan)) = outcome.loaded {
@@ -710,6 +806,7 @@ mod tests {
             directory: false,
             excluded: false,
             can_paste: true,
+            shortcuts: &crate::shortcuts::Registry::default(),
         };
         act(&mut app, &ctx, MenuAction::Paste(file_row.container()));
         assert!(dir.path().join("src/README.md").exists());

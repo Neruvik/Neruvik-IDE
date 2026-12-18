@@ -1,0 +1,14 @@
+{
+  "name": "Left and right fold and unfold the selected folder in the tree",
+  "feature": "files.tree",
+  "fixture": "rust-basic",
+  "modes": ["headless"],
+  "steps": [
+    {"click": "src"},
+    {"expect": {"visible": "lib.rs"}},
+    {"keys": "ArrowLeft"},
+    {"expect": {"hidden": "lib.rs"}},
+    {"keys": "ArrowRight"},
+    {"expect": {"visible": "lib.rs"}}
+  ]
+}

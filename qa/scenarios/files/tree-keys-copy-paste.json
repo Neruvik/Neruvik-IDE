@@ -1,0 +1,14 @@
+{
+  "name": "Copy and paste with the keyboard act on the tree, not on the editor",
+  "feature": "files.tree",
+  "fixture": "rust-basic",
+  "modes": ["headless"],
+  "steps": [
+    {"open": "src/main.rs"},
+    {"right_click": "lib.rs"},
+    {"keys": "Escape"},
+    {"keys": "Mod+C"},
+    {"keys": "Mod+V"},
+    {"expect": {"files": {"src/lib copy.rs": "pub fn greet(name: &str) -> String {\n    format!(\"Hello, {name}!\")\n}\n"}, "dirty": false}}
+  ]
+}
