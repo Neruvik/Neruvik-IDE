@@ -29,7 +29,10 @@
       "click": "Git"
     },
     {
-      "click": "Stage All"
+      "click": "Stage all · CHANGED"
+    },
+    {
+      "click": "Stage all · UNTRACKED"
     },
     {
       "expect": {
@@ -50,7 +53,7 @@
       "type": "Change the library"
     },
     {
-      "click": "Commit"
+      "click": "Commit (2)"
     },
     {
       "expect": {

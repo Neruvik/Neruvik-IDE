@@ -1,8 +1,11 @@
 use super::{
     App, Color32, Context, FontId, Key, Path, PathBuf, Receiver, RichText, Stroke, TryRecvError,
-    Ui, caption, chrome, fs, guard, history, io, mpsc, name, pal, proposal, tools, workspace,
+    Ui, chrome, fs, guard, history, io, mpsc, name, pal, proposal, tools, workspace,
 };
 use std::process::{Command, Stdio};
+
+mod panel;
+pub mod stash;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Change {
@@ -55,6 +58,24 @@ impl Status {
     pub(super) fn tree_mark(&self, path: &Path) -> Option<char> {
         self.mark(path)
             .or_else(|| self.tracked.contains(path).then_some('✓'))
+    }
+
+    /// Working tree changes git does not track yet.
+    pub(super) fn untracked(&self) -> Vec<Change> {
+        self.work
+            .iter()
+            .filter(|change| change.mark == 'U')
+            .cloned()
+            .collect()
+    }
+
+    /// Working tree changes to files git already tracks, conflicts included.
+    pub(super) fn changed(&self) -> Vec<Change> {
+        self.work
+            .iter()
+            .filter(|change| change.mark != 'U')
+            .cloned()
+            .collect()
     }
 
     fn change(&self, path: &Path) -> Option<&Change> {
@@ -392,9 +413,30 @@ pub fn stage(root: &Path, change: &Change) -> Result<(), String> {
     run(command, &[]).map(drop)
 }
 
-pub fn stage_all(root: &Path) -> Result<(), String> {
+/// Stage several changes with one git call.
+pub fn stage_many(root: &Path, changes: &[Change]) -> Result<(), String> {
+    if changes.is_empty() {
+        return Ok(());
+    }
     let mut command = git(root);
-    command.args(["add", "-A", "--", "."]);
+    command
+        .args(["add", "-A", "--"])
+        .args(changes.iter().flat_map(paths));
+    run(command, &[]).map(drop)
+}
+
+/// Unstage several changes with one git call.
+pub fn unstage_many(root: &Path, changes: &[Change]) -> Result<(), String> {
+    if changes.is_empty() {
+        return Ok(());
+    }
+    let mut command = git(root);
+    if has_head(root) {
+        command.args(["reset", "-q", "HEAD", "--"]);
+    } else {
+        command.args(["rm", "--cached", "-q", "-r", "--"]);
+    }
+    command.args(changes.iter().flat_map(paths));
     run(command, &[]).map(drop)
 }
 
@@ -407,20 +449,15 @@ pub fn discard(root: &Path, change: &Change) -> Result<(), String> {
     run(command, &[]).map(drop)
 }
 
-pub fn unstage(root: &Path, change: &Change) -> Result<(), String> {
+/// Commit the staged changes; with `amend` they join the previous commit, which takes
+/// `message` as its new message.
+pub fn commit_with(root: &Path, message: &str, amend: bool) -> Result<(), String> {
     let mut command = git(root);
-    if has_head(root) {
-        command.args(["reset", "-q", "HEAD", "--"]);
-    } else {
-        command.args(["rm", "--cached", "-q", "-r", "--"]);
+    command.args(["commit", "-q"]);
+    if amend {
+        command.arg("--amend");
     }
-    command.args(paths(change));
-    run(command, &[]).map(drop)
-}
-
-pub fn commit(root: &Path, message: &str) -> Result<(), String> {
-    let mut command = git(root);
-    command.args(["commit", "-q", "-m", message]);
+    command.args(["-m", message]);
     run(command, &[]).map(drop)
 }
 
@@ -654,20 +691,40 @@ impl Diff {
 
 enum Action {
     Refresh,
-    StageAll,
     Discard(Change),
-    Stage(Change),
-    Unstage(Change),
-    Commit(String),
+    StageMany(Vec<Change>),
+    UnstageMany(Vec<Change>),
+    /// Commit the staged changes; `push` also pushes afterwards, and says whether the branch
+    /// already has an upstream.
+    Commit {
+        message: String,
+        amend: bool,
+        push: Option<bool>,
+    },
     Push(bool),
     Pull,
+    StashSave {
+        message: String,
+        untracked: bool,
+    },
+    StashApply {
+        index: usize,
+        pop: bool,
+    },
+    StashDrop(usize),
+    Checkout(String),
 }
 
 #[derive(Clone, Copy, PartialEq)]
 enum Done {
     Commit,
+    CommitPush,
     Push,
     Pull,
+    Stashed,
+    Applied,
+    Dropped,
+    Switched,
 }
 
 type Reply = (
@@ -675,9 +732,24 @@ type Reply = (
     Option<String>,
     Option<Done>,
     Result<(Vec<history::Row>, Vec<String>), String>,
+    Vec<stash::Stash>,
 );
 
+/// An answer to a lookup the panel asks for when a stash is opened or a comparison chosen.
+enum Side {
+    StashFiles(usize, Result<Vec<Change>, String>),
+    Compare {
+        base: String,
+        files: Result<Vec<Change>, String>,
+        bases: Vec<String>,
+    },
+}
+
 #[derive(Default)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "independent switches of the panel, each remembered between frames"
+)]
 pub struct Panel {
     pub status: Option<Status>,
     pub loaded: bool,
@@ -694,12 +766,29 @@ pub struct Panel {
     pub branches: Vec<String>,
     job: Option<Receiver<Reply>>,
     diff_job: Option<Receiver<Result<Diff, String>>>,
+    side_job: Option<Receiver<Side>>,
     pub wanted: bool,
     focused: bool,
     confirm: Option<Change>,
     /// A commit or push the guard stopped, and why.
     guard: Option<(Action, Vec<guard::Finding>)>,
     pub(crate) reload: Vec<PathBuf>,
+    tab: panel::Tab,
+    /// The next commit joins the previous one.
+    amend: bool,
+    filter: String,
+    filter_open: bool,
+    /// Directories folded in the tree view, as `section/path`.
+    collapsed: std::collections::HashSet<String>,
+    stashes: Vec<stash::Stash>,
+    stash_message: String,
+    stash_untracked: bool,
+    stash_open: Option<usize>,
+    stash_files: std::collections::HashMap<usize, Vec<Change>>,
+    bases: Vec<String>,
+    compare_base: String,
+    compare_untracked: bool,
+    compare_files: Option<Result<Vec<Change>, String>>,
 }
 
 impl Panel {
@@ -742,13 +831,32 @@ impl App {
         std::thread::spawn(move || {
             let (outcome, done) = match &action {
                 Action::Refresh => (Ok(()), None),
-                Action::StageAll => (stage_all(&root), None),
                 Action::Discard(change) => (discard(&root, change), None),
-                Action::Stage(change) => (stage(&root, change), None),
-                Action::Unstage(change) => (unstage(&root, change), None),
-                Action::Commit(message) => (commit(&root, message), Some(Done::Commit)),
+                Action::StageMany(changes) => (stage_many(&root, changes), None),
+                Action::UnstageMany(changes) => (unstage_many(&root, changes), None),
+                Action::Commit {
+                    message,
+                    amend,
+                    push: Some(upstream),
+                } => (
+                    commit_with(&root, message, *amend).and_then(|()| push(&root, *upstream)),
+                    Some(Done::CommitPush),
+                ),
+                Action::Commit {
+                    message,
+                    amend,
+                    push: None,
+                } => (commit_with(&root, message, *amend), Some(Done::Commit)),
                 Action::Push(upstream) => (push(&root, *upstream), Some(Done::Push)),
                 Action::Pull => (pull(&root), Some(Done::Pull)),
+                Action::StashSave { message, untracked } => {
+                    (stash::save(&root, message, *untracked), Some(Done::Stashed))
+                }
+                Action::StashApply { index, pop } => {
+                    (stash::apply(&root, *index, *pop), Some(Done::Applied))
+                }
+                Action::StashDrop(index) => (stash::drop_stash(&root, *index), Some(Done::Dropped)),
+                Action::Checkout(branch) => (stash::checkout(&root, branch), Some(Done::Switched)),
             };
             let done = done.filter(|_| outcome.is_ok());
             let _ = sender.send((
@@ -756,6 +864,7 @@ impl App {
                 outcome.err(),
                 done,
                 history::load(&root, limit, branch.as_deref()),
+                stash::list(&root).unwrap_or_default(),
             ));
             ctx.request_repaint();
         });
@@ -817,14 +926,25 @@ impl App {
         self.git.focused = focused;
         if let Some(reply) = self.git.job.as_ref().and_then(|job| match job.try_recv() {
             Ok(reply) => Some(reply),
-            Err(TryRecvError::Disconnected) => {
-                Some((Ok(None), None, None, Ok((Vec::new(), Vec::new()))))
-            }
+            Err(TryRecvError::Disconnected) => Some((
+                Ok(None),
+                None,
+                None,
+                Ok((Vec::new(), Vec::new())),
+                Vec::new(),
+            )),
             Err(TryRecvError::Empty) => None,
         }) {
             self.git.job = None;
             self.git.loaded = true;
-            let (result, error, done, history) = reply;
+            let (result, error, done, history, stashes) = reply;
+            self.git.stashes = stashes;
+            self.git.stash_files.clear();
+            self.git.compare_files = None;
+            self.git.stash_open = self
+                .git
+                .stash_open
+                .filter(|index| *index < self.git.stashes.len());
             match history {
                 Ok((rows, branches)) => {
                     self.git.history = rows;
@@ -844,11 +964,36 @@ impl App {
                 Err(error) => self.git.error = Some(error),
             }
             match done {
-                Some(Done::Commit) => {
+                Some(Done::Commit | Done::CommitPush) => {
                     self.git.message.clear();
-                    self.status = t!("git.status.committed").into_owned();
+                    self.git.amend = false;
+                    self.status = if done == Some(Done::CommitPush) {
+                        t!("git.status.committed_pushed").into_owned()
+                    } else {
+                        t!("git.status.committed").into_owned()
+                    };
                 }
                 Some(Done::Push) => self.status = t!("git.status.pushed").into_owned(),
+                Some(Done::Stashed) => {
+                    self.git.stash_message.clear();
+                    self.status = t!("git.status.stashed").into_owned();
+                    self.git
+                        .reload
+                        .extend(self.tabs.iter().map(|tab| tab.relative.clone()));
+                }
+                Some(Done::Applied) => {
+                    self.status = t!("git.status.stash_applied").into_owned();
+                    self.git
+                        .reload
+                        .extend(self.tabs.iter().map(|tab| tab.relative.clone()));
+                }
+                Some(Done::Dropped) => self.status = t!("git.status.stash_dropped").into_owned(),
+                Some(Done::Switched) => {
+                    self.status = t!("git.status.switched").into_owned();
+                    self.git
+                        .reload
+                        .extend(self.tabs.iter().map(|tab| tab.relative.clone()));
+                }
                 Some(Done::Pull) => {
                     self.status = t!("git.status.pulled").into_owned();
                     let open: Vec<PathBuf> =
@@ -887,69 +1032,7 @@ impl App {
                 Err(error) => self.status = format!("Git: {error}"),
             }
         }
-    }
-
-    pub(super) fn git_panel(&mut self, ui: &mut Ui, ctx: &Context) {
-        self.sidebar_header(ui, "Git");
-        if self.workspace.is_none() {
-            ui.label(t!("git.open_project"));
-            return;
-        }
-        let Some(status) = &self.git.status else {
-            if self.git.loaded {
-                no_repository(ui, self.git.error.as_deref());
-            } else {
-                ui.spinner();
-            }
-            return;
-        };
-        let busy = self.git.busy();
-        let atlas = self.icon_atlas.as_ref();
-        let mut action = branch_row(ui, atlas, status, busy);
-        let mut click = None;
-        egui::ScrollArea::vertical()
-            .id_salt("git-changes")
-            .auto_shrink([false, true])
-            .max_height((ui.available_height() - 110.0).max(80.0))
-            .show(ui, |ui| click = change_lists(ui, atlas, status, busy));
-        match click {
-            Some(ChangeClick::Action(clicked)) => action = Some(clicked),
-            Some(ChangeClick::Discard(change)) => self.git.confirm = Some(change),
-            Some(ChangeClick::Open(change, _)) if change.mark == '!' => {
-                self.open_conflict(&change.path);
-            }
-            Some(ChangeClick::Open(change, place)) => self.open_diff(&change, place, ctx),
-            None => {}
-        }
-        ui.add_space(10.0);
-        if let Some(commit) = self.commit_box(ui, busy) {
-            action = Some(commit);
-        }
-        ui.add_space(4.0);
-        if ui
-            .add(
-                egui::Button::new(t!("git.shelve_open"))
-                    .min_size(egui::vec2(ui.available_width(), 26.0)),
-            )
-            .on_hover_text(t!("git.shelve_open.tooltip"))
-            .clicked()
-        {
-            self.open_shelves();
-        }
-        if busy {
-            ui.spinner();
-        }
-        if let Some(error) = &self.git.error {
-            ui.add(
-                egui::Label::new(RichText::new(error).color(pal().error).size(12.0))
-                    .selectable(true)
-                    .wrap(),
-            );
-        }
-        if let Some(action) = action {
-            self.git.error = None;
-            self.guarded_git(action, ctx);
-        }
+        self.poll_side();
     }
 
     /// Run a git action, but first show what the guard finds in a commit or push.
@@ -958,7 +1041,7 @@ impl App {
             return;
         };
         let patch = match &action {
-            Action::Commit(_) => Some(staged_patch(&root)),
+            Action::Commit { .. } => Some(staged_patch(&root)),
             Action::Push(_) => Some(outgoing_patch(&root)),
             _ => None,
         };
@@ -1017,34 +1100,6 @@ impl App {
             Some(false) => self.git.guard = None,
             None => {}
         }
-    }
-
-    /// The commit message and button; a commit once the staged changes may be committed.
-    fn commit_box(&mut self, ui: &mut Ui, busy: bool) -> Option<Action> {
-        let staged = self
-            .git
-            .status
-            .as_ref()
-            .is_some_and(|status| !status.staged.is_empty());
-        let can_commit = staged && !busy;
-        let input = ui.add(
-            crate::theme::input(&mut self.git.message)
-                .hint_text(t!("git.commit.hint"))
-                .desired_width(f32::INFINITY),
-        );
-        let message = self.git.message.trim().to_owned();
-        let submit = input.lost_focus() && ui.input(|input| input.key_pressed(Key::Enter));
-        ui.add_space(6.0);
-        let clicked = ui
-            .add_enabled(
-                can_commit && !message.is_empty(),
-                crate::theme::primary(
-                    egui::Button::new("Commit").min_size(egui::vec2(ui.available_width(), 31.0)),
-                ),
-            )
-            .clicked();
-        ((clicked || submit) && can_commit && !message.is_empty())
-            .then_some(Action::Commit(message))
     }
 
     pub(super) fn discard_window(&mut self, ctx: &Context) {
@@ -1131,263 +1186,10 @@ impl App {
     }
 }
 
-fn change_row(
-    ui: &mut Ui,
-    atlas: Option<&egui::TextureHandle>,
-    change: &Change,
-    place: Place,
-    busy: bool,
-) -> (egui::Response, egui::Response) {
-    let style = chrome::TreeStyle { atlas, depth: 0 };
-    let row = style.file(ui, &change.path, &name(&change.path), false, None);
-    let rect = row.rect;
-    ui.painter().text(
-        egui::pos2(rect.right() - 36.0, rect.center().y),
-        egui::Align2::CENTER_CENTER,
-        change.mark,
-        FontId::monospace(11.0),
-        mark_color(change.mark),
-    );
-    let button = egui::Rect::from_center_size(
-        egui::pos2(rect.right() - 14.0, rect.center().y),
-        egui::vec2(22.0, 22.0),
-    );
-    let label = format!(
-        "{} · {}",
-        if place == Place::Work {
-            t!("git.change.stage")
-        } else {
-            t!("git.change.unstage")
-        },
-        name(&change.path)
-    );
-    let toggle = ui.interact(
-        button,
-        ui.scope_id()
-            .with(("git-toggle", &change.path, place == Place::Work)),
-        egui::Sense::click(),
-    );
-    toggle.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, !busy, &label));
-    let ink = if toggle.hovered() && !busy {
-        ui.painter().rect_filled(button, 5.0, pal().active);
-        pal().accent
-    } else {
-        pal().muted
-    };
-    let center = button.center();
-    let stroke = Stroke::new(1.5_f32, ink);
-    ui.painter().line_segment(
-        [center - egui::vec2(5.0, 0.0), center + egui::vec2(5.0, 0.0)],
-        stroke,
-    );
-    if place == Place::Work {
-        ui.painter().line_segment(
-            [center - egui::vec2(0.0, 5.0), center + egui::vec2(0.0, 5.0)],
-            stroke,
-        );
-    }
-    (
-        row.on_hover_text(change.path.display().to_string()),
-        toggle.on_hover_text(label),
-    )
-}
-
-/// Why the Git panel is empty: no repository, and git's error when there is one.
-fn no_repository(ui: &mut Ui, error: Option<&str>) {
-    ui.label(RichText::new(t!("git.no_repository")).color(pal().muted));
-    if let Some(error) = error {
-        ui.add_space(6.0);
-        ui.add(
-            egui::Label::new(
-                RichText::new(error)
-                    .monospace()
-                    .size(11.0)
-                    .color(pal().error),
-            )
-            .selectable(true)
-            .wrap(),
-        );
-    }
-}
-
-/// The current branch, with push and pull and how far it is from its upstream.
-fn branch_row(
-    ui: &mut Ui,
-    atlas: Option<&egui::TextureHandle>,
-    status: &Status,
-    busy: bool,
-) -> Option<Action> {
-    let mut action = None;
-    ui.horizontal(|ui| {
-        ui.add_space(4.0);
-        chrome::paint_small_icon(ui, atlas, 2);
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            let push_hint = match &status.upstream {
-                Some(upstream) => t!("git.push.hint", upstream = upstream).into_owned(),
-                None => t!("git.push.hint_first").into_owned(),
-            };
-            if ui
-                .add_enabled(
-                    !busy && status.branch.is_some(),
-                    egui::Button::new(RichText::new(format!("↑ {}", status.ahead)).size(11.5)),
-                )
-                .on_hover_text(t!("git.push.tooltip", hint = push_hint))
-                .clicked()
-            {
-                action = Some(Action::Push(status.upstream.is_some()));
-            }
-            if ui
-                .add_enabled(
-                    !busy && status.upstream.is_some(),
-                    egui::Button::new(RichText::new(format!("↓ {}", status.behind)).size(11.5)),
-                )
-                .on_hover_text(t!("git.pull.tooltip"))
-                .on_disabled_hover_text(t!("git.pull.disabled"))
-                .clicked()
-            {
-                action = Some(Action::Pull);
-            }
-            let detached = t!("git.detached_head");
-            let branch = status.branch.as_deref().unwrap_or(&detached);
-            ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                ui.add(
-                    egui::Label::new(
-                        RichText::new(branch)
-                            .monospace()
-                            .size(12.0)
-                            .color(pal().ink),
-                    )
-                    .truncate(),
-                );
-            });
-        });
-    });
-    action
-}
-
-enum ChangeClick {
-    Action(Action),
-    Discard(Change),
-    Open(Change, Place),
-}
-
-/// Working tree changes and staged changes, each with stage or unstage buttons.
-fn change_lists(
-    ui: &mut Ui,
-    atlas: Option<&egui::TextureHandle>,
-    status: &Status,
-    busy: bool,
-) -> Option<ChangeClick> {
-    let mut click = None;
-    for (title, changes, place, empty) in [
-        (
-            t!("git.changes.caption"),
-            &status.work,
-            Place::Work,
-            t!("git.changes.empty"),
-        ),
-        (
-            t!("git.staged.caption"),
-            &status.staged,
-            Place::Staged,
-            t!("git.staged.empty"),
-        ),
-    ] {
-        ui.add_space(10.0);
-        ui.horizontal(|ui| {
-            caption(ui, &format!("{title} · {}", changes.len()));
-            if place == Place::Work
-                && !changes.is_empty()
-                && ui
-                    .add_enabled(
-                        !busy,
-                        egui::Button::new(RichText::new(t!("git.stage_all")).size(11.5))
-                            .frame(false),
-                    )
-                    .clicked()
-            {
-                click = Some(ChangeClick::Action(Action::StageAll));
-            }
-        });
-        if changes.is_empty() {
-            ui.label(RichText::new(empty).color(pal().muted).size(12.0));
-        }
-        for change in changes {
-            let (row, toggle) = change_row(ui, atlas, change, place, busy);
-            if row.clicked() {
-                click = Some(ChangeClick::Open(change.clone(), place));
-            }
-            if place == Place::Work && !matches!(change.mark, 'U' | '!') {
-                row.context_menu(|ui| {
-                    if ui.button(t!("git.discard.menu")).clicked() {
-                        click = Some(ChangeClick::Discard(change.clone()));
-                        ui.close();
-                    }
-                });
-            }
-            if toggle.clicked() && !busy {
-                click = Some(ChangeClick::Action(if place == Place::Work {
-                    Action::Stage(change.clone())
-                } else {
-                    Action::Unstage(change.clone())
-                }));
-            }
-        }
-    }
-    click
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::RunUiQuiet as _;
     use std::time::{Duration, Instant};
-
-    #[test]
-    fn long_branch_leaves_room_for_both_sync_buttons() {
-        let branch = "feature/".repeat(20);
-        let status = Status {
-            branch: Some(branch.clone()),
-            ahead: 12,
-            behind: 34,
-            ..Status::default()
-        };
-        for width in [194.0, 340.0] {
-            let ctx = Context::default();
-            let input = egui::RawInput {
-                screen_rect: Some(egui::Rect::from_min_size(
-                    egui::Pos2::ZERO,
-                    egui::vec2(width, 80.0),
-                )),
-                ..Default::default()
-            };
-            let output = ctx.run_ui_quiet(input, |ui| {
-                egui::CentralPanel::default()
-                    .frame(egui::Frame::NONE)
-                    .show(ui, |ui| {
-                        let _ = branch_row(ui, None, &status, false);
-                    });
-            });
-            let label = |value: &str| {
-                output
-                    .shapes
-                    .iter()
-                    .find_map(|shape| match &shape.shape {
-                        egui::Shape::Text(text) if text.galley.text() == value => Some(text),
-                        _ => None,
-                    })
-                    .expect("branch row label")
-            };
-            let name = label(&branch);
-            assert!(name.galley.elided);
-            assert_eq!(name.galley.rows.len(), 1);
-            let pull = label("↓ 34");
-            let push = label("↑ 12");
-            assert!(name.pos.x + name.galley.size().x <= pull.pos.x);
-            assert!(pull.pos.x < push.pos.x);
-            assert!(push.pos.x + push.galley.size().x <= width);
-        }
-    }
 
     fn change(path: &str, mark: char) -> Change {
         Change {
@@ -1482,7 +1284,7 @@ mod tests {
             .unwrap();
         discard(root, modified).unwrap();
         assert_eq!(fs::read_to_string(root.join("a.rs"))?, "one\n");
-        stage_all(root).unwrap();
+        stage_many(root, &status.work).unwrap();
         let status = super::status(root).unwrap().unwrap();
         assert!(status.work.is_empty(), "{:?}", status.work);
         assert_eq!(status.staged.len(), 1);
@@ -1716,6 +1518,36 @@ mod tests {
     }
 
     #[test]
+    fn amend_rewrites_the_previous_commit_and_batches_stage_and_unstage() -> io::Result<()> {
+        let dir = tempfile::tempdir()?;
+        let root = dir.path();
+        init_repo(root, &[]);
+        fs::write(root.join("a.txt"), "one\n")?;
+        fs::write(root.join("b.txt"), "two\n")?;
+        let all = status(root).unwrap().unwrap().work;
+        stage_many(root, &all).unwrap();
+        assert_eq!(status(root).unwrap().unwrap().staged.len(), 2);
+        unstage_many(root, &all[..1]).unwrap();
+        assert_eq!(status(root).unwrap().unwrap().staged.len(), 1);
+        commit_with(root, "First", false).unwrap();
+        fs::write(root.join("b.txt"), "three\n")?;
+        let work = status(root).unwrap().unwrap().work;
+        stage_many(root, &work).unwrap();
+        commit_with(root, "Reworded", true).unwrap();
+        assert_eq!(
+            git_output(root, &["rev-list", "--count", "HEAD"]).trim(),
+            "1"
+        );
+        assert_eq!(stash::head_message(root).unwrap(), "Reworded");
+        assert_eq!(
+            git_output(root, &["show", "HEAD:b.txt"]).trim(),
+            "three",
+            "the amended commit holds the staged change"
+        );
+        Ok(())
+    }
+
+    #[test]
     fn stage_unstage_commit_and_diff_use_the_real_repository() -> io::Result<()> {
         let dir = tempfile::tempdir()?;
         let root = dir.path();
@@ -1735,7 +1567,7 @@ mod tests {
         let staged = status(root).unwrap().unwrap();
         assert_eq!(staged.staged, vec![change("a.txt", 'A')]);
         assert_eq!(staged.tree_mark(Path::new("a.txt")), Some('A'));
-        unstage(root, &staged.staged[0]).unwrap();
+        unstage_many(root, &staged.staged).unwrap();
         let unstaged = status(root).unwrap().unwrap();
         assert_eq!(unstaged.work, first.work);
         assert_eq!(unstaged.tree_mark(Path::new("a.txt")), Some('U'));
@@ -1769,9 +1601,9 @@ mod tests {
         assert!(shown.lines[0].starts_with("@@"));
 
         stage(root, &modified.work[0]).unwrap();
-        unstage(root, &modified.work[0]).unwrap();
+        unstage_many(root, &modified.work).unwrap();
         assert_eq!(status(root).unwrap().unwrap().staged, vec![]);
-        assert!(commit(root, "empty").is_err());
+        assert!(commit_with(root, "empty", false).is_err());
         Ok(())
     }
 

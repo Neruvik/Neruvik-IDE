@@ -1,0 +1,62 @@
+{
+  "name": "Stash the changes and apply them again",
+  "feature": "git.stash",
+  "fixture": "rust-basic",
+  "git": true,
+  "files": {
+    ".gitignore": ".neruvik/\n"
+  },
+  "modes": [
+    "headless"
+  ],
+  "steps": [
+    {
+      "write_file": {
+        "path": "src/lib.rs",
+        "text": "pub fn changed() {}\n"
+      }
+    },
+    {
+      "keys": "Mod+J"
+    },
+    {
+      "click": "Git"
+    },
+    {
+      "click": "Stash"
+    },
+    {
+      "click": "Stash message (optional)"
+    },
+    {
+      "type": "Parked"
+    },
+    {
+      "click": "Stash changes"
+    },
+    {
+      "expect": {
+        "git": {
+          "staged": [],
+          "unstaged": [],
+          "untracked": []
+        }
+      }
+    },
+    {
+      "click": "Parked"
+    },
+    {
+      "click": "Apply"
+    },
+    {
+      "expect": {
+        "git": {
+          "unstaged": [
+            "src/lib.rs"
+          ]
+        }
+      }
+    }
+  ]
+}

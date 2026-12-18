@@ -1,0 +1,69 @@
+{
+  "name": "Stage every changed file of a directory in the tree view",
+  "feature": "git.panel",
+  "fixture": "rust-basic",
+  "git": true,
+  "files": {
+    ".gitignore": ".neruvik/\n"
+  },
+  "modes": [
+    "headless"
+  ],
+  "steps": [
+    {
+      "write_file": {
+        "path": "src/lib.rs",
+        "text": "pub fn changed() {}\n"
+      }
+    },
+    {
+      "write_file": {
+        "path": "src/main.rs",
+        "text": "fn main() {}\n"
+      }
+    },
+    {
+      "keys": "Mod+J"
+    },
+    {
+      "click": "Git"
+    },
+    {
+      "click": "Directory tree"
+    },
+    {
+      "click": "Stage · src"
+    },
+    {
+      "expect": {
+        "git": {
+          "staged": [
+            "src/lib.rs",
+            "src/main.rs"
+          ],
+          "unstaged": [],
+          "untracked": []
+        }
+      }
+    },
+    {
+      "click": "Flat list"
+    },
+    {
+      "click": "Unstage · lib.rs"
+    },
+    {
+      "expect": {
+        "git": {
+          "staged": [
+            "src/main.rs"
+          ],
+          "unstaged": [
+            "src/lib.rs"
+          ],
+          "untracked": []
+        }
+      }
+    }
+  ]
+}

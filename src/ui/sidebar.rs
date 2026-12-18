@@ -61,7 +61,12 @@ impl App {
         self.sidebar_header_with(ui, title, |_| {});
     }
 
-    fn sidebar_header_with(&mut self, ui: &mut Ui, title: &str, extra: impl FnOnce(&mut Ui)) {
+    pub(crate) fn sidebar_header_with(
+        &mut self,
+        ui: &mut Ui,
+        title: &str,
+        extra: impl FnOnce(&mut Ui),
+    ) {
         let mut search = false;
         ui.horizontal(|ui| {
             ui.add_space(6.0);
@@ -81,8 +86,8 @@ impl App {
                         false,
                     )
                     .clicked();
-                    extra(ui);
                 }
+                extra(ui);
             });
         });
         if search {

@@ -375,5 +375,125 @@ git.staged.empty:
   en: "Add files with the + button"
   pl: "Dodaj pliki przyciskiem +"
 git.stage_all:
-  en: "Stage All"
+  en: "Stage all"
   pl: "Dodaj wszystko"
+git.refresh:
+  en: "Refresh"
+  pl: "Odśwież"
+git.tab.changes:
+  en: "Changes"
+  pl: "Zmiany"
+git.tab.stash:
+  en: "Stash"
+  pl: "Schowek"
+git.tab.compare:
+  en: "Compare"
+  pl: "Porównaj"
+git.section.staged:
+  en: "STAGED"
+  pl: "DO COMMITA"
+git.section.changed:
+  en: "CHANGED"
+  pl: "ZMIENIONE"
+git.section.untracked:
+  en: "UNTRACKED"
+  pl: "NIEŚLEDZONE"
+git.unstage_all:
+  en: "Unstage all"
+  pl: "Cofnij wszystko"
+git.view.list:
+  en: "Flat list"
+  pl: "Lista płaska"
+git.view.tree:
+  en: "Directory tree"
+  pl: "Drzewo katalogów"
+git.view.list.label:
+  en: "Flat list"
+  pl: "Lista płaska"
+git.view.tree.label:
+  en: "Directories"
+  pl: "Katalogi"
+git.view.expand_all:
+  en: "Expand all"
+  pl: "Rozwiń wszystko"
+git.view.collapse_all:
+  en: "Collapse all"
+  pl: "Zwiń wszystko"
+git.filter.tooltip:
+  en: "Filter files"
+  pl: "Filtruj pliki"
+git.filter.hint:
+  en: "Filter files"
+  pl: "Filtruj pliki"
+git.branch.switch:
+  en: "Switch branch"
+  pl: "Przełącz gałąź"
+git.amend:
+  en: "Amend previous commit"
+  pl: "Popraw poprzedni commit"
+git.commit.button:
+  en: "Commit (%{count})"
+  pl: "Commit (%{count})"
+git.commit.amend_button:
+  en: "Amend (%{count})"
+  pl: "Popraw (%{count})"
+git.commit.push:
+  en: "Commit and push"
+  pl: "Commit i wypchnij"
+git.status.committed_pushed:
+  en: "Committed and pushed"
+  pl: "Zatwierdzono i wypchnięto"
+git.status.stashed:
+  en: "Changes stashed"
+  pl: "Zmiany odłożone do schowka"
+git.status.stash_applied:
+  en: "Stash applied"
+  pl: "Schowek zastosowany"
+git.status.stash_dropped:
+  en: "Stash dropped"
+  pl: "Schowek usunięty"
+git.status.switched:
+  en: "Branch switched"
+  pl: "Gałąź przełączona"
+git.stash.hint:
+  en: "Stash message (optional)"
+  pl: "Opis schowka (opcjonalnie)"
+git.stash.untracked:
+  en: "Include untracked"
+  pl: "Z nieśledzonymi"
+git.stash.save:
+  en: "Stash changes"
+  pl: "Odłóż zmiany"
+git.stash.nothing:
+  en: "There are no changes to stash"
+  pl: "Brak zmian do odłożenia"
+git.stash.empty:
+  en: "No stashes"
+  pl: "Brak schowków"
+git.stash.apply:
+  en: "Apply"
+  pl: "Zastosuj"
+git.stash.pop:
+  en: "Pop"
+  pl: "Zastosuj i usuń"
+git.stash.drop:
+  en: "Drop"
+  pl: "Usuń"
+git.stash.on:
+  en: "on %{branch}"
+  pl: "na %{branch}"
+git.diff.stash:
+  en: "Stash %{name}"
+  pl: "Schowek %{name}"
+git.diff.compare:
+  en: "Changes since %{base}"
+  pl: "Zmiany od %{base}"
+git.compare.base:
+  en: "Compare with"
+  pl: "Porównaj z"
+git.compare.untracked:
+  en: "Include untracked files"
+  pl: "Z nieśledzonymi plikami"
+git.compare.empty:
+  en: "No differences from %{base}"
+  pl: "Brak różnic względem %{base}"
