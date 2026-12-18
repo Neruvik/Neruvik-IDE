@@ -419,15 +419,6 @@ pub(crate) fn drag_label(ctx: &egui::Context) {
     });
 }
 
-/// What the system calls the place deleted files go to.
-fn bin_name() -> String {
-    if cfg!(windows) {
-        t!("tree.delete.bin_windows").into_owned()
-    } else {
-        t!("tree.delete.bin").into_owned()
-    }
-}
-
 /// Ask whether to move `path` to the system trash.
 pub(crate) fn delete_dialog(
     ctx: &egui::Context,
@@ -435,7 +426,6 @@ pub(crate) fn delete_dialog(
     directory: bool,
 ) -> Option<MenuAction> {
     let name = crate::name(path);
-    let bin = bin_name();
     let mut choice = None;
     egui::Window::new(t!("tree.delete.title"))
         .collapsible(false)
@@ -444,16 +434,15 @@ pub(crate) fn delete_dialog(
         .show(ctx, |ui| {
             ui.set_max_width(340.0);
             let message = if directory {
-                t!("tree.delete.directory", name = name, bin = bin)
+                t!("tree.delete.directory", name = name)
             } else {
-                t!("tree.delete.file", name = name, bin = bin)
+                t!("tree.delete.file", name = name)
             };
             ui.label(message);
             ui.add_space(10.0);
             ui.horizontal(|ui| {
                 let delete = egui::Button::new(
-                    egui::RichText::new(t!("tree.delete.confirm", bin = bin))
-                        .color(pal().on_accent),
+                    egui::RichText::new(t!("tree.delete.confirm")).color(pal().on_accent),
                 )
                 .fill(pal().error);
                 if ui.add(delete).clicked() {

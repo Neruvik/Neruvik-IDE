@@ -7,12 +7,12 @@
     {"click": "src"},
     {"right_click": "lib.rs"},
     {"click": "Delete…"},
-    {"expect": {"visible": "Move the file “lib.rs” to the Trash?"}},
+    {"expect": {"visible": "Move the file “lib.rs” to the trash?"}},
     {"click": "Cancel"},
     {"expect": {"visible": "lib.rs"}},
     {"right_click": "lib.rs"},
     {"click": "Delete…"},
-    {"click": "Move to Trash"},
+    {"click": "Move to trash"},
     {"expect": {"hidden": "lib.rs"}}
   ]
 }
