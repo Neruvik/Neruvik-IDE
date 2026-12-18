@@ -1537,6 +1537,8 @@ mod tests {
         let dir = tempfile::tempdir()?;
         let root = dir.path();
         init_repo(root, &[]);
+        git_in(root, &["config", "user.name", "Neruvik"]);
+        git_in(root, &["config", "user.email", "neruvik@example.invalid"]);
         fs::write(root.join("a.txt"), "one\n")?;
         fs::write(root.join("b.txt"), "two\n")?;
         let all = status(root).unwrap().unwrap().work;

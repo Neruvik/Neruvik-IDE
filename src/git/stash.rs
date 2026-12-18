@@ -377,6 +377,11 @@ mod tests {
     fn repo() -> tempfile::TempDir {
         let dir = tempfile::tempdir().unwrap();
         run_git(dir.path(), &["init", "-q", "-b", "main"]);
+        run_git(dir.path(), &["config", "user.name", "Neruvik"]);
+        run_git(
+            dir.path(),
+            &["config", "user.email", "neruvik@example.invalid"],
+        );
         std::fs::write(dir.path().join("a.txt"), "one\n").unwrap();
         std::fs::write(dir.path().join("b.txt"), "two\n").unwrap();
         run_git(dir.path(), &["add", "."]);
