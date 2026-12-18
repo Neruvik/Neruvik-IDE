@@ -9,7 +9,7 @@ use crate::{
     App, CCursor, CCursorRange, Color32, Context, Document, Duration, FontId, Frame, Instant, Key,
     Operation, Path, RichText, Stroke, SyntaxSet, Ui, Workspace,
     carets::{Caret, Carets},
-    chrome, file_badge, language, name, pal, preferences, search, suggest, tools,
+    chrome, language, name, pal, preferences, search, suggest, tools,
 };
 use egui::text::CharIndex;
 use std::sync::Arc;
@@ -2594,20 +2594,21 @@ enum TabClick {
 }
 
 /// What stands before a tab's name.
-enum TabGlyph<'a> {
-    /// The two-letter mark of a file type, in the color of the type.
-    Badge(&'a str, Color32),
+enum TabGlyph {
+    /// The icon of a file type, as in the project tree.
+    File(crate::file_kind::FileKind),
     /// The gear of the settings.
     Gear,
     /// Nothing: the name starts at the tab's edge.
     None,
 }
 
-impl TabGlyph<'_> {
+impl TabGlyph {
     /// Where the name starts, from the tab's left edge.
     fn inset(&self) -> f32 {
         match self {
-            Self::Badge(..) | Self::Gear => 34.0,
+            Self::File(_) => 44.0,
+            Self::Gear => 34.0,
             Self::None => 14.0,
         }
     }
@@ -2616,7 +2617,7 @@ impl TabGlyph<'_> {
 /// How one closable tab looks.
 struct TabLook<'a> {
     label: &'a str,
-    glyph: TabGlyph<'a>,
+    glyph: TabGlyph,
     tooltip: String,
     active: bool,
     /// Unsaved changes: an amber dot takes the place of the close button until the pointer
@@ -2691,9 +2692,12 @@ fn closable_tab(
     }
     let ink = if *active { pal().ink } else { pal().muted };
     match glyph {
-        TabGlyph::Badge(badge, color) => {
-            paint_clipped(ui, open_rect, 12.0, badge, FontId::monospace(10.0), *color);
-        }
+        TabGlyph::File(kind) => crate::file_kind::paint(
+            ui,
+            egui::pos2(open_rect.left() + 22.0, open_rect.center().y),
+            *kind,
+            if *active { 1.0 } else { 0.8 },
+        ),
         TabGlyph::Gear => chrome::paint_gear(
             ui,
             egui::pos2(open_rect.left() + 21.0, open_rect.center().y),
@@ -2738,14 +2742,13 @@ fn file_tab(
     active: bool,
 ) -> TabOut {
     let label = name(&tab.relative);
-    let (badge, color) = file_badge(&tab.relative);
     let hit = closable_tab(
         ui,
         atlas,
         ui.scope_id().with(("file-tab", index)),
         &TabLook {
             label: &label,
-            glyph: TabGlyph::Badge(badge, color),
+            glyph: TabGlyph::File(crate::file_kind::FileKind::of(&tab.relative)),
             tooltip: tab.relative.display().to_string(),
             active,
             dirty: tab.dirty(),
