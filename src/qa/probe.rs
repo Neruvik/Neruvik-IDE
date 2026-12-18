@@ -25,6 +25,8 @@ pub struct State {
     /// The active tab's text as the editor draws it, without folded lines.
     #[serde(skip)]
     pub shown: String,
+    /// The blame of the line the caret is on, as "author hash subject".
+    pub blame: Option<String>,
     /// The agent's last answer.
     pub answer: Option<String>,
     /// The gray suggestion after the caret.
@@ -65,6 +67,15 @@ impl State {
             shown: active
                 .and_then(|_| Layout::load(ctx))
                 .map_or_else(String::new, |layout| layout.text().to_owned()),
+            blame: active.zip(position).and_then(|(tab, [line, _])| {
+                let commit = app.blame.for_file(&tab.relative)?.commit(line - 1)?;
+                Some(format!(
+                    "{} {} {}",
+                    commit.author,
+                    commit.short(),
+                    commit.summary
+                ))
+            }),
             answer: app.agent_turns.last().map(|turn| turn.answer.clone()),
             suggestion: app
                 .active
@@ -145,6 +156,12 @@ impl State {
         if let Some(part) = &expect.shown_lacks {
             check(!self.shown.contains(part.as_str()), &|| {
                 format!("the editor still shows {part:?}")
+            });
+        }
+        if let Some(part) = &expect.blame_contains {
+            let blame = self.blame.as_deref().unwrap_or_default();
+            check(blame.contains(part.as_str()), &|| {
+                format!("the blame of the caret's line is {blame:?}, which lacks {part:?}")
             });
         }
         if let Some(part) = &expect.answer_contains {

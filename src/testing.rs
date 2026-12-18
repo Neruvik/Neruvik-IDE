@@ -651,9 +651,7 @@ Check the result with the command `{}`.\n\nWhat the test printed:\n```\n{}\n```"
             tail(&case.output, 6000)
         );
         let label = t!("testing.fix_label", name = case.name()).into_owned();
-        if self.start_work(label, &request, ctx) {
-            self.agent = true;
-        }
+        let _ = self.start_work(label, &request, crate::agent::Followup::ShowAgent, ctx);
     }
 
     /// Open the file and line of a test, found by its name in the project's files.

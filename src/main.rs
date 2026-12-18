@@ -8,6 +8,7 @@ extern crate rust_i18n;
 
 mod agent;
 mod autosave;
+mod blame;
 use neruvik_editor::brackets;
 mod carets;
 mod chrome;
@@ -843,6 +844,8 @@ struct App {
     agent_threads: HashMap<(u32, agent::Engine), String>,
     /// Snapshot taken before an Execute run, and the result to review after it.
     work_before: Option<String>,
+    /// Git blame in the editor's gutter.
+    blame: blame::State,
     work: Option<agent::Work>,
     /// A git step for the agent's work running on a worker thread.
     work_job: Option<Receiver<agent::WorkJob>>,
@@ -998,6 +1001,7 @@ impl App {
             agent_session: 0,
             agent_threads: HashMap::new(),
             work_before: None,
+            blame: blame::State::default(),
             work: None,
             work_job: None,
             agent_chips: Vec::new(),
@@ -1698,6 +1702,7 @@ impl App {
         self.poll_indexing(ctx);
         self.poll_tree_job(ctx);
         self.poll_work_job(ctx);
+        self.poll_blame(ctx);
         self.poll_language_servers(ctx);
         self.poll_extensions(ctx);
         if self.completion.auto && !self.carets.is_multi() {

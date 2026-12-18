@@ -504,7 +504,7 @@ impl App {
             images: std::mem::take(&mut self.agent_images),
             attachment: self.attachment.take(),
         };
-        if self.agent_job.is_some() {
+        if self.agent_job.is_some() || self.work_job.is_some() {
             self.agent_queue.push(item);
             return;
         }
@@ -522,6 +522,7 @@ impl App {
         if self.agent_queue.is_empty()
             || self.queue_paused
             || self.agent_job.is_some()
+            || self.work_job.is_some()
             || self.fix.is_some()
             || self.proposal.is_some()
             || review
@@ -535,7 +536,7 @@ impl App {
         }
     }
 
-    fn restore_composer(&mut self, item: agent::Queued) {
+    pub(crate) fn restore_composer(&mut self, item: agent::Queued) {
         if !self.prompt.trim().is_empty() {
             // The composer is taken: the queue waits, or it would retry every frame.
             self.agent_queue.insert(0, item);
@@ -546,6 +547,23 @@ impl App {
         self.agent_mode = item.mode;
         self.agent_images = item.images;
         self.attachment = item.attachment;
+    }
+
+    /// Start the Execute mode on one message. The snapshot is taken on a worker thread, and
+    /// the message returns to the composer from there if the agent cannot start.
+    fn send_execute(
+        &mut self,
+        item: agent::Queued,
+        request: &str,
+        ctx: &Context,
+    ) -> Result<(), Box<agent::Queued>> {
+        let label = item.prompt.clone();
+        let followup = agent::Followup::Prompt(Box::new(item));
+        self.start_work(label, request, followup, ctx)
+            .map_err(|followup| match followup {
+                agent::Followup::Prompt(item) => item,
+                _ => unreachable!("start_work hands back the follow-up it was given"),
+            })
     }
 
     /// Start the agent on one message; the message comes back when it could not start.
@@ -584,7 +602,7 @@ impl App {
         let request = format!("{history}{request}{context}");
         self.outgoing_images = item.images.clone();
         let started = match mode {
-            agent::Mode::Execute => self.start_work(item.prompt.clone(), &request, ctx),
+            agent::Mode::Execute => return self.send_execute(item, &request, ctx),
             agent::Mode::Ask => self.start_agent(
                 item.prompt.clone(),
                 request,

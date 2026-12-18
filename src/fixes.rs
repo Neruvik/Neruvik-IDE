@@ -79,9 +79,12 @@ impl App {
     /// Hand an error to the agent; its changes come back for review in the agent panel.
     pub(super) fn fix_error(&mut self, source: &Source, output: &str, ctx: &Context) {
         let request = prompt(source, output);
-        if self.start_work(source.label(), &request, ctx) {
-            self.views.failed_command = None;
-        }
+        let _ = self.start_work(
+            source.label(),
+            &request,
+            crate::agent::Followup::FailedCommand,
+            ctx,
+        );
     }
 
     /// A failed command in the Commands tab, with the button that hands it to the agent.

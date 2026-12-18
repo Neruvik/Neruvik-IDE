@@ -201,6 +201,8 @@ pub struct Expect {
     /// lines hidden in a fold.
     pub shown_contains: Option<String>,
     pub shown_lacks: Option<String>,
+    /// The blame annotation of the caret's line, as "author hash subject", contains this.
+    pub blame_contains: Option<String>,
     /// The agent's last answer contains this.
     pub answer_contains: Option<String>,
     /// The gray suggestion after the caret, exactly.

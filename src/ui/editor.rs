@@ -252,6 +252,7 @@ impl App {
         let trace = self.can_trace(index);
         let http = crate::http::is_http_file(&self.tabs[index].relative);
         let tab = &mut self.tabs[index];
+        let blame = blame_column(&self.blame, tab);
         let blocks = tab.view.blocks(&tab.text);
         let previous_cursor = tab.cursor;
         let syntax_set = file_syntax_set(&self.syntax, &tab.relative);
@@ -260,6 +261,7 @@ impl App {
             marks: &marks,
             breakpoints: &breakpoints,
             stopped,
+            blame,
             blocks: &blocks,
             id,
             syntax: syntax_for(syntax_set, &tab.relative),
@@ -333,17 +335,26 @@ impl App {
         }
         self.apply_folding(ctx, id, index, &edit);
         self.ask_for_folding(ctx, index);
-        match edit.gutter_click {
-            Some((line, Some(action))) => action(self, line, ctx),
-            Some((line, None)) => self.click_breakpoint(ctx, id, index, line),
-            None => {}
-        }
+        self.gutter_clicked(ctx, (id, index), &edit);
         if self.references.is_some() {
             let anchor = edit.caret.unwrap_or(editor_top + egui::vec2(36.0, 0.0));
             self.references_popup(ctx, anchor);
         } else if let Some(caret) = edit.caret.filter(|_| !self.carets.is_multi()) {
             self.language_popup(ctx, caret);
             self.code_actions_popup(ctx, caret);
+        }
+    }
+
+    /// What a click in the gutter does: open the commit of a blame annotation, run the
+    /// action of a mark, or set a breakpoint.
+    fn gutter_clicked(&mut self, ctx: &Context, (id, index): (egui::Id, usize), edit: &Edit) {
+        if let Some(hash) = &edit.blame_click {
+            self.show_blamed_commit(hash, ctx);
+        }
+        match edit.gutter_click {
+            Some((line, Some(action))) => action(self, line, ctx),
+            Some((line, None)) => self.click_breakpoint(ctx, id, index, line),
+            None => {}
         }
     }
 
@@ -926,6 +937,7 @@ impl App {
         let offered = Offered {
             compare: changed,
             trace: self.can_trace(index),
+            blame: (!tab.external() && self.git.status.is_some()).then_some(self.blame.on),
         };
         let mut action = None;
         let toolbar = Frame::new()
@@ -943,6 +955,7 @@ impl App {
             Some(ToolbarAction::CallHierarchy) => request = Some(Operation::CallHierarchy),
             Some(ToolbarAction::Attach) => self.attach_editor(ui.ctx(), index),
             Some(ToolbarAction::Explain) => self.explain_selection(index, ui.ctx()),
+            Some(ToolbarAction::Blame) => self.toggle_blame(),
             Some(ToolbarAction::Compare) => {
                 let path = self.tabs[index].relative.clone();
                 self.open_compare(&path, crate::compare::Version::Head, ui.ctx());
@@ -1417,9 +1430,41 @@ struct CodeView<'app> {
     /// Lines with a breakpoint, and the line where the debugged program stopped.
     breakpoints: &'app [usize],
     stopped: Option<usize>,
+    /// The blame column left of the line numbers, when it is on.
+    blame: Option<BlameColumn<'app>>,
     /// The blocks of the real text that can be folded.
     blocks: &'app [Block],
 }
+
+/// What the gutter reports after a frame.
+struct GutterOutput {
+    /// The real line of the fold arrow that was clicked.
+    toggle: Option<usize>,
+    /// The line clicked, and the action of the mark on it.
+    click: Option<(usize, Option<crate::gutter::Action>)>,
+    /// The hash of the commit whose blame annotation was clicked.
+    blamed: Option<String>,
+}
+
+/// The gutter's blame column.
+#[derive(Clone, Copy)]
+struct BlameColumn<'app> {
+    /// The commit of each line; none while the text has unsaved changes or git has not answered.
+    lines: Option<&'app crate::blame::Blame>,
+}
+
+/// The blame column of a tab, when the toggle is on. Lines of unsaved text no longer match
+/// what git saw, so the column stays empty until the next save.
+fn blame_column<'a>(state: &'a crate::blame::State, tab: &Document) -> Option<BlameColumn<'a>> {
+    state.on.then(|| BlameColumn {
+        lines: state.for_file(&tab.relative).filter(|_| !tab.dirty()),
+    })
+}
+
+/// The width of the blame column: the author, how long ago, and the commit's subject.
+const BLAME_WIDTH: f32 = 270.0;
+const BLAME_AUTHOR: f32 = 64.0;
+const BLAME_AGE: f32 = 44.0;
 
 /// Points from the gutter's left edge to the center of a breakpoint's dot.
 const BREAKPOINT_X: f32 = 15.0;
@@ -1485,6 +1530,8 @@ struct Edit {
     /// The gutter was clicked on this line: on a mark, which brings its action, or
     /// elsewhere, which sets or clears a breakpoint.
     gutter_click: Option<(usize, Option<crate::gutter::Action>)>,
+    /// A blame annotation was clicked: the hash of its commit.
+    blame_click: Option<String>,
     /// The primary selection after the text edit ran: anchor and head.
     selection: Option<(usize, usize)>,
     /// A block's arrow in the gutter was clicked: the real line of its header.
@@ -1498,7 +1545,16 @@ struct Edit {
 
 impl CodeView<'_> {
     fn gutter_width(&self) -> f32 {
-        gutter_width(self.line_numbers, self.font.size) + self.mark_slot()
+        gutter_width(self.line_numbers, self.font.size) + self.mark_slot() + self.blame_width()
+    }
+
+    /// The room for the blame column, left of the marks and line numbers.
+    fn blame_width(&self) -> f32 {
+        if self.blame.is_some() {
+            BLAME_WIDTH
+        } else {
+            0.0
+        }
     }
 
     /// The room between the line numbers and the fold arrows for the boxed marks.
@@ -1584,6 +1640,92 @@ impl CodeView<'_> {
             })
             .map(|(_, mark)| mark.action);
         Some((line, action))
+    }
+
+    /// The blame column: a stripe in the commit's color on each line, and on the first line
+    /// of a run the author, the age and the subject. The hash of the commit that was clicked.
+    fn paint_blame(
+        &self,
+        ui: &Ui,
+        column: egui::Rect,
+        (text_top, rows): (f32, &LineRows),
+        fold: Option<&Projection>,
+    ) -> Option<String> {
+        let blame = self.blame.as_ref()?.lines?;
+        let viewport = ui.clip_rect();
+        let font = FontId::proportional((self.font.size * 0.9).round());
+        let mut clicked = None;
+        for line in rows.visible(viewport.top() - text_top, viewport.bottom() - text_top) {
+            let real = fold.map_or(line, |projection| projection.real_line(line));
+            let Some(commit) = blame.commit(real) else {
+                continue;
+            };
+            let (top, bottom) = rows.span(line);
+            let row = egui::Rect::from_min_max(
+                egui::pos2(column.left(), text_top + top),
+                egui::pos2(column.right(), text_top + bottom),
+            );
+            ui.painter().rect_filled(
+                egui::Rect::from_min_size(row.min, egui::vec2(3.0, row.height())),
+                0.0,
+                blame_color(commit),
+            );
+            if blame.starts_run(real) {
+                self.paint_blame_text(ui, row, commit, &font);
+            }
+            let response = ui
+                .interact(row, self.id.with(("blame", line)), egui::Sense::click())
+                .on_hover_cursor(egui::CursorIcon::PointingHand)
+                .on_hover_ui(|ui| blame_card(ui, commit));
+            if response.clicked() {
+                clicked = Some(commit.hash.clone());
+            }
+        }
+        clicked
+    }
+
+    /// Author, age and subject in their own cells of one blame row.
+    fn paint_blame_text(
+        &self,
+        ui: &Ui,
+        row: egui::Rect,
+        commit: &crate::blame::Commit,
+        font: &FontId,
+    ) {
+        let (author, age, subject) = if commit.uncommitted() {
+            (
+                t!("blame.uncommitted").into_owned(),
+                String::new(),
+                String::new(),
+            )
+        } else {
+            (
+                commit.author.clone(),
+                crate::git::ago(commit.time),
+                commit.summary.clone(),
+            )
+        };
+        let middle = row.top() + self.row_height / 2.0;
+        let author_left = row.left() + 8.0;
+        let age_left = author_left + BLAME_AUTHOR + 6.0;
+        let subject_left = age_left + BLAME_AGE;
+        for (left, right, text, color) in [
+            (author_left, age_left - 6.0, author, pal().ink),
+            (age_left, subject_left - 4.0, age, pal().muted),
+            (subject_left, row.right() - 8.0, subject, pal().muted),
+        ] {
+            let clip = egui::Rect::from_min_max(
+                egui::pos2(left, row.top()),
+                egui::pos2(right, row.bottom()),
+            );
+            ui.painter().with_clip_rect(clip).text(
+                egui::pos2(left, middle),
+                egui::Align2::LEFT_CENTER,
+                text,
+                font.clone(),
+                color,
+            );
+        }
     }
 
     /// Numbers of the visible lines, right-aligned in the gutter; the active one in accent.
@@ -1700,12 +1842,12 @@ impl CodeView<'_> {
     fn paint_active_row(
         &self,
         ui: &Ui,
-        gutter: egui::Rect,
+        (whole, gutter): (egui::Rect, egui::Rect),
         shape: egui::layers::ShapeIdx,
         (top, bottom): (f32, f32),
     ) {
         let row = egui::Rect::from_min_max(
-            egui::pos2(gutter.left(), top),
+            egui::pos2(whole.left(), top),
             egui::pos2(ui.clip_rect().right(), bottom),
         );
         ui.painter().set(
@@ -1852,13 +1994,16 @@ impl CodeView<'_> {
         output: &crate::text_edit::TextEditOutput,
         rows: &LineRows,
         (active_line, fold): (usize, Option<Folded<'_>>),
-    ) -> (
-        Option<usize>,
-        Option<(usize, Option<crate::gutter::Action>)>,
-    ) {
-        let gutter = egui::Rect::from_min_size(
+    ) -> GutterOutput {
+        let whole = egui::Rect::from_min_size(
             origin,
             egui::vec2(self.gutter_width(), output.galley.size().y + 8.0),
+        );
+        let blame_rect =
+            egui::Rect::from_min_size(whole.min, egui::vec2(self.blame_width(), whole.height()));
+        let gutter = egui::Rect::from_min_max(
+            egui::pos2(whole.left() + self.blame_width(), whole.top()),
+            whole.max,
         );
         let gutter_response = ui.allocate_rect(gutter, egui::Sense::click());
         ui.painter().vline(
@@ -1871,7 +2016,7 @@ impl CodeView<'_> {
         if self.highlight_current_line {
             self.paint_active_row(
                 ui,
-                gutter,
+                (whole, gutter),
                 active_row,
                 (top, output.galley_pos.y + line_bottom),
             );
@@ -1886,7 +2031,12 @@ impl CodeView<'_> {
         }
         let toggle = self.fold_arrows(ui, (gutter, &gutter_response), text_rows, projection);
         let click = self.gutter_marks(ui, gutter, &gutter_response, text_rows);
-        (toggle, click)
+        let blamed = self.paint_blame(ui, blame_rect, text_rows, projection);
+        GutterOutput {
+            toggle,
+            click,
+            blamed,
+        }
     }
 
     /// Takes the caret and selection from the text edit, and draws the suggestion after
@@ -2120,7 +2270,11 @@ impl CodeView<'_> {
                 |line| DisplayLines(fold.map(|f| f.projection)).display(line),
             );
         let rows = LineRows::new(&output.galley, row_height);
-        let (toggle, click) = self.paint_gutter(
+        let GutterOutput {
+            toggle,
+            click,
+            blamed,
+        } = self.paint_gutter(
             ui,
             (gutter_origin, active_row),
             &output,
@@ -2130,6 +2284,7 @@ impl CodeView<'_> {
         let mut edit = Edit {
             changed: output.response.changed() || self.indented,
             gutter_click: click.filter(|_| toggle.is_none()),
+            blame_click: blamed,
             toggle,
             unfold: fold.and_then(|fold| self.paint_badges(ui, &output, fold.projection, &rows)),
             changes,
@@ -2836,6 +2991,7 @@ enum ToolbarAction {
     Attach,
     Explain,
     Compare,
+    Blame,
 }
 
 /// A flat, muted text button of the editor toolbar.
@@ -2847,12 +3003,78 @@ fn toolbar_text(ui: &mut Ui, label: &str, hint: &str) -> bool {
     .clicked()
 }
 
+/// The stripe color of a commit: the same commit always has the same hue.
+fn blame_color(commit: &crate::blame::Commit) -> Color32 {
+    if commit.uncommitted() {
+        return pal().amber;
+    }
+    let hash = commit.hash.bytes().fold(2_166_136_261_u32, |hash, byte| {
+        (hash ^ u32::from(byte)).wrapping_mul(16_777_619)
+    });
+    #[expect(
+        clippy::cast_precision_loss,
+        reason = "a hue out of 360 values is exact in f32"
+    )]
+    let hue = (hash % 360) as f32 / 360.0;
+    egui::ecolor::Hsva::new(hue, 0.5, 0.85, 1.0).into()
+}
+
+/// The card of a commit, shown while the pointer rests on its lines.
+fn blame_card(ui: &mut Ui, commit: &crate::blame::Commit) {
+    if commit.uncommitted() {
+        ui.label(RichText::new(t!("blame.uncommitted.card")).color(pal().muted));
+        return;
+    }
+    ui.horizontal(|ui| {
+        ui.label(
+            RichText::new(commit.initials())
+                .strong()
+                .color(pal().accent),
+        );
+        ui.label(RichText::new(&commit.author).strong());
+        ui.label(RichText::new(crate::commit::date(commit.time)).color(pal().muted));
+        ui.label(
+            RichText::new(commit.short())
+                .monospace()
+                .color(pal().accent),
+        );
+    });
+    ui.label(RichText::new(&commit.summary).strong());
+    ui.label(
+        RichText::new(t!("blame.card.hint"))
+            .small()
+            .color(pal().muted),
+    );
+}
+
+/// The toolbar's Blame toggle: a button that is highlighted while the annotations are on.
+fn blame_toggle(ui: &mut Ui, on: bool) -> bool {
+    let (ink, fill) = if on {
+        (pal().accent, pal().accent.gamma_multiply(0.18))
+    } else {
+        (pal().muted, Color32::TRANSPARENT)
+    };
+    ui.add(
+        egui::Button::new(
+            RichText::new(t!("editor.toolbar.blame"))
+                .size(12.5)
+                .strong()
+                .color(ink),
+        )
+        .fill(fill),
+    )
+    .on_hover_text(t!("editor.toolbar.blame.tooltip"))
+    .clicked()
+}
+
 /// The toolbar actions that only some files have.
 struct Offered {
     /// The file differs from the last commit.
     compare: bool,
     /// The file's server can answer a trace.
     trace: bool,
+    /// The file is in a Git repository: the blame toggle, and whether it is on.
+    blame: Option<bool>,
 }
 
 /// The editor toolbar, laid out right to left, ending with the file's breadcrumbs.
@@ -2890,6 +3112,11 @@ fn toolbar_buttons(
         && chrome::icon_button(ui, atlas, 2, &t!("editor.toolbar.compare"), false).clicked()
     {
         action = Some(ToolbarAction::Compare);
+    }
+    if let Some(on) = offered.blame
+        && blame_toggle(ui, on)
+    {
+        action = Some(ToolbarAction::Blame);
     }
     let (rect, response) =
         ui.allocate_exact_size(egui::vec2(ui.available_width(), 39.0), egui::Sense::hover());
@@ -3686,6 +3913,7 @@ mod caret_tests {
             let offered = Offered {
                 compare: false,
                 trace,
+                blame: None,
             };
             let ctx = Context::default();
             let output = ctx.run_ui_quiet(egui::RawInput::default(), |ui| {
@@ -3709,6 +3937,7 @@ mod caret_tests {
         let offered = Offered {
             compare: false,
             trace: true,
+            blame: None,
         };
         let ctx = Context::default();
         let output = ctx.run_ui_quiet(egui::RawInput::default(), |ui| {

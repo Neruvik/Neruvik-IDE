@@ -331,13 +331,12 @@ read both sides and the code around them, keep the intent of both changes and re
 Do not run git add or git commit; change only this file, unless the resolution needs a small change nearby. \
 If you can, run a build or the tests to check the result."
         );
-        if self.start_work(
+        let _ = self.start_work(
             t!("conflicts.work_label", name = name(&view.path)).into_owned(),
             &request,
+            crate::agent::Followup::Conflict,
             ctx,
-        ) {
-            self.conflict = None;
-        }
+        );
     }
 
     pub(super) fn conflict_window(&mut self, ctx: &Context) {

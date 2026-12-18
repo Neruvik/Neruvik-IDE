@@ -476,3 +476,9 @@ editor.implementations.empty:
 editor.implementations.unsupported:
   en: "The language server does not support finding implementations."
   pl: "Serwer językowy nie obsługuje wyszukiwania implementacji."
+editor.toolbar.blame:
+  en: "Blame"
+  pl: "Blame"
+editor.toolbar.blame.tooltip:
+  en: "Show who last changed each line (git blame)"
+  pl: "Pokaż, kto ostatnio zmienił każdą linię (git blame)"
