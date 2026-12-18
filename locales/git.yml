@@ -504,8 +504,71 @@ git.compare.untracked:
   en: "Include untracked files"
   pl: "Z nieśledzonymi plikami"
 git.compare.empty:
-  en: "No differences from %{base}"
-  pl: "Brak różnic względem %{base}"
+  en: "No differences between %{from} and %{to}"
+  pl: "Brak różnic między %{from} a %{to}"
+git.compare.working_lower:
+  en: "the working directory"
+  pl: "katalogiem roboczym"
+git.compare.filter:
+  en: "Filter branches, tags and commits"
+  pl: "Filtruj gałęzie, tagi i commity"
+git.compare.head_hint:
+  en: "the latest commit of the current branch"
+  pl: "ostatni commit bieżącej gałęzi"
+git.compare.refs:
+  en: "Branches and tags"
+  pl: "Gałęzie i tagi"
+git.compare.commits:
+  en: "Commits"
+  pl: "Commity"
+git.compare.use:
+  en: "Use %{rev}"
+  pl: "Użyj %{rev}"
+git.compare.swap:
+  en: "Swap the two sides"
+  pl: "Zamień strony miejscami"
+git.compare.hint:
+  en: "Open a file to see how it differs between the two sides."
+  pl: "Otwórz plik, żeby zobaczyć, czym różni się między stronami."
+git.compare.export:
+  en: "Export differences"
+  pl: "Eksportuj różnice"
+git.compare.copy_patch:
+  en: "Copy patch to clipboard"
+  pl: "Kopiuj łatkę do schowka"
+git.compare.save_patch:
+  en: "Save patch as a file…"
+  pl: "Zapisz łatkę do pliku…"
+git.compare.copied:
+  en: "Patch copied to the clipboard."
+  pl: "Skopiowano łatkę do schowka."
+git.compare.saved:
+  en: "Patch saved to %{path}."
+  pl: "Zapisano łatkę w %{path}."
+git.compare.save_failed:
+  en: "Could not save the patch: %{error}"
+  pl: "Nie udało się zapisać łatki: %{error}"
+git.compare.note.work:
+  en: "current files"
+  pl: "bieżące pliki"
+git.compare.note.read_only:
+  en: "read-only"
+  pl: "tylko do odczytu"
+git.compare.menu.work:
+  en: "Compare with working directory"
+  pl: "Porównaj z katalogiem roboczym"
+git.compare.menu.head:
+  en: "Compare with HEAD"
+  pl: "Porównaj z HEAD"
+git.compare.menu.commit:
+  en: "Compare with another commit…"
+  pl: "Porównaj z innym commitem…"
+git.compare.menu.copy_hash:
+  en: "Copy hash"
+  pl: "Kopiuj hash"
+git.compare.branch:
+  en: "Compare %{branch} with the working directory"
+  pl: "Porównaj %{branch} z katalogiem roboczym"
 git.compare.with:
   en: "Compare with"
   pl: "Porównaj z"
