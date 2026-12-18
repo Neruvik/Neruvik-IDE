@@ -2541,6 +2541,7 @@ impl App {
             ctx.request_repaint();
         }
         self.diff_window(ctx);
+        self.stash_branch_window(ctx);
         self.discard_window(ctx);
         self.guard_window(ctx);
         self.hunks_window(ctx);

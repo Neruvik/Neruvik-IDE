@@ -19,6 +19,8 @@ pub struct Preferences {
     pub theme: String,
     pub(super) terminal_shell: crate::pty::ShellChoice,
     pub navigation_icons_only: bool,
+    /// Show the files of the Git panel as a directory tree instead of a flat list.
+    pub git_tree: bool,
     pub font_size: f32,
     pub(super) line_spacing: LineSpacing,
     pub highlight_current_line: bool,
@@ -95,6 +97,7 @@ impl Default for Preferences {
             theme: "material".into(),
             terminal_shell: crate::pty::ShellChoice::default(),
             navigation_icons_only: false,
+            git_tree: false,
             font_size: 14.0,
             line_spacing: LineSpacing::default(),
             highlight_current_line: true,
