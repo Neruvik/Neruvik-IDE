@@ -1,5 +1,5 @@
 {
-  "name": "Deleting a file in the tree asks first and removes it",
+  "name": "Deleting a file in the tree asks first and moves it to the trash",
   "feature": "files.tree",
   "fixture": "rust-basic",
   "modes": ["headless"],
@@ -7,12 +7,12 @@
     {"click": "src"},
     {"right_click": "lib.rs"},
     {"click": "Delete…"},
-    {"expect": {"visible": "Delete the file “lib.rs”? This cannot be undone."}},
+    {"expect": {"visible": "Move the file “lib.rs” to the trash?"}},
     {"click": "Cancel"},
     {"expect": {"visible": "lib.rs"}},
     {"right_click": "lib.rs"},
     {"click": "Delete…"},
-    {"click": "Delete"},
+    {"click": "Move to trash"},
     {"expect": {"hidden": "lib.rs"}}
   ]
 }

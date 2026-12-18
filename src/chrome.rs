@@ -860,8 +860,10 @@ impl RowLook {
 
 impl TreeStyle<'_> {
     pub fn row(ui: &mut Ui, selected: bool, label: &str) -> (egui::Rect, egui::Response) {
-        let (rect, response) =
-            ui.allocate_exact_size(egui::vec2(ui.available_width(), 29.0), egui::Sense::click());
+        let (rect, response) = ui.allocate_exact_size(
+            egui::vec2(ui.available_width(), 29.0),
+            egui::Sense::click_and_drag(),
+        );
         response
             .widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, selected, label));
         if selected || response.hovered() {
@@ -885,7 +887,7 @@ impl TreeStyle<'_> {
         let body = egui::Rect::from_min_max(rect.min, egui::pos2(split, rect.bottom()));
         let action = egui::Rect::from_min_max(egui::pos2(split, rect.top()), rect.max);
         let row = ui
-            .interact(body, id, egui::Sense::click())
+            .interact(body, id, egui::Sense::click_and_drag())
             .on_hover_text(label);
         row.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, expanded, label));
         let search = ui.interact(action, id.with("search"), egui::Sense::click());

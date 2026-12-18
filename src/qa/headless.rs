@@ -230,6 +230,9 @@ fn isolated_app(
     app.preferences_path = None;
     app.preferences = preferences;
     app.language_servers = !scenario.language_servers.is_empty();
+    // A deleted file goes to a folder of the project, not into the person's own trash.
+    app.tree_state.disposal =
+        crate::tree_ops::Disposal::Folder(root.join(".neruvik").join("trash"));
     app.open_project(root, ctx);
     app
 }

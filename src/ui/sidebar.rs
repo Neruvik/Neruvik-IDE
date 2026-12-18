@@ -197,7 +197,8 @@ impl App {
                     &mut self.tree_state,
                 );
                 // The empty space under the rows opens the menu of the project itself.
-                let rest = ui.allocate_response(ui.available_size(), egui::Sense::click());
+                let rest = ui.allocate_response(ui.available_size(), egui::Sense::click_and_drag());
+                let dropped = tree_menu::drag_and_drop(ui, &rest, None, Some(Path::new("")));
                 let menu = tree_menu::Target {
                     path: Path::new(""),
                     directory: true,
@@ -206,9 +207,10 @@ impl App {
                 };
                 let mut chosen = None;
                 rest.context_menu(|ui| chosen = tree_menu::context_menu(ui, &menu));
-                shown.or(chosen.map(TreeAction::Menu))
+                shown.or(chosen.or(dropped).map(TreeAction::Menu))
             });
         let action = tree.inner;
+        tree_menu::drag_label(ctx);
         self.drops.tree = Some((tree.inner_rect, targets));
         if command == Some(ProjectAction::Refresh)
             && let Some(workspace) = &mut self.workspace

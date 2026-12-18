@@ -40,7 +40,7 @@ enum Work {
         into: PathBuf,
         cut: bool,
     },
-    Delete(PathBuf),
+    Delete(PathBuf, tree_ops::Disposal),
     SaveExcluded(Settings),
     /// Read what is in an excluded directory.
     Load(PathBuf),
@@ -97,7 +97,7 @@ fn run(root: &Path, work: Work) -> Outcome {
                 .push((path.clone(), path.with_file_name(&name)));
         }),
         Work::Paste { paths, into, cut } => paste(root, &paths, &into, cut, &mut outcome),
-        Work::Delete(path) => tree_ops::delete(&root.join(&path)).map(|()| {
+        Work::Delete(path, disposal) => tree_ops::discard(&root.join(&path), &disposal).map(|()| {
             outcome.refresh = true;
             outcome.removed.push(path);
         }),
@@ -186,6 +186,7 @@ impl App {
             MenuAction::Copy(path) => self.set_clipboard(path, false),
             MenuAction::CopyPath(path, style) => self.copy_path(&path, style, ctx),
             MenuAction::Paste(into) => self.paste(into, ctx),
+            MenuAction::Move { path, into } => self.move_entry(path, into, ctx),
             MenuAction::Rename(path) => {
                 let name = crate::name(&path);
                 self.tree_state.edit = Some(Edit::new(EditKind::Rename(path), name));
@@ -352,7 +353,13 @@ impl App {
             self.status = t!("tree.status.unsaved_delete").into_owned();
             return;
         }
-        self.start(Work::Delete(path), ctx, None, Some("delete_failed"));
+        let disposal = self.tree_state.disposal.clone();
+        self.start(
+            Work::Delete(path, disposal),
+            ctx,
+            None,
+            Some("delete_failed"),
+        );
     }
 
     /// Close the tabs of what was deleted, and forget it on the tree's clipboard.
@@ -374,6 +381,19 @@ impl App {
             self.tree_state.clipboard = None;
         }
         self.persist_session();
+    }
+
+    /// Move one entry into a directory, which is what dropping it there asks for.
+    fn move_entry(&mut self, path: PathBuf, into: PathBuf, ctx: &Context) {
+        if self.tabs_block(&path) {
+            return;
+        }
+        let work = Work::Paste {
+            paths: vec![path],
+            into,
+            cut: true,
+        };
+        self.start(work, ctx, None, Some("paste_failed"));
     }
 
     fn paste(&mut self, into: PathBuf, ctx: &Context) {
@@ -504,6 +524,8 @@ mod tests {
         let ctx = Context::default();
         let mut app = App::new(&ctx, None);
         app.recent_path = None;
+        app.tree_state.disposal =
+            tree_ops::Disposal::Folder(dir.path().join(".neruvik").join("trash"));
         app.open_project(dir.path(), &ctx);
         (dir, app, ctx)
     }
@@ -815,6 +837,54 @@ mod tests {
     }
 
     #[test]
+    fn dropping_an_entry_on_a_directory_moves_it_and_its_open_tab() {
+        let (dir, mut app, ctx) = project();
+        app.open_tab(Path::new("README.md"));
+        act(
+            &mut app,
+            &ctx,
+            MenuAction::Move {
+                path: "README.md".into(),
+                into: "src/ui".into(),
+            },
+        );
+        assert!(!dir.path().join("README.md").exists());
+        assert!(dir.path().join("src/ui/README.md").exists());
+        assert_eq!(tab_paths(&app), [PathBuf::from("src/ui/README.md")]);
+    }
+
+    #[test]
+    fn a_directory_dropped_into_itself_stays_and_says_why() {
+        let (dir, mut app, ctx) = project();
+        act(
+            &mut app,
+            &ctx,
+            MenuAction::Move {
+                path: "src".into(),
+                into: "src/ui".into(),
+            },
+        );
+        assert!(dir.path().join("src/ui/mod.rs").exists());
+        assert!(app.status.starts_with("Paste failed"), "{}", app.status);
+    }
+
+    #[test]
+    fn unsaved_work_blocks_a_move() {
+        let (dir, mut app, ctx) = project();
+        app.open_tab(Path::new("src/lib.rs"));
+        app.tabs[0].text.push_str("// typed");
+        act(
+            &mut app,
+            &ctx,
+            MenuAction::Move {
+                path: "src/lib.rs".into(),
+                into: "src/ui".into(),
+            },
+        );
+        assert!(dir.path().join("src/lib.rs").exists());
+    }
+
+    #[test]
     fn deleting_asks_first_and_changes_nothing_until_confirmed() {
         let (dir, mut app, ctx) = project();
         act(
@@ -839,6 +909,7 @@ mod tests {
             MenuAction::ConfirmDelete("src/lib.rs".into()),
         );
         assert!(!dir.path().join("src/lib.rs").exists());
+        assert!(dir.path().join(".neruvik/trash/lib.rs").exists());
     }
 
     #[test]
@@ -869,7 +940,11 @@ mod tests {
     fn a_delete_that_fails_is_reported() {
         let (_dir, mut app, ctx) = project();
         act(&mut app, &ctx, MenuAction::ConfirmDelete("gone.txt".into()));
-        assert!(app.status.starts_with("Could not delete"), "{}", app.status);
+        assert!(
+            app.status.starts_with("Could not move it to the trash"),
+            "{}",
+            app.status
+        );
     }
 
     fn node<'a>(app: &'a App, path: &str) -> &'a crate::Tree {
