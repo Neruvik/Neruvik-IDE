@@ -76,16 +76,93 @@ pub fn stash_listing(root: &Path, index: usize) -> Result<Listing, String> {
     Ok(Listing { files, stats })
 }
 
-/// The files that differ from `base`, with their line counts.
-pub fn compare_listing(root: &Path, base: &str, untracked: bool) -> Result<Listing, String> {
-    let files = compare(root, base, untracked)?;
-    let mut stats = numstat(root, &["diff", "--numstat", "-z", "-M", base, "--", "."]);
-    for change in files.iter().filter(|change| change.mark == 'U') {
+/// One side of a comparison: the working directory or something git can resolve.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+pub enum Rev {
+    #[default]
+    Work,
+    Ref(String),
+}
+
+impl Rev {
+    pub fn head() -> Self {
+        Self::Ref("HEAD".to_owned())
+    }
+}
+
+/// What the picker shows about a revision: its short hash, subject and time.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RevInfo {
+    pub short: String,
+    pub subject: String,
+    /// Seconds since the epoch.
+    pub time: i64,
+}
+
+/// The short hash, subject and time of the commit `spec` names, when there is one.
+pub fn rev_info(root: &Path, spec: &str) -> Option<RevInfo> {
+    let mut command = git(root);
+    command
+        .args(["log", "-1", "--format=%h%x1f%s%x1f%ct"])
+        .arg(spec)
+        .arg("--");
+    let output = run(command, &[]).ok()?;
+    let text = String::from_utf8_lossy(&output);
+    let mut fields = text.trim_end().split('\x1f');
+    Some(RevInfo {
+        short: fields.next().filter(|short| !short.is_empty())?.to_owned(),
+        subject: fields.next()?.to_owned(),
+        time: fields.next()?.parse().ok()?,
+    })
+}
+
+/// The arguments that make `git diff` go from `from` to `to`, or `None` when both are the
+/// working directory.
+fn diff_args(from: &Rev, to: &Rev) -> Option<Vec<String>> {
+    match (from, to) {
+        (Rev::Ref(a), Rev::Work) => Some(vec![a.clone()]),
+        (Rev::Work, Rev::Ref(b)) => Some(vec!["-R".to_owned(), b.clone()]),
+        (Rev::Ref(a), Rev::Ref(b)) => Some(vec![a.clone(), b.clone()]),
+        (Rev::Work, Rev::Work) => None,
+    }
+}
+
+/// The files that differ between two sides, with their line counts.
+pub fn compare_listing(
+    root: &Path,
+    from: &Rev,
+    to: &Rev,
+    untracked: bool,
+) -> Result<Listing, String> {
+    let files = compare(root, from, to, untracked)?;
+    let mut stats = diff_args(from, to).map_or_else(HashMap::new, |args| {
+        let mut command = vec!["diff", "--numstat", "-z", "-M"];
+        command.extend(args.iter().map(String::as_str));
+        command.extend(["--", "."]);
+        numstat(root, &command)
+    });
+    let untracked: Vec<&Change> = files
+        .iter()
+        .filter(|change| untracked_only(change, &stats))
+        .collect();
+    for change in untracked {
         let lines =
             std::fs::read_to_string(root.join(&change.path)).map_or(0, |text| text.lines().count());
-        stats.insert(change.path.clone(), (lines, 0));
+        stats.insert(
+            change.path.clone(),
+            if change.mark == 'A' {
+                (lines, 0)
+            } else {
+                (0, lines)
+            },
+        );
     }
     Ok(Listing { files, stats })
+}
+
+/// An added or deleted file git has no numbers for: one that is not tracked.
+fn untracked_only(change: &Change, stats: &HashMap<PathBuf, (usize, usize)>) -> bool {
+    matches!(change.mark, 'A' | 'D') && !stats.contains_key(&change.path)
 }
 
 /// Create a branch from a stash and apply it there, dropping the stash.
@@ -295,15 +372,22 @@ pub fn bases(root: &Path) -> Result<Vec<String>, String> {
         .collect())
 }
 
-/// The files that differ between `base` and the working directory, untracked ones included.
-pub fn compare(root: &Path, base: &str, untracked: bool) -> Result<Vec<Change>, String> {
-    let mut command = git(root);
-    command
-        .args(["diff", "--name-status", "-z", "-M", "--no-ext-diff"])
-        .arg(base)
-        .args(["--", "."]);
-    let mut changes = parse_name_status(&run(command, &[])?);
-    if untracked {
+/// The files that differ between two sides. Untracked files count as added when the working
+/// directory is the second side and as deleted when it is the first.
+pub fn compare(root: &Path, from: &Rev, to: &Rev, untracked: bool) -> Result<Vec<Change>, String> {
+    let mut changes = match diff_args(from, to) {
+        Some(args) => {
+            let mut command = git(root);
+            command
+                .args(["diff", "--name-status", "-z", "-M", "--no-ext-diff"])
+                .args(args)
+                .args(["--", "."]);
+            parse_name_status(&run(command, &[])?)
+        }
+        None => Vec::new(),
+    };
+    if untracked && (*from == Rev::Work || *to == Rev::Work) && from != to {
+        let mark = if *to == Rev::Work { 'A' } else { 'D' };
         let mut command = git(root);
         command.args([
             "ls-files",
@@ -318,7 +402,7 @@ pub fn compare(root: &Path, base: &str, untracked: bool) -> Result<Vec<Change>, 
             changes.push(Change {
                 path: PathBuf::from(String::from_utf8_lossy(path).as_ref()),
                 original: None,
-                mark: 'U',
+                mark,
             });
         }
         changes.sort_by(|a, b| a.path.cmp(&b.path));
@@ -326,24 +410,47 @@ pub fn compare(root: &Path, base: &str, untracked: bool) -> Result<Vec<Change>, 
     Ok(changes)
 }
 
-/// One file from `base` to the working directory.
-pub fn compare_diff(root: &Path, base: &str, change: &Change) -> Result<String, String> {
+/// One file between two sides.
+pub fn compare_diff(root: &Path, from: &Rev, to: &Rev, change: &Change) -> Result<String, String> {
+    let Some(args) = diff_args(from, to) else {
+        return Ok(String::new());
+    };
     let mut command = git(root);
-    if change.mark == 'U' {
-        command
-            .args(["diff", "--no-color", "--no-index", "--", "/dev/null"])
-            .arg(&change.path);
-        return run(command, &[1]).map(|out| String::from_utf8_lossy(&out).into_owned());
-    }
     command
         .args(["diff", "--no-color", "--no-ext-diff", "-M"])
-        .arg(base)
+        .args(args)
         .arg("--")
         .arg(&change.path);
     if let Some(original) = &change.original {
         command.arg(original);
     }
-    run(command, &[]).map(|out| String::from_utf8_lossy(&out).into_owned())
+    let text = run(command, &[]).map(|out| String::from_utf8_lossy(&out).into_owned())?;
+    if !text.is_empty() || !matches!(change.mark, 'A' | 'D') {
+        return Ok(text);
+    }
+    // Nothing from git: the file is not tracked, so it is compared with an empty one.
+    let mut command = git(root);
+    command.args(["diff", "--no-color", "--no-index", "--"]);
+    if change.mark == 'A' {
+        command.arg("/dev/null").arg(&change.path);
+    } else {
+        command.arg(&change.path).arg("/dev/null");
+    }
+    run(command, &[1]).map(|out| String::from_utf8_lossy(&out).into_owned())
+}
+
+/// The patch of the listed files between two sides, as `git apply` takes it.
+pub fn compare_patch(
+    root: &Path,
+    from: &Rev,
+    to: &Rev,
+    files: &[Change],
+) -> Result<String, String> {
+    let mut patch = String::new();
+    for change in files {
+        patch.push_str(&compare_diff(root, from, to, change)?);
+    }
+    Ok(patch)
 }
 
 pub fn checkout(root: &Path, branch: &str) -> Result<(), String> {
@@ -460,7 +567,8 @@ mod tests {
         std::fs::remove_file(root.join("b.txt")).unwrap();
         std::fs::write(root.join("c.txt"), "new\n").unwrap();
         assert!(bases(root).unwrap().contains(&"v1".to_owned()));
-        let changes = compare(root, "v1", true).unwrap();
+        let (v1, work) = (Rev::Ref("v1".into()), Rev::Work);
+        let changes = compare(root, &v1, &work, true).unwrap();
         let marks: Vec<_> = changes
             .iter()
             .map(|c| (c.path.display().to_string(), c.mark))
@@ -470,20 +578,56 @@ mod tests {
             [
                 ("a.txt".into(), 'M'),
                 ("b.txt".into(), 'D'),
-                ("c.txt".into(), 'U')
+                ("c.txt".into(), 'A')
             ]
         );
-        assert_eq!(compare(root, "v1", false).unwrap().len(), 2);
+        assert_eq!(compare(root, &v1, &work, false).unwrap().len(), 2);
         assert!(
-            compare_diff(root, "v1", &changes[0])
+            compare_diff(root, &v1, &work, &changes[0])
                 .unwrap()
                 .contains("+two")
         );
         assert!(
-            compare_diff(root, "v1", &changes[2])
+            compare_diff(root, &v1, &work, &changes[2])
                 .unwrap()
                 .contains("+new")
         );
+    }
+
+    #[test]
+    fn compare_swaps_sides_and_compares_two_commits() {
+        let dir = repo();
+        let root = dir.path();
+        run_git(root, &["tag", "v1"]);
+        std::fs::write(root.join("a.txt"), "two\n").unwrap();
+        run_git(root, &["commit", "-q", "-a", "-m", "second"]);
+        std::fs::remove_file(root.join("b.txt")).unwrap();
+        std::fs::write(root.join("c.txt"), "new\nlines\n").unwrap();
+        let (v1, head, work) = (Rev::Ref("v1".into()), Rev::head(), Rev::Work);
+        let between = compare_listing(root, &v1, &head, true).unwrap();
+        assert_eq!(between.files.len(), 1);
+        assert_eq!(between.stats[Path::new("a.txt")], (1, 1));
+        let forward = compare_listing(root, &head, &work, true).unwrap();
+        let marks: Vec<_> = forward.files.iter().map(|c| c.mark).collect();
+        assert_eq!(marks, ['D', 'A']);
+        assert_eq!(forward.stats[Path::new("c.txt")], (2, 0));
+        let back = compare_listing(root, &work, &head, true).unwrap();
+        let marks: Vec<_> = back.files.iter().map(|c| c.mark).collect();
+        assert_eq!(marks, ['A', 'D']);
+        assert_eq!(back.stats[Path::new("c.txt")], (0, 2));
+        let untracked = &back.files[1];
+        assert!(
+            compare_diff(root, &work, &head, untracked)
+                .unwrap()
+                .contains("-new")
+        );
+        assert_eq!(
+            compare_listing(root, &work, &work, true).unwrap(),
+            Listing::default()
+        );
+        let info = rev_info(root, "v1").unwrap();
+        assert_eq!(info.subject, "first");
+        assert!(rev_info(root, "missing").is_none());
     }
 
     #[test]
@@ -506,7 +650,7 @@ mod tests {
         assert_eq!(listing.stats[Path::new("a.txt")], (1, 0));
         assert_eq!(listing.stats[Path::new("new.txt")], (3, 0));
         assert_eq!(listing.totals(), (4, 0));
-        let compared = compare_listing(root, "HEAD", false).unwrap();
+        let compared = compare_listing(root, &Rev::head(), &Rev::Work, false).unwrap();
         assert_eq!(compared, Listing::default());
         branch(root, 0, "from-stash").unwrap();
         assert_eq!(list(root).unwrap(), Vec::new());

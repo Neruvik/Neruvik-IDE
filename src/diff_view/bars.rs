@@ -22,6 +22,9 @@ pub(super) fn title(ui: &mut Ui, diff: &Diff, caps: Caps, events: &mut Vec<Event
         );
         *x += galley.size().x;
     };
+    if let Some((from, to)) = &diff.sides {
+        chip(ui, &mut x, rect.center().y, from, to);
+    }
     match &diff.path {
         Some(path) => {
             let (dir, name) = crumbs(path);
@@ -92,6 +95,27 @@ pub(super) fn title(ui: &mut Ui, diff: &Diff, caps: Caps, events: &mut Vec<Event
         }
         _ => {}
     }
+}
+
+/// The two sides of a comparison in a pill: `base → other`. `x` moves past it.
+fn chip(ui: &Ui, x: &mut f32, y: f32, from: &str, to: &str) {
+    let font = FontId::proportional(12.0);
+    let bold = |text: &str| {
+        ui.painter()
+            .layout_no_wrap(text.to_owned(), font.clone(), pal().ink)
+    };
+    let (left, arrow, right) = (bold(from), bold("\u{2192}"), bold(to));
+    let width = left.size().x + arrow.size().x + right.size().x + 30.0;
+    let rect = Rect::from_min_size(pos2(*x, y - 11.0), vec2(width, 22.0));
+    ui.painter().rect_filled(rect, 11, pal().hover);
+    let mut at = rect.left() + 10.0;
+    for (galley, color) in [(left, pal().ink), (arrow, pal().muted), (right, pal().ink)] {
+        let size = galley.size();
+        ui.painter()
+            .galley(pos2(at, y - size.y / 2.0), galley, color);
+        at += size.x + 5.0;
+    }
+    *x = rect.right() + 12.0;
 }
 
 /// Inline or side by side, whitespace, and the counters with their arrows.

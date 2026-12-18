@@ -428,6 +428,7 @@ impl App {
         let graph = 12.0 + lanes as f32 * LANE;
         let now = now();
         let mut open = None;
+        let mut compare = None;
         egui::ScrollArea::vertical()
             .id_salt("git-history")
             .auto_shrink([false, false])
@@ -455,14 +456,78 @@ impl App {
                     if response.clicked() {
                         open = Some(row.commit.hash.clone());
                     }
+                    response.context_menu(|ui| {
+                        if let Some(choice) = commit_menu(ui, &row.commit) {
+                            compare = Some(choice);
+                        }
+                    });
                 }
             });
+        if let Some((hash, choice)) = compare {
+            self.apply_commit_menu(&hash, choice, ctx);
+        }
         if older {
             self.git.history_limit = self.git.history_limit.max(LIMIT) + LIMIT;
             self.git.wanted = true;
         }
         if let Some(hash) = open {
             self.show_commit(&hash, ctx);
+        }
+    }
+}
+
+/// What the context menu of a commit asks for.
+#[derive(Clone, Copy)]
+pub(crate) enum CommitChoice {
+    Work,
+    Head,
+    Another,
+    CopyHash,
+}
+
+fn commit_menu(ui: &mut Ui, commit: &Commit) -> Option<(String, CommitChoice)> {
+    let short = commit.hash.get(..7).unwrap_or(&commit.hash);
+    ui.label(
+        RichText::new(format!("{short}  {}", commit.subject))
+            .monospace()
+            .size(11.5)
+            .color(pal().muted),
+    );
+    ui.separator();
+    let mut choice = None;
+    for (item, label) in [
+        (CommitChoice::Work, t!("git.compare.menu.work")),
+        (CommitChoice::Head, t!("git.compare.menu.head")),
+        (CommitChoice::Another, t!("git.compare.menu.commit")),
+        (CommitChoice::CopyHash, t!("git.compare.menu.copy_hash")),
+    ] {
+        if item_is_copy(item) {
+            ui.separator();
+        }
+        if ui.button(label).clicked() {
+            choice = Some((commit.hash.clone(), item));
+            ui.close();
+        }
+    }
+    choice
+}
+
+fn item_is_copy(item: CommitChoice) -> bool {
+    matches!(item, CommitChoice::CopyHash)
+}
+
+impl App {
+    pub(crate) fn apply_commit_menu(&mut self, hash: &str, choice: CommitChoice, ctx: &Context) {
+        use crate::git::stash::Rev;
+        let from = Rev::Ref(hash.to_owned());
+        match choice {
+            CommitChoice::Work => self.compare_sides(from, Rev::Work),
+            CommitChoice::Head => self.compare_sides(from, Rev::head()),
+            CommitChoice::Another => self.compare_with_another(from),
+            CommitChoice::CopyHash => {
+                ctx.copy_text(hash.to_owned());
+                self.status = t!("commit.hash_copied").into_owned();
+            }
         }
     }
 }

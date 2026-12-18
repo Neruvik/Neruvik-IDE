@@ -723,6 +723,8 @@ pub struct Diff {
     pub unsaved: bool,
     /// The names of the two sides, each with a note, for the side-by-side view.
     pub labels: Option<((String, String), (String, String))>,
+    /// The two sides of a comparison, shown as "base → other" before the file's name.
+    pub sides: Option<(String, String)>,
 }
 
 static DIFF_SERIAL: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
@@ -757,6 +759,7 @@ impl Diff {
             origin: None,
             unsaved: false,
             labels: None,
+            sides: None,
         }
     }
 
@@ -860,9 +863,12 @@ type Reply = (
 enum Side {
     StashFiles(usize, Result<stash::Listing, String>),
     Compare {
-        base: String,
+        from: stash::Rev,
+        to: stash::Rev,
         files: Result<stash::Listing, String>,
         bases: Vec<String>,
+        /// What the pickers show about each revision that names a commit.
+        infos: Vec<(String, stash::RevInfo)>,
     },
 }
 
@@ -917,9 +923,16 @@ pub struct Panel {
     stash_open: Option<usize>,
     stash_files: std::collections::HashMap<usize, stash::Listing>,
     bases: Vec<String>,
-    compare_base: String,
+    /// The base of the comparison; until the person picks one, the upstream branch or HEAD.
+    compare_from: Option<stash::Rev>,
+    compare_to: stash::Rev,
     compare_untracked: bool,
     compare_files: Option<Result<stash::Listing, String>>,
+    compare_infos: std::collections::HashMap<String, stash::RevInfo>,
+    /// What is typed in the filter of a revision picker.
+    compare_filter: String,
+    /// Open the menu of the second side as soon as the tab is drawn.
+    compare_pick: bool,
 }
 
 impl Panel {
@@ -1387,15 +1400,28 @@ impl App {
 
     /// What the open diff lets the person do with its hunks and its file.
     fn diff_caps(&self) -> diff_view::Caps {
-        let Some((change, place)) = self.git.diff.as_ref().and_then(|diff| {
+        if let Some(diff) = self
+            .git
+            .diff
+            .as_ref()
+            .filter(|diff| diff.origin.is_none() && diff.sides.is_some())
+        {
+            return diff_view::Caps {
+                file: self.compare_position(diff.path.as_deref()),
+                ..diff_view::Caps::default()
+            };
+        }
+        let Some((change, place, unsaved)) = self.git.diff.as_ref().and_then(|diff| {
             diff.origin
                 .as_ref()
-                .filter(|_| !diff.unsaved)
-                .map(|(change, place)| (change.clone(), *place))
+                .map(|(change, place)| (change.clone(), *place, diff.unsaved))
         }) else {
             return diff_view::Caps::default();
         };
-        let plain = change.original.is_none() && matches!(change.mark, 'M' | 'D' | 'T' | 'A');
+        // A diff of unsaved text does not match the file on disk, so its hunks and file cannot be
+        // staged or reverted; moving between files still works.
+        let plain =
+            !unsaved && change.original.is_none() && matches!(change.mark, 'M' | 'D' | 'T' | 'A');
         let tracked = plain && change.mark != 'A';
         let files = self.diff_files();
         let at = files
@@ -1406,6 +1432,7 @@ impl App {
             unstage_hunk: place == Place::Staged && plain,
             revert_hunk: place == Place::Work && tracked,
             stage_file: match place {
+                _ if unsaved => None,
                 Place::Work => Some(false),
                 Place::Staged => Some(true),
                 Place::Head => None,
@@ -1420,10 +1447,17 @@ impl App {
         for event in events {
             let Some((change, place)) = self.git.diff.as_ref().and_then(|diff| diff.origin.clone())
             else {
-                if event == Event::OpenFile
-                    && let Some(path) = self.git.diff.as_ref().and_then(|diff| diff.path.clone())
-                {
-                    self.open_tab(&path);
+                match event {
+                    Event::OpenFile => {
+                        if let Some(path) =
+                            self.git.diff.as_ref().and_then(|diff| diff.path.clone())
+                        {
+                            self.open_tab(&path);
+                        }
+                    }
+                    Event::File(step) => self.compare_step(step, false, ctx),
+                    Event::Neighbor(step) => self.compare_step(step, true, ctx),
+                    _ => {}
                 }
                 continue;
             };

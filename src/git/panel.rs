@@ -7,6 +7,8 @@ use super::{
 };
 use crate::caption;
 use std::collections::{BTreeMap, HashSet};
+
+mod compare;
 use std::sync::Arc;
 
 /// Room the commit box takes under the file list.
@@ -611,6 +613,7 @@ enum Glyph {
     Refresh,
     Expand,
     Collapse,
+    Copy,
 }
 
 fn paint_glyph(ui: &Ui, glyph: Glyph, center: egui::Pos2, color: Color32) {
@@ -618,6 +621,14 @@ fn paint_glyph(ui: &Ui, glyph: Glyph, center: egui::Pos2, color: Color32) {
     let at = |x: f32, y: f32| center + egui::vec2(x, y);
     let line = |from: egui::Pos2, to: egui::Pos2| ui.painter().line_segment([from, to], stroke);
     match glyph {
+        Glyph::Copy => {
+            let back = egui::Rect::from_center_size(at(-1.5, -1.5), egui::vec2(8.0, 9.0));
+            let front = egui::Rect::from_center_size(at(1.5, 1.5), egui::vec2(8.0, 9.0));
+            ui.painter()
+                .rect_stroke(back, 1.5, stroke, egui::StrokeKind::Inside);
+            ui.painter()
+                .rect(front, 1.5, pal().side, stroke, egui::StrokeKind::Inside);
+        }
         Glyph::List => {
             for y in [-4.5, 0.0, 4.5] {
                 line(at(-5.0, y), at(5.5, y));
@@ -758,6 +769,7 @@ fn branch_row(
     status: &Status,
     branches: &[String],
     busy: bool,
+    compare: &mut Option<String>,
 ) -> Option<Action> {
     let mut action = None;
     ui.horizontal(|ui| {
@@ -799,9 +811,27 @@ fn branch_row(
                     .show_ui(ui, |ui| {
                         for branch in branches {
                             let here = status.branch.as_deref() == Some(branch.as_str());
-                            if ui.selectable_label(here, branch).clicked() && !here && !busy {
-                                action = Some(Action::Checkout(branch.clone()));
-                            }
+                            ui.horizontal(|ui| {
+                                if ui.selectable_label(here, branch).clicked() && !here && !busy {
+                                    action = Some(Action::Checkout(branch.clone()));
+                                }
+                                ui.with_layout(
+                                    egui::Layout::right_to_left(egui::Align::Center),
+                                    |ui| {
+                                        if ui
+                                            .small_button("vs")
+                                            .on_hover_text(t!(
+                                                "git.compare.branch",
+                                                branch = branch.as_str()
+                                            ))
+                                            .clicked()
+                                        {
+                                            *compare = Some(branch.clone());
+                                            ui.close();
+                                        }
+                                    },
+                                );
+                            });
                         }
                     })
                     .response
@@ -867,22 +897,20 @@ impl App {
 
     fn git_content(&mut self, ui: &mut Ui, ctx: &Context, status: &Status) -> Option<Action> {
         let busy = self.git.busy();
+        let mut compare = None;
         let mut action = branch_row(
             ui,
             self.icon_atlas.as_ref(),
             status,
             &self.git.branches,
             busy,
+            &mut compare,
         );
+        if let Some(branch) = compare {
+            self.compare_sides(stash::Rev::Ref(branch), stash::Rev::Work);
+        }
         ui.add_space(4.0);
-        let counts = [
-            status.count(),
-            self.git.stashes.len(),
-            self.git
-                .compare_files
-                .as_ref()
-                .map_or(0, |listing| listing.as_ref().map_or(0, |l| l.files.len())),
-        ];
+        let counts = [status.count(), self.git.stashes.len(), 0];
         if let Some(tab) = tab_bar(ui, self.git.tab, counts) {
             self.git.tab = tab;
         }
@@ -1382,118 +1410,6 @@ impl App {
         }
     }
 
-    fn compare_tab(
-        &mut self,
-        ui: &mut Ui,
-        ctx: &Context,
-        status: &Status,
-        busy: bool,
-    ) -> Option<Action> {
-        if self.git.compare_base.is_empty() {
-            self.git.compare_base = status.upstream.clone().unwrap_or_else(|| "HEAD".to_owned());
-        }
-        let mut changed = false;
-        caption(ui, &t!("git.compare.base"));
-        let current = self.git.compare_base.clone();
-        egui::ComboBox::from_id_salt("git-compare-base")
-            .selected_text(RichText::new(&current).monospace().size(12.0))
-            .width(ui.available_width().max(60.0))
-            .truncate()
-            .show_ui(ui, |ui| {
-                let mut options = vec!["HEAD".to_owned()];
-                options.extend(self.git.bases.iter().cloned());
-                for option in options {
-                    if ui.selectable_label(option == current, &option).clicked()
-                        && option != current
-                    {
-                        self.git.compare_base = option;
-                        changed = true;
-                    }
-                }
-            });
-        ui.add_space(6.0);
-        caption(ui, &t!("git.compare.with"));
-        ui.label(RichText::new(t!("git.compare.working")).size(13.0));
-        ui.label(
-            RichText::new(t!("git.compare.working_hint"))
-                .size(11.5)
-                .color(pal().muted),
-        );
-        if ui
-            .checkbox(&mut self.git.compare_untracked, t!("git.compare.untracked"))
-            .changed()
-        {
-            changed = true;
-        }
-        if changed {
-            self.git.compare_files = None;
-        }
-        if self.git.compare_files.is_none() && self.git.side_job.is_none() {
-            self.request_compare(ctx);
-        }
-        let listing = match &self.git.compare_files {
-            Some(Ok(listing)) => listing.clone(),
-            Some(Err(error)) => {
-                ui.add(egui::Label::new(RichText::new(error).color(pal().error).size(12.0)).wrap());
-                return None;
-            }
-            None => {
-                ui.spinner();
-                return None;
-            }
-        };
-        let summary = (
-            crate::i18n::plural("common.files", listing.files.len()),
-            listing.totals(),
-        );
-        self.list_toolbar(ui, &[], Some(&summary));
-        if listing.files.is_empty() {
-            ui.label(
-                RichText::new(t!(
-                    "git.compare.empty",
-                    base = self.git.compare_base.as_str()
-                ))
-                .color(pal().muted)
-                .size(12.0),
-            );
-            return None;
-        }
-        let selected = self.git.diff.as_ref().and_then(|diff| diff.path.clone());
-        let mut click = None;
-        egui::ScrollArea::vertical()
-            .id_salt("git-compare")
-            .auto_shrink([false, false])
-            .show(ui, |ui| {
-                let look = Look {
-                    tree: self.preferences.git_tree,
-                    scope: "compare",
-                    selected: selected.as_deref(),
-                    checks: None,
-                    can_discard: false,
-                    busy,
-                    stats: Some(&listing.stats),
-                };
-                click = file_list(ui, &listing.files, &look, &self.git.collapsed);
-            });
-        match click {
-            Some(Click::Fold(key)) => {
-                if !self.git.collapsed.remove(&key) {
-                    self.git.collapsed.insert(key);
-                }
-            }
-            Some(Click::Open(change, _)) => {
-                let base = self.git.compare_base.clone();
-                let title = t!("git.diff.compare", base = base.as_str()).into_owned();
-                let path = change.path.clone();
-                self.open_text_diff(path, title, ctx, move |root| {
-                    stash::compare_diff(root, &base, &change)
-                });
-            }
-            _ => {}
-        }
-        None
-    }
-
     /// Show a diff computed on a worker thread in the diff tab.
     fn open_text_diff(
         &mut self,
@@ -1518,16 +1434,6 @@ impl App {
     fn request_stash_files(&mut self, index: usize, ctx: &Context) {
         self.spawn_side(ctx, move |root| {
             Side::StashFiles(index, stash::stash_listing(root, index))
-        });
-    }
-
-    fn request_compare(&mut self, ctx: &Context) {
-        let base = self.git.compare_base.clone();
-        let untracked = self.git.compare_untracked;
-        self.spawn_side(ctx, move |root| Side::Compare {
-            files: stash::compare_listing(root, &base, untracked),
-            bases: stash::bases(root).unwrap_or_default(),
-            base,
         });
     }
 
@@ -1560,9 +1466,16 @@ impl App {
                 self.git.stash_files.insert(index, listing);
             }
             Side::StashFiles(_, Err(error)) => self.git.error = Some(error),
-            Side::Compare { base, files, bases } => {
+            Side::Compare {
+                from,
+                to,
+                files,
+                bases,
+                infos,
+            } => {
                 self.git.bases = bases;
-                if base == self.git.compare_base {
+                self.git.compare_infos.extend(infos);
+                if self.git.compare_from.as_ref() == Some(&from) && self.git.compare_to == to {
                     self.git.compare_files = Some(files);
                 }
             }
@@ -1909,7 +1822,7 @@ mod tests {
                 egui::CentralPanel::default()
                     .frame(egui::Frame::NONE)
                     .show(ui, |ui| {
-                        let _ = branch_row(ui, None, &status, &[], false);
+                        let _ = branch_row(ui, None, &status, &[], false, &mut None);
                     });
             });
             let label = |value: &str| {
