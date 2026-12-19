@@ -256,7 +256,7 @@ fn reload_uses_the_new_snapshot_and_action_and_rejects_the_old_client() -> io::R
 }
 
 #[test]
-fn mismatched_patch_cannot_dispatch_an_action() -> io::Result<()> {
+fn mismatched_patch_requires_a_new_snapshot_and_cannot_dispatch_an_action() -> io::Result<()> {
     use neruvik_plugin_api::ui::Event;
 
     let (host, _dir) = worker("invalid-patch")?;
@@ -268,7 +268,7 @@ fn mismatched_patch_cannot_dispatch_an_action() -> io::Result<()> {
     };
     assert!(matches!(
         host.client().view_event(&event, "en"),
-        Err(Error::Incompatible)
+        Err(Error::StaleView)
     ));
     Ok(())
 }
