@@ -1,5 +1,5 @@
-//! The small icons beside the entries of the project tree's menu, drawn as lines so they
-//! take the color of the text and need no image files.
+//! The small icons beside menu entries and in dialogs, drawn as lines so they take the color
+//! of the text and need no image files.
 
 use egui::{Color32, Pos2, Rect, Shape, Stroke, Ui, vec2};
 
@@ -13,6 +13,15 @@ pub(crate) enum MenuIcon {
     Paste,
     Trash,
     Refresh,
+    ArrowUp,
+    ArrowUpFromLine,
+    X,
+    CircleAlert,
+    Cloud,
+    GitBranch,
+    GitMerge,
+    GitRebase,
+    ShieldCheck,
 }
 
 /// The icons are drawn on a 16 by 16 grid and scaled to the rectangle.
@@ -152,6 +161,67 @@ pub(crate) fn paint(ui: &Ui, rect: Rect, icon: MenuIcon, color: Color32) {
             canvas.arc((8.0, 8.0), 5.5, 20.0, 300.0);
             canvas.line(&[(13.2, 2.8), (13.4, 6.4), (9.8, 6.2)]);
         }
+        MenuIcon::ArrowUp => {
+            canvas.line(&[(3.5, 7.0), (8.0, 2.5), (12.5, 7.0)]);
+            canvas.line(&[(8.0, 2.5), (8.0, 13.5)]);
+        }
+        MenuIcon::ArrowUpFromLine => {
+            canvas.line(&[(3.5, 6.0), (8.0, 1.5), (12.5, 6.0)]);
+            canvas.line(&[(8.0, 1.5), (8.0, 11.5)]);
+            canvas.line(&[(3.5, 14.5), (12.5, 14.5)]);
+        }
+        MenuIcon::X => {
+            canvas.line(&[(4.0, 4.0), (12.0, 12.0)]);
+            canvas.line(&[(12.0, 4.0), (4.0, 12.0)]);
+        }
+        MenuIcon::CircleAlert => {
+            canvas.circle((8.0, 8.0), 6.5);
+            canvas.line(&[(8.0, 4.8), (8.0, 8.5)]);
+            canvas.line(&[(8.0, 11.0), (8.0, 11.1)]);
+        }
+        MenuIcon::Cloud => {
+            canvas.arc((4.5, 10.0), 2.5, 90.0, 270.0);
+            canvas.arc((8.0, 7.5), 3.5, 180.0, 360.0);
+            canvas.arc((11.5, 10.0), 2.5, -90.0, 90.0);
+            canvas.line(&[(4.5, 12.5), (11.5, 12.5)]);
+        }
+        MenuIcon::GitBranch => {
+            canvas.circle((4.5, 3.5), 1.7);
+            canvas.circle((4.5, 12.5), 1.7);
+            canvas.circle((11.5, 5.5), 1.7);
+            canvas.line(&[(4.5, 5.2), (4.5, 10.8)]);
+            canvas.line(&[(11.5, 7.2), (11.0, 9.0), (8.0, 10.0), (4.5, 10.5)]);
+        }
+        MenuIcon::GitMerge => {
+            canvas.circle((4.0, 4.0), 1.7);
+            canvas.circle((12.0, 12.0), 1.7);
+            canvas.line(&[
+                (4.0, 5.7),
+                (4.0, 8.0),
+                (4.6, 10.4),
+                (6.5, 11.6),
+                (10.3, 12.0),
+            ]);
+        }
+        MenuIcon::GitRebase => {
+            canvas.circle((3.5, 3.5), 1.7);
+            canvas.circle((3.5, 12.5), 1.7);
+            canvas.circle((12.5, 12.5), 1.7);
+            canvas.line(&[(3.5, 5.2), (3.5, 10.8)]);
+            canvas.line(&[(8.0, 2.0), (10.5, 4.0), (8.0, 6.0)]);
+            canvas.line(&[(10.5, 4.0), (11.5, 4.0), (12.5, 5.0), (12.5, 10.8)]);
+        }
+        MenuIcon::ShieldCheck => {
+            canvas.closed(&[
+                (8.0, 1.5),
+                (13.0, 3.5),
+                (13.0, 8.0),
+                (8.0, 14.5),
+                (3.0, 8.0),
+                (3.0, 3.5),
+            ]);
+            canvas.line(&[(5.8, 8.0), (7.3, 9.5), (10.3, 6.5)]);
+        }
     }
 }
 
@@ -171,6 +241,15 @@ mod tests {
             MenuIcon::Paste,
             MenuIcon::Trash,
             MenuIcon::Refresh,
+            MenuIcon::ArrowUp,
+            MenuIcon::ArrowUpFromLine,
+            MenuIcon::X,
+            MenuIcon::CircleAlert,
+            MenuIcon::Cloud,
+            MenuIcon::GitBranch,
+            MenuIcon::GitMerge,
+            MenuIcon::GitRebase,
+            MenuIcon::ShieldCheck,
         ];
         let rect = Rect::from_min_size(Pos2::new(20.0, 20.0), vec2(16.0, 16.0));
         for icon in icons {

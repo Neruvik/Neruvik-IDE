@@ -8,7 +8,7 @@ pub(crate) mod editor;
 mod highlight;
 pub(crate) use highlight::colored_lines;
 pub(crate) mod line_rows;
-mod menu_icons;
+pub(crate) mod menu_icons;
 mod problem_card;
 mod problem_rows;
 mod rail;

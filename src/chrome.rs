@@ -355,6 +355,8 @@ pub fn window_buttons(ui: &mut Ui, ctx: &Context) {
     ui.add_space(13.0);
 }
 
+/// Install the interface and code fonts: the system's on macOS and Windows, Inter and Roboto
+/// Mono, as in the design, on Linux.
 pub fn install_native_fonts(ctx: &Context) {
     let mut fonts = egui::FontDefinitions::default();
     let mut insert = |name: &str, path: &Path, family| {
@@ -394,6 +396,31 @@ pub fn install_native_fonts(ctx: &Context) {
             &folder.join("consola.ttf"),
             egui::FontFamily::Monospace,
         );
+    }
+    // On Linux there is no system font to rely on, so the design's fonts go first and the
+    // default ones stay behind them for the glyphs they lack. macOS and Windows keep theirs,
+    // and the files are not compiled in there.
+    #[cfg(target_os = "linux")]
+    for (name, bytes, family) in [
+        (
+            "inter",
+            &include_bytes!("../assets/fonts/Inter.ttf")[..],
+            egui::FontFamily::Proportional,
+        ),
+        (
+            "roboto-mono",
+            &include_bytes!("../assets/fonts/RobotoMono.ttf")[..],
+            egui::FontFamily::Monospace,
+        ),
+    ] {
+        fonts
+            .font_data
+            .insert(name.into(), egui::FontData::from_static(bytes).into());
+        fonts
+            .families
+            .entry(family)
+            .or_default()
+            .insert(0, name.into());
     }
     ctx.set_fonts(fonts);
 }
