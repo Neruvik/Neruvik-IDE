@@ -209,9 +209,6 @@ history.select:
 history.compare_work:
   en: "Compare with working dir"
   pl: "Porównaj z katalogiem roboczym"
-history.menu.window:
-  en: "Show full commit…"
-  pl: "Pokaż cały commit…"
 history.view.list:
   en: "List"
   pl: "Lista"
@@ -1312,3 +1309,240 @@ git.operation.abort.confirm:
 git.operation.unresolved:
   en: "Resolve every conflict before you continue."
   pl: "Rozwiąż wszystkie konflikty, zanim kontynuujesz."
+history.menu.cherry_pick:
+  en: "Cherry-pick"
+  pl: "Cherry-pick"
+history.menu.revert:
+  en: "Revert (create undoing commit)"
+  pl: "Cofnij (utwórz commit cofający)"
+history.menu.squash:
+  en: "Squash into previous"
+  pl: "Połącz z poprzednim"
+history.menu.reword:
+  en: "Reword message"
+  pl: "Zmień opis"
+history.menu.rebase:
+  en: "Interactive rebase from here…"
+  pl: "Rebase interaktywny od tego miejsca…"
+history.menu.drop:
+  en: "Drop commit from history…"
+  pl: "Usuń commit z historii…"
+history.menu.reset:
+  en: "Reset branch to this commit"
+  pl: "Zresetuj gałąź do tego commita"
+history.menu.reset_soft:
+  en: "Soft: keep changes staged"
+  pl: "Soft: zostaw zmiany w poczekalni"
+history.menu.reset_mixed:
+  en: "Mixed: keep changes unstaged"
+  pl: "Mixed: zostaw zmiany w katalogu roboczym"
+history.menu.reset_hard:
+  en: "Hard: discard all changes…"
+  pl: "Hard: odrzuć wszystkie zmiany…"
+history.menu.branch:
+  en: "Create branch here…"
+  pl: "Utwórz gałąź tutaj…"
+history.menu.tag:
+  en: "Create tag here…"
+  pl: "Utwórz tag tutaj…"
+history.menu.busy:
+  en: "Wait for the running git command, or finish the rebase, merge, cherry-pick or revert that is in progress."
+  pl: "Poczekaj na działające polecenie git albo zakończ rebase, merge, cherry-pick lub revert w toku."
+history.menu.not_on_branch:
+  en: "Only commits of the checked-out branch can be rewritten."
+  pl: "Można przepisywać tylko commity wyewidencjonowanej gałęzi."
+history.menu.is_merge:
+  en: "A merge commit cannot be rewritten here."
+  pl: "Commita scalającego nie można tu przepisać."
+history.menu.no_previous:
+  en: "The first commit has no previous commit to squash into."
+  pl: "Pierwszy commit nie ma poprzedniego, z którym można go połączyć."
+git.rewrite.nothing:
+  en: "There are no commits to rewrite."
+  pl: "Nie ma commitów do przepisania."
+git.rewrite.no_previous:
+  en: "The first commit has no previous commit to squash into."
+  pl: "Pierwszy commit nie ma poprzedniego, z którym można go połączyć."
+git.rewrite.empty_message:
+  en: "A commit message cannot be empty."
+  pl: "Opis commita nie może być pusty."
+git.rewrite.first_squash:
+  en: "The first commit cannot be squashed or fixed up: there is nothing before it."
+  pl: "Pierwszego commita nie można połączyć z poprzednim: nic go nie poprzedza."
+git.rewrite.commits.one:
+  en: "%{n} commit"
+  pl: "%{n} commit"
+git.rewrite.commits.few:
+  en: "%{n} commits"
+  pl: "%{n} commity"
+git.rewrite.commits.many:
+  en: "%{n} commits"
+  pl: "%{n} commitów"
+git.rewrite.commits_is.one:
+  en: "%{n} commit is"
+  pl: "%{n} commit jest"
+git.rewrite.commits_is.few:
+  en: "%{n} commits are"
+  pl: "%{n} commity są"
+git.rewrite.commits_is.many:
+  en: "%{n} commits are"
+  pl: "%{n} commitów jest"
+git.rewrite.impact:
+  en: "%{what} %{noun}."
+  pl: "%{what} %{noun}."
+git.rewrite.noun.rewritten:
+  en: "will be rewritten and get new hashes"
+  pl: "zostanie przepisanych i dostanie nowe hashe"
+git.rewrite.noun.leave:
+  en: "will leave the branch"
+  pl: "zniknie z gałęzi"
+git.rewrite.pushed:
+  en: "%{what} already on %{remote}: afterwards the push needs --force-with-lease."
+  pl: "%{what} już na %{remote}: potem wypchnięcie wymaga --force-with-lease."
+git.rewrite.not_pushed:
+  en: "None of them has been pushed."
+  pl: "Żaden z nich nie został wypchnięty."
+git.rewrite.backup_note:
+  en: "The branch is saved first as neruvik-backup/<branch>-<time>."
+  pl: "Gałąź zostanie najpierw zapisana jako neruvik-backup/<gałąź>-<czas>."
+git.rewrite.drop.title:
+  en: "Drop this commit?"
+  pl: "Usunąć ten commit?"
+git.rewrite.drop.body:
+  en: "The commit is taken out of history. Its changes are gone from the branch, and every later commit is replayed without it."
+  pl: "Commit zostanie usunięty z historii. Jego zmiany znikną z gałęzi, a każdy późniejszy commit zostanie odtworzony bez niego."
+git.rewrite.drop.confirm:
+  en: "Drop commit"
+  pl: "Usuń commit"
+git.rewrite.squash.title:
+  en: "Squash into the previous commit?"
+  pl: "Połączyć z poprzednim commitem?"
+git.rewrite.squash.body:
+  en: "The commit is folded into the one before it, which keeps its message. Every later commit is replayed."
+  pl: "Commit zostanie wchłonięty przez poprzedni, który zachowa swój opis. Każdy późniejszy commit zostanie odtworzony."
+git.rewrite.squash.confirm:
+  en: "Squash"
+  pl: "Połącz"
+git.rewrite.reset.title:
+  en: "Reset the branch with --hard?"
+  pl: "Zresetować gałąź z --hard?"
+git.rewrite.reset.body:
+  en: "%{branch} moves to this commit. The working directory and the index are set to it as well."
+  pl: "%{branch} przesunie się na ten commit. Katalog roboczy i poczekalnia też zostaną do niego ustawione."
+git.rewrite.reset.confirm:
+  en: "Reset hard"
+  pl: "Zresetuj (hard)"
+git.rewrite.reset.dirty:
+  en: "%{count} files with uncommitted changes will be lost for good."
+  pl: "Niezacommitowane zmiany w %{count} plikach przepadną bezpowrotnie."
+git.rewrite.reword.title:
+  en: "Reword message"
+  pl: "Zmień opis"
+git.rewrite.reword.confirm:
+  en: "Reword"
+  pl: "Zmień opis"
+git.rewrite.branch.title:
+  en: "Create branch"
+  pl: "Utwórz gałąź"
+git.rewrite.tag.title:
+  en: "Create tag"
+  pl: "Utwórz tag"
+git.rewrite.name_hint:
+  en: "Name"
+  pl: "Nazwa"
+git.rewrite.create:
+  en: "Create"
+  pl: "Utwórz"
+git.rewrite.done.cherry_pick:
+  en: "Commit cherry-picked."
+  pl: "Commit przeniesiony (cherry-pick)."
+git.rewrite.done.revert:
+  en: "Commit reverted."
+  pl: "Commit cofnięty."
+git.rewrite.done.reset:
+  en: "Branch reset."
+  pl: "Gałąź zresetowana."
+git.rewrite.done.branch:
+  en: "Branch created and checked out."
+  pl: "Gałąź utworzona i wybrana."
+git.rewrite.done.tag:
+  en: "Tag created."
+  pl: "Tag utworzony."
+git.rewrite.done.rebase:
+  en: "History rewritten."
+  pl: "Historia przepisana."
+git.rewrite.rebase.title:
+  en: "Interactive rebase"
+  pl: "Rebase interaktywny"
+git.rewrite.rebase.onto:
+  en: "onto %{onto}"
+  pl: "na %{onto}"
+git.rewrite.rebase.root:
+  en: "from the first commit"
+  pl: "od pierwszego commita"
+git.rewrite.rebase.action:
+  en: "Action"
+  pl: "Akcja"
+git.rewrite.rebase.commits:
+  en: "Commits, oldest first"
+  pl: "Commity, od najstarszego"
+git.rewrite.rebase.hint.move:
+  en: "⌥↑ / ⌥↓ move"
+  pl: "⌥↑ / ⌥↓ przenieś"
+git.rewrite.rebase.hint.pick:
+  en: "P pick"
+  pl: "P pick"
+git.rewrite.rebase.hint.reword:
+  en: "R reword"
+  pl: "R reword"
+git.rewrite.rebase.hint.squash:
+  en: "S squash"
+  pl: "S squash"
+git.rewrite.rebase.hint.fixup:
+  en: "F fixup"
+  pl: "F fixup"
+git.rewrite.rebase.hint.drop:
+  en: "D drop"
+  pl: "D drop"
+git.rewrite.rebase.pushed_tip:
+  en: "Commit is already on a remote branch"
+  pl: "Commit jest już na zdalnej gałęzi"
+git.rewrite.rebase.no_message:
+  en: "Select a commit set to reword, or one that has others squashed into it, to edit its message."
+  pl: "Wybierz commit z akcją reword albo taki, z którym łączysz inne, aby zmienić jego opis."
+git.rewrite.rebase.squashed:
+  en: "Squashed commit message"
+  pl: "Opis połączonego commita"
+git.rewrite.rebase.squashed_hint:
+  en: "%{list} → one commit. Edit the message that will be saved."
+  pl: "%{list} → jeden commit. Zmień opis, który zostanie zapisany."
+git.rewrite.rebase.reworded:
+  en: "New commit message"
+  pl: "Nowy opis commita"
+git.rewrite.rebase.reworded_hint:
+  en: "Edit the message that will be saved."
+  pl: "Zmień opis, który zostanie zapisany."
+git.rewrite.rebase.combine:
+  en: "Combine messages automatically"
+  pl: "Połącz opisy automatycznie"
+git.rewrite.rebase.keep_author:
+  en: "Keep the author of the first commit"
+  pl: "Zachowaj autora pierwszego commita"
+git.rewrite.rebase.pushed_warning:
+  en: "Rebase will rewrite history. %{what} already pushed — after finishing, the push needs --force-with-lease."
+  pl: "Rebase przepisze historię. %{what} już wypchnięte — po zakończeniu wypchnięcie wymaga --force-with-lease."
+git.rewrite.rebase.rewrites:
+  en: "Rebase will rewrite history. No commit has been pushed."
+  pl: "Rebase przepisze historię. Żaden commit nie został wypchnięty."
+git.rewrite.rebase.backup:
+  en: "Create a backup of the branch"
+  pl: "Utwórz kopię zapasową gałęzi"
+git.rewrite.rebase.autostash:
+  en: "Autostash uncommitted changes"
+  pl: "Odłóż niezacommitowane zmiany (autostash)"
+git.rewrite.rebase.start:
+  en: "Start rebase"
+  pl: "Rozpocznij rebase"
+git.rewrite.done.stopped:
+  en: "Stopped on conflicts: settle them in the Git panel to go on."
+  pl: "Zatrzymano na konfliktach: rozstrzygnij je w panelu Git, aby kontynuować."

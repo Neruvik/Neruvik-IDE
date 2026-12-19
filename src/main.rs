@@ -2612,6 +2612,7 @@ impl App {
         self.diff_window(ctx);
         self.compare_window(ctx);
         self.stash_branch_window(ctx);
+        self.rewrite_window(ctx);
         self.discard_window(ctx);
         self.hunk_window(ctx);
         self.guard_window(ctx);

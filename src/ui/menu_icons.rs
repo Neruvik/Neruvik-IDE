@@ -22,6 +22,18 @@ pub(crate) enum MenuIcon {
     GitMerge,
     GitRebase,
     ShieldCheck,
+    GitCompare,
+    GitCompareArrows,
+    GitCommit,
+    Undo,
+    Squash,
+    Pencil,
+    Tag,
+    GitBranchPlus,
+    Reset,
+    FileDiff,
+    ClipboardCopy,
+    Check,
 }
 
 /// The icons are drawn on a 16 by 16 grid and scaled to the rectangle.
@@ -105,6 +117,130 @@ fn folder(canvas: &Canvas<'_>) {
     ]);
 }
 
+/// The icons of the commit menu and the rebase dialog.
+fn paint_history(canvas: &Canvas<'_>, icon: MenuIcon) {
+    match icon {
+        MenuIcon::GitCompare => {
+            canvas.circle((4.0, 3.5), 1.7);
+            canvas.circle((12.0, 12.5), 1.7);
+            canvas.line(&[(4.0, 5.2), (4.0, 12.5), (9.0, 12.5)]);
+            canvas.line(&[(12.0, 10.8), (12.0, 3.5), (7.0, 3.5)]);
+            canvas.line(&[(8.5, 1.8), (7.0, 3.5), (8.5, 5.2)]);
+        }
+        MenuIcon::GitCompareArrows => {
+            canvas.circle((4.0, 3.5), 1.7);
+            canvas.circle((12.0, 12.5), 1.7);
+            canvas.line(&[(4.0, 5.2), (4.0, 12.5), (9.0, 12.5)]);
+            canvas.line(&[(12.0, 10.8), (12.0, 3.5), (7.0, 3.5)]);
+            canvas.line(&[(7.5, 10.8), (9.2, 12.5), (7.5, 14.2)]);
+            canvas.line(&[(8.5, 1.8), (7.0, 3.5), (8.5, 5.2)]);
+        }
+        MenuIcon::GitCommit => {
+            canvas.circle((8.0, 8.0), 2.6);
+            canvas.line(&[(1.5, 8.0), (5.4, 8.0)]);
+            canvas.line(&[(10.6, 8.0), (14.5, 8.0)]);
+        }
+        MenuIcon::Undo => {
+            canvas.line(&[(5.5, 3.5), (2.5, 6.5), (5.5, 9.5)]);
+            canvas.line(&[
+                (2.5, 6.5),
+                (10.0, 6.5),
+                (13.5, 8.5),
+                (13.5, 11.0),
+                (11.0, 13.0),
+                (7.0, 13.0),
+            ]);
+        }
+        MenuIcon::Squash => {
+            canvas.rect((1.5, 1.5), (6.5, 6.5), 1.0);
+            canvas.rect((9.5, 9.5), (14.5, 14.5), 1.0);
+            canvas.line(&[(9.5, 4.0), (12.0, 4.0), (12.0, 7.0)]);
+            canvas.line(&[(6.5, 12.0), (4.0, 12.0), (4.0, 9.0)]);
+            canvas.line(&[(10.5, 5.5), (12.0, 7.2), (13.5, 5.5)]);
+            canvas.line(&[(2.5, 10.5), (4.0, 8.8), (5.5, 10.5)]);
+        }
+        MenuIcon::Pencil => {
+            canvas.closed(&[
+                (11.0, 2.0),
+                (14.0, 5.0),
+                (5.0, 14.0),
+                (1.8, 14.2),
+                (2.0, 11.0),
+            ]);
+            canvas.line(&[(9.0, 4.0), (12.0, 7.0)]);
+        }
+        MenuIcon::Tag => {
+            canvas.closed(&[(1.5, 2.0), (8.5, 2.0), (14.5, 8.0), (8.0, 14.5), (1.5, 8.0)]);
+            canvas.circle((5.0, 5.5), 1.0);
+        }
+        MenuIcon::GitBranchPlus => {
+            canvas.circle((4.5, 3.5), 1.7);
+            canvas.circle((4.5, 12.5), 1.7);
+            canvas.circle((11.5, 4.5), 1.7);
+            canvas.line(&[(4.5, 5.2), (4.5, 10.8)]);
+            canvas.line(&[(11.5, 6.2), (10.8, 8.2), (8.0, 9.0), (4.8, 9.6)]);
+            canvas.line(&[(12.0, 11.0), (12.0, 15.0)]);
+            canvas.line(&[(10.0, 13.0), (14.0, 13.0)]);
+        }
+        MenuIcon::Reset => {
+            canvas.arc((8.5, 8.5), 5.5, -240.0, 40.0);
+            canvas.line(&[(2.0, 2.5), (2.6, 6.2), (6.2, 5.8)]);
+        }
+        MenuIcon::FileDiff => {
+            file(canvas);
+            canvas.line(&[(8.0, 6.8), (8.0, 10.2)]);
+            canvas.line(&[(6.3, 8.5), (9.7, 8.5)]);
+            canvas.line(&[(6.3, 12.0), (9.7, 12.0)]);
+        }
+        MenuIcon::ClipboardCopy => {
+            canvas.rect((3.0, 3.0), (13.0, 14.5), 1.5);
+            canvas.rect((5.5, 1.5), (10.5, 4.5), 1.0);
+            canvas.line(&[(10.0, 9.5), (6.0, 9.5)]);
+            canvas.line(&[(7.5, 8.0), (6.0, 9.5), (7.5, 11.0)]);
+        }
+        MenuIcon::Check => {
+            canvas.line(&[(3.0, 8.5), (6.5, 12.0), (13.0, 4.5)]);
+        }
+        MenuIcon::Cloud => {
+            canvas.arc((4.5, 10.0), 2.5, 90.0, 270.0);
+            canvas.arc((8.0, 7.5), 3.5, 180.0, 360.0);
+            canvas.arc((11.5, 10.0), 2.5, -90.0, 90.0);
+            canvas.line(&[(4.5, 12.5), (11.5, 12.5)]);
+        }
+        MenuIcon::GitMerge => {
+            canvas.circle((4.0, 4.0), 1.7);
+            canvas.circle((12.0, 12.0), 1.7);
+            canvas.line(&[
+                (4.0, 5.7),
+                (4.0, 8.0),
+                (4.6, 10.4),
+                (6.5, 11.6),
+                (10.3, 12.0),
+            ]);
+        }
+        MenuIcon::GitRebase => {
+            canvas.circle((3.5, 3.5), 1.7);
+            canvas.circle((3.5, 12.5), 1.7);
+            canvas.circle((12.5, 12.5), 1.7);
+            canvas.line(&[(3.5, 5.2), (3.5, 10.8)]);
+            canvas.line(&[(8.0, 2.0), (10.5, 4.0), (8.0, 6.0)]);
+            canvas.line(&[(10.5, 4.0), (11.5, 4.0), (12.5, 5.0), (12.5, 10.8)]);
+        }
+        MenuIcon::ShieldCheck => {
+            canvas.closed(&[
+                (8.0, 1.5),
+                (13.0, 3.5),
+                (13.0, 8.0),
+                (8.0, 14.5),
+                (3.0, 8.0),
+                (3.0, 3.5),
+            ]);
+            canvas.line(&[(5.8, 8.0), (7.3, 9.5), (10.3, 6.5)]);
+        }
+        _ => {}
+    }
+}
+
 /// Draw `icon` in `rect`.
 pub(crate) fn paint(ui: &Ui, rect: Rect, icon: MenuIcon, color: Color32) {
     let canvas = Canvas {
@@ -179,12 +315,6 @@ pub(crate) fn paint(ui: &Ui, rect: Rect, icon: MenuIcon, color: Color32) {
             canvas.line(&[(8.0, 4.8), (8.0, 8.5)]);
             canvas.line(&[(8.0, 11.0), (8.0, 11.1)]);
         }
-        MenuIcon::Cloud => {
-            canvas.arc((4.5, 10.0), 2.5, 90.0, 270.0);
-            canvas.arc((8.0, 7.5), 3.5, 180.0, 360.0);
-            canvas.arc((11.5, 10.0), 2.5, -90.0, 90.0);
-            canvas.line(&[(4.5, 12.5), (11.5, 12.5)]);
-        }
         MenuIcon::GitBranch => {
             canvas.circle((4.5, 3.5), 1.7);
             canvas.circle((4.5, 12.5), 1.7);
@@ -192,36 +322,22 @@ pub(crate) fn paint(ui: &Ui, rect: Rect, icon: MenuIcon, color: Color32) {
             canvas.line(&[(4.5, 5.2), (4.5, 10.8)]);
             canvas.line(&[(11.5, 7.2), (11.0, 9.0), (8.0, 10.0), (4.5, 10.5)]);
         }
-        MenuIcon::GitMerge => {
-            canvas.circle((4.0, 4.0), 1.7);
-            canvas.circle((12.0, 12.0), 1.7);
-            canvas.line(&[
-                (4.0, 5.7),
-                (4.0, 8.0),
-                (4.6, 10.4),
-                (6.5, 11.6),
-                (10.3, 12.0),
-            ]);
-        }
-        MenuIcon::GitRebase => {
-            canvas.circle((3.5, 3.5), 1.7);
-            canvas.circle((3.5, 12.5), 1.7);
-            canvas.circle((12.5, 12.5), 1.7);
-            canvas.line(&[(3.5, 5.2), (3.5, 10.8)]);
-            canvas.line(&[(8.0, 2.0), (10.5, 4.0), (8.0, 6.0)]);
-            canvas.line(&[(10.5, 4.0), (11.5, 4.0), (12.5, 5.0), (12.5, 10.8)]);
-        }
-        MenuIcon::ShieldCheck => {
-            canvas.closed(&[
-                (8.0, 1.5),
-                (13.0, 3.5),
-                (13.0, 8.0),
-                (8.0, 14.5),
-                (3.0, 8.0),
-                (3.0, 3.5),
-            ]);
-            canvas.line(&[(5.8, 8.0), (7.3, 9.5), (10.3, 6.5)]);
-        }
+        MenuIcon::GitCompare
+        | MenuIcon::GitCompareArrows
+        | MenuIcon::GitCommit
+        | MenuIcon::Undo
+        | MenuIcon::Squash
+        | MenuIcon::Pencil
+        | MenuIcon::Tag
+        | MenuIcon::GitBranchPlus
+        | MenuIcon::Reset
+        | MenuIcon::FileDiff
+        | MenuIcon::ClipboardCopy
+        | MenuIcon::Check
+        | MenuIcon::Cloud
+        | MenuIcon::GitMerge
+        | MenuIcon::GitRebase
+        | MenuIcon::ShieldCheck => paint_history(&canvas, icon),
     }
 }
 
@@ -250,6 +366,18 @@ mod tests {
             MenuIcon::GitMerge,
             MenuIcon::GitRebase,
             MenuIcon::ShieldCheck,
+            MenuIcon::GitCompare,
+            MenuIcon::GitCompareArrows,
+            MenuIcon::GitCommit,
+            MenuIcon::Undo,
+            MenuIcon::Squash,
+            MenuIcon::Pencil,
+            MenuIcon::Tag,
+            MenuIcon::GitBranchPlus,
+            MenuIcon::Reset,
+            MenuIcon::FileDiff,
+            MenuIcon::ClipboardCopy,
+            MenuIcon::Check,
         ];
         let rect = Rect::from_min_size(Pos2::new(20.0, 20.0), vec2(16.0, 16.0));
         for icon in icons {

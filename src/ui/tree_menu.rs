@@ -271,17 +271,17 @@ fn file_manager() -> String {
 }
 
 /// Where a label starts, from the left edge of its row: the icon column of the design.
-const LABEL_INSET: f32 = 28.0;
+pub(super) const LABEL_INSET: f32 = 28.0;
 /// The widths of the menu and of its submenus, as in the design.
-const MENU_WIDTH: f32 = 220.0;
+pub(super) const MENU_WIDTH: f32 = 220.0;
 const SUBMENU_WIDTH: f32 = 190.0;
 /// The height of a row of the menu, as in the design.
-const ROW_HEIGHT: f32 = 26.0;
+pub(super) const ROW_HEIGHT: f32 = 26.0;
 
 /// Style a menu, or a submenu, like the design: rows of 26 points with room for an icon on
 /// the left, the active color under the pointer, and thin separators. Each submenu is a
 /// new `Ui`, so it has to be styled again.
-fn style_menu(ui: &mut Ui, width: f32) {
+pub(super) fn style_menu(ui: &mut Ui, width: f32) {
     // A fixed width: rows and separators fill what is available, so without one the popup
     // would grow to the width of the window.
     ui.set_width(width);
@@ -309,7 +309,7 @@ fn style_menu(ui: &mut Ui, width: f32) {
 }
 
 /// A thin line between groups, with room above and below it.
-fn separator(ui: &mut Ui) {
+pub(super) fn separator(ui: &mut Ui) {
     let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 9.0), Sense::hover());
     ui.painter().hline(
         rect.x_range().shrink(2.0),
@@ -318,7 +318,7 @@ fn separator(ui: &mut Ui) {
     );
 }
 
-fn mark(ui: &Ui, response: &egui::Response, icon: Option<MenuIcon>, enabled: bool) {
+pub(super) fn mark(ui: &Ui, response: &egui::Response, icon: Option<MenuIcon>, enabled: bool) {
     if let Some(icon) = icon {
         let center = egui::pos2(response.rect.left() + 14.0, response.rect.center().y);
         let color = if enabled {
@@ -335,7 +335,7 @@ fn mark(ui: &Ui, response: &egui::Response, icon: Option<MenuIcon>, enabled: boo
     }
 }
 
-fn entry(ui: &mut Ui, label: &str, icon: Option<MenuIcon>, enabled: bool) -> bool {
+pub(super) fn entry(ui: &mut Ui, label: &str, icon: Option<MenuIcon>, enabled: bool) -> bool {
     shortcut_entry(ui, label, icon, enabled, None)
 }
 
@@ -377,7 +377,12 @@ fn shortcut_entry(
     clicked
 }
 
-fn submenu(ui: &mut Ui, label: String, icon: Option<MenuIcon>, add: impl FnOnce(&mut Ui)) {
+pub(super) fn submenu(
+    ui: &mut Ui,
+    label: String,
+    icon: Option<MenuIcon>,
+    add: impl FnOnce(&mut Ui),
+) {
     let response = ui
         .menu_button(label, |ui| {
             style_menu(ui, SUBMENU_WIDTH);

@@ -1,0 +1,143 @@
+{
+  "name": "Cherry-pick a commit of another branch",
+  "feature": "git.history-menu",
+  "fixture": "rust-basic",
+  "git": true,
+  "files": {
+    ".gitignore": ".neruvik/\n"
+  },
+  "setup": [
+    {
+      "write_file": {
+        "path": "docs/first.txt",
+        "text": "one\n"
+      }
+    },
+    {
+      "git": [
+        "add",
+        "."
+      ]
+    },
+    {
+      "git": [
+        "commit",
+        "--quiet",
+        "--message=First note"
+      ]
+    },
+    {
+      "write_file": {
+        "path": "docs/second.txt",
+        "text": "two\n"
+      }
+    },
+    {
+      "git": [
+        "add",
+        "."
+      ]
+    },
+    {
+      "git": [
+        "commit",
+        "--quiet",
+        "--message=Second note"
+      ]
+    },
+    {
+      "write_file": {
+        "path": "docs/third.txt",
+        "text": "three\n"
+      }
+    },
+    {
+      "git": [
+        "add",
+        "."
+      ]
+    },
+    {
+      "git": [
+        "commit",
+        "--quiet",
+        "--message=Third note"
+      ]
+    }
+  ],
+  "modes": [
+    "headless"
+  ],
+  "steps": [
+    {
+      "open": "src/lib.rs"
+    },
+    {
+      "click": "File history"
+    },
+    {
+      "click": "×"
+    },
+    {
+      "expect": {
+        "visible": "Third note"
+      }
+    },
+    {
+      "git": [
+        "checkout",
+        "--quiet",
+        "-b",
+        "side",
+        "HEAD~2"
+      ]
+    },
+    {
+      "write_file": {
+        "path": "docs/side.txt",
+        "text": "x\n"
+      }
+    },
+    {
+      "git": [
+        "add",
+        "."
+      ]
+    },
+    {
+      "git": [
+        "commit",
+        "--quiet",
+        "--message=Side note"
+      ]
+    },
+    {
+      "git": [
+        "checkout",
+        "--quiet",
+        "-"
+      ]
+    },
+    {
+      "click": "Refresh"
+    },
+    {
+      "right_click": "Side note"
+    },
+    {
+      "click": "Cherry-pick"
+    },
+    {
+      "expect": {
+        "status_contains": "cherry-picked"
+      }
+    },
+    {
+      "expect": {
+        "git": {
+          "subject": "Side note"
+        }
+      }
+    }
+  ]
+}

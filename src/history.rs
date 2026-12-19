@@ -4,6 +4,7 @@ use super::{
 };
 use crate::git::Change;
 use crate::git::stash::{self, Listing, Rev};
+use crate::ui::commit_menu::{Target, commit_menu};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 pub const LIMIT: usize = 300;
@@ -280,6 +281,16 @@ pub fn parse_file_log(output: &str, path: &Path) -> Vec<Row> {
 /// The checked-out branch and how many of the loaded commits it holds: with every
 /// branch in the graph, the count a forge shows for that branch.
 pub fn on_head(rows: &[Row]) -> Option<(String, usize)> {
+    let (head, seen) = head_ancestry(rows)?;
+    Some((head, seen.len()))
+}
+
+/// The loaded commits that HEAD contains, itself included.
+pub fn head_line(rows: &[Row]) -> std::collections::HashSet<String> {
+    head_ancestry(rows).map_or_default(|(_, seen)| seen)
+}
+
+fn head_ancestry(rows: &[Row]) -> Option<(String, std::collections::HashSet<String>)> {
     let head = rows.iter().find_map(|row| {
         row.commit.refs.iter().find_map(|name| {
             let name = name.trim();
@@ -301,12 +312,12 @@ pub fn on_head(rows: &[Row]) -> Option<(String, usize)> {
             stack.extend(next.iter().map(String::as_str));
         }
     }
-    Some((
-        head.0,
-        seen.iter()
-            .filter(|hash| parents.contains_key(*hash))
-            .count(),
-    ))
+    let seen = seen
+        .into_iter()
+        .filter(|hash| parents.contains_key(hash))
+        .map(str::to_owned)
+        .collect();
+    Some((head.0, seen))
 }
 
 /// Whether a commit matches the graph search: hash prefix, subject, author or reference.
@@ -828,6 +839,8 @@ impl App {
         let now = now();
         let (mut open, mut older) = (None, false);
         let mut menu = None;
+        let busy = self.git_blocked();
+        let head_line = &self.git.history_head_line;
         egui::ScrollArea::vertical()
             .id_salt("git-history")
             .auto_shrink([false, false])
@@ -860,7 +873,12 @@ impl App {
                         open = Some(row.commit.hash.clone());
                     }
                     response.context_menu(|ui| {
-                        if let Some(choice) = commit_menu(ui, &row.commit) {
+                        let target = Target {
+                            commit: &row.commit,
+                            on_branch: !file_mode && head_line.contains(&row.commit.hash),
+                            busy,
+                        };
+                        if let Some(choice) = commit_menu(ui, &target) {
                             menu = Some(choice);
                         }
                     });
@@ -886,6 +904,7 @@ impl App {
         };
         let split = self.preferences.diff.layout == crate::diff_view::Layout::Split;
         let mut clicks = Vec::new();
+        let busy = self.git_blocked();
         match &self.git.history_detail {
             None => {
                 ui.spinner();
@@ -896,7 +915,17 @@ impl App {
             Some(Ok(detail)) if self.git.history_file.is_some() => {
                 file_detail(ui, detail, split, &mut clicks);
             }
-            Some(Ok(detail)) => detail_pane(ui, detail, self.git.history_tree, &mut clicks),
+            Some(Ok(detail)) => {
+                let on_branch = self.git.history_file.is_none()
+                    && self.git.history_head_line.contains(&detail.commit.hash);
+                detail_pane(
+                    ui,
+                    detail,
+                    self.git.history_tree,
+                    (on_branch, busy),
+                    &mut clicks,
+                );
+            }
         }
         for click in clicks {
             self.apply_detail_click(&hash, click, ctx);
@@ -1052,7 +1081,13 @@ impl App {
 }
 
 /// A commit's message, author and files, as a list or a tree of folders.
-fn detail_pane(ui: &mut Ui, detail: &Detail, tree: bool, clicks: &mut Vec<DetailClick>) {
+fn detail_pane(
+    ui: &mut Ui,
+    detail: &Detail,
+    tree: bool,
+    (on_branch, busy): (bool, bool),
+    clicks: &mut Vec<DetailClick>,
+) {
     let commit = &detail.commit;
     ui.add(
         egui::Label::new(
@@ -1107,7 +1142,13 @@ fn detail_pane(ui: &mut Ui, detail: &Detail, tree: bool, clicks: &mut Vec<Detail
             clicks.push(DetailClick::Work);
         }
         ui.menu_button("\u{22ef}", |ui| {
-            if let Some((_, choice)) = commit_menu(ui, &commit_stub(commit)) {
+            let stub = commit_stub(commit);
+            let target = Target {
+                commit: &stub,
+                on_branch,
+                busy,
+            };
+            if let Some((_, choice)) = commit_menu(ui, &target) {
                 clicks.push(DetailClick::Menu(choice));
             }
         });
@@ -1382,49 +1423,23 @@ fn file_row(ui: &mut Ui, row: &Row, shown: bool, now: i64) -> egui::Response {
 }
 
 /// What the context menu of a commit asks for.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum CommitChoice {
     Work,
     Head,
     Another,
-    Window,
     CopyHash,
     CopyPatch,
     SavePatch,
-}
-
-fn commit_menu(ui: &mut Ui, commit: &Commit) -> Option<(String, CommitChoice)> {
-    let short = commit.hash.get(..7).unwrap_or(&commit.hash);
-    ui.label(
-        RichText::new(format!("{short}  {}", commit.subject))
-            .monospace()
-            .size(11.5)
-            .color(pal().muted),
-    );
-    ui.separator();
-    let mut choice = None;
-    for (item, label) in [
-        (CommitChoice::Work, t!("git.compare.menu.work")),
-        (CommitChoice::Head, t!("git.compare.menu.head")),
-        (CommitChoice::Another, t!("git.compare.menu.commit")),
-        (CommitChoice::Window, t!("history.menu.window")),
-        (CommitChoice::CopyHash, t!("git.compare.menu.copy_hash")),
-        (CommitChoice::SavePatch, t!("git.export.commit_save")),
-        (CommitChoice::CopyPatch, t!("git.export.commit_copy")),
-    ] {
-        if item_is_copy(item) {
-            ui.separator();
-        }
-        if ui.button(label).clicked() {
-            choice = Some((commit.hash.clone(), item));
-            ui.close();
-        }
-    }
-    choice
-}
-
-fn item_is_copy(item: CommitChoice) -> bool {
-    matches!(item, CommitChoice::CopyHash)
+    CherryPick,
+    Revert,
+    Squash,
+    Reword,
+    Rebase,
+    Drop,
+    Reset(crate::git::rewrite::Mode),
+    Branch,
+    Tag,
 }
 
 impl App {
@@ -1441,11 +1456,19 @@ impl App {
             CommitChoice::SavePatch => {
                 self.export_commit(hash, crate::git::export::Target::Patch, ctx);
             }
-            CommitChoice::Window => self.show_commit(hash, ctx),
             CommitChoice::CopyHash => {
                 ctx.copy_text(hash.to_owned());
                 self.status = t!("commit.hash_copied").into_owned();
             }
+            CommitChoice::CherryPick
+            | CommitChoice::Revert
+            | CommitChoice::Squash
+            | CommitChoice::Reword
+            | CommitChoice::Rebase
+            | CommitChoice::Drop
+            | CommitChoice::Reset(_)
+            | CommitChoice::Branch
+            | CommitChoice::Tag => self.start_rewrite(hash, choice, ctx),
         }
     }
 }
