@@ -16,7 +16,15 @@ Use the repository root. The default IDE enables WGPU, accessibility, all three 
 
 The minimal aliases select `--no-default-features --features minimal`. They use OpenGL via Glow and omit the default accessibility backend. Add `mysql`, `postgres`, `sqlite` or `http-scripts` as needed. Saved connections retain their settings. A missing driver or script engine reports an error. The Elasticsearch executable builds separately in both configurations. The IDE still uses Reqwest for HTTP and other features. Run `sh scripts/check-minimal.sh` to check the dependency graph on your platform.
 
-Cargo caches each feature combination separately. Stick to one during a work session. The dev profile optimizes egui, epaint, harfrust, read-fonts and syntect while keeping most dependencies at the default development optimization level. The release profile is unchanged. The translation catalog lives in `neruvik-locales` and is regenerated when files under `locales/` change.
+Cargo caches each feature combination separately. Stick to one during a work session.
+The dev profile optimizes egui, epaint, harfrust, read-fonts and syntect while keeping most
+dependencies at the default development optimization level. Workspace crates keep line tables
+for source locations in backtraces. Third-party dependencies omit debug information, and
+the IDE package uses 64 codegen units in this profile. For detailed debugging of both the
+IDE and its dependencies, build with
+`CARGO_PROFILE_DEV_DEBUG=2 cargo build --config 'profile.dev.package."*".debug=2'`.
+These profile settings apply to development builds. The translation catalog lives in `neruvik-locales` and is
+regenerated when files under `locales/` change.
 
 ## Use the local plugin marketplace
 
@@ -74,6 +82,22 @@ Use Python 3.12 or later and run `cargo fetch --locked` for both revisions first
 
 Run `python3 scripts/bench-build.py --mode full --samples 5` for the default IDE and standalone worker, or use `--mode minimal` for the minimal IDE and worker. If supplied, the baseline runs first and measures the embedded backend.
 
+On Linux, add `--phases` to time the final binary's `rustc` invocation and its
+C linker driver separately. The reported compiler column subtracts the linker
+from that invocation. The Cargo wall time also includes dependency work and
+scheduling. `--report FILE` records the raw samples as JSON. `--baseline-only`
+runs just the embedded revision, and `--scratch DIRECTORY` places disposable
+source copies and build artifacts on a volume with enough free space.
+
+```sh
+CARGO_BUILD_JOBS=2 python3 scripts/bench-build.py --baseline 744e045 --mode full \
+  --samples 5 --phases --report results.json
+```
+
+The backend series checks that the edited binary changes. After the worker
+series, Cargo must report the IDE fresh and the IDE's SHA-256 must match its
+hash before the worker builds.
+
 For persistent Cargo reports run `cargo fast --timings` or `cargo build --timings` and open the HTML report in `target/cargo-timings/`.
 
 ### Measurements on Linux
@@ -110,6 +134,42 @@ reported the IDE as fresh in 0.428–0.698 seconds. The IDE SHA-256 stayed
 `fd5227aa0b18f645072c18491e5c78dd9bb8bd593b8c956230972706f12de426`.
 This series verifies binary isolation. It used the current workspace and did not
 exercise an open editor, compare against the embedded baseline, or measure clean builds.
+
+### Default-feature tuning after the plugin split
+
+The measurements compare the embedded baseline at `744e045`, the full IDE at
+`a24f85a`, and the tuned build with
+third-party debug info omitted and the IDE package set to 64 codegen units. All
+three ran offline with default features on the same Linux x86-64 machine, with
+Rust 1.100.1, the `cc` driver, two Cargo jobs, a two-CPU quota and 8 GiB of RAM.
+Each clean IDE build used a fresh target directory and the same populated Cargo
+registry cache. Incremental compilation used the normal dev defaults. [#251](https://github.com/Neruvik/Neruvik-IDE/issues/251)
+
+| Build | Cargo wall time (s) | Binary rustc outside linker (s) | Linker (s) |
+| --- | ---: | ---: | ---: |
+| Embedded baseline, clean IDE | 661.091 | 28.144 | 1.246 |
+| Before tuning, clean IDE | 249.638 | 23.749 | 1.492 |
+| After tuning, clean IDE | 201.761 | 21.955 | 1.288 |
+| First standalone worker build after the full IDE | 18.836 | 0.593 | 0.105 |
+
+| Warm edit | Cargo samples (s) | Cargo median (range), s | Rustc outside linker median (range), s | Linker median (range), s |
+| --- | --- | --- | --- | --- |
+| Embedded baseline, editor | 5.576, 5.687, 4.979, 4.433, 4.792 | 4.979 (4.433–5.687) | 3.671 (3.395–4.361) | 0.723 (0.697–1.040) |
+| Before tuning, editor | 5.618, 5.518, 4.689, 6.864, 5.406 | 5.518 (4.689–6.864) | 3.517 (3.191–5.196) | 1.383 (1.036–1.508) |
+| After tuning, editor | 5.180, 4.473, 4.542, 4.066, 4.164 | 4.473 (4.066–5.180) | 3.122 (2.955–3.504) | 0.856 (0.805–1.066) |
+| Embedded baseline, Elasticsearch | 4.882, 4.542, 5.046, 4.268, 3.996 | 4.542 (3.996–5.046) | 3.456 (2.838–3.785) | 0.767 (0.619–0.891) |
+| Standalone worker, Elasticsearch | 0.492, 0.495, 0.496, 0.755, 0.633 | 0.496 (0.492–0.755) | 0.117 (0.109–0.326) | 0.099 (0.094–0.173) |
+
+The editor rebuild median fell from 5.518 to 4.473 seconds after tuning, a 19%
+reduction on this machine. It was 10% below the embedded baseline. The linker
+median fell from 1.383 to 0.856 seconds. Each median is calculated independently.
+The preliminary codegen-only trials gave medians of 5.833 s with 16 units,
+4.999 s with 64 units and 5.530 s with 512 units.
+
+The worker rebuilt in a median of 0.496 seconds after changing the response
+limit. Its binary changed on all five edits. Cargo reported the IDE fresh,
+and its SHA-256 stayed
+`31a084a9ce44f0fd45d40bb3d6e2467fc960450204fcb799315744dfec799858`.
 
 ### Verify the packaged workers
 

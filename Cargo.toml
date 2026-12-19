@@ -119,6 +119,15 @@ strip = true
 [profile.dev]
 debug = "line-tables-only"
 
+# Keep line tables in Neruvik's workspace crates and reduce the amount of
+# third-party debug data the linker has to read on each editor rebuild.
+[profile.dev.package."*"]
+debug = false
+
+# Use fewer codegen units for the app's incremental development build.
+[profile.dev.package.neruvik]
+codegen-units = 64
+
 # Keep drawing and syntax highlighting responsive. Avoid optimizing unrelated
 # dependencies, including proc macros, in every local build.
 [profile.dev.package.egui]
