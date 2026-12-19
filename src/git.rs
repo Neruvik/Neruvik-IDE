@@ -7,6 +7,7 @@ use std::process::{Command, Stdio};
 pub(crate) mod export;
 mod panel;
 pub(crate) use panel::ago;
+pub mod operation;
 mod push;
 pub mod remote;
 pub mod stash;
@@ -39,6 +40,10 @@ pub struct Status {
     pub behind: usize,
     pub work: Vec<Change>,
     pub staged: Vec<Change>,
+    /// The files in conflict, with how.
+    pub conflicts: Vec<operation::Conflicted>,
+    /// A merge, rebase, cherry-pick or revert that is waiting for the conflicts to be settled.
+    pub operation: Option<operation::Operation>,
 }
 
 impl Status {
@@ -113,7 +118,16 @@ pub fn parse(output: &[u8], prefix: &str) -> Status {
         match (index, tree) {
             ('?', '?') => status.work.push(change('U')),
             ('!', '!') => {}
-            ('U', _) | (_, 'U') | ('A', 'A') | ('D', 'D') => status.work.push(change('!')),
+            ('U', _) | (_, 'U') | ('A', 'A') | ('D', 'D') => {
+                status.work.push(change('!'));
+                if let Some(kind) = operation::Conflict::from_status(index, tree) {
+                    status.conflicts.push(operation::Conflicted {
+                        path: path.clone(),
+                        kind,
+                        count: 1,
+                    });
+                }
+            }
             _ => {
                 if index != ' ' {
                     status.staged.push(change(index));
@@ -380,6 +394,10 @@ pub fn status(root: &Path) -> Result<Option<Status>, String> {
         .map(|path| PathBuf::from(String::from_utf8_lossy(path).as_ref()))
         .collect();
     status.branch = workspace::git_branch(root);
+    status.operation = operation::operation(root);
+    for conflict in &mut status.conflicts {
+        conflict.count = operation::conflict_count(root, &conflict.path, conflict.kind);
+    }
     let mut upstream = git(root);
     upstream.args([
         "rev-parse",
@@ -823,6 +841,16 @@ pub fn unsaved_diff(root: &Path, path: &Path, place: Place, text: &str) -> Resul
     ))
 }
 
+/// A diff of two texts, for the diff tab.
+pub fn texts_diff(path: &Path, title: &str, old: &str, new: &str) -> Diff {
+    let lines = proposal::unified(old, new);
+    Diff::from_lines(
+        Some(path.to_path_buf()),
+        title,
+        lines.iter().map(String::as_str),
+    )
+}
+
 /// A diff to show in the diff tab, with the changes it was made from when they come from the
 /// working tree or the index.
 pub struct Diff {
@@ -997,6 +1025,8 @@ enum Action {
         patch: String,
         action: HunkAction,
     },
+    /// Continue, skip or abort the merge, rebase, cherry-pick or revert that stopped.
+    Operation(operation::Kind, operation::Step),
     /// Move changes of a diff into the working directory, or take such a move back.
     Move {
         patch: String,
@@ -1017,6 +1047,7 @@ enum Done {
     Applied,
     Dropped,
     Switched,
+    Operation,
 }
 
 /// The status, the error, what finished, the history, the stashes, and what the commit, push and
@@ -1103,6 +1134,13 @@ pub struct Panel {
     /// A commit or push the guard stopped, and why.
     guard: Option<(Action, Vec<guard::Finding>)>,
     pub(crate) reload: Vec<PathBuf>,
+    /// The files whose conflicts were settled during the operation in progress, with how many
+    /// conflicts each had.
+    pub(crate) settled: Vec<(PathBuf, usize)>,
+    /// Until when the first conflict of the next step opens as soon as the status lists it.
+    pub(crate) open_first_conflict: Option<std::time::Instant>,
+    /// The person is asked to confirm aborting the operation in progress.
+    confirm_abort: bool,
     tab: panel::Tab,
     /// The next commit joins the previous one.
     amend: bool,
@@ -1242,6 +1280,10 @@ impl App {
                     (stash::branch(&root, *index, name), Some(Done::Switched))
                 }
                 Action::Checkout(branch) => (stash::checkout(&root, branch), Some(Done::Switched)),
+                Action::Operation(kind, step) => (
+                    operation::run_step(&root, *kind, *step),
+                    Some(Done::Operation),
+                ),
                 Action::Hunk { patch, action } => (apply_hunk(&root, patch, *action), None),
                 Action::Move {
                     patch,
@@ -1386,6 +1428,7 @@ impl App {
                 self.status = t!("git.status.switched").into_owned();
                 self.reload_open_tabs();
             }
+            Some(Done::Operation) => self.operation_done(ctx),
             Some(Done::Pull) => {
                 self.status = t!("git.status.pulled").into_owned();
                 self.reload_open_tabs();
@@ -1437,6 +1480,11 @@ impl App {
                     if let (Some(workspace), Some(status)) = (&mut self.workspace, &status) {
                         workspace.branch.clone_from(&status.branch);
                     }
+                    if status.as_ref().is_none_or(|status| {
+                        status.operation.is_none() && status.conflicts.is_empty()
+                    }) {
+                        self.git.settled.clear();
+                    }
                     self.git.status = status;
                     self.git.error = error;
                 }
@@ -1469,6 +1517,7 @@ impl App {
             self.run_git(Action::Refresh, ctx);
         }
         self.open_pending_diff(ctx);
+        self.open_first_conflict();
         if let Some(result) = self
             .git
             .diff_job
@@ -1794,7 +1843,7 @@ impl App {
     }
 
     /// Read every open file again once the git action is done.
-    fn reload_open_tabs(&mut self) {
+    pub(crate) fn reload_open_tabs(&mut self) {
         let open: Vec<PathBuf> = self.tabs.iter().map(|tab| tab.relative.clone()).collect();
         self.git.reload.extend(open);
     }

@@ -50,6 +50,7 @@ mod language;
 mod make;
 mod map;
 mod map_graph;
+mod merge;
 mod open_problem;
 mod permission;
 mod phpdoc;

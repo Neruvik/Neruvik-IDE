@@ -9,6 +9,7 @@ use crate::caption;
 use std::collections::{BTreeMap, HashSet};
 
 mod compare;
+mod conflicts;
 use std::sync::Arc;
 
 /// Room the commit box takes under the file list.
@@ -920,6 +921,7 @@ impl App {
         };
         let action = self.git_content(ui, ctx, &status);
         self.git.status = Some(status);
+        let action = self.abort_window(ctx).or(action);
         if let Some(error) = &self.git.error {
             ui.add(
                 egui::Label::new(RichText::new(error).color(pal().error).size(12.0))
@@ -935,6 +937,9 @@ impl App {
 
     fn git_content(&mut self, ui: &mut Ui, ctx: &Context, status: &Status) -> Option<Action> {
         let busy = self.git.busy();
+        if status.operation.is_some() || !status.conflicts.is_empty() {
+            return self.conflicts_panel(ui, ctx, status, busy);
+        }
         let mut compare = None;
         let strategy = self.preferences.git_pull;
         let mut action = branch_row(

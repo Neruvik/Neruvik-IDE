@@ -1,0 +1,111 @@
+{
+  "name": "Skip the commit of a rebase that stopped on a text conflict",
+  "feature": "git.conflicts",
+  "fixture": "rust-basic",
+  "git": true,
+  "files": {
+    "a.txt": "a\nb\nc\nd\ne\nf\ng\n",
+    ".gitignore": ".neruvik/\n"
+  },
+  "modes": [
+    "headless"
+  ],
+  "setup": [
+    {
+      "git": [
+        "checkout",
+        "--quiet",
+        "-b",
+        "feature"
+      ]
+    },
+    {
+      "write_file": {
+        "path": "a.txt",
+        "text": "a\nb-feature\nc\nd\ne\nf\ng\n"
+      }
+    },
+    {
+      "git": [
+        "add",
+        "--all"
+      ]
+    },
+    {
+      "git": [
+        "commit",
+        "--quiet",
+        "--message=feature change"
+      ]
+    },
+    {
+      "git": [
+        "checkout",
+        "--quiet",
+        "main"
+      ]
+    },
+    {
+      "write_file": {
+        "path": "a.txt",
+        "text": "a\nb-main\nc\nd\ne\nf\ng\n"
+      }
+    },
+    {
+      "git": [
+        "add",
+        "--all"
+      ]
+    },
+    {
+      "git": [
+        "commit",
+        "--quiet",
+        "--message=main change"
+      ]
+    },
+    {
+      "git": [
+        "checkout",
+        "--quiet",
+        "feature"
+      ]
+    },
+    {
+      "git": [
+        "!",
+        "rebase",
+        "main"
+      ]
+    }
+  ],
+  "steps": [
+    {
+      "expect": {
+        "git": {
+          "conflicted": [
+            "a.txt"
+          ]
+        }
+      }
+    },
+    {
+      "keys": "Mod+J"
+    },
+    {
+      "click": "Git"
+    },
+    {
+      "click": "Skip"
+    },
+    {
+      "expect": {
+        "git": {
+          "conflicted": [],
+          "subject": "main change",
+          "branch": "feature"
+        }
+      }
+    }
+  ]
+}

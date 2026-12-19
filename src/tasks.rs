@@ -952,7 +952,7 @@ mod tests {
         app.conflict
             .as_mut()
             .ok_or("no conflict view")?
-            .choose_all(crate::conflicts::Choice::TheirsThenOurs);
+            .resolve_with_both();
         app.save_conflict();
         let state = app.tasks.find(id).map(|task| task.state.clone());
         assert_eq!(state, Some(State::Conflicts(Vec::new())), "{}", app.status);

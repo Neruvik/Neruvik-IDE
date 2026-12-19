@@ -1,0 +1,140 @@
+{
+  "name": "Apply every non-conflicting change, then settle the conflict",
+  "feature": "git.conflicts",
+  "fixture": "rust-basic",
+  "git": true,
+  "files": {
+    "a.txt": "a\nb\nc\nd\ne\nf\ng\n",
+    ".gitignore": ".neruvik/\n"
+  },
+  "modes": [
+    "headless"
+  ],
+  "setup": [
+    {
+      "git": [
+        "checkout",
+        "--quiet",
+        "-b",
+        "other"
+      ]
+    },
+    {
+      "write_file": {
+        "path": "a.txt",
+        "text": "a\nb-feature\nc\nd-feature\ne\nf\ng\n"
+      }
+    },
+    {
+      "git": [
+        "add",
+        "--all"
+      ]
+    },
+    {
+      "git": [
+        "commit",
+        "--quiet",
+        "--message=theirs"
+      ]
+    },
+    {
+      "git": [
+        "checkout",
+        "--quiet",
+        "main"
+      ]
+    },
+    {
+      "write_file": {
+        "path": "a.txt",
+        "text": "a\nb-main\nc\nd\ne\nf-main\ng\n"
+      }
+    },
+    {
+      "git": [
+        "add",
+        "--all"
+      ]
+    },
+    {
+      "git": [
+        "commit",
+        "--quiet",
+        "--message=mine"
+      ]
+    },
+    {
+      "git": [
+        "!",
+        "merge",
+        "other"
+      ]
+    }
+  ],
+  "steps": [
+    {
+      "expect": {
+        "git": {
+          "conflicted": [
+            "a.txt"
+          ]
+        }
+      }
+    },
+    {
+      "keys": "Mod+J"
+    },
+    {
+      "click": "Git"
+    },
+    {
+      "click": "a.txt"
+    },
+    {
+      "click": "Apply non-conflicting changes"
+    },
+    {
+      "click": "Apply all non-conflicting changes (2)"
+    },
+    {
+      "expect": {
+        "visible": "Take back change 2 from the right"
+      }
+    },
+    {
+      "expect": {
+        "visible": "Take back change 3 from the left"
+      }
+    },
+    {
+      "expect": {
+        "hidden": "Apply change 2 from the right"
+      }
+    },
+    {
+      "expect": {
+        "hidden": "Apply change 3 from the left"
+      }
+    },
+    {
+      "click": "Apply change 1 from the left"
+    },
+    {
+      "click": "Apply"
+    },
+    {
+      "expect": {
+        "files": {
+          "a.txt": "a\nb-main\nc\nd-feature\ne\nf-main\ng\n"
+        },
+        "git": {
+          "conflicted": [],
+          "staged": [
+            "a.txt"
+          ]
+        }
+      }
+    }
+  ]
+}
