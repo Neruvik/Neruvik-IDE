@@ -789,6 +789,7 @@ fn branch_row(
     branches: &[String],
     busy: bool,
     compare: &mut Option<String>,
+    strategy: &mut super::PullStrategy,
 ) -> Option<Action> {
     let mut action = None;
     ui.horizontal(|ui| {
@@ -806,19 +807,37 @@ fn branch_row(
                 .on_hover_text(t!("git.push.tooltip", hint = push_hint))
                 .clicked()
             {
-                action = Some(Action::Push(status.upstream.is_some()));
+                action = Some(Action::OpenPush);
             }
-            if ui
+            let pull = ui
                 .add_enabled(
                     !busy && status.upstream.is_some(),
                     egui::Button::new(RichText::new(format!("↓ {}", status.behind)).size(11.5)),
                 )
-                .on_hover_text(t!("git.pull.tooltip"))
-                .on_disabled_hover_text(t!("git.pull.disabled"))
-                .clicked()
-            {
-                action = Some(Action::Pull);
+                .on_hover_text(t!(
+                    "git.pull.tooltip",
+                    flags = strategy.flags().join(" "),
+                    strategy = strategy.label()
+                ))
+                .on_disabled_hover_text(t!("git.pull.disabled"));
+            if pull.clicked() {
+                action = Some(Action::Pull {
+                    strategy: *strategy,
+                    from: None,
+                });
             }
+            pull.context_menu(|ui| {
+                ui.label(RichText::new(t!("git.pull.strategy")).size(11.5).weak());
+                for choice in super::PullStrategy::ALL {
+                    if ui
+                        .selectable_label(*strategy == choice, choice.label())
+                        .clicked()
+                    {
+                        *strategy = choice;
+                        ui.close();
+                    }
+                }
+            });
             ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
                 let detached = t!("git.detached_head");
                 let current = status.branch.as_deref().unwrap_or(&detached);
@@ -917,6 +936,7 @@ impl App {
     fn git_content(&mut self, ui: &mut Ui, ctx: &Context, status: &Status) -> Option<Action> {
         let busy = self.git.busy();
         let mut compare = None;
+        let strategy = self.preferences.git_pull;
         let mut action = branch_row(
             ui,
             self.icon_atlas.as_ref(),
@@ -924,7 +944,11 @@ impl App {
             &self.git.branches,
             busy,
             &mut compare,
+            &mut self.preferences.git_pull,
         );
+        if self.preferences.git_pull != strategy {
+            self.save_preferences();
+        }
         if let Some(branch) = compare {
             self.compare_sides(stash::Rev::Ref(branch), stash::Rev::Work);
         }
@@ -1863,7 +1887,15 @@ mod tests {
                 egui::CentralPanel::default()
                     .frame(egui::Frame::NONE)
                     .show(ui, |ui| {
-                        let _ = branch_row(ui, None, &status, &[], false, &mut None);
+                        let _ = branch_row(
+                            ui,
+                            None,
+                            &status,
+                            &[],
+                            false,
+                            &mut None,
+                            &mut crate::git::PullStrategy::default(),
+                        );
                     });
             });
             let label = |value: &str| {

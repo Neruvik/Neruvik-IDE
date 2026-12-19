@@ -2614,6 +2614,8 @@ impl App {
         self.discard_window(ctx);
         self.hunk_window(ctx);
         self.guard_window(ctx);
+        self.push_window(ctx);
+        self.hook_window(ctx);
         self.hunks_window(ctx);
         self.conflict_window(ctx);
         self.agent_windows(ctx);

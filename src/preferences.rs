@@ -25,6 +25,8 @@ pub struct Preferences {
     pub max_tabs: usize,
     /// Show the files of the Git panel as a directory tree instead of a flat list.
     pub git_tree: bool,
+    /// How a pull joins the remote's commits: merge, rebase or fast-forward only.
+    pub git_pull: crate::git::PullStrategy,
     /// How tall the commit message of the commit view is, in points; what is longer scrolls.
     pub commit_message_height: f32,
     /// Inline or side by side, and the whitespace mode, of the diff tab.
@@ -110,6 +112,7 @@ impl Default for Preferences {
             confirm_quit: true,
             max_tabs: DEFAULT_MAX_TABS,
             git_tree: false,
+            git_pull: crate::git::PullStrategy::default(),
             commit_message_height: crate::commit::MESSAGE_HEIGHT,
             diff: crate::diff_view::Look::default(),
             font_size: 14.0,

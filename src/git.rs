@@ -7,7 +7,13 @@ use std::process::{Command, Stdio};
 pub(crate) mod export;
 mod panel;
 pub(crate) use panel::ago;
+mod push;
+pub mod remote;
 pub mod stash;
+
+#[cfg(test)]
+use remote::Failure;
+pub use remote::{PullStrategy, PushOptions};
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Change {
@@ -404,18 +410,15 @@ pub(crate) fn remote(root: &Path, args: &[&str]) -> Result<(), String> {
     run(command, &[]).map(drop)
 }
 
-/// Push the current branch, setting `origin` as its upstream the first time.
-pub fn push(root: &Path, upstream: bool) -> Result<(), String> {
-    if upstream {
-        remote(root, &["push"])
-    } else {
-        remote(root, &["push", "-u", "origin", "HEAD"])
-    }
+/// Push the current branch, setting `origin` as its upstream the first time. Returns what git
+/// and the `pre-push` hook printed.
+pub fn push(root: &Path, upstream: bool) -> Result<String, String> {
+    remote::push_with(root, &PushOptions::simple(upstream))
 }
 
-/// Fast-forward the current branch from its upstream; never creates a merge commit.
-pub fn pull(root: &Path) -> Result<(), String> {
-    remote(root, &["pull", "--ff-only"])
+/// Pull the upstream into the current branch the way `strategy` says.
+pub fn pull(root: &Path, strategy: PullStrategy) -> Result<String, String> {
+    remote::pull_with(root, strategy, None)
 }
 
 fn has_head(root: &Path) -> bool {
@@ -474,14 +477,58 @@ pub fn discard(root: &Path, change: &Change) -> Result<(), String> {
 
 /// Commit the staged changes; with `amend` they join the previous commit, which takes
 /// `message` as its new message.
-pub fn commit_with(root: &Path, message: &str, amend: bool) -> Result<(), String> {
+/// Returns what the commit hooks printed.
+pub fn commit_with(root: &Path, message: &str, amend: bool) -> Result<String, String> {
     let mut command = git(root);
     command.args(["commit", "-q"]);
     if amend {
         command.arg("--amend");
     }
     command.args(["-m", message]);
-    run(command, &[]).map(drop)
+    remote::run_command_logged(command)
+}
+
+/// Keep what a remote command printed, and drop it from the result.
+fn logged(result: Result<String, String>, log: &mut String) -> Result<(), String> {
+    result.map(|text| *log = text)
+}
+
+/// Stage, commit and then pull and push as asked. The commit counts as done even when the pull
+/// or push after it fails, so the message box empties and the error says what is left to do.
+fn run_commit(
+    root: &Path,
+    message: &str,
+    amend: bool,
+    stage: &[Change],
+    pull_first: Option<PullStrategy>,
+    published: Option<bool>,
+    log: &mut String,
+) -> (Result<(), String>, Option<Done>) {
+    let committed = stage_many(root, stage).and_then(|()| commit_with(root, message, amend));
+    match committed {
+        Ok(text) => *log = text,
+        Err(error) => return (Err(error), None),
+    }
+    let mut after = || -> Result<(), String> {
+        if let Some(strategy) = pull_first {
+            pull(root, strategy)?;
+        }
+        if let Some(upstream) = published {
+            let text = push(root, upstream)?;
+            if !log.is_empty() && !text.is_empty() {
+                log.push('\n');
+            }
+            log.push_str(&text);
+        }
+        Ok(())
+    };
+    let outcome = after();
+    let done = if published.is_some() && outcome.is_ok() {
+        Done::CommitPush
+    } else {
+        Done::Commit
+    };
+    (outcome, Some(done))
 }
 
 /// The commit HEAD points at.
@@ -857,8 +904,8 @@ enum Action {
     Discard(Change),
     StageMany(Vec<Change>),
     UnstageMany(Vec<Change>),
-    /// Commit the staged changes, after staging `stage`. `pull` fast-forwards from the upstream
-    /// first, and `push` pushes afterwards and says whether the branch already has an upstream.
+    /// Commit the staged changes, after staging `stage`. `pull` pulls the upstream after the
+    /// commit, and `push` pushes afterwards and says whether the branch already has an upstream.
     Commit {
         message: String,
         amend: bool,
@@ -866,8 +913,14 @@ enum Action {
         pull: bool,
         push: Option<bool>,
     },
-    Push(bool),
-    Pull,
+    Push(PushOptions),
+    /// Pull the upstream, or the given remote and branch, the way the strategy says.
+    Pull {
+        strategy: PullStrategy,
+        from: Option<(String, String)>,
+    },
+    /// Open the push dialog.
+    OpenPush,
     StashSave {
         message: String,
         untracked: bool,
@@ -909,12 +962,15 @@ enum Done {
     Switched,
 }
 
+/// The status, the error, what finished, the history, the stashes, and what the commit, push and
+/// pull commands printed (hooks included).
 type Reply = (
     Result<Option<Status>, String>,
     Option<String>,
     Option<Done>,
     Result<(Vec<history::Row>, Vec<String>), String>,
     Vec<stash::Stash>,
+    String,
 );
 
 /// An answer to a lookup the panel asks for when a stash is opened or a comparison chosen.
@@ -965,6 +1021,12 @@ pub struct Panel {
     pub history_search: String,
     pub branches: Vec<String>,
     job: Option<Receiver<Reply>>,
+    /// The running job pushes, so its failure may be a rejected push.
+    pushing: bool,
+    /// The push dialog, while it is open.
+    push_dialog: Option<push::Dialog>,
+    /// What hooks printed, shown until dismissed.
+    hook_output: Option<String>,
     diff_job: Option<Receiver<Result<Diff, String>>>,
     side_job: Option<Receiver<Side>>,
     pub wanted: bool,
@@ -1047,10 +1109,21 @@ impl App {
         let (sender, receiver) = mpsc::channel();
         let ctx = ctx.clone();
         let limit = self.git.history_limit.max(history::LIMIT);
+        let strategy = self.preferences.git_pull;
+        self.git.pushing = matches!(
+            action,
+            Action::Push(_) | Action::Commit { push: Some(_), .. }
+        );
+        if let Some(dialog) = &mut self.git.push_dialog
+            && matches!(action, Action::Push(_) | Action::Pull { .. })
+        {
+            dialog.start();
+        }
         let branch = self.git.history_branch.clone();
         std::thread::spawn(move || {
+            let mut log = String::new();
             let (outcome, done) = match &action {
-                Action::Refresh => (Ok(()), None),
+                Action::Refresh | Action::OpenPush => (Ok(()), None),
                 Action::Discard(change) => (discard(&root, change), None),
                 Action::StageMany(changes) => (stage_many(&root, changes), None),
                 Action::UnstageMany(changes) => (unstage_many(&root, changes), None),
@@ -1060,19 +1133,23 @@ impl App {
                     stage,
                     pull: pull_first,
                     push: published,
-                } => (
-                    stage_many(&root, stage)
-                        .and_then(|()| commit_with(&root, message, *amend))
-                        .and_then(|()| if *pull_first { pull(&root) } else { Ok(()) })
-                        .and_then(|()| published.map_or(Ok(()), |upstream| push(&root, upstream))),
-                    Some(if published.is_some() {
-                        Done::CommitPush
-                    } else {
-                        Done::Commit
-                    }),
+                } => run_commit(
+                    &root,
+                    message,
+                    *amend,
+                    stage,
+                    pull_first.then_some(strategy),
+                    *published,
+                    &mut log,
                 ),
-                Action::Push(upstream) => (push(&root, *upstream), Some(Done::Push)),
-                Action::Pull => (pull(&root), Some(Done::Pull)),
+                Action::Push(options) => (
+                    logged(remote::push_with(&root, options), &mut log),
+                    Some(Done::Push),
+                ),
+                Action::Pull { strategy, from } => (
+                    logged(remote::pull_with(&root, *strategy, from.as_ref()), &mut log),
+                    Some(Done::Pull),
+                ),
                 Action::StashSave { message, untracked } => {
                     (stash::save(&root, message, *untracked), Some(Done::Stashed))
                 }
@@ -1094,13 +1171,14 @@ impl App {
                     Some(if *undo { Done::Undone } else { Done::Moved }),
                 ),
             };
-            let done = done.filter(|_| outcome.is_ok());
+            let done = done.filter(|done| outcome.is_ok() || *done == Done::Commit);
             let _ = sender.send((
                 status(&root),
                 outcome.err(),
                 done,
                 history::load(&root, limit, branch.as_deref()),
                 stash::list(&root).unwrap_or_default(),
+                log,
             ));
             ctx.request_repaint();
         });
@@ -1200,6 +1278,44 @@ impl App {
         self.run_git(Action::StageMany(changes), ctx);
     }
 
+    /// Say what a finished git action did, and refresh what it changed.
+    fn git_done(&mut self, done: Option<Done>, ctx: &Context) {
+        match done {
+            Some(Done::Commit | Done::CommitPush) => {
+                self.git.message.clear();
+                self.git.amend = false;
+                self.status = if done == Some(Done::CommitPush) {
+                    t!("git.status.committed_pushed").into_owned()
+                } else {
+                    t!("git.status.committed").into_owned()
+                };
+            }
+            Some(Done::Push) => self.status = t!("git.status.pushed").into_owned(),
+            Some(Done::Stashed) => {
+                self.git.stash_message.clear();
+                self.status = t!("git.status.stashed").into_owned();
+                self.reload_open_tabs();
+            }
+            Some(Done::Applied) => {
+                self.status = t!("git.status.stash_applied").into_owned();
+                self.reload_open_tabs();
+            }
+            Some(Done::Dropped) => self.status = t!("git.status.stash_dropped").into_owned(),
+            Some(Done::Switched) => {
+                self.status = t!("git.status.switched").into_owned();
+                self.reload_open_tabs();
+            }
+            Some(Done::Pull) => {
+                self.status = t!("git.status.pulled").into_owned();
+                self.reload_open_tabs();
+            }
+            Some(done @ (Done::Moved | Done::Undone)) => {
+                self.finish_move(done == Done::Undone, ctx);
+            }
+            None => {}
+        }
+    }
+
     pub(super) fn poll_git(&mut self, ctx: &Context) {
         let focused = ctx.input(|input| input.focused);
         if focused && !self.git.focused && self.git.loaded {
@@ -1214,12 +1330,16 @@ impl App {
                 None,
                 Ok((Vec::new(), Vec::new())),
                 Vec::new(),
+                String::new(),
             )),
             Err(TryRecvError::Empty) => None,
         }) {
             self.git.job = None;
             self.git.loaded = true;
-            let (result, error, done, history, stashes) = reply;
+            let (result, error, done, history, stashes, log) = reply;
+            let pushed = std::mem::take(&mut self.git.pushing);
+            let committed = matches!(done, Some(Done::Commit | Done::CommitPush));
+            let error = self.route_remote_result(pushed, committed, error, log);
             self.git.stashes = stashes;
             self.git.stash_files.clear();
             self.git.compare_files = None;
@@ -1245,40 +1365,7 @@ impl App {
                 }
                 Err(error) => self.git.error = Some(error),
             }
-            match done {
-                Some(Done::Commit | Done::CommitPush) => {
-                    self.git.message.clear();
-                    self.git.amend = false;
-                    self.status = if done == Some(Done::CommitPush) {
-                        t!("git.status.committed_pushed").into_owned()
-                    } else {
-                        t!("git.status.committed").into_owned()
-                    };
-                }
-                Some(Done::Push) => self.status = t!("git.status.pushed").into_owned(),
-                Some(Done::Stashed) => {
-                    self.git.stash_message.clear();
-                    self.status = t!("git.status.stashed").into_owned();
-                    self.reload_open_tabs();
-                }
-                Some(Done::Applied) => {
-                    self.status = t!("git.status.stash_applied").into_owned();
-                    self.reload_open_tabs();
-                }
-                Some(Done::Dropped) => self.status = t!("git.status.stash_dropped").into_owned(),
-                Some(Done::Switched) => {
-                    self.status = t!("git.status.switched").into_owned();
-                    self.reload_open_tabs();
-                }
-                Some(Done::Pull) => {
-                    self.status = t!("git.status.pulled").into_owned();
-                    self.reload_open_tabs();
-                }
-                Some(done @ (Done::Moved | Done::Undone)) => {
-                    self.finish_move(done == Done::Undone, ctx);
-                }
-                None => {}
-            }
+            self.git_done(done, ctx);
             // A move that failed leaves nothing to undo or to show again.
             self.git.moving = None;
             if let Some((change, place)) = self.git.reopen.take() {
@@ -1325,6 +1412,10 @@ impl App {
 
     /// Run a git action, but first show what the guard finds in a commit or push.
     fn guarded_git(&mut self, action: Action, ctx: &Context) {
+        if matches!(action, Action::OpenPush) {
+            self.open_push_dialog();
+            return;
+        }
         let Some(root) = self.workspace.as_ref().map(|w| w.root().to_path_buf()) else {
             return;
         };
@@ -2050,7 +2141,7 @@ mod tests {
         git_in(&one, &["commit", "-q", "-am", "second"]);
         assert_eq!(status(&one).unwrap().unwrap().ahead, 1);
         push(&one, true).unwrap();
-        pull(&two).unwrap();
+        pull(&two, PullStrategy::FastForwardOnly).unwrap();
         assert_eq!(fs::read_to_string(two.join("a.txt"))?, "2\n");
 
         fs::write(two.join("a.txt"), "3\n")?;
@@ -2058,8 +2149,169 @@ mod tests {
         fs::write(one.join("a.txt"), "4\n")?;
         git_in(&one, &["commit", "-q", "-am", "mine"]);
         push(&two, true).unwrap();
-        assert!(pull(&one).is_err(), "diverged branches must not merge");
+        assert!(
+            pull(&one, PullStrategy::FastForwardOnly).is_err(),
+            "diverged branches must not merge"
+        );
         assert!(push(&one, true).is_err());
+        Ok(())
+    }
+
+    /// `origin` (bare) and two clones with one shared commit on `main`.
+    fn two_clones(temp: &Path) -> io::Result<(PathBuf, PathBuf)> {
+        let (origin, one, two) = (temp.join("origin.git"), temp.join("one"), temp.join("two"));
+        fs::create_dir(&origin)?;
+        git_in(&origin, &["init", "-q", "--bare", "-b", "main"]);
+        fs::create_dir(&one)?;
+        init_repo(&one, &["-b", "main"]);
+        git_in(&one, &["remote", "add", "origin", origin.to_str().unwrap()]);
+        fs::write(one.join("a.txt"), "1\n")?;
+        git_in(&one, &["add", "."]);
+        git_in(&one, &["commit", "-q", "-m", "first"]);
+        push(&one, false).unwrap();
+        git_in(
+            temp,
+            &[
+                "clone",
+                "-q",
+                "-c",
+                "core.autocrlf=false",
+                origin.to_str().unwrap(),
+                "two",
+            ],
+        );
+        // A rebase makes commits, so both clones need an identity of their own.
+        for clone in [&one, &two] {
+            git_in(clone, &["config", "user.name", "Neruvik"]);
+            git_in(clone, &["config", "user.email", "neruvik@example.invalid"]);
+        }
+        Ok((one, two))
+    }
+
+    /// A commit on each side that touches different files, so the histories diverge cleanly.
+    fn diverge(one: &Path, two: &Path) -> io::Result<()> {
+        fs::write(two.join("theirs.txt"), "t\n")?;
+        git_in(two, &["add", "."]);
+        git_in(two, &["commit", "-q", "-m", "theirs"]);
+        push(two, true).unwrap();
+        fs::write(one.join("mine.txt"), "m\n")?;
+        git_in(one, &["add", "."]);
+        git_in(one, &["commit", "-q", "-m", "mine"]);
+        Ok(())
+    }
+
+    #[test]
+    fn a_rejected_push_can_be_fixed_by_rebasing_or_merging() -> io::Result<()> {
+        for strategy in [PullStrategy::Rebase, PullStrategy::Merge] {
+            let temp = tempfile::tempdir()?;
+            let (one, two) = two_clones(temp.path())?;
+            diverge(&one, &two)?;
+            let message = push(&one, true).unwrap_err();
+            let Failure::Rejected { reason, .. } = remote::classify(&message) else {
+                panic!("not a rejection: {message}");
+            };
+            assert_eq!(reason, remote::Rejection::Behind);
+            let from = ("origin".to_owned(), "main".to_owned());
+            remote::pull_with(&one, strategy, Some(&from)).unwrap();
+            push(&one, true).unwrap();
+            let status = status(&one).unwrap().unwrap();
+            assert_eq!((status.ahead, status.behind), (0, 0), "{strategy:?}");
+            let merges = head_is_merge(&one);
+            assert_eq!(merges, strategy == PullStrategy::Merge, "{strategy:?}");
+        }
+        Ok(())
+    }
+
+    fn head_is_merge(root: &Path) -> bool {
+        let mut command = git(root);
+        command.args(["rev-list", "--merges", "-n1", "HEAD"]);
+        !run(command, &[]).unwrap().is_empty()
+    }
+
+    #[test]
+    fn fast_forward_only_refuses_diverged_branches_and_lease_protects_the_remote() -> io::Result<()>
+    {
+        let temp = tempfile::tempdir()?;
+        let (one, two) = two_clones(temp.path())?;
+        diverge(&one, &two)?;
+        // The remote branch moved and was never fetched: the lease is taken on the old
+        // remote-tracking state, so the push is refused instead of overwriting their commit.
+        let lease = PushOptions {
+            target: Some(("origin".into(), "main".into())),
+            set_upstream: false,
+            tags: false,
+            force_with_lease: true,
+        };
+        let message = remote::push_with(&one, &lease).unwrap_err();
+        assert!(
+            matches!(
+                remote::classify(&message),
+                Failure::Rejected {
+                    reason: remote::Rejection::Stale,
+                    ..
+                }
+            ),
+            "{message}"
+        );
+        // Pulling fetches, so the diverged branch is now refused by the strategy itself.
+        assert!(pull(&one, PullStrategy::FastForwardOnly).is_err());
+        // After a rebase the lease lets the branch through.
+        pull(&one, PullStrategy::Rebase).unwrap();
+        remote::push_with(&one, &lease).unwrap();
+        assert_eq!(status(&one).unwrap().unwrap().ahead, 0);
+        Ok(())
+    }
+
+    #[test]
+    fn a_push_lists_its_commits_sends_tags_and_reports_the_hook() -> io::Result<()> {
+        let temp = tempfile::tempdir()?;
+        let (one, _two) = two_clones(temp.path())?;
+        fs::write(one.join("b.txt"), "b\n")?;
+        git_in(&one, &["add", "."]);
+        git_in(&one, &["commit", "-q", "-m", "second"]);
+        git_in(&one, &["tag", "v1"]);
+        let list = remote::outgoing(&one, "origin", "main").unwrap();
+        assert_eq!(list.len(), 1);
+        assert_eq!(list[0].subject, "second");
+        // A branch the remote lacks would receive every commit no branch of the remote has.
+        assert_eq!(remote::outgoing(&one, "origin", "topic").unwrap().len(), 1);
+        assert_eq!(remote::installed_hooks(&one, &["pre-push"]).len(), 0);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let hook = one.join(".git/hooks/pre-push");
+            fs::create_dir_all(one.join(".git/hooks"))?;
+            fs::write(&hook, "#!/bin/sh\necho checked by the hook >&2\n")?;
+            fs::set_permissions(&hook, fs::Permissions::from_mode(0o755))?;
+            assert_eq!(remote::installed_hooks(&one, &["pre-push"]), ["pre-push"]);
+        }
+        let options = PushOptions {
+            target: Some(("origin".into(), "main".into())),
+            set_upstream: true,
+            tags: true,
+            force_with_lease: false,
+        };
+        let log = remote::push_with(&one, &options).unwrap();
+        let _ = &log;
+        #[cfg(unix)]
+        assert!(log.contains("checked by the hook"), "{log}");
+        assert_eq!(remote::outgoing(&one, "origin", "main").unwrap().len(), 0);
+        let mut tags = git(&one);
+        tags.args(["ls-remote", "--tags", "origin"]);
+        assert!(String::from_utf8_lossy(&run(tags, &[]).unwrap()).contains("refs/tags/v1"));
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let hook = one.join(".git/hooks/pre-push");
+            fs::write(&hook, "#!/bin/sh\necho nope >&2\nexit 1\n")?;
+            fs::set_permissions(&hook, fs::Permissions::from_mode(0o755))?;
+            fs::write(one.join("c.txt"), "c\n")?;
+            git_in(&one, &["add", "."]);
+            git_in(&one, &["commit", "-q", "-m", "third"]);
+            let error = remote::push_with(&one, &options).unwrap_err();
+            assert!(error.contains("nope"), "{error}");
+            assert!(matches!(remote::classify(&error), Failure::Other(_)));
+        }
         Ok(())
     }
 
