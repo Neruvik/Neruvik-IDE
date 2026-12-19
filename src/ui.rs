@@ -7,6 +7,7 @@ mod dock;
 pub(crate) mod editor;
 mod highlight;
 pub(crate) use highlight::colored_lines;
+pub(crate) mod commit_menu;
 pub(crate) mod line_rows;
 pub(crate) mod menu_icons;
 mod problem_card;

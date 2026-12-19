@@ -10,6 +10,8 @@ pub(crate) use panel::ago;
 pub mod operation;
 mod push;
 pub mod remote;
+pub(crate) mod rewrite;
+mod rewrite_ui;
 pub mod stash;
 
 #[cfg(test)]
@@ -1020,6 +1022,8 @@ enum Action {
         name: String,
     },
     Checkout(String),
+    /// Cherry-pick, revert, reset, branch, tag or rewrite history from a commit's menu.
+    Rewrite(rewrite::Job),
     /// Stage, unstage or revert one hunk of a diff.
     Hunk {
         patch: String,
@@ -1048,6 +1052,7 @@ enum Done {
     Dropped,
     Switched,
     Operation,
+    Rewrote(rewrite::Kind),
 }
 
 /// The status, the error, what finished, the history, the stashes, and what the commit, push and
@@ -1113,6 +1118,12 @@ pub struct Panel {
     pub history_file: Option<history::FileFilter>,
     /// The people who wrote the listed commits, for the author filter.
     pub history_authors: Vec<String>,
+    /// Hashes of the loaded commits that HEAD contains: the ones whose history can be rewritten.
+    pub history_head_line: std::collections::HashSet<String>,
+    /// What the commit menu is asking the person about, if anything.
+    pub(crate) rewrite: Option<rewrite_ui::Pending>,
+    /// A rewrite the person confirmed while another git command was still running.
+    rewrite_queue: Option<rewrite::Job>,
     pub history_selected: Option<String>,
     pub history_detail: Option<Result<history::Detail, String>>,
     pub(crate) history_detail_job: Option<Receiver<(String, Result<history::Detail, String>)>>,
@@ -1195,6 +1206,14 @@ impl Panel {
         self.job.is_some()
     }
 
+    /// A rebase, merge, cherry-pick or revert is waiting for its conflicts, so history cannot be
+    /// changed. A running git command does not block: the job waits for it.
+    pub fn blocked(&self) -> bool {
+        self.status
+            .as_ref()
+            .is_some_and(|status| status.operation.is_some())
+    }
+
     /// Show `diff` in the diff tab, staying at the same change when it is the same file again.
     pub fn set_diff(&mut self, diff: Diff) {
         let same = self
@@ -1216,6 +1235,10 @@ pub fn mark_color(mark: char) -> Color32 {
 }
 
 impl App {
+    pub(crate) fn git_blocked(&self) -> bool {
+        self.git.blocked()
+    }
+
     fn run_git(&mut self, action: Action, ctx: &Context) {
         let Some(workspace) = &self.workspace else {
             return;
@@ -1280,6 +1303,10 @@ impl App {
                     (stash::branch(&root, *index, name), Some(Done::Switched))
                 }
                 Action::Checkout(branch) => (stash::checkout(&root, branch), Some(Done::Switched)),
+                Action::Rewrite(job) => (
+                    rewrite::run_job(&root, job),
+                    Some(Done::Rewrote(job.kind())),
+                ),
                 Action::Operation(kind, step) => (
                     operation::run_step(&root, *kind, *step),
                     Some(Done::Operation),
@@ -1429,6 +1456,7 @@ impl App {
                 self.reload_open_tabs();
             }
             Some(Done::Operation) => self.operation_done(ctx),
+            Some(Done::Rewrote(kind)) => self.rewrite_done(kind),
             Some(Done::Pull) => {
                 self.status = t!("git.status.pulled").into_owned();
                 self.reload_open_tabs();
@@ -1547,6 +1575,7 @@ impl App {
                 .filter(|name| seen.insert(name.clone()))
                 .collect();
         }
+        self.git.history_head_line = history::head_line(&rows);
         self.git.history = rows;
         self.git.branches = branches;
         self.git.history_error = None;

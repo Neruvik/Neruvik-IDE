@@ -1,0 +1,116 @@
+{
+  "name": "Reset the branch softly and keep the changes staged",
+  "feature": "git.history-menu",
+  "fixture": "rust-basic",
+  "git": true,
+  "files": {
+    ".gitignore": ".neruvik/\n"
+  },
+  "setup": [
+    {
+      "write_file": {
+        "path": "docs/first.txt",
+        "text": "one\n"
+      }
+    },
+    {
+      "git": [
+        "add",
+        "."
+      ]
+    },
+    {
+      "git": [
+        "commit",
+        "--quiet",
+        "--message=First note"
+      ]
+    },
+    {
+      "write_file": {
+        "path": "docs/second.txt",
+        "text": "two\n"
+      }
+    },
+    {
+      "git": [
+        "add",
+        "."
+      ]
+    },
+    {
+      "git": [
+        "commit",
+        "--quiet",
+        "--message=Second note"
+      ]
+    },
+    {
+      "write_file": {
+        "path": "docs/third.txt",
+        "text": "three\n"
+      }
+    },
+    {
+      "git": [
+        "add",
+        "."
+      ]
+    },
+    {
+      "git": [
+        "commit",
+        "--quiet",
+        "--message=Third note"
+      ]
+    }
+  ],
+  "modes": [
+    "headless"
+  ],
+  "steps": [
+    {
+      "open": "src/lib.rs"
+    },
+    {
+      "click": "File history"
+    },
+    {
+      "click": "×"
+    },
+    {
+      "expect": {
+        "visible": "Third note"
+      }
+    },
+    {
+      "right_click": "Second note"
+    },
+    {
+      "click": "Reset branch to this commit"
+    },
+    {
+      "click": "Soft: keep changes staged"
+    },
+    {
+      "expect": {
+        "status_contains": "Branch reset"
+      }
+    },
+    {
+      "expect": {
+        "hidden": "Third note"
+      }
+    },
+    {
+      "expect": {
+        "git": {
+          "subject": "Second note",
+          "staged": [
+            "docs/third.txt"
+          ]
+        }
+      }
+    }
+  ]
+}
