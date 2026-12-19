@@ -1206,14 +1206,12 @@ impl Panel {
         self.job.is_some()
     }
 
-    /// Something stops history from being changed now: a git command is running, or a rebase,
-    /// merge, cherry-pick or revert is waiting for its conflicts.
+    /// A rebase, merge, cherry-pick or revert is waiting for its conflicts, so history cannot be
+    /// changed. A running git command does not block: the job waits for it.
     pub fn blocked(&self) -> bool {
-        self.job.is_some()
-            || self
-                .status
-                .as_ref()
-                .is_some_and(|status| status.operation.is_some())
+        self.status
+            .as_ref()
+            .is_some_and(|status| status.operation.is_some())
     }
 
     /// Show `diff` in the diff tab, staying at the same change when it is the same file again.

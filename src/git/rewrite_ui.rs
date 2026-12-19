@@ -54,6 +54,8 @@ pub(crate) struct Rebase {
     branch: String,
     onto: String,
     selected: usize,
+    /// Every highlighted row, `selected` included: verbs apply to all of them.
+    picked: std::collections::BTreeSet<usize>,
     /// The full message of each commit, by hash.
     bodies: HashMap<String, String>,
     /// What the person typed for a commit's group, by the hash of the group's first commit.
@@ -209,6 +211,7 @@ impl App {
                 ..plan
             },
             selected: 0,
+            picked: std::collections::BTreeSet::from([0]),
             bodies,
             edits: HashMap::new(),
             combine: true,
@@ -631,12 +634,44 @@ impl Rebase {
         })
     }
 
+    /// Give every highlighted commit the verb.
+    fn set_verb(&mut self, verb: Verb) {
+        for index in &self.picked {
+            if let Some(step) = self.plan.steps.get_mut(*index) {
+                step.verb = verb;
+            }
+        }
+    }
+
+    /// A click on a row: Shift extends from the last one clicked, Ctrl or Cmd adds or removes
+    /// the row, a plain click picks only it.
+    fn click(&mut self, index: usize, modifiers: egui::Modifiers) {
+        if modifiers.shift {
+            let (from, to) = (self.selected.min(index), self.selected.max(index));
+            self.picked.extend(from..=to);
+        } else if modifiers.command {
+            if !self.picked.remove(&index) {
+                self.picked.insert(index);
+            }
+            if self.picked.is_empty() {
+                self.picked.insert(index);
+            }
+        } else {
+            self.picked = std::collections::BTreeSet::from([index]);
+        }
+        self.selected = index;
+    }
+
     fn move_selected(&mut self, down: bool) {
+        if self.picked.len() > 1 {
+            return;
+        }
         let at = self.selected;
         let to = if down { at + 1 } else { at.wrapping_sub(1) };
         if to < self.plan.steps.len() {
             self.plan.steps.swap(at, to);
             self.selected = to;
+            self.picked = std::collections::BTreeSet::from([to]);
         }
     }
 
@@ -668,10 +703,8 @@ impl Rebase {
         if down {
             self.move_selected(true);
         }
-        if let Some(verb) = verb
-            && let Some(step) = self.plan.steps.get_mut(self.selected)
-        {
-            step.verb = verb;
+        if let Some(verb) = verb {
+            self.set_verb(verb);
         }
     }
 }
@@ -811,12 +844,13 @@ fn rebase_list(ui: &mut Ui, state: &mut Rebase) {
     let mut clicked = None;
     let mut changed = Vec::new();
     for (index, step) in state.plan.steps.iter().enumerate() {
-        let selected = index == state.selected;
+        let selected = state.picked.contains(&index);
+        let dropped = step.verb == Verb::Drop;
         let row = egui::Frame::new()
-            .fill(if selected {
-                pal().accent.gamma_multiply(0.22)
-            } else {
-                Color32::TRANSPARENT
+            .fill(match (selected, dropped) {
+                (true, _) => pal().accent.gamma_multiply(0.22),
+                (false, true) => pal().error.gamma_multiply(0.08),
+                (false, false) => Color32::TRANSPARENT,
             })
             .inner_margin(Margin::symmetric(12, 8))
             .show(ui, |ui| {
@@ -827,20 +861,22 @@ fn rebase_list(ui: &mut Ui, state: &mut Rebase) {
                     if let Some(verb) = verb_picker(ui, index, step.verb) {
                         changed.push((index, verb));
                     }
-                    ui.label(
-                        RichText::new(short(&step.hash))
-                            .monospace()
-                            .color(pal().accent),
-                    );
+                    let hash = RichText::new(short(&step.hash)).monospace();
+                    ui.label(if dropped {
+                        hash.strikethrough().color(pal().error.gamma_multiply(0.7))
+                    } else {
+                        hash.color(pal().accent)
+                    });
                     if step.verb.joins() {
                         ui.label(RichText::new("↳").color(pal().muted));
                     }
-                    let ink = if step.verb == Verb::Drop {
-                        pal().muted
+                    let subject = RichText::new(&step.subject);
+                    let subject = if dropped {
+                        subject.strikethrough().color(pal().muted)
                     } else {
-                        pal().ink
+                        subject.color(pal().ink)
                     };
-                    ui.add(egui::Label::new(RichText::new(&step.subject).color(ink)).truncate());
+                    ui.add(egui::Label::new(subject).truncate());
                     if step.pushed {
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             let (rect, response) =
@@ -863,11 +899,16 @@ fn rebase_list(ui: &mut Ui, state: &mut Rebase) {
         }
     }
     for (index, verb) in changed {
-        state.plan.steps[index].verb = verb;
+        // A verb picked on a highlighted row goes to every highlighted row.
+        if !state.picked.contains(&index) {
+            state.click(index, egui::Modifiers::NONE);
+        }
+        state.set_verb(verb);
         state.selected = index;
     }
     if let Some(index) = clicked {
-        state.selected = index;
+        let modifiers = ui.input(|input| input.modifiers);
+        state.click(index, modifiers);
     }
     ui.add_space(12.0);
     rebase_hints(ui);
@@ -902,6 +943,10 @@ fn verb_picker(ui: &mut Ui, index: usize, current: Verb) -> Option<Verb> {
 }
 
 fn rebase_hints(ui: &mut Ui) {
+    ui.horizontal(|ui| {
+        ui.add_space(6.0);
+        ui.label(RichText::new(t!("git.rewrite.rebase.hint.select")).color(pal().muted));
+    });
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing.x = 18.0;
         ui.add_space(6.0);
@@ -1059,4 +1104,72 @@ fn rebase_footer(ui: &mut Ui, state: &mut Rebase) -> Option<bool> {
             });
         });
     answer
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::git::rewrite::Step;
+
+    fn dialog(count: usize) -> Rebase {
+        let steps = (0..count)
+            .map(|at| Step {
+                hash: format!("{at:040}"),
+                subject: format!("commit {at}"),
+                verb: Verb::Pick,
+                pushed: false,
+            })
+            .collect();
+        Rebase {
+            plan: Plan {
+                steps,
+                ..Plan::default()
+            },
+            branch: "main".to_owned(),
+            onto: String::new(),
+            selected: 0,
+            picked: std::collections::BTreeSet::from([0]),
+            bodies: HashMap::new(),
+            edits: HashMap::new(),
+            combine: true,
+            keep_author: false,
+            typing: false,
+        }
+    }
+
+    fn verbs(dialog: &Rebase) -> Vec<Verb> {
+        dialog.plan.steps.iter().map(|step| step.verb).collect()
+    }
+
+    #[test]
+    fn a_verb_goes_to_every_highlighted_commit() {
+        let mut state = dialog(5);
+        state.click(1, egui::Modifiers::SHIFT);
+        state.click(3, egui::Modifiers::COMMAND);
+        state.set_verb(Verb::Squash);
+        assert_eq!(
+            verbs(&state),
+            [
+                Verb::Squash,
+                Verb::Squash,
+                Verb::Pick,
+                Verb::Squash,
+                Verb::Pick
+            ]
+        );
+    }
+
+    #[test]
+    fn shift_extends_a_range_and_a_plain_click_starts_over() {
+        let mut state = dialog(5);
+        state.click(3, egui::Modifiers::SHIFT);
+        assert_eq!(
+            state.picked.iter().copied().collect::<Vec<_>>(),
+            [0, 1, 2, 3]
+        );
+        state.click(2, egui::Modifiers::NONE);
+        assert_eq!(state.picked.iter().copied().collect::<Vec<_>>(), [2]);
+        state.click(2, egui::Modifiers::COMMAND);
+        assert_eq!(state.picked.len(), 1, "the last highlighted row stays");
+    }
 }

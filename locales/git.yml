@@ -1346,8 +1346,8 @@ history.menu.tag:
   en: "Create tag here…"
   pl: "Utwórz tag tutaj…"
 history.menu.busy:
-  en: "Wait for the running git command, or finish the rebase, merge, cherry-pick or revert that is in progress."
-  pl: "Poczekaj na działające polecenie git albo zakończ rebase, merge, cherry-pick lub revert w toku."
+  en: "Finish the rebase, merge, cherry-pick or revert that is in progress first."
+  pl: "Najpierw zakończ rebase, merge, cherry-pick lub revert w toku."
 history.menu.not_on_branch:
   en: "Only commits of the checked-out branch can be rewritten."
   pl: "Można przepisywać tylko commity wyewidencjonowanej gałęzi."
@@ -1546,3 +1546,6 @@ git.rewrite.rebase.start:
 git.rewrite.done.stopped:
   en: "Stopped on conflicts: settle them in the Git panel to go on."
   pl: "Zatrzymano na konfliktach: rozstrzygnij je w panelu Git, aby kontynuować."
+git.rewrite.rebase.hint.select:
+  en: "⇧ / Ctrl+click select several"
+  pl: "⇧ / Ctrl+klik zaznacz kilka"
