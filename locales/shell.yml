@@ -296,6 +296,9 @@ dock.http.empty:
 dock.tab.problems:
   en: "Problems"
   pl: "Problemy"
+dock.tab.history:
+  en: "History"
+  pl: "Historia"
 dock.tab.tests:
   en: "Tests"
   pl: "Testy"

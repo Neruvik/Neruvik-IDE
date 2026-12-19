@@ -656,7 +656,7 @@ enum Sidebar {
 }
 #[derive(Clone, Copy, PartialEq)]
 enum Dock {
-    Git,
+    History,
     Usages,
     Problems,
     Elasticsearch,

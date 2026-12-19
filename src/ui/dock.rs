@@ -36,11 +36,12 @@ impl App {
                 ui.set_min_height(ui.max_rect().height());
                 self.dock_tabs(ui);
                 // The response draws its own rows and rules, edge to edge.
-                let margin = if matches!(self.dock, Some(Dock::Http | Dock::Problems)) {
-                    egui::Margin::ZERO
-                } else {
-                    egui::Margin::symmetric(12, 6)
-                };
+                let margin =
+                    if matches!(self.dock, Some(Dock::Http | Dock::Problems | Dock::History)) {
+                        egui::Margin::ZERO
+                    } else {
+                        egui::Margin::symmetric(12, 6)
+                    };
                 Frame::new()
                     .inner_margin(margin)
                     .show(ui, |ui| click = self.dock_body(ui, ctx));
@@ -87,12 +88,6 @@ impl App {
                                         continue;
                                     }
                                     let count = match dock {
-                                        Dock::Git => {
-                                            self.git.status.as_ref().map(|status| chrome::Badge {
-                                                count: status.count(),
-                                                warning: false,
-                                            })
-                                        }
                                         Dock::Problems => {
                                             let (errors, warnings) = self.problem_counts();
                                             Some(errors + warnings).filter(|total| *total > 0).map(
@@ -116,7 +111,7 @@ impl App {
                                     .clicked()
                                     {
                                         self.dock = Some(dock);
-                                        self.git.wanted |= dock == Dock::Git;
+                                        self.git.wanted |= dock == Dock::History;
                                     }
                                 }
                             });
@@ -150,7 +145,7 @@ impl App {
                 self.terminal_input(ui, ctx);
             }
             Dock::Process(Stream::Output) => self.fix_bar(ui, ctx),
-            Dock::Git => {
+            Dock::History => {
                 self.history_view(ui, ctx);
                 return None;
             }
@@ -275,7 +270,7 @@ impl App {
             }
             Dock::Problems => self.problem_list(ui),
             Dock::Make => self.make_targets(ui).map(DockClick::Make),
-            Dock::Git | Dock::Tests | Dock::Debug | Dock::Sql | Dock::Http => None,
+            Dock::History | Dock::Tests | Dock::Debug | Dock::Sql | Dock::Http => None,
         }
     }
 
@@ -529,9 +524,9 @@ enum DockClick {
 const DOCK_TABS: [(Dock, usize); 11] = [
     (Dock::Process(Stream::Terminal), 4),
     (Dock::Problems, 6),
+    (Dock::History, 2),
     (Dock::Tests, 7),
     (Dock::Debug, 3),
-    (Dock::Git, 2),
     (Dock::Process(Stream::Output), 3),
     (Dock::Make, 10),
     (Dock::Elasticsearch, 3),
@@ -547,7 +542,7 @@ fn dock_title(dock: Dock) -> Cow<'static, str> {
         Dock::Problems => t!("dock.tab.problems"),
         Dock::Tests => t!("dock.tab.tests"),
         Dock::Debug => t!("dock.tab.debug"),
-        Dock::Git => Cow::Borrowed("Git"),
+        Dock::History => t!("dock.tab.history"),
         Dock::Process(Stream::Output) => t!("dock.tab.output"),
         Dock::Make => Cow::Borrowed("Make"),
         Dock::Elasticsearch => t!("dock.tab.elastic"),
