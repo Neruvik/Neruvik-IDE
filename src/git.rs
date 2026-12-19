@@ -2280,6 +2280,7 @@ mod tests {
         {
             use std::os::unix::fs::PermissionsExt;
             let hook = one.join(".git/hooks/pre-push");
+            fs::create_dir_all(one.join(".git/hooks"))?;
             fs::write(&hook, "#!/bin/sh\necho checked by the hook >&2\n")?;
             fs::set_permissions(&hook, fs::Permissions::from_mode(0o755))?;
             assert_eq!(remote::installed_hooks(&one, &["pre-push"]), ["pre-push"]);

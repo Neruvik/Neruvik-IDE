@@ -1106,7 +1106,6 @@ impl App {
         self.agent_turns.clear();
         self.agent_threads.clear();
         self.work_before = None;
-        self.pending_work = None;
         self.work = None;
         self.agent_activity = false;
         self.attachment = None;
