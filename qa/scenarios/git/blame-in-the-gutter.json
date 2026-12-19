@@ -1,0 +1,65 @@
+{
+  "name": "Blame in the gutter names the commit of a line and waits for a save",
+  "feature": "git.blame",
+  "fixture": "rust-basic",
+  "git": true,
+  "files": {
+    ".gitignore": ".neruvik/\n"
+  },
+  "modes": [
+    "headless"
+  ],
+  "steps": [
+    {
+      "open": "src/lib.rs"
+    },
+    {
+      "click": "Blame"
+    },
+    {
+      "click_text": {
+        "at": [
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "expect": {
+        "blame_contains": "Neruvik QA"
+      }
+    },
+    {
+      "expect": {
+        "blame_contains": "fixture"
+      }
+    },
+    {
+      "click_text": {
+        "at": [
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "type": "// edited\n"
+    },
+    {
+      "keys": "Mod+S"
+    },
+    {
+      "click_text": {
+        "at": [
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "expect": {
+        "blame_contains": "Not Committed Yet"
+      }
+    }
+  ]
+}

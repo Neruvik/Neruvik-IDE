@@ -548,6 +548,11 @@ in {language} about what you changed and how you checked it.",
 
 /// The result of a git step that ran on a worker thread.
 pub enum WorkJob {
+    /// The snapshot before an Execute run; the agent starts once it is in.
+    Snapshot {
+        result: Result<String, String>,
+        start: Box<PendingStart>,
+    },
     Diff(Result<git::Diff, String>),
     Undo {
         work: Work,
@@ -565,6 +570,27 @@ pub enum WorkJob {
         /// Ask the agent to describe the changes once they are in.
         annotate: bool,
     },
+}
+
+/// What happens on the UI thread once the Execute run has started, or failed to start.
+pub enum Followup {
+    /// A message from the composer or the queue: it goes back to the composer on failure.
+    Prompt(Box<Queued>),
+    /// A failed command was handed over: hide the bar that offered it.
+    FailedCommand,
+    /// Show the agent panel.
+    ShowAgent,
+    /// The conflict view was handed over: close it.
+    Conflict,
+}
+
+/// An Execute run waiting for its snapshot, which is taken on a worker thread.
+pub struct PendingStart {
+    label: String,
+    request: String,
+    images: Vec<crate::images::Image>,
+    root: PathBuf,
+    then: Followup,
 }
 
 /// The agent's work in the Execute mode, between the snapshots before and after it.
@@ -912,18 +938,30 @@ impl App {
         }
     }
 
-    /// Start the Execute mode: snapshot the project, then let the agent edit and build.
-    pub(super) fn start_work(&mut self, label: String, request: &str, ctx: &Context) -> bool {
+    /// Start the Execute mode: snapshot the project on a worker thread, then let the agent
+    /// edit and build. `then` runs when the start ends; when it cannot even begin, it comes
+    /// back in the error.
+    pub(super) fn start_work(
+        &mut self,
+        label: String,
+        request: &str,
+        then: Followup,
+        ctx: &Context,
+    ) -> Result<(), Followup> {
         let Some(root) = self.workspace.as_ref().map(|w| w.root().to_path_buf()) else {
-            return false;
+            return Err(then);
         };
         if let Some(tab) = self.tabs.iter().find(|tab| tab.dirty()) {
             self.status = t!("agent.save_first", file = tab.relative.display()).into_owned();
-            return false;
+            return Err(then);
         }
         if self.work_job.is_some() {
             self.status = t!("agent.git_busy").into_owned();
-            return false;
+            return Err(then);
+        }
+        if self.agent_job.is_some() {
+            self.status = t!("agent.busy").into_owned();
+            return Err(then);
         }
         if self
             .work
@@ -931,28 +969,76 @@ impl App {
             .is_some_and(|work| !work.changes.is_empty())
         {
             self.status = t!("agent.keep_or_undo_first").into_owned();
-            return false;
+            return Err(then);
         }
-        let before = match git::snapshot(&root) {
-            Ok(tree) => tree,
-            Err(error) => {
-                self.status = t!("agent.needs_git", error = error).into_owned();
-                return false;
-            }
-        };
-        self.work = None;
-        self.work_before = Some(before);
-        if self.start_agent(
+        let start = Box::new(PendingStart {
             label,
-            execute_prompt(request),
-            Access::Execute,
-            Purpose::Execute,
-            ctx,
-        ) {
-            true
-        } else {
-            self.work_before = None;
-            false
+            request: request.to_owned(),
+            images: std::mem::take(&mut self.outgoing_images),
+            root: root.clone(),
+            then,
+        });
+        // `work_job` was checked above, so the job always starts.
+        self.spawn_work_job(ctx, move || WorkJob::Snapshot {
+            result: git::snapshot(&root),
+            start,
+        });
+        Ok(())
+    }
+
+    /// The snapshot is in: start the agent, or report why it cannot.
+    fn finish_snapshot(
+        &mut self,
+        result: Result<String, String>,
+        start: PendingStart,
+        ctx: &Context,
+    ) {
+        let PendingStart {
+            label,
+            request,
+            images,
+            root,
+            then,
+        } = start;
+        let same_project = self
+            .workspace
+            .as_ref()
+            .is_some_and(|workspace| workspace.root() == root);
+        let started = same_project
+            && match result {
+                Ok(before) => {
+                    self.work = None;
+                    self.work_before = Some(before);
+                    self.outgoing_images = images;
+                    let started = self.start_agent(
+                        label,
+                        execute_prompt(&request),
+                        Access::Execute,
+                        Purpose::Execute,
+                        ctx,
+                    );
+                    self.outgoing_images.clear();
+                    if !started {
+                        self.work_before = None;
+                    }
+                    started
+                }
+                Err(error) => {
+                    self.status = t!("agent.needs_git", error = error).into_owned();
+                    false
+                }
+            };
+        match then {
+            Followup::Prompt(item) if started => {
+                if let Some(turn) = self.agent_turns.last_mut() {
+                    turn.attachment = item.attachment.map(|attachment| attachment.path);
+                }
+            }
+            Followup::Prompt(item) => self.restore_composer(*item),
+            Followup::FailedCommand if started => self.views.failed_command = None,
+            Followup::ShowAgent if started => self.agent = true,
+            Followup::Conflict if started => self.conflict = None,
+            Followup::FailedCommand | Followup::ShowAgent | Followup::Conflict => {}
         }
     }
 
@@ -1065,6 +1151,7 @@ impl App {
         self.work_job = None;
         let root = self.workspace.as_ref().map(|w| w.root().to_path_buf());
         match reply {
+            WorkJob::Snapshot { result, start } => self.finish_snapshot(result, *start, ctx),
             WorkJob::Diff(Ok(diff)) => {
                 self.git.set_diff(diff);
                 self.show_tool(tools::Tool::Diff);
@@ -1615,6 +1702,53 @@ mod tests {
     use std::fs;
     use std::io;
     use std::time::{Duration, Instant};
+
+    #[test]
+    fn the_snapshot_is_taken_off_the_ui_thread_and_a_failure_returns_the_message() -> io::Result<()>
+    {
+        // Not a git repository, so the snapshot fails.
+        let dir = tempfile::tempdir()?;
+        let ctx = Context::default();
+        let mut app = App::new(&ctx, None);
+        app.recent_path = None;
+        app.open_project(dir.path(), &ctx);
+        app.agent_mode = Mode::Execute;
+        app.prompt = "Change something".into();
+        app.send_agent(&ctx);
+        // `send_agent` came back with the snapshot still running: nothing waited for it.
+        assert!(app.work_job.is_some());
+        assert_eq!(app.prompt, "");
+        assert!(app.agent_turns.is_empty());
+        let deadline = Instant::now() + Duration::from_secs(30);
+        while app.work_job.is_some() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(10));
+            app.poll_work_job(&ctx);
+        }
+        assert!(app.work_job.is_none());
+        assert_eq!(app.prompt, "Change something");
+        assert!(app.agent_turns.is_empty());
+        assert!(app.work_before.is_none());
+        assert_ne!(app.status, "");
+        Ok(())
+    }
+
+    #[test]
+    fn a_message_sent_while_the_snapshot_runs_waits_in_the_queue() -> io::Result<()> {
+        let dir = tempfile::tempdir()?;
+        let ctx = Context::default();
+        let mut app = App::new(&ctx, None);
+        app.recent_path = None;
+        app.open_project(dir.path(), &ctx);
+        app.agent_mode = Mode::Execute;
+        app.prompt = "First".into();
+        app.send_agent(&ctx);
+        app.agent_mode = Mode::Ask;
+        app.prompt = "Second".into();
+        app.send_agent(&ctx);
+        assert_eq!(app.agent_queue.len(), 1);
+        assert!(app.agent_turns.is_empty());
+        Ok(())
+    }
 
     #[test]
     fn project_settings_load_only_when_trusted() {

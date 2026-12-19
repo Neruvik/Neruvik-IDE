@@ -830,3 +830,21 @@ diff.moved:
 diff.move_undone:
   en: "Move undone."
   pl: "Przeniesienie cofnięte."
+blame.uncommitted:
+  en: "Not committed"
+  pl: "Niezatwierdzone"
+blame.uncommitted.card:
+  en: "Not committed yet"
+  pl: "Jeszcze niezatwierdzone"
+blame.uncommitted.status:
+  en: "These lines are not committed yet."
+  pl: "Te linie nie są jeszcze zatwierdzone."
+blame.card.hint:
+  en: "Click to show the commit"
+  pl: "Kliknij, aby pokazać commit"
+blame.error:
+  en: "Git blame: %{error}"
+  pl: "Git blame: %{error}"
+blame.error.unexpected:
+  en: "Unexpected line in the output of git blame: %{line}"
+  pl: "Nieoczekiwana linia w wyniku git blame: %{line}"

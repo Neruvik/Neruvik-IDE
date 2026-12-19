@@ -5,6 +5,7 @@ use super::{
 use std::process::{Command, Stdio};
 
 mod panel;
+pub(crate) use panel::ago;
 pub mod stash;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -636,6 +637,13 @@ pub fn diff(root: &Path, change: &Change, place: Place) -> Result<String, String
         }
     }
     command.arg("--").args(paths(change));
+    run(command, &[]).map(|out| String::from_utf8_lossy(&out).into_owned())
+}
+
+/// `git blame --porcelain` of a file as it is on disk: the commit of each of its lines.
+pub fn blame(root: &Path, path: &Path) -> Result<String, String> {
+    let mut command = git(root);
+    command.args(["blame", "--porcelain", "--"]).arg(path);
     run(command, &[]).map(|out| String::from_utf8_lossy(&out).into_owned())
 }
 

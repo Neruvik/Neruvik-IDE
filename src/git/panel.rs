@@ -1574,7 +1574,7 @@ fn split_button(
 }
 
 /// How long ago `time` (seconds since the epoch) was, in the largest fitting unit.
-fn ago(time: i64) -> String {
+pub(crate) fn ago(time: i64) -> String {
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |elapsed| i64::try_from(elapsed.as_secs()).unwrap_or(0));
