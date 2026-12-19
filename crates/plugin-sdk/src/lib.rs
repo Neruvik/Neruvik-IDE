@@ -10,9 +10,12 @@
 //! ```
 
 pub mod runtime;
+mod views;
+
+pub use views::{EventError, Views};
 
 pub use neruvik_plugin_api::ui::{
-    Action, Control, ControlKind, Event, Mount, OutputTab, Patch, Section, Unmount, View,
+    Action, Control, ControlKind, Event, Mount, OutputTab, Patch, Section, Tab, Unmount, View,
 };
 
 /// Builds an ordered list of sections for one panel.
@@ -48,6 +51,20 @@ impl Panel {
             controls,
         });
         self
+    }
+
+    /// Appends a named host renderer and the actions available in that section.
+    pub fn region(self, source: &str, mut controls: Vec<Control>) -> Self {
+        controls.insert(
+            0,
+            Control {
+                id: format!("{source}-content"),
+                kind: ControlKind::Region {
+                    source: source.into(),
+                },
+            },
+        );
+        self.section(source, "", controls)
     }
 
     /// Adds a read-only result tab backed by a host-provided text source.

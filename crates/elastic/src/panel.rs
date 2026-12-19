@@ -104,12 +104,8 @@ pub(super) fn mount(view: &str, locale: &str) -> Option<View> {
                 )
                 .build(),
         ),
-        _ => None,
+        _ => workspace::mount(view, locale),
     }
-}
-
-pub(super) fn contributes(view: &str) -> bool {
-    matches!(view, REST_VIEW | DIAGNOSTICS_VIEW | NAVIGATION_VIEW)
 }
 
 fn label(locale: &str, key: &'static str) -> std::borrow::Cow<'static, str> {
@@ -136,10 +132,7 @@ fn button(id: &str, label: &str) -> Control {
     }
 }
 
-pub(super) fn event(event: Event) -> Result<Patch, String> {
-    if event.revision != REVISION || !contributes(&event.view) {
-        return Err("The Elasticsearch panel needs a fresh snapshot".into());
-    }
+pub(super) fn event(event: Event, locale: &str) -> Result<Patch, String> {
     let action = match event.view.as_str() {
         REST_VIEW => rest_action(&event)?,
         DIAGNOSTICS_VIEW => {
@@ -159,7 +152,7 @@ pub(super) fn event(event: Event) -> Result<Patch, String> {
                 .ok_or("Unknown Elasticsearch page")?;
             Action::OpenElasticsearchPage { page }
         }
-        _ => return Err("Unknown Elasticsearch panel".into()),
+        _ => workspace::event(&event, locale)?,
     };
     Ok(Patch {
         view: event.view,
@@ -187,3 +180,6 @@ fn rest_action(event: &Event) -> Result<Action, String> {
         _ => return Err("Unknown Elasticsearch panel action".into()),
     })
 }
+mod workspace;
+
+pub(super) use workspace::overview_plan;

@@ -45,6 +45,7 @@ pub(super) fn plugin_error(error: Error) -> String {
         Error::Missing => "elastic_plugin.missing",
         Error::Installation => "elastic_plugin.installation",
         Error::Incompatible => "elastic_plugin.incompatible",
+        Error::StaleView => "es.connecting",
         Error::Startup => "elastic_plugin.startup_failed",
         Error::Failed => "elastic_plugin.failed",
         Error::Busy => "elastic_plugin.busy",

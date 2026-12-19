@@ -439,3 +439,104 @@ fn navigation_and_diagnostics_use_the_workers_definition() -> io::Result<()> {
     assert_eq!(pid(&host), worker_pid);
     Ok(())
 }
+
+#[test]
+fn workspace_views_prepare_requests_and_release_independent_mounts() -> io::Result<()> {
+    use neruvik_plugin_api::elastic::{
+        ANALYSIS_VIEW, INDICES_VIEW, OVERVIEW_VIEW, WorkspaceAction,
+    };
+    use neruvik_plugin_api::ui::{Action, Event, Mount, Unmount};
+
+    let dir = installation()?;
+    let host = Host::installed_at(dir.path().into());
+    let client = host.client();
+    let mount = |view: &str| {
+        client.mount_view(&Mount {
+            view: view.into(),
+            locale: "en".into(),
+        })
+    };
+    let overview = mount(OVERVIEW_VIEW).unwrap();
+    let indices = mount(INDICES_VIEW).unwrap();
+    let analysis = mount(ANALYSIS_VIEW).unwrap();
+    let worker_pid = pid(&host);
+    assert_eq!(overview.sections[0].id, "summary");
+    let fire = |view: &neruvik_plugin_api::ui::View, action: &str, fields: &[(&str, &str)]| {
+        client.view_event(
+            &Event {
+                view: view.id.clone(),
+                revision: view.revision,
+                action: action.into(),
+                fields: fields
+                    .iter()
+                    .map(|(key, value)| ((*key).into(), (*value).into()))
+                    .collect(),
+            },
+            "en",
+        )
+    };
+    assert!(matches!(
+        fire(&overview, "refresh", &[]).unwrap().action,
+        Some(Action::ElasticsearchWorkspace {
+            action: WorkspaceAction::RefreshOverview
+        })
+    ));
+    let close = |view: &neruvik_plugin_api::ui::View| {
+        client
+            .unmount_view(&Unmount {
+                view: view.id.clone(),
+                revision: view.revision,
+            })
+            .unwrap();
+    };
+    close(&overview);
+    assert!(matches!(
+        fire(&overview, "refresh", &[]),
+        Err(Error::StaleView)
+    ));
+
+    assert!(matches!(
+        fire(&indices, "inspect", &[("index", "products")]).unwrap().action,
+        Some(Action::ElasticsearchWorkspace { action: WorkspaceAction::InspectIndex { name, request, shards } })
+            if name == "products"
+                && request.path == "/products?include_defaults=true"
+                && shards.starts_with("/_cat/shards/products?")
+    ));
+    assert!(fire(&indices, "delete-index", &[("index", "products-*")]).is_err());
+    assert!(matches!(
+        fire(&indices, "add-alias", &[("index", "products"), ("alias", "catalog")]).unwrap().action,
+        Some(Action::ElasticsearchWorkspace { action: WorkspaceAction::ChangeIndex { request } })
+            if request.path == "/_aliases" && request.body.contains("catalog")
+    ));
+
+    let Some(Action::ElasticsearchWorkspace {
+        action: WorkspaceAction::Profile { request },
+    }) = fire(
+        &analysis,
+        "run-profile",
+        &[
+            ("target", "logs-*"),
+            ("body", r#"{"query":{"term":{"status":"ok"}},"size":4}"#),
+        ],
+    )
+    .unwrap()
+    .action
+    else {
+        panic!("profile should prepare a request");
+    };
+    assert_eq!(request.path, "/logs-*/_search");
+    let body: serde_json::Value = serde_json::from_str(&request.body)?;
+    assert_eq!(body["size"], 4);
+    assert_eq!(body["profile"], true);
+    assert!(matches!(
+        fire(&analysis, "run-explain", &[("index", "logs-2026"), ("id", "a/b"), ("routing", "tenant one"), ("body", &request.body)]).unwrap().action,
+        Some(Action::ElasticsearchWorkspace { action: WorkspaceAction::Explain { request } })
+            if request.path == "/logs-2026/_explain/a%2Fb?routing=tenant%20one"
+                && serde_json::from_str::<serde_json::Value>(&request.body).unwrap()
+                    == serde_json::json!({"query":{"term":{"status":"ok"}}})
+    ));
+    close(&indices);
+    close(&analysis);
+    assert_eq!(pid(&host), worker_pid);
+    Ok(())
+}

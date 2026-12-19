@@ -1,10 +1,8 @@
-use super::queries::{ResultView, hits, pretty, profile_call, query_clause, scalar};
-use super::{
-    App, Call, card, concrete_index, copyable_text, encode_segment, field, primary, section_title,
-    table,
-};
+use super::queries::{ResultView, hits, pretty, query_clause, scalar};
+use super::{App, card, copyable_text, field, plugin_view::Region, primary, section_title, table};
 use crate::pal;
 use egui::{Context, RichText, Ui};
+use neruvik_plugin_api::ui::Event;
 use serde_json::{Value, json};
 
 #[derive(Clone, Copy, Default, PartialEq)]
@@ -18,6 +16,20 @@ enum Tab {
     Bottlenecks,
 }
 
+impl Tab {
+    fn from_id(id: &str) -> Option<Self> {
+        Some(match id {
+            "profile" => Self::Profile,
+            "shards" => Self::Shards,
+            "cost" => Self::Cost,
+            "ranking" => Self::Ranking,
+            "explain" => Self::Explain,
+            "bottlenecks" => Self::Bottlenecks,
+            _ => return None,
+        })
+    }
+}
+
 pub(super) struct Analysis {
     target: String,
     body: String,
@@ -29,6 +41,7 @@ pub(super) struct Analysis {
     operation: usize,
     hit: usize,
     routing: String,
+    queued_profile: Option<reqwest::Method>,
 }
 
 impl Default for Analysis {
@@ -44,14 +57,16 @@ impl Default for Analysis {
             operation: 0,
             hit: 0,
             routing: String::new(),
+            queued_profile: None,
         }
     }
 }
 
 impl Analysis {
-    pub(super) fn set_search(&mut self, target: &str, body: &str) {
+    pub(super) fn queue_profile(&mut self, target: &str, body: &str, method: reqwest::Method) {
         self.target = target.into();
         self.body = body.into();
+        self.queued_profile = Some(method);
     }
 
     pub(super) fn complete(&mut self, result: ResultView) {
@@ -68,8 +83,37 @@ impl Analysis {
         self.explain = Some(value);
     }
 
-    fn show(&mut self, ui: &mut Ui, indices: &[&str]) -> Option<Result<Call, String>> {
-        let run = card(ui, |ui| {
+    pub(super) fn clear_explanation(&mut self) {
+        self.explain = None;
+    }
+
+    fn show_region(
+        &mut self,
+        ui: &mut Ui,
+        indices: &[&str],
+        source: &str,
+        region: &Region<'_>,
+    ) -> Option<Event> {
+        if source == "target" {
+            return self.target_ui(ui, indices, region);
+        }
+        let result = self.result.take();
+        let action = match source {
+            "profile" => {
+                self.panels(ui, result.as_ref());
+                None
+            }
+            "details" => result
+                .as_ref()
+                .and_then(|result| self.details(ui, result, region)),
+            _ => None,
+        };
+        self.result = result;
+        action
+    }
+
+    fn target_ui(&mut self, ui: &mut Ui, indices: &[&str], region: &Region<'_>) -> Option<Event> {
+        card(ui, |ui| {
             ui.horizontal_wrapped(|ui| {
                 super::index_target(
                     ui,
@@ -78,21 +122,29 @@ impl Analysis {
                     indices.iter().copied(),
                     210.0,
                 );
-                primary(ui, &t!("es.queries.profile")).clicked()
+                let run = region.label("run-profile").is_some_and(|label| {
+                    ui.add_enabled_ui(region.enabled, |ui| primary(ui, label))
+                        .inner
+                        .clicked()
+                });
+                if !region.enabled || (!run && self.queued_profile.is_none()) {
+                    return None;
+                }
+                let method = self.queued_profile.take().unwrap_or(reqwest::Method::POST);
+                region.event(
+                    "run-profile",
+                    [
+                        ("target", self.target.clone()),
+                        ("body", self.body.clone()),
+                        ("method", method.to_string()),
+                    ],
+                )
             })
             .inner
-        });
-        let result = self.result.take();
-        let action = self.panels(ui, result.as_ref());
-        self.result = result;
-        if run {
-            Some(profile_call(&self.target, &self.body))
-        } else {
-            action
-        }
+        })
     }
 
-    fn panels(&mut self, ui: &mut Ui, result: Option<&ResultView>) -> Option<Result<Call, String>> {
+    fn panels(&mut self, ui: &mut Ui, result: Option<&ResultView>) {
         let shards = result.map_or(&[][..], |result| profile_shards(&result.body));
         if let Some(result) = result {
             card(ui, |ui| result.summary(ui));
@@ -123,20 +175,25 @@ impl Analysis {
                 self.operation_details(ui, shards);
             }
         }
-        let result = result?;
+    }
+
+    fn details(&mut self, ui: &mut Ui, result: &ResultView, region: &Region<'_>) -> Option<Event> {
+        let shards = profile_shards(&result.body);
+        let tabs = || {
+            region
+                .tabs()
+                .iter()
+                .filter_map(|tab| Some((Tab::from_id(&tab.id)?, &tab.label)))
+        };
+        if !tabs().any(|(tab, _)| tab == self.tab) {
+            self.tab = tabs().next()?.0;
+        }
         ui.horizontal_wrapped(|ui| {
-            for (tab, label) in [
-                (Tab::Profile, t!("es.analysis.profile")),
-                (Tab::Shards, t!("es.indices.shards")),
-                (Tab::Cost, t!("es.analysis.cost")),
-                (Tab::Ranking, t!("es.analysis.ranking")),
-                (Tab::Explain, t!("es.analysis.explain")),
-                (Tab::Bottlenecks, t!("es.analysis.bottlenecks")),
-            ] {
+            for (tab, label) in tabs() {
                 ui.selectable_value(&mut self.tab, tab, label);
             }
         });
-        card(ui, |ui| self.detail(ui, result, shards))
+        card(ui, |ui| self.detail(ui, result, shards, region))
     }
 
     fn dsl(&mut self, ui: &mut Ui) {
@@ -245,7 +302,8 @@ impl Analysis {
         ui: &mut Ui,
         result: &ResultView,
         shards: &[Value],
-    ) -> Option<Result<Call, String>> {
+        region: &Region<'_>,
+    ) -> Option<Event> {
         let operations = shards
             .get(self.shard)
             .map_or_else(Vec::new, profile_operations);
@@ -268,13 +326,18 @@ impl Analysis {
             Tab::Shards => shard_table(ui, shards),
             Tab::Cost => profile_cost(ui, selected),
             Tab::Ranking => ranking(ui, hits(&result.body)),
-            Tab::Explain => return self.explain_ui(ui, result),
+            Tab::Explain => return self.explain_ui(ui, result, region),
             Tab::Bottlenecks => bottlenecks(ui, shards, &operations),
         }
         None
     }
 
-    fn explain_ui(&mut self, ui: &mut Ui, result: &ResultView) -> Option<Result<Call, String>> {
+    fn explain_ui(
+        &mut self,
+        ui: &mut Ui,
+        result: &ResultView,
+        region: &Region<'_>,
+    ) -> Option<Event> {
         let hits = hits(&result.body);
         let Some(hit) = hits.get(self.hit) else {
             ui.label(t!("es.search.no_results"));
@@ -282,29 +345,34 @@ impl Analysis {
         };
         let old_hit = self.hit;
         let run = ui
-            .horizontal_wrapped(|ui| {
-                egui::ComboBox::from_id_salt("es-explain-hit")
-                    .selected_text(scalar(&hit["_id"]))
-                    .show_ui(ui, |ui| {
-                        for (i, hit) in hits.iter().enumerate() {
-                            ui.selectable_value(
-                                &mut self.hit,
-                                i,
-                                format!("{}/{}", scalar(&hit["_index"]), scalar(&hit["_id"])),
-                            );
-                        }
-                    });
-                if self.hit != old_hit {
-                    self.routing.clear();
-                    self.explain = None;
-                }
-                if ui
-                    .add(field(&mut self.routing, &t!("es.analysis.routing"), 150.0))
-                    .changed()
-                {
-                    self.explain = None;
-                }
-                primary(ui, &t!("es.analysis.explain")).clicked()
+            .add_enabled_ui(region.enabled, |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    egui::ComboBox::from_id_salt("es-explain-hit")
+                        .selected_text(scalar(&hit["_id"]))
+                        .show_ui(ui, |ui| {
+                            for (i, hit) in hits.iter().enumerate() {
+                                ui.selectable_value(
+                                    &mut self.hit,
+                                    i,
+                                    format!("{}/{}", scalar(&hit["_index"]), scalar(&hit["_id"])),
+                                );
+                            }
+                        });
+                    if self.hit != old_hit {
+                        self.routing.clear();
+                        self.explain = None;
+                    }
+                    if ui
+                        .add(field(&mut self.routing, &t!("es.analysis.routing"), 150.0))
+                        .changed()
+                    {
+                        self.explain = None;
+                    }
+                    region
+                        .label("run-explain")
+                        .is_some_and(|label| primary(ui, label).clicked())
+                })
+                .inner
             })
             .inner;
         ui.label(t!("es.analysis.explain_scope"));
@@ -315,39 +383,25 @@ impl Analysis {
                 copyable_text(ui, "es-explanation-json", &pretty(explain));
             });
         }
-        run.then(|| explain_call(&hits[self.hit], &result.sent, &self.routing))
+        let hit = &hits[self.hit];
+        let routing = if self.routing.is_empty() {
+            super::document::routing(hit).unwrap_or_default()
+        } else {
+            &self.routing
+        };
+        run.then(|| {
+            region.event(
+                "run-explain",
+                [
+                    ("index", hit["_index"].as_str().unwrap_or_default().into()),
+                    ("id", hit["_id"].as_str().unwrap_or_default().into()),
+                    ("body", result.sent.to_string()),
+                    ("routing", routing.into()),
+                ],
+            )
+        })
+        .flatten()
     }
-}
-
-fn explain_call(hit: &Value, sent: &Value, routing: &str) -> Result<Call, String> {
-    if sent.get("query").is_none()
-        && ["knn", "retriever", "rank"]
-            .iter()
-            .any(|key| sent.get(key).is_some())
-    {
-        return Err(t!("es.analysis.no_query_clause").into_owned());
-    }
-    let index = hit["_index"].as_str().filter(|index| concrete_index(index));
-    let id = hit["_id"].as_str().filter(|id| !id.is_empty());
-    let Some((index, id)) = index.zip(id) else {
-        return Err(t!("es.analysis.no_document").into_owned());
-    };
-    let mut path = format!("/{}/_explain/{}", encode_segment(index), encode_segment(id));
-    let routing = if routing.is_empty() {
-        super::document::routing(hit).unwrap_or_default()
-    } else {
-        routing
-    };
-    if !routing.is_empty() {
-        path.push_str("?routing=");
-        path.push_str(&encode_segment(routing));
-    }
-    Ok((
-        reqwest::Method::POST,
-        path,
-        pretty(&json!({"query":query_clause(sent)})),
-        "explain",
-    ))
 }
 
 fn profile_shards(body: &Value) -> &[Value] {
@@ -566,41 +620,51 @@ impl App {
     pub(super) fn elastic_analysis_ui(&mut self, ui: &mut Ui, ctx: &Context) {
         let panel = &mut self.elastic_workspace;
         let indices: Vec<_> = panel.dashboard.index_names().collect();
-        let call = ui
-            .add_enabled_ui(panel.job.is_none(), |ui| panel.analysis.show(ui, &indices))
-            .inner;
-        if let Some(call) = call {
-            match call {
-                Ok(call) if call.3 == "profile" => self.run_elastic_query(ctx, call),
-                Ok((method, path, body, mode)) => {
-                    self.elastic_workspace.analysis.explain = None;
-                    self.elastic_workspace_request(ctx, method, path, body, mode);
-                }
-                Err(error) => self.elastic_workspace.status = error,
-            }
-        }
+        let client = self.elastic_host.client();
+        let status = self.elastic_host.status();
+        let action = panel.analysis_view.show_regions(
+            ui,
+            &client,
+            &status,
+            panel.job.is_some(),
+            |ui, source, region| panel.analysis.show_region(ui, &indices, source, region),
+        );
+        self.apply_workspace_action(ctx, action);
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use neruvik_plugin_api::{
+        elastic::{ANALYSIS_VIEW, WorkspaceAction, WorkspaceRequest},
+        ui::{Action, Event, Mount},
+    };
 
-    #[test]
-    fn profiling_keeps_search_options_and_explains_the_concrete_hit() -> Result<(), String> {
-        let call = profile_call("logs-*", r#"{"query":{"term":{"status":"ok"}},"size":4}"#)?;
-        assert_eq!(call.1, "/logs-*/_search");
-        let body: Value = serde_json::from_str(&call.2).expect("profile body is JSON");
-        assert_eq!(body["size"], 4);
-        assert_eq!(body["profile"], true);
-        let hit = json!({"_index":"logs-2026","_id":"a/b","_routing":"tenant one"});
-        let explain = explain_call(&hit, &body, "")?;
-        assert_eq!(explain.1, "/logs-2026/_explain/a%2Fb?routing=tenant%20one");
-        assert_eq!(
-            serde_json::from_str::<Value>(&explain.2).unwrap(),
-            json!({"query":{"term":{"status":"ok"}}})
-        );
-        Ok(())
+    fn analysis_request(
+        client: &crate::elasticsearch::Client,
+        revision: u64,
+        action: &str,
+        fields: &[(&str, &str)],
+    ) -> Result<WorkspaceRequest, String> {
+        let event = Event {
+            view: ANALYSIS_VIEW.into(),
+            revision,
+            action: action.into(),
+            fields: fields
+                .iter()
+                .map(|(key, value)| ((*key).into(), (*value).into()))
+                .collect(),
+        };
+        let patch = client
+            .view_event(&event, "en")
+            .map_err(crate::elasticsearch::plugin_error)?;
+        match patch.action {
+            Some(Action::ElasticsearchWorkspace {
+                action: WorkspaceAction::Profile { request } | WorkspaceAction::Explain { request },
+            }) => Ok(request),
+            _ => Err("expected an analysis request".into()),
+        }
     }
 
     #[test]
@@ -616,6 +680,12 @@ mod tests {
         };
         let host = elasticsearch::test_host();
         let client = host.client();
+        let view = client
+            .mount_view(&Mount {
+                view: ANALYSIS_VIEW.into(),
+                locale: "en".into(),
+            })
+            .map_err(elasticsearch::plugin_error)?;
         let request = |method, path: &str, body: &str| {
             let response =
                 elasticsearch::request_with_headers(&client, &config, None, &method, path, body)?;
@@ -633,8 +703,16 @@ mod tests {
                 &format!("/{index}/_create/sample?refresh=true"),
                 r#"{"title":"Elasticsearch"}"#,
             )?;
-            let profile = profile_call(&index, r#"{"query":{"match":{"title":"Elasticsearch"}}}"#)?;
-            let response = request(profile.0, &profile.1, &profile.2)?;
+            let profile = analysis_request(
+                &client,
+                view.revision,
+                "run-profile",
+                &[
+                    ("target", &index),
+                    ("body", r#"{"query":{"match":{"title":"Elasticsearch"}}}"#),
+                ],
+            )?;
+            let response = request(Method::POST, &profile.path, &profile.body)?;
             assert!(
                 response
                     .headers
@@ -646,9 +724,13 @@ mod tests {
             assert_eq!(hits(&body)[0]["_id"], "sample");
             let shards = profile_shards(&body);
             assert!(shards.iter().any(|shard| max_operation(shard).is_some()));
-            let sent = serde_json::from_str(&profile.2).map_err(|error| error.to_string())?;
-            let explain = explain_call(&hits(&body)[0], &sent, "")?;
-            let response = request(explain.0, &explain.1, &explain.2)?;
+            let explain = analysis_request(
+                &client,
+                view.revision,
+                "run-explain",
+                &[("index", &index), ("id", "sample"), ("body", &profile.body)],
+            )?;
+            let response = request(Method::POST, &explain.path, &explain.body)?;
             let explanation: Value =
                 serde_json::from_str(&response.body).map_err(|error| error.to_string())?;
             assert_eq!(explanation["matched"], true);

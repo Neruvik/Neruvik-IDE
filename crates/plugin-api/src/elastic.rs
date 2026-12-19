@@ -9,11 +9,105 @@ pub const REST_VIEW: &str = "elastic.rest";
 /// Identifier of the diagnostics panel contributed by Elasticsearch.
 pub const DIAGNOSTICS_VIEW: &str = "elastic.diagnostics";
 
-/// Required manifest capability for workspace navigation and diagnostics.
-pub const WORKSPACE_CAPABILITY: &str = "neruvik.elastic-workspace.v1";
+/// Required manifest capability for the Elasticsearch workspace panels.
+pub const WORKSPACE_CAPABILITY: &str = "neruvik.elastic-workspace.v2";
 
 /// Identifier of the navigation contributed by the Elasticsearch plugin.
 pub const NAVIGATION_VIEW: &str = "elastic.navigation";
+/// Identifier of the cluster overview.
+pub const OVERVIEW_VIEW: &str = "elastic.overview";
+/// Identifier of the index workspace.
+pub const INDICES_VIEW: &str = "elastic.indices";
+/// Identifier of the query analysis workspace.
+pub const ANALYSIS_VIEW: &str = "elastic.analysis";
+/// Index list shared by the cluster overview and the Index workspace.
+pub const INDICES_PATH: &str = "/_cat/indices?format=json&bytes=b&expand_wildcards=all&h=index,status,health,docs.count,store.size,pri,rep";
+
+/// Requests the resources needed to refresh the cluster overview.
+pub const OVERVIEW_PLAN: &str = "elasticsearch/overviewPlan";
+
+/// Read-only resources contributing to one cluster sample.
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct OverviewPlan {
+    pub health: String,
+    pub indices: String,
+    pub shards: String,
+    pub version: String,
+    pub stats: String,
+    pub stats_without_shards: String,
+}
+
+/// A request prepared by a workspace panel for the selected connection.
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct WorkspaceRequest {
+    pub method: String,
+    pub path: String,
+    pub body: String,
+}
+
+/// An intent emitted by one of the Elasticsearch workspace panels.
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum WorkspaceAction {
+    RefreshOverview,
+    LoadIndices {
+        request: WorkspaceRequest,
+        metadata: String,
+        health: String,
+    },
+    SelectIndex {
+        name: String,
+    },
+    InspectIndex {
+        name: String,
+        request: WorkspaceRequest,
+        shards: String,
+    },
+    ShowDocuments,
+    ChangeIndex {
+        request: WorkspaceRequest,
+    },
+    Profile {
+        request: WorkspaceRequest,
+    },
+    Explain {
+        request: WorkspaceRequest,
+    },
+}
+
+/// Validates a concrete index or alias name for workspace operations.
+pub fn concrete_index(name: &str) -> bool {
+    safe_index(name) && !name.starts_with(['-', '+']) && !name.contains(['<', '>', ':', '|', '"'])
+}
+
+/// Checks a comma-separated search target, which can include wildcards.
+pub fn valid_search_target(target: &str) -> bool {
+    target.split(',').all(|part| {
+        part == "*"
+            || (!part.is_empty()
+                && !part.starts_with(['-', '+'])
+                && safe_index(&part.replace('*', "x")))
+    })
+}
+
+fn safe_index(name: &str) -> bool {
+    !name.is_empty()
+        && !name.starts_with('_')
+        && name != "."
+        && name != ".."
+        && !name
+            .chars()
+            .any(|c| c.is_whitespace() || "/*,?#\\%".contains(c))
+}
+
+/// Encodes an index or document identifier as one path segment.
+pub fn encode_segment(value: &str) -> String {
+    url::form_urlencoded::byte_serialize(value.as_bytes())
+        .collect::<String>()
+        .replace('+', "%20")
+}
 
 /// The supported renderers in the Elasticsearch workspace.
 #[derive(Clone, Copy, Debug, Default, Deserialize, Eq, Hash, PartialEq, Serialize)]

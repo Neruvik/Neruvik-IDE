@@ -16,7 +16,7 @@ calls. The distribution registers an expected identity and executable basename u
   "name": "Elasticsearch",
   "version": "0.1.0",
   "protocol_version": 1,
-  "capabilities": ["elasticsearch/execute","neruvik.ui.v1","neruvik.elastic-workspace.v1"],
+  "capabilities": ["elasticsearch/execute","neruvik.ui.v1","neruvik.elastic-workspace.v2"],
   "executable": "neruvik-elastic"
 }
 ```
@@ -75,11 +75,11 @@ Each JSON line below is one message body. Frame each body separately as shown un
 The host sends the expected identity and locale. The worker confirms its identity before it receives any connection details.
 
 ```json
-{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"id":"neruvik.elasticsearch","protocol_version":1,"capabilities":["elasticsearch/execute","neruvik.ui.v1","neruvik.elastic-workspace.v1"],"locale":"en"}}
+{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"id":"neruvik.elasticsearch","protocol_version":1,"capabilities":["elasticsearch/execute","neruvik.ui.v1","neruvik.elastic-workspace.v2"],"locale":"en"}}
 ```
 
 ```json
-{"jsonrpc":"2.0","id":1,"result":{"id":"neruvik.elasticsearch","protocol_version":1,"capabilities":["elasticsearch/execute","neruvik.ui.v1","neruvik.elastic-workspace.v1"]}}
+{"jsonrpc":"2.0","id":1,"result":{"id":"neruvik.elasticsearch","protocol_version":1,"capabilities":["elasticsearch/execute","neruvik.ui.v1","neruvik.elastic-workspace.v2"]}}
 ```
 
 The host requests cluster health anonymously. The empty `trusted_ca` selects the default trust configuration. Both `trusted_ca` and the optional `secret` belong directly in `params`, alongside `config`.
@@ -140,14 +140,17 @@ The renderer owns edits and egui widget state. Use stable IDs across worker
 replacements and assign a new ID when the purpose or type of an input changes.
 A replacement snapshot needs a higher revision within the same process. The host
 checks IDs, sizes, and the base revision before accepting the replacement or
-executing an intent. Edits stay local until the user presses a button. Results
-received from an old process generation are discarded.
+executing an intent. Edits stay local until an action captures them. Results
+received from an old process generation are discarded. The SDK's `Views`
+tracks active snapshots and their locales and only accepts events for declared
+buttons on a mounted revision. A stale event returns `-32006`. The host
+requests a fresh snapshot and waits for a new action. Unmount releases the
+referenced snapshot, including when a panel is closed while a reply is pending.
 
 The renderer supports titled sections, single-line inputs, multiline editors,
 selects, buttons, and tabs for named text results. For Elasticsearch REST, sources
 are `body`, `curl`, and `headers`. The plugin can add, rename, and reorder these
-tabs in its own build. The host supplies the actual response data. The REST
-worker uses stateless snapshots and acknowledges unmount without retaining data.
+tabs in its own build. The host supplies the actual response data.
 
 The REST form sends the typed intents `elasticsearch_request` and
 `save_elasticsearch_query`. The IDE validates the query again and selects the
@@ -158,7 +161,7 @@ credentials, trusted CA paths, or project paths.
 See the [SDK guide](plugins/rest-panel.md) for a runnable example and a reload
 procedure.
 
-The Elasticsearch worker also advertises `neruvik.elastic-workspace.v1`. Its
+The Elasticsearch worker also advertises `neruvik.elastic-workspace.v2`. Its
 `elastic.navigation` view supplies the workspace tabs and returns
 `open_elasticsearch_page` intents. Its `elastic.diagnostics` view supplies the
 available checks and returns an `elasticsearch_diagnostic` intent with a
@@ -166,10 +169,27 @@ relative resource and the response type. The IDE requests that resource with
 GET over the selected connection and renders the output. Settings remain
 reachable if the worker fails to start.
 
+The worker also mounts `elastic.overview`, `elastic.indices`, and `elastic.analysis`.
+Their sections order named `region` controls and declare the available actions.
+A region's `source` selects a native renderer that the IDE and worker agree on.
+The renderer supplies charts, tables, dialogs, and JSON editors and retains
+filter text, focus, selection, and drafts locally. A `tabs` control carries
+ordered IDs and localized labels for renderer content. The worker can rename,
+reorder, and remove supported regions, tabs, and action bindings.
+
+Workspace events return an `elasticsearch_workspace` intent. Index intents
+define the read requests, follow-up reads, and maintenance requests. Analysis
+intents prepare the profile and explain requests. For overview sampling
+`elasticsearch/overviewPlan` accepts null parameters and returns the health,
+indices, shards, version, stats, and fallback stats paths. The IDE uses the
+active connection for these requests and retains responsibility for destructive
+action confirmation, credential lookup, and result rendering.
+
 ## Rust SDK
 
 Use `neruvik_plugin_sdk::runtime::serve` to implement the initialize, cancel,
 shutdown, and exit lifecycle. A plugin implements `Plugin::request` for its
 own methods and may reply from a background thread. Only write protocol replies
-to stdout. Use `Panel` for declarative UI snapshots. See the [English](../site/plugins/index.html)
+to stdout. Use `Panel` for declarative UI snapshots and `Views` to validate
+events, apply replacement patches, and release mounts. See the [English](../site/plugins/index.html)
 and [Polish](../site/pl/plugins/index.html) guides for examples and the Cargo template.

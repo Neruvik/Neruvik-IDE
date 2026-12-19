@@ -11,6 +11,8 @@ pub const MOUNT: &str = "ui.mount";
 pub const EVENT: &str = "ui.event";
 /// Releases a panel.
 pub const UNMOUNT: &str = "ui.unmount";
+/// The plugin no longer has the snapshot referenced by an event.
+pub const STALE_VIEW: i32 = -32006;
 
 const MAX_SECTIONS: usize = 32;
 const MAX_CONTROLS: usize = 256;
@@ -38,7 +40,7 @@ pub struct Unmount {
 }
 
 /// A plugin-owned snapshot with a host-local editing state.
-#[derive(Debug, Deserialize, Serialize)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct View {
     /// Stable panel identifier within the plugin.
@@ -53,7 +55,7 @@ pub struct View {
 }
 
 /// A tab that displays a named text result.
-#[derive(Debug, Deserialize, Serialize)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct OutputTab {
     /// Stable identifier, unique within the view.
@@ -65,7 +67,7 @@ pub struct OutputTab {
 }
 
 /// A titled group of controls.
-#[derive(Debug, Deserialize, Serialize)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Section {
     /// Stable identifier, unique within the view.
@@ -77,7 +79,7 @@ pub struct Section {
 }
 
 /// A control with an identity shared across compatible revisions.
-#[derive(Debug, Deserialize, Serialize)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct Control {
     /// Stable identifier, unique within the view.
     pub id: String,
@@ -86,8 +88,16 @@ pub struct Control {
     pub kind: ControlKind,
 }
 
+/// A choice of host content identified by a stable tab ID.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Tab {
+    pub id: String,
+    pub label: String,
+}
+
 /// Supported native control types in UI v1.
-#[derive(Debug, Deserialize, Serialize)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ControlKind {
     /// A single-line input or multiline source editor.
@@ -111,6 +121,13 @@ pub enum ControlKind {
         /// Localized button text.
         label: String,
     },
+    /// A named renderer supplied by the host for rich, local content.
+    Region {
+        /// Renderer identifier agreed by the host and the plugin.
+        source: String,
+    },
+    /// Ordered tabs for content rendered by the parent region.
+    Tabs { tabs: Vec<Tab> },
 }
 
 /// Values captured only when the user explicitly activates a control.
@@ -145,6 +162,10 @@ pub struct Patch {
 #[derive(Debug, Deserialize, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Action {
+    /// Route an Elasticsearch workspace intent through the active IDE connection.
+    ElasticsearchWorkspace {
+        action: crate::elastic::WorkspaceAction,
+    },
     /// Prepare a query for the selected Elasticsearch connection.
     ElasticsearchRequest {
         /// Elasticsearch REST query using the editor syntax.
@@ -169,6 +190,17 @@ pub enum Action {
 }
 
 impl View {
+    /// Finds a declared action and returns its display label.
+    pub fn button_label(&self, id: &str) -> Option<&str> {
+        self.sections
+            .iter()
+            .flat_map(|section| &section.controls)
+            .find_map(|control| match &control.kind {
+                ControlKind::Button { label } if control.id == id => Some(label.as_str()),
+                _ => None,
+            })
+    }
+
     /// Checks the view's size, identifiers, and control-specific limits.
     pub fn is_valid(&self) -> bool {
         if self.revision == 0 || !valid_id(&self.id) || self.sections.len() > MAX_SECTIONS {
@@ -221,6 +253,18 @@ impl ControlKind {
                     && options.iter().collect::<BTreeSet<_>>().len() == options.len()
             }
             Self::Button { label } => !label.is_empty() && label.len() <= MAX_LABEL_BYTES,
+            Self::Region { source } => valid_id(source),
+            Self::Tabs { tabs } => {
+                let mut ids = BTreeSet::new();
+                !tabs.is_empty()
+                    && tabs.len() <= MAX_OPTIONS
+                    && tabs.iter().all(|tab| {
+                        valid_id(&tab.id)
+                            && ids.insert(&tab.id)
+                            && !tab.label.is_empty()
+                            && tab.label.len() <= MAX_LABEL_BYTES
+                    })
+            }
         }
     }
 }

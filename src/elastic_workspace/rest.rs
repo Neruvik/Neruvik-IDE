@@ -104,7 +104,11 @@ impl Console {
                 }
                 None
             }
-            Some(Action::ElasticsearchDiagnostic { .. } | Action::OpenElasticsearchPage { .. })
+            Some(
+                Action::ElasticsearchDiagnostic { .. }
+                | Action::OpenElasticsearchPage { .. }
+                | Action::ElasticsearchWorkspace { .. },
+            )
             | None => None,
         };
         self.response(ui);

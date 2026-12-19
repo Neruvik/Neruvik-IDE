@@ -1,16 +1,17 @@
 use super::{
-    App, Call, Context, Page, RichText, Ui, Value, card, concrete_index,
+    App, Context, RichText, Ui, Value, card, concrete_index,
     document::SourceJson,
-    elasticsearch, encode_segment, field, health_color,
+    elasticsearch, field, health_color,
     layout::{ROW_HEIGHT, TableColumn, cell, column, grid, metric_card},
-    pal, show_data,
+    pal,
+    plugin_view::Region,
+    primary, show_data,
 };
 use crate::ui::editor::{Source, syntax_for};
 use egui::{FontId, ScrollArea};
+use neruvik_plugin_api::ui::Event;
 use reqwest::Method;
 use std::{borrow::Cow, cmp::Reverse, collections::BTreeMap, path::Path};
-
-pub(super) const LIST_PATH: &str = "/_cat/indices?format=json&bytes=b&expand_wildcards=all&h=index,status,health,docs.count,store.size,pri,rep";
 
 pub(super) enum Supplement {
     None,
@@ -18,45 +19,53 @@ pub(super) enum Supplement {
     Shards(Result<Vec<Value>, String>),
 }
 
-pub(super) fn supplement(
-    client: &elasticsearch::Client,
-    config: &elasticsearch::Config,
-    secret: Option<&str>,
-    mode: &str,
-    path: &str,
-) -> Supplement {
-    let get = |path: &str| {
-        let (status, body) =
-            elasticsearch::request(client, config, secret, &Method::GET, path, "")?;
-        if !(200..300).contains(&status) {
-            return Err(format!("HTTP {status}"));
-        }
-        serde_json::from_str::<Value>(&body)
-            .map_err(|error| t!("es_dashboard.invalid_json", error = error).into_owned())
-    };
-    match mode {
-        "indices" => std::thread::scope(|scope| {
-            let metadata = scope.spawn(|| get("/_resolve/index/*?expand_wildcards=all"));
-            let health = get("/_cluster/health").unwrap_or_default();
-            Supplement::List {
-                metadata: metadata
-                    .join()
-                    .ok()
-                    .and_then(Result::ok)
-                    .unwrap_or_default(),
-                health,
+#[derive(Default)]
+pub(super) enum Followup {
+    #[default]
+    None,
+    List {
+        metadata: String,
+        health: String,
+    },
+    Shards(String),
+}
+
+impl Followup {
+    pub(super) fn read(
+        &self,
+        client: &elasticsearch::Client,
+        config: &elasticsearch::Config,
+        secret: Option<&str>,
+        success: bool,
+    ) -> Supplement {
+        let get = |path: &str| {
+            let (status, body) =
+                elasticsearch::request(client, config, secret, &Method::GET, path, "")?;
+            if !(200..300).contains(&status) {
+                return Err(format!("HTTP {status}"));
             }
-        }),
-        "index-detail" => {
-            let index = path.split_once('?').map_or(path, |(path, _)| path);
-            let path =
-                format!("/_cat/shards{index}?format=json&h=index,shard,prirep,state,node,ip");
-            Supplement::Shards(get(&path).and_then(|value| match value {
+            serde_json::from_str::<Value>(&body)
+                .map_err(|error| t!("es_dashboard.invalid_json", error = error).into_owned())
+        };
+        match self {
+            Self::List { metadata, health } if success => std::thread::scope(|scope| {
+                let metadata = scope.spawn(|| get(metadata));
+                let health = get(health).unwrap_or_default();
+                Supplement::List {
+                    metadata: metadata
+                        .join()
+                        .ok()
+                        .and_then(Result::ok)
+                        .unwrap_or_default(),
+                    health,
+                }
+            }),
+            Self::Shards(path) => Supplement::Shards(get(path).and_then(|value| match value {
                 Value::Array(rows) => Ok(rows),
                 _ => Err(t!("es.indices.unavailable").into_owned()),
-            }))
+            })),
+            _ => Supplement::None,
         }
-        _ => Supplement::None,
     }
 }
 
@@ -170,6 +179,23 @@ fn pretty_json(value: Option<&Value>) -> Option<SourceJson> {
 }
 
 impl View {
+    fn operation_is_current(
+        &mut self,
+        index: &str,
+        pending: &mut Option<String>,
+        target: &str,
+    ) -> bool {
+        if self.operations_open
+            && (self.selected.as_deref() != Some(index)
+                || !concrete_index(index)
+                || (pending.is_some() && target != index))
+        {
+            self.operations_open = false;
+            *pending = None;
+        }
+        self.operations_open
+    }
+
     pub(super) fn select_from_dashboard(&mut self, name: String) {
         self.clear_selection();
         self.selected = Some(name);
@@ -832,38 +858,7 @@ fn shard_color(row: &Value) -> egui::Color32 {
     super::shard_state_colors()[super::shard_state_index(row)]
 }
 
-enum Action {
-    Request(Call),
-    Select(String),
-    Documents,
-    Refresh,
-}
-
 impl App {
-    pub(super) fn load_elastic_indices(&mut self, ctx: &Context) {
-        self.elastic_workspace.pending = None;
-        self.elastic_workspace_request(
-            ctx,
-            Method::GET,
-            LIST_PATH.into(),
-            String::new(),
-            "indices",
-        );
-    }
-
-    pub(super) fn load_index_detail(&mut self, ctx: &Context, name: String) {
-        let panel = &mut self.elastic_workspace;
-        if panel.indices.selected.as_ref() != Some(&name) {
-            panel.indices.tab = DetailTab::Mapping;
-            panel.pending = None;
-        }
-        panel.index.clone_from(&name);
-        panel.indices.details = None;
-        let path = format!("/{}?include_defaults=true", encode_segment(&name));
-        panel.indices.selected = Some(name);
-        self.elastic_workspace_request(ctx, Method::GET, path, String::new(), "index-detail");
-    }
-
     pub(super) fn elastic_indices_ui(&mut self, ui: &mut Ui, ctx: &Context) {
         let font = FontId::monospace(13.0);
         let highlighting = Source {
@@ -875,97 +870,188 @@ impl App {
             gaps: &[],
             wrap: f32::INFINITY,
         };
+        let client = self.elastic_host.client();
+        let status = self.elastic_host.status();
         let panel = &mut self.elastic_workspace;
-        panel.indices.metrics(ui);
-        let action = ui
-            .add_enabled_ui(panel.job.is_none(), |ui| {
-                panel.indices_ui(ui, &highlighting)
-            })
-            .inner;
-        match action {
-            Some(Action::Select(name)) => self.load_index_detail(ctx, name),
-            Some(Action::Documents) => {
-                self.select_elastic_page(Page::Documents, ctx);
-                self.run_elastic_search(ctx, 0);
-            }
-            Some(Action::Request((method, path, body, mode))) => {
-                self.elastic_workspace_request(ctx, method, path, body, mode);
-            }
-            Some(Action::Refresh) => self.load_elastic_indices(ctx),
-            None if panel.job.is_none() => {
-                if std::mem::take(&mut panel.reload_indices) {
-                    self.load_elastic_indices(ctx);
-                } else if std::mem::take(&mut panel.indices.reload_detail)
-                    && let Some(name) = panel.indices.selected.clone()
-                {
-                    self.load_index_detail(ctx, name);
-                }
-            }
-            None => {}
-        }
+        let mut renderer = IndexUi {
+            indices: &mut panel.indices,
+            index: &mut panel.index,
+            environment: &panel.environment,
+            alias: &mut panel.alias,
+            pending: &mut panel.pending,
+            pending_target: &mut panel.pending_target,
+            reload_indices: &mut panel.reload_indices,
+        };
+        let busy = panel.job.is_some();
+        let action =
+            panel
+                .indices_view
+                .show_regions(ui, &client, &status, busy, |ui, source, region| {
+                    ui.add_enabled_ui(!busy || source == "metrics", |ui| {
+                        renderer.show(ui, source, region, &highlighting)
+                    })
+                    .inner
+                });
+        self.apply_workspace_action(ctx, action);
     }
 }
 
 impl super::Panel {
-    fn indices_ui(&mut self, ui: &mut Ui, highlighting: &Source<'_>) -> Option<Action> {
-        let action = ui
-            .horizontal_wrapped(|ui| {
-                self.indices.filters(ui);
-                self.index_toolbar(ui)
+    pub(super) fn prepare_index_detail(&mut self, name: String) {
+        if self.indices.selected.as_ref() != Some(&name) {
+            self.indices.tab = DetailTab::Mapping;
+            self.pending = None;
+        }
+        self.index.clone_from(&name);
+        self.indices.details = None;
+        self.indices.selected = Some(name);
+    }
+}
+
+struct IndexUi<'a> {
+    indices: &'a mut View,
+    index: &'a mut String,
+    environment: &'a str,
+    alias: &'a mut String,
+    pending: &'a mut Option<String>,
+    pending_target: &'a mut String,
+    reload_indices: &'a mut bool,
+}
+
+impl IndexUi<'_> {
+    fn show(
+        &mut self,
+        ui: &mut Ui,
+        source: &str,
+        region: &Region<'_>,
+        highlighting: &Source<'_>,
+    ) -> Option<Event> {
+        match source {
+            "metrics" => {
+                self.indices.metrics(ui);
+                None
+            }
+            "browser" => self.browser(ui, highlighting, region),
+            "create" => self.create(ui, region),
+            "operations" => self.operations(ui, region),
+            _ => None,
+        }
+    }
+
+    fn browser(
+        &mut self,
+        ui: &mut Ui,
+        highlighting: &Source<'_>,
+        region: &Region<'_>,
+    ) -> Option<Event> {
+        let Self {
+            indices,
+            index,
+            alias,
+            pending,
+            reload_indices,
+            ..
+        } = self;
+        let (toolbar, picked, manage) = ui
+            .add_enabled_ui(region.enabled, |ui| {
+                let (toolbar, manage) = ui
+                    .horizontal_wrapped(|ui| {
+                        indices.filters(ui);
+                        index_toolbar(ui, indices, index, region)
+                    })
+                    .inner;
+                (toolbar, indices.workspace(ui, highlighting), manage)
             })
             .inner;
-        let picked = self.indices.workspace(ui, highlighting);
-        let create = egui::CollapsingHeader::new(t!("es.indices.create_inspect"))
+        if manage {
+            alias.clear();
+            **pending = None;
+            indices.operations_open = true;
+        }
+        if let Some(action) =
+            toolbar.or_else(|| picked.and_then(|name| region.event("inspect", [("index", name)])))
+        {
+            return Some(action);
+        }
+        if **reload_indices && let Some(event) = region.event("load-indices", []) {
+            **reload_indices = false;
+            return Some(event);
+        }
+        if indices.reload_detail
+            && let Some(name) = &indices.selected
+            && let Some(event) = region.event("inspect", [("index", name.clone())])
+        {
+            indices.reload_detail = false;
+            return Some(event);
+        }
+        None
+    }
+
+    fn create(&mut self, ui: &mut Ui, region: &Region<'_>) -> Option<Event> {
+        let Self {
+            indices,
+            index,
+            pending,
+            ..
+        } = self;
+        egui::CollapsingHeader::new(t!("es.indices.create_inspect"))
             .id_salt("elastic-index-create")
             .show(ui, |ui| {
                 ui.horizontal_wrapped(|ui| {
-                    let create = self.index_fields(ui).map(Action::Request);
                     if ui
-                        .add_enabled(
-                            concrete_index(&self.index),
-                            egui::Button::new(t!("es.indices.inspect")),
-                        )
-                        .clicked()
+                        .add(field(index, &t!("es.indices.name"), 200.0))
+                        .changed()
                     {
-                        Some(Action::Select(self.index.clone()))
-                    } else {
-                        create
+                        indices.clear_selection();
+                        **pending = None;
                     }
+                    ui.add_enabled_ui(region.enabled && concrete_index(index), |ui| {
+                        if let Some(label) = region.label("create-index")
+                            && primary(ui, label).clicked()
+                        {
+                            return region.event("create-index", [("index", index.clone())]);
+                        }
+                        if let Some(label) = region.label("inspect-name")
+                            && ui.button(label).clicked()
+                        {
+                            return region.event("inspect-name", [("index", index.clone())]);
+                        }
+                        None
+                    })
+                    .inner
                 })
                 .inner
             })
             .body_returned
-            .flatten();
-        let operation = self.index_dialog(ui.ctx());
-        operation
-            .or(action)
-            .or(picked.map(Action::Select))
-            .or(create)
+            .flatten()
     }
 
-    fn index_dialog(&mut self, ctx: &Context) -> Option<Action> {
-        if !self.indices.operations_open {
+    fn operations(&mut self, ui: &mut Ui, region: &Region<'_>) -> Option<Event> {
+        let Self {
+            indices,
+            index,
+            environment,
+            alias,
+            pending,
+            pending_target,
+            ..
+        } = self;
+        let index = index.as_str();
+        if !indices.operation_is_current(index, pending, pending_target) {
             return None;
         }
-        if self.indices.selected.as_ref() != Some(&self.index)
-            || !concrete_index(&self.index)
-            || (self.pending.is_some() && self.pending_target != self.index)
-        {
-            self.indices.operations_open = false;
-            self.pending = None;
-            return None;
-        }
+        let ctx = ui.ctx();
         let dialog = egui::Modal::new(egui::Id::unique("elastic-index-actions")).show(ctx, |ui| {
             ui.set_width(440.0_f32.min((ctx.content_rect().width() - 48.0).max(120.0)));
-            ui.heading(t!("es.indices.actions_for", index = self.index));
-            ui.label(&self.environment);
+            ui.heading(t!("es.indices.actions_for", index = index));
+            ui.label(*environment);
             ui.separator();
-            if self.pending.is_some() {
-                return self.index_confirmation(ui);
+            if let Some(operation) = pending.clone() {
+                return confirm(ui, &operation, pending_target, environment, region, pending);
             }
-            let maintenance = self.index_buttons(ui);
-            let alias = self.alias_row(ui);
-            if let Some(details) = &self.indices.details {
+            let maintenance = maintenance_buttons(ui, index, pending, pending_target, region);
+            let alias = aliases_buttons(ui, index, alias, region);
+            if let Some(details) = &indices.details {
                 egui::CollapsingHeader::new(t!("es_rest.example.aliases"))
                     .id_salt("elastic-index-alias-metadata")
                     .show(ui, |ui| {
@@ -976,12 +1062,16 @@ impl super::Panel {
             }
             ui.separator();
             ui.horizontal_wrapped(|ui| {
-                if ui
-                    .button(RichText::new(t!("es.indices.delete")).color(pal().error))
-                    .clicked()
+                if let Some(label) = region.label("delete-index")
+                    && ui
+                        .add_enabled(
+                            region.enabled,
+                            egui::Button::new(RichText::new(label).color(pal().error)),
+                        )
+                        .clicked()
                 {
-                    self.pending_target.clone_from(&self.index);
-                    self.pending = Some("delete".into());
+                    **pending_target = index.into();
+                    **pending = Some("delete-index".into());
                 }
                 if ui.button(t!("common.cancel")).clicked() {
                     ui.close();
@@ -990,48 +1080,132 @@ impl super::Panel {
             maintenance.or(alias)
         });
         if dialog.should_close() || dialog.inner.is_some() {
-            self.indices.operations_open = false;
-            self.pending = None;
+            indices.operations_open = false;
+            **pending = None;
         }
-        dialog.inner.map(Action::Request)
+        dialog.inner
     }
+}
 
-    fn index_toolbar(&mut self, ui: &mut Ui) -> Option<Action> {
-        let mut action = ui
-            .button(t!("es.indices.refresh"))
-            .clicked()
-            .then_some(Action::Refresh);
-        let Some(name) = &self.indices.selected else {
-            return action;
-        };
+fn confirm(
+    ui: &mut Ui,
+    operation: &str,
+    target: &str,
+    environment: &str,
+    region: &Region<'_>,
+    pending: &mut Option<String>,
+) -> Option<Event> {
+    let question = if operation == "delete-index" {
+        "es.indices.confirm_delete"
+    } else {
+        "es.indices.confirm_close"
+    };
+    ui.group(|ui| {
+        ui.label(t!(question, index = target, cluster = environment));
         if ui
-            .add_enabled(
-                self.indices.selected_row().and_then(row_status) != Some(Status::Closed),
-                egui::Button::new(t!("es.indices.show_documents")),
-            )
+            .add_enabled(region.enabled, egui::Button::new(t!("es.indices.confirm")))
             .clicked()
         {
-            action = Some(Action::Documents);
+            return region.event(operation, [("index", target.into())]);
         }
-        let exists = self.indices.selected_row().is_some()
-            || self
-                .indices
-                .details
-                .as_ref()
-                .is_some_and(|details| details.metadata_loaded);
-        if ui
+        if ui.button(t!("common.cancel")).clicked() {
+            *pending = None;
+        }
+        None
+    })
+    .inner
+}
+
+fn maintenance_buttons(
+    ui: &mut Ui,
+    index: &str,
+    pending: &mut Option<String>,
+    target: &mut String,
+    region: &Region<'_>,
+) -> Option<Event> {
+    ui.horizontal_wrapped(|ui| {
+        for id in ["refresh-index", "open-index", "close-index"] {
+            if let Some(label) = region.label(id)
+                && ui
+                    .add_enabled(region.enabled, egui::Button::new(label))
+                    .clicked()
+            {
+                if id == "close-index" {
+                    *target = index.into();
+                    *pending = Some(id.into());
+                    return None;
+                }
+                return region.event(id, [("index", index.into())]);
+            }
+        }
+        None
+    })
+    .inner
+}
+
+fn aliases_buttons(
+    ui: &mut Ui,
+    index: &str,
+    alias: &mut String,
+    region: &Region<'_>,
+) -> Option<Event> {
+    ui.horizontal_wrapped(|ui| {
+        ui.add(field(alias, &t!("es.indices.alias"), 170.0));
+        for id in ["add-alias", "remove-alias"] {
+            if let Some(label) = region.label(id)
+                && ui
+                    .add_enabled(
+                        region.enabled && concrete_index(alias),
+                        egui::Button::new(label),
+                    )
+                    .clicked()
+            {
+                return region.event(id, [("index", index.into()), ("alias", alias.clone())]);
+            }
+        }
+        None
+    })
+    .inner
+}
+
+fn index_toolbar(
+    ui: &mut Ui,
+    indices: &View,
+    index: &str,
+    region: &Region<'_>,
+) -> (Option<Event>, bool) {
+    let mut action = region.label("load-indices").and_then(|label| {
+        ui.button(label)
+            .clicked()
+            .then(|| region.event("load-indices", []))
+            .flatten()
+    });
+    let Some(name) = &indices.selected else {
+        return (action, false);
+    };
+    if let Some(label) = region.label("documents")
+        && ui
             .add_enabled(
-                exists && concrete_index(name) && name == &self.index,
-                egui::Button::new(t!("es.indices.operations")),
+                indices.selected_row().and_then(row_status) != Some(Status::Closed),
+                egui::Button::new(label),
             )
             .clicked()
-        {
-            self.alias.clear();
-            self.pending = None;
-            self.indices.operations_open = true;
-        }
-        action
+    {
+        action = region.event("documents", []);
     }
+    let exists = indices.selected_row().is_some()
+        || indices
+            .details
+            .as_ref()
+            .is_some_and(|details| details.metadata_loaded);
+    let manage = region.label("manage").is_some_and(|label| {
+        ui.add_enabled(
+            exists && concrete_index(name) && name == index,
+            egui::Button::new(label),
+        )
+        .clicked()
+    });
+    (action, manage)
 }
 
 #[cfg(test)]
@@ -1053,7 +1227,11 @@ mod tests {
             pending: Some("delete".into()),
             ..super::super::Panel::default()
         };
-        assert!(panel.index_dialog(&Context::default()).is_none());
+        assert!(!panel.indices.operation_is_current(
+            &panel.index,
+            &mut panel.pending,
+            &panel.pending_target
+        ));
         assert!(!panel.indices.operations_open);
         assert!(panel.pending.is_none());
     }

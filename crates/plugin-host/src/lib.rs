@@ -21,6 +21,7 @@ const EXECUTION_DEADLINE: Duration = Duration::from_secs(40);
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Error {
+    StaleView,
     Disabled,
     Stopped,
     Stopping,
@@ -315,12 +316,14 @@ impl Client {
     pub fn view_event(&self, event: &Event, locale: &str) -> Result<Patch, Error> {
         let patch: Patch = self.call(ui::EVENT, event, locale, false, STARTUP)?;
         if patch.view != event.view
-            || patch.base_revision != event.revision
             || patch.replacement.as_ref().is_some_and(|view| {
                 view.id != event.view || view.revision <= event.revision || !view.is_valid()
             })
         {
             return Err(Error::Incompatible);
+        }
+        if patch.base_revision != event.revision {
+            return Err(Error::StaleView);
         }
         Ok(patch)
     }
@@ -567,6 +570,7 @@ impl Session {
                 ReplyPayload::Result(result) => Ok(result),
                 ReplyPayload::Error(error) => match error.code {
                     EXECUTION => Err(Error::Backend(error.message)),
+                    ui::STALE_VIEW if !pending.write => Err(Error::StaleView),
                     BUSY => Err(Error::Busy),
                     OUTCOME_UNKNOWN => Err(Error::OutcomeUnknown),
                     _ => Err(uncertain(pending.write, Error::Failed)),

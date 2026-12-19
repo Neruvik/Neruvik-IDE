@@ -15,7 +15,11 @@ use super::{
 use crate::elasticsearch::{self, Auth};
 
 use neruvik_plugin_api::{
-    elastic::{DIAGNOSTICS_VIEW, Diagnostic, NAVIGATION_VIEW, Page},
+    elastic::{
+        ANALYSIS_VIEW, DIAGNOSTICS_VIEW, Diagnostic, INDICES_VIEW, NAVIGATION_VIEW, OVERVIEW_VIEW,
+        Page, WorkspaceAction, WorkspaceRequest, concrete_index, encode_segment,
+        valid_search_target,
+    },
     ui::{Action as PluginAction, ControlKind, Event, View},
 };
 use std::borrow::Cow;
@@ -36,6 +40,9 @@ pub struct Panel {
     connection: connection::Test,
     diagnostic: Option<Diagnostic>,
     diagnostics_view: plugin_view::PluginView,
+    overview_view: plugin_view::PluginView,
+    indices_view: plugin_view::PluginView,
+    analysis_view: plugin_view::PluginView,
     response: String,
     status: String,
     data: Value,
@@ -86,6 +93,9 @@ impl Default for Panel {
             connection: connection::Test::default(),
             diagnostic: None,
             diagnostics_view: plugin_view::PluginView::new(DIAGNOSTICS_VIEW),
+            overview_view: plugin_view::PluginView::new(OVERVIEW_VIEW),
+            indices_view: plugin_view::PluginView::new(INDICES_VIEW),
+            analysis_view: plugin_view::PluginView::new(ANALYSIS_VIEW),
             response: String::new(),
             status: String::new(),
             data: Value::Null,
@@ -252,12 +262,10 @@ impl App {
             } else {
                 Page::Settings
             },
-            draft: config.clone().unwrap_or_default(),
+            draft: config.unwrap_or_default(),
             ..Panel::default()
         };
-        if config.is_some() {
-            self.start_elastic_dashboard(ctx);
-        }
+        ctx.request_repaint();
     }
 
     fn elastic_workspace_request(
@@ -267,6 +275,18 @@ impl App {
         path: String,
         body: String,
         mode: &'static str,
+    ) {
+        self.request_elastic_workspace(ctx, method, path, body, mode, indices::Followup::None);
+    }
+
+    fn request_elastic_workspace(
+        &mut self,
+        ctx: &Context,
+        method: reqwest::Method,
+        path: String,
+        body: String,
+        mode: &'static str,
+        followup: indices::Followup,
     ) {
         let window = &mut self.elastic_workspace;
         if !self.preferences.elasticsearch_enabled || window.job.is_some() {
@@ -307,11 +327,8 @@ impl App {
                     &body,
                 )?;
                 let elapsed = start.elapsed().as_millis();
-                let supplement = if response.success() || mode == "index-detail" {
-                    indices::supplement(&client, &config, secret.as_deref(), mode, &path)
-                } else {
-                    indices::Supplement::None
-                };
+                let supplement =
+                    followup.read(&client, &config, secret.as_deref(), response.success());
                 Ok((response, elapsed, supplement))
             })();
             let _ = tx.send(result);
@@ -487,13 +504,15 @@ impl App {
 
     fn select_elastic_page(&mut self, page: Page, ctx: &Context) {
         let client = self.elastic_host.client();
-        if page != Page::Rest {
-            self.elastic_workspace.rest.close(client.clone());
-        }
-        if page != Page::Diagnostics {
-            self.elastic_workspace.diagnostics_view.close(client);
-        }
         let panel = &mut self.elastic_workspace;
+        match panel.page {
+            Page::Overview => panel.overview_view.close(client),
+            Page::Indices => panel.indices_view.close(client),
+            Page::Analysis => panel.analysis_view.close(client),
+            Page::Rest => panel.rest.close(client),
+            Page::Diagnostics => panel.diagnostics_view.close(client),
+            _ => {}
+        }
         panel.page = page;
         panel.pending = None;
         panel.close_document();
@@ -506,13 +525,11 @@ impl App {
             panel.search_page = 0;
         }
         match page {
-            Page::Overview if self.elastic_workspace.dashboard.ready() => {
-                self.start_elastic_dashboard(ctx);
-            }
-            Page::Indices => self.load_elastic_indices(ctx),
-            Page::Queries => self.elastic_workspace.queries.reload_saved(),
+            Page::Indices => panel.reload_indices = true,
+            Page::Queries => panel.queries.reload_saved(),
             _ => {}
         }
+        ctx.request_repaint();
     }
 
     fn start_elastic_dashboard(&mut self, ctx: &Context) {
@@ -543,21 +560,95 @@ impl App {
             ui.label(t!("es.configure_address"));
             return;
         };
-        let action = panel.dashboard.show(ui, config);
-        let refresh = action.refresh || panel.dashboard.ready();
+        let client = self.elastic_host.client();
+        let status = self.elastic_host.status();
+        let action = panel.overview_view.show_regions(
+            ui,
+            &client,
+            &status,
+            panel.job.is_some(),
+            |ui, source, region| panel.dashboard.show_region(ui, config, source, region),
+        );
         panel.dashboard.repaint_after(ctx);
-        if refresh {
-            self.start_elastic_dashboard(ctx);
+        self.apply_workspace_action(ctx, action);
+    }
+
+    fn apply_workspace_action(&mut self, ctx: &Context, action: Option<PluginAction>) {
+        match action {
+            Some(PluginAction::OpenElasticsearchPage { page }) => {
+                self.select_elastic_page(page, ctx);
+            }
+            Some(PluginAction::ElasticsearchWorkspace { action }) => match action {
+                WorkspaceAction::RefreshOverview => self.start_elastic_dashboard(ctx),
+                WorkspaceAction::SelectIndex { name } if concrete_index(&name) => {
+                    self.select_elastic_page(Page::Indices, ctx);
+                    self.elastic_workspace.indices.select_from_dashboard(name);
+                }
+                WorkspaceAction::ShowDocuments => {
+                    self.select_elastic_page(Page::Documents, ctx);
+                    self.run_elastic_search(ctx, 0);
+                }
+                WorkspaceAction::LoadIndices {
+                    request,
+                    metadata,
+                    health,
+                } => {
+                    self.elastic_workspace.pending = None;
+                    self.request_elastic_workspace(
+                        ctx,
+                        reqwest::Method::GET,
+                        request.path,
+                        request.body,
+                        "indices",
+                        indices::Followup::List { metadata, health },
+                    );
+                }
+                WorkspaceAction::InspectIndex {
+                    name,
+                    request,
+                    shards,
+                } if concrete_index(&name) => {
+                    self.elastic_workspace.prepare_index_detail(name);
+                    self.request_elastic_workspace(
+                        ctx,
+                        reqwest::Method::GET,
+                        request.path,
+                        request.body,
+                        "index-detail",
+                        indices::Followup::Shards(shards),
+                    );
+                }
+                WorkspaceAction::ChangeIndex { request } => {
+                    self.run_workspace_request(ctx, request, "index-action");
+                }
+                WorkspaceAction::Profile { request } => {
+                    self.run_workspace_request(ctx, request, "profile");
+                }
+                WorkspaceAction::Explain { request } => {
+                    self.elastic_workspace.analysis.clear_explanation();
+                    self.run_workspace_request(ctx, request, "explain");
+                }
+                _ => {}
+            },
+            _ => {}
         }
-        if action.diagnostics {
-            self.select_elastic_page(Page::Diagnostics, ctx);
-        } else if action.indices {
-            self.select_elastic_page(Page::Indices, ctx);
-        } else if let Some(index) = action.index.filter(|name| concrete_index(name)) {
-            self.elastic_workspace.page = Page::Indices;
-            self.elastic_workspace.pending = None;
-            self.elastic_workspace.indices.select_from_dashboard(index);
-            self.load_elastic_indices(ctx);
+    }
+
+    fn run_workspace_request(
+        &mut self,
+        ctx: &Context,
+        request: WorkspaceRequest,
+        mode: &'static str,
+    ) {
+        let Ok(method) = request.method.parse() else {
+            self.elastic_workspace.status =
+                elasticsearch::plugin_error(neruvik_plugin_host::Error::Incompatible);
+            return;
+        };
+        if mode == "profile" {
+            self.run_elastic_query(ctx, (method, request.path, request.body, mode));
+        } else {
+            self.elastic_workspace_request(ctx, method, request.path, request.body, mode);
         }
     }
 
@@ -666,7 +757,12 @@ impl App {
         let client = self.elastic_host.client();
         self.elastic_workspace.navigation.close(client.clone());
         self.elastic_workspace.rest.close(client.clone());
-        self.elastic_workspace.diagnostics_view.close(client);
+        self.elastic_workspace
+            .diagnostics_view
+            .close(client.clone());
+        self.elastic_workspace.overview_view.close(client.clone());
+        self.elastic_workspace.indices_view.close(client.clone());
+        self.elastic_workspace.analysis_view.close(client);
     }
 
     fn elastic_rest_ui(&mut self, ui: &mut Ui, ctx: &Context) {
@@ -1031,162 +1127,10 @@ fn table_value(ui: &mut Ui, value: &str) {
         .on_hover_text(value);
 }
 
-fn valid_search_target(target: &str) -> bool {
-    target.split(',').all(|part| {
-        if part == "*" {
-            return true;
-        }
-        !part.is_empty() && !part.starts_with(['-', '+']) && safe_index(&part.replace('*', "x"))
-    })
-}
-
-fn safe_index(name: &str) -> bool {
-    !name.is_empty()
-        && !name.starts_with('_')
-        && name != "."
-        && name != ".."
-        && !name
-            .chars()
-            .any(|c| c.is_whitespace() || "/*,?#\\%".contains(c))
-}
-
-// Mutations and the details view operate on one concrete index.
-fn concrete_index(name: &str) -> bool {
-    safe_index(name) && !name.starts_with(['-', '+']) && !name.contains(['<', '>', ':', '|', '"'])
-}
-
-fn encode_segment(value: &str) -> String {
-    url::form_urlencoded::byte_serialize(value.as_bytes())
-        .collect::<String>()
-        .replace('+', "%20")
-}
-
 /// A request to the cluster: method, path, body, and what to do with the response.
 type Call = (reqwest::Method, String, String, &'static str);
 
 impl Panel {
-    /// Index name and creation action.
-    fn index_fields(&mut self, ui: &mut Ui) -> Option<Call> {
-        if ui
-            .add(field(&mut self.index, &t!("es.indices.name"), 200.0))
-            .changed()
-        {
-            self.indices.clear_selection();
-            self.pending = None;
-        }
-        ui.add_enabled_ui(concrete_index(&self.index), |ui| {
-            primary(ui, &t!("es.indices.create"))
-        })
-        .inner
-        .clicked()
-        .then(|| {
-            (
-                reqwest::Method::PUT,
-                format!("/{}", encode_segment(&self.index)),
-                "{}".into(),
-                "index-action",
-            )
-        })
-    }
-
-    /// Index maintenance actions. Closing an index requires confirmation.
-    fn index_buttons(&mut self, ui: &mut Ui) -> Option<Call> {
-        ui.horizontal_wrapped(|ui| {
-            let enabled = concrete_index(&self.index);
-            let mut action = None;
-            for (label, suffix) in [
-                (t!("es.indices.refresh_index"), "_refresh"),
-                (t!("common.open"), "_open"),
-            ] {
-                if ui.add_enabled(enabled, egui::Button::new(label)).clicked() {
-                    action = Some((
-                        reqwest::Method::POST,
-                        format!("/{}/{suffix}", encode_segment(&self.index)),
-                        String::new(),
-                        "index-action",
-                    ));
-                }
-            }
-            if ui
-                .add_enabled(enabled, egui::Button::new(t!("common.close")))
-                .clicked()
-            {
-                self.pending_target = self.index.clone();
-                self.pending = Some("close".into());
-            }
-            action
-        })
-        .inner
-    }
-
-    fn alias_row(&mut self, ui: &mut Ui) -> Option<Call> {
-        let mut action = None;
-        ui.horizontal_wrapped(|ui| {
-            ui.add(field(&mut self.alias, &t!("es.indices.alias"), 170.0));
-            for (label, verb) in [
-                (t!("es.indices.add_alias"), "add"),
-                (t!("es.indices.remove_alias"), "remove"),
-            ] {
-                if ui
-                    .add_enabled(
-                        concrete_index(&self.index) && concrete_index(&self.alias),
-                        egui::Button::new(label),
-                    )
-                    .clicked()
-                {
-                    let resource = json!({"index": self.index, "alias": self.alias});
-                    let body = json!({"actions": [{ (verb): resource }]}).to_string();
-                    action = Some((
-                        reqwest::Method::POST,
-                        "/_aliases".into(),
-                        body,
-                        "index-action",
-                    ));
-                }
-            }
-        });
-        action
-    }
-
-    /// Confirmation before closing or deleting an index.
-    fn index_confirmation(&mut self, ui: &mut Ui) -> Option<Call> {
-        let operation = self.pending.clone()?;
-        if operation == "document" {
-            return None;
-        }
-        let mut action = None;
-        ui.group(|ui| {
-            let question = if operation == "delete" {
-                "es.indices.confirm_delete"
-            } else {
-                "es.indices.confirm_close"
-            };
-            ui.label(t!(
-                question,
-                index = self.pending_target,
-                cluster = self.environment
-            ));
-            if ui.button(t!("es.indices.confirm")).clicked() {
-                let (method, suffix) = if operation == "delete" {
-                    (reqwest::Method::DELETE, "")
-                } else {
-                    (reqwest::Method::POST, "/_close")
-                };
-                action = Some((
-                    method,
-                    format!("/{}{suffix}", encode_segment(&self.pending_target)),
-                    String::new(),
-                    "index-action",
-                ));
-                self.pending = None;
-            }
-            if ui.button(t!("common.cancel")).clicked() {
-                self.pending = None;
-            }
-        });
-        action
-    }
-
     fn search_bar(&mut self, ui: &mut Ui, hits: &[Value]) -> Option<SearchAction> {
         let mut search = None;
         ui.horizontal_wrapped(|ui| {
@@ -1706,7 +1650,7 @@ mod tests {
         assert!(body.contains(r#""from":50"#));
         assert!(body.contains(r#""version":true"#));
         assert!(body.contains(r#""seq_no_primary_term":true"#));
-        assert!(!safe_index("logs-*"));
+        assert!(!concrete_index("logs-*"));
         for invalid in ["", "a,,b", "../a", "a?x", "a%2fb", "a,-b", "a#b"] {
             assert!(!valid_search_target(invalid), "{invalid}");
         }

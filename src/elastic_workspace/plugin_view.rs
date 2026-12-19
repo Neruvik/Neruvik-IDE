@@ -1,7 +1,9 @@
 use crate::elasticsearch::plugin_error;
 use crate::plugin_ui::Form;
 use egui::Ui;
-use neruvik_plugin_api::ui::{Action, Event, Mount, OutputTab, Patch, Unmount, View};
+use neruvik_plugin_api::ui::{
+    Action, ControlKind, Event, Mount, OutputTab, Patch, Section, Unmount, View,
+};
 use neruvik_plugin_host::{Client, Error, Status};
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 
@@ -10,6 +12,55 @@ type Reply = Result<Update, Error>;
 enum Update {
     Snapshot(View),
     Patch(Patch),
+}
+
+pub(super) struct Region<'a> {
+    view: &'a View,
+    section: &'a Section,
+    pub(super) enabled: bool,
+}
+
+impl Region<'_> {
+    pub(super) fn tabs(&self) -> &[neruvik_plugin_api::ui::Tab] {
+        self.section
+            .controls
+            .iter()
+            .find_map(|control| match &control.kind {
+                ControlKind::Tabs { tabs } => Some(tabs.as_slice()),
+                _ => None,
+            })
+            .unwrap_or_default()
+    }
+
+    pub(super) fn label(&self, action: &str) -> Option<&str> {
+        self.section
+            .controls
+            .iter()
+            .find_map(|control| match &control.kind {
+                ControlKind::Button { label } if control.id == action => Some(label.as_str()),
+                _ => None,
+            })
+    }
+
+    pub(super) fn event<const N: usize>(
+        &self,
+        action: &str,
+        fields: [(&str, String); N],
+    ) -> Option<Event> {
+        if !self.enabled {
+            return None;
+        }
+        self.label(action)?;
+        Some(Event {
+            view: self.view.id.clone(),
+            revision: self.view.revision,
+            action: action.into(),
+            fields: fields
+                .into_iter()
+                .map(|(key, value)| (key.into(), value))
+                .collect(),
+        })
+    }
 }
 
 pub(super) struct PluginView {
@@ -57,6 +108,35 @@ impl PluginView {
         })
     }
 
+    pub(super) fn show_regions(
+        &mut self,
+        ui: &mut Ui,
+        client: &Client,
+        status: &Status,
+        busy: bool,
+        mut render: impl FnMut(&mut Ui, &str, &Region<'_>) -> Option<Event>,
+    ) -> Option<Action> {
+        self.show_with(ui, client, status, busy, |_, ui, view, enabled| {
+            let mut action = None;
+            for section in &view.sections {
+                for control in &section.controls {
+                    if let ControlKind::Region { source } = &control.kind {
+                        let region = Region {
+                            view,
+                            section,
+                            enabled: enabled && action.is_none(),
+                        };
+                        let next = ui
+                            .push_id((&view.id, &control.id), |ui| render(ui, source, &region))
+                            .inner;
+                        action = action.or(next);
+                    }
+                }
+            }
+            action
+        })
+    }
+
     pub(super) fn show_with(
         &mut self,
         ui: &mut Ui,
@@ -66,8 +146,12 @@ impl PluginView {
         render: impl FnOnce(&mut Form, &mut Ui, &View, bool) -> Option<Event>,
     ) -> Option<Action> {
         let locale = rust_i18n::locale();
-        if self.generation != Some(client.generation()) || self.locale.as_str() != &*locale {
+        if self.generation != Some(client.generation()) {
             self.generation = Some(client.generation());
+            self.reset_mount();
+        }
+        if self.locale.as_str() != &*locale {
+            self.release(client.clone());
             self.locale = locale.to_string();
             self.reset_mount();
         }
@@ -78,7 +162,7 @@ impl PluginView {
                 self.mounted = false;
                 // Keep editable widgets mounted while the worker is stopped so egui keeps
                 // their focus and selection. Actions stay disabled until a fresh mount.
-                if *status == Status::Disabled || !self.form.has_fields() {
+                if *status == Status::Disabled {
                     self.view = None;
                 }
             }
@@ -86,7 +170,7 @@ impl PluginView {
             _ if !self.attempted => self.mount(ui, client.clone()),
             _ => {}
         }
-        let action = self.poll();
+        let action = self.poll(client);
         if let Some(error) = &self.error {
             ui.label(error);
         } else {
@@ -115,7 +199,10 @@ impl PluginView {
         {
             self.send_event(ui, client.clone(), event);
         }
-        if self.job.is_some() || *status == Status::Stopping {
+        if self.job.is_some()
+            || *status == Status::Stopping
+            || (!self.attempted && matches!(status, Status::Running { .. }))
+        {
             ui.ctx()
                 .request_repaint_after(std::time::Duration::from_millis(50));
         }
@@ -127,20 +214,41 @@ impl PluginView {
     }
 
     pub(super) fn close(&mut self, client: Client) {
-        if self.mounted
-            && self.generation == Some(client.generation())
-            && let Some(view) = &self.view
-        {
-            let request = Unmount {
-                view: view.id.clone(),
-                revision: view.revision,
-            };
-            std::thread::spawn(move || {
-                let _ = client.unmount_view(&request);
-            });
-        }
+        self.release(client);
         self.reset_mount();
         self.view = None;
+    }
+
+    fn release(&mut self, client: Client) {
+        if self.generation == Some(client.generation()) {
+            let job = self.job.take();
+            let mounted = self
+                .view
+                .as_ref()
+                .filter(|_| self.mounted)
+                .map(|view| Unmount {
+                    view: view.id.clone(),
+                    revision: view.revision,
+                });
+            if job.is_none() && mounted.is_none() {
+                return;
+            }
+            std::thread::spawn(move || {
+                let updated = job
+                    .and_then(|job| job.recv().ok()?.ok())
+                    .and_then(|update| match update {
+                        Update::Snapshot(view) => Some(view),
+                        Update::Patch(patch) => patch.replacement,
+                    })
+                    .map(|view| Unmount {
+                        view: view.id,
+                        revision: view.revision,
+                    });
+                if let Some(request) = updated.or(mounted) {
+                    let _ = client.unmount_view(&request);
+                }
+            });
+        }
     }
 
     fn reset_mount(&mut self) {
@@ -180,7 +288,7 @@ impl PluginView {
         self.job = Some(rx);
     }
 
-    fn poll(&mut self) -> Option<Action> {
+    fn poll(&mut self, client: &Client) -> Option<Action> {
         let reply = match self.job.as_ref()?.try_recv() {
             Ok(reply) => reply,
             Err(TryRecvError::Disconnected) => Err(Error::Failed),
@@ -200,6 +308,15 @@ impl PluginView {
                     self.view = Some(view);
                 }
                 patch.action
+            }
+            Err(Error::StaleView) => {
+                self.release(client.clone());
+                self.reset_mount();
+                None
+            }
+            Err(Error::Busy | Error::Stopping) if !self.mounted => {
+                self.reset_mount();
+                None
             }
             Err(error) => {
                 self.error = Some(plugin_error(error));

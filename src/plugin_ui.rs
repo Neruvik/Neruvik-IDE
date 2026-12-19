@@ -12,10 +12,6 @@ pub(super) struct Form {
 }
 
 impl Form {
-    pub(super) fn has_fields(&self) -> bool {
-        !self.fields.is_empty()
-    }
-
     pub(super) fn set(&mut self, field: &str, value: String) {
         self.fields.insert(field.into(), value);
         self.edited.insert(field.into());
@@ -25,7 +21,9 @@ impl Form {
         for control in controls(view) {
             let initial = match &control.kind {
                 ControlKind::Text { initial, .. } | ControlKind::Select { initial, .. } => initial,
-                ControlKind::Button { .. } => continue,
+                ControlKind::Button { .. }
+                | ControlKind::Region { .. }
+                | ControlKind::Tabs { .. } => continue,
             };
             let value = self.fields.entry(control.id.clone()).or_default();
             if !self.edited.contains(&control.id)
@@ -64,7 +62,12 @@ impl Form {
             revision: view.revision,
             action,
             fields: controls(view)
-                .filter(|control| !matches!(control.kind, ControlKind::Button { .. }))
+                .filter(|control| {
+                    matches!(
+                        control.kind,
+                        ControlKind::Text { .. } | ControlKind::Select { .. }
+                    )
+                })
                 .filter_map(|control| {
                     let value = self.fields.get(&control.id)?;
                     Some((control.id.clone(), value.clone()))
@@ -134,6 +137,7 @@ impl Form {
             ControlKind::Button { label } => {
                 return ui.add_enabled(enabled, egui::Button::new(label)).clicked();
             }
+            ControlKind::Region { .. } | ControlKind::Tabs { .. } => {}
         }
         false
     }
