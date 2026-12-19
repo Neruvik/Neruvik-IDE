@@ -114,7 +114,7 @@ impl App {
             crate::i18n::plural("common.files", listing.files.len()),
             listing.totals(),
         );
-        self.list_toolbar(ui, &[], Some(&summary));
+        self.list_toolbar(ui, &[], Some(&summary), None);
         if listing.files.is_empty() {
             let (from, to) = self.compare_pair();
             ui.label(
@@ -141,6 +141,7 @@ impl App {
                     tree: self.preferences.git_tree,
                     scope: "compare",
                     selected: selected.as_deref(),
+                    picked: None,
                     checks: None,
                     can_discard: false,
                     busy,
