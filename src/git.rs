@@ -614,26 +614,83 @@ pub fn branches(root: &Path) -> Result<Vec<String>, String> {
         .collect())
 }
 
-/// Commits of one branch, or of all branches when `branch` is `None`.
-pub fn log(root: &Path, limit: usize, branch: Option<&str>) -> Result<String, String> {
+/// Commits that pass the filter: one branch or all of them, one author, a period and, for a
+/// file's history, the commits that touched it with their line counts (`--numstat`).
+pub fn log(root: &Path, limit: usize, filter: &history::Filter) -> Result<String, String> {
     if !has_head(root) {
         return Ok(String::new());
     }
     let mut command = git(root);
     command.arg("log");
-    if branch.is_none() {
+    if filter.branch.is_none() && filter.file.is_none() {
         command.args(["--exclude=refs/stash", "--all"]);
     }
-    command.args([
-        "--topo-order",
-        "--no-color",
-        "--decorate=short",
-        &format!("--max-count={limit}"),
-        "--format=%H%x1f%P%x1f%D%x1f%an%x1f%at%x1f%s%x1e",
-    ]);
-    if let Some(branch) = branch {
-        command.args(["--end-of-options", branch, "--"]);
+    command.args(["--no-color", "--decorate=short"]);
+    command.arg(format!("--max-count={limit}"));
+    if let Some(author) = &filter.author {
+        command.args(["--fixed-strings", "--author"]).arg(author);
     }
+    if let Some(since) = filter.since {
+        command.arg(format!("--since=@{since}"));
+    }
+    if let Some(file) = &filter.file {
+        command.args([
+            "--numstat",
+            "--format=%x1e%H%x1f%P%x1f%D%x1f%an%x1f%at%x1f%s",
+        ]);
+        if file.follow {
+            command.arg("--follow");
+        }
+    } else {
+        command.args([
+            "--topo-order",
+            "--format=%H%x1f%P%x1f%D%x1f%an%x1f%at%x1f%s%x1e",
+        ]);
+    }
+    command.arg("--end-of-options");
+    if let Some(branch) = &filter.branch {
+        command.arg(branch);
+    }
+    command.arg("--");
+    if let Some(file) = &filter.file {
+        command.arg(&file.path);
+    }
+    run(command, &[]).map(|out| String::from_utf8_lossy(&out).into_owned())
+}
+
+/// The author, message and times of a commit, without its patch.
+pub fn commit_meta(root: &Path, hash: &str) -> Result<String, String> {
+    let mut command = git(root);
+    command
+        .args([
+            "show",
+            "-s",
+            "--no-color",
+            "--format=%H%x1f%P%x1f%an%x1f%ae%x1f%at%x1f%D%x1f%s%x1f%b",
+            "--end-of-options",
+        ])
+        .arg(hash);
+    run(command, &[]).map(|out| String::from_utf8_lossy(&out).into_owned())
+}
+
+/// What one commit did to a file (and its name before a rename), as a patch.
+pub fn file_patch(root: &Path, hash: &str, paths: &[&Path]) -> Result<String, String> {
+    let mut command = git(root);
+    command
+        .args([
+            "show",
+            "--format=",
+            "--patch",
+            "-M",
+            "--diff-merges=first-parent",
+            "--no-color",
+            "--no-ext-diff",
+            "--no-textconv",
+            "--end-of-options",
+        ])
+        .arg(hash)
+        .arg("--")
+        .args(paths);
     run(command, &[]).map(|out| String::from_utf8_lossy(&out).into_owned())
 }
 
@@ -1019,6 +1076,17 @@ pub struct Panel {
     /// Branch shown in the graph, all branches when `None`.
     pub history_branch: Option<String>,
     pub history_search: String,
+    pub history_author: Option<String>,
+    pub history_period: history::Period,
+    /// The file whose commits the history lists, when it is a file's history.
+    pub history_file: Option<history::FileFilter>,
+    /// The people who wrote the listed commits, for the author filter.
+    pub history_authors: Vec<String>,
+    pub history_selected: Option<String>,
+    pub history_detail: Option<Result<history::Detail, String>>,
+    pub(crate) history_detail_job: Option<Receiver<(String, Result<history::Detail, String>)>>,
+    /// The selected commit's files as a tree of folders instead of a list.
+    pub history_tree: bool,
     pub branches: Vec<String>,
     job: Option<Receiver<Reply>>,
     /// The running job pushes, so its failure may be a rejected push.
@@ -1072,6 +1140,19 @@ impl Panel {
         self.status.as_ref()?.mark(path)
     }
 
+    /// Which commits the History tab lists now.
+    pub fn history_filter(&self) -> history::Filter {
+        history::Filter {
+            branch: self.history_branch.clone(),
+            author: self.history_author.clone(),
+            since: self
+                .history_period
+                .seconds()
+                .map(|seconds| history::now() - seconds),
+            file: self.history_file.clone(),
+        }
+    }
+
     pub fn busy(&self) -> bool {
         self.job.is_some()
     }
@@ -1119,7 +1200,7 @@ impl App {
         {
             dialog.start();
         }
-        let branch = self.git.history_branch.clone();
+        let filter = self.git.history_filter();
         std::thread::spawn(move || {
             let mut log = String::new();
             let (outcome, done) = match &action {
@@ -1176,7 +1257,7 @@ impl App {
                 status(&root),
                 outcome.err(),
                 done,
-                history::load(&root, limit, branch.as_deref()),
+                history::load(&root, limit, &filter),
                 stash::list(&root).unwrap_or_default(),
                 log,
             ));
@@ -1348,11 +1429,7 @@ impl App {
                 .stash_open
                 .filter(|index| *index < self.git.stashes.len());
             match history {
-                Ok((rows, branches)) => {
-                    self.git.history = rows;
-                    self.git.branches = branches;
-                    self.git.history_error = None;
-                }
+                Ok((rows, branches)) => self.show_history(rows, branches),
                 Err(error) => self.git.history_error = Some(error),
             }
             match result {
@@ -1407,7 +1484,23 @@ impl App {
                 Err(error) => self.status = format!("Git: {error}"),
             }
         }
+        self.poll_history_detail(ctx);
         self.poll_side();
+    }
+
+    /// Take a freshly loaded history; the author filter offers the authors it holds.
+    fn show_history(&mut self, rows: Vec<history::Row>, branches: Vec<String>) {
+        if self.git.history_author.is_none() && self.git.history_file.is_none() {
+            let mut seen = std::collections::HashSet::new();
+            self.git.history_authors = rows
+                .iter()
+                .map(|row| row.commit.author.clone())
+                .filter(|name| seen.insert(name.clone()))
+                .collect();
+        }
+        self.git.history = rows;
+        self.git.branches = branches;
+        self.git.history_error = None;
     }
 
     /// Run a git action, but first show what the guard finds in a commit or push.
@@ -1909,6 +2002,13 @@ impl App {
 
 #[cfg(test)]
 mod tests {
+    fn branch_filter(name: &str) -> history::Filter {
+        history::Filter {
+            branch: Some(name.to_owned()),
+            ..history::Filter::default()
+        }
+    }
+
     use super::*;
     use std::time::{Duration, Instant};
 
@@ -2478,12 +2578,12 @@ mod tests {
         git_in(root, &["commit", "-q", "-m", "second"]);
         git_in(root, &["branch", "side", "HEAD~1"]);
         assert_eq!(branches(root).unwrap(), ["main", "side"]);
-        let side = history::parse(&log(root, 10, Some("side")).unwrap());
+        let side = history::parse(&log(root, 10, &branch_filter("side")).unwrap());
         assert_eq!(side.len(), 1);
         assert_eq!(side[0].subject, "first");
-        let all = history::parse(&log(root, 1, None).unwrap());
+        let all = history::parse(&log(root, 1, &history::Filter::default()).unwrap());
         assert_eq!(all.len(), 1);
-        let (rows, _) = history::load(root, 10, Some("gone")).unwrap();
+        let (rows, _) = history::load(root, 10, &branch_filter("gone")).unwrap();
         assert_eq!(rows.len(), 2);
         Ok(())
     }
@@ -2558,7 +2658,7 @@ mod tests {
         assert_eq!(modified.tree_mark(Path::new("a.txt")), Some('M'));
         let text = diff(root, &modified.work[0], Place::Head).unwrap();
         let shown = Diff::new("a.txt".into(), "", &text);
-        let commits = history::parse(&log(root, 10, None).unwrap());
+        let commits = history::parse(&log(root, 10, &history::Filter::default()).unwrap());
         assert_eq!(commits.len(), 1);
         assert_eq!(commits[0].subject, "init");
         let (meta, patch) = show(root, &commits[0].hash).unwrap();

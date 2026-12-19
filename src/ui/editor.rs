@@ -938,6 +938,7 @@ impl App {
             compare: changed,
             trace: self.can_trace(index),
             blame: (!tab.external() && self.git.status.is_some()).then_some(self.blame.on),
+            history: self.git.status.is_some() && !tab.external(),
         };
         let mut action = None;
         let toolbar = Frame::new()
@@ -959,6 +960,10 @@ impl App {
             Some(ToolbarAction::Compare) => {
                 let path = self.tabs[index].relative.clone();
                 self.open_compare(&path, crate::compare::Version::Head, ui.ctx());
+            }
+            Some(ToolbarAction::FileHistory) => {
+                let path = self.tabs[index].relative.clone();
+                self.open_file_history(&path);
             }
             None => {}
         }
@@ -2992,12 +2997,16 @@ enum ToolbarAction {
     Explain,
     Compare,
     Blame,
+    FileHistory,
 }
 
 /// A flat, muted text button of the editor toolbar.
 fn toolbar_text(ui: &mut Ui, label: &str, hint: &str) -> bool {
     ui.add(
-        egui::Button::new(RichText::new(label).size(12.5).strong().color(pal().muted)).frame(false),
+        egui::Button::new(RichText::new(label).size(12.5).strong().color(pal().muted))
+            .fill(Color32::TRANSPARENT)
+            .stroke(egui::Stroke::new(1.0, pal().line))
+            .corner_radius(6),
     )
     .on_hover_text(hint)
     .clicked()
@@ -3061,7 +3070,12 @@ fn blame_toggle(ui: &mut Ui, on: bool) -> bool {
                 .strong()
                 .color(ink),
         )
-        .fill(fill),
+        .fill(fill)
+        .stroke(egui::Stroke::new(
+            1.0,
+            if on { pal().accent } else { pal().line },
+        ))
+        .corner_radius(6),
     )
     .on_hover_text(t!("editor.toolbar.blame.tooltip"))
     .clicked()
@@ -3075,6 +3089,8 @@ struct Offered {
     trace: bool,
     /// The file is in a Git repository: the blame toggle, and whether it is on.
     blame: Option<bool>,
+    /// The file is in a repository, so its commits can be listed.
+    history: bool,
 }
 
 /// The editor toolbar, laid out right to left, ending with the file's breadcrumbs.
@@ -3117,6 +3133,15 @@ fn toolbar_buttons(
         && blame_toggle(ui, on)
     {
         action = Some(ToolbarAction::Blame);
+    }
+    if offered.history
+        && toolbar_text(
+            ui,
+            &t!("editor.toolbar.file_history"),
+            &t!("editor.toolbar.file_history.tooltip"),
+        )
+    {
+        action = Some(ToolbarAction::FileHistory);
     }
     let (rect, response) =
         ui.allocate_exact_size(egui::vec2(ui.available_width(), 39.0), egui::Sense::hover());
@@ -3914,6 +3939,7 @@ mod caret_tests {
                 compare: false,
                 trace,
                 blame: None,
+                history: false,
             };
             let ctx = Context::default();
             let output = ctx.run_ui_quiet(egui::RawInput::default(), |ui| {
@@ -3938,6 +3964,7 @@ mod caret_tests {
             compare: false,
             trace: true,
             blame: None,
+            history: false,
         };
         let ctx = Context::default();
         let output = ctx.run_ui_quiet(egui::RawInput::default(), |ui| {

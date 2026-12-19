@@ -381,11 +381,26 @@ impl App {
 
     /// Show one file's difference between the two sides in the diff tab.
     pub(in crate::git) fn open_compare_diff(&mut self, change: Change, ctx: &Context) {
+        let (from, to) = self.compare_pair();
+        let sides = (self.side_name(&from), self.side_name(&to));
+        let title = t!("git.diff.compare", base = sides.0.as_str()).into_owned();
+        self.open_rev_diff(from, to, (sides, title), change, ctx);
+    }
+
+    /// Show one file's difference between two sides in the diff tab: `names` are the two sides'
+    /// names and the title of the diff.
+    pub(crate) fn open_rev_diff(
+        &mut self,
+        from: Rev,
+        to: Rev,
+        names: ((String, String), String),
+        change: Change,
+        ctx: &Context,
+    ) {
         let Some(root) = self.workspace.as_ref().map(|w| w.root().to_path_buf()) else {
             return;
         };
-        let (from, to) = self.compare_pair();
-        let sides = (self.side_name(&from), self.side_name(&to));
+        let (sides, title) = names;
         let note = |rev: &Rev| {
             if *rev == Rev::Work {
                 t!("git.compare.note.work").into_owned()
@@ -402,7 +417,6 @@ impl App {
                     .map(|tab| tab.text.clone())
             })
             .flatten();
-        let title = t!("git.diff.compare", base = sides.0.as_str()).into_owned();
         let (sender, receiver) = mpsc::channel();
         let ctx = ctx.clone();
         std::thread::spawn(move || {

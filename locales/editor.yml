@@ -449,6 +449,12 @@ editor.toolbar.calls.tooltip:
 editor.toolbar.compare:
   en: "Compare with HEAD"
   pl: "Porównaj z HEAD"
+editor.toolbar.file_history:
+  en: "File history"
+  pl: "Historia pliku"
+editor.toolbar.file_history.tooltip:
+  en: "List the commits that changed this file"
+  pl: "Pokaż commity, które zmieniły ten plik"
 single.error.binary:
   en: "Binary file"
   pl: "Plik binarny"

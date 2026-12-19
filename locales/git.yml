@@ -206,6 +206,84 @@ history.empty:
 history.loading:
   en: "Loading history…"
   pl: "Wczytywanie historii…"
+history.author:
+  en: "Author"
+  pl: "Autor"
+history.all_authors:
+  en: "All Authors"
+  pl: "Wszyscy autorzy"
+history.author.tooltip:
+  en: "Show only commits by one author"
+  pl: "Pokaż tylko commity jednego autora"
+history.date:
+  en: "Date"
+  pl: "Data"
+history.date.tooltip:
+  en: "Show only recent commits"
+  pl: "Pokaż tylko niedawne commity"
+history.period.any:
+  en: "Any Time"
+  pl: "Dowolny czas"
+history.period.day:
+  en: "Last 24 Hours"
+  pl: "Ostatnie 24 godziny"
+history.period.week:
+  en: "Last 7 Days"
+  pl: "Ostatnie 7 dni"
+history.period.month:
+  en: "Last 30 Days"
+  pl: "Ostatnie 30 dni"
+history.period.year:
+  en: "Last Year"
+  pl: "Ostatni rok"
+history.select:
+  en: "Select a commit to see what it changed."
+  pl: "Wybierz commit, aby zobaczyć jego zmiany."
+history.compare_work:
+  en: "Compare with working dir"
+  pl: "Porównaj z katalogiem roboczym"
+history.menu.window:
+  en: "Show full commit…"
+  pl: "Pokaż cały commit…"
+history.view.list:
+  en: "List"
+  pl: "Lista"
+history.view.tree:
+  en: "Tree"
+  pl: "Drzewo"
+history.root:
+  en: "(empty)"
+  pl: "(pusto)"
+history.renamed:
+  en: "renamed"
+  pl: "zmiana nazwy"
+history.diff.title:
+  en: "Commit %{hash}: %{subject}"
+  pl: "Commit %{hash}: %{subject}"
+history.file.chip:
+  en: "File: %{path}"
+  pl: "Plik: %{path}"
+history.file.remove:
+  en: "Show the history of the whole project"
+  pl: "Pokaż historię całego projektu"
+history.file.follow:
+  en: "Follow renames"
+  pl: "Śledź zmiany nazw"
+history.file.follow_tooltip:
+  en: "Go on under the file's earlier names"
+  pl: "Pokaż też commity pod wcześniejszymi nazwami pliku"
+history.file.search_hint:
+  en: "Message or author"
+  pl: "Opis lub autor"
+history.file.count:
+  en: "%{count} touch this file"
+  pl: "%{count} dotyka tego pliku"
+history.file.compare_work:
+  en: "Compare with working copy"
+  pl: "Porównaj z kopią roboczą"
+history.file.open_revision:
+  en: "Open at this revision"
+  pl: "Otwórz w tej wersji"
 shelves.default_name:
   en: "Shelf %{date}"
   pl: "Półka %{date}"
