@@ -1019,6 +1019,22 @@ impl App {
         }
     }
 
+    fn configure_optional_integrations(&mut self, settings: &Settings) {
+        let disabled = &settings.disabled_plugins;
+        self.http_host.set_enabled(
+            !disabled
+                .iter()
+                .any(|id| id == neruvik_http::transport::PLUGIN_ID),
+        );
+        for kind in neruvik_database::Kind::ENGINES {
+            self.db.enable_engine(
+                kind,
+                database::plugin::enabled(kind)
+                    && !disabled.iter().any(|id| id == kind.plugin_id()),
+            );
+        }
+    }
+
     fn open_project(&mut self, path: &Path, ctx: &Context) {
         if self.saving_files() {
             self.status = t!("app.status.saving").into_owned();
@@ -1057,20 +1073,7 @@ impl App {
             }
         };
         self.reset_project();
-        let disabled = &settings.disabled_plugins;
-        self.http_host.set_enabled(
-            !disabled
-                .iter()
-                .any(|id| id == neruvik_http::transport::PLUGIN_ID),
-        );
-        for kind in neruvik_database::Kind::ENGINES {
-            self.db.enable_engine(
-                kind,
-                database::plugin::enabled(kind)
-                    && !disabled.iter().any(|id| id == kind.plugin_id()),
-            );
-        }
-
+        self.configure_optional_integrations(&settings);
         self.dock = Some(Dock::Process(Stream::Terminal));
         self.status = match moved {
             None => String::new(),

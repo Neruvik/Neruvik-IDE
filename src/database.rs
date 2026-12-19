@@ -1080,9 +1080,9 @@ mod tests {
                 .clone()
         };
         assert_eq!(read(&mut app, &first), vec![vec![Some("private".into())]]);
-        assert!(read(&mut app, &second).is_empty());
+        assert_eq!(read(&mut app, &second), Vec::<driver::Row>::new());
         query(&mut app, &ctx, &first, "ROLLBACK");
-        assert!(read(&mut app, &first).is_empty());
+        assert_eq!(read(&mut app, &first), Vec::<driver::Row>::new());
         Ok(())
     }
 
