@@ -154,9 +154,29 @@ pub fn log_path(root: &Path, name: &str) -> PathBuf {
         .join(format!("lsp-{name}.log"))
 }
 
+#[derive(Clone, Copy)]
 pub(super) enum Protocol {
     LanguageServer,
     ExtensionHost,
+}
+
+impl Protocol {
+    fn read(self, reader: &mut impl BufRead) -> io::Result<Option<Vec<u8>>> {
+        match self {
+            Self::LanguageServer => read_body(reader).map(Some),
+            Self::ExtensionHost => neruvik_plugin_api::frame::read(reader),
+        }
+    }
+
+    fn write(self, writer: &mut impl Write, body: &str) -> io::Result<()> {
+        match self {
+            Self::LanguageServer => {
+                write!(writer, "Content-Length: {}\r\n\r\n{body}", body.len())?;
+                writer.flush()
+            }
+            Self::ExtensionHost => neruvik_plugin_api::frame::write_body(writer, body.as_bytes()),
+        }
+    }
 }
 
 pub struct Client {
@@ -267,7 +287,7 @@ impl Client {
         let ctx_for_exit = ctx.clone();
         let (tx, messages) = mpsc::channel();
         std::thread::spawn(move || {
-            while let Ok(body) = read_body(&mut reader) {
+            while let Ok(Some(body)) = protocol.read(&mut reader) {
                 let message = match serde_json::from_slice(&body) {
                     Ok(message) => message,
                     Err(error) if matches!(protocol, Protocol::ExtensionHost) => {
@@ -286,10 +306,7 @@ impl Client {
         let (input, writes) = mpsc::sync_channel::<String>(64);
         std::thread::spawn(move || {
             while let Ok(body) = writes.recv() {
-                if write!(stdin, "Content-Length: {}\r\n\r\n{}", body.len(), body)
-                    .and_then(|()| stdin.flush())
-                    .is_err()
-                {
+                if protocol.write(&mut stdin, &body).is_err() {
                     break;
                 }
             }

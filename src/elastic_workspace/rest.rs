@@ -1,4 +1,4 @@
-use super::{card, rest_view::RestView, section_title};
+use super::{card, plugin_view::PluginView, section_title};
 use crate::{MAX_FILE, pal};
 use egui::{RichText, Ui};
 use neruvik_plugin_api::ui::Action;
@@ -27,14 +27,26 @@ enum Library {
     History,
 }
 
-#[derive(Default)]
 pub(super) struct Console {
-    view: RestView,
+    view: PluginView,
     pub(super) status: String,
     history: VecDeque<String>,
     response: Option<crate::elasticsearch::HttpResponse>,
     curl: String,
     library: Library,
+}
+
+impl Default for Console {
+    fn default() -> Self {
+        Self {
+            view: PluginView::new(neruvik_plugin_api::elastic::REST_VIEW),
+            status: String::new(),
+            history: VecDeque::new(),
+            response: None,
+            curl: String::new(),
+            library: Library::default(),
+        }
+    }
 }
 
 impl Console {
@@ -92,7 +104,8 @@ impl Console {
                 }
                 None
             }
-            None => None,
+            Some(Action::ElasticsearchDiagnostic { .. } | Action::OpenElasticsearchPage { .. })
+            | None => None,
         };
         self.response(ui);
         query

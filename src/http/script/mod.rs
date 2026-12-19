@@ -2,24 +2,16 @@
 //! same from a file as `< scripts/prepare.js` and `> scripts/check.js`.
 //!
 //! The parsing of a request's scripts is here and so is everything that runs them. The code
-//! runs in `QuickJS` inside a separate process, the *worker* (see [`worker`]): it is started by
+//! runs in `QuickJS` inside a separate process, the *worker* (`neruvik-http-script`): it is started by
 //! the first script, ended when a script runs too long, and ends by itself when idle. The
 //! editor's own process never runs a line of a script.
 
 #[cfg(feature = "http-scripts")]
-mod engine;
-#[cfg(feature = "http-scripts")]
 mod host;
-mod modules;
-pub mod protocol;
-#[cfg(feature = "http-scripts")]
-mod worker;
-#[cfg(feature = "http-scripts")]
-mod xpath;
+use neruvik_http::script_modules as modules;
+pub use neruvik_http::script_protocol as protocol;
 
 pub use protocol::{Assertion, Changes, Failure, Iteration, Level, Limits, Phase, Report, Stop};
-#[cfg(feature = "http-scripts")]
-pub use worker::{FLAG, main as worker_main};
 
 use protocol::{Job, ResponseData};
 use std::{collections::BTreeMap, path::Path};

@@ -101,6 +101,8 @@ cargo run --locked
 cargo run --locked -- /path/to/project
 ```
 
+For HTTP request scripting, first run `cargo build --locked -p neruvik-http-script`. When running a release build, use `cargo build --release --locked -p neruvik-http-script` so both executables use `target/release`.
+
 For faster iteration, use `cargo quick` to check the editor or `cargo start` to launch a [minimal development build](docs/builds.md) with OpenGL and without database drivers or HTTP scripting.
 
 For day-to-day development, the default Cargo profile reuses incremental build artifacts and keeps source locations in backtraces. For a debugger session that needs local variables, run `CARGO_PROFILE_DEV_DEBUG=2 cargo run --locked` in a POSIX shell, or set `CARGO_PROFILE_DEV_DEBUG` to `2` in your shell before running Cargo.

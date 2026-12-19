@@ -2309,14 +2309,6 @@ impl App {
 }
 
 fn main() -> eframe::Result {
-    #[cfg(feature = "http-scripts")]
-    // The script worker is this same program without a window; it must be told apart first.
-    if std::env::args_os()
-        .nth(1)
-        .is_some_and(|flag| flag == http::script::FLAG)
-    {
-        std::process::exit(http::script::worker_main());
-    }
     if let Some(scripts) = qa::live::scripts_from_args(std::env::args_os()) {
         return qa::live::run(scripts);
     }

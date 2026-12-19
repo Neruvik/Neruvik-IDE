@@ -12,6 +12,10 @@ pub(super) struct Form {
 }
 
 impl Form {
+    pub(super) fn has_fields(&self) -> bool {
+        !self.fields.is_empty()
+    }
+
     pub(super) fn set(&mut self, field: &str, value: String) {
         self.fields.insert(field.into(), value);
         self.edited.insert(field.into());

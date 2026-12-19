@@ -3120,7 +3120,6 @@ dependencies = [
  "egui_kittest",
  "embed-resource",
  "getrandom 0.3.4",
- "hmac 0.13.0",
  "image",
  "keyring",
  "libc",
@@ -3128,6 +3127,7 @@ dependencies = [
  "neruvik-database",
  "neruvik-editor",
  "neruvik-http",
+ "neruvik-http-script",
  "neruvik-locales",
  "neruvik-plugin-api",
  "neruvik-plugin-host",
@@ -3138,16 +3138,12 @@ dependencies = [
  "regex",
  "reqwest",
  "rfd",
- "rquickjs",
  "rusqlite",
  "rust-i18n",
  "rustls",
  "serde",
  "serde_json",
- "sha1 0.11.0",
  "sha2 0.11.3",
- "sxd-document",
- "sxd-xpath",
  "syntect",
  "sys-locale",
  "tempfile",
@@ -3207,9 +3203,32 @@ dependencies = [
 name = "neruvik-http"
 version = "0.1.0"
 dependencies = [
+ "dunce",
  "libc",
+ "neruvik-locales",
+ "regex",
+ "rust-i18n",
+ "serde",
  "serde_json",
  "tempfile",
+]
+
+[[package]]
+name = "neruvik-http-script"
+version = "0.1.0"
+dependencies = [
+ "base64 0.23.1",
+ "hmac 0.13.0",
+ "libc",
+ "md-5",
+ "neruvik-http",
+ "rquickjs",
+ "serde",
+ "serde_json",
+ "sha1 0.11.0",
+ "sha2 0.11.3",
+ "sxd-document",
+ "sxd-xpath",
 ]
 
 [[package]]
@@ -3247,6 +3266,8 @@ name = "neruvik-plugin-sdk"
 version = "0.1.0"
 dependencies = [
  "neruvik-plugin-api",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

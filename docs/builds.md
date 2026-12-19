@@ -1,6 +1,6 @@
 # Local Rust builds
 
-Use the repository root. The default build includes WGPU, accessibility, all three database drivers and HTTP scripting. Release packaging uses that configuration.
+Use the repository root. The default IDE enables WGPU, accessibility, all three database drivers and the HTTP script client. Release packaging builds the workers separately.
 
 | Task | Command |
 | --- | --- |
@@ -11,12 +11,23 @@ Use the repository root. The default build includes WGPU, accessibility, all thr
 | Test HTTP body encoding, SSE, clock and secret metadata | `cargo test -p neruvik-http` |
 | Test database drivers | `cargo test -p neruvik-database --all-features` |
 | Test the Elasticsearch client and worker | `cargo test -p neruvik-elastic` |
-| Build the full IDE and Elasticsearch worker | `cargo build --locked -p neruvik -p neruvik-elastic` |
+| Build the full IDE and both workers | `cargo build --locked -p neruvik -p neruvik-elastic -p neruvik-http-script` |
 | Run all default tests | `cargo test --locked --workspace` |
 
 The minimal aliases select `--no-default-features --features minimal`. They use OpenGL via Glow and omit the default accessibility backend. Add `mysql`, `postgres`, `sqlite` or `http-scripts` as needed. Saved connections retain their settings. A missing driver or script engine reports an error. The Elasticsearch executable builds separately in both configurations. The IDE still uses Reqwest for HTTP and other features. Run `sh scripts/check-minimal.sh` to check the dependency graph on your platform.
 
 Cargo caches each feature combination separately. Stick to one during a work session. The dev profile optimizes egui, epaint, harfrust, read-fonts and syntect while keeping most dependencies at the default development optimization level. The release profile is unchanged. The translation catalog lives in `neruvik-locales` and is regenerated when files under `locales/` change.
+
+## Develop HTTP request scripts
+
+If you use the `http-scripts` feature, build the separate engine with
+`cargo build --locked -p neruvik-http-script`. The client launches it alongside the
+IDE executable when a request first needs scripting. It uses the existing script
+protocol, scope, limits and idle timeout. Changes to the engine under `crates/http-script`
+can be built independently. Restart the IDE or let the worker exit after a minute idle
+to pick up the replacement. On Windows, wait for the worker to exit before overwriting
+the binary. Full releases include this executable. The minimal IDE omits the script
+client unless you enable `http-scripts`.
 
 ## Iterate on Elasticsearch with the editor open
 
@@ -79,3 +90,28 @@ CARGO_INCREMENTAL=0 CARGO_PROFILE_DEV_DEBUG=0 python3 scripts/bench-build.py --m
 | Worker after response limit edit | 1.691, 1.207, 2.214, 2.098, 2.186 | 2.098 | 1.207–2.214 |
 
 These measurements include linking. The run reused compiled dependencies with Rust incremental compilation disabled. It did not measure a pre-split baseline under the same conditions.
+
+### Worker isolation after generalizing the host
+
+On Linux x86-64 with Rust 1.100.1, a two-CPU quota and 8 GiB of RAM, five warm
+Elasticsearch worker builds after editing `MAX_RESPONSE` took 1.985, 1.544, 1.538,
+1.742 and 1.793 seconds. The median was 1.742 seconds. These offline dev builds
+included linking and ran with incremental compilation and debug information off.
+License generation ran concurrently during this series.
+
+After each edit the worker hash changed and `cargo build -p neruvik --verbose`
+reported the IDE as fresh in 0.428–0.698 seconds. The IDE SHA-256 stayed
+`fd5227aa0b18f645072c18491e5c78dd9bb8bd593b8c956230972706f12de426`.
+This series verifies binary isolation. It used the current workspace and did not
+exercise an open editor, compare against the embedded baseline, or measure clean builds.
+
+### Verify the packaged workers
+
+Run `sh scripts/check-packaged-plugin.sh BINARY_DIRECTORY` after staging or extracting the
+distribution. Pass `Neruvik.app/Contents/MacOS` on macOS, the directory containing
+`neruvik.exe` on Windows, or `squashfs-root/usr/bin` from `--appimage-extract` on Linux.
+The check uses the installed manifest and worker with a local HTTP fixture. It disables
+the plugin during a write, checks that the write is never replayed, re-enables it in a
+new process, and waits for cleanup. It also executes two request scripts with the
+packaged HTTP worker. The Release workflow runs the checks on all three operating
+systems. Use the live scenarios in [the QA guide](qa/README.md) to check the editor UI.

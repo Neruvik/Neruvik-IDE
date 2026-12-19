@@ -38,7 +38,7 @@ pub struct Initialize {
     pub locale: String,
 }
 
-#[derive(Debug, Deserialize, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
 pub struct Identity {
     pub id: String,
     pub protocol_version: u32,
@@ -50,7 +50,11 @@ impl Identity {
         Self {
             id: ELASTIC_ID.into(),
             protocol_version: VERSION,
-            capabilities: vec![EXECUTE.into(), ui::CAPABILITY.into()],
+            capabilities: vec![
+                EXECUTE.into(),
+                ui::CAPABILITY.into(),
+                elastic::WORKSPACE_CAPABILITY.into(),
+            ],
         }
     }
 }

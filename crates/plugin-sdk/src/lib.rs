@@ -1,4 +1,4 @@
-//! Builders for native plugin panels. The IDE renders the resulting wire types.
+//! Stdio runtime and declarative panel builders for native Neruvik plugins.
 //!
 //! ```
 //! use neruvik_plugin_sdk::Panel;
@@ -8,6 +8,8 @@
 //!     .build();
 //! assert!(view.is_valid());
 //! ```
+
+pub mod runtime;
 
 pub use neruvik_plugin_api::ui::{
     Action, Control, ControlKind, Event, Mount, OutputTab, Patch, Section, Unmount, View,

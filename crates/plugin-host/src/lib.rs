@@ -1,12 +1,12 @@
-//! Owns the IDE's native Elasticsearch process and scopes callers to one project session.
+//! Supervises bundled native plugin processes and scopes callers to one project session.
 mod install;
 mod process;
 
 use neruvik_plugin_api::elastic::HttpResponse;
 use neruvik_plugin_api::ui::{self, Event, Mount, Patch, Unmount, View};
 use neruvik_plugin_api::{
-    BUSY, Cancel, EXECUTE, EXECUTION, Execute, MAX_IN_FLIGHT, OUTCOME_UNKNOWN, ReplyPayload,
-    write_call,
+    BUSY, Cancel, EXECUTE, EXECUTION, Execute, Identity, MAX_IN_FLIGHT, OUTCOME_UNKNOWN,
+    ReplyPayload, write_call,
 };
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -47,7 +47,45 @@ pub enum Status {
     Failed(Error),
 }
 
+/// An installation slot registered by the IDE distribution.
+#[derive(Clone, Debug)]
+pub struct BundledPlugin {
+    basename: &'static str,
+    identity: Identity,
+}
+
+impl BundledPlugin {
+    /// Registers the expected identity and the common basename of its manifest and launcher.
+    ///
+    /// The caller must take both values from trusted application code or distribution
+    /// metadata. Do not construct registrations from project or plugin-supplied data.
+    pub fn new(basename: &'static str, identity: Identity) -> Self {
+        Self { basename, identity }
+    }
+
+    fn elastic() -> Self {
+        Self::new("neruvik-elastic", Identity::elastic())
+    }
+}
+
+/// Supervises one registered plugin independently of other plugin hosts.
 pub struct Host(Arc<Mutex<Control>>);
+
+/// Whether a request can change external state.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Effect {
+    ReadOnly,
+    MayWrite,
+}
+
+/// Policy selected by the IDE for a plugin request.
+#[derive(Clone, Copy, Debug)]
+pub struct RequestOptions<'a> {
+    pub locale: &'a str,
+    /// The wait after the handshake, including time queued for delivery.
+    pub timeout: Duration,
+    pub effect: Effect,
+}
 
 #[derive(Clone)]
 pub struct Client {
@@ -56,6 +94,7 @@ pub struct Client {
 }
 
 struct Control {
+    plugin: BundledPlugin,
     root: Option<PathBuf>,
     enabled: bool,
     paused: bool,
@@ -74,7 +113,13 @@ enum InstallationStatus {
 
 impl Host {
     pub fn new(enabled: bool) -> Self {
+        Self::bundled(BundledPlugin::elastic(), enabled)
+    }
+
+    /// Uses the trusted installation directory of the current IDE executable.
+    pub fn bundled(plugin: BundledPlugin, enabled: bool) -> Self {
         Self::with_root(
+            plugin,
             std::env::current_exe()
                 .ok()
                 .and_then(|path| path.parent().map(PathBuf::from)),
@@ -84,11 +129,17 @@ impl Host {
 
     /// The caller must supply a trusted installation directory, independent of any project.
     pub fn installed_at(root: PathBuf) -> Self {
-        Self::with_root(Some(root), true)
+        Self::installed_bundled_at(BundledPlugin::elastic(), root)
     }
 
-    fn with_root(root: Option<PathBuf>, enabled: bool) -> Self {
+    /// Uses an explicit trusted installation directory, independent of any project.
+    pub fn installed_bundled_at(plugin: BundledPlugin, root: PathBuf) -> Self {
+        Self::with_root(plugin, Some(root), true)
+    }
+
+    fn with_root(plugin: BundledPlugin, root: Option<PathBuf>, enabled: bool) -> Self {
         Self(Arc::new(Mutex::new(Control {
+            plugin,
             root,
             enabled,
             paused: false,
@@ -151,14 +202,15 @@ impl Host {
         }
         let epoch = control.generation;
         let root = control.root.clone();
+        let plugin = control.plugin.clone();
         let shared = Arc::clone(&self.0);
         control.installation = InstallationStatus::Checking;
         if std::thread::Builder::new()
-            .name("elastic-installation".into())
+            .name("plugin-installation".into())
             .spawn(move || {
                 let result = root
                     .ok_or(Error::Missing)
-                    .and_then(|root| install::Installation::elastic(&root))
+                    .and_then(|root| install::Installation::load(&root, &plugin))
                     .map(|install| install.manifest.version);
                 if let Ok(mut control) = shared.lock()
                     && control.generation == epoch
@@ -308,7 +360,7 @@ impl Client {
             }
         }
         let root = control.root.clone().ok_or(Error::Missing)?;
-        let session = Session::start(root, locale.to_owned())?;
+        let session = Session::start(root, control.plugin.clone(), locale.to_owned())?;
         control.session = Some((self.generation, Arc::clone(&session)));
         Ok(session)
     }
@@ -327,6 +379,27 @@ impl Client {
     ) -> Result<HttpResponse, Error> {
         let write = !matches!(request.method.as_str(), "GET" | "HEAD");
         self.call(EXECUTE, request, locale, write, timeout)
+    }
+
+    /// Calls a method on this registered plugin. The caller must authorize the
+    /// operation and classify it before dispatch. The host never replays requests.
+    ///
+    /// # Errors
+    /// Returns lifecycle, transport, or backend errors. Interrupted writes can
+    /// return an unknown outcome.
+    pub fn invoke<T: DeserializeOwned>(
+        &self,
+        method: &str,
+        params: &impl Serialize,
+        options: RequestOptions<'_>,
+    ) -> Result<T, Error> {
+        self.call(
+            method,
+            params,
+            options.locale,
+            options.effect == Effect::MayWrite,
+            options.timeout,
+        )
     }
 
     fn call<T: DeserializeOwned>(
@@ -406,7 +479,7 @@ struct Session {
 type Response = mpsc::Receiver<Result<Value, Error>>;
 
 impl Session {
-    fn start(root: PathBuf, locale: String) -> Result<Arc<Self>, Error> {
+    fn start(root: PathBuf, plugin: BundledPlugin, locale: String) -> Result<Arc<Self>, Error> {
         let (outbox, outgoing) = mpsc::sync_channel(MAX_IN_FLIGHT + 4);
         let session = Arc::new(Self {
             runtime: Mutex::new(Runtime {
@@ -421,9 +494,9 @@ impl Session {
         });
         let owner = Arc::clone(&session);
         std::thread::Builder::new()
-            .name("elastic-supervisor".into())
+            .name("plugin-supervisor".into())
             .spawn(move || {
-                let error = process::run(&owner, &root, locale, outgoing);
+                let error = process::run(&owner, &root, &plugin, locale, outgoing);
                 owner.finished(error);
             })
             .map_err(|_| Error::Startup)?;

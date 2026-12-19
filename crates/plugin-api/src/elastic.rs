@@ -4,6 +4,58 @@ use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
 use std::path::Path;
 
+/// Identifier of the REST panel contributed by Elasticsearch.
+pub const REST_VIEW: &str = "elastic.rest";
+/// Identifier of the diagnostics panel contributed by Elasticsearch.
+pub const DIAGNOSTICS_VIEW: &str = "elastic.diagnostics";
+
+/// Required manifest capability for workspace navigation and diagnostics.
+pub const WORKSPACE_CAPABILITY: &str = "neruvik.elastic-workspace.v1";
+
+/// Identifier of the navigation contributed by the Elasticsearch plugin.
+pub const NAVIGATION_VIEW: &str = "elastic.navigation";
+
+/// The supported renderers in the Elasticsearch workspace.
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, Hash, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Page {
+    #[default]
+    Overview,
+    Indices,
+    Documents,
+    Queries,
+    Analysis,
+    Rest,
+    Diagnostics,
+    Settings,
+}
+
+impl Page {
+    /// Returns the stable control ID used to select this page.
+    pub fn id(self) -> &'static str {
+        match self {
+            Self::Overview => "overview",
+            Self::Indices => "indices",
+            Self::Documents => "documents",
+            Self::Queries => "queries",
+            Self::Analysis => "analysis",
+            Self::Rest => "rest",
+            Self::Diagnostics => "diagnostics",
+            Self::Settings => "settings",
+        }
+    }
+}
+
+/// Identifies the kind of response the diagnostics renderer should expect.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Diagnostic {
+    Pending,
+    Running,
+    Recovery,
+    Allocation,
+}
+
 #[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
 #[serde(default)]
 pub struct Config {

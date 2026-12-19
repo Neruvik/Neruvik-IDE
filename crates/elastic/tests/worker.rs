@@ -4,6 +4,7 @@ use neruvik_plugin_host::{Error, Host, Status};
 use reqwest::Method;
 use std::io::{self, Read, Write};
 use std::net::{TcpListener, TcpStream};
+use std::path::Path;
 use std::time::{Duration, Instant};
 
 const WORKER: &str = env!("CARGO_BIN_EXE_neruvik-elastic");
@@ -153,7 +154,20 @@ fn simultaneous_first_requests_match_reversed_replies_and_keep_one_worker() -> i
 #[test]
 fn disable_during_write_discards_late_replies_and_reenable_uses_a_new_worker() -> io::Result<()> {
     let install = installation()?;
-    let mut host = Host::installed_at(install.path().to_owned());
+    exercise_shutdown(install.path())
+}
+
+#[test]
+#[ignore = "requires a staged or extracted distribution"]
+fn packaged_worker_lifecycle() -> io::Result<()> {
+    let path = std::env::var_os("NERUVIK_QA_PACKAGED_BIN_DIR").ok_or_else(|| {
+        io::Error::other("set NERUVIK_QA_PACKAGED_BIN_DIR to the package's binary directory")
+    })?;
+    exercise_shutdown(Path::new(&path))
+}
+
+fn exercise_shutdown(path: &Path) -> io::Result<()> {
+    let mut host = Host::installed_at(path.to_owned());
     let listener = TcpListener::bind("127.0.0.1:0")?;
     let config = config(&listener)?;
     let (observed, wrote) = std::sync::mpsc::channel();
@@ -161,8 +175,10 @@ fn disable_during_write_discards_late_replies_and_reenable_uses_a_new_worker() -
     let server = std::thread::spawn(move || -> io::Result<()> {
         let mut write = accept(&listener)?;
         assert!(headers(&mut write)?.starts_with("POST /_bulk "));
-        observed.send(()).unwrap();
-        proceed.recv_timeout(Duration::from_secs(5)).unwrap();
+        observed.send(()).expect("test waits for first request");
+        proceed
+            .recv_timeout(Duration::from_secs(5))
+            .expect("test finishes disabling");
         let _ = respond(&mut write, "200 OK", "{}");
         let mut read = accept(&listener)?;
         assert!(headers(&mut read)?.starts_with("GET / "));
@@ -176,11 +192,13 @@ fn disable_during_write_discards_late_replies_and_reenable_uses_a_new_worker() -
                 "en",
             )
         });
-        wrote.recv_timeout(Duration::from_secs(5)).unwrap();
+        wrote
+            .recv_timeout(Duration::from_secs(5))
+            .expect("the fixture receives the write");
         let first = pid(&host);
         host.set_enabled(false);
         assert!(matches!(
-            outcome.join().unwrap(),
+            outcome.join().expect("wait for the pending write"),
             Err(Error::OutcomeUnknown)
         ));
         assert_eq!(host.status(), Status::Disabled);
@@ -191,7 +209,9 @@ fn disable_during_write_discards_late_replies_and_reenable_uses_a_new_worker() -
         ));
         first
     });
-    release.send(()).unwrap();
+    release
+        .send(())
+        .expect("the fixture can return a late reply");
     host.set_enabled(true);
     wait_stopped(&host);
     assert!(matches!(
@@ -201,12 +221,15 @@ fn disable_during_write_discards_late_replies_and_reenable_uses_a_new_worker() -
     assert_eq!(
         host.client()
             .execute(&Execute::new(&config, None, &Method::GET, "/", ""), "en")
-            .unwrap()
+            .expect("read after re-enable")
             .code,
         200
     );
     assert_ne!(pid(&host), first);
-    server.join().unwrap()
+    host.stop();
+    wait_stopped(&host);
+    assert_eq!(host.status(), Status::Stopped);
+    server.join().expect("the fixture observes both requests")
 }
 
 #[test]
@@ -345,5 +368,74 @@ fn rest_view_mount_execute_intent_and_unmount_share_the_worker() -> io::Result<(
             revision: event.revision,
         })
         .expect("unmount REST");
+    Ok(())
+}
+
+#[test]
+fn navigation_and_diagnostics_use_the_workers_definition() -> io::Result<()> {
+    use neruvik_plugin_api::elastic::{DIAGNOSTICS_VIEW, Diagnostic, NAVIGATION_VIEW, Page};
+    use neruvik_plugin_api::ui::{Action, ControlKind, Event, Mount, Unmount};
+
+    let dir = installation()?;
+    let host = Host::installed_at(dir.path().into());
+    let client = host.client();
+    let navigation = client
+        .mount_view(&Mount {
+            view: NAVIGATION_VIEW.into(),
+            locale: "pl".into(),
+        })
+        .expect("navigation snapshot");
+    assert!(navigation.sections[0].controls.iter().any(|control| {
+        control.id == "indices"
+            && matches!(&control.kind, ControlKind::Button { label } if label == "Indeksy")
+    }));
+    let worker_pid = pid(&host);
+    let intent = client
+        .view_event(
+            &Event {
+                view: navigation.id.clone(),
+                revision: navigation.revision,
+                action: "indices".into(),
+                fields: std::collections::BTreeMap::new(),
+            },
+            "pl",
+        )
+        .expect("navigation intent");
+    assert!(matches!(
+        intent.action,
+        Some(Action::OpenElasticsearchPage {
+            page: Page::Indices
+        })
+    ));
+    client
+        .unmount_view(&Unmount {
+            view: navigation.id,
+            revision: navigation.revision,
+        })
+        .expect("unmount navigation");
+
+    let diagnostics = client
+        .mount_view(&Mount {
+            view: DIAGNOSTICS_VIEW.into(),
+            locale: "en".into(),
+        })
+        .expect("diagnostics snapshot");
+    let patch = client
+        .view_event(
+            &Event {
+                view: diagnostics.id,
+                revision: diagnostics.revision,
+                action: "pending".into(),
+                fields: std::collections::BTreeMap::new(),
+            },
+            "en",
+        )
+        .expect("diagnostics intent");
+    assert!(matches!(
+        patch.action,
+        Some(Action::ElasticsearchDiagnostic { diagnostic: Diagnostic::Pending, path })
+            if path == "/_cluster/pending_tasks"
+    ));
+    assert_eq!(pid(&host), worker_pid);
     Ok(())
 }

@@ -56,7 +56,7 @@ jobs:
       - name: Build and stage the Elasticsearch worker
         shell: bash
         run: |
-          cargo build --locked --all-targets -p neruvik -p neruvik-elastic
+          cargo build --locked --all-targets -p neruvik -p neruvik-elastic -p neruvik-http-script
           sh scripts/stage-elastic-plugin.sh target/debug
       - name: Headless scenarios, three runs
         shell: bash

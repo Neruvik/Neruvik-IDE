@@ -5,26 +5,27 @@ version="$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n 1)"
 binary_dir=target/release
 if [ "${1:-}" = "--universal" ]; then
     rustup target add aarch64-apple-darwin x86_64-apple-darwin
-    cargo build --release --locked -p neruvik -p neruvik-elastic --target aarch64-apple-darwin
-    cargo build --release --locked -p neruvik -p neruvik-elastic --target x86_64-apple-darwin
+    cargo build --release --locked -p neruvik -p neruvik-elastic -p neruvik-http-script --target aarch64-apple-darwin
+    cargo build --release --locked -p neruvik -p neruvik-elastic -p neruvik-http-script --target x86_64-apple-darwin
     binary_dir=target/universal
     mkdir -p "$binary_dir"
-    for executable in neruvik neruvik-elastic; do
+    for executable in neruvik neruvik-elastic neruvik-http-script; do
         lipo -create -output "$binary_dir/$executable" \
             "target/aarch64-apple-darwin/release/$executable" \
             "target/x86_64-apple-darwin/release/$executable"
     done
 else
-    cargo build --release --locked -p neruvik -p neruvik-elastic
+    cargo build --release --locked -p neruvik -p neruvik-elastic -p neruvik-http-script
 fi
 bundle="target/Neruvik.app"
 rm -rf "$bundle"
 mkdir -p "$bundle/Contents/MacOS" "$bundle/Contents/Resources"
-for executable in neruvik neruvik-elastic; do
+for executable in neruvik neruvik-elastic neruvik-http-script; do
     install -m 755 "$binary_dir/$executable" "$bundle/Contents/MacOS/$executable"
 done
 sh scripts/stage-elastic-plugin.sh "$bundle/Contents/MacOS"
 codesign --force --sign - "$bundle/Contents/MacOS/neruvik-elastic"
+codesign --force --sign - "$bundle/Contents/MacOS/neruvik-http-script"
 install -m 644 assets/neruvik.icns "$bundle/Contents/Resources/neruvik.icns"
 sh scripts/stage-licenses.sh "$bundle/Contents/Resources/licenses"
 cat > "$bundle/Contents/Info.plist" <<PLIST

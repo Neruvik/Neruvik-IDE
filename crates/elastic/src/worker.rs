@@ -1,102 +1,58 @@
 use crate::panel;
 use neruvik_plugin_api::ui::{self, Event, Mount, Unmount};
 use neruvik_plugin_api::{
-    BUSY, Call, Cancel, EXECUTE, EXECUTION, Execute, INCOMPATIBLE, Identity, Initialize,
-    MAX_IN_FLIGHT, NOT_INITIALIZED, OUTCOME_UNKNOWN, frame, write_error, write_result,
+    BUSY, EXECUTE, EXECUTION, Execute, Identity, MAX_IN_FLIGHT, OUTCOME_UNKNOWN,
 };
-use serde::Serialize;
-use serde_json::Value;
+use neruvik_plugin_sdk::runtime::{self, Plugin, Request, error, result};
 use std::collections::BTreeMap;
 use std::io;
 use std::sync::{Arc, Mutex};
 
 type Jobs = Arc<Mutex<BTreeMap<u64, bool>>>;
 
-#[derive(Default, PartialEq, Eq)]
-enum State {
-    #[default]
-    Initializing,
-    Ready,
-    Stopping,
-}
-
 #[derive(Default)]
 struct Worker {
-    state: State,
     jobs: Jobs,
 }
 
 pub fn serve() -> io::Result<()> {
-    let mut input = io::stdin().lock();
-    let mut worker = Worker::default();
-    while let Some(body) = frame::read(&mut input)? {
-        let call: Call = serde_json::from_slice(&body)
-            .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "invalid JSON-RPC call"))?;
-        if call.jsonrpc != "2.0" {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidData,
-                "invalid JSON-RPC version",
-            ));
-        }
-        match (call.method.as_str(), call.id) {
-            ("exit", None) => break,
-            ("$/cancelRequest", None) => worker.cancel(call.params)?,
-            ("initialize", Some(id)) => worker.initialize(id, call.params)?,
-            (_, Some(id)) if worker.state != State::Ready => {
-                error(id, NOT_INITIALIZED, "Worker is not accepting requests")?;
-            }
-            ("shutdown", Some(id)) => worker.shutdown(id)?,
-            (EXECUTE, Some(id)) => worker.execute(id, call.params)?,
-            (ui::MOUNT, Some(id)) => mount(id, call.params)?,
-            (ui::EVENT, Some(id)) => event(id, call.params)?,
-            (ui::UNMOUNT, Some(id)) => unmount(id, call.params)?,
-            (_, Some(id)) => error(id, -32601, "Method not found")?,
-            (_, None) => {}
-        }
-    }
-    Ok(())
+    runtime::serve(&Identity::elastic(), &mut Worker::default())
 }
 
-impl Worker {
-    fn initialize(&mut self, id: u64, params: Value) -> io::Result<()> {
-        if self.state != State::Initializing {
-            return error(id, -32600, "Worker was already initialized");
-        }
-        let Ok(params) = serde_json::from_value::<Initialize>(params) else {
-            return error(id, -32602, "Invalid initialize parameters");
-        };
-        let identity = Identity::elastic();
-        if params.identity != identity {
-            return error(
-                id,
-                INCOMPATIBLE,
-                "Incompatible Elasticsearch plugin protocol",
-            );
-        }
-        rust_i18n::set_locale(&params.locale);
-        self.state = State::Ready;
-        result(id, &identity)
+impl Plugin for Worker {
+    fn initialize(&mut self, locale: &str) {
+        rust_i18n::set_locale(locale);
     }
 
-    fn cancel(&self, params: Value) -> io::Result<()> {
-        if let Ok(Cancel { id }) = serde_json::from_value(params)
-            && let Some(cancelled) = self.jobs.lock().map_err(poisoned)?.get_mut(&id)
-        {
+    fn request(&mut self, request: Request) -> io::Result<()> {
+        match request.method.as_str() {
+            EXECUTE => self.execute(&request),
+            ui::MOUNT => mount(&request),
+            ui::EVENT => event(&request),
+            ui::UNMOUNT => unmount(&request),
+            _ => error(request.id, -32601, "Method not found"),
+        }
+    }
+
+    fn cancel(&mut self, id: u64) -> io::Result<()> {
+        if let Some(cancelled) = self.jobs.lock().map_err(poisoned)?.get_mut(&id) {
             *cancelled = true;
         }
         Ok(())
     }
 
-    fn shutdown(&mut self, id: u64) -> io::Result<()> {
-        self.state = State::Stopping;
+    fn shutdown(&mut self) -> io::Result<()> {
         for cancelled in self.jobs.lock().map_err(poisoned)?.values_mut() {
             *cancelled = true;
         }
-        result(id, &())
+        Ok(())
     }
+}
 
-    fn execute(&self, id: u64, params: Value) -> io::Result<()> {
-        let Ok(request) = serde_json::from_value::<Execute<'static>>(params) else {
+impl Worker {
+    fn execute(&self, call: &Request) -> io::Result<()> {
+        let id = call.id;
+        let Ok(request) = call.params::<Execute<'static>>() else {
             return error(id, -32602, "Invalid Elasticsearch request");
         };
         let Ok(method) = request.method.parse::<reqwest::Method>() else {
@@ -135,15 +91,21 @@ impl Worker {
     }
 }
 
-fn mount(id: u64, params: Value) -> io::Result<()> {
-    match serde_json::from_value::<Mount>(params) {
-        Ok(params) if params.view == panel::REST_VIEW => result(id, &panel::rest(&params.locale)),
-        _ => error(id, -32602, "Unknown Elasticsearch panel"),
+fn mount(request: &Request) -> io::Result<()> {
+    let id = request.id;
+    let view = request
+        .params::<Mount>()
+        .ok()
+        .and_then(|params| panel::mount(&params.view, &params.locale));
+    match view {
+        Some(view) => result(id, &view),
+        None => error(id, -32602, "Unknown Elasticsearch panel"),
     }
 }
 
-fn event(id: u64, params: Value) -> io::Result<()> {
-    let Ok(event) = serde_json::from_value::<Event>(params) else {
+fn event(request: &Request) -> io::Result<()> {
+    let id = request.id;
+    let Ok(event) = request.params::<Event>() else {
         return error(id, -32602, "Invalid Elasticsearch panel event");
     };
     match panel::event(event) {
@@ -159,10 +121,11 @@ fn event(id: u64, params: Value) -> io::Result<()> {
     }
 }
 
-fn unmount(id: u64, params: Value) -> io::Result<()> {
-    match serde_json::from_value::<Unmount>(params) {
+fn unmount(request: &Request) -> io::Result<()> {
+    let id = request.id;
+    match request.params::<Unmount>() {
         // Views are stateless in this worker, so there is nothing to retain after close.
-        Ok(params) if params.view == panel::REST_VIEW => result(id, &()),
+        Ok(params) if panel::contributes(&params.view) => result(id, &()),
         _ => error(id, -32602, "Unknown Elasticsearch panel"),
     }
 }
@@ -199,14 +162,6 @@ fn finish(
     if let Ok(mut jobs) = jobs.lock() {
         jobs.remove(&id);
     }
-}
-
-fn result(id: u64, value: &impl Serialize) -> io::Result<()> {
-    write_result(&mut io::stdout().lock(), id, value)
-}
-
-fn error(id: u64, code: i32, message: &str) -> io::Result<()> {
-    write_error(&mut io::stdout().lock(), id, code, message)
 }
 
 fn poisoned<T>(_: std::sync::PoisonError<T>) -> io::Error {

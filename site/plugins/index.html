@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Native plugins · Neruvik IDE</title>
+  <link rel="alternate" hreflang="pl" href="../pl/plugins/">
+  <link rel="stylesheet" href="../style.css">
+</head>
+<body>
+  <header class="nav">
+    <a class="brand" href="../">Neruvik IDE</a>
+    <a href="../pl/plugins/" hreflang="pl" lang="pl">Polski</a>
+  </header>
+  <main class="section plugin-guide">
+    <h1>Native plugins</h1>
+    <p>Native plugins are Rust executables. The IDE starts them on demand, sends framed JSON-RPC requests over standard input, and renders declarative views with egui. Elasticsearch is the bundled integration that uses this runtime.</p>
+    <h2>Run the SDK examples</h2>
+    <p>From the Neruvik checkout with Rust 1.100 or newer, build the headless Echo worker and the Counter panel. The smoke check starts both processes, initializes them over stdio, exercises their methods, and shuts them down.</p>
+    <pre><code>cargo build --locked -p neruvik-plugin-sdk --examples
+python3 scripts/check-plugin-examples.py target/debug/examples</code></pre>
+    <p>Open <a href="https://github.com/Neruvik/Neruvik-IDE/blob/main/crates/plugin-sdk/examples/echo.rs">Echo</a> for request handling or <a href="https://github.com/Neruvik/Neruvik-IDE/blob/main/crates/plugin-sdk/examples/counter.rs">Counter</a> for mounting a view and returning a revisioned patch. To start a standalone Cargo project, save <a href="Cargo.toml.txt" download="Cargo.toml">Cargo.toml</a> and <a href="main.rs.txt" download="main.rs">main.rs</a> in the following layout.</p>
+    <pre><code>Neruvik-IDE/
+my-plugin/
+  Cargo.toml
+  src/main.rs</code></pre>
+    <p>Run <code>cargo build --manifest-path my-plugin/Cargo.toml</code> from the parent directory. Change the plugin ID and method before registering it in a trusted development build. The SDK examples exercise the runtime directly. IDE integration currently requires a registered installation slot.</p>
+    <h2>Rebuild the Elasticsearch panel</h2>
+    <ol>
+      <li>Build and stage the worker with <code>cargo build --locked -p neruvik-elastic</code> and <code>sh scripts/stage-elastic-plugin.sh target/debug</code>.</li>
+      <li>Run the IDE from that directory, select an Elasticsearch connection, and open the REST panel. Leave a draft in the request editor.</li>
+      <li>Stop the worker from Project Plugins, edit a result tab or an action in <code>crates/elastic/src/panel.rs</code>, and rebuild only the worker. Use Restart in Project Plugins. The host remounts the view and retains local fields whose IDs and control types still match.</li>
+    </ol>
+    <p>Changes to the egui renderer, wire types, or host still require an IDE rebuild. The <a href="https://github.com/Neruvik/Neruvik-IDE/blob/main/docs/plugins/rest-panel.md">REST panel guide</a> describes how to record the IDE and worker PIDs, hashes, and the changed result.</p>
+    <h2>Trust, packaging and diagnostics</h2>
+    <p>A native worker runs with local user permissions. Use a trusted distribution. The host checks a bundled worker's identity, protocol version and declared capabilities before sending work. The manifest and worker live alongside the IDE executable in a ZIP or unpacked build, in <code>Contents/MacOS</code> in an app bundle, and in <code>usr/bin</code> in an extracted AppImage.</p>
+    <p>Project Plugins shows the worker's status. For a missing or incompatible worker, reinstall the matching distribution. If a write loses its reply, check the server before retrying. Saved connection configuration and keyring entries stay in the IDE during migration from the embedded integration.</p>
+    <ul>
+      <li><a href="https://github.com/Neruvik/Neruvik-IDE/blob/main/docs/native-plugin-protocol.md">Protocol and frame examples</a></li>
+      <li><a href="https://github.com/Neruvik/Neruvik-IDE/blob/main/crates/plugin-sdk/src/lib.rs">Rust SDK reference</a></li>
+      <li><a href="https://github.com/Neruvik/Neruvik-IDE/blob/main/docs/builds.md">Builds, supported packages and verification</a></li>
+    </ul>
+  </main>
+</body>
+</html>

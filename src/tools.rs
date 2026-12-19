@@ -108,7 +108,7 @@ impl App {
             Tool::Hunks => {}
             Tool::Conflicts => self.conflict = None,
             Tool::Elasticsearch => {
-                self.close_elastic_rest_view();
+                self.close_elastic_views();
                 self.elastic_workspace = elastic_workspace::Panel::default();
             }
             Tool::HttpHistory => self.http.history = None,

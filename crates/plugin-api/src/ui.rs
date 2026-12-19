@@ -150,6 +150,15 @@ pub enum Action {
         /// Elasticsearch REST query using the editor syntax.
         query: String,
     },
+    /// Open a renderer contributed to the Elasticsearch workspace.
+    OpenElasticsearchPage { page: crate::elastic::Page },
+    /// Run a read on the selected Elasticsearch connection and render its diagnostics.
+    ElasticsearchDiagnostic {
+        /// Selects the output heading.
+        diagnostic: crate::elastic::Diagnostic,
+        /// Relative resource requested by the panel.
+        path: String,
+    },
     /// Save a query through the host's project storage.
     SaveElasticsearchQuery {
         /// Saved query name.

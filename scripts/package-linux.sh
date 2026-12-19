@@ -62,10 +62,11 @@ if ! grep -q "type2-runtime $runtime_version" "$runtime_notices"; then
 fi
 install -m 644 "$runtime_notices" "$appdir/usr/share/doc/neruvik/"
 
-cargo build --release --locked -p neruvik -p neruvik-elastic
+cargo build --release --locked -p neruvik -p neruvik-elastic -p neruvik-http-script
 
 install -m 755 target/release/neruvik "$appdir/usr/bin/neruvik"
 install -m 755 target/release/neruvik-elastic "$appdir/usr/bin/neruvik-elastic"
+install -m 755 target/release/neruvik-http-script "$appdir/usr/bin/neruvik-http-script"
 sh scripts/stage-elastic-plugin.sh "$appdir/usr/bin"
 sed "s|@BIN@|neruvik|" assets/linux/neruvik-ide.desktop \
     > "$appdir/usr/share/applications/neruvik-ide.desktop"

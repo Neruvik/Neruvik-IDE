@@ -420,3 +420,8 @@ mark { background: rgba(235,189,139,.2); color: var(--amber); border-radius: 3px
   .reveal { opacity: 1; transform: none; }
   .window { transform: none; }
 }
+
+.plugin-guide { max-width: 860px; padding-block: 48px; text-align: left; }
+.plugin-guide h2 { font-size: clamp(24px, 4vw, 36px); margin-top: 40px; }
+.plugin-guide a { text-decoration: underline; }
+.plugin-guide pre { padding: 16px; overflow-x: auto; }

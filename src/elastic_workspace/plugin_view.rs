@@ -5,8 +5,6 @@ use neruvik_plugin_api::ui::{Action, Event, Mount, OutputTab, Patch, Unmount, Vi
 use neruvik_plugin_host::{Client, Error, Status};
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 
-const VIEW_ID: &str = "elastic.rest";
-
 type Reply = Result<Update, Error>;
 
 enum Update {
@@ -14,8 +12,8 @@ enum Update {
     Patch(Patch),
 }
 
-#[derive(Default)]
-pub(super) struct RestView {
+pub(super) struct PluginView {
+    id: &'static str,
     form: Form,
     view: Option<View>,
     generation: Option<u64>,
@@ -26,7 +24,21 @@ pub(super) struct RestView {
     error: Option<String>,
 }
 
-impl RestView {
+impl PluginView {
+    pub(super) fn new(id: &'static str) -> Self {
+        Self {
+            id,
+            form: Form::default(),
+            view: None,
+            generation: None,
+            locale: String::new(),
+            mounted: false,
+            attempted: false,
+            job: None,
+            error: None,
+        }
+    }
+
     pub(super) fn set_query(&mut self, method: String, path: String, body: String) {
         self.form.set("method", method);
         self.form.set("path", path);
@@ -40,6 +52,19 @@ impl RestView {
         status: &Status,
         busy: bool,
     ) -> Option<Action> {
+        self.show_with(ui, client, status, busy, |form, ui, view, enabled| {
+            form.show(ui, view, enabled)
+        })
+    }
+
+    pub(super) fn show_with(
+        &mut self,
+        ui: &mut Ui,
+        client: &Client,
+        status: &Status,
+        busy: bool,
+        render: impl FnOnce(&mut Form, &mut Ui, &View, bool) -> Option<Event>,
+    ) -> Option<Action> {
         let locale = rust_i18n::locale();
         if self.generation != Some(client.generation()) || self.locale.as_str() != &*locale {
             self.generation = Some(client.generation());
@@ -50,8 +75,12 @@ impl RestView {
             Status::Disabled | Status::Stopped | Status::Failed(_) => {
                 self.job = None;
                 self.error = None;
-                self.view = None;
                 self.mounted = false;
+                // Keep editable widgets mounted while the worker is stopped so egui keeps
+                // their focus and selection. Actions stay disabled until a fresh mount.
+                if *status == Status::Disabled || !self.form.has_fields() {
+                    self.view = None;
+                }
             }
             Status::Stopping => {}
             _ if !self.attempted => self.mount(ui, client.clone()),
@@ -60,16 +89,21 @@ impl RestView {
         let action = self.poll();
         if let Some(error) = &self.error {
             ui.label(error);
-        } else if self.view.is_none() {
-            ui.label(match status {
-                Status::Failed(error) => plugin_error(error.clone()),
-                Status::Disabled => plugin_error(Error::Disabled),
-                Status::Stopped => plugin_error(Error::Stopped),
-                _ => t!("es.connecting").into_owned(),
-            });
+        } else {
+            let status_message = match status {
+                Status::Failed(error) => Some(plugin_error(error.clone())),
+                Status::Disabled => Some(plugin_error(Error::Disabled)),
+                Status::Stopped => Some(plugin_error(Error::Stopped)),
+                _ if self.view.is_none() => Some(t!("es.connecting").into_owned()),
+                _ => None,
+            };
+            if let Some(message) = status_message {
+                ui.label(message);
+            }
         }
         if let Some(view) = &self.view
-            && let Some(event) = self.form.show(
+            && let Some(event) = render(
+                &mut self.form,
                 ui,
                 view,
                 self.mounted
@@ -118,9 +152,10 @@ impl RestView {
 
     fn mount(&mut self, ui: &Ui, client: Client) {
         self.attempted = true;
+        let id = self.id;
         self.send(ui, move |locale| {
             let request = Mount {
-                view: VIEW_ID.into(),
+                view: id.into(),
                 locale: locale.into(),
             };
             client.mount_view(&request).map(Update::Snapshot)

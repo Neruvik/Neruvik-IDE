@@ -1,4 +1,4 @@
-//! The VSIX host's single Content-Length header and UTF-8 JSON body.
+//! Content-Length framing shared by the VSIX adapter and native plugins.
 use serde::Serialize;
 use std::io::{self, BufRead, Read, Write};
 
@@ -66,8 +66,19 @@ pub fn write(output: &mut impl Write, value: &impl Serialize) -> io::Result<()> 
             invalid("invalid frame body")
         }
     })?;
-    write!(output, "Content-Length: {}\r\n\r\n", body.0.len())?;
-    output.write_all(&body.0)?;
+    write_body(output, &body.0)
+}
+
+/// Writes an already serialized body using the same bounds as a native JSON message.
+///
+/// # Errors
+/// Returns an error if the body is empty, oversized, or cannot be written.
+pub fn write_body(output: &mut impl Write, body: &[u8]) -> io::Result<()> {
+    if !(1..=MAX_BODY).contains(&body.len()) {
+        return Err(invalid("invalid frame body length"));
+    }
+    write!(output, "Content-Length: {}\r\n\r\n", body.len())?;
+    output.write_all(body)?;
     output.flush()
 }
 

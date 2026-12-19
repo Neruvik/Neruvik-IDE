@@ -1,10 +1,14 @@
 # Native integration plugin protocol
 
-Neruvik currently recognizes the Elasticsearch plugin ID, `neruvik.elasticsearch`. The IDE owns the UI, project settings, credential store and process lifetime. The worker performs requests to the configured Elasticsearch server.
+Neruvik currently bundles one native integration, `neruvik.elasticsearch`. The IDE renders views
+and owns project settings, credential storage and process lifetime. The worker supplies view
+definitions and performs requests to the configured Elasticsearch server.
 
 ## Installation and trust
 
-The IDE resolves a single approved manifest, `neruvik-elastic.json`, in the executable directory of the running IDE. The only approved launcher for this ID is `neruvik-elastic` or `neruvik-elastic.exe` on Windows. The manifest and launcher must be regular files that resolve inside that directory. The host checks both on every launch. The fixed slot prevents duplicate registrations. Additional manifests and paths in project settings, the current directory and PATH are outside discovery.
+Each host instance supervises one registry entry with its own status, generation, and pending
+calls. The distribution registers an expected identity and executable basename using
+`neruvik_plugin_host::BundledPlugin`. For Elasticsearch the IDE resolves `neruvik-elastic.json`, in the executable directory of the running IDE. The only approved launcher for this ID is `neruvik-elastic` or `neruvik-elastic.exe` on Windows. The manifest and launcher must be regular files that resolve inside that directory. The host checks both on every launch. The fixed slot prevents duplicate registrations. Additional manifests and paths in project settings, the current directory and PATH are outside discovery.
 
 ```json
 {
@@ -12,7 +16,7 @@ The IDE resolves a single approved manifest, `neruvik-elastic.json`, in the exec
   "name": "Elasticsearch",
   "version": "0.1.0",
   "protocol_version": 1,
-  "capabilities": ["elasticsearch/execute","neruvik.ui.v1"],
+  "capabilities": ["elasticsearch/execute","neruvik.ui.v1","neruvik.elastic-workspace.v1"],
   "executable": "neruvik-elastic"
 }
 ```
@@ -71,11 +75,11 @@ Each JSON line below is one message body. Frame each body separately as shown un
 The host sends the expected identity and locale. The worker confirms its identity before it receives any connection details.
 
 ```json
-{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"id":"neruvik.elasticsearch","protocol_version":1,"capabilities":["elasticsearch/execute","neruvik.ui.v1"],"locale":"en"}}
+{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"id":"neruvik.elasticsearch","protocol_version":1,"capabilities":["elasticsearch/execute","neruvik.ui.v1","neruvik.elastic-workspace.v1"],"locale":"en"}}
 ```
 
 ```json
-{"jsonrpc":"2.0","id":1,"result":{"id":"neruvik.elasticsearch","protocol_version":1,"capabilities":["elasticsearch/execute","neruvik.ui.v1"]}}
+{"jsonrpc":"2.0","id":1,"result":{"id":"neruvik.elasticsearch","protocol_version":1,"capabilities":["elasticsearch/execute","neruvik.ui.v1","neruvik.elastic-workspace.v1"]}}
 ```
 
 The host requests cluster health anonymously. The empty `trusted_ca` selects the default trust configuration. Both `trusted_ca` and the optional `secret` belong directly in `params`, alongside `config`.
@@ -153,3 +157,19 @@ credentials, trusted CA paths, or project paths.
 
 See the [SDK guide](plugins/rest-panel.md) for a runnable example and a reload
 procedure.
+
+The Elasticsearch worker also advertises `neruvik.elastic-workspace.v1`. Its
+`elastic.navigation` view supplies the workspace tabs and returns
+`open_elasticsearch_page` intents. Its `elastic.diagnostics` view supplies the
+available checks and returns an `elasticsearch_diagnostic` intent with a
+relative resource and the response type. The IDE requests that resource with
+GET over the selected connection and renders the output. Settings remain
+reachable if the worker fails to start.
+
+## Rust SDK
+
+Use `neruvik_plugin_sdk::runtime::serve` to implement the initialize, cancel,
+shutdown, and exit lifecycle. A plugin implements `Plugin::request` for its
+own methods and may reply from a background thread. Only write protocol replies
+to stdout. Use `Panel` for declarative UI snapshots. See the [English](../site/plugins/index.html)
+and [Polish](../site/pl/plugins/index.html) guides for examples and the Cargo template.

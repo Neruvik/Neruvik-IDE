@@ -4,9 +4,9 @@ mod dashboard;
 mod document;
 mod indices;
 mod layout;
+mod plugin_view;
 mod queries;
 mod rest;
-mod rest_view;
 
 use super::{
     App, Color32, Context, Frame, Instant, Receiver, RichText, Stroke, TryRecvError, Ui, Value,
@@ -14,26 +14,18 @@ use super::{
 };
 use crate::elasticsearch::{self, Auth};
 
+use neruvik_plugin_api::{
+    elastic::{DIAGNOSTICS_VIEW, Diagnostic, NAVIGATION_VIEW, Page},
+    ui::{Action as PluginAction, ControlKind, Event, View},
+};
 use std::borrow::Cow;
 
 type RequestResult = Result<(elasticsearch::HttpResponse, u128, indices::Supplement), String>;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
-enum Page {
-    #[default]
-    Overview,
-    Indices,
-    Documents,
-    Queries,
-    Analysis,
-    Rest,
-    Diagnostics,
-    Settings,
-}
-
 pub struct Panel {
     environment: String,
     page: Page,
+    navigation: plugin_view::PluginView,
     draft: elasticsearch::Config,
     secret: String,
     rest: rest::Console,
@@ -43,6 +35,7 @@ pub struct Panel {
     analysis: analysis::Analysis,
     connection: connection::Test,
     diagnostic: Option<Diagnostic>,
+    diagnostics_view: plugin_view::PluginView,
     response: String,
     status: String,
     data: Value,
@@ -82,6 +75,7 @@ impl Default for Panel {
         Self {
             environment: String::new(),
             page: Page::Overview,
+            navigation: plugin_view::PluginView::new(NAVIGATION_VIEW),
             draft: elasticsearch::Config::default(),
             secret: String::new(),
             rest: rest::Console::default(),
@@ -91,6 +85,7 @@ impl Default for Panel {
             analysis: analysis::Analysis::default(),
             connection: connection::Test::default(),
             diagnostic: None,
+            diagnostics_view: plugin_view::PluginView::new(DIAGNOSTICS_VIEW),
             response: String::new(),
             status: String::new(),
             data: Value::Null,
@@ -245,7 +240,7 @@ impl App {
     }
 
     fn select_elastic_environment(&mut self, environment: String, ctx: &Context) {
-        self.close_elastic_rest_view();
+        self.close_elastic_views();
         let config = self
             .workspace
             .as_ref()
@@ -456,47 +451,47 @@ impl App {
             });
     }
 
-    fn elastic_navigation(&self, ui: &mut Ui) -> Option<Page> {
-        let panel = &self.elastic_workspace;
+    fn elastic_navigation(&mut self, ui: &mut Ui) -> Option<Page> {
+        let client = self.elastic_host.client();
+        let status = self.elastic_host.status();
+        let panel = &mut self.elastic_workspace;
         let nav = Frame::new()
             .inner_margin(egui::Margin::symmetric(8, 2))
             .show(ui, |ui| {
                 ui.set_min_width(ui.available_width());
-                ui.horizontal_wrapped(|ui| {
-                    let mut picked = None;
-                    for (page, label) in [
-                        (Page::Overview, t!("es.nav.overview")),
-                        (Page::Indices, t!("es.page.indices")),
-                        (Page::Documents, t!("es.page.documents")),
-                        (Page::Queries, t!("es.page.queries")),
-                        (Page::Analysis, t!("es.page.analysis")),
-                        (Page::Rest, Cow::Borrowed("REST")),
-                        (Page::Settings, t!("es.nav.connection")),
-                    ] {
-                        let active = panel.page == page
-                            || (page == Page::Overview && panel.page == Page::Diagnostics);
-                        if ui
-                            .add_enabled_ui(panel.job.is_none(), |ui| {
-                                layout::tab(ui, &label, active)
-                            })
-                            .inner
-                            .clicked()
-                            && panel.page != page
-                        {
-                            picked = Some(page);
-                        }
-                    }
-                    picked
-                })
-                .inner
+                let page = panel.page;
+                let action = panel.navigation.show_with(
+                    ui,
+                    &client,
+                    &status,
+                    panel.job.is_some(),
+                    |_, ui, view, enabled| navigation_event(ui, view, page, enabled),
+                );
+                if let Some(PluginAction::OpenElasticsearchPage { page: picked }) = action {
+                    return (picked != page).then_some(picked);
+                }
+                // Connection settings stay reachable when the worker cannot mount a view.
+                if matches!(
+                    status,
+                    neruvik_plugin_host::Status::Failed(_) | neruvik_plugin_host::Status::Stopped
+                ) && page != Page::Settings
+                    && layout::tab(ui, &t!("es.nav.connection"), false).clicked()
+                {
+                    return Some(Page::Settings);
+                }
+                None
             });
         chrome::bottom_border(ui, nav.response.rect, pal().line);
         nav.inner
     }
 
     fn select_elastic_page(&mut self, page: Page, ctx: &Context) {
+        let client = self.elastic_host.client();
         if page != Page::Rest {
-            self.close_elastic_rest_view();
+            self.elastic_workspace.rest.close(client.clone());
+        }
+        if page != Page::Diagnostics {
+            self.elastic_workspace.diagnostics_view.close(client);
         }
         let panel = &mut self.elastic_workspace;
         panel.page = page;
@@ -636,42 +631,26 @@ impl App {
             self.start_elastic_dashboard(ctx);
         }
         let panel = &mut self.elastic_workspace;
+        let client = self.elastic_host.client();
+        let status = self.elastic_host.status();
         let call = card(ui, |ui| {
-            ui.label(t!("es.diagnostics.hint"));
-            ui.horizontal_wrapped(|ui| {
-                let mut selected = None;
-                for diagnostic in Diagnostic::ALL {
-                    if ui
-                        .add_enabled(
-                            panel.job.is_none(),
-                            crate::theme::toggle(
-                                RichText::new(diagnostic.title().into_owned()),
-                                panel.diagnostic == Some(diagnostic),
-                                6,
-                            ),
-                        )
-                        .clicked()
-                    {
-                        selected = Some(diagnostic);
-                    }
-                }
-                selected
-            })
-            .inner
+            panel
+                .diagnostics_view
+                .show(ui, &client, &status, panel.job.is_some())
         });
-        if let Some(diagnostic) = call {
+        if let Some(PluginAction::ElasticsearchDiagnostic { diagnostic, path }) = call {
             panel.diagnostic = Some(diagnostic);
             panel.data = Value::Null;
             self.elastic_workspace_request(
                 ctx,
                 reqwest::Method::GET,
-                diagnostic.path().into(),
+                path,
                 String::new(),
                 "diagnostics",
             );
         } else if let Some(diagnostic) = panel.diagnostic.filter(|_| !panel.data.is_null()) {
             card(ui, |ui| {
-                section_title(ui, &diagnostic.title());
+                section_title(ui, &diagnostic_title(diagnostic));
                 if let Some(tasks) = panel.data["tasks"].as_array() {
                     ui.strong(t!("es.diagnostics.queue_size", count = tasks.len()));
                 }
@@ -683,10 +662,11 @@ impl App {
         }
     }
 
-    pub(super) fn close_elastic_rest_view(&mut self) {
-        self.elastic_workspace
-            .rest
-            .close(self.elastic_host.client());
+    pub(super) fn close_elastic_views(&mut self) {
+        let client = self.elastic_host.client();
+        self.elastic_workspace.navigation.close(client.clone());
+        self.elastic_workspace.rest.close(client.clone());
+        self.elastic_workspace.diagnostics_view.close(client);
     }
 
     fn elastic_rest_ui(&mut self, ui: &mut Ui, ctx: &Context) {
@@ -765,38 +745,46 @@ enum SearchAction {
     OpenRest,
 }
 
-#[derive(Clone, Copy, PartialEq)]
-enum Diagnostic {
-    Pending,
-    Running,
-    Recovery,
-    Allocation,
+fn navigation_event(ui: &mut Ui, view: &View, page: Page, enabled: bool) -> Option<Event> {
+    let active = if page == Page::Diagnostics {
+        Page::Overview
+    } else {
+        page
+    };
+    let action = ui
+        .horizontal_wrapped(|ui| {
+            let mut action = None;
+            for control in view.sections.iter().flat_map(|section| &section.controls) {
+                let ControlKind::Button { label } = &control.kind else {
+                    continue;
+                };
+                if ui
+                    .add_enabled_ui(enabled, |ui| {
+                        layout::tab(ui, label, active.id() == control.id)
+                    })
+                    .inner
+                    .clicked()
+                {
+                    action = Some(control.id.clone());
+                }
+            }
+            action
+        })
+        .inner?;
+    Some(Event {
+        view: view.id.clone(),
+        revision: view.revision,
+        action,
+        fields: std::collections::BTreeMap::new(),
+    })
 }
 
-impl Diagnostic {
-    const ALL: [Self; 4] = [
-        Self::Pending,
-        Self::Running,
-        Self::Recovery,
-        Self::Allocation,
-    ];
-
-    fn title(self) -> Cow<'static, str> {
-        match self {
-            Self::Pending => t!("es.diagnostics.pending"),
-            Self::Running => t!("es.diagnostics.tasks"),
-            Self::Recovery => t!("es.diagnostics.recovery"),
-            Self::Allocation => t!("es.diagnostics.allocation"),
-        }
-    }
-
-    fn path(self) -> &'static str {
-        match self {
-            Self::Pending => "/_cluster/pending_tasks",
-            Self::Running => "/_tasks?detailed=true",
-            Self::Recovery => "/_recovery?active_only=true",
-            Self::Allocation => "/_cluster/allocation/explain",
-        }
+fn diagnostic_title(diagnostic: Diagnostic) -> Cow<'static, str> {
+    match diagnostic {
+        Diagnostic::Pending => t!("es.diagnostics.pending"),
+        Diagnostic::Running => t!("es.diagnostics.tasks"),
+        Diagnostic::Recovery => t!("es.diagnostics.recovery"),
+        Diagnostic::Allocation => t!("es.diagnostics.allocation"),
     }
 }
 

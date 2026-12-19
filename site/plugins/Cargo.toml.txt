@@ -1,0 +1,9 @@
+[package]
+name = "my-neruvik-plugin"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.100"
+publish = false
+
+[dependencies]
+neruvik-plugin-sdk = { path = "../Neruvik-IDE/crates/plugin-sdk", version = "0.1.0" }

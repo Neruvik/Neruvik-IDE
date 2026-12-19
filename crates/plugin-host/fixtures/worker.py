@@ -66,6 +66,8 @@ while header := stdin.readline():
         if mode != "late" or call["params"]["path"] != "/slow":
             send(request_id + 100, response("unknown"))
             send(request_id, response("current"))
+    elif method == "example/echo":
+        send(request_id, call["params"])
     elif method == "$/cancelRequest":
         Path("cancel").touch()
         send(call["params"]["id"], response("late"))

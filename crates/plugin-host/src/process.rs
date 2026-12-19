@@ -1,4 +1,4 @@
-use crate::{Error, Outgoing, STARTUP, Session, Status, install::Installation};
+use crate::{BundledPlugin, Error, Outgoing, STARTUP, Session, Status, install::Installation};
 use neruvik_plugin_api::{
     Identity, Initialize, MAX_IN_FLIGHT, Reply, ReplyPayload, frame, write_call,
 };
@@ -17,10 +17,11 @@ const SHUTDOWN: u64 = 2;
 pub(super) fn run(
     session: &Arc<Session>,
     root: &Path,
+    plugin: &BundledPlugin,
     locale: String,
     outgoing: mpsc::Receiver<Outgoing>,
 ) -> Error {
-    match run_child(session, root, locale, outgoing) {
+    match run_child(session, root, plugin, locale, outgoing) {
         Ok(()) => Error::Stopped,
         Err(error) => error,
     }
@@ -29,29 +30,32 @@ pub(super) fn run(
 fn run_child(
     session: &Arc<Session>,
     root: &Path,
+    plugin: &BundledPlugin,
     locale: String,
     outgoing: mpsc::Receiver<Outgoing>,
 ) -> Result<(), Error> {
-    let install = Installation::elastic(root)?;
+    let install = Installation::load(root, plugin)?;
     if session.stopped() {
         return Ok(());
     }
     let mut child = Reap(start_child(&install.executable)?);
     let incoming = pipes(&mut child.0, session, outgoing)?;
-    let identity = Identity::elastic();
     let mut initialize = Vec::new();
     write_call(
         &mut initialize,
         Some(INITIALIZE),
         "initialize",
-        Some(&Initialize { identity, locale }),
+        Some(&Initialize {
+            identity: plugin.identity.clone(),
+            locale,
+        }),
     )
     .map_err(|_| Error::Startup)?;
     session
         .outbox
         .try_send(Outgoing::Control(initialize))
         .map_err(|_| Error::Startup)?;
-    if !handshake(session, &incoming)? {
+    if !handshake(session, &incoming, &plugin.identity)? {
         return Ok(());
     }
     {
@@ -116,16 +120,16 @@ fn pipes(
     let stdin = child.stdin.take().ok_or(Error::Startup)?;
     let mut stderr = child.stderr.take().ok_or(Error::Startup)?;
     let (tx, incoming) = mpsc::sync_channel(MAX_IN_FLIGHT + 2);
-    thread("elastic-stderr", move || {
+    thread("plugin-stderr", move || {
         // Worker diagnostics can contain secrets. Drain them without retaining any bytes.
         let _ = io::copy(&mut stderr, &mut io::sink());
     })?;
     let replies = tx.clone();
-    thread("elastic-reader", move || {
+    thread("plugin-reader", move || {
         read(BufReader::new(stdout), &replies);
     })?;
     let session = Arc::downgrade(session);
-    thread("elastic-writer", move || {
+    thread("plugin-writer", move || {
         let result = write(stdin, &outgoing, &session, |id| {
             session.upgrade().is_some_and(|session| {
                 session
@@ -206,6 +210,7 @@ fn receive(
 fn handshake(
     session: &Session,
     incoming: &mpsc::Receiver<Result<Reply, Error>>,
+    expected: &Identity,
 ) -> Result<bool, Error> {
     let deadline = Instant::now() + STARTUP;
     while !session.stopped() && Instant::now() < deadline {
@@ -216,7 +221,9 @@ fn handshake(
         }) = receive(incoming, POLL)?
         {
             if let ReplyPayload::Result(value) = payload
-                && serde_json::from_value::<Identity>(value).ok() == Some(Identity::elastic())
+                && serde_json::from_value::<Identity>(value)
+                    .as_ref()
+                    .is_ok_and(|identity| identity == expected)
             {
                 return Ok(true);
             }

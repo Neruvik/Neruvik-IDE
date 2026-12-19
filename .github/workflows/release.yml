@@ -58,6 +58,7 @@ jobs:
       - run: cargo clippy --locked --workspace --all-targets -- -D warnings
       - run: cargo test --locked --workspace
       - run: sh scripts/package-macos.sh --universal
+      - run: sh scripts/check-packaged-plugin.sh target/Neruvik.app/Contents/MacOS
       - run: ditto -c -k --keepParent "target/Neruvik.app" "Neruvik-${{ needs.version.outputs.version }}-macos-universal.zip"
       - uses: actions/upload-artifact@v7
         with:
@@ -72,15 +73,16 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - run: rustup toolchain install stable --profile minimal
-      - run: cargo build --release --locked -p neruvik -p neruvik-elastic
+      - run: cargo build --release --locked -p neruvik -p neruvik-elastic -p neruvik-http-script
       - name: Stage release licenses
         shell: bash
         run: sh scripts/stage-licenses.sh target/windows-release/licenses
       - name: Stage native binaries and plugin manifest
         shell: bash
         run: |
-          cp target/release/neruvik.exe target/release/neruvik-elastic.exe target/windows-release/
+          cp target/release/neruvik.exe target/release/neruvik-elastic.exe target/release/neruvik-http-script.exe target/windows-release/
           sh scripts/stage-elastic-plugin.sh target/windows-release
+          sh scripts/check-packaged-plugin.sh target/windows-release
       - shell: pwsh
         run: |
           Compress-Archive -Path target/windows-release/* -DestinationPath "Neruvik-${{ needs.version.outputs.version }}-windows-x64.zip"
@@ -109,6 +111,13 @@ jobs:
       - run: cargo clippy --locked --workspace --all-targets -- -D warnings
       - run: cargo test --locked --workspace
       - run: sh scripts/package-linux.sh
+      - name: Verify workers extracted from the AppImage
+        run: |
+          appimage="$(find "$PWD" -maxdepth 1 -name 'neruvik-*.AppImage' -print -quit)"
+          mkdir -p target/qa-extracted-appimage
+          cd target/qa-extracted-appimage
+          "$appimage" --appimage-extract >/dev/null
+          sh ../../scripts/check-packaged-plugin.sh squashfs-root/usr/bin
       - uses: actions/upload-artifact@v7
         with:
           name: linux-${{ matrix.arch }}

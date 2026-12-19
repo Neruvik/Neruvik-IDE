@@ -2,12 +2,9 @@
 //! to it, ends it when it does not answer, and starts another the next time.
 //!
 //! Nothing runs while no script does: the worker exists only after a script ran, and ends by
-//! itself after a minute of nothing to do (see `worker`).
+//! itself after a minute of nothing to do.
 
-use super::{
-    protocol::{Failure, Job, Report, Stop},
-    worker::MARK,
-};
+use super::protocol::{Failure, Job, REPORT_MARKER, Report, Stop};
 use std::{
     io::{BufRead as _, BufReader, Write as _},
     process::{Child, ChildStdin, Command, Stdio},
@@ -41,17 +38,27 @@ enum Trouble {
 }
 
 #[cfg(not(test))]
-fn command() -> Command {
-    let mut command = Command::new(std::env::current_exe().unwrap_or_default());
-    command.arg(super::worker::FLAG);
-    command
+fn command() -> std::io::Result<Command> {
+    let ide = std::env::current_exe()?;
+    let directory = ide
+        .parent()
+        .ok_or_else(|| std::io::Error::other("IDE executable has no installation directory"))?;
+    let directory = dunce::canonicalize(directory)?;
+    let name = format!("neruvik-http-script{}", std::env::consts::EXE_SUFFIX);
+    let executable = dunce::canonicalize(directory.join(name))?;
+    if executable.parent() != Some(&directory) || !executable.is_file() {
+        return Err(std::io::Error::other(
+            "invalid HTTP script worker installation",
+        ));
+    }
+    Ok(Command::new(executable))
 }
 
 /// In the tests the program is the test runner, which starts the worker through a test
 /// that does nothing else, so that the tests need no separate binary.
 #[cfg(test)]
-fn command() -> Command {
-    let mut command = Command::new(std::env::current_exe().unwrap_or_default());
+fn command() -> std::io::Result<Command> {
+    let mut command = Command::new(std::env::current_exe()?);
     command
         .args([
             "--exact",
@@ -59,12 +66,12 @@ fn command() -> Command {
             "--nocapture",
         ])
         .env("NERUVIK_HTTP_SCRIPT_WORKER", "1");
-    command
+    Ok(command)
 }
 
 impl Worker {
     fn start() -> std::io::Result<Self> {
-        let mut command = command();
+        let mut command = command()?;
         command
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -80,7 +87,7 @@ impl Worker {
         std::thread::spawn(move || {
             for line in BufReader::new(stdout).lines() {
                 let Ok(line) = line else { break };
-                if let Some(report) = line.strip_prefix(MARK)
+                if let Some(report) = line.strip_prefix(REPORT_MARKER)
                     && sender.send(report.to_owned()).is_err()
                 {
                     break;

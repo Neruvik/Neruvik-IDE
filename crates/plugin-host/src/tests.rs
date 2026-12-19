@@ -1,4 +1,4 @@
-use super::{Error, Host, Status};
+use super::{BundledPlugin, Effect, Error, Host, RequestOptions, Status};
 use neruvik_plugin_api::elastic::Config;
 use neruvik_plugin_api::{Execute, Identity, Manifest};
 use std::io;
@@ -6,13 +6,20 @@ use std::os::unix::fs::PermissionsExt;
 use std::time::{Duration, Instant};
 
 fn worker(mode: &str) -> io::Result<(Host, tempfile::TempDir)> {
+    registered_worker(mode, "neruvik-elastic", Identity::elastic())
+}
+
+fn registered_worker(
+    mode: &str,
+    executable: &'static str,
+    identity: Identity,
+) -> io::Result<(Host, tempfile::TempDir)> {
     let dir = tempfile::tempdir()?;
-    let executable = "neruvik-elastic";
     let binary = dir.path().join(executable);
     std::fs::write(&binary, include_str!("../fixtures/worker.py"))?;
     std::fs::set_permissions(&binary, std::fs::Permissions::from_mode(0o700))?;
     std::fs::write(dir.path().join("mode"), mode)?;
-    let identity = Identity::elastic();
+    let plugin = BundledPlugin::new(executable, identity.clone());
     let manifest = Manifest {
         id: identity.id,
         name: "Elasticsearch".into(),
@@ -22,10 +29,13 @@ fn worker(mode: &str) -> io::Result<(Host, tempfile::TempDir)> {
         executable: executable.into(),
     };
     std::fs::write(
-        dir.path().join("neruvik-elastic.json"),
+        dir.path().join(format!("{executable}.json")),
         serde_json::to_vec(&manifest)?,
     )?;
-    Ok((Host::installed_at(dir.path().to_owned()), dir))
+    Ok((
+        Host::installed_bundled_at(plugin, dir.path().to_owned()),
+        dir,
+    ))
 }
 
 fn execute(method: &str) -> Execute<'static> {
@@ -284,5 +294,55 @@ fn a_temporarily_busy_launcher_can_start_after_the_writer_closes() -> io::Result
         result.expect("launcher starts once the writer closes").body,
         "current"
     );
+    Ok(())
+}
+
+#[test]
+fn disabling_one_plugin_keeps_other_plugins_running() -> io::Result<()> {
+    let (mut elastic, _elastic_dir) = worker("normal")?;
+    let (echo, _echo_dir) = registered_worker(
+        "normal",
+        "echo",
+        Identity {
+            id: "example.echo".into(),
+            protocol_version: neruvik_plugin_api::VERSION,
+            capabilities: vec!["example/echo".into()],
+        },
+    )?;
+    let elastic_client = elastic.client();
+    let echo_client = echo.client();
+    let options = RequestOptions {
+        locale: "en",
+        timeout: Duration::from_secs(2),
+        effect: Effect::ReadOnly,
+    };
+    elastic_client
+        .execute(&execute("GET"), "en")
+        .expect("Elasticsearch runs");
+    let result: String = echo_client
+        .invoke("example/echo", &"first", options)
+        .expect("echo runs");
+    assert_eq!(result, "first");
+    let (
+        Status::Running {
+            pid: elastic_pid, ..
+        },
+        Status::Running { pid: echo_pid, .. },
+    ) = (elastic.status(), echo.status())
+    else {
+        panic!("both plugin processes should be running");
+    };
+    assert_ne!(elastic_pid, echo_pid);
+    elastic.set_enabled(false);
+    assert_eq!(elastic.status(), Status::Disabled);
+    assert!(matches!(
+        elastic_client.execute(&execute("GET"), "en"),
+        Err(Error::Disabled)
+    ));
+    let result: String = echo_client
+        .invoke("example/echo", &"second", options)
+        .expect("echo stays running");
+    assert_eq!(result, "second");
+    assert!(matches!(echo.status(), Status::Running { pid, .. } if pid == echo_pid));
     Ok(())
 }
