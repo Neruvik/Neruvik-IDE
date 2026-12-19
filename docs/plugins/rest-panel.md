@@ -52,7 +52,7 @@ throughout.
 | Warm worker build | 0.499 s | 0.389–0.738 s |
 | Cargo freshness check for the IDE | 0.270 s | 0.226–0.330 s |
 
-Measured on Linux x86-64 with Rust 1.100.1, a two-CPU quota and 8 GiB of RAM.
+Measured at commit `ca902a3` on Linux x86-64 with Rust 1.100.1, a two-CPU quota and 8 GiB of RAM.
 The dev profile used `CARGO_PROFILE_DEV_DEBUG=0` and `CARGO_INCREMENTAL=0`.
 The measurement covers standalone worker and Cargo commands. The separate
 headless QA scenario exercises the running IDE and checks that an edited draft

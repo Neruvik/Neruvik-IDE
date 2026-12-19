@@ -9,6 +9,7 @@ use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant};
 
 const POLL: Duration = Duration::from_millis(20);
+const EXECUTABLE_BUSY_GRACE: Duration = Duration::from_millis(200);
 const GRACE: Duration = Duration::from_millis(500);
 const INITIALIZE: u64 = 1;
 const SHUTDOWN: u64 = 2;
@@ -89,9 +90,21 @@ fn start_child(binary: &Path) -> Result<Child, Error> {
         .current_dir(binary.parent().ok_or(Error::Installation)?)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(|_| Error::Startup)
+        .stderr(Stdio::piped());
+    let deadline = Instant::now() + EXECUTABLE_BUSY_GRACE;
+    loop {
+        match command.spawn() {
+            Ok(child) => return Ok(child),
+            // A concurrent spawn can briefly inherit the open file during installation.
+            Err(error)
+                if error.kind() == io::ErrorKind::ExecutableFileBusy
+                    && Instant::now() < deadline =>
+            {
+                std::thread::sleep(POLL);
+            }
+            Err(_) => return Err(Error::Startup),
+        }
+    }
 }
 
 fn pipes(

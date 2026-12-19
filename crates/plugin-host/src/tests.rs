@@ -262,3 +262,27 @@ fn mismatched_patch_cannot_dispatch_an_action() -> io::Result<()> {
     ));
     Ok(())
 }
+
+#[test]
+#[cfg(target_os = "linux")]
+fn a_temporarily_busy_launcher_can_start_after_the_writer_closes() -> io::Result<()> {
+    let (host, dir) = worker("normal")?;
+    let executable = dir.path().join("neruvik-elastic");
+    let writer = std::fs::OpenOptions::new().write(true).open(executable)?;
+    let client = host.client();
+    let result = std::thread::scope(|scope| {
+        let reply = scope.spawn(|| client.execute(&execute("GET"), "en"));
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while host.status() != Status::Starting && Instant::now() < deadline {
+            std::thread::yield_now();
+        }
+        std::thread::sleep(Duration::from_millis(40));
+        drop(writer);
+        reply.join().expect("client finishes")
+    });
+    assert_eq!(
+        result.expect("launcher starts once the writer closes").body,
+        "current"
+    );
+    Ok(())
+}
