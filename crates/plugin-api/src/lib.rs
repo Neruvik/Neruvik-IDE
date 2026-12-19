@@ -4,6 +4,7 @@ use rust_i18n::_tr as _rust_i18n_t;
 
 pub mod elastic;
 pub mod frame;
+pub mod ui;
 
 use elastic::Config;
 use serde::{Deserialize, Serialize};
@@ -49,7 +50,7 @@ impl Identity {
         Self {
             id: ELASTIC_ID.into(),
             protocol_version: VERSION,
-            capabilities: vec![EXECUTE.into()],
+            capabilities: vec![EXECUTE.into(), ui::CAPABILITY.into()],
         }
     }
 }

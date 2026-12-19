@@ -37,7 +37,7 @@ pub(super) fn request(
     Ok((response.code, response.body))
 }
 
-fn plugin_error(error: Error) -> String {
+pub(super) fn plugin_error(error: Error) -> String {
     let key = match error {
         Error::Disabled => "elastic_plugin.disabled",
         Error::Stopped => "elastic_plugin.stopped",

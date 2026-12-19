@@ -107,7 +107,10 @@ impl App {
             Tool::Diff => self.git.diff = None,
             Tool::Hunks => {}
             Tool::Conflicts => self.conflict = None,
-            Tool::Elasticsearch => self.elastic_workspace = elastic_workspace::Panel::default(),
+            Tool::Elasticsearch => {
+                self.close_elastic_rest_view();
+                self.elastic_workspace = elastic_workspace::Panel::default();
+            }
             Tool::HttpHistory => self.http.history = None,
             Tool::HttpCompare => self.http.compare = None,
         }

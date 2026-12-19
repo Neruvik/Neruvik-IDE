@@ -6,6 +6,7 @@ mod indices;
 mod layout;
 mod queries;
 mod rest;
+mod rest_view;
 
 use super::{
     App, Color32, Context, Frame, Instant, Receiver, RichText, Stroke, TryRecvError, Ui, Value,
@@ -244,6 +245,7 @@ impl App {
     }
 
     fn select_elastic_environment(&mut self, environment: String, ctx: &Context) {
+        self.close_elastic_rest_view();
         let config = self
             .workspace
             .as_ref()
@@ -493,6 +495,9 @@ impl App {
     }
 
     fn select_elastic_page(&mut self, page: Page, ctx: &Context) {
+        if page != Page::Rest {
+            self.close_elastic_rest_view();
+        }
         let panel = &mut self.elastic_workspace;
         panel.page = page;
         panel.pending = None;
@@ -678,10 +683,19 @@ impl App {
         }
     }
 
+    pub(super) fn close_elastic_rest_view(&mut self) {
+        self.elastic_workspace
+            .rest
+            .close(self.elastic_host.client());
+    }
+
     fn elastic_rest_ui(&mut self, ui: &mut Ui, ctx: &Context) {
         let panel = &mut self.elastic_workspace;
         let root = self.workspace.as_ref().map(Workspace::root);
-        let Some(query) = panel.rest.show(ui, root, panel.job.is_some()) else {
+        let Some(query) = panel
+            .rest
+            .show(ui, root, &self.elastic_host, panel.job.is_some())
+        else {
             return;
         };
         match elasticsearch::parse_query(&query) {

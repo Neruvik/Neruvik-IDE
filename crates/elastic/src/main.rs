@@ -1,4 +1,5 @@
 //! Persistent stdio worker for the Elasticsearch integration.
+mod panel;
 mod worker;
 
 fn main() -> std::process::ExitCode {

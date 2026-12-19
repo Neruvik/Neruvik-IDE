@@ -3,10 +3,14 @@ mod install;
 mod process;
 
 use neruvik_plugin_api::elastic::HttpResponse;
+use neruvik_plugin_api::ui::{self, Event, Mount, Patch, Unmount, View};
 use neruvik_plugin_api::{
     BUSY, Cancel, EXECUTE, EXECUTION, Execute, MAX_IN_FLIGHT, OUTCOME_UNKNOWN, ReplyPayload,
     write_call,
 };
+use serde::Serialize;
+use serde::de::DeserializeOwned;
+use serde_json::Value;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::{Arc, Condvar, Mutex, mpsc};
@@ -235,6 +239,58 @@ impl Drop for Host {
 }
 
 impl Client {
+    /// Identifies this client within the lifetime of its host.
+    pub fn generation(&self) -> u64 {
+        self.generation
+    }
+
+    /// Requests the plugin's current definition of a view.
+    ///
+    /// # Errors
+    /// Returns lifecycle, transport or view validation failures.
+    pub fn mount_view(&self, mount: &Mount) -> Result<View, Error> {
+        let view: View = self.call(ui::MOUNT, mount, &mount.locale, false, STARTUP)?;
+        if view.id != mount.view || !view.is_valid() {
+            return Err(Error::Incompatible);
+        }
+        Ok(view)
+    }
+
+    /// Dispatches a UI action in the process generation that mounted the view.
+    ///
+    /// # Errors
+    /// Returns lifecycle, transport or patch validation failures.
+    pub fn view_event(&self, event: &Event, locale: &str) -> Result<Patch, Error> {
+        let patch: Patch = self.call(ui::EVENT, event, locale, false, STARTUP)?;
+        if patch.view != event.view
+            || patch.base_revision != event.revision
+            || patch.replacement.as_ref().is_some_and(|view| {
+                view.id != event.view || view.revision <= event.revision || !view.is_valid()
+            })
+        {
+            return Err(Error::Incompatible);
+        }
+        Ok(patch)
+    }
+
+    /// Notifies an existing process that a panel was closed.
+    ///
+    /// # Errors
+    /// Returns lifecycle or transport failures. This never launches a process.
+    pub fn unmount_view(&self, unmount: &Unmount) -> Result<(), Error> {
+        let session = {
+            let control = self.control.lock().map_err(|_| Error::Failed)?;
+            let Some((generation, session)) = &control.session else {
+                return Err(Error::Stopped);
+            };
+            if *generation != self.generation || control.generation != self.generation {
+                return Err(Error::Stopped);
+            }
+            Arc::clone(session)
+        };
+        request(&session, ui::UNMOUNT, unmount, false, STARTUP)
+    }
+
     fn session(&self, locale: &str) -> Result<Arc<Session>, Error> {
         let mut control = self.control.lock().map_err(|_| Error::Failed)?;
         if !control.enabled {
@@ -269,40 +325,61 @@ impl Client {
         locale: &str,
         timeout: Duration,
     ) -> Result<HttpResponse, Error> {
-        let session = self.session(locale)?;
         let write = !matches!(request.method.as_str(), "GET" | "HEAD");
-        let (id, reply) = session.reserve(write)?;
-        let mut bytes = Vec::new();
-        if write_call(&mut bytes, Some(id), EXECUTE, Some(request)).is_err() {
-            session.abandon(id);
-            return Err(Error::Oversized);
-        }
-        session.send(id, bytes)?;
-        match reply.recv_timeout(timeout) {
-            Ok(result) => result,
-            Err(mpsc::RecvTimeoutError::Disconnected) => Err(uncertain(write, Error::Failed)),
-            Err(mpsc::RecvTimeoutError::Timeout) => {
-                if session.abandon(id) {
-                    let mut notification = Vec::new();
-                    if write_call(
-                        &mut notification,
-                        None,
-                        "$/cancelRequest",
-                        Some(&Cancel { id }),
-                    )
-                    .is_ok()
-                    {
-                        let _ = session.outbox.try_send(Outgoing::Control(notification));
-                    }
+        self.call(EXECUTE, request, locale, write, timeout)
+    }
+
+    fn call<T: DeserializeOwned>(
+        &self,
+        method: &str,
+        params: &impl Serialize,
+        locale: &str,
+        write: bool,
+        timeout: Duration,
+    ) -> Result<T, Error> {
+        let session = self.session(locale)?;
+        request(&session, method, params, write, timeout)
+    }
+}
+
+fn request<T: DeserializeOwned>(
+    session: &Session,
+    method: &str,
+    params: &impl Serialize,
+    write: bool,
+    timeout: Duration,
+) -> Result<T, Error> {
+    let (id, reply) = session.reserve(write)?;
+    let mut bytes = Vec::new();
+    if write_call(&mut bytes, Some(id), method, Some(params)).is_err() {
+        session.abandon(id);
+        return Err(Error::Oversized);
+    }
+    session.send(id, bytes)?;
+    match reply.recv_timeout(timeout) {
+        Ok(result) => serde_json::from_value(result?).map_err(|_| uncertain(write, Error::Failed)),
+        Err(mpsc::RecvTimeoutError::Disconnected) => Err(uncertain(write, Error::Failed)),
+        Err(mpsc::RecvTimeoutError::Timeout) => {
+            if session.abandon(id) {
+                let mut notification = Vec::new();
+                if write_call(
+                    &mut notification,
+                    None,
+                    "$/cancelRequest",
+                    Some(&Cancel { id }),
+                )
+                .is_ok()
+                {
+                    let _ = session.outbox.try_send(Outgoing::Control(notification));
                 }
-                Err(uncertain(write, Error::Timeout))
             }
+            Err(uncertain(write, Error::Timeout))
         }
     }
 }
 
 struct Pending {
-    tx: mpsc::Sender<Result<HttpResponse, Error>>,
+    tx: mpsc::Sender<Result<Value, Error>>,
     write: bool,
     submitted: bool,
 }
@@ -326,7 +403,7 @@ struct Session {
     outbox: mpsc::SyncSender<Outgoing>,
 }
 
-type Response = mpsc::Receiver<Result<HttpResponse, Error>>;
+type Response = mpsc::Receiver<Result<Value, Error>>;
 
 impl Session {
     fn start(root: PathBuf, locale: String) -> Result<Arc<Self>, Error> {
@@ -414,8 +491,7 @@ impl Session {
             .and_then(|mut runtime| runtime.pending.remove(&id));
         if let Some(pending) = pending {
             let result = match payload {
-                ReplyPayload::Result(result) => serde_json::from_value(result)
-                    .map_err(|_| uncertain(pending.write, Error::Failed)),
+                ReplyPayload::Result(result) => Ok(result),
                 ReplyPayload::Error(error) => match error.code {
                     EXECUTION => Err(Error::Backend(error.message)),
                     BUSY => Err(Error::Busy),

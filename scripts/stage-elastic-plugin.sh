@@ -31,7 +31,7 @@ cat > "$manifest" <<EOF_MANIFEST
   "name": "Elasticsearch",
   "version": "$version",
   "protocol_version": 1,
-  "capabilities": ["elasticsearch/execute"],
+  "capabilities": ["elasticsearch/execute","neruvik.ui.v1"],
   "executable": "$executable"
 }
 EOF_MANIFEST

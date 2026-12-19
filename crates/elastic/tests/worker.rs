@@ -306,3 +306,44 @@ fn restart_loads_a_replaced_executable_in_the_same_host() -> io::Result<()> {
     assert_ne!(pid(&host), first);
     Ok(())
 }
+
+#[test]
+fn rest_view_mount_execute_intent_and_unmount_share_the_worker() -> io::Result<()> {
+    use neruvik_plugin_api::ui::{Action, Event, Mount, Unmount};
+
+    let dir = installation()?;
+    let host = Host::installed_at(dir.path().into());
+    let client = host.client();
+    let mount = Mount {
+        view: "elastic.rest".into(),
+        locale: "en".into(),
+    };
+    let view = client.mount_view(&mount).expect("REST snapshot");
+    let worker_pid = pid(&host);
+    assert_eq!(view.id, "elastic.rest");
+    assert!(view.outputs.iter().any(|tab| tab.source == "headers"));
+    let event = Event {
+        view: view.id,
+        revision: view.revision,
+        action: "run".into(),
+        fields: [
+            ("method".into(), "POST".into()),
+            ("path".into(), "/_bulk".into()),
+            ("body".into(), "{\"index\":{}}\n{}".into()),
+        ]
+        .into(),
+    };
+    let patch = client.view_event(&event, "en").expect("execute intent");
+    let Some(Action::ElasticsearchRequest { query }) = patch.action else {
+        panic!("run should prepare a query");
+    };
+    assert_eq!(query, "POST /_bulk\n{\"index\":{}}\n{}");
+    assert_eq!(pid(&host), worker_pid);
+    client
+        .unmount_view(&Unmount {
+            view: event.view,
+            revision: event.revision,
+        })
+        .expect("unmount REST");
+    Ok(())
+}

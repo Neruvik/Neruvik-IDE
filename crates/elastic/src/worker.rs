@@ -1,3 +1,5 @@
+use crate::panel;
+use neruvik_plugin_api::ui::{self, Event, Mount, Unmount};
 use neruvik_plugin_api::{
     BUSY, Call, Cancel, EXECUTE, EXECUTION, Execute, INCOMPATIBLE, Identity, Initialize,
     MAX_IN_FLIGHT, NOT_INITIALIZED, OUTCOME_UNKNOWN, frame, write_error, write_result,
@@ -45,6 +47,9 @@ pub fn serve() -> io::Result<()> {
             }
             ("shutdown", Some(id)) => worker.shutdown(id)?,
             (EXECUTE, Some(id)) => worker.execute(id, call.params)?,
+            (ui::MOUNT, Some(id)) => mount(id, call.params)?,
+            (ui::EVENT, Some(id)) => event(id, call.params)?,
+            (ui::UNMOUNT, Some(id)) => unmount(id, call.params)?,
             (_, Some(id)) => error(id, -32601, "Method not found")?,
             (_, None) => {}
         }
@@ -127,6 +132,38 @@ impl Worker {
             return error(id, BUSY, "Elasticsearch could not start a request");
         }
         Ok(())
+    }
+}
+
+fn mount(id: u64, params: Value) -> io::Result<()> {
+    match serde_json::from_value::<Mount>(params) {
+        Ok(params) if params.view == panel::REST_VIEW => result(id, &panel::rest(&params.locale)),
+        _ => error(id, -32602, "Unknown Elasticsearch panel"),
+    }
+}
+
+fn event(id: u64, params: Value) -> io::Result<()> {
+    let Ok(event) = serde_json::from_value::<Event>(params) else {
+        return error(id, -32602, "Invalid Elasticsearch panel event");
+    };
+    match panel::event(event) {
+        Ok(patch) => match result(id, &patch) {
+            Err(failure) if failure.kind() == io::ErrorKind::InvalidData => error(
+                id,
+                EXECUTION,
+                "Elasticsearch panel reply exceeds the frame limit",
+            ),
+            written => written,
+        },
+        Err(message) => error(id, EXECUTION, &message),
+    }
+}
+
+fn unmount(id: u64, params: Value) -> io::Result<()> {
+    match serde_json::from_value::<Unmount>(params) {
+        // Views are stateless in this worker, so there is nothing to retain after close.
+        Ok(params) if params.view == panel::REST_VIEW => result(id, &()),
+        _ => error(id, -32602, "Unknown Elasticsearch panel"),
     }
 }
 

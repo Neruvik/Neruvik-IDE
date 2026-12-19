@@ -10,6 +10,7 @@ publish = false
 workspace = true
 
 [dependencies]
+neruvik-plugin-sdk = { path = "../plugin-sdk" }
 neruvik-plugin-api = { path = "../plugin-api" }
 neruvik-locales = { path = "../locales" }
 rust-i18n = "4"

@@ -12,7 +12,7 @@ The IDE resolves a single approved manifest, `neruvik-elastic.json`, in the exec
   "name": "Elasticsearch",
   "version": "0.1.0",
   "protocol_version": 1,
-  "capabilities": ["elasticsearch/execute"],
+  "capabilities": ["elasticsearch/execute","neruvik.ui.v1"],
   "executable": "neruvik-elastic"
 }
 ```
@@ -71,11 +71,11 @@ Each JSON line below is one message body. Frame each body separately as shown un
 The host sends the expected identity and locale. The worker confirms its identity before it receives any connection details.
 
 ```json
-{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"id":"neruvik.elasticsearch","protocol_version":1,"capabilities":["elasticsearch/execute"],"locale":"en"}}
+{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"id":"neruvik.elasticsearch","protocol_version":1,"capabilities":["elasticsearch/execute","neruvik.ui.v1"],"locale":"en"}}
 ```
 
 ```json
-{"jsonrpc":"2.0","id":1,"result":{"id":"neruvik.elasticsearch","protocol_version":1,"capabilities":["elasticsearch/execute"]}}
+{"jsonrpc":"2.0","id":1,"result":{"id":"neruvik.elasticsearch","protocol_version":1,"capabilities":["elasticsearch/execute","neruvik.ui.v1"]}}
 ```
 
 The host requests cluster health anonymously. The empty `trusted_ca` selects the default trust configuration. Both `trusted_ca` and the optional `secret` belong directly in `params`, alongside `config`.
@@ -119,3 +119,37 @@ Finally the host requests shutdown, receives the acknowledgment and sends the ex
 The host launches at most one Elasticsearch worker per IDE instance, on demand. Startup has a five-second handshake deadline. Each call builds its HTTP client from the selected origin, authentication and TLS settings. The HTTP client bounds execution to 30 seconds and the host bounds the request exchange to 40 seconds. On timeout, the host stops waiting, sends a cancellation notification and discards late results. The blocking HTTP call can continue until its network deadline. Cancellation cannot confirm a rollback on the server.
 
 Stop, restart, disable, project close and exit invalidate outstanding calls. The supervisor gives the worker 500 ms to acknowledge `shutdown`, sends `exit`, then allows up to 500 ms for the process to exit before killing and reaping it. Closing during startup can terminate the child before a handshake completes. No generation can settle requests issued to another. Recovery from a failed process requires an explicit restart. If a potentially mutating request loses its reply, the error tells the user to check the cluster before retrying.
+
+## Declarative UI v1
+
+The Elasticsearch worker advertises `neruvik.ui.v1` in its manifest and
+initialize response. The capability is required when pairing the worker with an
+IDE that renders the new console. Match the binary and manifest with the IDE release.
+
+| Method | Parameters | Result |
+| --- | --- | --- |
+| `ui.mount` | `view`, `locale` | Snapshot with `id`, positive `revision`, `sections`, and `outputs` |
+| `ui.event` | `view`, `revision`, `action`, `fields` | Patch with `view`, `base_revision`, optional `replacement`, and optional `action` |
+| `ui.unmount` | `view`, `revision` | `null` |
+
+The renderer owns edits and egui widget state. Use stable IDs across worker
+replacements and assign a new ID when the purpose or type of an input changes.
+A replacement snapshot needs a higher revision within the same process. The host
+checks IDs, sizes, and the base revision before accepting the replacement or
+executing an intent. Edits stay local until the user presses a button. Results
+received from an old process generation are discarded.
+
+The renderer supports titled sections, single-line inputs, multiline editors,
+selects, buttons, and tabs for named text results. For Elasticsearch REST, sources
+are `body`, `curl`, and `headers`. The plugin can add, rename, and reorder these
+tabs in its own build. The host supplies the actual response data. The REST
+worker uses stateless snapshots and acknowledges unmount without retaining data.
+
+The REST form sends the typed intents `elasticsearch_request` and
+`save_elasticsearch_query`. The IDE validates the query again and selects the
+connection from the active workspace before executing. It handles credential
+lookup and local storage. Neither the UI snapshot nor the click event includes
+credentials, trusted CA paths, or project paths.
+
+See the [SDK guide](plugins/rest-panel.md) for a runnable example and a reload
+procedure.

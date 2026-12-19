@@ -3193,6 +3193,7 @@ dependencies = [
  "neruvik-locales",
  "neruvik-plugin-api",
  "neruvik-plugin-host",
+ "neruvik-plugin-sdk",
  "reqwest",
  "rust-i18n",
  "rustls",
@@ -3236,8 +3237,16 @@ version = "0.1.0"
 dependencies = [
  "dunce",
  "neruvik-plugin-api",
+ "serde",
  "serde_json",
  "tempfile",
+]
+
+[[package]]
+name = "neruvik-plugin-sdk"
+version = "0.1.0"
+dependencies = [
+ "neruvik-plugin-api",
 ]
 
 [[package]]

@@ -1,0 +1,70 @@
+//! Builders for native plugin panels. The IDE renders the resulting wire types.
+//!
+//! ```
+//! use neruvik_plugin_sdk::Panel;
+//!
+//! let view = Panel::new("example", 1)
+//!     .output("result", "Result", "body")
+//!     .build();
+//! assert!(view.is_valid());
+//! ```
+
+pub use neruvik_plugin_api::ui::{
+    Action, Control, ControlKind, Event, Mount, OutputTab, Patch, Section, Unmount, View,
+};
+
+/// Builds an ordered list of sections for one panel.
+#[derive(Debug)]
+#[must_use]
+pub struct Panel {
+    view: View,
+}
+
+impl Panel {
+    /// Starts a panel with stable identity and a positive revision.
+    pub fn new(id: impl Into<String>, revision: u64) -> Self {
+        Self {
+            view: View {
+                id: id.into(),
+                revision,
+                sections: Vec::new(),
+                outputs: Vec::new(),
+            },
+        }
+    }
+
+    /// Appends a named section in display order.
+    pub fn section(
+        mut self,
+        id: impl Into<String>,
+        title: impl Into<String>,
+        controls: Vec<Control>,
+    ) -> Self {
+        self.view.sections.push(Section {
+            id: id.into(),
+            title: title.into(),
+            controls,
+        });
+        self
+    }
+
+    /// Adds a read-only result tab backed by a host-provided text source.
+    pub fn output(
+        mut self,
+        id: impl Into<String>,
+        label: impl Into<String>,
+        source: impl Into<String>,
+    ) -> Self {
+        self.view.outputs.push(OutputTab {
+            id: id.into(),
+            label: label.into(),
+            source: source.into(),
+        });
+        self
+    }
+
+    /// Returns the view for a mount reply or a patch.
+    pub fn build(self) -> View {
+        self.view
+    }
+}

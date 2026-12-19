@@ -48,6 +48,7 @@ mod map;
 mod map_graph;
 mod permission;
 mod phpdoc;
+mod plugin_ui;
 mod preferences;
 mod problems;
 mod proposal;

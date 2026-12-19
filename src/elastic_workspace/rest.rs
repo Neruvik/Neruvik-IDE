@@ -1,6 +1,8 @@
-use super::{card, field, primary, section_title};
+use super::{card, rest_view::RestView, section_title};
 use crate::{MAX_FILE, pal};
 use egui::{RichText, Ui};
+use neruvik_plugin_api::ui::Action;
+use neruvik_plugin_host::Host;
 use std::collections::VecDeque;
 use std::fs;
 use std::io::{self, Write as _};
@@ -25,124 +27,75 @@ enum Library {
     History,
 }
 
-#[derive(Clone, Copy, Default, PartialEq)]
-enum ResponseTab {
-    #[default]
-    Json,
-    Curl,
-    Headers,
-}
-
+#[derive(Default)]
 pub(super) struct Console {
-    method: reqwest::Method,
-    path: String,
-    body: String,
-    name: String,
+    view: RestView,
     pub(super) status: String,
     history: VecDeque<String>,
     response: Option<crate::elasticsearch::HttpResponse>,
     curl: String,
     library: Library,
-    tab: ResponseTab,
-}
-
-impl Default for Console {
-    fn default() -> Self {
-        Self {
-            method: reqwest::Method::GET,
-            path: "/_cluster/health".into(),
-            body: String::new(),
-            name: String::new(),
-            status: String::new(),
-            history: VecDeque::new(),
-            response: None,
-            curl: String::new(),
-            library: Library::default(),
-            tab: ResponseTab::default(),
-        }
-    }
 }
 
 impl Console {
     pub(super) fn set_query(&mut self, query: &str) -> Result<(), String> {
-        (self.method, self.path, self.body) = crate::elasticsearch::parse_query(query)?;
+        let (method, path, body) = crate::elasticsearch::parse_query(query)?;
+        self.view.set_query(method.to_string(), path, body);
         Ok(())
     }
 
-    fn query(&self) -> String {
-        format!("{} {}\n{}", self.method, self.path.trim(), self.body)
+    pub(super) fn close(&mut self, client: neruvik_plugin_host::Client) {
+        self.view.close(client);
     }
 
-    pub(super) fn show(&mut self, ui: &mut Ui, root: Option<&Path>, busy: bool) -> Option<String> {
-        let run = if ui.available_width() >= 720.0 {
+    pub(super) fn show(
+        &mut self,
+        ui: &mut Ui,
+        root: Option<&Path>,
+        host: &Host,
+        busy: bool,
+    ) -> Option<String> {
+        if ui.available_width() >= 720.0 {
             ui.horizontal_top(|ui| {
                 ui.allocate_ui_with_layout(
                     egui::vec2(215.0, 0.0),
                     egui::Layout::top_down(egui::Align::Min),
                     |ui| self.library(ui, root),
                 );
-                ui.vertical(|ui| {
-                    let run = self.request(ui, root, busy);
-                    self.response(ui);
-                    run
-                })
-                .inner
+                ui.vertical(|ui| self.request_and_response(ui, root, host, busy))
+                    .inner
             })
             .inner
         } else {
             self.library(ui, root);
-            let run = self.request(ui, root, busy);
-            self.response(ui);
-            run
-        };
-        run.then(|| self.query())
+            self.request_and_response(ui, root, host, busy)
+        }
     }
 
-    fn request(&mut self, ui: &mut Ui, root: Option<&Path>, busy: bool) -> bool {
-        card(ui, |ui| {
-            section_title(ui, &t!("es_rest.request"));
-            let run = ui
-                .horizontal_wrapped(|ui| {
-                    egui::ComboBox::from_id_salt("elastic-rest-method")
-                        .selected_text(self.method.as_str())
-                        .show_ui(ui, |ui| {
-                            for method in [
-                                reqwest::Method::GET,
-                                reqwest::Method::POST,
-                                reqwest::Method::PUT,
-                                reqwest::Method::DELETE,
-                                reqwest::Method::HEAD,
-                            ] {
-                                let name = method.as_str().to_owned();
-                                ui.selectable_value(&mut self.method, method, name);
-                            }
-                        });
-                    let width = (ui.available_width() - 115.0).clamp(170.0, 740.0);
-                    ui.add(field(&mut self.path, "/_cluster/health", width));
-                    ui.add_enabled_ui(!busy, |ui| primary(ui, &t!("es_rest.run")))
-                        .inner
-                        .clicked()
-                })
-                .inner;
-            ui.add(
-                crate::theme::textarea(&mut self.body)
-                    .font(egui::TextStyle::Monospace)
-                    .hint_text(t!("es_rest.body"))
-                    .desired_rows(5)
-                    .desired_width(f32::INFINITY),
-            );
-            if let Some(root) = root {
-                ui.horizontal_wrapped(|ui| {
-                    ui.add(field(&mut self.name, &t!("es_rest.query_name"), 150.0));
-                    if ui.button(t!("es_rest.save_es")).clicked() {
-                        self.status = save_query(root, self.name.trim(), &self.query())
-                            .err()
-                            .unwrap_or_else(|| t!("es_rest.saved").into_owned());
-                    }
-                });
+    fn request_and_response(
+        &mut self,
+        ui: &mut Ui,
+        root: Option<&Path>,
+        host: &Host,
+        busy: bool,
+    ) -> Option<String> {
+        let action = card(ui, |ui| {
+            self.view.show(ui, &host.client(), &host.status(), busy)
+        });
+        let query = match action {
+            Some(Action::ElasticsearchRequest { query }) => Some(query),
+            Some(Action::SaveElasticsearchQuery { name, query }) => {
+                if let Some(root) = root {
+                    self.status = save_query(root, &name, &query)
+                        .err()
+                        .unwrap_or_else(|| t!("es_rest.saved").into_owned());
+                }
+                None
             }
-            run
-        })
+            None => None,
+        };
+        self.response(ui);
+        query
     }
 
     fn response(&mut self, ui: &mut Ui) {
@@ -155,28 +108,23 @@ impl Console {
                 ui.label(t!("es_rest.response_empty"));
                 return;
             };
-            ui.horizontal(|ui| {
-                for (tab, label) in [
-                    (ResponseTab::Json, "JSON".into()),
-                    (ResponseTab::Curl, "cURL".into()),
-                    (ResponseTab::Headers, t!("es_rest.headers")),
-                ] {
-                    ui.selectable_value(&mut self.tab, tab, label);
-                }
-            });
-            match self.tab {
-                ResponseTab::Json => super::copyable_text(ui, "rest-json", &response.body),
-                ResponseTab::Curl => super::copyable_text(ui, "rest-curl", &self.curl),
-                ResponseTab::Headers => {
-                    let headers = response
+            let Some(tab) = self.view.output(ui) else {
+                return;
+            };
+            let text = match tab.source.as_str() {
+                "body" => std::borrow::Cow::Borrowed(response.body.as_str()),
+                "curl" => std::borrow::Cow::Borrowed(self.curl.as_str()),
+                "headers" => std::borrow::Cow::Owned(
+                    response
                         .headers
                         .iter()
                         .map(|(key, value)| format!("{key}: {value}"))
                         .collect::<Vec<_>>()
-                        .join("\n");
-                    super::copyable_text(ui, "rest-headers", &headers);
-                }
-            }
+                        .join("\n"),
+                ),
+                _ => return,
+            };
+            super::copyable_text(ui, &tab.id, &text);
         });
     }
 

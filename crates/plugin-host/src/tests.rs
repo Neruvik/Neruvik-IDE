@@ -196,3 +196,69 @@ fn incompatible_manifest_prevents_process_launch() -> io::Result<()> {
     assert!(!dir.path().join("started").exists());
     Ok(())
 }
+
+#[test]
+fn reload_uses_the_new_snapshot_and_action_and_rejects_the_old_client() -> io::Result<()> {
+    use neruvik_plugin_api::ui::{Action, Event, Mount};
+
+    let (mut host, dir) = worker("before")?;
+    let original = host.client();
+    let mount = Mount {
+        view: "test".into(),
+        locale: "en".into(),
+    };
+    let before = original.mount_view(&mount).expect("first snapshot");
+    assert_eq!(before.outputs[0].label, "before");
+    let event = Event {
+        view: mount.view.clone(),
+        revision: before.revision,
+        action: "run".into(),
+        fields: std::collections::BTreeMap::new(),
+    };
+
+    let first_pid = std::fs::read_to_string(dir.path().join("started"))?;
+    std::fs::write(dir.path().join("mode"), "after")?;
+    host.restart();
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while host.status() == Status::Stopping && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(matches!(
+        original.view_event(&event, "en"),
+        Err(Error::Stopped)
+    ));
+    let client = host.client();
+    let after = client.mount_view(&mount).expect("replacement snapshot");
+    assert_eq!(after.outputs[0].label, "after");
+    assert_ne!(
+        std::fs::read_to_string(dir.path().join("started"))?,
+        first_pid
+    );
+    let Some(Action::ElasticsearchRequest { query }) = client
+        .view_event(&event, "en")
+        .expect("replacement action")
+        .action
+    else {
+        panic!("worker should return an Elasticsearch request");
+    };
+    assert_eq!(query, "GET /after");
+    Ok(())
+}
+
+#[test]
+fn mismatched_patch_cannot_dispatch_an_action() -> io::Result<()> {
+    use neruvik_plugin_api::ui::Event;
+
+    let (host, _dir) = worker("invalid-patch")?;
+    let event = Event {
+        view: "test".into(),
+        revision: 1,
+        action: "run".into(),
+        fields: std::collections::BTreeMap::new(),
+    };
+    assert!(matches!(
+        host.client().view_event(&event, "en"),
+        Err(Error::Incompatible)
+    ));
+    Ok(())
+}

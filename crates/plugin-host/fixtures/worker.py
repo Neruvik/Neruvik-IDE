@@ -38,6 +38,21 @@ while header := stdin.readline():
             send(request_id, identity)
             time.sleep(20)
         send(request_id, identity)
+    elif method == "ui.mount":
+        send(request_id, {
+            "id": call["params"]["view"],
+            "revision": 1,
+            "sections": [{"id": "request", "title": mode, "controls": []}],
+            "outputs": [{"id": "result", "label": mode, "source": "body"}],
+        })
+    elif method == "ui.event":
+        params = call["params"]
+        send(request_id, {
+            "view": params["view"],
+            "base_revision": 999 if mode == "invalid-patch" else params["revision"],
+            "replacement": None,
+            "action": {"kind": "elasticsearch_request", "query": f"GET /{mode}"},
+        })
     elif method == "elasticsearch/execute":
         trace = Path("execute")
         with trace.open("a") as log:

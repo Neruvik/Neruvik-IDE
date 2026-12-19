@@ -1,0 +1,13 @@
+[package]
+name = "neruvik-plugin-sdk"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.100"
+license = "MIT"
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+neruvik-plugin-api = { path = "../plugin-api" }
