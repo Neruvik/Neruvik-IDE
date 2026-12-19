@@ -3126,6 +3126,7 @@ dependencies = [
  "md-5",
  "neruvik-database",
  "neruvik-editor",
+ "neruvik-framework",
  "neruvik-http",
  "neruvik-http-script",
  "neruvik-locales",
@@ -3165,6 +3166,8 @@ dependencies = [
  "futures-util",
  "mysql",
  "neruvik-locales",
+ "neruvik-plugin-api",
+ "neruvik-plugin-sdk",
  "rusqlite",
  "rust-i18n",
  "rustls",
@@ -3202,17 +3205,38 @@ dependencies = [
 ]
 
 [[package]]
-name = "neruvik-http"
+name = "neruvik-framework"
 version = "0.1.0"
 dependencies = [
- "dunce",
- "libc",
  "neruvik-locales",
- "regex",
+ "neruvik-plugin-api",
+ "neruvik-plugin-sdk",
  "rust-i18n",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "neruvik-http"
+version = "0.1.0"
+dependencies = [
+ "base64 0.23.1",
+ "dunce",
+ "libc",
+ "neruvik-locales",
+ "neruvik-plugin-api",
+ "neruvik-plugin-sdk",
+ "regex",
+ "reqwest",
+ "rust-i18n",
+ "rustls",
+ "serde",
+ "serde_json",
  "tempfile",
+ "tokio",
+ "tungstenite",
+ "url",
+ "webpki-roots",
 ]
 
 [[package]]

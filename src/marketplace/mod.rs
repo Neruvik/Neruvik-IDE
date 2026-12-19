@@ -27,6 +27,7 @@ pub(super) struct Marketplace {
     view: view::View,
     vsix: Option<Prepared>,
     native: Option<Prepared>,
+    databases: BTreeMap<String, Prepared>,
     ticket: u64,
     pending_activation: Option<u64>,
 }
@@ -50,6 +51,7 @@ impl Marketplace {
             view: view::View::default(),
             vsix: None,
             native: None,
+            databases: BTreeMap::new(),
             ticket: 0,
             pending_activation: None,
         }
@@ -89,6 +91,12 @@ impl Marketplace {
         } else {
             &[]
         };
+        let native = self
+            .native
+            .iter()
+            .chain(self.databases.values())
+            .map(|active| (active.release.id.as_str(), active.release.sha256.as_str()))
+            .collect();
         self.view.show(
             ui,
             &self.snapshot,
@@ -97,9 +105,7 @@ impl Marketplace {
             self.vsix
                 .as_ref()
                 .map(|active| active.release.sha256.as_str()),
-            self.native
-                .as_ref()
-                .map(|active| active.release.sha256.as_str()),
+            &native,
         )
     }
 }
@@ -137,6 +143,25 @@ impl App {
                                 t!("marketplace.update_notice", count = updates.len()).into_owned();
                         }
                         self.marketplace.updates = updates;
+                        for kind in neruvik_database::Kind::ENGINES {
+                            let id = kind.plugin_id();
+                            let disabled = state
+                                .installed
+                                .iter()
+                                .any(|entry| entry.package.release.id == id && entry.disabled);
+                            let disabled_in_project =
+                                self.workspace.as_ref().is_some_and(|workspace| {
+                                    workspace
+                                        .settings
+                                        .disabled_plugins
+                                        .iter()
+                                        .any(|entry| entry == id)
+                                });
+                            let enabled = crate::database::plugin::enabled(kind)
+                                || self.marketplace.databases.contains_key(id);
+                            self.db
+                                .enable_engine(kind, enabled && !disabled && !disabled_in_project);
+                        }
                     }
                     self.marketplace.ready = true;
                     self.marketplace.displayed_project = root;
@@ -212,12 +237,30 @@ impl App {
                 std::thread::spawn(move || drop(host));
                 self.marketplace.native = Some(package);
             }
+            Runtime::Database(kind) => {
+                let kind = *kind;
+                let id = kind.plugin_id().to_owned();
+                let host = neruvik_plugin_host::Host::installed_bundled_at(
+                    crate::database::plugin::registration(kind),
+                    package.directory.path().to_owned(),
+                );
+                let mut previous = self.db.replace_engine(kind, host);
+                previous.stop();
+                let old = self.marketplace.databases.insert(id, package);
+                std::thread::spawn(move || {
+                    drop(previous);
+                    drop(old);
+                });
+            }
         }
         self.marketplace.notice.clear();
     }
 
     fn stop_marketplace(&mut self, plugin: &str) {
         self.marketplace.pending_activation = None;
+        if let Some(kind) = neruvik_database::Kind::from_plugin(plugin) {
+            self.restore_database(kind);
+        }
         if self
             .marketplace
             .vsix
@@ -238,8 +281,24 @@ impl App {
         }
     }
 
+    fn restore_database(&mut self, kind: neruvik_database::Kind) {
+        if let Some(active) = self.marketplace.databases.remove(kind.plugin_id()) {
+            let mut host = self
+                .db
+                .replace_engine(kind, crate::database::plugin::bundled(kind));
+            host.stop();
+            std::thread::spawn(move || {
+                drop(host);
+                drop(active);
+            });
+        }
+    }
+
     pub(super) fn reset_marketplace_project(&mut self) {
         self.marketplace.updates.clear();
+        for kind in neruvik_database::Kind::ENGINES {
+            self.restore_database(kind);
+        }
         self.stop_marketplace_vsix();
         self.restore_bundled_elastic();
     }

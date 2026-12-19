@@ -53,6 +53,7 @@ pub enum Status {
 pub struct BundledPlugin {
     basename: &'static str,
     identity: Identity,
+    environment: &'static [&'static str],
 }
 
 impl BundledPlugin {
@@ -61,7 +62,18 @@ impl BundledPlugin {
     /// The caller must take both values from trusted application code or distribution
     /// metadata. Do not construct registrations from project or plugin-supplied data.
     pub fn new(basename: &'static str, identity: Identity) -> Self {
-        Self { basename, identity }
+        Self {
+            basename,
+            identity,
+            environment: &[],
+        }
+    }
+
+    /// Allows named user settings from the IDE environment into this registered worker.
+    #[must_use]
+    pub fn with_environment(mut self, names: &'static [&'static str]) -> Self {
+        self.environment = names;
+        self
     }
 
     fn elastic() -> Self {

@@ -11,3 +11,28 @@ export NERUVIK_QA_PACKAGED_BIN_DIR="$directory"
 cd "$(dirname "$0")/.."
 cargo test --locked -p neruvik-elastic --test worker -- packaged_worker_lifecycle --ignored --exact
 cargo test --locked -p neruvik-http-script --test process -- packaged_script_worker --ignored --exact
+python=python3
+if ! command -v "$python" >/dev/null 2>&1; then
+    python=python
+fi
+"$python" - "$directory" <<'PY'
+import json
+from pathlib import Path
+from runpy import run_path
+import sys
+
+directory = Path(sys.argv[1])
+exercise = run_path("scripts/check-plugin-examples.py")["exercise"]
+for name, plugin_id, capability in (
+    ("neruvik-http-client", "neruvik.http", "neruvik.http.v1"),
+    ("neruvik-framework", "neruvik.framework", "neruvik.framework.v1"),
+    ("neruvik-sqlite", "neruvik.database.sqlite", "neruvik.database.v1"),
+    ("neruvik-postgres", "neruvik.database.postgres", "neruvik.database.v1"),
+    ("neruvik-mysql", "neruvik.database.mysql", "neruvik.database.v1"),
+):
+    manifest = json.loads((directory / f"{name}.json").read_text(encoding="utf-8"))
+    identity = {"id": plugin_id, "protocol_version": 1, "capabilities": [capability]}
+    assert all(manifest[key] == value for key, value in identity.items()), manifest
+    assert exercise(directory, name, identity, []) == []
+    print(f"Verified {name} launch and shutdown")
+PY

@@ -11,8 +11,11 @@ pub mod driver;
 mod mysql;
 #[cfg(feature = "postgres")]
 mod postgres;
+pub mod protocol;
 #[cfg(feature = "sqlite")]
 pub mod sqlite;
+#[cfg(feature = "worker")]
+pub mod worker;
 
 #[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq)]
 #[serde(rename_all = "lowercase")]

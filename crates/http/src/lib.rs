@@ -6,9 +6,16 @@ extern crate rust_i18n;
 
 pub mod body;
 pub mod clock;
+pub mod cookies;
 pub mod jsonpath;
 pub mod script_modules;
 pub mod script_protocol;
 pub mod secrets;
+pub mod socket;
 pub mod sse;
+pub mod transport;
 pub mod variables;
+#[cfg(feature = "worker")]
+pub mod worker;
+#[cfg(feature = "worker")]
+mod worker_socket;

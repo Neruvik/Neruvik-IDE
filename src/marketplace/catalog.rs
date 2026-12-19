@@ -125,6 +125,14 @@ pub(super) struct Release {
 }
 
 impl Release {
+    pub(super) fn native_plugin(&self) -> Option<(&'static str, neruvik_plugin_api::Identity)> {
+        if self.id == neruvik_plugin_api::ELASTIC_ID {
+            return Some(("neruvik-elastic", neruvik_plugin_api::Identity::elastic()));
+        }
+        let engine = neruvik_database::Kind::from_plugin(&self.id)?;
+        Some((engine.executable(), engine.identity()))
+    }
+
     pub fn compatibility(&self) -> Result<(), String> {
         if self
             .platform
@@ -146,8 +154,9 @@ impl Release {
             {
                 return Ok(());
             }
-        } else if self.format == Format::Native && self.id == neruvik_plugin_api::ELASTIC_ID {
-            let identity = neruvik_plugin_api::Identity::elastic();
+        } else if self.format == Format::Native
+            && let Some((_, identity)) = self.native_plugin()
+        {
             if self.protocol_version == Some(identity.protocol_version)
                 && self.capabilities == identity.capabilities
                 && self.platform.is_some()

@@ -1,12 +1,16 @@
 //! Sends a request and keeps the response in parts.
 
+#[cfg(test)]
+use super::network::ProxyMode;
 use super::{
     body_file::{self, Stored},
     cookies::Jar,
     digest::Challenge,
-    network::{Network, ProxyMode},
+    network::Network,
+    plugin,
     syntax::{Request, Save},
 };
+#[cfg(test)]
 use reqwest::header::HeaderValue;
 use std::{
     fs,
@@ -17,10 +21,11 @@ use std::{
         atomic::{AtomicBool, Ordering},
         mpsc,
     },
-    time::{Duration, Instant, SystemTime},
+    time::{Instant, SystemTime},
 };
 
-const DEFAULT_TIMEOUT: Duration = Duration::from_secs(60);
+#[cfg(test)]
+use neruvik_http::transport::DEFAULT_TIMEOUT;
 
 /// What came back, with how long it took.
 #[derive(Clone, Debug, PartialEq)]
@@ -125,7 +130,8 @@ impl Reply {
 pub struct Opened {
     /// The status and the headers, with an empty body.
     pub head: Response,
-    body: reqwest::blocking::Response,
+    body: Box<dyn Read + Send>,
+    session: Option<plugin::Session>,
 }
 
 /// One piece of a streamed body.
@@ -144,6 +150,7 @@ pub enum Chunk {
 pub struct Chunks {
     pub pieces: mpsc::Receiver<Chunk>,
     stop: Arc<AtomicBool>,
+    session: Option<plugin::Session>,
 }
 
 impl Chunks {
@@ -151,7 +158,11 @@ impl Chunks {
     /// silent keeps the connection until the request's timeout (`# @timeout`, 60 s by
     /// default) or its next event.
     pub fn stop(&self) {
-        self.stop.store(true, Ordering::SeqCst);
+        if !self.stop.swap(true, Ordering::SeqCst)
+            && let Some(session) = self.session.clone()
+        {
+            std::thread::spawn(move || session.close());
+        }
     }
 }
 
@@ -173,6 +184,7 @@ impl Opened {
         let stop = Arc::new(AtomicBool::new(false));
         let stopped = Arc::clone(&stop);
         let mut body = self.body;
+        let session = self.session;
         std::thread::spawn(move || {
             let mut buffer = [0_u8; 8192];
             while !stopped.load(Ordering::SeqCst) {
@@ -189,7 +201,11 @@ impl Opened {
                 }
             }
         });
-        Chunks { pieces, stop }
+        Chunks {
+            pieces,
+            stop,
+            session,
+        }
     }
 }
 
@@ -216,11 +232,13 @@ fn is_event_stream(status: reqwest::StatusCode, headers: &[(String, String)]) ->
 
 /// The cookie store of one request: it gives out every cookie of the jar, and takes in the
 /// cookies of the responses unless the request says `# @no-cookie-jar`.
+#[cfg(test)]
 struct Recorder {
     jar: Arc<Jar>,
     save: bool,
 }
 
+#[cfg(test)]
 impl reqwest::cookie::CookieStore for Recorder {
     fn set_cookies(&self, headers: &mut dyn Iterator<Item = &HeaderValue>, url: &url::Url) {
         if self.save {
@@ -240,6 +258,7 @@ impl reqwest::cookie::CookieStore for Recorder {
 /// with the file it is saved in.
 #[derive(Clone, Default)]
 pub struct Transport {
+    pub(super) client: Option<neruvik_plugin_host::Client>,
     pub network: Network,
     pub jar: Option<(Arc<Jar>, PathBuf)>,
     /// Where a body is written while it arrives; the temporary folder when none is given.
@@ -254,6 +273,7 @@ impl Transport {
     }
 }
 
+#[cfg(test)]
 fn client(request: &Request, transport: &Transport) -> Result<reqwest::blocking::Client, String> {
     let directives = &request.directives;
     let redirects = if directives.no_redirect {
@@ -362,9 +382,15 @@ pub fn send_reply(request: &Request, transport: &Transport) -> Result<Reply, Str
     if !matches!(url.scheme(), "http" | "https") {
         return Err(t!("http.error.scheme").into_owned());
     }
+    #[cfg(test)]
     let method = reqwest::Method::from_bytes(request.method.as_bytes())
         .map_err(|e| t!("http.error.method", error = e).into_owned())?;
-    let client = client(request, transport)?;
+    #[cfg(test)]
+    let embedded = transport
+        .client
+        .is_none()
+        .then(|| client(request, transport))
+        .transpose()?;
     let jar_cookie = transport.jar.as_ref().and_then(|(jar, _)| jar.header(&url));
     let explicit = request
         .headers
@@ -377,15 +403,28 @@ pub fn send_reply(request: &Request, transport: &Transport) -> Result<Reply, Str
         (None, _) => None,
     };
     let attempt = |authorization: Option<String>| {
-        exchange(
-            &client,
-            request,
-            &url,
-            &method,
-            cookie.as_deref(),
-            authorization,
-            &transport.spool_dir(),
-        )
+        if let Some(client) = &transport.client {
+            return exchange_plugin(
+                client.clone(),
+                request,
+                transport,
+                cookie.as_deref(),
+                authorization,
+            );
+        }
+        #[cfg(test)]
+        if let Some(client) = &embedded {
+            return exchange(
+                client,
+                request,
+                &url,
+                &method,
+                cookie.as_deref(),
+                authorization,
+                &transport.spool_dir(),
+            );
+        }
+        Err(t!("http.error.plugin_missing").into_owned())
     };
     let mut reply = attempt(None)?;
     if let Some((user, password)) = &request.digest
@@ -417,7 +456,60 @@ pub fn send_reply(request: &Request, transport: &Transport) -> Result<Reply, Str
     Ok(reply)
 }
 
+fn exchange_plugin(
+    client: neruvik_plugin_host::Client,
+    request: &Request,
+    transport: &Transport,
+    cookie: Option<&str>,
+    authorization: Option<String>,
+) -> Result<Reply, String> {
+    let mut headers: Vec<_> = request
+        .headers
+        .iter()
+        .filter(|(name, _)| !name.eq_ignore_ascii_case("cookie"))
+        .cloned()
+        .collect();
+    if let Some(cookie) = cookie {
+        headers.push(("Cookie".into(), cookie.into()));
+    }
+    if let Some(authorization) = authorization {
+        headers.push(("Authorization".into(), authorization));
+    }
+    let started = SystemTime::now();
+    let clock = Instant::now();
+    let (head, body) = plugin::open(client, request, transport, headers)?;
+    let mut response = Response {
+        version: head.version,
+        status: head.status,
+        reason: head.reason,
+        headers: head.headers,
+        body: Vec::new(),
+        stored: None,
+        elapsed_ms: head.elapsed_ms,
+        started,
+        sent_cookie: None,
+    };
+    if is_event_stream(
+        reqwest::StatusCode::from_u16(head.status).unwrap_or_default(),
+        &response.headers,
+    ) {
+        return Ok(Reply::Stream(Opened {
+            head: response,
+            session: Some(body.session()),
+            body: Box::new(body),
+        }));
+    }
+    let limits = (body_file::MEMORY_LIMIT, body_file::SAVE_LIMIT);
+    let (body, stored) = body_file::receive(body, &transport.spool_dir(), limits)
+        .map_err(|error| t!("http.error.read", error = error).into_owned())?;
+    response.body = body;
+    response.stored = Some(stored);
+    response.elapsed_ms = clock.elapsed().as_millis();
+    Ok(Reply::Whole(response))
+}
+
 /// An error with every cause behind it: `builder error: bad certificate`.
+#[cfg(test)]
 fn chain(error: &dyn std::error::Error) -> String {
     let mut text = error.to_string();
     let mut source = error.source();
@@ -431,6 +523,7 @@ fn chain(error: &dyn std::error::Error) -> String {
 
 /// What went wrong with a request: the innermost cause (`connection refused`), which says
 /// more than reqwest's own `error sending request`, and the host and port it was sent to.
+#[cfg(test)]
 fn cause(error: &reqwest::Error, url: &url::Url) -> String {
     let mut root: &dyn std::error::Error = error;
     while let Some(source) = root.source() {
@@ -448,6 +541,7 @@ fn cause(error: &reqwest::Error, url: &url::Url) -> String {
 }
 
 /// One round trip.
+#[cfg(test)]
 fn exchange(
     client: &reqwest::blocking::Client,
     request: &Request,
@@ -503,7 +597,8 @@ fn exchange(
     if is_event_stream(status, &headers) {
         return Ok(Reply::Stream(Opened {
             head: head(Vec::new()),
-            body: response,
+            body: Box::new(response),
+            session: None,
         }));
     }
     let limits = (body_file::MEMORY_LIMIT, body_file::SAVE_LIMIT);

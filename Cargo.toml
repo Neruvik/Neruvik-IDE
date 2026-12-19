@@ -12,9 +12,9 @@ resolver = "3"
 [features]
 default = ["eframe/default", "mysql", "postgres", "sqlite", "http-scripts", "marketplace"]
 minimal = ["eframe/glow"]
-mysql = ["neruvik-database/mysql"]
-postgres = ["neruvik-database/postgres"]
-sqlite = ["neruvik-database/sqlite", "dep:rusqlite"]
+mysql = []
+postgres = []
+sqlite = []
 http-scripts = []
 marketplace = ["dep:ring", "dep:rusqlite", "dep:semver"]
 
@@ -22,6 +22,7 @@ marketplace = ["dep:ring", "dep:rusqlite", "dep:semver"]
 neruvik-plugin-api = { path = "crates/plugin-api" }
 neruvik-plugin-host = { path = "crates/plugin-host" }
 neruvik-database = { path = "crates/database" }
+neruvik-framework = { path = "crates/framework" }
 neruvik-http = { path = "crates/http" }
 neruvik-editor = { path = "crates/editor" }
 neruvik-locales = { path = "crates/locales" }
@@ -147,5 +148,7 @@ opt-level = 2
 opt-level = 2
 
 [dev-dependencies]
+neruvik-database = { path = "crates/database", features = ["sqlite"] }
+rusqlite = { version = "0.43", features = ["bundled", "hooks"] }
 neruvik-http-script = { path = "crates/http-script" }
 egui_kittest = "0.38"

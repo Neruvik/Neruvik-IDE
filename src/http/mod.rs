@@ -7,11 +7,13 @@
 //! pieces they ask for (see [`crate::gutter`] and [`crate::grammars`]).
 
 mod auth_view;
+mod plugin;
 use neruvik_http::body;
+pub(super) use plugin::host as transport_host;
 pub mod body_file;
 mod capture;
 use neruvik_http::clock;
-pub mod cookies;
+pub use neruvik_http::cookies;
 pub mod curl;
 mod digest;
 mod dotenv;

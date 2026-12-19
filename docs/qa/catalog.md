@@ -50,7 +50,7 @@ Coverage values:
 | `agent.permission` | Allow or deny what the agent wants to run | `permission.rs`, `guard.rs` | `agent/allow-command`, `agent/deny-command` | partial |
 | `agent.tasks` | Parallel tasks in worktrees | `tasks.rs`, `worktree.rs`, `ui/tasks_panel.rs` | | manual (agent CLI) |
 | `agent.recipes` | Prompt recipes | `recipes.rs` | | none |
-| `data.database` | Database queries | `database.rs`, `database/` | | manual (database clients) |
+| `data.database` | Database queries | `database.rs`, `database/` | `data/database-plugin` | partial (SQLite plugin) |
 | `data.http` | HTTP client for `.http` files: environments, `.env` files, captures | `http/` | `data/send-http-request`, `data/http-problems`, `editing/http-capture-directive` | partial |
 | `data.http-run` | Run all requests of a file, `run`/`import` lines, `# @foreach` | `http/runner.rs`, `http/plan.rs` | `data/http-run-all`, `data/http-run-stops-at-connection-error` | partial |
 | `data.http-convert` | Paste cURL, multipart and form bodies, formatting | `http/curl.rs`, `http/body.rs`, `http/format.rs` | `editing/http-paste-curl`, `editing/http-format-multipart` | partial |

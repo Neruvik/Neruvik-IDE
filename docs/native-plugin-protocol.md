@@ -193,3 +193,30 @@ own methods and may reply from a background thread. Only write protocol replies
 to stdout. Use `Panel` for declarative UI snapshots and `Views` to validate
 events, apply replacement patches, and release mounts. See the [English](../site/plugins/index.html)
 and [Polish](../site/pl/plugins/index.html) guides for examples and the Cargo template.
+
+## Optional integrations
+
+The HTTP Client distribution contains `neruvik-http-client` and the separate
+script worker. The HTTP transport uses `http/open` for the status and headers,
+`http/read` for bounded body chunks, and `http/close` to cancel and release a
+response. Ordinary body reads coalesce incoming packets. SSE reads return bytes
+as they arrive. A slow stream has its own task and the worker continues to
+accept other requests. The same worker provides the WebSocket handshake and
+frame I/O through `http/websocket/*`. The IDE keeps history, the cookie jar,
+OAuth callbacks, the keyring, and the script trust decision.
+
+SQLite, PostgreSQL, and MySQL have separately registered executables
+`neruvik-sqlite`, `neruvik-postgres`, and `neruvik-mysql`. One process for each
+active engine owns its connections. `database/connect` creates a source
+session. `database/query` and `database/more` read a single result incrementally.
+`database/stop` closes the result and `database/cancel` interrupts its named
+operation. `database/close` releases the connection. SQL statements and
+transactions use the same connection until it is closed or retired. If a
+worker loses a reply, the host surfaces the outcome as unknown and does not
+resend SQL. Saved sources and keyring lookups are in the IDE. A signed native
+catalog can install each engine by its own ID and manifest capability
+`neruvik.database.v1`.
+
+`neruvik-framework` handles `framework/discover` for Symfony and Vercube and
+provides their task definitions. The IDE honors project plugin settings and
+continues to launch chosen tasks through its existing task runner.

@@ -14,19 +14,17 @@ use super::{
     syntax::{Protocol, Request},
     ui::{Outcome, Stage, failure},
     websocket::{self, ABNORMAL, Close, Direction, Event, Kind, Message, Outgoing, Transcript},
-    ws_connect::{self, Stream, io_text},
+    ws_connect::{self, Socket, io_text},
 };
 use std::{
     collections::VecDeque,
     path::Path,
     time::{Duration, Instant},
 };
-use tungstenite::{
-    Error as WsError, Message as Frame, WebSocket,
-    protocol::{CloseFrame, frame::coding::CloseCode},
-};
+use tungstenite::{Error as WsError, Message as Frame};
 
 /// How long the loop waits on the socket before it looks at the interface again.
+#[cfg(test)]
 pub(super) const POLL: Duration = Duration::from_millis(100);
 
 /// How long the person's close waits for the server's close frame.
@@ -35,7 +33,7 @@ const CLOSE_WAIT: Duration = Duration::from_secs(2);
 /// What the session knows while it runs.
 struct Talk<'a> {
     link: &'a Link,
-    socket: WebSocket<Stream>,
+    socket: Socket,
     transcript: Transcript,
     /// The messages of the request that are not sent yet, each with its place.
     pending: VecDeque<(usize, Outgoing)>,
@@ -71,7 +69,7 @@ fn error_text(error: &WsError) -> String {
 }
 
 impl<'a> Talk<'a> {
-    fn new(link: &'a Link, socket: WebSocket<Stream>, script: Vec<Outgoing>) -> Self {
+    fn new(link: &'a Link, socket: Socket, script: Vec<Outgoing>) -> Self {
         let total = script.len();
         Self {
             link,
@@ -105,7 +103,7 @@ impl<'a> Talk<'a> {
 
     fn send_text(&mut self, text: String) -> Result<(), WsError> {
         let data = text.clone().into_bytes();
-        self.socket.send(Frame::text(text))?;
+        self.socket.send(text)?;
         self.record(Message::new(Direction::Sent, Kind::Text, data));
         Ok(())
     }
@@ -192,11 +190,7 @@ impl<'a> Talk<'a> {
 
     /// The person closes the connection: a close frame, and a moment for the server's answer.
     fn close_by_person(&mut self) -> Ended {
-        let frame = CloseFrame {
-            code: CloseCode::Normal,
-            reason: "".into(),
-        };
-        if self.socket.close(Some(frame)).is_ok() {
+        if self.socket.close().is_ok() {
             self.record(Message::close(Direction::Sent, 1000, ""));
             self.finish_closing();
         }
@@ -307,13 +301,12 @@ fn converse(link: &Link, request: &Request, transport: &Transport) -> Followed {
         Err(error) => return failed(error),
     };
     let ws_connect::Connected {
-        mut socket,
+        socket,
         head,
         notes,
     } = connected;
     // From here on the socket wakes up often, so that the loop can look at the interface.
     // A failure to set it is not worth a session: the loop then waits on the server only.
-    let _ = socket.get_mut().tcp().set_read_timeout(Some(POLL));
     link.emit(Up::Opened(head.clone()));
     let started = Instant::now();
     let mut talk = Talk::new(link, socket, script);

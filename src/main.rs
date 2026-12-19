@@ -98,7 +98,7 @@ use std::{
 };
 use syntect::{highlighting::ThemeSet, parsing::SyntaxSet, util::LinesWithEndings};
 use theme::pal;
-use workspace::{Job, JobEvent, JobResult, Plugin, RunConfig, Session, Settings};
+use workspace::{Job, JobEvent, JobResult, RunConfig, Session, Settings};
 
 const MAX_FILE: u64 = 512 * 1024;
 /// How many times quiet requests start a server again after it stopped on its own.
@@ -248,7 +248,9 @@ struct Workspace {
     trust: trust::Project,
     /// The project has its own Claude settings, skipped until it is trusted.
     claude_settings: bool,
-    plugins: Vec<(&'static Plugin, PathBuf)>,
+    plugins: Vec<neruvik_framework::Detected>,
+    framework_probe: Option<Receiver<Vec<neruvik_framework::Detected>>>,
+    restore_framework_run: Option<String>,
     runs: Vec<RunConfig>,
 }
 impl Workspace {
@@ -679,6 +681,8 @@ struct App {
     proposal_checked: Option<Instant>,
     trace: trace::Trace,
     http: http::Panel,
+    http_host: neruvik_plugin_host::Host,
+    framework_host: neruvik_plugin_host::Host,
     reviews: review::Panel,
     db: database::Panel,
     runtimes: HashMap<&'static str, Option<String>>,
@@ -840,6 +844,8 @@ impl App {
             proposal_checked: None,
             trace: trace::Trace::default(),
             http: http::Panel::default(),
+            http_host: http::transport_host(),
+            framework_host: workspace::framework_host(),
             reviews: review::Panel::default(),
             db: database::Panel::default(),
             runtimes: HashMap::new(),
@@ -901,6 +907,33 @@ impl App {
         }
     }
 
+    fn poll_frameworks(&mut self) {
+        let Some(workspace) = &mut self.workspace else {
+            return;
+        };
+        let Some(probe) = &workspace.framework_probe else {
+            return;
+        };
+        let found = match probe.try_recv() {
+            Ok(found) => found,
+            Err(TryRecvError::Disconnected) => Vec::new(),
+            Err(TryRecvError::Empty) => return,
+        };
+        workspace.framework_probe = None;
+        let selected = workspace.restore_framework_run.take().or_else(|| {
+            workspace
+                .runs
+                .get(self.task)
+                .map(|config| config.name.clone())
+        });
+        workspace.plugins = found;
+        workspace.runs =
+            runs::configurations(workspace.root(), &workspace.plugins, &workspace.settings);
+        self.task = selected
+            .and_then(|name| workspace.runs.iter().position(|config| config.name == name))
+            .unwrap_or(0);
+    }
+
     fn reset_project(&mut self) {
         if matches!(self.closing, Closing::Files { .. }) {
             self.closing = Closing::No;
@@ -945,6 +978,8 @@ impl App {
         self.views = agent::Views::default();
         self.specs = specs::Panel::new();
         self.reviews = review::Panel::default();
+        self.http_host.close_project();
+        self.framework_host.close_project();
         self.http = http::Panel::default();
         self.db.reset();
         self.trace = trace::Trace::default();
@@ -1022,6 +1057,20 @@ impl App {
             }
         };
         self.reset_project();
+        let disabled = &settings.disabled_plugins;
+        self.http_host.set_enabled(
+            !disabled
+                .iter()
+                .any(|id| id == neruvik_http::transport::PLUGIN_ID),
+        );
+        for kind in neruvik_database::Kind::ENGINES {
+            self.db.enable_engine(
+                kind,
+                database::plugin::enabled(kind)
+                    && !disabled.iter().any(|id| id == kind.plugin_id()),
+            );
+        }
+
         self.dock = Some(Dock::Process(Stream::Terminal));
         self.status = match moved {
             None => String::new(),
@@ -1032,16 +1081,24 @@ impl App {
         self.usage_today = usage::load_today(&root);
         self.tasks = tasks::Board::load(&root);
         self.tests = testing::Explorer::default();
-        let plugins = workspace::plugins(&root);
+        let (sender, receiver) = mpsc::channel();
+        let client = self.framework_host.client();
+        let (probe_root, repaint) = (root.clone(), ctx.clone());
+        std::thread::spawn(move || {
+            let _ = sender.send(workspace::discover_frameworks(&client, &probe_root));
+            repaint.request_repaint();
+        });
         self.extensions = extension_host::Extensions::load(&root);
-        let runs = runs::configurations(&root, &plugins, &settings);
+        let runs = runs::configurations(&root, &[], &settings);
         let trust = trust::load(trust::path().as_deref(), &root);
         let mut opened = Workspace {
             project,
             settings,
             trust,
             claude_settings: trust::has_claude_settings(&root),
-            plugins,
+            plugins: Vec::new(),
+            framework_probe: Some(receiver),
+            restore_framework_run: session.run.clone(),
             runs,
             files: Vec::new(),
             tree: Tree::default(),
@@ -1438,6 +1495,7 @@ impl App {
         self.poll_http(ctx);
         self.refresh_problems();
         self.poll_database();
+        self.poll_frameworks();
         self.poll_runtimes(ctx);
         self.poll_reviews(ctx);
         self.poll_indexing(ctx);

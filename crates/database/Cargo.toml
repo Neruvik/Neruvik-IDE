@@ -11,6 +11,8 @@ workspace = true
 
 [dependencies]
 neruvik-locales = { path = "../locales" }
+neruvik-plugin-api = { path = "../plugin-api" }
+neruvik-plugin-sdk = { path = "../plugin-sdk", optional = true }
 rust-i18n = "4"
 serde = { version = "1", features = ["derive"] }
 directories = { version = "6", optional = true }
@@ -27,6 +29,20 @@ rusqlite = { version = "0.43", features = ["bundled", "hooks"], optional = true 
 mysql = ["dep:mysql"]
 postgres = ["dep:directories", "dep:tokio", "dep:tokio-postgres", "dep:tokio-postgres-rustls", "dep:futures-util", "dep:rustls", "dep:webpki-roots"]
 sqlite = ["dep:rusqlite"]
+worker = ["dep:neruvik-plugin-sdk"]
+workers = ["worker", "sqlite", "mysql", "postgres"]
+
+[[bin]]
+name = "neruvik-sqlite"
+required-features = ["worker", "sqlite"]
+
+[[bin]]
+name = "neruvik-postgres"
+required-features = ["worker", "postgres"]
+
+[[bin]]
+name = "neruvik-mysql"
+required-features = ["worker", "mysql"]
 
 [dev-dependencies]
 tempfile = "3"

@@ -341,6 +341,7 @@ impl App {
             super::network::Ssl::read(directory, root, selected)
         });
         Transport {
+            client: Some(self.http_host.client()),
             network: Network {
                 proxy: self.http_proxy(),
                 ssl,

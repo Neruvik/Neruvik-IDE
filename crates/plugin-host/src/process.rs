@@ -38,7 +38,7 @@ fn run_child(
     if session.stopped() {
         return Ok(());
     }
-    let mut child = Reap(start_child(&install.executable)?);
+    let mut child = Reap(start_child(&install.executable, plugin.environment)?);
     let incoming = pipes(&mut child.0, session, outgoing)?;
     let mut initialize = Vec::new();
     write_call(
@@ -77,9 +77,14 @@ fn run_child(
     Ok(())
 }
 
-fn start_child(binary: &Path) -> Result<Child, Error> {
+fn start_child(binary: &Path, environment: &[&str]) -> Result<Child, Error> {
     let mut command = Command::new(binary);
     command.env_clear();
+    for key in environment {
+        if let Some(value) = std::env::var_os(key) {
+            command.env(key, value);
+        }
+    }
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt as _;

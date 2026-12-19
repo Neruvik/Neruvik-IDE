@@ -459,26 +459,45 @@ impl App {
             && ui
                 .checkbox(&mut self.custom_lsp, t!("sidebar.plugins.allow_lsp"))
                 .changed();
-        let mut changed = false;
-        for (plugin, _) in &workspace.plugins {
+        let disabled = &mut workspace.settings.disabled_plugins;
+        let http = neruvik_http::transport::PLUGIN_ID;
+        let mut http_enabled = !disabled.iter().any(|id| id == http);
+        let mut changed = ui
+            .checkbox(&mut http_enabled, t!("sidebar.plugins.http"))
+            .changed();
+        if changed {
+            if http_enabled {
+                disabled.retain(|id| id != http);
+            } else {
+                disabled.push(http.into());
+            }
+            self.http_host.set_enabled(http_enabled);
+        }
+
+        for plugin in &workspace.plugins {
             let mut enabled = !workspace
                 .settings
                 .disabled_plugins
                 .iter()
-                .any(|id| id == plugin.id);
-            if ui.checkbox(&mut enabled, plugin.name).changed() {
+                .any(|id| id == plugin.kind.id());
+            if ui.checkbox(&mut enabled, plugin.kind.name()).changed() {
                 if enabled {
                     workspace
                         .settings
                         .disabled_plugins
-                        .retain(|id| id != plugin.id);
+                        .retain(|id| id != plugin.kind.id());
                 } else {
-                    workspace.settings.disabled_plugins.push(plugin.id.into());
+                    workspace
+                        .settings
+                        .disabled_plugins
+                        .push(plugin.kind.id().into());
                 }
                 changed = true;
             }
         }
-        if workspace.plugins.is_empty() {
+        if workspace.framework_probe.is_some() {
+            ui.spinner();
+        } else if workspace.plugins.is_empty() {
             ui.label(t!("sidebar.plugins.none_detected"));
         }
         if changed {

@@ -986,3 +986,16 @@ http.history.show_body:
 http.response.partial_body:
   en: "The body is %{size}: scripts and captures see only its first %{seen}."
   pl: "Treść ma %{size}: skrypty i przechwytywanie widzą tylko jej pierwsze %{seen}."
+
+http.error.plugin_missing:
+  en: "The HTTP Client plugin is missing or incompatible. Install a matching plugin."
+  pl: "Brak zgodnej wtyczki klienta HTTP. Zainstaluj pasującą wtyczkę."
+http.error.plugin_unknown:
+  en: "The HTTP plugin lost the reply. Check the server before retrying."
+  pl: "Wtyczka HTTP utraciła odpowiedź. Przed ponowieniem sprawdź stan serwera."
+http.error.plugin_io:
+  en: "The connection to the HTTP Client plugin was interrupted."
+  pl: "Połączenie z wtyczką klienta HTTP zostało przerwane."
+http.error.plugin_disabled:
+  en: "HTTP Client is disabled for this project."
+  pl: "Klient HTTP jest wyłączony w tym projekcie."

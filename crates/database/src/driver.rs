@@ -100,6 +100,16 @@ impl<'s> Pager<'s> {
         }
     }
 
+    /// The number of rows requested by the paging consumer.
+    pub fn requested(&self) -> usize {
+        self.want
+    }
+
+    /// Delivers a page already assembled by a remote connection.
+    pub fn deliver(&mut self, page: Page<'_>) -> Next {
+        (self.sink)(page)
+    }
+
     /// A statement starts returning rows; true when they are the shown result.
     pub fn begin(&mut self, columns: Vec<String>) -> bool {
         if self.state != State::Waiting || columns.is_empty() {

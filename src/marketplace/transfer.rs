@@ -259,6 +259,7 @@ fn existing_package(cache: &Path, package: &Package) -> Result<File, String> {
 pub(super) enum Runtime {
     Vsix(crate::extension_host::vsix::Extension),
     Elastic,
+    Database(neruvik_database::Kind),
 }
 
 pub(super) struct Prepared {
@@ -287,8 +288,9 @@ pub(super) fn prepare(cache: &Path, package: &Package) -> Result<Prepared, Strin
             )
         }
         Format::Native => {
-            stage_elastic(archive, directory.path(), &package.release)?;
-            Runtime::Elastic
+            stage_native(archive, directory.path(), &package.release)?;
+            neruvik_database::Kind::from_plugin(&package.release.id)
+                .map_or(Runtime::Elastic, Runtime::Database)
         }
     };
     Ok(Prepared {
@@ -298,12 +300,11 @@ pub(super) fn prepare(cache: &Path, package: &Package) -> Result<Prepared, Strin
     })
 }
 
-fn stage_elastic(
-    archive: File,
-    directory: &Path,
-    release: &catalog::Release,
-) -> Result<(), String> {
-    let executable = format!("neruvik-elastic{}", std::env::consts::EXE_SUFFIX);
+fn stage_native(archive: File, directory: &Path, release: &catalog::Release) -> Result<(), String> {
+    let (basename, identity) = release
+        .native_plugin()
+        .ok_or_else(|| t!("marketplace.error.capability").into_owned())?;
+    let executable = format!("{basename}{}", std::env::consts::EXE_SUFFIX);
     let path = directory.join(&executable);
     let mut output = File::create(&path).map_err(io_error)?;
     // Verify the exact bytes that are moved into the execution slot.
@@ -315,7 +316,6 @@ fn stage_elastic(
             .set_permissions(fs::Permissions::from_mode(0o700))
             .map_err(io_error)?;
     }
-    let identity = neruvik_plugin_api::Identity::elastic();
     let manifest = neruvik_plugin_api::Manifest {
         id: identity.id,
         protocol_version: identity.protocol_version,
@@ -325,7 +325,7 @@ fn stage_elastic(
         executable,
     };
     let document = serde_json::to_vec(&manifest).map_err(|error| error.to_string())?;
-    fs::write(directory.join("neruvik-elastic.json"), document).map_err(io_error)
+    fs::write(directory.join(format!("{basename}.json")), document).map_err(io_error)
 }
 
 #[cfg(test)]

@@ -47,7 +47,7 @@ impl View {
         installed: &[Installation],
         project: Option<&Path>,
         vsix: Option<&str>,
-        native: Option<&str>,
+        native: &BTreeMap<&str, &str>,
     ) -> Option<Action> {
         let action = self.sources(ui, state);
         if project.is_none() {
@@ -74,7 +74,7 @@ impl View {
             for (id, listing) in paged {
                 let active = match listing.format() {
                     Format::Vsix => vsix,
-                    Format::Native => native,
+                    Format::Native => native.get(id.1).copied(),
                 };
                 let card = ui.push_id(id, |ui| listing.show(ui, project, active)).inner;
                 chosen = chosen.or(card);

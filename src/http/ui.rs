@@ -601,6 +601,7 @@ impl App {
             })
         });
         oauth::Kit {
+            transport: self.http_host.client(),
             store: Arc::clone(&self.http.tokens.store),
             browser,
             scope: format!("{root}|{}", selected.unwrap_or_default()),

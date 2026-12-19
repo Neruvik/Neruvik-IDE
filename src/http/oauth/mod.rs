@@ -56,6 +56,7 @@ pub struct Used {
 #[derive(Clone)]
 pub struct Kit {
     pub store: Arc<dyn Store>,
+    pub transport: neruvik_plugin_host::Client,
     pub browser: Browser,
     /// Tells the tokens of this project and environment from the others.
     pub scope: String,
@@ -74,6 +75,7 @@ impl Kit {
         let log = Log::default();
         let key = self.key(&config.name);
         let flow = Flow {
+            transport: Some(&self.transport),
             log: &log,
             browser: &*self.browser,
             wait: self.wait,

@@ -431,3 +431,7 @@ titlebar.run.save_first:
 titlebar.run.once:
   en: "Run %{name} once"
   pl: "Uruchom %{name} jednorazowo"
+
+sidebar.plugins.http:
+  en: "HTTP Client"
+  pl: "Klient HTTP"

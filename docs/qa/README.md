@@ -10,16 +10,21 @@ No scenario calls a language model. The QA agent, which lives in the private `Ne
 ## Running
 
 ```sh
-cargo build --locked -p neruvik-elastic
+cargo build --locked -p neruvik-elastic -p neruvik-http-script -p neruvik-http -p neruvik-database -p neruvik-framework \
+  --features neruvik-http/worker,neruvik-database/workers,neruvik-framework/worker
 sh scripts/stage-elastic-plugin.sh target/debug
+sh scripts/stage-optional-plugins.sh target/debug
 export NERUVIK_QA_ELASTIC_PLUGIN_DIR="$PWD/target/debug"
+export NERUVIK_QA_HTTP_PLUGIN_DIR="$PWD/target/debug"
+export NERUVIK_QA_DATABASE_PLUGIN_DIR="$PWD/target/debug"
+export NERUVIK_QA_FRAMEWORK_PLUGIN_DIR="$PWD/target/debug"
 cargo test --bin neruvik qa_scenarios                          # every headless scenario
 NERUVIK_QA_FILTER=goto cargo test --bin neruvik qa_scenarios   # paths containing "goto"
 NERUVIK_QA_OS=mac cargo test --bin neruvik qa_scenarios        # simulate macOS shortcuts
 cargo build && ./target/debug/neruvik --qa-script qa/scenarios --qa-report qa-live.json
 ```
 
-Build and stage the worker before running the Elasticsearch scenarios. The headless runner takes the trusted installation path from `NERUVIK_QA_ELASTIC_PLUGIN_DIR`. The live IDE resolves the worker beside its own executable. On Windows, use Git Bash for the commands above.
+Build and stage the native workers before running the integration scenarios. The headless runner takes trusted installation paths from the variables above. The live IDE resolves workers beside its executable. On Windows, use Git Bash for the commands above.
 
 A failed headless run prints a report for each failed scenario: the step that failed, every way the app differed from the expectation, and a snapshot of its state (open tabs, active tab, cursor, line under the cursor, carets, status, the names of the widgets on screen). The live run exits with 0 when every scenario gave the result it should and 1 otherwise. On Linux without a display, run it under `xvfb-run -a`. Under WSLg, unset `WAYLAND_DISPLAY` so the window uses X11.
 
