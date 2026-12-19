@@ -59,7 +59,7 @@ hmac = { version = "0.13", optional = true }
 sxd-document = { version = "0.3", optional = true }
 sxd-xpath = { version = "0.4", optional = true }
 sha1 = { version = "0.11", optional = true }
-getrandom = "0.3"
+getrandom = "0.4"
 tungstenite = { version = "0.30.0", default-features = false, features = ["handshake"] }
 
 [target.'cfg(unix)'.dependencies]
