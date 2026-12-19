@@ -3003,7 +3003,10 @@ enum ToolbarAction {
 /// A flat, muted text button of the editor toolbar.
 fn toolbar_text(ui: &mut Ui, label: &str, hint: &str) -> bool {
     ui.add(
-        egui::Button::new(RichText::new(label).size(12.5).strong().color(pal().muted)).frame(false),
+        egui::Button::new(RichText::new(label).size(12.5).strong().color(pal().muted))
+            .fill(Color32::TRANSPARENT)
+            .stroke(egui::Stroke::new(1.0, pal().line))
+            .corner_radius(6),
     )
     .on_hover_text(hint)
     .clicked()
@@ -3067,7 +3070,12 @@ fn blame_toggle(ui: &mut Ui, on: bool) -> bool {
                 .strong()
                 .color(ink),
         )
-        .fill(fill),
+        .fill(fill)
+        .stroke(egui::Stroke::new(
+            1.0,
+            if on { pal().accent } else { pal().line },
+        ))
+        .corner_radius(6),
     )
     .on_hover_text(t!("editor.toolbar.blame.tooltip"))
     .clicked()

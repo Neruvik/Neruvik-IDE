@@ -490,7 +490,11 @@ impl App {
             self.git.wanted = true;
         }
         let height = ui.available_height();
-        let side = (width * 0.38).clamp(280.0, 460.0).min(width * 0.6);
+        let id = egui::Id::unique("history-side");
+        let stored: Option<f32> = ui.data(|data| data.get_temp(id));
+        let side = stored
+            .unwrap_or_else(|| (width * 0.38).clamp(280.0, 460.0))
+            .clamp(280.0_f32.min(width * 0.5), width * 0.8);
         let spacing = ui.spacing().item_spacing;
         ui.spacing_mut().item_spacing = egui::Vec2::ZERO;
         ui.horizontal_top(|ui| {
@@ -504,10 +508,29 @@ impl App {
                 },
             );
             let top = ui.max_rect().top();
+            let divider = egui::Rect::from_min_size(
+                egui::pos2(left + width - side - 3.0, top),
+                egui::vec2(6.0, height),
+            );
+            let grip = ui.interact(divider, id.with("grip"), egui::Sense::drag());
+            if grip.hovered() || grip.dragged() {
+                ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
+            }
+            if grip.dragged() {
+                let wider = side - grip.drag_delta().x;
+                ui.data_mut(|data| {
+                    data.insert_temp(id, wider.clamp(280.0_f32.min(width * 0.5), width * 0.8))
+                });
+            }
+            let color = if grip.hovered() || grip.dragged() {
+                pal().accent
+            } else {
+                pal().line
+            };
             ui.painter().vline(
                 left + width - side,
                 top..=top + height,
-                Stroke::new(1.0_f32, pal().line),
+                Stroke::new(1.0_f32, color),
             );
             ui.allocate_ui_with_layout(
                 egui::vec2(side, height),
