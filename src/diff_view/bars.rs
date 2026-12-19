@@ -392,7 +392,7 @@ fn mode_texts(mode: Whitespace) -> (String, String) {
 }
 
 /// "Change 2 / 3" with its two arrows, placed from `right` leftwards. Gives the step taken.
-fn counter(
+pub(crate) fn counter(
     ui: &mut Ui,
     right: &mut f32,
     top: f32,

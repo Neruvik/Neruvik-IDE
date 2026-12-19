@@ -422,10 +422,14 @@ pub(crate) enum Icon {
     Pull,
     /// A bent arrow: apply.
     Enter,
+    /// An arrow to the right against a bar: the left side's file goes into the result.
+    PullRight,
+    Check,
+    Trash,
 }
 
 impl Icon {
-    fn paint(self, ui: &Ui, at: egui::Pos2, color: Color32) {
+    pub(crate) fn paint(self, ui: &Ui, at: egui::Pos2, color: Color32) {
         let stroke = Stroke::new(1.4_f32, color);
         let painter = ui.painter();
         match self {
@@ -448,6 +452,32 @@ impl Icon {
                 painter.line_segment([at + vec2(5.0, -5.0), at + vec2(5.0, -1.5)], stroke);
             }
             Self::Pull => pull_arrow(painter, at, stroke),
+            Self::PullRight => {
+                painter.line_segment([at + vec2(5.0, -4.5), at + vec2(5.0, 4.5)], stroke);
+                painter.line_segment([at + vec2(-5.0, 0.0), at + vec2(4.0, 0.0)], stroke);
+                painter.line_segment([at + vec2(4.0, 0.0), at + vec2(0.5, -3.5)], stroke);
+                painter.line_segment([at + vec2(4.0, 0.0), at + vec2(0.5, 3.5)], stroke);
+            }
+            Self::Check => {
+                painter.add(egui::Shape::line(
+                    vec![
+                        at + vec2(-4.5, 0.5),
+                        at + vec2(-1.5, 3.5),
+                        at + vec2(4.5, -3.5),
+                    ],
+                    stroke,
+                ));
+            }
+            Self::Trash => {
+                painter.line_segment([at + vec2(-5.0, -3.5), at + vec2(5.0, -3.5)], stroke);
+                painter.line_segment([at + vec2(-1.5, -5.0), at + vec2(1.5, -5.0)], stroke);
+                painter.rect_stroke(
+                    Rect::from_min_max(at + vec2(-3.5, -3.5), at + vec2(3.5, 5.0)),
+                    1,
+                    stroke,
+                    egui::StrokeKind::Inside,
+                );
+            }
             Self::Enter => enter_arrow(painter, at, stroke),
             Self::Undo => {
                 painter.add(egui::Shape::line(

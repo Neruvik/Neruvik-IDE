@@ -23,21 +23,12 @@ worktree.error.fast_forward:
 worktree.proposal.created:
   en: "created"
   pl: "utworzono"
-conflicts.side.mine:
-  en: "Mine"
-  pl: "Moje"
-conflicts.side.theirs:
-  en: "Theirs"
-  pl: "Ich"
 conflicts.side.project:
   en: "Project"
   pl: "Projekt"
 conflicts.side.task:
   en: "Task"
   pl: "Zadanie"
-conflicts.choice.both:
-  en: "Both: %{first}, then %{second}"
-  pl: "Oba: %{first}, potem %{second}"
 conflicts.status.no_markers:
   en: "%{name} has no conflict markers: opening in the editor."
   pl: "%{name} nie ma znaczników konfliktu: otwieram w edytorze."
@@ -50,36 +41,12 @@ conflicts.status.resolved:
 conflicts.work_label:
   en: "Resolve conflicts: %{name}"
   pl: "Rozwiąż konflikty: %{name}"
-conflicts.title:
-  en: "Conflicts · %{path}"
-  pl: "Konflikty · %{path}"
-conflicts.progress:
-  en: "resolved %{done} of %{total}"
-  pl: "rozwiązane %{done} z %{total}"
-conflicts.save_resolved:
-  en: "Save and Mark as Resolved"
-  pl: "Zapisz i oznacz jako rozwiązany"
-conflicts.save_resolved.disabled:
-  en: "Choose a version for every conflict"
-  pl: "Wybierz wersję dla każdego konfliktu"
 conflicts.agent:
   en: "Agent: Resolve All"
   pl: "Agent: rozwiąż wszystkie"
 conflicts.agent.tooltip:
   en: "The agent merges both sides in Execute mode; you review the result piece by piece"
   pl: "Agent łączy obie strony w trybie Wykonaj; wynik przejrzysz kawałek po kawałku"
-conflicts.edit_manually:
-  en: "Edit Manually"
-  pl: "Edytuj ręcznie"
-conflicts.block:
-  en: "Conflict %{n}"
-  pl: "Konflikt %{n}"
-conflicts.base:
-  en: "Common Ancestor"
-  pl: "Wspólny przodek"
-conflicts.empty_side:
-  en: "(empty)"
-  pl: "(pusto)"
 hunks.count.one:
   en: "%{n} hunk"
   pl: "%{n} fragment"
@@ -1057,3 +1024,291 @@ git.push.button_force:
 git.hooks.title:
   en: "Git hook output"
   pl: "Wynik hooków Gita"
+conflicts.base:
+  en: "Base"
+  pl: "Baza"
+conflicts.local:
+  en: "Local"
+  pl: "Lokalnie"
+conflicts.incoming:
+  en: "Incoming"
+  pl: "Przychodzące"
+conflicts.result:
+  en: "Result"
+  pl: "Wynik"
+conflicts.note.base:
+  en: "read-only · common ancestor"
+  pl: "tylko do odczytu · wspólny przodek"
+conflicts.note.read_only:
+  en: "read-only"
+  pl: "tylko do odczytu"
+conflicts.note.read_only_at:
+  en: "read-only · %{hash}"
+  pl: "tylko do odczytu · %{hash}"
+conflicts.note.result:
+  en: "editable · %{name}"
+  pl: "edytowalny · %{name}"
+conflicts.counter:
+  en: "Conflict"
+  pl: "Konflikt"
+conflicts.stats.conflicts.one:
+  en: "%{n} conflict"
+  pl: "%{n} konflikt"
+conflicts.stats.conflicts.few:
+  en: "%{n} conflicts"
+  pl: "%{n} konflikty"
+conflicts.stats.conflicts.many:
+  en: "%{n} conflicts"
+  pl: "%{n} konfliktów"
+conflicts.stats.changes.one:
+  en: "%{n} non-conflicting change"
+  pl: "%{n} zmiana bez konfliktu"
+conflicts.stats.changes.few:
+  en: "%{n} non-conflicting changes"
+  pl: "%{n} zmiany bez konfliktu"
+conflicts.stats.changes.many:
+  en: "%{n} non-conflicting changes"
+  pl: "%{n} zmian bez konfliktu"
+conflicts.apply_plain:
+  en: "Apply non-conflicting changes"
+  pl: "Zastosuj zmiany bez konfliktów"
+conflicts.apply_plain.all:
+  en: "Apply all non-conflicting changes"
+  pl: "Zastosuj wszystkie zmiany bez konfliktów"
+conflicts.apply_plain.left:
+  en: "Apply non-conflicting changes from the left"
+  pl: "Zastosuj zmiany bez konfliktów z lewej"
+conflicts.apply_plain.right:
+  en: "Apply non-conflicting changes from the right"
+  pl: "Zastosuj zmiany bez konfliktów z prawej"
+conflicts.show_base:
+  en: "Show base"
+  pl: "Pokaż bazę"
+conflicts.legend.changed:
+  en: "Changed"
+  pl: "Zmienione"
+conflicts.legend.added:
+  en: "Added"
+  pl: "Dodane"
+conflicts.legend.deleted:
+  en: "Deleted"
+  pl: "Usunięte"
+conflicts.legend.conflict:
+  en: "Conflict"
+  pl: "Konflikt"
+conflicts.arrow.left:
+  en: "Apply change %{n} from the left"
+  pl: "Zastosuj zmianę %{n} z lewej"
+conflicts.arrow.right:
+  en: "Apply change %{n} from the right"
+  pl: "Zastosuj zmianę %{n} z prawej"
+conflicts.arrow.undo_left:
+  en: "Take back change %{n} from the left"
+  pl: "Cofnij zmianę %{n} z lewej"
+conflicts.arrow.undo_right:
+  en: "Take back change %{n} from the right"
+  pl: "Cofnij zmianę %{n} z prawej"
+conflicts.footer.hint:
+  en: "» applies a change from the left, « from the right. Both can be applied to one conflict, one below the other."
+  pl: "» stosuje zmianę z lewej, « z prawej. Do jednego konfliktu można zastosować obie, jedną pod drugą."
+conflicts.accept_left:
+  en: "Accept left"
+  pl: "Przyjmij lewą"
+conflicts.accept_right:
+  en: "Accept right"
+  pl: "Przyjmij prawą"
+conflicts.apply:
+  en: "Apply"
+  pl: "Zastosuj"
+conflicts.deletion.chip:
+  en: "Deleted in %{deleted} · modified in %{modified}"
+  pl: "Usunięty w %{deleted} · zmieniony w %{modified}"
+conflicts.deletion.hint.local:
+  en: "Git cannot merge this file automatically. Local (%{local}) deleted it in %{local_hash}, while Incoming (%{incoming}) changed it in %{incoming_hash}. Choose whether to keep the file with the incoming changes or delete it."
+  pl: "Git nie może scalić tego pliku automatycznie. Lokalnie (%{local}) usunięto go w %{local_hash}, a w przychodzących (%{incoming}) zmieniono go w %{incoming_hash}. Wybierz, czy zachować plik z przychodzącymi zmianami, czy go usunąć."
+conflicts.deletion.hint.incoming:
+  en: "Git cannot merge this file automatically. Incoming (%{incoming}) deleted it in %{incoming_hash}, while Local (%{local}) changed it in %{local_hash}. Choose whether to keep the file with the local changes or delete it."
+  pl: "Git nie może scalić tego pliku automatycznie. W przychodzących (%{incoming}) usunięto go w %{incoming_hash}, a lokalnie (%{local}) zmieniono go w %{local_hash}. Wybierz, czy zachować plik z lokalnymi zmianami, czy go usunąć."
+conflicts.deletion.delete_title:
+  en: "Delete the file"
+  pl: "Usuń plik"
+conflicts.deletion.keep_title:
+  en: "Keep the file"
+  pl: "Zachowaj plik"
+conflicts.deletion.deleted:
+  en: "File deleted"
+  pl: "Plik usunięty"
+conflicts.deletion.modified:
+  en: "File modified"
+  pl: "Plik zmieniony"
+conflicts.deletion.absent:
+  en: "This file does not exist in %{side}"
+  pl: "Tego pliku nie ma w %{side}"
+conflicts.deletion.why:
+  en: "Why it was deleted"
+  pl: "Dlaczego został usunięty"
+conflicts.deletion.since_base:
+  en: "Changes since the base"
+  pl: "Zmiany od bazy"
+conflicts.deletion.delete:
+  en: "Delete file"
+  pl: "Usuń plik"
+conflicts.deletion.keep:
+  en: "Keep modified file"
+  pl: "Zachowaj zmieniony plik"
+conflicts.deletion.hint:
+  en: "The choice is staged: keeping adds the file with incoming changes, deleting removes it from the index."
+  pl: "Wybór trafia do indeksu: zachowanie dodaje plik ze zmianami, usunięcie wyrzuca go z indeksu."
+conflicts.link.base:
+  en: "Open base version"
+  pl: "Otwórz wersję bazową"
+conflicts.link.compare_incoming:
+  en: "Compare incoming with base"
+  pl: "Porównaj przychodzące z bazą"
+conflicts.link.compare_local:
+  en: "Compare local with base"
+  pl: "Porównaj lokalne z bazą"
+conflicts.link.untracked_deleted:
+  en: "Restore the deleted file as untracked"
+  pl: "Przywróć usunięty plik jako nieśledzony"
+conflicts.link.untracked_local:
+  en: "Keep the file as untracked"
+  pl: "Zachowaj plik jako nieśledzony"
+conflicts.status.both_deleted:
+  en: "Both sides deleted %{name}: the deletion is staged."
+  pl: "Obie strony usunęły %{name}: usunięcie trafiło do indeksu."
+conflicts.status.binary:
+  en: "%{name} is a binary file: resolve it outside the merge editor."
+  pl: "%{name} to plik binarny: rozwiąż go poza edytorem scalania."
+conflicts.status.untracked:
+  en: "%{name} is out of Git and stays in the project as an untracked file."
+  pl: "%{name} wypadł z Gita i zostaje w projekcie jako plik nieśledzony."
+conflicts.error.missing:
+  en: "%{name} has no version to keep."
+  pl: "%{name} nie ma wersji do zachowania."
+git.operation.cannot_skip:
+  en: "A merge has nothing to skip: abort it instead."
+  pl: "Scalania nie da się pominąć: przerwij je."
+git.operation.title.rebase:
+  en: "Rebase in progress"
+  pl: "Rebase w toku"
+git.operation.title.merge:
+  en: "Merge in progress"
+  pl: "Scalanie w toku"
+git.operation.title.cherry_pick:
+  en: "Cherry-pick in progress"
+  pl: "Cherry-pick w toku"
+git.operation.title.revert:
+  en: "Revert in progress"
+  pl: "Cofanie w toku"
+git.operation.step:
+  en: "commit %{at} of %{total}"
+  pl: "commit %{at} z %{total}"
+git.operation.applying:
+  en: "Applying %{hash} “%{subject}” onto %{onto}. Resolve the conflicts to continue."
+  pl: "Stosuję %{hash} „%{subject}” na %{onto}. Rozwiąż konflikty, aby kontynuować."
+git.operation.applying_plain:
+  en: "Applying %{hash} “%{subject}”. Resolve the conflicts to continue."
+  pl: "Stosuję %{hash} „%{subject}”. Rozwiąż konflikty, aby kontynuować."
+git.operation.merging:
+  en: "Merging %{incoming} into %{local}. Resolve the conflicts to continue."
+  pl: "Scalam %{incoming} z %{local}. Rozwiąż konflikty, aby kontynuować."
+git.operation.ready:
+  en: "All conflicts are resolved. Continue to go on."
+  pl: "Wszystkie konflikty rozwiązane. Kontynuuj, aby iść dalej."
+git.operation.continue:
+  en: "Continue"
+  pl: "Kontynuuj"
+git.operation.skip:
+  en: "Skip"
+  pl: "Pomiń"
+git.operation.abort:
+  en: "Abort"
+  pl: "Przerwij"
+git.operation.abort.title:
+  en: "Abort?"
+  pl: "Przerwać?"
+git.operation.abort.body:
+  en: "Everything done so far in this operation is discarded, including the conflicts you resolved."
+  pl: "Wszystko, co zrobiono w tej operacji, zostanie odrzucone, razem z rozwiązanymi konfliktami."
+git.operation.done:
+  en: "Done: the operation moved on."
+  pl: "Gotowe: operacja poszła dalej."
+git.conflicts.section.conflicts:
+  en: "Conflicts"
+  pl: "Konflikty"
+git.conflicts.section.resolved:
+  en: "Resolved"
+  pl: "Rozwiązane"
+git.conflicts.section.rebase:
+  en: "Changes from the rebase"
+  pl: "Zmiany z rebase’a"
+git.conflicts.section.merge:
+  en: "Changes from the merge"
+  pl: "Zmiany ze scalania"
+git.conflicts.section.cherry_pick:
+  en: "Changes from the cherry-pick"
+  pl: "Zmiany z cherry-picka"
+git.conflicts.section.revert:
+  en: "Changes from the revert"
+  pl: "Zmiany z cofnięcia"
+git.conflicts.section.other:
+  en: "Staged changes"
+  pl: "Zmiany w indeksie"
+git.conflicts.unresolved:
+  en: "%{n} unresolved"
+  pl: "%{n} nierozwiązane"
+git.conflicts.partly:
+  en: "%{n} of %{total} unresolved"
+  pl: "%{n} z %{total} nierozwiązanych"
+git.conflicts.resolved:
+  en: "resolved"
+  pl: "rozwiązany"
+git.conflicts.staged:
+  en: "staged"
+  pl: "w indeksie"
+git.conflicts.deleted_by_us:
+  en: "deleted by us"
+  pl: "usunięty u nas"
+git.conflicts.deleted_by_them:
+  en: "deleted by them"
+  pl: "usunięty u nich"
+git.conflicts.added_by_us:
+  en: "added by us"
+  pl: "dodany u nas"
+git.conflicts.added_by_them:
+  en: "added by them"
+  pl: "dodany u nich"
+git.conflicts.both_added:
+  en: "added by both"
+  pl: "dodany przez obie strony"
+git.conflicts.both_deleted:
+  en: "deleted by both"
+  pl: "usunięty przez obie strony"
+git.conflicts.progress:
+  en: "Resolved %{done} of %{total} in %{files}."
+  pl: "Rozwiązano %{done} z %{total} w %{files}."
+git.conflicts.total.one:
+  en: "%{n} conflict"
+  pl: "%{n} konfliktu"
+git.conflicts.total.few:
+  en: "%{n} conflicts"
+  pl: "%{n} konfliktów"
+git.conflicts.total.many:
+  en: "%{n} conflicts"
+  pl: "%{n} konfliktów"
+git.conflicts.files.one:
+  en: "%{n} file"
+  pl: "%{n} pliku"
+git.conflicts.files.few:
+  en: "%{n} files"
+  pl: "%{n} plikach"
+git.conflicts.files.many:
+  en: "%{n} files"
+  pl: "%{n} plikach"
+git.operation.abort.confirm:
+  en: "Yes, abort"
+  pl: "Tak, przerwij"
+git.operation.unresolved:
+  en: "Resolve every conflict before you continue."
+  pl: "Rozwiąż wszystkie konflikty, zanim kontynuujesz."
