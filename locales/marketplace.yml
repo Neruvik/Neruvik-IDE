@@ -1,0 +1,184 @@
+_version: 2
+marketplace.title:
+  en: "Plugin Marketplace"
+  pl: "Katalog wtyczek"
+marketplace.sources:
+  en: "Catalog sources"
+  pl: "Źródła katalogu"
+marketplace.refresh:
+  en: "Refresh catalogs"
+  pl: "Odśwież katalogi"
+marketplace.hours:
+  en: "Refresh interval (hours)"
+  pl: "Częstotliwość odświeżania (godziny)"
+marketplace.unsubscribe:
+  en: "Remove source"
+  pl: "Usuń źródło"
+marketplace.subscribe:
+  en: "Add source"
+  pl: "Dodaj źródło"
+marketplace.source_name:
+  en: "Source name"
+  pl: "Nazwa źródła"
+marketplace.catalog_location:
+  en: "HTTPS catalog URL or absolute local path"
+  pl: "Adres HTTPS katalogu lub bezwzględna ścieżka lokalna"
+marketplace.public_key:
+  en: "Trusted Ed25519 public key (Base64)"
+  pl: "Zaufany klucz publiczny Ed25519 (Base64)"
+marketplace.registry:
+  en: "Registry"
+  pl: "Rejestr"
+marketplace.local:
+  en: "Local file or directory"
+  pl: "Lokalny plik lub katalog"
+marketplace.github_org:
+  en: "GitHub organization"
+  pl: "Organizacja GitHub"
+marketplace.github_user:
+  en: "GitHub user"
+  pl: "Użytkownik GitHub"
+marketplace.github_repo:
+  en: "GitHub repository"
+  pl: "Repozytorium GitHub"
+marketplace.private:
+  en: "Private catalog"
+  pl: "Katalog prywatny"
+marketplace.token:
+  en: "Access token"
+  pl: "Token dostępu"
+marketplace.change_token:
+  en: "Change access token"
+  pl: "Zmień token dostępu"
+marketplace.save_token:
+  en: "Save token in keyring"
+  pl: "Zapisz token w magazynie haseł"
+marketplace.search:
+  en: "Search the local catalog"
+  pl: "Szukaj w katalogu lokalnym"
+marketplace.all:
+  en: "All plugins"
+  pl: "Wszystkie wtyczki"
+marketplace.installed:
+  en: "Installed"
+  pl: "Zainstalowane"
+marketplace.updates:
+  en: "Updates available"
+  pl: "Dostępne aktualizacje"
+marketplace.entry_source:
+  en: "%{id} · %{publisher} · %{source}"
+  pl: "%{id} · %{publisher} · %{source}"
+marketplace.no_results:
+  en: "No plugins match the search."
+  pl: "Brak wtyczek pasujących do wyszukiwania."
+marketplace.open_project:
+  en: "Open a project to install or run a plugin."
+  pl: "Otwórz projekt, aby zainstalować lub uruchomić wtyczkę."
+marketplace.unavailable:
+  en: "The marketplace needs a user configuration directory."
+  pl: "Katalog wtyczek wymaga katalogu ustawień użytkownika."
+marketplace.install:
+  en: "Install"
+  pl: "Zainstaluj"
+marketplace.installed_notice:
+  en: "Package verified and installed. Use Allow and run to start it."
+  pl: "Paczka zweryfikowana i zainstalowana. Użyj Zezwól i uruchom, aby ją uruchomić."
+marketplace.version_installed:
+  en: "Installed version %{version}"
+  pl: "Zainstalowana wersja %{version}"
+marketplace.allow_run:
+  en: "Allow and run"
+  pl: "Zezwól i uruchom"
+marketplace.execution_trust:
+  en: "Run only code you trust. Plugins run with your local user permissions."
+  pl: "Uruchamiaj tylko zaufany kod. Wtyczki działają z uprawnieniami użytkownika."
+marketplace.allow_project:
+  en: "Allow activation in this project"
+  pl: "Zezwól na uruchamianie w tym projekcie"
+marketplace.stop:
+  en: "Stop plugin"
+  pl: "Zatrzymaj wtyczkę"
+marketplace.update:
+  en: "Update to %{version}"
+  pl: "Zaktualizuj do %{version}"
+marketplace.rollback:
+  en: "Restore previous version"
+  pl: "Przywróć poprzednią wersję"
+marketplace.remove:
+  en: "Remove plugin"
+  pl: "Usuń wtyczkę"
+marketplace.error.source_name:
+  en: "Enter a unique source name up to 80 characters."
+  pl: "Podaj unikalną nazwę źródła o długości do 80 znaków."
+marketplace.error.local_path:
+  en: "Use an absolute local path. Local sources do not use access tokens."
+  pl: "Podaj bezwzględną ścieżkę lokalną. Źródła lokalne nie używają tokenów."
+marketplace.error.https_url:
+  en: "Enter an HTTPS URL with no embedded credentials or fragment."
+  pl: "Podaj adres HTTPS bez poświadczeń i fragmentu."
+marketplace.error.key:
+  en: "The trusted key must be a 32-byte Ed25519 public key encoded in Base64."
+  pl: "Zaufany klucz musi być 32-bajtowym kluczem publicznym Ed25519 zapisanym w Base64."
+marketplace.error.catalog:
+  en: "Invalid or unsupported catalog."
+  pl: "Katalog jest nieprawidłowy lub nieobsługiwany."
+marketplace.error.signature:
+  en: "The catalog signature did not match the trusted key."
+  pl: "Podpis katalogu nie pasuje do zaufanego klucza."
+marketplace.error.catalog_revision:
+  en: "The catalog revision regressed or its content changed without a new revision."
+  pl: "Rewizja katalogu została cofnięta lub treść zmieniła się bez nowej rewizji."
+marketplace.error.platform:
+  en: "This release does not support your platform."
+  pl: "To wydanie nie obsługuje Twojej platformy."
+marketplace.error.protocol:
+  en: "The native plugin protocol or capabilities do not match this IDE."
+  pl: "Protokół lub możliwości wtyczki natywnej nie pasują do tej wersji IDE."
+marketplace.error.capability:
+  en: "The IDE cannot run this plugin format or capability. System plugins come with the IDE."
+  pl: "IDE nie obsługuje tego formatu lub możliwości. Wtyczki systemowe dostarcza IDE."
+marketplace.error.artifact:
+  en: "The package path is invalid or outside the selected catalog directory."
+  pl: "Ścieżka paczki jest nieprawidłowa lub wykracza poza katalog źródła."
+marketplace.error.size:
+  en: "The catalog or package exceeds its size limit."
+  pl: "Katalog lub paczka przekracza limit rozmiaru."
+marketplace.error.hash:
+  en: "The package SHA-256 does not match the verified catalog."
+  pl: "Skrót SHA-256 paczki różni się od wartości w zweryfikowanym katalogu."
+marketplace.error.http:
+  en: "The server returned %{status}. The marketplace needs a direct HTTPS URL."
+  pl: "Serwer zwrócił %{status}. Podaj bezpośredni adres HTTPS."
+marketplace.error.credentials:
+  en: "Could not read the catalog token from the keyring. %{error}"
+  pl: "Nie można odczytać tokenu katalogu z magazynu haseł. %{error}"
+marketplace.error.conflict:
+  en: "This plugin ID is installed from another publisher or source."
+  pl: "Wtyczka o tym identyfikatorze pochodzi od innego wydawcy lub źródła."
+marketplace.error.version:
+  en: "Select a newer release or restore the previous installed version."
+  pl: "Wybierz nowsze wydanie lub przywróć poprzednią zainstalowaną wersję."
+marketplace.error.rollback:
+  en: "There is no previous version to restore."
+  pl: "Nie ma poprzedniej wersji do przywrócenia."
+marketplace.error.project:
+  en: "The marketplace cannot store this project path."
+  pl: "Katalog wtyczek nie może zapisać tej ścieżki projektu."
+marketplace.error.busy:
+  en: "The marketplace is busy or unavailable. Try again after the refresh."
+  pl: "Trwa odświeżanie lub katalog jest niedostępny. Spróbuj ponownie po odświeżeniu."
+marketplace.error.not_installed:
+  en: "The package is unavailable or disabled in this project."
+  pl: "Paczka jest niedostępna lub wyłączona dla tego projektu."
+marketplace.error.expired:
+  en: "The release changed during refresh. Select it again in the catalog."
+  pl: "Wydanie zmieniło się podczas odświeżania. Wybierz je ponownie w katalogu."
+marketplace.error.enable_elastic:
+  en: "Enable Elasticsearch in Plugins to run this package."
+  pl: "Włącz Elasticsearch w panelu wtyczek, aby uruchomić tę paczkę."
+marketplace.update_notice:
+  en: "Plugin updates available (%{count})"
+  pl: "Dostępne aktualizacje wtyczek (%{count})"
+marketplace.error.refresh:
+  en: "The catalog refresh ended unexpectedly. Try Refresh catalogs again."
+  pl: "Odświeżanie katalogów zakończyło się nieoczekiwanie. Spróbuj ponownie."

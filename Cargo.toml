@@ -10,12 +10,13 @@ members = ["crates/*"]
 resolver = "3"
 
 [features]
-default = ["eframe/default", "mysql", "postgres", "sqlite", "http-scripts"]
+default = ["eframe/default", "mysql", "postgres", "sqlite", "http-scripts", "marketplace"]
 minimal = ["eframe/glow"]
 mysql = ["neruvik-database/mysql"]
 postgres = ["neruvik-database/postgres"]
 sqlite = ["neruvik-database/sqlite", "dep:rusqlite"]
 http-scripts = []
+marketplace = ["dep:ring", "dep:rusqlite", "dep:semver"]
 
 [dependencies]
 neruvik-plugin-api = { path = "crates/plugin-api" }
@@ -50,6 +51,8 @@ arboard = { version = "3", default-features = false, features = ["image-data"] }
 base64 = "0.23"
 rust-i18n = "4"
 sys-locale = "0.3"
+ring = { version = "0.17", optional = true }
+semver = { version = "1", features = ["serde"], optional = true }
 rusqlite = { version = "0.43", features = ["bundled", "hooks"], optional = true }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 webpki-roots = "1"

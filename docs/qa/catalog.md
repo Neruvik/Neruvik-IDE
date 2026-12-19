@@ -63,6 +63,7 @@ Coverage values:
 | `data.http-websocket` | WebSocket sessions: messages in order with times, `=== wait-for-server`, sending a typed message, closing and reconnecting, the connection error state, Run all skipping the request, `WS` in the history with its Messages and Headers tabs | `http/websocket.rs`, `http/ws_connect.rs`, `http/ws_session.rs`, `http/socket_view.rs`, `http/live.rs` | `data/http-websocket`, `data/http-websocket-error`, `data/http-websocket-history`, `data/http-websocket-run-all` | partial: the exchange with a local server, close from the window and from the server, a refused connection, a broken one, binary frames, wss with the project's certificates, the proxy errors and the history entry run in unit tests |
 | `data.elasticsearch` | Elasticsearch views | `elasticsearch.rs`, `elastic_workspace/` | `data/elasticsearch-overview`, `data/elasticsearch-operations`, `data/elasticsearch-details`, `data/elasticsearch-response`, `data/elasticsearch-diagnostics`, `data/elasticsearch-hits`, `data/elasticsearch-error`, `data/elasticsearch-completion`, `data/elasticsearch-plugin`, `data/elasticsearch-plugin-rest` | partial |
 | `extensions` | VS Code extensions | `extension_host.rs`, `extension_host/` | | manual (Node.js) |
+| `extensions.marketplace` | Browse a signed local catalog and search without a network | `marketplace/` | `data/plugin-marketplace` | headless |
 
 ## Known issues found by QA
 

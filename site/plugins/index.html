@@ -15,6 +15,7 @@
   <main class="section plugin-guide">
     <h1>Native plugins</h1>
     <p>Native plugins are Rust executables. The IDE starts them on demand, sends framed JSON-RPC requests over standard input, and renders declarative views with egui. Elasticsearch is the bundled integration that uses this runtime.</p>
+    <p><a href="marketplace.html">Browse and configure the Plugin Marketplace</a></p>
     <h2>Run the SDK examples</h2>
     <p>From the Neruvik checkout with Rust 1.100 or newer, build the headless Echo worker and the Counter panel. The smoke check starts both processes, initializes them over stdio, exercises their methods, and shuts them down.</p>
     <pre><code>cargo build --locked -p neruvik-plugin-sdk --examples

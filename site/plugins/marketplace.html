@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Plugin Marketplace · Neruvik IDE</title>
+  <link rel="alternate" hreflang="pl" href="../pl/plugins/marketplace.html">
+  <link rel="stylesheet" href="../style.css">
+</head>
+<body>
+  <header class="nav">
+    <a class="brand" href="./">Plugin SDK</a>
+    <a href="../pl/plugins/marketplace.html" hreflang="pl" lang="pl">Polski</a>
+  </header>
+  <main class="section plugin-guide">
+    <h1>Plugin Marketplace</h1>
+    <p>Open <strong>Project Plugins</strong> in a full build. The marketplace reads the last verified catalogs from SQLite in your user configuration directory. Search by plugin name, publisher, ID, or source. Use <strong>Installed</strong> or <strong>Updates available</strong> to narrow the results for the current project.</p>
+    <h2>Subscribe to a catalog</h2>
+    <ol>
+      <li>Expand <strong>Catalog sources</strong>. Enter a name and a source type.</li>
+      <li>For a local source, enter the absolute path to the catalog or to a directory containing <code>catalog.json</code>. For a registry or GitHub source, enter the direct HTTPS address of its curated catalog. The GitHub types let you label an organization, user, or repository subscription.</li>
+      <li>Paste the catalog operator's 32-byte Ed25519 public key in standard Base64. Obtain the key through a channel you already trust.</li>
+      <li>For a private HTTPS source, select <strong>Private catalog</strong> and enter its access token. Neruvik stores it in the system keyring and sends it only to the configured origin. For GitHub contents on <code>api.github.com</code>, enter the URL of the file endpoint.</li>
+    </ol>
+    <p>Sources refresh in the background on startup when due and every six hours by default. Change the interval in <strong>Catalog sources</strong> or select <strong>Refresh catalogs</strong>. A sync failure leaves the last verified catalog available. The catalog URL must return the file directly.</p>
+    <h2>Install, activate, and update</h2>
+    <p>Open a project and select <strong>Install</strong> for a compatible release. Neruvik verifies the source signature and the package SHA-256. Select <strong>Allow and run</strong> when you are ready to grant execution in this session. Plugins run with your local user permissions.</p>
+    <p>Use <strong>Update to</strong> to install a newer version from the same source and publisher. Choose <strong>Restore previous version</strong> to roll back to the last installed version, or <strong>Remove plugin</strong> to remove the project's installation. The shared download cache stays available offline. The project checkbox controls whether the managed plugin can be activated in that project.</p>
+    <p>VSIX packages use Neruvik's CommonJS JavaScript diagnostics adapter. The supported native package is the Elasticsearch worker for the current OS, architecture, and protocol. Stopping a marketplace Elasticsearch worker restores the bundled worker. System plugins shipped with the IDE are outside the marketplace.</p>
+    <h2>Catalog format</h2>
+    <p>The outer JSON file has two fields, <code>payload</code> and <code>signature</code>. Base64-encode the UTF-8 bytes of the catalog as <code>payload</code>. Sign those exact bytes with Ed25519 and Base64-encode the signature. Keep the private key in your signing system.</p>
+    <p>The payload has <code>schema</code> set to 1, an increasing positive <code>revision</code>, and a <code>releases</code> array. Each release has <code>id</code> in publisher-qualified form, <code>publisher</code>, <code>name</code>, <code>summary</code>, a SemVer <code>version</code>, <code>format</code> (<code>vsix</code> or <code>native</code>), <code>artifact</code>, and lowercase hexadecimal <code>sha256</code>. Use relative paths for local artifacts and direct HTTPS URLs for hosted artifacts.</p>
+    <p>Give native releases <code>platform</code>, <code>arch</code>, <code>protocol_version</code>, and <code>capabilities</code> matching the IDE. Use the raw executable for a native artifact. Set VSIX capabilities to an empty list or <code>javascript.diagnostics</code>, and make sure its manifest ID and version match the signed release.</p>
+    <p>See the <a href="https://github.com/Neruvik/Neruvik-IDE/blob/main/docs/native-plugin-protocol.md">native protocol reference</a> for the Elasticsearch capability list.</p>
+  </main>
+</body>
+</html>

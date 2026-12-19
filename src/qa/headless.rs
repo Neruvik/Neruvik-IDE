@@ -25,6 +25,9 @@ pub fn run(file: &Path) -> Result<Option<Report>, String> {
     if !cfg!(feature = "http-scripts") && scenario.feature == "data.http-scripts" {
         return Ok(None);
     }
+    if !cfg!(feature = "marketplace") && scenario.feature == "extensions.marketplace" {
+        return Ok(None);
+    }
     if !scenario.modes.contains(&Mode::Headless) {
         return Ok(None);
     }
@@ -48,7 +51,10 @@ pub fn run(file: &Path) -> Result<Option<Report>, String> {
     // system's fonts have in a real window, so draw a box as the app does.
     ctx.set_missing_glyph_policy(egui::epaint::text::MissingGlyphPolicy::Tofu);
     let preferences = runner::preferences(&scenario)?;
-    *harness.state_mut() = Some(isolated_app(&ctx, &project.root, &scenario, preferences));
+    let app = isolated_app(&ctx, &project.root, &scenario, preferences);
+    #[cfg(feature = "marketplace")]
+    let app = with_marketplace(app, &ctx, &project.root, &scenario)?;
+    *harness.state_mut() = Some(app);
 
     let shown = file
         .strip_prefix(env!("CARGO_MANIFEST_DIR"))
@@ -236,6 +242,22 @@ fn isolated_app(
     app.language_servers = !scenario.language_servers.is_empty();
     app.open_project(root, ctx);
     app
+}
+
+#[cfg(feature = "marketplace")]
+fn with_marketplace(
+    mut app: App,
+    ctx: &egui::Context,
+    root: &Path,
+    scenario: &Scenario,
+) -> Result<App, String> {
+    if scenario.feature == "extensions.marketplace" {
+        let profile = root.join(".neruvik/qa-profile");
+        crate::marketplace::tests::seed_ui(&profile)?;
+        app.marketplace =
+            crate::marketplace::Marketplace::new(Some(&profile.join("preferences.json")), ctx);
+    }
+    Ok(app)
 }
 
 /// The scenario folder of the repository.

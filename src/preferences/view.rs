@@ -447,7 +447,11 @@ impl App {
             Page::Saving => self.saving_page(ui),
             Page::Run => return self.run_page(ui),
             Page::Terminal => return self.terminal_page(ui),
-            Page::Plugins => self.elastic_plugin_ui(ui),
+            Page::Plugins => {
+                self.elastic_plugin_ui(ui);
+                #[cfg(feature = "marketplace")]
+                self.marketplace_panel(ui);
+            }
             Page::Proxy => self.proxy_page(ui),
             Page::History => self.history_page(ui),
             Page::Shortcuts => shortcuts_table(ui, query),

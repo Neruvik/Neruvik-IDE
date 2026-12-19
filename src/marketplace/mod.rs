@@ -1,0 +1,268 @@
+mod catalog;
+mod store;
+#[cfg(test)]
+pub(crate) mod tests;
+mod transfer;
+mod view;
+mod worker;
+
+use self::store::Snapshot;
+use self::transfer::{Prepared, Runtime};
+use self::worker::{Event, Task};
+use crate::{App, Workspace};
+use egui::{Context, Ui};
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::sync::mpsc::{Receiver, SyncSender};
+
+pub(super) struct Marketplace {
+    submit: Option<SyncSender<Task>>,
+    events: Option<Receiver<Event>>,
+    project: Option<PathBuf>,
+    displayed_project: Option<PathBuf>,
+    snapshot: Snapshot,
+    ready: bool,
+    notice: String,
+    updates: BTreeMap<String, semver::Version>,
+    view: view::View,
+    vsix: Option<Prepared>,
+    native: Option<Prepared>,
+    ticket: u64,
+    pending_activation: Option<u64>,
+}
+
+impl Marketplace {
+    pub(super) fn new(preferences: Option<&Path>, ctx: &Context) -> Self {
+        let directory = preferences.map(|path| path.with_file_name("marketplace"));
+        let (submit, events) = directory.map_or((None, None), |directory| {
+            let (submit, events) = worker::start(directory, ctx.clone());
+            (Some(submit), Some(events))
+        });
+        Self {
+            submit,
+            events,
+            project: None,
+            displayed_project: None,
+            snapshot: Snapshot::default(),
+            ready: false,
+            notice: String::new(),
+            updates: BTreeMap::new(),
+            view: view::View::default(),
+            vsix: None,
+            native: None,
+            ticket: 0,
+            pending_activation: None,
+        }
+    }
+
+    fn send(&mut self, task: Task) -> bool {
+        if self
+            .submit
+            .as_ref()
+            .is_some_and(|submit| submit.try_send(task).is_ok())
+        {
+            return true;
+        }
+        self.notice = t!("marketplace.error.busy").into_owned();
+        false
+    }
+
+    fn show(&mut self, ui: &mut Ui, current: Option<&Path>) -> Option<view::Action> {
+        ui.separator();
+        ui.strong(t!("marketplace.title"));
+        if self.submit.is_none() {
+            ui.label(t!("marketplace.unavailable"));
+            return None;
+        }
+        if !self.notice.is_empty() {
+            ui.label(&self.notice);
+        }
+        if current == self.displayed_project.as_deref() && !self.updates.is_empty() {
+            ui.label(t!("marketplace.update_notice", count = self.updates.len()));
+        }
+        if !self.ready {
+            ui.spinner();
+            return None;
+        }
+        let installed = if current == self.displayed_project.as_deref() {
+            self.snapshot.installed.as_slice()
+        } else {
+            &[]
+        };
+        self.view.show(
+            ui,
+            &self.snapshot,
+            installed,
+            current,
+            self.vsix
+                .as_ref()
+                .map(|active| active.release.sha256.as_str()),
+            self.native
+                .as_ref()
+                .map(|active| active.release.sha256.as_str()),
+        )
+    }
+}
+
+impl App {
+    pub(super) fn poll_marketplace(&mut self, ctx: &Context) {
+        if self.marketplace.submit.is_none() {
+            return;
+        }
+        let project = self
+            .workspace
+            .as_ref()
+            .map(|workspace| workspace.root().to_owned());
+        if self.marketplace.project != project
+            && self.marketplace.send(Task::Project(project.clone()))
+        {
+            self.marketplace.project.clone_from(&project);
+        }
+        while let Some(event) = self
+            .marketplace
+            .events
+            .as_ref()
+            .and_then(|inbox| inbox.try_recv().ok())
+        {
+            match event {
+                Event::Snapshot(root, state) => {
+                    if root == project {
+                        let updates: BTreeMap<_, _> = state
+                            .updates()
+                            .into_iter()
+                            .map(|(id, version)| (id.to_owned(), version.clone()))
+                            .collect();
+                        if !updates.is_empty() && updates != self.marketplace.updates {
+                            self.status =
+                                t!("marketplace.update_notice", count = updates.len()).into_owned();
+                        }
+                        self.marketplace.updates = updates;
+                    }
+                    self.marketplace.ready = true;
+                    self.marketplace.displayed_project = root;
+                    self.marketplace.snapshot = state;
+                }
+                Event::Error(error) => {
+                    self.marketplace.notice = error;
+                }
+                Event::Installed => {
+                    self.marketplace.notice = t!("marketplace.installed_notice").into_owned();
+                }
+                Event::Prepared(root, package, ticket)
+                    if project.as_ref() == Some(&root)
+                        && self.marketplace.pending_activation == Some(ticket) =>
+                {
+                    self.marketplace.pending_activation = None;
+                    self.activate_marketplace(&root, *package, ctx);
+                }
+                Event::Prepared(..) => {}
+            }
+        }
+        if self.marketplace.vsix.is_some() && !self.extensions.active() {
+            self.marketplace.vsix = None;
+        }
+    }
+
+    pub(super) fn marketplace_panel(&mut self, ui: &mut Ui) {
+        let root = self.workspace.as_ref().map(Workspace::root);
+        match self.marketplace.show(ui, root) {
+            Some(view::Action::Task(task)) => {
+                self.marketplace.send(task);
+            }
+            Some(view::Action::Activate(project, plugin, hash)) => {
+                self.marketplace.ticket = self.marketplace.ticket.wrapping_add(1);
+                let ticket = self.marketplace.ticket;
+                if self
+                    .marketplace
+                    .send(Task::Activate(project, plugin, hash, ticket))
+                {
+                    self.marketplace.pending_activation = Some(ticket);
+                }
+            }
+            Some(view::Action::Stop(plugin)) => self.stop_marketplace(&plugin),
+            Some(view::Action::Change(task, plugin)) => {
+                self.stop_marketplace(&plugin);
+                self.marketplace.send(task);
+            }
+            None => {}
+        }
+    }
+
+    fn activate_marketplace(&mut self, root: &Path, package: Prepared, ctx: &Context) {
+        match &package.runtime {
+            Runtime::Vsix(extension) => {
+                if let Err(error) = self.activate_marketplace_vsix(root, extension, ctx) {
+                    self.marketplace.notice = error.to_string();
+                    return;
+                }
+                self.marketplace.vsix = Some(package);
+            }
+            Runtime::Elastic => {
+                if !self.preferences.elasticsearch_enabled {
+                    self.marketplace.notice = t!("marketplace.error.enable_elastic").into_owned();
+                    return;
+                }
+                self.close_elastic_views();
+                self.restore_bundled_elastic();
+                let mut host = std::mem::replace(
+                    &mut self.elastic_host,
+                    neruvik_plugin_host::Host::installed_at(package.directory.path().to_owned()),
+                );
+                host.stop();
+                std::thread::spawn(move || drop(host));
+                self.marketplace.native = Some(package);
+            }
+        }
+        self.marketplace.notice.clear();
+    }
+
+    fn stop_marketplace(&mut self, plugin: &str) {
+        self.marketplace.pending_activation = None;
+        if self
+            .marketplace
+            .vsix
+            .as_ref()
+            .is_some_and(|active| active.release.id == plugin)
+        {
+            self.extensions.stop();
+            self.marketplace.vsix = None;
+        }
+        if self
+            .marketplace
+            .native
+            .as_ref()
+            .is_some_and(|active| active.release.id == plugin)
+        {
+            self.close_elastic_views();
+            self.restore_bundled_elastic();
+        }
+    }
+
+    pub(super) fn reset_marketplace_project(&mut self) {
+        self.marketplace.updates.clear();
+        self.stop_marketplace_vsix();
+        self.restore_bundled_elastic();
+    }
+
+    pub(super) fn stop_marketplace_vsix(&mut self) {
+        self.marketplace.pending_activation = None;
+        if self.marketplace.vsix.is_some() {
+            self.extensions.stop();
+            self.marketplace.vsix = None;
+        }
+    }
+
+    fn restore_bundled_elastic(&mut self) {
+        if let Some(active) = self.marketplace.native.take() {
+            let mut host = std::mem::replace(
+                &mut self.elastic_host,
+                neruvik_plugin_host::Host::new(self.preferences.elasticsearch_enabled),
+            );
+            host.stop();
+            std::thread::spawn(move || {
+                drop(host);
+                drop(active);
+            });
+        }
+    }
+}

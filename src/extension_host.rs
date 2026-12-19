@@ -1,4 +1,4 @@
-mod vsix;
+pub(super) mod vsix;
 
 use crate::{App, Document, diagnostics::Diagnostic, language, workspace};
 use egui::{Context, Ui};
@@ -421,6 +421,18 @@ impl Extensions {
 }
 
 impl App {
+    #[cfg(feature = "marketplace")]
+    pub(crate) fn activate_marketplace_vsix(
+        &mut self,
+        project: &Path,
+        extension: &Extension,
+        ctx: &Context,
+    ) -> io::Result<()> {
+        self.extensions.stop();
+        self.extensions.host = Some(Host::start(project, extension, ctx)?);
+        Ok(())
+    }
+
     pub(super) fn poll_extensions(&mut self, ctx: &Context) {
         let Some(project) = self.workspace.as_ref().map(crate::Workspace::root) else {
             return;
@@ -444,7 +456,11 @@ impl App {
     }
 
     pub(super) fn extension_panel(&mut self, ui: &mut Ui) {
-        let Some(project) = self.workspace.as_ref().map(crate::Workspace::root) else {
+        let Some(project) = self
+            .workspace
+            .as_ref()
+            .map(|workspace| workspace.root().to_owned())
+        else {
             return;
         };
         ui.separator();
@@ -456,7 +472,7 @@ impl App {
             )
             .clicked()
         {
-            self.extensions.install(project, ui.ctx());
+            self.extensions.install(&project, ui.ctx());
         }
         if self.extensions.installing.is_some() {
             ui.spinner();
@@ -480,17 +496,19 @@ impl App {
             }
         }
         if let Some((index, active)) = toggled {
+            #[cfg(feature = "marketplace")]
+            self.stop_marketplace_vsix();
             self.extensions.stop();
             if active {
                 let extension = &self.extensions.installed[index];
-                match Host::start(project, extension, ui.ctx()) {
+                match Host::start(&project, extension, ui.ctx()) {
                     Ok(host) => self.extensions.host = Some(host),
                     Err(error) => {
                         self.status = t!(
                             "extension.error.host",
                             name = extension.id,
                             error = error,
-                            log = log_path(project, &extension.id).display()
+                            log = log_path(&project, &extension.id).display()
                         )
                         .into_owned();
                     }
@@ -612,6 +630,8 @@ exports.activate = ({subscriptions}) => {
             name: "Fixture".into(),
             root: root.clone(),
             entry,
+            #[cfg(feature = "marketplace")]
+            version: None,
         };
         app.extensions.host = Some(Host::start(&root, &extension, &ctx)?);
         let uri = language::uri(&root.join(source))?;

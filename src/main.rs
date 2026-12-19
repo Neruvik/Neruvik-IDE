@@ -17,6 +17,8 @@ mod completion;
 mod conflicts;
 mod credentials;
 mod database;
+#[cfg(feature = "marketplace")]
+mod marketplace;
 use neruvik_editor::dataflow;
 mod debugger;
 mod diagnostics;
@@ -715,6 +717,8 @@ struct App {
     carets: carets::Carets,
     elastic: elasticsearch::Panel,
     elastic_host: neruvik_plugin_host::Host,
+    #[cfg(feature = "marketplace")]
+    marketplace: marketplace::Marketplace,
     elastic_workspace: elastic_workspace::Panel,
     git: git::Panel,
     welcome: welcome::Screen,
@@ -755,6 +759,15 @@ impl App {
         let recent_path = workspace::recent_path();
         let preferences = preferences::Preferences::load(preferences_path.as_deref());
         let elastic_host = neruvik_plugin_host::Host::new(preferences.elasticsearch_enabled);
+        #[cfg(feature = "marketplace")]
+        let marketplace = marketplace::Marketplace::new(
+            if cfg!(test) {
+                None
+            } else {
+                preferences_path.as_deref()
+            },
+            ctx,
+        );
         let mut app = Self {
             palette: ui::Palette::default(),
             find: ui::LineDialog::default(),
@@ -860,6 +873,8 @@ impl App {
             carets: carets::Carets::default(),
             elastic: elasticsearch::Panel::default(),
             elastic_host,
+            #[cfg(feature = "marketplace")]
+            marketplace,
             elastic_workspace: elastic_workspace::Panel::default(),
             git: git::Panel::default(),
             welcome: welcome::Screen::default(),
@@ -894,6 +909,8 @@ impl App {
         self.tabs.clear();
         self.active = None;
         self.clients.clear();
+        #[cfg(feature = "marketplace")]
+        self.reset_marketplace_project();
         self.extensions = extension_host::Extensions::default();
         self.failed_servers.clear();
         self.server_crashes.clear();
@@ -1427,6 +1444,8 @@ impl App {
         self.poll_work_job(ctx);
         self.poll_language_servers(ctx);
         self.poll_extensions(ctx);
+        #[cfg(feature = "marketplace")]
+        self.poll_marketplace(ctx);
         if self.completion.auto && !self.carets.is_multi() {
             let delay = Duration::from_millis(300);
             if self.completion.last_edit.elapsed() >= delay {

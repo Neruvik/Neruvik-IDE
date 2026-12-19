@@ -18,6 +18,12 @@ The minimal aliases select `--no-default-features --features minimal`. They use 
 
 Cargo caches each feature combination separately. Stick to one during a work session. The dev profile optimizes egui, epaint, harfrust, read-fonts and syntect while keeping most dependencies at the default development optimization level. The release profile is unchanged. The translation catalog lives in `neruvik-locales` and is regenerated when files under `locales/` change.
 
+## Use the local plugin marketplace
+
+The default build includes the SQLite marketplace. A minimal build can opt in with
+`cargo fast --features marketplace`. See the [marketplace guide](../site/plugins/marketplace.html)
+for source setup, signed catalogs, explicit activation, and rollback.
+
 ## Develop HTTP request scripts
 
 If you use the `http-scripts` feature, build the separate engine with

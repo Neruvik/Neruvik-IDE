@@ -93,7 +93,11 @@ impl App {
                     Sidebar::Project => self.project_tree(ui, ctx),
                     Sidebar::Git => self.git_panel(ui, ctx),
                     Sidebar::Specs => self.specs_panel(ui, ctx),
-                    Sidebar::Plugins => self.plugin_panel(ui),
+                    Sidebar::Plugins => {
+                        egui::ScrollArea::vertical()
+                            .id_salt("project-plugins")
+                            .show(ui, |ui| self.plugin_panel(ui));
+                    }
                     Sidebar::Scratches => self.scratch_panel(ui),
                     Sidebar::Reviews => self.reviews_panel(ui, ctx),
                     Sidebar::Databases => self.database_panel(ui, ctx),
@@ -444,6 +448,8 @@ impl App {
         if enabled != self.preferences.elasticsearch_enabled {
             self.save_preferences();
         }
+        #[cfg(feature = "marketplace")]
+        self.marketplace_panel(ui);
         ui.separator();
         let Some(workspace) = &mut self.workspace else {
             ui.label(t!("sidebar.plugins.open_folder"));
