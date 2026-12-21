@@ -209,7 +209,11 @@ impl App {
                     &mut targets,
                     &mut self.tree_state,
                 );
-                shown.or(self.project_tree_background(ui))
+                shown.or(Self::project_tree_background(
+                    ui,
+                    self.tree_state.clipboard.is_some(),
+                    &self.shortcut_registry,
+                ))
             });
         let action = tree.inner;
         tree_menu::drag_label(ctx);
@@ -241,7 +245,11 @@ impl App {
         }
     }
 
-    fn project_tree_background(&self, ui: &mut Ui) -> Option<TreeAction> {
+    fn project_tree_background(
+        ui: &mut Ui,
+        can_paste: bool,
+        shortcuts: &crate::shortcuts::Registry,
+    ) -> Option<TreeAction> {
         // The empty space under the rows opens the menu of the project itself.
         let rest = ui.allocate_response(ui.available_size(), egui::Sense::click_and_drag());
         let root = Path::new("");
@@ -250,8 +258,8 @@ impl App {
             path: root,
             directory: true,
             excluded: false,
-            can_paste: self.tree_state.clipboard.is_some(),
-            shortcuts: &self.shortcut_registry,
+            can_paste,
+            shortcuts,
         };
         let mut chosen = None;
         rest.context_menu(|ui| chosen = tree_menu::context_menu(ui, &menu));
