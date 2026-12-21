@@ -418,6 +418,10 @@ impl App {
 
     /// Line edits on ⌘/Ctrl+/, ⌘/Ctrl+D, ⌘/Ctrl+Shift+K and Alt+↑/↓ in the focused editor.
     pub(super) fn line_shortcuts(&mut self, ctx: &Context, index: usize) -> bool {
+        // A dialog in front of the editor (the rebase list uses Alt+↑/↓) owns the keys.
+        if self.git.rewrite.is_some() {
+            return false;
+        }
         let id = ui::editor::editor_id(
             self.workspace.as_ref().map(Workspace::root),
             &self.tabs[index].relative,

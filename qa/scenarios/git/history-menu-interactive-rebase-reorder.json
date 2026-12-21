@@ -1,0 +1,122 @@
+{
+  "name": "Reorder commits in the interactive rebase dialog",
+  "feature": "git.history-menu",
+  "fixture": "rust-basic",
+  "git": true,
+  "files": {
+    ".gitignore": ".neruvik/\n"
+  },
+  "setup": [
+    {
+      "write_file": {
+        "path": "docs/first.txt",
+        "text": "one\n"
+      }
+    },
+    {
+      "git": [
+        "add",
+        "."
+      ]
+    },
+    {
+      "git": [
+        "commit",
+        "--quiet",
+        "--message=First note"
+      ]
+    },
+    {
+      "write_file": {
+        "path": "docs/second.txt",
+        "text": "two\n"
+      }
+    },
+    {
+      "git": [
+        "add",
+        "."
+      ]
+    },
+    {
+      "git": [
+        "commit",
+        "--quiet",
+        "--message=Second note"
+      ]
+    },
+    {
+      "write_file": {
+        "path": "docs/third.txt",
+        "text": "three\n"
+      }
+    },
+    {
+      "git": [
+        "add",
+        "."
+      ]
+    },
+    {
+      "git": [
+        "commit",
+        "--quiet",
+        "--message=Third note"
+      ]
+    }
+  ],
+  "modes": [
+    "headless"
+  ],
+  "steps": [
+    {
+      "open": "src/lib.rs"
+    },
+    {
+      "click": "File history"
+    },
+    {
+      "click": "\u00d7"
+    },
+    {
+      "expect": {
+        "visible": "Third note"
+      }
+    },
+    {
+      "right_click": "First note"
+    },
+    {
+      "click": "Interactive rebase from here\u2026"
+    },
+    {
+      "expect": {
+        "visible": "Start rebase"
+      }
+    },
+    {
+      "expect": {
+        "visible": "Rebase will rewrite history. No commit has been pushed."
+      }
+    },
+    {
+      "keys": "Alt+ArrowDown Alt+ArrowDown"
+    },
+    {
+      "click": "Start rebase"
+    },
+    {
+      "expect": {
+        "status_contains": "History rewritten"
+      }
+    },
+    {
+      "expect": {
+        "git": {
+          "subject": "First note"
+        }
+      }
+    }
+  ],
+  "notes": "The first commit is highlighted when the dialog opens; Alt+ArrowDown twice moves it behind the other two, so First note is replayed last."
+}
