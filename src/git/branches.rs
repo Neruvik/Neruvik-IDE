@@ -440,6 +440,8 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
         git_in(root, &["init", "--quiet", "--initial-branch=main"]);
+        git_in(root, &["config", "user.name", "T"]);
+        git_in(root, &["config", "user.email", "t@example.com"]);
         commit(root, "one.txt", "one");
         git_in(root, &["tag", "v1.9"]);
         git_in(root, &["tag", "v1.10"]);
