@@ -13,6 +13,8 @@ pub const EVENT: &str = "ui.event";
 pub const UNMOUNT: &str = "ui.unmount";
 /// The plugin no longer has the snapshot referenced by an event.
 pub const STALE_VIEW: i32 = -32006;
+/// Maximum UTF-8 byte length of a view, section or control identifier.
+pub const MAX_ID_BYTES: usize = 96;
 
 const MAX_SECTIONS: usize = 32;
 const MAX_CONTROLS: usize = 256;
@@ -271,7 +273,7 @@ impl ControlKind {
 
 fn valid_id(id: &str) -> bool {
     !id.is_empty()
-        && id.len() <= 96
+        && id.len() <= MAX_ID_BYTES
         && id
             .bytes()
             .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.'))

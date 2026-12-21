@@ -22,12 +22,14 @@ const CLICK_TIMEOUT: f64 = 3.0;
 /// Run one scenario file, or return `None` when it does not run headless.
 pub fn run(file: &Path) -> Result<Option<Report>, String> {
     let scenario = Scenario::load(file)?;
+    #[cfg(feature = "marketplace")]
+    let mut scenario = scenario;
     if !cfg!(feature = "http-scripts") && scenario.feature == "data.http-scripts" {
         return Ok(None);
     }
     let uses_marketplace = matches!(
         scenario.feature.as_str(),
-        "extensions.marketplace" | "extensions.native-registration"
+        "extensions.marketplace" | "extensions.native-registration" | "extensions.sdk-counter"
     );
     if !cfg!(feature = "marketplace") && uses_marketplace {
         return Ok(None);
@@ -68,7 +70,7 @@ pub fn run(file: &Path) -> Result<Option<Report>, String> {
     let app = isolated_app(&ctx, &project.root, &scenario, preferences, trusted_root);
     #[cfg(feature = "marketplace")]
     let app = if let Some(profile) = marketplace_profile.as_ref() {
-        with_marketplace(app, &ctx, profile.path(), file, &scenario)?
+        with_marketplace(app, &ctx, profile.path(), file, &mut scenario)?
     } else {
         app
     };
@@ -306,13 +308,26 @@ fn with_marketplace(
     ctx: &egui::Context,
     profile: &Path,
     file: &Path,
-    scenario: &Scenario,
+    scenario: &mut Scenario,
 ) -> Result<App, String> {
-    if scenario.feature == "extensions.native-registration" {
-        let binary = super::fakes::compiled(file)?;
-        crate::marketplace::tests::seed_sdk_ui(profile, &binary)?;
-    } else {
-        crate::marketplace::tests::seed_ui(profile)?;
+    match scenario.feature.as_str() {
+        "extensions.native-registration" => {
+            let binary = super::fakes::compiled(file)?;
+            crate::marketplace::tests::seed_sdk_ui(profile, &binary)?;
+        }
+        "extensions.sdk-counter" => {
+            let (catalog, key) = crate::marketplace::tests::counter_catalog(profile)?;
+            for step in &mut scenario.steps {
+                if let scenario::Step::Paste(text) = step {
+                    match text.as_str() {
+                        "${COUNTER_CATALOG}" => *text = catalog.display().to_string(),
+                        "${COUNTER_PUBLIC_KEY}" => text.clone_from(&key),
+                        _ => {}
+                    }
+                }
+            }
+        }
+        _ => crate::marketplace::tests::seed_ui(profile)?,
     }
     app.marketplace =
         crate::marketplace::Marketplace::new(Some(&profile.join("preferences.json")), ctx);

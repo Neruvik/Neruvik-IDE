@@ -42,8 +42,12 @@ under its own Marketplace directory with a fixed launcher name. Project
 configuration supplies neither an installation root nor a launcher.
 **Allow and run** approves startup separately for that installation and
 verifies the package again. The host checks the worker identity at the
-handshake. Generic entries report startup and process status in the
-Marketplace. Closing the project or choosing **Stop plugin** stops the worker.
+handshake. After startup, **Open plugin panel** mounts the default view of a
+third-party worker that declares `neruvik.ui.v1`. Its view ID is the plugin ID
+and can contain up to 96 bytes. The Marketplace renders text fields, selectors
+and buttons, and forwards explicit button events with the mounted revision.
+Named regions, integration output tabs and host actions are reserved for bundled
+integrations. Closing the project or choosing **Stop plugin** stops the worker.
 
 ### Permissions and dependencies
 

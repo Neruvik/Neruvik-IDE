@@ -25,7 +25,18 @@ python3 scripts/check-plugin-examples.py target/debug/examples</code></pre>
 my-plugin/
   Cargo.toml
   src/main.rs</code></pre>
-    <p>Run <code>cargo build --manifest-path my-plugin/Cargo.toml</code> from the parent directory. Change the plugin ID and method before registering it in a trusted development build. The SDK examples exercise the runtime directly. IDE integration currently requires a registered installation slot.</p>
+    <p>Run <code>cargo build --manifest-path my-plugin/Cargo.toml</code> from the parent directory. Choose your own plugin ID and method when adapting the template.</p>
+    <h2>Install Counter from a signed local catalog</h2>
+    <p>Build the Marketplace-enabled IDE and example from the checkout. The packaging script needs Python 3 and OpenSSL 3 or later on PATH. It creates a new catalog directory and a temporary signing key for this example.</p>
+    <pre><code>cargo build --locked -p neruvik
+cargo build --locked -p neruvik-plugin-sdk --example counter
+python3 scripts/package-sdk-counter.py target/debug/examples/counter target/counter-catalog</code></pre>
+    <p>On Windows use <code>counter.exe</code> as the input. The command prints an absolute path to the catalog and its public key. For a fresh profile, point <code>NERUVIK_CONFIG_DIR</code> at an empty directory when starting the IDE.</p>
+    <ol>
+      <li>Open a project. In <strong>Project Plugins → Catalog sources</strong>, add a source of type <strong>Local file or directory</strong>. Enter a source name, the printed catalog path and its public key.</li>
+      <li>Find <strong>SDK Counter</strong> and click <strong>Install</strong>. Select <strong>Allow and run</strong>, then <strong>Open plugin panel</strong>.</li>
+      <li>Click <strong>Count 0</strong> and check that the panel shows <strong>Count 1</strong>. Choose <strong>Stop plugin</strong> to stop the worker and close its panel. A new run starts at <strong>Count 0</strong>.</li>
+    </ol>
     <h2>Rebuild the Elasticsearch panel</h2>
     <ol>
       <li>Build and stage the worker with <code>cargo build --locked -p neruvik-elastic</code> and <code>sh scripts/stage-elastic-plugin.sh target/debug</code>.</li>

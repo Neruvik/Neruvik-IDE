@@ -6,7 +6,7 @@ use serde_json::json;
 use sha2::{Digest as _, Sha256};
 use std::fs;
 use std::io::{self, Write as _};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use zip::{ZipWriter, write::SimpleFileOptions};
 
 const ID: &str = "example.lint";
@@ -122,6 +122,38 @@ fn sdk_release(binary: &[u8]) -> Release {
         permissions: vec![],
         dependencies: vec![],
     }
+}
+
+pub(crate) fn counter_catalog(profile: &Path) -> Result<(PathBuf, String), String> {
+    use super::store::io_error;
+    if let Some(directory) = std::env::var_os("NERUVIK_QA_COUNTER_CATALOG") {
+        let directory = dunce::canonicalize(directory).map_err(io_error)?;
+        let key = fs::read_to_string(directory.join("public-key.txt")).map_err(io_error)?;
+        return Ok((directory.join("catalog.json"), key.trim().to_owned()));
+    }
+
+    let executable = std::env::current_exe().map_err(io_error)?;
+    let name = format!("counter{}", std::env::consts::EXE_SUFFIX);
+    let binary = executable
+        .ancestors()
+        .map(|dir| dir.join("examples").join(&name))
+        .find(|path| path.is_file())
+        .ok_or(
+            "Build the Counter example with cargo build -p neruvik-plugin-sdk --example counter",
+        )?;
+    let directory = profile.join("counter-source");
+    fs::create_dir(&directory).map_err(io_error)?;
+    let bytes = fs::read(binary).map_err(io_error)?;
+    let mut release = sdk_release(&bytes);
+    release.id = "example.counter".into();
+    release.name = "SDK Counter".into();
+    release.version = semver::Version::new(0, 1, 0);
+    release.capabilities = vec![neruvik_plugin_api::ui::CAPABILITY.into()];
+    fs::write(directory.join(&release.artifact), bytes).map_err(io_error)?;
+    let key = signer(1);
+    write_catalog(&directory, &key, &catalog(1, release))?;
+    let public = STANDARD.encode(key.public_key().as_ref());
+    Ok((directory.join("catalog.json"), public))
 }
 
 #[test]

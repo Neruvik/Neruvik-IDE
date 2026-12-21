@@ -39,7 +39,7 @@ pub(super) struct Console {
 impl Default for Console {
     fn default() -> Self {
         Self {
-            view: PluginView::new(neruvik_plugin_api::elastic::REST_VIEW),
+            view: super::elastic_panel(neruvik_plugin_api::elastic::REST_VIEW),
             status: String::new(),
             history: VecDeque::new(),
             response: None,

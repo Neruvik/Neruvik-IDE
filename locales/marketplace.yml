@@ -104,6 +104,21 @@ marketplace.native_starting:
 marketplace.native_running:
   en: "Native plugin is running."
   pl: "Wtyczka natywna działa."
+marketplace.native_stopping:
+  en: "Stopping native plugin…"
+  pl: "Zatrzymywanie wtyczki natywnej…"
+marketplace.open_native_panel:
+  en: "Open plugin panel"
+  pl: "Otwórz panel wtyczki"
+marketplace.native_panel_loading:
+  en: "Opening plugin panel…"
+  pl: "Otwieranie panelu wtyczki…"
+marketplace.native_panel_unsupported:
+  en: "This panel requests content provided by a bundled integration."
+  pl: "Panel wymaga treści udostępnianej przez dołączoną integrację."
+marketplace.native_action_unsupported:
+  en: "This action requires a bundled IDE integration."
+  pl: "Ta akcja wymaga dołączonej integracji IDE."
 marketplace.update:
   en: "Update to %{version}"
   pl: "Zaktualizuj do %{version}"
@@ -185,6 +200,9 @@ marketplace.error.enable_elastic:
 marketplace.error.native_start:
   en: "The native plugin failed to start or its process exited."
   pl: "Nie udało się uruchomić wtyczki natywnej lub jej proces zakończył działanie."
+marketplace.error.native_panel:
+  en: "The plugin could not open or update its panel."
+  pl: "Wtyczka nie mogła otworzyć lub zaktualizować swojego panelu."
 marketplace.update_notice:
   en: "Plugin updates available (%{count})"
   pl: "Dostępne aktualizacje wtyczek (%{count})"

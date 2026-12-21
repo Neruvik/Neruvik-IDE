@@ -4,7 +4,6 @@ mod dashboard;
 mod document;
 mod indices;
 mod layout;
-mod plugin_view;
 mod queries;
 mod rest;
 
@@ -13,6 +12,7 @@ use super::{
     Workspace, chrome, json, mpsc, pal, tools,
 };
 use crate::elasticsearch::{self, Auth};
+use crate::plugin_ui::panel as plugin_view;
 
 use neruvik_plugin_api::{
     elastic::{
@@ -25,6 +25,14 @@ use neruvik_plugin_api::{
 use std::borrow::Cow;
 
 type RequestResult = Result<(elasticsearch::HttpResponse, u128, indices::Supplement), String>;
+
+fn elastic_panel(id: &str) -> plugin_view::PluginView {
+    plugin_view::PluginView::new(
+        id,
+        |error| elasticsearch::plugin_error(error.clone()),
+        "es.connecting",
+    )
+}
 
 pub struct Panel {
     environment: String,
@@ -82,7 +90,7 @@ impl Default for Panel {
         Self {
             environment: String::new(),
             page: Page::Overview,
-            navigation: plugin_view::PluginView::new(NAVIGATION_VIEW),
+            navigation: elastic_panel(NAVIGATION_VIEW),
             draft: elasticsearch::Config::default(),
             secret: String::new(),
             rest: rest::Console::default(),
@@ -92,10 +100,10 @@ impl Default for Panel {
             analysis: analysis::Analysis::default(),
             connection: connection::Test::default(),
             diagnostic: None,
-            diagnostics_view: plugin_view::PluginView::new(DIAGNOSTICS_VIEW),
-            overview_view: plugin_view::PluginView::new(OVERVIEW_VIEW),
-            indices_view: plugin_view::PluginView::new(INDICES_VIEW),
-            analysis_view: plugin_view::PluginView::new(ANALYSIS_VIEW),
+            diagnostics_view: elastic_panel(DIAGNOSTICS_VIEW),
+            overview_view: elastic_panel(OVERVIEW_VIEW),
+            indices_view: elastic_panel(INDICES_VIEW),
+            analysis_view: elastic_panel(ANALYSIS_VIEW),
             response: String::new(),
             status: String::new(),
             data: Value::Null,

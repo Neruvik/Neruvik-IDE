@@ -1,5 +1,7 @@
 //! Renders declarative plugin forms with local widget state.
 
+pub(crate) mod panel;
+
 use egui::{RichText, Ui};
 use neruvik_plugin_api::ui::{Control, ControlKind, Event, OutputTab, View};
 use std::collections::{BTreeMap, BTreeSet};

@@ -188,7 +188,11 @@ impl Release {
             return self.protocol_version == Some(VERSION)
                 && self.capabilities.iter().all(|capability| {
                     seen.insert(capability.as_str())
-                        && (capability == ui::CAPABILITY || self.publisher_method(capability))
+                        && (if capability == ui::CAPABILITY {
+                            self.id.len() <= ui::MAX_ID_BYTES
+                        } else {
+                            self.publisher_method(capability)
+                        })
                 });
         }
         let identity = kind.identity(self);

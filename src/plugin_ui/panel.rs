@@ -1,5 +1,4 @@
-use crate::elasticsearch::plugin_error;
-use crate::plugin_ui::Form;
+use super::Form;
 use egui::Ui;
 use neruvik_plugin_api::ui::{
     Action, ControlKind, Event, Mount, OutputTab, Patch, Section, Unmount, View,
@@ -14,14 +13,14 @@ enum Update {
     Patch(Patch),
 }
 
-pub(super) struct Region<'a> {
+pub(crate) struct Region<'a> {
     view: &'a View,
     section: &'a Section,
-    pub(super) enabled: bool,
+    pub(crate) enabled: bool,
 }
 
 impl Region<'_> {
-    pub(super) fn tabs(&self) -> &[neruvik_plugin_api::ui::Tab] {
+    pub(crate) fn tabs(&self) -> &[neruvik_plugin_api::ui::Tab] {
         self.section
             .controls
             .iter()
@@ -32,7 +31,7 @@ impl Region<'_> {
             .unwrap_or_default()
     }
 
-    pub(super) fn label(&self, action: &str) -> Option<&str> {
+    pub(crate) fn label(&self, action: &str) -> Option<&str> {
         self.section
             .controls
             .iter()
@@ -42,7 +41,7 @@ impl Region<'_> {
             })
     }
 
-    pub(super) fn event<const N: usize>(
+    pub(crate) fn event<const N: usize>(
         &self,
         action: &str,
         fields: [(&str, String); N],
@@ -63,8 +62,10 @@ impl Region<'_> {
     }
 }
 
-pub(super) struct PluginView {
-    id: &'static str,
+pub(crate) struct PluginView {
+    id: String,
+    error_message: fn(&Error) -> String,
+    loading_key: &'static str,
     form: Form,
     view: Option<View>,
     generation: Option<u64>,
@@ -76,9 +77,15 @@ pub(super) struct PluginView {
 }
 
 impl PluginView {
-    pub(super) fn new(id: &'static str) -> Self {
+    pub(crate) fn new(
+        id: &str,
+        error_message: fn(&Error) -> String,
+        loading_key: &'static str,
+    ) -> Self {
         Self {
-            id,
+            id: id.into(),
+            error_message,
+            loading_key,
             form: Form::default(),
             view: None,
             generation: None,
@@ -90,13 +97,13 @@ impl PluginView {
         }
     }
 
-    pub(super) fn set_query(&mut self, method: String, path: String, body: String) {
+    pub(crate) fn set_query(&mut self, method: String, path: String, body: String) {
         self.form.set("method", method);
         self.form.set("path", path);
         self.form.set("body", body);
     }
 
-    pub(super) fn show(
+    pub(crate) fn show(
         &mut self,
         ui: &mut Ui,
         client: &Client,
@@ -108,7 +115,7 @@ impl PluginView {
         })
     }
 
-    pub(super) fn show_regions(
+    pub(crate) fn show_regions(
         &mut self,
         ui: &mut Ui,
         client: &Client,
@@ -137,7 +144,7 @@ impl PluginView {
         })
     }
 
-    pub(super) fn show_with(
+    pub(crate) fn show_with(
         &mut self,
         ui: &mut Ui,
         client: &Client,
@@ -175,10 +182,10 @@ impl PluginView {
             ui.label(error);
         } else {
             let status_message = match status {
-                Status::Failed(error) => Some(plugin_error(error.clone())),
-                Status::Disabled => Some(plugin_error(Error::Disabled)),
-                Status::Stopped => Some(plugin_error(Error::Stopped)),
-                _ if self.view.is_none() => Some(t!("es.connecting").into_owned()),
+                Status::Failed(error) => Some((self.error_message)(error)),
+                Status::Disabled => Some((self.error_message)(&Error::Disabled)),
+                Status::Stopped => Some((self.error_message)(&Error::Stopped)),
+                _ if self.view.is_none() => Some(t!(self.loading_key).into_owned()),
                 _ => None,
             };
             if let Some(message) = status_message {
@@ -209,11 +216,11 @@ impl PluginView {
         action
     }
 
-    pub(super) fn output(&mut self, ui: &mut Ui) -> Option<&OutputTab> {
+    pub(crate) fn output(&mut self, ui: &mut Ui) -> Option<&OutputTab> {
         self.form.output(ui, self.view.as_ref()?)
     }
 
-    pub(super) fn close(&mut self, client: Client) {
+    pub(crate) fn close(&mut self, client: Client) {
         self.release(client);
         self.reset_mount();
         self.view = None;
@@ -260,10 +267,10 @@ impl PluginView {
 
     fn mount(&mut self, ui: &Ui, client: Client) {
         self.attempted = true;
-        let id = self.id;
+        let id = self.id.clone();
         self.send(ui, move |locale| {
             let request = Mount {
-                view: id.into(),
+                view: id,
                 locale: locale.into(),
             };
             client.mount_view(&request).map(Update::Snapshot)
@@ -319,7 +326,7 @@ impl PluginView {
                 None
             }
             Err(error) => {
-                self.error = Some(plugin_error(error));
+                self.error = Some((self.error_message)(&error));
                 None
             }
         }

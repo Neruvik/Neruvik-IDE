@@ -58,6 +58,7 @@ jobs:
         run: |
           cargo build --locked --all-targets -p neruvik
           cargo build --locked --all-targets -p neruvik-elastic -p neruvik-http-script -p neruvik-database -p neruvik-http -p neruvik-framework --features neruvik-database/workers,neruvik-http/worker,neruvik-framework/worker
+          cargo build --locked -p neruvik-plugin-sdk --example counter
           sh scripts/stage-elastic-plugin.sh target/debug
           sh scripts/stage-optional-plugins.sh target/debug
       - name: Headless scenarios, three runs

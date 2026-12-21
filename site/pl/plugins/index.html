@@ -25,7 +25,18 @@ python3 scripts/check-plugin-examples.py target/debug/examples</code></pre>
 my-plugin/
   Cargo.toml
   src/main.rs</code></pre>
-    <p>W katalogu nadrzędnym uruchom <code>cargo build --manifest-path my-plugin/Cargo.toml</code>. Zmień identyfikator wtyczki i nazwę metody przed zarejestrowaniem ich w zaufanej kompilacji deweloperskiej. Przykłady SDK sprawdzają komunikację bezpośrednio. Podłączenie do IDE wymaga obecnie zarejestrowanego miejsca instalacji.</p>
+    <p>W katalogu nadrzędnym uruchom <code>cargo build --manifest-path my-plugin/Cargo.toml</code>. Przy adaptowaniu szablonu wybierz własny identyfikator wtyczki i nazwę metody.</p>
+    <h2>Zainstaluj Counter z podpisanego katalogu lokalnego</h2>
+    <p>Zbuduj IDE z Marketplace i przykład w lokalnej kopii repozytorium. Skrypt pakujący wymaga Pythona 3 oraz OpenSSL 3 lub nowszego w PATH. Utworzy nowy katalog i jednorazowy klucz do podpisania przykładu.</p>
+    <pre><code>cargo build --locked -p neruvik
+cargo build --locked -p neruvik-plugin-sdk --example counter
+python3 scripts/package-sdk-counter.py target/debug/examples/counter target/counter-catalog</code></pre>
+    <p>Na Windows podaj plik <code>counter.exe</code>. Polecenie wypisze bezwzględną ścieżkę do katalogu i jego klucz publiczny. Aby zacząć z czystym profilem, przed uruchomieniem IDE ustaw <code>NERUVIK_CONFIG_DIR</code> na pusty katalog.</p>
+    <ol>
+      <li>Otwórz projekt. W <strong>Wtyczki projektu → Źródła katalogu</strong> dodaj źródło typu <strong>Lokalny plik lub katalog</strong>. Wpisz nazwę i wklej ścieżkę oraz klucz publiczny.</li>
+      <li>Znajdź <strong>SDK Counter</strong> i kliknij <strong>Zainstaluj</strong>. Wybierz <strong>Zezwól i uruchom</strong>, a następnie <strong>Otwórz panel wtyczki</strong>.</li>
+      <li>Kliknij <strong>Count 0</strong> i sprawdź, czy panel pokazuje <strong>Count 1</strong>. Wybierz <strong>Zatrzymaj wtyczkę</strong>, aby zakończyć proces i zamknąć panel. Po ponownym uruchomieniu licznik zaczyna od <strong>Count 0</strong>.</li>
+    </ol>
     <h2>Przebuduj panel Elasticsearch</h2>
     <ol>
       <li>Zbuduj proces poleceniem <code>cargo build --locked -p neruvik-elastic</code> i przygotuj manifest poleceniem <code>sh scripts/stage-elastic-plugin.sh target/debug</code>.</li>

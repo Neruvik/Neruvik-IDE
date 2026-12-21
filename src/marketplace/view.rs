@@ -1,11 +1,10 @@
 use super::catalog::{Format, Source, SourceKind};
+use super::sdk::ActiveSdk;
 use super::store::{Installation, Package, Snapshot};
 use super::worker::Task;
 use egui::Ui;
-use neruvik_plugin_host::Status;
 use std::collections::BTreeMap;
 use std::path::Path;
-use std::time::Duration;
 
 pub(super) enum Action {
     Task(Task),
@@ -14,28 +13,10 @@ pub(super) enum Action {
     Change(Task, String),
 }
 
-pub(super) struct ActiveNative<'a> {
-    pub hash: &'a str,
-    pub status: Option<Status>,
-}
-
-impl ActiveNative<'_> {
-    fn show_status(&self, ui: &mut Ui) {
-        match &self.status {
-            Some(Status::Starting) => {
-                ui.label(t!("marketplace.native_starting"));
-                ui.ctx().request_repaint_after(Duration::from_millis(250));
-            }
-            Some(Status::Running { .. }) => {
-                ui.label(t!("marketplace.native_running"));
-                ui.ctx().request_repaint_after(Duration::from_millis(250));
-            }
-            Some(Status::Failed(error)) => {
-                ui.label(super::transfer::native_error(error));
-            }
-            _ => {}
-        }
-    }
+pub(super) struct ActivePlugins<'a> {
+    pub vsix: Option<&'a str>,
+    pub bundled: BTreeMap<&'a str, &'a str>,
+    pub sdk: &'a mut BTreeMap<String, ActiveSdk>,
 }
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
@@ -72,8 +53,7 @@ impl View {
         state: &Snapshot,
         installed: &[Installation],
         project: Option<&Path>,
-        vsix: Option<&str>,
-        native: &BTreeMap<&str, ActiveNative<'_>>,
+        active: &mut ActivePlugins<'_>,
     ) -> Option<Action> {
         let action = self.sources(ui, state);
         if project.is_none() {
@@ -99,7 +79,15 @@ impl View {
             let mut chosen = action;
             for (id, listing) in paged {
                 let card = ui
-                    .push_id(id, |ui| listing.show(ui, project, vsix, native.get(id.1)))
+                    .push_id(id, |ui| {
+                        listing.show(
+                            ui,
+                            project,
+                            active.vsix,
+                            active.bundled.get(id.1).copied(),
+                            active.sdk.get_mut(id.1),
+                        )
+                    })
                     .inner;
                 chosen = chosen.or(card);
             }
@@ -289,7 +277,8 @@ impl Listing<'_> {
         ui: &mut Ui,
         project: Option<&Path>,
         vsix: Option<&str>,
-        native: Option<&ActiveNative<'_>>,
+        bundled: Option<&str>,
+        sdk: Option<&mut ActiveSdk>,
     ) -> Option<Action> {
         let package = self.package()?;
         let release = &package.release;
@@ -320,18 +309,19 @@ impl Listing<'_> {
         let root = project?;
         if let Some(installation) = self.installed {
             let installed = &installation.package.release;
-            let active = match installed.format {
+            let sdk = sdk.filter(|worker| worker.package.release.sha256 == installed.sha256);
+            let hash = match installed.format {
                 Format::Vsix => vsix,
-                Format::Native => {
-                    native
-                        .filter(|worker| worker.hash == installed.sha256)
-                        .map(|worker| {
-                            worker.show_status(ui);
-                            worker.hash
-                        })
-                }
+                Format::Native => sdk
+                    .as_ref()
+                    .map(|worker| worker.package.release.sha256.as_str())
+                    .or(bundled),
             };
-            return self.installed_actions(ui, root, installation, active);
+            let action = self.installed_actions(ui, root, installation, hash);
+            if let Some(worker) = sdk {
+                worker.show(ui);
+            }
+            return action;
         }
         if incompatibility.is_none()
             && !self.pin_conflict
