@@ -296,6 +296,9 @@ dock.http.empty:
 dock.tab.problems:
   en: "Problems"
   pl: "Problemy"
+dock.tab.history:
+  en: "History"
+  pl: "Historia"
 dock.tab.tests:
   en: "Tests"
   pl: "Testy"
@@ -362,6 +365,18 @@ shell.closing.unsaved:
 shell.closing.running:
   en: "Background agents are still working (%{running}). Closing Neruvik stops them; whatever they have done stays in .neruvik/worktrees and returns when the project is opened again."
   pl: "Agenci w tle wciąż pracują (%{running}). Zamknięcie Neruvika przerwie ich pracę; to, co zdążyli zrobić, zostanie w .neruvik/worktrees i wróci po ponownym otwarciu projektu."
+shell.closing.confirm_title:
+  en: "Quit Neruvik?"
+  pl: "Zamknąć Neruvika?"
+shell.closing.confirm:
+  en: "Neruvik will close."
+  pl: "Neruvik zostanie zamknięty."
+shell.closing.quit:
+  en: "Quit"
+  pl: "Zamknij"
+shell.closing.dont_ask:
+  en: "Don't ask again (change in Settings)"
+  pl: "Nie pytaj więcej (zmiana w Ustawieniach)"
 shell.closing.back:
   en: "Back to Neruvik"
   pl: "Wróć do Neruvika"

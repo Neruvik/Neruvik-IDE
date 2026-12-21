@@ -76,6 +76,7 @@ Every run starts from a fresh copy of the fixture in a temporary folder, with:
 | `{"paste": "text"}` | Paste text. |
 | `{"click": "Save"}` | Click the widget with exactly this name: its accessible label, the hint of an empty text field, or the text of a list to choose from. Waits up to 3 seconds until there is exactly one, enabled and no longer moving. Headless only. |
 | `{"middle_click": "lib.rs"}` | Like `click`, with the middle button: it closes a tab. Headless only. |
+| `{"right_click": "src"}` | Like `click`, with the right button: it opens a context menu, whose entries `click` then picks. Headless only. |
 | `{"click_text": {"at": [line, column]}}` | Click in the editor's text. `"clicks": 2` selects a word, and `"modifiers": "Alt+Shift"` holds keys. Lines hidden in a fold do not count. |
 | `{"drag_text": {"from": [1, 1], "to": [3, 4]}}` | Drag over the editor's text, also with `modifiers`. |
 | `{"drop_files": ["src/lib.rs"]}` | Drop files of the project on the window. |
@@ -104,6 +105,7 @@ Every field that is set must hold at once. Lines and columns start at 1, and col
 | `clipboard` | The text last copied. In a live run, the real clipboard. |
 | `visible`, `hidden` | A widget with this name, as for `click`, is or is not on screen. Headless only. |
 | `shown_contains`, `shown_lacks` | The editor draws, or does not draw, this text. Unlike `text`, it leaves out the lines hidden in a fold. |
+| `blame_contains` | The Git blame of the line the caret is on, as `author hash subject`, contains this. |
 | `answer_contains` | The agent's last answer contains this. |
 | `git` | What Git says: `branch`, `subject` of the last commit, and the sorted file lists `staged`, `unstaged`, `untracked` and `conflicted`. |
 | `timeout_ms` | How long to wait for the state. |

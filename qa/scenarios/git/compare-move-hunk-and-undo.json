@@ -1,0 +1,63 @@
+{
+  "fixture": "rust-basic",
+  "git": true,
+  "files": {
+    ".gitignore": ".neruvik/\n",
+    "notes.txt": "one\ntwo\nthree\nfour\nfive\n"
+  },
+  "modes": [
+    "headless"
+  ],
+  "name": "Move a hunk from a commit into the working directory and undo it",
+  "feature": "git.move-changes",
+  "steps": [
+    {
+      "write_file": {
+        "path": "notes.txt",
+        "text": "one\nTWO\nthree\nfour\nfive\n"
+      }
+    },
+    {
+      "keys": "Mod+J"
+    },
+    {
+      "click": "Git"
+    },
+    {
+      "click": "Compare"
+    },
+    {
+      "click": "notes.txt"
+    },
+    {
+      "expect": {
+        "visible": "Move hunk"
+      }
+    },
+    {
+      "click": "Move hunk"
+    },
+    {
+      "expect": {
+        "files": {
+          "notes.txt": "one\ntwo\nthree\nfour\nfive\n"
+        }
+      }
+    },
+    {
+      "expect": {
+        "visible": "Undo move"
+      }
+    },
+    {
+      "click": "Undo move"
+    },
+    {
+      "expect": {
+        "files": {
+          "notes.txt": "one\nTWO\nthree\nfour\nfive\n"
+        }
+      }
+    }
+  ]
+}

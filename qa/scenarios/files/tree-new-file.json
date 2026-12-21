@@ -1,0 +1,20 @@
+{
+  "name": "A new file is named in the tree and opens in a tab",
+  "feature": "files.tree",
+  "fixture": "rust-basic",
+  "modes": ["headless"],
+  "steps": [
+    {"right_click": "src"},
+    {"click": "New"},
+    {"click": "File"},
+    {"type": "util.rs"},
+    {"keys": "Enter"},
+    {
+      "expect": {
+        "active": "src/util.rs",
+        "tabs": ["src/util.rs"],
+        "files": {"src/util.rs": ""}
+      }
+    }
+  ]
+}

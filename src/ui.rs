@@ -7,7 +7,10 @@ mod dock;
 pub(crate) mod editor;
 mod highlight;
 pub(crate) use highlight::colored_lines;
+pub(crate) mod commit_menu;
 pub(crate) mod line_rows;
+pub(crate) mod menu_icons;
+mod problem_card;
 mod problem_rows;
 mod rail;
 pub(super) mod references;
@@ -16,6 +19,7 @@ pub(crate) mod statusbar;
 mod tasks_panel;
 mod tests_panel;
 mod titlebar;
+pub(crate) mod tree_menu;
 
 use super::{
     App, Closing, Context, Dock, Frame, Key, Operation, RichText, Stroke, Workspace, pal,
@@ -114,7 +118,7 @@ impl App {
     }
 
     /// Asks before closing when files are unsaved or background tasks are working.
-    fn closing_window(&mut self, ctx: &Context) {
+    pub(super) fn closing_window(&mut self, ctx: &Context) {
         let files = match &self.closing {
             Closing::Files { revisions, .. } => Some(revisions.len()),
             Closing::Asking => None,
@@ -126,7 +130,10 @@ impl App {
         } else {
             self.tasks.running()
         };
-        let title = if running > 0 {
+        let plain = files.is_none() && !unsaved && running == 0;
+        let title = if plain {
+            t!("shell.closing.confirm_title")
+        } else if running > 0 {
             t!("shell.closing.tasks_title")
         } else {
             t!("shell.closing.unsaved_title")
@@ -141,6 +148,16 @@ impl App {
                     ui.label(t!("editor.tab.confirm_close", count = count));
                 } else if unsaved {
                     ui.label(t!("shell.closing.unsaved"));
+                } else if plain {
+                    ui.label(t!("shell.closing.confirm"));
+                    let mut silent = !self.preferences.confirm_quit;
+                    if ui
+                        .checkbox(&mut silent, t!("shell.closing.dont_ask"))
+                        .changed()
+                    {
+                        self.preferences.confirm_quit = !silent;
+                        self.save_preferences();
+                    }
                 }
                 if running > 0 {
                     ui.label(t!("shell.closing.running", running = running));
@@ -151,6 +168,7 @@ impl App {
                         self.closing = Closing::No;
                     }
                     let label = match (unsaved, running > 0) {
+                        _ if plain => t!("shell.closing.quit"),
                         (true, true) => t!("shell.closing.discard_and_stop"),
                         (false, true) => t!("shell.closing.stop"),
                         _ => t!("shell.closing.discard"),
@@ -170,6 +188,8 @@ impl App {
     pub(super) fn shortcuts(&mut self, ctx: &Context) {
         // Caret shortcuts in the editor win over the app's: ⌃G on macOS is not go to line,
         // Ctrl+Alt+Shift+J does not toggle the panel and ⌥⌥↑ clones instead of moving lines.
+        // The tree comes first when it has the focus; the editor and the global keys follow.
+        self.tree_shortcuts(ctx);
         let claimed = self.caret_keys(ctx);
         // Before the global keys: ⌘/Ctrl+K would otherwise also take ⌘/Ctrl+Shift+K.
         if let Some(index) = self
@@ -238,7 +258,7 @@ impl App {
                     Some(_) => None,
                     None => Some(self.last_dock),
                 };
-                self.git.wanted |= self.dock == Some(Dock::Git);
+                self.git.wanted |= self.dock == Some(Dock::History);
             }
             Key::Enter
                 if ctx.memory(|memory| memory.has_focus(egui::Id::unique("agent-prompt"))) =>

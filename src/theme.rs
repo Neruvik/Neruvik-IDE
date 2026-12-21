@@ -198,7 +198,9 @@ pub fn apply(ctx: &Context, id: &str) {
         egui::Visuals::dark()
     };
     visuals.panel_fill = p.base;
-    visuals.window_fill = p.chrome;
+    // Menus, popups and dialogs sit on the lightest surface: near white in the light theme.
+    visuals.window_fill = p.card;
+    visuals.window_stroke = Stroke::new(1.0_f32, p.line);
     visuals.extreme_bg_color = p.base;
     let widgets = &mut visuals.widgets;
     for (widget, fill, border, ink) in [
@@ -273,7 +275,7 @@ pub fn primary(button: Button<'_>) -> impl Widget + '_ {
                 &mut widgets.active,
                 &mut widgets.noninteractive,
             ] {
-                widget.corner_radius = 14.into();
+                widget.corner_radius = 8.into();
                 widget.fg_stroke.color = p.on_accent;
             }
             ui.add(button)
@@ -285,7 +287,7 @@ pub fn primary(button: Button<'_>) -> impl Widget + '_ {
 pub fn toggle(text: RichText, selected: bool, radius: u8) -> Button<'static> {
     let p = pal();
     let button = Button::new(text.color(if selected { p.accent } else { p.muted }))
-        .corner_radius(radius)
+        .corner_radius(radius.min(8))
         .selected(selected);
     if selected {
         button.stroke(Stroke::new(1.0_f32, p.accent_line))

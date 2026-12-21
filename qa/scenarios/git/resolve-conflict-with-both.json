@@ -1,7 +1,15 @@
 {
-  "name": "Resolve a merge conflict by keeping both sides",
+  "name": "Resolve a merge conflict by applying both sides, local first",
   "feature": "git.conflicts",
   "fixture": "rust-basic",
+  "git": true,
+  "files": {
+    "a.txt": "a\nb\nc\nd\ne\nf\ng\n",
+    ".gitignore": ".neruvik/\n"
+  },
+  "modes": [
+    "headless"
+  ],
   "setup": [
     {
       "git": [
@@ -14,14 +22,19 @@
     {
       "write_file": {
         "path": "a.txt",
-        "text": "top\ntheirs\n"
+        "text": "a\nb-feature\nc\nd\ne\nf\ng\n"
       }
+    },
+    {
+      "git": [
+        "add",
+        "--all"
+      ]
     },
     {
       "git": [
         "commit",
         "--quiet",
-        "--all",
         "--message=theirs"
       ]
     },
@@ -35,14 +48,19 @@
     {
       "write_file": {
         "path": "a.txt",
-        "text": "top\nmine\n"
+        "text": "a\nb-main\nc\nd\ne\nf\ng\n"
       }
+    },
+    {
+      "git": [
+        "add",
+        "--all"
+      ]
     },
     {
       "git": [
         "commit",
         "--quiet",
-        "--all",
         "--message=mine"
       ]
     },
@@ -53,14 +71,6 @@
         "other"
       ]
     }
-  ],
-  "git": true,
-  "files": {
-    "a.txt": "top\nbase\n",
-    ".gitignore": ".neruvik/\n"
-  },
-  "modes": [
-    "headless"
   ],
   "steps": [
     {
@@ -82,15 +92,18 @@
       "click": "a.txt"
     },
     {
-      "click": "Both: Mine, then Theirs"
+      "click": "Apply change 1 from the left"
     },
     {
-      "click": "Save and Mark as Resolved"
+      "click": "Apply change 1 from the right"
+    },
+    {
+      "click": "Apply"
     },
     {
       "expect": {
         "files": {
-          "a.txt": "top\nmine\ntheirs\n"
+          "a.txt": "a\nb-main\nb-feature\nc\nd\ne\nf\ng\n"
         },
         "git": {
           "conflicted": [],

@@ -212,7 +212,6 @@ pub fn side_by_side(lines: &[Line]) -> Vec<(Option<&Line>, Option<&Line>)> {
 }
 
 pub struct View {
-    pub hash: String,
     pub commit: Option<Result<Commit, String>>,
     selected: usize,
     split: bool,
@@ -240,7 +239,7 @@ fn tint(color: Color32, alpha: u8) -> Color32 {
     Color32::from_rgba_unmultiplied(color.r(), color.g(), color.b(), alpha)
 }
 
-fn date(seconds: i64) -> String {
+pub(crate) fn date(seconds: i64) -> String {
     let days = seconds.div_euclid(86_400);
     let (hour, minute) = (
         seconds.rem_euclid(86_400) / 3600,
@@ -280,9 +279,8 @@ impl App {
             let _ = tx.send(result);
             ctx_clone.request_repaint();
         });
-        let split = self.commit_view.as_ref().is_some_and(|view| view.split);
+        let split = self.preferences.diff.layout == crate::diff_view::Layout::Split;
         self.commit_view = Some(View {
-            hash: hash.to_owned(),
             commit: None,
             selected: 0,
             split,
@@ -298,6 +296,9 @@ impl App {
             view.job = None;
             view.commit = Some(result);
         }
+        if let Some(view) = &mut self.commit_view {
+            view.split = self.preferences.diff.layout == crate::diff_view::Layout::Split;
+        }
         let Some(window) = self.tool_window(tools::Tool::Commit) else {
             return;
         };
@@ -305,6 +306,8 @@ impl App {
             return;
         };
         let mut clicks = Vec::new();
+        let mut message_height = self.preferences.commit_message_height;
+        let mut resized = false;
         window.show(ctx, |ui| match &view.commit {
             None => {
                 ui.spinner();
@@ -313,7 +316,7 @@ impl App {
                 ui.label(RichText::new(error).color(pal().error));
             }
             Some(Ok(commit)) => {
-                commit_header(ui, commit, &mut clicks);
+                resized = commit_header(ui, commit, &mut clicks, &mut message_height);
                 ui.add_space(10.0);
                 let height = ui.available_height();
                 ui.horizontal_top(|ui| {
@@ -333,6 +336,10 @@ impl App {
                 });
             }
         });
+        self.preferences.commit_message_height = message_height;
+        if resized {
+            self.save_preferences();
+        }
         for click in clicks {
             match click {
                 Click::Copy(hash) => {
@@ -349,6 +356,12 @@ impl App {
                     if let Some(view) = &mut self.commit_view {
                         view.split = split;
                     }
+                    self.preferences.diff.layout = if split {
+                        crate::diff_view::Layout::Split
+                    } else {
+                        crate::diff_view::Layout::Inline
+                    };
+                    self.save_preferences();
                 }
                 Click::Open(path, line) => self.open_at(
                     Path::new(&path),
@@ -362,7 +375,78 @@ impl App {
     }
 }
 
-fn commit_header(ui: &mut Ui, commit: &Commit, clicks: &mut Vec<Click>) {
+/// The height of the message of a commit when the person has not chosen one: about 5 lines.
+pub const MESSAGE_HEIGHT: f32 = 78.0;
+const MESSAGE_RANGE: std::ops::RangeInclusive<f32> = 40.0..=640.0;
+
+/// The message of the commit in a box of the height the person chose, which scrolls and fades out
+/// at the bottom when there is more; dragging the border below it changes the height.
+/// Gives the new height when the drag ended.
+fn message(ui: &mut Ui, body: &str, height: &mut f32) -> bool {
+    let output = egui::ScrollArea::vertical()
+        .id_salt("commit-message")
+        .max_height((*height).clamp(*MESSAGE_RANGE.start(), *MESSAGE_RANGE.end()))
+        .auto_shrink([false, true])
+        .show(ui, |ui| {
+            ui.add(egui::Label::new(RichText::new(body).color(pal().muted)).wrap());
+        });
+    let area = output.inner_rect;
+    let more = output.content_size.y - output.state.clamped_offset().y - area.height() > 1.0;
+    if more {
+        fade(ui, area);
+    }
+    let handle = egui::Rect::from_min_size(
+        egui::pos2(area.left(), area.bottom() + 2.0),
+        egui::vec2(area.width(), 8.0),
+    );
+    ui.allocate_rect(handle, egui::Sense::hover());
+    let response = ui.interact(
+        handle,
+        ui.make_persistent_id("commit-message-border"),
+        egui::Sense::drag(),
+    );
+    if response.drag_started() {
+        *height = area.height();
+    }
+    if response.dragged() {
+        *height =
+            (*height + response.drag_delta().y).clamp(*MESSAGE_RANGE.start(), *MESSAGE_RANGE.end());
+    }
+    if response.hovered() || response.dragged() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeVertical);
+    }
+    let color = if response.hovered() || response.dragged() {
+        pal().accent
+    } else {
+        pal().line
+    };
+    ui.painter().hline(
+        handle.x_range(),
+        handle.center().y,
+        Stroke::new(if response.dragged() { 2.0_f32 } else { 1.0_f32 }, color),
+    );
+    response.drag_stopped()
+}
+
+/// A gradient over the bottom of `area` from clear to the window's own color.
+fn fade(ui: &Ui, area: egui::Rect) {
+    let band = egui::Rect::from_min_max(
+        egui::pos2(area.left(), area.bottom() - 28.0),
+        area.right_bottom(),
+    );
+    let clear = pal().base.gamma_multiply(0.0);
+    let mut mesh = egui::Mesh::default();
+    mesh.colored_vertex(band.left_top(), clear);
+    mesh.colored_vertex(band.right_top(), clear);
+    mesh.colored_vertex(band.right_bottom(), pal().base);
+    mesh.colored_vertex(band.left_bottom(), pal().base);
+    mesh.add_triangle(0, 1, 2);
+    mesh.add_triangle(0, 2, 3);
+    ui.painter().add(egui::Shape::mesh(mesh));
+}
+
+fn commit_header(ui: &mut Ui, commit: &Commit, clicks: &mut Vec<Click>, height: &mut f32) -> bool {
+    let mut resized = false;
     ui.label(
         RichText::new(&commit.subject)
             .size(19.0)
@@ -371,7 +455,7 @@ fn commit_header(ui: &mut Ui, commit: &Commit, clicks: &mut Vec<Click>) {
     );
     if !commit.body.is_empty() {
         ui.add_space(4.0);
-        ui.add(egui::Label::new(RichText::new(&commit.body).color(pal().muted)).wrap());
+        resized = message(ui, &commit.body, height);
     }
     ui.add_space(10.0);
     ui.horizontal(|ui| {
@@ -441,10 +525,12 @@ fn commit_header(ui: &mut Ui, commit: &Commit, clicks: &mut Vec<Click>) {
             );
         });
     });
+    resized
 }
 
-fn change_bar(ui: &mut Ui, added: usize, removed: usize) {
-    let (rect, _) = ui.allocate_exact_size(egui::vec2(40.0, 6.0), egui::Sense::hover());
+/// The bar of how much of a file's change is added and removed, ending at `right`.
+fn change_bar(ui: &Ui, right: f32, y: f32, added: usize, removed: usize) {
+    let rect = egui::Rect::from_min_size(egui::pos2(right - 40.0, y - 3.0), egui::vec2(40.0, 6.0));
     let total = (added + removed).max(1) as f32;
     let split = rect.left() + rect.width() * added as f32 / total;
     ui.painter().rect_filled(rect, 3.0, pal().soft_line);
@@ -462,67 +548,111 @@ fn change_bar(ui: &mut Ui, added: usize, removed: usize) {
     }
 }
 
+/// Text that starts at `x`, cut off at `limit` where a gradient into `fill` hides its rest.
+fn faded_text(ui: &Ui, text: RichText, x: f32, y: f32, limit: f32, fill: Color32) {
+    let galley = egui::WidgetText::from(text).into_galley(
+        ui,
+        Some(egui::TextWrapMode::Extend),
+        f32::INFINITY,
+        egui::TextStyle::Body,
+    );
+    let height = galley.size().y;
+    let area = egui::Rect::from_min_max(egui::pos2(x, y - height), egui::pos2(limit, y + height));
+    let overflow = x + galley.size().x > limit;
+    ui.painter()
+        .with_clip_rect(area)
+        .galley(egui::pos2(x, y - height / 2.0), galley, pal().ink);
+    if overflow {
+        let band = egui::Rect::from_min_max(
+            egui::pos2(limit - 26.0, area.top()),
+            egui::pos2(limit, area.bottom()),
+        );
+        let clear = fill.gamma_multiply(0.0);
+        let mut mesh = egui::Mesh::default();
+        mesh.colored_vertex(band.left_top(), clear);
+        mesh.colored_vertex(band.right_top(), fill);
+        mesh.colored_vertex(band.right_bottom(), fill);
+        mesh.colored_vertex(band.left_bottom(), clear);
+        mesh.add_triangle(0, 1, 2);
+        mesh.add_triangle(0, 2, 3);
+        ui.painter().add(egui::Shape::mesh(mesh));
+    }
+}
+
+const FILE_ROW: f32 = 46.0;
+
 fn file_list(ui: &mut Ui, commit: &Commit, selected: usize, clicks: &mut Vec<Click>) {
     egui::ScrollArea::vertical()
         .id_salt("commit-files")
         .auto_shrink([false, false])
         .show(ui, |ui| {
+            ui.spacing_mut().item_spacing.y = 2.0;
             for (index, file) in commit.files.iter().enumerate() {
                 let (label, color) = status_label(file.status);
                 let (name, dir) = file
                     .path
                     .rsplit_once('/')
                     .map_or((file.path.as_str(), ""), |(dir, name)| (name, dir));
-                let response = Frame::new()
-                    .fill(if index == selected {
-                        pal().active
-                    } else {
-                        Color32::TRANSPARENT
-                    })
-                    .corner_radius(7.0)
-                    .inner_margin(egui::Margin::symmetric(8, 6))
-                    .show(ui, |ui| {
-                        ui.set_width(ui.available_width());
-                        ui.horizontal(|ui| {
-                            ui.label(
-                                RichText::new(file.status.to_string())
-                                    .monospace()
-                                    .strong()
-                                    .color(color),
-                            )
-                            .on_hover_text(label);
-                            ui.label(RichText::new(name).color(pal().ink));
-                            ui.with_layout(
-                                egui::Layout::right_to_left(egui::Align::Center),
-                                |ui| {
-                                    change_bar(ui, file.added, file.removed);
-                                },
-                            );
-                        });
-                        ui.horizontal(|ui| {
-                            ui.add_space(16.0);
-                            if !dir.is_empty() {
-                                ui.label(RichText::new(dir).size(11.0).color(pal().muted));
-                            }
-                            ui.with_layout(
-                                egui::Layout::right_to_left(egui::Align::Center),
-                                |ui| {
-                                    ui.label(
-                                        RichText::new(format!("−{}", file.removed))
-                                            .size(11.0)
-                                            .color(pal().error),
-                                    );
-                                    ui.label(
-                                        RichText::new(format!("+{}", file.added))
-                                            .size(11.0)
-                                            .color(pal().green),
-                                    );
-                                },
-                            );
-                        });
-                    })
-                    .response
-                    .interact(egui::Sense::click());
+                let (rect, response) = ui.allocate_exact_size(
+                    egui::vec2(ui.available_width(), FILE_ROW),
+                    egui::Sense::click(),
+                );
+                let fill = if index == selected {
+                    pal().active
+                } else {
+                    pal().base
+                };
+                if index == selected || response.hovered() {
+                    let shade = if index == selected { fill } else { pal().hover };
+                    ui.painter().rect_filled(rect, 7.0, shade);
+                }
+                let fill = if index == selected {
+                    fill
+                } else if response.hovered() {
+                    pal().hover
+                } else {
+                    fill
+                };
+                let top = rect.top() + 14.0;
+                let bottom = rect.top() + 33.0;
+                ui.painter().text(
+                    egui::pos2(rect.left() + 10.0, top),
+                    egui::Align2::LEFT_CENTER,
+                    file.status,
+                    FontId::monospace(13.0),
+                    color,
+                );
+                let right = rect.right() - 10.0;
+                change_bar(ui, right, top, file.added, file.removed);
+                let counts = format!("+{} \u{2212}{}", file.added, file.removed);
+                let galley =
+                    ui.painter()
+                        .layout_no_wrap(counts, FontId::proportional(11.0), pal().muted);
+                let counts_left = right - galley.size().x;
+                ui.painter().galley(
+                    egui::pos2(counts_left, bottom - galley.size().y / 2.0),
+                    galley,
+                    pal().muted,
+                );
+                faded_text(
+                    ui,
+                    RichText::new(name),
+                    rect.left() + 28.0,
+                    top,
+                    right - 48.0,
+                    fill,
+                );
+                if !dir.is_empty() {
+                    faded_text(
+                        ui,
+                        RichText::new(dir).size(11.0).color(pal().muted),
+                        rect.left() + 28.0,
+                        bottom,
+                        counts_left - 6.0,
+                        fill,
+                    );
+                }
+                response.clone().on_hover_text(label);
                 if response.clicked() {
                     clicks.push(Click::Select(index));
                 }
@@ -536,7 +666,6 @@ fn file_diff(ui: &mut Ui, file: &FileDiff, split: bool, clicks: &mut Vec<Click>)
             Some(old) => format!("{old} → {}", file.path),
             None => file.path.clone(),
         };
-        ui.label(RichText::new(title).monospace().strong().color(pal().ink));
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             if file.status != 'D' {
                 let first = file
@@ -562,9 +691,21 @@ fn file_diff(ui: &mut Ui, file: &FileDiff, split: bool, clicks: &mut Vec<Click>)
             {
                 clicks.push(Click::Split(false));
             }
+            // What the buttons leave: a long path is cut off at its end.
+            ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                ui.add(
+                    egui::Label::new(RichText::new(title).monospace().strong().color(pal().ink))
+                        .truncate(),
+                );
+            });
         });
     });
     ui.add_space(6.0);
+    diff_body(ui, file, split);
+}
+
+/// The lines of one file's change, unified or side by side, in a scrolling frame.
+pub(crate) fn diff_body(ui: &mut Ui, file: &FileDiff, split: bool) {
     if file.binary {
         ui.label(RichText::new(t!("commit.binary")).color(pal().muted));
         return;

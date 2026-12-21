@@ -1,0 +1,14 @@
+{
+  "name": "F2 renames the selected folder in the tree",
+  "feature": "files.tree",
+  "fixture": "rust-basic",
+  "notes": "A click on a row gives the tree the keyboard. The editor is not asked, so the keys never reach it.",
+  "modes": ["headless"],
+  "steps": [
+    {"click": "src"},
+    {"keys": "F2"},
+    {"type": "code"},
+    {"keys": "Enter"},
+    {"expect": {"files": {"code/lib.rs": "pub fn greet(name: &str) -> String {\n    format!(\"Hello, {name}!\")\n}\n"}}}
+  ]
+}

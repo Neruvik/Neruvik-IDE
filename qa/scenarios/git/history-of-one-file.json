@@ -1,0 +1,87 @@
+{
+  "name": "File history lists the commits that touched the open file",
+  "feature": "git.history",
+  "fixture": "rust-basic",
+  "git": true,
+  "files": {
+    ".gitignore": ".neruvik/\n"
+  },
+  "setup": [
+    {
+      "write_file": {
+        "path": "src/lib.rs",
+        "text": "pub fn changed() {}\n"
+      }
+    },
+    {
+      "write_file": {
+        "path": "other.txt",
+        "text": "unrelated\n"
+      }
+    },
+    {
+      "git": ["add", "."]
+    },
+    {
+      "git": ["commit", "--quiet", "--message=Change the library"]
+    },
+    {
+      "write_file": {
+        "path": "other.txt",
+        "text": "unrelated again\n"
+      }
+    },
+    {
+      "git": ["commit", "--quiet", "--all", "--message=Touch only the other file"]
+    }
+  ],
+  "modes": [
+    "headless"
+  ],
+  "steps": [
+    {
+      "open": "src/lib.rs"
+    },
+    {
+      "click": "File history"
+    },
+    {
+      "expect": {
+        "visible": "File: src/lib.rs"
+      }
+    },
+    {
+      "expect": {
+        "visible": "Follow renames"
+      }
+    },
+    {
+      "expect": {
+        "visible": "Change the library"
+      }
+    },
+    {
+      "expect": {
+        "hidden": "Touch only the other file"
+      }
+    },
+    {
+      "expect": {
+        "visible": "Compare with working copy"
+      }
+    },
+    {
+      "expect": {
+        "visible": "Open at this revision"
+      }
+    },
+    {
+      "click": "\u00d7"
+    },
+    {
+      "expect": {
+        "visible": "Touch only the other file"
+      }
+    }
+  ]
+}

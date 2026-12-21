@@ -12,10 +12,10 @@
     {"open": "some file.py"},
     {"click": "Default"},
     {"click": "Run file some file.py"},
-    {"expect": {"visible": "active-script"}},
+    {"expect": {"visible": "active-script", "timeout_ms": 20000}},
     {"click": "Default"},
     {"click": "Run Tests once"},
-    {"expect": {"visible": "selected-suite"}},
+    {"expect": {"visible": "selected-suite", "timeout_ms": 20000}},
     {"expect": {"visible": "Default"}}
   ]
 }

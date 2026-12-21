@@ -1,0 +1,130 @@
+{
+  "name": "Drop a commit in the interactive rebase dialog",
+  "feature": "git.history-menu",
+  "fixture": "rust-basic",
+  "git": true,
+  "files": {
+    ".gitignore": ".neruvik/\n"
+  },
+  "setup": [
+    {
+      "write_file": {
+        "path": "docs/first.txt",
+        "text": "one\n"
+      }
+    },
+    {
+      "git": [
+        "add",
+        "."
+      ]
+    },
+    {
+      "git": [
+        "commit",
+        "--quiet",
+        "--message=First note"
+      ]
+    },
+    {
+      "write_file": {
+        "path": "docs/second.txt",
+        "text": "two\n"
+      }
+    },
+    {
+      "git": [
+        "add",
+        "."
+      ]
+    },
+    {
+      "git": [
+        "commit",
+        "--quiet",
+        "--message=Second note"
+      ]
+    },
+    {
+      "write_file": {
+        "path": "docs/third.txt",
+        "text": "three\n"
+      }
+    },
+    {
+      "git": [
+        "add",
+        "."
+      ]
+    },
+    {
+      "git": [
+        "commit",
+        "--quiet",
+        "--message=Third note"
+      ]
+    }
+  ],
+  "modes": [
+    "headless"
+  ],
+  "steps": [
+    {
+      "open": "src/lib.rs"
+    },
+    {
+      "click": "File history"
+    },
+    {
+      "click": "×"
+    },
+    {
+      "expect": {
+        "visible": "Third note"
+      }
+    },
+    {
+      "right_click": "First note"
+    },
+    {
+      "click": "Interactive rebase from here…"
+    },
+    {
+      "expect": {
+        "visible": "Start rebase"
+      }
+    },
+    {
+      "expect": {
+        "visible": "Rebase will rewrite history. No commit has been pushed."
+      }
+    },
+    {
+      "click": "Second note"
+    },
+    {
+      "keys": "D"
+    },
+    {
+      "click": "Start rebase"
+    },
+    {
+      "expect": {
+        "status_contains": "History rewritten"
+      }
+    },
+    {
+      "expect": {
+        "visible": "Commits: 6 across all branches · main: 3"
+      }
+    },
+    {
+      "expect": {
+        "git": {
+          "subject": "Third note"
+        }
+      }
+    }
+  ],
+  "notes": "A backup branch keeps the old commits, so the count of all branches grows while the checked-out branch loses one."
+}

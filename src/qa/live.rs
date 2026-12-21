@@ -208,6 +208,9 @@ fn start(file: &Path, ctx: &Context) -> Result<Option<Current>, String> {
         .set_enabled(app.preferences.elasticsearch_enabled);
     app.language_servers = !scenario.language_servers.is_empty();
     theme::apply(ctx, &app.preferences.theme);
+    // A deleted file goes to a folder of the project, not into the person's own trash.
+    app.tree_state.disposal =
+        crate::tree_ops::Disposal::Folder(project.root.join(".neruvik").join("trash"));
     app.open_project(&project.root, ctx);
     let runner = Runner::new(
         scenario,
@@ -290,8 +293,8 @@ impl eframe::App for Live {
             }
             Input::WindowFocus(focused) => self.focused = focused,
             Input::Drop(paths) => self.dropped = paths,
-            Input::Click(_) | Input::MiddleClick(_) => {
-                let problem = "`click` and `middle_click` run only headless".into();
+            Input::Click(_) | Input::MiddleClick(_) | Input::RightClick(_) => {
+                let problem = "`click`, `middle_click` and `right_click` run only headless".into();
                 current.runner.fail(problem, Some(&current.app), ctx);
             }
         }

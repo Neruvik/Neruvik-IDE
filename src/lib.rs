@@ -10,6 +10,32 @@ pub struct Project {
     moved_legacy_folder: bool,
 }
 
+/// Directories no listing enters: version control, build output and dependencies.
+fn is_hidden_directory(name: &std::ffi::OsStr) -> bool {
+    matches!(
+        name.to_str(),
+        Some(".git" | "target" | "node_modules" | "vendor" | ".neruvik" | ".kern")
+    )
+}
+
+/// What the project tree shows, as [`Project::scan`] found it.
+#[derive(Clone, Debug, Default)]
+pub struct Scan {
+    /// Files in path order, relative to the project root.
+    pub files: Vec<PathBuf>,
+    pub directories: Vec<Directory>,
+}
+
+/// A directory of the project, relative to its root.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Directory {
+    pub path: PathBuf,
+    /// Marked by the person as left out: listed, but nothing in it is.
+    pub excluded: bool,
+    /// The system refused to list it.
+    pub unreadable: bool,
+}
+
 /// The project-local folder for Neruvik's data.
 pub const DATA_DIR: &str = ".neruvik";
 /// The same folder under the name it had before the rename.
@@ -86,10 +112,7 @@ impl Project {
                 let kind = entry.file_type()?;
                 let path = entry.path();
                 if kind.is_dir() {
-                    if !matches!(
-                        entry.file_name().to_str(),
-                        Some(".git" | "target" | "node_modules" | "vendor" | ".neruvik" | ".kern")
-                    ) {
+                    if !is_hidden_directory(&entry.file_name()) {
                         directories.push(path);
                     }
                 } else if kind.is_file() {
@@ -102,6 +125,78 @@ impl Project {
         }
         files.sort();
         Ok(files)
+    }
+
+    /// List what the project tree shows: the files and every directory, including the
+    /// empty ones. A directory in `excluded` (relative to the root) is listed but not
+    /// entered, so what is in it is neither listed nor searched.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the project root cannot be read. A directory further down that cannot
+    /// be read is listed as unreadable instead, so one locked folder does not hide the rest.
+    pub fn scan(&self, excluded: &[PathBuf]) -> io::Result<Scan> {
+        self.scan_from(&self.root, excluded)
+    }
+
+    /// List what is in one directory of the project and below it, as [`Project::scan`] does
+    /// for the whole project. Paths stay relative to the project root. This is how the
+    /// contents of an excluded directory are read when they are asked for.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the directory cannot be read.
+    pub fn scan_directory(&self, directory: &Path) -> io::Result<Scan> {
+        self.scan_from(&self.root.join(directory), &[])
+    }
+
+    fn scan_from(&self, start: &Path, excluded: &[PathBuf]) -> io::Result<Scan> {
+        let mut scan = Scan::default();
+        let mut pending = vec![start.to_path_buf()];
+        while let Some(dir) = pending.pop() {
+            let entries = match fs::read_dir(&dir) {
+                Ok(entries) => entries,
+                Err(error) if dir != start => {
+                    if let Some(entry) = scan
+                        .directories
+                        .iter_mut()
+                        .find(|entry| self.root.join(&entry.path) == dir)
+                    {
+                        entry.unreadable = error.kind() == io::ErrorKind::PermissionDenied;
+                    }
+                    continue;
+                }
+                Err(error) => return Err(error),
+            };
+            for entry in entries {
+                let entry = entry?;
+                let kind = entry.file_type()?;
+                let path = entry.path();
+                let relative = path
+                    .strip_prefix(&self.root)
+                    .map_err(io::Error::other)?
+                    .to_path_buf();
+                if kind.is_dir() {
+                    if is_hidden_directory(&entry.file_name()) {
+                        continue;
+                    }
+                    let skipped = excluded.contains(&relative);
+                    scan.directories.push(Directory {
+                        path: relative,
+                        excluded: skipped,
+                        unreadable: false,
+                    });
+                    if !skipped {
+                        pending.push(path);
+                    }
+                } else if kind.is_file() {
+                    scan.files.push(relative);
+                }
+            }
+        }
+        scan.files.sort();
+        scan.directories.sort_by(|a, b| a.path.cmp(&b.path));
+        Ok(scan)
     }
 
     /// Write a named scratch without allowing path traversal.
@@ -207,6 +302,72 @@ mod tests {
         fs::create_dir(root.join(".kern"))?;
         assert!(!Project::open(&root)?.moved_legacy_folder());
         assert!(root.join(".kern").is_dir());
+        fs::remove_dir_all(root)?;
+        Ok(())
+    }
+
+    #[test]
+    fn scan_lists_empty_and_excluded_directories_but_not_what_is_in_the_excluded_ones()
+    -> io::Result<()> {
+        let root = std::env::temp_dir().join(format!("neruvik-scan-test-{}", std::process::id()));
+        if root.exists() {
+            fs::remove_dir_all(&root)?;
+        }
+        fs::create_dir_all(root.join("src/ui"))?;
+        fs::create_dir_all(root.join("empty"))?;
+        fs::create_dir_all(root.join("dist/deep"))?;
+        fs::create_dir_all(root.join("target/debug"))?;
+        fs::write(root.join("src/main.rs"), "")?;
+        fs::write(root.join("dist/bundle.js"), "")?;
+        fs::write(root.join("dist/deep/map.js"), "")?;
+        let project = Project::open(&root)?;
+        let scan = project.scan(&[PathBuf::from("dist")])?;
+        // Compared as paths, not as text: Windows separates the components with `\`.
+        let listed: Vec<_> = scan
+            .directories
+            .iter()
+            .map(|directory| (directory.path.clone(), directory.excluded))
+            .collect();
+        assert_eq!(
+            listed,
+            [
+                (PathBuf::from("dist"), true),
+                (PathBuf::from("empty"), false),
+                (PathBuf::from("src"), false),
+                (Path::new("src").join("ui"), false),
+            ]
+        );
+        assert_eq!(scan.files, vec![PathBuf::from("src/main.rs")]);
+        let everything = project.scan(&[])?;
+        assert!(
+            everything
+                .files
+                .contains(&PathBuf::from("dist/deep/map.js"))
+        );
+        fs::remove_dir_all(root)?;
+        Ok(())
+    }
+
+    #[test]
+    fn scan_directory_reads_one_directory_with_paths_from_the_project_root() -> io::Result<()> {
+        let root =
+            std::env::temp_dir().join(format!("neruvik-dirscan-test-{}", std::process::id()));
+        if root.exists() {
+            fs::remove_dir_all(&root)?;
+        }
+        fs::create_dir_all(root.join("dist/deep"))?;
+        fs::write(root.join("dist/a.js"), "")?;
+        fs::write(root.join("dist/deep/b.js"), "")?;
+        fs::write(root.join("other.txt"), "")?;
+        let project = Project::open(&root)?;
+        let scan = project.scan_directory(Path::new("dist"))?;
+        assert_eq!(
+            scan.files,
+            vec![PathBuf::from("dist/a.js"), PathBuf::from("dist/deep/b.js")]
+        );
+        assert_eq!(scan.directories.len(), 1);
+        assert_eq!(scan.directories[0].path, PathBuf::from("dist/deep"));
+        assert!(project.scan_directory(Path::new("missing")).is_err());
         fs::remove_dir_all(root)?;
         Ok(())
     }

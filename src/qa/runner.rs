@@ -27,6 +27,8 @@ pub enum Input {
     Click(String),
     /// Click the widget with this accessible label with the middle button.
     MiddleClick(String),
+    /// Click the widget with this accessible label with the right button.
+    RightClick(String),
     /// Files dropped on the window.
     Drop(Vec<PathBuf>),
     /// The window gains or loses the system's focus, until told otherwise.
@@ -202,6 +204,18 @@ impl Runner {
                 app.open_tab(&probe::native(path));
                 Input::Nothing
             }
+            Step::Diff(path) => {
+                app.show_changes_diff(&probe::native(path), ctx);
+                Input::Nothing
+            }
+            Step::Compare(path) => {
+                app.open_compare(&probe::native(path), crate::compare::Version::Head, ctx);
+                Input::Nothing
+            }
+            Step::Commit(revision) => {
+                app.show_commit(revision, ctx);
+                Input::Nothing
+            }
             Step::Keys(keys) => Input::Events(
                 scenario::chords(keys, self.os)?
                     .iter()
@@ -220,6 +234,10 @@ impl Runner {
                 Input::MiddleClick(label.clone())
             }
             Step::MiddleClick(_) => return Err("`middle_click` runs only headless".into()),
+            Step::RightClick(label) if self.mode == Mode::Headless => {
+                Input::RightClick(label.clone())
+            }
+            Step::RightClick(_) => return Err("`right_click` runs only headless".into()),
             Step::ClickText(click) => {
                 let held = scenario::modifiers(&click.modifiers, self.os)?;
                 let at = text_position(ctx, click.at)?;

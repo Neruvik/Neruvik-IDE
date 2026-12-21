@@ -11,6 +11,7 @@ pub enum Tool {
     Proposal,
     Commit,
     Diff,
+    Compare,
     Hunks,
     Conflicts,
     Elasticsearch,
@@ -29,6 +30,7 @@ impl Tool {
             Self::Proposal => "proposal",
             Self::Commit => "commit",
             Self::Diff => "diff",
+            Self::Compare => "compare",
             Self::Hunks => "hunks",
             Self::Conflicts => "conflicts",
             Self::Elasticsearch => "elasticsearch",
@@ -46,6 +48,7 @@ impl Tool {
             Self::Proposal => t!("tools.proposal"),
             Self::Commit => Cow::Borrowed("Commit"),
             Self::Diff => t!("tools.diff"),
+            Self::Compare => t!("compare.title"),
             Self::Hunks => t!("tools.hunks"),
             Self::Conflicts => t!("tools.conflicts"),
             Self::Elasticsearch => Cow::Borrowed("Elasticsearch"),
@@ -72,6 +75,7 @@ impl App {
             Tool::Proposal => self.proposal_open && self.proposal.is_some(),
             Tool::Commit => self.commit_view.is_some(),
             Tool::Diff => self.git.diff.is_some(),
+            Tool::Compare => self.compare.is_some(),
             Tool::Hunks => self
                 .work
                 .as_ref()
@@ -105,6 +109,7 @@ impl App {
             Tool::Proposal => self.proposal_open = false,
             Tool::Commit => self.commit_view = None,
             Tool::Diff => self.git.diff = None,
+            Tool::Compare => self.compare = None,
             Tool::Hunks => {}
             Tool::Conflicts => self.conflict = None,
             Tool::Elasticsearch => {
@@ -117,14 +122,39 @@ impl App {
         self.prune_tools();
     }
 
+    /// What a tool's tab says: the diff names its file.
+    pub(super) fn tool_title(&self, tool: Tool) -> String {
+        if tool == Tool::Compare
+            && let Some(title) = self.compare_title()
+        {
+            return title;
+        }
+        let file = match tool {
+            Tool::Diff => self.git.diff.as_ref().and_then(|diff| diff.path.as_deref()),
+            _ => None,
+        };
+        match file.and_then(|path| path.file_name()) {
+            Some(name) => format!("{} \u{b7} {}", name.to_string_lossy(), tool.title()),
+            None => tool.title().into_owned(),
+        }
+    }
+
     pub(super) fn tool_window(&self, tool: Tool) -> Option<egui::Window<'static>> {
+        self.tool_window_with(tool, 16.0)
+    }
+
+    /// The tool's window with a margin of its own, which is 0 when the content draws its own bars.
+    pub(super) fn tool_window_with(
+        &self,
+        tool: Tool,
+        margin: f32,
+    ) -> Option<egui::Window<'static>> {
         if self.tool != Some(tool) {
             return None;
         }
         let rect = self.tool_rect?;
         // The window's size is its content's: the frame's margin comes on top of it, so the
         // content gets the editor area less the margin and the window fits the area exactly.
-        let margin = 16.0;
         Some(
             egui::Window::new(tool.title())
                 .id(egui::Id::unique(("tool", tool.id())))

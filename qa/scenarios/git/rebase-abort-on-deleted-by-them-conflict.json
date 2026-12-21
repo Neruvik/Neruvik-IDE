@@ -1,0 +1,115 @@
+{
+  "name": "Abort a rebase that stopped on a deleted by them conflict",
+  "feature": "git.conflicts",
+  "fixture": "rust-basic",
+  "git": true,
+  "files": {
+    "a.txt": "one\ntwo\nthree\n",
+    ".gitignore": ".neruvik/\n"
+  },
+  "modes": [
+    "headless"
+  ],
+  "setup": [
+    {
+      "git": [
+        "checkout",
+        "--quiet",
+        "-b",
+        "feature"
+      ]
+    },
+    {
+      "git": [
+        "rm",
+        "--quiet",
+        "a.txt"
+      ]
+    },
+    {
+      "git": [
+        "add",
+        "--all"
+      ]
+    },
+    {
+      "git": [
+        "commit",
+        "--quiet",
+        "--message=feature change"
+      ]
+    },
+    {
+      "git": [
+        "checkout",
+        "--quiet",
+        "main"
+      ]
+    },
+    {
+      "write_file": {
+        "path": "a.txt",
+        "text": "one\nTWO\nthree\n"
+      }
+    },
+    {
+      "git": [
+        "add",
+        "--all"
+      ]
+    },
+    {
+      "git": [
+        "commit",
+        "--quiet",
+        "--message=main change"
+      ]
+    },
+    {
+      "git": [
+        "checkout",
+        "--quiet",
+        "feature"
+      ]
+    },
+    {
+      "git": [
+        "!",
+        "rebase",
+        "main"
+      ]
+    }
+  ],
+  "steps": [
+    {
+      "expect": {
+        "git": {
+          "conflicted": [
+            "a.txt"
+          ]
+        }
+      }
+    },
+    {
+      "keys": "Mod+J"
+    },
+    {
+      "click": "Git"
+    },
+    {
+      "click": "Abort"
+    },
+    {
+      "click": "Yes, abort"
+    },
+    {
+      "expect": {
+        "git": {
+          "conflicted": [],
+          "subject": "feature change",
+          "branch": "feature"
+        }
+      }
+    }
+  ]
+}

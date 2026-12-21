@@ -1,0 +1,55 @@
+{
+  "fixture": "rust-basic",
+  "git": true,
+  "files": {
+    ".gitignore": ".neruvik/\n",
+    "notes.txt": "one\ntwo\nthree\nfour\nfive\n"
+  },
+  "modes": [
+    "headless"
+  ],
+  "name": "Move one change with the arrow next to it in a side-by-side comparison",
+  "feature": "git.move-changes",
+  "preferences": {
+    "diff": {
+      "layout": "split",
+      "whitespace": "keep",
+      "show_chars": false
+    }
+  },
+  "steps": [
+    {
+      "write_file": {
+        "path": "notes.txt",
+        "text": "one\nTWO\nthree\nfour\nfive\n"
+      }
+    },
+    {
+      "keys": "Mod+J"
+    },
+    {
+      "click": "Git"
+    },
+    {
+      "click": "Compare"
+    },
+    {
+      "click": "notes.txt"
+    },
+    {
+      "expect": {
+        "visible": "Move this change to the working directory"
+      }
+    },
+    {
+      "click": "Move this change to the working directory"
+    },
+    {
+      "expect": {
+        "files": {
+          "notes.txt": "one\ntwo\nthree\nfour\nfive\n"
+        }
+      }
+    }
+  ]
+}

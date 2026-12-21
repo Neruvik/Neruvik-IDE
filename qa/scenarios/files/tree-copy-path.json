@@ -1,0 +1,27 @@
+{
+  "name": "Copy Path puts the path from the project root on the clipboard",
+  "feature": "files.tree",
+  "fixture": "rust-basic",
+  "modes": [
+    "headless"
+  ],
+  "steps": [
+    {
+      "click": "src"
+    },
+    {
+      "right_click": "main.rs"
+    },
+    {
+      "click": "Copy Path"
+    },
+    {
+      "click": "Path from Project Root"
+    },
+    {
+      "expect": {
+        "clipboard": "src/main.rs"
+      }
+    }
+  ]
+}

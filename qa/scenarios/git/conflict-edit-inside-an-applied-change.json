@@ -1,0 +1,129 @@
+{
+  "name": "Editing the lines of an applied change keeps the conflict resolved",
+  "feature": "git.conflicts",
+  "fixture": "rust-basic",
+  "git": true,
+  "files": {
+    "a.txt": "a\nb\nc\nd\ne\nf\ng\n",
+    ".gitignore": ".neruvik/\n"
+  },
+  "modes": [
+    "headless"
+  ],
+  "setup": [
+    {
+      "git": [
+        "checkout",
+        "--quiet",
+        "-b",
+        "other"
+      ]
+    },
+    {
+      "write_file": {
+        "path": "a.txt",
+        "text": "a\nb-feature\nc\nd\ne\nf\ng\n"
+      }
+    },
+    {
+      "git": [
+        "add",
+        "--all"
+      ]
+    },
+    {
+      "git": [
+        "commit",
+        "--quiet",
+        "--message=theirs"
+      ]
+    },
+    {
+      "git": [
+        "checkout",
+        "--quiet",
+        "main"
+      ]
+    },
+    {
+      "write_file": {
+        "path": "a.txt",
+        "text": "a\nb-main\nc\nd\ne\nf\ng\n"
+      }
+    },
+    {
+      "git": [
+        "add",
+        "--all"
+      ]
+    },
+    {
+      "git": [
+        "commit",
+        "--quiet",
+        "--message=mine"
+      ]
+    },
+    {
+      "git": [
+        "!",
+        "merge",
+        "other"
+      ]
+    }
+  ],
+  "steps": [
+    {
+      "expect": {
+        "git": {
+          "conflicted": [
+            "a.txt"
+          ]
+        }
+      }
+    },
+    {
+      "keys": "Mod+J"
+    },
+    {
+      "click": "Git"
+    },
+    {
+      "click": "a.txt"
+    },
+    {
+      "click": "Apply change 1 from the right"
+    },
+    {
+      "click": "Result"
+    },
+    {
+      "keys": "Mod+Home"
+    },
+    {
+      "keys": "ArrowDown"
+    },
+    {
+      "keys": "End"
+    },
+    {
+      "type": " edited"
+    },
+    {
+      "click": "Apply"
+    },
+    {
+      "expect": {
+        "files": {
+          "a.txt": "a\nb-feature edited\nc\nd\ne\nf\ng\n"
+        },
+        "git": {
+          "conflicted": [],
+          "staged": [
+            "a.txt"
+          ]
+        }
+      }
+    }
+  ]
+}

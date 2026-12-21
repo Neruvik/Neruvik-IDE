@@ -100,6 +100,7 @@ pub fn run(file: &Path) -> Result<Option<Report>, String> {
             Input::WindowFocus(focused) => harness.input_mut().focused = focused,
             Input::Click(label) => clicking = Some((label, now, PointerButton::Primary)),
             Input::MiddleClick(label) => clicking = Some((label, now, PointerButton::Middle)),
+            Input::RightClick(label) => clicking = Some((label, now, PointerButton::Secondary)),
             Input::Drop(paths) => {
                 harness.input_mut().dropped_files = runner::dropped(paths);
             }
@@ -240,6 +241,9 @@ fn isolated_app(
     app.elastic_host
         .set_enabled(app.preferences.elasticsearch_enabled);
     app.language_servers = !scenario.language_servers.is_empty();
+    // A deleted file goes to a folder of the project, not into the person's own trash.
+    app.tree_state.disposal =
+        crate::tree_ops::Disposal::Folder(root.join(".neruvik").join("trash"));
     app.open_project(root, ctx);
     app
 }

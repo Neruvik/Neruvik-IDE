@@ -1,0 +1,172 @@
+_version: 2
+tree.menu.new:
+  en: "New"
+  pl: "Nowy"
+tree.menu.new_folder:
+  en: "Folder"
+  pl: "Folder"
+tree.menu.new_file:
+  en: "File"
+  pl: "Plik"
+tree.menu.cut:
+  en: "Cut"
+  pl: "Wytnij"
+tree.menu.copy:
+  en: "Copy"
+  pl: "Kopiuj"
+tree.menu.copy_path:
+  en: "Copy Path"
+  pl: "Kopiuj ścieżkę"
+tree.menu.copy_path.absolute:
+  en: "Absolute Path"
+  pl: "Ścieżka bezwzględna"
+tree.menu.copy_path.relative:
+  en: "Path from Project Root"
+  pl: "Ścieżka względna projektu"
+tree.menu.paste:
+  en: "Paste"
+  pl: "Wklej"
+tree.menu.rename:
+  en: "Rename…"
+  pl: "Zmień nazwę…"
+tree.menu.open_in:
+  en: "Open In"
+  pl: "Otwórz w"
+tree.menu.open_in.finder:
+  en: "Finder"
+  pl: "Finder"
+tree.menu.open_in.explorer:
+  en: "File Explorer"
+  pl: "Eksplorator plików"
+tree.menu.open_in.files:
+  en: "File Manager"
+  pl: "Menedżer plików"
+tree.menu.reload:
+  en: "Reload from Disk"
+  pl: "Odśwież z dysku"
+tree.menu.mark_as:
+  en: "Mark Directory As"
+  pl: "Oznacz katalog jako"
+tree.menu.mark_as.excluded:
+  en: "Excluded"
+  pl: "Wykluczony"
+tree.excluded:
+  en: "excluded"
+  pl: "wykluczony"
+tree.unreadable:
+  en: "no access"
+  pl: "brak dostępu"
+tree.edit.file_hint:
+  en: "File name"
+  pl: "Nazwa pliku"
+tree.edit.folder_hint:
+  en: "Folder name"
+  pl: "Nazwa folderu"
+tree.error.empty:
+  en: "Enter a name"
+  pl: "Podaj nazwę"
+tree.error.separator:
+  en: "A name cannot contain / or \\"
+  pl: "Nazwa nie może zawierać / ani \\"
+tree.error.reserved:
+  en: "A name cannot contain < > : \" | ? * or control characters"
+  pl: "Nazwa nie może zawierać < > : \" | ? * ani znaków sterujących"
+tree.error.dots:
+  en: "A name cannot be . or .."
+  pl: "Nazwa nie może mieć postaci . ani .."
+tree.error.trailing:
+  en: "A name cannot end with a dot or a space"
+  pl: "Nazwa nie może kończyć się kropką ani spacją"
+tree.error.exists:
+  en: "Something with this name already exists here"
+  pl: "Coś o tej nazwie już tu istnieje"
+tree.status.unsaved:
+  en: "Save the open files in it first"
+  pl: "Najpierw zapisz otwarte w nim pliki"
+tree.status.paste_failed:
+  en: "Paste failed: %{error}"
+  pl: "Nie udało się wkleić: %{error}"
+tree.status.open_failed:
+  en: "Could not open the file manager: %{error}"
+  pl: "Nie udało się otworzyć menedżera plików: %{error}"
+tree.status.exclude_failed:
+  en: "Could not save the excluded directories: %{error}"
+  pl: "Nie udało się zapisać wykluczonych katalogów: %{error}"
+problem.unsupported.title:
+  en: "This file cannot be opened"
+  pl: "Nie można otworzyć tego pliku"
+problem.unsupported.description:
+  en: "Neruvik has no preview for this format yet. You can open it in another program."
+  pl: "Neruvik nie ma jeszcze podglądu tego formatu. Możesz otworzyć go w innym programie."
+problem.binary.title:
+  en: "This is a binary file"
+  pl: "To plik binarny"
+problem.binary.description:
+  en: "Its content is not text, so the editor cannot show it. You can look at it in another program."
+  pl: "Zawartość nie jest tekstem, więc edytor jej nie wyświetli. Możesz obejrzeć plik w innym programie."
+problem.too_large.title:
+  en: "The file is too large"
+  pl: "Plik jest za duży"
+problem.too_large.description:
+  en: "It is %{size}, and the editor opens files up to %{limit}. A larger file would slow the whole application down."
+  pl: "Ma %{size}, a edytor otwiera pliki do %{limit}. Większy plik spowolniłby całą aplikację."
+problem.not_utf8.title:
+  en: "The encoding is not UTF-8"
+  pl: "Kodowanie inne niż UTF-8"
+problem.not_utf8.description:
+  en: "The text is not valid UTF-8, so opening it could garble its characters."
+  pl: "Tekst nie jest poprawnym UTF-8, więc otwarcie go mogłoby zniekształcić znaki."
+problem.denied.title:
+  en: "No access to the file"
+  pl: "Brak dostępu do pliku"
+problem.denied.description:
+  en: "The system does not let Neruvik read this file. Check its permissions and try again."
+  pl: "System nie pozwala Neruvikowi odczytać tego pliku. Sprawdź uprawnienia i spróbuj ponownie."
+problem.missing.title:
+  en: "The file is no longer on disk"
+  pl: "Pliku już nie ma na dysku"
+problem.missing.description:
+  en: "It was moved or deleted outside Neruvik. Reload from disk to see what the project holds now."
+  pl: "Został przeniesiony lub usunięty poza Neruvikiem. Odśwież z dysku, aby zobaczyć aktualny stan projektu."
+problem.action.reveal:
+  en: "Show in File Manager"
+  pl: "Pokaż w menedżerze plików"
+problem.action.copy_path:
+  en: "Copy Path"
+  pl: "Kopiuj ścieżkę"
+problem.action.retry:
+  en: "Try Again"
+  pl: "Spróbuj ponownie"
+problem.action.reload:
+  en: "Reload from Disk"
+  pl: "Odśwież z dysku"
+problem.action.close:
+  en: "Close"
+  pl: "Zamknij"
+tree.menu.delete:
+  en: "Delete…"
+  pl: "Usuń…"
+tree.delete.title:
+  en: "Confirm Deletion"
+  pl: "Potwierdź usunięcie"
+tree.delete.file:
+  en: "Move the file “%{name}” to the trash?"
+  pl: "Przenieść plik „%{name}” do kosza?"
+tree.delete.directory:
+  en: "Move the directory “%{name}” with everything in it to the trash?"
+  pl: "Przenieść katalog „%{name}” wraz z całą zawartością do kosza?"
+tree.delete.confirm:
+  en: "Move to trash"
+  pl: "Przenieś do kosza"
+tree.delete.cancel:
+  en: "Cancel"
+  pl: "Anuluj"
+tree.status.unsaved_delete:
+  en: "Save or close the unsaved files in it first"
+  pl: "Najpierw zapisz lub zamknij niezapisane pliki w nim"
+tree.status.delete_failed:
+  en: "Could not move it to the trash: %{error}"
+  pl: "Nie udało się przenieść do kosza: %{error}"
+tree.status.load_failed:
+  en: "Could not read the excluded directory: %{error}"
+  pl: "Nie udało się odczytać wykluczonego katalogu: %{error}"

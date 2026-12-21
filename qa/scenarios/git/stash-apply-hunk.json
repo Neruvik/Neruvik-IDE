@@ -1,0 +1,79 @@
+{
+  "fixture": "rust-basic",
+  "git": true,
+  "files": {
+    ".gitignore": ".neruvik/\n",
+    "notes.txt": "one\ntwo\nthree\nfour\nfive\n"
+  },
+  "modes": [
+    "headless"
+  ],
+  "name": "Apply one hunk of a stash to the working directory",
+  "feature": "git.move-changes",
+  "steps": [
+    {
+      "write_file": {
+        "path": "notes.txt",
+        "text": "one\nTWO\nthree\nfour\nfive\n"
+      }
+    },
+    {
+      "keys": "Mod+J"
+    },
+    {
+      "click": "Git"
+    },
+    {
+      "click": "Stash"
+    },
+    {
+      "click": "New stash message"
+    },
+    {
+      "type": "Parked"
+    },
+    {
+      "click": "Save"
+    },
+    {
+      "expect": {
+        "files": {
+          "notes.txt": "one\ntwo\nthree\nfour\nfive\n"
+        }
+      }
+    },
+    {
+      "expect": {
+        "visible": "Parked"
+      }
+    },
+    {
+      "click": "notes.txt"
+    },
+    {
+      "expect": {
+        "visible": "Apply hunk"
+      }
+    },
+    {
+      "click": "Apply hunk"
+    },
+    {
+      "expect": {
+        "files": {
+          "notes.txt": "one\nTWO\nthree\nfour\nfive\n"
+        }
+      }
+    },
+    {
+      "click": "Undo move"
+    },
+    {
+      "expect": {
+        "files": {
+          "notes.txt": "one\ntwo\nthree\nfour\nfive\n"
+        }
+      }
+    }
+  ]
+}

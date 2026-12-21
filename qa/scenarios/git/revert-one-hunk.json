@@ -1,0 +1,47 @@
+{
+  "fixture": "rust-basic",
+  "git": true,
+  "files": {
+    ".gitignore": ".neruvik/\n"
+  },
+  "modes": [
+    "headless"
+  ],
+  "name": "Revert one hunk after confirming",
+  "feature": "git.diff",
+  "steps": [
+    {
+      "write_file": {
+        "path": "src/lib.rs",
+        "text": "pub fn greet(name: &str) -> String {\n    format!(\"Hi, {name}!\")\n}\n"
+      }
+    },
+    {
+      "diff": "src/lib.rs"
+    },
+    {
+      "expect": {
+        "visible": "Revert hunk"
+      }
+    },
+    {
+      "click": "Revert hunk"
+    },
+    {
+      "click": "Revert"
+    },
+    {
+      "expect": {
+        "git": {
+          "staged": [],
+          "unstaged": [],
+          "untracked": [],
+          "conflicted": []
+        },
+        "files": {
+          "src/lib.rs": "pub fn greet(name: &str) -> String {\n    format!(\"Hello, {name}!\")\n}\n"
+        }
+      }
+    }
+  ]
+}

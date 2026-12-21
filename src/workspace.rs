@@ -1,4 +1,3 @@
-use neruvik::Project;
 use neruvik_framework::Detected;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::cell::RefCell;
@@ -33,6 +32,10 @@ pub struct Settings {
     pub tasks_parallel: usize,
     /// A Debug Adapter Protocol command used instead of the one Neruvik picks.
     pub debug_adapter: Vec<String>,
+    /// Directories, relative to the project, that the tree shows but no listing enters.
+    pub excluded_dirs: Vec<PathBuf>,
+    /// How diffs are drawn in this project, when it keeps its own.
+    pub diff: Option<crate::diff_view::Look>,
 }
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
@@ -631,10 +634,6 @@ fn execute(
         ));
     }
     Ok(JobResult::Exited(status))
-}
-
-pub fn list(project: &Project) -> io::Result<Vec<PathBuf>> {
-    project.find_files("")
 }
 
 /// How long the output readers may stay idle in `read` after the task's process has

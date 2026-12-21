@@ -51,6 +51,100 @@ impl Hunk {
     }
 }
 
+/// A line of a hunk by side and number: `(true, n)` is added line `n` of the new text,
+/// `(false, n)` removed line `n` of the old one.
+pub type LineId = (bool, usize);
+
+impl Hunk {
+    /// The lines of this hunk that `chosen` names, as hunk text for `pick_patch`. Lines that are
+    /// not chosen stay as they are on the side the patch is applied to: the patch is applied
+    /// forward onto the old text, or backward (`reverse`) onto the new one.
+    fn pick(
+        &self,
+        chosen: &std::collections::HashSet<LineId>,
+        reverse: bool,
+    ) -> Option<(String, Vec<String>)> {
+        let (mut old, mut new, section) = crate::diff_view::model::header(&self.header);
+        let (old_start, new_start) = (old, new);
+        let mut out: Vec<String> = Vec::new();
+        let (mut old_count, mut new_count) = (0_usize, 0_usize);
+        let mut changed = false;
+        let mut kept = true;
+        for line in &self.lines {
+            let Some(sign) = line.chars().next() else {
+                continue;
+            };
+            let text = &line[sign.len_utf8()..];
+            match sign {
+                ' ' => {
+                    out.push(line.clone());
+                    (old, new) = (old + 1, new + 1);
+                    (old_count, new_count) = (old_count + 1, new_count + 1);
+                    kept = true;
+                }
+                '+' => {
+                    let picked = chosen.contains(&(true, new));
+                    new += 1;
+                    kept = picked || reverse;
+                    if picked {
+                        out.push(line.clone());
+                        new_count += 1;
+                        changed = true;
+                    } else if reverse {
+                        out.push(format!(" {text}"));
+                        (old_count, new_count) = (old_count + 1, new_count + 1);
+                    }
+                }
+                '-' => {
+                    let picked = chosen.contains(&(false, old));
+                    old += 1;
+                    kept = picked || !reverse;
+                    if picked {
+                        out.push(line.clone());
+                        old_count += 1;
+                        changed = true;
+                    } else if !reverse {
+                        out.push(format!(" {text}"));
+                        (old_count, new_count) = (old_count + 1, new_count + 1);
+                    }
+                }
+                _ => {
+                    if kept {
+                        out.push(line.clone());
+                    }
+                }
+            }
+        }
+        let header = format!("@@ -{old_start},{old_count} +{new_start},{new_count} @@ {section}");
+        changed.then_some((header.trim_end().to_owned(), out))
+    }
+}
+
+/// One patch of the chosen lines of the hunks of a single file, for `git apply` (or
+/// `git apply -R` when `reverse`). `None` when no chosen line is in the hunks.
+pub fn pick_patch(
+    picked: &[(&Hunk, std::collections::HashSet<LineId>)],
+    reverse: bool,
+) -> Option<String> {
+    let mut text = String::new();
+    for (hunk, chosen) in picked {
+        let Some((header, lines)) = hunk.pick(chosen, reverse) else {
+            continue;
+        };
+        if text.is_empty() {
+            text = hunk.head.join("\n");
+            text.push('\n');
+        }
+        text.push_str(&header);
+        text.push('\n');
+        for line in lines {
+            text.push_str(&line);
+            text.push('\n');
+        }
+    }
+    (!text.is_empty()).then_some(text)
+}
+
 /// Split a unified diff into hunks. Binary files and pure renames have none.
 pub fn parse(patch: &str) -> Vec<Hunk> {
     let mut hunks: Vec<Hunk> = Vec::new();

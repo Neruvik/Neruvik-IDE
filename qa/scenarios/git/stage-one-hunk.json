@@ -1,0 +1,43 @@
+{
+  "fixture": "rust-basic",
+  "git": true,
+  "files": {
+    ".gitignore": ".neruvik/\n"
+  },
+  "modes": [
+    "headless"
+  ],
+  "name": "Stage one hunk from its header",
+  "feature": "git.diff",
+  "steps": [
+    {
+      "write_file": {
+        "path": "src/lib.rs",
+        "text": "pub fn greet(name: &str) -> String {\n    format!(\"Hi, {name}!\")\n}\n"
+      }
+    },
+    {
+      "diff": "src/lib.rs"
+    },
+    {
+      "expect": {
+        "visible": "Stage hunk"
+      }
+    },
+    {
+      "click": "Stage hunk"
+    },
+    {
+      "expect": {
+        "git": {
+          "staged": [
+            "src/lib.rs"
+          ],
+          "unstaged": [],
+          "untracked": [],
+          "conflicted": []
+        }
+      }
+    }
+  ]
+}

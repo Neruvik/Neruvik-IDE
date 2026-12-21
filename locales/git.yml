@@ -23,21 +23,12 @@ worktree.error.fast_forward:
 worktree.proposal.created:
   en: "created"
   pl: "utworzono"
-conflicts.side.mine:
-  en: "Mine"
-  pl: "Moje"
-conflicts.side.theirs:
-  en: "Theirs"
-  pl: "Ich"
 conflicts.side.project:
   en: "Project"
   pl: "Projekt"
 conflicts.side.task:
   en: "Task"
   pl: "Zadanie"
-conflicts.choice.both:
-  en: "Both: %{first}, then %{second}"
-  pl: "Oba: %{first}, potem %{second}"
 conflicts.status.no_markers:
   en: "%{name} has no conflict markers: opening in the editor."
   pl: "%{name} nie ma znaczników konfliktu: otwieram w edytorze."
@@ -50,36 +41,12 @@ conflicts.status.resolved:
 conflicts.work_label:
   en: "Resolve conflicts: %{name}"
   pl: "Rozwiąż konflikty: %{name}"
-conflicts.title:
-  en: "Conflicts · %{path}"
-  pl: "Konflikty · %{path}"
-conflicts.progress:
-  en: "resolved %{done} of %{total}"
-  pl: "rozwiązane %{done} z %{total}"
-conflicts.save_resolved:
-  en: "Save and Mark as Resolved"
-  pl: "Zapisz i oznacz jako rozwiązany"
-conflicts.save_resolved.disabled:
-  en: "Choose a version for every conflict"
-  pl: "Wybierz wersję dla każdego konfliktu"
 conflicts.agent:
   en: "Agent: Resolve All"
   pl: "Agent: rozwiąż wszystkie"
 conflicts.agent.tooltip:
   en: "The agent merges both sides in Execute mode; you review the result piece by piece"
   pl: "Agent łączy obie strony w trybie Wykonaj; wynik przejrzysz kawałek po kawałku"
-conflicts.edit_manually:
-  en: "Edit Manually"
-  pl: "Edytuj ręcznie"
-conflicts.block:
-  en: "Conflict %{n}"
-  pl: "Konflikt %{n}"
-conflicts.base:
-  en: "Common Ancestor"
-  pl: "Wspólny przodek"
-conflicts.empty_side:
-  en: "(empty)"
-  pl: "(pusto)"
 hunks.count.one:
   en: "%{n} hunk"
   pl: "%{n} fragment"
@@ -206,6 +173,81 @@ history.empty:
 history.loading:
   en: "Loading history…"
   pl: "Wczytywanie historii…"
+history.author:
+  en: "Author"
+  pl: "Autor"
+history.all_authors:
+  en: "All Authors"
+  pl: "Wszyscy autorzy"
+history.author.tooltip:
+  en: "Show only commits by one author"
+  pl: "Pokaż tylko commity jednego autora"
+history.date:
+  en: "Date"
+  pl: "Data"
+history.date.tooltip:
+  en: "Show only recent commits"
+  pl: "Pokaż tylko niedawne commity"
+history.period.any:
+  en: "Any Time"
+  pl: "Dowolny czas"
+history.period.day:
+  en: "Last 24 Hours"
+  pl: "Ostatnie 24 godziny"
+history.period.week:
+  en: "Last 7 Days"
+  pl: "Ostatnie 7 dni"
+history.period.month:
+  en: "Last 30 Days"
+  pl: "Ostatnie 30 dni"
+history.period.year:
+  en: "Last Year"
+  pl: "Ostatni rok"
+history.select:
+  en: "Select a commit to see what it changed."
+  pl: "Wybierz commit, aby zobaczyć jego zmiany."
+history.compare_work:
+  en: "Compare with working dir"
+  pl: "Porównaj z katalogiem roboczym"
+history.view.list:
+  en: "List"
+  pl: "Lista"
+history.view.tree:
+  en: "Tree"
+  pl: "Drzewo"
+history.root:
+  en: "(empty)"
+  pl: "(pusto)"
+history.renamed:
+  en: "renamed"
+  pl: "zmiana nazwy"
+history.diff.title:
+  en: "Commit %{hash}: %{subject}"
+  pl: "Commit %{hash}: %{subject}"
+history.file.chip:
+  en: "File: %{path}"
+  pl: "Plik: %{path}"
+history.file.remove:
+  en: "Show the history of the whole project"
+  pl: "Pokaż historię całego projektu"
+history.file.follow:
+  en: "Follow renames"
+  pl: "Śledź zmiany nazw"
+history.file.follow_tooltip:
+  en: "Go on under the file's earlier names"
+  pl: "Pokaż też commity pod wcześniejszymi nazwami pliku"
+history.file.search_hint:
+  en: "Message or author"
+  pl: "Opis lub autor"
+history.file.count:
+  en: "%{count} touch this file"
+  pl: "%{count} dotyka tego pliku"
+history.file.compare_work:
+  en: "Compare with working copy"
+  pl: "Porównaj z kopią roboczą"
+history.file.open_revision:
+  en: "Open at this revision"
+  pl: "Otwórz w tej wersji"
 shelves.default_name:
   en: "Shelf %{date}"
   pl: "Półka %{date}"
@@ -357,8 +399,8 @@ git.push.tooltip:
   en: "Push · %{hint}"
   pl: "Wypchnij · %{hint}"
 git.pull.tooltip:
-  en: "Pull · git pull --ff-only (no merge commit)"
-  pl: "Pobierz · git pull --ff-only (bez commita scalającego)"
+  en: "Pull · git pull %{flags} (%{strategy}) · right-click to change the strategy"
+  pl: "Pobierz · git pull %{flags} (%{strategy}) · prawy przycisk zmienia strategię"
 git.pull.disabled:
   en: "The branch does not track a remote branch"
   pl: "Gałąź nie śledzi gałęzi zdalnej"
@@ -375,5 +417,1135 @@ git.staged.empty:
   en: "Add files with the + button"
   pl: "Dodaj pliki przyciskiem +"
 git.stage_all:
-  en: "Stage All"
+  en: "Stage all"
   pl: "Dodaj wszystko"
+git.refresh:
+  en: "Refresh"
+  pl: "Odśwież"
+git.tab.changes:
+  en: "Changes"
+  pl: "Zmiany"
+git.tab.stash:
+  en: "Stash"
+  pl: "Schowek"
+git.tab.compare:
+  en: "Compare"
+  pl: "Porównaj"
+git.section.staged:
+  en: "STAGED"
+  pl: "DO COMMITA"
+git.section.changed:
+  en: "CHANGED"
+  pl: "ZMIENIONE"
+git.section.untracked:
+  en: "UNTRACKED"
+  pl: "NIEŚLEDZONE"
+git.unstage_all:
+  en: "Unstage all"
+  pl: "Cofnij wszystko"
+git.view.list:
+  en: "Flat list"
+  pl: "Lista płaska"
+git.view.tree:
+  en: "Directory tree"
+  pl: "Drzewo katalogów"
+git.view.list.label:
+  en: "Flat list"
+  pl: "Lista płaska"
+git.view.tree.label:
+  en: "Directories"
+  pl: "Katalogi"
+git.view.expand_all:
+  en: "Expand all"
+  pl: "Rozwiń wszystko"
+git.view.collapse_all:
+  en: "Collapse all"
+  pl: "Zwiń wszystko"
+git.filter.tooltip:
+  en: "Filter files"
+  pl: "Filtruj pliki"
+git.filter.hint:
+  en: "Filter files"
+  pl: "Filtruj pliki"
+git.branch.switch:
+  en: "Switch branch"
+  pl: "Przełącz gałąź"
+git.amend:
+  en: "Amend previous commit"
+  pl: "Popraw poprzedni commit"
+git.commit.button:
+  en: "Commit (%{count})"
+  pl: "Commit (%{count})"
+git.commit.amend_button:
+  en: "Amend (%{count})"
+  pl: "Popraw (%{count})"
+git.commit.push:
+  en: "Commit and push"
+  pl: "Commit i wypchnij"
+git.commit.sync:
+  en: "Commit and sync (pull, then push)"
+  pl: "Commit i synchronizuj (pobierz, potem wypchnij)"
+git.commit.all:
+  en: "Stage all and commit"
+  pl: "Dodaj wszystko i zrób commit"
+git.commit.more:
+  en: "More commit actions"
+  pl: "Więcej akcji commita"
+git.status.committed_pushed:
+  en: "Committed and pushed"
+  pl: "Zatwierdzono i wypchnięto"
+git.status.stashed:
+  en: "Changes stashed"
+  pl: "Zmiany odłożone do schowka"
+git.status.stash_applied:
+  en: "Stash applied"
+  pl: "Schowek zastosowany"
+git.status.stash_dropped:
+  en: "Stash dropped"
+  pl: "Schowek usunięty"
+git.status.switched:
+  en: "Branch switched"
+  pl: "Gałąź przełączona"
+git.stash.hint:
+  en: "New stash message"
+  pl: "Nowy opis schowka"
+git.stash.untracked:
+  en: "Include untracked"
+  pl: "Z nieśledzonymi"
+git.stash.save:
+  en: "Save"
+  pl: "Zapisz"
+git.stash.nothing:
+  en: "There are no changes to stash"
+  pl: "Brak zmian do odłożenia"
+git.stash.empty:
+  en: "No stashes"
+  pl: "Brak schowków"
+git.stash.apply:
+  en: "Apply"
+  pl: "Zastosuj"
+git.stash.pop:
+  en: "Pop"
+  pl: "Zastosuj i usuń"
+git.stash.drop:
+  en: "Drop stash"
+  pl: "Usuń schowek"
+git.stash.on:
+  en: "on %{branch}"
+  pl: "na %{branch}"
+git.diff.stash:
+  en: "Stash %{name}"
+  pl: "Schowek %{name}"
+git.diff.compare:
+  en: "Changes since %{base}"
+  pl: "Zmiany od %{base}"
+git.compare.base:
+  en: "Base commit"
+  pl: "Commit bazowy"
+git.compare.untracked:
+  en: "Include untracked files"
+  pl: "Z nieśledzonymi plikami"
+git.compare.empty:
+  en: "No differences between %{from} and %{to}"
+  pl: "Brak różnic między %{from} a %{to}"
+git.compare.working_lower:
+  en: "the working directory"
+  pl: "katalogiem roboczym"
+git.compare.filter:
+  en: "Filter branches, tags and commits"
+  pl: "Filtruj gałęzie, tagi i commity"
+git.compare.head_hint:
+  en: "the latest commit of the current branch"
+  pl: "ostatni commit bieżącej gałęzi"
+git.compare.refs:
+  en: "Branches and tags"
+  pl: "Gałęzie i tagi"
+git.compare.commits:
+  en: "Commits"
+  pl: "Commity"
+git.compare.use:
+  en: "Use %{rev}"
+  pl: "Użyj %{rev}"
+git.compare.swap:
+  en: "Swap the two sides"
+  pl: "Zamień strony miejscami"
+git.compare.hint:
+  en: "Click the arrow next to a change in the diff to move it to the working directory. You can also select lines."
+  pl: "Kliknij strzałkę przy zmianie w diffie, aby przenieść ją do katalogu roboczego. Możesz też zaznaczyć linie."
+git.compare.export:
+  en: "Export differences"
+  pl: "Eksportuj różnice"
+git.compare.copy_patch:
+  en: "Copy patch to clipboard"
+  pl: "Kopiuj łatkę do schowka"
+git.compare.save_patch:
+  en: "Save patch as a file…"
+  pl: "Zapisz łatkę do pliku…"
+git.compare.copied:
+  en: "Patch copied to the clipboard."
+  pl: "Skopiowano łatkę do schowka."
+git.compare.saved:
+  en: "Patch saved to %{path}."
+  pl: "Zapisano łatkę w %{path}."
+git.compare.save_failed:
+  en: "Could not save the patch: %{error}"
+  pl: "Nie udało się zapisać łatki: %{error}"
+git.compare.note.work:
+  en: "current files"
+  pl: "bieżące pliki"
+git.compare.note.read_only:
+  en: "read-only"
+  pl: "tylko do odczytu"
+git.compare.menu.work:
+  en: "Compare with working directory"
+  pl: "Porównaj z katalogiem roboczym"
+git.compare.menu.head:
+  en: "Compare with HEAD"
+  pl: "Porównaj z HEAD"
+git.compare.menu.commit:
+  en: "Compare with another commit…"
+  pl: "Porównaj z innym commitem…"
+git.compare.menu.copy_hash:
+  en: "Copy hash"
+  pl: "Kopiuj hash"
+git.compare.branch:
+  en: "Compare %{branch} with the working directory"
+  pl: "Porównaj %{branch} z katalogiem roboczym"
+git.compare.with:
+  en: "Compare with"
+  pl: "Porównaj z"
+git.compare.working:
+  en: "Working directory"
+  pl: "Katalog roboczy"
+git.compare.working_hint:
+  en: "saved and unsaved changes in the editor"
+  pl: "zapisane i niezapisane zmiany w edytorze"
+git.stash.branch:
+  en: "Branch from stash"
+  pl: "Gałąź ze schowka"
+git.stash.branch_name:
+  en: "Name of the new branch"
+  pl: "Nazwa nowej gałęzi"
+git.stash.branch_hint:
+  en: "branch name"
+  pl: "nazwa gałęzi"
+git.stash.branch_create:
+  en: "Create branch"
+  pl: "Utwórz gałąź"
+git.ago.now:
+  en: "just now"
+  pl: "przed chwilą"
+git.ago.minutes:
+  en: "%{count} min ago"
+  pl: "%{count} min temu"
+git.ago.hours:
+  en: "%{count} h ago"
+  pl: "%{count} godz. temu"
+git.ago.days:
+  en: "%{count} d ago"
+  pl: "%{count} d temu"
+git.ago.months:
+  en: "%{count} mo ago"
+  pl: "%{count} mies. temu"
+diff.inline:
+  en: "Inline"
+  pl: "W linii"
+diff.side_by_side:
+  en: "Side by side"
+  pl: "Obok siebie"
+diff.change:
+  en: "Change"
+  pl: "Zmiana"
+diff.file:
+  en: "File"
+  pl: "Plik"
+diff.binary:
+  en: "Binary file: no text to compare"
+  pl: "Plik binarny: brak tekstu do porównania"
+diff.show:
+  en: "Show"
+  pl: "Pokaż"
+diff.whitespace_only:
+  en: "This hunk only changes whitespace"
+  pl: "Ten fragment zmienia tylko białe znaki"
+diff.stage_hunk:
+  en: "Stage hunk"
+  pl: "Dodaj fragment"
+diff.unstage_hunk:
+  en: "Unstage hunk"
+  pl: "Cofnij fragment"
+diff.revert_hunk:
+  en: "Revert hunk"
+  pl: "Cofnij zmiany"
+diff.stage_file:
+  en: "Stage file"
+  pl: "Dodaj plik"
+diff.unstage_file:
+  en: "Unstage file"
+  pl: "Cofnij dodanie pliku"
+diff.revert_changes:
+  en: "Revert changes"
+  pl: "Cofnij zmiany"
+diff.revert_title:
+  en: "Revert this hunk?"
+  pl: "Cofnąć ten fragment?"
+diff.revert_body:
+  en: "This hunk of %{path} will go back to the index state. This cannot be undone."
+  pl: "Ten fragment pliku %{path} wróci do stanu z indeksu. Tej operacji nie można cofnąć."
+diff.side.previous:
+  en: "previous version"
+  pl: "poprzednia wersja"
+diff.side.index:
+  en: "Index"
+  pl: "Indeks"
+diff.side.staged:
+  en: "staged version"
+  pl: "wersja dodana"
+diff.side.work:
+  en: "Working directory"
+  pl: "Katalog roboczy"
+diff.side.modified:
+  en: "modified"
+  pl: "zmieniona"
+diff.ws.label:
+  en: "Whitespace:"
+  pl: "Białe znaki:"
+diff.ws.show:
+  en: "show"
+  pl: "pokaż"
+diff.ws.short_eol:
+  en: "ignore at end of line"
+  pl: "pomiń na końcu linii"
+diff.ws.short_amount:
+  en: "ignore amount"
+  pl: "pomiń ilość"
+diff.ws.short_all:
+  en: "ignore all"
+  pl: "pomiń wszystkie"
+diff.ws.short_blank:
+  en: "ignore blank lines"
+  pl: "pomiń puste linie"
+diff.ws.keep:
+  en: "Do not ignore"
+  pl: "Nie pomijaj"
+diff.ws.keep_hint:
+  en: "Every difference is a change"
+  pl: "Każda różnica jest zmianą"
+diff.ws.eol:
+  en: "Ignore at end of line"
+  pl: "Pomiń na końcu linii"
+diff.ws.amount:
+  en: "Ignore amount of whitespace"
+  pl: "Pomiń ilość białych znaków"
+diff.ws.all:
+  en: "Ignore all whitespace"
+  pl: "Pomiń wszystkie białe znaki"
+diff.ws.blank:
+  en: "Ignore blank lines"
+  pl: "Pomiń puste linie"
+diff.ws.chars:
+  en: "Show whitespace characters (· →)"
+  pl: "Pokaż białe znaki (· →)"
+diff.ws.remember:
+  en: "Remember for this project"
+  pl: "Zapamiętaj dla tego projektu"
+compare.title:
+  en: "Diff with HEAD"
+  pl: "Różnice z HEAD"
+compare.left:
+  en: "Left"
+  pl: "Lewa"
+compare.right:
+  en: "Right"
+  pl: "Prawa"
+compare.work:
+  en: "Working copy"
+  pl: "Kopia robocza"
+compare.work_hint:
+  en: "The file as it is in the editor"
+  pl: "Plik taki, jaki jest w edytorze"
+compare.menu_title:
+  en: "Compare this side with"
+  pl: "Porównaj tę stronę z"
+compare.head:
+  en: "HEAD"
+  pl: "HEAD"
+compare.head_hint:
+  en: "Last commit on this branch"
+  pl: "Ostatni commit na tej gałęzi"
+compare.index_hint:
+  en: "Staged version of the file"
+  pl: "Wersja pliku dodana do indeksu"
+compare.previous:
+  en: "Previous commit (HEAD~1)"
+  pl: "Poprzedni commit (HEAD~1)"
+compare.previous_hint:
+  en: "Version before the last commit"
+  pl: "Wersja sprzed ostatniego commita"
+compare.reference:
+  en: "Branch or tag…"
+  pl: "Gałąź lub tag…"
+compare.reference_hint:
+  en: "Pick a branch, tag or remote"
+  pl: "Wybierz gałąź, tag lub zdalną gałąź"
+compare.commit:
+  en: "Commit…"
+  pl: "Commit…"
+compare.commit_hint:
+  en: "Pick any commit from the history"
+  pl: "Wybierz dowolny commit z historii"
+compare.pick_ref:
+  en: "Branch or tag"
+  pl: "Gałąź lub tag"
+compare.pick_commit:
+  en: "Commit"
+  pl: "Commit"
+compare.filter:
+  en: "Filter"
+  pl: "Filtr"
+compare.hint:
+  en: "moves the change to the working copy"
+  pl: "przenosi zmianę do kopii roboczej"
+compare.note.head:
+  en: "last commit"
+  pl: "ostatni commit"
+compare.note.previous:
+  en: "before the last commit"
+  pl: "sprzed ostatniego commita"
+compare.note.reference:
+  en: "branch or tag"
+  pl: "gałąź lub tag"
+compare.note.commit:
+  en: "commit"
+  pl: "commit"
+compare.note.work:
+  en: "editable"
+  pl: "do edycji"
+compare.unsaved:
+  en: "unsaved changes"
+  pl: "niezapisane zmiany"
+diff.revert_confirm:
+  en: "Revert"
+  pl: "Cofnij"
+diff.next:
+  en: "Next %{what}"
+  pl: "Następny %{what}"
+diff.previous:
+  en: "Previous %{what}"
+  pl: "Poprzedni %{what}"
+compare.take:
+  en: "Move change to working copy"
+  pl: "Przenieś zmianę do kopii roboczej"
+diff.move_hunk:
+  en: "Move hunk"
+  pl: "Przenieś fragment"
+diff.apply_hunk:
+  en: "Apply hunk"
+  pl: "Zastosuj fragment"
+diff.move_selected:
+  en: "Move selected lines"
+  pl: "Przenieś zaznaczone linie"
+diff.apply_selected:
+  en: "Apply selected lines"
+  pl: "Zastosuj zaznaczone linie"
+diff.undo_move:
+  en: "Undo move"
+  pl: "Cofnij przeniesienie"
+diff.move_change:
+  en: "Move this change to the working directory"
+  pl: "Przenieś tę zmianę do katalogu roboczego"
+diff.apply_change:
+  en: "Apply this change to the working directory"
+  pl: "Zastosuj tę zmianę w katalogu roboczym"
+diff.hint_move:
+  en: "moves the change to the working directory"
+  pl: "przenosi zmianę do katalogu roboczego"
+diff.hint_apply:
+  en: "applies the change to the working directory"
+  pl: "stosuje zmianę w katalogu roboczym"
+diff.move_unsaved:
+  en: "Save %{path} first: it has unsaved changes."
+  pl: "Najpierw zapisz %{path}: ma niezapisane zmiany."
+diff.moved:
+  en: "Change moved to the working directory."
+  pl: "Zmiana przeniesiona do katalogu roboczego."
+diff.move_undone:
+  en: "Move undone."
+  pl: "Przeniesienie cofnięte."
+blame.uncommitted:
+  en: "Not committed"
+  pl: "Niezatwierdzone"
+blame.uncommitted.card:
+  en: "Not committed yet"
+  pl: "Jeszcze niezatwierdzone"
+blame.uncommitted.status:
+  en: "These lines are not committed yet."
+  pl: "Te linie nie są jeszcze zatwierdzone."
+blame.card.hint:
+  en: "Click to show the commit"
+  pl: "Kliknij, aby pokazać commit"
+blame.error:
+  en: "Git blame: %{error}"
+  pl: "Git blame: %{error}"
+blame.error.unexpected:
+  en: "Unexpected line in the output of git blame: %{line}"
+  pl: "Nieoczekiwana linia w wyniku git blame: %{line}"
+
+git.export.tooltip:
+  en: "Export changes"
+  pl: "Eksportuj zmiany"
+git.export.scope:
+  en: "Export scope"
+  pl: "Zakres eksportu"
+git.export.all:
+  en: "All changes (%{count})"
+  pl: "Wszystkie zmiany (%{count})"
+git.export.staged:
+  en: "Staged only (%{count})"
+  pl: "Tylko w poczekalni (%{count})"
+git.export.selected:
+  en: "Selected files (%{count})"
+  pl: "Zaznaczone pliki (%{count})"
+git.export.current:
+  en: "Current file: %{name}"
+  pl: "Bieżący plik: %{name}"
+git.export.untracked:
+  en: "Include untracked files"
+  pl: "Dołącz nieśledzone pliki"
+git.export.copy:
+  en: "Copy to clipboard as text"
+  pl: "Kopiuj do schowka jako tekst"
+git.export.save_patch:
+  en: "Save as patch file (.patch)…"
+  pl: "Zapisz jako plik łatki (.patch)…"
+git.export.save_text:
+  en: "Save to text file (.diff)…"
+  pl: "Zapisz do pliku tekstowego (.diff)…"
+git.export.files:
+  en: "%{count} files"
+  pl: "Pliki: %{count}"
+git.export.nothing:
+  en: "Nothing to export."
+  pl: "Brak zmian do wyeksportowania."
+git.export.commit_save:
+  en: "Save commit as patch…"
+  pl: "Zapisz commit jako łatkę…"
+git.export.commit_copy:
+  en: "Copy patch to clipboard"
+  pl: "Kopiuj łatkę do schowka"
+
+git.pull.strategy:
+  en: "Pull strategy"
+  pl: "Strategia pobierania"
+git.pull.merge:
+  en: "Merge"
+  pl: "Scal (merge)"
+git.pull.rebase:
+  en: "Rebase"
+  pl: "Rebase"
+git.pull.ff_only:
+  en: "Fast-forward only"
+  pl: "Tylko fast-forward"
+git.push.title:
+  en: "Push branch"
+  pl: "Wypchnij gałąź"
+git.push.count:
+  en: "Commits to push: %{count}"
+  pl: "Commity do wypchnięcia: %{count}"
+git.push.rejected_behind:
+  en: "Push rejected: the remote branch has new commits"
+  pl: "Push odrzucony: gałąź zdalna ma nowe commity"
+git.push.rejected_stale:
+  en: "Push rejected: the remote branch changed since the last fetch"
+  pl: "Push odrzucony: gałąź zdalna zmieniła się od ostatniego pobrania"
+git.push.fetch_rebase:
+  en: "Fetch and rebase"
+  pl: "Pobierz i zrób rebase"
+git.push.fetch_merge:
+  en: "Fetch and merge"
+  pl: "Pobierz i scal"
+git.push.integrated:
+  en: "The remote commits are joined. Check the list and push again."
+  pl: "Commity ze zdalnej gałęzi zostały dołączone. Sprawdź listę i wypchnij ponownie."
+git.push.failed:
+  en: "Push failed"
+  pl: "Push nie powiódł się"
+git.push.running:
+  en: "Working…"
+  pl: "Trwa operacja…"
+git.push.done:
+  en: "Pushed"
+  pl: "Wypchnięto"
+git.push.remote:
+  en: "Remote"
+  pl: "Zdalne repozytorium"
+git.push.branch:
+  en: "Remote branch"
+  pl: "Gałąź zdalna"
+git.push.no_remote:
+  en: "This repository has no remote. Add one with git remote add."
+  pl: "To repozytorium nie ma zdalnego repozytorium. Dodaj je przez git remote add."
+git.push.to_push:
+  en: "TO PUSH"
+  pl: "DO WYPCHNIĘCIA"
+git.push.nothing:
+  en: "Nothing to push: the remote branch has every commit."
+  pl: "Nic do wypchnięcia: gałąź zdalna ma wszystkie commity."
+git.push.upstream:
+  en: "Set as upstream"
+  pl: "Ustaw jako gałąź nadrzędną (upstream)"
+git.push.upstream_hint:
+  en: "Future push and pull will use %{target}."
+  pl: "Kolejny push i pull użyją %{target}."
+git.push.tags:
+  en: "Also push tags"
+  pl: "Wypchnij też tagi"
+git.push.lease:
+  en: "Force with --force-with-lease"
+  pl: "Wymuś z --force-with-lease"
+git.push.lease_hint:
+  en: "Overwrites the remote branch only if nobody else changed it. Recommended after a rebase."
+  pl: "Nadpisuje gałąź zdalną tylko wtedy, gdy nikt inny jej nie zmienił. Zalecane po rebase."
+git.push.hook:
+  en: "Hook runs before the push: %{name}"
+  pl: "Hook uruchomiony przed pushem: %{name}"
+git.push.hook_output:
+  en: "Output, including the %{name} hook"
+  pl: "Wynik, razem z hookiem %{name}"
+git.push.button:
+  en: "Push"
+  pl: "Wypchnij"
+git.push.button_force:
+  en: "Force push"
+  pl: "Wymuś push"
+git.hooks.title:
+  en: "Git hook output"
+  pl: "Wynik hooków Gita"
+conflicts.base:
+  en: "Base"
+  pl: "Baza"
+conflicts.local:
+  en: "Local"
+  pl: "Lokalnie"
+conflicts.incoming:
+  en: "Incoming"
+  pl: "Przychodzące"
+conflicts.result:
+  en: "Result"
+  pl: "Wynik"
+conflicts.note.base:
+  en: "read-only · common ancestor"
+  pl: "tylko do odczytu · wspólny przodek"
+conflicts.note.read_only:
+  en: "read-only"
+  pl: "tylko do odczytu"
+conflicts.note.read_only_at:
+  en: "read-only · %{hash}"
+  pl: "tylko do odczytu · %{hash}"
+conflicts.note.result:
+  en: "editable · %{name}"
+  pl: "edytowalny · %{name}"
+conflicts.counter:
+  en: "Conflict"
+  pl: "Konflikt"
+conflicts.stats.conflicts.one:
+  en: "%{n} conflict"
+  pl: "%{n} konflikt"
+conflicts.stats.conflicts.few:
+  en: "%{n} conflicts"
+  pl: "%{n} konflikty"
+conflicts.stats.conflicts.many:
+  en: "%{n} conflicts"
+  pl: "%{n} konfliktów"
+conflicts.stats.changes.one:
+  en: "%{n} non-conflicting change"
+  pl: "%{n} zmiana bez konfliktu"
+conflicts.stats.changes.few:
+  en: "%{n} non-conflicting changes"
+  pl: "%{n} zmiany bez konfliktu"
+conflicts.stats.changes.many:
+  en: "%{n} non-conflicting changes"
+  pl: "%{n} zmian bez konfliktu"
+conflicts.apply_plain:
+  en: "Apply non-conflicting changes"
+  pl: "Zastosuj zmiany bez konfliktów"
+conflicts.apply_plain.all:
+  en: "Apply all non-conflicting changes"
+  pl: "Zastosuj wszystkie zmiany bez konfliktów"
+conflicts.apply_plain.left:
+  en: "Apply non-conflicting changes from the left"
+  pl: "Zastosuj zmiany bez konfliktów z lewej"
+conflicts.apply_plain.right:
+  en: "Apply non-conflicting changes from the right"
+  pl: "Zastosuj zmiany bez konfliktów z prawej"
+conflicts.show_base:
+  en: "Show base"
+  pl: "Pokaż bazę"
+conflicts.legend.changed:
+  en: "Changed"
+  pl: "Zmienione"
+conflicts.legend.added:
+  en: "Added"
+  pl: "Dodane"
+conflicts.legend.deleted:
+  en: "Deleted"
+  pl: "Usunięte"
+conflicts.legend.conflict:
+  en: "Conflict"
+  pl: "Konflikt"
+conflicts.arrow.left:
+  en: "Apply change %{n} from the left"
+  pl: "Zastosuj zmianę %{n} z lewej"
+conflicts.arrow.right:
+  en: "Apply change %{n} from the right"
+  pl: "Zastosuj zmianę %{n} z prawej"
+conflicts.arrow.undo_left:
+  en: "Take back change %{n} from the left"
+  pl: "Cofnij zmianę %{n} z lewej"
+conflicts.arrow.undo_right:
+  en: "Take back change %{n} from the right"
+  pl: "Cofnij zmianę %{n} z prawej"
+conflicts.footer.hint:
+  en: "» applies a change from the left, « from the right. Both can be applied to one conflict, one below the other."
+  pl: "» stosuje zmianę z lewej, « z prawej. Do jednego konfliktu można zastosować obie, jedną pod drugą."
+conflicts.accept_left:
+  en: "Accept left"
+  pl: "Przyjmij lewą"
+conflicts.accept_right:
+  en: "Accept right"
+  pl: "Przyjmij prawą"
+conflicts.apply:
+  en: "Apply"
+  pl: "Zastosuj"
+conflicts.deletion.chip:
+  en: "Deleted in %{deleted} · modified in %{modified}"
+  pl: "Usunięty w %{deleted} · zmieniony w %{modified}"
+conflicts.deletion.hint.local:
+  en: "Git cannot merge this file automatically. Local (%{local}) deleted it in %{local_hash}, while Incoming (%{incoming}) changed it in %{incoming_hash}. Choose whether to keep the file with the incoming changes or delete it."
+  pl: "Git nie może scalić tego pliku automatycznie. Lokalnie (%{local}) usunięto go w %{local_hash}, a w przychodzących (%{incoming}) zmieniono go w %{incoming_hash}. Wybierz, czy zachować plik z przychodzącymi zmianami, czy go usunąć."
+conflicts.deletion.hint.incoming:
+  en: "Git cannot merge this file automatically. Incoming (%{incoming}) deleted it in %{incoming_hash}, while Local (%{local}) changed it in %{local_hash}. Choose whether to keep the file with the local changes or delete it."
+  pl: "Git nie może scalić tego pliku automatycznie. W przychodzących (%{incoming}) usunięto go w %{incoming_hash}, a lokalnie (%{local}) zmieniono go w %{local_hash}. Wybierz, czy zachować plik z lokalnymi zmianami, czy go usunąć."
+conflicts.deletion.delete_title:
+  en: "Delete the file"
+  pl: "Usuń plik"
+conflicts.deletion.keep_title:
+  en: "Keep the file"
+  pl: "Zachowaj plik"
+conflicts.deletion.deleted:
+  en: "File deleted"
+  pl: "Plik usunięty"
+conflicts.deletion.modified:
+  en: "File modified"
+  pl: "Plik zmieniony"
+conflicts.deletion.absent:
+  en: "This file does not exist in %{side}"
+  pl: "Tego pliku nie ma w %{side}"
+conflicts.deletion.why:
+  en: "Why it was deleted"
+  pl: "Dlaczego został usunięty"
+conflicts.deletion.since_base:
+  en: "Changes since the base"
+  pl: "Zmiany od bazy"
+conflicts.deletion.delete:
+  en: "Delete file"
+  pl: "Usuń plik"
+conflicts.deletion.keep:
+  en: "Keep modified file"
+  pl: "Zachowaj zmieniony plik"
+conflicts.deletion.hint:
+  en: "The choice is staged: keeping adds the file with incoming changes, deleting removes it from the index."
+  pl: "Wybór trafia do indeksu: zachowanie dodaje plik ze zmianami, usunięcie wyrzuca go z indeksu."
+conflicts.link.base:
+  en: "Open base version"
+  pl: "Otwórz wersję bazową"
+conflicts.link.compare_incoming:
+  en: "Compare incoming with base"
+  pl: "Porównaj przychodzące z bazą"
+conflicts.link.compare_local:
+  en: "Compare local with base"
+  pl: "Porównaj lokalne z bazą"
+conflicts.link.untracked_deleted:
+  en: "Restore the deleted file as untracked"
+  pl: "Przywróć usunięty plik jako nieśledzony"
+conflicts.link.untracked_local:
+  en: "Keep the file as untracked"
+  pl: "Zachowaj plik jako nieśledzony"
+conflicts.status.both_deleted:
+  en: "Both sides deleted %{name}: the deletion is staged."
+  pl: "Obie strony usunęły %{name}: usunięcie trafiło do indeksu."
+conflicts.status.binary:
+  en: "%{name} is a binary file: resolve it outside the merge editor."
+  pl: "%{name} to plik binarny: rozwiąż go poza edytorem scalania."
+conflicts.status.untracked:
+  en: "%{name} is out of Git and stays in the project as an untracked file."
+  pl: "%{name} wypadł z Gita i zostaje w projekcie jako plik nieśledzony."
+conflicts.error.missing:
+  en: "%{name} has no version to keep."
+  pl: "%{name} nie ma wersji do zachowania."
+git.operation.cannot_skip:
+  en: "A merge has nothing to skip: abort it instead."
+  pl: "Scalania nie da się pominąć: przerwij je."
+git.operation.title.rebase:
+  en: "Rebase in progress"
+  pl: "Rebase w toku"
+git.operation.title.merge:
+  en: "Merge in progress"
+  pl: "Scalanie w toku"
+git.operation.title.cherry_pick:
+  en: "Cherry-pick in progress"
+  pl: "Cherry-pick w toku"
+git.operation.title.revert:
+  en: "Revert in progress"
+  pl: "Cofanie w toku"
+git.operation.step:
+  en: "commit %{at} of %{total}"
+  pl: "commit %{at} z %{total}"
+git.operation.applying:
+  en: "Applying %{hash} “%{subject}” onto %{onto}. Resolve the conflicts to continue."
+  pl: "Stosuję %{hash} „%{subject}” na %{onto}. Rozwiąż konflikty, aby kontynuować."
+git.operation.applying_plain:
+  en: "Applying %{hash} “%{subject}”. Resolve the conflicts to continue."
+  pl: "Stosuję %{hash} „%{subject}”. Rozwiąż konflikty, aby kontynuować."
+git.operation.merging:
+  en: "Merging %{incoming} into %{local}. Resolve the conflicts to continue."
+  pl: "Scalam %{incoming} z %{local}. Rozwiąż konflikty, aby kontynuować."
+git.operation.ready:
+  en: "All conflicts are resolved. Continue to go on."
+  pl: "Wszystkie konflikty rozwiązane. Kontynuuj, aby iść dalej."
+git.operation.continue:
+  en: "Continue"
+  pl: "Kontynuuj"
+git.operation.skip:
+  en: "Skip"
+  pl: "Pomiń"
+git.operation.abort:
+  en: "Abort"
+  pl: "Przerwij"
+git.operation.abort.title:
+  en: "Abort?"
+  pl: "Przerwać?"
+git.operation.abort.body:
+  en: "Everything done so far in this operation is discarded, including the conflicts you resolved."
+  pl: "Wszystko, co zrobiono w tej operacji, zostanie odrzucone, razem z rozwiązanymi konfliktami."
+git.operation.done:
+  en: "Done: the operation moved on."
+  pl: "Gotowe: operacja poszła dalej."
+git.conflicts.section.conflicts:
+  en: "Conflicts"
+  pl: "Konflikty"
+git.conflicts.section.resolved:
+  en: "Resolved"
+  pl: "Rozwiązane"
+git.conflicts.section.rebase:
+  en: "Changes from the rebase"
+  pl: "Zmiany z rebase’a"
+git.conflicts.section.merge:
+  en: "Changes from the merge"
+  pl: "Zmiany ze scalania"
+git.conflicts.section.cherry_pick:
+  en: "Changes from the cherry-pick"
+  pl: "Zmiany z cherry-picka"
+git.conflicts.section.revert:
+  en: "Changes from the revert"
+  pl: "Zmiany z cofnięcia"
+git.conflicts.section.other:
+  en: "Staged changes"
+  pl: "Zmiany w indeksie"
+git.conflicts.unresolved:
+  en: "%{n} unresolved"
+  pl: "%{n} nierozwiązane"
+git.conflicts.partly:
+  en: "%{n} of %{total} unresolved"
+  pl: "%{n} z %{total} nierozwiązanych"
+git.conflicts.resolved:
+  en: "resolved"
+  pl: "rozwiązany"
+git.conflicts.staged:
+  en: "staged"
+  pl: "w indeksie"
+git.conflicts.deleted_by_us:
+  en: "deleted by us"
+  pl: "usunięty u nas"
+git.conflicts.deleted_by_them:
+  en: "deleted by them"
+  pl: "usunięty u nich"
+git.conflicts.added_by_us:
+  en: "added by us"
+  pl: "dodany u nas"
+git.conflicts.added_by_them:
+  en: "added by them"
+  pl: "dodany u nich"
+git.conflicts.both_added:
+  en: "added by both"
+  pl: "dodany przez obie strony"
+git.conflicts.both_deleted:
+  en: "deleted by both"
+  pl: "usunięty przez obie strony"
+git.conflicts.progress:
+  en: "Resolved %{done} of %{total} in %{files}."
+  pl: "Rozwiązano %{done} z %{total} w %{files}."
+git.conflicts.total.one:
+  en: "%{n} conflict"
+  pl: "%{n} konfliktu"
+git.conflicts.total.few:
+  en: "%{n} conflicts"
+  pl: "%{n} konfliktów"
+git.conflicts.total.many:
+  en: "%{n} conflicts"
+  pl: "%{n} konfliktów"
+git.conflicts.files.one:
+  en: "%{n} file"
+  pl: "%{n} pliku"
+git.conflicts.files.few:
+  en: "%{n} files"
+  pl: "%{n} plikach"
+git.conflicts.files.many:
+  en: "%{n} files"
+  pl: "%{n} plikach"
+git.operation.abort.confirm:
+  en: "Yes, abort"
+  pl: "Tak, przerwij"
+git.operation.unresolved:
+  en: "Resolve every conflict before you continue."
+  pl: "Rozwiąż wszystkie konflikty, zanim kontynuujesz."
+history.menu.cherry_pick:
+  en: "Cherry-pick"
+  pl: "Cherry-pick"
+history.menu.revert:
+  en: "Revert (create undoing commit)"
+  pl: "Cofnij (utwórz commit cofający)"
+history.menu.squash:
+  en: "Squash into previous"
+  pl: "Połącz z poprzednim"
+history.menu.reword:
+  en: "Reword message"
+  pl: "Zmień opis"
+history.menu.rebase:
+  en: "Interactive rebase from here…"
+  pl: "Rebase interaktywny od tego miejsca…"
+history.menu.drop:
+  en: "Drop commit from history…"
+  pl: "Usuń commit z historii…"
+history.menu.reset:
+  en: "Reset branch to this commit"
+  pl: "Zresetuj gałąź do tego commita"
+history.menu.reset_soft:
+  en: "Soft: keep changes staged"
+  pl: "Soft: zostaw zmiany w poczekalni"
+history.menu.reset_mixed:
+  en: "Mixed: keep changes unstaged"
+  pl: "Mixed: zostaw zmiany w katalogu roboczym"
+history.menu.reset_hard:
+  en: "Hard: discard all changes…"
+  pl: "Hard: odrzuć wszystkie zmiany…"
+history.menu.branch:
+  en: "Create branch here…"
+  pl: "Utwórz gałąź tutaj…"
+history.menu.tag:
+  en: "Create tag here…"
+  pl: "Utwórz tag tutaj…"
+history.menu.busy:
+  en: "Finish the rebase, merge, cherry-pick or revert that is in progress first."
+  pl: "Najpierw zakończ rebase, merge, cherry-pick lub revert w toku."
+history.menu.not_on_branch:
+  en: "Only commits of the checked-out branch can be rewritten."
+  pl: "Można przepisywać tylko commity wyewidencjonowanej gałęzi."
+history.menu.is_merge:
+  en: "A merge commit cannot be rewritten here."
+  pl: "Commita scalającego nie można tu przepisać."
+history.menu.no_previous:
+  en: "The first commit has no previous commit to squash into."
+  pl: "Pierwszy commit nie ma poprzedniego, z którym można go połączyć."
+git.rewrite.nothing:
+  en: "There are no commits to rewrite."
+  pl: "Nie ma commitów do przepisania."
+git.rewrite.no_previous:
+  en: "The first commit has no previous commit to squash into."
+  pl: "Pierwszy commit nie ma poprzedniego, z którym można go połączyć."
+git.rewrite.empty_message:
+  en: "A commit message cannot be empty."
+  pl: "Opis commita nie może być pusty."
+git.rewrite.first_squash:
+  en: "The first commit cannot be squashed or fixed up: there is nothing before it."
+  pl: "Pierwszego commita nie można połączyć z poprzednim: nic go nie poprzedza."
+git.rewrite.commits.one:
+  en: "%{n} commit"
+  pl: "%{n} commit"
+git.rewrite.commits.few:
+  en: "%{n} commits"
+  pl: "%{n} commity"
+git.rewrite.commits.many:
+  en: "%{n} commits"
+  pl: "%{n} commitów"
+git.rewrite.commits_is.one:
+  en: "%{n} commit is"
+  pl: "%{n} commit jest"
+git.rewrite.commits_is.few:
+  en: "%{n} commits are"
+  pl: "%{n} commity są"
+git.rewrite.commits_is.many:
+  en: "%{n} commits are"
+  pl: "%{n} commitów jest"
+git.rewrite.impact:
+  en: "%{what} %{noun}."
+  pl: "%{what} %{noun}."
+git.rewrite.noun.rewritten:
+  en: "will be rewritten and get new hashes"
+  pl: "zostanie przepisanych i dostanie nowe hashe"
+git.rewrite.noun.leave:
+  en: "will leave the branch"
+  pl: "zniknie z gałęzi"
+git.rewrite.pushed:
+  en: "%{what} already on %{remote}: afterwards the push needs --force-with-lease."
+  pl: "%{what} już na %{remote}: potem wypchnięcie wymaga --force-with-lease."
+git.rewrite.not_pushed:
+  en: "None of them has been pushed."
+  pl: "Żaden z nich nie został wypchnięty."
+git.rewrite.backup_note:
+  en: "The branch is saved first as neruvik-backup/<branch>-<time>."
+  pl: "Gałąź zostanie najpierw zapisana jako neruvik-backup/<gałąź>-<czas>."
+git.rewrite.drop.title:
+  en: "Drop this commit?"
+  pl: "Usunąć ten commit?"
+git.rewrite.drop.body:
+  en: "The commit is taken out of history. Its changes are gone from the branch, and every later commit is replayed without it."
+  pl: "Commit zostanie usunięty z historii. Jego zmiany znikną z gałęzi, a każdy późniejszy commit zostanie odtworzony bez niego."
+git.rewrite.drop.confirm:
+  en: "Drop commit"
+  pl: "Usuń commit"
+git.rewrite.squash.title:
+  en: "Squash into the previous commit?"
+  pl: "Połączyć z poprzednim commitem?"
+git.rewrite.squash.body:
+  en: "The commit is folded into the one before it, which keeps its message. Every later commit is replayed."
+  pl: "Commit zostanie wchłonięty przez poprzedni, który zachowa swój opis. Każdy późniejszy commit zostanie odtworzony."
+git.rewrite.squash.confirm:
+  en: "Squash"
+  pl: "Połącz"
+git.rewrite.reset.title:
+  en: "Reset the branch with --hard?"
+  pl: "Zresetować gałąź z --hard?"
+git.rewrite.reset.body:
+  en: "%{branch} moves to this commit. The working directory and the index are set to it as well."
+  pl: "%{branch} przesunie się na ten commit. Katalog roboczy i poczekalnia też zostaną do niego ustawione."
+git.rewrite.reset.confirm:
+  en: "Reset hard"
+  pl: "Zresetuj (hard)"
+git.rewrite.reset.dirty:
+  en: "%{count} files with uncommitted changes will be lost for good."
+  pl: "Niezacommitowane zmiany w %{count} plikach przepadną bezpowrotnie."
+git.rewrite.reword.title:
+  en: "Reword message"
+  pl: "Zmień opis"
+git.rewrite.reword.confirm:
+  en: "Reword"
+  pl: "Zmień opis"
+git.rewrite.branch.title:
+  en: "Create branch"
+  pl: "Utwórz gałąź"
+git.rewrite.tag.title:
+  en: "Create tag"
+  pl: "Utwórz tag"
+git.rewrite.name_hint:
+  en: "Name"
+  pl: "Nazwa"
+git.rewrite.create:
+  en: "Create"
+  pl: "Utwórz"
+git.rewrite.done.cherry_pick:
+  en: "Commit cherry-picked."
+  pl: "Commit przeniesiony (cherry-pick)."
+git.rewrite.done.revert:
+  en: "Commit reverted."
+  pl: "Commit cofnięty."
+git.rewrite.done.reset:
+  en: "Branch reset."
+  pl: "Gałąź zresetowana."
+git.rewrite.done.branch:
+  en: "Branch created and checked out."
+  pl: "Gałąź utworzona i wybrana."
+git.rewrite.done.tag:
+  en: "Tag created."
+  pl: "Tag utworzony."
+git.rewrite.done.rebase:
+  en: "History rewritten."
+  pl: "Historia przepisana."
+git.rewrite.rebase.title:
+  en: "Interactive rebase"
+  pl: "Rebase interaktywny"
+git.rewrite.rebase.onto:
+  en: "onto %{onto}"
+  pl: "na %{onto}"
+git.rewrite.rebase.root:
+  en: "from the first commit"
+  pl: "od pierwszego commita"
+git.rewrite.rebase.action:
+  en: "Action"
+  pl: "Akcja"
+git.rewrite.rebase.commits:
+  en: "Commits, oldest first"
+  pl: "Commity, od najstarszego"
+git.rewrite.rebase.hint.move:
+  en: "⌥↑ / ⌥↓ move"
+  pl: "⌥↑ / ⌥↓ przenieś"
+git.rewrite.rebase.hint.pick:
+  en: "P pick"
+  pl: "P pick"
+git.rewrite.rebase.hint.reword:
+  en: "R reword"
+  pl: "R reword"
+git.rewrite.rebase.hint.squash:
+  en: "S squash"
+  pl: "S squash"
+git.rewrite.rebase.hint.fixup:
+  en: "F fixup"
+  pl: "F fixup"
+git.rewrite.rebase.hint.drop:
+  en: "D drop"
+  pl: "D drop"
+git.rewrite.rebase.pushed_tip:
+  en: "Commit is already on a remote branch"
+  pl: "Commit jest już na zdalnej gałęzi"
+git.rewrite.rebase.no_message:
+  en: "Select a commit set to reword, or one that has others squashed into it, to edit its message."
+  pl: "Wybierz commit z akcją reword albo taki, z którym łączysz inne, aby zmienić jego opis."
+git.rewrite.rebase.squashed:
+  en: "Squashed commit message"
+  pl: "Opis połączonego commita"
+git.rewrite.rebase.squashed_hint:
+  en: "%{list} → one commit. Edit the message that will be saved."
+  pl: "%{list} → jeden commit. Zmień opis, który zostanie zapisany."
+git.rewrite.rebase.reworded:
+  en: "New commit message"
+  pl: "Nowy opis commita"
+git.rewrite.rebase.reworded_hint:
+  en: "Edit the message that will be saved."
+  pl: "Zmień opis, który zostanie zapisany."
+git.rewrite.rebase.combine:
+  en: "Combine messages automatically"
+  pl: "Połącz opisy automatycznie"
+git.rewrite.rebase.keep_author:
+  en: "Keep the author of the first commit"
+  pl: "Zachowaj autora pierwszego commita"
+git.rewrite.rebase.pushed_warning:
+  en: "Rebase will rewrite history. %{what} already pushed — after finishing, the push needs --force-with-lease."
+  pl: "Rebase przepisze historię. %{what} już wypchnięte — po zakończeniu wypchnięcie wymaga --force-with-lease."
+git.rewrite.rebase.rewrites:
+  en: "Rebase will rewrite history. No commit has been pushed."
+  pl: "Rebase przepisze historię. Żaden commit nie został wypchnięty."
+git.rewrite.rebase.backup:
+  en: "Create a backup of the branch"
+  pl: "Utwórz kopię zapasową gałęzi"
+git.rewrite.rebase.autostash:
+  en: "Autostash uncommitted changes"
+  pl: "Odłóż niezacommitowane zmiany (autostash)"
+git.rewrite.rebase.start:
+  en: "Start rebase"
+  pl: "Rozpocznij rebase"
+git.rewrite.done.stopped:
+  en: "Stopped on conflicts: settle them in the Git panel to go on."
+  pl: "Zatrzymano na konfliktach: rozstrzygnij je w panelu Git, aby kontynuować."
+git.rewrite.rebase.hint.select:
+  en: "⇧ / Ctrl+click select several"
+  pl: "⇧ / Ctrl+klik zaznacz kilka"

@@ -1,0 +1,26 @@
+{
+  "name": "A file the editor cannot open shows a card instead of an empty editor",
+  "feature": "files.open-problem",
+  "fixture": "rust-basic",
+  "files": {"logo.psd": "8BPS"},
+  "modes": ["headless"],
+  "steps": [
+    {"click": "logo.psd"},
+    {
+      "expect": {
+        "visible": "This file cannot be opened",
+        "tabs": []
+      }
+    },
+    {"expect": {"visible": "Show in File Manager"}},
+    {"click": "Copy Path"},
+    {"click": "src"},
+    {"click": "main.rs"},
+    {
+      "expect": {
+        "hidden": "This file cannot be opened",
+        "active": "src/main.rs"
+      }
+    }
+  ]
+}

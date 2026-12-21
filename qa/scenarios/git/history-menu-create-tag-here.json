@@ -1,0 +1,109 @@
+{
+  "name": "Create a tag at an older commit",
+  "feature": "git.history-menu",
+  "fixture": "rust-basic",
+  "git": true,
+  "files": {
+    ".gitignore": ".neruvik/\n"
+  },
+  "setup": [
+    {
+      "write_file": {
+        "path": "docs/first.txt",
+        "text": "one\n"
+      }
+    },
+    {
+      "git": [
+        "add",
+        "."
+      ]
+    },
+    {
+      "git": [
+        "commit",
+        "--quiet",
+        "--message=First note"
+      ]
+    },
+    {
+      "write_file": {
+        "path": "docs/second.txt",
+        "text": "two\n"
+      }
+    },
+    {
+      "git": [
+        "add",
+        "."
+      ]
+    },
+    {
+      "git": [
+        "commit",
+        "--quiet",
+        "--message=Second note"
+      ]
+    },
+    {
+      "write_file": {
+        "path": "docs/third.txt",
+        "text": "three\n"
+      }
+    },
+    {
+      "git": [
+        "add",
+        "."
+      ]
+    },
+    {
+      "git": [
+        "commit",
+        "--quiet",
+        "--message=Third note"
+      ]
+    }
+  ],
+  "modes": [
+    "headless"
+  ],
+  "steps": [
+    {
+      "open": "src/lib.rs"
+    },
+    {
+      "click": "File history"
+    },
+    {
+      "click": "×"
+    },
+    {
+      "expect": {
+        "visible": "Third note"
+      }
+    },
+    {
+      "right_click": "Second note"
+    },
+    {
+      "click": "Create tag here…"
+    },
+    {
+      "expect": {
+        "visible": "Create"
+      }
+    },
+    {
+      "type": "v0.1"
+    },
+    {
+      "keys": "Enter"
+    },
+    {
+      "expect": {
+        "status_contains": "Tag created"
+      }
+    }
+  ]
+}

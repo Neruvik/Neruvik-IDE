@@ -1,6 +1,7 @@
 use std::borrow::Cow;
 
 use crate::chrome::{TreeStyle, paint_clipped, paint_icon, search_field};
+use crate::ui::tree_menu;
 use crate::{
     App, BTreeMap, Context, FontId, Frame, Key, Path, PathBuf, RichText, Sidebar, TreeAction,
     TreeSelection, Ui, caption, chrome, fs, name, pal, preferences, runs, search, workspace,
@@ -43,12 +44,29 @@ fn project_actions(ui: &mut Ui, can_reveal: bool) -> Option<ProjectAction> {
     action
 }
 
+/// The file the tree marks: the one that failed to open while its card is shown, so the tree
+/// does not keep pointing at the file that was open before, otherwise the one in the active tab.
+pub(super) fn marked_file<'a>(
+    problem: Option<&'a crate::open_problem::OpenProblem>,
+    tabs: &'a [crate::Document],
+    active: Option<usize>,
+) -> Option<&'a Path> {
+    problem
+        .map(|problem| problem.path.as_path())
+        .or_else(|| active.map(|index| tabs[index].relative.as_path()))
+}
+
 impl App {
     pub(crate) fn sidebar_header(&mut self, ui: &mut Ui, title: &str) {
         self.sidebar_header_with(ui, title, |_| {});
     }
 
-    fn sidebar_header_with(&mut self, ui: &mut Ui, title: &str, extra: impl FnOnce(&mut Ui)) {
+    pub(crate) fn sidebar_header_with(
+        &mut self,
+        ui: &mut Ui,
+        title: &str,
+        extra: impl FnOnce(&mut Ui),
+    ) {
         let mut search = false;
         ui.horizontal(|ui| {
             ui.add_space(6.0);
@@ -68,8 +86,8 @@ impl App {
                         false,
                     )
                     .clicked();
-                    extra(ui);
                 }
+                extra(ui);
             });
         });
         if search {
@@ -89,6 +107,11 @@ impl App {
             )
             .show(root, |ui| {
                 ui.spacing_mut().item_spacing.y = 2.0;
+                if let Some((path, directory)) = self.tree_state.confirm_delete.clone()
+                    && let Some(action) = tree_menu::delete_dialog(ctx, &path, directory)
+                {
+                    self.tree_action(action, ctx);
+                }
                 match self.sidebar {
                     Sidebar::Project => self.project_tree(ui, ctx),
                     Sidebar::Git => self.git_panel(ui, ctx),
@@ -121,6 +144,7 @@ impl App {
                 command = project_actions(ui, can_reveal);
             }
         });
+        let busy = self.tree_job.is_some();
         let Some(workspace) = &self.workspace else {
             ui.add_space(8.0);
             if ui.button(t!("sidebar.project.open")).clicked() {
@@ -152,13 +176,15 @@ impl App {
                 .on_hover_text(t!("sidebar.project.map_tooltip"))
                 .clicked();
         });
-        let current = self.active.map(|index| self.tabs[index].relative.as_path());
+        let current = marked_file(self.open_problem.as_ref(), &self.tabs, self.active);
         let mut targets = Vec::new();
+        self.tree_state.visible.clear();
+        self.tree_state.open.clear();
         let tree = egui::ScrollArea::vertical()
             .id_salt(workspace.root())
             .auto_shrink(false)
             .show(ui, |ui| {
-                if workspace.indexing.is_some() {
+                if workspace.indexing.is_some() || busy {
                     ui.spinner();
                 }
                 match command {
@@ -170,24 +196,29 @@ impl App {
                     }
                     _ => {}
                 }
-                workspace.tree.show(
+                let shown = workspace.tree.show(
                     ui,
                     TreeSelection {
                         current,
                         reveal: command == Some(ProjectAction::Reveal),
+                        atlas: self.icon_atlas.as_ref(),
+                        git: &self.git,
+                        shortcuts: &self.shortcut_registry,
                     },
                     Path::new(""),
-                    self.icon_atlas.as_ref(),
-                    &self.git,
                     &mut targets,
-                )
+                    &mut self.tree_state,
+                );
+                shown.or(self.project_tree_background(ui))
             });
         let action = tree.inner;
+        tree_menu::drag_label(ctx);
+        self.tree_state.area = Some(tree.inner_rect);
         self.drops.tree = Some((tree.inner_rect, targets));
         if command == Some(ProjectAction::Refresh)
             && let Some(workspace) = &mut self.workspace
         {
-            workspace.refresh(ctx);
+            workspace.refresh_forced(ctx, None);
         }
         if command == Some(ProjectAction::Scratches) {
             self.sidebar = Sidebar::Scratches;
@@ -205,8 +236,26 @@ impl App {
         match action {
             Some(TreeAction::Open(path)) => self.open_tab(&path),
             Some(TreeAction::Search(folder)) => self.open_folder_search(ctx, folder),
+            Some(TreeAction::Menu(action)) => self.tree_action(action, ctx),
             None => {}
         }
+    }
+
+    fn project_tree_background(&self, ui: &mut Ui) -> Option<TreeAction> {
+        // The empty space under the rows opens the menu of the project itself.
+        let rest = ui.allocate_response(ui.available_size(), egui::Sense::click_and_drag());
+        let root = Path::new("");
+        let dropped = tree_menu::drag_and_drop(ui, &rest, None, Some(root));
+        let menu = tree_menu::Target {
+            path: root,
+            directory: true,
+            excluded: false,
+            can_paste: self.tree_state.clipboard.is_some(),
+            shortcuts: &self.shortcut_registry,
+        };
+        let mut chosen = None;
+        rest.context_menu(|ui| chosen = tree_menu::context_menu(ui, &menu));
+        chosen.or(dropped).map(TreeAction::Menu)
     }
 
     fn scratch_panel(&mut self, ui: &mut Ui) {
@@ -421,7 +470,7 @@ impl App {
             }
             SearchItem::Refresh => {
                 if let Some(workspace) = &mut self.workspace {
-                    workspace.refresh(ctx);
+                    workspace.refresh_forced(ctx, None);
                 }
             }
             SearchItem::Save => self.save(ctx),
@@ -622,8 +671,10 @@ mod tests {
         tree.insert(Path::new("docs/guide/index.md"));
         tree.insert(Path::new("README.md"));
         let ctx = Context::default();
+        let git = crate::git::Panel::default();
         let frame = |expanded: Option<bool>, reveal| {
             let mut rows = Vec::new();
+            let mut state = tree_menu::TreeState::default();
             let mut viewport = egui::Rect::NOTHING;
             let _ = ctx.run_ui_quiet(egui::RawInput::default(), |ui| {
                 egui::CentralPanel::default().show(ui, |ui| {
@@ -634,16 +685,19 @@ mod tests {
                             if let Some(value) = expanded {
                                 tree.set_expanded(ui, Path::new(""), value);
                             }
+                            let shortcuts = crate::shortcuts::Registry::default();
                             let _ = tree.show(
                                 ui,
                                 TreeSelection {
                                     current: Some(file),
                                     reveal,
+                                    atlas: None,
+                                    git: &git,
+                                    shortcuts: &shortcuts,
                                 },
                                 Path::new(""),
-                                None,
-                                &crate::git::Panel::default(),
                                 &mut rows,
+                                &mut state,
                             );
                         });
                     viewport = scroll.inner_rect;
@@ -727,6 +781,106 @@ mod tests {
         assert_eq!(editor.search.scope, search::Scope::Directory(folder.into()));
         assert!(editor.active.is_none());
         assert_eq!(editor.drops.tree.as_ref().expect("tree rows").1.len(), 1);
+        Ok(())
+    }
+
+    #[test]
+    fn right_click_on_a_row_opens_the_menu_for_what_it_is() -> std::io::Result<()> {
+        let project = tempfile::tempdir()?;
+        fs::create_dir_all(project.path().join("src"))?;
+        fs::write(project.path().join("src/main.rs"), "fn main() {}")?;
+        let ctx = Context::default();
+        let mut editor = App::new(&ctx, None);
+        editor.recent_path = None;
+        editor.open_project(project.path(), &ctx);
+        let workspace = editor.workspace.as_mut().expect("project open");
+        workspace.tree.insert(Path::new("src/main.rs"));
+        let frame = |editor: &mut App, events| {
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(900.0, 580.0),
+                )),
+                events,
+                ..Default::default()
+            };
+            ctx.run_ui_quiet(input, |ui| editor.project_sidebar(ui))
+        };
+        let labels = |output: &egui::FullOutput| -> Vec<String> {
+            output
+                .shapes
+                .iter()
+                .filter_map(|clipped| match &clipped.shape {
+                    egui::Shape::Text(text) => Some(text.galley.text().to_owned()),
+                    _ => None,
+                })
+                .collect()
+        };
+        let _ = frame(&mut editor, Vec::new());
+        let (row, _) = editor.drops.tree.as_ref().expect("tree rows").1[0].clone();
+        let at = egui::pos2(row.left() + 40.0, row.center().y);
+        let mut last = frame(&mut editor, vec![egui::Event::PointerMoved(at)]);
+        for pressed in [true, false] {
+            last = frame(
+                &mut editor,
+                vec![egui::Event::PointerButton {
+                    pos: at,
+                    button: egui::PointerButton::Secondary,
+                    pressed,
+                    modifiers: egui::Modifiers::NONE,
+                }],
+            );
+        }
+        for _ in 0..3 {
+            last = frame(&mut editor, Vec::new());
+        }
+        let shown = labels(&last);
+        // The labels line up in one column, 26 points apart, and clear the icons.
+        let at = |label: &str| -> egui::Pos2 {
+            last.shapes
+                .iter()
+                .find_map(|clipped| match &clipped.shape {
+                    egui::Shape::Text(text) if text.galley.text() == label => Some(text.pos),
+                    _ => None,
+                })
+                .unwrap_or_else(|| panic!("{label} not drawn"))
+        };
+        let cut = at(&t!("tree.menu.cut"));
+        let copy = at(&t!("tree.menu.copy"));
+        for other in [
+            t!("tree.menu.new"),
+            t!("tree.menu.copy_path"),
+            t!("tree.menu.rename"),
+            t!("tree.menu.delete"),
+            t!("tree.menu.reload"),
+        ] {
+            assert!(
+                (at(&other).x - cut.x).abs() < 1.0,
+                "{other} is not in the label column"
+            );
+        }
+        assert!(
+            ((copy.y - cut.y) - 26.0).abs() < 1.0,
+            "rows are {} apart",
+            copy.y - cut.y
+        );
+        for key in [
+            t!("tree.menu.new"),
+            t!("tree.menu.cut"),
+            t!("tree.menu.copy"),
+            t!("tree.menu.copy_path"),
+            t!("tree.menu.paste"),
+            t!("tree.menu.rename"),
+            t!("tree.menu.delete"),
+            t!("tree.menu.open_in"),
+            t!("tree.menu.reload"),
+            t!("tree.menu.mark_as"),
+        ] {
+            assert!(
+                shown.iter().any(|text| *text == key),
+                "{key} missing in {shown:?}"
+            );
+        }
         Ok(())
     }
 

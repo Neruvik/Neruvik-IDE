@@ -1,4 +1,4 @@
-use super::{Color32, Context, FontId, Path, PathBuf, Stroke, Ui, file_badge, fs, git, pal};
+use super::{Color32, Context, FontId, Path, PathBuf, Stroke, Ui, fs, git, pal};
 
 pub fn icon_button(
     ui: &mut Ui,
@@ -355,6 +355,8 @@ pub fn window_buttons(ui: &mut Ui, ctx: &Context) {
     ui.add_space(13.0);
 }
 
+/// Install the interface and code fonts: the system's on macOS and Windows, Inter and Roboto
+/// Mono, as in the design, on Linux.
 pub fn install_native_fonts(ctx: &Context) {
     let mut fonts = egui::FontDefinitions::default();
     let mut insert = |name: &str, path: &Path, family| {
@@ -394,6 +396,31 @@ pub fn install_native_fonts(ctx: &Context) {
             &folder.join("consola.ttf"),
             egui::FontFamily::Monospace,
         );
+    }
+    // On Linux there is no system font to rely on, so the design's fonts go first and the
+    // default ones stay behind them for the glyphs they lack. macOS and Windows keep theirs,
+    // and the files are not compiled in there.
+    #[cfg(target_os = "linux")]
+    for (name, bytes, family) in [
+        (
+            "inter",
+            &include_bytes!("../assets/fonts/Inter.ttf")[..],
+            egui::FontFamily::Proportional,
+        ),
+        (
+            "roboto-mono",
+            &include_bytes!("../assets/fonts/RobotoMono.ttf")[..],
+            egui::FontFamily::Monospace,
+        ),
+    ] {
+        fonts
+            .font_data
+            .insert(name.into(), egui::FontData::from_static(bytes).into());
+        fonts
+            .families
+            .entry(family)
+            .or_default()
+            .insert(0, name.into());
     }
     ctx.set_fonts(fonts);
 }
@@ -837,12 +864,39 @@ pub(super) struct FolderRow {
     pub rect: egui::Rect,
     pub toggle: bool,
     pub search: bool,
+    /// The row itself, which the context menu opens on.
+    pub row: egui::Response,
+}
+
+/// How a row differs from an ordinary one.
+#[derive(Clone, Copy, Default)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each flag is an independent way a row is drawn"
+)]
+pub struct RowLook {
+    /// Waiting to be pasted somewhere else.
+    pub cut: bool,
+    /// Left out of listings and search.
+    pub excluded: bool,
+    /// The system refused to list it.
+    pub unreadable: bool,
+    /// The row the tree's keyboard shortcuts act on.
+    pub picked: bool,
+}
+
+impl RowLook {
+    fn tint(self) -> f32 {
+        if self.cut || self.excluded { 0.55 } else { 1.0 }
+    }
 }
 
 impl TreeStyle<'_> {
     pub fn row(ui: &mut Ui, selected: bool, label: &str) -> (egui::Rect, egui::Response) {
-        let (rect, response) =
-            ui.allocate_exact_size(egui::vec2(ui.available_width(), 29.0), egui::Sense::click());
+        let (rect, response) = ui.allocate_exact_size(
+            egui::vec2(ui.available_width(), 29.0),
+            egui::Sense::click_and_drag(),
+        );
         response
             .widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, selected, label));
         if selected || response.hovered() {
@@ -859,20 +913,29 @@ impl TreeStyle<'_> {
         id: egui::Id,
         label: &str,
         expanded: bool,
+        look: RowLook,
     ) -> FolderRow {
         let (_, rect) = ui.allocate_space(egui::vec2(ui.available_width(), 29.0));
         let split = (rect.right() - 29.0).max(rect.left());
         let body = egui::Rect::from_min_max(rect.min, egui::pos2(split, rect.bottom()));
         let action = egui::Rect::from_min_max(egui::pos2(split, rect.top()), rect.max);
         let row = ui
-            .interact(body, id, egui::Sense::click())
+            .interact(body, id, egui::Sense::click_and_drag())
             .on_hover_text(label);
         row.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, expanded, label));
         let search = ui.interact(action, id.with("search"), egui::Sense::click());
         let search_label = t!("sidebar.search_folder");
         search.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &search_label));
-        if row.hovered() || search.contains_pointer() || row.has_focus() || search.has_focus() {
+        if look.picked {
+            ui.painter().rect_filled(rect, 7.0, pal().hover);
+        } else if row.hovered()
+            || search.contains_pointer()
+            || row.has_focus()
+            || search.has_focus()
+        {
             ui.painter().rect_filled(rect, 7.0, pal().card);
+        }
+        if row.hovered() || search.contains_pointer() || row.has_focus() || search.has_focus() {
             let color = if search.hovered() || search.has_focus() {
                 ui.painter()
                     .rect_filled(action.shrink(2.0), 5.0, pal().hover);
@@ -899,26 +962,42 @@ impl TreeStyle<'_> {
                 .collect(),
             Stroke::new(1.0_f32, pal().muted),
         ));
+        let icon = if look.unreadable {
+            pal().error
+        } else {
+            pal().muted
+        };
         paint_icon(
             ui,
             self.atlas,
             8,
             egui::pos2(x + 19.0, y),
             14.0,
-            pal().muted,
+            icon.gamma_multiply(look.tint()),
         );
+        let ink = if look.unreadable {
+            pal().error
+        } else {
+            pal().ink
+        };
         paint_clipped(
             ui,
             body,
             x + 33.0 - rect.left(),
             label,
             FontId::proportional(13.0),
-            pal().ink,
+            ink.gamma_multiply(look.tint()),
         );
+        if look.excluded {
+            paint_pill(ui, body, &t!("tree.excluded"));
+        } else if look.unreadable {
+            paint_pill(ui, body, &t!("tree.unreadable"));
+        }
         FolderRow {
             rect,
             toggle: row.clicked(),
             search: search.clicked(),
+            row,
         }
     }
 
@@ -930,7 +1009,22 @@ impl TreeStyle<'_> {
         selected: bool,
         mark: Option<char>,
     ) -> egui::Response {
+        self.file_with(ui, path, label, selected, mark, RowLook::default())
+    }
+
+    pub fn file_with(
+        &self,
+        ui: &mut Ui,
+        path: &Path,
+        label: &str,
+        selected: bool,
+        mark: Option<char>,
+        look: RowLook,
+    ) -> egui::Response {
         let (mut rect, response) = Self::row(ui, selected, label);
+        if look.picked && !selected {
+            ui.painter().rect_filled(rect, 7.0, pal().hover);
+        }
         if let Some(mark) = mark {
             ui.painter().text(
                 egui::pos2(rect.right() - 12.0, rect.center().y),
@@ -942,17 +1036,43 @@ impl TreeStyle<'_> {
             rect.max.x -= 20.0;
         }
         let x = 14.0 + self.depth.min(12) as f32 * 15.0;
-        let (badge, color) = file_badge(path);
-        paint_clipped(ui, rect, x, badge, FontId::monospace(10.0), color);
+        crate::file_kind::paint(
+            ui,
+            egui::pos2(
+                rect.left() + x + crate::file_kind::ICON_CENTER,
+                rect.center().y,
+            ),
+            crate::file_kind::FileKind::of(path),
+            look.tint(),
+        );
+        // Where a folder's name starts, so files and folders read as one column.
         paint_clipped(
             ui,
             rect,
-            x + 26.0,
+            x + 31.0,
             label,
             FontId::proportional(13.0),
-            pal().ink,
+            pal().ink.gamma_multiply(look.tint()),
         );
         response
+    }
+}
+
+/// A small label at the right end of a row, left of where the row's own button shows.
+fn paint_pill(ui: &Ui, row: egui::Rect, text: &str) {
+    let font = FontId::proportional(10.0);
+    let galley = ui
+        .painter()
+        .layout_no_wrap(text.to_owned(), font, pal().muted);
+    let size = galley.size() + egui::vec2(12.0, 4.0);
+    let rect = egui::Rect::from_center_size(
+        egui::pos2(row.right() - size.x / 2.0 - 8.0, row.center().y),
+        size,
+    );
+    if rect.left() > row.left() + 90.0 {
+        ui.painter().rect_filled(rect, size.y / 2.0, pal().hover);
+        ui.painter()
+            .galley(rect.center() - galley.size() / 2.0, galley, pal().muted);
     }
 }
 

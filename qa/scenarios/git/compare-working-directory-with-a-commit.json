@@ -1,0 +1,74 @@
+{
+  "name": "Compare the working directory with a commit and swap the sides",
+  "feature": "git.stash",
+  "fixture": "rust-basic",
+  "git": true,
+  "files": {
+    ".gitignore": ".neruvik/\n"
+  },
+  "modes": [
+    "headless"
+  ],
+  "steps": [
+    {
+      "write_file": {
+        "path": "src/lib.rs",
+        "text": "pub fn changed() {}\n"
+      }
+    },
+    {
+      "write_file": {
+        "path": "fresh.txt",
+        "text": "one\ntwo\n"
+      }
+    },
+    {
+      "keys": "Mod+J"
+    },
+    {
+      "click": "Git"
+    },
+    {
+      "click": "Compare"
+    },
+    {
+      "expect": {
+        "visible": "Working directory"
+      }
+    },
+    {
+      "expect": {
+        "visible": "lib.rs"
+      }
+    },
+    {
+      "expect": {
+        "hidden": "fresh.txt"
+      }
+    },
+    {
+      "click": "Include untracked files"
+    },
+    {
+      "expect": {
+        "visible": "fresh.txt"
+      }
+    },
+    {
+      "click": "Swap the two sides"
+    },
+    {
+      "expect": {
+        "visible": "Export differences"
+      }
+    },
+    {
+      "click": "lib.rs"
+    },
+    {
+      "expect": {
+        "visible": "Open File"
+      }
+    }
+  ]
+}

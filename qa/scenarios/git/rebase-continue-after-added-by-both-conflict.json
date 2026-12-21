@@ -1,0 +1,120 @@
+{
+  "name": "Continue a rebase after an added-by-both conflict",
+  "feature": "git.conflicts",
+  "fixture": "rust-basic",
+  "git": true,
+  "files": {
+    "a.txt": "one\n",
+    ".gitignore": ".neruvik/\n"
+  },
+  "modes": [
+    "headless"
+  ],
+  "setup": [
+    {
+      "git": [
+        "checkout",
+        "--quiet",
+        "-b",
+        "feature"
+      ]
+    },
+    {
+      "write_file": {
+        "path": "new.txt",
+        "text": "from feature\n"
+      }
+    },
+    {
+      "git": [
+        "add",
+        "--all"
+      ]
+    },
+    {
+      "git": [
+        "commit",
+        "--quiet",
+        "--message=feature change"
+      ]
+    },
+    {
+      "git": [
+        "checkout",
+        "--quiet",
+        "main"
+      ]
+    },
+    {
+      "write_file": {
+        "path": "new.txt",
+        "text": "from main\n"
+      }
+    },
+    {
+      "git": [
+        "add",
+        "--all"
+      ]
+    },
+    {
+      "git": [
+        "commit",
+        "--quiet",
+        "--message=main change"
+      ]
+    },
+    {
+      "git": [
+        "checkout",
+        "--quiet",
+        "feature"
+      ]
+    },
+    {
+      "git": [
+        "!",
+        "rebase",
+        "main"
+      ]
+    }
+  ],
+  "steps": [
+    {
+      "expect": {
+        "git": {
+          "conflicted": [
+            "new.txt"
+          ]
+        }
+      }
+    },
+    {
+      "keys": "Mod+J"
+    },
+    {
+      "click": "Git"
+    },
+    {
+      "click": "new.txt"
+    },
+    {
+      "click": "Accept right"
+    },
+    {
+      "click": "Apply"
+    },
+    {
+      "click": "Continue"
+    },
+    {
+      "expect": {
+        "git": {
+          "conflicted": [],
+          "subject": "feature change",
+          "branch": "feature"
+        }
+      }
+    }
+  ]
+}

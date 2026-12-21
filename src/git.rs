@@ -1,8 +1,22 @@
 use super::{
     App, Color32, Context, FontId, Key, Path, PathBuf, Receiver, RichText, Stroke, TryRecvError,
-    Ui, caption, chrome, fs, guard, history, io, mpsc, name, pal, proposal, tools, workspace,
+    Ui, chrome, diff_view, fs, guard, history, io, mpsc, name, pal, proposal, tools, workspace,
 };
 use std::process::{Command, Stdio};
+
+pub(crate) mod export;
+mod panel;
+pub(crate) use panel::ago;
+pub mod operation;
+mod push;
+pub mod remote;
+pub(crate) mod rewrite;
+mod rewrite_ui;
+pub mod stash;
+
+#[cfg(test)]
+use remote::Failure;
+pub use remote::{PullStrategy, PushOptions};
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Change {
@@ -28,6 +42,10 @@ pub struct Status {
     pub behind: usize,
     pub work: Vec<Change>,
     pub staged: Vec<Change>,
+    /// The files in conflict, with how.
+    pub conflicts: Vec<operation::Conflicted>,
+    /// A merge, rebase, cherry-pick or revert that is waiting for the conflicts to be settled.
+    pub operation: Option<operation::Operation>,
 }
 
 impl Status {
@@ -57,11 +75,22 @@ impl Status {
             .or_else(|| self.tracked.contains(path).then_some('✓'))
     }
 
-    fn change(&self, path: &Path) -> Option<&Change> {
+    /// Working tree changes git does not track yet.
+    pub(super) fn untracked(&self) -> Vec<Change> {
         self.work
             .iter()
-            .chain(&self.staged)
-            .find(|change| change.path == path)
+            .filter(|change| change.mark == 'U')
+            .cloned()
+            .collect()
+    }
+
+    /// Working tree changes to files git already tracks, conflicts included.
+    pub(super) fn changed(&self) -> Vec<Change> {
+        self.work
+            .iter()
+            .filter(|change| change.mark != 'U')
+            .cloned()
+            .collect()
     }
 }
 
@@ -91,7 +120,16 @@ pub fn parse(output: &[u8], prefix: &str) -> Status {
         match (index, tree) {
             ('?', '?') => status.work.push(change('U')),
             ('!', '!') => {}
-            ('U', _) | (_, 'U') | ('A', 'A') | ('D', 'D') => status.work.push(change('!')),
+            ('U', _) | (_, 'U') | ('A', 'A') | ('D', 'D') => {
+                status.work.push(change('!'));
+                if let Some(kind) = operation::Conflict::from_status(index, tree) {
+                    status.conflicts.push(operation::Conflicted {
+                        path: path.clone(),
+                        kind,
+                        count: 1,
+                    });
+                }
+            }
             _ => {
                 if index != ' ' {
                     status.staged.push(change(index));
@@ -253,18 +291,46 @@ pub fn snapshot_patch(root: &Path, before: &str, after: &str) -> Result<String, 
 /// Take a patch back out of the working tree, as `git apply -R` does. Paths in the patch
 /// are relative to the project, which may be a subdirectory of the repository.
 pub fn revert_patch(root: &Path, patch: &str) -> Result<(), String> {
-    use std::io::Write as _;
     let mut prefix = git(root);
     prefix.args(["rev-parse", "--show-prefix"]);
     let prefix = String::from_utf8_lossy(&run(prefix, &[])?)
         .trim()
         .to_owned();
-    let mut command = git(root);
-    command.args(["apply", "-R", "--whitespace=nowarn"]);
+    let mut args = vec!["-R".to_owned()];
     if !prefix.is_empty() {
-        command.arg(format!("--directory={prefix}"));
+        args.push(format!("--directory={prefix}"));
     }
+    apply_patch(root, patch, &args)
+}
+
+/// What to do with one hunk of a diff of the working tree or the index.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HunkAction {
+    Stage,
+    Unstage,
+    Revert,
+    /// Put the hunk into the working tree, as it is in the patch.
+    Apply,
+}
+
+/// Apply one hunk, as git printed it: its paths are relative to the repository.
+pub fn apply_hunk(root: &Path, patch: &str, action: HunkAction) -> Result<(), String> {
+    let args: &[&str] = match action {
+        HunkAction::Stage => &["--cached"],
+        HunkAction::Unstage => &["--cached", "-R"],
+        HunkAction::Revert => &["-R"],
+        HunkAction::Apply => &[],
+    };
+    let args: Vec<String> = args.iter().map(|arg| (*arg).to_owned()).collect();
+    apply_patch(root, patch, &args)
+}
+
+fn apply_patch(root: &Path, patch: &str, args: &[String]) -> Result<(), String> {
+    use std::io::Write as _;
+    let mut command = git(root);
     command
+        .args(["apply", "--whitespace=nowarn"])
+        .args(args)
         .arg("-")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -330,6 +396,10 @@ pub fn status(root: &Path) -> Result<Option<Status>, String> {
         .map(|path| PathBuf::from(String::from_utf8_lossy(path).as_ref()))
         .collect();
     status.branch = workspace::git_branch(root);
+    status.operation = operation::operation(root);
+    for conflict in &mut status.conflicts {
+        conflict.count = operation::conflict_count(root, &conflict.path, conflict.kind);
+    }
     let mut upstream = git(root);
     upstream.args([
         "rev-parse",
@@ -360,18 +430,15 @@ pub(crate) fn remote(root: &Path, args: &[&str]) -> Result<(), String> {
     run(command, &[]).map(drop)
 }
 
-/// Push the current branch, setting `origin` as its upstream the first time.
-pub fn push(root: &Path, upstream: bool) -> Result<(), String> {
-    if upstream {
-        remote(root, &["push"])
-    } else {
-        remote(root, &["push", "-u", "origin", "HEAD"])
-    }
+/// Push the current branch, setting `origin` as its upstream the first time. Returns what git
+/// and the `pre-push` hook printed.
+pub fn push(root: &Path, upstream: bool) -> Result<String, String> {
+    remote::push_with(root, &PushOptions::simple(upstream))
 }
 
-/// Fast-forward the current branch from its upstream; never creates a merge commit.
-pub fn pull(root: &Path) -> Result<(), String> {
-    remote(root, &["pull", "--ff-only"])
+/// Pull the upstream into the current branch the way `strategy` says.
+pub fn pull(root: &Path, strategy: PullStrategy) -> Result<String, String> {
+    remote::pull_with(root, strategy, None)
 }
 
 fn has_head(root: &Path) -> bool {
@@ -392,9 +459,30 @@ pub fn stage(root: &Path, change: &Change) -> Result<(), String> {
     run(command, &[]).map(drop)
 }
 
-pub fn stage_all(root: &Path) -> Result<(), String> {
+/// Stage several changes with one git call.
+pub fn stage_many(root: &Path, changes: &[Change]) -> Result<(), String> {
+    if changes.is_empty() {
+        return Ok(());
+    }
     let mut command = git(root);
-    command.args(["add", "-A", "--", "."]);
+    command
+        .args(["add", "-A", "--"])
+        .args(changes.iter().flat_map(paths));
+    run(command, &[]).map(drop)
+}
+
+/// Unstage several changes with one git call.
+pub fn unstage_many(root: &Path, changes: &[Change]) -> Result<(), String> {
+    if changes.is_empty() {
+        return Ok(());
+    }
+    let mut command = git(root);
+    if has_head(root) {
+        command.args(["reset", "-q", "HEAD", "--"]);
+    } else {
+        command.args(["rm", "--cached", "-q", "-r", "--"]);
+    }
+    command.args(changes.iter().flat_map(paths));
     run(command, &[]).map(drop)
 }
 
@@ -407,21 +495,60 @@ pub fn discard(root: &Path, change: &Change) -> Result<(), String> {
     run(command, &[]).map(drop)
 }
 
-pub fn unstage(root: &Path, change: &Change) -> Result<(), String> {
+/// Commit the staged changes; with `amend` they join the previous commit, which takes
+/// `message` as its new message.
+/// Returns what the commit hooks printed.
+pub fn commit_with(root: &Path, message: &str, amend: bool) -> Result<String, String> {
     let mut command = git(root);
-    if has_head(root) {
-        command.args(["reset", "-q", "HEAD", "--"]);
-    } else {
-        command.args(["rm", "--cached", "-q", "-r", "--"]);
+    command.args(["commit", "-q"]);
+    if amend {
+        command.arg("--amend");
     }
-    command.args(paths(change));
-    run(command, &[]).map(drop)
+    command.args(["-m", message]);
+    remote::run_command_logged(command)
 }
 
-pub fn commit(root: &Path, message: &str) -> Result<(), String> {
-    let mut command = git(root);
-    command.args(["commit", "-q", "-m", message]);
-    run(command, &[]).map(drop)
+/// Keep what a remote command printed, and drop it from the result.
+fn logged(result: Result<String, String>, log: &mut String) -> Result<(), String> {
+    result.map(|text| *log = text)
+}
+
+/// Stage, commit and then pull and push as asked. The commit counts as done even when the pull
+/// or push after it fails, so the message box empties and the error says what is left to do.
+fn run_commit(
+    root: &Path,
+    message: &str,
+    amend: bool,
+    stage: &[Change],
+    pull_first: Option<PullStrategy>,
+    published: Option<bool>,
+    log: &mut String,
+) -> (Result<(), String>, Option<Done>) {
+    let committed = stage_many(root, stage).and_then(|()| commit_with(root, message, amend));
+    match committed {
+        Ok(text) => *log = text,
+        Err(error) => return (Err(error), None),
+    }
+    let mut after = || -> Result<(), String> {
+        if let Some(strategy) = pull_first {
+            pull(root, strategy)?;
+        }
+        if let Some(upstream) = published {
+            let text = push(root, upstream)?;
+            if !log.is_empty() && !text.is_empty() {
+                log.push('\n');
+            }
+            log.push_str(&text);
+        }
+        Ok(())
+    };
+    let outcome = after();
+    let done = if published.is_some() && outcome.is_ok() {
+        Done::CommitPush
+    } else {
+        Done::Commit
+    };
+    (outcome, Some(done))
 }
 
 /// The commit HEAD points at.
@@ -507,26 +634,83 @@ pub fn branches(root: &Path) -> Result<Vec<String>, String> {
         .collect())
 }
 
-/// Commits of one branch, or of all branches when `branch` is `None`.
-pub fn log(root: &Path, limit: usize, branch: Option<&str>) -> Result<String, String> {
+/// Commits that pass the filter: one branch or all of them, one author, a period and, for a
+/// file's history, the commits that touched it with their line counts (`--numstat`).
+pub fn log(root: &Path, limit: usize, filter: &history::Filter) -> Result<String, String> {
     if !has_head(root) {
         return Ok(String::new());
     }
     let mut command = git(root);
     command.arg("log");
-    if branch.is_none() {
+    if filter.branch.is_none() && filter.file.is_none() {
         command.args(["--exclude=refs/stash", "--all"]);
     }
-    command.args([
-        "--topo-order",
-        "--no-color",
-        "--decorate=short",
-        &format!("--max-count={limit}"),
-        "--format=%H%x1f%P%x1f%D%x1f%an%x1f%at%x1f%s%x1e",
-    ]);
-    if let Some(branch) = branch {
-        command.args(["--end-of-options", branch, "--"]);
+    command.args(["--no-color", "--decorate=short"]);
+    command.arg(format!("--max-count={limit}"));
+    if let Some(author) = &filter.author {
+        command.args(["--fixed-strings", "--author"]).arg(author);
     }
+    if let Some(since) = filter.since {
+        command.arg(format!("--since=@{since}"));
+    }
+    if let Some(file) = &filter.file {
+        command.args([
+            "--numstat",
+            "--format=%x1e%H%x1f%P%x1f%D%x1f%an%x1f%at%x1f%s",
+        ]);
+        if file.follow {
+            command.arg("--follow");
+        }
+    } else {
+        command.args([
+            "--topo-order",
+            "--format=%H%x1f%P%x1f%D%x1f%an%x1f%at%x1f%s%x1e",
+        ]);
+    }
+    command.arg("--end-of-options");
+    if let Some(branch) = &filter.branch {
+        command.arg(branch);
+    }
+    command.arg("--");
+    if let Some(file) = &filter.file {
+        command.arg(&file.path);
+    }
+    run(command, &[]).map(|out| String::from_utf8_lossy(&out).into_owned())
+}
+
+/// The author, message and times of a commit, without its patch.
+pub fn commit_meta(root: &Path, hash: &str) -> Result<String, String> {
+    let mut command = git(root);
+    command
+        .args([
+            "show",
+            "-s",
+            "--no-color",
+            "--format=%H%x1f%P%x1f%an%x1f%ae%x1f%at%x1f%D%x1f%s%x1f%b",
+            "--end-of-options",
+        ])
+        .arg(hash);
+    run(command, &[]).map(|out| String::from_utf8_lossy(&out).into_owned())
+}
+
+/// What one commit did to a file (and its name before a rename), as a patch.
+pub fn file_patch(root: &Path, hash: &str, paths: &[&Path]) -> Result<String, String> {
+    let mut command = git(root);
+    command
+        .args([
+            "show",
+            "--format=",
+            "--patch",
+            "-M",
+            "--diff-merges=first-parent",
+            "--no-color",
+            "--no-ext-diff",
+            "--no-textconv",
+            "--end-of-options",
+        ])
+        .arg(hash)
+        .arg("--")
+        .args(paths);
     run(command, &[]).map(|out| String::from_utf8_lossy(&out).into_owned())
 }
 
@@ -581,6 +765,13 @@ pub fn diff(root: &Path, change: &Change, place: Place) -> Result<String, String
     run(command, &[]).map(|out| String::from_utf8_lossy(&out).into_owned())
 }
 
+/// `git blame --porcelain` of a file as it is on disk: the commit of each of its lines.
+pub fn blame(root: &Path, path: &Path) -> Result<String, String> {
+    let mut command = git(root);
+    command.args(["blame", "--porcelain", "--"]).arg(path);
+    run(command, &[]).map(|out| String::from_utf8_lossy(&out).into_owned())
+}
+
 /// File contents in the index (`Place::Work`) or in HEAD (`Place::Head`), empty when the file is new there.
 pub fn base_text(root: &Path, path: &Path, place: Place) -> Result<String, String> {
     let relative = path.to_string_lossy().replace('\\', "/");
@@ -596,6 +787,44 @@ pub fn base_text(root: &Path, path: &Path, place: Place) -> Result<String, Strin
     let mut command = git(root);
     command.args(["cat-file", "blob", "--end-of-options", &spec]);
     run(command, &[]).map(|out| String::from_utf8_lossy(&out).replace("\r\n", "\n"))
+}
+
+/// File contents in any version, empty when the file does not exist there.
+pub fn version_text(root: &Path, path: &Path, spec: &str) -> Result<String, String> {
+    let relative = path.to_string_lossy().replace('\\', "/");
+    let spec = format!("{spec}:./{relative}");
+    let mut exists = git(root);
+    exists.args(["cat-file", "-e", "--end-of-options", &spec]);
+    if run(exists, &[]).is_err() {
+        return Ok(String::new());
+    }
+    let mut command = git(root);
+    command.args(["cat-file", "blob", "--end-of-options", &spec]);
+    run(command, &[]).map(|out| String::from_utf8_lossy(&out).replace("\r\n", "\n"))
+}
+
+/// Tag names.
+pub fn tags(root: &Path) -> Vec<String> {
+    let mut command = git(root);
+    command.args(["for-each-ref", "--format=%(refname:short)", "refs/tags"]);
+    run(command, &[]).map_or_default(|out| {
+        String::from_utf8_lossy(&out)
+            .lines()
+            .map(str::to_owned)
+            .collect()
+    })
+}
+
+/// The diff of one change, ready for the diff tab.
+fn shown_diff(root: &Path, change: &Change, place: Place, head: &str) -> Result<Diff, String> {
+    let title = if place == Place::Head {
+        t!("git.diff.head")
+    } else {
+        t!("git.diff.file")
+    };
+    diff(root, change, place).map(|text| {
+        Diff::new(change.path.clone(), &title, &text).with_origin(change, place, false, head)
+    })
 }
 
 /// A diff between the committed or staged version and the unsaved text of an open tab.
@@ -614,20 +843,78 @@ pub fn unsaved_diff(root: &Path, path: &Path, place: Place, text: &str) -> Resul
     ))
 }
 
+/// A diff of two texts, for the diff tab.
+pub fn texts_diff(path: &Path, title: &str, old: &str, new: &str) -> Diff {
+    let lines = proposal::unified(old, new);
+    Diff::from_lines(
+        Some(path.to_path_buf()),
+        title,
+        lines.iter().map(String::as_str),
+    )
+}
+
+/// A diff to show in the diff tab, with the changes it was made from when they come from the
+/// working tree or the index.
 pub struct Diff {
     pub path: Option<PathBuf>,
     pub title: String,
-    pub lines: Vec<String>,
+    pub files: Vec<diff_view::model::File>,
     pub added: usize,
     pub removed: usize,
+    /// Tells two diffs apart, so what was built for one is not drawn for the next.
+    pub serial: u64,
+    /// The change and where it is, when hunks of it can be staged or reverted.
+    pub origin: Option<(Change, Place)>,
+    /// Made from the unsaved text of a tab, so it does not match the file on disk.
+    pub unsaved: bool,
+    /// The names of the two sides, each with a note, for the side-by-side view.
+    pub labels: Option<((String, String), (String, String))>,
+    /// The two sides of a comparison, shown as "base → other" before the file's name.
+    pub sides: Option<(String, String)>,
+    /// What the diff shows, when its changes can be moved into the working directory.
+    pub source: Option<Box<Source>>,
 }
+
+/// Where a diff that can move its changes into the working directory comes from.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Source {
+    /// A file between two sides of the Compare tab; the patch goes from the first to the second.
+    Compare {
+        from: stash::Rev,
+        to: stash::Rev,
+        change: Change,
+    },
+    /// A file of a stash against the commit it was made on.
+    Stash { index: usize, change: Change },
+}
+
+/// One move of changes into the working directory, as it was applied.
+#[derive(Clone, Debug)]
+pub struct Moved {
+    patch: String,
+    action: HunkAction,
+    source: Source,
+}
+
+impl Moved {
+    /// The same patch applied the other way takes the move back.
+    fn undone(&self) -> Self {
+        let action = match self.action {
+            HunkAction::Apply => HunkAction::Revert,
+            _ => HunkAction::Apply,
+        };
+        Self {
+            action,
+            ..self.clone()
+        }
+    }
+}
+
+static DIFF_SERIAL: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
 
 impl Diff {
     fn new(path: PathBuf, title: &str, text: &str) -> Self {
-        let body = text
-            .lines()
-            .skip_while(|line| !line.starts_with("@@") && !line.starts_with("Binary"));
-        Self::from_lines(Some(path), title, body)
+        Self::build(Some(path), title, text)
     }
 
     fn from_lines<'a>(
@@ -635,55 +922,189 @@ impl Diff {
         title: &str,
         lines: impl Iterator<Item = &'a str>,
     ) -> Self {
-        let lines: Vec<String> = lines.map(str::to_owned).collect();
+        let text: Vec<&str> = lines.collect();
+        Self::build(path, title, &text.join("\n"))
+    }
+
+    fn build(path: Option<PathBuf>, title: &str, text: &str) -> Self {
         let count = |sign: &str, header: &str| {
-            lines
-                .iter()
+            text.lines()
                 .filter(|line| line.starts_with(sign) && !line.starts_with(header))
                 .count()
         };
         Self {
             added: count("+", "+++"),
             removed: count("-", "---"),
+            files: diff_view::model::parse(text),
+            serial: DIFF_SERIAL.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
             path,
             title: title.to_owned(),
-            lines,
+            origin: None,
+            unsaved: false,
+            labels: None,
+            sides: None,
+            source: None,
         }
+    }
+
+    /// The hunks of every file, in the order the diff view numbers them.
+    pub fn hunk(&self, index: usize) -> Option<&crate::hunks::Hunk> {
+        self.files.iter().flat_map(|file| &file.hunks).nth(index)
+    }
+
+    /// Remember what the diff was made from and name its two sides.
+    fn with_origin(mut self, change: &Change, place: Place, unsaved: bool, head: &str) -> Self {
+        let short = head.get(..7).unwrap_or(head);
+        let head_side = (
+            format!("HEAD \u{b7} {short}"),
+            t!("diff.side.previous").into_owned(),
+        );
+        let work = (
+            t!("diff.side.work").into_owned(),
+            t!("diff.side.modified").into_owned(),
+        );
+        self.labels = Some(match place {
+            Place::Work => (
+                (
+                    t!("diff.side.index").into_owned(),
+                    t!("diff.side.staged").into_owned(),
+                ),
+                work,
+            ),
+            Place::Staged => (
+                head_side,
+                (
+                    t!("diff.side.index").into_owned(),
+                    t!("diff.side.staged").into_owned(),
+                ),
+            ),
+            Place::Head => (head_side, work),
+        });
+        self.origin = Some((change.clone(), place));
+        self.unsaved = unsaved;
+        self
     }
 }
 
 enum Action {
     Refresh,
-    StageAll,
     Discard(Change),
-    Stage(Change),
-    Unstage(Change),
-    Commit(String),
-    Push(bool),
-    Pull,
+    StageMany(Vec<Change>),
+    UnstageMany(Vec<Change>),
+    /// Commit the staged changes, after staging `stage`. `pull` pulls the upstream after the
+    /// commit, and `push` pushes afterwards and says whether the branch already has an upstream.
+    Commit {
+        message: String,
+        amend: bool,
+        stage: Vec<Change>,
+        pull: bool,
+        push: Option<bool>,
+    },
+    Push(PushOptions),
+    /// Pull the upstream, or the given remote and branch, the way the strategy says.
+    Pull {
+        strategy: PullStrategy,
+        from: Option<(String, String)>,
+    },
+    /// Open the push dialog.
+    OpenPush,
+    StashSave {
+        message: String,
+        untracked: bool,
+    },
+    StashApply {
+        index: usize,
+        pop: bool,
+    },
+    StashDrop(usize),
+    StashBranch {
+        index: usize,
+        name: String,
+    },
+    Checkout(String),
+    /// Cherry-pick, revert, reset, branch, tag or rewrite history from a commit's menu.
+    Rewrite(rewrite::Job),
+    /// Stage, unstage or revert one hunk of a diff.
+    Hunk {
+        patch: String,
+        action: HunkAction,
+    },
+    /// Continue, skip or abort the merge, rebase, cherry-pick or revert that stopped.
+    Operation(operation::Kind, operation::Step),
+    /// Move changes of a diff into the working directory, or take such a move back.
+    Move {
+        patch: String,
+        action: HunkAction,
+        undo: bool,
+    },
 }
 
 #[derive(Clone, Copy, PartialEq)]
 enum Done {
     Commit,
+    CommitPush,
     Push,
     Pull,
+    Moved,
+    Undone,
+    Stashed,
+    Applied,
+    Dropped,
+    Switched,
+    Operation,
+    Rewrote(rewrite::Kind),
 }
 
+/// The status, the error, what finished, the history, the stashes, and what the commit, push and
+/// pull commands printed (hooks included).
 type Reply = (
     Result<Option<Status>, String>,
     Option<String>,
     Option<Done>,
     Result<(Vec<history::Row>, Vec<String>), String>,
+    Vec<stash::Stash>,
+    String,
 );
 
+/// An answer to a lookup the panel asks for when a stash is opened or a comparison chosen.
+enum Side {
+    StashFiles(usize, Result<stash::Listing, String>),
+    Compare {
+        from: stash::Rev,
+        to: stash::Rev,
+        files: Result<stash::Listing, String>,
+        bases: Vec<String>,
+        /// What the pickers show about each revision that names a commit.
+        infos: Vec<(String, stash::RevInfo)>,
+    },
+}
+
 #[derive(Default)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "independent switches of the panel, each remembered between frames"
+)]
 pub struct Panel {
     pub status: Option<Status>,
     pub loaded: bool,
     pub error: Option<String>,
     pub message: String,
     pub diff: Option<Diff>,
+    /// How the diff is drawn, and which change and file it is at.
+    pub view: diff_view::State,
+    view_ready: bool,
+    /// The diff to open again once the running git action has finished.
+    reopen: Option<(Change, Place)>,
+    /// A file whose diff opens as soon as the status is known.
+    pending_diff: Option<PathBuf>,
+    /// Changes moved into the working directory from a diff, the last one at the end.
+    moves: Vec<Moved>,
+    /// A move or undo asked for while another git action was running; it starts after it.
+    queued_move: Option<diff_view::Event>,
+    /// The move or undo that is running.
+    moving: Option<(Moved, bool)>,
+    /// A hunk the person is asked to confirm reverting.
+    confirm_hunk: Option<(String, Change)>,
     pub history: Vec<history::Row>,
     pub history_error: Option<String>,
     /// How many commits the graph loads; "Wczytaj starsze" raises it.
@@ -691,15 +1112,72 @@ pub struct Panel {
     /// Branch shown in the graph, all branches when `None`.
     pub history_branch: Option<String>,
     pub history_search: String,
+    pub history_author: Option<String>,
+    pub history_period: history::Period,
+    /// The file whose commits the history lists, when it is a file's history.
+    pub history_file: Option<history::FileFilter>,
+    /// The people who wrote the listed commits, for the author filter.
+    pub history_authors: Vec<String>,
+    /// Hashes of the loaded commits that HEAD contains: the ones whose history can be rewritten.
+    pub history_head_line: std::collections::HashSet<String>,
+    /// What the commit menu is asking the person about, if anything.
+    pub(crate) rewrite: Option<rewrite_ui::Pending>,
+    /// A rewrite the person confirmed while another git command was still running.
+    rewrite_queue: Option<rewrite::Job>,
+    pub history_selected: Option<String>,
+    pub history_detail: Option<Result<history::Detail, String>>,
+    pub(crate) history_detail_job: Option<Receiver<(String, Result<history::Detail, String>)>>,
+    /// The selected commit's files as a tree of folders instead of a list.
+    pub history_tree: bool,
     pub branches: Vec<String>,
     job: Option<Receiver<Reply>>,
+    /// The running job pushes, so its failure may be a rejected push.
+    pushing: bool,
+    /// The push dialog, while it is open.
+    push_dialog: Option<push::Dialog>,
+    /// What hooks printed, shown until dismissed.
+    hook_output: Option<String>,
     diff_job: Option<Receiver<Result<Diff, String>>>,
+    side_job: Option<Receiver<Side>>,
     pub wanted: bool,
     focused: bool,
     confirm: Option<Change>,
     /// A commit or push the guard stopped, and why.
     guard: Option<(Action, Vec<guard::Finding>)>,
     pub(crate) reload: Vec<PathBuf>,
+    /// The files whose conflicts were settled during the operation in progress, with how many
+    /// conflicts each had.
+    pub(crate) settled: Vec<(PathBuf, usize)>,
+    /// Until when the first conflict of the next step opens as soon as the status lists it.
+    pub(crate) open_first_conflict: Option<std::time::Instant>,
+    /// The person is asked to confirm aborting the operation in progress.
+    confirm_abort: bool,
+    tab: panel::Tab,
+    /// The next commit joins the previous one.
+    amend: bool,
+    filter: String,
+    filter_open: bool,
+    /// Directories folded in the tree view, as `section/path`.
+    collapsed: std::collections::HashSet<String>,
+    stashes: Vec<stash::Stash>,
+    stash_message: String,
+    /// The stash being turned into a branch, and the name typed so far.
+    stash_branch: Option<(usize, String)>,
+    stash_open: Option<usize>,
+    stash_files: std::collections::HashMap<usize, stash::Listing>,
+    bases: Vec<String>,
+    /// The base of the comparison; until the person picks one, the upstream branch or HEAD.
+    compare_from: Option<stash::Rev>,
+    compare_to: stash::Rev,
+    compare_untracked: bool,
+    compare_files: Option<Result<stash::Listing, String>>,
+    compare_infos: std::collections::HashMap<String, stash::RevInfo>,
+    /// What is typed in the filter of a revision picker.
+    compare_filter: String,
+    /// Open the menu of the second side as soon as the tab is drawn.
+    compare_pick: bool,
+    /// The export menu of the Changes tab.
+    export: export::State,
 }
 
 impl Panel {
@@ -711,8 +1189,39 @@ impl Panel {
         self.status.as_ref()?.mark(path)
     }
 
+    /// Which commits the History tab lists now.
+    pub fn history_filter(&self) -> history::Filter {
+        history::Filter {
+            branch: self.history_branch.clone(),
+            author: self.history_author.clone(),
+            since: self
+                .history_period
+                .seconds()
+                .map(|seconds| history::now() - seconds),
+            file: self.history_file.clone(),
+        }
+    }
+
     pub fn busy(&self) -> bool {
         self.job.is_some()
+    }
+
+    /// A rebase, merge, cherry-pick or revert is waiting for its conflicts, so history cannot be
+    /// changed. A running git command does not block: the job waits for it.
+    pub fn blocked(&self) -> bool {
+        self.status
+            .as_ref()
+            .is_some_and(|status| status.operation.is_some())
+    }
+
+    /// Show `diff` in the diff tab, staying at the same change when it is the same file again.
+    pub fn set_diff(&mut self, diff: Diff) {
+        let same = self
+            .diff
+            .as_ref()
+            .is_some_and(|old| old.path.is_some() && old.path == diff.path);
+        self.view.opened(same);
+        self.diff = Some(diff);
     }
 }
 
@@ -726,6 +1235,10 @@ pub fn mark_color(mark: char) -> Color32 {
 }
 
 impl App {
+    pub(crate) fn git_blocked(&self) -> bool {
+        self.git.blocked()
+    }
+
     fn run_git(&mut self, action: Action, ctx: &Context) {
         let Some(workspace) = &self.workspace else {
             return;
@@ -738,24 +1251,84 @@ impl App {
         let (sender, receiver) = mpsc::channel();
         let ctx = ctx.clone();
         let limit = self.git.history_limit.max(history::LIMIT);
-        let branch = self.git.history_branch.clone();
+        let strategy = self.preferences.git_pull;
+        self.git.pushing = matches!(
+            action,
+            Action::Push(_) | Action::Commit { push: Some(_), .. }
+        );
+        if let Some(dialog) = &mut self.git.push_dialog
+            && matches!(action, Action::Push(_) | Action::Pull { .. })
+        {
+            dialog.start();
+        }
+        let filter = self.git.history_filter();
         std::thread::spawn(move || {
+            let mut log = String::new();
             let (outcome, done) = match &action {
-                Action::Refresh => (Ok(()), None),
-                Action::StageAll => (stage_all(&root), None),
+                Action::Refresh | Action::OpenPush => (Ok(()), None),
                 Action::Discard(change) => (discard(&root, change), None),
-                Action::Stage(change) => (stage(&root, change), None),
-                Action::Unstage(change) => (unstage(&root, change), None),
-                Action::Commit(message) => (commit(&root, message), Some(Done::Commit)),
-                Action::Push(upstream) => (push(&root, *upstream), Some(Done::Push)),
-                Action::Pull => (pull(&root), Some(Done::Pull)),
+                Action::StageMany(changes) => (stage_many(&root, changes), None),
+                Action::UnstageMany(changes) => (unstage_many(&root, changes), None),
+                Action::Commit {
+                    message,
+                    amend,
+                    stage,
+                    pull: pull_first,
+                    push: published,
+                } => run_commit(
+                    &root,
+                    message,
+                    *amend,
+                    stage,
+                    pull_first.then_some(strategy),
+                    *published,
+                    &mut log,
+                ),
+                Action::Push(options) => (
+                    logged(remote::push_with(&root, options), &mut log),
+                    Some(Done::Push),
+                ),
+                Action::Pull { strategy, from } => (
+                    logged(remote::pull_with(&root, *strategy, from.as_ref()), &mut log),
+                    Some(Done::Pull),
+                ),
+                Action::StashSave { message, untracked } => {
+                    (stash::save(&root, message, *untracked), Some(Done::Stashed))
+                }
+                Action::StashApply { index, pop } => {
+                    (stash::apply(&root, *index, *pop), Some(Done::Applied))
+                }
+                Action::StashDrop(index) => (stash::drop_stash(&root, *index), Some(Done::Dropped)),
+                Action::StashBranch { index, name } => {
+                    (stash::branch(&root, *index, name), Some(Done::Switched))
+                }
+                Action::Checkout(branch) => (stash::checkout(&root, branch), Some(Done::Switched)),
+                Action::Rewrite(job) => (
+                    rewrite::run_job(&root, job),
+                    Some(Done::Rewrote(job.kind())),
+                ),
+                Action::Operation(kind, step) => (
+                    operation::run_step(&root, *kind, *step),
+                    Some(Done::Operation),
+                ),
+                Action::Hunk { patch, action } => (apply_hunk(&root, patch, *action), None),
+                Action::Move {
+                    patch,
+                    action,
+                    undo,
+                } => (
+                    apply_hunk(&root, patch, *action),
+                    Some(if *undo { Done::Undone } else { Done::Moved }),
+                ),
             };
-            let done = done.filter(|_| outcome.is_ok());
+            let done = done.filter(|done| outcome.is_ok() || *done == Done::Commit);
             let _ = sender.send((
                 status(&root),
                 outcome.err(),
                 done,
-                history::load(&root, limit, branch.as_deref()),
+                history::load(&root, limit, &filter),
+                stash::list(&root).unwrap_or_default(),
+                log,
             ));
             ctx.request_repaint();
         });
@@ -763,6 +1336,12 @@ impl App {
     }
 
     fn open_diff(&mut self, change: &Change, place: Place, ctx: &Context) {
+        self.open_diff_with(change, place, false, ctx);
+    }
+
+    /// Open the diff of a change. With `fallback`, a diff that turns out empty (its last hunk was
+    /// just staged) is replaced by the same file's diff in the other place.
+    fn open_diff_with(&mut self, change: &Change, place: Place, fallback: bool, ctx: &Context) {
         let Some(workspace) = &self.workspace else {
             return;
         };
@@ -779,34 +1358,114 @@ impl App {
         let (sender, receiver) = mpsc::channel();
         let ctx = ctx.clone();
         std::thread::spawn(move || {
+            let head = self::head(&root).unwrap_or_default();
             if let Some(text) = unsaved {
-                let _ = sender.send(unsaved_diff(&root, &change.path, place, &text));
+                let result = unsaved_diff(&root, &change.path, place, &text)
+                    .map(|diff| diff.with_origin(&change, place, true, &head));
+                let _ = sender.send(result);
                 ctx.request_repaint();
                 return;
             }
-            let title = if place == Place::Head {
-                t!("git.diff.head")
-            } else {
-                t!("git.diff.file")
-            };
-            let result = diff(&root, &change, place)
-                .map(|text| Diff::new(change.path.clone(), &title, &text));
+            let mut result = shown_diff(&root, &change, place, &head);
+            if fallback && matches!(&result, Ok(diff) if diff.files.is_empty()) {
+                let other = if place == Place::Staged {
+                    Place::Work
+                } else {
+                    Place::Staged
+                };
+                let moved = Change {
+                    mark: 'M',
+                    ..change.clone()
+                };
+                if let Ok(next) = shown_diff(&root, &moved, other, &head)
+                    && !next.files.is_empty()
+                {
+                    result = Ok(next);
+                }
+            }
             let _ = sender.send(result);
             ctx.request_repaint();
         });
         self.git.diff_job = Some(receiver);
     }
 
-    pub(super) fn compare_with_head(&mut self, path: &Path, ctx: &Context) {
+    /// Open the Git panel and a file's diff, once the status has said how the file changed.
+    pub(crate) fn show_changes_diff(&mut self, path: &Path, ctx: &Context) {
+        self.sidebar = super::Sidebar::Git;
+        self.git.wanted = true;
+        self.git.pending_diff = Some(path.to_path_buf());
+        self.open_pending_diff(ctx);
+    }
+
+    fn open_pending_diff(&mut self, ctx: &Context) {
+        if !self.git.loaded || self.git.job.is_some() {
+            return;
+        }
+        let Some(path) = self.git.pending_diff.take() else {
+            return;
+        };
         let Some(status) = &self.git.status else {
             return;
         };
-        let change = status.change(path).cloned().unwrap_or_else(|| Change {
-            path: path.to_path_buf(),
-            original: None,
-            mark: 'M',
-        });
-        self.open_diff(&change, Place::Head, ctx);
+        let found = status
+            .work
+            .iter()
+            .find(|change| change.path == path)
+            .map(|change| (change.clone(), Place::Work))
+            .or_else(|| {
+                status
+                    .staged
+                    .iter()
+                    .find(|change| change.path == path)
+                    .map(|change| (change.clone(), Place::Staged))
+            });
+        if let Some((change, place)) = found {
+            self.open_diff(&change, place, ctx);
+        }
+    }
+
+    pub(crate) fn stage_changes(&mut self, changes: Vec<Change>, ctx: &Context) {
+        self.run_git(Action::StageMany(changes), ctx);
+    }
+
+    /// Say what a finished git action did, and refresh what it changed.
+    fn git_done(&mut self, done: Option<Done>, ctx: &Context) {
+        match done {
+            Some(Done::Commit | Done::CommitPush) => {
+                self.git.message.clear();
+                self.git.amend = false;
+                self.status = if done == Some(Done::CommitPush) {
+                    t!("git.status.committed_pushed").into_owned()
+                } else {
+                    t!("git.status.committed").into_owned()
+                };
+            }
+            Some(Done::Push) => self.status = t!("git.status.pushed").into_owned(),
+            Some(Done::Stashed) => {
+                self.git.stash_message.clear();
+                self.status = t!("git.status.stashed").into_owned();
+                self.reload_open_tabs();
+            }
+            Some(Done::Applied) => {
+                self.status = t!("git.status.stash_applied").into_owned();
+                self.reload_open_tabs();
+            }
+            Some(Done::Dropped) => self.status = t!("git.status.stash_dropped").into_owned(),
+            Some(Done::Switched) => {
+                self.status = t!("git.status.switched").into_owned();
+                self.reload_open_tabs();
+            }
+            Some(Done::Operation) => self.operation_done(ctx),
+            Some(Done::Rewrote(kind)) => self.rewrite_done(kind),
+            Some(Done::Pull) => {
+                self.status = t!("git.status.pulled").into_owned();
+                self.reload_open_tabs();
+            }
+            Some(done @ (Done::Moved | Done::Undone)) => {
+                self.finish_move(done == Done::Undone, ctx);
+            }
+            None => {}
+        }
     }
 
     pub(super) fn poll_git(&mut self, ctx: &Context) {
@@ -817,20 +1476,31 @@ impl App {
         self.git.focused = focused;
         if let Some(reply) = self.git.job.as_ref().and_then(|job| match job.try_recv() {
             Ok(reply) => Some(reply),
-            Err(TryRecvError::Disconnected) => {
-                Some((Ok(None), None, None, Ok((Vec::new(), Vec::new()))))
-            }
+            Err(TryRecvError::Disconnected) => Some((
+                Ok(None),
+                None,
+                None,
+                Ok((Vec::new(), Vec::new())),
+                Vec::new(),
+                String::new(),
+            )),
             Err(TryRecvError::Empty) => None,
         }) {
             self.git.job = None;
             self.git.loaded = true;
-            let (result, error, done, history) = reply;
+            let (result, error, done, history, stashes, log) = reply;
+            let pushed = std::mem::take(&mut self.git.pushing);
+            let committed = matches!(done, Some(Done::Commit | Done::CommitPush));
+            let error = self.route_remote_result(pushed, committed, error, log);
+            self.git.stashes = stashes;
+            self.git.stash_files.clear();
+            self.git.compare_files = None;
+            self.git.stash_open = self
+                .git
+                .stash_open
+                .filter(|index| *index < self.git.stashes.len());
             match history {
-                Ok((rows, branches)) => {
-                    self.git.history = rows;
-                    self.git.branches = branches;
-                    self.git.history_error = None;
-                }
+                Ok((rows, branches)) => self.show_history(rows, branches),
                 Err(error) => self.git.history_error = Some(error),
             }
             match result {
@@ -838,24 +1508,21 @@ impl App {
                     if let (Some(workspace), Some(status)) = (&mut self.workspace, &status) {
                         workspace.branch.clone_from(&status.branch);
                     }
+                    if status.as_ref().is_none_or(|status| {
+                        status.operation.is_none() && status.conflicts.is_empty()
+                    }) {
+                        self.git.settled.clear();
+                    }
                     self.git.status = status;
                     self.git.error = error;
                 }
                 Err(error) => self.git.error = Some(error),
             }
-            match done {
-                Some(Done::Commit) => {
-                    self.git.message.clear();
-                    self.status = t!("git.status.committed").into_owned();
-                }
-                Some(Done::Push) => self.status = t!("git.status.pushed").into_owned(),
-                Some(Done::Pull) => {
-                    self.status = t!("git.status.pulled").into_owned();
-                    let open: Vec<PathBuf> =
-                        self.tabs.iter().map(|tab| tab.relative.clone()).collect();
-                    self.git.reload.extend(open);
-                }
-                None => {}
+            self.git_done(done, ctx);
+            // A move that failed leaves nothing to undo or to show again.
+            self.git.moving = None;
+            if let Some((change, place)) = self.git.reopen.take() {
+                self.open_diff_with(&change, place, true, ctx);
             }
             if let Some(root) = self.workspace.as_ref().map(|w| w.root().to_path_buf()) {
                 for path in std::mem::take(&mut self.git.reload) {
@@ -869,9 +1536,16 @@ impl App {
                 }
             }
         }
+        if self.git.job.is_none()
+            && let Some(event) = self.git.queued_move.take()
+        {
+            self.move_event(&event, ctx);
+        }
         if self.git.job.is_none() && std::mem::take(&mut self.git.wanted) {
             self.run_git(Action::Refresh, ctx);
         }
+        self.open_pending_diff(ctx);
+        self.open_first_conflict();
         if let Some(result) = self
             .git
             .diff_job
@@ -881,84 +1555,44 @@ impl App {
             self.git.diff_job = None;
             match result {
                 Ok(diff) => {
-                    self.git.diff = Some(diff);
+                    self.git.set_diff(diff);
                     self.show_tool(tools::Tool::Diff);
                 }
                 Err(error) => self.status = format!("Git: {error}"),
             }
         }
+        self.poll_history_detail(ctx);
+        self.poll_side();
     }
 
-    pub(super) fn git_panel(&mut self, ui: &mut Ui, ctx: &Context) {
-        self.sidebar_header(ui, "Git");
-        if self.workspace.is_none() {
-            ui.label(t!("git.open_project"));
-            return;
+    /// Take a freshly loaded history; the author filter offers the authors it holds.
+    fn show_history(&mut self, rows: Vec<history::Row>, branches: Vec<String>) {
+        if self.git.history_author.is_none() && self.git.history_file.is_none() {
+            let mut seen = std::collections::HashSet::new();
+            self.git.history_authors = rows
+                .iter()
+                .map(|row| row.commit.author.clone())
+                .filter(|name| seen.insert(name.clone()))
+                .collect();
         }
-        let Some(status) = &self.git.status else {
-            if self.git.loaded {
-                no_repository(ui, self.git.error.as_deref());
-            } else {
-                ui.spinner();
-            }
-            return;
-        };
-        let busy = self.git.busy();
-        let atlas = self.icon_atlas.as_ref();
-        let mut action = branch_row(ui, atlas, status, busy);
-        let mut click = None;
-        egui::ScrollArea::vertical()
-            .id_salt("git-changes")
-            .auto_shrink([false, true])
-            .max_height((ui.available_height() - 110.0).max(80.0))
-            .show(ui, |ui| click = change_lists(ui, atlas, status, busy));
-        match click {
-            Some(ChangeClick::Action(clicked)) => action = Some(clicked),
-            Some(ChangeClick::Discard(change)) => self.git.confirm = Some(change),
-            Some(ChangeClick::Open(change, _)) if change.mark == '!' => {
-                self.open_conflict(&change.path);
-            }
-            Some(ChangeClick::Open(change, place)) => self.open_diff(&change, place, ctx),
-            None => {}
-        }
-        ui.add_space(10.0);
-        if let Some(commit) = self.commit_box(ui, busy) {
-            action = Some(commit);
-        }
-        ui.add_space(4.0);
-        if ui
-            .add(
-                egui::Button::new(t!("git.shelve_open"))
-                    .min_size(egui::vec2(ui.available_width(), 26.0)),
-            )
-            .on_hover_text(t!("git.shelve_open.tooltip"))
-            .clicked()
-        {
-            self.open_shelves();
-        }
-        if busy {
-            ui.spinner();
-        }
-        if let Some(error) = &self.git.error {
-            ui.add(
-                egui::Label::new(RichText::new(error).color(pal().error).size(12.0))
-                    .selectable(true)
-                    .wrap(),
-            );
-        }
-        if let Some(action) = action {
-            self.git.error = None;
-            self.guarded_git(action, ctx);
-        }
+        self.git.history_head_line = history::head_line(&rows);
+        self.git.history = rows;
+        self.git.branches = branches;
+        self.git.history_error = None;
     }
 
     /// Run a git action, but first show what the guard finds in a commit or push.
     fn guarded_git(&mut self, action: Action, ctx: &Context) {
+        if matches!(action, Action::OpenPush) {
+            self.open_push_dialog();
+            return;
+        }
         let Some(root) = self.workspace.as_ref().map(|w| w.root().to_path_buf()) else {
             return;
         };
         let patch = match &action {
-            Action::Commit(_) => Some(staged_patch(&root)),
+            Action::Commit { stage, .. } if !stage.is_empty() => Some(head_patch(&root)),
+            Action::Commit { .. } => Some(staged_patch(&root)),
             Action::Push(_) => Some(outgoing_patch(&root)),
             _ => None,
         };
@@ -1019,34 +1653,6 @@ impl App {
         }
     }
 
-    /// The commit message and button; a commit once the staged changes may be committed.
-    fn commit_box(&mut self, ui: &mut Ui, busy: bool) -> Option<Action> {
-        let staged = self
-            .git
-            .status
-            .as_ref()
-            .is_some_and(|status| !status.staged.is_empty());
-        let can_commit = staged && !busy;
-        let input = ui.add(
-            crate::theme::input(&mut self.git.message)
-                .hint_text(t!("git.commit.hint"))
-                .desired_width(f32::INFINITY),
-        );
-        let message = self.git.message.trim().to_owned();
-        let submit = input.lost_focus() && ui.input(|input| input.key_pressed(Key::Enter));
-        ui.add_space(6.0);
-        let clicked = ui
-            .add_enabled(
-                can_commit && !message.is_empty(),
-                crate::theme::primary(
-                    egui::Button::new("Commit").min_size(egui::vec2(ui.available_width(), 31.0)),
-                ),
-            )
-            .clicked();
-        ((clicked || submit) && can_commit && !message.is_empty())
-            .then_some(Action::Commit(message))
-    }
-
     pub(super) fn discard_window(&mut self, ctx: &Context) {
         let Some(change) = self.git.confirm.clone() else {
             return;
@@ -1083,311 +1689,406 @@ impl App {
     }
 
     pub(super) fn diff_window(&mut self, ctx: &Context) {
-        let Some(window) = self.tool_window(tools::Tool::Diff) else {
+        let Some(window) = self.tool_window_with(tools::Tool::Diff, 0.0) else {
             return;
         };
-        let Some(diff) = &self.git.diff else {
+        if self.git.diff.is_none() {
             return;
-        };
-        let mut show_file = false;
+        }
+        self.init_diff_look();
+        self.git.view.look.layout = self.preferences.diff.layout;
+        let caps = self.diff_caps();
+        let mut events = Vec::new();
         window.show(ctx, |ui| {
-            ui.horizontal(|ui| {
-                ui.label(RichText::new(diff.title.as_str()).strong());
-                if let Some(path) = &diff.path {
-                    ui.label(RichText::new(path.display().to_string()).monospace());
-                }
-                ui.label(RichText::new(format!("+{}", diff.added)).color(pal().green));
-                ui.label(RichText::new(format!("−{}", diff.removed)).color(pal().error));
-                if diff.path.is_some() {
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        show_file = ui.button(t!("git.diff.open_file")).clicked();
-                    });
-                }
-            });
-            ui.separator();
-            let height = ui.text_style_height(&egui::TextStyle::Monospace);
-            egui::ScrollArea::both()
-                .auto_shrink([false, false])
-                .show_rows(ui, height, diff.lines.len(), |ui, rows| {
-                    if diff.lines.is_empty() {
-                        ui.label(RichText::new(t!("git.diff.empty")).color(pal().muted));
-                    }
-                    for line in &diff.lines[rows] {
-                        let color = match line.chars().next() {
-                            Some('+') => pal().green,
-                            Some('-') => pal().error,
-                            Some('@') => pal().accent,
-                            _ => pal().ink,
-                        };
-                        ui.add(
-                            egui::Label::new(RichText::new(line).monospace().color(color)).extend(),
-                        );
-                    }
-                });
+            if let Some(diff) = &self.git.diff {
+                events = self.git.view.show(ui, diff, caps);
+            }
         });
-        if let Some(path) = diff.path.clone().filter(|_| show_file) {
-            self.open_tab(&path);
+        self.diff_events(events, ctx);
+    }
+
+    /// Take the look from the project when it keeps one, and from the preferences otherwise.
+    fn init_diff_look(&mut self) {
+        if self.git.view_ready {
+            return;
         }
+        self.git.view_ready = true;
+        let project = self.workspace.as_ref().and_then(|w| w.settings.diff);
+        self.git.view.look = project.unwrap_or(self.preferences.diff);
+        self.git.view.keep = project.is_some();
     }
-}
 
-fn change_row(
-    ui: &mut Ui,
-    atlas: Option<&egui::TextureHandle>,
-    change: &Change,
-    place: Place,
-    busy: bool,
-) -> (egui::Response, egui::Response) {
-    let style = chrome::TreeStyle { atlas, depth: 0 };
-    let row = style.file(ui, &change.path, &name(&change.path), false, None);
-    let rect = row.rect;
-    ui.painter().text(
-        egui::pos2(rect.right() - 36.0, rect.center().y),
-        egui::Align2::CENTER_CENTER,
-        change.mark,
-        FontId::monospace(11.0),
-        mark_color(change.mark),
-    );
-    let button = egui::Rect::from_center_size(
-        egui::pos2(rect.right() - 14.0, rect.center().y),
-        egui::vec2(22.0, 22.0),
-    );
-    let label = format!(
-        "{} · {}",
-        if place == Place::Work {
-            t!("git.change.stage")
-        } else {
-            t!("git.change.unstage")
-        },
-        name(&change.path)
-    );
-    let toggle = ui.interact(
-        button,
-        ui.scope_id()
-            .with(("git-toggle", &change.path, place == Place::Work)),
-        egui::Sense::click(),
-    );
-    toggle.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, !busy, &label));
-    let ink = if toggle.hovered() && !busy {
-        ui.painter().rect_filled(button, 5.0, pal().active);
-        pal().accent
-    } else {
-        pal().muted
-    };
-    let center = button.center();
-    let stroke = Stroke::new(1.5_f32, ink);
-    ui.painter().line_segment(
-        [center - egui::vec2(5.0, 0.0), center + egui::vec2(5.0, 0.0)],
-        stroke,
-    );
-    if place == Place::Work {
-        ui.painter().line_segment(
-            [center - egui::vec2(0.0, 5.0), center + egui::vec2(0.0, 5.0)],
-            stroke,
-        );
+    /// Changed files in the order of the Changes list, for "File 3 / 8".
+    fn diff_files(&self) -> Vec<(Change, Place)> {
+        let Some(status) = &self.git.status else {
+            return Vec::new();
+        };
+        let staged = status
+            .staged
+            .iter()
+            .cloned()
+            .map(|change| (change, Place::Staged));
+        let work = status
+            .changed()
+            .into_iter()
+            .chain(status.untracked())
+            .map(|change| (change, Place::Work));
+        staged.chain(work).collect()
     }
-    (
-        row.on_hover_text(change.path.display().to_string()),
-        toggle.on_hover_text(label),
-    )
-}
 
-/// Why the Git panel is empty: no repository, and git's error when there is one.
-fn no_repository(ui: &mut Ui, error: Option<&str>) {
-    ui.label(RichText::new(t!("git.no_repository")).color(pal().muted));
-    if let Some(error) = error {
-        ui.add_space(6.0);
-        ui.add(
-            egui::Label::new(
-                RichText::new(error)
-                    .monospace()
-                    .size(11.0)
-                    .color(pal().error),
-            )
-            .selectable(true)
-            .wrap(),
-        );
-    }
-}
-
-/// The current branch, with push and pull and how far it is from its upstream.
-fn branch_row(
-    ui: &mut Ui,
-    atlas: Option<&egui::TextureHandle>,
-    status: &Status,
-    busy: bool,
-) -> Option<Action> {
-    let mut action = None;
-    ui.horizontal(|ui| {
-        ui.add_space(4.0);
-        chrome::paint_small_icon(ui, atlas, 2);
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            let push_hint = match &status.upstream {
-                Some(upstream) => t!("git.push.hint", upstream = upstream).into_owned(),
-                None => t!("git.push.hint_first").into_owned(),
+    /// What the open diff lets the person do with its hunks and its file.
+    fn diff_caps(&self) -> diff_view::Caps {
+        if let Some(diff) = self
+            .git
+            .diff
+            .as_ref()
+            .filter(|diff| diff.origin.is_none() && diff.sides.is_some())
+        {
+            return diff_view::Caps {
+                file: self.compare_position(diff.path.as_deref()),
+                move_changes: self.move_kind(),
+                can_undo: !self.git.moves.is_empty(),
+                ..diff_view::Caps::default()
             };
-            if ui
-                .add_enabled(
-                    !busy && status.branch.is_some(),
-                    egui::Button::new(RichText::new(format!("↑ {}", status.ahead)).size(11.5)),
-                )
-                .on_hover_text(t!("git.push.tooltip", hint = push_hint))
-                .clicked()
-            {
-                action = Some(Action::Push(status.upstream.is_some()));
-            }
-            if ui
-                .add_enabled(
-                    !busy && status.upstream.is_some(),
-                    egui::Button::new(RichText::new(format!("↓ {}", status.behind)).size(11.5)),
-                )
-                .on_hover_text(t!("git.pull.tooltip"))
-                .on_disabled_hover_text(t!("git.pull.disabled"))
-                .clicked()
-            {
-                action = Some(Action::Pull);
-            }
-            let detached = t!("git.detached_head");
-            let branch = status.branch.as_deref().unwrap_or(&detached);
-            ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                ui.add(
-                    egui::Label::new(
-                        RichText::new(branch)
-                            .monospace()
-                            .size(12.0)
-                            .color(pal().ink),
-                    )
-                    .truncate(),
-                );
-            });
-        });
-    });
-    action
-}
-
-enum ChangeClick {
-    Action(Action),
-    Discard(Change),
-    Open(Change, Place),
-}
-
-/// Working tree changes and staged changes, each with stage or unstage buttons.
-fn change_lists(
-    ui: &mut Ui,
-    atlas: Option<&egui::TextureHandle>,
-    status: &Status,
-    busy: bool,
-) -> Option<ChangeClick> {
-    let mut click = None;
-    for (title, changes, place, empty) in [
-        (
-            t!("git.changes.caption"),
-            &status.work,
-            Place::Work,
-            t!("git.changes.empty"),
-        ),
-        (
-            t!("git.staged.caption"),
-            &status.staged,
-            Place::Staged,
-            t!("git.staged.empty"),
-        ),
-    ] {
-        ui.add_space(10.0);
-        ui.horizontal(|ui| {
-            caption(ui, &format!("{title} · {}", changes.len()));
-            if place == Place::Work
-                && !changes.is_empty()
-                && ui
-                    .add_enabled(
-                        !busy,
-                        egui::Button::new(RichText::new(t!("git.stage_all")).size(11.5))
-                            .frame(false),
-                    )
-                    .clicked()
-            {
-                click = Some(ChangeClick::Action(Action::StageAll));
-            }
-        });
-        if changes.is_empty() {
-            ui.label(RichText::new(empty).color(pal().muted).size(12.0));
         }
-        for change in changes {
-            let (row, toggle) = change_row(ui, atlas, change, place, busy);
-            if row.clicked() {
-                click = Some(ChangeClick::Open(change.clone(), place));
-            }
-            if place == Place::Work && !matches!(change.mark, 'U' | '!') {
-                row.context_menu(|ui| {
-                    if ui.button(t!("git.discard.menu")).clicked() {
-                        click = Some(ChangeClick::Discard(change.clone()));
-                        ui.close();
+        let Some((change, place, unsaved)) = self.git.diff.as_ref().and_then(|diff| {
+            diff.origin
+                .as_ref()
+                .map(|(change, place)| (change.clone(), *place, diff.unsaved))
+        }) else {
+            return diff_view::Caps {
+                move_changes: self.move_kind(),
+                can_undo: !self.git.moves.is_empty(),
+                ..diff_view::Caps::default()
+            };
+        };
+        // A diff of unsaved text does not match the file on disk, so its hunks and file cannot be
+        // staged or reverted; moving between files still works.
+        let plain =
+            !unsaved && change.original.is_none() && matches!(change.mark, 'M' | 'D' | 'T' | 'A');
+        let tracked = plain && change.mark != 'A';
+        let files = self.diff_files();
+        let at = files
+            .iter()
+            .position(|(other, there)| other.path == change.path && *there == place);
+        diff_view::Caps {
+            move_changes: None,
+            can_undo: false,
+            stage_hunk: place == Place::Work && plain,
+            unstage_hunk: place == Place::Staged && plain,
+            revert_hunk: place == Place::Work && tracked,
+            stage_file: match place {
+                _ if unsaved => None,
+                Place::Work => Some(false),
+                Place::Staged => Some(true),
+                Place::Head => None,
+            },
+            revert_file: place == Place::Work && tracked,
+            file: at.map(|at| (at, files.len())),
+        }
+    }
+
+    fn diff_events(&mut self, events: Vec<diff_view::Event>, ctx: &Context) {
+        use diff_view::Event;
+        for event in events {
+            let Some((change, place)) = self.git.diff.as_ref().and_then(|diff| diff.origin.clone())
+            else {
+                match event {
+                    Event::OpenFile => {
+                        if let Some(path) =
+                            self.git.diff.as_ref().and_then(|diff| diff.path.clone())
+                        {
+                            self.open_tab(&path);
+                        }
                     }
-                });
-            }
-            if toggle.clicked() && !busy {
-                click = Some(ChangeClick::Action(if place == Place::Work {
-                    Action::Stage(change.clone())
-                } else {
-                    Action::Unstage(change.clone())
-                }));
+                    Event::File(step) => self.compare_step(step, false, ctx),
+                    Event::Neighbor(step) => self.compare_step(step, true, ctx),
+                    Event::MoveHunk(_) | Event::MoveLines(_) | Event::MoveUndo => {
+                        self.move_event(&event, ctx);
+                    }
+                    _ => {}
+                }
+                continue;
+            };
+            match event {
+                Event::StageHunk(index) | Event::UnstageHunk(index) => {
+                    let action = if matches!(event, Event::StageHunk(_)) {
+                        HunkAction::Stage
+                    } else {
+                        HunkAction::Unstage
+                    };
+                    if let Some(patch) = self
+                        .git
+                        .diff
+                        .as_ref()
+                        .and_then(|diff| diff.hunk(index))
+                        .map(crate::hunks::Hunk::patch)
+                    {
+                        self.git.reopen = Some((change, place));
+                        self.run_git(Action::Hunk { patch, action }, ctx);
+                    }
+                }
+                Event::RevertHunk(index) => {
+                    self.git.confirm_hunk = self
+                        .git
+                        .diff
+                        .as_ref()
+                        .and_then(|diff| diff.hunk(index))
+                        .map(|hunk| (hunk.patch(), change));
+                }
+                Event::StageFile => {
+                    self.git.reopen = Some((change.clone(), place));
+                    self.run_git(Action::StageMany(vec![change]), ctx);
+                }
+                Event::UnstageFile => {
+                    self.git.reopen = Some((change.clone(), place));
+                    self.run_git(Action::UnstageMany(vec![change]), ctx);
+                }
+                Event::RevertFile => self.git.confirm = Some(change),
+                Event::OpenFile => self.open_tab(&change.path),
+                Event::File(step) | Event::Neighbor(step) => {
+                    let files = self.diff_files();
+                    let at = files
+                        .iter()
+                        .position(|(other, there)| other.path == change.path && *there == place);
+                    if let Some(next) = at
+                        .and_then(|at| at.checked_add_signed(step))
+                        .and_then(|next| files.get(next))
+                    {
+                        let (next, there) = next.clone();
+                        if matches!(event, Event::Neighbor(_)) {
+                            self.git.view.arrive = Some(step < 0);
+                        }
+                        self.open_diff(&next, there, ctx);
+                    }
+                }
+                Event::Look { keep } => self.remember_look(keep),
+                Event::MoveHunk(_)
+                | Event::MoveLines(_)
+                | Event::MoveSelected
+                | Event::MoveUndo => {}
             }
         }
     }
-    click
+
+    /// Read every open file again once the git action is done.
+    pub(crate) fn reload_open_tabs(&mut self) {
+        let open: Vec<PathBuf> = self.tabs.iter().map(|tab| tab.relative.clone()).collect();
+        self.git.reload.extend(open);
+    }
+
+    /// Where the open diff can move its changes: into the working directory, or from a stash.
+    fn move_kind(&self) -> Option<diff_view::Move> {
+        let diff = self.git.diff.as_ref().filter(|diff| !diff.unsaved)?;
+        match diff.source.as_deref()? {
+            Source::Compare { from, to, change } => {
+                if change.original.is_some() || !matches!(change.mark, 'M' | 'A' | 'D' | 'T') {
+                    return None;
+                }
+                match (from, to) {
+                    (stash::Rev::Ref(_), stash::Rev::Work) => {
+                        Some(diff_view::Move::ToWork { work_left: false })
+                    }
+                    (stash::Rev::Work, stash::Rev::Ref(_)) => {
+                        Some(diff_view::Move::ToWork { work_left: true })
+                    }
+                    _ => None,
+                }
+            }
+            Source::Stash { .. } => Some(diff_view::Move::Apply),
+        }
+    }
+
+    /// Move a hunk or lines of the open diff into the working directory, or take the last move
+    /// back.
+    fn move_event(&mut self, event: &diff_view::Event, ctx: &Context) {
+        use diff_view::Event;
+        if self.git.job.is_some() {
+            self.git.queued_move.get_or_insert_with(|| event.clone());
+            return;
+        }
+        let Some(kind) = self.move_kind() else { return };
+        if matches!(*event, Event::MoveUndo) {
+            if let Some(last) = self.git.moves.last() {
+                let undo = last.undone();
+                self.start_move(undo, true, ctx);
+            }
+            return;
+        }
+        let Some(diff) = &self.git.diff else { return };
+        let Some(source) = diff.source.as_deref().cloned() else {
+            return;
+        };
+        // A patch from the commit to the working directory goes into the working directory by
+        // being taken back out of it.
+        let reverse = matches!(kind, diff_view::Move::ToWork { work_left: false });
+        let patch = match event {
+            Event::MoveHunk(index) => diff.hunk(*index).map(crate::hunks::Hunk::patch),
+            Event::MoveLines(lines) => {
+                let mut picked: Vec<(&crate::hunks::Hunk, std::collections::HashSet<_>)> =
+                    Vec::new();
+                for (index, added, number) in lines {
+                    let Some(hunk) = diff.hunk(*index) else {
+                        continue;
+                    };
+                    match picked
+                        .iter_mut()
+                        .find(|(other, _)| std::ptr::eq(*other, hunk))
+                    {
+                        Some((_, chosen)) => {
+                            chosen.insert((*added, *number));
+                        }
+                        None => picked.push((hunk, [(*added, *number)].into_iter().collect())),
+                    }
+                }
+                crate::hunks::pick_patch(&picked, reverse)
+            }
+            _ => None,
+        };
+        let Some(patch) = patch else { return };
+        let action = if reverse {
+            HunkAction::Revert
+        } else {
+            HunkAction::Apply
+        };
+        self.start_move(
+            Moved {
+                patch,
+                action,
+                source,
+            },
+            false,
+            ctx,
+        );
+    }
+
+    fn start_move(&mut self, moved: Moved, undo: bool, ctx: &Context) {
+        let path = match &moved.source {
+            Source::Compare { change, .. } | Source::Stash { change, .. } => change.path.clone(),
+        };
+        if self
+            .tabs
+            .iter()
+            .any(|tab| tab.relative == path && tab.dirty())
+        {
+            self.status = t!("diff.move_unsaved", path = path.display()).into_owned();
+            return;
+        }
+        self.git.reload.push(path);
+        self.git.moving = Some((moved.clone(), undo));
+        self.run_git(
+            Action::Move {
+                patch: moved.patch,
+                action: moved.action,
+                undo,
+            },
+            ctx,
+        );
+    }
+
+    /// A move or an undo went through: keep it for undoing, and show the diff again.
+    fn finish_move(&mut self, undone: bool, ctx: &Context) {
+        let Some((moved, _)) = self.git.moving.take() else {
+            return;
+        };
+        if undone {
+            self.git.moves.pop();
+            self.status = t!("diff.move_undone").into_owned();
+        } else {
+            self.status = t!("diff.moved").into_owned();
+            self.git.moves.push(moved.undone().undone());
+        }
+        match moved.source {
+            Source::Compare { change, .. } => self.open_compare_diff(change, ctx),
+            Source::Stash { index, change } => self.open_stash_diff(index, change, ctx),
+        }
+    }
+
+    /// Keep how the diff is drawn: in the project when it asks to, and otherwise as the default.
+    fn remember_look(&mut self, keep: Option<bool>) {
+        let look = self.git.view.look;
+        // Inline or side by side is the same everywhere and for every project.
+        if look.layout != self.preferences.diff.layout {
+            self.preferences.diff.layout = look.layout;
+            self.save_preferences();
+        }
+        let Some(workspace) = &mut self.workspace else {
+            return;
+        };
+        match keep {
+            Some(true) => workspace.settings.diff = Some(look),
+            Some(false) => {
+                workspace.settings.diff = None;
+                self.git.view.look = self.preferences.diff;
+            }
+            None if self.git.view.keep => workspace.settings.diff = Some(look),
+            None => {
+                self.preferences.diff = look;
+                self.save_preferences();
+                return;
+            }
+        }
+        let path = workspace.root().join(".neruvik/config.json");
+        if let Err(error) = workspace::write_json(&path, &workspace.settings) {
+            self.status = format!("Git: {error}");
+        }
+    }
+
+    pub(super) fn hunk_window(&mut self, ctx: &Context) {
+        let Some((_, change)) = self.git.confirm_hunk.clone() else {
+            return;
+        };
+        let mut decision = None;
+        egui::Window::new(t!("diff.revert_title"))
+            .id(egui::Id::unique("revert_hunk"))
+            .collapsible(false)
+            .resizable(false)
+            .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+            .show(ctx, |ui| {
+                ui.label(t!("diff.revert_body", path = change.path.display()));
+                ui.horizontal(|ui| {
+                    if ui
+                        .button(RichText::new(t!("diff.revert_confirm")).color(pal().error))
+                        .clicked()
+                    {
+                        decision = Some(true);
+                    }
+                    if ui.button(t!("common.cancel")).clicked() {
+                        decision = Some(false);
+                    }
+                });
+            });
+        match decision {
+            Some(true) => {
+                if let Some((patch, change)) = self.git.confirm_hunk.take() {
+                    self.git.reload.push(change.path.clone());
+                    self.git.reopen = Some((change, Place::Work));
+                    self.run_git(
+                        Action::Hunk {
+                            patch,
+                            action: HunkAction::Revert,
+                        },
+                        ctx,
+                    );
+                }
+            }
+            Some(false) => self.git.confirm_hunk = None,
+            None => {}
+        }
+    }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-    use crate::RunUiQuiet as _;
-    use std::time::{Duration, Instant};
-
-    #[test]
-    fn long_branch_leaves_room_for_both_sync_buttons() {
-        let branch = "feature/".repeat(20);
-        let status = Status {
-            branch: Some(branch.clone()),
-            ahead: 12,
-            behind: 34,
-            ..Status::default()
-        };
-        for width in [194.0, 340.0] {
-            let ctx = Context::default();
-            let input = egui::RawInput {
-                screen_rect: Some(egui::Rect::from_min_size(
-                    egui::Pos2::ZERO,
-                    egui::vec2(width, 80.0),
-                )),
-                ..Default::default()
-            };
-            let output = ctx.run_ui_quiet(input, |ui| {
-                egui::CentralPanel::default()
-                    .frame(egui::Frame::NONE)
-                    .show(ui, |ui| {
-                        let _ = branch_row(ui, None, &status, false);
-                    });
-            });
-            let label = |value: &str| {
-                output
-                    .shapes
-                    .iter()
-                    .find_map(|shape| match &shape.shape {
-                        egui::Shape::Text(text) if text.galley.text() == value => Some(text),
-                        _ => None,
-                    })
-                    .expect("branch row label")
-            };
-            let name = label(&branch);
-            assert!(name.galley.elided);
-            assert_eq!(name.galley.rows.len(), 1);
-            let pull = label("↓ 34");
-            let push = label("↑ 12");
-            assert!(name.pos.x + name.galley.size().x <= pull.pos.x);
-            assert!(pull.pos.x < push.pos.x);
-            assert!(push.pos.x + push.galley.size().x <= width);
+    fn branch_filter(name: &str) -> history::Filter {
+        history::Filter {
+            branch: Some(name.to_owned()),
+            ..history::Filter::default()
         }
     }
+
+    use super::*;
+    use std::time::{Duration, Instant};
 
     fn change(path: &str, mark: char) -> Change {
         Change {
@@ -1456,6 +2157,95 @@ mod tests {
         run(command, &[]).unwrap();
     }
 
+    /// Two hunks far apart, a file whose last line has no newline, and a project one folder
+    /// below the repository's root.
+    #[test]
+    fn one_hunk_is_staged_unstaged_and_reverted_alone() -> io::Result<()> {
+        let temp = tempfile::tempdir()?;
+        let repo = temp.path();
+        init_repo(repo, &[]);
+        let root = repo.join("app");
+        fs::create_dir(&root)?;
+        let original: String = (1..=30).map(|n| format!("line {n}\n")).collect();
+        fs::write(root.join("a.txt"), format!("{original}last"))?;
+        git_in(repo, &["add", "-A"]);
+        git_in(repo, &["commit", "-q", "-m", "init"]);
+        let edited = original
+            .replace("line 2\n", "line two\n")
+            .replace("line 29\n", "line 29 changed\n");
+        fs::write(root.join("a.txt"), format!("{edited}last\nmore"))?;
+        let file = change("a.txt", 'M');
+        let diff = Diff::new(
+            "a.txt".into(),
+            "",
+            &diff(&root, &file, Place::Work).unwrap(),
+        );
+        assert_eq!(diff.files[0].hunks.len(), 2);
+        let second = diff.hunk(1).unwrap().patch();
+        apply_hunk(&root, &second, HunkAction::Stage).unwrap();
+        let staged = diff_cached(&root);
+        assert!(staged.contains("+line 29 changed") && !staged.contains("line two"));
+        apply_hunk(&root, &second, HunkAction::Unstage).unwrap();
+        assert_eq!(diff_cached(&root), "");
+        let first = diff.hunk(0).unwrap().patch();
+        apply_hunk(&root, &first, HunkAction::Revert).unwrap();
+        let text = fs::read_to_string(root.join("a.txt"))?;
+        assert!(text.contains("line 2\n") && text.contains("line 29 changed"));
+        assert!(apply_hunk(&root, &first, HunkAction::Revert).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn chosen_lines_move_between_the_commit_and_the_working_tree() -> io::Result<()> {
+        use std::collections::HashSet;
+        let temp = tempfile::tempdir()?;
+        let root = temp.path();
+        init_repo(root, &[]);
+        fs::write(root.join("a.txt"), "one\ntwo\nthree\nfour\nfive\n")?;
+        git_in(root, &["add", "-A"]);
+        git_in(root, &["commit", "-q", "-m", "init"]);
+        fs::write(root.join("a.txt"), "one\nTWO\nthree\nFOUR\nfive\nsix\n")?;
+        let file = change("a.txt", 'M');
+        let text =
+            stash::compare_diff(root, &stash::Rev::head(), &stash::Rev::Work, &file).unwrap();
+        let diff = Diff::new("a.txt".into(), "", &text);
+        let hunk = diff.hunk(0).unwrap();
+        // Take only the removal of "two" and the line "TWO" back to the commit's version.
+        let chosen: HashSet<_> = [(false, 2), (true, 2)].into_iter().collect();
+        let patch = crate::hunks::pick_patch(&[(hunk, chosen)], true).unwrap();
+        apply_hunk(root, &patch, HunkAction::Revert).unwrap();
+        assert_eq!(
+            fs::read_to_string(root.join("a.txt"))?,
+            "one\ntwo\nthree\nFOUR\nfive\nsix\n"
+        );
+        // Undoing puts the change back.
+        apply_hunk(root, &patch, HunkAction::Apply).unwrap();
+        assert_eq!(
+            fs::read_to_string(root.join("a.txt"))?,
+            "one\nTWO\nthree\nFOUR\nfive\nsix\n"
+        );
+        // Moving a whole change that was left alone, forward: the stash-like direction.
+        apply_hunk(root, &diff.hunk(0).unwrap().patch(), HunkAction::Revert).unwrap();
+        assert_eq!(
+            fs::read_to_string(root.join("a.txt"))?,
+            "one\ntwo\nthree\nfour\nfive\n"
+        );
+        let chosen: HashSet<_> = [(false, 4), (true, 4)].into_iter().collect();
+        let patch = crate::hunks::pick_patch(&[(hunk, chosen)], false).unwrap();
+        apply_hunk(root, &patch, HunkAction::Apply).unwrap();
+        assert_eq!(
+            fs::read_to_string(root.join("a.txt"))?,
+            "one\ntwo\nthree\nFOUR\nfive\n"
+        );
+        Ok(())
+    }
+
+    fn diff_cached(root: &Path) -> String {
+        let mut command = git(root);
+        command.args(["diff", "--cached", "--no-color"]);
+        String::from_utf8_lossy(&run(command, &[]).unwrap()).into_owned()
+    }
+
     #[test]
     fn stage_all_and_discard_use_the_real_repository() -> io::Result<()> {
         let temp = tempfile::tempdir()?;
@@ -1482,7 +2272,7 @@ mod tests {
             .unwrap();
         discard(root, modified).unwrap();
         assert_eq!(fs::read_to_string(root.join("a.rs"))?, "one\n");
-        stage_all(root).unwrap();
+        stage_many(root, &status.work).unwrap();
         let status = super::status(root).unwrap().unwrap();
         assert!(status.work.is_empty(), "{:?}", status.work);
         assert_eq!(status.staged.len(), 1);
@@ -1529,7 +2319,7 @@ mod tests {
         git_in(&one, &["commit", "-q", "-am", "second"]);
         assert_eq!(status(&one).unwrap().unwrap().ahead, 1);
         push(&one, true).unwrap();
-        pull(&two).unwrap();
+        pull(&two, PullStrategy::FastForwardOnly).unwrap();
         assert_eq!(fs::read_to_string(two.join("a.txt"))?, "2\n");
 
         fs::write(two.join("a.txt"), "3\n")?;
@@ -1537,8 +2327,169 @@ mod tests {
         fs::write(one.join("a.txt"), "4\n")?;
         git_in(&one, &["commit", "-q", "-am", "mine"]);
         push(&two, true).unwrap();
-        assert!(pull(&one).is_err(), "diverged branches must not merge");
+        assert!(
+            pull(&one, PullStrategy::FastForwardOnly).is_err(),
+            "diverged branches must not merge"
+        );
         assert!(push(&one, true).is_err());
+        Ok(())
+    }
+
+    /// `origin` (bare) and two clones with one shared commit on `main`.
+    fn two_clones(temp: &Path) -> io::Result<(PathBuf, PathBuf)> {
+        let (origin, one, two) = (temp.join("origin.git"), temp.join("one"), temp.join("two"));
+        fs::create_dir(&origin)?;
+        git_in(&origin, &["init", "-q", "--bare", "-b", "main"]);
+        fs::create_dir(&one)?;
+        init_repo(&one, &["-b", "main"]);
+        git_in(&one, &["remote", "add", "origin", origin.to_str().unwrap()]);
+        fs::write(one.join("a.txt"), "1\n")?;
+        git_in(&one, &["add", "."]);
+        git_in(&one, &["commit", "-q", "-m", "first"]);
+        push(&one, false).unwrap();
+        git_in(
+            temp,
+            &[
+                "clone",
+                "-q",
+                "-c",
+                "core.autocrlf=false",
+                origin.to_str().unwrap(),
+                "two",
+            ],
+        );
+        // A rebase makes commits, so both clones need an identity of their own.
+        for clone in [&one, &two] {
+            git_in(clone, &["config", "user.name", "Neruvik"]);
+            git_in(clone, &["config", "user.email", "neruvik@example.invalid"]);
+        }
+        Ok((one, two))
+    }
+
+    /// A commit on each side that touches different files, so the histories diverge cleanly.
+    fn diverge(one: &Path, two: &Path) -> io::Result<()> {
+        fs::write(two.join("theirs.txt"), "t\n")?;
+        git_in(two, &["add", "."]);
+        git_in(two, &["commit", "-q", "-m", "theirs"]);
+        push(two, true).unwrap();
+        fs::write(one.join("mine.txt"), "m\n")?;
+        git_in(one, &["add", "."]);
+        git_in(one, &["commit", "-q", "-m", "mine"]);
+        Ok(())
+    }
+
+    #[test]
+    fn a_rejected_push_can_be_fixed_by_rebasing_or_merging() -> io::Result<()> {
+        for strategy in [PullStrategy::Rebase, PullStrategy::Merge] {
+            let temp = tempfile::tempdir()?;
+            let (one, two) = two_clones(temp.path())?;
+            diverge(&one, &two)?;
+            let message = push(&one, true).unwrap_err();
+            let Failure::Rejected { reason, .. } = remote::classify(&message) else {
+                panic!("not a rejection: {message}");
+            };
+            assert_eq!(reason, remote::Rejection::Behind);
+            let from = ("origin".to_owned(), "main".to_owned());
+            remote::pull_with(&one, strategy, Some(&from)).unwrap();
+            push(&one, true).unwrap();
+            let status = status(&one).unwrap().unwrap();
+            assert_eq!((status.ahead, status.behind), (0, 0), "{strategy:?}");
+            let merges = head_is_merge(&one);
+            assert_eq!(merges, strategy == PullStrategy::Merge, "{strategy:?}");
+        }
+        Ok(())
+    }
+
+    fn head_is_merge(root: &Path) -> bool {
+        let mut command = git(root);
+        command.args(["rev-list", "--merges", "-n1", "HEAD"]);
+        !run(command, &[]).unwrap().is_empty()
+    }
+
+    #[test]
+    fn fast_forward_only_refuses_diverged_branches_and_lease_protects_the_remote() -> io::Result<()>
+    {
+        let temp = tempfile::tempdir()?;
+        let (one, two) = two_clones(temp.path())?;
+        diverge(&one, &two)?;
+        // The remote branch moved and was never fetched: the lease is taken on the old
+        // remote-tracking state, so the push is refused instead of overwriting their commit.
+        let lease = PushOptions {
+            target: Some(("origin".into(), "main".into())),
+            set_upstream: false,
+            tags: false,
+            force_with_lease: true,
+        };
+        let message = remote::push_with(&one, &lease).unwrap_err();
+        assert!(
+            matches!(
+                remote::classify(&message),
+                Failure::Rejected {
+                    reason: remote::Rejection::Stale,
+                    ..
+                }
+            ),
+            "{message}"
+        );
+        // Pulling fetches, so the diverged branch is now refused by the strategy itself.
+        assert!(pull(&one, PullStrategy::FastForwardOnly).is_err());
+        // After a rebase the lease lets the branch through.
+        pull(&one, PullStrategy::Rebase).unwrap();
+        remote::push_with(&one, &lease).unwrap();
+        assert_eq!(status(&one).unwrap().unwrap().ahead, 0);
+        Ok(())
+    }
+
+    #[test]
+    fn a_push_lists_its_commits_sends_tags_and_reports_the_hook() -> io::Result<()> {
+        let temp = tempfile::tempdir()?;
+        let (one, _two) = two_clones(temp.path())?;
+        fs::write(one.join("b.txt"), "b\n")?;
+        git_in(&one, &["add", "."]);
+        git_in(&one, &["commit", "-q", "-m", "second"]);
+        git_in(&one, &["tag", "v1"]);
+        let list = remote::outgoing(&one, "origin", "main").unwrap();
+        assert_eq!(list.len(), 1);
+        assert_eq!(list[0].subject, "second");
+        // A branch the remote lacks would receive every commit no branch of the remote has.
+        assert_eq!(remote::outgoing(&one, "origin", "topic").unwrap().len(), 1);
+        assert_eq!(remote::installed_hooks(&one, &["pre-push"]).len(), 0);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let hook = one.join(".git/hooks/pre-push");
+            fs::create_dir_all(one.join(".git/hooks"))?;
+            fs::write(&hook, "#!/bin/sh\necho checked by the hook >&2\n")?;
+            fs::set_permissions(&hook, fs::Permissions::from_mode(0o755))?;
+            assert_eq!(remote::installed_hooks(&one, &["pre-push"]), ["pre-push"]);
+        }
+        let options = PushOptions {
+            target: Some(("origin".into(), "main".into())),
+            set_upstream: true,
+            tags: true,
+            force_with_lease: false,
+        };
+        let log = remote::push_with(&one, &options).unwrap();
+        let _ = &log;
+        #[cfg(unix)]
+        assert!(log.contains("checked by the hook"), "{log}");
+        assert_eq!(remote::outgoing(&one, "origin", "main").unwrap().len(), 0);
+        let mut tags = git(&one);
+        tags.args(["ls-remote", "--tags", "origin"]);
+        assert!(String::from_utf8_lossy(&run(tags, &[]).unwrap()).contains("refs/tags/v1"));
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let hook = one.join(".git/hooks/pre-push");
+            fs::write(&hook, "#!/bin/sh\necho nope >&2\nexit 1\n")?;
+            fs::set_permissions(&hook, fs::Permissions::from_mode(0o755))?;
+            fs::write(one.join("c.txt"), "c\n")?;
+            git_in(&one, &["add", "."]);
+            git_in(&one, &["commit", "-q", "-m", "third"]);
+            let error = remote::push_with(&one, &options).unwrap_err();
+            assert!(error.contains("nope"), "{error}");
+            assert!(matches!(remote::classify(&error), Failure::Other(_)));
+        }
         Ok(())
     }
 
@@ -1705,13 +2656,45 @@ mod tests {
         git_in(root, &["commit", "-q", "-m", "second"]);
         git_in(root, &["branch", "side", "HEAD~1"]);
         assert_eq!(branches(root).unwrap(), ["main", "side"]);
-        let side = history::parse(&log(root, 10, Some("side")).unwrap());
+        let side = history::parse(&log(root, 10, &branch_filter("side")).unwrap());
         assert_eq!(side.len(), 1);
         assert_eq!(side[0].subject, "first");
-        let all = history::parse(&log(root, 1, None).unwrap());
+        let all = history::parse(&log(root, 1, &history::Filter::default()).unwrap());
         assert_eq!(all.len(), 1);
-        let (rows, _) = history::load(root, 10, Some("gone")).unwrap();
+        let (rows, _) = history::load(root, 10, &branch_filter("gone")).unwrap();
         assert_eq!(rows.len(), 2);
+        Ok(())
+    }
+
+    #[test]
+    fn amend_rewrites_the_previous_commit_and_batches_stage_and_unstage() -> io::Result<()> {
+        let dir = tempfile::tempdir()?;
+        let root = dir.path();
+        init_repo(root, &[]);
+        git_in(root, &["config", "user.name", "Neruvik"]);
+        git_in(root, &["config", "user.email", "neruvik@example.invalid"]);
+        fs::write(root.join("a.txt"), "one\n")?;
+        fs::write(root.join("b.txt"), "two\n")?;
+        let all = status(root).unwrap().unwrap().work;
+        stage_many(root, &all).unwrap();
+        assert_eq!(status(root).unwrap().unwrap().staged.len(), 2);
+        unstage_many(root, &all[..1]).unwrap();
+        assert_eq!(status(root).unwrap().unwrap().staged.len(), 1);
+        commit_with(root, "First", false).unwrap();
+        fs::write(root.join("b.txt"), "three\n")?;
+        let work = status(root).unwrap().unwrap().work;
+        stage_many(root, &work).unwrap();
+        commit_with(root, "Reworded", true).unwrap();
+        assert_eq!(
+            git_output(root, &["rev-list", "--count", "HEAD"]).trim(),
+            "1"
+        );
+        assert_eq!(stash::head_message(root).unwrap(), "Reworded");
+        assert_eq!(
+            git_output(root, &["show", "HEAD:b.txt"]).trim(),
+            "three",
+            "the amended commit holds the staged change"
+        );
         Ok(())
     }
 
@@ -1735,7 +2718,7 @@ mod tests {
         let staged = status(root).unwrap().unwrap();
         assert_eq!(staged.staged, vec![change("a.txt", 'A')]);
         assert_eq!(staged.tree_mark(Path::new("a.txt")), Some('A'));
-        unstage(root, &staged.staged[0]).unwrap();
+        unstage_many(root, &staged.staged).unwrap();
         let unstaged = status(root).unwrap().unwrap();
         assert_eq!(unstaged.work, first.work);
         assert_eq!(unstaged.tree_mark(Path::new("a.txt")), Some('U'));
@@ -1753,7 +2736,7 @@ mod tests {
         assert_eq!(modified.tree_mark(Path::new("a.txt")), Some('M'));
         let text = diff(root, &modified.work[0], Place::Head).unwrap();
         let shown = Diff::new("a.txt".into(), "", &text);
-        let commits = history::parse(&log(root, 10, None).unwrap());
+        let commits = history::parse(&log(root, 10, &history::Filter::default()).unwrap());
         assert_eq!(commits.len(), 1);
         assert_eq!(commits[0].subject, "init");
         let (meta, patch) = show(root, &commits[0].hash).unwrap();
@@ -1766,12 +2749,12 @@ mod tests {
             (1, 0)
         );
         assert_eq!((shown.added, shown.removed), (1, 1));
-        assert!(shown.lines[0].starts_with("@@"));
+        assert_eq!(shown.files[0].hunks.len(), 1);
 
         stage(root, &modified.work[0]).unwrap();
-        unstage(root, &modified.work[0]).unwrap();
+        unstage_many(root, &modified.work).unwrap();
         assert_eq!(status(root).unwrap().unwrap().staged, vec![]);
-        assert!(commit(root, "empty").is_err());
+        assert!(commit_with(root, "empty", false).is_err());
         Ok(())
     }
 

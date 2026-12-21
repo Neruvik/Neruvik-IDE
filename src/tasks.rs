@@ -723,7 +723,7 @@ impl App {
             Ok(patch) => {
                 task.reviewed = true;
                 let title = t!("tasks.review.diff_title", title = task.title).into_owned();
-                self.git.diff = Some(git::patch_diff(&title, &patch));
+                self.git.set_diff(git::patch_diff(&title, &patch));
                 self.show_tool(tools::Tool::Diff);
             }
             Err(error) => task.error = Some(error),
@@ -952,7 +952,7 @@ mod tests {
         app.conflict
             .as_mut()
             .ok_or("no conflict view")?
-            .choose_all(crate::conflicts::Choice::TheirsThenOurs);
+            .resolve_with_both();
         app.save_conflict();
         let state = app.tasks.find(id).map(|task| task.state.clone());
         assert_eq!(state, Some(State::Conflicts(Vec::new())), "{}", app.status);

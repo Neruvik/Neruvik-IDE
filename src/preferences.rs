@@ -19,6 +19,18 @@ pub struct Preferences {
     pub theme: String,
     pub(super) terminal_shell: crate::pty::ShellChoice,
     pub navigation_icons_only: bool,
+    /// Ask before the window closes, even with nothing unsaved.
+    pub confirm_quit: bool,
+    /// How many file tabs stay open; past it the tab viewed longest ago closes.
+    pub max_tabs: usize,
+    /// Show the files of the Git panel as a directory tree instead of a flat list.
+    pub git_tree: bool,
+    /// How a pull joins the remote's commits: merge, rebase or fast-forward only.
+    pub git_pull: crate::git::PullStrategy,
+    /// How tall the commit message of the commit view is, in points; what is longer scrolls.
+    pub commit_message_height: f32,
+    /// Inline or side by side, and the whitespace mode, of the diff tab.
+    pub diff: crate::diff_view::Look,
     pub font_size: f32,
     pub(super) line_spacing: LineSpacing,
     pub highlight_current_line: bool,
@@ -79,6 +91,8 @@ impl AutoSave {
     }
 }
 
+pub const DEFAULT_MAX_TABS: usize = 50;
+pub const MAX_TABS: usize = 500;
 pub const DEFAULT_WINDOW: [f32; 2] = [1600.0, 960.0];
 pub const MIN_WINDOW: [f32; 2] = [900.0, 580.0];
 const WINDOW_SAVE_DELAY: Duration = Duration::from_secs(1);
@@ -96,6 +110,12 @@ impl Default for Preferences {
             theme: "material".into(),
             terminal_shell: crate::pty::ShellChoice::default(),
             navigation_icons_only: false,
+            confirm_quit: true,
+            max_tabs: DEFAULT_MAX_TABS,
+            git_tree: false,
+            git_pull: crate::git::PullStrategy::default(),
+            commit_message_height: crate::commit::MESSAGE_HEIGHT,
+            diff: crate::diff_view::Look::default(),
             font_size: 14.0,
             line_spacing: LineSpacing::default(),
             highlight_current_line: true,
@@ -124,6 +144,7 @@ impl Preferences {
             .font_size
             .round()
             .clamp(*FONT_SIZES.start(), *FONT_SIZES.end());
+        preferences.max_tabs = preferences.max_tabs.clamp(1, MAX_TABS);
         if !INDENTS.contains(&preferences.indent) {
             preferences.indent = 4;
         }
@@ -342,7 +363,8 @@ impl App {
         let (rect, maximized, minimized) = ctx.input(|input| {
             let viewport = input.viewport();
             (
-                viewport.inner_rect,
+                // Some platforms report no inner rectangle; the drawable area is the same size.
+                viewport.inner_rect.or_else(|| Some(input.content_rect())),
                 viewport.maximized.unwrap_or(false),
                 viewport.minimized.unwrap_or(false),
             )

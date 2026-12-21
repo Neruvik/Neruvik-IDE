@@ -141,13 +141,13 @@ impl Proposal {
     }
 }
 
-enum Op<'a> {
+pub(crate) enum Op<'a> {
     Same(&'a str),
     Removed(&'a str),
     Added(&'a str),
 }
 
-fn operations<'a>(old: &[&'a str], new: &[&'a str]) -> Vec<Op<'a>> {
+pub(crate) fn operations<'a>(old: &[&'a str], new: &[&'a str]) -> Vec<Op<'a>> {
     let prefix = old.iter().zip(new).take_while(|(a, b)| a == b).count();
     let suffix = old[prefix..]
         .iter()
