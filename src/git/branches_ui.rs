@@ -59,6 +59,8 @@ pub(crate) struct State {
     comparison: Option<Answer>,
     job: Option<Receiver<Answer>>,
     dialog: Option<Dialog>,
+    /// A change asked for while another git command was still running.
+    queued: Option<Job>,
     /// The last change came from this tab, so a git error belongs here.
     failed: bool,
 }
@@ -74,6 +76,7 @@ impl Default for State {
             comparison: None,
             job: None,
             dialog: None,
+            queued: None,
             failed: false,
         }
     }
@@ -643,7 +646,13 @@ impl App {
     fn run_branch(&mut self, job: Job, ctx: &Context) {
         self.git.error = None;
         self.git.branch_tab.failed = true;
-        self.run_git(Action::Branch(job), ctx);
+        if self.git.busy() {
+            // `run_git` drops what it is given while a command runs, so it waits its turn.
+            self.git.branch_tab.queued = Some(job);
+            ctx.request_repaint();
+        } else {
+            self.run_git(Action::Branch(job), ctx);
+        }
     }
 
     /// Show one file of the comparison in the diff tab.
@@ -696,6 +705,13 @@ impl App {
 
     /// Draw the question that is open.
     pub(crate) fn branches_window(&mut self, ctx: &Context) {
+        if self.git.branch_tab.queued.is_some() {
+            if self.git.busy() {
+                ctx.request_repaint();
+            } else if let Some(job) = self.git.branch_tab.queued.take() {
+                self.run_git(Action::Branch(job), ctx);
+            }
+        }
         let Some(open) = self.git.branch_tab.dialog.take() else {
             return;
         };
