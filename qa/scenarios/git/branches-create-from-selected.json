@@ -62,6 +62,11 @@
       "click": "New branch from the selected one"
     },
     {
+      "expect": {
+        "visible": "Create"
+      }
+    },
+    {
       "type": "from-topic"
     },
     {
