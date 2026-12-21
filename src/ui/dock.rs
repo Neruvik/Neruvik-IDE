@@ -36,12 +36,14 @@ impl App {
                 ui.set_min_height(ui.max_rect().height());
                 self.dock_tabs(ui);
                 // The response draws its own rows and rules, edge to edge.
-                let margin =
-                    if matches!(self.dock, Some(Dock::Http | Dock::Problems | Dock::History)) {
-                        egui::Margin::ZERO
-                    } else {
-                        egui::Margin::symmetric(12, 6)
-                    };
+                let margin = if matches!(
+                    self.dock,
+                    Some(Dock::Http | Dock::Problems | Dock::History | Dock::Branches)
+                ) {
+                    egui::Margin::ZERO
+                } else {
+                    egui::Margin::symmetric(12, 6)
+                };
                 Frame::new()
                     .inner_margin(margin)
                     .show(ui, |ui| click = self.dock_body(ui, ctx));
@@ -111,7 +113,8 @@ impl App {
                                     .clicked()
                                     {
                                         self.dock = Some(dock);
-                                        self.git.wanted |= dock == Dock::History;
+                                        self.git.wanted |=
+                                            matches!(dock, Dock::History | Dock::Branches);
                                     }
                                 }
                             });
@@ -147,6 +150,10 @@ impl App {
             Dock::Process(Stream::Output) => self.fix_bar(ui, ctx),
             Dock::History => {
                 self.history_view(ui, ctx);
+                return None;
+            }
+            Dock::Branches => {
+                self.branches_view(ui, ctx);
                 return None;
             }
             Dock::Sql => {
@@ -270,7 +277,9 @@ impl App {
             }
             Dock::Problems => self.problem_list(ui),
             Dock::Make => self.make_targets(ui).map(DockClick::Make),
-            Dock::History | Dock::Tests | Dock::Debug | Dock::Sql | Dock::Http => None,
+            Dock::History | Dock::Branches | Dock::Tests | Dock::Debug | Dock::Sql | Dock::Http => {
+                None
+            }
         }
     }
 
@@ -521,10 +530,11 @@ enum DockClick {
 }
 
 /// The dock's tabs in order: what each shows and its icon.
-const DOCK_TABS: [(Dock, usize); 11] = [
+const DOCK_TABS: [(Dock, usize); 12] = [
     (Dock::Process(Stream::Terminal), 4),
     (Dock::Problems, 6),
-    (Dock::History, 2),
+    (Dock::History, 12),
+    (Dock::Branches, 2),
     (Dock::Tests, 7),
     (Dock::Debug, 3),
     (Dock::Process(Stream::Output), 3),
@@ -543,6 +553,7 @@ fn dock_title(dock: Dock) -> Cow<'static, str> {
         Dock::Tests => t!("dock.tab.tests"),
         Dock::Debug => t!("dock.tab.debug"),
         Dock::History => t!("dock.tab.history"),
+        Dock::Branches => t!("dock.tab.branches"),
         Dock::Process(Stream::Output) => t!("dock.tab.output"),
         Dock::Make => Cow::Borrowed("Make"),
         Dock::Elasticsearch => t!("dock.tab.elastic"),

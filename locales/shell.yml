@@ -446,3 +446,6 @@ titlebar.run.save_first:
 titlebar.run.once:
   en: "Run %{name} once"
   pl: "Uruchom %{name} jednorazowo"
+dock.tab.branches:
+  en: "Branches"
+  pl: "Gałęzie"
