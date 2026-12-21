@@ -51,7 +51,12 @@ pub fn run(file: &Path) -> Result<Option<Report>, String> {
     // system's fonts have in a real window, so draw a box as the app does.
     ctx.set_missing_glyph_policy(egui::epaint::text::MissingGlyphPolicy::Tofu);
     let preferences = runner::preferences(&scenario)?;
-    let app = isolated_app(&ctx, &project.root, &scenario, preferences);
+    let installation = (scenario.feature == "extensions.native-manifest")
+        .then(rejected_plugin_installation)
+        .transpose()
+        .map_err(|error| error.to_string())?;
+    let trusted_root = installation.as_ref().map(tempfile::TempDir::path);
+    let app = isolated_app(&ctx, &project.root, &scenario, preferences, trusted_root);
     #[cfg(feature = "marketplace")]
     let app = with_marketplace(app, &ctx, &project.root, &scenario)?;
     *harness.state_mut() = Some(app);
@@ -230,13 +235,17 @@ fn isolated_app(
     root: &Path,
     scenario: &Scenario,
     preferences: preferences::Preferences,
+    trusted_root: Option<&Path>,
 ) -> App {
     let mut app = App::new(ctx, None);
     app.recent_path = None;
     app.preferences_path = None;
     app.preferences = preferences;
-    if let Some(directory) = std::env::var_os("NERUVIK_QA_ELASTIC_PLUGIN_DIR") {
-        app.elastic_host = neruvik_plugin_host::Host::installed_at(PathBuf::from(directory));
+    let elastic_root = trusted_root
+        .map(Path::to_owned)
+        .or_else(|| std::env::var_os("NERUVIK_QA_ELASTIC_PLUGIN_DIR").map(PathBuf::from));
+    if let Some(directory) = elastic_root {
+        app.elastic_host = neruvik_plugin_host::Host::installed_at(directory);
     }
     app.elastic_host
         .set_enabled(app.preferences.elasticsearch_enabled);
@@ -246,6 +255,28 @@ fn isolated_app(
         crate::tree_ops::Disposal::Folder(root.join(".neruvik").join("trash"));
     app.open_project(root, ctx);
     app
+}
+
+fn rejected_plugin_installation() -> std::io::Result<tempfile::TempDir> {
+    use neruvik_plugin_api::{Identity, Manifest, Permission};
+    let directory = tempfile::tempdir()?;
+    let identity = Identity::elastic();
+    let manifest = Manifest {
+        id: identity.id,
+        name: "Elasticsearch".into(),
+        version: "1.0.0".into(),
+        protocol_version: identity.protocol_version,
+        capabilities: identity.capabilities,
+        executable: format!("neruvik-elastic{}", std::env::consts::EXE_SUFFIX),
+        permissions: vec![Permission::WorkspaceWrite],
+        dependencies: vec![],
+    };
+    std::fs::write(directory.path().join(&manifest.executable), [])?;
+    std::fs::write(
+        directory.path().join("neruvik-elastic.json"),
+        serde_json::to_vec(&manifest)?,
+    )?;
+    Ok(directory)
 }
 
 #[cfg(feature = "marketplace")]

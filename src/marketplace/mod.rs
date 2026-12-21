@@ -315,7 +315,10 @@ impl App {
         if let Some(active) = self.marketplace.native.take() {
             let mut host = std::mem::replace(
                 &mut self.elastic_host,
-                neruvik_plugin_host::Host::new(self.preferences.elasticsearch_enabled),
+                crate::native_plugins::bundled(
+                    neruvik_plugin_host::BundledPlugin::elastic(),
+                    self.preferences.elasticsearch_enabled,
+                ),
             );
             host.stop();
             std::thread::spawn(move || {

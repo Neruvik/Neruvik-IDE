@@ -12,6 +12,7 @@ workspace = true
 [dependencies]
 dunce = "1"
 neruvik-plugin-api = { path = "../plugin-api" }
+semver = "1"
 serde = "1"
 serde_json = "1"
 

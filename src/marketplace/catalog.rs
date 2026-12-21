@@ -1,4 +1,5 @@
 use base64::{Engine as _, engine::general_purpose::STANDARD};
+use neruvik_plugin_api::{Dependency, Permission};
 use ring::signature::{ED25519, UnparsedPublicKey};
 use semver::Version;
 use serde::{Deserialize, Serialize};
@@ -122,6 +123,10 @@ pub(super) struct Release {
     pub protocol_version: Option<u32>,
     #[serde(default)]
     pub capabilities: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub permissions: Vec<Permission>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub dependencies: Vec<Dependency>,
 }
 
 impl Release {
@@ -147,6 +152,8 @@ impl Release {
         }
         if self.format == Format::Vsix && !self.id.starts_with("neruvik.") {
             if self.protocol_version.is_none()
+                && self.permissions.is_empty()
+                && self.dependencies.is_empty()
                 && self
                     .capabilities
                     .iter()

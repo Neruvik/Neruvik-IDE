@@ -29,6 +29,8 @@ fn vsix(directory: &Path, filename: &str, version: u64) -> Result<Release, Strin
         arch: None,
         protocol_version: None,
         capabilities: vec!["javascript.diagnostics".into()],
+        permissions: vec![],
+        dependencies: vec![],
     })
 }
 
@@ -261,6 +263,8 @@ fn the_marketplace_only_accepts_native_capabilities_supported_by_the_ide() {
         arch: Some(std::env::consts::ARCH.into()),
         protocol_version: Some(identity.protocol_version),
         capabilities: identity.capabilities,
+        permissions: vec![],
+        dependencies: vec![],
     };
     assert!(candidate.compatibility().is_ok());
     candidate.protocol_version = Some(identity.protocol_version + 1);
@@ -300,6 +304,8 @@ fn a_signed_elasticsearch_package_mounts_through_the_native_host() -> Result<(),
         arch: Some(std::env::consts::ARCH.into()),
         protocol_version: Some(identity.protocol_version),
         capabilities: identity.capabilities,
+        permissions: vec![neruvik_plugin_api::Permission::Network],
+        dependencies: vec![],
     };
     let key = signer(1);
     let mut store = Store::open(&cache.join("catalog.sqlite3"))?;
@@ -312,6 +318,11 @@ fn a_signed_elasticsearch_package_mounts_through_the_native_host() -> Result<(),
     worker::install(&store, &cache, &client, root, &selection)?;
     let plugin = transfer::prepare(&cache, &selection)?;
     assert!(matches!(plugin.runtime, transfer::Runtime::Elastic));
+    let manifest = fs::read(plugin.directory.path().join("neruvik-elastic.json"))
+        .map_err(|error| error.to_string())?;
+    let manifest: neruvik_plugin_api::Manifest =
+        serde_json::from_slice(&manifest).map_err(|error| error.to_string())?;
+    assert_eq!(manifest.permissions, plugin.release.permissions);
     let host = neruvik_plugin_host::Host::installed_at(plugin.directory.path().to_owned());
     let view = host
         .client()

@@ -75,6 +75,7 @@ Coverage values:
 | `data.elasticsearch` | Elasticsearch views | `elasticsearch.rs`, `elastic_workspace/` | `data/elasticsearch-overview`, `data/elasticsearch-operations`, `data/elasticsearch-details`, `data/elasticsearch-response`, `data/elasticsearch-diagnostics`, `data/elasticsearch-hits`, `data/elasticsearch-error`, `data/elasticsearch-completion`, `data/elasticsearch-plugin`, `data/elasticsearch-plugin-rest`, `data/elasticsearch-plugin-workspace` | partial |
 | `extensions` | VS Code extensions | `extension_host.rs`, `extension_host/` | | manual (Node.js) |
 | `extensions.marketplace` | Browse a signed local catalog and search without a network | `marketplace/` | `data/plugin-marketplace` | headless |
+| `extensions.native-manifest` | Explain why the native host rejected a manifest before startup | `native_plugins.rs`, `crates/plugin-host/` | `data/native-plugin-manifest` | headless |
 
 ## Known issues found by QA
 

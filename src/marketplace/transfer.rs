@@ -323,6 +323,8 @@ fn stage_native(archive: File, directory: &Path, release: &catalog::Release) -> 
         name: release.name.clone(),
         version: release.version.to_string(),
         executable,
+        permissions: release.permissions.clone(),
+        dependencies: release.dependencies.clone(),
     };
     let document = serde_json::to_vec(&manifest).map_err(|error| error.to_string())?;
     fs::write(directory.join(format!("{basename}.json")), document).map_err(io_error)

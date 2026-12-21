@@ -16,12 +16,12 @@ const SHUTDOWN: u64 = 2;
 
 pub(super) fn run(
     session: &Arc<Session>,
-    root: &Path,
+    install: Installation,
     plugin: &BundledPlugin,
     locale: String,
     outgoing: mpsc::Receiver<Outgoing>,
 ) -> Error {
-    match run_child(session, root, plugin, locale, outgoing) {
+    match run_child(session, install, plugin, locale, outgoing) {
         Ok(()) => Error::Stopped,
         Err(error) => error,
     }
@@ -29,12 +29,11 @@ pub(super) fn run(
 
 fn run_child(
     session: &Arc<Session>,
-    root: &Path,
+    install: Installation,
     plugin: &BundledPlugin,
     locale: String,
     outgoing: mpsc::Receiver<Outgoing>,
 ) -> Result<(), Error> {
-    let install = Installation::load(root, plugin)?;
     if session.stopped() {
         return Ok(());
     }

@@ -53,6 +53,7 @@ mod make;
 mod map;
 mod map_graph;
 mod merge;
+mod native_plugins;
 mod open_problem;
 mod permission;
 mod phpdoc;
@@ -957,7 +958,10 @@ impl App {
     ) -> Self {
         let recent_path = workspace::recent_path();
         let preferences = preferences::Preferences::load(preferences_path.as_deref());
-        let elastic_host = neruvik_plugin_host::Host::new(preferences.elasticsearch_enabled);
+        let elastic_host = native_plugins::bundled(
+            neruvik_plugin_host::BundledPlugin::elastic(),
+            preferences.elasticsearch_enabled,
+        );
         #[cfg(feature = "marketplace")]
         let marketplace = marketplace::Marketplace::new(
             if cfg!(test) {

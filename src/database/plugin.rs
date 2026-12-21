@@ -1,6 +1,7 @@
 //! Adapts the database pager to an installed native engine.
 use super::{Kind, Source, driver};
 use neruvik_database::protocol::{self, Connect, Connected, Cursor, More, Query, Reply};
+use neruvik_plugin_api::Permission;
 use neruvik_plugin_host::{BundledPlugin, Client, Effect, Error, Host, RequestOptions};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -45,16 +46,22 @@ fn index(kind: Kind) -> usize {
 pub(crate) fn registration(kind: Kind) -> BundledPlugin {
     let plugin = BundledPlugin::new(kind.executable(), kind.identity());
     match kind {
-        Kind::Sqlite => plugin,
-        Kind::Postgres => plugin.with_environment(&[
-            "USER",
-            "USERNAME",
-            "HOME",
-            "APPDATA",
-            "PGSSLMODE",
-            "PGSSLROOTCERT",
-        ]),
-        Kind::Mysql => plugin.with_environment(&["USER", "USERNAME", "HOME"]),
+        Kind::Sqlite => {
+            plugin.with_permissions(&[Permission::WorkspaceRead, Permission::WorkspaceWrite])
+        }
+        Kind::Postgres => plugin
+            .with_permissions(&[Permission::Network, Permission::ConnectionCredentials])
+            .with_environment(&[
+                "USER",
+                "USERNAME",
+                "HOME",
+                "APPDATA",
+                "PGSSLMODE",
+                "PGSSLROOTCERT",
+            ]),
+        Kind::Mysql => plugin
+            .with_permissions(&[Permission::Network, Permission::ConnectionCredentials])
+            .with_environment(&["USER", "USERNAME", "HOME"]),
     }
 }
 
@@ -63,7 +70,7 @@ pub(crate) fn bundled(kind: Kind) -> Host {
     if let Some(directory) = std::env::var_os("NERUVIK_QA_DATABASE_PLUGIN_DIR") {
         return Host::installed_bundled_at(registration(kind), directory.into());
     }
-    Host::bundled(registration(kind), enabled(kind))
+    crate::native_plugins::bundled(registration(kind), enabled(kind))
 }
 
 pub(crate) fn enabled(kind: Kind) -> bool {
@@ -265,6 +272,7 @@ fn plugin_error(error: Error) -> String {
         Error::Missing | Error::Incompatible | Error::Installation => {
             t!("database.error.plugin_missing").into_owned()
         }
+        Error::Manifest(error) => crate::native_plugins::manifest_error(error),
         Error::Oversized => t!("database.error.plugin_oversized").into_owned(),
         _ => t!("database.error.plugin_io").into_owned(),
     }

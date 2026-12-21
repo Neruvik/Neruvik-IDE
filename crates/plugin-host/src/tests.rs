@@ -1,4 +1,4 @@
-use super::{BundledPlugin, Effect, Error, Host, RequestOptions, Status};
+use super::{BundledPlugin, Effect, Error, Host, ManifestError, RequestOptions, Status};
 use neruvik_plugin_api::elastic::Config;
 use neruvik_plugin_api::{Execute, Identity, Manifest};
 use std::io;
@@ -27,6 +27,8 @@ fn registered_worker(
         protocol_version: identity.protocol_version,
         capabilities: identity.capabilities,
         executable: executable.into(),
+        permissions: vec![],
+        dependencies: vec![],
     };
     std::fs::write(
         dir.path().join(format!("{executable}.json")),
@@ -204,6 +206,43 @@ fn incompatible_manifest_prevents_process_launch() -> io::Result<()> {
         Err(Error::Incompatible)
     ));
     assert!(!dir.path().join("started").exists());
+    Ok(())
+}
+
+#[test]
+fn invalid_sdk_declarations_prevent_launch() -> io::Result<()> {
+    let cases = [
+        (
+            serde_json::json!({"permissions": ["process_spawn"]}),
+            ManifestError::Invalid,
+        ),
+        (
+            serde_json::json!({"permissions": ["workspace_write"]}),
+            ManifestError::PermissionNotAllowed,
+        ),
+        (
+            serde_json::json!({"dependencies": [{"id": "test.missing", "version": "^1"}]}),
+            ManifestError::MissingDependency,
+        ),
+        (
+            serde_json::json!({"dependencies": [{"id": "neruvik.elasticsearch", "version": "*"}]}),
+            ManifestError::DependencyCycle,
+        ),
+    ];
+    for (fields, error) in cases {
+        let (host, dir) = worker("normal")?;
+        let path = dir.path().join("neruvik-elastic.json");
+        let mut document: serde_json::Value = serde_json::from_slice(&std::fs::read(&path)?)?;
+        for (field, value) in fields.as_object().unwrap() {
+            document[field] = value.clone();
+        }
+        std::fs::write(path, serde_json::to_vec(&document)?)?;
+        assert_eq!(
+            host.client().execute(&execute("GET"), "en").err(),
+            Some(Error::Manifest(error)),
+        );
+        assert!(!dir.path().join("started").exists());
+    }
     Ok(())
 }
 

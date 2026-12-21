@@ -2,7 +2,7 @@
 use super::{send::Transport, syntax::Request};
 use base64::Engine as _;
 use neruvik_http::transport::{self, Head, Open, Upload};
-use neruvik_plugin_host::{BundledPlugin, Client, Effect, Error, Host, RequestOptions};
+use neruvik_plugin_host::{Client, Effect, Error, Host, RequestOptions};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use std::io::{self, Write as _};
@@ -12,21 +12,12 @@ use std::time::Duration;
 static SESSION: AtomicU64 = AtomicU64::new(1);
 
 pub(crate) fn host() -> Host {
-    let plugin = BundledPlugin::new(transport::PLUGIN, transport::identity()).with_environment(&[
-        "HTTP_PROXY",
-        "HTTPS_PROXY",
-        "ALL_PROXY",
-        "NO_PROXY",
-        "http_proxy",
-        "https_proxy",
-        "all_proxy",
-        "no_proxy",
-    ]);
+    let plugin = crate::native_plugins::http_registration();
     #[cfg(test)]
     if let Some(directory) = std::env::var_os("NERUVIK_QA_HTTP_PLUGIN_DIR") {
         return Host::installed_bundled_at(plugin, directory.into());
     }
-    Host::bundled(plugin, true)
+    crate::native_plugins::bundled(plugin, true)
 }
 
 #[derive(Clone)]
@@ -197,6 +188,7 @@ fn message(error: Error) -> String {
         Error::Missing | Error::Incompatible | Error::Installation => {
             t!("http.error.plugin_missing").into_owned()
         }
+        Error::Manifest(error) => crate::native_plugins::manifest_error(error),
         Error::OutcomeUnknown => t!("http.error.plugin_unknown").into_owned(),
         _ => t!("http.error.plugin_io").into_owned(),
     }

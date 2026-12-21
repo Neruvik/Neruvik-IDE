@@ -21,6 +21,8 @@ fn installation() -> io::Result<tempfile::TempDir> {
         protocol_version: identity.protocol_version,
         capabilities: identity.capabilities,
         executable,
+        permissions: vec![],
+        dependencies: vec![],
     };
     std::fs::write(
         dir.path().join("neruvik-elastic.json"),

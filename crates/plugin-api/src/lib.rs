@@ -20,6 +20,7 @@ pub const BUSY: i32 = -32003;
 pub const NOT_INITIALIZED: i32 = -32004;
 pub const OUTCOME_UNKNOWN: i32 = -32005;
 
+/// The metadata the host reads before starting a native worker.
 #[derive(Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Manifest {
@@ -29,6 +30,31 @@ pub struct Manifest {
     pub protocol_version: u32,
     pub capabilities: Vec<String>,
     pub executable: String,
+    /// Permissions requested from the trusted registration for this plugin.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub permissions: Vec<Permission>,
+    /// Required plugins and their compatible package versions.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub dependencies: Vec<Dependency>,
+}
+
+/// Access declared by a native plugin. The operating system still applies the local user's permissions.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Permission {
+    Network,
+    WorkspaceRead,
+    WorkspaceWrite,
+    ConnectionCredentials,
+}
+
+/// A required native plugin, identified by its registered ID.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Dependency {
+    pub id: String,
+    /// A semantic version requirement evaluated against the installed package version.
+    pub version: String,
 }
 
 #[derive(Debug, Deserialize, Serialize)]

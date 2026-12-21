@@ -6,7 +6,7 @@ use neruvik_plugin_api::elastic::HttpResponse;
 use neruvik_plugin_api::ui::{self, Event, Mount, Patch, Unmount, View};
 use neruvik_plugin_api::{
     BUSY, Cancel, EXECUTE, EXECUTION, Execute, Identity, MAX_IN_FLIGHT, OUTCOME_UNKNOWN,
-    ReplyPayload, write_call,
+    Permission, ReplyPayload, write_call,
 };
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -27,6 +27,7 @@ pub enum Error {
     Stopping,
     Missing,
     Installation,
+    Manifest(ManifestError),
     Incompatible,
     Startup,
     Failed,
@@ -35,6 +36,22 @@ pub enum Error {
     Timeout,
     OutcomeUnknown,
     Backend(String),
+}
+
+/// Failures in the declared permissions or dependency graph of a native package.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ManifestError {
+    Invalid,
+    PermissionNotAllowed,
+    MissingDependency,
+    DependencyVersion,
+    DependencyCycle,
+}
+
+impl From<ManifestError> for Error {
+    fn from(error: ManifestError) -> Self {
+        Self::Manifest(error)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -54,6 +71,7 @@ pub struct BundledPlugin {
     basename: &'static str,
     identity: Identity,
     environment: &'static [&'static str],
+    permissions: &'static [Permission],
 }
 
 impl BundledPlugin {
@@ -66,6 +84,7 @@ impl BundledPlugin {
             basename,
             identity,
             environment: &[],
+            permissions: &[],
         }
     }
 
@@ -76,8 +95,22 @@ impl BundledPlugin {
         self
     }
 
-    fn elastic() -> Self {
+    /// Allows the worker to declare access already authorized by this trusted registration.
+    #[must_use]
+    pub fn with_permissions(mut self, permissions: &'static [Permission]) -> Self {
+        self.permissions = permissions;
+        self
+    }
+
+    /// Returns the ID in the trusted registration.
+    pub fn id(&self) -> &str {
+        &self.identity.id
+    }
+
+    /// The distribution's Elasticsearch worker registration.
+    pub fn elastic() -> Self {
         Self::new("neruvik-elastic", Identity::elastic())
+            .with_permissions(&[Permission::Network, Permission::ConnectionCredentials])
     }
 }
 
@@ -109,6 +142,7 @@ pub struct Client {
 struct Control {
     plugin: BundledPlugin,
     root: Option<PathBuf>,
+    dependencies: Arc<[BundledPlugin]>,
     enabled: bool,
     paused: bool,
     generation: u64,
@@ -131,12 +165,22 @@ impl Host {
 
     /// Uses the trusted installation directory of the current IDE executable.
     pub fn bundled(plugin: BundledPlugin, enabled: bool) -> Self {
+        Self::bundled_with_dependencies(plugin, enabled, Vec::new())
+    }
+
+    /// Registers the trusted installation slots visible to this worker's dependency declarations.
+    pub fn bundled_with_dependencies(
+        plugin: BundledPlugin,
+        enabled: bool,
+        dependencies: Vec<BundledPlugin>,
+    ) -> Self {
         Self::with_root(
             plugin,
             std::env::current_exe()
                 .ok()
                 .and_then(|path| path.parent().map(PathBuf::from)),
             enabled,
+            dependencies,
         )
     }
 
@@ -147,13 +191,19 @@ impl Host {
 
     /// Uses an explicit trusted installation directory, independent of any project.
     pub fn installed_bundled_at(plugin: BundledPlugin, root: PathBuf) -> Self {
-        Self::with_root(plugin, Some(root), true)
+        Self::with_root(plugin, Some(root), true, Vec::new())
     }
 
-    fn with_root(plugin: BundledPlugin, root: Option<PathBuf>, enabled: bool) -> Self {
+    fn with_root(
+        plugin: BundledPlugin,
+        root: Option<PathBuf>,
+        enabled: bool,
+        dependencies: Vec<BundledPlugin>,
+    ) -> Self {
         Self(Arc::new(Mutex::new(Control {
             plugin,
             root,
+            dependencies: dependencies.into(),
             enabled,
             paused: false,
             generation: 0,
@@ -216,6 +266,7 @@ impl Host {
         let epoch = control.generation;
         let root = control.root.clone();
         let plugin = control.plugin.clone();
+        let dependencies = Arc::clone(&control.dependencies);
         let shared = Arc::clone(&self.0);
         control.installation = InstallationStatus::Checking;
         if std::thread::Builder::new()
@@ -223,7 +274,7 @@ impl Host {
             .spawn(move || {
                 let result = root
                     .ok_or(Error::Missing)
-                    .and_then(|root| install::Installation::load(&root, &plugin))
+                    .and_then(|root| install::Installation::load(&root, &plugin, &dependencies))
                     .map(|install| install.manifest.version);
                 if let Ok(mut control) = shared.lock()
                     && control.generation == epoch
@@ -375,7 +426,12 @@ impl Client {
             }
         }
         let root = control.root.clone().ok_or(Error::Missing)?;
-        let session = Session::start(root, control.plugin.clone(), locale.to_owned())?;
+        let session = Session::start(
+            root,
+            control.plugin.clone(),
+            Arc::clone(&control.dependencies),
+            locale.to_owned(),
+        )?;
         control.session = Some((self.generation, Arc::clone(&session)));
         Ok(session)
     }
@@ -494,7 +550,12 @@ struct Session {
 type Response = mpsc::Receiver<Result<Value, Error>>;
 
 impl Session {
-    fn start(root: PathBuf, plugin: BundledPlugin, locale: String) -> Result<Arc<Self>, Error> {
+    fn start(
+        root: PathBuf,
+        plugin: BundledPlugin,
+        dependencies: Arc<[BundledPlugin]>,
+        locale: String,
+    ) -> Result<Arc<Self>, Error> {
         let (outbox, outgoing) = mpsc::sync_channel(MAX_IN_FLIGHT + 4);
         let session = Arc::new(Self {
             runtime: Mutex::new(Runtime {
@@ -511,7 +572,12 @@ impl Session {
         std::thread::Builder::new()
             .name("plugin-supervisor".into())
             .spawn(move || {
-                let error = process::run(&owner, &root, &plugin, locale, outgoing);
+                let error = match install::Installation::load(&root, &plugin, &dependencies) {
+                    Ok(installation) => {
+                        process::run(&owner, installation, &plugin, locale, outgoing)
+                    }
+                    Err(error) => error,
+                };
                 owner.finished(error);
             })
             .map_err(|_| Error::Startup)?;

@@ -1,8 +1,8 @@
 # Native integration plugin protocol
 
-Neruvik currently bundles one native integration, `neruvik.elasticsearch`. The IDE renders views
-and owns project settings, credential storage and process lifetime. The worker supplies view
-definitions and performs requests to the configured Elasticsearch server.
+The bundled `neruvik.elasticsearch` integration illustrates the native plugin protocol. The IDE
+renders views and owns project settings, credential storage and process lifetime. The worker
+supplies view definitions and performs requests to the configured Elasticsearch server.
 
 ## Installation and trust
 
@@ -22,6 +22,39 @@ calls. The distribution registers an expected identity and executable basename u
 ```
 
 Version identifies the installed worker release. Protocol version and capabilities must match the host and be confirmed by the worker before the host sends a request. Native workers run with the local user's permissions. Install them only in a directory you trust and control.
+
+### Permissions and dependencies
+
+The Rust SDK exports `Manifest`, `Permission`, and `Dependency`. A manifest can
+add the following fields. Existing manifests that omit them are read as empty
+lists.
+
+```json
+{
+  "permissions": ["network"],
+  "dependencies": [{"id": "neruvik.elasticsearch", "version": "^0.1"}]
+}
+```
+
+Protocol 1 recognizes `network`, `workspace_read`, `workspace_write`, and
+`connection_credentials`. The latter covers credentials selected by the IDE for
+an approved connection. A trusted registration defines which permissions its
+worker may declare. These fields describe approved access. Native processes
+continue to run as the local OS user.
+
+A dependency requires a trusted native installation with the declared ID and a
+package version matching the SemVer requirement. Bundled workers can reference
+registered workers in the same distribution directory. The host checks the
+entire required graph before starting the requesting worker, including every
+manifest's registration and launcher. It rejects duplicate declarations, missing
+or incompatible dependencies and dependency cycles. Dependencies are validated
+as installations. Their processes still start on demand through their own
+hosts.
+
+A signed native marketplace release can carry the same optional fields. Staging
+copies them into its runtime manifest. The marketplace currently stages each
+worker in an isolated installation slot, so a required peer in a separate
+installation is unavailable to that worker.
 
 The child environment is cleared. On Windows it receives the operating system locations `SystemRoot` and `WINDIR` when available. Worker stderr is drained and discarded. Diagnostics report fixed transport or installation errors. Stdin carries only the selected connection and its required secret. Anonymous requests omit the secret. The IDE resolves stored credentials against their saved origin and keeps local CA trust separate from the project JSON. The worker validates the endpoint and CA and disables redirects and automatic HTTP retries. See [local builds](builds.md) for installation and recovery.
 

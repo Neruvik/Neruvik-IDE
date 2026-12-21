@@ -17,6 +17,7 @@ pub use views::{EventError, Views};
 pub use neruvik_plugin_api::ui::{
     Action, Control, ControlKind, Event, Mount, OutputTab, Patch, Section, Tab, Unmount, View,
 };
+pub use neruvik_plugin_api::{Dependency, Manifest, Permission};
 
 /// Builds an ordered list of sections for one panel.
 #[derive(Debug)]

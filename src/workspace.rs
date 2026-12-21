@@ -292,13 +292,12 @@ impl Task {
 }
 
 pub fn framework_host() -> neruvik_plugin_host::Host {
-    use neruvik_plugin_host::{BundledPlugin, Host};
-    let plugin = BundledPlugin::new(neruvik_framework::PLUGIN, neruvik_framework::identity());
+    let plugin = crate::native_plugins::framework_registration();
     #[cfg(test)]
     if let Some(directory) = std::env::var_os("NERUVIK_QA_FRAMEWORK_PLUGIN_DIR") {
-        return Host::installed_bundled_at(plugin, directory.into());
+        return neruvik_plugin_host::Host::installed_bundled_at(plugin, directory.into());
     }
-    Host::bundled(plugin, true)
+    crate::native_plugins::bundled(plugin, true)
 }
 
 pub fn discover_frameworks(client: &neruvik_plugin_host::Client, root: &Path) -> Vec<Detected> {
