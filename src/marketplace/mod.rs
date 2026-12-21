@@ -6,11 +6,13 @@ mod transfer;
 mod view;
 mod worker;
 
+use self::catalog::NativeKind;
 use self::store::Snapshot;
 use self::transfer::{Prepared, Runtime};
 use self::worker::{Event, Task};
 use crate::{App, Workspace};
 use egui::{Context, Ui};
+use neruvik_plugin_host::Host;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, SyncSender};
@@ -28,8 +30,26 @@ pub(super) struct Marketplace {
     vsix: Option<Prepared>,
     native: Option<Prepared>,
     databases: BTreeMap<String, Prepared>,
+    sdk: BTreeMap<String, ActiveSdk>,
     ticket: u64,
     pending_activation: Option<u64>,
+}
+
+struct ActiveSdk {
+    host: Host,
+    package: Prepared,
+}
+
+impl ActiveSdk {
+    fn start(host: Host, package: Prepared) -> Result<Self, neruvik_plugin_host::Error> {
+        host.client().start(&rust_i18n::locale())?;
+        Ok(Self { host, package })
+    }
+
+    fn stop(mut self) {
+        self.host.stop();
+        std::thread::spawn(move || drop(self));
+    }
 }
 
 impl Marketplace {
@@ -52,6 +72,7 @@ impl Marketplace {
             vsix: None,
             native: None,
             databases: BTreeMap::new(),
+            sdk: BTreeMap::new(),
             ticket: 0,
             pending_activation: None,
         }
@@ -91,11 +112,28 @@ impl Marketplace {
         } else {
             &[]
         };
-        let native = self
+        let native: BTreeMap<_, _> = self
             .native
             .iter()
             .chain(self.databases.values())
-            .map(|active| (active.release.id.as_str(), active.release.sha256.as_str()))
+            .map(|active| {
+                (
+                    active.release.id.as_str(),
+                    view::ActiveNative {
+                        hash: &active.release.sha256,
+                        status: None,
+                    },
+                )
+            })
+            .chain(self.sdk.iter().map(|(id, active)| {
+                (
+                    id.as_str(),
+                    view::ActiveNative {
+                        hash: &active.package.release.sha256,
+                        status: Some(active.host.status()),
+                    },
+                )
+            }))
             .collect();
         self.view.show(
             ui,
@@ -194,12 +232,12 @@ impl App {
             Some(view::Action::Task(task)) => {
                 self.marketplace.send(task);
             }
-            Some(view::Action::Activate(project, plugin, hash)) => {
+            Some(view::Action::Activate(project, package)) => {
                 self.marketplace.ticket = self.marketplace.ticket.wrapping_add(1);
                 let ticket = self.marketplace.ticket;
                 if self
                     .marketplace
-                    .send(Task::Activate(project, plugin, hash, ticket))
+                    .send(Task::Activate(project, package, ticket))
                 {
                     self.marketplace.pending_activation = Some(ticket);
                 }
@@ -214,36 +252,46 @@ impl App {
     }
 
     fn activate_marketplace(&mut self, root: &Path, package: Prepared, ctx: &Context) {
-        match &package.runtime {
+        let result = match &package.runtime {
             Runtime::Vsix(extension) => {
                 if let Err(error) = self.activate_marketplace_vsix(root, extension, ctx) {
                     self.marketplace.notice = error.to_string();
                     return;
                 }
                 self.marketplace.vsix = Some(package);
+                Ok(())
             }
-            Runtime::Elastic => {
+            Runtime::Native(kind, registration) => {
+                let host = Host::installed_bundled_at(
+                    registration.clone(),
+                    package.directory.path().to_owned(),
+                );
+                self.activate_marketplace_native(*kind, host, package)
+            }
+        };
+        self.marketplace.notice = result.err().unwrap_or_default();
+    }
+
+    fn activate_marketplace_native(
+        &mut self,
+        kind: NativeKind,
+        host: Host,
+        package: Prepared,
+    ) -> Result<(), String> {
+        match kind {
+            NativeKind::Elastic => {
                 if !self.preferences.elasticsearch_enabled {
-                    self.marketplace.notice = t!("marketplace.error.enable_elastic").into_owned();
-                    return;
+                    return Err(t!("marketplace.error.enable_elastic").into_owned());
                 }
                 self.close_elastic_views();
                 self.restore_bundled_elastic();
-                let mut host = std::mem::replace(
-                    &mut self.elastic_host,
-                    neruvik_plugin_host::Host::installed_at(package.directory.path().to_owned()),
-                );
-                host.stop();
-                std::thread::spawn(move || drop(host));
+                let mut previous = std::mem::replace(&mut self.elastic_host, host);
+                previous.stop();
+                std::thread::spawn(move || drop(previous));
                 self.marketplace.native = Some(package);
             }
-            Runtime::Database(kind) => {
-                let kind = *kind;
+            NativeKind::Database(kind) => {
                 let id = kind.plugin_id().to_owned();
-                let host = neruvik_plugin_host::Host::installed_bundled_at(
-                    crate::database::plugin::registration(kind),
-                    package.directory.path().to_owned(),
-                );
                 let mut previous = self.db.replace_engine(kind, host);
                 previous.stop();
                 let old = self.marketplace.databases.insert(id, package);
@@ -252,14 +300,26 @@ impl App {
                     drop(old);
                 });
             }
+            NativeKind::Sdk => {
+                let id = package.release.id.clone();
+                if let Some(previous) = self.marketplace.sdk.remove(&id) {
+                    previous.stop();
+                }
+                let active = ActiveSdk::start(host, package)
+                    .map_err(|error| transfer::native_error(&error))?;
+                self.marketplace.sdk.insert(id, active);
+            }
         }
-        self.marketplace.notice.clear();
+        Ok(())
     }
 
     fn stop_marketplace(&mut self, plugin: &str) {
         self.marketplace.pending_activation = None;
         if let Some(kind) = neruvik_database::Kind::from_plugin(plugin) {
             self.restore_database(kind);
+        }
+        if let Some(active) = self.marketplace.sdk.remove(plugin) {
+            active.stop();
         }
         if self
             .marketplace
@@ -296,6 +356,9 @@ impl App {
 
     pub(super) fn reset_marketplace_project(&mut self) {
         self.marketplace.updates.clear();
+        for (_, active) in std::mem::take(&mut self.marketplace.sdk) {
+            active.stop();
+        }
         for kind in neruvik_database::Kind::ENGINES {
             self.restore_database(kind);
         }

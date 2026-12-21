@@ -14,7 +14,7 @@ pub(super) enum Task {
     Hours(u32),
     Refresh,
     Install(PathBuf, Box<Package>),
-    Activate(PathBuf, String, String, u64),
+    Activate(PathBuf, Box<Package>, u64),
     Rollback(PathBuf, String),
     Remove(PathBuf, String),
     SetDisabled(PathBuf, String, bool),
@@ -189,17 +189,8 @@ fn apply(
             install(store, directory, client, &project, &package)?;
             return Ok(Some(Event::Installed));
         }
-        Task::Activate(project, plugin, hash, ticket) => {
-            let record = store
-                .installations(&project)?
-                .into_iter()
-                .find(|record| {
-                    record.package.release.id == plugin
-                        && record.package.release.sha256 == hash
-                        && !record.disabled
-                })
-                .ok_or_else(|| t!("marketplace.error.not_installed").into_owned())?;
-            let runtime = transfer::prepare(directory, &record.package)?;
+        Task::Activate(project, package, ticket) => {
+            let runtime = prepare_activation(store, directory, &project, &package)?;
             return Ok(Some(Event::Prepared(project, Box::new(runtime), ticket)));
         }
         Task::Rollback(project, plugin) => {
@@ -234,18 +225,31 @@ pub(super) fn install(
         .releases
         .into_iter()
         .find(|candidate| {
-            candidate.subscription == selection.subscription
-                && candidate.release.id == selection.release.id
-                && candidate.release.version == selection.release.version
-                && candidate.release.sha256 == selection.release.sha256
-                && candidate.release.platform == selection.release.platform
-                && candidate.release.arch == selection.release.arch
+            candidate.same_source(selection) && candidate.release == selection.release
         })
         .ok_or_else(|| t!("marketplace.error.expired").into_owned())?;
     store.validate_upgrade(project, &package)?;
     transfer::cache_package(cache, client, &package)?;
     transfer::prepare(cache, &package)?;
     store.save_package(project, &package)
+}
+
+pub(super) fn prepare_activation(
+    store: &Store,
+    cache: &Path,
+    project: &Path,
+    selection: &Package,
+) -> Result<Prepared, String> {
+    let record = store
+        .installations(project)?
+        .into_iter()
+        .find(|record| {
+            !record.disabled
+                && record.package.same_source(selection)
+                && record.package.release == selection.release
+        })
+        .ok_or_else(|| t!("marketplace.error.not_installed").into_owned())?;
+    transfer::prepare(cache, &record.package)
 }
 
 #[cfg(test)]

@@ -1,6 +1,6 @@
 use super::{catalog, store::Store, transfer, worker};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
-use catalog::{Catalog, Format, Release, Source, SourceKind, hex};
+use catalog::{Catalog, Format, NativeKind, Release, Source, SourceKind, hex};
 use ring::signature::{Ed25519KeyPair, KeyPair as _};
 use serde_json::json;
 use sha2::{Digest as _, Sha256};
@@ -90,6 +90,38 @@ pub(crate) fn seed_ui(profile: &Path) -> Result<(), String> {
     store
         .subscribe(&source(directory, "QA fixture", &key))
         .map(drop)
+}
+
+pub(crate) fn seed_sdk_ui(profile: &Path, binary: &Path) -> Result<(), String> {
+    let db = profile.join("marketplace/catalog.sqlite3");
+    let store = Store::open(&db)?;
+    let directory = db.parent().expect("marketplace path");
+    let key = signer(1);
+    let release = sdk_release(&fs::read(binary).map_err(super::store::io_error)?);
+    fs::copy(binary, directory.join(&release.artifact)).map_err(super::store::io_error)?;
+    write_catalog(directory, &key, &catalog(1, release))?;
+    store
+        .subscribe(&source(directory, "QA fixture", &key))
+        .map(drop)
+}
+
+fn sdk_release(binary: &[u8]) -> Release {
+    Release {
+        id: "example.echo".into(),
+        publisher: "example".into(),
+        name: "SDK Echo Fixture".into(),
+        summary: String::new(),
+        version: semver::Version::new(1, 0, 0),
+        format: Format::Native,
+        artifact: "worker.bin".into(),
+        sha256: hex(&Sha256::digest(binary)),
+        platform: Some(std::env::consts::OS.into()),
+        arch: Some(std::env::consts::ARCH.into()),
+        protocol_version: Some(neruvik_plugin_api::VERSION),
+        capabilities: vec!["example/echo".into()],
+        permissions: vec![],
+        dependencies: vec![],
+    }
 }
 
 #[test]
@@ -276,6 +308,69 @@ fn the_marketplace_only_accepts_native_capabilities_supported_by_the_ide() {
     candidate.protocol_version = None;
     candidate.capabilities.clear();
     assert!(candidate.compatibility().is_err());
+    let mut sdk = sdk_release(b"fixture");
+    assert!(sdk.compatibility().is_ok());
+    sdk.capabilities.push("example/echo".into());
+    assert!(sdk.compatibility().is_err());
+    sdk.capabilities = vec![neruvik_plugin_api::EXECUTE.into()];
+    assert!(sdk.compatibility().is_err());
+    sdk.capabilities = vec![neruvik_plugin_api::ui::CAPABILITY.into()];
+    assert!(sdk.compatibility().is_ok());
+    sdk.arch = None;
+    assert!(sdk.compatibility().is_err());
+}
+
+#[test]
+fn sdk_registration_requires_a_verified_selection_and_valid_declarations() -> Result<(), String> {
+    let temp = tempfile::tempdir().map_err(super::store::io_error)?;
+    let root = temp.path();
+    let cache = root.join("cache");
+    let binary = b"fixture";
+    let mut release = sdk_release(binary);
+    fs::write(root.join(&release.artifact), binary).map_err(super::store::io_error)?;
+    let key = signer(1);
+    let mut store = Store::open(&cache.join("catalog.sqlite3"))?;
+    store.subscribe(&source(root, "Local", &key))?;
+    let subscription = store.sources()?.remove(0);
+    let client = transfer::client()?;
+    write_catalog(root, &signer(2), &catalog(1, release.clone()))?;
+    assert!(transfer::refresh(&mut store, &client, &subscription).is_err());
+    assert!(store.snapshot(None)?.releases.is_empty());
+
+    release
+        .permissions
+        .push(neruvik_plugin_api::Permission::Network);
+    write_catalog(root, &key, &catalog(1, release.clone()))?;
+    transfer::refresh(&mut store, &client, &subscription)?;
+    let selection = store.snapshot(None)?.releases.remove(0);
+    assert!(worker::install(&store, &cache, &client, root, &selection).is_err());
+    assert!(store.installations(root)?.is_empty());
+
+    release.permissions.clear();
+    write_catalog(root, &key, &catalog(2, release))?;
+    transfer::refresh(&mut store, &client, &subscription)?;
+    assert!(worker::install(&store, &cache, &client, root, &selection).is_err());
+    let approved = store.snapshot(None)?.releases.remove(0);
+    assert!(worker::prepare_activation(&store, &cache, root, &approved).is_err());
+    worker::install(&store, &cache, &client, root, &approved)?;
+    assert!(worker::prepare_activation(&store, &cache, root, &selection).is_err());
+    let staged = worker::prepare_activation(&store, &cache, root, &approved)?;
+    let transfer::Runtime::Native(NativeKind::Sdk, registration) = staged.runtime else {
+        return Err("Expected a generic SDK registration".into());
+    };
+    assert_eq!(registration.id(), "example.echo");
+    let exe = format!("neruvik-sdk-plugin{}", std::env::consts::EXE_SUFFIX);
+    assert_eq!(
+        fs::read(staged.directory.path().join(exe)).map_err(super::store::io_error)?,
+        binary
+    );
+    store.set_disabled(root, "example.echo", true)?;
+    assert!(worker::prepare_activation(&store, &cache, root, &approved).is_err());
+    store.set_disabled(root, "example.echo", false)?;
+    let cached = cache.join("packages").join(&approved.release.sha256);
+    fs::write(cached, b"changed after installation").map_err(super::store::io_error)?;
+    assert!(worker::prepare_activation(&store, &cache, root, &approved).is_err());
+    Ok(())
 }
 
 #[test]
@@ -317,7 +412,10 @@ fn a_signed_elasticsearch_package_mounts_through_the_native_host() -> Result<(),
     let selection = store.snapshot(None)?.releases.remove(0);
     worker::install(&store, &cache, &client, root, &selection)?;
     let plugin = transfer::prepare(&cache, &selection)?;
-    assert!(matches!(plugin.runtime, transfer::Runtime::Elastic));
+    assert!(matches!(
+        plugin.runtime,
+        transfer::Runtime::Native(NativeKind::Elastic, _)
+    ));
     let manifest = fs::read(plugin.directory.path().join("neruvik-elastic.json"))
         .map_err(|error| error.to_string())?;
     let manifest: neruvik_plugin_api::Manifest =

@@ -5,17 +5,11 @@
 //! It reads the few JSON fields it needs by searching the text: the editor writes them.
 use std::fs;
 use std::io::{self, BufRead, Read, Write};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::ExitCode;
 
 fn main() -> ExitCode {
-    let result = script_dir().and_then(|dir| {
-        if dir.join("agent").is_file() {
-            agent(&dir)
-        } else {
-            language_server(&dir)
-        }
-    });
+    let result = run();
     match result {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
@@ -25,8 +19,32 @@ fn main() -> ExitCode {
     }
 }
 
-fn script_dir() -> io::Result<PathBuf> {
-    Ok(std::env::current_exe()?.with_extension("d"))
+fn run() -> io::Result<()> {
+    let executable = std::env::current_exe()?;
+    if executable.file_stem().and_then(|name| name.to_str()) == Some("neruvik-sdk-plugin") {
+        return native_plugin();
+    }
+    let dir = executable.with_extension("d");
+    if dir.join("agent").is_file() {
+        agent(&dir)
+    } else {
+        language_server(&dir)
+    }
+}
+
+fn native_plugin() -> io::Result<()> {
+    let mut input = io::stdin().lock();
+    while let Some(message) = read_message(&mut input)? {
+        match field(&message, "\"method\":\"", '"') {
+            Some("initialize") => send(
+                r#"{"jsonrpc":"2.0","id":1,"result":{"id":"example.echo","protocol_version":1,"capabilities":["example/echo"]}}"#,
+            )?,
+            Some("shutdown") => send(r#"{"jsonrpc":"2.0","id":2,"result":null}"#)?,
+            Some("exit") => break,
+            _ => {}
+        }
+    }
+    Ok(())
 }
 
 /// Answer each request with the file named after its method, or with `null`.

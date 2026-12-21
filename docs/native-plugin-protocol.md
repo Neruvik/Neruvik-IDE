@@ -23,6 +23,28 @@ calls. The distribution registers an expected identity and executable basename u
 
 Version identifies the installed worker release. Protocol version and capabilities must match the host and be confirmed by the worker before the host sends a request. Native workers run with the local user's permissions. Install them only in a directory you trust and control.
 
+### Marketplace registration
+
+The Marketplace can register third-party SDK plugin IDs from a subscribed,
+signature-verified catalog. A native release binds its publisher and ID to the
+source, version, OS, architecture, protocol, declarations and executable hash.
+The `neruvik.` namespace stays reserved for IDE integrations. Third-party
+releases support the current wire protocol, the `neruvik.ui.v1` declaration
+and custom method declarations prefixed by `publisher/` (for example,
+`example/echo`). Each method name uses letters, digits, dots, underscores or
+hyphens. The generic slot currently grants no IDE permissions and has no
+registered dependency peers.
+
+**Install** verifies the artifact and checks the staged manifest before saving
+the registration in the user profile for the open project. The signed release
+supplies the manifest data. The IDE stages the executable in a private slot
+under its own Marketplace directory with a fixed launcher name. Project
+configuration supplies neither an installation root nor a launcher.
+**Allow and run** approves startup separately for that installation and
+verifies the package again. The host checks the worker identity at the
+handshake. Generic entries report startup and process status in the
+Marketplace. Closing the project or choosing **Stop plugin** stops the worker.
+
 ### Permissions and dependencies
 
 The Rust SDK exports `Manifest`, `Permission`, and `Dependency`. A manifest can

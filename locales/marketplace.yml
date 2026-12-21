@@ -98,6 +98,12 @@ marketplace.allow_project:
 marketplace.stop:
   en: "Stop plugin"
   pl: "Zatrzymaj wtyczkę"
+marketplace.native_starting:
+  en: "Starting native plugin…"
+  pl: "Uruchamianie wtyczki natywnej…"
+marketplace.native_running:
+  en: "Native plugin is running."
+  pl: "Wtyczka natywna działa."
 marketplace.update:
   en: "Update to %{version}"
   pl: "Zaktualizuj do %{version}"
@@ -176,6 +182,9 @@ marketplace.error.expired:
 marketplace.error.enable_elastic:
   en: "Enable Elasticsearch in Plugins to run this package."
   pl: "Włącz Elasticsearch w panelu wtyczek, aby uruchomić tę paczkę."
+marketplace.error.native_start:
+  en: "The native plugin failed to start or its process exited."
+  pl: "Nie udało się uruchomić wtyczki natywnej lub jej proces zakończył działanie."
 marketplace.update_notice:
   en: "Plugin updates available (%{count})"
   pl: "Dostępne aktualizacje wtyczek (%{count})"

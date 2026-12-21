@@ -1,4 +1,4 @@
-//! Supervises bundled native plugin processes and scopes callers to one project session.
+//! Supervises trusted native plugin processes and scopes callers to one project session.
 mod install;
 mod process;
 
@@ -12,7 +12,7 @@ use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 use std::collections::BTreeMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex, mpsc};
 use std::time::Duration;
 
@@ -65,7 +65,7 @@ pub enum Status {
     Failed(Error),
 }
 
-/// An installation slot registered by the IDE distribution.
+/// An installation slot defined by the distribution or verified package metadata.
 #[derive(Clone, Debug)]
 pub struct BundledPlugin {
     basename: &'static str,
@@ -77,8 +77,8 @@ pub struct BundledPlugin {
 impl BundledPlugin {
     /// Registers the expected identity and the common basename of its manifest and launcher.
     ///
-    /// The caller must take both values from trusted application code or distribution
-    /// metadata. Do not construct registrations from project or plugin-supplied data.
+    /// The caller must take both values from trusted application code or verified package
+    /// metadata. Do not construct registrations from project settings or worker responses.
     pub fn new(basename: &'static str, identity: Identity) -> Self {
         Self {
             basename,
@@ -105,6 +105,15 @@ impl BundledPlugin {
     /// Returns the ID in the trusted registration.
     pub fn id(&self) -> &str {
         &self.identity.id
+    }
+
+    /// Validates a standalone installation in the given trusted directory without starting it.
+    ///
+    /// # Errors
+    /// Returns installation, identity or manifest errors. Required peers are unavailable
+    /// in a standalone slot.
+    pub fn validate_installation(&self, root: &Path) -> Result<(), Error> {
+        install::Installation::load(root, self, &[]).map(|_| ())
     }
 
     /// The distribution's Elasticsearch worker registration.
@@ -358,6 +367,15 @@ impl Client {
     /// Identifies this client within the lifetime of its host.
     pub fn generation(&self) -> u64 {
         self.generation
+    }
+
+    /// Starts validation and the handshake on the supervisor thread without dispatching a request.
+    /// Observe the result through [`Host::status`].
+    ///
+    /// # Errors
+    /// Returns an error if the session cannot be scheduled for this client.
+    pub fn start(&self, locale: &str) -> Result<(), Error> {
+        self.session(locale).map(|_| ())
     }
 
     /// Requests the plugin's current definition of a view.

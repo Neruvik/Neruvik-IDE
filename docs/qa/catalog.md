@@ -76,6 +76,7 @@ Coverage values:
 | `extensions` | VS Code extensions | `extension_host.rs`, `extension_host/` | | manual (Node.js) |
 | `extensions.marketplace` | Browse a signed local catalog and search without a network | `marketplace/` | `data/plugin-marketplace` | headless |
 | `extensions.native-manifest` | Explain why the native host rejected a manifest before startup | `native_plugins.rs`, `crates/plugin-host/` | `data/native-plugin-manifest` | headless |
+| `extensions.native-registration` | Install a signed SDK package and require separate startup approval while ignoring a project launcher | `marketplace/`, `crates/plugin-host/` | `data/native-plugin-registration` | headless |
 
 ## Known issues found by QA
 

@@ -1,5 +1,7 @@
 use base64::{Engine as _, engine::general_purpose::STANDARD};
-use neruvik_plugin_api::{Dependency, Permission};
+use neruvik_database::Kind;
+use neruvik_plugin_api::{Dependency, Identity, Permission, VERSION, ui};
+use neruvik_plugin_host::BundledPlugin;
 use ring::signature::{ED25519, UnparsedPublicKey};
 use semver::Version;
 use serde::{Deserialize, Serialize};
@@ -104,7 +106,44 @@ pub(super) enum Format {
     Native,
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize)]
+#[derive(Clone, Copy, Debug)]
+pub(super) enum NativeKind {
+    Elastic,
+    Database(Kind),
+    Sdk,
+}
+
+impl NativeKind {
+    pub fn basename(self) -> &'static str {
+        match self {
+            Self::Elastic => "neruvik-elastic",
+            Self::Database(engine) => engine.executable(),
+            Self::Sdk => "neruvik-sdk-plugin",
+        }
+    }
+
+    fn identity(self, release: &Release) -> Identity {
+        match self {
+            Self::Elastic => Identity::elastic(),
+            Self::Database(engine) => engine.identity(),
+            Self::Sdk => Identity {
+                id: release.id.clone(),
+                protocol_version: VERSION,
+                capabilities: release.capabilities.clone(),
+            },
+        }
+    }
+
+    pub fn registration(self, release: &Release) -> BundledPlugin {
+        match self {
+            Self::Elastic => BundledPlugin::elastic(),
+            Self::Database(engine) => crate::database::plugin::registration(engine),
+            Self::Sdk => BundledPlugin::new(self.basename(), self.identity(release)),
+        }
+    }
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Release {
     pub id: String,
@@ -130,12 +169,44 @@ pub(super) struct Release {
 }
 
 impl Release {
-    pub(super) fn native_plugin(&self) -> Option<(&'static str, neruvik_plugin_api::Identity)> {
+    pub(super) fn native_kind(&self) -> Option<NativeKind> {
         if self.id == neruvik_plugin_api::ELASTIC_ID {
-            return Some(("neruvik-elastic", neruvik_plugin_api::Identity::elastic()));
+            return Some(NativeKind::Elastic);
         }
-        let engine = neruvik_database::Kind::from_plugin(&self.id)?;
-        Some((engine.executable(), engine.identity()))
+        if let Some(engine) = Kind::from_plugin(&self.id) {
+            return Some(NativeKind::Database(engine));
+        }
+        (!self.id.starts_with("neruvik.") && valid_release(self)).then_some(NativeKind::Sdk)
+    }
+
+    fn native_compatible(&self, kind: NativeKind) -> bool {
+        if self.platform.is_none() || self.arch.is_none() {
+            return false;
+        }
+        if matches!(kind, NativeKind::Sdk) {
+            let mut seen = BTreeSet::new();
+            return self.protocol_version == Some(VERSION)
+                && self.capabilities.iter().all(|capability| {
+                    seen.insert(capability.as_str())
+                        && (capability == ui::CAPABILITY || self.publisher_method(capability))
+                });
+        }
+        let identity = kind.identity(self);
+        self.protocol_version == Some(identity.protocol_version)
+            && self.capabilities == identity.capabilities
+    }
+
+    fn publisher_method(&self, capability: &str) -> bool {
+        capability.len() <= 150
+            && capability
+                .split_once('/')
+                .is_some_and(|(namespace, method)| {
+                    namespace == self.publisher
+                        && !method.is_empty()
+                        && method.bytes().all(|byte| {
+                            byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.')
+                        })
+                })
     }
 
     pub fn compatibility(&self) -> Result<(), String> {
@@ -162,13 +233,9 @@ impl Release {
                 return Ok(());
             }
         } else if self.format == Format::Native
-            && let Some((_, identity)) = self.native_plugin()
+            && let Some(kind) = self.native_kind()
         {
-            if self.protocol_version == Some(identity.protocol_version)
-                && self.capabilities == identity.capabilities
-                && self.platform.is_some()
-                && self.arch.is_some()
-            {
+            if self.native_compatible(kind) {
                 return Ok(());
             }
             return Err(t!("marketplace.error.protocol").into_owned());

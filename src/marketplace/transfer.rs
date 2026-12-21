@@ -1,5 +1,6 @@
-use super::catalog::{self, Format, MAX_CATALOG, MAX_PACKAGE, Source, SourceKind};
+use super::catalog::{self, Format, MAX_CATALOG, MAX_PACKAGE, NativeKind, Source, SourceKind};
 use super::store::{Package, Store, Subscription, io_error};
+use neruvik_plugin_host::{BundledPlugin, Error};
 use reqwest::blocking::{Client, Response};
 use reqwest::header::{ACCEPT, ETAG, IF_MODIFIED_SINCE, IF_NONE_MATCH, LAST_MODIFIED};
 use sha2::{Digest as _, Sha256};
@@ -258,8 +259,7 @@ fn existing_package(cache: &Path, package: &Package) -> Result<File, String> {
 
 pub(super) enum Runtime {
     Vsix(crate::extension_host::vsix::Extension),
-    Elastic,
-    Database(neruvik_database::Kind),
+    Native(NativeKind, BundledPlugin),
 }
 
 pub(super) struct Prepared {
@@ -287,11 +287,7 @@ pub(super) fn prepare(cache: &Path, package: &Package) -> Result<Prepared, Strin
                 .map_err(io_error)?,
             )
         }
-        Format::Native => {
-            stage_native(archive, directory.path(), &package.release)?;
-            neruvik_database::Kind::from_plugin(&package.release.id)
-                .map_or(Runtime::Elastic, Runtime::Database)
-        }
+        Format::Native => stage_native(archive, directory.path(), &package.release)?,
     };
     Ok(Prepared {
         runtime,
@@ -300,13 +296,17 @@ pub(super) fn prepare(cache: &Path, package: &Package) -> Result<Prepared, Strin
     })
 }
 
-fn stage_native(archive: File, directory: &Path, release: &catalog::Release) -> Result<(), String> {
-    let (basename, identity) = release
-        .native_plugin()
+fn stage_native(
+    archive: File,
+    directory: &Path,
+    release: &catalog::Release,
+) -> Result<Runtime, String> {
+    let kind = release
+        .native_kind()
         .ok_or_else(|| t!("marketplace.error.capability").into_owned())?;
+    let basename = kind.basename();
     let executable = format!("{basename}{}", std::env::consts::EXE_SUFFIX);
-    let path = directory.join(&executable);
-    let mut output = File::create(&path).map_err(io_error)?;
+    let mut output = File::create_new(directory.join(&executable)).map_err(io_error)?;
     // Verify the exact bytes that are moved into the execution slot.
     hash_copy(archive, &mut output, &release.sha256)?;
     #[cfg(unix)]
@@ -317,9 +317,11 @@ fn stage_native(archive: File, directory: &Path, release: &catalog::Release) -> 
             .map_err(io_error)?;
     }
     let manifest = neruvik_plugin_api::Manifest {
-        id: identity.id,
-        protocol_version: identity.protocol_version,
-        capabilities: identity.capabilities,
+        id: release.id.clone(),
+        protocol_version: release
+            .protocol_version
+            .ok_or_else(|| t!("marketplace.error.protocol").into_owned())?,
+        capabilities: release.capabilities.clone(),
         name: release.name.clone(),
         version: release.version.to_string(),
         executable,
@@ -327,7 +329,21 @@ fn stage_native(archive: File, directory: &Path, release: &catalog::Release) -> 
         dependencies: release.dependencies.clone(),
     };
     let document = serde_json::to_vec(&manifest).map_err(|error| error.to_string())?;
-    fs::write(directory.join(format!("{basename}.json")), document).map_err(io_error)
+    fs::write(directory.join(format!("{basename}.json")), document).map_err(io_error)?;
+    let plugin = kind.registration(release);
+    plugin
+        .validate_installation(directory)
+        .map_err(|error| native_error(&error))?;
+    Ok(Runtime::Native(kind, plugin))
+}
+
+pub(super) fn native_error(error: &Error) -> String {
+    match error {
+        Error::Manifest(error) => crate::native_plugins::manifest_error(*error),
+        Error::Missing | Error::Installation => t!("marketplace.error.artifact").into_owned(),
+        Error::Incompatible => t!("marketplace.error.protocol").into_owned(),
+        _ => t!("marketplace.error.native_start").into_owned(),
+    }
 }
 
 #[cfg(test)]

@@ -2,14 +2,40 @@ use super::catalog::{Format, Source, SourceKind};
 use super::store::{Installation, Package, Snapshot};
 use super::worker::Task;
 use egui::Ui;
+use neruvik_plugin_host::Status;
 use std::collections::BTreeMap;
 use std::path::Path;
+use std::time::Duration;
 
 pub(super) enum Action {
     Task(Task),
-    Activate(std::path::PathBuf, String, String),
+    Activate(std::path::PathBuf, Box<Package>),
     Stop(String),
     Change(Task, String),
+}
+
+pub(super) struct ActiveNative<'a> {
+    pub hash: &'a str,
+    pub status: Option<Status>,
+}
+
+impl ActiveNative<'_> {
+    fn show_status(&self, ui: &mut Ui) {
+        match &self.status {
+            Some(Status::Starting) => {
+                ui.label(t!("marketplace.native_starting"));
+                ui.ctx().request_repaint_after(Duration::from_millis(250));
+            }
+            Some(Status::Running { .. }) => {
+                ui.label(t!("marketplace.native_running"));
+                ui.ctx().request_repaint_after(Duration::from_millis(250));
+            }
+            Some(Status::Failed(error)) => {
+                ui.label(super::transfer::native_error(error));
+            }
+            _ => {}
+        }
+    }
 }
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
@@ -47,7 +73,7 @@ impl View {
         installed: &[Installation],
         project: Option<&Path>,
         vsix: Option<&str>,
-        native: &BTreeMap<&str, &str>,
+        native: &BTreeMap<&str, ActiveNative<'_>>,
     ) -> Option<Action> {
         let action = self.sources(ui, state);
         if project.is_none() {
@@ -72,11 +98,9 @@ impl View {
             let paged = self.pages(ui, &listings);
             let mut chosen = action;
             for (id, listing) in paged {
-                let active = match listing.format() {
-                    Format::Vsix => vsix,
-                    Format::Native => native.get(id.1).copied(),
-                };
-                let card = ui.push_id(id, |ui| listing.show(ui, project, active)).inner;
+                let card = ui
+                    .push_id(id, |ui| listing.show(ui, project, vsix, native.get(id.1)))
+                    .inner;
                 chosen = chosen.or(card);
             }
             chosen
@@ -250,11 +274,6 @@ impl Listing<'_> {
             .or_else(|| self.installed.map(|entry| &entry.package))
     }
 
-    fn format(&self) -> Format {
-        self.package()
-            .map_or(Format::Vsix, |package| package.release.format)
-    }
-
     fn update(&self) -> Option<&Package> {
         let latest = self.latest?;
         let installed = self.installed?;
@@ -265,7 +284,13 @@ impl Listing<'_> {
         .then_some(latest)
     }
 
-    fn show(&self, ui: &mut Ui, project: Option<&Path>, active: Option<&str>) -> Option<Action> {
+    fn show(
+        &self,
+        ui: &mut Ui,
+        project: Option<&Path>,
+        vsix: Option<&str>,
+        native: Option<&ActiveNative<'_>>,
+    ) -> Option<Action> {
         let package = self.package()?;
         let release = &package.release;
         ui.separator();
@@ -294,6 +319,18 @@ impl Listing<'_> {
         }
         let root = project?;
         if let Some(installation) = self.installed {
+            let installed = &installation.package.release;
+            let active = match installed.format {
+                Format::Vsix => vsix,
+                Format::Native => {
+                    native
+                        .filter(|worker| worker.hash == installed.sha256)
+                        .map(|worker| {
+                            worker.show_status(ui);
+                            worker.hash
+                        })
+                }
+            };
             return self.installed_actions(ui, root, installation, active);
         }
         if incompatibility.is_none()
@@ -337,8 +374,7 @@ impl Listing<'_> {
             {
                 action = Some(Action::Activate(
                     root.to_owned(),
-                    id.clone(),
-                    installed.sha256.clone(),
+                    Box::new(installation.package.clone()),
                 ));
             }
             if let Some(update) = self.update()

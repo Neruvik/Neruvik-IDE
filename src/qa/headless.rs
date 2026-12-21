@@ -25,13 +25,22 @@ pub fn run(file: &Path) -> Result<Option<Report>, String> {
     if !cfg!(feature = "http-scripts") && scenario.feature == "data.http-scripts" {
         return Ok(None);
     }
-    if !cfg!(feature = "marketplace") && scenario.feature == "extensions.marketplace" {
+    let uses_marketplace = matches!(
+        scenario.feature.as_str(),
+        "extensions.marketplace" | "extensions.native-registration"
+    );
+    if !cfg!(feature = "marketplace") && uses_marketplace {
         return Ok(None);
     }
     if !scenario.modes.contains(&Mode::Headless) {
         return Ok(None);
     }
     let project = runner::prepare_project(file, &scenario)?;
+    #[cfg(feature = "marketplace")]
+    let marketplace_profile = uses_marketplace
+        .then(tempfile::tempdir)
+        .transpose()
+        .map_err(|error| error.to_string())?;
     let os = scenario.os.map_or_else(simulated_os, Into::into);
 
     let mut harness = Harness::builder()
@@ -58,19 +67,31 @@ pub fn run(file: &Path) -> Result<Option<Report>, String> {
     let trusted_root = installation.as_ref().map(tempfile::TempDir::path);
     let app = isolated_app(&ctx, &project.root, &scenario, preferences, trusted_root);
     #[cfg(feature = "marketplace")]
-    let app = with_marketplace(app, &ctx, &project.root, &scenario)?;
+    let app = if let Some(profile) = marketplace_profile.as_ref() {
+        with_marketplace(app, &ctx, profile.path(), file, &scenario)?
+    } else {
+        app
+    };
     *harness.state_mut() = Some(app);
 
     let shown = file
         .strip_prefix(env!("CARGO_MANIFEST_DIR"))
         .unwrap_or(file);
-    let mut runner = Runner::new(
+    let runner = Runner::new(
         scenario,
         shown.to_path_buf(),
         Mode::Headless,
         os,
         project.root,
     );
+    Ok(Some(run_frames(&mut harness, &ctx, runner)))
+}
+
+fn run_frames(
+    harness: &mut Harness<'_, Option<App>>,
+    ctx: &egui::Context,
+    mut runner: Runner,
+) -> Report {
     let start = Instant::now();
     // The label of the widget to click once it is on screen, and since when.
     let mut clicking: Option<(String, f64, PointerButton)> = None;
@@ -84,7 +105,7 @@ pub fn run(file: &Path) -> Result<Option<Report>, String> {
             runner.fail(
                 format!("ran longer than {SCENARIO_LIMIT:?}"),
                 Some(app),
-                &ctx,
+                ctx,
             );
             break;
         }
@@ -94,7 +115,7 @@ pub fn run(file: &Path) -> Result<Option<Report>, String> {
         let input = if clicking.is_some() {
             Input::Nothing
         } else {
-            runner.before_frame(app, &ctx, now)
+            runner.before_frame(app, ctx, now)
         };
         match input {
             Input::Nothing => {}
@@ -111,10 +132,10 @@ pub fn run(file: &Path) -> Result<Option<Report>, String> {
             }
         }
         if let Some((label, since, button)) = &clicking {
-            match click(&harness, label, *button, &mut seen_at) {
+            match click(harness, label, *button, &mut seen_at) {
                 Ok(true) => (clicking, seen_at) = (None, None),
                 Err(problem) if now - since >= CLICK_TIMEOUT => {
-                    runner.fail_click(problem, harness.state().as_ref(), &ctx);
+                    runner.fail_click(problem, harness.state().as_ref(), ctx);
                     break;
                 }
                 Ok(false) | Err(_) => {}
@@ -130,9 +151,9 @@ pub fn run(file: &Path) -> Result<Option<Report>, String> {
                 runner.set_clipboard(text.clone());
             }
         }
-        let visible = |label: &str| named(&harness, label).next().is_some();
+        let visible = |label: &str| named(harness, label).next().is_some();
         if let Some(app) = harness.state().as_ref() {
-            runner.after_frame(app, &ctx, start.elapsed().as_secs_f64(), Some(&visible));
+            runner.after_frame(app, ctx, start.elapsed().as_secs_f64(), Some(&visible));
         }
         // Saving, searching and reloading happen on worker threads: give them time.
         std::thread::sleep(Duration::from_millis(1));
@@ -146,7 +167,7 @@ pub fn run(file: &Path) -> Result<Option<Report>, String> {
     if let Some(app) = harness.state_mut().as_mut() {
         app.shutdown();
     }
-    Ok(Some(runner.report()))
+    runner.report()
 }
 
 /// What a person would call this widget: its label, the hint of an empty text field, or
@@ -283,15 +304,18 @@ fn rejected_plugin_installation() -> std::io::Result<tempfile::TempDir> {
 fn with_marketplace(
     mut app: App,
     ctx: &egui::Context,
-    root: &Path,
+    profile: &Path,
+    file: &Path,
     scenario: &Scenario,
 ) -> Result<App, String> {
-    if scenario.feature == "extensions.marketplace" {
-        let profile = root.join(".neruvik/qa-profile");
-        crate::marketplace::tests::seed_ui(&profile)?;
-        app.marketplace =
-            crate::marketplace::Marketplace::new(Some(&profile.join("preferences.json")), ctx);
+    if scenario.feature == "extensions.native-registration" {
+        let binary = super::fakes::compiled(file)?;
+        crate::marketplace::tests::seed_sdk_ui(profile, &binary)?;
+    } else {
+        crate::marketplace::tests::seed_ui(profile)?;
     }
+    app.marketplace =
+        crate::marketplace::Marketplace::new(Some(&profile.join("preferences.json")), ctx);
     Ok(app)
 }
 
