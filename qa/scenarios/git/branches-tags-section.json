@@ -1,0 +1,74 @@
+{
+  "name": "Tags are listed in a section of their own",
+  "feature": "git.branches",
+  "fixture": "rust-basic",
+  "git": true,
+  "files": {
+    ".gitignore": ".neruvik/\n"
+  },
+  "setup": [
+    {
+      "git": [
+        "checkout",
+        "--quiet",
+        "-b",
+        "topic"
+      ]
+    },
+    {
+      "write_file": {
+        "path": "topic.txt",
+        "text": "topic\n"
+      }
+    },
+    {
+      "git": [
+        "add",
+        "."
+      ]
+    },
+    {
+      "git": [
+        "commit",
+        "--quiet",
+        "--message=Add the topic note"
+      ]
+    },
+    {
+      "git": [
+        "checkout",
+        "--quiet",
+        "-"
+      ]
+    },
+    {
+      "git": [
+        "tag",
+        "v1.0"
+      ]
+    }
+  ],
+  "modes": [
+    "headless"
+  ],
+  "steps": [
+    {
+      "open": "src/lib.rs"
+    },
+    {
+      "click": "Hide Agent panel"
+    },
+    {
+      "click": "Branches"
+    },
+    {
+      "click": "Tags"
+    },
+    {
+      "expect": {
+        "visible": "v1.0"
+      }
+    }
+  ],
+  "notes": "The dock tabs sit behind the agent panel in the small test window, so the scenario hides it first."
+}

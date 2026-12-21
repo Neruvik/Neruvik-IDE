@@ -1,0 +1,88 @@
+{
+  "name": "The filter keeps the branches that match",
+  "feature": "git.branches",
+  "fixture": "rust-basic",
+  "git": true,
+  "files": {
+    ".gitignore": ".neruvik/\n"
+  },
+  "setup": [
+    {
+      "git": [
+        "checkout",
+        "--quiet",
+        "-b",
+        "topic"
+      ]
+    },
+    {
+      "write_file": {
+        "path": "topic.txt",
+        "text": "topic\n"
+      }
+    },
+    {
+      "git": [
+        "add",
+        "."
+      ]
+    },
+    {
+      "git": [
+        "commit",
+        "--quiet",
+        "--message=Add the topic note"
+      ]
+    },
+    {
+      "git": [
+        "checkout",
+        "--quiet",
+        "-"
+      ]
+    },
+    {
+      "git": [
+        "branch",
+        "other"
+      ]
+    }
+  ],
+  "modes": [
+    "headless"
+  ],
+  "steps": [
+    {
+      "open": "src/lib.rs"
+    },
+    {
+      "click": "Hide Agent panel"
+    },
+    {
+      "click": "Branches"
+    },
+    {
+      "expect": {
+        "visible": "main"
+      }
+    },
+    {
+      "expect": {
+        "visible": "other"
+      }
+    },
+    {
+      "click": "Filter branches"
+    },
+    {
+      "type": "top"
+    },
+    {
+      "expect": {
+        "visible": "topic",
+        "hidden": "other"
+      }
+    }
+  ],
+  "notes": "The dock tabs sit behind the agent panel in the small test window, so the scenario hides it first."
+}

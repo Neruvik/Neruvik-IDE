@@ -291,7 +291,7 @@ fn dialog_frame(ctx: &Context) -> egui::Frame {
         .shadow(ctx.global_style().visuals.window_shadow)
 }
 
-fn dialog(ctx: &Context, id: &'static str) -> egui::Window<'static> {
+pub(super) fn dialog(ctx: &Context, id: &'static str) -> egui::Window<'static> {
     egui::Window::new(id)
         .id(egui::Id::unique(id))
         .title_bar(false)
@@ -340,7 +340,7 @@ fn warning(ui: &mut Ui, text: &str) {
     });
 }
 
-fn buttons(ui: &mut Ui, label: &str, danger: bool, ready: bool) -> Option<bool> {
+pub(super) fn buttons(ui: &mut Ui, label: &str, danger: bool, ready: bool) -> Option<bool> {
     let mut answer = None;
     ui.add_space(12.0);
     ui.horizontal(|ui| {

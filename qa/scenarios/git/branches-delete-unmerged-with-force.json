@@ -1,0 +1,77 @@
+{
+  "name": "Delete a branch that is not merged by forcing it",
+  "feature": "git.branches",
+  "fixture": "rust-basic",
+  "git": true,
+  "files": {
+    ".gitignore": ".neruvik/\n"
+  },
+  "setup": [
+    {
+      "git": [
+        "checkout",
+        "--quiet",
+        "-b",
+        "topic"
+      ]
+    },
+    {
+      "write_file": {
+        "path": "topic.txt",
+        "text": "topic\n"
+      }
+    },
+    {
+      "git": [
+        "add",
+        "."
+      ]
+    },
+    {
+      "git": [
+        "commit",
+        "--quiet",
+        "--message=Add the topic note"
+      ]
+    },
+    {
+      "git": [
+        "checkout",
+        "--quiet",
+        "-"
+      ]
+    }
+  ],
+  "modes": [
+    "headless"
+  ],
+  "steps": [
+    {
+      "open": "src/lib.rs"
+    },
+    {
+      "click": "Hide Agent panel"
+    },
+    {
+      "click": "Branches"
+    },
+    {
+      "right_click": "topic"
+    },
+    {
+      "click": "Delete\u2026"
+    },
+    {
+      "click": "Also if it is not merged"
+    },
+    {
+      "click": "Delete"
+    },
+    {
+      "expect": {
+        "hidden": "topic"
+      }
+    }
+  ],
+  "notes": "The dock tabs sit behind the agent panel in the small test window, so the scenario hides it first."
+}

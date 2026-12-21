@@ -1,0 +1,90 @@
+{
+  "name": "Create a branch from the selected one",
+  "feature": "git.branches",
+  "fixture": "rust-basic",
+  "git": true,
+  "files": {
+    ".gitignore": ".neruvik/\n"
+  },
+  "setup": [
+    {
+      "git": [
+        "checkout",
+        "--quiet",
+        "-b",
+        "topic"
+      ]
+    },
+    {
+      "write_file": {
+        "path": "topic.txt",
+        "text": "topic\n"
+      }
+    },
+    {
+      "git": [
+        "add",
+        "."
+      ]
+    },
+    {
+      "git": [
+        "commit",
+        "--quiet",
+        "--message=Add the topic note"
+      ]
+    },
+    {
+      "git": [
+        "checkout",
+        "--quiet",
+        "-"
+      ]
+    }
+  ],
+  "modes": [
+    "headless"
+  ],
+  "steps": [
+    {
+      "open": "src/lib.rs"
+    },
+    {
+      "click": "Hide Agent panel"
+    },
+    {
+      "click": "Branches"
+    },
+    {
+      "click": "topic"
+    },
+    {
+      "click": "New branch from the selected one"
+    },
+    {
+      "expect": {
+        "visible": "Create"
+      }
+    },
+    {
+      "type": "from-topic"
+    },
+    {
+      "keys": "Enter"
+    },
+    {
+      "expect": {
+        "status_contains": "Branch created"
+      }
+    },
+    {
+      "expect": {
+        "git": {
+          "branch": "from-topic",
+          "subject": "Add the topic note"
+        }
+      }
+    }
+  ],
+  "notes": "The dock tabs sit behind the agent panel in the small test window, so the scenario hides it first."
+}

@@ -1,0 +1,74 @@
+{
+  "name": "Check out a branch from the Branches tab",
+  "feature": "git.branches",
+  "fixture": "rust-basic",
+  "git": true,
+  "files": {
+    ".gitignore": ".neruvik/\n"
+  },
+  "setup": [
+    {
+      "git": [
+        "checkout",
+        "--quiet",
+        "-b",
+        "topic"
+      ]
+    },
+    {
+      "write_file": {
+        "path": "topic.txt",
+        "text": "topic\n"
+      }
+    },
+    {
+      "git": [
+        "add",
+        "."
+      ]
+    },
+    {
+      "git": [
+        "commit",
+        "--quiet",
+        "--message=Add the topic note"
+      ]
+    },
+    {
+      "git": [
+        "checkout",
+        "--quiet",
+        "-"
+      ]
+    }
+  ],
+  "modes": [
+    "headless"
+  ],
+  "steps": [
+    {
+      "open": "src/lib.rs"
+    },
+    {
+      "click": "Hide Agent panel"
+    },
+    {
+      "click": "Branches"
+    },
+    {
+      "click": "topic"
+    },
+    {
+      "click": "Check out"
+    },
+    {
+      "expect": {
+        "git": {
+          "branch": "topic",
+          "subject": "Add the topic note"
+        }
+      }
+    }
+  ],
+  "notes": "The dock tabs sit behind the agent panel in the small test window, so the scenario hides it first."
+}

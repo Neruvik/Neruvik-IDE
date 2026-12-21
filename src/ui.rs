@@ -258,7 +258,7 @@ impl App {
                     Some(_) => None,
                     None => Some(self.last_dock),
                 };
-                self.git.wanted |= self.dock == Some(Dock::History);
+                self.git.wanted |= matches!(self.dock, Some(Dock::History | Dock::Branches));
             }
             Key::Enter
                 if ctx.memory(|memory| memory.has_focus(egui::Id::unique("agent-prompt"))) =>

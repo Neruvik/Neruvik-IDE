@@ -1085,8 +1085,8 @@ pub fn paint_icon(
     tint: Color32,
 ) {
     if let Some(atlas) = atlas {
-        let start = index as f32 / 12.0;
-        let end = (index + 1) as f32 / 12.0;
+        let start = index as f32 / 13.0;
+        let end = (index + 1) as f32 / 13.0;
         ui.painter().image(
             atlas.id(),
             egui::Rect::from_center_size(center, egui::vec2(size, size)),

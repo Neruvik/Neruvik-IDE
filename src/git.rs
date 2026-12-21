@@ -4,6 +4,8 @@ use super::{
 };
 use std::process::{Command, Stdio};
 
+pub mod branches;
+mod branches_ui;
 pub(crate) mod export;
 mod panel;
 pub(crate) use panel::ago;
@@ -1022,6 +1024,8 @@ enum Action {
         name: String,
     },
     Checkout(String),
+    /// A change to a branch or tag from the Branches tab.
+    Branch(branches::Job),
     /// Cherry-pick, revert, reset, branch, tag or rewrite history from a commit's menu.
     Rewrite(rewrite::Job),
     /// Stage, unstage or revert one hunk of a diff.
@@ -1053,6 +1057,7 @@ enum Done {
     Switched,
     Operation,
     Rewrote(rewrite::Kind),
+    Branch(branches::Done),
 }
 
 /// The status, the error, what finished, the history, the stashes, and what the commit, push and
@@ -1064,6 +1069,7 @@ type Reply = (
     Result<(Vec<history::Row>, Vec<String>), String>,
     Vec<stash::Stash>,
     String,
+    Vec<branches::Branch>,
 );
 
 /// An answer to a lookup the panel asks for when a stash is opened or a comparison chosen.
@@ -1130,6 +1136,8 @@ pub struct Panel {
     /// The selected commit's files as a tree of folders instead of a list.
     pub history_tree: bool,
     pub branches: Vec<String>,
+    /// The Branches tab of the bottom panel.
+    pub(crate) branch_tab: branches_ui::State,
     job: Option<Receiver<Reply>>,
     /// The running job pushes, so its failure may be a rejected push.
     pushing: bool,
@@ -1303,6 +1311,10 @@ impl App {
                     (stash::branch(&root, *index, name), Some(Done::Switched))
                 }
                 Action::Checkout(branch) => (stash::checkout(&root, branch), Some(Done::Switched)),
+                Action::Branch(job) => (
+                    branches::run_job(&root, job),
+                    Some(Done::Branch(job.done())),
+                ),
                 Action::Rewrite(job) => (
                     rewrite::run_job(&root, job),
                     Some(Done::Rewrote(job.kind())),
@@ -1329,6 +1341,7 @@ impl App {
                 history::load(&root, limit, &filter),
                 stash::list(&root).unwrap_or_default(),
                 log,
+                branches::list(&root).unwrap_or_default(),
             ));
             ctx.request_repaint();
         });
@@ -1457,6 +1470,7 @@ impl App {
             }
             Some(Done::Operation) => self.operation_done(ctx),
             Some(Done::Rewrote(kind)) => self.rewrite_done(kind),
+            Some(Done::Branch(kind)) => self.branch_done(kind),
             Some(Done::Pull) => {
                 self.status = t!("git.status.pulled").into_owned();
                 self.reload_open_tabs();
@@ -1483,16 +1497,18 @@ impl App {
                 Ok((Vec::new(), Vec::new())),
                 Vec::new(),
                 String::new(),
+                Vec::new(),
             )),
             Err(TryRecvError::Empty) => None,
         }) {
             self.git.job = None;
             self.git.loaded = true;
-            let (result, error, done, history, stashes, log) = reply;
+            let (result, error, done, history, stashes, log, listed) = reply;
             let pushed = std::mem::take(&mut self.git.pushing);
             let committed = matches!(done, Some(Done::Commit | Done::CommitPush));
             let error = self.route_remote_result(pushed, committed, error, log);
             self.git.stashes = stashes;
+            self.git.branch_tab.listed(listed);
             self.git.stash_files.clear();
             self.git.compare_files = None;
             self.git.stash_open = self

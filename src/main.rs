@@ -658,6 +658,7 @@ enum Sidebar {
 #[derive(Clone, Copy, PartialEq)]
 enum Dock {
     History,
+    Branches,
     Usages,
     Problems,
     Elasticsearch,
@@ -2613,6 +2614,7 @@ impl App {
         self.compare_window(ctx);
         self.stash_branch_window(ctx);
         self.rewrite_window(ctx);
+        self.branches_window(ctx);
         self.discard_window(ctx);
         self.hunk_window(ctx);
         self.guard_window(ctx);
