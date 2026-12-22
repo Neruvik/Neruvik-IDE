@@ -1853,7 +1853,7 @@ impl App {
     fn servers_changed(&mut self) {
         // What the earlier servers reported must not decide what folds now.
         for tab in &mut self.tabs {
-            tab.view.folds.forget_reports();
+            tab.view.forget_reports();
         }
         self.clients.clear();
         self.failed_servers.clear();
@@ -2600,10 +2600,12 @@ impl App {
         self.review_window(ctx);
         self.commit_window(ctx);
         self.prune_tools();
-        if self
-            .tool
-            .is_some_and(|tool| !matches!(tool, tools::Tool::Elasticsearch | tools::Tool::Settings))
-            && self.tool_rect.is_none()
+        if self.tool.is_some_and(|tool| {
+            !matches!(
+                tool,
+                tools::Tool::Elasticsearch | tools::Tool::Settings | tools::Tool::Compare
+            )
+        }) && self.tool_rect.is_none()
             && !(self.dock.is_some() && self.dock_max)
         {
             ctx.request_repaint();

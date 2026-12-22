@@ -1,0 +1,70 @@
+{
+  "name": "Completion works in the working copy of Diff with HEAD",
+  "feature": "git.diff-with-head",
+  "fixture": "rust-basic",
+  "git": true,
+  "files": {
+    ".gitignore": ".neruvik/\n"
+  },
+  "language_servers": {
+    "rust-analyzer": {
+      "initialize": {
+        "capabilities": {
+          "positionEncoding": "utf-16",
+          "textDocumentSync": 1,
+          "completionProvider": {}
+        }
+      },
+      "textDocument/completion": [
+        {
+          "label": "greet_all",
+          "kind": 3
+        }
+      ]
+    }
+  },
+  "modes": [
+    "headless"
+  ],
+  "steps": [
+    {
+      "open": "src/lib.rs"
+    },
+    {
+      "compare": "src/lib.rs"
+    },
+    {
+      "click_text": {
+        "at": [
+          3,
+          2
+        ]
+      }
+    },
+    {
+      "keys": "Enter"
+    },
+    {
+      "type": "gre"
+    },
+    {
+      "keys": "Mod+Space"
+    },
+    {
+      "expect": {
+        "visible": "greet_all"
+      }
+    },
+    {
+      "keys": "Enter"
+    },
+    {
+      "expect": {
+        "line": [
+          4,
+          "greet_all"
+        ]
+      }
+    }
+  ]
+}

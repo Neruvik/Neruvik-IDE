@@ -3,10 +3,12 @@ mod view_state;
 
 pub use view::Layout;
 use view::{
-    DiagnosticMark, DisplayLines, Edit, EditorMenuAction, EditorView, Scroll, blame_column,
+    DiagnosticMark, DisplayLines, EditorMenuAction, EditorView, Menu, Scroll, blame_column,
     diagnostic_lines, outline_match,
 };
-pub(crate) use view_state::ViewState;
+pub(crate) use view::{Edit, Look, Margin, TEXT_INSET};
+use view_state::Arrival;
+pub(crate) use view_state::{Place, ViewState, carried};
 
 use super::highlight::MapRun;
 pub(crate) use super::highlight::{Highlight, Source};
@@ -19,12 +21,12 @@ use crate::{
     carets::{Caret, Carets},
     chrome, language, name, pal, preferences, search, suggest, tools,
 };
-use neruvik_editor::gutter::{self, ColorRole, Icon, Mark, Place};
+use neruvik_editor::gutter::{self, ColorRole, Icon, Mark};
 
 impl App {
     pub(crate) fn selected_text(&self, ctx: &Context) -> Option<String> {
         let tab = self.active.and_then(|index| self.tabs.get(index))?;
-        let id = editor_id(self.workspace.as_ref().map(Workspace::root), &tab.relative);
+        let id = view_id(self.workspace.as_ref().map(Workspace::root), tab);
         let (anchor, head) = editor_selection(ctx, id, &tab.view.folds)?;
         let (a, b) = (anchor.min(head), anchor.max(head));
         (a != b).then(|| tab.text.chars().skip(a).take(b - a).collect())
@@ -64,6 +66,11 @@ impl App {
                 if self.tool == Some(tools::Tool::HttpHistory) {
                     self.tool_rect = None;
                     self.http_history_ui(ui, ctx);
+                    return;
+                }
+                if self.tool == Some(tools::Tool::Compare) {
+                    self.tool_rect = None;
+                    self.compare_ui(ui, ctx);
                     return;
                 }
                 if self.tool == Some(tools::Tool::HttpCompare) {
@@ -231,51 +238,103 @@ impl App {
         ui: &mut Ui,
         ctx: &Context,
         index: usize,
-        mut request: Option<Operation>,
+        request: Option<Operation>,
     ) {
-        let id = editor_id(
-            self.workspace.as_ref().map(Workspace::root),
-            &self.tabs[index].relative,
-        );
-        refresh_folds(ctx, id, &mut self.tabs[index]);
+        let ready = self.prepare_editor(ctx, index, Place::Tab);
+        let show_map = self.preferences.minimap && ui.available_width() > 425.0;
+        let minimap = show_map.then(|| minimap_rect(ui));
+        let editor_right = minimap.map_or(ui.max_rect().right(), |rect| rect.left());
+        let editor_top = ui.cursor().left_top();
+        let look = Look {
+            font: FontId::monospace(self.preferences.font_size),
+            row_height: self.preferences.row_height(),
+            margin: if self.preferences.line_numbers {
+                Margin::Numbers
+            } else {
+                Margin::Marks
+            },
+            current_line: self.preferences.highlight_current_line,
+            wrap: self.preferences.wrap,
+            gaps: &[],
+            decorations: &[],
+        };
+        let mut edit = Edit::default();
+        ui.scope(|ui| {
+            ui.set_max_width((editor_right - ui.cursor().left()).max(100.0));
+            egui::ScrollArea::both()
+                .id_salt(ready.id)
+                .auto_shrink([false, false])
+                .show(ui, |ui| {
+                    ui.add_space(12.0);
+                    ui.horizontal_top(|ui| edit = self.draw_editor(ui, index, &ready, &look));
+                });
+        });
+        if let Some(rect) = minimap {
+            self.minimap(ui, rect, index);
+        }
+        edit.request = edit.request.or(request);
+        self.finish_editor(ctx, index, &ready, &edit, editor_top);
+    }
+
+    /// The map of the tab's text; a click goes to the line there.
+    fn minimap(&mut self, ui: &mut Ui, rect: egui::Rect, index: usize) {
+        let tab = &mut self.tabs[index];
+        let rows = tab
+            .view
+            .highlight
+            .as_ref()
+            .map_or(&[][..], |highlight| highlight.rows.as_slice());
+        let lines = DisplayLines(tab.view.folds.projection());
+        let current = lines.display(tab.cursor_position().line);
+        let total = lines.count().unwrap_or_else(|| tab.line_count());
+        if let Some(line) = minimap_view(ui, rect, rows, total, current) {
+            tab.jump_to(language::offset(
+                &tab.text,
+                language::Position {
+                    line: lines.real(line),
+                    character: 0,
+                },
+            ));
+            self.focus_editor = true;
+            ui.ctx().request_repaint();
+        }
+    }
+
+    /// The first part of a frame of the document's view in `place`: jumps and the keys that
+    /// come before the text edit. Follow with [`Self::draw_editor`] and
+    /// [`Self::finish_editor`].
+    pub(crate) fn prepare_editor(&mut self, ctx: &Context, index: usize, place: Place) -> Ready {
+        let tab = &mut self.tabs[index];
+        let arrival = tab.view.show_in(place, &tab.text);
+        let id = view_id(self.workspace.as_ref().map(Workspace::root), tab);
+        refresh_folds(ctx, id, tab);
+        if arrival == Arrival::Moved {
+            let cursor = tab.view.cursor;
+            reveal_offsets(ctx, id, tab, &[cursor]);
+            set_editor_selection(ctx, id, &tab.view.folds, cursor, cursor);
+        }
         let jumped = self.take_jump(ctx, id, index);
         if std::mem::take(&mut self.focus_editor) {
             ctx.memory_mut(|mem| mem.request_focus(id));
         }
         let carets = self.caret_input(ctx, id, index, jumped);
         let indented = carets.changed || self.tab_key(ctx, id, index);
-        let ghost = self.ghost_text(index).map(str::to_owned);
-        let show_map = self.preferences.minimap && ui.available_width() > 425.0;
-        let minimap = show_map.then(|| minimap_rect(ui));
-        let editor_right = minimap.map_or(ui.max_rect().right(), |rect| rect.left());
-        let editor_top = ui.cursor().left_top();
-        let marks = self.gutter_marks(&self.tabs[index]);
-        let diagnostics = self.editor_diagnostics(&self.tabs[index]);
-        let jump_bracket = Self::bracket_jump_requested(ctx, id);
-        let trace = self.can_trace(index);
-        let http = crate::http::is_http_file(&self.tabs[index].relative);
-        let tab = &mut self.tabs[index];
-        let blame = blame_column(&self.blame, tab);
-        let blocks = tab.view.folds.blocks(&tab.text);
-        let previous_cursor = tab.view.cursor;
-        let syntax_set = file_syntax_set(&self.syntax, &tab.relative);
-        let view = EditorView {
-            diagnostics: &diagnostics,
-            marks: &marks,
-            blame,
-            blocks: &blocks,
+        let tab = &self.tabs[index];
+        Ready {
             id,
-            syntax: syntax_for(syntax_set, &tab.relative),
-            syntax_set,
-            theme: &self.themes.themes["base16-ocean.dark"],
-            font: FontId::monospace(self.preferences.font_size),
-            row_height: self.preferences.row_height(),
-            line_numbers: self.preferences.line_numbers,
-            highlight_current_line: self.preferences.highlight_current_line,
-            wrap: self.preferences.wrap,
-            trace,
-            http,
-            jump_bracket,
+            ghost: self.ghost_text(index).map(str::to_owned),
+            marks: match place {
+                Place::Tab => self.gutter_marks(tab),
+                Place::Compare => Vec::new(),
+            },
+            diagnostics: self.editor_diagnostics(tab),
+            jump_bracket: Self::bracket_jump_requested(ctx, id),
+            menu: Menu {
+                trace: self.can_trace(index),
+                http: crate::http::is_http_file(&tab.relative),
+                folds: place == Place::Tab,
+            },
+            previous_cursor: tab.view.cursor,
             scroll: if jumped {
                 Scroll::Line
             } else if carets.reveal {
@@ -284,66 +343,109 @@ impl App {
                 Scroll::Stay
             },
             indented,
-            ghost: ghost.as_deref(),
+        }
+    }
+
+    /// Draws the view [`Self::prepare_editor`] made ready, from the top left corner of `ui`,
+    /// which lays out from left to right.
+    pub(crate) fn draw_editor(
+        &mut self,
+        ui: &mut Ui,
+        index: usize,
+        ready: &Ready,
+        look: &Look<'_>,
+    ) -> Edit {
+        let tab = &mut self.tabs[index];
+        let blame = blame_column(&self.blame, tab).filter(|_| look.margin != Margin::None);
+        let blocks = tab.view.folds.blocks(&tab.text);
+        let syntax_set = file_syntax_set(&self.syntax, &tab.relative);
+        let view = EditorView {
+            diagnostics: &ready.diagnostics,
+            marks: &ready.marks,
+            blame,
+            blocks: &blocks,
+            id: ready.id,
+            syntax: syntax_for(syntax_set, &tab.relative),
+            syntax_set,
+            theme: &self.themes.themes[CODE_THEME],
+            look,
+            menu: ready.menu,
+            jump_bracket: ready.jump_bracket,
+            scroll: ready.scroll,
+            indented: ready.indented,
+            ghost: ready.ghost.as_deref(),
         };
-        let mut edit = Edit::default();
-        ui.scope(|ui| {
-            ui.set_max_width((editor_right - ui.cursor().left()).max(100.0));
-            egui::ScrollArea::both()
-                .id_salt(id)
-                .auto_shrink([false, false])
-                .show(ui, |ui| {
-                    ui.add_space(12.0);
-                    ui.horizontal_top(|ui| edit = view.show_folded(ui, tab, &mut self.carets));
-                });
-        });
-        request = edit.request.or(request);
-        settle_history(ctx, id, tab, &self.carets, edit.selection);
+        let edit = view.show_folded(ui, tab, &mut self.carets);
+        settle_history(ui.ctx(), ready.id, tab, &self.carets, edit.selection);
         if edit.changed {
             tab.changes += 1;
         }
-        if let Some(rect) = minimap {
-            let rows = tab
-                .view
-                .highlight
-                .as_ref()
-                .map_or(&[][..], |highlight| highlight.rows.as_slice());
-            let lines = DisplayLines(tab.view.folds.projection());
-            let current = lines.display(tab.cursor_position().line);
-            let total = lines.count().unwrap_or_else(|| tab.line_count());
-            if let Some(line) = minimap_view(ui, rect, rows, total, current) {
-                tab.jump_to(language::offset(
-                    &tab.text,
-                    language::Position {
-                        line: lines.real(line),
-                        character: 0,
-                    },
-                ));
-                self.focus_editor = true;
-                ctx.request_repaint();
-            }
-        }
+        edit
+    }
+
+    /// Does what was asked for in the view while it was drawn, and shows what belongs at its
+    /// caret, or at `corner` while that is out of view.
+    pub(crate) fn finish_editor(
+        &mut self,
+        ctx: &Context,
+        index: usize,
+        ready: &Ready,
+        edit: &Edit,
+        corner: egui::Pos2,
+    ) {
+        let moved =
+            ready.scroll == Scroll::Line || ready.previous_cursor != self.tabs[index].view.cursor;
         if edit.changed {
             self.editor_changed(ctx);
-        } else if jumped || previous_cursor != tab.view.cursor || request.is_some() {
+        } else if moved || edit.request.is_some() {
             self.reset_suggestions();
         }
-        if let Some(operation) = request {
+        if let Some(operation) = edit.request {
             self.request(operation, ctx, false);
         }
         match edit.menu_action {
             Some(EditorMenuAction::Reload) => return self.revert(),
             action => self.editor_menu_action(action, ctx),
         }
-        self.apply_folding(ctx, id, index, &edit);
-        self.ask_for_folding(ctx, index);
-        self.gutter_clicked(ctx, (id, index), &edit);
+        if self.tabs[index].view.place == Place::Tab {
+            self.apply_folding(ctx, ready.id, index, edit);
+            self.ask_for_folding(ctx, index);
+            self.gutter_clicked(ctx, (ready.id, index), edit);
+        }
         if self.references.is_some() {
-            let anchor = edit.caret.unwrap_or(editor_top + egui::vec2(36.0, 0.0));
+            let anchor = edit.caret.unwrap_or(corner + egui::vec2(36.0, 0.0));
             self.references_popup(ctx, anchor);
         } else if let Some(caret) = edit.caret.filter(|_| !self.carets.is_multi()) {
             self.language_popup(ctx, caret);
             self.code_actions_popup(ctx, caret);
+        }
+    }
+
+    /// Whether the active document's editor is on screen, in its tab or in a comparison.
+    pub(crate) fn editor_shown(&self) -> bool {
+        match self.tool {
+            None => true,
+            Some(tools::Tool::Compare) => self.compared_tab().is_some(),
+            Some(_) => false,
+        }
+    }
+
+    /// How code of the file at `path` is colored outside of an editor.
+    pub(crate) fn code_source<'a>(
+        &'a self,
+        path: &Path,
+        font: &'a FontId,
+        row_height: f32,
+    ) -> Source<'a> {
+        let syntax_set = file_syntax_set(&self.syntax, path);
+        Source {
+            syntax: syntax_for(syntax_set, path),
+            syntax_set,
+            theme: &self.themes.themes[CODE_THEME],
+            font,
+            row_height,
+            gaps: &[],
+            wrap: f32::INFINITY,
         }
     }
 
@@ -498,9 +600,9 @@ impl App {
         let Some(index) = self.active.filter(|_| self.tool.is_none()) else {
             return;
         };
-        let id = editor_id(
+        let id = view_id(
             self.workspace.as_ref().map(Workspace::root),
-            &self.tabs[index].relative,
+            &self.tabs[index],
         );
         if self.run_fold_command(index, command) {
             self.settle_folds(ctx, id, index);
@@ -536,7 +638,7 @@ impl App {
             line: lines.display(line),
             icon,
             role,
-            place: Place::Line,
+            place: gutter::Place::Line,
             tooltip: None,
             action: None,
         };
@@ -615,14 +717,14 @@ impl App {
     ) -> CaretFrame {
         let tab = &mut self.tabs[index];
         let carets = &mut self.carets;
-        if carets.owner.as_deref() != Some(tab.relative.as_path()) {
+        if carets.owner != Some(id) {
             // Events held back from another document's frame are that document's: an
             // undo or a cut there must not run here.
             carets.later.clear();
         }
-        if jumped || carets.owner.as_deref() != Some(tab.relative.as_path()) {
+        if jumped || carets.owner != Some(id) {
             carets.reset();
-            carets.owner = Some(tab.relative.clone());
+            carets.owner = Some(id);
         }
         carets.forget_if_edited(&tab.text);
         let mac = ctx.os() == egui::os::OperatingSystem::Mac;
@@ -744,7 +846,7 @@ impl App {
         let tab = &self.tabs[index];
         if !self.preferences.suggestions
             || !self.suggest.has_ghost()
-            || self.tool.is_some()
+            || !self.editor_shown()
             || self.carets.is_multi()
             || !self.completion.items.is_empty()
         {
@@ -989,7 +1091,7 @@ impl App {
             Some(ToolbarAction::Blame) => self.toggle_blame(),
             Some(ToolbarAction::Compare) => {
                 let path = self.tabs[index].relative.clone();
-                self.open_compare(&path, crate::compare::Version::Head, ui.ctx());
+                self.open_compare(&path, crate::compare::Version::Head);
             }
             Some(ToolbarAction::FileHistory) => {
                 let path = self.tabs[index].relative.clone();
@@ -1228,6 +1330,15 @@ pub(crate) fn editor_id(root: Option<&Path>, path: &Path) -> egui::Id {
     egui::Id::unique(("document", root, path))
 }
 
+/// The id of the document's editor in the place it is shown in.
+pub(crate) fn view_id(root: Option<&Path>, tab: &Document) -> egui::Id {
+    let id = editor_id(root, &tab.relative);
+    match tab.view.place {
+        Place::Tab => id,
+        Place::Compare => id.with("compare"),
+    }
+}
+
 fn completion_row(
     ui: &mut Ui,
     suggestion: &crate::completion::Item,
@@ -1355,6 +1466,23 @@ struct TabActions {
     tool_close: Option<tools::Tool>,
     /// A file tab dragged from one place to another.
     reorder: Option<(usize, usize)>,
+}
+
+/// The colors of code, which the app's palette then adapts.
+const CODE_THEME: &str = "base16-ocean.dark";
+
+/// A view of a document before it is drawn: what the frame's input did, and what to show.
+pub(crate) struct Ready {
+    id: egui::Id,
+    scroll: Scroll,
+    /// The text changed already, by indentation or the carets.
+    indented: bool,
+    jump_bracket: bool,
+    menu: Menu,
+    ghost: Option<String>,
+    marks: Vec<Mark>,
+    diagnostics: Vec<DiagnosticMark>,
+    previous_cursor: usize,
 }
 
 /// What the carets did with the frame's input before the text edit ran.

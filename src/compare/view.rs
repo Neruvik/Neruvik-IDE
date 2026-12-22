@@ -1,15 +1,25 @@
 //! The comparison tab's toolbar, the two columns and the choosers of a side.
 
-use super::{Alignment, Cached, Compare, FILLER, Match, Side, Version, align, display, undisplay};
+use super::{Alignment, Cached, Compare, Match, Side, Version, align, gaps, line_starts};
+use crate::carets::Caret;
 use crate::diff_view::bars::{menu_row, whitespace_picker};
 use crate::diff_view::{Colors, Icon, pill, pill_width};
-use crate::{App, Context, FontId, PathBuf, RichText, Stroke, Ui, chrome, git, pal, tools};
-use egui::text::{CCursor, CCursorRange, LayoutJob, TextFormat};
+use crate::ui::editor::{
+    Edit, Highlight, Look, Margin, Place, Ready, Source, TEXT_INSET, carried, refresh_folds,
+    set_editor_selection, view_id,
+};
+use crate::undo::Snapshot;
+use crate::{App, Context, FontId, RichText, Stroke, Ui, chrome, git, pal};
 use egui::{Align2, Rect, Sense, pos2, vec2};
+use neruvik_editor::gutter::{Decoration, Extent, Fill, LineRows, TextArea};
+use neruvik_editor::spacing::{Gap, Spacing};
 use std::hash::{Hash, Hasher};
+use std::ops::Range;
 
 const ROW: f32 = 20.0;
 const GUTTER: f32 = 116.0;
+/// Points between the edge of a side and its text.
+const TEXT_LEFT: f32 = 10.0;
 
 /// The branch or commit list opened from a side's menu.
 pub(super) struct Chooser {
@@ -18,7 +28,7 @@ pub(super) struct Chooser {
     filter: String,
 }
 
-/// What the person did this frame.
+/// What the person did this frame, other than in the editor.
 #[derive(Default)]
 struct Outcome {
     pick: Option<(Side, Version)>,
@@ -28,42 +38,48 @@ struct Outcome {
     stage: bool,
     open_file: bool,
     take: Option<usize>,
-    edited: Option<String>,
     mode: Option<crate::diff_view::Whitespace>,
 }
 
 impl App {
-    pub(crate) fn compare_window(&mut self, ctx: &Context) {
-        let Some(window) = self.tool_window_with(tools::Tool::Compare, 0.0) else {
+    /// The comparison in the editor area.
+    pub(crate) fn compare_ui(&mut self, ui: &mut Ui, ctx: &Context) {
+        let index = self.compared_tab();
+        if let Some(index) = index.filter(|_| self.active != index) {
+            // What acts on the active document acts on the one that is edited here.
+            self.active = Some(index);
+            self.reset_suggestions();
+        }
+        let ready = index.map(|index| (index, self.prepare_editor(ctx, index, Place::Compare)));
+        self.sync_compare();
+        let Some(mut compare) = self.compare.take() else {
             return;
         };
-        if self.compare.is_none() {
-            return;
-        }
-        self.sync_compare();
+        compare.editing = index.is_some();
+        let dirty = index.is_some_and(|index| self.tabs[index].dirty());
+        let staged = self
+            .git
+            .status
+            .as_ref()
+            .is_some_and(|status| status.work.iter().any(|ch| ch.path == compare.path));
         let mut outcome = Outcome::default();
-        let dirty = self.tabs.iter().any(|tab| {
-            self.compare
-                .as_ref()
-                .is_some_and(|c| tab.relative == c.path)
-                && tab.dirty()
-        });
-        let staged = self.git.status.as_ref().is_some_and(|status| {
-            self.compare
-                .as_ref()
-                .is_some_and(|c| status.work.iter().any(|ch| ch.path == c.path))
-        });
-        if let Some(compare) = &mut self.compare {
-            window.show(ctx, |ui| draw(ui, compare, dirty, staged, &mut outcome));
+        let corner = ui.max_rect().center_top();
+        let edit = self.draw_compare(
+            ui,
+            &mut compare,
+            ready.as_ref(),
+            (dirty, staged),
+            &mut outcome,
+        );
+        self.compare = Some(compare);
+        if let (Some((index, ready)), Some(edit)) = (&ready, edit) {
+            if edit.changed {
+                // The lines are to be aligned again.
+                ctx.request_repaint();
+            }
+            self.finish_editor(ctx, *index, ready, &edit, corner);
         }
         self.finish_compare(outcome, ctx);
-        let save = egui::KeyboardShortcut::new(egui::Modifiers::COMMAND, egui::Key::S);
-        if ctx.input_mut(|input| input.consume_shortcut(&save))
-            && let Some(path) = self.compare.as_ref().map(|compare| compare.path.clone())
-        {
-            self.save_file(&path, ctx);
-        }
-        self.chooser_window(ctx);
     }
 
     fn finish_compare(&mut self, outcome: Outcome, ctx: &Context) {
@@ -92,7 +108,7 @@ impl App {
         let path = compare.path.clone();
         if outcome.swap {
             std::mem::swap(&mut compare.left, &mut compare.right);
-            self.load_compare(None, ctx);
+            self.load_compare(None);
         }
         if let Some((side, version)) = outcome.pick {
             if let Some(compare) = &mut self.compare {
@@ -101,13 +117,10 @@ impl App {
                     Side::Right => compare.right = version,
                 }
             }
-            self.load_compare(Some(side), ctx);
-        }
-        if let Some(text) = outcome.edited {
-            self.edit_file_text(&path, text);
+            self.load_compare(Some(side));
         }
         if let Some(block) = outcome.take {
-            self.take_block(&path, block);
+            self.take_block(block, ctx);
         }
         if outcome.stage {
             let change = git::Change {
@@ -122,16 +135,10 @@ impl App {
         }
     }
 
-    /// Put `text` in the open file's tab: what the editable side does when typed in.
-    fn edit_file_text(&mut self, path: &std::path::Path, text: String) {
-        if let Some(index) = self.tabs.iter().position(|tab| tab.relative == path) {
-            let crlf_free = text;
-            self.apply_formatted_text(index, crlf_free);
-        }
-    }
-
-    fn take_block(&mut self, path: &std::path::Path, block: usize) {
-        let Some(compare) = &self.compare else {
+    /// Replaces the lines of a change in the working copy with those of the left side, as one
+    /// step to undo.
+    fn take_block(&mut self, block: usize, ctx: &Context) {
+        let (Some(index), Some(compare)) = (self.compared_tab(), &self.compare) else {
             return;
         };
         let Some(cached) = &compare.cache else {
@@ -140,12 +147,37 @@ impl App {
         let Some(block) = cached.alignment.blocks.get(block) else {
             return;
         };
+        let tab = &self.tabs[index];
+        if compare.texts[1] != tab.text {
+            // Typed in this very frame: the change is not where it was.
+            return;
+        }
         let text = super::take_left(&compare.texts[0], &compare.texts[1], block);
-        self.edit_file_text(path, text);
+        // Undoing it puts the caret where the change comes back.
+        let start = cached.starts[1]
+            .get(block.right.start)
+            .copied()
+            .unwrap_or_else(|| tab.text.chars().count());
+        let before = Snapshot::new(&tab.text, &[Caret::at(start)]);
+        let cursor = carried(tab.view.cursor, &tab.text, &text);
+        self.apply_formatted_text(index, text);
+        let id = view_id(
+            self.workspace.as_ref().map(crate::Workspace::root),
+            &self.tabs[index],
+        );
+        let tab = &mut self.tabs[index];
+        tab.undo.checkpoint(&before);
+        // The caret stays with its text and out of the way: no jump to it.
+        tab.formatted_cursor = None;
+        tab.view.cursor = cursor;
+        refresh_folds(ctx, id, tab);
+        set_editor_selection(ctx, id, &tab.view.folds, cursor, cursor);
+        self.focus_editor = true;
+        ctx.request_repaint();
     }
 
     /// The list of branches, tags or commits to pick a side from.
-    fn chooser_window(&mut self, ctx: &Context) {
+    pub(crate) fn compare_window(&mut self, ctx: &Context) {
         let Some(compare) = &mut self.compare else {
             return;
         };
@@ -210,21 +242,9 @@ impl App {
                 Side::Left => compare.left = version,
                 Side::Right => compare.right = version,
             }
-            self.load_compare(Some(side), ctx);
+            self.load_compare(Some(side));
         }
     }
-}
-
-fn draw(ui: &mut Ui, compare: &mut Compare, dirty: bool, stageable: bool, outcome: &mut Outcome) {
-    toolbar(ui, compare, stageable, outcome);
-    labels(ui, compare, dirty);
-    if let Some(error) = compare.error.clone() {
-        ui.add_space(12.0);
-        ui.label(RichText::new(error).color(pal().error));
-        return;
-    }
-    ensure_alignment(compare);
-    body(ui, compare, outcome);
 }
 
 fn toolbar(ui: &mut Ui, compare: &mut Compare, stageable: bool, outcome: &mut Outcome) {
@@ -509,7 +529,12 @@ fn ensure_alignment(compare: &mut Compare) {
     compare.current = compare
         .current
         .min(alignment.blocks.len().saturating_sub(1));
-    compare.cache = Some(Cached { key, alignment });
+    compare.cache = Some(Cached {
+        key,
+        gaps: [Side::Left, Side::Right].map(|side| gaps(&alignment, side, ROW)),
+        starts: [0, 1].map(|side| line_starts(&compare.texts[side])),
+        alignment,
+    });
 }
 
 fn fill(kind: Match, side: Side, colors: &Colors) -> Option<egui::Color32> {
@@ -527,25 +552,118 @@ fn fill(kind: Match, side: Side, colors: &Colors) -> Option<egui::Color32> {
     }
 }
 
-fn body(ui: &mut Ui, compare: &mut Compare, outcome: &mut Outcome) {
-    let Some(cached) = compare.cache.take() else {
-        return;
-    };
-    let alignment = &cached.alignment;
-    let colors = Colors::compare();
-    let mut scroll = egui::ScrollArea::vertical()
-        .id_salt("compare-scroll")
-        .auto_shrink([false, false]);
-    if let Some(block) = compare.jump.take()
-        && let Some(block) = alignment.blocks.get(block)
-    {
-        scroll = scroll.vertical_scroll_offset((block.first_row as f32 * ROW - 2.0 * ROW).max(0.0));
+/// A side that is only read: its colored text and the layout with the gaps.
+#[derive(Default)]
+pub(super) struct Pane {
+    highlight: Highlight,
+    spacing: Spacing,
+}
+
+impl Pane {
+    /// Draws the text in `area`, over the marks of its changed words.
+    fn paint(
+        &mut self,
+        ui: &Ui,
+        area: Rect,
+        (text, source): (&str, &Source<'_>),
+        gaps: &[Gap],
+        words: &[Decoration],
+    ) {
+        let galley = self.highlight.galley(ui, text, source);
+        let galley = self.spacing.apply(&galley, gaps);
+        let origin = pos2(area.left() + TEXT_LEFT, area.top());
+        let painter = ui.painter().with_clip_rect(area.intersect(ui.clip_rect()));
+        let style = crate::gutter::style(source.font.clone(), ROW);
+        let lines = TextArea {
+            galley: &galley,
+            origin,
+            rows: &LineRows::new(&galley, ROW),
+            band: area.x_range(),
+        };
+        for word in words {
+            painter.add(word.shape(&style, &lines));
+        }
+        painter.galley(origin, galley, pal().ink);
     }
-    let editable = compare.editable();
-    let caret = compare.caret.take();
-    let path = compare.path.clone();
-    let mut new_caret = None;
-    scroll.show(ui, |ui| {
+}
+
+/// The marks behind the changed words of the rows in view.
+fn word_marks(
+    cached: &Cached,
+    side: Side,
+    text: &str,
+    rows: Range<usize>,
+    color: egui::Color32,
+) -> Vec<Decoration> {
+    let starts = &cached.starts[side as usize];
+    let lines: Vec<&str> = text.split('\n').collect();
+    let mut marks = Vec::new();
+    for row in &cached.alignment.rows[rows] {
+        let Some(line) = row.line(side) else {
+            continue;
+        };
+        for word in row.words(side) {
+            let (Some(before), Some(marked)) =
+                (lines[line].get(..word.start), lines[line].get(word.clone()))
+            else {
+                continue;
+            };
+            let start = starts[line] + before.chars().count();
+            marks.push(Decoration {
+                extent: Extent::Text(start..start + marked.chars().count()),
+                fill: Fill::Solid(color),
+            });
+        }
+    }
+    marks
+}
+
+impl App {
+    /// Draws the comparison; what was done in the editor of the right side, when there is one.
+    fn draw_compare(
+        &mut self,
+        ui: &mut Ui,
+        compare: &mut Compare,
+        ready: Option<&(usize, Ready)>,
+        (dirty, stageable): (bool, bool),
+        outcome: &mut Outcome,
+    ) -> Option<Edit> {
+        toolbar(ui, compare, stageable, outcome);
+        labels(ui, compare, dirty);
+        if let Some(error) = compare.error.clone() {
+            ui.add_space(12.0);
+            ui.label(RichText::new(error).color(pal().error));
+            return None;
+        }
+        ensure_alignment(compare);
+        let cached = compare.cache.take()?;
+        let mut scroll = egui::ScrollArea::vertical()
+            .id_salt("compare-scroll")
+            .auto_shrink([false, false]);
+        if let Some(block) = compare.jump.take()
+            && let Some(block) = cached.alignment.blocks.get(block)
+        {
+            scroll =
+                scroll.vertical_scroll_offset((block.first_row as f32 * ROW - 2.0 * ROW).max(0.0));
+        }
+        let edit = scroll
+            .show(ui, |ui| {
+                self.compared_sides(ui, compare, &cached, ready, outcome)
+            })
+            .inner;
+        compare.cache = Some(cached);
+        edit
+    }
+
+    fn compared_sides(
+        &mut self,
+        ui: &mut Ui,
+        compare: &mut Compare,
+        cached: &Cached,
+        ready: Option<&(usize, Ready)>,
+        outcome: &mut Outcome,
+    ) -> Option<Edit> {
+        let alignment = &cached.alignment;
         let total = alignment.rows.len() as f32 * ROW;
         let (rect, _) =
             ui.allocate_exact_size(vec2(ui.available_width(), total.max(ROW)), Sense::hover());
@@ -556,46 +674,71 @@ fn body(ui: &mut Ui, compare: &mut Compare, outcome: &mut Outcome) {
         let right =
             Rect::from_min_size(pos2(gutter.right(), rect.top()), vec2(half, rect.height()));
         let clip = ui.clip_rect();
-        let first = row_at((clip.top() - rect.top()) / ROW);
-        let last = row_at(((clip.bottom() - rect.top()) / ROW).ceil()).min(alignment.rows.len());
+        let first = row_at((clip.top() - rect.top()) / ROW).min(alignment.rows.len());
+        let last =
+            row_at(((clip.bottom() - rect.top()) / ROW).ceil()).clamp(first, alignment.rows.len());
+        let colors = Colors::compare();
+        let marks = [
+            (Side::Left, colors.word_removed),
+            (Side::Right, colors.word_added),
+        ]
+        .map(|(side, color)| {
+            let text = &compare.texts[side as usize];
+            word_marks(cached, side, text, first..last, color)
+        });
         let ctx = PaintCtx {
             colors,
-            left: &compare.texts[0],
-            right: &compare.texts[1],
             alignment,
             current: compare.current,
         };
         for index in first..last {
-            paint_row(ui, &ctx, index, [left, gutter, right], editable);
+            paint_row(ui, &ctx, index, [left, gutter, right]);
         }
-        let blocks = arrows(ui, &ctx, first..last, gutter, rect.top(), editable);
-        outcome.take = blocks;
-        if editable && let Some((text, at)) = editor(ui, &ctx, right, &path, caret) {
-            outcome.edited = Some(text);
-            new_caret = at;
-        }
-    });
-    compare.cache = Some(cached);
-    if outcome.edited.is_some() {
-        compare.caret = new_caret;
+        outcome.take = arrows(
+            ui,
+            &ctx,
+            first..last,
+            gutter,
+            rect.top(),
+            compare.editable(),
+        );
+        let font = FontId::monospace(13.0);
+        let source = self.code_source(&compare.path, &font, ROW);
+        let texts = &compare.texts;
+        let [left_pane, right_pane] = &mut compare.panes;
+        left_pane.paint(ui, left, (&texts[0], &source), &cached.gaps[0], &marks[0]);
+        let Some((index, ready)) = ready else {
+            right_pane.paint(ui, right, (&texts[1], &source), &cached.gaps[1], &marks[1]);
+            return None;
+        };
+        let look = Look {
+            font,
+            row_height: ROW,
+            margin: Margin::None,
+            current_line: false,
+            wrap: false,
+            gaps: &cached.gaps[1],
+            decorations: &marks[1],
+        };
+        let start = right.min + vec2(TEXT_LEFT, 0.0) - TEXT_INSET;
+        let mut child =
+            ui.new_child(egui::UiBuilder::new().max_rect(Rect::from_min_max(start, right.max)));
+        child.set_clip_rect(right.intersect(clip));
+        Some(
+            child
+                .horizontal_top(|ui| self.draw_editor(ui, *index, ready, &look))
+                .inner,
+        )
     }
 }
 
 struct PaintCtx<'a> {
     colors: Colors,
-    left: &'a str,
-    right: &'a str,
     alignment: &'a Alignment,
     current: usize,
 }
 
-fn paint_row(
-    ui: &Ui,
-    ctx: &PaintCtx<'_>,
-    index: usize,
-    [left, gutter, right]: [Rect; 3],
-    editable: bool,
-) {
+fn paint_row(ui: &Ui, ctx: &PaintCtx<'_>, index: usize, [left, gutter, right]: [Rect; 3]) {
     let row = &ctx.alignment.rows[index];
     let y = left.top() + index as f32 * ROW;
     let band = |area: Rect| Rect::from_min_size(pos2(area.left(), y), vec2(area.width(), ROW));
@@ -634,31 +777,11 @@ fn paint_row(
             color,
         );
     }
-    let lines: [Vec<&str>; 2] = [
-        ctx.left.split('\n').collect(),
-        ctx.right.split('\n').collect(),
-    ];
     if let Some(at) = row.left {
         number(ui, g.left() + 42.0, g.center().y, at + 1);
-        text(
-            ui,
-            band(left),
-            lines[0][at],
-            &row.left_words,
-            ctx.colors.word_removed,
-        );
     }
     if let Some(at) = row.right {
         number(ui, g.right() - 12.0, g.center().y, at + 1);
-        if !editable {
-            text(
-                ui,
-                band(right),
-                lines[1][at],
-                &row.right_words,
-                ctx.colors.word_added,
-            );
-        }
     }
 }
 
@@ -670,63 +793,6 @@ fn number(ui: &Ui, right: f32, y: f32, value: usize) {
         FontId::monospace(12.0),
         pal().muted,
     );
-}
-
-fn text(ui: &Ui, area: Rect, line: &str, words: &[std::ops::Range<usize>], word: egui::Color32) {
-    let galley = ui.painter().layout_job(line_job(line, words, word));
-    ui.painter().with_clip_rect(area).galley(
-        pos2(
-            area.left() + 10.0,
-            area.top() + (ROW - galley.size().y) / 2.0,
-        ),
-        galley,
-        pal().ink,
-    );
-}
-
-fn line_job(line: &str, words: &[std::ops::Range<usize>], word: egui::Color32) -> LayoutJob {
-    let mut job = LayoutJob::default();
-    append_line(&mut job, line, words, word);
-    if job.sections.is_empty() {
-        append_line(&mut job, " ", &[], word);
-    }
-    job.wrap.max_width = f32::INFINITY;
-    job
-}
-
-/// Add one line's text to `job`, with the changed words marked.
-fn append_line(
-    job: &mut LayoutJob,
-    line: &str,
-    words: &[std::ops::Range<usize>],
-    word: egui::Color32,
-) {
-    let font = FontId::monospace(13.0);
-    let mut at = 0;
-    let push = |job: &mut LayoutJob, piece: &str, marked: bool| {
-        if piece.is_empty() {
-            return;
-        }
-        let mut format = TextFormat::simple(font.clone(), pal().ink);
-        format.line_height = Some(ROW);
-        if marked {
-            format.background = word;
-        }
-        job.append(piece, 0.0, format);
-    };
-    for range in words {
-        if range.end > line.len()
-            || !line.is_char_boundary(range.start)
-            || !line.is_char_boundary(range.end)
-            || range.start < at
-        {
-            continue;
-        }
-        push(job, &line[at..range.start], false);
-        push(job, &line[range.clone()], true);
-        at = range.end;
-    }
-    push(job, &line[at..], false);
 }
 
 /// The » buttons of the blocks in view. Gives the block whose button was pressed.
@@ -774,94 +840,6 @@ fn arrows(
         }
     }
     taken
-}
-
-/// The text box of the right side. Gives the file's new text after an edit.
-fn editor(
-    ui: &mut Ui,
-    ctx: &PaintCtx<'_>,
-    area: Rect,
-    path: &PathBuf,
-    caret: Option<(usize, usize)>,
-) -> Option<(String, Option<(usize, usize)>)> {
-    let mut shown = display(ctx.alignment, ctx.right);
-    let before = shown.clone();
-    let id = ui.make_persistent_id(("compare-editor", path));
-    let rows = ctx.alignment.rows.len();
-    let line_words: Vec<&[std::ops::Range<usize>]> = ctx
-        .alignment
-        .rows
-        .iter()
-        .map(|row| row.right_words.as_slice())
-        .collect();
-    let word = ctx.colors.word_added;
-    let mut layouter = |ui: &Ui, text: &dyn egui::TextBuffer, _wrap: f32| {
-        let mut job = LayoutJob::default();
-        let count = text.as_str().split('\n').count();
-        for (index, line) in text.as_str().split('\n').enumerate() {
-            append_line(
-                &mut job,
-                line,
-                line_words.get(index).copied().unwrap_or(&[]),
-                word,
-            );
-            if index + 1 < count {
-                let mut format = TextFormat::simple(FontId::monospace(13.0), pal().ink);
-                format.line_height = Some(ROW);
-                job.append("\n", 0.0, format);
-            }
-        }
-        job.wrap.max_width = f32::INFINITY;
-        ui.fonts_mut(|fonts| fonts.layout_job(job))
-    };
-    let mut child = ui.new_child(egui::UiBuilder::new().max_rect(Rect::from_min_size(
-        pos2(area.left() + 10.0, area.top()),
-        vec2(area.width() - 10.0, rows as f32 * ROW),
-    )));
-    child.set_clip_rect(area.intersect(ui.clip_rect()));
-    if let Some((line, column)) = caret {
-        let row = super::row_of_right(ctx.alignment, line);
-        let offset = shown
-            .split('\n')
-            .take(row)
-            .map(|text| text.chars().count() + 1)
-            .sum::<usize>()
-            + column;
-        let mut state = egui::TextEdit::load_state(ui.ctx(), id).unwrap_or_default();
-        state
-            .cursor
-            .set_char_range(Some(CCursorRange::one(CCursor::new(offset))));
-        state.store(ui.ctx(), id);
-    }
-    let output = egui::TextEdit::multiline(&mut shown)
-        .id(id)
-        .frame(egui::Frame::NONE)
-        .margin(egui::Margin::ZERO)
-        .desired_width(area.width() - 10.0)
-        .desired_rows(rows)
-        .layouter(&mut layouter)
-        .show(&mut child);
-    if shown == before {
-        return None;
-    }
-    // Remember the caret as a line of the text itself, because the gaps move with the edit.
-    let at = output.cursor_range.map(|range| {
-        let upto: String = shown
-            .chars()
-            .take(usize::from(range.primary.index))
-            .collect();
-        let lines: Vec<&str> = upto.split('\n').collect();
-        let column = lines
-            .last()
-            .map_or(0, |line| line.chars().filter(|c| *c != FILLER).count());
-        let filler = FILLER.to_string();
-        let real = lines[..lines.len() - 1]
-            .iter()
-            .filter(|line| **line != filler)
-            .count();
-        (real, column)
-    });
-    Some((undisplay(&shown), at))
 }
 
 /// The row a distance in rows from the top falls in, 0 above the top.

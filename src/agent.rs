@@ -1433,7 +1433,7 @@ impl App {
             return;
         };
         let tab = &self.tabs[index];
-        let id = ui::editor::editor_id(Some(workspace.root()), &tab.relative);
+        let id = ui::editor::view_id(Some(workspace.root()), tab);
         let range = ui::editor::editor_selection(ctx, id, &tab.view.folds)
             .filter(|(anchor, head)| anchor != head)
             .map(|(anchor, head)| (anchor.min(head), anchor.max(head)));

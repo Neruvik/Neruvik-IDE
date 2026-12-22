@@ -1,17 +1,14 @@
 //! "Diff with HEAD": one file in two versions side by side in an editor tab. Each side can be
 //! HEAD, the index, the previous commit, a branch or tag, any commit, or the working copy; the
-//! working copy is the open tab's own text, so editing it here is editing the file.
+//! working copy on the right is the file's own document in an editor, as in its tab.
 
 use crate::diff_view::Whitespace;
 use crate::diff_view::model::changed_words;
-use crate::{App, Context, Path, PathBuf, git, proposal, tools};
+use crate::{App, Path, PathBuf, git, proposal, tools};
+use neruvik_editor::spacing::Gap;
 use std::ops::Range;
 
 mod view;
-
-/// The filler line of the editable side: a zero-width space that is dropped again from what is
-/// typed, so a gap opposite a removed line can be a line of the text box.
-pub(crate) const FILLER: char = '\u{200b}';
 
 /// One side of the comparison.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -87,6 +84,22 @@ pub struct Pair {
     pub block: Option<usize>,
     pub left_words: Vec<Range<usize>>,
     pub right_words: Vec<Range<usize>>,
+}
+
+impl Pair {
+    fn line(&self, side: Side) -> Option<usize> {
+        match side {
+            Side::Left => self.left,
+            Side::Right => self.right,
+        }
+    }
+
+    fn words(&self, side: Side) -> &[Range<usize>] {
+        match side {
+            Side::Left => &self.left_words,
+            Side::Right => &self.right_words,
+        }
+    }
 }
 
 /// A run of changed rows.
@@ -228,38 +241,29 @@ fn flush(
     came.clear();
 }
 
-/// The text of the right side as shown in the editable box: its lines, with a filler line where
-/// the left side has a line the right side lacks.
-pub fn display(alignment: &Alignment, right: &str) -> String {
-    let lines: Vec<&str> = right.split('\n').collect();
-    let shown: Vec<String> = alignment
-        .rows
-        .iter()
-        .map(|row| match row.right {
-            Some(at) => lines[at].to_owned(),
-            None => FILLER.to_string(),
+/// The room that lines `side` up with the other one: a row of `height` for each line it lacks.
+fn gaps(alignment: &Alignment, side: Side, height: f32) -> Vec<Gap> {
+    let mut gaps: Vec<Gap> = Vec::new();
+    let mut line = 0;
+    for row in &alignment.rows {
+        match (row.line(side), gaps.last_mut()) {
+            (Some(at), _) => line = at + 1,
+            (None, Some(gap)) if gap.line == line => gap.height += height,
+            (None, _) => gaps.push(Gap { line, height }),
+        }
+    }
+    gaps
+}
+
+/// Where each line of `text` starts, in characters.
+fn line_starts(text: &str) -> Vec<usize> {
+    text.split('\n')
+        .scan(0, |next, line| {
+            let start = *next;
+            *next += line.chars().count() + 1;
+            Some(start)
         })
-        .collect();
-    shown.join("\n")
-}
-
-/// What the box holds, as the text of the right side: fillers go, typed text stays.
-pub fn undisplay(shown: &str) -> String {
-    let lines: Vec<String> = shown
-        .split('\n')
-        .filter(|line| *line != FILLER.to_string())
-        .map(|line| line.replace(FILLER, ""))
-        .collect();
-    lines.join("\n")
-}
-
-/// Where in the box the line `line` of the right side is.
-pub fn row_of_right(alignment: &Alignment, line: usize) -> usize {
-    alignment
-        .rows
-        .iter()
-        .position(|row| row.right == Some(line))
-        .unwrap_or(alignment.rows.len().saturating_sub(1))
+        .collect()
 }
 
 /// Replace the right side's lines of a block with the left side's.
@@ -284,8 +288,10 @@ pub struct Compare {
     pub whitespace: Whitespace,
     current: usize,
     jump: Option<usize>,
-    /// The caret of the editable side after the last edit, as a line and a column of the text.
-    caret: Option<(usize, usize)>,
+    /// The right side is in an editor: it is the working copy and the file is open.
+    editing: bool,
+    /// What the sides that are only read keep between frames.
+    panes: [view::Pane; 2],
     cache: Option<Cached>,
     chooser: Option<view::Chooser>,
     branches: Vec<String>,
@@ -295,6 +301,9 @@ pub struct Compare {
 struct Cached {
     key: (u64, usize, Whitespace, usize),
     alignment: Alignment,
+    /// Of the left and the right side.
+    gaps: [Vec<Gap>; 2],
+    starts: [Vec<usize>; 2],
 }
 
 impl Compare {
@@ -307,9 +316,9 @@ impl Compare {
         }
     }
 
-    /// Whether the right side is the text box of the open file.
-    pub fn editable(&self) -> bool {
-        self.right == Version::Work
+    /// Whether changes can be moved to the right side and typed into it.
+    fn editable(&self) -> bool {
+        self.editing
     }
 
     pub fn change_count(&self) -> usize {
@@ -321,7 +330,7 @@ impl Compare {
 
 impl App {
     /// Open the comparison of the file with its HEAD version, as the editor toolbar does.
-    pub(super) fn open_compare(&mut self, path: &Path, left: Version, ctx: &Context) {
+    pub(super) fn open_compare(&mut self, path: &Path, left: Version) {
         let Some(root) = self.workspace.as_ref().map(|w| w.root().to_path_buf()) else {
             return;
         };
@@ -344,12 +353,45 @@ impl App {
         compare.left = left;
         compare.jump = Some(0);
         self.compare = Some(compare);
-        self.load_compare(None, ctx);
+        self.load_compare(None);
         self.show_tool(tools::Tool::Compare);
     }
 
+    /// The tab of the file whose working copy is on the right side.
+    pub(super) fn compared_tab(&self) -> Option<usize> {
+        let compare = self
+            .compare
+            .as_ref()
+            .filter(|compare| compare.right == Version::Work)?;
+        self.tabs
+            .iter()
+            .position(|tab| tab.relative == compare.path)
+    }
+
+    /// Opens the file whose working copy is on the right side, so that it can be edited
+    /// there. The comparison stays in front.
+    fn open_compared(&mut self) {
+        let Some(compare) = &self.compare else {
+            return;
+        };
+        let missing = self
+            .workspace
+            .as_ref()
+            .is_none_or(|w| !w.root().join(&compare.path).is_file());
+        if compare.right != Version::Work || missing || self.compared_tab().is_some() {
+            return;
+        }
+        let path = compare.path.clone();
+        let tool = self.tool;
+        if self.load_tab(&path) {
+            self.persist_session();
+        }
+        self.tool = tool;
+    }
+
     /// Read the text of the side that changed, or of both.
-    pub(super) fn load_compare(&mut self, side: Option<Side>, _ctx: &Context) {
+    pub(super) fn load_compare(&mut self, side: Option<Side>) {
+        self.open_compared();
         let Some(root) = self.workspace.as_ref().map(|w| w.root().to_path_buf()) else {
             return;
         };
@@ -456,12 +498,23 @@ mod tests {
     }
 
     #[test]
-    fn the_editable_box_adds_and_drops_fillers() {
-        let alignment = align("a\nb\nc", "a\nc", Whitespace::Keep);
-        let shown = display(&alignment, "a\nc");
-        assert_eq!(shown, format!("a\n{FILLER}\nc"));
-        assert_eq!(undisplay(&shown), "a\nc");
-        assert_eq!(undisplay(&format!("a\n{FILLER}typed\nc")), "a\ntyped\nc");
-        assert_eq!(row_of_right(&alignment, 1), 2);
+    fn a_side_leaves_room_for_the_lines_it_lacks() {
+        let alignment = align("a\nb\nc\nd", "x\na\nd\ny\nz", Whitespace::Keep);
+        let gap = |line, height| Gap { line, height };
+        assert_eq!(
+            gaps(&alignment, Side::Right, 10.0),
+            [gap(2, 20.0)],
+            "{alignment:?}"
+        );
+        assert_eq!(
+            gaps(&alignment, Side::Left, 10.0),
+            [gap(0, 10.0), gap(4, 20.0)],
+            "{alignment:?}"
+        );
+    }
+
+    #[test]
+    fn lines_start_at_characters_not_bytes() {
+        assert_eq!(line_starts("\u{17c}\u{f3}\n\nb"), [0, 3, 4]);
     }
 }

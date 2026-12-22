@@ -86,10 +86,7 @@ impl App {
             return;
         }
         let tab = &self.tabs[index];
-        let id = ui::editor::editor_id(
-            self.workspace.as_ref().map(crate::Workspace::root),
-            &tab.relative,
-        );
+        let id = ui::editor::view_id(self.workspace.as_ref().map(crate::Workspace::root), tab);
         let range = ui::editor::editor_selection(ctx, id, &tab.view.folds)
             .map(|(a, b)| (a.min(b), a.max(b)));
         let (start, end) = match range {

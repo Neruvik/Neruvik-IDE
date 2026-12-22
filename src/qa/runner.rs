@@ -209,7 +209,7 @@ impl Runner {
                 Input::Nothing
             }
             Step::Compare(path) => {
-                app.open_compare(&probe::native(path), crate::compare::Version::Head, ctx);
+                app.open_compare(&probe::native(path), crate::compare::Version::Head);
                 Input::Nothing
             }
             Step::Commit(revision) => {

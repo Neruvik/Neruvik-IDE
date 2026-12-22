@@ -1,0 +1,64 @@
+{
+  "fixture": "rust-basic",
+  "git": true,
+  "files": {
+    ".gitignore": ".neruvik/\n",
+    "notes.txt": "one\ntwo\nthree\nfour\nfive\n"
+  },
+  "modes": [
+    "headless"
+  ],
+  "name": "The file's tab and its comparison each keep their own caret",
+  "feature": "git.diff-with-head",
+  "steps": [
+    {
+      "write_file": {
+        "path": "notes.txt",
+        "text": "one\ntwo\nthree\nFOUR\nfive\n"
+      }
+    },
+    {
+      "open": "notes.txt"
+    },
+    {
+      "caret": [
+        5,
+        3
+      ]
+    },
+    {
+      "compare": "notes.txt"
+    },
+    {
+      "click_text": {
+        "at": [
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "type": "zero\n"
+    },
+    {
+      "expect": {
+        "text": "zero\none\ntwo\nthree\nFOUR\nfive\n",
+        "cursor": [
+          2,
+          1
+        ]
+      }
+    },
+    {
+      "keys": "Mod+1"
+    },
+    {
+      "expect": {
+        "cursor": [
+          6,
+          3
+        ]
+      }
+    }
+  ]
+}

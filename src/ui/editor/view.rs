@@ -2,7 +2,7 @@
 //! drawn for a frame. What was done in it comes back as an [`Edit`] for the app to act on.
 
 use super::super::highlight::{Highlight, Source};
-use super::{editor_selection, refresh_folds, set_editor_selection, widget_selection};
+use super::{ViewState, editor_selection, refresh_folds, set_editor_selection, widget_selection};
 use crate::folding::{Block, Kind, Projection};
 use crate::foldview::{Command as FoldCommand, Settled};
 use crate::{
@@ -14,6 +14,7 @@ use neruvik_editor::gutter::{
     self, Annotation, CaretLine, Cell, ColorRole, Column, Columns, Decoration, Extent, Fill, Fold,
     Gutter, LineRows, Mark, Place, Side,
 };
+use neruvik_editor::spacing::{Gap, Spacing, shifted};
 use std::sync::Arc;
 
 /// Where the code editor scrolls this frame.
@@ -114,27 +115,54 @@ pub(super) struct Folded<'a> {
     real: &'a str,
 }
 
+/// The gutter beside the text of a view.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Margin {
+    Numbers,
+    /// Marks and fold arrows without the line numbers.
+    Marks,
+    /// None: what surrounds the view draws its own.
+    None,
+}
+
+/// How a view of a document looks and what is laid around its text.
+#[derive(Clone, Debug)]
+pub(crate) struct Look<'a> {
+    pub(crate) font: FontId,
+    pub(crate) row_height: f32,
+    pub(crate) margin: Margin,
+    /// A band behind the caret's line.
+    pub(crate) current_line: bool,
+    /// Long lines continue on the next row instead of running off the right edge.
+    pub(crate) wrap: bool,
+    /// Empty room between lines of the shown text.
+    pub(crate) gaps: &'a [Gap],
+    /// Backgrounds behind the shown text.
+    pub(crate) decorations: &'a [Decoration],
+}
+
+/// What the context menu offers besides the entries of every file.
+#[derive(Clone, Copy, Debug, Default)]
+pub(super) struct Menu {
+    /// The file's server can answer a trace.
+    pub(super) trace: bool,
+    /// The file is a `.http` file, whose menu has the request actions.
+    pub(super) http: bool,
+    pub(super) folds: bool,
+}
+
+/// Where the text starts from the top left corner of a view without a gutter.
+pub(crate) const TEXT_INSET: egui::Vec2 = egui::vec2(6.0, 2.0);
+
 /// What the editor needs to draw one view of a document, borrowed from the app for a frame.
-#[expect(
-    clippy::struct_excessive_bools,
-    reason = "independent per-frame switches of the editor"
-)]
 pub(super) struct EditorView<'app> {
     pub(super) diagnostics: &'app [DiagnosticMark],
     pub(super) id: egui::Id,
     pub(super) syntax: &'app syntect::parsing::SyntaxReference,
     pub(super) syntax_set: &'app SyntaxSet,
     pub(super) theme: &'app syntect::highlighting::Theme,
-    pub(super) font: FontId,
-    pub(super) row_height: f32,
-    pub(super) line_numbers: bool,
-    pub(super) highlight_current_line: bool,
-    /// Long lines continue on the next row instead of running off the right edge.
-    pub(super) wrap: bool,
-    /// The file is a `.http` file, whose menu has the request actions.
-    pub(super) http: bool,
-    /// The file's server can answer a trace.
-    pub(super) trace: bool,
+    pub(super) look: &'app Look<'app>,
+    pub(super) menu: Menu,
     /// The jump to the matching bracket was asked for this frame.
     pub(super) jump_bracket: bool,
     pub(super) scroll: Scroll,
@@ -316,7 +344,7 @@ impl gutter::Lines for TabLines<'_> {
 }
 
 #[derive(Clone, Copy)]
-pub(super) enum EditorMenuAction {
+pub(crate) enum EditorMenuAction {
     InlineAgent,
     Save,
     Reload,
@@ -332,8 +360,8 @@ pub(super) enum EditorMenuAction {
 
 /// What happened in the code editor during a frame.
 #[derive(Default)]
-pub(super) struct Edit {
-    pub(super) changed: bool,
+pub(crate) struct Edit {
+    pub(crate) changed: bool,
     pub(super) caret: Option<egui::Pos2>,
     pub(super) request: Option<Operation>,
     pub(super) menu_action: Option<EditorMenuAction>,
@@ -348,11 +376,43 @@ pub(super) struct Edit {
     pub(super) changes: Vec<crate::folding::Change>,
 }
 
+/// The gaps between the lines of a text, and what tells how an edit moves them.
+#[derive(Default)]
+struct Room<'a> {
+    gaps: &'a [Gap],
+    /// The line the caret is on.
+    line: usize,
+    /// The line breaks of the text the gaps are for.
+    breaks: usize,
+}
+
+impl Room<'_> {
+    /// `galley`, the layout of `text`, with the gaps. Until they are worked out for what was
+    /// just typed, those below the caret stay with their lines.
+    fn apply(
+        &self,
+        spacing: &mut Spacing,
+        galley: &Arc<egui::Galley>,
+        text: &str,
+    ) -> Arc<egui::Galley> {
+        if self.gaps.is_empty() {
+            return Arc::clone(galley);
+        }
+        let added = text.matches('\n').count().cast_signed() - self.breaks.cast_signed();
+        spacing.apply(galley, &shifted(self.gaps, self.line, added))
+    }
+}
+
 impl EditorView<'_> {
     fn gutter_columns(&self) -> Columns {
-        let mut columns = vec![line_column(self.line_numbers, self.font.size)];
+        let numbers = match self.look.margin {
+            Margin::Numbers => true,
+            Margin::Marks => false,
+            Margin::None => return Columns::new(Side::Left, Vec::new()),
+        };
+        let mut columns = vec![line_column(numbers, self.look.font.size)];
         // Without numbers there is room for the buttons beside the breakpoints.
-        if self.line_numbers && self.marks.iter().any(|mark| mark.place == Place::Button) {
+        if numbers && self.marks.iter().any(|mark| mark.place == Place::Button) {
             columns.push(Column::Buttons);
         }
         columns.push(Column::Folds);
@@ -440,7 +500,7 @@ impl EditorView<'_> {
     /// Scrolls so that the row at `at` comes to the middle.
     fn center_row(&self, ui: &Ui, at: egui::Pos2) {
         ui.scroll_to_rect(
-            egui::Rect::from_min_size(at, egui::vec2(1.0, self.row_height)),
+            egui::Rect::from_min_size(at, egui::vec2(1.0, self.look.row_height)),
             Some(egui::Align::Center),
         );
     }
@@ -478,7 +538,7 @@ impl EditorView<'_> {
                 egui::pos2(left, caret.top() + 2.0),
                 egui::vec2(
                     label.size().x + BADGE_PADDING * 2.0 - 4.0,
-                    self.row_height - 4.0,
+                    self.look.row_height - 4.0,
                 ),
             );
             let response = ui.interact(
@@ -510,8 +570,8 @@ impl EditorView<'_> {
         clicked
     }
 
-    /// The gutter beside the laid-out text, and the band behind the caret's line, in the
-    /// place reserved for it as `band`; what was clicked, on a line of the shown text.
+    /// The gutter beside the laid-out text, and the decorations behind it, in the place
+    /// reserved for them as `band`; what was clicked, on a line of the shown text.
     fn paint_gutter(
         &self,
         ui: &mut Ui,
@@ -525,21 +585,34 @@ impl EditorView<'_> {
             origin,
             egui::vec2(columns.width(), output.galley.size().y + 8.0),
         );
-        let style = crate::gutter::style(self.font.clone(), self.row_height);
-        if self.highlight_current_line {
-            let decoration = Decoration {
-                extent: Extent::Line(active_line),
-                fill: Fill::CurrentLine,
-            };
-            let area = gutter::TextArea {
-                galley: &output.galley,
-                origin: output.galley_pos,
-                rows,
-                band: egui::Rangef::new(rect.left(), ui.clip_rect().right()),
-            };
-            ui.painter().set(band, decoration.shape(&style, &area));
+        let style = crate::gutter::style(self.look.font.clone(), self.look.row_height);
+        let area = gutter::TextArea {
+            galley: &output.galley,
+            origin: output.galley_pos,
+            rows,
+            band: egui::Rangef::new(rect.left(), ui.clip_rect().right()),
+        };
+        let current_line = self.look.current_line.then_some(Decoration {
+            extent: Extent::Line(active_line),
+            fill: Fill::CurrentLine,
+        });
+        let shapes: Vec<_> = current_line
+            .iter()
+            .chain(self.look.decorations)
+            .map(|decoration| decoration.shape(&style, &area))
+            .collect();
+        match <[_; 1]>::try_from(shapes) {
+            Ok([shape]) => ui.painter().set(band, shape),
+            Err(shapes) => ui.painter().set(band, egui::Shape::Vec(shapes)),
         }
-        let event = Gutter {
+        if self.scroll == Scroll::Line {
+            let top = output.galley_pos.y + rows.span(active_line).0;
+            self.center_row(ui, egui::pos2(output.galley_pos.x, top));
+        }
+        if self.look.margin == Margin::None {
+            return None;
+        }
+        Gutter {
             id: self.id,
             columns,
             style: &style,
@@ -549,7 +622,7 @@ impl EditorView<'_> {
                 blocks: self.blocks,
                 blame: self.blame.and_then(|column| column.lines),
             },
-            caret: if self.highlight_current_line {
+            caret: if self.look.current_line {
                 CaretLine::Barred(active_line)
             } else {
                 CaretLine::Plain(active_line)
@@ -557,12 +630,7 @@ impl EditorView<'_> {
             rows,
             text_top: output.galley_pos.y,
         }
-        .show(ui, rect);
-        if self.scroll == Scroll::Line {
-            let top = output.galley_pos.y + rows.span(active_line).0;
-            self.center_row(ui, egui::pos2(output.galley_pos.x, top));
-        }
-        event
+        .show(ui, rect)
     }
 
     /// Takes the caret and selection from the text edit, and draws the suggestion after
@@ -602,19 +670,19 @@ impl EditorView<'_> {
                 clippy::cast_precision_loss,
                 reason = "a suggestion has at most a few lines"
             )]
-            let top = caret.top() + self.row_height * row as f32;
-            let galley = painter.layout_no_wrap(line.to_owned(), self.font.clone(), color);
+            let top = caret.top() + self.look.row_height * row as f32;
+            let galley = painter.layout_no_wrap(line.to_owned(), self.look.font.clone(), color);
             if row > 0 {
                 let backdrop = egui::Rect::from_min_size(
                     egui::pos2(left, top),
                     egui::vec2(
                         (ui.clip_rect().right() - left).max(galley.size().x),
-                        self.row_height,
+                        self.look.row_height,
                     ),
                 );
                 painter.rect_filled(backdrop, 0.0, pal().base);
             }
-            let y = top + (self.row_height - galley.size().y) / 2.0;
+            let y = top + (self.look.row_height - galley.size().y) / 2.0;
             painter.galley(egui::pos2(left, y), galley, color);
         }
     }
@@ -631,7 +699,7 @@ impl EditorView<'_> {
             .galley
             .pos_from_cursor(CCursor::new(target))
             .translate(output.galley_pos.to_vec2());
-        ui.scroll_to_rect(caret.expand2(egui::vec2(0.0, self.row_height)), None);
+        ui.scroll_to_rect(caret.expand2(egui::vec2(0.0, self.look.row_height)), None);
         ui.ctx().request_repaint();
     }
 
@@ -677,11 +745,25 @@ impl EditorView<'_> {
         Some(pair)
     }
 
+    /// The room between the lines, for the text before the text edit changes it.
+    fn room(&self, tab: &Document, cursor_line: Option<usize>) -> Room<'_> {
+        let gaps = self.look.gaps;
+        if gaps.is_empty() {
+            return Room::default();
+        }
+        Room {
+            gaps,
+            line: cursor_line
+                .unwrap_or_else(|| language::position(&tab.text, tab.view.cursor).line),
+            breaks: tab.text.matches('\n').count(),
+        }
+    }
+
     fn badge_galley(&self, ui: &Ui, hidden: usize) -> Arc<egui::Galley> {
         ui.fonts_mut(|fonts| {
             fonts.layout_no_wrap(
                 lines_label(hidden),
-                FontId::proportional(self.font.size * 0.8),
+                FontId::proportional(self.look.font.size * 0.8),
                 pal().muted,
             )
         })
@@ -717,8 +799,8 @@ impl EditorView<'_> {
             fold: fold.map(|fold| (fold.projection, fold.real)),
             carets,
             mac: ui.ctx().os() == egui::os::OperatingSystem::Mac,
-            row_height: self.row_height,
-            char_width: ui.fonts_mut(|fonts| fonts.glyph_width(&self.font, ' ')),
+            row_height: self.look.row_height,
+            char_width: ui.fonts_mut(|fonts| fonts.glyph_width(&self.look.font, ' ')),
             php: crate::phpdoc::is_php(path),
             expanded: std::cell::Cell::default(),
         }
@@ -732,7 +814,7 @@ impl EditorView<'_> {
         cursor_line: Option<usize>,
         fold: Option<Folded<'_>>,
     ) -> Edit {
-        let row_height = self.row_height;
+        let row_height = self.look.row_height;
         let width = ui.available_width();
         // The gutter is as tall as the text, which is known only once the text is laid out.
         let gutter_origin = ui.cursor().min;
@@ -740,26 +822,31 @@ impl EditorView<'_> {
         ui.add_space(columns.width());
         let active_row = ui.painter().add(egui::Shape::Noop);
         ui.add_space(2.0);
-        let highlight = &mut tab.view.highlight;
+        let room = self.room(tab, cursor_line);
+        let ViewState {
+            highlight, spacing, ..
+        } = &mut tab.view;
         let gaps = self.badge_gaps(ui, fold.map(|fold| fold.projection));
         let source = Source {
             syntax: self.syntax,
             syntax_set: self.syntax_set,
             theme: self.theme,
-            font: &self.font,
+            font: &self.look.font,
             row_height,
             gaps: &gaps,
             wrap: f32::INFINITY,
         };
-        let wrap = self.wrap;
+        let wrap = self.look.wrap;
         let mut layout = |ui: &Ui, text: &dyn egui::TextBuffer, wrap_width: f32| {
             let source = Source {
                 wrap: if wrap { wrap_width } else { f32::INFINITY },
                 ..source
             };
-            highlight
-                .get_or_insert_with(Highlight::default)
-                .galley(ui, text.as_str(), &source)
+            let galley =
+                highlight
+                    .get_or_insert_with(Highlight::default)
+                    .galley(ui, text.as_str(), &source);
+            room.apply(spacing, &galley, text.as_str())
         };
         let mut pointer = self.pointer(ui, &tab.relative, carets, fold);
         let selection = widget_selection(ui.ctx(), self.id);
@@ -769,7 +856,7 @@ impl EditorView<'_> {
             .code_editor()
             .desired_rows(1)
             .desired_width((width - columns.width() - 3.0).max(100.0))
-            .font(self.font.clone())
+            .font(self.look.font.clone())
             .frame(egui::Frame::NONE.inner_margin(egui::Margin::symmetric(4, 2)))
             .layouter(&mut layout)
             .extension(&mut pointer)
@@ -842,7 +929,7 @@ impl EditorView<'_> {
         }
         output
             .response
-            .context_menu(|ui| editor_menu(ui, self.trace, self.http, &mut edit));
+            .context_menu(|ui| editor_menu(ui, self.menu, &mut edit));
         edit
     }
 }
@@ -985,8 +1072,8 @@ pub(super) fn paint_diagnostics(
 }
 
 /// The editor's context menu for language, folding, agent and file actions. The call
-/// hierarchy is left out where a `trace` cannot work.
-pub(super) fn editor_menu(ui: &mut Ui, trace: bool, http: bool, edit: &mut Edit) {
+/// hierarchy is left out where a trace cannot work.
+pub(super) fn editor_menu(ui: &mut Ui, menu: Menu, edit: &mut Edit) {
     for (operation, title) in [
         (Operation::Complete, t!("editor.menu.completions")),
         (Operation::References, t!("editor.menu.usages")),
@@ -997,7 +1084,7 @@ pub(super) fn editor_menu(ui: &mut Ui, trace: bool, http: bool, edit: &mut Edit)
         (Operation::CodeActions, t!("editor.menu.quick_fixes")),
         (Operation::Format, t!("editor.menu.format")),
     ] {
-        if operation == Operation::CallHierarchy && !trace {
+        if operation == Operation::CallHierarchy && !menu.trace {
             continue;
         }
         if ui.button(title).clicked() {
@@ -1005,19 +1092,21 @@ pub(super) fn editor_menu(ui: &mut Ui, trace: bool, http: bool, edit: &mut Edit)
             ui.close();
         }
     }
-    ui.separator();
-    for (command, title) in [
-        (FoldCommand::Collapse, "editor.menu.fold.collapse"),
-        (FoldCommand::Expand, "editor.menu.fold.expand"),
-        (FoldCommand::CollapseAll, "editor.menu.fold.collapse_all"),
-        (FoldCommand::ExpandAll, "editor.menu.fold.expand_all"),
-    ] {
-        if ui.button(t!(title)).clicked() {
-            edit.fold_command = Some(command);
-            ui.close();
+    if menu.folds {
+        ui.separator();
+        for (command, title) in [
+            (FoldCommand::Collapse, "editor.menu.fold.collapse"),
+            (FoldCommand::Expand, "editor.menu.fold.expand"),
+            (FoldCommand::CollapseAll, "editor.menu.fold.collapse_all"),
+            (FoldCommand::ExpandAll, "editor.menu.fold.expand_all"),
+        ] {
+            if ui.button(t!(title)).clicked() {
+                edit.fold_command = Some(command);
+                ui.close();
+            }
         }
     }
-    if http {
+    if menu.http {
         ui.separator();
         for (action, title) in [
             (EditorMenuAction::RunRequest, t!("editor.menu.http.run")),

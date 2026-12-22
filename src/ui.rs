@@ -25,7 +25,7 @@ use super::{
     preferences,
 };
 
-use editor::editor_id;
+use editor::view_id;
 
 /// The palette that searches files and actions (⌘/Ctrl+K or P).
 #[derive(Default)]
@@ -193,7 +193,7 @@ impl App {
         // Before the global keys: ⌘/Ctrl+K would otherwise also take ⌘/Ctrl+Shift+K.
         if let Some(index) = self
             .active
-            .filter(|_| self.tool.is_none() && claimed.is_empty())
+            .filter(|_| self.editor_shown() && claimed.is_empty())
             && self.line_shortcuts(ctx, index)
         {
             self.carets.collapse();
@@ -201,9 +201,9 @@ impl App {
         }
         // The shell owns Ctrl keys and Escape; on macOS the Command shortcuts still work.
         let shell = ctx.memory(|memory| memory.has_focus(egui::Id::unique("neruvik-shell")));
-        // ⌘/Ctrl − and = fold code in the editor; elsewhere they are egui's zoom, which
+        // ⌘/Ctrl − and = fold code in the editor of a tab; elsewhere they are egui's zoom, which
         // runs at the end of the frame on the keys left over.
-        let editor = self.editor_focused(ctx);
+        let editor = self.editor_focused(ctx) && self.tool.is_none();
         for (modifiers, key) in shortcut_keys() {
             let mac_command = cfg!(target_os = "macos") && modifiers.command;
             if (shell && !mac_command && key != Key::F10) || claimed.contains(&key) {
@@ -225,7 +225,7 @@ impl App {
 
     /// Keys of this frame that a caret shortcut takes in the focused editor.
     fn caret_keys(&self, ctx: &Context) -> Vec<Key> {
-        if !self.editor_focused(ctx) || self.tool.is_some() {
+        if !self.editor_focused(ctx) || !self.editor_shown() {
             return Vec::new();
         }
         let mac = ctx.os() == egui::os::OperatingSystem::Mac;
@@ -335,7 +335,7 @@ impl App {
                 }
             }
             Key::H => self.request(Operation::CallHierarchy, ctx, false),
-            Key::B if self.tool.is_none() && self.editor_focused(ctx) => {
+            Key::B if self.editor_shown() && self.editor_focused(ctx) => {
                 self.request(Operation::References, ctx, false);
             }
             Key::F12 if modifiers.shift => self.request(Operation::References, ctx, false),
@@ -363,9 +363,9 @@ impl App {
 
     pub(crate) fn editor_focused(&self, ctx: &Context) -> bool {
         self.active.is_some_and(|index| {
-            let id = editor_id(
+            let id = view_id(
                 self.workspace.as_ref().map(Workspace::root),
-                &self.tabs[index].relative,
+                &self.tabs[index],
             );
             ctx.memory(|memory| memory.has_focus(id))
         })

@@ -422,9 +422,9 @@ impl App {
         if self.git.rewrite.is_some() {
             return false;
         }
-        let id = ui::editor::editor_id(
+        let id = ui::editor::view_id(
             self.workspace.as_ref().map(Workspace::root),
-            &self.tabs[index].relative,
+            &self.tabs[index],
         );
         if !ctx.memory(|memory| memory.has_focus(id)) {
             return false;

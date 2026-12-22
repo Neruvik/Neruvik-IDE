@@ -22,6 +22,8 @@ pub enum Fill {
     CurrentLine,
     /// A light shade of a color, such as of an added line.
     Tint(ColorRole),
+    /// A color that has no role, such as of the changed words of a comparison.
+    Solid(Color32),
 }
 
 /// A background behind a line or a range of the text.
@@ -70,6 +72,7 @@ impl Fill {
         match self {
             Self::CurrentLine => style.colors.current_line,
             Self::Tint(role) => style.colors.of(role).gamma_multiply(style.tint),
+            Self::Solid(color) => color,
         }
     }
 }

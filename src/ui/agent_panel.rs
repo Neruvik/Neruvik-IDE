@@ -1,4 +1,4 @@
-use super::editor::{editor_id, editor_selection};
+use super::editor::{editor_selection, view_id};
 use crate::chrome::paint_icon;
 use crate::{
     AgentTurn, App, Attachment, Context, Frame, Key, RichText, Stream, Stroke, Ui, agent, byte_at,
@@ -471,7 +471,7 @@ impl App {
             return;
         };
         let tab = &self.tabs[index];
-        let id = editor_id(Some(workspace.root()), &tab.relative);
+        let id = view_id(Some(workspace.root()), tab);
         let selection =
             editor_selection(ctx, id, &tab.view.folds).filter(|(anchor, head)| anchor != head);
         let Some((anchor, head)) = selection else {

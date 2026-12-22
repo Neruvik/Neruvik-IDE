@@ -1,0 +1,81 @@
+{
+  "fixture": "rust-basic",
+  "git": true,
+  "files": {
+    ".gitignore": ".neruvik/\n",
+    "notes.txt": "one\ntwo\nthree\nfour\nfive\n"
+  },
+  "modes": [
+    "headless"
+  ],
+  "name": "Typing in the working copy of Diff with HEAD edits the file as its tab does",
+  "feature": "git.diff-with-head",
+  "steps": [
+    {
+      "write_file": {
+        "path": "notes.txt",
+        "text": "one\nthree\nFOUR\nfive\n"
+      }
+    },
+    {
+      "compare": "notes.txt"
+    },
+    {
+      "expect": {
+        "visible": "Move change to working copy",
+        "shown_contains": "one\nthree\nFOUR"
+      }
+    },
+    {
+      "click_text": {
+        "at": [
+          2,
+          6
+        ]
+      }
+    },
+    {
+      "keys": "Enter"
+    },
+    {
+      "type": "more"
+    },
+    {
+      "expect": {
+        "text": "one\nthree\nmore\nFOUR\nfive\n",
+        "cursor": [
+          3,
+          5
+        ],
+        "dirty": true,
+        "active": "notes.txt"
+      }
+    },
+    {
+      "keys": "Mod+D"
+    },
+    {
+      "expect": {
+        "text": "one\nthree\nmore\nmore\nFOUR\nfive\n"
+      }
+    },
+    {
+      "keys": "Mod+Z"
+    },
+    {
+      "expect": {
+        "text_lacks": "more\nmore"
+      }
+    },
+    {
+      "keys": "Mod+S"
+    },
+    {
+      "expect": {
+        "dirty": false,
+        "active": "notes.txt"
+      }
+    }
+  ],
+  "notes": "The file is not open before: the comparison opens its tab, so that the edits have a document."
+}

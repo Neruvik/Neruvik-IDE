@@ -522,7 +522,7 @@ impl crate::App {
         self.suggest.watch(ctx);
         let over = usage::over_budget(&self.usage_today, budget).is_some();
         // Only for the file editor on screen, with no list over it.
-        let covered = self.tool.is_some() || !self.completion.items.is_empty();
+        let covered = !self.editor_shown() || !self.completion.items.is_empty();
         if over || covered {
             self.suggest.hold();
         } else {

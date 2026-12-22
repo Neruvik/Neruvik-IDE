@@ -1,0 +1,58 @@
+{
+  "fixture": "rust-basic",
+  "git": true,
+  "files": {
+    ".gitignore": ".neruvik/\n",
+    "notes.txt": "one\ntwo\nthree\nfour\nfive\n"
+  },
+  "modes": [
+    "headless"
+  ],
+  "name": "Undo takes back a change moved from HEAD into the working copy",
+  "feature": "git.diff-with-head",
+  "steps": [
+    {
+      "write_file": {
+        "path": "notes.txt",
+        "text": "one\ntwo\nthree\nFOUR\nfive\n"
+      }
+    },
+    {
+      "open": "notes.txt"
+    },
+    {
+      "caret": [
+        5,
+        3
+      ]
+    },
+    {
+      "compare": "notes.txt"
+    },
+    {
+      "click": "Move change to working copy"
+    },
+    {
+      "expect": {
+        "text": "one\ntwo\nthree\nfour\nfive\n",
+        "cursor": [
+          5,
+          3
+        ]
+      }
+    },
+    {
+      "keys": "Mod+Z"
+    },
+    {
+      "expect": {
+        "text": "one\ntwo\nthree\nFOUR\nfive\n",
+        "cursor": [
+          4,
+          1
+        ],
+        "dirty": false
+      }
+    }
+  ]
+}
