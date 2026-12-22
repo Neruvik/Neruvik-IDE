@@ -1,0 +1,52 @@
+{
+  "name": "Restart the Elasticsearch worker and keep the index filter and detail tab",
+  "feature": "data.elasticsearch",
+  "fixture": "rust-basic",
+  "files": {
+    ".neruvik/config.json": "{\"elasticsearch\": {\"Local\": {\"url\": \"${HTTP}\", \"auth\": \"none\"}}}"
+  },
+  "http": {
+    "GET /": {"body": {"version": {"number": "8.15.0"}}},
+    "GET /_cluster/health": {
+      "body": {"cluster_name": "reload-qa", "status": "green"}
+    },
+    "GET /_cat/indices": {
+      "body": [
+        {"index": "archive", "status": "closed"},
+        {"index": "products", "status": "open"}
+      ]
+    },
+    "GET /_cat/shards": {"body": []},
+    "GET /_nodes/stats/os,jvm,fs,indices/shard_stats": {"body": {"nodes": {}}},
+    "GET /products": {"body": {"products": {"mappings": {}, "settings": {}}}},
+    "GET /_cat/shards/products": {
+      "body": [{"index": "products", "shard": "0", "node": "product-node", "state": "STARTED", "prirep": "p"}]
+    },
+    "POST /products/_refresh": {"status": 409, "body": {"error": "Refresh test response"}}
+  },
+  "modes": ["headless"],
+  "steps": [
+    {"keys": "Mod+J"},
+    {"click": "Elastic"},
+    {"expect": {"visible": "reload-qa"}},
+    {"click": "List"},
+    {"click": "All indices"},
+    {"expect": {"visible": "archive"}},
+    {"click": "Filter by index name or alias"},
+    {"type": "products"},
+    {"expect": {"visible": "products", "hidden": "archive"}},
+    {"click": "products"},
+    {"expect": {"visible": "Mapping · products"}},
+    {"click": "Shards"},
+    {"expect": {"visible": "product-node"}},
+    {"keys": "Mod+P"},
+    {"type": "Project Plugins"},
+    {"click": "Project Plugins"},
+    {"click": "Restart"},
+    {"click": "Index Operations"},
+    {"expect": {"visible": "Actions for products"}},
+    {"click": "Refresh Index"},
+    {"expect": {"visible": "HTTP 409"}},
+    {"expect": {"visible": "Shards · products", "hidden": "archive"}}
+  ]
+}

@@ -44,34 +44,28 @@ pub(super) fn mount(view: &str, locale: &str) -> Option<View> {
     };
     let panel = Panel::new(view, 1);
     Some(match view {
-        OVERVIEW_VIEW => panel
-            .region(
-                "summary",
-                buttons(&[
-                    ("refresh", "es_dashboard.refresh"),
-                    ("diagnostics", "es.nav.diagnostics"),
-                ]),
-            )
-            .region(
-                "tables",
-                buttons(&[
-                    ("indices", "es_dashboard.all_indices"),
-                    ("select-index", "es.indices.inspect"),
-                ]),
-            )
-            .region("shards", vec![])
-            .region("response", vec![])
-            .build(),
+        OVERVIEW_VIEW => overview(panel, locale),
         INDICES_VIEW => panel
             .region("metrics", vec![])
             .region(
                 "browser",
-                buttons(&[
+                [tabs(
+                    "index-detail-tabs",
+                    locale,
+                    &[
+                        ("mapping", "es.indices.mapping"),
+                        ("settings", "es.indices.settings"),
+                        ("shards", "es.indices.shards"),
+                    ],
+                )]
+                .into_iter()
+                .chain(buttons(&[
                     ("load-indices", "es.indices.refresh"),
                     ("inspect", "es.indices.inspect"),
                     ("documents", "es.indices.show_documents"),
                     ("manage", "es.indices.operations"),
-                ]),
+                ]))
+                .collect(),
             )
             .region(
                 "create",
@@ -98,31 +92,80 @@ pub(super) fn mount(view: &str, locale: &str) -> Option<View> {
             .region(
                 "details",
                 vec![
-                    Control {
-                        id: "analysis-tabs".into(),
-                        kind: ControlKind::Tabs {
-                            tabs: [
-                                ("profile", "es.analysis.profile"),
-                                ("shards", "es.indices.shards"),
-                                ("cost", "es.analysis.cost"),
-                                ("ranking", "es.analysis.ranking"),
-                                ("explain", "es.analysis.explain"),
-                                ("bottlenecks", "es.analysis.bottlenecks"),
-                            ]
-                            .into_iter()
-                            .map(|(id, key)| Tab {
-                                id: id.into(),
-                                label: label(locale, key).into_owned(),
-                            })
-                            .collect(),
-                        },
-                    },
+                    tabs(
+                        "analysis-tabs",
+                        locale,
+                        &[
+                            ("profile", "es.analysis.profile"),
+                            ("shards", "es.indices.shards"),
+                            ("cost", "es.analysis.cost"),
+                            ("ranking", "es.analysis.ranking"),
+                            ("explain", "es.analysis.explain"),
+                            ("bottlenecks", "es.analysis.bottlenecks"),
+                        ],
+                    ),
                     button("run-explain", &label(locale, "es.analysis.explain")),
                 ],
             )
             .build(),
         _ => return None,
     })
+}
+
+fn overview(panel: Panel, locale: &str) -> View {
+    panel
+        .region(
+            "heading",
+            vec![
+                button("refresh", &label(locale, "es_dashboard.refresh")),
+                button("diagnostics", &label(locale, "es.nav.diagnostics")),
+            ],
+        )
+        .region("health", vec![])
+        .region(
+            "inventory",
+            vec![
+                button("indices", &label(locale, "es_dashboard.all_indices")),
+                button("select-index", &label(locale, "es.indices.inspect")),
+            ],
+        )
+        .region("trends", vec![])
+        .region(
+            "shards",
+            vec![tabs(
+                "shard-tabs",
+                locale,
+                &[
+                    ("matrix", "es_dashboard.matrix"),
+                    ("list", "es_dashboard.list"),
+                    ("nodes", "es_dashboard.nodes"),
+                ],
+            )],
+        )
+        .region(
+            "response",
+            vec![tabs(
+                "response-tabs",
+                locale,
+                &[("json", "JSON"), ("curl", "cURL")],
+            )],
+        )
+        .build()
+}
+
+fn tabs(id: &str, locale: &str, entries: &[(&str, &'static str)]) -> Control {
+    Control {
+        id: id.into(),
+        kind: ControlKind::Tabs {
+            tabs: entries
+                .iter()
+                .map(|&(id, key)| Tab {
+                    id: id.into(),
+                    label: label(locale, key).into_owned(),
+                })
+                .collect(),
+        },
+    }
 }
 
 pub(super) fn event(event: &Event, locale: &str) -> Result<Action, String> {
@@ -169,6 +212,9 @@ pub(super) fn event(event: &Event, locale: &str) -> Result<Action, String> {
             }
         }
         (INDICES_VIEW, "documents") => WorkspaceAction::ShowDocuments,
+        (INDICES_VIEW, "manage") => WorkspaceAction::ManageIndex {
+            name: index()?.into(),
+        },
         (INDICES_VIEW, operation) => WorkspaceAction::ChangeIndex {
             request: index_request(operation, index()?, field("alias"))?,
         },

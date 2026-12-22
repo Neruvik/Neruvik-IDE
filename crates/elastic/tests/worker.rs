@@ -462,7 +462,22 @@ fn workspace_views_prepare_requests_and_release_independent_mounts() -> io::Resu
     let indices = mount(INDICES_VIEW).unwrap();
     let analysis = mount(ANALYSIS_VIEW).unwrap();
     let worker_pid = pid(&host);
-    assert_eq!(overview.sections[0].id, "summary");
+    let regions: Vec<_> = overview
+        .sections
+        .iter()
+        .map(|section| section.id.as_str())
+        .collect();
+    assert_eq!(
+        regions,
+        [
+            "heading",
+            "health",
+            "inventory",
+            "trends",
+            "shards",
+            "response"
+        ]
+    );
     let fire = |view: &neruvik_plugin_api::ui::View, action: &str, fields: &[(&str, &str)]| {
         client.view_event(
             &Event {
@@ -504,6 +519,12 @@ fn workspace_views_prepare_requests_and_release_independent_mounts() -> io::Resu
                 && request.path == "/products?include_defaults=true"
                 && shards.starts_with("/_cat/shards/products?")
     ));
+    assert!(matches!(
+        fire(&indices, "manage", &[("index", "products")]).unwrap().action,
+        Some(Action::ElasticsearchWorkspace { action: WorkspaceAction::ManageIndex { name } })
+            if name == "products"
+    ));
+    assert!(fire(&indices, "manage", &[("index", "products-*")]).is_err());
     assert!(fire(&indices, "delete-index", &[("index", "products-*")]).is_err());
     assert!(matches!(
         fire(&indices, "add-alias", &[("index", "products"), ("alias", "catalog")]).unwrap().action,

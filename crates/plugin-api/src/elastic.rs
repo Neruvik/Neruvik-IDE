@@ -65,6 +65,9 @@ pub enum WorkspaceAction {
         request: WorkspaceRequest,
         shards: String,
     },
+    ManageIndex {
+        name: String,
+    },
     ShowDocuments,
     ChangeIndex {
         request: WorkspaceRequest,

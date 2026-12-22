@@ -153,12 +153,47 @@ enum DetailTab {
 }
 
 impl DetailTab {
+    fn from_id(id: &str) -> Option<Self> {
+        match id {
+            "mapping" => Some(Self::Mapping),
+            "settings" => Some(Self::Settings),
+            "shards" => Some(Self::Shards),
+            _ => None,
+        }
+    }
+
     fn label(self) -> Cow<'static, str> {
         match self {
             Self::Mapping => t!("es.indices.mapping"),
             Self::Settings => t!("es.indices.settings"),
             Self::Shards => t!("es.indices.shards"),
         }
+    }
+
+    fn show<'a>(&mut self, ui: &mut Ui, region: &'a Region<'_>) -> Option<Cow<'a, str>> {
+        if region.tabs().is_empty() {
+            ui.horizontal_wrapped(|ui| {
+                for tab in [Self::Mapping, Self::Settings, Self::Shards] {
+                    ui.selectable_value(self, tab, tab.label());
+                }
+            });
+            return Some(self.label());
+        }
+        let tabs = || {
+            region
+                .tabs()
+                .iter()
+                .filter_map(|tab| Some((Self::from_id(&tab.id)?, tab.label.as_str())))
+        };
+        if !tabs().any(|(tab, _)| tab == *self) {
+            *self = tabs().next()?.0;
+        }
+        ui.horizontal_wrapped(|ui| {
+            for (tab, label) in tabs() {
+                ui.selectable_value(self, tab, label);
+            }
+        });
+        tabs().find_map(|(tab, label)| (tab == *self).then_some(Cow::Borrowed(label)))
     }
 }
 
@@ -179,6 +214,16 @@ fn pretty_json(value: Option<&Value>) -> Option<SourceJson> {
 }
 
 impl View {
+    fn can_manage(&self, index: &str) -> bool {
+        self.selected.as_deref() == Some(index)
+            && concrete_index(index)
+            && (self.selected_row().is_some()
+                || self
+                    .details
+                    .as_ref()
+                    .is_some_and(|details| details.metadata_loaded))
+    }
+
     fn operation_is_current(
         &mut self,
         index: &str,
@@ -588,37 +633,45 @@ fn status_label(ui: &mut Ui, row: &Value) {
 }
 
 impl View {
-    fn workspace(&mut self, ui: &mut Ui, highlighting: &Source<'_>) -> Option<String> {
+    fn workspace(
+        &mut self,
+        ui: &mut Ui,
+        highlighting: &Source<'_>,
+        region: &Region<'_>,
+    ) -> Option<String> {
         let width = ui.available_width();
         if self.selected.is_some() && width >= 1060.0 {
             ui.horizontal_top(|ui| {
                 let columns_width = width - ui.spacing().item_spacing.x;
                 let sidebar = (columns_width * 0.245).clamp(240.0, 320.0);
                 let picked = column(ui, columns_width - sidebar, |ui| {
-                    self.main_column(ui, highlighting)
+                    self.main_column(ui, highlighting, region)
                 });
                 column(ui, sidebar, |ui| self.sidebar(ui));
                 picked
             })
             .inner
         } else {
-            let picked = self.main_column(ui, highlighting);
+            let picked = self.main_column(ui, highlighting, region);
             self.sidebar(ui);
             picked
         }
     }
 
-    fn main_column(&mut self, ui: &mut Ui, highlighting: &Source<'_>) -> Option<String> {
+    fn main_column(
+        &mut self,
+        ui: &mut Ui,
+        highlighting: &Source<'_>,
+        region: &Region<'_>,
+    ) -> Option<String> {
         let picked = self.list(ui);
         let (Some(name), Some(details)) = (&self.selected, &mut self.details) else {
             return picked;
         };
-        ui.horizontal_wrapped(|ui| {
-            for tab in [DetailTab::Mapping, DetailTab::Settings, DetailTab::Shards] {
-                ui.selectable_value(&mut self.tab, tab, tab.label());
-            }
-        });
-        ui.heading(format!("{} · {name}", self.tab.label()));
+        let Some(label) = self.tab.show(ui, region) else {
+            return picked;
+        };
+        ui.heading(format!("{label} · {name}"));
         ui.push_id(name, |ui| match self.tab {
             DetailTab::Shards => details.shards_table(ui),
             DetailTab::Mapping => {
@@ -897,6 +950,14 @@ impl App {
 }
 
 impl super::Panel {
+    pub(super) fn open_index_operations(&mut self, name: &str) {
+        if name == self.index && self.indices.can_manage(name) {
+            self.alias.clear();
+            self.pending = None;
+            self.indices.operations_open = true;
+        }
+    }
+
     pub(super) fn prepare_index_detail(&mut self, name: String) {
         if self.indices.selected.as_ref() != Some(&name) {
             self.indices.tab = DetailTab::Mapping;
@@ -947,27 +1008,20 @@ impl IndexUi<'_> {
         let Self {
             indices,
             index,
-            alias,
-            pending,
             reload_indices,
             ..
         } = self;
-        let (toolbar, picked, manage) = ui
+        let (toolbar, picked) = ui
             .add_enabled_ui(region.enabled, |ui| {
-                let (toolbar, manage) = ui
+                let toolbar = ui
                     .horizontal_wrapped(|ui| {
                         indices.filters(ui);
                         index_toolbar(ui, indices, index, region)
                     })
                     .inner;
-                (toolbar, indices.workspace(ui, highlighting), manage)
+                (toolbar, indices.workspace(ui, highlighting, region))
             })
             .inner;
-        if manage {
-            alias.clear();
-            **pending = None;
-            indices.operations_open = true;
-        }
         if let Some(action) =
             toolbar.or_else(|| picked.and_then(|name| region.event("inspect", [("index", name)])))
         {
@@ -1168,44 +1222,25 @@ fn aliases_buttons(
     .inner
 }
 
-fn index_toolbar(
-    ui: &mut Ui,
-    indices: &View,
-    index: &str,
-    region: &Region<'_>,
-) -> (Option<Event>, bool) {
-    let mut action = region.label("load-indices").and_then(|label| {
-        ui.button(label)
-            .clicked()
-            .then(|| region.event("load-indices", []))
-            .flatten()
-    });
-    let Some(name) = &indices.selected else {
-        return (action, false);
-    };
-    if let Some(label) = region.label("documents")
-        && ui
-            .add_enabled(
-                indices.selected_row().and_then(row_status) != Some(Status::Closed),
-                egui::Button::new(label),
-            )
-            .clicked()
-    {
-        action = region.event("documents", []);
+fn index_toolbar(ui: &mut Ui, indices: &View, index: &str, region: &Region<'_>) -> Option<Event> {
+    for (id, label) in region.buttons() {
+        let enabled = match id {
+            "load-indices" => true,
+            "documents" if indices.selected.is_some() => {
+                indices.selected_row().and_then(row_status) != Some(Status::Closed)
+            }
+            "manage" if indices.selected.is_some() => indices.can_manage(index),
+            _ => continue,
+        };
+        if ui.add_enabled(enabled, egui::Button::new(label)).clicked() {
+            return if id == "manage" {
+                region.event(id, [("index", index.to_owned())])
+            } else {
+                region.event(id, [])
+            };
+        }
     }
-    let exists = indices.selected_row().is_some()
-        || indices
-            .details
-            .as_ref()
-            .is_some_and(|details| details.metadata_loaded);
-    let manage = region.label("manage").is_some_and(|label| {
-        ui.add_enabled(
-            exists && concrete_index(name) && name == index,
-            egui::Button::new(label),
-        )
-        .clicked()
-    });
-    (action, manage)
+    None
 }
 
 #[cfg(test)]

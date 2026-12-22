@@ -32,11 +32,16 @@ impl Region<'_> {
     }
 
     pub(crate) fn label(&self, action: &str) -> Option<&str> {
+        self.buttons()
+            .find_map(|(id, label)| (id == action).then_some(label))
+    }
+
+    pub(crate) fn buttons(&self) -> impl Iterator<Item = (&str, &str)> {
         self.section
             .controls
             .iter()
-            .find_map(|control| match &control.kind {
-                ControlKind::Button { label } if control.id == action => Some(label.as_str()),
+            .filter_map(|control| match &control.kind {
+                ControlKind::Button { label } => Some((control.id.as_str(), label.as_str())),
                 _ => None,
             })
     }

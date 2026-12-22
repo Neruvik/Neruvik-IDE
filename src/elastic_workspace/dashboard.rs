@@ -53,6 +53,17 @@ enum OverviewTab {
     Nodes,
 }
 
+impl OverviewTab {
+    fn from_id(id: &str) -> Option<Self> {
+        match id {
+            "matrix" => Some(Self::Matrix),
+            "list" => Some(Self::List),
+            "nodes" => Some(Self::Nodes),
+            _ => None,
+        }
+    }
+}
+
 struct Reading {
     health: Result<Value, String>,
     health_path: String,
@@ -229,18 +240,35 @@ impl Dashboard {
         region: &Region<'_>,
     ) -> Option<Event> {
         match source {
-            "summary" => {
+            "heading" | "summary" => {
                 let action = self.heading(ui, region);
-                self.health_ui(ui);
+                // Older workers group the cluster title and health in one region.
+                if source == "summary" {
+                    self.health_ui(ui);
+                }
                 action.or_else(|| self.ready().then(|| region.event("refresh", [])).flatten())
             }
-            "tables" => self.tables(ui, region),
+            "health" => {
+                self.health_ui(ui);
+                None
+            }
+            "inventory" | "tables" => {
+                let action = self.tables(ui, region);
+                if source == "tables" {
+                    self.show_trends(ui);
+                }
+                action
+            }
+            "trends" => {
+                self.show_trends(ui);
+                None
+            }
             "shards" => {
-                self.shard_panel(ui);
+                self.shard_panel(ui, region);
                 None
             }
             "response" => {
-                self.response(ui, config);
+                self.response(ui, config, region);
                 None
             }
             _ => None,
@@ -250,8 +278,6 @@ impl Dashboard {
     fn tables(&mut self, ui: &mut Ui, region: &Region<'_>) -> Option<Event> {
         if self.overview_tab == OverviewTab::Nodes {
             self.node_table(ui, true);
-            self.trends_header(ui);
-            self.trends(ui);
             return None;
         }
         if ui.available_width() >= 840.0 {
@@ -267,6 +293,13 @@ impl Dashboard {
             let action = self.index_table(ui, region);
             self.node_table(ui, false);
             action
+        }
+    }
+
+    fn show_trends(&mut self, ui: &mut Ui) {
+        if self.overview_tab == OverviewTab::Nodes {
+            self.trends_header(ui);
+            self.trends(ui);
         }
     }
 
@@ -297,11 +330,11 @@ impl Dashboard {
                     .color(pal().muted),
                 );
             }
-            for (id, available) in [("refresh", self.job.is_none()), ("diagnostics", true)] {
-                if let Some(label) = region.label(id)
-                    && ui
-                        .add_enabled(available && region.enabled, crate::theme::compact(label))
-                        .clicked()
+            for (id, label) in region.buttons() {
+                let available = id != "refresh" || self.job.is_none();
+                if ui
+                    .add_enabled(available && region.enabled, crate::theme::compact(label))
+                    .clicked()
                 {
                     return region.event(id, []);
                 }
@@ -377,7 +410,21 @@ impl Dashboard {
         })
     }
 
-    fn shard_panel(&mut self, ui: &mut Ui) {
+    fn shard_panel(&mut self, ui: &mut Ui, region: &Region<'_>) {
+        let declared = region.tabs();
+        if !declared.is_empty()
+            && !declared
+                .iter()
+                .any(|tab| OverviewTab::from_id(&tab.id) == Some(self.overview_tab))
+        {
+            let Some(first) = declared
+                .iter()
+                .find_map(|tab| OverviewTab::from_id(&tab.id))
+            else {
+                return;
+            };
+            self.overview_tab = first;
+        }
         let width = ui.available_width();
         match self.overview_tab {
             OverviewTab::Matrix if width >= 660.0 => {
@@ -385,14 +432,16 @@ impl Dashboard {
                 let chart_width = (width * 0.29).clamp(194.0, 340.0);
                 ui.horizontal_top(|ui| {
                     column(ui, chart_width, |ui| shard_distribution(ui, &self.shards));
-                    column(ui, width - gap - chart_width, |ui| self.shard_card(ui));
+                    column(ui, width - gap - chart_width, |ui| {
+                        self.shard_card(ui, region);
+                    });
                 });
             }
             OverviewTab::Nodes => {
-                ui.horizontal_wrapped(|ui| self.shard_tabs(ui));
+                ui.horizontal_wrapped(|ui| self.shard_tabs(ui, region));
             }
             _ => {
-                self.shard_card(ui);
+                self.shard_card(ui, region);
                 if self.overview_tab == OverviewTab::Matrix {
                     shard_distribution(ui, &self.shards);
                 }
@@ -400,23 +449,36 @@ impl Dashboard {
         }
     }
 
-    fn shard_tabs(&mut self, ui: &mut Ui) {
-        for (page, label) in [
-            (OverviewTab::Matrix, t!("es_dashboard.matrix")),
-            (OverviewTab::List, t!("es_dashboard.list")),
-            (OverviewTab::Nodes, t!("es_dashboard.nodes")),
-        ] {
-            if tab(ui, &label, self.overview_tab == page).clicked() {
+    fn shard_tabs(&mut self, ui: &mut Ui, region: &Region<'_>) {
+        let declared = region.tabs();
+        let legacy = declared.is_empty().then(|| {
+            [
+                (OverviewTab::Matrix, t!("es_dashboard.matrix")),
+                (OverviewTab::List, t!("es_dashboard.list")),
+                (OverviewTab::Nodes, t!("es_dashboard.nodes")),
+            ]
+        });
+        for (page, label) in declared
+            .iter()
+            .filter_map(|tab| Some((OverviewTab::from_id(&tab.id)?, tab.label.as_str())))
+            .chain(
+                legacy
+                    .iter()
+                    .flatten()
+                    .map(|(page, label)| (*page, label.as_ref())),
+            )
+        {
+            if tab(ui, label, self.overview_tab == page).clicked() {
                 self.overview_tab = page;
             }
         }
     }
 
-    fn shard_card(&mut self, ui: &mut Ui) {
+    fn shard_card(&mut self, ui: &mut Ui, region: &Region<'_>) {
         card(ui, |ui| {
             ui.horizontal_wrapped(|ui| {
                 ui.label(RichText::new(t!("es.indices.allocation")).strong());
-                self.shard_tabs(ui);
+                self.shard_tabs(ui, region);
             });
             if let Some(error) = &self.shard_error {
                 ui.colored_label(pal().error, error);
@@ -429,11 +491,36 @@ impl Dashboard {
         });
     }
 
-    fn response(&mut self, ui: &mut Ui, config: &elasticsearch::Config) {
+    fn response(&mut self, ui: &mut Ui, config: &elasticsearch::Config, region: &Region<'_>) {
+        let tabs = || {
+            region
+                .tabs()
+                .iter()
+                .filter_map(|tab| match tab.id.as_str() {
+                    "json" => Some((false, tab.label.as_str())),
+                    "curl" => Some((true, tab.label.as_str())),
+                    _ => None,
+                })
+                .chain(
+                    region
+                        .tabs()
+                        .is_empty()
+                        .then_some([(false, "JSON"), (true, "cURL")])
+                        .into_iter()
+                        .flatten(),
+                )
+        };
+        if !tabs().any(|(curl, _)| curl == self.response_curl) {
+            let Some((first, _)) = tabs().next() else {
+                return;
+            };
+            self.response_curl = first;
+        }
         egui::CollapsingHeader::new(t!("es_dashboard.raw_response")).show(ui, |ui| {
             ui.horizontal(|ui| {
-                ui.selectable_value(&mut self.response_curl, false, "JSON");
-                ui.selectable_value(&mut self.response_curl, true, "cURL");
+                for (curl, label) in tabs() {
+                    ui.selectable_value(&mut self.response_curl, curl, label);
+                }
             });
             if self.response_curl {
                 if let Ok(command) =

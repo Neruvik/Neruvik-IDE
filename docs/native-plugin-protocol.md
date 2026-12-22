@@ -237,6 +237,14 @@ filter text, focus, selection, and drafts locally. A `tabs` control carries
 ordered IDs and localized labels for renderer content. The worker can rename,
 reorder, and remove supported regions, tabs, and action bindings.
 
+Overview declares the heading, health, inventory, trends, shard views and raw
+response as separate regions. The worker orders the shard and response tabs.
+Indices declares the list toolbar, the detail tabs and the available index
+operations. The `manage_index` intent selects the local operations dialog for
+the current index. The editor keeps filters, selection and the selected detail
+tab across a worker restart. It validates the current selection and still asks
+for confirmation before closing or deleting an index.
+
 Workspace events return an `elasticsearch_workspace` intent. Index intents
 define the read requests, follow-up reads, and maintenance requests. Analysis
 intents prepare the profile and explain requests. For overview sampling

@@ -626,6 +626,9 @@ impl App {
                         indices::Followup::Shards(shards),
                     );
                 }
+                WorkspaceAction::ManageIndex { name } => {
+                    self.elastic_workspace.open_index_operations(&name);
+                }
                 WorkspaceAction::ChangeIndex { request } => {
                     self.run_workspace_request(ctx, request, "index-action");
                 }
