@@ -63,6 +63,15 @@ impl ActiveSdk {
     }
 
     fn show_panel(&mut self, ui: &mut Ui, status: &Status) {
+        let client = self.host.client();
+        if let Some(panel) = &mut self.panel
+            && ui.button(t!("marketplace.close_native_panel")).clicked()
+        {
+            panel.close(client);
+            self.panel = None;
+            self.rejected_action = false;
+            return;
+        }
         if self.panel.is_none() && ui.button(t!("marketplace.open_native_panel")).clicked() {
             self.panel = Some(PluginView::new(
                 &self.package.release.id,
@@ -71,7 +80,6 @@ impl ActiveSdk {
             ));
         }
         let Some(panel) = &mut self.panel else { return };
-        let client = self.host.client();
         let action = panel.show_with(ui, &client, status, false, |form, ui, view, enabled| {
             if !view.outputs.is_empty()
                 || view

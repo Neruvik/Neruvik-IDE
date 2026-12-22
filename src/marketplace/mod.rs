@@ -29,7 +29,7 @@ pub(super) struct Marketplace {
     notice: String,
     updates: BTreeMap<String, semver::Version>,
     view: view::View,
-    vsix: Option<Prepared>,
+    vsix: Option<catalog::Release>,
     native: Option<Prepared>,
     databases: BTreeMap<String, Prepared>,
     sdk: BTreeMap<String, ActiveSdk>,
@@ -38,6 +38,12 @@ pub(super) struct Marketplace {
 }
 
 impl Marketplace {
+    pub(super) fn report_vsix_failure(&mut self, message: &str) {
+        if self.vsix.take().is_some() {
+            self.notice = message.to_owned();
+        }
+    }
+
     pub(super) fn new(preferences: Option<&Path>, ctx: &Context) -> Self {
         let directory = preferences.map(|path| path.with_file_name("marketplace"));
         let (submit, events) = directory.map_or((None, None), |directory| {
@@ -109,10 +115,7 @@ impl Marketplace {
             installed,
             current,
             &mut view::ActivePlugins {
-                vsix: self
-                    .vsix
-                    .as_ref()
-                    .map(|active| active.release.sha256.as_str()),
+                vsix: self.vsix.as_ref().map(|release| release.sha256.as_str()),
                 bundled,
                 sdk: &mut self.sdk,
             },
@@ -227,11 +230,15 @@ impl App {
     fn activate_marketplace(&mut self, root: &Path, package: Prepared, ctx: &Context) {
         let result = match &package.runtime {
             Runtime::Vsix(extension) => {
-                if let Err(error) = self.activate_marketplace_vsix(root, extension, ctx) {
-                    self.marketplace.notice = error.to_string();
+                self.stop_marketplace_vsix();
+                if let Err(message) =
+                    self.extensions
+                        .activate(root, extension, Some(package.directory), ctx)
+                {
+                    self.marketplace.notice = message;
                     return;
                 }
-                self.marketplace.vsix = Some(package);
+                self.marketplace.vsix = Some(package.release);
                 Ok(())
             }
             Runtime::Native(kind, registration) => {
@@ -298,7 +305,7 @@ impl App {
             .marketplace
             .vsix
             .as_ref()
-            .is_some_and(|active| active.release.id == plugin)
+            .is_some_and(|release| release.id == plugin)
         {
             self.extensions.stop();
             self.marketplace.vsix = None;

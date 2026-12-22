@@ -1,5 +1,8 @@
-use crate::{Event, Patch, Unmount, View};
+use crate::runtime::{self, Request};
+use crate::ui::STALE_VIEW;
+use crate::{Event, Mount, Patch, Unmount, View};
 use std::collections::BTreeMap;
+use std::io;
 
 /// Tracks mounted snapshots for one worker process.
 #[derive(Debug, Default)]
@@ -26,6 +29,70 @@ pub enum EventError {
 }
 
 impl Views {
+    /// Handles a mount request and publishes the first revision for this panel.
+    ///
+    /// # Errors
+    /// Returns an error if the protocol reply cannot be written.
+    pub fn mount_request(
+        &mut self,
+        request: &Request,
+        build: impl FnOnce(&Mount) -> Option<View>,
+    ) -> io::Result<()> {
+        let id = request.id;
+        let Ok(mount) = request.params::<Mount>() else {
+            return runtime::error(id, -32602, "Invalid panel mount");
+        };
+        let Some(view) = build(&mount).filter(|view| view.id == mount.view) else {
+            return runtime::error(id, -32602, "Unknown panel");
+        };
+        match self.mount(view, mount.locale) {
+            Some(snapshot) => runtime::result(id, snapshot),
+            None => runtime::error(id, -32603, "Cannot mount panel"),
+        }
+    }
+
+    /// Validates an event, applies the handler's patch and writes the updated revision.
+    ///
+    /// # Errors
+    /// Returns an error if the protocol reply cannot be written.
+    pub fn event_request(
+        &mut self,
+        request: &Request,
+        handle: impl FnOnce(&Event, &str) -> Patch,
+    ) -> io::Result<()> {
+        let id = request.id;
+        let Ok(event) = request.params::<Event>() else {
+            return runtime::error(id, -32602, "Invalid panel event");
+        };
+        let locale = match self.validate(&event) {
+            Ok(locale) => locale,
+            Err(EventError::Stale) => {
+                return runtime::error(id, STALE_VIEW, "Mount a fresh panel snapshot");
+            }
+            Err(_) => return runtime::error(id, -32602, "Unknown panel action"),
+        };
+        let mut patch = handle(&event, locale);
+        if patch.view != event.view
+            || patch.base_revision != event.revision
+            || self.apply(&mut patch).is_err()
+        {
+            return runtime::error(id, -32603, "Invalid panel patch");
+        }
+        runtime::result(id, &patch)
+    }
+
+    /// Releases the revision in an unmount request and acknowledges the request.
+    ///
+    /// # Errors
+    /// Returns an error if the protocol reply cannot be written.
+    pub fn unmount_request(&mut self, request: &Request) -> io::Result<()> {
+        let Ok(unmount) = request.params::<Unmount>() else {
+            return runtime::error(request.id, -32602, "Invalid panel unmount");
+        };
+        self.unmount(&unmount);
+        runtime::result(request.id, &())
+    }
+
     /// Records a snapshot and assigns its process-local revision.
     /// Returns `None` if the snapshot is invalid or the mount limit is reached.
     pub fn mount(&mut self, mut view: View, locale: String) -> Option<&View> {

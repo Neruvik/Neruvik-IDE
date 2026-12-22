@@ -10,7 +10,6 @@ use std::time::{Duration, Instant};
 
 const POLL: Duration = Duration::from_millis(20);
 const EXECUTABLE_BUSY_GRACE: Duration = Duration::from_millis(200);
-const GRACE: Duration = Duration::from_millis(500);
 const INITIALIZE: u64 = 1;
 const SHUTDOWN: u64 = 2;
 
@@ -242,26 +241,28 @@ fn handshake(
 }
 
 fn shutdown(session: &Session, incoming: &mpsc::Receiver<Result<Reply, Error>>, child: &mut Child) {
-    control(session, Some(SHUTDOWN), "shutdown");
-    let deadline = Instant::now() + GRACE;
-    while Instant::now() < deadline {
-        match receive(incoming, POLL) {
-            Ok(Some(Reply { id: SHUTDOWN, .. })) | Err(_) => break,
-            Ok(_) => {}
-        }
-    }
-    control(session, None, "exit");
-    let deadline = Instant::now() + GRACE;
-    while matches!(child.try_wait(), Ok(None)) && Instant::now() < deadline {
-        std::thread::sleep(POLL);
-    }
+    crate::lifecycle::shutdown(
+        |method| control(session, (method == "shutdown").then_some(SHUTDOWN), method),
+        |deadline| {
+            while Instant::now() < deadline {
+                match receive(incoming, POLL) {
+                    Ok(Some(Reply { id: SHUTDOWN, .. })) | Err(_) => break,
+                    Ok(_) => {}
+                }
+            }
+        },
+        |deadline| {
+            while matches!(child.try_wait(), Ok(None)) && Instant::now() < deadline {
+                std::thread::sleep(POLL);
+            }
+        },
+    );
 }
 
-fn control(session: &Session, id: Option<u64>, method: &str) {
+fn control(session: &Session, id: Option<u64>, method: &str) -> bool {
     let mut bytes = Vec::new();
-    if write_call(&mut bytes, id, method, None::<&()>).is_ok() {
-        let _ = session.outbox.try_send(Outgoing::Control(bytes));
-    }
+    write_call(&mut bytes, id, method, None::<&()>).is_ok()
+        && session.outbox.try_send(Outgoing::Control(bytes)).is_ok()
 }
 
 struct Reap(Child);

@@ -110,6 +110,9 @@ marketplace.native_stopping:
 marketplace.open_native_panel:
   en: "Open plugin panel"
   pl: "Otwórz panel wtyczki"
+marketplace.close_native_panel:
+  en: "Close plugin panel"
+  pl: "Zamknij panel wtyczki"
 marketplace.native_panel_loading:
   en: "Opening plugin panel…"
   pl: "Otwieranie panelu wtyczki…"

@@ -129,7 +129,7 @@ pub(super) fn uri(path: &Path) -> io::Result<Url> {
 
 /// How long a server gets to answer `shutdown`, and then to exit after `exit`; also
 /// how long stopping waits for the rest of its stderr to reach its log.
-const STOP_WAIT: Duration = Duration::from_millis(500);
+const STOP_WAIT: Duration = neruvik_plugin_host::lifecycle::SHUTDOWN_GRACE;
 /// How long after a server's process ended its replies already written are still read,
 /// such as an error to initialize.
 pub const EXIT_GRACE: Duration = Duration::from_millis(200);
@@ -324,6 +324,7 @@ impl Client {
             }
         };
         let process = Process {
+            installation: None,
             #[cfg(unix)]
             id: child.id(),
             exited,
@@ -351,6 +352,12 @@ impl Client {
             mpsc::TrySendError::Full(_) => io::ErrorKind::WouldBlock.into(),
             mpsc::TrySendError::Disconnected(_) => io::ErrorKind::BrokenPipe.into(),
         })
+    }
+
+    pub(super) fn retain_installation(&mut self, directory: tempfile::TempDir) {
+        if let Some(process) = &mut self.process {
+            process.installation = Some(directory);
+        }
     }
 
     pub fn sync(&mut self, path: &Path, language: &str, text: &str) -> io::Result<Url> {
@@ -456,6 +463,8 @@ impl Drop for Client {
 
 /// A server's process, watched by its own thread.
 struct Process {
+    /// Keep a staged extension available through deactivation and process cleanup.
+    installation: Option<tempfile::TempDir>,
     /// Names the server's process group, which stopping signals.
     #[cfg(unix)]
     id: u32,
@@ -528,13 +537,22 @@ impl Stop {
     /// server's processes after that is ended.
     fn run(self) {
         let id = "neruvik-shutdown";
-        let shutdown = json!({"jsonrpc":"2.0","id":id,"method":"shutdown"});
-        if self.input.try_send(shutdown.to_string()).is_ok() {
-            wait_for_reply(&self.messages, id, Instant::now() + STOP_WAIT);
-            let exit = json!({"jsonrpc":"2.0","method":"exit"});
-            let _ = self.input.try_send(exit.to_string());
-        }
-        let _ = self.process.exited.recv_timeout(STOP_WAIT);
+        neruvik_plugin_host::lifecycle::shutdown(
+            |method| {
+                let mut message = json!({"jsonrpc":"2.0","method":method});
+                if method == "shutdown" {
+                    message["id"] = json!(id);
+                }
+                self.input.try_send(message.to_string()).is_ok()
+            },
+            |deadline| wait_for_reply(&self.messages, id, deadline),
+            |deadline| {
+                let _ = self
+                    .process
+                    .exited
+                    .recv_timeout(deadline.saturating_duration_since(Instant::now()));
+            },
+        );
         end_all(self.process);
     }
 }
@@ -580,7 +598,7 @@ fn end_all(mut process: Process) {
     // The last of a crash can still be in the pipe. A helper started outside the group
     // or job may hold stderr open, so this waits only so long.
     let _ = process.logged.recv_timeout(STOP_WAIT);
-    drop(process);
+    drop(process.installation);
 }
 
 #[cfg(windows)]

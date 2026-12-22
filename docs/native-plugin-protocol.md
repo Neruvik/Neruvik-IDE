@@ -46,6 +46,7 @@ handshake. After startup, **Open plugin panel** mounts the default view of a
 third-party worker that declares `neruvik.ui.v1`. Its view ID is the plugin ID
 and can contain up to 96 bytes. The Marketplace renders text fields, selectors
 and buttons, and forwards explicit button events with the mounted revision.
+**Close plugin panel** releases that revision and leaves the worker running.
 Named regions, integration output tabs and host actions are reserved for bundled
 integrations. Closing the project or choosing **Stop plugin** stops the worker.
 
@@ -249,8 +250,12 @@ action confirmation, credential lookup, and result rendering.
 Use `neruvik_plugin_sdk::runtime::serve` to implement the initialize, cancel,
 shutdown, and exit lifecycle. A plugin implements `Plugin::request` for its
 own methods and may reply from a background thread. Only write protocol replies
-to stdout. Use `Panel` for declarative UI snapshots and `Views` to validate
-events, apply replacement patches, and release mounts. See the [English](../site/plugins/index.html)
+to stdout. Use `Panel` for declarative UI snapshots. Route the public `ui`
+methods to `Views::mount_request`, `Views::event_request`, and
+`Views::unmount_request` to validate requests and write their protocol replies.
+The [Counter example](../crates/plugin-sdk/examples/counter.rs) shows a
+third-party panel changing its view after an action and retaining a draft
+across replacements. See the [English](../site/plugins/index.html)
 and [Polish](../site/pl/plugins/index.html) guides for examples and the Cargo template.
 
 ## Optional integrations

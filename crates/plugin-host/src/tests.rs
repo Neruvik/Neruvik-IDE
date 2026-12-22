@@ -298,17 +298,19 @@ fn reload_uses_the_new_snapshot_and_action_and_rejects_the_old_client() -> io::R
 fn mismatched_patch_requires_a_new_snapshot_and_cannot_dispatch_an_action() -> io::Result<()> {
     use neruvik_plugin_api::ui::Event;
 
-    let (host, _dir) = worker("invalid-patch")?;
     let event = Event {
         view: "test".into(),
         revision: 1,
         action: "run".into(),
         fields: std::collections::BTreeMap::new(),
     };
-    assert!(matches!(
-        host.client().view_event(&event, "en"),
-        Err(Error::StaleView)
-    ));
+    for (mode, expected) in [
+        ("invalid-patch", Error::StaleView),
+        ("invalid-replacement", Error::Incompatible),
+    ] {
+        let (host, _dir) = worker(mode)?;
+        assert_eq!(host.client().view_event(&event, "en").err(), Some(expected));
+    }
     Ok(())
 }
 

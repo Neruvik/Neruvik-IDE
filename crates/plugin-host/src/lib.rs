@@ -1,5 +1,6 @@
 //! Supervises trusted native plugin processes and scopes callers to one project session.
 mod install;
+pub mod lifecycle;
 mod process;
 
 use neruvik_plugin_api::elastic::HttpResponse;
@@ -396,15 +397,16 @@ impl Client {
     /// Returns lifecycle, transport or patch validation failures.
     pub fn view_event(&self, event: &Event, locale: &str) -> Result<Patch, Error> {
         let patch: Patch = self.call(ui::EVENT, event, locale, false, STARTUP)?;
-        if patch.view != event.view
-            || patch.replacement.as_ref().is_some_and(|view| {
-                view.id != event.view || view.revision <= event.revision || !view.is_valid()
-            })
-        {
+        if patch.view != event.view {
             return Err(Error::Incompatible);
         }
         if patch.base_revision != event.revision {
             return Err(Error::StaleView);
+        }
+        if patch.replacement.as_ref().is_some_and(|view| {
+            view.id != event.view || view.revision <= event.revision || !view.is_valid()
+        }) {
+            return Err(Error::Incompatible);
         }
         Ok(patch)
     }

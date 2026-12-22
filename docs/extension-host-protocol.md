@@ -1,5 +1,24 @@
 # Extension host protocol for live diagnostics
 
+## Compatibility in PR #252
+
+Local and Marketplace VSIX activation use the same project-scoped Node.js
+adapter and diagnostic pipeline. The adapter shares bounded framing and the
+graceful shutdown sequence with the native plugin host. A Marketplace package
+stays available during deactivation and is removed after the process is reaped.
+Its diagnostics disappear immediately when the session stops, while findings
+from language servers remain available.
+
+The adapter accepts explicit activation of a CommonJS extension declaring
+`onLanguage:javascript`. Neruvik supplies the editor's existing language IDs,
+full document snapshots and events, and the diagnostic collections described
+below. Installable language definitions and editor capabilities from
+`contributes.languages`, grammars or language configurations are tracked in
+[#169](https://github.com/Neruvik/Neruvik-IDE/issues/169). Broader VS Code
+compatibility, including the upstream ESLint package, is tracked in
+[#270](https://github.com/Neruvik/Neruvik-IDE/issues/270) and described in
+[the ESLint compatibility investigation](upstream-eslint-compatibility.md).
+
 ## Transport
 
 Neruvik speaks [JSON-RPC 2.0](https://www.jsonrpc.org/specification) to a local Node.js extension host over the host's stdin and stdout. Neruvik writes to stdin and the host writes replies and notifications to stdout. The host writes logs, including extension console output, to stderr.

@@ -77,7 +77,7 @@ Coverage values:
 | `extensions.marketplace` | Browse a signed local catalog and search without a network | `marketplace/` | `data/plugin-marketplace` | headless |
 | `extensions.native-manifest` | Explain why the native host rejected a manifest before startup | `native_plugins.rs`, `crates/plugin-host/` | `data/native-plugin-manifest` | headless |
 | `extensions.native-registration` | Install a signed SDK package and require separate startup approval while ignoring a project launcher | `marketplace/`, `crates/plugin-host/` | `data/native-plugin-registration` | headless |
-| `extensions.sdk-counter` | Subscribe to a signed local catalog, install Counter, mount a panel, invoke an action and stop the worker | `marketplace/`, `plugin_ui/`, `crates/plugin-sdk/examples/counter.rs` | `data/sdk-counter-marketplace` | headless |
+| `extensions.sdk-counter` | Install the signed Counter, preserve a local draft through successive patches, close and reopen its panel, then restart the worker | `marketplace/`, `plugin_ui/`, `crates/plugin-sdk/examples/counter.rs` | `data/sdk-counter-marketplace` | headless |
 
 ## Known issues found by QA
 

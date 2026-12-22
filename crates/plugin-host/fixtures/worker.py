@@ -47,10 +47,13 @@ while header := stdin.readline():
         })
     elif method == "ui.event":
         params = call["params"]
+        replacement = None
+        if mode in {"invalid-patch", "invalid-replacement"}:
+            replacement = {"id": params["view"], "revision": 0, "sections": []}
         send(request_id, {
             "view": params["view"],
             "base_revision": 999 if mode == "invalid-patch" else params["revision"],
-            "replacement": None,
+            "replacement": replacement,
             "action": {"kind": "elasticsearch_request", "query": f"GET /{mode}"},
         })
     elif method == "elasticsearch/execute":

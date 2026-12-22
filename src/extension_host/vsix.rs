@@ -10,7 +10,7 @@ const MAX_PACKAGE_BYTES: u64 = 256 * 1024 * 1024;
 const MAX_MANIFEST_BYTES: u64 = 1024 * 1024;
 const MAX_FILES: usize = 20_000;
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub(crate) struct Extension {
     pub id: String,
     pub name: String,
