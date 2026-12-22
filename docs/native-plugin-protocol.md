@@ -8,7 +8,7 @@ supplies view definitions and performs requests to the configured Elasticsearch 
 
 Each host instance supervises one registry entry with its own status, generation, and pending
 calls. The distribution registers an expected identity and executable basename using
-`neruvik_plugin_host::BundledPlugin`. For Elasticsearch the IDE resolves `neruvik-elastic.json`, in the executable directory of the running IDE. The only approved launcher for this ID is `neruvik-elastic` or `neruvik-elastic.exe` on Windows. The manifest and launcher must be regular files that resolve inside that directory. The host checks both on every launch. The fixed slot prevents duplicate registrations. Additional manifests and paths in project settings, the current directory and PATH are outside discovery.
+`neruvik_plugin_host::BundledPlugin`. For Elasticsearch the IDE resolves `neruvik-elastic.json` in the executable directory of the running IDE. A macOS app bundle looks in `Contents/Resources` first and uses the executable directory when the manifest is absent there. The only approved launcher for this ID is `neruvik-elastic` or `neruvik-elastic.exe` on Windows. The manifest and launcher must be regular files that resolve inside their respective directories. The host checks both on every launch. The fixed slot prevents duplicate registrations. Additional manifests and paths in project settings, the current directory and PATH are outside discovery.
 
 ```json
 {

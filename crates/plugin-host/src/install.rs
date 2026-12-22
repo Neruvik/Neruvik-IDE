@@ -52,7 +52,7 @@ impl Installation {
         {
             return Err(Error::Installation);
         }
-        let manifest_path = within(root, &format!("{basename}.json"))?;
+        let manifest_path = manifest_path(root, &format!("{basename}.json"))?;
         let mut bytes = Vec::new();
         std::fs::File::open(manifest_path)
             .and_then(|file| file.take(MAX_MANIFEST + 1).read_to_end(&mut bytes))
@@ -142,6 +142,20 @@ impl DependencyGraph<'_> {
     }
 }
 
+fn manifest_path(root: &Path, name: &str) -> Result<PathBuf, Error> {
+    #[cfg(target_os = "macos")]
+    if root.ends_with("Contents/MacOS")
+        && let Some(contents) = root.parent()
+        && contents.parent().and_then(Path::extension) == Some(std::ffi::OsStr::new("app"))
+    {
+        match within(&contents.join("Resources"), name) {
+            Err(Error::Missing) => {}
+            result => return result,
+        }
+    }
+    within(root, name)
+}
+
 fn within(root: &Path, name: &str) -> Result<PathBuf, Error> {
     let resolved = dunce::canonicalize(root.join(name)).map_err(|error| {
         if error.kind() == std::io::ErrorKind::NotFound {
@@ -182,6 +196,33 @@ mod tests {
             serde_json::to_vec(manifest).unwrap(),
         )
         .unwrap();
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_macos_bundle_loads_the_manifest_from_resources() {
+        let root = tempfile::tempdir().unwrap();
+        let contents = root.path().join("Neruvik.app/Contents");
+        let binaries = contents.join("MacOS");
+        let resources = contents.join("Resources");
+        fs::create_dir_all(&binaries).unwrap();
+        fs::create_dir_all(&resources).unwrap();
+        let manifest = manifest();
+        fs::write(binaries.join(&manifest.executable), "").unwrap();
+        write_manifest(&resources, &manifest);
+        assert!(Installation::load(&binaries, &BundledPlugin::elastic(), &[]).is_ok());
+
+        fs::remove_file(resources.join("neruvik-elastic.json")).unwrap();
+        write_manifest(root.path(), &manifest);
+        std::os::unix::fs::symlink(
+            root.path().join("neruvik-elastic.json"),
+            resources.join("neruvik-elastic.json"),
+        )
+        .unwrap();
+        assert!(matches!(
+            Installation::load(&binaries, &BundledPlugin::elastic(), &[]),
+            Err(Error::Installation)
+        ));
     }
 
     #[test]

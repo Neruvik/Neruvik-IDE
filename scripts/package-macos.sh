@@ -28,6 +28,7 @@ for executable in neruvik neruvik-elastic neruvik-http-script neruvik-http-clien
 done
 sh scripts/stage-elastic-plugin.sh "$bundle/Contents/MacOS"
 sh scripts/stage-optional-plugins.sh "$bundle/Contents/MacOS"
+mv "$bundle/Contents/MacOS/"*.json "$bundle/Contents/Resources/"
 codesign --force --sign - "$bundle/Contents/MacOS/neruvik-elastic"
 for executable in neruvik-http-script neruvik-http-client neruvik-framework neruvik-sqlite neruvik-postgres neruvik-mysql; do
     codesign --force --sign - "$bundle/Contents/MacOS/$executable"

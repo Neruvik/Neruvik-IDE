@@ -22,6 +22,9 @@ from runpy import run_path
 import sys
 
 directory = Path(sys.argv[1])
+manifests = directory
+if directory.name == "MacOS" and directory.parent.name == "Contents" and directory.parent.parent.suffix == ".app":
+    manifests = directory.parent / "Resources"
 exercise = run_path("scripts/check-plugin-examples.py")["exercise"]
 for name, plugin_id, capability in (
     ("neruvik-http-client", "neruvik.http", "neruvik.http.v1"),
@@ -30,7 +33,7 @@ for name, plugin_id, capability in (
     ("neruvik-postgres", "neruvik.database.postgres", "neruvik.database.v1"),
     ("neruvik-mysql", "neruvik.database.mysql", "neruvik.database.v1"),
 ):
-    manifest = json.loads((directory / f"{name}.json").read_text(encoding="utf-8"))
+    manifest = json.loads((manifests / f"{name}.json").read_text(encoding="utf-8"))
     identity = {"id": plugin_id, "protocol_version": 1, "capabilities": [capability]}
     assert all(manifest[key] == value for key, value in identity.items()), manifest
     assert exercise(directory, name, identity, []) == []
