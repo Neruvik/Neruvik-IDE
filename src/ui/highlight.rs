@@ -1,6 +1,8 @@
 //! Incremental syntax coloring with a cached laid-out galley.
 
-use crate::{Color32, FontId, LayoutJob, LinesWithEndings, SyntaxSet, TextFormat, pal};
+use crate::{
+    Color32, FontId, LayoutJob, LinesWithEndings, SyntaxSet, TextFormat, pal, theme::Palette,
+};
 use eframe::egui::{self, text::Galley};
 use std::{ops::Range, sync::Arc};
 use syntect::{
@@ -65,7 +67,30 @@ pub(crate) struct Highlight {
     revision: u64,
     /// The last pair found, for the caret and the revision it was found at.
     bracket: Option<(usize, u64, Option<crate::brackets::Pair>)>,
-    galley: Option<(Arc<Galley>, f32)>,
+    /// The id of the palette the colors are from.
+    palette: &'static str,
+    laid_out: Option<LaidOut>,
+}
+
+/// The last layout, and what tells that it can still be drawn.
+struct LaidOut {
+    galley: Arc<Galley>,
+    scale: f32,
+    probe: Arc<Galley>,
+}
+
+/// A layout that egui keeps for as long as its font atlas. A galley points at its glyphs in
+/// the atlas, which egui starts over when it fills up or when the theme switches between
+/// dark and light. It then forgets its own layouts, so another probe means another atlas.
+/// Asked for on every frame, or egui forgets it for not being used.
+fn atlas_probe(ui: &egui::Ui) -> Arc<Galley> {
+    ui.fonts_mut(|fonts| {
+        fonts.layout_no_wrap(
+            "x".to_owned(),
+            FontId::monospace(12.0),
+            Color32::PLACEHOLDER,
+        )
+    })
 }
 
 impl Highlight {
@@ -73,36 +98,52 @@ impl Highlight {
     pub(crate) fn galley(&mut self, ui: &egui::Ui, text: &str, source: &Source<'_>) -> Arc<Galley> {
         self.update_if_changed(text, source);
         let scale = ui.ctx().pixels_per_point();
-        if let Some((galley, cached_scale)) = &self.galley
-            && cached_scale.to_bits() == scale.to_bits()
+        let probe = atlas_probe(ui);
+        if let Some(last) = &self.laid_out
+            && last.scale.to_bits() == scale.to_bits()
+            && Arc::ptr_eq(&last.probe, &probe)
         {
-            return Arc::clone(galley);
+            return Arc::clone(&last.galley);
         }
         let galley = ui.fonts_mut(|fonts| fonts.layout_job(self.job.clone()));
-        self.galley = Some((Arc::clone(&galley), scale));
+        self.laid_out = Some(LaidOut {
+            galley: Arc::clone(&galley),
+            scale,
+            probe,
+        });
         galley
     }
 
     /// Colors the text again only when it differs from what was colored last.
     fn update_if_changed(&mut self, text: &str, source: &Source<'_>) {
-        if self.job.text != text
+        self.update_in(text, source, pal());
+    }
+
+    fn update_in(&mut self, text: &str, source: &Source<'_>, palette: &'static Palette) {
+        if self.palette != palette.id {
+            // No line keeps its colors.
+            self.palette = palette.id;
+            self.lines.clear();
+            self.end = None;
+            self.update(text, source, palette);
+        } else if self.job.text != text
             || self.font != *source.font
             || self.row_height.to_bits() != source.row_height.to_bits()
             || self.gaps != source.gaps
         {
-            self.update(text, source);
+            self.update(text, source, palette);
         } else if self.wrap.to_bits() != source.wrap.to_bits() {
             // Only the layout changes, as while a window is resized: the colored pieces stay.
             self.wrap = source.wrap;
             self.job.wrap.max_width = source.wrap;
-            self.galley = None;
+            self.laid_out = None;
         }
     }
 
     /// Re-colors from the first changed line until the parser state matches
     /// the one stored before the same (unchanged) line.
-    fn update(&mut self, text: &str, source: &Source<'_>) {
-        self.galley = None;
+    fn update(&mut self, text: &str, source: &Source<'_>, palette: &Palette) {
+        self.laid_out = None;
         self.revision += 1;
         let new_lines: Vec<&str> = LinesWithEndings::from(text).collect();
         let old = std::mem::take(&mut self.lines);
@@ -144,7 +185,13 @@ impl Highlight {
                 }
             }
             let before = state.clone();
-            head.push(color_line(text, before, &mut state, &highlighter, source));
+            head.push(color_line(
+                text,
+                before,
+                &mut state,
+                &highlighter,
+                (source, palette),
+            ));
         }
         if !converged {
             self.end = Some(state);
@@ -237,7 +284,7 @@ fn color_line(
     before: Snapshot,
     state: &mut Snapshot,
     highlighter: &Highlighter<'_>,
-    source: &Source<'_>,
+    (source, palette): (&Source<'_>, &Palette),
 ) -> Line {
     let mut inert = Vec::new();
     let colored = match state.parse.parse_line(text, source.syntax_set) {
@@ -245,16 +292,16 @@ fn color_line(
             let zones = zones(text, &ops, &mut state.scopes, &mut state.doc);
             inert = zones.inert;
             let colored = RangedHighlightIterator::new(&mut state.color, &ops, text, highlighter)
-                .map(|(style, _, range)| (range, syntax_color(style.foreground, pal())))
+                .map(|(style, _, range)| (range, syntax_color(style.foreground, palette)))
                 .collect::<Vec<_>>();
             // The PHP grammar sees a doc comment only when its first line ends at `/**`.
             if source.syntax.name == "PHP" {
-                color_tags(colored, &tags(text, &zones.doc), highlighter)
+                color_tags(colored, &tags(text, &zones.doc), (highlighter, palette))
             } else {
                 colored
             }
         }
-        Err(_) => vec![(0..text.len(), pal().muted)],
+        Err(_) => vec![(0..text.len(), palette.muted)],
     };
     let mut runs = Vec::new();
     let mut column = 0;
@@ -374,7 +421,7 @@ fn tags(text: &str, doc: &[Range<usize>]) -> Vec<Range<usize>> {
 }
 
 /// The theme's color of a tag in a doc block.
-fn tag_color(highlighter: &Highlighter<'_>) -> Color32 {
+fn tag_color(highlighter: &Highlighter<'_>, palette: &Palette) -> Color32 {
     let stack: Vec<Scope> = [
         "source.php",
         "comment.block.documentation.phpdoc.php",
@@ -383,19 +430,19 @@ fn tag_color(highlighter: &Highlighter<'_>) -> Color32 {
     .into_iter()
     .filter_map(|scope| Scope::new(scope).ok())
     .collect();
-    syntax_color(highlighter.style_for_stack(&stack).foreground, pal())
+    syntax_color(highlighter.style_for_stack(&stack).foreground, palette)
 }
 
 /// Splits the colored pieces so that each tag has the theme's color for one.
 fn color_tags(
     parts: Vec<(Range<usize>, Color32)>,
     tags: &[Range<usize>],
-    highlighter: &Highlighter<'_>,
+    (highlighter, palette): (&Highlighter<'_>, &Palette),
 ) -> Vec<(Range<usize>, Color32)> {
     if tags.is_empty() {
         return parts;
     }
-    let color = tag_color(highlighter);
+    let color = tag_color(highlighter, palette);
     let mut split = Vec::with_capacity(parts.len() + tags.len() * 2);
     for (part, base) in parts {
         let mut from = part.start;
@@ -454,7 +501,7 @@ pub(crate) fn colored_lines(
         .collect()
 }
 
-fn syntax_color(color: syntect::highlighting::Color, palette: &crate::theme::Palette) -> Color32 {
+fn syntax_color(color: syntect::highlighting::Color, palette: &Palette) -> Color32 {
     // Adjust only editor tokens, keeping the shared UI accents unchanged.
     let readable = |token: Color32| match palette.id {
         "darcula" => token.lerp_to_gamma(palette.ink, 0.45),
@@ -495,6 +542,7 @@ fn legible(color: Color32, light: bool, soft: Color32) -> Color32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::RunUiQuiet as _;
 
     #[test]
     fn pale_syntax_colors_are_darkened_only_on_light_palettes() {
@@ -613,6 +661,76 @@ mod tests {
             assert_eq!(incremental.rows, full.rows);
             assert_eq!(incremental.inert, full.inert);
         }
+    }
+
+    /// A galley points into the font atlas, which starts over when the theme switches
+    /// between dark and light: the code was drawn as pieces of other glyphs.
+    #[test]
+    fn a_new_font_atlas_lays_the_text_out_again() {
+        let (syntaxes, themes) = (
+            SyntaxSet::load_defaults_newlines(),
+            ThemeSet::load_defaults(),
+        );
+        let font = FontId::monospace(14.0);
+        let source = plain_source(&syntaxes, &themes, &font, &[]);
+        let glyphs = |galley: &Galley| -> Vec<_> {
+            let rows = galley.rows.iter();
+            rows.flat_map(|row| row.glyphs.iter().map(|glyph| glyph.uv_rect))
+                .collect()
+        };
+        let ctx = egui::Context::default();
+        ctx.set_theme(egui::Theme::Dark);
+        let mut highlight = Highlight::default();
+        let mut frame = |before: &str| {
+            let mut drawn = None;
+            let _ = ctx.run_ui_quiet(egui::RawInput::default(), |ui| {
+                ui.label(before);
+                let galley = highlight.galley(ui, "let code = 1;\n", &source);
+                let job = highlight.job.clone();
+                let fresh = ui.fonts_mut(|fonts| fonts.layout_job(job));
+                assert_eq!(glyphs(&galley), glyphs(&fresh), "after {before:?}");
+                drawn = Some(galley);
+            });
+            drawn.expect("the frame ran")
+        };
+        // The label takes room in the atlas first, so that the glyphs move in the next one.
+        let dark = frame("Some other text 0123456789");
+        assert!(Arc::ptr_eq(&dark, &frame("")), "kept while nothing changed");
+        ctx.set_theme(egui::Theme::Light);
+        let light = frame("");
+        assert!(!Arc::ptr_eq(&dark, &light));
+        assert!(Arc::ptr_eq(&light, &frame("")), "kept in the new atlas");
+    }
+
+    #[test]
+    fn another_palette_colors_every_line_again() {
+        let (syntaxes, themes) = (
+            SyntaxSet::load_defaults_newlines(),
+            ThemeSet::load_defaults(),
+        );
+        let font = FontId::monospace(14.0);
+        let source = Source {
+            syntax: syntaxes
+                .find_syntax_by_extension("rs")
+                .expect("rust syntax"),
+            ..plain_source(&syntaxes, &themes, &font, &[])
+        };
+        let palette = |light| {
+            let mut palettes = crate::theme::PALETTES.iter();
+            palettes
+                .find(|palette| palette.is_light() == light)
+                .expect("a palette of each kind")
+        };
+        let text = sample();
+        let mut switched = Highlight::default();
+        switched.update_in(&text, &source, palette(false));
+        let dark = switched.rows.clone();
+        switched.update_in(&text, &source, palette(true));
+        let mut light = Highlight::default();
+        light.update_in(&text, &source, palette(true));
+        assert_ne!(switched.rows, dark);
+        assert_eq!(switched.rows, light.rows);
+        assert_eq!(switched.job.sections, light.job.sections);
     }
 
     fn plain_source<'a>(

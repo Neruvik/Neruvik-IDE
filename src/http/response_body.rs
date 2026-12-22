@@ -60,8 +60,9 @@ enum Picture {
 pub(super) struct Shown {
     /// The file of the body, and how it is shown; none for a response with no file.
     pub(super) info: Option<Info>,
-    /// The lines of a body that is neither JSON nor plain, colored once.
-    colored: Option<Vec<LayoutJob>>,
+    /// The lines of a body that is neither JSON nor plain, colored once for each palette:
+    /// the palette's id comes first.
+    colored: Option<(&'static str, Vec<LayoutJob>)>,
     picture: Option<(PathBuf, Picture)>,
     pub(super) find: Find,
 }
@@ -192,8 +193,13 @@ impl App {
         let lines: Vec<&str> = parsed.body.lines().collect();
         let marks = self.search_bar(ui, &lines);
         let style = style_of(&info.file);
-        if matches!(style, Style::Grammar) && self.http.response.colored.is_none() {
-            self.http.response.colored = Some(self.color_body(&info.file, parsed.body));
+        let palette = pal().id;
+        let current = |(colored_in, _): &(&str, Vec<LayoutJob>)| *colored_in == palette;
+        if matches!(style, Style::Grammar)
+            && !self.http.response.colored.as_ref().is_some_and(current)
+        {
+            let lines = self.color_body(&info.file, parsed.body);
+            self.http.response.colored = Some((palette, lines));
         }
         let find = &mut self.http.response.find;
         let current = marks.get(find.current).copied();
@@ -204,7 +210,12 @@ impl App {
         let rows = Rows {
             lines: &lines,
             style: &style,
-            colored: self.http.response.colored.as_deref(),
+            colored: self
+                .http
+                .response
+                .colored
+                .as_ref()
+                .map(|(_, lines)| lines.as_slice()),
             errors,
             marks: &marks,
             current,
