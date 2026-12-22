@@ -647,9 +647,15 @@ impl App {
             self.preferences.indent,
             &mut tab.undo,
         );
-        ctx.input_mut(|input| input.events = outcome.rest);
-        if !outcome.later.is_empty() {
-            carets.later = outcome.later;
+        let mut rest = outcome.rest;
+        let mut later = outcome.later;
+        if crate::phpdoc::is_php(&tab.relative) {
+            // What was held by the carets came after all of `rest`.
+            later.splice(0..0, hold_after_enter(&mut rest));
+        }
+        ctx.input_mut(|input| input.events = rest);
+        if !later.is_empty() {
+            carets.later = later;
             ctx.request_repaint();
         }
 
@@ -1158,6 +1164,40 @@ fn completion_list(ui: &mut Ui, completion: &crate::Completion, scroll: bool) ->
             }
         });
     choose
+}
+
+/// Takes out of `events` what follows an Enter, when any of it is more input. In PHP
+/// that Enter may write a doc block, which becomes an undo step only after the text edit
+/// has returned: input handled in the same pass would be undone together with the block.
+fn hold_after_enter(events: &mut Vec<egui::Event>) -> Vec<egui::Event> {
+    use egui::Event;
+    let Some(enter) = events.iter().position(|event| {
+        matches!(
+            event,
+            Event::Key {
+                key: Key::Enter,
+                pressed: true,
+                ..
+            }
+        )
+    }) else {
+        return Vec::new();
+    };
+    let more = events[enter + 1..].iter().any(|event| {
+        matches!(
+            event,
+            Event::Key { pressed: true, .. }
+                | Event::Text(_)
+                | Event::Paste(_)
+                | Event::Cut
+                | Event::Ime(_)
+        )
+    });
+    if more {
+        events.split_off(enter + 1)
+    } else {
+        Vec::new()
+    }
 }
 
 pub(crate) fn editor_id(root: Option<&Path>, path: &Path) -> egui::Id {
@@ -4350,6 +4390,25 @@ mod caret_tests {
             "<?php\n/**\nfunction load($id) {\n    return $id;\n}\n"
         );
         assert_eq!(harness.app.tabs[0].cursor, 9);
+        Ok(())
+    }
+
+    #[test]
+    fn input_in_the_frame_of_the_block_enter_is_its_own_undo_step() -> io::Result<()> {
+        let mut harness = php(LOAD)?;
+        jump(&mut harness, 6, 6);
+        type_text(&mut harness, "/**");
+        harness.frame(vec![], Modifiers::NONE);
+        harness.frame(
+            vec![key(Key::Enter, Modifiers::NONE), Event::Text("X".into())],
+            Modifiers::NONE,
+        );
+        harness.frame(vec![], Modifiers::NONE);
+        let written = "<?php\n/**\n * X\n *\n * @param mixed $id\n * @return mixed\n */\nfunction load($id) {\n    return $id;\n}\n";
+        assert_eq!(harness.text(), written);
+        let undo = Modifiers::COMMAND | Modifiers::CTRL;
+        harness.frame(vec![key(Key::Z, undo)], undo);
+        assert_eq!(harness.text(), written.replace(" * X", " * "));
         Ok(())
     }
 
