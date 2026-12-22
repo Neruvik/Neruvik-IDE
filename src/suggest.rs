@@ -550,7 +550,7 @@ impl crate::App {
             return;
         }
         self.suggest
-            .ask(model, &root, &tab.relative, &tab.text, tab.cursor);
+            .ask(model, &root, &tab.relative, &tab.text, tab.view.cursor);
     }
 }
 

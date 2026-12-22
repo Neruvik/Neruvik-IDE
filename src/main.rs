@@ -458,16 +458,14 @@ struct Document {
     disk: String,
     disk_generation: u64,
     changes: u64,
-    cursor: usize,
+    /// What the editor on screen shows of it.
+    view: ui::editor::ViewState,
     cached_position: Cell<Option<(u64, usize, language::Position)>>,
     cached_line_count: Cell<Option<(u64, usize)>>,
     pending_jump: Option<PendingJump>,
     formatted_cursor: Option<usize>,
-    highlight: Option<ui::editor::Highlight>,
     crlf: bool,
     undo: undo::Undo,
-    /// What is folded, and the text the editor shows for it.
-    view: foldview::FoldView,
     auto_save: autosave::State,
     pending_save: Option<save::PendingSave>,
     pending_write: Option<save::PendingWrite>,
@@ -484,13 +482,13 @@ impl Document {
     fn cursor_position(&self) -> language::Position {
         if let Some((revision, cursor, position)) = self.cached_position.get()
             && revision == self.changes
-            && cursor == self.cursor
+            && cursor == self.view.cursor
         {
             return position;
         }
-        let position = language::position(&self.text, self.cursor);
+        let position = language::position(&self.text, self.view.cursor);
         self.cached_position
-            .set(Some((self.changes, self.cursor, position)));
+            .set(Some((self.changes, self.view.cursor, position)));
         position
     }
 
@@ -556,7 +554,7 @@ impl Document {
         self.server_edit_requires_save = false;
         self.changes += 1;
         self.formatted_cursor = None;
-        self.highlight = None;
+        self.view.highlight = None;
     }
 
     fn set_disk_baseline(&mut self, text: String, crlf: bool, disk: String) {
@@ -1434,15 +1432,13 @@ impl App {
                 disk,
                 disk_generation: 0,
                 changes: 0,
-                cursor: 0,
+                view: ui::editor::ViewState::default(),
                 cached_position: Cell::default(),
                 cached_line_count: Cell::default(),
                 pending_jump: None,
                 formatted_cursor: None,
-                highlight: None,
                 crlf,
                 undo: undo::Undo::default(),
-                view: foldview::FoldView::default(),
                 auto_save: autosave::State::default(),
                 pending_save: None,
                 pending_write: None,
@@ -1857,7 +1853,7 @@ impl App {
     fn servers_changed(&mut self) {
         // What the earlier servers reported must not decide what folds now.
         for tab in &mut self.tabs {
-            tab.view.forget_reports();
+            tab.view.folds.forget_reports();
         }
         self.clients.clear();
         self.failed_servers.clear();
@@ -2159,7 +2155,8 @@ impl App {
                 }
                 Operation::CodeActions => {
                     let diagnostics = self.diagnostics.for_server(&uri, &key);
-                    params = code_actions::action_params(&uri, &tab.text, tab.cursor, diagnostics);
+                    params =
+                        code_actions::action_params(&uri, &tab.text, tab.view.cursor, diagnostics);
                     "codeAction"
                 }
                 Operation::Format => {
@@ -2183,7 +2180,7 @@ impl App {
                     operation,
                     path: tab.relative.clone(),
                     changes: tab.changes,
-                    cursor: tab.cursor,
+                    cursor: tab.view.cursor,
                     sent: Instant::now(),
                 });
                 if !quiet {
@@ -2251,6 +2248,7 @@ impl App {
                 });
         // An answer without ranges still ends the asking for this text.
         tab.view
+            .folds
             .report(&tab.text, folding::from_ranges(&tab.text, &ranges));
     }
 
@@ -2264,7 +2262,7 @@ impl App {
         };
         if request.path != tab.relative
             || request.changes != tab.changes
-            || request.cursor != tab.cursor
+            || request.cursor != tab.view.cursor
         {
             return;
         }
@@ -2368,7 +2366,7 @@ impl App {
             return;
         }
         if let Some(tab) = self.active.map(|index| &mut self.tabs[index]) {
-            let after = byte_at(&tab.text, tab.cursor)
+            let after = byte_at(&tab.text, tab.view.cursor)
                 .saturating_add(1)
                 .min(tab.text.len());
             let next = tab
@@ -3302,7 +3300,7 @@ mod tests {
         )?;
         editor.open_project(root, &ctx);
         editor.open_tab(Path::new("src/Action.php"));
-        editor.tabs[0].cursor = PHP_ACTION.find("find").expect("method name in fixture") + 2;
+        editor.tabs[0].view.cursor = PHP_ACTION.find("find").expect("method name in fixture") + 2;
         let is_find = |item: &completion::Item| item.presentation().0.starts_with("find");
         wait_for_php(&mut editor, &ctx, Operation::Complete, |editor| {
             editor.completion.items.iter().any(is_find)
@@ -3336,7 +3334,7 @@ mod tests {
         editor.recent_path = None;
         editor.open_project(temp.path(), &ctx);
         editor.open_tab(Path::new("src/Search.php"));
-        editor.tabs[0].cursor = PHP_DECLARATION
+        editor.tabs[0].view.cursor = PHP_DECLARATION
             .find("find")
             .expect("method name in fixture")
             + 2;

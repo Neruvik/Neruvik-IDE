@@ -683,7 +683,7 @@ impl App {
                 if count > 0 {
                     tab.text = text;
                     tab.changes += 1;
-                    tab.highlight = None;
+                    tab.view.highlight = None;
                     total += count;
                     files += 1;
                 }

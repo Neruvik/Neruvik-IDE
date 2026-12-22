@@ -128,10 +128,10 @@ impl App {
         let tab = &mut self.tabs[index];
         tab.text = text;
         tab.changes += 1;
-        tab.highlight = None;
-        tab.cursor = tab.cursor.min(tab.text.chars().count());
+        tab.view.highlight = None;
+        tab.view.cursor = tab.view.cursor.min(tab.text.chars().count());
         if self.active == Some(index) {
-            tab.formatted_cursor = Some(tab.cursor);
+            tab.formatted_cursor = Some(tab.view.cursor);
             self.reset_suggestions();
         }
     }

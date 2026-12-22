@@ -1,3 +1,7 @@
+mod view_state;
+
+pub(crate) use view_state::ViewState;
+
 use super::highlight::MapRun;
 pub(crate) use super::highlight::{Highlight, Source};
 use crate::chrome::{paint_clipped, paint_icon, whole};
@@ -21,7 +25,7 @@ impl App {
     pub(crate) fn selected_text(&self, ctx: &Context) -> Option<String> {
         let tab = self.active.and_then(|index| self.tabs.get(index))?;
         let id = editor_id(self.workspace.as_ref().map(Workspace::root), &tab.relative);
-        let (anchor, head) = editor_selection(ctx, id, &tab.view)?;
+        let (anchor, head) = editor_selection(ctx, id, &tab.view.folds)?;
         let (a, b) = (anchor.min(head), anchor.max(head));
         (a != b).then(|| tab.text.chars().skip(a).take(b - a).collect())
     }
@@ -252,8 +256,8 @@ impl App {
         let http = crate::http::is_http_file(&self.tabs[index].relative);
         let tab = &mut self.tabs[index];
         let blame = blame_column(&self.blame, tab);
-        let blocks = tab.view.blocks(&tab.text);
-        let previous_cursor = tab.cursor;
+        let blocks = tab.view.folds.blocks(&tab.text);
+        let previous_cursor = tab.view.cursor;
         let syntax_set = file_syntax_set(&self.syntax, &tab.relative);
         let view = CodeView {
             diagnostics: &diagnostics,
@@ -300,10 +304,11 @@ impl App {
         }
         if let Some(rect) = minimap {
             let rows = tab
+                .view
                 .highlight
                 .as_ref()
                 .map_or(&[][..], |highlight| highlight.rows.as_slice());
-            let lines = DisplayLines(tab.view.projection());
+            let lines = DisplayLines(tab.view.folds.projection());
             let current = lines.display(tab.cursor_position().line);
             let total = lines.count().unwrap_or_else(|| tab.line_count());
             if let Some(line) = minimap_view(ui, rect, rows, total, current) {
@@ -320,7 +325,7 @@ impl App {
         }
         if edit.changed {
             self.editor_changed(ctx);
-        } else if jumped || previous_cursor != tab.cursor || request.is_some() {
+        } else if jumped || previous_cursor != tab.view.cursor || request.is_some() {
             self.reset_suggestions();
         }
         if let Some(operation) = request {
@@ -415,7 +420,7 @@ impl App {
                 || request.sent.elapsed() < FOLDING_PATIENCE
         });
         let pending = self.wake_for_folding(ctx);
-        let view = &mut self.tabs[index].view;
+        let view = &mut self.tabs[index].view.folds;
         if pending || !view.report_pending() {
             return;
         }
@@ -425,7 +430,7 @@ impl App {
             ctx.request_repaint_after(rest.saturating_sub(idle));
             return;
         }
-        let wait = self.tabs[index].view.ask_wait();
+        let wait = self.tabs[index].view.folds.ask_wait();
         if !wait.is_zero() {
             // Asked a moment ago, for example before an error came back: wake up when
             // it may be asked again, if a server is there to ask.
@@ -434,7 +439,7 @@ impl App {
             }
             return;
         }
-        if self.tabs[index].view.ask_due() {
+        if self.tabs[index].view.folds.ask_due() {
             self.request(Operation::FoldingRange, ctx, true);
             // The request just sent may stay unanswered: wake up when it expires.
             self.wake_for_folding(ctx);
@@ -446,10 +451,10 @@ impl App {
         let tab = &mut self.tabs[index];
         let mut changed = false;
         if let Some(gutter::Event::Fold { line }) = edit.gutter {
-            changed |= tab.view.toggle(&tab.text, line);
+            changed |= tab.view.folds.toggle(&tab.text, line);
         }
         if let Some(fold) = edit.unfold {
-            changed |= tab.view.unfold_index(fold);
+            changed |= tab.view.folds.unfold_index(fold);
         }
         if let Some(command) = edit.fold_command {
             changed |= self.run_fold_command(index, command);
@@ -466,7 +471,7 @@ impl App {
         let tab = &self.tabs[index];
         let path = tab.relative.clone();
         let breakpoints = self.debugger.lines(&path);
-        let hidden = tab.view.projection().is_some_and(|projection| {
+        let hidden = tab.view.folds.projection().is_some_and(|projection| {
             let row = projection.display_line(line);
             breakpoints
                 .iter()
@@ -474,7 +479,7 @@ impl App {
         });
         if hidden && !breakpoints.contains(&line) {
             let tab = &mut self.tabs[index];
-            if tab.view.toggle(&tab.text, line) {
+            if tab.view.folds.toggle(&tab.text, line) {
                 self.settle_folds(ctx, id, index);
                 return;
             }
@@ -485,7 +490,7 @@ impl App {
     fn run_fold_command(&mut self, index: usize, command: FoldCommand) -> bool {
         let tab = &mut self.tabs[index];
         let line = tab.cursor_position().line;
-        tab.view.run(&tab.text, line, command)
+        tab.view.folds.run(&tab.text, line, command)
     }
 
     /// Folds or opens at the caret (⌘/Ctrl −, + and with Shift all of them).
@@ -515,7 +520,10 @@ impl App {
             .collect();
         let tab = &mut self.tabs[index];
         refresh_folds(ctx, id, tab);
-        tab.cursor = tab.view.to_real(tab.view.to_display(tab.cursor));
+        tab.view.cursor = tab
+            .view
+            .folds
+            .to_real(tab.view.folds.to_display(tab.view.cursor));
         reveal_offsets(ctx, id, tab, &ends);
         ctx.request_repaint();
     }
@@ -523,7 +531,7 @@ impl App {
     /// The gutter's marks on the lines of the display text: a test's mark is only there
     /// while its line is, a breakpoint folds into the header of the block that hides it.
     fn gutter_marks(&self, tab: &Document) -> Vec<Mark> {
-        let lines = DisplayLines(tab.view.projection());
+        let lines = DisplayLines(tab.view.folds.projection());
         let beside_number = |line, icon, role| Mark {
             line: lines.display(line),
             icon,
@@ -566,8 +574,8 @@ impl App {
         };
         refresh_folds(ctx, id, tab);
         reveal_offsets(ctx, id, tab, &[start, end]);
-        set_editor_selection(ctx, id, &tab.view, start, end);
-        tab.cursor = end;
+        set_editor_selection(ctx, id, &tab.view.folds, start, end);
+        tab.view.cursor = end;
         true
     }
 
@@ -580,7 +588,7 @@ impl App {
         match self.active.map(|index| &self.tabs[index]) {
             Some(tab) if self.preferences.suggestions => {
                 self.suggest
-                    .edited(ghost, &tab.relative, &tab.text, tab.cursor);
+                    .edited(ghost, &tab.relative, &tab.text, tab.view.cursor);
             }
             _ => self.suggest.dismiss(),
         }
@@ -642,11 +650,12 @@ impl App {
         }
         carets.visible = tab
             .view
+            .folds
             .projection()
             .map(|projection| projection.visible_lines().to_vec());
         if !carets.is_multi() {
-            let (anchor, head) =
-                editor_selection(ctx, id, &tab.view).unwrap_or((tab.cursor, tab.cursor));
+            let (anchor, head) = editor_selection(ctx, id, &tab.view.folds)
+                .unwrap_or((tab.view.cursor, tab.view.cursor));
             carets.sync(anchor, head);
         }
         tab.undo.feed(now, &Snapshot::new(&tab.text, carets.list()));
@@ -680,7 +689,7 @@ impl App {
             let exact = carets
                 .edits
                 .take()
-                .and_then(|edits| tab.view.follow_edits(&edits, &tab.text));
+                .and_then(|edits| tab.view.folds.follow_edits(&edits, &tab.text));
             match exact {
                 Some(shift) => carry_selection(ctx, id, tab, &shift),
                 None => refresh_folds(ctx, id, tab),
@@ -693,8 +702,8 @@ impl App {
             reveal_offsets(ctx, id, tab, &ends);
         }
         if let Some(primary) = carets.primary().filter(|_| outcome.moved) {
-            set_editor_selection(ctx, id, &tab.view, primary.anchor, primary.head);
-            tab.cursor = primary.head;
+            set_editor_selection(ctx, id, &tab.view.folds, primary.anchor, primary.head);
+            tab.view.cursor = primary.head;
         }
         CaretFrame {
             changed: outcome.changed,
@@ -741,8 +750,11 @@ impl App {
         {
             return None;
         }
-        self.suggest
-            .ghost(&suggest::Key::new(&tab.relative, &tab.text, tab.cursor))
+        self.suggest.ghost(&suggest::Key::new(
+            &tab.relative,
+            &tab.text,
+            tab.view.cursor,
+        ))
     }
 
     /// Tab accepts a suggestion, or else indents; true if it changed the text.
@@ -755,7 +767,7 @@ impl App {
         if self.ghost_text(index).is_none() || !ctx.memory(|memory| memory.has_focus(id)) {
             return false;
         }
-        let single = editor_selection(ctx, id, &self.tabs[index].view)
+        let single = editor_selection(ctx, id, &self.tabs[index].view.folds)
             .is_none_or(|(anchor, head)| anchor == head);
         if !single {
             return false;
@@ -775,19 +787,19 @@ impl App {
             return false;
         }
         let tab = &mut self.tabs[index];
-        let key = suggest::Key::new(&tab.relative, &tab.text, tab.cursor);
+        let key = suggest::Key::new(&tab.relative, &tab.text, tab.view.cursor);
         let Some(insert) = self.suggest.accept(&key) else {
             return false;
         };
         let byte = tab
             .text
             .char_indices()
-            .nth(tab.cursor)
+            .nth(tab.view.cursor)
             .map_or(tab.text.len(), |(byte, _)| byte);
         tab.text.insert_str(byte, &insert);
-        tab.cursor += insert.chars().count();
+        tab.view.cursor += insert.chars().count();
         refresh_folds(ctx, id, tab);
-        set_editor_selection(ctx, id, &tab.view, tab.cursor, tab.cursor);
+        set_editor_selection(ctx, id, &tab.view.folds, tab.view.cursor, tab.view.cursor);
         true
     }
 
@@ -796,7 +808,7 @@ impl App {
         if !ctx.memory(|memory| memory.has_focus(id)) {
             return false;
         }
-        let single = editor_selection(ctx, id, &self.tabs[index].view)
+        let single = editor_selection(ctx, id, &self.tabs[index].view.folds)
             .is_none_or(|(anchor, head)| anchor == head);
         if !single || !ctx.input_mut(|input| input.consume_key(egui::Modifiers::NONE, Key::Tab)) {
             return false;
@@ -804,19 +816,19 @@ impl App {
         let tab = &mut self.tabs[index];
         let insert = preferences::indentation(
             &tab.text,
-            tab.cursor,
+            tab.view.cursor,
             self.preferences.indent,
             preferences::uses_tabs(&tab.text),
         );
         let byte = tab
             .text
             .char_indices()
-            .nth(tab.cursor)
+            .nth(tab.view.cursor)
             .map_or(tab.text.len(), |(byte, _)| byte);
         tab.text.insert_str(byte, &insert);
-        tab.cursor += insert.chars().count();
+        tab.view.cursor += insert.chars().count();
         refresh_folds(ctx, id, tab);
-        set_editor_selection(ctx, id, &tab.view, tab.cursor, tab.cursor);
+        set_editor_selection(ctx, id, &tab.view.folds, tab.view.cursor, tab.view.cursor);
         true
     }
 
@@ -1436,13 +1448,13 @@ impl Layout {
 /// Outline the match at the caret. While Find has the focus, the editor draws no caret or
 /// selection that would show it.
 fn outline_match(ui: &Ui, tab: &Document, query: &str) {
-    let found =
-        !query.is_empty() && tab.text[crate::byte_at(&tab.text, tab.cursor)..].starts_with(query);
+    let found = !query.is_empty()
+        && tab.text[crate::byte_at(&tab.text, tab.view.cursor)..].starts_with(query);
     if let Some(layout) = Layout::load(ui.ctx()).filter(|_| found) {
-        let end = tab.cursor + query.chars().count();
+        let end = tab.view.cursor + query.chars().count();
         layout.outline(
             ui,
-            tab.view.to_display(tab.cursor)..tab.view.to_display(end),
+            tab.view.folds.to_display(tab.view.cursor)..tab.view.folds.to_display(end),
         );
     }
 }
@@ -1638,14 +1650,14 @@ impl CodeView<'_> {
         refresh_folds(&ctx, self.id, tab);
         // Cache only real coordinates, before swapping in the projected text.
         let cursor_line = (!self.indented).then(|| tab.cursor_position().line);
-        let Some(display) = tab.view.display_text().map(str::to_owned) else {
+        let Some(display) = tab.view.folds.display_text().map(str::to_owned) else {
             return self.show(ui, tab, carets, cursor_line, None);
         };
-        let mut view = std::mem::take(&mut tab.view);
+        let mut view = std::mem::take(&mut tab.view.folds);
         let real = std::mem::replace(&mut tab.text, display);
-        let cursor = tab.cursor;
+        let cursor = tab.view.cursor;
         let selection = editor_selection(&ctx, self.id, &view);
-        tab.cursor = view.to_display(cursor);
+        tab.view.cursor = view.to_display(cursor);
         let Some(projection) = view.projection() else {
             unreachable!("the display text came from it");
         };
@@ -1663,7 +1675,7 @@ impl CodeView<'_> {
             .gutter
             .map(|event| event.map_line(|line| projection.real_line(line)));
         let shown = std::mem::replace(&mut tab.text, real);
-        let widget = (tab.cursor, edit.selection);
+        let widget = (tab.view.cursor, edit.selection);
         let settled = view.settle(&mut tab.text, &edit.changes, &shown);
         let unfolded = matches!(settled, Settled::Unfolded { .. });
         let to_real = |display: usize| match &settled {
@@ -1674,16 +1686,16 @@ impl CodeView<'_> {
             // The change is dropped; the cursor stays where it was, or where the dropped
             // change was when earlier ones went through.
             if edited {
-                tab.cursor = at;
+                tab.view.cursor = at;
                 edit.selection = Some((at, at));
             } else {
-                tab.cursor = cursor;
+                tab.view.cursor = cursor;
                 edit.selection = selection;
             }
             edit.changed = edited || self.indented;
             ui.ctx().request_repaint();
         } else {
-            tab.cursor = to_real(widget.0);
+            tab.view.cursor = to_real(widget.0);
             edit.selection = widget.1.map(|(anchor, head)| match &settled {
                 Settled::Edited(held) => held.selection_to_real(anchor, head),
                 _ => view.selection_to_real(anchor, head),
@@ -1695,9 +1707,9 @@ impl CodeView<'_> {
             edit.selection
                 .filter(|_| matches!(settled, Settled::Edited(_)))
         };
-        tab.view = view;
+        tab.view.folds = view;
         if let Some((anchor, head)) = restore {
-            set_editor_selection(&ctx, self.id, &tab.view, anchor, head);
+            set_editor_selection(&ctx, self.id, &tab.view.folds, anchor, head);
         }
         edit
     }
@@ -1842,8 +1854,8 @@ impl CodeView<'_> {
         let Some(cursor) = output.cursor_range else {
             return;
         };
-        tab.cursor = cursor.primary.index.0;
-        edit.selection = Some((cursor.secondary.index.0, tab.cursor));
+        tab.view.cursor = cursor.primary.index.0;
+        edit.selection = Some((cursor.secondary.index.0, tab.view.cursor));
         let scene = output
             .galley
             .pos_from_cursor(cursor.primary)
@@ -2005,7 +2017,7 @@ impl CodeView<'_> {
         ui.add_space(columns.width());
         let active_row = ui.painter().add(egui::Shape::Noop);
         ui.add_space(2.0);
-        let highlight = &mut tab.highlight;
+        let highlight = &mut tab.view.highlight;
         let gaps = self.badge_gaps(ui, fold.map(|fold| fold.projection));
         let source = Source {
             syntax: self.syntax,
@@ -2058,7 +2070,7 @@ impl CodeView<'_> {
         let active_line = cursor_line
             .filter(|_| !output.response.changed())
             .map_or_else(
-                || language::position(&tab.text, tab.cursor).line,
+                || language::position(&tab.text, tab.view.cursor).line,
                 |line| DisplayLines(fold.map(|f| f.projection)).display(line),
             );
         let rows = LineRows::new(&output.galley, row_height);
@@ -2078,13 +2090,13 @@ impl CodeView<'_> {
             ..Edit::default()
         };
         self.follow_caret(ui, &output, tab, &mut edit);
-        let pair = Self::paint_brackets(ui, &output, tab.highlight.as_mut());
+        let pair = Self::paint_brackets(ui, &output, tab.view.highlight.as_mut());
         if let Some(target) = pair
             .filter(|_| self.jump_bracket && !carets.is_multi())
             .map(bracket_target)
         {
             App::take_bracket_jump(ui.ctx());
-            tab.cursor = target;
+            tab.view.cursor = target;
             edit.selection = Some((target, target));
             self.move_caret(ui, &output, target);
         }
@@ -2465,7 +2477,7 @@ pub(crate) fn set_editor_selection(
 /// Brings the document's folds up to date with its text, and the editor's selection with
 /// the display text that results.
 pub(crate) fn refresh_folds(ctx: &Context, id: egui::Id, tab: &mut Document) {
-    if let Some(shift) = tab.view.refresh(&tab.text) {
+    if let Some(shift) = tab.view.folds.refresh(&tab.text) {
         carry_selection(ctx, id, tab, &shift);
     }
 }
@@ -2478,6 +2490,7 @@ fn carry_selection(ctx: &Context, id: egui::Id, tab: &Document, shift: &crate::f
     if let Some(range) = state.cursor.char_range() {
         let (anchor, head) =
             tab.view
+                .folds
                 .shifted_selection(shift, range.secondary.index.0, range.primary.index.0);
         state.cursor.set_char_range(Some(CCursorRange::two(
             CCursor::new(anchor),
@@ -2491,7 +2504,7 @@ fn carry_selection(ctx: &Context, id: egui::Id, tab: &Document, shift: &crate::f
 pub(crate) fn reveal_offsets(ctx: &Context, id: egui::Id, tab: &mut Document, offsets: &[usize]) {
     let mut opened = false;
     for &offset in offsets {
-        opened |= tab.view.unfold_at(offset);
+        opened |= tab.view.folds.unfold_at(offset);
     }
     if opened {
         refresh_folds(ctx, id, tab);
@@ -2982,18 +2995,18 @@ mod completion_tests {
         app.open_tab(first);
         app.open_tab(second);
         app.select(0);
-        app.tabs[0].cursor = 8;
-        app.tabs[1].cursor = 2;
+        app.tabs[0].view.cursor = 8;
+        app.tabs[1].view.cursor = 2;
 
         app.apply_formatted_text(0, "first document\n".into());
         app.select(1);
         assert!(!app.take_jump(&ctx, editor_id(Some(&root), second), 1));
-        assert_eq!(app.tabs[1].cursor, 2);
+        assert_eq!(app.tabs[1].view.cursor, 2);
 
         app.select(0);
         let id = editor_id(Some(&root), first);
         assert!(app.take_jump(&ctx, id, 0));
-        assert_eq!(app.tabs[0].cursor, 8);
+        assert_eq!(app.tabs[0].view.cursor, 8);
         let state = crate::text_edit::TextEditState::load(&ctx, id).expect("editor cursor");
         assert_eq!(
             state.cursor.char_range(),
@@ -3012,7 +3025,7 @@ mod completion_tests {
         app.recent_path = None;
         app.open_project(project.path(), &ctx);
         app.open_tab(Path::new("main.rs"));
-        app.tabs[0].cursor = 2;
+        app.tabs[0].view.cursor = 2;
         app.completion.items = (0..12)
             .map(|index| {
                 crate::completion::Item::Server(
@@ -3071,7 +3084,7 @@ mod completion_tests {
         app.recent_path = None;
         app.open_project(project.path(), &ctx);
         app.open_tab(path);
-        app.tabs[0].cursor = text.chars().count();
+        app.tabs[0].view.cursor = text.chars().count();
         app.request_syntax_completion();
         let labels: Vec<_> = app
             .completion
@@ -3088,7 +3101,7 @@ mod completion_tests {
 
         // A variable after `{{`, closing the braces.
         app.tabs[0].text.push_str("{{ho");
-        app.tabs[0].cursor = app.tabs[0].text.chars().count();
+        app.tabs[0].view.cursor = app.tabs[0].text.chars().count();
         app.request_syntax_completion();
         assert_eq!(app.completion.items[0].presentation().0, "host");
         app.insert_completion(0);
@@ -3284,7 +3297,7 @@ mod completion_tests {
         app.recent_path = None;
         app.open_project(project.path(), &ctx);
         app.open_tab(path);
-        app.tabs[0].cursor = 4;
+        app.tabs[0].view.cursor = 4;
         app.request_syntax_completion();
 
         let server = "typescript-language-server";
@@ -3294,7 +3307,7 @@ mod completion_tests {
             operation: Operation::Complete,
             path: path.to_path_buf(),
             changes: app.tabs[0].changes,
-            cursor: app.tabs[0].cursor,
+            cursor: app.tabs[0].view.cursor,
             sent: Instant::now(),
         });
         app.reply(
@@ -3466,7 +3479,7 @@ mod caret_tests {
             // Frames slower than the editor's rest, as under a loaded test run, already
             // asked for folding ranges; tests start from a text nobody asked about.
             for tab in &mut harness.app.tabs {
-                tab.view.forget_reports();
+                tab.view.folds.forget_reports();
             }
             Ok(harness)
         }
@@ -3634,7 +3647,7 @@ mod caret_tests {
             assert_eq!(crate::ui::statusbar::language_name(&tab.relative), language);
             let set = file_syntax_set(&harness.app.syntax, &tab.relative);
             assert_eq!(syntax_for(set, &tab.relative).name, language);
-            let runs = &tab.highlight.as_ref().expect("highlighted tab").rows[0];
+            let runs = &tab.view.highlight.as_ref().expect("highlighted tab").rows[0];
             assert!(
                 runs.windows(2).any(|pair| pair[0].color != pair[1].color),
                 "{file}"
@@ -3676,7 +3689,7 @@ mod caret_tests {
                 );
                 harness.frame_focused(vec![], Modifiers::NONE, false);
                 assert!(!harness.app.goto.open);
-                assert_eq!(harness.app.tabs[0].cursor, 6, "{os:?} {shortcut:?}");
+                assert_eq!(harness.app.tabs[0].view.cursor, 6, "{os:?} {shortcut:?}");
                 assert_eq!(harness.text(), "first\nneedle");
             }
         }
@@ -3962,7 +3975,8 @@ mod caret_tests {
         let mut harness = Harness::new("ab\ncd\n", egui::os::OperatingSystem::Nix)?;
         let command = Modifiers::COMMAND | Modifiers::CTRL;
         let none = Modifiers::NONE;
-        let state = |harness: &Harness| (harness.text().to_owned(), harness.app.tabs[0].cursor);
+        let state =
+            |harness: &Harness| (harness.text().to_owned(), harness.app.tabs[0].view.cursor);
         let press = |harness: &mut Harness, key_: Key, modifiers: Modifiers| {
             harness.frame(vec![key(key_, modifiers)], modifiers);
             harness.frame(vec![], none);
@@ -4070,14 +4084,18 @@ mod caret_tests {
     fn folded(text: &str) -> io::Result<Harness> {
         let mut harness = Harness::new(text, egui::os::OperatingSystem::Nix)?;
         let tab = &mut harness.app.tabs[0];
-        assert!(tab.view.toggle(&tab.text, 0));
+        assert!(tab.view.folds.toggle(&tab.text, 0));
         harness.frame(vec![], Modifiers::NONE);
         harness.frame(vec![], Modifiers::NONE);
         Ok(harness)
     }
 
     fn display(harness: &Harness) -> Option<String> {
-        harness.app.tabs[0].view.display_text().map(str::to_owned)
+        harness.app.tabs[0]
+            .view
+            .folds
+            .display_text()
+            .map(str::to_owned)
     }
 
     fn jump(harness: &mut Harness, from: usize, to: usize) {
@@ -4103,7 +4121,7 @@ mod caret_tests {
             jump(&mut harness, start, end);
             harness.frame(vec![key(Key::Enter, Modifiers::NONE)], Modifiers::NONE);
             assert_eq!(harness.text(), expected);
-            assert_eq!(harness.app.tabs[0].cursor, cursor);
+            assert_eq!(harness.app.tabs[0].view.cursor, cursor);
         }
         Ok(())
     }
@@ -4130,7 +4148,10 @@ mod caret_tests {
         enter(&mut harness);
         let written = "<?php\n/**\n * \n *\n * @param mixed $id\n * @return mixed\n */\nfunction load($id) {\n    return $id;\n}\n";
         assert_eq!(harness.text(), written);
-        assert_eq!(harness.app.tabs[0].cursor, offset_of(written, "\n *\n"));
+        assert_eq!(
+            harness.app.tabs[0].view.cursor,
+            offset_of(written, "\n *\n")
+        );
         type_text(&mut harness, "Loads.");
         assert!(harness.text().starts_with("<?php\n/**\n * Loads.\n *\n"));
         // Enter inside the block continues it.
@@ -4158,7 +4179,7 @@ mod caret_tests {
             harness.text(),
             "<?php\n/**\nfunction load($id) {\n    return $id;\n}\n"
         );
-        assert_eq!(harness.app.tabs[0].cursor, 9);
+        assert_eq!(harness.app.tabs[0].view.cursor, 9);
         Ok(())
     }
 
@@ -4191,7 +4212,10 @@ mod caret_tests {
         enter(&mut harness);
         let written = "<?php\nclass A\n{\n    /**\n     * \n     *\n     * @param mixed $id\n     * @return void\n     */\n    public function load($id) {}\n}\n";
         assert_eq!(harness.text(), written);
-        assert_eq!(harness.app.tabs[0].cursor, offset_of(written, "\n     *\n"));
+        assert_eq!(
+            harness.app.tabs[0].view.cursor,
+            offset_of(written, "\n     *\n")
+        );
         // One undo puts `/**` back where it was typed.
         let undo = Modifiers::COMMAND | Modifiers::CTRL;
         harness.frame(vec![key(Key::Z, undo)], undo);
@@ -4199,7 +4223,7 @@ mod caret_tests {
             harness.text(),
             "<?php\nclass A\n{\n/**\n    public function load($id) {}\n}\n"
         );
-        assert_eq!(harness.app.tabs[0].cursor, 19);
+        assert_eq!(harness.app.tabs[0].view.cursor, 19);
         Ok(())
     }
 
@@ -4207,7 +4231,7 @@ mod caret_tests {
     fn a_block_is_written_from_a_folded_declaration() -> io::Result<()> {
         let mut harness = php("<?php\n/**\nfunction f($a) {\n    return $a;\n}\n$x;\n")?;
         let tab = &mut harness.app.tabs[0];
-        assert!(tab.view.toggle(&tab.text, 2));
+        assert!(tab.view.folds.toggle(&tab.text, 2));
         harness.frame(vec![], Modifiers::NONE);
         harness.frame(vec![], Modifiers::NONE);
         jump(&mut harness, 9, 9);
@@ -4215,7 +4239,10 @@ mod caret_tests {
         enter(&mut harness);
         let written = "<?php\n/**\n * \n *\n * @param mixed $a\n * @return mixed\n */\nfunction f($a) {\n    return $a;\n}\n$x;\n";
         assert_eq!(harness.text(), written);
-        assert_eq!(harness.app.tabs[0].cursor, offset_of(written, "\n *\n"));
+        assert_eq!(
+            harness.app.tabs[0].view.cursor,
+            offset_of(written, "\n *\n")
+        );
         assert!(display(&harness).is_some_and(|shown| !shown.contains("return $a")));
         Ok(())
     }
@@ -4577,7 +4604,7 @@ mod caret_tests {
         harness.app.select(0);
         harness.app.dock_max = false;
         harness.frame(vec![], Modifiers::NONE);
-        assert_eq!(harness.app.tabs[0].cursor, 0);
+        assert_eq!(harness.app.tabs[0].view.cursor, 0);
         assert_eq!(
             harness.app.tabs[target].pending_destination(),
             Some(&(5..5))
@@ -4585,7 +4612,7 @@ mod caret_tests {
 
         harness.app.select(target);
         harness.frame_focused(vec![], Modifiers::NONE, false);
-        assert_eq!(harness.app.tabs[target].cursor, 5);
+        assert_eq!(harness.app.tabs[target].view.cursor, 5);
         assert!(harness.app.tabs[target].pending_jump.is_none());
         Ok(())
     }
@@ -4609,7 +4636,7 @@ mod caret_tests {
         harness.app.dock_max = false;
         harness.frame(vec![], Modifiers::NONE);
         assert_eq!(harness.app.active, Some(0));
-        assert_eq!(harness.app.tabs[0].cursor, 4);
+        assert_eq!(harness.app.tabs[0].view.cursor, 4);
         Ok(())
     }
 
@@ -4631,7 +4658,7 @@ mod caret_tests {
         assert!(tab.pending_destination().is_none());
         harness.app.dock_max = false;
         harness.frame(vec![], Modifiers::NONE);
-        assert_eq!(harness.app.tabs[0].cursor, 0);
+        assert_eq!(harness.app.tabs[0].view.cursor, 0);
         assert!(harness.app.tabs[0].pending_jump.is_none());
         Ok(())
     }
@@ -4676,7 +4703,7 @@ mod caret_tests {
             .expect("same-text workspace edit");
         harness.app.dock_max = false;
         harness.frame(vec![], Modifiers::NONE);
-        assert_eq!(harness.app.tabs[0].cursor, 4);
+        assert_eq!(harness.app.tabs[0].view.cursor, 4);
         assert_eq!(
             harness.app.selected_text(&harness.ctx).as_deref(),
             Some("irs")
@@ -4695,7 +4722,7 @@ mod caret_tests {
         assert_eq!(tab.cached_position.get(), Some((tab.changes, 3, position)));
         assert_eq!(tab.cached_line_count.get(), Some((tab.changes, 3)));
 
-        tab.cursor = 2;
+        tab.view.cursor = 2;
         assert_eq!(tab.cursor_position().character, 0);
         assert_eq!(tab.line_count(), 3);
         // Keep both the cursor and the byte length fixed across a real reload.
@@ -4724,11 +4751,11 @@ mod caret_tests {
             display(&harness).as_deref(),
             Some("fn a() {}\nfn b() {\n    10\n}\n")
         );
-        assert_eq!(harness.app.tabs[0].cursor, one + 1);
+        assert_eq!(harness.app.tabs[0].view.cursor, one + 1);
         let tab = &harness.app.tabs[0];
         assert_eq!(tab.cursor_position().line, 5);
         assert_eq!(tab.line_count(), 8);
-        let shown = DisplayLines(tab.view.projection());
+        let shown = DisplayLines(tab.view.folds.projection());
         assert_eq!(shown.display(tab.cursor_position().line), 2);
         assert_eq!(shown.count(), Some(5));
         Ok(())
@@ -4743,7 +4770,7 @@ mod caret_tests {
         harness.frame(vec![], Modifiers::NONE);
         assert_eq!(harness.text(), BRACES.replacen("fn a() {", "fn a() {x", 1));
         assert!(display(&harness).is_some(), "still folded");
-        assert_eq!(harness.app.tabs[0].cursor, end + 1);
+        assert_eq!(harness.app.tabs[0].view.cursor, end + 1);
         harness.frame(vec![key(Key::Enter, Modifiers::NONE)], Modifiers::NONE);
         harness.frame(vec![], Modifiers::NONE);
         assert_eq!(harness.text().matches("let x = 1;").count(), 1);
@@ -4756,7 +4783,7 @@ mod caret_tests {
     fn enter_after_a_folded_closer_uses_its_real_line_indentation() -> io::Result<()> {
         let text = "  fn a() {\n    x();\n}\nnext\n";
         let mut harness = Harness::new(text, egui::os::OperatingSystem::Nix)?;
-        let view = &mut harness.app.tabs[0].view;
+        let view = &mut harness.app.tabs[0].view.folds;
         view.report(text, crate::folding::from_ranges(text, &[(0, 2)]));
         assert!(view.toggle(text, 0));
         harness.frame(vec![], Modifiers::NONE);
@@ -4765,7 +4792,7 @@ mod caret_tests {
         jump(&mut harness, after_closer, after_closer);
         harness.frame(vec![key(Key::Enter, Modifiers::NONE)], Modifiers::NONE);
         assert_eq!(harness.text(), "  fn a() {\n    x();\n}\n\nnext\n");
-        assert_eq!(harness.app.tabs[0].cursor, after_closer + 1);
+        assert_eq!(harness.app.tabs[0].view.cursor, after_closer + 1);
         assert!(display(&harness).is_some());
         Ok(())
     }
@@ -4804,9 +4831,13 @@ mod caret_tests {
         let hidden = offset_of(BRACES, "let y");
         jump(&mut harness, hidden, hidden + 3);
         assert!(display(&harness).is_none());
-        assert_eq!(harness.app.tabs[0].cursor, hidden + 3);
+        assert_eq!(harness.app.tabs[0].view.cursor, hidden + 3);
         assert_eq!(
-            super::editor_selection(&harness.ctx, harness.editor, &harness.app.tabs[0].view),
+            super::editor_selection(
+                &harness.ctx,
+                harness.editor,
+                &harness.app.tabs[0].view.folds
+            ),
             Some((hidden, hidden + 3))
         );
         Ok(())
@@ -4836,7 +4867,7 @@ mod caret_tests {
         let text = "foo\nfn a() {\n    bar\n}\nfoo\n";
         let mut harness = Harness::new(text, egui::os::OperatingSystem::Nix)?;
         let tab = &mut harness.app.tabs[0];
-        assert!(tab.view.toggle(&tab.text, 1));
+        assert!(tab.view.folds.toggle(&tab.text, 1));
         harness.frame(vec![], Modifiers::NONE);
         let alt = Modifiers::ALT;
         for _ in 0..2 {
@@ -4866,7 +4897,10 @@ mod caret_tests {
         let second = origin + egui::vec2(harness.char_width() * 3.2, row);
         harness.click(second, Modifiers::NONE);
         harness.frame(vec![], Modifiers::NONE);
-        assert_eq!(harness.app.tabs[0].cursor, offset_of(BRACES, "fn b") + 3);
+        assert_eq!(
+            harness.app.tabs[0].view.cursor,
+            offset_of(BRACES, "fn b") + 3
+        );
         // Alt+Shift adds a caret there, and the first one stays where it was.
         let first = origin + egui::vec2(harness.char_width() * 2.2, 0.0);
         harness.click(first, Modifiers::NONE);
@@ -4960,7 +4994,10 @@ mod caret_tests {
             Some("fn a() {}\nfn b() {\n    1\n}\n")
         );
         // The caret that was inside went to the end of the header.
-        assert_eq!(harness.app.tabs[0].cursor, offset_of(BRACES, "{\n") + 1);
+        assert_eq!(
+            harness.app.tabs[0].view.cursor,
+            offset_of(BRACES, "{\n") + 1
+        );
         harness.frame(vec![key(Key::Plus, command)], command);
         harness.frame(vec![], Modifiers::NONE);
         assert!(display(&harness).is_none());
@@ -5009,7 +5046,7 @@ mod caret_tests {
         let text = "foo\nfn a() {\n    foo\n}\n";
         let mut harness = Harness::new(text, egui::os::OperatingSystem::Nix)?;
         let tab = &mut harness.app.tabs[0];
-        assert!(tab.view.toggle(&tab.text, 1));
+        assert!(tab.view.folds.toggle(&tab.text, 1));
         harness.frame(vec![], Modifiers::NONE);
         let alt = Modifiers::ALT;
         for _ in 0..2 {
@@ -5032,7 +5069,7 @@ mod caret_tests {
         let text = "fn a() {\n    x();\n}\nfn b() {\n    y();\n}\n";
         let mut harness = Harness::new(text, egui::os::OperatingSystem::Nix)?;
         let tab = &mut harness.app.tabs[0];
-        assert!(tab.view.run(&tab.text, 0, FoldCommand::CollapseAll));
+        assert!(tab.view.folds.run(&tab.text, 0, FoldCommand::CollapseAll));
         harness.frame(vec![], Modifiers::NONE);
         harness.frame(vec![], Modifiers::NONE);
         assert_eq!(display(&harness).as_deref(), Some("fn a() {}\nfn b() {}\n"));
@@ -5076,7 +5113,11 @@ mod caret_tests {
             );
             harness.frame(vec![], Modifiers::NONE);
             assert_eq!(
-                super::editor_selection(&harness.ctx, harness.editor, &harness.app.tabs[0].view),
+                super::editor_selection(
+                    &harness.ctx,
+                    harness.editor,
+                    &harness.app.tabs[0].view.folds
+                ),
                 Some((close, close + 1)),
                 "{event:?}: the selection is the bracket"
             );
@@ -5106,7 +5147,11 @@ mod caret_tests {
         harness.frame(vec![], Modifiers::NONE);
         assert!(display(&harness).is_none(), "unfolded");
         assert_eq!(
-            super::editor_selection(&harness.ctx, harness.editor, &harness.app.tabs[0].view),
+            super::editor_selection(
+                &harness.ctx,
+                harness.editor,
+                &harness.app.tabs[0].view.folds
+            ),
             Some((close, close + 1))
         );
         harness.frame(vec![Event::Cut], Modifiers::NONE);
@@ -5122,7 +5167,7 @@ mod caret_tests {
         let mut harness = folded(BRACES)?;
         let tab = &mut harness.app.tabs[0];
         let report = crate::folding::from_ranges(&tab.text, &[(4, 6)]);
-        tab.view.report(&tab.text, report);
+        tab.view.folds.report(&tab.text, report);
         harness.frame(vec![], Modifiers::NONE);
         harness.step = 0.05;
         let (origin, _) = harness.origin();
@@ -5166,7 +5211,7 @@ mod caret_tests {
         let set = file_syntax_set(&harness.app.syntax, &tab.relative);
         assert_eq!(syntax_for(set, &tab.relative).name, "HTTP Request");
         let colors = |row: usize| -> Vec<_> {
-            let runs = &tab.highlight.as_ref().expect("highlighted tab").rows[row];
+            let runs = &tab.view.highlight.as_ref().expect("highlighted tab").rows[row];
             runs.iter().map(|run| run.color).collect()
         };
         // The separator, the method and URL, and a header are not all one color.
@@ -5355,15 +5400,21 @@ mod caret_tests {
         harness.app.tabs[0].jump_to(1);
         harness.frame(vec![], Modifiers::NONE);
         harness.frame(vec![], Modifiers::NONE);
-        assert_eq!(harness.app.tabs[0].cursor, 1);
+        assert_eq!(harness.app.tabs[0].view.cursor, 1);
         let code = Modifiers::COMMAND | Modifiers::SHIFT;
         jump_keys(&mut harness, Key::Backslash, code);
-        assert_eq!(harness.app.tabs[0].cursor, 9, "after the closing bracket");
+        assert_eq!(
+            harness.app.tabs[0].view.cursor, 9,
+            "after the closing bracket"
+        );
         jump_keys(&mut harness, Key::Backslash, code);
-        assert_eq!(harness.app.tabs[0].cursor, 1, "back before the opening one");
+        assert_eq!(
+            harness.app.tabs[0].view.cursor, 1,
+            "back before the opening one"
+        );
         let idea = Modifiers::CTRL | Modifiers::SHIFT;
         jump_keys(&mut harness, Key::M, idea);
-        assert_eq!(harness.app.tabs[0].cursor, 9);
+        assert_eq!(harness.app.tabs[0].view.cursor, 9);
         Ok(())
     }
 
@@ -5379,7 +5430,7 @@ mod caret_tests {
             Key::Backslash,
             Modifiers::COMMAND | Modifiers::SHIFT,
         );
-        assert_eq!(harness.app.tabs[0].cursor, 3);
+        assert_eq!(harness.app.tabs[0].view.cursor, 3);
         Ok(())
     }
 
@@ -5390,7 +5441,7 @@ mod caret_tests {
         let mut harness = Harness::new(BRACES, egui::os::OperatingSystem::Nix)?;
         harness.app.toggle_breakpoint(Path::new("main.rs"), 1);
         let tab = &mut harness.app.tabs[0];
-        assert!(tab.view.toggle(&tab.text, 0));
+        assert!(tab.view.folds.toggle(&tab.text, 0));
         harness.frame(vec![], Modifiers::NONE);
         harness.frame(vec![], Modifiers::NONE);
         harness.step = 0.05;
@@ -5440,12 +5491,12 @@ mod caret_tests {
         let text = "p\nq\nfn a() {\n    x();\n}\nr\n";
         let mut harness = Harness::new(text, egui::os::OperatingSystem::Nix)?;
         let tab = &mut harness.app.tabs[0];
-        assert!(tab.view.toggle(&tab.text, 2));
+        assert!(tab.view.folds.toggle(&tab.text, 2));
         harness.frame(vec![], Modifiers::NONE);
         jump(&mut harness, 0, 0);
         assert!(harness.app.carets.toggle_caret(2));
         // The added caret is the primary one, and the text edit shows it, as after a click.
-        let view = &harness.app.tabs[0].view;
+        let view = &harness.app.tabs[0].view.folds;
         super::set_editor_selection(&harness.ctx, harness.editor, view, 2, 2);
         harness.app.carets.saw(text);
         // A line break at both carets moves the fold two lines down; the caret on `q`
@@ -5508,7 +5559,7 @@ mod caret_tests {
         let command = Modifiers::COMMAND | Modifiers::CTRL;
         let mut harness = Harness::new(text, egui::os::OperatingSystem::Nix)?;
         let tab = &mut harness.app.tabs[0];
-        assert!(tab.view.run(&tab.text, 0, FoldCommand::CollapseAll));
+        assert!(tab.view.folds.run(&tab.text, 0, FoldCommand::CollapseAll));
         harness.frame(vec![], Modifiers::NONE);
         jump(&mut harness, 0, 0);
         harness.frame(vec![key(Key::Equals, command)], command);
@@ -5519,7 +5570,7 @@ mod caret_tests {
         );
         let shifted = command | Modifiers::SHIFT;
         let tab = &mut harness.app.tabs[0];
-        assert!(tab.view.run(&tab.text, 0, FoldCommand::CollapseAll));
+        assert!(tab.view.folds.run(&tab.text, 0, FoldCommand::CollapseAll));
         harness.frame(vec![key(Key::Plus, shifted)], shifted);
         harness.frame(vec![], Modifiers::NONE);
         assert!(display(&harness).is_none(), "all open");
@@ -5533,7 +5584,7 @@ mod caret_tests {
         let text = "before\nfn f() {\n    body();\n}\nafter\n";
         let mut harness = Harness::new(text, egui::os::OperatingSystem::Nix)?;
         let tab = &mut harness.app.tabs[0];
-        assert!(tab.view.toggle(&tab.text, 1));
+        assert!(tab.view.folds.toggle(&tab.text, 1));
         harness.frame(vec![], Modifiers::NONE);
         let header = offset_of(text, "fn f");
         jump(&mut harness, header, header);
@@ -5705,7 +5756,7 @@ mod caret_tests {
             let step = if from_right { 159 - step } else { step };
             let x = origin.x + step as f32 * 2.0;
             harness.click(egui::pos2(x, origin.y), Modifiers::NONE);
-            if display(&harness).is_some() && harness.app.tabs[0].cursor == real {
+            if display(&harness).is_some() && harness.app.tabs[0].view.cursor == real {
                 return Ok(Some(x));
             }
         }
@@ -5811,12 +5862,12 @@ mod caret_tests {
         let text = format!("top\n{text}end");
         let mut harness = Harness::new(&text, egui::os::OperatingSystem::Nix)?;
         let tab = &mut harness.app.tabs[0];
-        assert!(tab.view.run(&tab.text, 0, FoldCommand::CollapseAll));
+        assert!(tab.view.folds.run(&tab.text, 0, FoldCommand::CollapseAll));
         harness.frame(vec![], Modifiers::NONE);
         jump(&mut harness, 0, 0);
         let end = text.chars().count();
         assert!(harness.app.carets.toggle_caret(end));
-        let view = &harness.app.tabs[0].view;
+        let view = &harness.app.tabs[0].view.folds;
         super::set_editor_selection(&harness.ctx, harness.editor, view, end, end);
         harness.app.carets.saw(&text);
         let started = Instant::now();
@@ -5838,7 +5889,7 @@ mod caret_tests {
         let close = offset_of(BRACES, "}\nfn b");
         let mut harness = Harness::new(BRACES, egui::os::OperatingSystem::Mac)?;
         let tab = &mut harness.app.tabs[0];
-        assert!(tab.view.toggle(&tab.text, 0));
+        assert!(tab.view.folds.toggle(&tab.text, 0));
         harness.frame(vec![], Modifiers::NONE);
         jump(&mut harness, close, close + 1);
         harness.frame(
@@ -5861,15 +5912,18 @@ mod caret_tests {
     fn a_folding_error_is_asked_again() -> io::Result<()> {
         let mut harness = Harness::new(BRACES, egui::os::OperatingSystem::Nix)?;
         let tab = &mut harness.app.tabs[0];
-        tab.view.blocks(&tab.text);
-        assert!(tab.view.report_pending());
+        tab.view.folds.blocks(&tab.text);
+        assert!(tab.view.folds.report_pending());
         let request = folding_request("rust", Instant::now());
         let error = serde_json::json!({"id": 7, "error": {"code": -32801, "message": "busy"}});
         harness.app.folding_arrived(&request, &error);
-        assert!(harness.app.tabs[0].view.report_pending(), "still to ask");
+        assert!(
+            harness.app.tabs[0].view.folds.report_pending(),
+            "still to ask"
+        );
         let empty = serde_json::json!({"id": 7, "result": []});
         harness.app.folding_arrived(&request, &empty);
-        assert!(!harness.app.tabs[0].view.report_pending(), "answered");
+        assert!(!harness.app.tabs[0].view.folds.report_pending(), "answered");
         Ok(())
     }
 
@@ -5929,7 +5983,7 @@ mod caret_tests {
         client.capabilities = serde_json::json!({"foldingRangeProvider": true});
         app.clients.insert("rust".to_owned(), client);
         let tab = &mut app.tabs[0];
-        tab.view.blocks(&tab.text);
+        tab.view.folds.blocks(&tab.text);
         app.completion.last_edit = Instant::now()
             .checked_sub(Duration::from_secs(5))
             .expect("five seconds ago");
@@ -6010,12 +6064,12 @@ mod caret_tests {
     fn changing_the_servers_forgets_their_folding_ranges() -> io::Result<()> {
         let mut harness = Harness::new(BRACES, egui::os::OperatingSystem::Nix)?;
         let tab = &mut harness.app.tabs[0];
-        tab.view.blocks(&tab.text);
+        tab.view.folds.blocks(&tab.text);
         let ranges = crate::folding::from_ranges(&tab.text, &[(4, 6)]);
-        tab.view.report(&tab.text, ranges);
-        assert!(!tab.view.report_pending());
+        tab.view.folds.report(&tab.text, ranges);
+        assert!(!tab.view.folds.report_pending());
         harness.app.servers_changed();
-        assert!(harness.app.tabs[0].view.report_pending());
+        assert!(harness.app.tabs[0].view.folds.report_pending());
         Ok(())
     }
 
@@ -6025,7 +6079,7 @@ mod caret_tests {
     fn a_reply_from_another_server_does_not_settle_a_request() -> io::Result<()> {
         let mut harness = Harness::new(BRACES, egui::os::OperatingSystem::Nix)?;
         let tab = &mut harness.app.tabs[0];
-        tab.view.blocks(&tab.text);
+        tab.view.folds.blocks(&tab.text);
         harness
             .app
             .requests
@@ -6033,10 +6087,10 @@ mod caret_tests {
         let reply = serde_json::json!({"id": 7, "result": [{"startLine": 4, "endLine": 6}]});
         harness.app.reply("other", 7, &reply);
         assert!(folding_pending(&harness), "still waiting for rust");
-        assert!(harness.app.tabs[0].view.report_pending());
+        assert!(harness.app.tabs[0].view.folds.report_pending());
         harness.app.reply("rust", 7, &reply);
         assert!(!folding_pending(&harness));
-        assert!(!harness.app.tabs[0].view.report_pending());
+        assert!(!harness.app.tabs[0].view.folds.report_pending());
         Ok(())
     }
 
@@ -6089,8 +6143,8 @@ mod caret_tests {
             .checked_sub(Duration::from_secs(5))
             .expect("a moment ago");
         let tab = &mut alone.app.tabs[0];
-        tab.view.blocks(&tab.text);
-        assert!(tab.view.ask_due());
+        tab.view.folds.blocks(&tab.text);
+        assert!(tab.view.folds.ask_due());
         assert_eq!(
             folding_wake(&mut alone.app),
             Duration::MAX,
@@ -6098,9 +6152,9 @@ mod caret_tests {
         );
         let mut harness = with_silent_server()?;
         let tab = &mut harness.app.tabs[0];
-        tab.view.blocks(&tab.text);
-        assert!(tab.view.ask_due(), "asked now");
-        assert!(tab.view.report_pending());
+        tab.view.folds.blocks(&tab.text);
+        assert!(tab.view.folds.ask_due(), "asked now");
+        assert!(tab.view.folds.report_pending());
         let delay = folding_wake(&mut harness.app);
         assert!(delay <= Duration::from_secs(3), "{delay:?}");
         assert!(delay > Duration::from_secs(2), "{delay:?}");
