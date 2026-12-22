@@ -36,7 +36,7 @@ def main(root):
         market_targets = links_from(market)
         assert alternate.parent / "marketplace.html" in market_targets, market
         targets += market_targets
-        for download in ("Cargo.toml.txt", "main.rs.txt"):
+        for download in ("Cargo.toml.txt", "main.rs.txt", "counter.rs.txt"):
             assert root / "plugins" / download in targets, guide
         for target in targets:
             assert target.is_relative_to(root), target

@@ -36,6 +36,7 @@ jobs:
         run: |
           rsync -a --exclude build-pl.mjs --exclude pl.json site/ _site/
           cp crates/plugin-sdk/examples/echo.rs _site/plugins/main.rs.txt
+          cp crates/plugin-sdk/examples/counter.rs _site/plugins/counter.rs.txt
       - name: Check both plugin guides and build the SDK examples
         run: |
           python3 scripts/check-plugin-guides.py _site
@@ -52,6 +53,9 @@ jobs:
           cp Cargo.lock "$template_root/my-plugin/Cargo.lock"
           cargo build --offline --manifest-path "$template_root/my-plugin/Cargo.toml"
           python3 scripts/check-plugin-examples.py "$template_root/my-plugin/target/debug" --template
+          cp _site/plugins/counter.rs.txt "$template_root/my-plugin/src/main.rs"
+          cargo build --offline --manifest-path "$template_root/my-plugin/Cargo.toml"
+          python3 scripts/check-plugin-examples.py "$template_root/my-plugin/target/debug" --template-counter
       - if: github.event_name != 'pull_request'
         uses: actions/upload-pages-artifact@v5
 

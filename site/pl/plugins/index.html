@@ -14,29 +14,40 @@
   </header>
   <main class="section plugin-guide">
     <h1>Wtyczki natywne</h1>
-    <p>Wtyczki natywne to programy napisane w Rust. IDE uruchamia je w razie potrzeby, wysyła żądania JSON-RPC w ramkach przez standardowe wejście i renderuje widoki deklaratywne w egui. Z tego mechanizmu korzysta dołączona integracja Elasticsearch.</p>
+    <p>Wtyczki natywne to programy napisane w Rust. IDE uruchamia je w razie potrzeby, wysyła żądania JSON-RPC w ramkach przez standardowe wejście i renderuje widoki deklaratywne w egui. Z workerów natywnych korzystają Elasticsearch, klient HTTP, trzy silniki baz danych i wykrywanie frameworków.</p>
     <p><a href="marketplace.html">Przeglądanie i konfiguracja katalogu wtyczek</a></p>
     <h2>Uruchom przykłady SDK</h2>
     <p>W lokalnej kopii repozytorium z Rustem 1.100 lub nowszym zbuduj proces Echo bez interfejsu i panel Counter. Test uruchamia oba procesy, inicjalizuje je przez stdio, sprawdza ich metody i kończy pracę.</p>
     <pre><code>cargo build --locked -p neruvik-plugin-sdk --examples
 python3 scripts/check-plugin-examples.py target/debug/examples</code></pre>
-    <p>Kod <a href="https://github.com/Neruvik/Neruvik-IDE/blob/main/crates/plugin-sdk/examples/echo.rs">Echo</a> pokazuje obsługę żądań. <a href="https://github.com/Neruvik/Neruvik-IDE/blob/main/crates/plugin-sdk/examples/counter.rs">Counter</a> pokazuje montowanie widoku i odsyłanie aktualizacji z numerem rewizji. Aby utworzyć osobny projekt Cargo, pobierz <a href="../../plugins/Cargo.toml.txt" download="Cargo.toml">Cargo.toml</a> i <a href="../../plugins/main.rs.txt" download="main.rs">main.rs</a> i zapisz je w tym układzie.</p>
+    <h2>Zacznij od szablonu Cargo</h2>
+    <p>Zapisz <a href="../../plugins/Cargo.toml.txt" download="Cargo.toml">Cargo.toml</a> i <a href="../../plugins/main.rs.txt" download="main.rs">kod Echo jako main.rs</a> obok kopii repozytorium. Manifest używa względnej ścieżki do SDK. Nazwij katalog repozytorium <code>Neruvik-IDE</code> lub dostosuj ścieżkę zależności.</p>
     <pre><code>Neruvik-IDE/
 my-plugin/
   Cargo.toml
   src/main.rs</code></pre>
-    <p>W katalogu nadrzędnym uruchom <code>cargo build --manifest-path my-plugin/Cargo.toml</code>. Przy adaptowaniu szablonu wybierz własny identyfikator wtyczki i nazwę metody.</p>
-    <h2>Zainstaluj Counter z podpisanego katalogu lokalnego</h2>
-    <p>Zbuduj IDE z Marketplace i przykład w lokalnej kopii repozytorium. Skrypt pakujący wymaga Pythona 3 oraz OpenSSL 3 lub nowszego w PATH. Utworzy nowy katalog i jednorazowy klucz do podpisania przykładu.</p>
+    <p>Z katalogu nadrzędnego zbuduj szablon i uruchom test protokołu. Echo przyjmuje ciąg tekstowy JSON w metodzie <code>example/echo</code> i zwraca go w wyniku.</p>
+    <pre><code>cp Neruvik-IDE/Cargo.lock my-plugin/Cargo.lock
+cargo build --manifest-path my-plugin/Cargo.toml
+python3 Neruvik-IDE/scripts/check-plugin-examples.py my-plugin/target/debug --template</code></pre>
+    <p>Zastąp <code>my-plugin/src/main.rs</code> <a href="../../plugins/counter.rs.txt" download="main.rs">kodem Counter</a>. Zbuduj ten sam plik wykonywalny i sprawdź protokół panelu.</p>
+    <pre><code>cargo build --manifest-path my-plugin/Cargo.toml
+python3 Neruvik-IDE/scripts/check-plugin-examples.py my-plugin/target/debug --template-counter</code></pre>
+    <h2 id="install-counter">Zainstaluj Counter z podpisanego katalogu lokalnego</h2>
+    <p>W katalogu repozytorium zbuduj IDE z Marketplace i spakuj przed chwilą zbudowany plik Counter. Skrypt wymaga Pythona 3 oraz OpenSSL 3 lub nowszego w PATH. Utworzy nowy katalog i jednorazowy klucz do podpisania przykładu.</p>
     <pre><code>cargo build --locked -p neruvik
-cargo build --locked -p neruvik-plugin-sdk --example counter
-python3 scripts/package-sdk-counter.py target/debug/examples/counter target/counter-catalog</code></pre>
-    <p>Na Windows podaj plik <code>counter.exe</code>. Polecenie wypisze bezwzględną ścieżkę do katalogu i jego klucz publiczny. Aby zacząć z czystym profilem, przed uruchomieniem IDE ustaw <code>NERUVIK_CONFIG_DIR</code> na pusty katalog.</p>
+python3 scripts/package-sdk-counter.py ../my-plugin/target/debug/my-neruvik-plugin target/counter-catalog</code></pre>
+    <p>Na Windows dopisz <code>.exe</code> do nazwy pliku wejściowego. Możesz również spakować przykład z repozytorium po zbudowaniu go do <code>target/debug/examples/counter</code>. Skrypt wypisze bezwzględną ścieżkę do <code>catalog.json</code> oraz klucz publiczny. Każde uruchomienie skryptu wymaga nowego katalogu wyjściowego.</p>
+    <p>Skrypt tworzy wydanie <code>example.counter</code>. Przy adaptowaniu szablonu zadbaj o zgodność identyfikatora i możliwości workera z podpisanym wydaniem. <a href="marketplace.html">Przewodnik po katalogu</a> opisuje pola potrzebne przy publikowaniu własnej paczki.</p>
+    <p>Uruchom <code>target/debug/neruvik</code> lub <code>target/debug/neruvik.exe</code> i otwórz projekt. Aby użyć osobnego profilu, przed uruchomieniem ustaw <code>NERUVIK_CONFIG_DIR</code> na nowy katalog.</p>
     <ol>
-      <li>Otwórz projekt. W <strong>Wtyczki projektu → Źródła katalogu</strong> dodaj źródło typu <strong>Lokalny plik lub katalog</strong>. Wpisz nazwę i wklej ścieżkę oraz klucz publiczny.</li>
+      <li>W <strong>Wtyczki projektu → Źródła katalogu</strong> wybierz <strong>Lokalny plik lub katalog</strong>. Wpisz nazwę, wklej ścieżkę i klucz publiczny, a następnie kliknij <strong>Dodaj źródło</strong>.</li>
       <li>Znajdź <strong>SDK Counter</strong> i kliknij <strong>Zainstaluj</strong>. Wybierz <strong>Zezwól i uruchom</strong>, a następnie <strong>Otwórz panel wtyczki</strong>.</li>
-      <li>Kliknij <strong>Count 0</strong> i sprawdź, czy panel pokazuje <strong>Count 1</strong>. Wybierz <strong>Zatrzymaj wtyczkę</strong>, aby zakończyć proces i zamknąć panel. Po ponownym uruchomieniu licznik zaczyna od <strong>Count 0</strong>.</li>
+      <li>Wpisz tekst w polu <strong>Counter draft</strong> i kliknij <strong>Count 0</strong>. Sprawdź <strong>Count 1</strong> i przesłany tekst. Kliknij ponownie, aby sprawdzić, czy szkic przetrwał aktualizację. <strong>Zamknij panel wtyczki</strong> zwalnia widok. Po ponownym otwarciu widzisz stan działającego workera. <strong>Zatrzymaj wtyczkę</strong> kończy proces, więc po użyciu <strong>Zezwól i uruchom</strong> licznik zaczyna od zera.</li>
     </ol>
+    <h2>Połącz worker z SDK i hostem</h2>
+    <p><code>runtime::serve</code> obsługuje inicjalizację i zamykanie procesu. Własne metody zaimplementuj w <code>Plugin::request</code>. Wysyłaj komunikaty JSON-RPC przez stdio z nagłówkiem <code>Content-Length</code>, długością w bajtach UTF-8 i pustym wierszem. Na stdout wysyłaj wyłącznie ramki. Host weryfikuje identyfikator workera, wersję protokołu i możliwości w <code>initialize</code>, a przy zatrzymaniu wywołuje <code>shutdown</code> i wysyła <code>exit</code>.</p>
+    <p>Panel deklaruje <code>neruvik.ui.v1</code> i używa identyfikatora wtyczki jako identyfikatora widoku. Zbuduj widok za pomocą <code>Panel</code> i przekaż <code>ui.mount</code>, <code>ui.event</code> oraz <code>ui.unmount</code> do odpowiednich metod <code>Views</code>. Zdarzenie zawiera przycisk, rewizję widoku i wartości pól z chwili kliknięcia. Aktualizacja zastępująca widok otrzymuje nowszą rewizję. Pola zachowują szkice, gdy ich identyfikatory i typy kontrolek są zgodne.</p>
     <h2>Przebuduj panel Elasticsearch</h2>
     <ol>
       <li>Zbuduj proces poleceniem <code>cargo build --locked -p neruvik-elastic</code> i przygotuj manifest poleceniem <code>sh scripts/stage-elastic-plugin.sh target/debug</code>.</li>
@@ -46,7 +57,8 @@ python3 scripts/package-sdk-counter.py target/debug/examples/counter target/coun
     <p>Zmiany w rendererze egui, typach protokołu lub hoście wymagają przebudowy IDE. <a href="https://github.com/Neruvik/Neruvik-IDE/blob/main/docs/plugins/rest-panel.pl.md">Instrukcja panelu REST</a> opisuje, jak zapisać PID-y IDE i wtyczki, skróty binariów oraz zmieniony wynik.</p>
     <h2>Zaufanie, pakowanie i diagnostyka</h2>
     <p>Proces natywny działa z uprawnieniami użytkownika. Korzystaj z zaufanej dystrybucji. Host sprawdza tożsamość wtyczki, wersję protokołu i zadeklarowane możliwości przed wysłaniem żądań. Manifest i program wtyczki znajdują się obok IDE w paczce ZIP, w <code>Contents/MacOS</code> w pakiecie aplikacji albo w <code>usr/bin</code> w rozpakowanym AppImage.</p>
-    <p>Project Plugins pokazuje stan procesu. Jeśli wtyczki brakuje lub wersja jest niezgodna, zainstaluj pasującą dystrybucję. Jeśli odpowiedź na zapis zaginie, sprawdź stan serwera przed ponowną próbą. Przy migracji z integracji wbudowanej zapisane połączenia i wpisy w magazynie haseł pozostają w IDE.</p>
+    <p>Panel <strong>Wtyczki projektu</strong> pokazuje uruchamianie, działające procesy i błędy. Gdy wtyczki brakuje lub wersja jest niezgodna, przygotuj pasujący plik wykonywalny i manifest. Przy błędzie katalogu lub instalacji sprawdź klucz źródła, system, architekturę, skrót artefaktu i tożsamość deklarowaną przez worker. Host odczytuje i odrzuca stderr procesów natywnych. Własny worker możesz diagnozować lokalnym testem protokołu.</p>
+    <p>Przy migracji z integracji wbudowanej zostaw w IDE renderowanie, zapisane ustawienia i dostęp do magazynu haseł. Przenieś obsługę żądań do workera, przekazuj tylko wybrane połączenie i wymagane dane dostępowe oraz wybierz zaufaną rejestrację paczki. Jeśli odpowiedź na zapis zaginie, sprawdź stan serwera przed ponowną próbą.</p>
     <ul>
       <li><a href="https://github.com/Neruvik/Neruvik-IDE/blob/main/docs/native-plugin-protocol.md">Protokół i przykłady ramek</a></li>
       <li><a href="https://github.com/Neruvik/Neruvik-IDE/blob/main/crates/plugin-sdk/src/lib.rs">Dokumentacja SDK w Rust</a></li>

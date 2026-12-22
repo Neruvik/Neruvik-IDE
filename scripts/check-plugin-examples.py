@@ -1,4 +1,5 @@
 """Exercise the headless and UI SDK examples over the native wire protocol."""
+import argparse
 import io
 import json
 from pathlib import Path
@@ -50,32 +51,47 @@ def exercise(directory, program, identity, requests):
     return items[1:-1]
 
 
-def main(directory, template=False):
+def main(directory, template=None):
     echo = {"id": "example.echo", "protocol_version": 1, "capabilities": ["example/echo"]}
     counter = {
         "id": "example.counter", "protocol_version": 1, "capabilities": ["neruvik.ui.v1"]
     }
-    greeting = "Zażółć"
-    echo_program = "my-neruvik-plugin" if template else "echo"
-    assert exercise(directory, echo_program, echo, [call(3, "example/echo", greeting)]) == [
-        (3, greeting)
-    ]
-    if template:
+    if template != "counter":
+        greeting = "Zażółć"
+        echo_program = "my-neruvik-plugin" if template == "echo" else "echo"
+        assert exercise(directory, echo_program, echo, [call(3, "example/echo", greeting)]) == [
+            (3, greeting)
+        ]
+    if template == "echo":
         return
     view = counter["id"]
+    draft = "Zażółć"
     requests = [
         call(3, "ui.mount", {"view": view, "locale": "en"}),
-        call(4, "ui.event", {"view": view, "revision": 1, "action": "increment", "fields": {}}),
+        call(
+            4, "ui.event",
+            {"view": view, "revision": 1, "action": "increment", "fields": {"draft": draft}},
+        ),
         call(5, "ui.unmount", {"view": view, "revision": 2}),
     ]
-    mount, patch, unmount = exercise(directory, "counter", counter, requests)
+    counter_program = "my-neruvik-plugin" if template == "counter" else "counter"
+    mount, patch, unmount = exercise(directory, counter_program, counter, requests)
     assert mount[0] == 3 and mount[1]["id"] == view and mount[1]["revision"] == 1
     assert patch[0] == 4 and patch[1]["base_revision"] == 1
     replacement = patch[1]["replacement"]
     assert replacement["revision"] == 2
-    assert replacement["sections"][0]["controls"][0]["label"] == "Count 1"
+    section = replacement["sections"][0]
+    assert section["title"] == f"Submitted: {draft}"
+    increment = next(control for control in section["controls"] if control["id"] == "increment")
+    assert increment["label"] == "Count 1"
     assert unmount == (5, None)
 
 
 if __name__ == "__main__":
-    main(Path(sys.argv[1]).resolve(), "--template" in sys.argv[2:])
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("directory", type=Path)
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--template", dest="template", action="store_const", const="echo")
+    mode.add_argument("--template-counter", dest="template", action="store_const", const="counter")
+    args = parser.parse_args()
+    main(args.directory.resolve(), args.template)
