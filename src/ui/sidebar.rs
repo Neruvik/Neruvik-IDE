@@ -517,6 +517,7 @@ impl App {
                 .checkbox(&mut self.custom_lsp, t!("sidebar.plugins.allow_lsp"))
                 .changed();
         let disabled = &mut workspace.settings.disabled_plugins;
+        let languages_changed = language_plugins(ui, disabled);
         let http = neruvik_http::transport::PLUGIN_ID;
         let mut http_enabled = !disabled.iter().any(|id| id == http);
         let mut changed = ui
@@ -557,13 +558,15 @@ impl App {
         } else if workspace.plugins.is_empty() {
             ui.label(t!("sidebar.plugins.none_detected"));
         }
-        if changed {
-            if let Err(error) = workspace::write_json(
+        if (changed || languages_changed)
+            && let Err(error) = workspace::write_json(
                 &workspace.root().join(".neruvik/config.json"),
                 &workspace.settings,
-            ) {
-                self.status = error.to_string();
-            }
+            )
+        {
+            self.status = error.to_string();
+        }
+        if changed {
             workspace.runs =
                 runs::configurations(workspace.root(), &workspace.plugins, &workspace.settings);
             self.task = 0;
@@ -573,6 +576,22 @@ impl App {
         }
         self.extension_panel(ui);
     }
+}
+
+fn language_plugins(ui: &mut Ui, disabled: &mut Vec<String>) -> bool {
+    let mut changed = false;
+    for plugin in crate::native_plugins::languages::bundled() {
+        let mut enabled = !disabled.contains(&plugin.id);
+        if ui.checkbox(&mut enabled, t!(&plugin.name_key)).changed() {
+            if enabled {
+                disabled.retain(|id| id != &plugin.id);
+            } else {
+                disabled.push(plugin.id.clone());
+            }
+            changed = true;
+        }
+    }
+    changed
 }
 
 /// The files whose path contains `query` (already lowercase), at most 100: names that

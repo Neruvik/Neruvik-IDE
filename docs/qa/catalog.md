@@ -15,7 +15,7 @@ Coverage values:
 | `editing.undo` | Undo and redo | `undo.rs`, `ui/editor.rs` | `editing/redo-typing`, `editing/undo-typing` | covered |
 | `editing.clipboard` | Copy, cut and paste | `ui/editor.rs`, `carets.rs` | `editing/copy-and-paste-line`, `editing/cut-and-paste-line` | partial |
 | `editing.line-commands` | Duplicate, move and delete lines | `editing.rs` | `editing/delete-line`, `editing/duplicate-line`, `editing/move-line-down` | covered |
-| `editing.comments` | Toggle line comments | `editing.rs` | `editing/toggle-line-comment`, `editing/uncomment-line` | covered |
+| `editing.comments` | Toggle line comments, including Dockerfile support from the project plugin | `editing.rs`, `native_plugins/languages.rs` | `editing/toggle-line-comment`, `editing/uncomment-line`, `editing/dockerfile-comments`, `editing/dockerfile-plugin-switch` | covered |
 | `editing.multi-cursor` | Alt+Shift+click, Alt+drag, Alt+J | `carets.rs`, `ui/editor.rs` | `editing/click-adds-caret`, `editing/column-selection`, `editing/select-next-occurrence` | partial |
 | `editing.folding` | Fold and unfold code | `folding.rs`, `foldview.rs`, `ui/line_rows.rs` | `editing/fold-all-keeps-text-on-save`, `editing/fold-and-unfold` | covered |
 | `editing.brackets` | Bracket matching and line wrapping | `brackets.rs`, `ui/editor.rs` | | none |

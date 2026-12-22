@@ -1,3 +1,5 @@
+pub(super) mod languages;
+
 use neruvik_plugin_api::Permission;
 use neruvik_plugin_host::{BundledPlugin, Host, ManifestError};
 

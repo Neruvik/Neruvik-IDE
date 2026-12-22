@@ -450,3 +450,6 @@ titlebar.run.once:
 sidebar.plugins.http:
   en: "HTTP Client"
   pl: "Klient HTTP"
+sidebar.plugins.dockerfile:
+  en: "Dockerfile editing"
+  pl: "Edycja Dockerfile"

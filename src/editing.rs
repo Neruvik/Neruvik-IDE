@@ -16,12 +16,10 @@ pub struct Edit {
     pub head: usize,
 }
 
-/// The line comment marker for a file, or `None` when the language has none.
+/// The line comment marker for an editor language supported without a plugin.
 pub fn comment_prefix(path: &Path) -> Option<&'static str> {
     let name = path.file_name()?.to_str()?;
-    if matches!(name, "Makefile" | "makefile" | "GNUmakefile" | "Dockerfile")
-        || name.starts_with(".env")
-    {
+    if matches!(name, "Makefile" | "makefile" | "GNUmakefile") || name.starts_with(".env") {
         return Some("#");
     }
     let ext = path.extension()?.to_str()?.to_ascii_lowercase();
@@ -30,7 +28,7 @@ pub fn comment_prefix(path: &Path) -> Option<&'static str> {
         | "java" | "kt" | "kts" | "c" | "h" | "cc" | "cpp" | "hpp" | "cs" | "swift" | "dart"
         | "scala" | "scss" | "less" | "proto" | "jsonc" => "//",
         "sh" | "bash" | "zsh" | "fish" | "py" | "rb" | "pl" | "yaml" | "yml" | "toml" | "mk"
-        | "http" | "rest" | "conf" | "r" | "ex" | "exs" | "dockerfile" | "gitignore" => "#",
+        | "http" | "rest" | "conf" | "r" | "ex" | "exs" | "gitignore" => "#",
         "sql" | "lua" | "hs" => "--",
         _ => return None,
     })
@@ -449,7 +447,13 @@ impl App {
             ui::editor::editor_selection(ctx, id, &tab.view).unwrap_or((tab.cursor, tab.cursor));
         let edit = match action {
             LineAction::Comment => {
-                if let Some(prefix) = comment_prefix(&tab.relative) {
+                let disabled = self.workspace.as_ref().map_or_else(
+                    || [].as_slice(),
+                    |workspace| workspace.settings.disabled_plugins.as_slice(),
+                );
+                if let Some(prefix) = comment_prefix(&tab.relative).or_else(|| {
+                    crate::native_plugins::languages::comment_prefix(&tab.relative, disabled)
+                }) {
                     Some(toggle_comment(&tab.text, anchor, head, prefix))
                 } else {
                     self.status =
