@@ -228,6 +228,10 @@ pub struct Panel {
 }
 
 impl Panel {
+    fn engine_enabled(&self, kind: Kind) -> bool {
+        self.engines.host(kind).status() != neruvik_plugin_host::Status::Disabled
+    }
+
     /// Starts the panel over for another project. Workers of the old panel shut down as
     /// it is dropped and may report a failed shutdown afterwards, so the new panel
     /// keeps the channel those reports go to.
@@ -298,8 +302,7 @@ impl Panel {
     }
 
     pub(super) fn enable_engine(&mut self, kind: Kind, enabled: bool) {
-        use neruvik_plugin_host::Status;
-        if (self.engines.host(kind).status() != Status::Disabled) != enabled {
+        if self.engine_enabled(kind) != enabled {
             self.unlink_engine(kind);
             self.engines.host_mut(kind).set_enabled(enabled);
         }
@@ -310,12 +313,12 @@ impl Panel {
             .links
             .iter()
             .filter(|(_, link)| link.source.kind == kind)
-            .map(|(key, _)| key.clone())
+            .map(|(key, link)| (key.clone(), link.source.name.clone()))
             .collect();
-        for key in keys {
+        for (key, name) in keys {
             self.unlink(&key);
-            self.versions.remove(&key);
-            self.tables.remove(&key);
+            self.versions.remove(&name);
+            self.tables.remove(&name);
         }
     }
 
@@ -642,6 +645,16 @@ impl App {
             self.sidebar_open = true;
             return;
         };
+        if !self.db.engine_enabled(source.kind) {
+            self.db.show_error(
+                t!(
+                    "database.error.engine_disabled",
+                    driver = source.kind.title()
+                )
+                .into_owned(),
+            );
+            return;
+        }
         let summary = format!(
             "{} · {}",
             source.name,
@@ -688,10 +701,14 @@ impl App {
 
     pub(super) fn sql_bar(&mut self, ui: &mut Ui, ctx: &Context) {
         let sources = self.database_sources();
+        let selected = self.selected_source();
+        let can_run = selected
+            .as_ref()
+            .is_none_or(|source| self.db.engine_enabled(source.kind));
         let (mut run, mut cancel) = (false, false);
         ui.horizontal(|ui| {
             ui.label(format!("SQL · {}", self.environment));
-            let current = self.selected_source().map_or_else(
+            let current = selected.map_or_else(
                 || t!("database.sql.no_source").into_owned(),
                 |source| source.name,
             );
@@ -699,6 +716,9 @@ impl App {
                 .selected_text(current)
                 .show_ui(ui, |ui| {
                     for source in &sources {
+                        if !self.db.engine_enabled(source.kind) {
+                            continue;
+                        }
                         if ui
                             .selectable_label(
                                 self.db.selected.as_ref() == Some(&source.name),
@@ -712,7 +732,7 @@ impl App {
                 });
             run = ui
                 .add_enabled(
-                    self.db.pending.is_none(),
+                    can_run && self.db.pending.is_none(),
                     crate::theme::primary(egui::Button::new(t!("database.sql.run"))),
                 )
                 .on_hover_text(t!("database.sql.run.tooltip"))
@@ -913,17 +933,26 @@ impl Panel {
     /// A data source with its kind and version, and its tables once listed.
     fn source_row(&self, ui: &mut Ui, source: &Source) -> Option<Action> {
         let mut action = None;
+        let enabled = self.engine_enabled(source.kind);
         ui.horizontal(|ui| {
             if ui
-                .link(RichText::new(&source.name).strong().color(pal().ink))
+                .add_enabled(
+                    enabled,
+                    egui::Link::new(RichText::new(&source.name).strong().color(pal().ink)),
+                )
                 .on_hover_text(t!("database.source.tables.tooltip"))
                 .clicked()
             {
                 action = Some(Action::Tables(source.clone()));
             }
-            let kind = match self.versions.get(&source.name) {
-                Some(version) => format!("{} {version}", source.kind.title()),
-                None => source.kind.title().to_owned(),
+            let kind = match (enabled, self.versions.get(&source.name)) {
+                (false, _) => t!(
+                    "database.error.engine_disabled",
+                    driver = source.kind.title()
+                )
+                .into_owned(),
+                (true, Some(version)) => format!("{} {version}", source.kind.title()),
+                (true, None) => source.kind.title().to_owned(),
             };
             ui.label(RichText::new(kind).size(11.5).color(pal().muted));
             if ui
@@ -933,7 +962,13 @@ impl Panel {
                 action = Some(Action::Edit(source.clone()));
             }
         });
-        for table in self.tables.get(&source.name).into_iter().flatten() {
+        for table in self
+            .tables
+            .get(&source.name)
+            .filter(|_| enabled)
+            .into_iter()
+            .flatten()
+        {
             ui.horizontal(|ui| {
                 ui.add_space(12.0);
                 if ui

@@ -30,14 +30,26 @@ pub fn run(file: &Path) -> Result<Option<Report>, String> {
     let uses_marketplace = matches!(
         scenario.feature.as_str(),
         "extensions.marketplace" | "extensions.native-registration" | "extensions.sdk-counter"
-    );
+    ) || marketplace_database(&scenario.feature).is_some();
     if !cfg!(feature = "marketplace") && uses_marketplace {
         return Ok(None);
     }
     if !scenario.modes.contains(&Mode::Headless) {
         return Ok(None);
     }
+    #[cfg(feature = "marketplace")]
+    if let Some(kind) = marketplace_database(&scenario.feature)
+        && !prepare_marketplace_database(&mut scenario, kind)?
+    {
+        return Ok(None);
+    }
     let project = runner::prepare_project(file, &scenario)?;
+    #[cfg(feature = "marketplace")]
+    if marketplace_database(&scenario.feature) == Some(neruvik_database::Kind::Sqlite) {
+        rusqlite::Connection::open(project.root.join(".neruvik/marketplace-qa.db"))
+            .and_then(|db| db.execute_batch("CREATE TABLE marketplace_qa (id INTEGER)"))
+            .map_err(|error| error.to_string())?;
+    }
     #[cfg(feature = "marketplace")]
     let marketplace_profile = uses_marketplace
         .then(tempfile::tempdir)
@@ -302,6 +314,55 @@ fn rejected_plugin_installation() -> std::io::Result<tempfile::TempDir> {
     Ok(directory)
 }
 
+fn marketplace_database(feature: &str) -> Option<neruvik_database::Kind> {
+    use neruvik_database::Kind;
+    match feature {
+        "extensions.marketplace-sqlite" => Some(Kind::Sqlite),
+        "extensions.marketplace-postgres" => Some(Kind::Postgres),
+        "extensions.marketplace-mysql" => Some(Kind::Mysql),
+        _ => None,
+    }
+}
+
+#[cfg(feature = "marketplace")]
+fn prepare_marketplace_database(
+    scenario: &mut Scenario,
+    kind: neruvik_database::Kind,
+) -> Result<bool, String> {
+    use neruvik_database::Kind;
+    let port_variable = match kind {
+        Kind::Sqlite => None,
+        Kind::Postgres => Some("NERUVIK_QA_MARKETPLACE_POSTGRES_PORT"),
+        Kind::Mysql => Some("NERUVIK_QA_MARKETPLACE_MYSQL_PORT"),
+    };
+    let settings = std::path::PathBuf::from(".neruvik/config.json");
+    if let Some(variable) = port_variable {
+        let Some(port) = std::env::var_os(variable) else {
+            return Ok(false);
+        };
+        let port = port
+            .to_str()
+            .and_then(|port| port.parse::<std::num::NonZeroU16>().ok())
+            .ok_or_else(|| format!("{variable} must be a local TCP port"))?;
+        let config = scenario
+            .files
+            .get_mut(&settings)
+            .ok_or("Missing saved data source in the Marketplace database scenario")?;
+        *config = config.replace("${DB_PORT}", &port.to_string());
+    }
+    let config = scenario
+        .files
+        .get(&settings)
+        .ok_or("Missing saved data source in the Marketplace database scenario")?;
+    scenario
+        .steps
+        .push(scenario::Step::Expect(Box::new(scenario::Expect {
+            files: [(settings, config.clone())].into(),
+            ..scenario::Expect::default()
+        })));
+    Ok(true)
+}
+
 #[cfg(feature = "marketplace")]
 fn with_marketplace(
     mut app: App,
@@ -327,7 +388,13 @@ fn with_marketplace(
                 }
             }
         }
-        _ => crate::marketplace::tests::seed_ui(profile)?,
+        feature => {
+            if let Some(kind) = marketplace_database(feature) {
+                crate::marketplace::tests::seed_database_ui(profile, kind)?;
+            } else {
+                crate::marketplace::tests::seed_ui(profile)?;
+            }
+        }
     }
     app.marketplace =
         crate::marketplace::Marketplace::new(Some(&profile.join("preferences.json")), ctx);

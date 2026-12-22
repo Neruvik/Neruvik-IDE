@@ -105,6 +105,44 @@ pub(crate) fn seed_sdk_ui(profile: &Path, binary: &Path) -> Result<(), String> {
         .map(drop)
 }
 
+pub(crate) fn seed_database_ui(profile: &Path, kind: neruvik_database::Kind) -> Result<(), String> {
+    let workers = std::env::var_os("NERUVIK_QA_DATABASE_PLUGIN_DIR").map_or_else(
+        || PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("target/debug"),
+        PathBuf::from,
+    );
+    let basename = kind.executable();
+    let manifest =
+        fs::read(workers.join(format!("{basename}.json"))).map_err(super::store::io_error)?;
+    let manifest: neruvik_plugin_api::Manifest =
+        serde_json::from_slice(&manifest).map_err(|error| error.to_string())?;
+    let binary = fs::read(workers.join(&manifest.executable)).map_err(super::store::io_error)?;
+    let release = Release {
+        id: manifest.id,
+        publisher: "neruvik".into(),
+        name: format!("{} QA Engine", kind.title()),
+        summary: String::new(),
+        version: semver::Version::parse(&manifest.version).map_err(|error| error.to_string())?,
+        format: Format::Native,
+        artifact: "worker.bin".into(),
+        sha256: hex(&Sha256::digest(&binary)),
+        platform: Some(std::env::consts::OS.into()),
+        arch: Some(std::env::consts::ARCH.into()),
+        protocol_version: Some(manifest.protocol_version),
+        capabilities: manifest.capabilities,
+        permissions: manifest.permissions,
+        dependencies: manifest.dependencies,
+    };
+    let db = profile.join("marketplace/catalog.sqlite3");
+    let store = Store::open(&db)?;
+    let directory = db.parent().expect("marketplace path");
+    let key = signer(1);
+    fs::write(directory.join(&release.artifact), binary).map_err(super::store::io_error)?;
+    write_catalog(directory, &key, &catalog(1, release))?;
+    store
+        .subscribe(&source(directory, "QA fixture", &key))
+        .map(drop)
+}
+
 fn sdk_release(binary: &[u8]) -> Release {
     Release {
         id: "example.echo".into(),

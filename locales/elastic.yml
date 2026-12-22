@@ -704,6 +704,9 @@ es.analysis.ranking:
 es.analysis.explain:
   en: "Explain Document"
   pl: "Wyjaśnij wynik"
+es.analysis.run_explain:
+  en: "Run Explain"
+  pl: "Uruchom Explain"
 es.analysis.bottlenecks:
   en: "Bottlenecks"
   pl: "Wąskie gardła"

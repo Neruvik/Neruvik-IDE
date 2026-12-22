@@ -1,0 +1,118 @@
+{
+  "name": "Recover Analysis after restarting the worker and keep the query draft",
+  "feature": "data.elasticsearch",
+  "fixture": "rust-basic",
+  "files": {
+    ".neruvik/config.json": "{\n  \"elasticsearch\": {\n    \"Local\": {\n      \"url\": \"${HTTP}\",\n      \"username\": \"\",\n      \"auth\": \"none\"\n    }\n  }\n}\n"
+  },
+  "http": {
+    "GET /": {
+      "body": {
+        "name": "qa",
+        "cluster_name": "qa-cluster",
+        "version": {
+          "number": "8.15.0"
+        }
+      }
+    },
+    "GET /_cluster/health": {
+      "body": {
+        "cluster_name": "qa-cluster",
+        "status": "yellow",
+        "timed_out": false,
+        "number_of_nodes": 1,
+        "number_of_data_nodes": 1,
+        "active_primary_shards": 1,
+        "active_shards": 1,
+        "relocating_shards": 0,
+        "initializing_shards": 0,
+        "unassigned_shards": 1
+      }
+    },
+    "GET /_cat/indices": {
+      "body": [
+        {
+          "index": "products",
+          "status": "open",
+          "health": "yellow",
+          "docs.count": "3",
+          "store.size": "1024",
+          "pri": "1",
+          "rep": "1"
+        }
+      ]
+    },
+    "GET /_cat/shards": {
+      "body": []
+    },
+    "GET /_nodes/stats/os,jvm,fs,indices/shard_stats": {
+      "body": {
+        "_nodes": {
+          "failed": 0
+        },
+        "nodes": {}
+      }
+    },
+    "POST /*/_search": {
+      "body": {
+        "took": 2,
+        "_shards": {
+          "total": 1,
+          "successful": 1,
+          "failed": 0
+        },
+        "hits": {
+          "total": {
+            "value": 1,
+            "relation": "eq"
+          },
+          "hits": [
+            {
+              "_index": "products",
+              "_id": "qa-profile-hit",
+              "_score": 1
+            }
+          ]
+        }
+      }
+    },
+    "POST /products/_explain/qa-profile-hit": {
+      "body": {
+        "matched": true,
+        "explanation": {
+          "value": 1.7,
+          "description": "qa-explanation",
+          "details": []
+        }
+      }
+    }
+  },
+  "modes": [
+    "headless"
+  ],
+  "steps": [
+    {"keys": "Mod+J"},
+    {"click": "Elastic"},
+    {"expect": {"visible": "qa-cluster"}},
+    {"click": "Query Analysis"},
+    {"click": "Query DSL"},
+    {"keys": "Mod+A"},
+    {"type": "{\"query\":{\"term\":{\"status\":\"qa-draft\"}}}"},
+    {"click": "Profile"},
+    {"click": "Explain Document"},
+    {"click": "Run Explain"},
+    {"expect": {"visible": "matched: true"}},
+    {"keys": "Mod+P"},
+    {"type": "Project Plugins"},
+    {"click": "Project Plugins"},
+    {"click": "Restart"},
+    {"click": "Routing (optional)"},
+    {"type": "qa-route"},
+    {"expect": {"hidden": "matched: true"}},
+    {"click": "Run Explain"},
+    {"expect": {"visible": "matched: true"}},
+    {"click": "Query DSL"},
+    {"keys": "Mod+A Mod+C"},
+    {"expect": {"clipboard": "{\"query\":{\"term\":{\"status\":\"qa-draft\"}}}"}}
+  ]
+}

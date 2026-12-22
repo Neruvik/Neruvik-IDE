@@ -88,24 +88,32 @@ pub(super) fn mount(view: &str, locale: &str) -> Option<View> {
             .build(),
         ANALYSIS_VIEW => panel
             .region("target", buttons(&[("run-profile", "es.queries.profile")]))
-            .region("profile", vec![])
+            .region(
+                "profile",
+                vec![tabs(
+                    "profile-query-tabs",
+                    locale,
+                    &[("json", "JSON"), ("simplified", "es.analysis.simplified")],
+                )],
+            )
             .region(
                 "details",
-                vec![
-                    tabs(
-                        "analysis-tabs",
-                        locale,
-                        &[
-                            ("profile", "es.analysis.profile"),
-                            ("shards", "es.indices.shards"),
-                            ("cost", "es.analysis.cost"),
-                            ("ranking", "es.analysis.ranking"),
-                            ("explain", "es.analysis.explain"),
-                            ("bottlenecks", "es.analysis.bottlenecks"),
-                        ],
-                    ),
-                    button("run-explain", &label(locale, "es.analysis.explain")),
-                ],
+                vec![tabs(
+                    "analysis-tabs",
+                    locale,
+                    &[
+                        ("profile", "es.analysis.profile"),
+                        ("shards", "es.indices.shards"),
+                        ("cost", "es.analysis.cost"),
+                        ("ranking", "es.analysis.ranking"),
+                        ("explain", "es.analysis.explain"),
+                        ("bottlenecks", "es.analysis.bottlenecks"),
+                    ],
+                )],
+            )
+            .region(
+                "explanation",
+                buttons(&[("run-explain", "es.analysis.run_explain")]),
             )
             .build(),
         _ => return None,
@@ -297,13 +305,13 @@ fn explain(
     routing: &str,
     locale: &str,
 ) -> Result<WorkspaceRequest, String> {
-    let sent: Value = serde_json::from_str(body).map_err(|error| {
+    let sent: Map<String, Value> = serde_json::from_str(body).map_err(|error| {
         rust_i18n::t!("es.error.query_dsl", locale = locale, error = error).into_owned()
     })?;
     if sent.get("query").is_none()
         && ["knn", "retriever", "rank"]
             .iter()
-            .any(|key| sent.get(key).is_some())
+            .any(|key| sent.contains_key(*key))
     {
         return Err(rust_i18n::t!("es.analysis.no_query_clause", locale = locale).into_owned());
     }

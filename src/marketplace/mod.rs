@@ -162,14 +162,7 @@ impl App {
                                 .installed
                                 .iter()
                                 .any(|entry| entry.package.release.id == id && entry.disabled);
-                            let disabled_in_project =
-                                self.workspace.as_ref().is_some_and(|workspace| {
-                                    workspace
-                                        .settings
-                                        .disabled_plugins
-                                        .iter()
-                                        .any(|entry| entry == id)
-                                });
+                            let disabled_in_project = self.plugin_disabled_in_project(id);
                             let enabled = crate::database::plugin::enabled(kind)
                                 || self.marketplace.databases.contains_key(id);
                             self.db
@@ -272,6 +265,11 @@ impl App {
             }
             NativeKind::Database(kind) => {
                 let id = kind.plugin_id().to_owned();
+                if self.plugin_disabled_in_project(&id) {
+                    return Err(
+                        t!("database.error.engine_disabled", driver = kind.title()).into_owned()
+                    );
+                }
                 let mut previous = self.db.replace_engine(kind, host);
                 previous.stop();
                 let old = self.marketplace.databases.insert(id, package);
@@ -291,6 +289,16 @@ impl App {
             }
         }
         Ok(())
+    }
+
+    fn plugin_disabled_in_project(&self, id: &str) -> bool {
+        self.workspace.as_ref().is_some_and(|workspace| {
+            workspace
+                .settings
+                .disabled_plugins
+                .iter()
+                .any(|entry| entry == id)
+        })
     }
 
     fn stop_marketplace(&mut self, plugin: &str) {

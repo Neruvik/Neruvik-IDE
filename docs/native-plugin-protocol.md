@@ -245,6 +245,11 @@ the current index. The editor keeps filters, selection and the selected detail
 tab across a worker restart. It validates the current selection and still asks
 for confirmation before closing or deleting an index.
 
+Analysis declares the query display tabs, Profile action, result tabs and
+Explain region. The IDE retains the draft and widget selection across mounts.
+Explain uses the query clause from the last successful profile request and
+the selected hit, including its routing when supplied.
+
 Workspace events return an `elasticsearch_workspace` intent. Index intents
 define the read requests, follow-up reads, and maintenance requests. Analysis
 intents prepare the profile and explain requests. For overview sampling

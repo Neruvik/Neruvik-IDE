@@ -100,12 +100,15 @@ impl Analysis {
         let result = self.result.take();
         let action = match source {
             "profile" => {
-                self.panels(ui, result.as_ref());
+                self.panels(ui, result.as_ref(), region);
                 None
             }
             "details" => result
                 .as_ref()
                 .and_then(|result| self.details(ui, result, region)),
+            "explanation" if self.tab == Tab::Explain => result
+                .as_ref()
+                .and_then(|result| card(ui, |ui| self.explain_ui(ui, result, region))),
             _ => None,
         };
         self.result = result;
@@ -122,11 +125,11 @@ impl Analysis {
                     indices.iter().copied(),
                     210.0,
                 );
-                let run = region.label("run-profile").is_some_and(|label| {
-                    ui.add_enabled_ui(region.enabled, |ui| primary(ui, label))
-                        .inner
-                        .clicked()
-                });
+                let label = region.label("run-profile")?;
+                let run = ui
+                    .add_enabled_ui(region.enabled, |ui| primary(ui, label))
+                    .inner
+                    .clicked();
                 if !region.enabled || (!run && self.queued_profile.is_none()) {
                     return None;
                 }
@@ -144,7 +147,8 @@ impl Analysis {
         })
     }
 
-    fn panels(&mut self, ui: &mut Ui, result: Option<&ResultView>) {
+    fn panels(&mut self, ui: &mut Ui, result: Option<&ResultView>, region: &Region<'_>) {
+        let editor = ui.make_persistent_id("elastic-profile-dsl");
         let shards = result.map_or(&[][..], |result| profile_shards(&result.body));
         if let Some(result) = result {
             card(ui, |ui| result.summary(ui));
@@ -158,18 +162,18 @@ impl Analysis {
         };
         if ui.available_width() >= 980.0 && result.is_some() {
             ui.columns(3, |cols| {
-                self.dsl(&mut cols[0]);
+                self.dsl(&mut cols[0], editor, region.tabs());
                 profile(self, &mut cols[1]);
                 self.operation_details(&mut cols[2], shards);
             });
         } else if ui.available_width() >= 680.0 && result.is_some() {
             ui.columns(2, |cols| {
-                self.dsl(&mut cols[0]);
+                self.dsl(&mut cols[0], editor, region.tabs());
                 profile(self, &mut cols[1]);
             });
             self.operation_details(ui, shards);
         } else {
-            self.dsl(ui);
+            self.dsl(ui, editor, region.tabs());
             profile(self, ui);
             if result.is_some() {
                 self.operation_details(ui, shards);
@@ -193,16 +197,46 @@ impl Analysis {
                 ui.selectable_value(&mut self.tab, tab, label);
             }
         });
+        if self.tab == Tab::Explain && region.label("run-explain").is_none() {
+            return None;
+        }
         card(ui, |ui| self.detail(ui, result, shards, region))
     }
 
-    fn dsl(&mut self, ui: &mut Ui) {
+    fn dsl(&mut self, ui: &mut Ui, editor: egui::Id, declared: &[neruvik_plugin_api::ui::Tab]) {
+        let simplified = t!("es.analysis.simplified");
+        let modes = || {
+            declared
+                .iter()
+                .filter_map(|tab| match tab.id.as_str() {
+                    "json" => Some((false, tab.label.as_str())),
+                    "simplified" => Some((true, tab.label.as_str())),
+                    _ => None,
+                })
+                .chain(
+                    declared
+                        .is_empty()
+                        .then_some([(false, "JSON"), (true, simplified.as_ref())])
+                        .into_iter()
+                        .flatten(),
+                )
+        };
+        if !modes().any(|(mode, _)| mode == self.simplified) {
+            let Some((first, _)) = modes().next() else {
+                return;
+            };
+            self.simplified = first;
+        }
         card(ui, |ui| {
-            ui.horizontal_wrapped(|ui| {
-                section_title(ui, "Query DSL");
-                ui.selectable_value(&mut self.simplified, false, "JSON");
-                ui.selectable_value(&mut self.simplified, true, t!("es.analysis.simplified"));
-            });
+            let title = ui
+                .horizontal_wrapped(|ui| {
+                    let title = ui.label(RichText::new("Query DSL").strong());
+                    for (mode, label) in modes() {
+                        ui.selectable_value(&mut self.simplified, mode, label);
+                    }
+                    title
+                })
+                .inner;
             if self.simplified {
                 match serde_json::from_str::<Value>(&self.body) {
                     Ok(body) => super::show_data(ui, &query_clause(&body)),
@@ -213,10 +247,12 @@ impl Analysis {
             } else {
                 ui.add(
                     crate::theme::textarea(&mut self.body)
+                        .id(editor)
                         .font(egui::TextStyle::Monospace)
                         .desired_rows(11)
                         .desired_width(f32::INFINITY),
-                );
+                )
+                .labelled_by(title.id);
             }
         });
     }
@@ -636,10 +672,47 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::RunUiQuiet as _;
     use neruvik_plugin_api::{
         elastic::{ANALYSIS_VIEW, WorkspaceAction, WorkspaceRequest},
         ui::{Action, Event, Mount},
     };
+
+    #[test]
+    fn query_editor_keeps_focus_and_selection_when_its_layout_changes() {
+        use egui::text::{CCursor, CCursorRange};
+        use neruvik_plugin_api::ui::Tab as DeclaredTab;
+
+        let ctx = Context::default();
+        let mut analysis = Analysis::default();
+        let editor = egui::Id::unique("analysis-query-test");
+        let json = DeclaredTab {
+            id: "json".into(),
+            label: "JSON".into(),
+        };
+        let simplified = DeclaredTab {
+            id: "simplified".into(),
+            label: "Simplified".into(),
+        };
+        ctx.run_ui_quiet(egui::RawInput::default(), |ui| {
+            analysis.dsl(ui, editor, &[json.clone(), simplified.clone()]);
+        });
+        ctx.memory_mut(|memory| memory.request_focus(editor));
+        let selected = CCursorRange::two(CCursor::new(1), CCursor::new(6));
+        let mut state = egui::TextEdit::load_state(&ctx, editor).unwrap_or_default();
+        state.cursor.set_char_range(Some(selected));
+        state.store(&ctx, editor);
+        ctx.run_ui_quiet(egui::RawInput::default(), |ui| {
+            ui.columns(2, |cols| {
+                analysis.dsl(&mut cols[1], editor, &[simplified.clone(), json.clone()]);
+            });
+        });
+        assert!(ctx.memory(|memory| memory.has_focus(editor)));
+        assert_eq!(
+            egui::TextEdit::load_state(&ctx, editor).and_then(|state| state.cursor.char_range()),
+            Some(selected)
+        );
+    }
 
     fn analysis_request(
         client: &crate::elasticsearch::Client,

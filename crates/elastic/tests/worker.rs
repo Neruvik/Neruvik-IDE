@@ -447,7 +447,7 @@ fn workspace_views_prepare_requests_and_release_independent_mounts() -> io::Resu
     use neruvik_plugin_api::elastic::{
         ANALYSIS_VIEW, INDICES_VIEW, OVERVIEW_VIEW, WorkspaceAction,
     };
-    use neruvik_plugin_api::ui::{Action, Event, Mount, Unmount};
+    use neruvik_plugin_api::ui::{Action, Mount, Unmount};
 
     let dir = installation()?;
     let host = Host::installed_at(dir.path().into());
@@ -478,20 +478,7 @@ fn workspace_views_prepare_requests_and_release_independent_mounts() -> io::Resu
             "response"
         ]
     );
-    let fire = |view: &neruvik_plugin_api::ui::View, action: &str, fields: &[(&str, &str)]| {
-        client.view_event(
-            &Event {
-                view: view.id.clone(),
-                revision: view.revision,
-                action: action.into(),
-                fields: fields
-                    .iter()
-                    .map(|(key, value)| ((*key).into(), (*value).into()))
-                    .collect(),
-            },
-            "en",
-        )
-    };
+    let fire = |view, action, fields| view_action(&client, view, action, fields);
     assert!(matches!(
         fire(&overview, "refresh", &[]).unwrap().action,
         Some(Action::ElasticsearchWorkspace {
@@ -532,10 +519,54 @@ fn workspace_views_prepare_requests_and_release_independent_mounts() -> io::Resu
             if request.path == "/_aliases" && request.body.contains("catalog")
     ));
 
+    close(&indices);
+    close(&analysis);
+    assert_eq!(pid(&host), worker_pid);
+    Ok(())
+}
+
+fn view_action(
+    client: &neruvik_plugin_host::Client,
+    view: &neruvik_plugin_api::ui::View,
+    action: &str,
+    fields: &[(&str, &str)],
+) -> Result<neruvik_plugin_api::ui::Patch, Error> {
+    client.view_event(
+        &neruvik_plugin_api::ui::Event {
+            view: view.id.clone(),
+            revision: view.revision,
+            action: action.into(),
+            fields: fields
+                .iter()
+                .map(|(key, value)| ((*key).into(), (*value).into()))
+                .collect(),
+        },
+        "en",
+    )
+}
+
+#[test]
+fn analysis_actions_build_profile_and_explain_requests() -> io::Result<()> {
+    use neruvik_plugin_api::elastic::{ANALYSIS_VIEW, WorkspaceAction};
+    use neruvik_plugin_api::ui::{Action, Mount};
+
+    let dir = installation()?;
+    let host = Host::installed_at(dir.path().into());
+    let client = host.client();
+    let analysis = client
+        .mount_view(&Mount {
+            view: ANALYSIS_VIEW.into(),
+            locale: "en".into(),
+        })
+        .unwrap();
+    assert_eq!(
+        analysis.sections.last().map(|section| section.id.as_str()),
+        Some("explanation")
+    );
+    let fire = |action, fields: &[(&str, &str)]| view_action(&client, &analysis, action, fields);
     let Some(Action::ElasticsearchWorkspace {
         action: WorkspaceAction::Profile { request },
     }) = fire(
-        &analysis,
         "run-profile",
         &[
             ("target", "logs-*"),
@@ -552,14 +583,18 @@ fn workspace_views_prepare_requests_and_release_independent_mounts() -> io::Resu
     assert_eq!(body["size"], 4);
     assert_eq!(body["profile"], true);
     assert!(matches!(
-        fire(&analysis, "run-explain", &[("index", "logs-2026"), ("id", "a/b"), ("routing", "tenant one"), ("body", &request.body)]).unwrap().action,
+        fire("run-explain", &[("index", "logs-2026"), ("id", "a/b"), ("routing", "tenant one"), ("body", &request.body)]).unwrap().action,
         Some(Action::ElasticsearchWorkspace { action: WorkspaceAction::Explain { request } })
             if request.path == "/logs-2026/_explain/a%2Fb?routing=tenant%20one"
                 && serde_json::from_str::<serde_json::Value>(&request.body).unwrap()
                     == serde_json::json!({"query":{"term":{"status":"ok"}}})
     ));
-    close(&indices);
-    close(&analysis);
-    assert_eq!(pid(&host), worker_pid);
+    assert!(
+        fire(
+            "run-explain",
+            &[("index", "logs-2026"), ("id", "a/b"), ("body", "[]")],
+        )
+        .is_err()
+    );
     Ok(())
 }
