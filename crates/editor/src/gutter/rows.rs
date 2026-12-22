@@ -1,17 +1,18 @@
 //! Where each line of text sits in a laid-out galley. A line that wraps spans several
 //! rows, so the gutter and the line highlight cannot assume one row per line.
 
-use eframe::egui::Galley;
+use egui::Galley;
 
 /// The vertical extent of every line, from the galley's top.
-#[derive(Debug, Default, PartialEq)]
-pub(crate) struct LineRows {
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct LineRows {
     spans: Vec<(f32, f32)>,
     row_height: f32,
 }
 
 impl LineRows {
-    pub(crate) fn new(galley: &Galley, row_height: f32) -> Self {
+    /// The lines of a galley whose rows are `row_height` high.
+    pub fn new(galley: &Galley, row_height: f32) -> Self {
         Self::from_rows(
             galley
                 .rows
@@ -22,10 +23,7 @@ impl LineRows {
     }
 
     /// Rows given as top, bottom and whether a line break ends the row.
-    pub(crate) fn from_rows(
-        rows: impl IntoIterator<Item = (f32, f32, bool)>,
-        row_height: f32,
-    ) -> Self {
+    pub fn from_rows(rows: impl IntoIterator<Item = (f32, f32, bool)>, row_height: f32) -> Self {
         let mut spans = Vec::new();
         let mut open: Option<(f32, f32)> = None;
         for (top, bottom, ends) in rows {
@@ -45,7 +43,7 @@ impl LineRows {
     }
 
     /// Top and bottom of a line; one past the last continues below it.
-    pub(crate) fn span(&self, line: usize) -> (f32, f32) {
+    pub fn span(&self, line: usize) -> (f32, f32) {
         self.spans.get(line).copied().unwrap_or_else(|| {
             let end = self.spans.last().map_or(0.0, |span| span.1);
             let extra = (line + 1).saturating_sub(self.spans.len()) as f32;
@@ -57,19 +55,19 @@ impl LineRows {
     }
 
     /// The first row's middle, where a line's number and marks sit.
-    pub(crate) fn first_center(&self, line: usize) -> f32 {
+    pub fn first_center(&self, line: usize) -> f32 {
         self.span(line).0 + self.row_height / 2.0
     }
 
     /// The line at `y`; below the text it is the last one.
-    pub(crate) fn line_at(&self, y: f32) -> usize {
+    pub fn line_at(&self, y: f32) -> usize {
         self.spans
             .partition_point(|span| span.1 <= y)
             .min(self.spans.len().saturating_sub(1))
     }
 
     /// The lines that reach into `top..bottom`.
-    pub(crate) fn visible(&self, top: f32, bottom: f32) -> std::ops::Range<usize> {
+    pub fn visible(&self, top: f32, bottom: f32) -> std::ops::Range<usize> {
         let first = self.spans.partition_point(|span| span.1 <= top);
         let last = self.spans.partition_point(|span| span.0 < bottom);
         first..last.max(first)

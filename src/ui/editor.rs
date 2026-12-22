@@ -1,6 +1,5 @@
 use super::highlight::MapRun;
 pub(crate) use super::highlight::{Highlight, Source};
-use super::line_rows::LineRows;
 use crate::chrome::{paint_clipped, paint_icon, whole};
 use crate::folding::{Block, Kind, Projection};
 use crate::foldview::{Command as FoldCommand, FoldView, Settled};
@@ -12,6 +11,10 @@ use crate::{
     chrome, language, name, pal, preferences, search, suggest, tools,
 };
 use egui::text::CharIndex;
+use neruvik_editor::gutter::{
+    self, Annotation, CaretLine, Cell, ColorRole, Column, Columns, Decoration, Extent, Fill, Fold,
+    Gutter, Icon, LineRows, Mark, Place, Side,
+};
 use std::sync::Arc;
 
 impl App {
@@ -242,11 +245,7 @@ impl App {
         let minimap = show_map.then(|| minimap_rect(ui));
         let editor_right = minimap.map_or(ui.max_rect().right(), |rect| rect.left());
         let editor_top = ui.cursor().left_top();
-        let GutterLines {
-            marks,
-            breakpoints,
-            stopped,
-        } = self.gutter_lines(&self.tabs[index]);
+        let marks = self.gutter_marks(&self.tabs[index]);
         let diagnostics = self.editor_diagnostics(&self.tabs[index]);
         let jump_bracket = Self::bracket_jump_requested(ctx, id);
         let trace = self.can_trace(index);
@@ -259,8 +258,6 @@ impl App {
         let view = CodeView {
             diagnostics: &diagnostics,
             marks: &marks,
-            breakpoints: &breakpoints,
-            stopped,
             blame,
             blocks: &blocks,
             id,
@@ -348,13 +345,23 @@ impl App {
     /// What a click in the gutter does: open the commit of a blame annotation, run the
     /// action of a mark, or set a breakpoint.
     fn gutter_clicked(&mut self, ctx: &Context, (id, index): (egui::Id, usize), edit: &Edit) {
-        if let Some(hash) = &edit.blame_click {
-            self.show_blamed_commit(hash, ctx);
-        }
-        match edit.gutter_click {
-            Some((line, Some(action))) => action(self, line, ctx),
-            Some((line, None)) => self.click_breakpoint(ctx, id, index, line),
-            None => {}
+        match edit.gutter {
+            Some(gutter::Event::Action { line, action }) => {
+                crate::gutter::run(self, action, line, ctx);
+            }
+            Some(gutter::Event::Line { line }) => self.click_breakpoint(ctx, id, index, line),
+            Some(gutter::Event::Annotation { line }) => {
+                let hash = self
+                    .blame
+                    .for_file(&self.tabs[index].relative)
+                    .and_then(|blame| blame.commit(line))
+                    .map(|commit| commit.hash.clone());
+                if let Some(hash) = hash {
+                    self.show_blamed_commit(&hash, ctx);
+                }
+            }
+            // Folding follows with the other fold commands of the frame.
+            Some(gutter::Event::Fold { .. }) | None => {}
         }
     }
 
@@ -438,8 +445,8 @@ impl App {
     fn apply_folding(&mut self, ctx: &Context, id: egui::Id, index: usize, edit: &Edit) {
         let tab = &mut self.tabs[index];
         let mut changed = false;
-        if let Some(header) = edit.toggle {
-            changed |= tab.view.toggle(&tab.text, header);
+        if let Some(gutter::Event::Fold { line }) = edit.gutter {
+            changed |= tab.view.toggle(&tab.text, line);
         }
         if let Some(fold) = edit.unfold {
             changed |= tab.view.unfold_index(fold);
@@ -515,28 +522,33 @@ impl App {
 
     /// The gutter's marks on the lines of the display text: a test's mark is only there
     /// while its line is, a breakpoint folds into the header of the block that hides it.
-    fn gutter_lines(&self, tab: &Document) -> GutterLines {
+    fn gutter_marks(&self, tab: &Document) -> Vec<Mark> {
         let lines = DisplayLines(tab.view.projection());
-        let marks = crate::gutter::marks(self, tab)
-            .into_iter()
-            .filter_map(|mark| Some((lines.visible(mark.line)?, mark)))
-            .collect();
+        let beside_number = |line, icon, role| Mark {
+            line: lines.display(line),
+            icon,
+            role,
+            place: Place::Line,
+            tooltip: None,
+            action: None,
+        };
         let breakpoints = self
             .debugger
             .lines(&tab.relative)
             .into_iter()
-            .map(|line| lines.display(line))
-            .collect();
+            .map(|line| beside_number(line, Icon::Dot, ColorRole::Error));
         let stopped = self
             .workspace
             .as_ref()
             .and_then(|workspace| self.debugger.stopped_at(workspace.root(), &tab.relative))
-            .map(|line| lines.display(line));
-        GutterLines {
-            marks,
-            breakpoints,
-            stopped,
-        }
+            .map(|line| beside_number(line, Icon::Glyph("➜"), ColorRole::Warning));
+        let provided = crate::gutter::marks(self, tab)
+            .into_iter()
+            .filter_map(|mark| {
+                let line = lines.visible(mark.line)?;
+                Some(Mark { line, ..mark })
+            });
+        breakpoints.chain(stopped).chain(provided).collect()
     }
 
     /// Selects the place jumped to; true when there was a jump.
@@ -1470,25 +1482,12 @@ struct CodeView<'app> {
     indented: bool,
     /// The suggestion to draw after the caret, in gray.
     ghost: Option<&'app str>,
-    /// Lines of test functions with their last result; a click there runs the test.
-    marks: &'app [(usize, crate::gutter::GutterMark)],
-    /// Lines with a breakpoint, and the line where the debugged program stopped.
-    breakpoints: &'app [usize],
-    stopped: Option<usize>,
+    /// The gutter's marks, on lines of the display text.
+    marks: &'app [Mark],
     /// The blame column left of the line numbers, when it is on.
     blame: Option<BlameColumn<'app>>,
     /// The blocks of the real text that can be folded.
     blocks: &'app [Block],
-}
-
-/// What the gutter reports after a frame.
-struct GutterOutput {
-    /// The real line of the fold arrow that was clicked.
-    toggle: Option<usize>,
-    /// The line clicked, and the action of the mark on it.
-    click: Option<(usize, Option<crate::gutter::Action>)>,
-    /// The hash of the commit whose blame annotation was clicked.
-    blamed: Option<String>,
 }
 
 /// The gutter's blame column.
@@ -1511,42 +1510,73 @@ const BLAME_WIDTH: f32 = 270.0;
 const BLAME_AUTHOR: f32 = 64.0;
 const BLAME_AGE: f32 = 44.0;
 
-/// Points from the gutter's left edge to the center of a breakpoint's dot.
-const BREAKPOINT_X: f32 = 15.0;
-/// The middle of a mark that sits at the gutter's left edge, from that edge.
-const MARK_X: f32 = 5.0;
-
-/// The middle of a mark from the gutter's left edge: a boxed mark follows the line number.
-fn mark_x(mark: &crate::gutter::GutterMark, width: f32) -> f32 {
-    if mark.boxed {
-        width - ARROW_WIDTH - 8.5
-    } else {
-        MARK_X
-    }
-}
-
-/// How much wider the gutter is for the boxed marks.
-const MARK_SLOT: f32 = 17.0;
-
-/// Whether a point `x` from the gutter's left edge is on the mark.
-fn on_mark(mark: &crate::gutter::GutterMark, x: f32, width: f32) -> bool {
-    if mark.boxed {
-        (width - ARROW_WIDTH - 17.0..width - ARROW_WIDTH).contains(&x)
-    } else {
-        x < 10.0
-    }
-}
-
-/// Points at the gutter's right edge that a click on a header line folds or opens.
-const ARROW_WIDTH: f32 = 16.0;
-
-/// The gutter's width: line numbers, or the marks alone. Without numbers the fold arrow
-/// still gets its own strip, right of the breakpoint dot.
-fn gutter_width(line_numbers: bool, font_size: f32) -> f32 {
+/// The width of the column of the line numbers, or of the marks alone. Without numbers a
+/// breakpoint's dot still gets as much room on each side.
+fn line_column(line_numbers: bool, font_size: f32) -> Column {
     if line_numbers {
-        (font_size * 3.8).round() + 8.0
+        Column::Numbers {
+            width: (font_size * 3.8).round() + 8.0 - gutter::FOLDS_WIDTH,
+        }
     } else {
-        BREAKPOINT_X * 2.0 + ARROW_WIDTH
+        Column::Strip {
+            width: gutter::LINE_MARK * 2.0,
+        }
+    }
+}
+
+/// What the lines of a tab show in the gutter.
+struct TabLines<'a> {
+    fold: Option<&'a Projection>,
+    /// The blocks of the real text that can be folded, by their first line.
+    blocks: &'a [Block],
+    blame: Option<&'a crate::blame::Blame>,
+}
+
+impl TabLines<'_> {
+    fn real(&self, line: usize) -> usize {
+        DisplayLines(self.fold).real(line)
+    }
+}
+
+impl gutter::Lines for TabLines<'_> {
+    fn number(&self, line: usize) -> usize {
+        self.real(line) + 1
+    }
+
+    fn fold(&self, line: usize) -> Option<Fold> {
+        // A closed fold keeps its arrow even when the blocks found now leave it out.
+        let closed = self
+            .fold
+            .is_some_and(|projection| projection.badges().iter().any(|badge| badge.line == line));
+        if closed {
+            return Some(Fold::Closed);
+        }
+        self.blocks
+            .binary_search_by_key(&self.real(line), |block| block.header)
+            .is_ok()
+            .then_some(Fold::Open)
+    }
+
+    /// A stripe in the commit's color on each line, and on the first line of a run the
+    /// author, the age and the subject.
+    fn annotation(&self, line: usize) -> Option<Annotation> {
+        let blame = self.blame?;
+        let real = self.real(line);
+        let commit = blame.commit(real)?;
+        Some(Annotation {
+            stripe: blame_color(commit),
+            cells: if blame.starts_run(real) {
+                blame_cells(commit)
+            } else {
+                Vec::new()
+            },
+        })
+    }
+
+    fn annotation_card(&self, ui: &mut Ui, line: usize) {
+        if let Some(commit) = self.blame.and_then(|blame| blame.commit(self.real(line))) {
+            blame_card(ui, commit);
+        }
     }
 }
 
@@ -1572,15 +1602,10 @@ struct Edit {
     caret: Option<egui::Pos2>,
     request: Option<Operation>,
     menu_action: Option<EditorMenuAction>,
-    /// The gutter was clicked on this line: on a mark, which brings its action, or
-    /// elsewhere, which sets or clears a breakpoint.
-    gutter_click: Option<(usize, Option<crate::gutter::Action>)>,
-    /// A blame annotation was clicked: the hash of its commit.
-    blame_click: Option<String>,
+    /// What was clicked in the gutter, on a line of the real text.
+    gutter: Option<gutter::Event>,
     /// The primary selection after the text edit ran: anchor and head.
     selection: Option<(usize, usize)>,
-    /// A block's arrow in the gutter was clicked: the real line of its header.
-    toggle: Option<usize>,
     /// A fold's marker was clicked: the fold to open.
     unfold: Option<usize>,
     fold_command: Option<FoldCommand>,
@@ -1589,215 +1614,18 @@ struct Edit {
 }
 
 impl CodeView<'_> {
-    fn gutter_width(&self) -> f32 {
-        gutter_width(self.line_numbers, self.font.size) + self.mark_slot() + self.blame_width()
-    }
-
-    /// The room for the blame column, left of the marks and line numbers.
-    fn blame_width(&self) -> f32 {
+    fn gutter_columns(&self) -> Columns {
+        let mut columns = vec![line_column(self.line_numbers, self.font.size)];
+        // Without numbers there is room for the buttons beside the breakpoints.
+        if self.line_numbers && self.marks.iter().any(|mark| mark.place == Place::Button) {
+            columns.push(Column::Buttons);
+        }
+        columns.push(Column::Folds);
+        let columns = Columns::new(Side::Left, columns);
         if self.blame.is_some() {
-            BLAME_WIDTH
+            columns.with_annotations(BLAME_WIDTH)
         } else {
-            0.0
-        }
-    }
-
-    /// The room between the line numbers and the fold arrows for the boxed marks.
-    fn mark_slot(&self) -> f32 {
-        if self.line_numbers && self.marks.iter().any(|(_, mark)| mark.boxed) {
-            MARK_SLOT
-        } else {
-            0.0
-        }
-    }
-
-    /// Test marks at the gutter's left edge, breakpoints and the debugger's stop next to
-    /// them; the line clicked, and whether on a test's mark.
-    fn gutter_marks(
-        &self,
-        ui: &Ui,
-        gutter: egui::Rect,
-        response: &egui::Response,
-        (text_top, rows): (f32, &LineRows),
-    ) -> Option<(usize, Option<crate::gutter::Action>)> {
-        let center =
-            |line: usize, x: f32| egui::pos2(gutter.left() + x, text_top + rows.first_center(line));
-        for &line in self.breakpoints {
-            ui.painter().circle_filled(
-                center(line, BREAKPOINT_X),
-                self.row_height * 0.22,
-                pal().error,
-            );
-        }
-        if let Some(line) = self.stopped {
-            ui.painter().text(
-                center(line, BREAKPOINT_X),
-                egui::Align2::CENTER_CENTER,
-                "➜",
-                FontId::proportional(self.font.size * 0.9),
-                pal().amber,
-            );
-        }
-        for (line, mark) in self.marks {
-            let x = mark_x(mark, gutter.width());
-            if mark.boxed {
-                let button =
-                    egui::Rect::from_center_size(center(*line, x), egui::Vec2::splat(15.0));
-                ui.painter().rect(
-                    button,
-                    4,
-                    pal().card,
-                    egui::Stroke::new(1.0, pal().line),
-                    egui::StrokeKind::Inside,
-                );
-            }
-            ui.painter().text(
-                center(*line, x),
-                egui::Align2::CENTER_CENTER,
-                mark.glyph,
-                FontId::proportional(self.font.size * if mark.boxed { 0.6 } else { 0.8 }),
-                mark.color,
-            );
-        }
-        if let Some(hover) = response.hover_pos() {
-            let line = rows.line_at(hover.y - text_top);
-            let tooltip = self
-                .marks
-                .iter()
-                .find(|(at, mark)| {
-                    *at == line && on_mark(mark, hover.x - gutter.left(), gutter.width())
-                })
-                .and_then(|(_, mark)| mark.tooltip.as_deref());
-            if let Some(tooltip) = tooltip {
-                response.clone().on_hover_text(tooltip);
-            }
-        }
-        if !response.clicked() {
-            return None;
-        }
-        let pointer = response.interact_pointer_pos()?;
-        let line = rows.line_at(pointer.y - text_top);
-        let action = self
-            .marks
-            .iter()
-            .find(|(at, mark)| {
-                *at == line && on_mark(mark, pointer.x - gutter.left(), gutter.width())
-            })
-            .map(|(_, mark)| mark.action);
-        Some((line, action))
-    }
-
-    /// The blame column: a stripe in the commit's color on each line, and on the first line
-    /// of a run the author, the age and the subject. The hash of the commit that was clicked.
-    fn paint_blame(
-        &self,
-        ui: &Ui,
-        column: egui::Rect,
-        (text_top, rows): (f32, &LineRows),
-        fold: Option<&Projection>,
-    ) -> Option<String> {
-        let blame = self.blame.as_ref()?.lines?;
-        let viewport = ui.clip_rect();
-        let font = FontId::proportional((self.font.size * 0.9).round());
-        let mut clicked = None;
-        for line in rows.visible(viewport.top() - text_top, viewport.bottom() - text_top) {
-            let real = fold.map_or(line, |projection| projection.real_line(line));
-            let Some(commit) = blame.commit(real) else {
-                continue;
-            };
-            let (top, bottom) = rows.span(line);
-            let row = egui::Rect::from_min_max(
-                egui::pos2(column.left(), text_top + top),
-                egui::pos2(column.right(), text_top + bottom),
-            );
-            ui.painter().rect_filled(
-                egui::Rect::from_min_size(row.min, egui::vec2(3.0, row.height())),
-                0.0,
-                blame_color(commit),
-            );
-            if blame.starts_run(real) {
-                self.paint_blame_text(ui, row, commit, &font);
-            }
-            let response = ui
-                .interact(row, self.id.with(("blame", line)), egui::Sense::click())
-                .on_hover_cursor(egui::CursorIcon::PointingHand)
-                .on_hover_ui(|ui| blame_card(ui, commit));
-            if response.clicked() {
-                clicked = Some(commit.hash.clone());
-            }
-        }
-        clicked
-    }
-
-    /// Author, age and subject in their own cells of one blame row.
-    fn paint_blame_text(
-        &self,
-        ui: &Ui,
-        row: egui::Rect,
-        commit: &crate::blame::Commit,
-        font: &FontId,
-    ) {
-        let (author, age, subject) = if commit.uncommitted() {
-            (
-                t!("blame.uncommitted").into_owned(),
-                String::new(),
-                String::new(),
-            )
-        } else {
-            (
-                commit.author.clone(),
-                crate::git::ago(commit.time),
-                commit.summary.clone(),
-            )
-        };
-        let middle = row.top() + self.row_height / 2.0;
-        let author_left = row.left() + 8.0;
-        let age_left = author_left + BLAME_AUTHOR + 6.0;
-        let subject_left = age_left + BLAME_AGE;
-        for (left, right, text, color) in [
-            (author_left, age_left - 6.0, author, pal().ink),
-            (age_left, subject_left - 4.0, age, pal().muted),
-            (subject_left, row.right() - 8.0, subject, pal().muted),
-        ] {
-            let clip = egui::Rect::from_min_max(
-                egui::pos2(left, row.top()),
-                egui::pos2(right, row.bottom()),
-            );
-            ui.painter().with_clip_rect(clip).text(
-                egui::pos2(left, middle),
-                egui::Align2::LEFT_CENTER,
-                text,
-                font.clone(),
-                color,
-            );
-        }
-    }
-
-    /// Numbers of the visible lines, right-aligned in the gutter; the active one in accent.
-    fn paint_line_numbers(
-        &self,
-        ui: &Ui,
-        gutter: egui::Rect,
-        (text_top, rows): (f32, &LineRows),
-        active_line: usize,
-        fold: Option<&Projection>,
-    ) {
-        let viewport = ui.clip_rect();
-        for line in rows.visible(viewport.top() - text_top, viewport.bottom() - text_top) {
-            ui.painter().text(
-                egui::pos2(
-                    gutter.right() - 18.0 - self.mark_slot(),
-                    text_top + rows.first_center(line),
-                ),
-                egui::Align2::RIGHT_CENTER,
-                fold.map_or(line, |projection| projection.real_line(line)) + 1,
-                self.font.clone(),
-                if line == active_line {
-                    pal().accent
-                } else {
-                    pal().muted
-                },
-            );
+            columns
         }
     }
 
@@ -1831,13 +1659,12 @@ impl CodeView<'_> {
                 real: &real,
             }),
         );
-        let gutter_click = edit
-            .gutter_click
-            .map(|(line, action)| (projection.real_line(line), action));
+        edit.gutter = edit
+            .gutter
+            .map(|event| event.map_line(|line| projection.real_line(line)));
         let shown = std::mem::replace(&mut tab.text, real);
         let widget = (tab.cursor, edit.selection);
         let settled = view.settle(&mut tab.text, &edit.changes, &shown);
-        edit.gutter_click = gutter_click;
         let unfolded = matches!(settled, Settled::Unfolded { .. });
         let to_real = |display: usize| match &settled {
             Settled::Edited(held) => held.to_real(display),
@@ -1881,88 +1708,6 @@ impl CodeView<'_> {
             egui::Rect::from_min_size(at, egui::vec2(1.0, self.row_height)),
             Some(egui::Align::Center),
         );
-    }
-
-    /// The band behind the caret's line and its marker in the gutter.
-    fn paint_active_row(
-        &self,
-        ui: &Ui,
-        (whole, gutter): (egui::Rect, egui::Rect),
-        shape: egui::layers::ShapeIdx,
-        (top, bottom): (f32, f32),
-    ) {
-        let row = egui::Rect::from_min_max(
-            egui::pos2(whole.left(), top),
-            egui::pos2(ui.clip_rect().right(), bottom),
-        );
-        ui.painter().set(
-            shape,
-            egui::Shape::rect_filled(row, 0.0, pal().current_line),
-        );
-        ui.painter().vline(
-            gutter.left() + 9.0,
-            (top + 4.0)..=(top + self.row_height - 4.0),
-            Stroke::new(2.0_f32, pal().accent),
-        );
-    }
-
-    /// Arrows of the blocks that can fold, at the gutter's right edge: those that are
-    /// folded always, the others while the pointer is over the gutter. The real line of
-    /// the header whose arrow was clicked.
-    fn fold_arrows(
-        &self,
-        ui: &Ui,
-        (gutter, response): (egui::Rect, &egui::Response),
-        (text_top, rows): (f32, &LineRows),
-        fold: Option<&Projection>,
-    ) -> Option<usize> {
-        let folded: Vec<usize> = fold.map_or_else(Vec::new, |projection| {
-            projection.badges().iter().map(|badge| badge.line).collect()
-        });
-        let real = |line: usize| fold.map_or(line, |projection| projection.real_line(line));
-        let viewport = ui.clip_rect();
-        let hovered = response.hovered();
-        for line in rows.visible(viewport.top() - text_top, viewport.bottom() - text_top) {
-            let closed = folded.contains(&line);
-            // A closed fold keeps its arrow even when the blocks found now leave it out.
-            let header = closed
-                || self
-                    .blocks
-                    .binary_search_by_key(&real(line), |block| block.header)
-                    .is_ok();
-            if !header || !(closed || hovered) {
-                continue;
-            }
-            let center = egui::pos2(gutter.right() - 8.0, text_top + rows.first_center(line));
-            let size = 3.5;
-            let points = if closed {
-                vec![
-                    center + egui::vec2(-size * 0.6, -size),
-                    center + egui::vec2(size, 0.0),
-                    center + egui::vec2(-size * 0.6, size),
-                ]
-            } else {
-                vec![
-                    center + egui::vec2(-size, -size * 0.6),
-                    center + egui::vec2(size, -size * 0.6),
-                    center + egui::vec2(0.0, size),
-                ]
-            };
-            let color = if closed { pal().accent } else { pal().muted };
-            ui.painter()
-                .add(egui::Shape::convex_polygon(points, color, Stroke::NONE));
-        }
-        let pointer = response
-            .interact_pointer_pos()
-            .filter(|_| response.clicked())?;
-        let shown = rows.line_at(pointer.y - text_top);
-        let line = real(shown);
-        let header = folded.contains(&shown)
-            || self
-                .blocks
-                .binary_search_by_key(&line, |block| block.header)
-                .is_ok();
-        (header && pointer.x > gutter.right() - ARROW_WIDTH).then_some(line)
     }
 
     /// The markers `… N linii` of the folds, on the lines they fold; the fold whose marker
@@ -2030,58 +1775,59 @@ impl CodeView<'_> {
         clicked
     }
 
-    /// The gutter beside the laid-out text, and the band behind the caret's line: the
-    /// header whose fold arrow was clicked, and the gutter's other click.
+    /// The gutter beside the laid-out text, and the band behind the caret's line, in the
+    /// place reserved for it as `band`; what was clicked, on a line of the shown text.
     fn paint_gutter(
         &self,
         ui: &mut Ui,
-        (origin, active_row): (egui::Pos2, egui::layers::ShapeIdx),
+        columns: &Columns,
+        (origin, band): (egui::Pos2, egui::layers::ShapeIdx),
         output: &crate::text_edit::TextEditOutput,
         rows: &LineRows,
         (active_line, fold): (usize, Option<Folded<'_>>),
-    ) -> GutterOutput {
-        let whole = egui::Rect::from_min_size(
+    ) -> Option<gutter::Event> {
+        let rect = egui::Rect::from_min_size(
             origin,
-            egui::vec2(self.gutter_width(), output.galley.size().y + 8.0),
+            egui::vec2(columns.width(), output.galley.size().y + 8.0),
         );
-        let blame_rect =
-            egui::Rect::from_min_size(whole.min, egui::vec2(self.blame_width(), whole.height()));
-        let gutter = egui::Rect::from_min_max(
-            egui::pos2(whole.left() + self.blame_width(), whole.top()),
-            whole.max,
-        );
-        let gutter_response = ui.allocate_rect(gutter, egui::Sense::click());
-        ui.painter().vline(
-            gutter.right(),
-            ui.clip_rect().y_range(),
-            Stroke::new(1.0_f32, pal().soft_line),
-        );
-        let (line_top, line_bottom) = rows.span(active_line);
-        let top = output.galley_pos.y + line_top;
+        let style = crate::gutter::style(self.font.clone(), self.row_height);
         if self.highlight_current_line {
-            self.paint_active_row(
-                ui,
-                (whole, gutter),
-                active_row,
-                (top, output.galley_pos.y + line_bottom),
-            );
+            let decoration = Decoration {
+                extent: Extent::Line(active_line),
+                fill: Fill::CurrentLine,
+            };
+            let area = gutter::TextArea {
+                galley: &output.galley,
+                origin: output.galley_pos,
+                rows,
+                band: egui::Rangef::new(rect.left(), ui.clip_rect().right()),
+            };
+            ui.painter().set(band, decoration.shape(&style, &area));
         }
+        let event = Gutter {
+            id: self.id,
+            columns,
+            style: &style,
+            marks: self.marks,
+            lines: &TabLines {
+                fold: fold.map(|fold| fold.projection),
+                blocks: self.blocks,
+                blame: self.blame.and_then(|column| column.lines),
+            },
+            caret: if self.highlight_current_line {
+                CaretLine::Barred(active_line)
+            } else {
+                CaretLine::Plain(active_line)
+            },
+            rows,
+            text_top: output.galley_pos.y,
+        }
+        .show(ui, rect);
         if self.scroll == Scroll::Line {
+            let top = output.galley_pos.y + rows.span(active_line).0;
             self.center_row(ui, egui::pos2(output.galley_pos.x, top));
         }
-        let text_rows = (output.galley_pos.y, rows);
-        let projection = fold.map(|fold| fold.projection);
-        if self.line_numbers {
-            self.paint_line_numbers(ui, gutter, text_rows, active_line, projection);
-        }
-        let toggle = self.fold_arrows(ui, (gutter, &gutter_response), text_rows, projection);
-        let click = self.gutter_marks(ui, gutter, &gutter_response, text_rows);
-        let blamed = self.paint_blame(ui, blame_rect, text_rows, projection);
-        GutterOutput {
-            toggle,
-            click,
-            blamed,
-        }
+        event
     }
 
     /// Takes the caret and selection from the text edit, and draws the suggestion after
@@ -2255,7 +2001,8 @@ impl CodeView<'_> {
         let width = ui.available_width();
         // The gutter is as tall as the text, which is known only once the text is laid out.
         let gutter_origin = ui.cursor().min;
-        ui.add_space(self.gutter_width());
+        let columns = self.gutter_columns();
+        ui.add_space(columns.width());
         let active_row = ui.painter().add(egui::Shape::Noop);
         ui.add_space(2.0);
         let highlight = &mut tab.highlight;
@@ -2286,7 +2033,7 @@ impl CodeView<'_> {
             .id(self.id)
             .code_editor()
             .desired_rows(1)
-            .desired_width((width - self.gutter_width() - 3.0).max(100.0))
+            .desired_width((width - columns.width() - 3.0).max(100.0))
             .font(self.font.clone())
             .frame(egui::Frame::NONE.inner_margin(egui::Margin::symmetric(4, 2)))
             .layouter(&mut layout)
@@ -2315,12 +2062,9 @@ impl CodeView<'_> {
                 |line| DisplayLines(fold.map(|f| f.projection)).display(line),
             );
         let rows = LineRows::new(&output.galley, row_height);
-        let GutterOutput {
-            toggle,
-            click,
-            blamed,
-        } = self.paint_gutter(
+        let gutter = self.paint_gutter(
             ui,
+            &columns,
             (gutter_origin, active_row),
             &output,
             &rows,
@@ -2328,9 +2072,7 @@ impl CodeView<'_> {
         );
         let mut edit = Edit {
             changed: output.response.changed() || self.indented,
-            gutter_click: click.filter(|_| toggle.is_none()),
-            blame_click: blamed,
-            toggle,
+            gutter,
             unfold: fold.and_then(|fold| self.paint_badges(ui, &output, fold.projection, &rows)),
             changes,
             ..Edit::default()
@@ -2654,13 +2396,6 @@ fn settle_history(
     };
     let time = ctx.input(|input| input.time);
     tab.undo.feed(time, &Snapshot::new(&tab.text, &state));
-}
-
-/// The gutter's marks, on lines of the display text.
-struct GutterLines {
-    marks: Vec<(usize, crate::gutter::GutterMark)>,
-    breakpoints: Vec<usize>,
-    stopped: Option<usize>,
 }
 
 /// Lines of the real text and of the display text, which leaves out the folded ones.
@@ -3066,6 +2801,34 @@ fn blame_color(commit: &crate::blame::Commit) -> Color32 {
     )]
     let hue = (hash % 360) as f32 / 360.0;
     egui::ecolor::Hsva::new(hue, 0.5, 0.85, 1.0).into()
+}
+
+/// Author, age and subject of a commit, each in its own part of the blame column.
+fn blame_cells(commit: &crate::blame::Commit) -> Vec<Cell> {
+    const AUTHOR: f32 = 8.0;
+    const AGE: f32 = AUTHOR + BLAME_AUTHOR + 6.0;
+    const SUBJECT: f32 = AGE + BLAME_AGE;
+    let author = |text| Cell {
+        span: AUTHOR..AGE - 6.0,
+        text,
+        role: ColorRole::Ink,
+    };
+    if commit.uncommitted() {
+        return vec![author(t!("blame.uncommitted").into_owned())];
+    }
+    vec![
+        author(commit.author.clone()),
+        Cell {
+            span: AGE..SUBJECT - 4.0,
+            text: crate::git::ago(commit.time),
+            role: ColorRole::Muted,
+        },
+        Cell {
+            span: SUBJECT..BLAME_WIDTH - 8.0,
+            text: commit.summary.clone(),
+            role: ColorRole::Muted,
+        },
+    ]
 }
 
 /// The card of a commit, shown while the pointer rests on its lines.
@@ -3780,6 +3543,12 @@ mod caret_tests {
             }
             self.frame(vec![button(kind, to, false, modifiers)], modifiers);
         }
+    }
+
+    /// The width of the gutter of a file without buttons or blame.
+    fn gutter_width(line_numbers: bool, font_size: f32) -> f32 {
+        let columns = vec![line_column(line_numbers, font_size), Column::Folds];
+        Columns::new(Side::Left, columns).width()
     }
 
     fn key(key: Key, modifiers: Modifiers) -> Event {
@@ -5372,11 +5141,11 @@ mod caret_tests {
         harness.frame(vec![], Modifiers::NONE);
         harness.step = 0.05;
         let (origin, _) = harness.origin();
-        let width = super::gutter_width(false, harness.app.preferences.font_size);
+        let width = gutter_width(false, harness.app.preferences.font_size);
         // The origin is 4 points into the text, which starts 2 points and the item
-        // spacing right of the gutter; the dot is `BREAKPOINT_X` into the gutter.
+        // spacing right of the gutter; the dot is `LINE_MARK` into the gutter.
         let spacing = harness.ctx.global_style().spacing.item_spacing.x;
-        let dot = origin + egui::vec2(-4.0 - 2.0 - spacing - width + super::BREAKPOINT_X, 0.0);
+        let dot = origin + egui::vec2(-4.0 - 2.0 - spacing - width + gutter::LINE_MARK, 0.0);
         harness.click(dot, Modifiers::NONE);
         harness.frame(vec![], Modifiers::NONE);
         assert!(display(&harness).is_none(), "nothing folded");
@@ -5409,7 +5178,7 @@ mod caret_tests {
         assert!(
             marks
                 .iter()
-                .all(|mark| mark.glyph == "▶" && mark.color == pal().green)
+                .all(|mark| mark.icon == Icon::Glyph("▶") && mark.role == ColorRole::Success)
         );
         Ok(())
     }
@@ -5504,16 +5273,12 @@ mod caret_tests {
         harness.frame(vec![], Modifiers::NONE);
         harness.step = 0.05;
         let (origin, row) = harness.origin();
-        let width = super::gutter_width(true, harness.app.preferences.font_size);
+        let width = gutter_width(true, harness.app.preferences.font_size);
         let spacing = harness.ctx.global_style().spacing.item_spacing.x;
         // The second line starts after the long line's wrapped rows.
         let rows = (editor_height(&harness) / row).round() - 2.0;
         assert!(rows >= 2.0, "the long line wrapped");
-        let dot = origin
-            + egui::vec2(
-                -4.0 - 2.0 - spacing - width + super::BREAKPOINT_X,
-                row * rows,
-            );
+        let dot = origin + egui::vec2(-4.0 - 2.0 - spacing - width + gutter::LINE_MARK, row * rows);
         harness.click(dot, Modifiers::NONE);
         harness.frame(vec![], Modifiers::NONE);
         assert_eq!(harness.app.debugger.lines(Path::new("main.rs")), [1]);

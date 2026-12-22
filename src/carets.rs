@@ -1240,7 +1240,7 @@ impl crate::text_edit::Extension for Pointer<'_> {
         });
         let index = galley.cursor_from_pos(pos).index.0;
         // A wrapped line spans several rows of the galley, so the line comes from there.
-        let row = crate::ui::line_rows::LineRows::new(galley, self.row_height).line_at(pos.y);
+        let row = neruvik_editor::gutter::LineRows::new(galley, self.row_height).line_at(pos.y);
         let (text, index, row) = match self.fold {
             Some((projection, real)) => {
                 (real, projection.to_real(index), projection.real_line(row))

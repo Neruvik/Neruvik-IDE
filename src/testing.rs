@@ -3,9 +3,10 @@
 //! Python (pytest) and Go (go test) are supported; other projects are told so.
 
 use crate::{
-    App, Context, Path, PathBuf, execution, pal,
+    App, Context, Path, PathBuf, execution,
     workspace::{self, Job},
 };
+use neruvik_editor::gutter::{ColorRole, Icon, Mark, Place};
 use serde_json::Value;
 use std::process::Command;
 
@@ -329,7 +330,7 @@ fn go_results(output: &str) -> Vec<(String, Status, String)> {
 }
 
 /// The play, pass and fail marks of a file's test functions.
-pub fn gutter_marks(app: &crate::App, tab: &crate::Document) -> Vec<crate::gutter::GutterMark> {
+pub fn gutter_marks(app: &crate::App, tab: &crate::Document) -> Vec<Mark> {
     functions(&tab.relative, &tab.text)
         .into_iter()
         .map(|(line, name)| {
@@ -337,19 +338,19 @@ pub fn gutter_marks(app: &crate::App, tab: &crate::Document) -> Vec<crate::gutte
                 .tests
                 .status_of(&tab.relative, &name)
                 .unwrap_or_default();
-            let (glyph, color) = match status {
-                Status::Passed => ("✓", pal().green),
-                Status::Failed => ("✗", pal().error),
-                Status::Running => ("◌", pal().accent),
-                Status::Skipped | Status::Unknown => ("▶", pal().muted),
+            let (glyph, role) = match status {
+                Status::Passed => ("✓", ColorRole::Success),
+                Status::Failed => ("✗", ColorRole::Error),
+                Status::Running => ("◌", ColorRole::Accent),
+                Status::Skipped | Status::Unknown => ("▶", ColorRole::Muted),
             };
-            crate::gutter::GutterMark {
+            Mark {
                 line,
-                glyph,
-                color,
+                icon: Icon::Glyph(glyph),
+                role,
+                place: Place::Edge,
                 tooltip: None,
-                action: App::run_test_at,
-                boxed: false,
+                action: Some(crate::gutter::RUN_TEST),
             }
         })
         .collect()
