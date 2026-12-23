@@ -27,6 +27,9 @@ pub fn run(file: &Path) -> Result<Option<Report>, String> {
     if !cfg!(feature = "http-scripts") && scenario.feature == "data.http-scripts" {
         return Ok(None);
     }
+    if !cfg!(feature = "sqlite") && scenario.feature == "data.database" {
+        return Ok(None);
+    }
     let uses_marketplace = matches!(
         scenario.feature.as_str(),
         "extensions.marketplace" | "extensions.native-registration" | "extensions.sdk-counter"
