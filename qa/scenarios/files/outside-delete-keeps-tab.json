@@ -2,6 +2,7 @@
   "name": "A file deleted outside keeps its tab and can be saved again",
   "feature": "files.reload",
   "fixture": "rust-basic",
+  "modes": ["headless"],
   "steps": [
     {
       "open": "src/lib.rs"

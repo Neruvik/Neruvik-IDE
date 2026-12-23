@@ -2,6 +2,7 @@
   "name": "A file with unsaved changes asks what to do about a change on disk",
   "feature": "files.reload",
   "fixture": "rust-basic",
+  "modes": ["headless"],
   "steps": [
     {
       "open": "src/lib.rs"

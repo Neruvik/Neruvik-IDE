@@ -2,6 +2,7 @@
   "name": "A file made outside the editor appears in the project tree",
   "feature": "files.reload",
   "fixture": "rust-basic",
+  "modes": ["headless"],
   "steps": [
     {
       "frames": 60
