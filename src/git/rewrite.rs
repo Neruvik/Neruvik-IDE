@@ -437,7 +437,7 @@ fn stopped(root: &Path) -> bool {
 }
 
 /// A command that stopped on conflicts is not a failure: the operation is in progress.
-fn settle(root: &Path, command: std::process::Command) -> Result<(), String> {
+pub(super) fn settle(root: &Path, command: std::process::Command) -> Result<(), String> {
     match run(command, &[]) {
         Ok(_) => Ok(()),
         Err(_) if stopped(root) => Ok(()),

@@ -1549,3 +1549,177 @@ git.rewrite.done.stopped:
 git.rewrite.rebase.hint.select:
   en: "⇧ / Ctrl+click select several"
   pl: "⇧ / Ctrl+klik zaznacz kilka"
+git.branches.filter:
+  en: "Filter branches"
+  pl: "Filtruj gałęzie"
+git.branches.new_tooltip:
+  en: "New branch from the selected one"
+  pl: "Nowa gałąź od zaznaczonej"
+git.branches.none:
+  en: "No branches match."
+  pl: "Brak pasujących gałęzi."
+git.branches.loading:
+  en: "Loading branches…"
+  pl: "Wczytuję gałęzie…"
+git.branches.select:
+  en: "Select a branch to compare it with the current one."
+  pl: "Zaznacz gałąź, aby porównać ją z bieżącą."
+git.branches.no_upstream:
+  en: "This branch has no upstream yet. Push it to compare with the remote."
+  pl: "Ta gałąź nie ma jeszcze upstreamu. Wypchnij ją, aby porównać ze zdalną."
+git.branches.detached:
+  en: "HEAD is detached: there is no branch to compare with."
+  pl: "HEAD jest odłączony: nie ma gałęzi do porównania."
+git.branches.section.local:
+  en: "Local"
+  pl: "Lokalne"
+git.branches.section.remote:
+  en: "Remote"
+  pl: "Zdalne"
+git.branches.section.remote_of:
+  en: "Remote · %{remote}"
+  pl: "Zdalne · %{remote}"
+git.branches.section.tags:
+  en: "Tags"
+  pl: "Tagi"
+git.branches.checkout:
+  en: "Check out"
+  pl: "Przełącz"
+git.branches.merge:
+  en: "Merge into current"
+  pl: "Scal z bieżącą"
+git.branches.merge_tooltip:
+  en: "Merge %{branch} into %{current}"
+  pl: "Scal %{branch} z %{current}"
+git.branches.rebase:
+  en: "Rebase current onto %{branch}"
+  pl: "Zrebase’uj bieżącą na %{branch}"
+git.branches.rebase_tooltip:
+  en: "Replay the commits of %{current} on top of %{branch}"
+  pl: "Odtwórz commity %{current} na szczycie %{branch}"
+git.branches.compare_work:
+  en: "Compare with working dir"
+  pl: "Porównaj z katalogiem roboczym"
+git.branches.more:
+  en: "More actions"
+  pl: "Więcej akcji"
+git.branches.create_from:
+  en: "New branch from here…"
+  pl: "Nowa gałąź stąd…"
+git.branches.rename:
+  en: "Rename…"
+  pl: "Zmień nazwę…"
+git.branches.push:
+  en: "Push with upstream"
+  pl: "Wypchnij z upstreamem"
+git.branches.delete:
+  en: "Delete…"
+  pl: "Usuń…"
+git.branches.copy_name:
+  en: "Copy name"
+  pl: "Kopiuj nazwę"
+git.branches.tip.tracks:
+  en: "Tracks %{upstream}: %{ahead} ahead, %{behind} behind"
+  pl: "Śledzi %{upstream}: %{ahead} do przodu, %{behind} z tyłu"
+git.branches.tip.gone:
+  en: "Tracks %{upstream}, which no longer exists"
+  pl: "Śledzi %{upstream}, którego już nie ma"
+git.branches.compared:
+  en: "compared with %{base}"
+  pl: "porównana z %{base}"
+git.branches.tracks:
+  en: "tracks %{upstream}"
+  pl: "śledzi %{upstream}"
+git.branches.local_only:
+  en: "local branch"
+  pl: "gałąź lokalna"
+git.branches.remote_branch:
+  en: "remote branch"
+  pl: "gałąź zdalna"
+git.branches.tag:
+  en: "tag"
+  pl: "tag"
+git.branches.files:
+  en: "Files"
+  pl: "Pliki"
+git.branches.commits:
+  en: "Commits"
+  pl: "Commity"
+git.branches.only_in:
+  en: "%{count} only in %{branch}"
+  pl: "%{count} tylko w %{branch}"
+git.branches.nothing:
+  en: "Nothing that the other side lacks."
+  pl: "Nic, czego brakuje drugiej stronie."
+git.branches.more_commits:
+  en: "… and %{count} more"
+  pl: "… i %{count} więcej"
+git.branches.no_files:
+  en: "The two branches have the same files."
+  pl: "Obie gałęzie mają te same pliki."
+git.branches.create.title:
+  en: "New branch"
+  pl: "Nowa gałąź"
+git.branches.create.from:
+  en: "Starts at %{start} and is checked out"
+  pl: "Zaczyna się w %{start} i zostaje wybrana"
+git.branches.rename.title:
+  en: "Rename branch"
+  pl: "Zmień nazwę gałęzi"
+git.branches.rename.confirm:
+  en: "Rename"
+  pl: "Zmień nazwę"
+git.branches.delete.title_branch:
+  en: "Delete branch?"
+  pl: "Usunąć gałąź?"
+git.branches.delete.title_remote:
+  en: "Delete remote branch?"
+  pl: "Usunąć gałąź zdalną?"
+git.branches.delete.title_tag:
+  en: "Delete tag?"
+  pl: "Usunąć tag?"
+git.branches.delete.remote_note:
+  en: "The branch is deleted on the remote for everyone."
+  pl: "Gałąź zostanie usunięta na serwerze dla wszystkich."
+git.branches.delete.force:
+  en: "Also if it is not merged"
+  pl: "Także gdy nie jest scalona"
+git.branches.delete.confirm:
+  en: "Delete"
+  pl: "Usuń"
+git.branches.done.checkout:
+  en: "Switched."
+  pl: "Przełączono."
+git.branches.done.create:
+  en: "Branch created and checked out."
+  pl: "Gałąź utworzona i wybrana."
+git.branches.done.rename:
+  en: "Branch renamed."
+  pl: "Zmieniono nazwę gałęzi."
+git.branches.done.delete:
+  en: "Deleted."
+  pl: "Usunięto."
+git.branches.done.push:
+  en: "Branch pushed and its upstream set."
+  pl: "Gałąź wypchnięta, upstream ustawiony."
+git.branches.done.merge:
+  en: "Merged."
+  pl: "Scalono."
+git.branches.done.rebase:
+  en: "Rebased."
+  pl: "Zrebase’owano."
+git.branches.error.remote:
+  en: "%{name} is not on a known remote."
+  pl: "%{name} nie należy do znanego zdalnego repozytorium."
+git.branches.error.no_remote:
+  en: "The repository has no remote to push to."
+  pl: "Repozytorium nie ma zdalnego repozytorium, do którego można wypchnąć."
+git.branches.checkout_tooltip:
+  en: "Switch to %{branch}"
+  pl: "Przełącz na %{branch}"
+git.branches.compare_work_tooltip:
+  en: "Compare %{branch} with the files in the working directory"
+  pl: "Porównaj %{branch} z plikami w katalogu roboczym"
+git.branches.manage:
+  en: "Manage branches…"
+  pl: "Zarządzaj gałęziami…"

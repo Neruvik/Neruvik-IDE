@@ -1,0 +1,51 @@
+{
+  "name": "Delete a merged branch from its context menu",
+  "feature": "git.branches",
+  "fixture": "rust-basic",
+  "git": true,
+  "files": {
+    ".gitignore": ".neruvik/\n"
+  },
+  "setup": [
+    {
+      "git": [
+        "branch",
+        "merged"
+      ]
+    }
+  ],
+  "modes": [
+    "headless"
+  ],
+  "steps": [
+    {
+      "open": "src/lib.rs"
+    },
+    {
+      "click": "Hide Agent panel"
+    },
+    {
+      "click": "Branches"
+    },
+    {
+      "expect": {
+        "visible": "merged"
+      }
+    },
+    {
+      "right_click": "merged"
+    },
+    {
+      "click": "Delete\u2026"
+    },
+    {
+      "click": "Delete"
+    },
+    {
+      "expect": {
+        "hidden": "merged"
+      }
+    }
+  ],
+  "notes": "The dock tabs sit behind the agent panel in the small test window, so the scenario hides it first."
+}

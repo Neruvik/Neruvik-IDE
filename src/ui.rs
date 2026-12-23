@@ -8,7 +8,6 @@ pub(crate) mod editor;
 mod highlight;
 pub(crate) use highlight::colored_lines;
 pub(crate) mod commit_menu;
-pub(crate) mod line_rows;
 pub(crate) mod menu_icons;
 mod problem_card;
 mod problem_rows;
@@ -258,7 +257,7 @@ impl App {
                     Some(_) => None,
                     None => Some(self.last_dock),
                 };
-                self.git.wanted |= self.dock == Some(Dock::History);
+                self.git.wanted |= matches!(self.dock, Some(Dock::History | Dock::Branches));
             }
             Key::Enter
                 if ctx.memory(|memory| memory.has_focus(egui::Id::unique("agent-prompt"))) =>

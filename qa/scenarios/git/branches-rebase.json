@@ -1,0 +1,109 @@
+{
+  "name": "Rebase the current branch onto the selected one",
+  "feature": "git.branches",
+  "fixture": "rust-basic",
+  "git": true,
+  "files": {
+    ".gitignore": ".neruvik/\n"
+  },
+  "setup": [
+    {
+      "git": [
+        "checkout",
+        "--quiet",
+        "-b",
+        "topic"
+      ]
+    },
+    {
+      "write_file": {
+        "path": "topic.txt",
+        "text": "topic\n"
+      }
+    },
+    {
+      "git": [
+        "add",
+        "."
+      ]
+    },
+    {
+      "git": [
+        "commit",
+        "--quiet",
+        "--message=Add the topic note"
+      ]
+    },
+    {
+      "git": [
+        "checkout",
+        "--quiet",
+        "-"
+      ]
+    },
+    {
+      "write_file": {
+        "path": "main.txt",
+        "text": "main\n"
+      }
+    },
+    {
+      "git": [
+        "add",
+        "."
+      ]
+    },
+    {
+      "git": [
+        "commit",
+        "--quiet",
+        "--message=Add the main note"
+      ]
+    },
+    {
+      "git": [
+        "checkout",
+        "--quiet",
+        "topic"
+      ]
+    }
+  ],
+  "modes": [
+    "headless"
+  ],
+  "steps": [
+    {
+      "open": "src/lib.rs"
+    },
+    {
+      "click": "Hide Agent panel"
+    },
+    {
+      "click": "Branches"
+    },
+    {
+      "click": "main"
+    },
+    {
+      "click": "Rebase current onto main"
+    },
+    {
+      "expect": {
+        "status_contains": "Rebased"
+      }
+    },
+    {
+      "expect": {
+        "files": {
+          "main.txt": "main\n",
+          "topic.txt": "topic\n"
+        },
+        "git": {
+          "branch": "topic",
+          "subject": "Add the topic note"
+        }
+      }
+    }
+  ],
+  "notes": "The dock tabs sit behind the agent panel in the small test window, so the scenario hides it first."
+}

@@ -7,12 +7,11 @@ use super::{
 use crate::{
     App, Context, Dock, Document, Frame, PathBuf, Receiver, RichText, TryRecvError, Ui,
     completion::Local,
-    fs,
-    gutter::GutterMark,
-    language, pal,
+    fs, language, pal,
     problems::{Fix, Problem, Report},
 };
 use neruvik::DATA_DIR;
+use neruvik_editor::gutter::{ColorRole, Icon, Mark, Place};
 use std::{
     cell::RefCell,
     collections::BTreeMap,
@@ -1370,7 +1369,7 @@ pub fn problems(app: &App, tab: &Document) -> Report {
 }
 
 /// A green play button at every request line of a `.http` file.
-pub fn gutter_marks(_app: &App, tab: &Document) -> Vec<GutterMark> {
+pub fn gutter_marks(_app: &App, tab: &Document) -> Vec<Mark> {
     if !is_http_file(&tab.relative) {
         return Vec::new();
     }
@@ -1379,13 +1378,13 @@ pub fn gutter_marks(_app: &App, tab: &Document) -> Vec<GutterMark> {
     lines.sort_unstable();
     lines
         .into_iter()
-        .map(|line| GutterMark {
+        .map(|line| Mark {
             line,
-            glyph: "▶",
-            color: pal().green,
+            icon: Icon::Glyph("▶"),
+            role: ColorRole::Success,
+            place: Place::Button,
             tooltip: Some(t!("http.run.tooltip").into_owned()),
-            action: App::execute_http_at,
-            boxed: true,
+            action: Some(crate::gutter::SEND_REQUEST),
         })
         .collect()
 }

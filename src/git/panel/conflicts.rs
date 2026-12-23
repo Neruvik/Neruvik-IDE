@@ -72,6 +72,9 @@ impl App {
     ) -> Option<Action> {
         let width = ui.available_width();
         let (title, text) = banner_texts(status, operation);
+        let progress = operation
+            .step
+            .map(|(at, total)| t!("git.operation.step", at = at, total = total).into_owned());
         let heading = clipped(
             ui,
             &title,
@@ -82,7 +85,15 @@ impl App {
         let body = ui
             .painter()
             .layout(text, FontId::proportional(12.0), pal().muted, width - 28.0);
-        let height = 14.0 + heading.size().y + 4.0 + body.size().y + 10.0 + 28.0 + 14.0;
+        let progress = progress.map(|text| {
+            ui.painter()
+                .layout_no_wrap(text, FontId::proportional(12.0), pal().amber)
+        });
+        let progress_height = progress
+            .as_ref()
+            .map_or(0.0, |galley| galley.size().y + 2.0);
+        let height =
+            14.0 + heading.size().y + 4.0 + progress_height + body.size().y + 10.0 + 28.0 + 14.0;
         let (rect, _) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
         ui.painter()
             .rect_filled(rect, 0.0, pal().amber.gamma_multiply(0.14));
@@ -96,6 +107,12 @@ impl App {
         ui.painter()
             .galley(pos2(rect.left() + 34.0, y), heading, pal().ink);
         y += heading_height + 4.0;
+        if let Some(progress) = progress {
+            let step_height = progress.size().y + 2.0;
+            ui.painter()
+                .galley(pos2(rect.left() + 34.0, y - 2.0), progress, pal().amber);
+            y += step_height;
+        }
         let body_height = body.size().y;
         ui.painter()
             .galley(pos2(rect.left() + 14.0, y), body, pal().muted);
@@ -366,13 +383,7 @@ fn banner_texts(status: &Status, operation: &Operation) -> (String, String) {
         Kind::CherryPick => t!("git.operation.title.cherry_pick"),
         Kind::Revert => t!("git.operation.title.revert"),
     };
-    let title = match operation.step {
-        Some((at, total)) => format!(
-            "{base} \u{b7} {}",
-            t!("git.operation.step", at = at, total = total)
-        ),
-        None => base.into_owned(),
-    };
+    let title = base.into_owned();
     let text = if status.conflicts.is_empty() {
         t!("git.operation.ready")
     } else {
@@ -408,6 +419,7 @@ fn operation_buttons(
 ) -> Option<Step> {
     let mut pressed = None;
     let mut x = at.x;
+    let room = ui.max_rect().right() - 14.0 - at.x;
     let buttons = [
         (
             t!("git.operation.continue"),
@@ -423,14 +435,25 @@ fn operation_buttons(
         ),
         (t!("git.operation.abort"), Some(Step::Abort), enabled, false),
     ];
-    for (label, step, enabled, primary) in buttons {
-        let Some(step) = step else {
-            continue;
-        };
-        let galley =
+    let shown: Vec<_> = buttons
+        .into_iter()
+        .filter_map(|(label, step, enabled, primary)| Some((label, step?, enabled, primary)))
+        .collect();
+    let widths: Vec<f32> = shown
+        .iter()
+        .map(|(label, ..)| {
             ui.painter()
-                .layout_no_wrap(label.to_string(), FontId::proportional(12.5), pal().ink);
-        let button = Rect::from_min_size(pos2(x, at.y), vec2(galley.size().x + 24.0, 28.0));
+                .layout_no_wrap(label.to_string(), FontId::proportional(12.5), pal().ink)
+                .size()
+                .x
+        })
+        .collect();
+    // Narrow panels squeeze the padding so that all the buttons stay inside.
+    let gaps = 6.0 * (shown.len() as f32 - 1.0);
+    let padding =
+        ((room - gaps - widths.iter().sum::<f32>()) / shown.len() as f32).clamp(10.0, 24.0);
+    for ((label, step, enabled, primary), text_width) in shown.into_iter().zip(widths) {
+        let button = Rect::from_min_size(pos2(x, at.y), vec2(text_width + padding, 28.0));
         x = button.right() + 6.0;
         let response = ui.interact(
             button,

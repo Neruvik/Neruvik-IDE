@@ -224,7 +224,13 @@ struct Look<'a> {
     stats: Option<&'a std::collections::HashMap<PathBuf, (usize, usize)>>,
 }
 
-fn clipped(ui: &Ui, text: &str, font: FontId, color: Color32, width: f32) -> Arc<egui::Galley> {
+pub(in crate::git) fn clipped(
+    ui: &Ui,
+    text: &str,
+    font: FontId,
+    color: Color32,
+    width: f32,
+) -> Arc<egui::Galley> {
     let mut job = egui::text::LayoutJob::single_section(
         text.to_owned(),
         egui::TextFormat::simple(font, color),
@@ -233,7 +239,12 @@ fn clipped(ui: &Ui, text: &str, font: FontId, color: Color32, width: f32) -> Arc
     ui.fonts_mut(|fonts| fonts.layout_job(job))
 }
 
-fn paint_text(ui: &Ui, galley: Arc<egui::Galley>, left: f32, center_y: f32) -> f32 {
+pub(in crate::git) fn paint_text(
+    ui: &Ui,
+    galley: Arc<egui::Galley>,
+    left: f32,
+    center_y: f32,
+) -> f32 {
     let width = galley.size().x;
     let top = center_y - galley.size().y / 2.0;
     ui.painter()
@@ -241,7 +252,7 @@ fn paint_text(ui: &Ui, galley: Arc<egui::Galley>, left: f32, center_y: f32) -> f
     left + width
 }
 
-fn paint_chevron(ui: &Ui, center: egui::Pos2, open: bool, color: Color32) {
+pub(in crate::git) fn paint_chevron(ui: &Ui, center: egui::Pos2, open: bool, color: Color32) {
     let stroke = Stroke::new(1.4_f32, color);
     let points = if open {
         [
@@ -781,6 +792,14 @@ fn tab_bar(ui: &mut Ui, current: Tab, counts: [usize; 3]) -> Option<Tab> {
     picked
 }
 
+/// What the branch menu asks for besides switching.
+enum BranchPick {
+    /// Compare a branch with the working directory.
+    Compare(String),
+    /// Open the Branches tab of the bottom panel.
+    Manage,
+}
+
 /// The current branch, with a menu to switch it, and push and pull with how far it is from its
 /// upstream.
 fn branch_row(
@@ -789,7 +808,7 @@ fn branch_row(
     status: &Status,
     branches: &[String],
     busy: bool,
-    compare: &mut Option<String>,
+    compare: &mut Option<BranchPick>,
     strategy: &mut super::PullStrategy,
 ) -> Option<Action> {
     let mut action = None;
@@ -865,12 +884,17 @@ fn branch_row(
                                             ))
                                             .clicked()
                                         {
-                                            *compare = Some(branch.clone());
+                                            *compare = Some(BranchPick::Compare(branch.clone()));
                                             ui.close();
                                         }
                                     },
                                 );
                             });
+                        }
+                        ui.separator();
+                        if ui.button(t!("git.branches.manage")).clicked() {
+                            *compare = Some(BranchPick::Manage);
+                            ui.close();
                         }
                     })
                     .response
@@ -954,8 +978,15 @@ impl App {
         if self.preferences.git_pull != strategy {
             self.save_preferences();
         }
-        if let Some(branch) = compare {
-            self.compare_sides(stash::Rev::Ref(branch), stash::Rev::Work);
+        match compare {
+            Some(BranchPick::Compare(branch)) => {
+                self.compare_sides(stash::Rev::Ref(branch), stash::Rev::Work);
+            }
+            Some(BranchPick::Manage) => {
+                self.dock = Some(crate::Dock::Branches);
+                self.git.wanted = true;
+            }
+            None => {}
         }
         ui.add_space(4.0);
         let counts = [status.count(), self.git.stashes.len(), 0];

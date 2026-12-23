@@ -64,6 +64,8 @@ pub(crate) struct Rebase {
     keep_author: bool,
     /// The message field has the keyboard, so letters are text and not verbs.
     typing: bool,
+    /// The row whose handle is being dragged.
+    dragging: Option<usize>,
 }
 
 fn short(hash: &str) -> String {
@@ -98,7 +100,15 @@ impl App {
             CommitChoice::Drop => return self.ask_plan(&root, hash, Danger::Drop),
             CommitChoice::Squash => return self.ask_plan(&root, hash, Danger::Squash),
             CommitChoice::Reword => return self.ask_reword(&root, hash),
-            CommitChoice::Rebase => return self.ask_rebase(&root, hash),
+            CommitChoice::Rebase => {
+                // The list takes Alt+↑/↓ and letters, which a focused editor would take first.
+                ctx.memory_mut(|memory| {
+                    if let Some(id) = memory.focused() {
+                        memory.surrender_focus(id);
+                    }
+                });
+                return self.ask_rebase(&root, hash);
+            }
             CommitChoice::Branch | CommitChoice::Tag => {
                 self.git.rewrite = Some(Pending::Name(Name {
                     hash: hash.to_owned(),
@@ -217,6 +227,7 @@ impl App {
             combine: true,
             keep_author: false,
             typing: false,
+            dragging: None,
         })));
     }
 
@@ -280,7 +291,7 @@ fn dialog_frame(ctx: &Context) -> egui::Frame {
         .shadow(ctx.global_style().visuals.window_shadow)
 }
 
-fn dialog(ctx: &Context, id: &'static str) -> egui::Window<'static> {
+pub(super) fn dialog(ctx: &Context, id: &'static str) -> egui::Window<'static> {
     egui::Window::new(id)
         .id(egui::Id::unique(id))
         .title_bar(false)
@@ -329,7 +340,7 @@ fn warning(ui: &mut Ui, text: &str) {
     });
 }
 
-fn buttons(ui: &mut Ui, label: &str, danger: bool, ready: bool) -> Option<bool> {
+pub(super) fn buttons(ui: &mut Ui, label: &str, danger: bool, ready: bool) -> Option<bool> {
     let mut answer = None;
     ui.add_space(12.0);
     ui.horizontal(|ui| {
@@ -675,32 +686,52 @@ impl Rebase {
         }
     }
 
+    /// Take the commit at `from` out and put it into the slot before row `slot` (counted
+    /// before the commit leaves), so `slot == len` drops it at the end.
+    fn move_to(&mut self, from: usize, slot: usize) {
+        let to = if slot > from { slot - 1 } else { slot };
+        if from >= self.plan.steps.len() || to >= self.plan.steps.len() || to == from {
+            return;
+        }
+        let step = self.plan.steps.remove(from);
+        self.plan.steps.insert(to, step);
+        self.selected = to;
+        self.picked = std::collections::BTreeSet::from([to]);
+    }
+
     fn keys(&mut self, ctx: &Context) {
-        let (up, down, verb) = ctx.input(|input| {
-            let alt = input.modifiers.alt;
-            let verb = [
-                (Key::P, Verb::Pick),
-                (Key::R, Verb::Reword),
-                (Key::S, Verb::Squash),
-                (Key::F, Verb::Fixup),
-                (Key::D, Verb::Drop),
-            ]
-            .into_iter()
-            .find(|(key, _)| input.key_pressed(*key) && !alt)
-            .map(|(_, verb)| verb);
-            (
-                alt && input.key_pressed(Key::ArrowUp),
-                alt && input.key_pressed(Key::ArrowDown),
-                verb,
-            )
-        });
+        // The modifiers of the key event itself, so a quick Alt+↓ that is released within the
+        // same frame still counts.
+        let presses = |key: Key, alt: bool| {
+            ctx.input(|input| {
+                input
+                    .events
+                    .iter()
+                    .filter(|event| {
+                        matches!(event, egui::Event::Key { key: pressed, pressed: true, modifiers, .. }
+                            if *pressed == key && modifiers.alt == alt && !modifiers.command)
+                    })
+                    .count()
+            })
+        };
+        let (up, down) = (presses(Key::ArrowUp, true), presses(Key::ArrowDown, true));
+        let verb = [
+            (Key::P, Verb::Pick),
+            (Key::R, Verb::Reword),
+            (Key::S, Verb::Squash),
+            (Key::F, Verb::Fixup),
+            (Key::D, Verb::Drop),
+        ]
+        .into_iter()
+        .find(|(key, _)| presses(*key, false) > 0)
+        .map(|(_, verb)| verb);
         if self.typing {
             return;
         }
-        if up {
+        for _ in 0..up {
             self.move_selected(false);
         }
-        if down {
+        for _ in 0..down {
             self.move_selected(true);
         }
         if let Some(verb) = verb {
@@ -828,21 +859,26 @@ fn rebase_list(ui: &mut Ui, state: &mut Rebase) {
         ui.set_width(LIST_WIDTH - 48.0);
         ui.horizontal(|ui| {
             ui.label(
-                RichText::new(t!("git.rewrite.rebase.action"))
+                RichText::new(t!("git.rewrite.rebase.action").to_uppercase())
+                    .size(11.0)
                     .strong()
                     .color(pal().muted),
             );
             ui.add_space(96.0);
             ui.label(
-                RichText::new(t!("git.rewrite.rebase.commits"))
+                RichText::new(t!("git.rewrite.rebase.commits").to_uppercase())
+                    .size(11.0)
                     .strong()
                     .color(pal().muted),
             );
         });
     });
     ui.spacing_mut().item_spacing.y = 0.0;
+    ui.style_mut().interaction.selectable_labels = false;
     let mut clicked = None;
     let mut changed = Vec::new();
+    let mut drag_from = None;
+    let mut rows: Vec<Rect> = Vec::new();
     for (index, step) in state.plan.steps.iter().enumerate() {
         let selected = state.picked.contains(&index);
         let dropped = step.verb == Verb::Drop;
@@ -857,7 +893,15 @@ fn rebase_list(ui: &mut Ui, state: &mut Rebase) {
                 ui.set_width(LIST_WIDTH - 24.0);
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 10.0;
-                    ui.label(RichText::new("⠿").color(pal().muted));
+                    let handle = ui
+                        .add(
+                            egui::Label::new(RichText::new("⠿").color(pal().muted))
+                                .sense(Sense::drag()),
+                        )
+                        .on_hover_cursor(egui::CursorIcon::Grab);
+                    if handle.drag_started() {
+                        drag_from = Some(index);
+                    }
                     if let Some(verb) = verb_picker(ui, index, step.verb) {
                         changed.push((index, verb));
                     }
@@ -887,6 +931,7 @@ fn rebase_list(ui: &mut Ui, state: &mut Rebase) {
                     }
                 });
             });
+        rows.push(row.response.rect);
         if ui
             .interact(
                 row.response.rect,
@@ -898,6 +943,7 @@ fn rebase_list(ui: &mut Ui, state: &mut Rebase) {
             clicked = Some(index);
         }
     }
+    drag_rows(ui, state, drag_from, &rows);
     for (index, verb) in changed {
         // A verb picked on a highlighted row goes to every highlighted row.
         if !state.picked.contains(&index) {
@@ -914,16 +960,45 @@ fn rebase_list(ui: &mut Ui, state: &mut Rebase) {
     rebase_hints(ui);
 }
 
+/// Dragging a row by its handle: a line shows where it would land, and letting go moves it.
+fn drag_rows(ui: &mut Ui, state: &mut Rebase, started: Option<usize>, rows: &[Rect]) {
+    if let Some(index) = started {
+        state.dragging = Some(index);
+        state.click(index, egui::Modifiers::NONE);
+    }
+    let Some(from) = state.dragging else {
+        return;
+    };
+    let Some(pointer) = ui.input(|input| input.pointer.interact_pos()) else {
+        state.dragging = None;
+        return;
+    };
+    ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
+    let slot = rows
+        .iter()
+        .filter(|rect| rect.center().y < pointer.y)
+        .count();
+    if let (Some(first), Some(last)) = (rows.first(), rows.last()) {
+        let y = rows.get(slot).map_or(last.bottom(), Rect::top);
+        ui.painter()
+            .hline(first.x_range(), y, egui::Stroke::new(2.0, pal().accent));
+    }
+    if ui.input(|input| input.pointer.any_released()) {
+        state.dragging = None;
+        state.move_to(from, slot);
+    }
+}
+
 fn verb_picker(ui: &mut Ui, index: usize, current: Verb) -> Option<Verb> {
     let mut chosen = None;
     let tint = verb_tint(current);
-    ui.scope(|ui| {
+    let shown = ui.scope(|ui| {
         ui.visuals_mut().widgets.inactive.bg_stroke = egui::Stroke::new(1.0, tint);
         ui.visuals_mut().widgets.hovered.bg_stroke = egui::Stroke::new(1.0, tint);
-        ui.visuals_mut().override_text_color = Some(tint);
+        ui.visuals_mut().widgets.open.bg_stroke = egui::Stroke::new(1.0, tint);
         egui::ComboBox::from_id_salt(("rebase-verb", index))
             .width(86.0)
-            .selected_text(RichText::new(current.word()).strong())
+            .selected_text(RichText::new(format!("\u{2003}  {}", current.word())).color(tint))
             .show_ui(ui, |ui| {
                 for verb in Verb::ALL {
                     if ui
@@ -936,9 +1011,19 @@ fn verb_picker(ui: &mut Ui, index: usize, current: Verb) -> Option<Verb> {
                         chosen = Some(verb);
                     }
                 }
-            });
+            })
+            .response
     });
-    let _ = verb_icon;
+    let rect = shown.inner.rect;
+    menu_icons::paint(
+        ui,
+        Rect::from_center_size(
+            egui::pos2(rect.left() + 17.0, rect.center().y),
+            vec2(14.0, 14.0),
+        ),
+        verb_icon(current),
+        tint,
+    );
     chosen
 }
 
@@ -1134,6 +1219,7 @@ mod tests {
             combine: true,
             keep_author: false,
             typing: false,
+            dragging: None,
         }
     }
 
@@ -1171,5 +1257,40 @@ mod tests {
         assert_eq!(state.picked.iter().copied().collect::<Vec<_>>(), [2]);
         state.click(2, egui::Modifiers::COMMAND);
         assert_eq!(state.picked.len(), 1, "the last highlighted row stays");
+    }
+
+    #[test]
+    fn dragging_a_row_into_a_slot_moves_it_there() {
+        let hashes = |state: &Rebase| -> Vec<String> {
+            state
+                .plan
+                .steps
+                .iter()
+                .map(|step| step.hash.clone())
+                .collect()
+        };
+        let mut state = dialog(4);
+        let before = hashes(&state);
+        state.move_to(0, 3);
+        assert_eq!(
+            hashes(&state),
+            [
+                before[1].clone(),
+                before[2].clone(),
+                before[0].clone(),
+                before[3].clone()
+            ]
+        );
+        assert_eq!(state.picked.iter().copied().collect::<Vec<_>>(), [2]);
+        state.move_to(2, 0);
+        assert_eq!(hashes(&state), before);
+        state.move_to(1, 2);
+        assert_eq!(
+            hashes(&state),
+            before,
+            "dropping next to itself changes nothing"
+        );
+        state.move_to(0, 4);
+        assert_eq!(hashes(&state).last(), Some(&before[0]));
     }
 }
