@@ -153,6 +153,11 @@ pub trait Lines {
         line + 1
     }
 
+    /// Whether a line shows its number; one that only stands for others has none.
+    fn has_number(&self, _line: usize) -> bool {
+        true
+    }
+
     /// The state of the block that starts at a line, when one does.
     fn fold(&self, _line: usize) -> Option<Fold> {
         None
@@ -317,7 +322,7 @@ impl Gutter<'_> {
             Side::Left => Align2::RIGHT_CENTER,
             Side::Right => Align2::LEFT_CENTER,
         };
-        for line in self.visible(ui) {
+        for line in self.visible(ui).filter(|line| self.lines.has_number(*line)) {
             ui.painter().text(
                 pos2(self.x(rect, column.end - NUMBER_GAP), self.center(line)),
                 align,

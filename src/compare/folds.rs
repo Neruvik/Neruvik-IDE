@@ -2,10 +2,10 @@
 //!
 //! A run of lines that both sides share folds on both of them at once. The editors do the
 //! folding itself, as they fold code; here is only which lines, and where the others end up.
+//! A run leaves one line on screen that stands for it, in the place of its first line.
 
 use super::sides::Line;
 use super::{Alignment, Block, Match, Pair, Side};
-use crate::folding;
 use std::ops::Range;
 
 /// Unchanged lines that stay on screen before and after a change.
@@ -16,31 +16,27 @@ const FEWEST: usize = 4;
 /// A folded run, by the lines of the right text.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct Hidden {
-    /// The line before the run, which stays on screen with the fold's marker.
-    header: usize,
+    first: usize,
     last: usize,
     /// The character the run starts at.
     pub(super) at: usize,
 }
 
 impl Hidden {
-    pub(super) fn new(header: usize, last: usize, at: usize) -> Self {
-        Self { header, last, at }
+    pub(super) fn new(first: usize, last: usize, at: usize) -> Self {
+        Self { first, last, at }
     }
 
     pub(super) fn holds(&self, line: usize) -> bool {
-        self.header < line && line <= self.last
+        self.first <= line && line <= self.last
     }
 
     /// The rows of the run, unless the two sides do not share it all.
     fn rows(&self, alignment: &Alignment, lines: &[Vec<Line>; 2]) -> Option<Range<usize>> {
-        let header = lines[1].get(self.header)?.row;
-        let rows = header + 1..lines[1].get(self.last)?.row + 1;
-        let shared = alignment.rows[header].left.is_some()
-            && alignment.rows[header..rows.end].iter().all(unchanged_row)
-            && alignment.rows[rows.clone()]
-                .iter()
-                .any(|row| row.left.is_some());
+        let first = lines[1].get(self.first)?.row;
+        let rows = first..lines[1].get(self.last)?.row + 1;
+        let shared = alignment.rows[first].left.is_some()
+            && alignment.rows[rows.clone()].iter().all(unchanged_row);
         shared.then_some(rows)
     }
 }
@@ -91,13 +87,12 @@ pub(super) fn unchanged(
         if opened.iter().any(|row| run.contains(row)) {
             continue;
         }
-        // The first line of the file has none before it to carry the marker.
-        let before = if run.start == 0 { 1 } else { CONTEXT };
+        let before = if run.start == 0 { 0 } else { CONTEXT };
         // The last line stays too, so that a selection up to the end takes the run with it.
         let after = if run.end == rows.len() { 1 } else { CONTEXT };
         let mut start = run.start + before;
         let end = run.end.saturating_sub(after);
-        while start < end && (rows[start - 1].left.is_none() || rows[start - 1].right.is_none()) {
+        while start < end && (rows[start].left.is_none() || rows[start].right.is_none()) {
             start += 1;
         }
         let Some(folded) = rows.get(start..end) else {
@@ -108,8 +103,8 @@ pub(super) fn unchanged(
             continue;
         }
         let last = folded.iter().rev().find_map(|row| row.right);
-        if let (Some(header), Some(last)) = (rows[start - 1].right, last) {
-            found.push(Hidden::new(header, last, lines[1][header + 1].char));
+        if let (Some(first), Some(last)) = (rows[start].right, last) {
+            found.push(Hidden::new(first, last, lines[1][first].char));
         }
     }
     found
@@ -128,25 +123,21 @@ pub(super) fn still_unchanged(
         .collect()
 }
 
-/// The runs as blocks that an editor of a side folds.
-pub(super) fn blocks(
+/// The first and the last line of each run on a side.
+pub(super) fn spans(
     hidden: &[Hidden],
     side: Side,
     alignment: &Alignment,
     lines: &[Vec<Line>; 2],
-) -> Vec<folding::Block> {
+) -> Vec<(usize, usize)> {
     hidden
         .iter()
         .filter_map(|hidden| {
             let rows = hidden.rows(alignment, lines)?;
-            Some(folding::Block {
-                header: alignment.rows[rows.start - 1].line(side)?,
-                last: alignment.rows[rows]
-                    .iter()
-                    .rev()
-                    .find_map(|row| row.line(side))?,
-                closer: None,
-            })
+            let mut run = alignment.rows[rows].iter();
+            let first = run.next()?.line(side)?;
+            let last = run.rev().find_map(|row| row.line(side))?;
+            Some((first, last))
         })
         .collect()
 }
@@ -159,9 +150,11 @@ struct Seen {
     real: usize,
     /// Where it starts in the text on screen, in characters.
     start: usize,
+    /// It only stands for a run.
+    folded: bool,
 }
 
-/// What is on screen: the lines that are not folded. Lines and rows are counted as if there
+/// What is on screen: the lines that are not folded, and one for each run. Lines and rows are counted as if there
 /// were no others.
 #[derive(Debug, Default)]
 pub(super) struct View {
@@ -173,8 +166,10 @@ pub(super) struct View {
 impl View {
     pub(super) fn new(alignment: &Alignment, lines: &[Vec<Line>; 2], hidden: &[Hidden]) -> Self {
         let mut shown = vec![true; alignment.rows.len()];
+        let mut markers = vec![false; alignment.rows.len()];
         for rows in hidden.iter().filter_map(|run| run.rows(alignment, lines)) {
-            shown[rows].fill(false);
+            markers[rows.start] = true;
+            shown[rows.start + 1..rows.end].fill(false);
         }
         let lines = [Side::Left, Side::Right].map(|side| {
             let lines = &lines[side as usize];
@@ -186,8 +181,14 @@ impl View {
                         line: *line,
                         real,
                         start,
+                        folded: markers[line.row],
                     });
-                    start += lines.get(real + 1).map_or(0, |next| next.char - line.char);
+                    start += match lines.get(real + 1) {
+                        // Only its line break is there.
+                        Some(_) if markers[line.row] => 1,
+                        Some(next) => next.char - line.char,
+                        None => 0,
+                    };
                 }
             }
             seen
@@ -232,6 +233,20 @@ impl View {
         (&seen.line, seen.start)
     }
 
+    /// Whether a line on screen only stands for a run.
+    pub(super) fn is_marker(&self, side: Side, at: usize) -> bool {
+        self.lines[side as usize][at].folded
+    }
+
+    /// The lines on screen that stand for each run, on the left and on the right.
+    pub(super) fn markers(&self) -> impl Iterator<Item = (usize, usize)> {
+        let [left, right] = [0, 1].map(|side| {
+            let lines = self.lines[side].iter().enumerate();
+            lines.filter(|(_, seen)| seen.folded).map(|(at, _)| at)
+        });
+        left.zip(right)
+    }
+
     /// Where a line of the whole text is on screen; for a folded one, the line after its run.
     pub(super) fn display_line(&self, side: Side, real: usize) -> usize {
         self.lines[side as usize].partition_point(|seen| seen.real < real)
@@ -254,7 +269,7 @@ mod tests {
         let (alignment, lines) = whole(left, right);
         unchanged(&alignment, &lines, opened, keep)
             .iter()
-            .map(|run| (run.header, run.last))
+            .map(|run| (run.first, run.last))
             .collect()
     }
 
@@ -268,11 +283,11 @@ mod tests {
         let mut right = left.clone();
         right[12] = "new".into();
         let (left, right) = (left.join("\n"), right.join("\n"));
-        assert_eq!(runs(&left, &right, &[], &[]), [(0, 8), (15, 28)]);
-        assert_eq!(runs(&left, &right, &[5 * 3], &[]), [(15, 28)], "opened");
+        assert_eq!(runs(&left, &right, &[], &[]), [(0, 8), (16, 28)]);
+        assert_eq!(runs(&left, &right, &[5 * 3], &[]), [(16, 28)], "opened");
         // The caret's line 20 and those around it are worked on.
         let caret = right.find("20").expect("a line");
-        assert_eq!(runs(&left, &right, &[], &[caret]), [(0, 8), (23, 28)]);
+        assert_eq!(runs(&left, &right, &[], &[caret]), [(0, 8), (24, 28)]);
     }
 
     #[test]
@@ -284,7 +299,7 @@ mod tests {
         // Three lines stay on each side of three others.
         right[10] = "y".into();
         let left = numbered(20).join("\n");
-        assert_eq!(runs(&left, &right.join("\n"), &[], &[]), [(13, 18)]);
+        assert_eq!(runs(&left, &right.join("\n"), &[], &[]), [(14, 18)]);
     }
 
     #[test]
@@ -293,16 +308,14 @@ mod tests {
         let right = format!("new\nnewer\n{same}");
         let (alignment, lines) = whole(&same, &right);
         let hidden = unchanged(&alignment, &lines, &[], &[]);
-        let spans = |side| -> Vec<_> {
-            let blocks = blocks(&hidden, side, &alignment, &lines);
-            blocks.iter().map(|b| (b.header, b.last)).collect()
-        };
-        assert_eq!(spans(Side::Left), [(2, 18)]);
-        assert_eq!(spans(Side::Right), [(4, 20)]);
+        let spans = |side| spans(&hidden, side, &alignment, &lines);
+        assert_eq!(spans(Side::Left), [(3, 18)]);
+        assert_eq!(spans(Side::Right), [(5, 20)]);
         let view = View::new(&alignment, &lines, &hidden);
-        assert_eq!(view.line_count(Side::Left), 4);
-        assert_eq!(view.line_count(Side::Right), 6);
-        assert_eq!(view.display_line(Side::Right, 21), 5);
-        assert_eq!(view.real_line(Side::Right, 5), 21);
+        assert_eq!(view.line_count(Side::Left), 5);
+        assert_eq!(view.markers().collect::<Vec<_>>(), [(3, 5)]);
+        assert_eq!(view.line_count(Side::Right), 7);
+        assert_eq!(view.display_line(Side::Right, 21), 6);
+        assert_eq!(view.real_line(Side::Right, 6), 21);
     }
 }

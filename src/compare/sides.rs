@@ -5,7 +5,7 @@ use super::scroll::Sync;
 use super::{Alignment, Block, Match, Side, align, row_at};
 use crate::diff_view::Colors;
 use crate::diff_view::Whitespace;
-use crate::ui::editor::{Edit, Look, Margin, Ready, TEXT_TOP, carried, fold_only, view_id};
+use crate::ui::editor::{Edit, Look, Margin, Ready, TEXT_TOP, carried, fold_lines, view_id};
 use crate::{App, Color32, Context, Document, FontId, Path, Stroke, Ui, Workspace, pal};
 use egui::{Id, Rect, Role, ScrollArea, Shape, Vec2, WidgetInfo, pos2, vec2};
 use neruvik_editor::gutter::{
@@ -386,7 +386,7 @@ impl Sides {
         let folded: Vec<Hidden> = folds
             .folded(&tab.text)
             .into_iter()
-            .map(|(header, last)| Hidden::new(header, last, lines.start(header + 1)))
+            .map(|(first, last)| Hidden::new(first, last, lines.start(first)))
             .collect();
         let gone = self.hidden.iter().filter(|old| {
             let line = lines.line(old.at.min(lines.end(lines.count() - 1)));
@@ -414,10 +414,9 @@ impl Sides {
         if tab.view.folded_for == Some(self.serial) && self.folded[side as usize] == state(tab) {
             return;
         }
-        let wanted = super::folds::blocks(&self.hidden, side, &cached.alignment, &cached.lines);
-        let spans = wanted.iter().map(|block| (block.header, block.last));
-        if !spans.eq(tab.view.folds.folded(&tab.text)) {
-            fold_only(ctx, id, tab, &wanted);
+        let wanted = super::folds::spans(&self.hidden, side, &cached.alignment, &cached.lines);
+        if wanted != tab.view.folds.folded(&tab.text) {
+            fold_lines(ctx, id, tab, &wanted);
         }
         tab.view.folded_for = Some(self.serial);
         self.folded[side as usize] = state(tab);
@@ -467,6 +466,11 @@ fn block_fill(block: &Block, colors: &Colors) -> Color32 {
     }
 }
 
+/// The background of the line that stands for folded lines, from edge to edge.
+fn marker_fill() -> Color32 {
+    pal().soft_line
+}
+
 fn current_tint() -> Color32 {
     let accent = pal().accent;
     Color32::from_rgba_unmultiplied(accent.r(), accent.g(), accent.b(), 22)
@@ -491,6 +495,10 @@ fn decorations(
     };
     let mut marks = Vec::new();
     for at in lines.clone() {
+        if cached.view.is_marker(side, at) {
+            marks.push(solid(Extent::Line(at), marker_fill()));
+            continue;
+        }
         let (line, start) = cached.view.line(side, at);
         let row = &cached.alignment.rows[line.row];
         if let Some(color) = line_fill(row.kind, colors) {
@@ -563,12 +571,13 @@ fn pressed(
     Some((action, block))
 }
 
-/// Joins the lines of each change in view on the left with those on the right.
+/// Joins the lines of each change in view on the left with those on the right, and the lines
+/// that stand for the same folded ones.
 fn connect(
     ui: &Ui,
     area: Rect,
     offsets: [f32; 2],
-    blocks: &[Block],
+    view: &View,
     (current, colors): (usize, &Colors),
 ) {
     let painter = ui.painter().with_clip_rect(area.intersect(ui.clip_rect()));
@@ -581,20 +590,27 @@ fn connect(
             (y(lines.start), y(lines.end))
         }
     };
-    for (index, block) in blocks.iter().enumerate() {
-        let (left, right) = (
-            span(&block.left, offsets[0]),
-            span(&block.right, offsets[1]),
-        );
-        if left.0.min(right.0) > area.bottom() || left.1.max(right.1) < area.top() {
-            continue;
+    let band = |left: &Range<usize>, right: &Range<usize>| {
+        let (left, right) = (span(left, offsets[0]), span(right, offsets[1]));
+        let seen = left.0.min(right.0) <= area.bottom() && left.1.max(right.1) >= area.top();
+        seen.then(|| {
+            vec![
+                pos2(area.left(), left.0),
+                pos2(area.right(), right.0),
+                pos2(area.right(), right.1),
+                pos2(area.left(), left.1),
+            ]
+        })
+    };
+    for (left, right) in view.markers() {
+        if let Some(points) = band(&(left..left + 1), &(right..right + 1)) {
+            painter.add(Shape::convex_polygon(points, marker_fill(), Stroke::NONE));
         }
-        let points = vec![
-            pos2(area.left(), left.0),
-            pos2(area.right(), right.0),
-            pos2(area.right(), right.1),
-            pos2(area.left(), left.1),
-        ];
+    }
+    for (index, block) in view.blocks().iter().enumerate() {
+        let Some(points) = band(&block.left, &block.right) else {
+            continue;
+        };
         let fill = block_fill(block, colors);
         painter.add(Shape::convex_polygon(points.clone(), fill, Stroke::NONE));
         if index == current {
@@ -712,7 +728,7 @@ impl App {
         });
         let colors = Colors::compare();
         let current = (sides.current, &colors);
-        connect(ui, link, offsets, cached.view.blocks(), current);
+        connect(ui, link, offsets, &cached.view, current);
 
         let count = cached.view.line_count(Side::Left);
         let marks = button_marks(cached.view.blocks(), shown.buttons, count);
@@ -1233,14 +1249,14 @@ pub(super) mod tests {
     fn unchanged_lines_fold_on_both_sides() -> io::Result<()> {
         let harness = folded()?;
         let around = |middle: &str| {
-            // The caret is on the first line.
-            let before = "a 0\na 1\na 2\na 3\na 47\na 48\na 49";
-            format!("{before}\n{middle}\na 51\na 52\na 53\n")
+            // The caret is on the first line. An empty line stands for each run.
+            let before = "a 0\na 1\na 2\na 3\n\na 47\na 48\na 49";
+            format!("{before}\n{middle}\na 51\na 52\na 53\n\n")
         };
         assert_eq!(on_screen(&harness), [around("old"), around("new")]);
         let cached = harness.compare().sides.cache.as_ref().expect("aligned");
         let block = &cached.view.blocks()[0];
-        assert_eq!((block.left.clone(), block.right.clone()), (7..8, 7..8));
+        assert_eq!((block.left.clone(), block.right.clone()), (8..9, 8..9));
         assert_eq!(
             cached.alignment.blocks[0].right,
             50..51,
@@ -1350,6 +1366,22 @@ pub(super) mod tests {
         let reader = harness.compare().sides.readers[0].as_ref().expect("drawn");
         assert_eq!(reader.text, left);
         assert!(!harness.app.tabs[0].dirty());
+        Ok(())
+    }
+
+    #[test]
+    fn typing_on_the_line_of_a_run_opens_it_and_edits_there() -> io::Result<()> {
+        let mut harness = folded()?;
+        harness.app.focus_editor = true;
+        harness.settle();
+        for _ in 0..4 {
+            harness.key(Key::ArrowDown);
+        }
+        assert_eq!(hidden(&harness), 2, "the caret alone opens nothing");
+        harness.frame(vec![Input::Text("X".into())]);
+        harness.settle();
+        assert!(harness.app.tabs[0].text.contains("a 3\nXa 4\na 5\n"));
+        assert_eq!(hidden(&harness), 1);
         Ok(())
     }
 }

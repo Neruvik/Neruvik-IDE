@@ -3,7 +3,7 @@
 //!
 //! The editor's text widget never sees hidden text. It gets the *display text*: the real
 //! text with the hidden characters of every folded block cut out. A fold hides the
-//! characters `start..end` and comes in two kinds:
+//! characters `start..end` and comes in three kinds:
 //!
 //! - [`Kind::Closed`]: a block whose last line is a closing bracket matching the header's
 //!   opening one (`fn a() {` … `}`). The hidden text runs from the end of the header up to
@@ -12,6 +12,8 @@
 //! - [`Kind::Plain`]: any other block (indentation only, like Python). The hidden text runs
 //!   from the end of the header line up to the end of the last body line, so the next line
 //!   follows the header.
+//! - [`Kind::Lines`]: whole lines without a header, such as the unchanged ones of a
+//!   comparison. An empty line is left in their place, which holds only the badge.
 //!
 //! The badge is painted over a gap the layout leaves (`LayoutJob::append` with leading
 //! space), not put in the text, so it never shifts an offset.
@@ -23,7 +25,8 @@
 //! - a caret or an insertion goes to `start`, right after the header;
 //! - the start of a removed range goes to `end`, and its end to `start`, so removing
 //!   text next to the collapse point never takes the hidden text with it;
-//! - only a range that spans the collapse point removes the hidden text too.
+//! - only a range that spans the collapse point removes the hidden text too. The line that
+//!   stands for whole lines is one of them, so a range from its start takes them as well.
 //!
 //! So real offsets inside a fold are not canonical: after one frame a caret there comes
 //! back as `start`.
@@ -165,11 +168,12 @@ pub fn blocks(text: &str) -> Vec<Block> {
     found
 }
 
-/// The two shapes a fold can have, see the module documentation.
+/// The shapes a fold can have, see the module documentation.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
     Closed,
     Plain,
+    Lines,
 }
 
 /// A folded block: the hidden characters `start..end`.
@@ -194,15 +198,18 @@ impl Fold {
             hash: hash_chars(chars[start..end].iter().copied()),
             closer: match kind {
                 Kind::Closed => chars.get(end).copied(),
-                Kind::Plain => None,
+                Kind::Plain | Kind::Lines => None,
             },
         }
     }
 
     /// Whether a caret at the real offset would sit inside the hidden text. The `end` of a
     /// plain fold is the end of its last hidden line, the `end` of a closed one is the
-    /// start of the closing bracket, which stays visible.
+    /// start of the closing bracket, which stays visible. Whole lines hide with both ends.
     fn conceals(&self, real: usize) -> bool {
+        if self.kind == Kind::Lines {
+            return (self.start..=self.end).contains(&real);
+        }
         self.start < real && (real < self.end || (real == self.end && self.kind == Kind::Plain))
     }
 
@@ -256,11 +263,18 @@ fn hash_chars(chars: impl Iterator<Item = char>) -> u64 {
 /// ends the header, and ends at a line break (or the end of the text) for a plain fold or
 /// at the first character after the indentation of a line for a closed one.
 fn well_formed(chars: &[char], start: usize, end: usize, kind: Kind) -> bool {
-    if start >= end || end > chars.len() || !breaks_line(chars, start) {
+    if start >= end || end > chars.len() {
+        return false;
+    }
+    if kind == Kind::Lines {
+        let starts = start == 0 || chars[start - 1] == '\n';
+        return starts && (end == chars.len() || breaks_line(chars, end));
+    }
+    if !breaks_line(chars, start) {
         return false;
     }
     match kind {
-        Kind::Plain => end == chars.len() || breaks_line(chars, end),
+        Kind::Plain | Kind::Lines => end == chars.len() || breaks_line(chars, end),
         Kind::Closed => {
             end < chars.len()
                 && !chars[end].is_whitespace()
@@ -357,7 +371,7 @@ impl Folds {
         self.generation += 1;
     }
 
-    /// The header and the last line of every fold.
+    /// The first and the last line of every fold; the first is the header, if it has one.
     pub fn spans(&self, lines: &Lines) -> Vec<(usize, usize)> {
         self.list
             .iter()
@@ -459,6 +473,20 @@ impl Folds {
         self.list = list;
         self.touch();
         true
+    }
+
+    /// Folds exactly these runs of whole lines, each from its first to its last line. They
+    /// are ordered and apart.
+    pub fn fold_lines(&mut self, text: &str, lines: &Lines, runs: &[(usize, usize)]) {
+        let chars: Vec<char> = text.chars().collect();
+        self.list = runs
+            .iter()
+            .filter(|(first, last)| first <= last && *last < lines.count())
+            .map(|&(first, last)| (lines.start(first), ending_of(&chars, lines, last)))
+            .filter(|(start, end)| start < end)
+            .map(|(start, end)| Fold::new(&chars, start, end, Kind::Lines))
+            .collect();
+        self.touch();
     }
 
     pub fn unfold_all(&mut self) -> bool {
@@ -712,6 +740,9 @@ struct Cut {
 #[cfg(test)]
 impl Cut {
     fn conceals(&self, real: usize) -> bool {
+        if self.kind == Kind::Lines {
+            return (self.hidden.start..=self.hidden.end).contains(&real);
+        }
         self.hidden.start < real
             && (real < self.hidden.end || (real == self.hidden.end && self.kind == Kind::Plain))
     }
@@ -766,6 +797,7 @@ impl Projection {
                 lines: match fold.kind {
                     Kind::Closed => breaks.saturating_sub(1),
                     Kind::Plain => breaks,
+                    Kind::Lines => breaks + 1,
                 },
                 line,
             });
@@ -835,7 +867,15 @@ impl Projection {
             let at = self.to_real(start);
             return at..at;
         }
-        start + self.hidden_before(|at| at <= start)..self.to_real(end)
+        let whole = self
+            .cuts
+            .iter()
+            .find(|cut| cut.at == start && cut.kind == Kind::Lines);
+        let from = match whole {
+            Some(cut) => cut.hidden.start,
+            None => start + self.hidden_before(|at| at <= start),
+        };
+        from..self.to_real(end)
     }
 
     /// A display selection as `(anchor, head)` of the real text. A non-empty one is a
@@ -858,6 +898,13 @@ impl Projection {
 
     pub fn line_count(&self) -> usize {
         self.visible.len()
+    }
+
+    /// Whether a display line only stands for whole lines that are folded.
+    pub fn stands_for_lines(&self, display: usize) -> bool {
+        self.cuts
+            .binary_search_by_key(&display, |cut| cut.line)
+            .is_ok_and(|at| self.cuts[at].kind == Kind::Lines)
     }
 
     /// The real line shown on a display line.
@@ -936,6 +983,15 @@ impl Projection {
         {
             return Reconcile::Unfold(fold);
         }
+        // Removing only the line break of the line that stands for whole lines.
+        if *end == *start + 1
+            && let Some(fold) = self
+                .cuts
+                .iter()
+                .position(|cut| cut.kind == Kind::Lines && cut.at == *start)
+        {
+            return Reconcile::Unfold(fold);
+        }
         let real = self.range_to_real(*start, *end);
         Reconcile::Edit(Edit {
             start: real.start,
@@ -954,6 +1010,47 @@ fn display_line_of(display: &str, at: usize) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn whole_lines_leave_an_empty_line_that_stands_for_them() {
+        let text = "a\nb {\n  c\n}\nd";
+        let mut folds = Folds::default();
+        folds.fold_lines(text, &Lines::new(text), &[(1, 3)]);
+        let view = Projection::new(text, &folds);
+        assert_eq!(view.text(), "a\n\nd");
+        assert_eq!((view.badges()[0].line, view.badges()[0].hidden), (1, 3));
+        assert_eq!(view.visible_lines(), [0, 1, 4]);
+        assert!(view.stands_for_lines(1) && !view.stands_for_lines(0));
+        assert_eq!(folds.spans(&Lines::new(text)), [(1, 3)]);
+        // A selection from the start of the empty line, or over it, takes the lines.
+        assert_eq!(view.selection_to_real(2, 4), (2, 13));
+        assert_eq!(view.selection_to_real(0, 4), (0, 13));
+        assert_eq!(view.selection_to_real(0, 2), (0, 2));
+        // Delete there would pull the next line into the hidden ones.
+        let delete = Change {
+            start: 2,
+            end: 3,
+            text: String::new(),
+        };
+        assert_eq!(view.replace(&delete), Reconcile::Unfold(0));
+        // Going to any of the lines opens them, the first one too.
+        assert!(folds.clone().unfold_at(2));
+        // What is typed there goes before the lines, which are no longer whole then.
+        folds.follow(text, "a\nXb {\n  c\n}\nd");
+        assert!(folds.is_empty());
+    }
+
+    #[test]
+    fn whole_lines_stay_folded_while_other_lines_change() {
+        let text = "a\nb\nc\nd";
+        let mut folds = Folds::default();
+        folds.fold_lines(text, &Lines::new(text), &[(1, 2)]);
+        folds.follow(text, "new\na\nb\nc\nd");
+        let lines = Lines::new("new\na\nb\nc\nd");
+        assert_eq!(folds.spans(&lines), [(2, 3)]);
+        folds.follow("new\na\nb\nc\nd", "new\na\nb\nX\nd");
+        assert!(folds.is_empty());
+    }
 
     #[test]
     fn rust_analyzers_folding_ranges_become_blocks() {

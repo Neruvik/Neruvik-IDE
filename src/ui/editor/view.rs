@@ -337,6 +337,11 @@ impl gutter::Lines for TabLines<'_> {
         self.real(line) + 1
     }
 
+    fn has_number(&self, line: usize) -> bool {
+        self.fold
+            .is_none_or(|projection| !projection.stands_for_lines(line))
+    }
+
     fn fold(&self, line: usize) -> Option<Fold> {
         // A closed fold keeps its arrow even when the blocks found now leave it out.
         let closed = self
@@ -536,18 +541,25 @@ impl EditorView<'_> {
                 .pos_from_cursor(CCursor::new(badge.at))
                 .translate(output.galley_pos.to_vec2());
             let label = self.badge_galley(ui, badge.hidden);
+            let mut size = egui::vec2(
+                label.size().x + BADGE_PADDING * 2.0 - 4.0,
+                self.look.row_height - 4.0,
+            );
             let left = match badge.kind {
                 // The layout left a gap before the closing bracket; the marker fills it.
                 Kind::Closed => caret.left() - label.size().x - BADGE_PADDING * 2.0 + 2.0,
                 Kind::Plain => caret.left() + 8.0,
+                // The whole line is the marker.
+                Kind::Lines => {
+                    size.x = clip.width();
+                    clip.left()
+                }
             };
-            let rect = egui::Rect::from_min_size(
-                egui::pos2(left, caret.top() + 2.0),
-                egui::vec2(
-                    label.size().x + BADGE_PADDING * 2.0 - 4.0,
-                    self.look.row_height - 4.0,
-                ),
-            );
+            let rect = egui::Rect::from_min_size(egui::pos2(left, caret.top() + 2.0), size);
+            let inside = match badge.kind {
+                Kind::Lines => output.galley_pos.x.max(clip.left()),
+                Kind::Closed | Kind::Plain => rect.left() + BADGE_PADDING - 2.0,
+            };
             let response = ui.interact(
                 rect,
                 egui::Id::unique((self.id, "fold-badge", badge.fold)),
@@ -558,14 +570,19 @@ impl EditorView<'_> {
             } else {
                 pal().soft_line
             };
-            ui.painter().rect_filled(rect, 3.0, fill);
+            // What is behind whole lines reaches further than the text and is drawn with it.
+            if badge.kind != Kind::Lines {
+                ui.painter().rect_filled(rect, 3.0, fill);
+            }
+            let ink = if badge.kind == Kind::Lines && response.hovered() {
+                pal().ink
+            } else {
+                pal().muted
+            };
             ui.painter().galley(
-                egui::pos2(
-                    rect.left() + BADGE_PADDING - 2.0,
-                    rect.center().y - label.size().y / 2.0,
-                ),
+                egui::pos2(inside, rect.center().y - label.size().y / 2.0),
                 label,
-                pal().muted,
+                ink,
             );
             if response.hovered() {
                 ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);

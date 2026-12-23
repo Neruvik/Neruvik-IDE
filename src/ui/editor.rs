@@ -1615,15 +1615,10 @@ pub(crate) fn refresh_folds(ctx: &Context, id: egui::Id, tab: &mut Document) {
     }
 }
 
-/// Folds exactly these lines of a document in this view. A caret inside them goes to the line
-/// before.
-pub(crate) fn fold_only(
-    ctx: &Context,
-    id: egui::Id,
-    tab: &mut Document,
-    wanted: &[crate::folding::Block],
-) {
-    tab.view.folds.fold_only(&tab.text, wanted);
+/// Folds exactly these runs of whole lines of a document in this view. A caret inside one goes
+/// to the line that stands for it.
+pub(crate) fn fold_lines(ctx: &Context, id: egui::Id, tab: &mut Document, runs: &[(usize, usize)]) {
+    tab.view.folds.fold_lines(&tab.text, runs);
     refresh_folds(ctx, id, tab);
     let shown = tab.view.folds.to_display(tab.view.cursor);
     tab.view.cursor = tab.view.folds.to_real(shown);

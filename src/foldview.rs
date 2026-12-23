@@ -368,13 +368,12 @@ impl FoldView {
         self.folds.unfold_index(index)
     }
 
-    /// Folds exactly these blocks, whatever was folded before.
-    pub fn fold_only(&mut self, text: &str, wanted: &[Block]) {
-        self.folds.unfold_all();
-        self.folds.fold_all(text, &Lines::new(text), wanted);
+    /// Folds exactly these runs of whole lines, whatever was folded before.
+    pub fn fold_lines(&mut self, text: &str, runs: &[(usize, usize)]) {
+        self.folds.fold_lines(text, &Lines::new(text), runs);
     }
 
-    /// The header and the last line of every fold of `text`.
+    /// The first and the last line of every fold of `text`.
     pub fn folded(&self, text: &str) -> Vec<(usize, usize)> {
         if self.folds.is_empty() {
             return Vec::new();
