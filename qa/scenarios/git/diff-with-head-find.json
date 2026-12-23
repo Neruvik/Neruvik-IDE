@@ -1,0 +1,50 @@
+{
+  "fixture": "rust-basic",
+  "git": true,
+  "files": {
+    ".gitignore": ".neruvik/\n",
+    "notes.txt": "one\ntwo\nthree\nfour\nfive\n"
+  },
+  "modes": [
+    "headless"
+  ],
+  "name": "Find in the working copy of Diff with HEAD goes to the match",
+  "feature": "git.diff-with-head",
+  "steps": [
+    {
+      "write_file": {
+        "path": "notes.txt",
+        "text": "one\nthree\nFOUR\nfive\n"
+      }
+    },
+    {
+      "compare": "notes.txt"
+    },
+    {
+      "click_text": {
+        "at": [
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "keys": "Mod+F"
+    },
+    {
+      "type": "FOUR"
+    },
+    {
+      "keys": "Enter"
+    },
+    {
+      "expect": {
+        "cursor": [
+          3,
+          1
+        ],
+        "active": "notes.txt"
+      }
+    }
+  ]
+}

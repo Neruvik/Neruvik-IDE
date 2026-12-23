@@ -120,6 +120,11 @@ impl Columns {
         self.span(|column| column == Column::Folds)
     }
 
+    /// The column of the marks named `name`.
+    pub(super) fn marks_span(&self, name: ColumnId) -> Option<Range<f32>> {
+        self.span(|column| matches!(column, Column::Marks { id, .. } if id == name))
+    }
+
     /// The part of the gutter that belongs to a mark at `place`: its middle, and where a
     /// click hits it. Nothing when the gutter has no column for it.
     fn place(&self, place: Place) -> Option<(f32, Range<f32>)> {
@@ -143,9 +148,7 @@ impl Columns {
                     Some(end - BUTTONS_WIDTH..end)
                 })
                 .map(middle),
-            Place::Column(name) => self
-                .span(|column| matches!(column, Column::Marks { id, .. } if id == name))
-                .map(middle),
+            Place::Column(name) => self.marks_span(name).map(middle),
         }
     }
 

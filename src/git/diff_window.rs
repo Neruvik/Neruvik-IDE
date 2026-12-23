@@ -109,6 +109,10 @@ impl App {
     fn diff_events(&mut self, events: Vec<diff_view::Event>, ctx: &Context) {
         use diff_view::Event;
         for event in events {
+            if let Event::Look { keep } = event {
+                self.remember_look(keep);
+                continue;
+            }
             let Some((change, place)) = self.git.diff.as_ref().and_then(|diff| diff.origin.clone())
             else {
                 match event {
@@ -180,8 +184,8 @@ impl App {
                         self.open_diff(&next, there, ctx);
                     }
                 }
-                Event::Look { keep } => self.remember_look(keep),
-                Event::MoveHunk(_)
+                Event::Look { .. }
+                | Event::MoveHunk(_)
                 | Event::MoveLines(_)
                 | Event::MoveSelected
                 | Event::MoveUndo => {}
@@ -386,6 +390,42 @@ impl App {
             }
             Some(false) => self.git.confirm_hunk = None,
             None => {}
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        RunUiQuiet,
+        diff_view::{Event, Layout},
+        git::texts_diff,
+    };
+
+    #[test]
+    fn a_comparison_switches_between_inline_and_side_by_side() {
+        let ctx = Context::default();
+        let mut app = App::new(&ctx, None);
+        app.preferences_path = None;
+        app.preferences.diff.layout = Layout::Inline;
+        // Like the diff of two branches: it does not come from a change of the working tree.
+        let diff = texts_diff(std::path::Path::new("a.txt"), "base", "one\n", "two\n");
+        assert!(diff.origin.is_none());
+        app.git.set_diff(diff);
+        app.show_tool(tools::Tool::Diff);
+        for layout in [Layout::Split, Layout::Inline] {
+            app.git.view.look.layout = layout;
+            app.diff_events(vec![Event::Look { keep: None }], &ctx);
+            // The next frame draws what the preferences say.
+            app.tool_rect = Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(800.0, 600.0),
+            ));
+            ctx.run_ui_quiet(egui::RawInput::default(), |ui| {
+                app.diff_window(&ui.ctx().clone());
+            });
+            assert_eq!(app.git.view.look.layout, layout);
         }
     }
 }

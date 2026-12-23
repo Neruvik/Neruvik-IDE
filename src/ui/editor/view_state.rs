@@ -2,7 +2,6 @@
 
 use super::Highlight;
 use crate::foldview::FoldView;
-use neruvik_editor::spacing::Spacing;
 
 /// Where a view of a document is shown.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -26,8 +25,6 @@ pub(crate) struct ViewState {
     /// What is folded, and the text the view shows for it.
     pub(crate) folds: FoldView,
     pub(crate) highlight: Option<Highlight>,
-    /// The layout with the room between its lines, when the view leaves any.
-    pub(super) spacing: Spacing,
     aside: Option<Box<Aside>>,
 }
 

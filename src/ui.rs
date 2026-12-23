@@ -299,7 +299,7 @@ impl App {
                     self.open_project_search(ctx, selection);
                 }
             }
-            Key::F if self.active.is_some() && self.tool.is_none() => {
+            Key::F if self.active.is_some() && self.editor_shown() => {
                 self.find.open = !self.find.open;
                 self.focus_editor = !self.find.open;
                 if self.find.open {
