@@ -116,6 +116,8 @@ pub enum Step {
     ClickText(ClickText),
     /// Drag with the left button from one place in the active editor's text to another.
     DragText(DragText),
+    /// Drag the tab of a file from the pane with the focus to another place in the editor.
+    DragTab(DragTab),
     /// Drop files of the project on the window, as from the system's file manager.
     DropFiles(Vec<PathBuf>),
     /// Run `git` with these arguments in the project, as a person would in a terminal.
@@ -163,6 +165,16 @@ pub struct DragText {
     pub modifiers: String,
 }
 
+/// Where the tab of `file` is let go: in the middle of a pane, counted from 1, or at a side.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DragTab {
+    pub file: PathBuf,
+    #[serde(default = "one")]
+    pub pane: usize,
+    pub(crate) side: Option<crate::panes::Side>,
+}
+
 fn one() -> usize {
     1
 }
@@ -175,6 +187,8 @@ pub struct Expect {
     pub active: Option<String>,
     /// The open tabs, in order.
     pub tabs: Option<Vec<String>>,
+    /// The file in front of each pane, from left to right and from top to bottom.
+    pub panes: Option<Vec<String>>,
     /// The active tab's whole text.
     pub text: Option<String>,
     pub text_contains: Option<String>,

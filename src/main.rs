@@ -56,6 +56,7 @@ mod map_graph;
 mod merge;
 mod native_plugins;
 mod open_problem;
+mod panes;
 mod permission;
 mod phpdoc;
 mod plugin_ui;
@@ -305,7 +306,12 @@ struct App {
     workspace: Option<Workspace>,
     tabs: Vec<Document>,
     save_writer: save::Writer,
+    /// The tab that commands act on: the one in front of the pane with the focus.
     active: Option<usize>,
+    /// Which tabs each pane of the editor has.
+    panes: panes::Panes,
+    /// Where the panes were last drawn.
+    pane_rects: Vec<(panes::PaneId, egui::Rect)>,
     /// Counts the switches to a tab, to tell which one was looked at longest ago.
     view_clock: u64,
     recent: Vec<PathBuf>,
@@ -586,6 +592,8 @@ impl App {
             themes: ThemeSet::load_defaults(),
             closing: Closing::No,
             view_clock: 0,
+            panes: panes::Panes::default(),
+            pane_rects: Vec::new(),
             search: search::Panel::default(),
             run_editor: None,
             shift_tap: None,

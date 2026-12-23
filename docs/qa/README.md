@@ -93,6 +93,7 @@ Every run starts from a fresh copy of the fixture in a temporary folder, with:
 | `{"right_click": "src"}` | Like `click`, with the right button: it opens a context menu, whose entries `click` then picks. Headless only. |
 | `{"click_text": {"at": [line, column]}}` | Click in the editor's text. `"clicks": 2` selects a word, and `"modifiers": "Alt+Shift"` holds keys. Lines hidden in a fold do not count. |
 | `{"drag_text": {"from": [1, 1], "to": [3, 4]}}` | Drag over the editor's text, also with `modifiers`. |
+| `{"drag_tab": {"file": "src/lib.rs", "pane": 2, "side": "right"}}` | Drag a file's tab from the pane with the focus and let it go at a side (`left`, `right`, `up`, `down`) of a pane, counted from 1, or in its middle without `side`. |
 | `{"drop_files": ["src/lib.rs"]}` | Drop files of the project on the window. |
 | `{"git": ["checkout", "-b", "other"]}` | Run `git` in the project. It must succeed, or fail when the first item is `"!"`, as in `["!", "merge", "other"]`. |
 | `{"caret": [line, column]}` | Put the caret at a 1-based line and character column. |
@@ -109,6 +110,7 @@ Every field that is set must hold at once. Lines and columns start at 1, and col
 | --- | --- |
 | `active` | The active tab is this project path, with `/` separators. |
 | `tabs` | These tabs are open, in this order. |
+| `panes` | The editor's panes show these files, from left to right and from top to bottom. |
 | `text`, `text_contains`, `text_lacks` | The active tab's text, with `\n` line ends, is, contains or lacks this. |
 | `line` | `[number, "text"]`: this line of the active tab is exactly this text. |
 | `cursor` | `[line, column]` of the primary caret. |

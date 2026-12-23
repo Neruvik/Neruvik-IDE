@@ -397,7 +397,7 @@ impl App {
     }
 
     /// Open the tabs of what moved from `old` to `new` again under their new paths.
-    fn follow_move(&mut self, old: &Path, new: &Path) {
+    pub(crate) fn follow_move(&mut self, old: &Path, new: &Path) {
         let affected: Vec<usize> = (0..self.tabs.len())
             .filter(|index| self.tabs[*index].relative.starts_with(old))
             .collect();
@@ -416,12 +416,18 @@ impl App {
             .iter()
             .map(|index| retarget(&self.tabs[*index].relative))
             .collect();
+        self.sync_panes();
+        let mut panes = self.panes.clone();
+        panes.rename(retarget);
         for index in affected.into_iter().rev() {
             self.remove_file_tab(index);
         }
         for path in &moved {
             self.load_tab(path);
         }
+        // Each pane has the tabs it had, under their new paths.
+        self.panes = panes;
+        self.active = self.panes.front().and_then(|path| self.tab_of(path));
         if let Some(index) =
             active.and_then(|path| self.tabs.iter().position(|tab| tab.relative == path))
         {

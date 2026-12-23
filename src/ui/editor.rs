@@ -12,8 +12,10 @@ pub(crate) use view_state::{Place, ViewState, carried};
 
 use super::highlight::MapRun;
 pub(crate) use super::highlight::{Highlight, Source};
+use super::panes::{PaneButton, pane_buttons};
 use crate::chrome::{paint_clipped, paint_icon, whole};
 use crate::foldview::{Command as FoldCommand, FoldView};
+use crate::panes::{Direction, PaneId};
 use crate::undo::Snapshot;
 use crate::{
     App, CCursor, CCursorRange, Color32, Context, Document, Duration, FontId, Frame, Instant, Key,
@@ -51,66 +53,43 @@ impl App {
                     self.empty_editor(ui, ctx);
                     return;
                 }
-                let actions = self.editor_tabs(ui);
+                self.sync_panes();
+                if self.panes_shown() {
+                    self.tool_rect = None;
+                    self.panes_ui(ui, ctx);
+                    return;
+                }
+                // A tool or a message takes the room of all the panes.
+                let actions = self.editor_tabs(ui, self.panes.focused());
+                self.tool_ui(ui, ctx);
                 self.apply_tab_actions(&actions, ctx);
-                if self.tool == Some(tools::Tool::Elasticsearch) {
-                    self.tool_rect = None;
-                    self.elastic_workspace_ui(ui, ctx);
-                    return;
-                }
-                if self.tool == Some(tools::Tool::Settings) {
-                    self.tool_rect = None;
-                    self.settings_view(ui, ctx);
-                    return;
-                }
-                if self.tool == Some(tools::Tool::HttpHistory) {
-                    self.tool_rect = None;
-                    self.http_history_ui(ui, ctx);
-                    return;
-                }
-                if self.tool == Some(tools::Tool::Compare) {
-                    self.tool_rect = None;
-                    self.compare_ui(ui, ctx);
-                    return;
-                }
-                if self.tool == Some(tools::Tool::Diff) && self.git.diff.is_some() {
-                    self.tool_rect = None;
-                    self.diff_ui(ui, ctx);
-                    return;
-                }
-                if self.tool == Some(tools::Tool::HttpCompare) {
-                    self.tool_rect = None;
-                    self.http_compare_ui(ui);
-                    return;
-                }
-                if self.tool.is_none() && self.open_problem.is_some() {
-                    self.tool_rect = None;
-                    self.problem_card(ui, ctx);
-                    return;
-                }
-                if self.tool.is_some() || self.active.is_none() {
-                    let mut rect = ui.available_rect_before_wrap();
-                    if self.dock.is_some() {
-                        // Tool windows sit above the panels: keep clear of the dock's resize
-                        // grab, which reaches a few points above its edge.
-                        rect.max.y -= 6.0;
-                    }
-                    self.tool_rect = Some(rect);
-                    if self.tool.is_none() {
-                        self.tool = self.tools.last().copied();
-                    }
-                    return;
-                }
-                self.tool_rect = None;
-                if let Some(index) = self.active {
-                    let request = self.editor_toolbar(ui, index);
-                    self.file_bar(ui, ctx, index);
-                    self.code_editor(ui, ctx, index, request);
-                    if self.find.open {
-                        outline_match(ui, &self.tabs[index], &self.find.text);
-                    }
-                }
             });
+    }
+
+    /// The tool in front, or why a file did not open.
+    fn tool_ui(&mut self, ui: &mut Ui, ctx: &Context) {
+        self.tool_rect = None;
+        match self.tool {
+            Some(tools::Tool::Elasticsearch) => self.elastic_workspace_ui(ui, ctx),
+            Some(tools::Tool::Settings) => self.settings_view(ui, ctx),
+            Some(tools::Tool::HttpHistory) => self.http_history_ui(ui, ctx),
+            Some(tools::Tool::Compare) => self.compare_ui(ui, ctx),
+            Some(tools::Tool::Diff) if self.git.diff.is_some() => self.diff_ui(ui, ctx),
+            Some(tools::Tool::HttpCompare) => self.http_compare_ui(ui),
+            None if self.open_problem.is_some() => self.problem_card(ui, ctx),
+            _ => {
+                let mut rect = ui.available_rect_before_wrap();
+                if self.dock.is_some() {
+                    // Tool windows sit above the panels: keep clear of the dock's resize
+                    // grab, which reaches a few points above its edge.
+                    rect.max.y -= 6.0;
+                }
+                self.tool_rect = Some(rect);
+                if self.tool.is_none() {
+                    self.tool = self.tools.last().copied();
+                }
+            }
+        }
     }
 
     /// The logo and the first step when no file or tool is open.
@@ -154,7 +133,13 @@ impl App {
         });
     }
 
-    fn apply_tab_actions(&mut self, actions: &TabActions, ctx: &Context) {
+    /// Does what was clicked in the tabs of the pane with the focus. The frame was drawn
+    /// before it, so another one follows.
+    pub(super) fn apply_tab_actions(&mut self, actions: &TabActions, ctx: &Context) {
+        if *actions == TabActions::default() {
+            return;
+        }
+        ctx.request_repaint();
         let &TabActions {
             select,
             close,
@@ -162,6 +147,9 @@ impl App {
             tool_select,
             tool_close,
             reorder,
+            split,
+            close_pane,
+            drag: _,
         } = actions;
         if search {
             self.palette.open = false;
@@ -187,10 +175,19 @@ impl App {
             Some(FileClose::All) => self.close_files(0..self.tabs.len()),
             None => {}
         }
+        if let Some((index, direction)) = split {
+            if let Some(index) = index {
+                self.select(index);
+            }
+            self.split_pane(direction);
+        }
+        if close_pane {
+            self.close_pane(self.panes.focused());
+        }
     }
 
     /// The run bar of files that Neruvik can execute: Elasticsearch, SQL and HTTP requests.
-    fn file_bar(&mut self, ui: &mut Ui, ctx: &Context, index: usize) {
+    pub(super) fn file_bar(&mut self, ui: &mut Ui, ctx: &Context, index: usize) {
         let extension = self.tabs[index]
             .relative
             .extension()
@@ -237,15 +234,15 @@ impl App {
         }
     }
 
-    /// The text of the active tab with its gutter and minimap, and what follows an edit.
-    fn code_editor(
+    /// The text of a pane's tab with its gutter and minimap, and what follows an edit.
+    pub(super) fn code_editor(
         &mut self,
         ui: &mut Ui,
         ctx: &Context,
-        index: usize,
+        (index, pane): (usize, PaneId),
         request: Option<Operation>,
     ) {
-        let ready = self.prepare_editor(ctx, index, Place::Tab);
+        let ready = self.prepare_editor(ctx, index, Place::Tab(pane));
         let show_map = self.preferences.minimap && ui.available_width() > 425.0;
         let minimap = show_map.then(|| minimap_rect(ui));
         let editor_right = minimap.map_or(ui.max_rect().right(), |rect| rect.left());
@@ -258,7 +255,8 @@ impl App {
             } else {
                 Margin::Marks
             },
-            current_line: self.preferences.highlight_current_line,
+            // Only where typing goes.
+            current_line: self.preferences.highlight_current_line && pane == self.panes.focused(),
             wrap: self.preferences.wrap,
             decorations: &[],
             blanks: false,
@@ -332,7 +330,15 @@ impl App {
     /// the current view of the active document. Another one becomes it by taking the keyboard.
     pub(crate) fn prepare_editor(&mut self, ctx: &Context, index: usize, place: Place) -> Ready {
         let pass = ctx.cumulative_pass_nr();
-        let beside = (self.front_pass == Some(pass)).then(|| self.tabs[index].view.place);
+        let beside = (self.front_pass == Some(pass)).then(|| {
+            let current = self.tabs[index].view.place;
+            // The pane of the current view may have closed: this one takes its place.
+            if self.has_place(index, current) {
+                current
+            } else {
+                place
+            }
+        });
         if beside.is_none() {
             self.front_pass = Some(pass);
             self.tabs[index].view.leave_for(place);
@@ -354,7 +360,7 @@ impl App {
                 .filter(|_| beside.is_none())
                 .map(str::to_owned),
             marks: match place {
-                Place::Tab => self.gutter_marks(tab),
+                Place::Tab(_) => self.gutter_marks(tab),
                 Place::Compare => Vec::new(),
             },
             diagnostics: self.editor_diagnostics(tab),
@@ -362,7 +368,7 @@ impl App {
             menu: Menu {
                 trace: self.can_trace(index),
                 http: crate::http::is_http_file(&tab.relative),
-                folds: place == Place::Tab,
+                folds: matches!(place, Place::Tab(_)),
             },
             previous_cursor: tab.view.cursor,
             scroll: if jumped {
@@ -504,7 +510,7 @@ impl App {
             Some(EditorMenuAction::Reload) => return self.revert(),
             action => self.editor_menu_action(action, ctx),
         }
-        if self.tabs[index].view.place == Place::Tab {
+        if matches!(self.tabs[index].view.place, Place::Tab(_)) {
             self.apply_folding(ctx, ready.id, index, edit);
             self.ask_for_folding(ctx, index);
             self.gutter_clicked(ctx, (ready.id, index), edit);
@@ -524,6 +530,12 @@ impl App {
     /// Makes the current view of a tab, drawn beside the view in `front` or beside another
     /// document, the one that commands act on.
     fn bring_to_front(&mut self, index: usize, front: Place) {
+        if let Place::Tab(pane) = self.tabs[index].view.place
+            && pane != self.panes.focused()
+        {
+            self.panes.focus(pane);
+            self.find.open = false;
+        }
         if self.active == Some(index) {
             let view = &mut self.tabs[index].view;
             if let Some(keys) = view.leave_aside(front) {
@@ -940,15 +952,18 @@ impl App {
         true
     }
 
-    fn editor_tabs(&self, ui: &mut Ui) -> TabActions {
+    /// The tabs of a pane: its files, and in the pane with the focus the open tools and
+    /// the buttons that split it.
+    pub(super) fn editor_tabs(&self, ui: &mut Ui, pane: PaneId) -> TabActions {
         let atlas = self.icon_atlas.as_ref();
-        let mut select = None;
-        let mut close = None;
-        let mut search = false;
-        let mut tool_select = None;
-        let mut tool_close = None;
-        let mut reorder = None;
-        let state_id = egui::Id::unique("editor-tabs-state");
+        let focused = pane == self.panes.focused();
+        let shown = self
+            .panes
+            .get(pane)
+            .and_then(|pane| self.tab_of(pane.front()?))
+            .filter(|_| self.tool.is_none());
+        let mut actions = TabActions::default();
+        let state_id = egui::Id::unique(("editor-tabs-state", pane));
         let (offset, scrolled_to) = ui.data(|data| {
             data.get_temp::<(f32, Option<String>)>(state_id)
                 .unwrap_or_default()
@@ -967,9 +982,7 @@ impl App {
             0.0
         };
         let front = if self.tool.is_none() {
-            self.active
-                .and_then(|index| self.tabs.get(index))
-                .map(|tab| format!("file:{}", tab.relative.display()))
+            shown.map(|index| format!("file:{}", self.tabs[index].relative.display()))
         } else {
             self.tool.map(|tool| format!("tool:{}", tool.id()))
         };
@@ -977,7 +990,18 @@ impl App {
         let mut new_offset = offset;
         let bar = Frame::new().fill(pal().side).show(ui, |ui| {
             ui.set_min_width(ui.available_width());
+            let mut strip = ui.available_rect_before_wrap();
+            if focused && self.panes_shown() {
+                let (rest, clicked) = pane_buttons(ui, strip, self.panes.is_split());
+                strip = rest;
+                match clicked {
+                    Some(PaneButton::Split(direction)) => actions.split = Some((None, direction)),
+                    Some(PaneButton::Close) => actions.close_pane = true,
+                    None => {}
+                }
+            }
             let mut area = egui::ScrollArea::horizontal()
+                .max_width(strip.width())
                 .id_salt("tabs")
                 .auto_shrink([false, true])
                 .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden);
@@ -987,45 +1011,14 @@ impl App {
             let output = area.show(ui, |ui| {
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 0.0;
-                    let mut rects = Vec::new();
-                    let mut dragging = None;
-                    let mut dropped = None;
-                    for (index, tab) in self.tabs.iter().enumerate() {
-                        let active = self.active == Some(index) && self.tool.is_none();
-                        let out = file_tab(ui, atlas, tab, index, active);
-                        match out.click {
-                            Some(TabClick::Open) => select = Some(index),
-                            Some(TabClick::Close) => close = Some(FileClose::One(index)),
-                            Some(TabClick::CloseAll) => close = Some(FileClose::All),
-                            None => {}
-                        }
-                        if active {
-                            front_rect = Some(out.rect);
-                        }
-                        if out.dragging {
-                            dragging = Some(index);
-                        }
-                        if out.dropped {
-                            dropped = Some(index);
-                        }
-                        rects.push(out.rect);
-                    }
-                    reorder = drag_tabs(ui, &rects, dragging, dropped);
-                    for &tool in &self.tools {
-                        let title = self.tool_title(tool);
-                        let out = tool_tab(ui, atlas, tool, &title, self.tool == Some(tool));
-                        match out.click {
-                            Some(TabClick::Open) => tool_select = Some(tool),
-                            Some(TabClick::Close) => tool_close = Some(tool),
-                            Some(TabClick::CloseAll) | None => {}
-                        }
-                        if self.tool == Some(tool) {
-                            front_rect = Some(out.rect);
-                        }
+                    front_rect = self.file_tabs(ui, pane, shown, &mut actions);
+                    if focused {
+                        front_rect = self.tool_tabs(ui, &mut actions).or(front_rect);
                     }
                     ui.add_space(5.0);
-                    search = chrome::tab_button(ui, atlas, 9, &t!("editor.tab.find_file"), false)
-                        .clicked();
+                    actions.search =
+                        chrome::tab_button(ui, atlas, 9, &t!("editor.tab.find_file"), false)
+                            .clicked();
                 });
                 // A tab that came to the front, by a click, a new file or a shortcut, is
                 // brought into view: with many tabs the new one is far past the visible part.
@@ -1039,17 +1032,92 @@ impl App {
         });
         ui.data_mut(|data| data.insert_temp(state_id, (new_offset, front)));
         chrome::bottom_border(ui, bar.response.rect, pal().line);
-        TabActions {
-            select,
-            close,
-            search,
-            tool_select,
-            tool_close,
-            reorder,
-        }
+        actions
     }
 
-    fn editor_toolbar(&mut self, ui: &mut Ui, index: usize) -> Option<Operation> {
+    /// The tabs of a pane's files, with the `shown` one marked; where that one is.
+    fn file_tabs(
+        &self,
+        ui: &mut Ui,
+        pane: PaneId,
+        shown: Option<usize>,
+        actions: &mut TabActions,
+    ) -> Option<egui::Rect> {
+        let atlas = self.icon_atlas.as_ref();
+        let files = self.strip(pane);
+        let focused = pane == self.panes.focused();
+        let mut front = None;
+        let mut rects = Vec::new();
+        let mut dragging = None;
+        let mut dropped = None;
+        for (at, &index) in files.iter().enumerate() {
+            let state = match (shown == Some(index), focused) {
+                (true, true) => TabState::Active,
+                (true, false) => TabState::Beside,
+                (false, _) => TabState::Behind,
+            };
+            let tab = &self.tabs[index];
+            let out = file_tab(ui, atlas, tab, index, state);
+            let place = tab_rect_id(pane, &tab.relative);
+            ui.data_mut(|data| data.insert_temp(place, out.rect));
+            match out.click {
+                Some(TabClick::Open) => actions.select = Some(index),
+                Some(TabClick::Close) => actions.close = Some(FileClose::One(index)),
+                Some(TabClick::CloseAll) => actions.close = Some(FileClose::All),
+                Some(TabClick::Split(direction)) => actions.split = Some((Some(index), direction)),
+                None => {}
+            }
+            if state != TabState::Behind {
+                front = Some(out.rect);
+            }
+            if out.dragging {
+                dragging = Some(at);
+            }
+            if out.dropped {
+                dropped = Some(at);
+            }
+            rects.push(out.rect);
+        }
+        let held = dragging.map(|at| (files[at], false));
+        actions.drag = held.or(dropped.map(|at| (files[at], true)));
+        // Away from its strip a tab goes to another pane, or splits one.
+        let away = self.panes_shown()
+            && !ui
+                .input(|input| input.pointer.interact_pos())
+                .zip(rects.first())
+                .is_some_and(|(pointer, tab)| self.over_strip(pane, tab.y_range(), pointer));
+        if away {
+            return front;
+        }
+        actions.reorder =
+            drag_tabs(ui, &rects, dragging, dropped).map(|(from, to)| (files[from], files[to]));
+        front
+    }
+
+    /// The tabs of the open tools; where the one in front is.
+    fn tool_tabs(&self, ui: &mut Ui, actions: &mut TabActions) -> Option<egui::Rect> {
+        let mut front = None;
+        for &tool in &self.tools {
+            let title = self.tool_title(tool);
+            let active = self.tool == Some(tool);
+            let out = tool_tab(ui, self.icon_atlas.as_ref(), tool, &title, active);
+            match out.click {
+                Some(TabClick::Open) => actions.tool_select = Some(tool),
+                Some(TabClick::Close) => actions.tool_close = Some(tool),
+                Some(TabClick::CloseAll | TabClick::Split(_)) | None => {}
+            }
+            if active {
+                front = Some(out.rect);
+            }
+        }
+        front
+    }
+
+    pub(super) fn editor_toolbar(
+        &mut self,
+        ui: &mut Ui,
+        (index, pane): (usize, PaneId),
+    ) -> Option<Operation> {
         let tab = &self.tabs[index];
         let changed = self.git.mark(&tab.relative).is_some_and(|mark| mark != 'U')
             || (tab.dirty() && self.git.status.is_some());
@@ -1089,6 +1157,9 @@ impl App {
                 );
             });
         chrome::bottom_border(ui, toolbar.response.rect, pal().soft_line);
+        if action.is_some() {
+            self.focus_pane(pane);
+        }
         let mut request = None;
         match action {
             Some(ToolbarAction::CallHierarchy) => request = Some(Operation::CallHierarchy),
@@ -1105,7 +1176,7 @@ impl App {
             }
             None => {}
         }
-        if self.find.open {
+        if self.find.open && pane == self.panes.focused() {
             self.find_bar(ui);
         }
         request
@@ -1339,7 +1410,8 @@ pub(crate) fn editor_id(root: Option<&Path>, path: &Path) -> egui::Id {
 pub(crate) fn view_id(root: Option<&Path>, tab: &Document) -> egui::Id {
     let id = editor_id(root, &tab.relative);
     match tab.view.place {
-        Place::Tab => id,
+        Place::Tab(PaneId::FIRST) => id,
+        Place::Tab(pane) => id.with(pane),
         Place::Compare => id.with("compare"),
     }
 }
@@ -1457,13 +1529,15 @@ fn minimap_view(
         .map(|pos| whole((pos.y - top) / spacing).min(lines.saturating_sub(1)))
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 enum FileClose {
     One(usize),
     All,
 }
 
-struct TabActions {
+/// What was clicked in the tabs of a pane.
+#[derive(Default, PartialEq)]
+pub(super) struct TabActions {
     select: Option<usize>,
     close: Option<FileClose>,
     search: bool,
@@ -1471,6 +1545,11 @@ struct TabActions {
     tool_close: Option<tools::Tool>,
     /// A file tab dragged from one place to another.
     reorder: Option<(usize, usize)>,
+    /// Split the pane, with this tab in front if one was picked.
+    split: Option<(Option<usize>, Direction)>,
+    close_pane: bool,
+    /// A file tab held by the pointer, and whether it was let go in this frame.
+    pub(super) drag: Option<(usize, bool)>,
 }
 
 /// The colors of code, which the app's palette then adapts.
@@ -1751,6 +1830,16 @@ enum TabClick {
     Open,
     Close,
     CloseAll,
+    Split(Direction),
+}
+
+/// Whether a tab is the one its pane shows.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum TabState {
+    Behind,
+    /// In front of a pane without the focus.
+    Beside,
+    Active,
 }
 
 /// What stands before a tab's name.
@@ -1779,7 +1868,7 @@ struct TabLook<'a> {
     label: &'a str,
     glyph: TabGlyph,
     tooltip: String,
-    active: bool,
+    state: TabState,
     /// Unsaved changes: an amber dot takes the place of the close button until the pointer
     /// comes over it.
     dirty: bool,
@@ -1811,9 +1900,10 @@ fn closable_tab(
     let TabLook {
         label,
         glyph,
-        active,
+        state,
         ..
     } = look;
+    let active = &(*state != TabState::Behind);
     let text_width = ui
         .painter()
         .layout_no_wrap((*label).to_owned(), FontId::proportional(13.0), pal().ink)
@@ -1883,8 +1973,12 @@ fn closable_tab(
         rect.y_range(),
         Stroke::new(1.0_f32, pal().soft_line),
     );
-    if *active {
-        chrome::underline(ui, rect, 9.0);
+    match state {
+        TabState::Active => chrome::underline(ui, rect, 9.0, pal().accent),
+        TabState::Beside => {
+            chrome::underline(ui, rect, 9.0, pal().muted.gamma_multiply(0.45));
+        }
+        TabState::Behind => {}
     }
     TabHit {
         open,
@@ -1899,7 +1993,7 @@ fn file_tab(
     atlas: Option<&egui::TextureHandle>,
     tab: &Document,
     index: usize,
-    active: bool,
+    state: TabState,
 ) -> TabOut {
     let label = name(&tab.relative);
     let hit = closable_tab(
@@ -1910,7 +2004,7 @@ fn file_tab(
             label: &label,
             glyph: TabGlyph::File(crate::file_kind::FileKind::of(&tab.relative)),
             tooltip: tab.relative.display().to_string(),
-            active,
+            state,
             dirty: tab.dirty(),
         },
     );
@@ -1923,6 +2017,16 @@ fn file_tab(
         if ui.button(t!("editor.tab.close_all")).clicked() {
             action = Some(TabClick::CloseAll);
             ui.close();
+        }
+        ui.separator();
+        for (direction, label) in [
+            (Direction::Right, t!("panes.split_right")),
+            (Direction::Down, t!("panes.split_down")),
+        ] {
+            if ui.button(label).clicked() {
+                action = Some(TabClick::Split(direction));
+                ui.close();
+            }
         }
     });
     let click = if hit.closes() {
@@ -1951,7 +2055,9 @@ impl TabOut {
             click,
             rect: hit.rect,
             dragging: hit.open.dragged(),
-            dropped: hit.open.drag_stopped(),
+            // Escape ends a drag too, without a drop.
+            dropped: hit.open.drag_stopped()
+                && hit.open.ctx.input(|input| input.pointer.any_released()),
         }
     }
 }
@@ -1976,7 +2082,11 @@ fn tool_tab(
                 TabGlyph::None
             },
             tooltip: title.to_string(),
-            active,
+            state: if active {
+                TabState::Active
+            } else {
+                TabState::Behind
+            },
             dirty: false,
         },
     );
@@ -2449,7 +2559,7 @@ mod completion_tests {
             server: server.into(),
             operation: Operation::Complete,
             path: path.to_path_buf(),
-            place: Place::Tab,
+            place: Place::default(),
             changes: app.tabs[0].changes,
             cursor: app.tabs[0].view.cursor,
             sent: Instant::now(),
@@ -2487,7 +2597,7 @@ mod tab_tests {
             label: "Settings",
             glyph: TabGlyph::Gear,
             tooltip: String::new(),
-            active: false,
+            state: TabState::Behind,
             dirty: false,
         };
         let input = egui::RawInput {
@@ -4762,7 +4872,7 @@ mod caret_tests {
             id: 7,
             operation: Operation::FoldingRange,
             path: Path::new("main.rs").to_path_buf(),
-            place: Place::Tab,
+            place: Place::default(),
             changes: 0,
             cursor: 0,
             server: server.to_owned(),
@@ -5356,6 +5466,11 @@ mod caret_tests {
     }
 }
 
+/// Where the tab of a file in a pane was last drawn, for QA scenarios to point at.
+pub(crate) fn tab_rect_id(pane: PaneId, path: &Path) -> egui::Id {
+    egui::Id::unique(("file-tab-rect", pane, path))
+}
+
 /// The gap a dragged tab would drop into, drawn as a line, and the move once it is dropped.
 /// Near an edge of the strip the drag scrolls it. Returns `(from, to)` on a drop.
 fn drag_tabs(
@@ -5398,10 +5513,12 @@ fn drag_tabs(
 mod beside_tests {
     use super::*;
     use crate::RunUiQuiet as _;
+    use crate::panes::PaneId;
     use egui::{Event, Modifiers, PointerButton, Pos2};
     use std::{fs, io};
 
-    const PLACES: [Place; 2] = [Place::Tab, Place::Compare];
+    const TAB: Place = Place::Tab(PaneId::FIRST);
+    const PLACES: [Place; 2] = [TAB, Place::Compare];
     const TEXT: &str = "fn a() {\n    let x = 1;\n    let y = 2;\n}\nlast\n";
 
     struct Pair {
@@ -5432,7 +5549,7 @@ mod beside_tests {
             };
             pair.frame(vec![]);
             pair.frame(vec![]);
-            assert_eq!(pair.front(), Place::Tab);
+            assert_eq!(pair.front(), TAB);
             Ok(pair)
         }
 
@@ -5444,7 +5561,7 @@ mod beside_tests {
             let root = self.app.workspace.as_ref().map(Workspace::root);
             let id = editor_id(root, Path::new("main.rs"));
             match place {
-                Place::Tab => id,
+                Place::Tab(_) => id,
                 Place::Compare => id.with("compare"),
             }
         }
@@ -5484,7 +5601,7 @@ mod beside_tests {
                 };
                 let other = PLACES.into_iter().filter(|place| *place != front);
                 for place in std::iter::once(front).chain(other) {
-                    let area = if place == Place::Tab { left } else { right };
+                    let area = if place == TAB { left } else { right };
                     let layout = egui::Layout::left_to_right(egui::Align::Min);
                     let mut part =
                         ui.new_child(egui::UiBuilder::new().max_rect(area).layout(layout));
@@ -5552,11 +5669,11 @@ mod beside_tests {
         assert_eq!(pair.front(), Place::Compare);
         let last = TEXT.find("last").expect("the last line");
         assert_eq!(pair.selection(Place::Compare), (last, last));
-        assert_eq!(pair.selection(Place::Tab), (0, 0));
+        assert_eq!(pair.selection(TAB), (0, 0));
         pair.frame(typed("X"));
         assert_eq!(pair.app.tabs[0].text, TEXT.replace("last", "Xlast"));
-        pair.click(Place::Tab, 0, PointerButton::Primary);
-        assert_eq!(pair.front(), Place::Tab);
+        pair.click(TAB, 0, PointerButton::Primary);
+        assert_eq!(pair.front(), TAB);
         pair.frame(typed("Y"));
         assert!(pair.app.tabs[0].text.starts_with("Yfn a()"));
         assert_eq!(pair.selection(Place::Compare), (last + 2, last + 2));
@@ -5567,17 +5684,17 @@ mod beside_tests {
     fn a_caret_stays_with_its_text_while_the_other_view_is_edited() -> io::Result<()> {
         let mut pair = Pair::new(TEXT)?;
         let last = TEXT.find("last").expect("the last line");
-        pair.select(Place::Tab, last, last + 4);
-        assert_eq!(pair.selection(Place::Tab), (last, last + 4));
+        pair.select(TAB, last, last + 4);
+        assert_eq!(pair.selection(TAB), (last, last + 4));
         pair.click(Place::Compare, 0, PointerButton::Primary);
         for _ in 0..3 {
             pair.frame(vec![]);
             // A text edit without the keyboard keeps the caret of its selection.
-            assert_eq!(pair.selection(Place::Tab), (last + 4, last + 4));
+            assert_eq!(pair.selection(TAB), (last + 4, last + 4));
         }
         pair.frame(typed("ab"));
         pair.frame(vec![]);
-        assert_eq!(pair.selection(Place::Tab), (last + 6, last + 6));
+        assert_eq!(pair.selection(TAB), (last + 6, last + 6));
         assert_eq!(pair.selection(Place::Compare), (2, 2));
         Ok(())
     }
@@ -5589,13 +5706,13 @@ mod beside_tests {
         assert!(tab.view.folds.toggle(&tab.text, 1));
         let last = tab.text.find("last").expect("the last line");
         pair.frame(vec![]);
-        pair.select(Place::Tab, last, last);
+        pair.select(TAB, last, last);
         pair.click(Place::Compare, 0, PointerButton::Primary);
         assert_eq!(pair.app.tabs[0].view.folds.display_text(), None);
         pair.frame(vec![Event::Paste("// new\n".into())]);
         pair.frame(vec![]);
-        assert_eq!(pair.selection(Place::Tab), (last + 7, last + 7));
-        pair.click(Place::Tab, 0, PointerButton::Primary);
+        assert_eq!(pair.selection(TAB), (last + 7, last + 7));
+        pair.click(TAB, 0, PointerButton::Primary);
         let tab = &pair.app.tabs[0];
         assert!(tab.text.starts_with("// new\n// top\n"), "{}", tab.text);
         assert_eq!(tab.view.folds.folded(&tab.text), [(2, 5)]);
@@ -5606,12 +5723,12 @@ mod beside_tests {
     fn a_click_in_the_gutter_gives_commands_to_its_view() -> io::Result<()> {
         let mut pair = Pair::new(TEXT)?;
         pair.click(Place::Compare, 4, PointerButton::Primary);
-        let rect = pair.ctx.read_response(pair.id(Place::Tab));
+        let rect = pair.ctx.read_response(pair.id(TAB));
         let text = rect.expect("a drawn view").rect;
         // The arrow of the fold on the first line, left of the text.
         let pos = text.left_top() + egui::vec2(-2.0 - gutter::FOLDS_WIDTH / 2.0, 12.0);
         pair.click_at(pos, PointerButton::Primary);
-        assert_eq!(pair.front(), Place::Tab);
+        assert_eq!(pair.front(), TAB);
         let tab = &pair.app.tabs[0];
         assert_eq!(tab.view.folds.folded(&tab.text), [(0, 3)]);
         Ok(())
@@ -5657,7 +5774,7 @@ mod beside_tests {
         pair.frame(vec![]);
         assert_eq!(pair.front(), Place::Compare);
         assert_eq!(pair.selection(Place::Compare), (3, 3));
-        assert_eq!(pair.selection(Place::Tab), (0, 0));
+        assert_eq!(pair.selection(TAB), (0, 0));
         let focused = pair.id(Place::Compare);
         assert!(pair.ctx.memory(|memory| memory.has_focus(focused)));
         Ok(())
@@ -5678,7 +5795,7 @@ mod beside_tests {
         );
         pair.click(Place::Compare, 4, PointerButton::Primary);
         assert!(pair.app.tabs[0].view.completion.items.is_empty());
-        pair.click(Place::Tab, 4, PointerButton::Primary);
+        pair.click(TAB, 4, PointerButton::Primary);
         let view = &pair.app.tabs[0].view;
         assert!(view.completion.items.is_empty());
         assert!(!view.carets.is_multi());
@@ -5701,7 +5818,7 @@ mod beside_tests {
         let reply = serde_json::json!({"result": [{"label": "one"}]});
         pair.app.response(&request(Place::Compare), &reply);
         assert!(pair.app.tabs[0].view.completion.items.is_empty());
-        pair.app.response(&request(Place::Tab), &reply);
+        pair.app.response(&request(TAB), &reply);
         assert_eq!(pair.app.tabs[0].view.completion.items.len(), 1);
         Ok(())
     }

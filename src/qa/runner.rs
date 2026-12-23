@@ -262,6 +262,17 @@ impl Runner {
                 ]);
                 Input::Nothing
             }
+            Step::DragTab(drag) => {
+                let (from, to) = tab_drag(ctx, app, drag)?;
+                self.queued.extend([
+                    vec![Event::PointerMoved(from)],
+                    button(from, true, Modifiers::NONE),
+                    vec![Event::PointerMoved(from + (to - from) / 2.0)],
+                    vec![Event::PointerMoved(to)],
+                    button(to, false, Modifiers::NONE),
+                ]);
+                Input::Nothing
+            }
             Step::DropFiles(paths) => Input::Drop(
                 paths
                     .iter()
@@ -377,6 +388,35 @@ fn run_git(root: &Path, args: &[String]) -> Result<(), String> {
 fn write_file(root: &Path, path: &Path, text: &str) -> Result<(), String> {
     write(&root.join(probe::native(path)), text)
         .map_err(|error| format!("writing {}: {error}", path.display()))
+}
+
+/// Where a dragged tab is picked up, and where it is let go.
+fn tab_drag(
+    ctx: &egui::Context,
+    app: &App,
+    drag: &scenario::DragTab,
+) -> Result<(egui::Pos2, egui::Pos2), String> {
+    use crate::panes::Side;
+    let id = crate::ui::editor::tab_rect_id(app.panes.focused(), &probe::native(&drag.file));
+    let tab: egui::Rect = ctx
+        .data(|data| data.get_temp(id))
+        .ok_or_else(|| format!("no tab of {} to drag", drag.file.display()))?;
+    let pane = drag.pane.checked_sub(1);
+    let (_, pane) = pane
+        .and_then(|index| app.pane_rects.get(index))
+        .ok_or_else(|| format!("there is no pane {}", drag.pane))?;
+    let at = match drag.side {
+        None => egui::vec2(0.5, 0.5),
+        Some(Side::Left) => egui::vec2(0.05, 0.5),
+        Some(Side::Right) => egui::vec2(0.95, 0.5),
+        Some(Side::Up) => egui::vec2(0.5, 0.2),
+        Some(Side::Down) => egui::vec2(0.5, 0.95),
+    };
+    // Beside the close button.
+    Ok((
+        tab.left_center() + egui::vec2(20.0, 0.0),
+        pane.lerp_inside(at),
+    ))
 }
 
 /// Where a place in the text the editor shows is on screen.

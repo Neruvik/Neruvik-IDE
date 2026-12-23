@@ -169,7 +169,7 @@ pub(super) fn tab(ui: &mut Ui, title: &str, active: bool) -> egui::Response {
         .min_size(egui::vec2(0.0, 27.0));
     let response = ui.add(button);
     if active {
-        crate::chrome::underline(ui, response.rect, 4.0);
+        crate::chrome::underline(ui, response.rect, 4.0, pal().accent);
     }
     response
 }

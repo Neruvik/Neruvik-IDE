@@ -3,6 +3,7 @@
 
 pub(super) mod document;
 pub(super) mod lsp;
+mod panes;
 pub(super) mod project;
 pub(super) mod tabs;
 pub(super) mod tree;

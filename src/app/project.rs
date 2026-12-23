@@ -171,6 +171,7 @@ impl App {
         self.recipe_library = recipes::Library::default();
         self.tabs.clear();
         self.active = None;
+        self.panes = crate::panes::Panes::default();
         self.clients.clear();
         #[cfg(feature = "marketplace")]
         self.reset_marketplace_project();
@@ -393,6 +394,9 @@ impl App {
                 self.tabs[index].viewed = self.view_clock;
             }
         }
+        if let Some(layout) = session.panes {
+            self.restore_panes(layout);
+        }
         // A project in a temporary folder is not worth coming back to: one already in the
         // list goes, and this one is not added.
         self.recent.retain(|p| p != &root);
@@ -417,6 +421,11 @@ impl App {
                     .map(|index| &self.tabs[index])
                     .filter(|tab| !tab.external())
                     .map(|tab| tab.relative.clone()),
+                panes: self.panes.saved(|path| {
+                    self.tabs
+                        .iter()
+                        .any(|tab| tab.relative == path && !tab.external())
+                }),
                 environment: Some(self.environment.clone()),
                 http_environments: self.http.choices.clone(),
                 run: workspace

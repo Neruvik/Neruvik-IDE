@@ -1,0 +1,713 @@
+//! The panes of the editor on screen: their tabs, toolbars and texts, and the lines
+//! between them.
+
+use super::editor::outline_match;
+use crate::panes::{self, Areas, Direction, Drop, PaneId, Side};
+use crate::{App, Context, Stroke, Ui, chrome, pal};
+use egui::{Pos2, Rect, Sense, pos2, vec2};
+
+/// The width of a button at the end of the tabs.
+const BUTTON: f32 = 30.0;
+
+/// What a button at the end of a pane's tabs does.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum PaneButton {
+    Split(Direction),
+    Close,
+}
+
+impl PaneButton {
+    fn label(self) -> std::borrow::Cow<'static, str> {
+        match self {
+            Self::Split(Direction::Right) => t!("panes.split_right"),
+            Self::Split(Direction::Down) => t!("panes.split_down"),
+            Self::Close => t!("panes.close"),
+        }
+    }
+
+    /// A small window, divided as the split will do it, or crossed out.
+    fn paint(self, ui: &Ui, rect: Rect, color: egui::Color32) {
+        let frame = Rect::from_center_size(rect.center(), vec2(13.0, 11.0));
+        let stroke = Stroke::new(1.2_f32, color);
+        let painter = ui.painter();
+        painter.rect_stroke(frame, 2.0, stroke, egui::StrokeKind::Middle);
+        match self {
+            Self::Split(Direction::Right) => {
+                painter.vline(frame.center().x, frame.y_range(), stroke);
+            }
+            Self::Split(Direction::Down) => {
+                painter.hline(frame.x_range(), frame.center().y, stroke);
+            }
+            Self::Close => {
+                let cross = Rect::from_center_size(frame.center(), vec2(4.0, 4.0));
+                painter.line_segment([cross.left_top(), cross.right_bottom()], stroke);
+                painter.line_segment([cross.right_top(), cross.left_bottom()], stroke);
+            }
+        }
+    }
+}
+
+/// The buttons at the right end of `strip`, with one that closes the pane when there are
+/// several; the room left for the tabs, and the button that was clicked.
+pub(super) fn pane_buttons(ui: &mut Ui, strip: Rect, split: bool) -> (Rect, Option<PaneButton>) {
+    let mut buttons = vec![
+        PaneButton::Split(Direction::Right),
+        PaneButton::Split(Direction::Down),
+    ];
+    if split {
+        buttons.push(PaneButton::Close);
+    }
+    let mut rest = strip;
+    let mut clicked = None;
+    for button in buttons.into_iter().rev() {
+        let (room, place) = rest.split_left_right_at_x(rest.right() - BUTTON);
+        rest = room;
+        let place = Rect::from_min_size(place.min, vec2(BUTTON, chrome::TAB_HEIGHT));
+        let label = button.label();
+        let id = ui.scope_id().with(("pane-button", label.as_ref()));
+        let response = ui.interact(place, id, Sense::click());
+        response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &label));
+        let color = if response.hovered() {
+            ui.painter().rect_filled(place, 0.0, pal().hover);
+            pal().ink
+        } else {
+            pal().muted
+        };
+        button.paint(ui, place, color);
+        if response.on_hover_text(label).clicked() {
+            clicked = Some(button);
+        }
+    }
+    (rest, clicked)
+}
+
+impl App {
+    /// Draws every pane. The one with the focus comes first, because the first editor
+    /// prepared in a frame is the one that commands act on.
+    pub(super) fn panes_ui(&mut self, ui: &mut Ui, ctx: &Context) {
+        let areas = self.panes.areas(ui.available_rect_before_wrap());
+        self.focus_pressed_pane(ui, &areas);
+        let focused = self.panes.focused();
+        let (front, beside): (Vec<_>, Vec<_>) =
+            areas.panes.iter().partition(|(pane, _)| *pane == focused);
+        let mut done = None;
+        let mut drag = None;
+        for &(pane, rect) in front.into_iter().chain(beside) {
+            let builder = egui::UiBuilder::new()
+                .id_salt(pane)
+                .max_rect(rect)
+                .layout(egui::Layout::top_down(egui::Align::Min));
+            let mut part = ui.new_child(builder);
+            part.set_clip_rect(rect.intersect(ui.clip_rect()));
+            let mut actions = self.pane_ui(&mut part, ctx, pane);
+            if let Some((tab, dropped)) = actions.drag.take() {
+                drag = Some((pane, tab, dropped));
+            }
+            if actions != super::editor::TabActions::default() {
+                done = Some((pane, actions));
+            }
+        }
+        self.pane_handles(ui, &areas);
+        ui.advance_cursor_after_rect(ui.max_rect());
+        self.pane_rects = areas.panes;
+        if let Some((from, tab, dropped)) = drag {
+            self.drag_tab(ctx, (from, tab), dropped);
+        }
+        if let Some((pane, actions)) = done {
+            self.focus_pane(pane);
+            self.apply_tab_actions(&actions, ctx);
+        }
+    }
+
+    /// Whether the pointer is over the tabs of this pane, which are this high up.
+    pub(super) fn over_strip(&self, pane: PaneId, tabs: egui::Rangef, pointer: Pos2) -> bool {
+        tabs.contains(pointer.y)
+            && self
+                .pane_rects
+                .iter()
+                .any(|(id, rect)| *id == pane && rect.x_range().contains(pointer.x))
+    }
+
+    /// Shows where the tab held by the pointer would go, and moves it there once it is let
+    /// go. Over the tabs of its own pane it only changes its place among them.
+    fn drag_tab(&mut self, ctx: &Context, (from, tab): (PaneId, usize), dropped: bool) {
+        let Some(pointer) = ctx.input(|input| input.pointer.interact_pos()) else {
+            return;
+        };
+        let Some((target, area)) = self.drop_target(from, pointer) else {
+            return;
+        };
+        if dropped {
+            self.drop_tab(tab, from, target);
+            ctx.request_repaint();
+            return;
+        }
+        let layer = egui::LayerId::new(egui::Order::Tooltip, egui::Id::unique("pane-drop"));
+        let painter = ctx.layer_painter(layer);
+        painter.rect(
+            area.shrink(2.0),
+            4.0,
+            pal().accent.gamma_multiply(0.16),
+            Stroke::new(1.5_f32, pal().accent),
+            egui::StrokeKind::Inside,
+        );
+        ctx.set_cursor_icon(egui::CursorIcon::Grabbing);
+        ctx.request_repaint();
+    }
+
+    /// Where a tab of the pane `from` goes when it is let go here, and the room it gets.
+    fn drop_target(&self, from: PaneId, pointer: Pos2) -> Option<(Drop, Rect)> {
+        let (pane, rect) = *self
+            .pane_rects
+            .iter()
+            .find(|(_, rect)| rect.contains(pointer))?;
+        let (strip, body) = rect.split_top_bottom_at_y(rect.top() + chrome::TAB_HEIGHT);
+        if !strip.contains(pointer)
+            && let Some(side) = Side::near(body, pointer)
+            && panes::has_room(rect, side.direction())
+        {
+            return Some((Drop::Beside(pane, side), side.half(rect)));
+        }
+        (pane != from).then_some((Drop::Into(pane), rect))
+    }
+
+    /// A press in a pane gives it the focus before anything in it is drawn, so a click
+    /// always lands in the pane that commands act on.
+    fn focus_pressed_pane(&mut self, ui: &Ui, areas: &Areas) {
+        if !ui.input(|input| input.pointer.any_pressed()) {
+            return;
+        }
+        let pressed = areas
+            .panes
+            .iter()
+            .find(|(_, rect)| ui.rect_contains_pointer(*rect));
+        if let Some((pane, _)) = pressed {
+            self.focus_pane(*pane);
+        }
+    }
+
+    /// One pane: its tabs, and the toolbar and the text of the file in front.
+    fn pane_ui(&mut self, ui: &mut Ui, ctx: &Context, pane: PaneId) -> super::editor::TabActions {
+        let actions = self.editor_tabs(ui, pane);
+        let front = self
+            .panes
+            .get(pane)
+            .and_then(|pane| self.tab_of(pane.front()?));
+        let Some(index) = front else {
+            return actions;
+        };
+        let request = self.editor_toolbar(ui, (index, pane));
+        // The bar speaks of the active file: for as long as it is drawn, that is this one.
+        let active = self.active.replace(index);
+        self.file_bar(ui, ctx, index);
+        if self.active == Some(index) {
+            self.active = active;
+        }
+        self.code_editor(ui, ctx, (index, pane), request);
+        if self.find.open && pane == self.panes.focused() {
+            outline_match(ui, &self.tabs[index], &self.find.text);
+        }
+        actions
+    }
+
+    /// The lines between the panes; dragging one changes their sizes.
+    fn pane_handles(&mut self, ui: &Ui, areas: &Areas) {
+        for handle in &areas.handles {
+            let response = ui.interact(handle.rect, handle.id(), Sense::drag());
+            let held = response.hovered() || response.dragged();
+            let color = if held { pal().accent } else { pal().line };
+            let stroke = Stroke::new(if held { 2.0_f32 } else { 1.0 }, color);
+            let (rect, center) = (handle.rect, handle.rect.center());
+            let (line, cursor) = match handle.direction {
+                Direction::Right => (
+                    [pos2(center.x, rect.top()), pos2(center.x, rect.bottom())],
+                    egui::CursorIcon::ResizeHorizontal,
+                ),
+                Direction::Down => (
+                    [pos2(rect.left(), center.y), pos2(rect.right(), center.y)],
+                    egui::CursorIcon::ResizeVertical,
+                ),
+            };
+            ui.painter().line_segment(line, stroke);
+            if held {
+                ui.ctx().set_cursor_icon(cursor);
+            }
+            if response.dragged()
+                && let Some(pointer) = response.interact_pointer_pos()
+            {
+                self.panes.drag(handle, pointer);
+                ui.ctx().request_repaint();
+            }
+            if response.drag_stopped() {
+                self.persist_session();
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::RunUiQuiet as _;
+    use crate::ui::editor::tab_rect_id;
+    use crate::ui::editor::{editor_selection, view_id};
+    use egui::{Event, Key, Modifiers, PointerButton};
+    use std::path::Path;
+    use std::{fs, io};
+
+    const A: &str = "first\nsecond\nthird\n";
+
+    struct Harness {
+        ctx: Context,
+        app: App,
+        time: f64,
+        project: tempfile::TempDir,
+    }
+
+    impl Harness {
+        /// A project with three files, `a.rs` and `b.rs` open and `b.rs` in front.
+        fn new() -> io::Result<Self> {
+            let project = tempfile::tempdir()?;
+            fs::write(project.path().join("a.rs"), A)?;
+            fs::write(project.path().join("b.rs"), "other\n")?;
+            fs::write(project.path().join("c.rs"), "last\n")?;
+            let mut harness = Self::open(project);
+            harness.app.open_tab(Path::new("a.rs"));
+            harness.app.open_tab(Path::new("b.rs"));
+            harness.rest();
+            Ok(harness)
+        }
+
+        fn open(project: tempfile::TempDir) -> Self {
+            let ctx = Context::default();
+            ctx.set_os(egui::os::OperatingSystem::Nix);
+            let mut app = App::new(&ctx, None);
+            app.recent_path = None;
+            app.language_servers = false;
+            app.open_project(project.path(), &ctx);
+            Self {
+                ctx,
+                app,
+                time: 0.0,
+                project,
+            }
+        }
+
+        fn frame(&mut self, modifiers: Modifiers, events: Vec<Event>) {
+            self.time += 0.05;
+            let input = egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1200.0, 800.0))),
+                time: Some(self.time),
+                events: std::iter::once(Event::ModifiersChanged(modifiers))
+                    .chain(events)
+                    .collect(),
+                ..Default::default()
+            };
+            let app = &mut self.app;
+            let _ = self.ctx.run_ui_quiet(input, |ui| {
+                app.shortcuts(&ui.ctx().clone());
+                app.workbench(ui);
+            });
+        }
+
+        fn rest(&mut self) {
+            for _ in 0..3 {
+                self.frame(Modifiers::NONE, vec![]);
+            }
+        }
+
+        fn key(&mut self, modifiers: Modifiers, key: Key) {
+            let event = Event::Key {
+                key,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers,
+            };
+            self.frame(modifiers, vec![event]);
+            self.rest();
+        }
+
+        fn write(&mut self, text: &str) {
+            self.frame(Modifiers::NONE, vec![Event::Text(text.into())]);
+            self.rest();
+        }
+
+        fn click(&mut self, pos: Pos2) {
+            self.time += 1.0;
+            self.frame(Modifiers::NONE, vec![Event::PointerMoved(pos)]);
+            for pressed in [true, false] {
+                let button = Event::PointerButton {
+                    pos,
+                    button: PointerButton::Primary,
+                    pressed,
+                    modifiers: Modifiers::NONE,
+                };
+                self.frame(Modifiers::NONE, vec![button]);
+            }
+            self.rest();
+        }
+
+        /// The files in front of the panes.
+        fn fronts(&self) -> Vec<String> {
+            let panes = self.app.panes.all();
+            let front = |path: &Path| path.display().to_string();
+            panes
+                .iter()
+                .filter_map(|pane| pane.front().map(front))
+                .collect()
+        }
+
+        fn active(&self) -> &str {
+            let index = self.app.active.expect("an active tab");
+            self.app.tabs[index].relative.to_str().expect("a name")
+        }
+
+        fn text(&self, path: &str) -> &str {
+            let index = self.app.tab_of(Path::new(path)).expect("an open file");
+            &self.app.tabs[index].text
+        }
+
+        /// The caret of the view that commands act on, and whether it has the keyboard.
+        fn caret(&self) -> (usize, bool) {
+            let tab = &self.app.tabs[self.app.active.expect("an active tab")];
+            let id = view_id(self.app.workspace.as_ref().map(crate::Workspace::root), tab);
+            let selection = editor_selection(&self.ctx, id, &tab.view.folds);
+            assert_eq!(selection, Some((tab.view.cursor, tab.view.cursor)));
+            (
+                tab.view.cursor,
+                self.ctx.memory(|memory| memory.has_focus(id)),
+            )
+        }
+
+        fn rect(&self, pane: usize) -> Rect {
+            self.app.pane_rects[pane].1
+        }
+
+        fn split(&mut self, direction: Direction) {
+            self.app.split_pane(direction);
+            self.rest();
+        }
+    }
+
+    #[test]
+    fn a_split_keeps_the_caret_and_each_pane_has_its_own() -> io::Result<()> {
+        let mut harness = Harness::new()?;
+        harness.app.select(0);
+        harness.app.tabs[0].jump_to(6);
+        harness.rest();
+        harness.key(Modifiers::COMMAND | Modifiers::CTRL, Key::Backslash);
+        assert_eq!(harness.fronts(), ["a.rs", "a.rs"]);
+        assert_eq!(harness.caret(), (6, true));
+        harness.write("X");
+        assert_eq!(harness.caret(), (7, true));
+        harness.key(Modifiers::NONE, Key::F6);
+        assert_eq!(harness.caret(), (6, true), "typed after this caret");
+        harness.key(Modifiers::NONE, Key::ArrowUp);
+        harness.write("Y");
+        assert_eq!(harness.text("a.rs"), "Yfirst\nXsecond\nthird\n");
+        harness.key(Modifiers::SHIFT, Key::F6);
+        assert_eq!(harness.caret(), (8, true));
+        Ok(())
+    }
+
+    #[test]
+    fn a_click_in_a_pane_makes_its_file_the_active_one() -> io::Result<()> {
+        let mut harness = Harness::new()?;
+        harness.split(Direction::Down);
+        harness.app.open_tab(Path::new("a.rs"));
+        harness.rest();
+        assert_eq!(harness.fronts(), ["b.rs", "a.rs"]);
+        let [top, bottom] = [harness.rect(0), harness.rect(1)];
+        assert!(top.bottom() < bottom.top());
+        harness.click(top.center());
+        assert_eq!(harness.active(), "b.rs");
+        assert_eq!(harness.caret(), (6, true));
+        harness.write("Z");
+        assert_eq!(harness.text("b.rs"), "other\nZ");
+        // The third line, in the pane that has no focus: the click both focuses and places.
+        let line = harness.app.preferences.row_height();
+        let id = {
+            let root = harness.app.workspace.as_ref().map(crate::Workspace::root);
+            let tab = &harness.app.tabs[0];
+            assert_eq!(
+                tab.view.place,
+                crate::ui::editor::Place::Tab(harness.app.panes.all()[1].id())
+            );
+            view_id(root, tab)
+        };
+        let text = harness.ctx.read_response(id).expect("drawn").rect;
+        harness.click(text.left_top() + vec2(2.0, 2.0 + line * 2.5));
+        assert_eq!(harness.active(), "a.rs");
+        assert_eq!(harness.caret(), (13, true));
+        Ok(())
+    }
+
+    #[test]
+    fn a_click_on_a_background_file_of_two_panes_stays_in_its_pane() -> io::Result<()> {
+        let mut harness = Harness::new()?;
+        // b.rs is in both panes, behind a.rs in the first one.
+        harness.split(Direction::Right);
+        harness.app.focus_pane(PaneId::FIRST);
+        harness.app.select(0);
+        harness.rest();
+        assert_eq!(harness.fronts(), ["a.rs", "b.rs"]);
+        harness.click(harness.rect(1).center());
+        assert_eq!(harness.fronts(), ["a.rs", "b.rs"]);
+        assert_eq!(harness.active(), "b.rs");
+        Ok(())
+    }
+
+    #[test]
+    fn a_tab_closes_only_in_its_pane_while_another_has_the_file() -> io::Result<()> {
+        let mut harness = Harness::new()?;
+        harness.split(Direction::Right);
+        harness.write("unsaved ");
+        let command = Modifiers::COMMAND | Modifiers::CTRL;
+        harness.key(command, Key::W);
+        assert!(harness.app.closing == crate::Closing::No, "nothing is lost");
+        assert_eq!(harness.fronts(), ["b.rs"], "the empty pane closed");
+        assert_eq!(harness.app.tabs.len(), 2);
+        assert!(harness.caret().1);
+        harness.key(command, Key::W);
+        assert!(matches!(harness.app.closing, crate::Closing::Files { .. }));
+        Ok(())
+    }
+
+    #[test]
+    fn a_closed_pane_keeps_its_files_open() -> io::Result<()> {
+        let mut harness = Harness::new()?;
+        harness.split(Direction::Right);
+        harness.app.open_tab(Path::new("c.rs"));
+        harness.app.close_pane(harness.app.panes.focused());
+        harness.rest();
+        assert_eq!(harness.fronts(), ["b.rs"]);
+        assert_eq!(harness.active(), "b.rs");
+        assert_eq!(harness.app.strip(harness.app.panes.focused()), [0, 1, 2]);
+        assert!(harness.caret().1);
+        // The view of the closed pane is dropped, and the one left goes on.
+        harness.write("!");
+        assert!(harness.text("b.rs").contains('!'));
+        Ok(())
+    }
+
+    #[test]
+    fn the_tab_limit_spares_what_is_on_screen() -> io::Result<()> {
+        let mut harness = Harness::new()?;
+        harness.split(Direction::Right);
+        harness.app.focus_pane(PaneId::FIRST);
+        harness.app.select(0);
+        harness.app.preferences.max_tabs = 2;
+        harness.app.focus_pane(harness.app.panes.step(true));
+        harness.app.open_tab(Path::new("c.rs"));
+        harness.rest();
+        assert_eq!(harness.fronts(), ["a.rs", "c.rs"]);
+        assert_eq!(harness.app.tabs.len(), 2);
+        Ok(())
+    }
+
+    #[test]
+    fn the_panes_come_back_with_the_project() -> io::Result<()> {
+        let mut harness = Harness::new()?;
+        harness.split(Direction::Right);
+        harness.app.open_tab(Path::new("a.rs"));
+        harness.split(Direction::Down);
+        harness.app.open_tab(Path::new("c.rs"));
+        harness.app.focus_pane(harness.app.panes.step(false));
+        let mut again = Harness::open(harness.project);
+        again.rest();
+        assert_eq!(again.fronts(), ["b.rs", "a.rs", "c.rs"]);
+        assert_eq!(again.active(), "a.rs");
+        assert!(again.app.panes.is_split());
+        Ok(())
+    }
+
+    impl Harness {
+        /// Drags the tab of a file from the pane with the focus to a place in another one,
+        /// given as parts of its width and height.
+        fn drag(&mut self, file: &str, pane: usize, to: (f32, f32), escape: bool) {
+            let id = tab_rect_id(self.app.panes.focused(), Path::new(file));
+            let tab: Rect = self.ctx.data(|data| data.get_temp(id)).expect("a tab");
+            let from = tab.left_center() + vec2(20.0, 0.0);
+            let to = self.rect(pane).lerp_inside(vec2(to.0, to.1));
+            let button = |pos, pressed| Event::PointerButton {
+                pos,
+                button: PointerButton::Primary,
+                pressed,
+                modifiers: Modifiers::NONE,
+            };
+            self.frame(Modifiers::NONE, vec![Event::PointerMoved(from)]);
+            self.frame(Modifiers::NONE, vec![button(from, true)]);
+            self.frame(
+                Modifiers::NONE,
+                vec![Event::PointerMoved(from.lerp(to, 0.5))],
+            );
+            self.frame(Modifiers::NONE, vec![Event::PointerMoved(to)]);
+            if escape {
+                self.key(Modifiers::NONE, Key::Escape);
+            }
+            self.frame(Modifiers::NONE, vec![button(to, false)]);
+            self.rest();
+        }
+    }
+
+    #[test]
+    fn a_tab_dropped_at_a_side_goes_to_a_new_pane_there() -> io::Result<()> {
+        let mut harness = Harness::new()?;
+        harness.drag("a.rs", 0, (0.95, 0.5), false);
+        assert_eq!(harness.fronts(), ["b.rs", "a.rs"]);
+        assert_eq!(harness.active(), "a.rs");
+        assert_eq!(harness.app.strip(PaneId::FIRST), [1], "it moved");
+        assert!(harness.caret().1);
+        // The only tab of a pane stays in it, as in a split.
+        harness.drag("a.rs", 1, (0.5, 0.95), false);
+        assert_eq!(harness.fronts(), ["b.rs", "a.rs", "a.rs"]);
+        Ok(())
+    }
+
+    #[test]
+    fn a_tab_dropped_in_another_pane_moves_there() -> io::Result<()> {
+        let mut harness = Harness::new()?;
+        harness.drag("a.rs", 0, (0.05, 0.5), false);
+        assert_eq!(harness.fronts(), ["a.rs", "b.rs"]);
+        harness.drag("a.rs", 1, (0.5, 0.5), false);
+        assert_eq!(harness.fronts(), ["a.rs"], "the empty pane closed");
+        assert_eq!(harness.app.strip(harness.app.panes.focused()), [0, 1]);
+        harness.write("moved ");
+        assert!(harness.text("a.rs").starts_with("moved "));
+        Ok(())
+    }
+
+    #[test]
+    fn a_tab_let_go_in_its_own_pane_or_with_escape_stays() -> io::Result<()> {
+        let mut harness = Harness::new()?;
+        harness.drag("a.rs", 0, (0.5, 0.5), false);
+        harness.drag("a.rs", 0, (0.95, 0.5), true);
+        assert_eq!(harness.fronts(), ["b.rs"]);
+        assert_eq!(harness.app.strip(PaneId::FIRST), [0, 1]);
+        // Along the strip it changes its place among the tabs.
+        harness.drag("a.rs", 0, (0.6, 0.02), false);
+        assert_eq!(harness.app.tab_of(Path::new("a.rs")), Some(1));
+        assert_eq!(harness.fronts(), ["b.rs"]);
+        Ok(())
+    }
+
+    #[test]
+    fn a_renamed_file_stays_in_its_panes() -> io::Result<()> {
+        let mut harness = Harness::new()?;
+        harness.split(Direction::Right);
+        harness.app.open_tab(Path::new("a.rs"));
+        let root = harness.project.path();
+        fs::rename(root.join("b.rs"), root.join("new.rs"))?;
+        harness
+            .app
+            .follow_move(Path::new("b.rs"), Path::new("new.rs"));
+        harness.rest();
+        assert_eq!(harness.fronts(), ["new.rs", "a.rs"]);
+        assert_eq!(harness.active(), "a.rs");
+        Ok(())
+    }
+
+    /// `b.rs` alone in the first pane, `a.rs` alone in the second, which has the focus.
+    fn apart() -> io::Result<Harness> {
+        let mut harness = Harness::new()?;
+        harness.drag("a.rs", 0, (0.95, 0.5), false);
+        assert_eq!(harness.fronts(), ["b.rs", "a.rs"]);
+        Ok(harness)
+    }
+
+    /// How many tabs each pane has, and which pane has the focus.
+    fn strips(harness: &Harness) -> (Vec<usize>, usize) {
+        let panes: Vec<_> = harness
+            .app
+            .panes
+            .all()
+            .iter()
+            .map(|pane| pane.id())
+            .collect();
+        let focused = harness.app.panes.focused();
+        let tabs = panes.iter().map(|id| harness.app.strip(*id).len());
+        let at = panes.iter().position(|id| *id == focused);
+        (tabs.collect(), at.expect("a pane has the focus"))
+    }
+
+    #[test]
+    fn a_file_renamed_in_a_pane_without_the_focus_stays_there() -> io::Result<()> {
+        let mut harness = apart()?;
+        let root = harness.project.path();
+        fs::rename(root.join("b.rs"), root.join("new.rs"))?;
+        harness
+            .app
+            .follow_move(Path::new("b.rs"), Path::new("new.rs"));
+        harness.rest();
+        assert_eq!(harness.fronts(), ["new.rs", "a.rs"]);
+        assert_eq!(harness.active(), "a.rs");
+        assert_eq!(strips(&harness), (vec![1, 1], 1));
+        Ok(())
+    }
+
+    #[test]
+    fn closing_everything_asks_in_the_pane_of_the_unsaved_file() -> io::Result<()> {
+        let mut harness = apart()?;
+        harness.app.focus_pane(PaneId::FIRST);
+        harness.rest();
+        harness.write("unsaved ");
+        harness.key(Modifiers::NONE, Key::F6);
+        assert_eq!(strips(&harness), (vec![1, 1], 1));
+        harness.app.close_files(0..2);
+        harness.rest();
+        assert!(matches!(harness.app.closing, crate::Closing::Files { .. }));
+        assert_eq!(harness.active(), "b.rs");
+        assert_eq!(strips(&harness), (vec![1, 1], 0));
+        Ok(())
+    }
+
+    #[test]
+    fn a_dragged_line_changes_the_sizes() -> io::Result<()> {
+        let mut harness = Harness::new()?;
+        harness.split(Direction::Right);
+        let from = pos2(harness.rect(0).right() + 2.5, 400.0);
+        let to = from - vec2(200.0, 0.0);
+        let width = harness.rect(0).width();
+        let button = |pos, pressed| Event::PointerButton {
+            pos,
+            button: PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        };
+        let focused = harness.app.panes.focused();
+        harness.frame(Modifiers::NONE, vec![Event::PointerMoved(from)]);
+        harness.frame(Modifiers::NONE, vec![button(from, true)]);
+        harness.frame(Modifiers::NONE, vec![Event::PointerMoved(to)]);
+        harness.frame(Modifiers::NONE, vec![button(to, false)]);
+        harness.rest();
+        assert!((width - harness.rect(0).width() - 200.0).abs() < 2.0);
+        assert_eq!(harness.app.panes.focused(), focused);
+        Ok(())
+    }
+
+    #[test]
+    fn a_tool_covers_the_panes_and_leaves_them_as_they_were() -> io::Result<()> {
+        let mut harness = Harness::new()?;
+        harness.split(Direction::Right);
+        harness
+            .app
+            .open_preferences(crate::preferences::Page::Editor);
+        harness.rest();
+        harness.key(Modifiers::NONE, Key::F6);
+        assert_eq!(harness.app.tool, Some(crate::tools::Tool::Settings));
+        harness.app.close_tool(crate::tools::Tool::Settings);
+        harness.rest();
+        assert_eq!(harness.fronts(), ["b.rs", "b.rs"]);
+        Ok(())
+    }
+
+    #[test]
+    fn the_jump_to_a_bracket_does_not_split() -> io::Result<()> {
+        let mut harness = Harness::new()?;
+        let keys = Modifiers::COMMAND | Modifiers::CTRL | Modifiers::SHIFT;
+        harness.key(keys, Key::Backslash);
+        assert_eq!(harness.fronts(), ["b.rs"]);
+        Ok(())
+    }
+}
