@@ -2,4 +2,5 @@
 
 pub(super) mod document;
 pub(super) mod project;
+pub(super) mod tabs;
 pub(super) mod tree;
