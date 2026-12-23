@@ -235,7 +235,7 @@ impl App {
         self.persist_session();
         self.reset_project();
         self.workspace = None;
-        self.dock = None;
+        self.panels.hide_bottom();
         self.palette.open = false;
         self.status.clear();
         self.welcome = welcome::Screen::default();
@@ -320,7 +320,7 @@ impl App {
         };
         self.reset_project();
         self.configure_optional_integrations(&settings);
-        self.dock = Some(Dock::Process(Stream::Terminal));
+        self.panels.show_at_bottom(Dock::Process(Stream::Terminal));
         self.status = match moved {
             None => String::new(),
             Some(Ok(())) => t!("app.status.kern_moved").into_owned(),

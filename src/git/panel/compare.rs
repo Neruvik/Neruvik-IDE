@@ -35,7 +35,7 @@ impl Which {
 impl App {
     /// Open the Compare tab for two sides: what the commit menu and the branch actions do.
     pub(crate) fn compare_sides(&mut self, from: Rev, to: Rev) {
-        self.sidebar = crate::Sidebar::Git;
+        self.panels.show(crate::Sidebar::Git);
         self.git.tab = super::Tab::Compare;
         self.git.compare_from = Some(from);
         self.git.compare_to = to;

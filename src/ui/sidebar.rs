@@ -3,7 +3,7 @@ use std::borrow::Cow;
 use crate::chrome::{TreeStyle, paint_clipped, paint_icon, search_field};
 use crate::ui::tree_menu;
 use crate::{
-    App, BTreeMap, Context, FontId, Frame, Key, Path, PathBuf, RichText, Sidebar, TreeAction,
+    App, BTreeMap, Context, FontId, Key, Path, PathBuf, RichText, Sidebar, TreeAction,
     TreeSelection, Ui, caption, chrome, fs, name, pal, preferences, runs, search, workspace,
 };
 
@@ -17,30 +17,25 @@ enum ProjectAction {
     Close,
 }
 
-fn project_actions(ui: &mut Ui, can_reveal: bool) -> Option<ProjectAction> {
+/// The entries that act on the project, at the top of the menu of its panel.
+fn project_entries(ui: &mut Ui) -> Option<ProjectAction> {
     let mut action = None;
-    if chrome::reveal_button(ui, can_reveal).clicked() {
-        action = Some(ProjectAction::Reveal);
-    }
-    ui.menu_button("…", |ui| {
-        for (item, label) in [
-            (ProjectAction::ExpandAll, t!("sidebar.project.expand_all")),
-            (
-                ProjectAction::CollapseAll,
-                t!("sidebar.project.collapse_all"),
-            ),
-            (ProjectAction::Refresh, t!("sidebar.project.refresh")),
-            (ProjectAction::Scratches, t!("sidebar.project.go_scratches")),
-            (ProjectAction::Close, t!("titlebar.project.close")),
-        ] {
-            if ui.button(label).clicked() {
-                action = Some(item);
-                ui.close();
-            }
+    for (item, label) in [
+        (ProjectAction::ExpandAll, t!("sidebar.project.expand_all")),
+        (
+            ProjectAction::CollapseAll,
+            t!("sidebar.project.collapse_all"),
+        ),
+        (ProjectAction::Refresh, t!("sidebar.project.refresh")),
+        (ProjectAction::Scratches, t!("sidebar.project.go_scratches")),
+        (ProjectAction::Close, t!("titlebar.project.close")),
+    ] {
+        if ui.button(label).clicked() {
+            action = Some(item);
+            ui.close();
         }
-    })
-    .response
-    .on_hover_text(t!("sidebar.project.actions"));
+    }
+    ui.separator();
     action
 }
 
@@ -57,27 +52,26 @@ pub(super) fn marked_file<'a>(
 }
 
 impl App {
-    pub(crate) fn sidebar_header(&mut self, ui: &mut Ui, title: &str) {
-        self.sidebar_header_with(ui, title, |_| {});
+    pub(crate) fn sidebar_header(&mut self, ui: &mut Ui, page: Sidebar, title: &str) {
+        self.sidebar_header_with(ui, page, title, |_| {}, |_| {});
     }
 
     pub(crate) fn sidebar_header_with(
         &mut self,
         ui: &mut Ui,
+        page: Sidebar,
         title: &str,
         extra: impl FnOnce(&mut Ui),
+        entries: impl FnOnce(&mut Ui),
     ) {
         let mut search = false;
         ui.horizontal(|ui| {
             ui.add_space(6.0);
             ui.label(RichText::new(title).strong().size(14.0));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if chrome::icon_button(ui, self.icon_atlas.as_ref(), 0, &t!("sidebar.hide"), false)
-                    .clicked()
-                {
-                    self.sidebar_open = false;
-                }
-                if self.sidebar == Sidebar::Project {
+                ui.spacing_mut().item_spacing.x = 0.0;
+                self.panel_buttons_with(ui, page.into(), &t!("sidebar.hide"), entries);
+                if page == Sidebar::Project {
                     search = chrome::icon_button(
                         ui,
                         self.icon_atlas.as_ref(),
@@ -96,36 +90,48 @@ impl App {
         }
     }
 
-    pub(crate) fn project_sidebar(&mut self, root: &mut Ui) {
-        let ctx = &root.ctx().clone();
-        egui::Panel::left("project")
-            .default_size((ctx.content_rect().width() * 0.174).clamp(224.0, 260.0))
-            .size_range(212.0..=420.0)
-            .frame(
-                // The panel separator is the border; a frame stroke would double it.
-                Frame::new().fill(pal().side).inner_margin(9.0),
-            )
-            .show(root, |ui| {
-                ui.spacing_mut().item_spacing.y = 2.0;
-                if let Some((path, directory)) = self.tree_state.confirm_delete.clone()
-                    && let Some(action) = tree_menu::delete_dialog(ctx, &path, directory)
-                {
-                    self.tree_action(action, ctx);
+    /// What a side panel shows, below a title of its own.
+    pub(super) fn sidebar_page(&mut self, ui: &mut Ui, ctx: &Context, page: Sidebar) {
+        ui.spacing_mut().item_spacing.y = 2.0;
+        match page {
+            Sidebar::Project => self.project_tree(ui, ctx),
+            Sidebar::Git => self.git_panel(ui, ctx),
+            Sidebar::Specs => self.specs_panel(ui, ctx),
+            Sidebar::Plugins => {
+                egui::ScrollArea::vertical()
+                    .id_salt("project-plugins")
+                    .show(ui, |ui| self.plugin_panel(ui));
+            }
+            Sidebar::Scratches => self.scratch_panel(ui),
+            Sidebar::Reviews => self.reviews_panel(ui, ctx),
+            Sidebar::Databases => self.database_panel(ui, ctx),
+        }
+    }
+
+    /// The title of the project's files, and what was picked in its menu or beside it.
+    fn project_header(
+        &mut self,
+        ui: &mut Ui,
+        open: bool,
+        can_reveal: bool,
+    ) -> Option<ProjectAction> {
+        let mut command = None;
+        let mut reveal = false;
+        self.sidebar_header_with(
+            ui,
+            Sidebar::Project,
+            &t!("sidebar.project.title"),
+            |ui| reveal = open && chrome::reveal_button(ui, can_reveal).clicked(),
+            |ui| {
+                if open {
+                    command = project_entries(ui);
                 }
-                match self.sidebar {
-                    Sidebar::Project => self.project_tree(ui, ctx),
-                    Sidebar::Git => self.git_panel(ui, ctx),
-                    Sidebar::Specs => self.specs_panel(ui, ctx),
-                    Sidebar::Plugins => {
-                        egui::ScrollArea::vertical()
-                            .id_salt("project-plugins")
-                            .show(ui, |ui| self.plugin_panel(ui));
-                    }
-                    Sidebar::Scratches => self.scratch_panel(ui),
-                    Sidebar::Reviews => self.reviews_panel(ui, ctx),
-                    Sidebar::Databases => self.database_panel(ui, ctx),
-                }
-            });
+            },
+        );
+        if reveal {
+            command = Some(ProjectAction::Reveal);
+        }
+        command
     }
 
     fn project_tree(&mut self, ui: &mut Ui, ctx: &Context) {
@@ -138,12 +144,7 @@ impl App {
                     .is_ok()
             })
         });
-        let mut command = None;
-        self.sidebar_header_with(ui, &t!("sidebar.project.title"), |ui| {
-            if open {
-                command = project_actions(ui, can_reveal);
-            }
-        });
+        let command = self.project_header(ui, open, can_reveal);
         let busy = self.tree_job.is_some();
         let Some(workspace) = &self.workspace else {
             ui.add_space(8.0);
@@ -225,7 +226,7 @@ impl App {
             workspace.refresh_forced(ctx, None);
         }
         if command == Some(ProjectAction::Scratches) {
-            self.sidebar = Sidebar::Scratches;
+            self.panels.show(Sidebar::Scratches);
         }
         if command == Some(ProjectAction::Close) {
             self.close_project();
@@ -267,7 +268,7 @@ impl App {
     }
 
     fn scratch_panel(&mut self, ui: &mut Ui) {
-        self.sidebar_header(ui, &t!("sidebar.scratches.title"));
+        self.sidebar_header(ui, Sidebar::Scratches, &t!("sidebar.scratches.title"));
         if self.workspace.is_some() && ui.button(t!("sidebar.scratches.new")).clicked() {
             self.scratch.open = true;
         }
@@ -469,12 +470,11 @@ impl App {
             SearchItem::OpenProject => self.pick_project(ctx),
             SearchItem::NewScratch => self.scratch.open = true,
             SearchItem::Scratches | SearchItem::Plugins => {
-                self.sidebar = if matches!(item, SearchItem::Plugins) {
+                self.panels.show(if matches!(item, SearchItem::Plugins) {
                     Sidebar::Plugins
                 } else {
                     Sidebar::Scratches
-                };
-                self.sidebar_open = true;
+                });
             }
             SearchItem::Refresh => {
                 if let Some(workspace) = &mut self.workspace {
@@ -487,7 +487,7 @@ impl App {
             SearchItem::NewRecipe => self.new_recipe(),
             SearchItem::Recipe(name, _) => {
                 self.prompt = format!("/{name} ");
-                self.agent = true;
+                self.panels.show(crate::tool_windows::Panel::Agent);
                 self.agent_activity = false;
                 ctx.memory_mut(|memory| memory.request_focus(egui::Id::unique("agent-prompt")));
             }
@@ -499,7 +499,7 @@ impl App {
     }
 
     fn plugin_panel(&mut self, ui: &mut Ui) {
-        self.sidebar_header(ui, &t!("sidebar.plugins.title"));
+        self.sidebar_header(ui, Sidebar::Plugins, &t!("sidebar.plugins.title"));
         let enabled = self.preferences.elasticsearch_enabled;
         self.elastic_plugin_ui(ui);
         if enabled != self.preferences.elasticsearch_enabled {
@@ -771,7 +771,9 @@ mod tests {
                 events,
                 ..Default::default()
             };
-            ctx.run_ui_quiet(input, |ui| editor.project_sidebar(ui))
+            ctx.run_ui_quiet(input, |ui| {
+                editor.edge_panels(ui);
+            })
         };
         let idle = frame(&mut editor, Vec::new());
         let project_name = name(project.path());
@@ -831,7 +833,9 @@ mod tests {
                 events,
                 ..Default::default()
             };
-            ctx.run_ui_quiet(input, |ui| editor.project_sidebar(ui))
+            ctx.run_ui_quiet(input, |ui| {
+                editor.edge_panels(ui);
+            })
         };
         let labels = |output: &egui::FullOutput| -> Vec<String> {
             output

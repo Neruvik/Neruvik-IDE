@@ -54,7 +54,7 @@ impl App {
 
     fn attach_image(&mut self, image: Image) {
         self.agent_images.push(image);
-        self.agent = true;
+        self.panels.show(crate::tool_windows::Panel::Agent);
         self.agent_activity = false;
         self.status.clear();
     }

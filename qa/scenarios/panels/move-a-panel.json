@@ -1,0 +1,20 @@
+{
+  "name": "A panel moves to a side of the window and opens beside the project's files",
+  "feature": "project.panels",
+  "fixture": "rust-basic",
+  "modes": ["headless"],
+  "steps": [
+    {"open": "src/lib.rs"},
+    {"click": "Usages"},
+    {"expect": {"visible": "No locations. Click a symbol and choose Show Usages."}},
+    {"click": "Usages: panel options"},
+    {"click": "Move to"},
+    {"click": "Left, bottom"},
+    {"expect": {"visible": "No locations. Click a symbol and choose Show Usages."}},
+    {"expect": {"visible": "Project: panel options"}},
+    {"click": "Terminal"},
+    {"expect": {"visible": "No locations. Click a symbol and choose Show Usages."}},
+    {"click": "Usages"},
+    {"expect": {"hidden": "Usages: panel options", "visible": "Project: panel options"}}
+  ]
+}

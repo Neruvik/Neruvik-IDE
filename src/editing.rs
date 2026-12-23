@@ -308,7 +308,7 @@ enum LineAction {
 impl App {
     /// The file and caret the editor shows now, if a file tab is in front.
     pub(super) fn here(&self) -> Option<(PathBuf, usize)> {
-        if self.tool.is_some() {
+        if self.tool_focused().is_some() {
             return None;
         }
         let tab = self.tabs.get(self.active?)?;
@@ -352,12 +352,17 @@ impl App {
         self.strip(self.panes.focused())
             .into_iter()
             .map(Slot::File)
-            .chain(self.tools.iter().copied().map(Slot::Tool))
+            .chain(
+                self.tools_in(self.panes.focused())
+                    .iter()
+                    .copied()
+                    .map(Slot::Tool),
+            )
             .collect()
     }
 
     fn current_slot(&self) -> Option<Slot> {
-        match (self.tool, self.active) {
+        match (self.tool_focused(), self.active) {
             (Some(tool), _) => Some(Slot::Tool(tool)),
             (None, Some(index)) => Some(Slot::File(index)),
             (None, None) => None,
@@ -484,7 +489,7 @@ impl App {
     }
 
     pub(super) fn open_goto(&mut self, ctx: &Context) {
-        if self.active.is_none() || self.tool.is_some() {
+        if self.active.is_none() || self.tool_focused().is_some() {
             return;
         }
         self.focus_editor = false;
@@ -497,7 +502,7 @@ impl App {
     pub(super) fn open_rename(&mut self, ctx: &Context) {
         let Some(tab) = self
             .active
-            .filter(|_| self.tool.is_none())
+            .filter(|_| self.tool_focused().is_none())
             .map(|i| &self.tabs[i])
         else {
             return;

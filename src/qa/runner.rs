@@ -25,6 +25,8 @@ pub enum Input {
     Events(Vec<Event>),
     /// Click the widget with this accessible label.
     Click(String),
+    /// Scroll to the widget with this accessible label.
+    ScrollTo(String),
     /// Click the widget with this accessible label with the middle button.
     MiddleClick(String),
     /// Click the widget with this accessible label with the right button.
@@ -230,6 +232,8 @@ impl Runner {
             }
             Step::Click(label) if self.mode == Mode::Headless => Input::Click(label.clone()),
             Step::Click(_) => return Err("`click` runs only headless".into()),
+            Step::ScrollTo(label) if self.mode == Mode::Headless => Input::ScrollTo(label.clone()),
+            Step::ScrollTo(_) => return Err("`scroll_to` runs only headless".into()),
             Step::MiddleClick(label) if self.mode == Mode::Headless => {
                 Input::MiddleClick(label.clone())
             }

@@ -1,0 +1,20 @@
+{
+  "name": "A Markdown preview shows changes that are not saved, and gives way to the text",
+  "feature": "editing.markdown-preview",
+  "fixture": "rust-basic",
+  "files": {"notes.md": "# Notes\n"},
+  "modes": ["headless"],
+  "steps": [
+    {"open": "notes.md"},
+    {"caret": [2, 1]},
+    {"type": "\nPlain and **bold** words\n"},
+    {"click": "Preview"},
+    {"expect": {"visible": "Notes", "dirty": true}},
+    {"expect": {"visible": "bold"}},
+    {"type": "nothing"},
+    {"expect": {"text_lacks": "nothing"}},
+    {"click": "Preview"},
+    {"type": "again"},
+    {"expect": {"text_contains": "again"}}
+  ]
+}

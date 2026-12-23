@@ -213,7 +213,7 @@ impl App {
             self.agent_turns.remove(0);
         }
         if purpose != Purpose::Explain {
-            self.agent = true;
+            self.panels.show(crate::tool_windows::Panel::Agent);
             self.agent_activity = false;
         }
         let purpose_is_map = purpose == Purpose::Map;

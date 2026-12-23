@@ -39,6 +39,11 @@ impl Tool {
         }
     }
 
+    /// The id of the window that some tools are drawn in.
+    pub(crate) fn window(self) -> egui::Id {
+        egui::Id::unique(("tool", self.id()))
+    }
+
     pub fn title(self) -> Cow<'static, str> {
         match self {
             Self::Settings => t!("rail.settings"),
@@ -64,6 +69,12 @@ impl App {
             self.tools.push(tool);
         }
         self.tool = Some(tool);
+        self.open_problem = None;
+        let pane = self.panes.tools();
+        self.sync_panes();
+        if let Some(pane) = pane.filter(|pane| *pane != self.panes.focused()) {
+            self.focus_pane(pane);
+        }
     }
 
     fn tool_alive(&self, tool: Tool) -> bool {
@@ -96,7 +107,16 @@ impl App {
             .collect();
         self.tools = alive;
         if self.tool.is_some_and(|tool| !self.tools.contains(&tool)) {
-            self.tool = self.tools.last().copied().filter(|_| self.active.is_none());
+            let files = |pane| !self.strip(pane).is_empty();
+            let last = self.tools.last().copied();
+            self.tool = last.filter(|_| !self.panes.tools().is_some_and(files));
+            let focused = self.panes.focused();
+            self.sync_panes();
+            if self.panes.tools().is_none() && self.panes.is_split()
+                || self.panes.focused() != focused
+            {
+                self.focus_editor = true;
+            }
         }
     }
 
@@ -157,7 +177,7 @@ impl App {
         // content gets the editor area less the margin and the window fits the area exactly.
         Some(
             egui::Window::new(tool.title())
-                .id(egui::Id::unique(("tool", tool.id())))
+                .id(tool.window())
                 .title_bar(false)
                 .fixed_pos(rect.min)
                 .fixed_size(
@@ -165,6 +185,8 @@ impl App {
                 )
                 .collapsible(false)
                 .resizable(false)
+                // Under the panels that cover the editor.
+                .order(egui::Order::Background)
                 .frame(Frame::new().fill(pal().base).inner_margin(margin)),
         )
     }

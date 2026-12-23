@@ -1,6 +1,7 @@
 //! The panes and the open files together: splitting, moving the focus and closing.
 
-use crate::panes::{self, Direction, Drop, Layout, PaneId, Panes};
+use crate::panes::{self, Direction, Drop, Layout, PaneId, Panes, Side};
+use crate::tools::Tool;
 use crate::ui::editor::Place;
 use crate::{App, Document};
 use std::path::Path;
@@ -29,7 +30,18 @@ impl App {
         for tab in tabs {
             self.panes.add(&tab.relative);
         }
-        if let Some(tab) = self.active.and_then(|index| tabs.get(index)) {
+        if self.tools.is_empty() {
+            self.panes.set_tools(None);
+        } else if self.panes.tools().is_none() {
+            self.panes.set_tools(Some(self.panes.focused()));
+        }
+        // With a tool in front the active file is one that was in front before.
+        let tool = self.tool.is_some() && self.panes.tools() == Some(self.panes.focused());
+        if let Some(tab) = self
+            .active
+            .and_then(|index| tabs.get(index))
+            .filter(|_| !tool)
+        {
             self.panes.follow(&tab.relative);
         }
         self.panes.close_empty();
@@ -56,19 +68,35 @@ impl App {
 
     /// Splits the pane with the focus. The new pane shows the same file, at the same caret.
     pub(crate) fn split_pane(&mut self, direction: Direction) {
-        let Some(index) = self.active.filter(|_| self.panes_shown()) else {
+        if !self.panes_shown() {
             return;
-        };
+        }
         self.sync_panes();
         let pane = self.panes.focused();
+        let tool = self.tool_focused();
+        let index = self.active.filter(|_| tool.is_none());
+        if index.is_none() && (tool.is_none() || self.strip(pane).is_empty()) {
+            return;
+        }
         let drawn = self.pane_rects.iter().find(|(id, _)| *id == pane);
         if drawn.is_some_and(|(_, rect)| !panes::has_room(*rect, direction)) {
             self.status = t!("panes.no_room").into_owned();
             return;
         }
+        let Some(index) = index else {
+            // A tool is there once: it goes to the new pane, and leaves the files.
+            let side = match direction {
+                Direction::Right => Side::Right,
+                Direction::Down => Side::Down,
+            };
+            self.panes.split_at(pane, side, None);
+            self.panes.set_tools(Some(self.panes.focused()));
+            self.pane_focused();
+            return;
+        };
         self.panes.split(direction);
         let tab = &mut self.tabs[index];
-        if tab.pending_destination().is_none() {
+        if tab.pending_destination().is_none() && !self.panes.previewing() {
             tab.jump_to(tab.view.cursor);
         }
         self.pane_focused();
@@ -80,6 +108,15 @@ impl App {
     pub(crate) fn drop_tab(&mut self, index: usize, from: PaneId, target: Drop) {
         self.sync_panes();
         let path = self.tabs[index].relative.clone();
+        let preview = self
+            .panes
+            .get(from)
+            .is_some_and(|pane| pane.previews(&path));
+        if let Drop::Into(pane) = target
+            && self.panes.tools() == Some(pane)
+        {
+            self.tool = None;
+        }
         let new = match target {
             Drop::Into(pane) => {
                 let new = !self.panes.get(pane).is_some_and(|pane| pane.has(&path));
@@ -92,6 +129,9 @@ impl App {
                 true
             }
         };
+        if new && let Some(pane) = self.panes.get_mut(self.panes.focused()) {
+            pane.set_preview(&path, preview);
+        }
         let only = self.strip(from).len() == 1;
         let stays = match target {
             Drop::Into(pane) => pane == from,
@@ -102,11 +142,46 @@ impl App {
             self.panes.close_empty();
         }
         let tab = &mut self.tabs[index];
-        if new && tab.pending_destination().is_none() {
+        if new && tab.pending_destination().is_none() && !self.panes.previewing() {
             tab.jump_to(tab.view.cursor);
         }
         self.pane_focused();
         self.persist_session();
+    }
+
+    /// Moves the tabs of the tools to where one of them was dropped, with that one in front.
+    pub(crate) fn drop_tool(&mut self, tool: Tool, from: PaneId, target: Drop) {
+        self.sync_panes();
+        match target {
+            Drop::Into(pane) => self.panes.focus(pane),
+            Drop::Beside(pane, _) if pane == from && self.strip(from).is_empty() => return,
+            Drop::Beside(pane, side) => self.panes.split_at(pane, side, None),
+        }
+        self.panes.set_tools(Some(self.panes.focused()));
+        self.tool = Some(tool);
+        self.panes.close_empty();
+        self.pane_focused();
+        self.persist_session();
+    }
+
+    /// The tool in front of the pane with the focus: commands for files wait then.
+    pub(crate) fn tool_focused(&self) -> Option<Tool> {
+        let here = self
+            .panes
+            .tools()
+            .is_none_or(|pane| pane == self.panes.focused());
+        self.tool.filter(|_| here)
+    }
+
+    /// The tools with a tab in this pane.
+    pub(crate) fn tools_in(&self, pane: PaneId) -> &[Tool] {
+        let here = self.panes.tools().is_none_or(|tools| tools == pane);
+        if here { &self.tools } else { &[] }
+    }
+
+    /// The tool in front of this pane.
+    pub(crate) fn tool_in(&self, pane: PaneId) -> Option<Tool> {
+        self.tool.filter(|_| self.panes.tools() == Some(pane))
     }
 
     /// Gives the focus to a pane: commands act on the file in front of it from now on.
@@ -187,6 +262,10 @@ impl App {
     fn pane_focused(&mut self) {
         self.find.open = false;
         self.focus_editor = true;
+        if self.tool_focused().is_some() {
+            self.reset_suggestions();
+            return;
+        }
         let Some(index) = self.panes.front().and_then(|path| self.tab_of(path)) else {
             return;
         };
@@ -200,9 +279,10 @@ impl App {
         }
     }
 
-    /// Whether the panes are on screen, and not a tool or a message in their place.
+    /// Whether the panes are on screen, and not a message in their place.
     pub(crate) fn panes_shown(&self) -> bool {
-        self.tool.is_none() && self.open_problem.is_none() && self.active.is_some()
+        let any = self.active.is_some() || !self.tools.is_empty();
+        any && (self.tool.is_some() || self.open_problem.is_none())
     }
 }
 

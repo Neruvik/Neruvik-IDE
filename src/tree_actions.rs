@@ -227,8 +227,7 @@ impl App {
         // Pressing a button of the delete dialog hands the keyboard back to the tree after it.
         let pressed = pressed.filter(|_| self.tree_state.confirm_delete.is_none());
         if let Some(position) = pressed {
-            let in_tree = self.sidebar_open
-                && self.sidebar == crate::Sidebar::Project
+            let in_tree = self.panels.shows(crate::Sidebar::Project)
                 && self
                     .tree_state
                     .area
@@ -243,7 +242,10 @@ impl App {
         let busy_with_text = self.tree_state.edit.is_some()
             || self.tree_state.confirm_delete.is_some()
             || ctx.egui_wants_keyboard_input();
-        if self.focus != Focus::Tree || self.sidebar != crate::Sidebar::Project || busy_with_text {
+        if self.focus != Focus::Tree
+            || !self.panels.shows(crate::Sidebar::Project)
+            || busy_with_text
+        {
             return;
         }
         let registry = &self.shortcut_registry;

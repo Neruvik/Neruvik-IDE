@@ -207,8 +207,6 @@ pub struct Panel {
     pub(super) trust_ask: Option<super::runner::TrustAsk>,
     /// The proxy password typed in Settings, until it is saved to the credential store.
     pub(crate) proxy_password: String,
-    /// Whether the HTTP panel shows on the right, in the place of the agent.
-    pub(crate) shown: bool,
     /// Which sections of the panel are folded: requests, variables, secrets, tokens, other files.
     pub(super) folded: [bool; 5],
     /// Whether the person was asked to add the private files to `.gitignore`.
@@ -671,7 +669,7 @@ impl App {
             Err(error) => format!("{}\n{error}", finished.name),
         };
         self.http.show_protocol(finished.meta.protocol);
-        self.dock = Some(Dock::Http);
+        self.panels.show(Dock::Http);
         self.finish_http_request(finished, ctx);
     }
 
@@ -700,7 +698,7 @@ impl App {
         let mut action = None;
         let busy = self.http.job.is_some();
         let streaming = self.http.stream_open();
-        let panel_open = self.http.shown;
+        let panel_open = self.panels.shows(crate::tool_windows::Panel::Http);
         let open = std::mem::take(&mut self.http.open_picker);
         let bar = Frame::new()
             .inner_margin(egui::Margin::symmetric(16, 7))
@@ -742,9 +740,7 @@ impl App {
             Some(Bar::Stop) => self.stop_http_stream(),
             Some(Bar::RunAll) => self.run_all_http(ctx),
             Some(Bar::Panel) => {
-                self.http.shown = !self.http.shown;
-                // The agent and the panel take the same place.
-                self.agent &= !self.http.shown;
+                self.panels.toggle(crate::tool_windows::Panel::Http);
             }
             Some(Bar::CancelIgnore) => self.http.confirm_ignore = false,
             Some(Bar::AddIgnore) => {

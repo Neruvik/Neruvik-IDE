@@ -6,6 +6,9 @@ use egui::{Align, Layout, Rect, Response, Role, Sense, UiBuilder, WidgetInfo, po
 
 /// The width of the settings column: rows, previews and notes all end there.
 pub(super) const COLUMN: f32 = 820.0;
+
+/// The least width in which a setting has room beside its description.
+pub(super) const NARROWEST: f32 = 460.0;
 /// The height of fields, drop-downs, buttons and segmented choices.
 const CONTROL: f32 = 32.0;
 /// The space between the label of a row and its control.

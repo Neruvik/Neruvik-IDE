@@ -88,7 +88,8 @@ Every run starts from a fresh copy of the fixture in a temporary folder, with:
 | `{"keys": "Mod+Shift+K Enter"}` | Press key chords, separated by spaces. `Mod` is Cmd on macOS and Ctrl elsewhere; `Ctrl`, `Cmd` (macOS only), `Alt` and `Shift` are literal. Keys use egui names: `A`–`Z`, `Num0`–`Num9`, `Enter`, `Escape`, `Tab`, `ArrowUp`, `Home`, `F2`, `Slash` and so on. `Mod+C`, `Mod+X` and `Mod+V` become copy, cut and paste as a native window sends them. |
 | `{"type": "text\nmore"}` | Type text. A newline presses Enter. |
 | `{"paste": "text"}` | Paste text. |
-| `{"click": "Save"}` | Click the widget with exactly this name: its accessible label, the hint of an empty text field, or the text of a list to choose from. Waits up to 3 seconds until there is exactly one, enabled and no longer moving. Headless only. |
+| `{"click": "Save"}` | Click the widget with exactly this name: its accessible label, the hint of an empty text field, or the text of a list to choose from. Waits up to 3 seconds until there is exactly one, enabled and no longer moving, and scrolls it into view. Headless only. |
+| `{"scroll_to": "Install"}` | Scroll the widget with exactly this name into view, before a `click` on one that a small window hides. It must be there already: `expect` it first. Headless only. |
 | `{"middle_click": "lib.rs"}` | Like `click`, with the middle button: it closes a tab. Headless only. |
 | `{"right_click": "src"}` | Like `click`, with the right button: it opens a context menu, whose entries `click` then picks. Headless only. |
 | `{"click_text": {"at": [line, column]}}` | Click in the editor's text. `"clicks": 2` selects a word, and `"modifiers": "Alt+Shift"` holds keys. Lines hidden in a fold do not count. |

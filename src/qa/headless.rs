@@ -142,6 +142,12 @@ fn run_frames(
             }
             Input::WindowFocus(focused) => harness.input_mut().focused = focused,
             Input::Click(label) => clicking = Some((label, now, PointerButton::Primary)),
+            Input::ScrollTo(label) => {
+                // The next step waits for the widget to be there and at rest.
+                for node in named(harness, &label) {
+                    node.scroll_to_me();
+                }
+            }
             Input::MiddleClick(label) => clicking = Some((label, now, PointerButton::Middle)),
             Input::RightClick(label) => clicking = Some((label, now, PointerButton::Secondary)),
             Input::Drop(paths) => {
@@ -278,6 +284,7 @@ fn isolated_app(
     let mut app = App::new(ctx, None);
     app.recent_path = None;
     app.preferences_path = None;
+    app.panels = crate::tool_windows::ToolWindows::restored(&preferences.tool_windows);
     app.preferences = preferences;
     let elastic_root = trusted_root
         .map(Path::to_owned)

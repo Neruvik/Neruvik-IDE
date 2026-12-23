@@ -61,6 +61,7 @@ mod permission;
 mod phpdoc;
 mod plugin_ui;
 mod preferences;
+mod preview;
 mod problems;
 mod proposal;
 mod pty;
@@ -80,6 +81,7 @@ mod tasks;
 mod testing;
 use neruvik_editor::text_edit;
 mod theme;
+mod tool_windows;
 mod tools;
 mod trace;
 mod tree_actions;
@@ -172,6 +174,8 @@ struct Document {
     formatted_cursor: Option<usize>,
     crlf: bool,
     undo: undo::Undo,
+    /// The text prepared for the rendered preview, while one is shown.
+    preview: Option<preview::Prepared>,
     auto_save: autosave::State,
     pending_save: Option<save::PendingSave>,
     pending_write: Option<save::PendingWrite>,
@@ -183,7 +187,7 @@ struct PendingJump {
     revision: u64,
 }
 
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 enum Sidebar {
     Project,
     Git,
@@ -193,7 +197,7 @@ enum Sidebar {
     Reviews,
     Databases,
 }
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 enum Dock {
     History,
     Branches,
@@ -318,17 +322,14 @@ struct App {
     recent_path: Option<PathBuf>,
     logo: Option<egui::TextureHandle>,
     icon_atlas: Option<egui::TextureHandle>,
-    sidebar: Sidebar,
-    sidebar_open: bool,
-    dock: Option<Dock>,
-    last_dock: Dock,
-    dock_max: bool,
+    /// The panels around the editor, and where they are on screen.
+    panels: tool_windows::ToolWindows,
+    places: ui::tool_windows::Places,
     /// The name sent with the pending rename request.
     rename_to: String,
     /// Places left by jumps, for ⌘/Ctrl+[ and ⌘/Ctrl+].
     back: Vec<(PathBuf, usize)>,
     forward: Vec<(PathBuf, usize)>,
-    agent: bool,
     prompt: String,
     agent_turns: Vec<AgentTurn>,
     agent_activity: bool,
@@ -463,7 +464,9 @@ struct App {
 
 impl App {
     fn new(ctx: &Context, initial: Option<PathBuf>) -> Self {
-        Self::with_preferences_path(ctx, initial, preferences::path())
+        // Tests do not depend on what the person set, and do not change it.
+        let path = preferences::path().filter(|_| !cfg!(test));
+        Self::with_preferences_path(ctx, initial, path)
     }
 
     #[expect(
@@ -508,15 +511,11 @@ impl App {
             recent_path,
             logo: texture(ctx, "neruvik-logo", include_bytes!("../assets/neruvik.png")),
             icon_atlas: texture(ctx, "neruvik-icons", include_bytes!("../assets/icons.png")),
-            sidebar: Sidebar::Project,
-            sidebar_open: true,
-            dock: None,
-            last_dock: Dock::Process(Stream::Terminal),
-            dock_max: false,
+            panels: tool_windows::ToolWindows::restored(&preferences.tool_windows),
+            places: ui::tool_windows::Places::default(),
             rename_to: String::new(),
             back: Vec::new(),
             forward: Vec::new(),
-            agent: true,
             prompt: String::new(),
             agent_turns: Vec::new(),
             agent_activity: false,
@@ -668,7 +667,7 @@ impl App {
         match runs::launch(workspace.root(), config, &self.variables(), ctx) {
             Ok(job) => {
                 self.execution.start(Stream::Output, job, &config.name);
-                self.dock = Some(Dock::Process(Stream::Output));
+                self.panels.show(Dock::Process(Stream::Output));
             }
             Err(error) => self.status = format!("{}: {error}", config.name),
         }
@@ -691,7 +690,7 @@ impl App {
         match runs::launch(&root, &config, &self.variables(), ctx) {
             Ok(job) => {
                 self.execution.start(Stream::Output, job, "");
-                self.dock = Some(Dock::Process(Stream::Output));
+                self.panels.show(Dock::Process(Stream::Output));
             }
             Err(error) => self.status = format!("make {target}: {error}"),
         }
@@ -1015,18 +1014,18 @@ impl App {
         self.shortcuts(ctx);
         self.titlebar(root);
         self.statusbar(root);
+        self.hide_left_panels(ctx);
+        self.bottom_bar(root);
         self.rail(root);
-        if self.sidebar_open {
-            self.project_sidebar(root);
+        self.right_rail(root);
+        let filled = self.edge_panels(root);
+        let center = root.available_rect_before_wrap();
+        if filled {
+            self.tool_rect = None;
+        } else {
+            self.workbench(root);
         }
-        // The agent and the HTTP panel share the right side: the agent wins when both are asked for.
-        if self.agent {
-            self.http.shown = false;
-            self.agent_panel(root);
-        } else if self.http.shown {
-            self.http_side_panel(root);
-        }
-        self.workbench(root);
+        self.covering_panels(ctx, center);
         self.dialogs(ctx);
         self.editing_dialogs(ctx);
         self.project_search(ctx);
@@ -1046,7 +1045,7 @@ impl App {
                     | tools::Tool::Diff
             )
         }) && self.tool_rect.is_none()
-            && !(self.dock.is_some() && self.dock_max)
+            && !(self.panels.is_open(tool_windows::Edge::Bottom) && self.panels.maximized)
         {
             ctx.request_repaint();
         }

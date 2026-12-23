@@ -1,6 +1,6 @@
 use super::{Job, JobEvent, JobResult, PathBuf, TryRecvError};
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Stream {
     Terminal,
     Output,

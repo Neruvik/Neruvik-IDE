@@ -5,9 +5,6 @@ use super::{Scope, Source, is_http_file, summaries, ui::Vars};
 use crate::{App, Color32, Frame, PathBuf, RichText, Ui, language, pal};
 use egui::{FontId, Rect, Sense, Stroke, vec2};
 
-/// The width of the panel, as in the design.
-const WIDTH: f32 = 244.0;
-
 /// What the links at the foot of the panel do.
 #[derive(Clone, Copy)]
 enum Footer {
@@ -74,76 +71,70 @@ fn method_color(method: &str) -> Color32 {
 }
 
 impl App {
-    /// The HTTP panel on the right.
-    pub(crate) fn http_side_panel(&mut self, root: &mut Ui) {
-        egui::Panel::right("http-panel")
+    /// The HTTP panel.
+    pub(crate) fn http_side_panel(&mut self, ui: &mut Ui) {
+        ui.painter().rect_filled(ui.max_rect(), 0.0, pal().side);
+        ui.spacing_mut().item_spacing.y = 0.0;
+        Frame::new()
+            .inner_margin(egui::Margin {
+                left: 16,
+                right: 8,
+                top: 5,
+                bottom: 5,
+            })
+            .show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new("HTTP").size(14.0).strong().color(pal().ink));
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        let panel = crate::tool_windows::Panel::Http;
+                        self.panel_buttons(ui, panel, &t!("sidebar.hide"));
+                    });
+                });
+            });
+        let (line, _) = ui.allocate_exact_size(vec2(ui.available_width(), 1.0), Sense::hover());
+        ui.painter().hline(
+            line.x_range(),
+            line.center().y,
+            Stroke::new(1.0_f32, pal().soft_line),
+        );
+        let mut footer = None;
+        egui::Panel::bottom("http-side-footer")
             .resizable(false)
-            .exact_size(WIDTH)
-            .frame(Frame::new().fill(pal().side))
-            .show(root, |ui| {
-                let edge = ui.max_rect();
-                ui.painter().vline(
-                    edge.left(),
-                    edge.y_range(),
-                    Stroke::new(1.0_f32, pal().line),
-                );
-                ui.spacing_mut().item_spacing.y = 0.0;
+            .frame(Frame::new().inner_margin(egui::Margin::symmetric(16, 8)))
+            .show(ui, |ui| {
+                for (key, action) in [
+                    ("http.panel.new_file", Footer::NewFile),
+                    ("http.postman.import", Footer::Import),
+                    ("http.history.open", Footer::History),
+                ] {
+                    let link = RichText::new(t!(key)).size(12.0).color(pal().muted);
+                    if ui
+                        .add(egui::Label::new(link).sense(Sense::click()))
+                        .clicked()
+                    {
+                        footer = Some(action);
+                    }
+                }
+            });
+        match footer {
+            Some(Footer::NewFile) => self.create_http_file(),
+            Some(Footer::Import) => self.import_postman_collection(),
+            Some(Footer::History) => self.open_http_history(),
+            None => {}
+        }
+        egui::ScrollArea::vertical()
+            .id_salt("http-side-panel")
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
                 Frame::new()
                     .inner_margin(egui::Margin {
-                        left: 16,
+                        left: 8,
                         right: 8,
-                        top: 12,
-                        bottom: 11,
+                        top: 8,
+                        bottom: 12,
                     })
-                    .show(ui, |ui| {
-                        ui.set_width(ui.available_width());
-                        ui.label(RichText::new("HTTP").size(14.0).strong().color(pal().ink));
-                    });
-                let (line, _) =
-                    ui.allocate_exact_size(vec2(ui.available_width(), 1.0), Sense::hover());
-                ui.painter().hline(
-                    line.x_range(),
-                    line.center().y,
-                    Stroke::new(1.0_f32, pal().soft_line),
-                );
-                let mut footer = None;
-                egui::Panel::bottom("http-side-footer")
-                    .resizable(false)
-                    .frame(Frame::new().inner_margin(egui::Margin::symmetric(16, 8)))
-                    .show(ui, |ui| {
-                        for (key, action) in [
-                            ("http.panel.new_file", Footer::NewFile),
-                            ("http.postman.import", Footer::Import),
-                            ("http.history.open", Footer::History),
-                        ] {
-                            let link = RichText::new(t!(key)).size(12.0).color(pal().muted);
-                            if ui
-                                .add(egui::Label::new(link).sense(Sense::click()))
-                                .clicked()
-                            {
-                                footer = Some(action);
-                            }
-                        }
-                    });
-                match footer {
-                    Some(Footer::NewFile) => self.create_http_file(),
-                    Some(Footer::Import) => self.import_postman_collection(),
-                    Some(Footer::History) => self.open_http_history(),
-                    None => {}
-                }
-                egui::ScrollArea::vertical()
-                    .id_salt("http-side-panel")
-                    .auto_shrink([false, false])
-                    .show(ui, |ui| {
-                        Frame::new()
-                            .inner_margin(egui::Margin {
-                                left: 8,
-                                right: 8,
-                                top: 8,
-                                bottom: 12,
-                            })
-                            .show(ui, |ui| self.http_side_sections(ui));
-                    });
+                    .show(ui, |ui| self.http_side_sections(ui));
             });
     }
 

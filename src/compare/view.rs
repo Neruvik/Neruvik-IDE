@@ -71,8 +71,11 @@ impl App {
 
     /// Makes the document of a tab ready to be edited on the right side of a comparison.
     pub(crate) fn prepare_compared(&mut self, ctx: &Context, index: usize) -> Ready {
-        // What acts on the active document acts on the one that is edited here.
-        self.activate(index);
+        // What acts on the active document acts on the one that is edited here, unless the
+        // focus is in another pane.
+        if self.tool_focused().is_some() {
+            self.activate(index);
+        }
         self.prepare_editor(ctx, index, Place::Compare)
     }
 
@@ -523,7 +526,8 @@ impl App {
             ui.label(RichText::new(error).color(pal().error));
             return None;
         }
-        if self.find.open && ready.is_some() {
+        let finds = self.find.open && self.tool_focused().is_some();
+        if finds && ready.is_some() {
             self.find_bar(ui);
         }
         let take = Button {
@@ -543,7 +547,7 @@ impl App {
         let done = self.show_sides(ui, &mut compare.sides, shown);
         outcome.take = done.pressed.map(|(_, change)| change);
         if let Some((index, _)) = ready
-            && self.find.open
+            && finds
         {
             outline_match(ui, &self.tabs[*index], &self.find.text);
         }

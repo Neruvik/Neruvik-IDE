@@ -92,6 +92,8 @@ pub(crate) struct Pane {
     id: PaneId,
     files: Vec<PathBuf>,
     front: Option<PathBuf>,
+    /// Those of the files that this pane shows rendered instead of their text.
+    previews: Vec<PathBuf>,
 }
 
 impl Pane {
@@ -100,6 +102,7 @@ impl Pane {
             id,
             files: Vec::new(),
             front: None,
+            previews: Vec::new(),
         }
     }
 
@@ -113,6 +116,19 @@ impl Pane {
 
     pub(crate) fn front(&self) -> Option<&Path> {
         self.front.as_deref()
+    }
+
+    /// Whether the pane shows this file rendered.
+    pub(crate) fn previews(&self, path: &Path) -> bool {
+        self.previews.iter().any(|file| file == path)
+    }
+
+    /// Shows a file of the pane rendered, or its text again.
+    pub(crate) fn set_preview(&mut self, path: &Path, preview: bool) {
+        self.previews.retain(|file| file != path);
+        if preview && self.has(path) {
+            self.previews.push(path.to_path_buf());
+        }
     }
 
     /// Puts a file in front, with a tab if it has none here.
@@ -132,8 +148,10 @@ impl Pane {
         self.settle();
     }
 
-    /// A pane with files has one of them in front.
+    /// A pane with files has one of them in front, and renders only files it has.
     fn settle(&mut self) {
+        let files = &self.files;
+        self.previews.retain(|file| files.contains(file));
         if !self.front.as_deref().is_some_and(|front| self.has(front)) {
             self.front = self.files.last().cloned();
         }
@@ -186,6 +204,8 @@ pub(crate) struct Panes {
     root: Node,
     focused: PaneId,
     next: u32,
+    /// The pane with the tabs of the open tools. It stays without files too.
+    tools: Option<PaneId>,
 }
 
 impl Default for Panes {
@@ -194,6 +214,7 @@ impl Default for Panes {
             root: Node::Pane(Pane::empty(PaneId::FIRST)),
             focused: PaneId::FIRST,
             next: 1,
+            tools: None,
         }
     }
 }
@@ -377,6 +398,20 @@ impl Panes {
             .any(|pane| pane.id != id && pane.has(path))
     }
 
+    /// Whether the pane with the focus shows the file in front of it rendered.
+    pub(crate) fn previewing(&self) -> bool {
+        self.get(self.focused)
+            .is_some_and(|pane| pane.front().is_some_and(|front| pane.previews(front)))
+    }
+
+    /// The pane that has this file's text in front.
+    pub(crate) fn source(&self, path: &Path) -> Option<PaneId> {
+        self.all()
+            .into_iter()
+            .find(|pane| pane.front() == Some(path) && !pane.previews(path))
+            .map(|pane| pane.id)
+    }
+
     pub(crate) fn focus(&mut self, id: PaneId) {
         if self.get(id).is_some() {
             self.focused = id;
@@ -408,7 +443,11 @@ impl Panes {
             Direction::Down => Side::Down,
         };
         let front = self.front().map(Path::to_path_buf);
+        let preview = self.previewing();
         self.split_at(self.focused, side, front.as_deref());
+        if let (Some(front), Some(pane)) = (front, self.get_mut(self.focused)) {
+            pane.set_preview(&front, preview);
+        }
     }
 
     /// Splits a pane: the new one is on this side of it, shows the file and takes the focus.
@@ -442,11 +481,12 @@ impl Panes {
         let Some(heir) = self.root.heir(id) else {
             return;
         };
-        let files = self.get(id).map(|pane| pane.files.clone());
-        if let Some(pane) = self.get_mut(heir) {
-            for file in files.unwrap_or_default() {
-                if !pane.has(&file) {
-                    pane.files.push(file);
+        let closed = self.get(id).cloned();
+        if let (Some(closed), Some(pane)) = (closed, self.get_mut(heir)) {
+            for file in &closed.files {
+                if !pane.has(file) {
+                    pane.files.push(file.clone());
+                    pane.set_preview(file, closed.previews(file));
                 }
             }
             pane.settle();
@@ -458,12 +498,27 @@ impl Panes {
         if self.focused == id {
             self.focused = heir;
         }
+        if self.tools == Some(id) {
+            self.tools = Some(heir);
+        }
     }
 
-    /// Closes the panes without files.
+    /// The pane with the tools, while there are any.
+    pub(crate) fn tools(&self) -> Option<PaneId> {
+        self.tools
+    }
+
+    pub(crate) fn set_tools(&mut self, pane: Option<PaneId>) {
+        self.tools = pane.filter(|pane| self.get(*pane).is_some());
+    }
+
+    /// Closes the panes without files and tools.
     pub(crate) fn close_empty(&mut self) {
         while self.is_split() {
-            let empty = self.all().into_iter().find(|pane| pane.files.is_empty());
+            let empty = self
+                .all()
+                .into_iter()
+                .find(|pane| pane.files.is_empty() && self.tools != Some(pane.id));
             let Some(id) = empty.map(|pane| pane.id) else {
                 return;
             };
@@ -518,7 +573,12 @@ impl Panes {
     /// Changes the paths of the files, for example after they were moved.
     pub(crate) fn rename(&mut self, to: impl Fn(&Path) -> PathBuf) {
         for pane in self.all_mut() {
-            for file in pane.files.iter_mut().chain(&mut pane.front) {
+            for file in pane
+                .files
+                .iter_mut()
+                .chain(&mut pane.previews)
+                .chain(&mut pane.front)
+            {
                 *file = to(file);
             }
         }
@@ -543,7 +603,8 @@ impl Panes {
     }
 }
 
-/// The panes as the session file has them. A session with one pane has none of it.
+/// The panes as the session file has them. A session with one pane that renders no file has
+/// none of it.
 #[derive(Debug, Deserialize, Serialize)]
 pub(crate) struct Layout {
     root: SavedNode,
@@ -563,17 +624,21 @@ enum SavedNode {
     Pane {
         tabs: Vec<PathBuf>,
         active: Option<PathBuf>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        previews: Vec<PathBuf>,
     },
 }
 
 impl Panes {
     /// The panes to save, without the files that are not to be `kept`; none if that leaves
-    /// one pane.
+    /// one pane that only shows texts.
     pub(crate) fn saved(&self, kept: impl Fn(&Path) -> bool) -> Option<Layout> {
         let mut panes = self.clone();
+        panes.tools = None;
         panes.keep(kept);
         panes.close_empty();
-        panes.is_split().then(|| Layout {
+        let previews = panes.all().iter().any(|pane| !pane.previews.is_empty());
+        (panes.is_split() || previews).then(|| Layout {
             focused: panes
                 .all()
                 .iter()
@@ -591,6 +656,7 @@ impl Panes {
             focused: root.end(true),
             root,
             next,
+            tools: None,
         };
         if let Some(id) = panes.all().get(layout.focused).map(|pane| pane.id) {
             panes.focused = id;
@@ -607,6 +673,7 @@ impl SavedNode {
             Node::Pane(pane) => Self::Pane {
                 tabs: pane.files.clone(),
                 active: pane.front.clone(),
+                previews: pane.previews.clone(),
             },
             Node::Split(split) => Self::Split {
                 split: split.direction,
@@ -623,10 +690,15 @@ impl SavedNode {
             id
         };
         match self {
-            Self::Pane { tabs, active } => Node::Pane(Pane {
+            Self::Pane {
+                tabs,
+                active,
+                previews,
+            } => Node::Pane(Pane {
                 id: number(),
                 files: tabs,
                 front: active,
+                previews,
             }),
             Self::Split {
                 split,

@@ -114,6 +114,7 @@ impl Page {
             Self::Interface => &[
                 "prefs.nav.interface",
                 "prefs.navigation_icons_only",
+                "prefs.wide_bottom_panel",
                 "prefs.confirm_quit",
                 "prefs.max_tabs",
                 "prefs.highlight_current_line",
@@ -212,7 +213,8 @@ impl App {
             .frame(Frame::new().fill(pal().side).inner_margin(12.0))
             .show(ui, |ui| changed = self.settings_nav(ui));
         let mut actions = Actions::default();
-        let mut scroll = egui::ScrollArea::vertical()
+        // In a narrow pane the page scrolls sideways rather than fold up.
+        let mut scroll = egui::ScrollArea::both()
             .id_salt("preferences-content")
             .auto_shrink([false, false]);
         if changed {
@@ -227,7 +229,10 @@ impl App {
                     bottom: 28,
                 })
                 .show(ui, |ui| {
-                    ui.set_max_width(ui.available_width().min(COLUMN));
+                    ui.set_max_width(
+                        ui.available_width()
+                            .clamp(super::widgets::NARROWEST, COLUMN),
+                    );
                     ui.spacing_mut().item_spacing.y = 0.0;
                     actions = self.settings_page(ui);
                 });
@@ -484,6 +489,11 @@ impl App {
         let label = t!("prefs.navigation_icons_only");
         setting_row(ui, &label, None, 22.0, |ui| {
             toggle(ui, &mut prefs.navigation_icons_only, &label);
+        });
+        let label = t!("prefs.wide_bottom_panel");
+        let hint = t!("prefs.wide_bottom_panel.hint");
+        setting_row(ui, &label, Some(&hint), 22.0, |ui| {
+            toggle(ui, &mut prefs.wide_bottom_panel, &label);
         });
         let label = t!("prefs.confirm_quit");
         setting_row(ui, &label, None, 22.0, |ui| {

@@ -342,8 +342,7 @@ impl App {
             self.open_tab(Path::new(path.trim_matches('/')));
         } else {
             self.status = t!("map.is_directory", path = path).into_owned();
-            self.sidebar = Sidebar::Project;
-            self.sidebar_open = true;
+            self.panels.show(Sidebar::Project);
         }
     }
 }

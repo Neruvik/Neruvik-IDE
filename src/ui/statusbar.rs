@@ -77,17 +77,15 @@ impl App {
             });
         match action {
             Some(StatusAction::Git) => {
-                self.sidebar = Sidebar::Git;
-                self.sidebar_open = true;
+                self.panels.show(Sidebar::Git);
                 self.git.wanted = true;
             }
             Some(StatusAction::Project) => {
-                self.sidebar = Sidebar::Project;
-                self.sidebar_open = true;
+                self.panels.show(Sidebar::Project);
             }
-            Some(StatusAction::Problems) => self.dock = Some(Dock::Problems),
+            Some(StatusAction::Problems) => self.panels.show(Dock::Problems),
             Some(StatusAction::Agent) => {
-                self.agent = true;
+                self.panels.show(crate::tool_windows::Panel::Agent);
                 self.agent_activity = true;
             }
             Some(StatusAction::Settings) => self.open_preferences(preferences::Page::Run),
@@ -280,7 +278,7 @@ fn problem_counts(
     let width = 6.0 + 16.0 + errors.size().x + 10.0 + 16.0 + warnings.size().x + 6.0;
     let (rect, response) = ui.allocate_exact_size(egui::vec2(width, 22.0), egui::Sense::click());
     response.widget_info(|| {
-        egui::WidgetInfo::labeled(egui::Role::Button, true, t!("statusbar.problems"))
+        egui::WidgetInfo::labeled(egui::Role::Button, true, t!("statusbar.show_problems"))
     });
     if response.hovered() {
         ui.painter().rect_filled(rect, 5.0, pal().hover);

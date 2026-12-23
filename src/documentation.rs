@@ -56,7 +56,8 @@ fn plain(text: &str) -> Option<Part> {
     (!text.trim().is_empty()).then(|| Part::Plain(text.to_owned()))
 }
 
-fn markdown(text: &str) -> Option<Part> {
+/// `text` as Markdown to draw; none if there is nothing in it to show.
+pub(crate) fn markdown(text: &str) -> Option<Part> {
     // Checked afterwards: an image without alt text leaves nothing to show.
     let stripped = without_images(text);
     // Removing an image can join what was around it into another one. Only crafted text
@@ -133,8 +134,9 @@ fn is_web(url: &str) -> bool {
     url.starts_with("http://") || url.starts_with("https://")
 }
 
-/// Draws the pieces one below another, with selectable text.
-pub(crate) fn show(ui: &mut Ui, cache: &mut CommonMarkCache, parts: &[Part]) {
+/// Draws the pieces one below another, with selectable text. Only links to web pages open; the
+/// other addresses that were clicked are returned.
+pub(crate) fn show(ui: &mut Ui, cache: &mut CommonMarkCache, parts: &[Part]) -> Vec<String> {
     let before = ui.ctx().output(|output| output.commands.len());
     for (index, part) in parts.iter().enumerate() {
         ui.push_id(index, |ui| match part {
@@ -147,14 +149,22 @@ pub(crate) fn show(ui: &mut Ui, cache: &mut CommonMarkCache, parts: &[Part]) {
         });
     }
     // The viewer's links open any address a server wrote; only web pages may open.
+    let mut others = Vec::new();
     ui.ctx().output_mut(|output| {
         let mut index = 0;
         output.commands.retain(|command| {
             let drawn_here = index >= before;
             index += 1;
-            !drawn_here || !matches!(command, OutputCommand::OpenUrl(open) if !is_web(&open.url))
+            match command {
+                OutputCommand::OpenUrl(open) if drawn_here && !is_web(&open.url) => {
+                    others.push(open.url.clone());
+                    false
+                }
+                _ => true,
+            }
         });
     });
+    others
 }
 
 #[cfg(test)]

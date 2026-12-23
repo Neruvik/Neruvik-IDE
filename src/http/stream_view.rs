@@ -39,12 +39,12 @@ impl App {
         for message in handle.drain() {
             if let Up::Socket(websocket::Event::Connecting(url)) = &message {
                 self.http.socket = Some(websocket::View::new(url.clone()));
-                self.dock = Some(Dock::Http);
+                self.panels.show(Dock::Http);
             } else if let Some(socket) = &mut self.http.socket {
                 socket.apply(message);
             } else if let Up::Opened(response) = message {
                 self.http.stream = Some(live::View::new(response));
-                self.dock = Some(Dock::Http);
+                self.panels.show(Dock::Http);
             } else if let Some(view) = &mut self.http.stream {
                 view.apply(message);
             }

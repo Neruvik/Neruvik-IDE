@@ -488,6 +488,21 @@ editor.toolbar.blame:
 editor.toolbar.blame.tooltip:
   en: "Show who last changed each line (git blame)"
   pl: "Pokaż, kto ostatnio zmienił każdą linię (git blame)"
+editor.toolbar.preview:
+  en: "Preview"
+  pl: "Podgląd"
+editor.toolbar.preview.tooltip:
+  en: "Show the Markdown rendered instead of its text"
+  pl: "Pokaż wyrenderowany Markdown zamiast tekstu"
+editor.toolbar.preview_beside:
+  en: "Preview beside"
+  pl: "Podgląd obok"
+editor.toolbar.preview_beside.tooltip:
+  en: "Show the Markdown rendered in a pane beside its text"
+  pl: "Pokaż wyrenderowany Markdown w panelu obok tekstu"
+editor.preview.empty:
+  en: "Nothing to preview yet."
+  pl: "Nie ma jeszcze nic do podglądu."
 panes.split_right:
   en: "Split Right"
   pl: "Podziel w prawo"

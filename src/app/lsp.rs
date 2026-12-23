@@ -619,7 +619,7 @@ impl App {
                     self.navigate(location);
                 } else {
                     self.usages = locations;
-                    self.dock = Some(Dock::Usages);
+                    self.panels.show(Dock::Usages);
                 }
             }
             Operation::CallHierarchy => {
@@ -1102,7 +1102,7 @@ mod tests {
                 .as_ref()
                 .is_some_and(|references| !references.is_empty())
         });
-        assert!(editor.dock != Some(Dock::Usages));
+        assert!(!editor.panels.shows(Dock::Usages));
         editor.pin_references();
         let location = editor
             .usages
@@ -1110,7 +1110,7 @@ mod tests {
             .find(|location| location.uri.as_str().ends_with("/Action.php"))
             .cloned()
             .unwrap_or_else(|| panic!("{}; {:?}", editor.status, editor.usages));
-        assert!(editor.dock == Some(Dock::Usages));
+        assert!(editor.panels.shows(Dock::Usages));
         editor.navigate(&location);
         assert_eq!(
             editor.active.map(|index| &editor.tabs[index].relative),

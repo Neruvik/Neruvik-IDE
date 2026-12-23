@@ -222,9 +222,7 @@ impl App {
             if !enabled {
                 self.close_tool(crate::tools::Tool::Elasticsearch);
                 self.elastic = Panel::default();
-                if self.dock == Some(Dock::Elasticsearch) {
-                    self.dock = None;
-                }
+                self.panels.hide(Dock::Elasticsearch);
             }
         }
         if matches!(
@@ -344,7 +342,7 @@ impl App {
         self.elastic.job = None;
         self.elastic.result = result
             .unwrap_or_else(|error| t!("elasticsearch.error.prefixed", error = error).into_owned());
-        self.dock = Some(Dock::Elasticsearch);
+        self.panels.show(Dock::Elasticsearch);
     }
 
     pub(super) fn execute_elastic_tab(&mut self, ctx: &Context) {

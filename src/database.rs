@@ -632,7 +632,7 @@ impl App {
         }
         let selection = self.selected_text(ctx);
         let sql = selection.unwrap_or_else(|| statement_at(&tab.text, tab.view.cursor));
-        self.dock = Some(Dock::Sql);
+        self.panels.show(Dock::Sql);
         if sql.trim().is_empty() {
             self.db
                 .show_error(t!("database.error.no_query").into_owned());
@@ -641,8 +641,7 @@ impl App {
         let Some(source) = self.selected_source() else {
             let error = t!("database.error.no_source", environment = self.environment);
             self.db.show_error(error.into_owned());
-            self.sidebar = Sidebar::Databases;
-            self.sidebar_open = true;
+            self.panels.show(Sidebar::Databases);
             return;
         };
         if !self.db.engine_enabled(source.kind) {
@@ -694,7 +693,7 @@ impl App {
                     });
             self.db.receive(&key, event);
             if query && self.db.pending.is_none() {
-                self.dock = Some(Dock::Sql);
+                self.panels.show(Dock::Sql);
             }
         }
     }
@@ -757,7 +756,7 @@ impl App {
     }
 
     pub(super) fn database_panel(&mut self, ui: &mut Ui, ctx: &Context) {
-        self.sidebar_header(ui, &t!("database.panel.title"));
+        self.sidebar_header(ui, Sidebar::Databases, &t!("database.panel.title"));
         let sources = self.database_sources();
         let mut action = None;
         Frame::new().inner_margin(12.0).show(ui, |ui| {

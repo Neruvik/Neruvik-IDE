@@ -466,7 +466,7 @@ impl App {
         self.http.notes.clear();
         self.http.stream = None;
         self.http.socket = None;
-        self.dock = Some(Dock::Http);
+        self.panels.show(Dock::Http);
         self.advance_http(ctx);
     }
 
