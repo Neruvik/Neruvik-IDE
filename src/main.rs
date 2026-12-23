@@ -92,6 +92,7 @@ mod workspace;
 mod worktree;
 
 use app::document::{read_text, split_line_endings, with_line_endings};
+use app::project::{Indexing, read_recent};
 use app::tree::{Tree, TreeAction, TreeSelection, file_badge};
 use egui::{
     Color32, Context, FontId, Frame, Key, RichText, Stroke, TextFormat, Ui,
@@ -124,16 +125,6 @@ fn name(path: &Path) -> String {
         .into_owned()
 }
 
-/// What reading the project gives: the indexed files, the tree, the branch, and the contents
-/// of the excluded directories that have been read.
-type Indexed = (
-    Vec<PathBuf>,
-    Tree,
-    Option<String>,
-    BTreeMap<PathBuf, neruvik::Scan>,
-);
-type Indexing = Receiver<io::Result<Indexed>>;
-
 #[derive(Clone, Copy)]
 enum RunTarget {
     Configured(usize),
@@ -159,71 +150,6 @@ struct Workspace {
     framework_probe: Option<Receiver<Vec<neruvik_framework::Detected>>>,
     restore_framework_run: Option<String>,
     runs: Vec<RunConfig>,
-}
-impl Workspace {
-    fn root(&self) -> &Path {
-        self.project.root()
-    }
-
-    /// Read the project again. The excluded directories keep what was read from them.
-    fn refresh(&mut self, ctx: &Context) {
-        self.refresh_reading(ctx, Vec::new());
-    }
-
-    /// Read the project again because the person asked for it: the excluded directories that
-    /// were opened are read again too, and so is `also`, if it is inside one.
-    fn refresh_forced(&mut self, ctx: &Context, also: Option<&Path>) {
-        let mut again: Vec<PathBuf> = self.excluded_contents.keys().cloned().collect();
-        if let Some(inside) = also
-            && let Some(excluded) = self
-                .settings
-                .excluded_dirs
-                .iter()
-                .find(|directory| inside.starts_with(directory))
-            && !again.contains(excluded)
-        {
-            again.push(excluded.clone());
-        }
-        self.refresh_reading(ctx, again);
-    }
-
-    fn refresh_reading(&mut self, ctx: &Context, again: Vec<PathBuf>) {
-        let (sender, receiver) = mpsc::channel();
-        let root = self.root().to_path_buf();
-        let excluded = self.settings.excluded_dirs.clone();
-        // What stays: the contents of directories that are still excluded.
-        let mut kept = self.excluded_contents.clone();
-        kept.retain(|directory, _| excluded.contains(directory));
-        let ctx = ctx.clone();
-        std::thread::spawn(move || {
-            let result = Project::open(&root).and_then(|project| {
-                let scan = project.scan(&excluded)?;
-                for directory in again
-                    .iter()
-                    .filter(|directory| excluded.contains(directory))
-                {
-                    // A directory that cannot be read now is left as it was.
-                    if let Ok(contents) = project.scan_directory(directory) {
-                        kept.insert(directory.clone(), contents);
-                    }
-                }
-                let mut tree = Tree::default();
-                for directory in &scan.directories {
-                    tree.insert_dir(directory);
-                }
-                for file in &scan.files {
-                    tree.insert(file);
-                }
-                for (directory, contents) in &kept {
-                    tree.insert_contents(directory, contents);
-                }
-                Ok((scan.files, tree, workspace::git_branch(&root), kept))
-            });
-            let _ = sender.send(result);
-            ctx.request_repaint();
-        });
-        self.indexing = Some(receiver);
-    }
 }
 
 struct Document {
@@ -754,311 +680,6 @@ impl App {
         app
     }
 
-    /// Open what Neruvik was started with: a folder as a project, a file on its own.
-    fn open_argument(&mut self, path: &Path, ctx: &Context) {
-        if path.is_dir() {
-            self.open_project(path, ctx);
-        } else {
-            self.open_single(path);
-        }
-    }
-
-    fn poll_frameworks(&mut self) {
-        let Some(workspace) = &mut self.workspace else {
-            return;
-        };
-        let Some(probe) = &workspace.framework_probe else {
-            return;
-        };
-        let found = match probe.try_recv() {
-            Ok(found) => found,
-            Err(TryRecvError::Disconnected) => Vec::new(),
-            Err(TryRecvError::Empty) => return,
-        };
-        workspace.framework_probe = None;
-        let selected = workspace.restore_framework_run.take().or_else(|| {
-            workspace
-                .runs
-                .get(self.task)
-                .map(|config| config.name.clone())
-        });
-        workspace.plugins = found;
-        workspace.runs =
-            runs::configurations(workspace.root(), &workspace.plugins, &workspace.settings);
-        self.task = selected
-            .and_then(|name| workspace.runs.iter().position(|config| config.name == name))
-            .unwrap_or(0);
-    }
-
-    fn reset_project(&mut self) {
-        if matches!(self.closing, Closing::Files { .. }) {
-            self.closing = Closing::No;
-        }
-        self.recipe_library = recipes::Library::default();
-        self.tabs.clear();
-        self.active = None;
-        self.clients.clear();
-        #[cfg(feature = "marketplace")]
-        self.reset_marketplace_project();
-        self.extensions = extension_host::Extensions::default();
-        self.failed_servers.clear();
-        self.server_crashes.clear();
-        self.custom_lsp = false;
-        self.requests.clear();
-        self.queued = None;
-        self.diagnostics.clear();
-        self.usages.clear();
-        self.references = None;
-        self.completion = Completion::default();
-        self.execution = Execution::default();
-        self.agent_job = None;
-        self.command_line.clear();
-        self.command_history = execution::History::default();
-        self.shell.terminal = None;
-        self.shell.error = None;
-        self.prompt.clear();
-        self.agent_turns.clear();
-        self.agent_threads.clear();
-        self.work_before = None;
-        self.work = None;
-        self.agent_activity = false;
-        self.attachment = None;
-        self.task = 0;
-        self.search = search::Panel::default();
-        self.run_editor = None;
-        self.elastic_host.close_project();
-        self.elastic = elasticsearch::Panel::default();
-        self.elastic_workspace = elastic_workspace::Panel::default();
-        self.git = git::Panel::default();
-        self.fix = None;
-        self.views = agent::Views::default();
-        self.specs = specs::Panel::new();
-        self.reviews = review::Panel::default();
-        self.http_host.close_project();
-        self.framework_host.close_project();
-        self.http = http::Panel::default();
-        self.db.reset();
-        self.trace = trace::Trace::default();
-        self.proposal = None;
-        self.proposal_open = false;
-        self.commit_view = None;
-        self.prune_tools();
-    }
-
-    fn close_project(&mut self) {
-        if self.workspace.is_none() {
-            return;
-        }
-        if self.tabs.iter().any(Document::saving) {
-            self.status = t!("app.status.saving").into_owned();
-            return;
-        }
-        if self.tabs.iter().any(Document::dirty) {
-            self.status = t!("app.status.save_before_close").into_owned();
-            return;
-        }
-        self.persist_session();
-        self.reset_project();
-        self.workspace = None;
-        self.dock = None;
-        self.palette.open = false;
-        self.status.clear();
-        self.welcome = welcome::Screen::default();
-    }
-
-    fn open_single_recent(&mut self, ctx: &Context) {
-        if let [only] = self.recent.as_slice()
-            && only.is_dir()
-        {
-            let path = only.clone();
-            self.open_project(&path, ctx);
-        }
-    }
-
-    fn configure_optional_integrations(&mut self, settings: &Settings) {
-        let disabled = &settings.disabled_plugins;
-        self.http_host.set_enabled(
-            !disabled
-                .iter()
-                .any(|id| id == neruvik_http::transport::PLUGIN_ID),
-        );
-        for kind in neruvik_database::Kind::ENGINES {
-            self.db.enable_engine(
-                kind,
-                database::plugin::enabled(kind)
-                    && !disabled.iter().any(|id| id == kind.plugin_id()),
-            );
-        }
-    }
-
-    fn start_framework_discovery(
-        &self,
-        root: &Path,
-        ctx: &Context,
-    ) -> Receiver<Vec<neruvik_framework::Detected>> {
-        let (sender, receiver) = mpsc::channel();
-        let client = self.framework_host.client();
-        let (probe_root, repaint) = (root.to_path_buf(), ctx.clone());
-        std::thread::spawn(move || {
-            let _ = sender.send(workspace::discover_frameworks(&client, &probe_root));
-            repaint.request_repaint();
-        });
-        receiver
-    }
-
-    fn open_project(&mut self, path: &Path, ctx: &Context) {
-        if self.saving_files() {
-            self.status = t!("app.status.saving").into_owned();
-            return;
-        }
-        if self.tabs.iter().any(Document::dirty) {
-            self.status = t!("app.status.save_before_switch").into_owned();
-            return;
-        }
-        if self.tasks.running() > 0 {
-            self.status = t!("app.status.tasks_running").into_owned();
-            return;
-        }
-        self.make = None;
-        self.http.collection = None;
-        self.runtimes.clear();
-        let result = (|| -> io::Result<_> {
-            let project = Project::open(path)?;
-            let moved = project
-                .moved_legacy_folder()
-                .then(|| worktree::reattach_moved(project.root()));
-            let settings_path = project.root().join(".neruvik/config.json");
-            let settings: Settings = workspace::read_json(&settings_path)?;
-            if !settings_path.exists() {
-                workspace::write_json(&settings_path, &settings)?;
-            }
-            let session: Session =
-                workspace::read_json(&project.root().join(".neruvik/session.json"))?;
-            Ok((project, settings, session, moved))
-        })();
-        let (project, settings, session, moved) = match result {
-            Ok(project) => project,
-            Err(error) => {
-                self.status = t!("app.status.open_failed", error = error).into_owned();
-                return;
-            }
-        };
-        self.reset_project();
-        self.configure_optional_integrations(&settings);
-        self.dock = Some(Dock::Process(Stream::Terminal));
-        self.status = match moved {
-            None => String::new(),
-            Some(Ok(())) => t!("app.status.kern_moved").into_owned(),
-            Some(Err(error)) => t!("app.status.kern_moved_tasks", error = error).into_owned(),
-        };
-        let root = project.root().to_path_buf();
-        self.usage_today = usage::load_today(&root);
-        self.tasks = tasks::Board::load(&root);
-        self.tests = testing::Explorer::default();
-        let framework_probe = self.start_framework_discovery(&root, ctx);
-        self.extensions = extension_host::Extensions::load(&root);
-        let runs = runs::configurations(&root, &[], &settings);
-        let trust = trust::load(trust::path().as_deref(), &root);
-        let mut opened = Workspace {
-            project,
-            settings,
-            trust,
-            claude_settings: trust::has_claude_settings(&root),
-            plugins: Vec::new(),
-            framework_probe: Some(framework_probe),
-            restore_framework_run: session.run.clone(),
-            runs,
-            files: Vec::new(),
-            tree: Tree::default(),
-            indexing: None,
-            branch: None,
-            excluded_contents: BTreeMap::new(),
-        };
-        elasticsearch::restore_ca_files(&mut opened.settings, &opened.trust);
-        opened.refresh(ctx);
-        self.engine_label = agent::choose(&opened.settings.agent).map_or_else(
-            |_| t!("app.agent.none").into_owned(),
-            |engine| engine.name().into(),
-        );
-        let environments = opened.settings.environment_names();
-        self.environment = session
-            .environment
-            .clone()
-            .filter(|name| environments.contains(name))
-            .unwrap_or_else(|| environments[0].clone());
-        self.http.choices.clone_from(&session.http_environments);
-        self.task = session
-            .run
-            .as_ref()
-            .and_then(|name| opened.runs.iter().position(|config| &config.name == name))
-            .unwrap_or(0);
-        self.workspace = Some(opened);
-        self.load_map();
-        self.command_history = execution::History::from_entries(session.terminal_history);
-        // Every file that did not open is reported, after what opening the project said.
-        let notice = std::mem::take(&mut self.status);
-        let mut failed = Vec::new();
-        for path in session.tabs {
-            if !self.load_tab(&path) {
-                failed.push(std::mem::take(&mut self.status));
-            }
-        }
-        self.status = [notice, failed.join("; ")]
-            .into_iter()
-            .filter(|part| !part.is_empty())
-            .collect::<Vec<_>>()
-            .join(" ");
-        if let Some(path) = session.active {
-            self.active = self
-                .tabs
-                .iter()
-                .position(|tab| tab.relative == path)
-                .or(self.active);
-            if let Some(index) = self.active {
-                self.view_clock += 1;
-                self.tabs[index].viewed = self.view_clock;
-            }
-        }
-        // A project in a temporary folder is not worth coming back to: one already in the
-        // list goes, and this one is not added.
-        self.recent.retain(|p| p != &root);
-        if !is_temporary(&root, &std::env::temp_dir()) {
-            self.recent.insert(0, root);
-            self.recent.truncate(20);
-        }
-        self.save_recent();
-    }
-
-    fn persist_session(&mut self) {
-        if let Some(workspace) = &self.workspace {
-            let session = Session {
-                tabs: self
-                    .tabs
-                    .iter()
-                    .filter(|tab| !tab.external())
-                    .map(|tab| tab.relative.clone())
-                    .collect(),
-                active: self
-                    .active
-                    .map(|index| &self.tabs[index])
-                    .filter(|tab| !tab.external())
-                    .map(|tab| tab.relative.clone()),
-                environment: Some(self.environment.clone()),
-                http_environments: self.http.choices.clone(),
-                run: workspace
-                    .runs
-                    .get(self.task)
-                    .map(|config| config.name.clone()),
-                terminal_history: self.command_history.entries().to_vec(),
-            };
-            if let Err(error) =
-                workspace::write_json(&workspace.root().join(".neruvik/session.json"), &session)
-            {
-                self.status = format!("Zapis sesji: {error}");
-            }
-        }
-    }
-
     fn variables(&self) -> BTreeMap<String, String> {
         self.workspace
             .as_ref()
@@ -1381,12 +1002,6 @@ impl App {
         self.reset_suggestions();
     }
 
-    fn pick_project(&mut self, ctx: &Context) {
-        if let Some(path) = rfd::FileDialog::new().pick_folder() {
-            self.open_project(&path, ctx);
-        }
-    }
-
     fn reset_suggestions(&mut self) {
         self.reset_popups();
         self.suggest.dismiss();
@@ -1495,36 +1110,6 @@ impl App {
         self.poll_suggest(ctx);
         self.poll_tests(ctx);
         self.poll_debugger(ctx);
-    }
-
-    /// Take the file index once the background walk of the project finishes.
-    fn poll_indexing(&mut self, ctx: &Context) {
-        let Some(workspace) = &mut self.workspace else {
-            return;
-        };
-        let Some(result) = workspace
-            .indexing
-            .as_ref()
-            .and_then(|job| job.try_recv().ok())
-        else {
-            return;
-        };
-        workspace.indexing = None;
-        match result {
-            Ok((files, tree, branch, excluded_contents)) => {
-                workspace.files = files;
-                workspace.tree = tree;
-                workspace.branch = branch;
-                workspace.excluded_contents = excluded_contents;
-                self.git.wanted = true;
-                self.make = None;
-                self.http.collection = None;
-                if self.search.open {
-                    self.restart_search(ctx);
-                }
-            }
-            Err(error) => self.status = t!("app.status.index_failed", error = error).into_owned(),
-        }
     }
 
     /// Handle what the language servers sent: diagnostics, their requests, and replies.
@@ -2158,42 +1743,6 @@ fn start_server(
     })
 }
 
-/// Whether `path` is in `/tmp` or in the system's temporary folder, which scratch projects,
-/// downloads and test runs live in.
-fn is_temporary(path: &Path, temp_dir: &Path) -> bool {
-    let temp_dir = dunce::canonicalize(temp_dir).unwrap_or_else(|_| temp_dir.to_path_buf());
-    [
-        Path::new("/tmp"),
-        Path::new("/private/tmp"),
-        temp_dir.as_path(),
-    ]
-    .iter()
-    .any(|temporary| path.starts_with(temporary))
-}
-
-/// The recent projects, or none when the list is missing or unreadable. Projects in
-/// temporary folders are dropped, and the list is saved again without them.
-fn read_recent(path: Option<&Path>) -> Vec<PathBuf> {
-    read_recent_without(path, &std::env::temp_dir())
-}
-
-fn read_recent_without(path: Option<&Path>, temp_dir: &Path) -> Vec<PathBuf> {
-    let listed: Vec<PathBuf> = path
-        .and_then(|path| workspace::read_json(path).ok())
-        .unwrap_or_default();
-    let kept: Vec<PathBuf> = listed
-        .iter()
-        .filter(|project| !is_temporary(project, temp_dir))
-        .cloned()
-        .collect();
-    if kept.len() != listed.len()
-        && let Some(path) = path
-    {
-        let _ = workspace::write_json(path, &kept);
-    }
-    kept
-}
-
 fn request_language(
     tab: &Document,
     quiet: bool,
@@ -2473,41 +2022,6 @@ mod tests {
         editor.open_project(&root, &ctx);
         assert_eq!(editor.tabs.len(), 1);
         assert_eq!(editor.tabs[0].relative, PathBuf::from("main.rs"));
-        Ok(())
-    }
-
-    #[test]
-    fn scratch_and_open_tabs_survive_reopening_the_project() -> io::Result<()> {
-        let temp = tempfile::tempdir()?;
-        let root = temp.path();
-        fs::write(root.join("main.rs"), "fn main() {}\n")?;
-        let ctx = Context::default();
-        let mut editor = App::new(&ctx, None);
-        editor.recent_path = None;
-        editor.open_project(root, &ctx);
-        editor.open_tab(Path::new("main.rs"));
-        let project = &editor.workspace.as_ref().unwrap().project;
-        let scratch = project.create_scratch("pomysł.php")?;
-        editor.open_tab(&scratch);
-        editor.tabs[1].text = "<?php echo 'test';\n".into();
-        editor.save(&ctx);
-        assert_eq!(fs::read_to_string(scratch)?, "<?php echo 'test';\n");
-        editor.open_project(root, &ctx);
-        assert_eq!(editor.active, Some(1));
-        assert_eq!(editor.tabs.len(), 2);
-        assert_eq!(
-            editor.tabs[1].relative,
-            PathBuf::from(".neruvik/scratches/pomysł.php")
-        );
-        fs::write(root.join("main.rs"), "// change outside Neruvik\n")?;
-        editor.select(0);
-        editor.tabs[0].text = "fn changed() {}\n".into();
-        editor.save(&ctx);
-        assert_eq!(
-            fs::read_to_string(root.join("main.rs"))?,
-            "// change outside Neruvik\n"
-        );
-        assert!(editor.tabs[0].dirty());
         Ok(())
     }
     #[cfg(unix)]
@@ -2808,40 +2322,6 @@ mod tests {
         Ok(())
     }
 
-    #[test]
-    fn restoring_tabs_reports_every_missing_file() -> io::Result<()> {
-        let temp = tempfile::tempdir()?;
-        let root = temp.path();
-        fs::write(root.join("first.txt"), "a\n")?;
-        fs::write(root.join("kept.txt"), "b\n")?;
-        fs::write(root.join("second.txt"), "c\n")?;
-        let ctx = Context::default();
-        let mut editor = App::new(&ctx, None);
-        editor.recent_path = None;
-        editor.open_project(root, &ctx);
-        editor.open_tab(Path::new("first.txt"));
-        editor.open_tab(Path::new("kept.txt"));
-        editor.open_tab(Path::new("second.txt"));
-        fs::remove_file(root.join("first.txt"))?;
-        fs::remove_file(root.join("second.txt"))?;
-
-        let mut reopened = App::new(&ctx, None);
-        reopened.recent_path = None;
-        reopened.open_project(root, &ctx);
-        assert_eq!(reopened.tabs.len(), 1);
-        assert!(
-            reopened.status.contains("first.txt ·"),
-            "{}",
-            reopened.status
-        );
-        assert!(
-            reopened.status.contains("second.txt ·"),
-            "{}",
-            reopened.status
-        );
-        Ok(())
-    }
-
     fn wait_for_php(
         editor: &mut App,
         ctx: &Context,
@@ -3011,60 +2491,6 @@ mod tests {
                 .pending_jump
                 .is_some()
         );
-        Ok(())
-    }
-
-    #[test]
-    fn projects_in_temporary_folders_are_not_remembered() {
-        let temp = Path::new("/var/scratch");
-        assert!(is_temporary(Path::new("/tmp/project"), temp));
-        assert!(is_temporary(Path::new("/private/tmp/project"), temp));
-        assert!(is_temporary(Path::new("/var/scratch/a/b"), temp));
-        assert!(!is_temporary(Path::new("/home/me/tmp/project"), temp));
-        assert!(!is_temporary(Path::new("/tmpfs/project"), temp));
-        assert!(!is_temporary(Path::new("/home/me/project"), temp));
-    }
-
-    #[test]
-    fn opening_a_temporary_project_leaves_the_recent_list_without_it() -> io::Result<()> {
-        let kept = tempfile::tempdir()?;
-        let ctx = Context::default();
-        let mut editor = App::new(&ctx, None);
-        editor.recent_path = None;
-        // The test's own folders are temporary too, so seed the list with one of them
-        // plus a project that is not.
-        let home_project = PathBuf::from("/home/someone/project");
-        let root = dunce::canonicalize(kept.path())?;
-        editor.recent = vec![root, home_project.clone()];
-        editor.open_project(kept.path(), &ctx);
-        assert_eq!(editor.recent, vec![home_project]);
-        Ok(())
-    }
-
-    #[test]
-    fn temporary_projects_already_in_the_recent_list_are_dropped_at_startup() -> io::Result<()> {
-        let dir = tempfile::tempdir()?;
-        let list = dir.path().join("recent.json");
-        let temp = Path::new("/var/scratch");
-        let projects = [
-            "/tmp/old-checkout",
-            "/home/me/project",
-            "/var/scratch/a",
-            "/work/other",
-        ];
-        workspace::write_json(&list, &projects)?;
-        let kept = read_recent_without(Some(&list), temp);
-        assert_eq!(
-            kept,
-            [
-                PathBuf::from("/home/me/project"),
-                PathBuf::from("/work/other")
-            ]
-        );
-        // The file no longer holds them either, so they do not come back.
-        let saved: Vec<PathBuf> = workspace::read_json(&list)?;
-        assert_eq!(saved, kept);
-        assert_eq!(read_recent_without(None, temp), Vec::<PathBuf>::new());
         Ok(())
     }
 }
