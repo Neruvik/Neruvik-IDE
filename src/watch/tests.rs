@@ -1,10 +1,12 @@
 use super::{Changes, Entry, Error, Outside, RESTARTS, Refresh, State};
+use crate::RunUiQuiet as _;
 use crate::autosave;
 use crate::preferences::AutoSave;
 use crate::ui::editor::{editor_selection, view_id};
 use crate::{App, Context, Workspace};
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::mpsc;
 use std::thread;
 use std::time::Duration;
 
@@ -351,6 +353,36 @@ fn a_new_file_appears_in_the_tree_and_a_burst_waits_for_its_turn() {
     project.app.refresh_changed(&ctx);
     project.settle();
     assert!(project.workspace().files.contains(&"later.txt".into()));
+}
+
+#[test]
+fn the_rows_of_the_tree_stay_put_while_it_is_read_again() {
+    let mut project = Project::new("one\n");
+    let rows = |project: &mut Project| {
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(1200.0, 800.0),
+            )),
+            ..egui::RawInput::default()
+        };
+        let app = &mut project.app;
+        let ctx = project.ctx.clone();
+        for _ in 0..3 {
+            let _ = ctx.run_ui_quiet(input.clone(), |ui| app.draw(ui));
+        }
+        let (_, rows) = app.drops.tree.as_ref().expect("the tree on screen");
+        assert_ne!(rows.as_slice(), []);
+        rows.iter().map(|(rect, _)| rect.top()).collect::<Vec<_>>()
+    };
+    let before = rows(&mut project);
+    let (_reading, indexing) = mpsc::channel();
+    project.app.workspace.as_mut().expect("project").indexing = Some(indexing);
+    assert_eq!(
+        rows(&mut project),
+        before,
+        "a click lands where it was aimed"
+    );
 }
 
 #[test]
