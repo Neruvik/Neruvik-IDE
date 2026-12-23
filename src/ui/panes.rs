@@ -249,7 +249,7 @@ impl App {
         // The toolbar may have changed what the pane shows.
         let front = self.panes.get(pane);
         if front.is_some_and(|pane| pane.previews(&self.tabs[index].relative)) {
-            self.preview_ui(ui, index);
+            self.preview_ui(ui, (index, pane));
             return actions;
         }
         // The bar speaks of the active file: for as long as it is drawn, that is this one.
@@ -933,6 +933,108 @@ mod tests {
         harness.rest();
         assert!(!harness.app.panes.previewing());
         assert_eq!(harness.caret(), (9, true));
+        Ok(())
+    }
+
+    #[test]
+    fn find_in_a_preview_shows_the_text_in_its_place() -> io::Result<()> {
+        let mut harness = markdown()?;
+        let index = harness.app.active.expect("an active tab");
+        harness.app.toggle_preview(index, PaneId::FIRST);
+        harness.rest();
+        harness.key(Modifiers::COMMAND | Modifiers::CTRL, Key::F);
+        assert!(!harness.app.panes.previewing());
+        assert!(harness.app.find.open);
+        let find = egui::Id::unique("neruvik-find");
+        assert!(harness.ctx.memory(|memory| memory.has_focus(find)));
+        Ok(())
+    }
+
+    #[test]
+    fn find_in_a_preview_goes_to_the_text_beside_it() -> io::Result<()> {
+        let mut harness = markdown()?;
+        let index = harness.app.active.expect("an active tab");
+        harness.app.preview_beside(index, PaneId::FIRST);
+        harness.rest();
+        harness.key(Modifiers::NONE, Key::F6);
+        assert!(harness.app.panes.previewing());
+        harness.key(Modifiers::COMMAND | Modifiers::CTRL, Key::F);
+        assert_eq!(harness.app.panes.focused(), PaneId::FIRST);
+        assert!(harness.app.find.open);
+        let path = Path::new("notes.md");
+        let panes = harness.app.panes.all();
+        assert!(panes.iter().any(|pane| pane.previews(path)));
+        Ok(())
+    }
+
+    #[test]
+    fn find_with_a_tool_in_front_leaves_the_preview() -> io::Result<()> {
+        let mut harness = markdown()?;
+        let index = harness.app.active.expect("an active tab");
+        harness.app.toggle_preview(index, PaneId::FIRST);
+        harness.rest();
+        harness
+            .app
+            .open_preferences(crate::preferences::Page::Editor);
+        harness.rest();
+        harness.key(Modifiers::COMMAND | Modifiers::CTRL, Key::F);
+        assert!(!harness.app.find.open);
+        assert!(harness.app.panes.previewing());
+        Ok(())
+    }
+
+    #[test]
+    fn a_file_opened_to_be_read_follows_the_setting() -> io::Result<()> {
+        let mut harness = Harness::new()?;
+        let root = harness.project.path().to_path_buf();
+        for (file, text) in [("a.md", "# A\n"), ("b.md", "# B\n"), ("empty.md", "\n")] {
+            fs::write(root.join(file), text)?;
+        }
+        harness.app.open_to_read(Path::new("a.md"));
+        harness.rest();
+        assert!(!harness.app.panes.previewing(), "text unless set otherwise");
+        harness.app.preferences.markdown_view = crate::preview::View::Rendered;
+        for (file, rendered) in [
+            ("b.md", true),
+            // It has a tab with its text already.
+            ("a.md", false),
+            ("empty.md", false),
+            ("c.rs", false),
+            ("b.md", true),
+        ] {
+            harness.app.open_to_read(Path::new(file));
+            harness.rest();
+            assert_eq!(harness.active(), file);
+            assert_eq!(harness.app.panes.previewing(), rendered, "{file}");
+        }
+        // The files come back as they were shown, whatever the setting is.
+        harness
+            .app
+            .select(harness.app.tab_of(Path::new("a.md")).expect("open"));
+        harness.rest();
+        let ctx = harness.ctx.clone();
+        harness.app.persist_session();
+        harness.app.close_project();
+        harness.app.open_project(&root, &ctx);
+        harness.rest();
+        assert_eq!(harness.active(), "a.md");
+        assert!(!harness.app.panes.previewing());
+        Ok(())
+    }
+
+    #[test]
+    fn a_jump_into_a_file_opens_its_text_whatever_the_setting_is() -> io::Result<()> {
+        let mut harness = Harness::new()?;
+        fs::write(harness.project.path().join("a.md"), "# A\n\ntext\n")?;
+        harness.app.preferences.markdown_view = crate::preview::View::Rendered;
+        let position = crate::language::Position {
+            line: 2,
+            character: 0,
+        };
+        harness.app.open_at(Path::new("a.md"), position);
+        harness.rest();
+        assert!(!harness.app.panes.previewing());
+        assert_eq!(harness.caret(), (5, true));
         Ok(())
     }
 

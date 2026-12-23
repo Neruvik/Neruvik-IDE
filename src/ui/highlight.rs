@@ -501,6 +501,29 @@ pub(crate) fn colored_lines(
         .collect()
 }
 
+/// The whole `text` laid out as one piece, colored like [`colored_lines`].
+pub(crate) fn colored_text(
+    text: &str,
+    grammar: (&SyntaxReference, &SyntaxSet, &Theme),
+    size: f32,
+) -> LayoutJob {
+    let mut whole = LayoutJob::default();
+    for (index, line) in colored_lines(text, grammar, (size, 0.0)).iter().enumerate() {
+        if index > 0 {
+            whole.append(
+                "\n",
+                0.0,
+                TextFormat::simple(FontId::monospace(size), pal().ink),
+            );
+        }
+        for section in &line.sections {
+            let range = section.byte_range.start.0..section.byte_range.end.0;
+            whole.append(&line.text[range], 0.0, section.format.clone());
+        }
+    }
+    whole
+}
+
 fn syntax_color(color: syntect::highlighting::Color, palette: &Palette) -> Color32 {
     // Adjust only editor tokens, keeping the shared UI accents unchanged.
     let readable = |token: Color32| match palette.id {

@@ -79,8 +79,8 @@ fn code_block(language: &str, code: &str) -> String {
     format!("{fence}{language}\n{code}\n{fence}")
 }
 
-/// The extensions the viewer reads with, so that both find the same images.
-fn options() -> Options {
+/// The extensions the viewer reads with, so that both find the same elements.
+pub(crate) fn options() -> Options {
     Options::ENABLE_TABLES
         | Options::ENABLE_TASKLISTS
         | Options::ENABLE_STRIKETHROUGH
@@ -134,20 +134,39 @@ fn is_web(url: &str) -> bool {
     url.starts_with("http://") || url.starts_with("https://")
 }
 
-/// Draws the pieces one below another, with selectable text. Only links to web pages open; the
-/// other addresses that were clicked are returned.
-pub(crate) fn show(ui: &mut Ui, cache: &mut CommonMarkCache, parts: &[Part]) -> Vec<String> {
-    let before = ui.ctx().output(|output| output.commands.len());
-    for (index, part) in parts.iter().enumerate() {
-        ui.push_id(index, |ui| match part {
-            Part::Markdown(text) => {
-                CommonMarkViewer::new().show(ui, cache, text);
+/// Draws the pieces one below another, with selectable text. Only links to web pages open.
+pub(crate) fn show(ui: &mut Ui, cache: &mut CommonMarkCache, parts: &[Part]) {
+    with_web_links(ui, |ui| {
+        for (index, part) in parts.iter().enumerate() {
+            ui.push_id(index, |ui| part.draw(ui, cache, CommonMarkViewer::new()));
+        }
+    });
+}
+
+impl Part {
+    /// Draws the piece. The addresses of its links are up to [`with_web_links`].
+    pub(crate) fn draw(
+        &self,
+        ui: &mut Ui,
+        cache: &mut CommonMarkCache,
+        viewer: CommonMarkViewer<'_>,
+    ) {
+        match self {
+            Self::Markdown(text) => {
+                viewer.show(ui, cache, text);
             }
-            Part::Plain(text) => {
+            Self::Plain(text) => {
                 ui.add(egui::Label::new(text).selectable(true).wrap());
             }
-        });
+        }
     }
+}
+
+/// Of the links clicked in what `draw` draws, opens only those to web pages; the other
+/// addresses are returned.
+pub(crate) fn with_web_links(ui: &mut Ui, draw: impl FnOnce(&mut Ui)) -> Vec<String> {
+    let before = ui.ctx().output(|output| output.commands.len());
+    draw(ui);
     // The viewer's links open any address a server wrote; only web pages may open.
     let mut others = Vec::new();
     ui.ctx().output_mut(|output| {

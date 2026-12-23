@@ -1,0 +1,20 @@
+{
+  "name": "Links in a Markdown preview open project files, and say so when they cannot be followed",
+  "feature": "editing.markdown-preview",
+  "fixture": "rust-basic",
+  "files": {
+    "notes.md": "[Plan](docs/my%20plan.md#goals)\n\n[Goals](#goals)\n\n[Mail](mailto:a@example.com)\n",
+    "docs/my plan.md": "# The plan\n"
+  },
+  "modes": ["headless"],
+  "steps": [
+    {"open": "notes.md"},
+    {"click": "Preview"},
+    {"click": "Goals"},
+    {"expect": {"active": "notes.md", "status_contains": "Links to headings are not supported in the preview yet"}},
+    {"click": "Mail"},
+    {"expect": {"active": "notes.md", "status_contains": "The preview cannot open this link: mailto:a@example.com"}},
+    {"click": "Plan"},
+    {"expect": {"active": "docs/my plan.md", "text": "# The plan\n"}}
+  ]
+}
