@@ -1,4 +1,5 @@
-//! The behavior of `App` and of what it owns, by concern. The types themselves are in `main.rs`.
+//! The behavior of `App` and of what it owns, by concern. `App`, `Workspace` and `Document` are
+//! defined in `main.rs`.
 
 pub(super) mod document;
 pub(super) mod lsp;
