@@ -420,14 +420,66 @@ impl App {
                 Access::Front
             },
         };
+        edit_in(ui, &view, tab)
+    }
+
+    /// The first part of a frame of a document that no tab has, such as the result of a merge:
+    /// the keys that come before the text edit. Follow with [`Self::draw_apart`].
+    pub(crate) fn prepare_apart(&self, ctx: &Context, id: egui::Id, tab: &mut Document) -> Ready {
+        refresh_folds(ctx, id, tab);
+        let indent = self.preferences.indent;
+        let previous_cursor = tab.view.cursor;
         let mut carets = std::mem::take(&mut tab.view.carets);
-        let edit = view.show_folded(ui, tab, &mut carets);
-        settle_history(ui.ctx(), ready.id, tab, &carets, edit.selection);
+        let frame = carets_take_input(ctx, id, tab, &mut carets, (false, indent));
         tab.view.carets = carets;
-        if edit.changed {
-            tab.changes += 1;
+        let indented = frame.changed || indent_on_tab(ctx, id, tab, indent);
+        Ready {
+            id,
+            beside: None,
+            scroll: if frame.reveal {
+                Scroll::Caret
+            } else {
+                Scroll::Stay
+            },
+            indented,
+            jump_bracket: Self::bracket_jump_requested(ctx, id),
+            menu: Menu::default(),
+            ghost: None,
+            marks: Vec::new(),
+            diagnostics: Vec::new(),
+            previous_cursor,
         }
-        edit
+    }
+
+    /// Draws the document [`Self::prepare_apart`] made ready, from the top left corner of `ui`,
+    /// which lays out from left to right. It is edited like that of a tab, without what needs
+    /// the file or its language server.
+    pub(crate) fn draw_apart(
+        &self,
+        ui: &mut Ui,
+        tab: &mut Document,
+        ready: &Ready,
+        look: &Look<'_>,
+    ) -> Edit {
+        let syntax_set = file_syntax_set(&self.syntax, &tab.relative);
+        let view = EditorView {
+            diagnostics: &ready.diagnostics,
+            marks: &ready.marks,
+            blame: None,
+            blocks: &[],
+            id: ready.id,
+            syntax: syntax_for(syntax_set, &tab.relative),
+            syntax_set,
+            theme: &self.themes.themes[CODE_THEME],
+            look,
+            menu: ready.menu,
+            jump_bracket: ready.jump_bracket,
+            scroll: ready.scroll,
+            indented: ready.indented,
+            ghost: None,
+            access: Access::Apart,
+        };
+        edit_in(ui, &view, tab)
     }
 
     /// Draws a document that is only read, from the top left corner of `ui`, which lays out
@@ -884,7 +936,8 @@ impl App {
 
     /// Tab accepts a suggestion, or else indents; true if it changed the text.
     fn tab_key(&mut self, ctx: &Context, id: egui::Id, index: usize) -> bool {
-        self.accept_ghost(ctx, id, index) || self.indent_on_tab(ctx, id, index)
+        self.accept_ghost(ctx, id, index)
+            || indent_on_tab(ctx, id, &mut self.tabs[index], self.preferences.indent)
     }
 
     /// Tab inserts the suggestion after the caret and Esc dismisses it; true if Tab did.
@@ -916,35 +969,6 @@ impl App {
         let Some(insert) = self.suggest.accept(&key) else {
             return false;
         };
-        let byte = tab
-            .text
-            .char_indices()
-            .nth(tab.view.cursor)
-            .map_or(tab.text.len(), |(byte, _)| byte);
-        tab.text.insert_str(byte, &insert);
-        tab.view.cursor += insert.chars().count();
-        refresh_folds(ctx, id, tab);
-        set_editor_selection(ctx, id, &tab.view.folds, tab.view.cursor, tab.view.cursor);
-        true
-    }
-
-    /// Tab without a selection inserts indentation in the focused editor; true if it did.
-    fn indent_on_tab(&mut self, ctx: &Context, id: egui::Id, index: usize) -> bool {
-        if !ctx.memory(|memory| memory.has_focus(id)) {
-            return false;
-        }
-        let single = editor_selection(ctx, id, &self.tabs[index].view.folds)
-            .is_none_or(|(anchor, head)| anchor == head);
-        if !single || !ctx.input_mut(|input| input.consume_key(egui::Modifiers::NONE, Key::Tab)) {
-            return false;
-        }
-        let tab = &mut self.tabs[index];
-        let insert = preferences::indentation(
-            &tab.text,
-            tab.view.cursor,
-            self.preferences.indent,
-            preferences::uses_tabs(&tab.text),
-        );
         let byte = tab
             .text
             .char_indices()
@@ -1607,6 +1631,18 @@ struct CaretFrame {
     reveal: bool,
 }
 
+/// Draws a view of a document that can be edited, and keeps its history.
+fn edit_in(ui: &mut Ui, view: &EditorView<'_>, tab: &mut Document) -> Edit {
+    let mut carets = std::mem::take(&mut tab.view.carets);
+    let edit = view.show_folded(ui, tab, &mut carets);
+    settle_history(ui.ctx(), view.id, tab, &carets, edit.selection);
+    tab.view.carets = carets;
+    if edit.changed {
+        tab.changes += 1;
+    }
+    edit
+}
+
 /// What the carets of a view do with the frame's input, as [`App::caret_input`] says.
 fn carets_take_input(
     ctx: &Context,
@@ -1741,6 +1777,34 @@ fn settle_history(
     };
     let time = ctx.input(|input| input.time);
     tab.undo.feed(time, &Snapshot::new(&tab.text, &state));
+}
+
+/// Tab without a selection inserts indentation in the focused editor; true if it did.
+fn indent_on_tab(ctx: &Context, id: egui::Id, tab: &mut Document, indent: usize) -> bool {
+    if !ctx.memory(|memory| memory.has_focus(id)) {
+        return false;
+    }
+    let single =
+        editor_selection(ctx, id, &tab.view.folds).is_none_or(|(anchor, head)| anchor == head);
+    if !single || !ctx.input_mut(|input| input.consume_key(egui::Modifiers::NONE, Key::Tab)) {
+        return false;
+    }
+    let insert = preferences::indentation(
+        &tab.text,
+        tab.view.cursor,
+        indent,
+        preferences::uses_tabs(&tab.text),
+    );
+    let byte = tab
+        .text
+        .char_indices()
+        .nth(tab.view.cursor)
+        .map_or(tab.text.len(), |(byte, _)| byte);
+    tab.text.insert_str(byte, &insert);
+    tab.view.cursor += insert.chars().count();
+    refresh_folds(ctx, id, tab);
+    set_editor_selection(ctx, id, &tab.view.folds, tab.view.cursor, tab.view.cursor);
+    true
 }
 
 /// The selection the text edit with this id holds, in its own text: what typing or

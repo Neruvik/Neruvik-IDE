@@ -9,6 +9,7 @@
 
 use crate::diff_view::Whitespace;
 use crate::proposal;
+use std::collections::HashMap;
 use std::ops::Range;
 
 /// What the three sides did to the lines of a chunk.
@@ -71,11 +72,17 @@ pub enum Which {
     Incoming,
 }
 
-/// A row of the three columns: a line of each, or a gap.
+/// The texts of the merge editor, from left to right.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct Row {
-    pub chunk: usize,
-    pub offset: usize,
+pub enum Column {
+    Base,
+    Local,
+    Result,
+    Incoming,
+}
+
+impl Column {
+    pub const ALL: [Self; 4] = [Self::Base, Self::Local, Self::Result, Self::Incoming];
 }
 
 #[derive(Clone, Debug)]
@@ -88,18 +95,72 @@ pub struct Merge {
     bounds: Vec<usize>,
     chunks: Vec<Chunk>,
     mode: Whitespace,
-    /// The files end with a line break.
+    /// The result ends with a line break.
     final_newline: bool,
+    /// The files end with a line break.
+    file_newline: bool,
+    /// The bounds that belong to texts the result had: undo brings such a text back, and the
+    /// text alone does not tell which chunk its lines came from.
+    known: HashMap<String, Vec<usize>>,
 }
 
 /// The lines of a text; an empty text has none.
-pub fn lines(text: &str) -> Vec<String> {
-    let text = text.strip_suffix('\n').unwrap_or(text);
+fn lines(text: &str) -> Vec<String> {
     if text.is_empty() {
-        Vec::new()
-    } else {
-        text.split('\n').map(str::to_owned).collect()
+        return Vec::new();
     }
+    let text = text.strip_suffix('\n').unwrap_or(text);
+    text.split('\n').map(str::to_owned).collect()
+}
+
+/// The text of these lines, each with a line break.
+fn joined(lines: &[String]) -> String {
+    lines.iter().fold(String::new(), |mut text, line| {
+        text.push_str(line);
+        text.push('\n');
+        text
+    })
+}
+
+/// A run of lines that were replaced: which, and how many came in their place.
+struct Edited {
+    lines: Range<usize>,
+    added: usize,
+}
+
+/// Where the lines of `after` differ from those of `before`, from top to bottom.
+fn edits(before: &[String], after: &[String]) -> Vec<Edited> {
+    let (a, b): (Vec<&str>, Vec<&str>) = (
+        before.iter().map(String::as_str).collect(),
+        after.iter().map(String::as_str).collect(),
+    );
+    let mut edits = Vec::new();
+    let (mut i, mut j) = (0, 0);
+    let mut open: Option<(usize, usize)> = None;
+    for op in proposal::operations(&a, &b) {
+        if let proposal::Op::Same(_) = op {
+            if let Some((from, start)) = open.take() {
+                edits.push(Edited {
+                    lines: from..i,
+                    added: j - start,
+                });
+            }
+            i += 1;
+            j += 1;
+            continue;
+        }
+        open.get_or_insert((i, j));
+        if let proposal::Op::Removed(_) = op {
+            i += 1;
+        } else {
+            j += 1;
+        }
+    }
+    edits.extend(open.map(|(from, start)| Edited {
+        lines: from..i,
+        added: j - start,
+    }));
+    edits
 }
 
 /// A changed stretch of one side against the base.
@@ -258,6 +319,8 @@ impl Merge {
             result: base.clone(),
             base,
             final_newline: true,
+            file_newline: true,
+            known: HashMap::new(),
             local,
             incoming,
             bounds,
@@ -283,6 +346,7 @@ impl Merge {
     /// What the result file ends with: `true` for a line break.
     pub fn set_final_newline(&mut self, newline: bool) {
         self.final_newline = newline;
+        self.file_newline = newline;
     }
 
     pub fn result_range(&self, chunk: usize) -> Range<usize> {
@@ -301,6 +365,27 @@ impl Merge {
         match side {
             Side::Local => &self.local[range],
             Side::Incoming => &self.incoming[range],
+        }
+    }
+
+    /// The lines of the chunk in a column.
+    pub fn range(&self, chunk: usize, column: Column) -> Range<usize> {
+        match column {
+            Column::Base => self.chunks[chunk].base.clone(),
+            Column::Local => self.side_range(chunk, Side::Local),
+            Column::Result => self.result_range(chunk),
+            Column::Incoming => self.side_range(chunk, Side::Incoming),
+        }
+    }
+
+    /// The text of a column. Those that are only read end with a line break, so that lines
+    /// missing at the end have a place too.
+    pub fn column_text(&self, column: Column) -> String {
+        match column {
+            Column::Base => joined(&self.base),
+            Column::Local => joined(&self.local),
+            Column::Result => self.text(),
+            Column::Incoming => joined(&self.incoming),
         }
     }
 
@@ -390,58 +475,45 @@ impl Merge {
         })
     }
 
-    /// The colour of the result column: red while a conflict is open, grey where an open
-    /// change would delete lines.
+    /// The colour of the chunk in the result while nothing is taken yet: that of the change.
     pub fn result_look(&self, chunk: usize) -> Option<Look> {
         if self.state(chunk) != State::Open {
             return None;
         }
-        match self.chunks[chunk].kind {
-            Kind::Conflict => Some(Look::Conflict),
-            Kind::Local | Kind::Incoming => {
-                let side = if self.chunks[chunk].kind == Kind::Local {
-                    Side::Local
-                } else {
-                    Side::Incoming
-                };
-                (self.look(chunk, side) == Some(Look::Deleted)).then_some(Look::Deleted)
+        self.look(chunk, Side::Local)
+            .or_else(|| self.look(chunk, Side::Incoming))
+    }
+
+    /// The number of lines of the chunk in every column; none of the base while it is hidden.
+    fn counts(&self, chunk: usize, with_base: bool) -> [usize; 4] {
+        Column::ALL.map(|column| {
+            if column == Column::Base && !with_base {
+                0
+            } else {
+                self.range(chunk, column).len()
             }
-            Kind::Equal | Kind::Same => None,
-        }
+        })
     }
 
-    /// How many rows the chunk takes: as many as its longest column.
-    pub fn height(&self, chunk: usize, with_base: bool) -> usize {
-        let mut rows = self
-            .side_chunk(chunk, Side::Local)
-            .len()
-            .max(self.side_chunk(chunk, Side::Incoming).len())
-            .max(self.result_range(chunk).len());
-        if with_base {
-            rows = rows.max(self.base_chunk(chunk).len());
-        }
-        rows
-    }
-
-    /// The rows of all chunks, top to bottom.
-    pub fn rows(&self, with_base: bool) -> Vec<Row> {
+    /// The rows of all chunks, top to bottom, each with the columns that have a line in it. The
+    /// last one is the empty line after the last line break.
+    pub fn rows(&self, with_base: bool) -> impl Iterator<Item = [bool; 4]> + '_ {
+        let result_ends = self.final_newline || self.result.is_empty();
+        let last = Column::ALL.map(|column| column != Column::Result || result_ends);
         (0..self.chunks.len())
-            .flat_map(|chunk| {
-                (0..self.height(chunk, with_base)).map(move |offset| Row { chunk, offset })
+            .flat_map(move |chunk| {
+                let counts = self.counts(chunk, with_base);
+                let rows = counts.into_iter().max().unwrap_or_default();
+                (0..rows).map(move |row| counts.map(|count| row < count))
             })
-            .collect()
+            .chain([last])
     }
 
-    /// The first row of every chunk, for placing the arrows and for jumping.
-    pub fn first_rows(&self, with_base: bool) -> Vec<usize> {
-        let mut at = 0;
-        (0..self.chunks.len())
-            .map(|chunk| {
-                let first = at;
-                at += self.height(chunk, with_base);
-                first
-            })
-            .collect()
+    /// The first row of a chunk, for jumping.
+    pub fn first_row(&self, chunk: usize, with_base: bool) -> usize {
+        (0..chunk)
+            .filter_map(|above| self.counts(above, with_base).into_iter().max())
+            .sum()
     }
 
     /// Replace the lines of the chunk in the result.
@@ -577,6 +649,7 @@ impl Merge {
             .collect();
         bounds.push(self.result.len());
         self.bounds = bounds;
+        self.final_newline = self.file_newline;
     }
 
     /// Cut the three texts again with another whitespace mode, keeping the result.
@@ -585,6 +658,7 @@ impl Merge {
             return;
         }
         self.mode = mode;
+        self.known.clear();
         self.chunks = cut(&self.base, &self.local, &self.incoming, mode);
         // Where each base line went to in the result, to find the new chunks in it.
         let (a, b): (Vec<&str>, Vec<&str>) = (
@@ -616,103 +690,78 @@ impl Merge {
         self.bounds = bounds;
     }
 
-    /// The text of the result box: the lines of each chunk, then a filler for every row of the
-    /// chunk the result has no line for.
-    pub fn display(&self, with_base: bool, filler: char) -> String {
-        let mut shown: Vec<String> = Vec::new();
-        for chunk in 0..self.chunks.len() {
-            let own = self.result_chunk(chunk);
-            shown.extend(own.iter().cloned());
-            for _ in own.len()..self.height(chunk, with_base) {
-                shown.push(filler.to_string());
-            }
-        }
-        shown.join("\n")
+    /// Notes whose the lines of the result are now, for when undo brings this text back.
+    pub fn remember(&mut self) {
+        self.known.insert(self.text(), self.bounds.clone());
     }
 
-    /// The person typed in the result box: take its lines as the result and move the chunks'
-    /// bounds along. `chunk` is where the caret was, which decides whose a new line is when it
-    /// lands between two chunks.
-    pub fn edit(&mut self, shown: &str, filler: char, caret_chunk: Option<usize>) {
-        let new: Vec<String> = shown
-            .split('\n')
-            .filter(|line| *line != filler.to_string())
-            .map(|line| line.replace(filler, ""))
-            .collect();
+    /// The person edited the result: take its lines and move the chunks' bounds along.
+    /// `caret_chunk` is where the caret was, which decides whose a new line is when it lands
+    /// between two chunks. An open conflict that has no lines to put the caret in gets the lines
+    /// typed where it is, or typing could not settle it.
+    pub fn edit(&mut self, text: &str, caret_chunk: Option<usize>) {
+        let new = lines(text);
+        if !new.is_empty() {
+            self.final_newline = text.ends_with('\n');
+        }
         if new == self.result {
             return;
         }
-        let regions = {
-            let (a, b): (Vec<&str>, Vec<&str>) = (
-                self.result.iter().map(String::as_str).collect(),
-                new.iter().map(String::as_str).collect(),
-            );
-            let mut regions: Vec<(usize, usize, usize)> = Vec::new();
-            let (mut i, mut j) = (0, 0);
-            let mut open: Option<(usize, usize)> = None;
-            for op in proposal::operations(&a, &b) {
-                match op {
-                    proposal::Op::Same(_) => {
-                        if let Some((from, start)) = open.take() {
-                            regions.push((from, i, j - start));
-                        }
-                        i += 1;
-                        j += 1;
-                    }
-                    proposal::Op::Removed(_) => {
-                        open.get_or_insert((i, j));
-                        i += 1;
-                    }
-                    proposal::Op::Added(_) => {
-                        open.get_or_insert((i, j));
-                        j += 1;
-                    }
-                }
-            }
-            if let Some((from, start)) = open {
-                regions.push((from, i, j - start));
-            }
-            regions
-        };
-        for (from, to, added) in regions.into_iter().rev() {
-            self.move_bounds(from, to, added, caret_chunk);
+        if let Some(bounds) = self.known.get(text) {
+            self.bounds.clone_from(bounds);
+            self.result = new;
+            return;
+        }
+        let gaps: Vec<usize> = self
+            .conflicts()
+            .filter(|(chunk, open)| *open && self.result_range(*chunk).is_empty())
+            .map(|(chunk, _)| chunk)
+            .collect();
+        for edit in edits(&self.result, &new).into_iter().rev() {
+            self.move_bounds(&edit, &gaps, caret_chunk);
         }
         self.result = new;
     }
 
-    /// Lines `from..to` of the result were replaced by `added` lines.
-    fn move_bounds(&mut self, from: usize, to: usize, added: usize, hint: Option<usize>) {
-        let owner = if from == to {
-            let mut candidates = (0..self.chunks.len())
-                .filter(|chunk| self.bounds[*chunk] <= from && from <= self.bounds[*chunk + 1]);
-            let all: Vec<usize> = candidates.by_ref().collect();
-            hint.filter(|hint| all.contains(hint))
-                .or_else(|| all.iter().copied().find(|chunk| self.bounds[*chunk] < from))
-                .or_else(|| all.first().copied())
+    /// The chunk that lines put before line `at` of the result belong to.
+    fn owner_of_new(&self, at: usize, gaps: &[usize], hint: Option<usize>) -> Option<usize> {
+        let touching: Vec<usize> = (0..self.chunks.len())
+            .filter(|chunk| (self.bounds[*chunk]..=self.bounds[*chunk + 1]).contains(&at))
+            .collect();
+        let find = |wanted: &dyn Fn(usize) -> bool| {
+            let mut touching = touching.iter().copied();
+            touching.find(|chunk| wanted(*chunk))
+        };
+        find(&|chunk| gaps.contains(&chunk))
+            .or_else(|| find(&|chunk| hint == Some(chunk)))
+            .or_else(|| find(&|chunk| self.bounds[chunk] < at))
+            .or_else(|| touching.first().copied())
+    }
+
+    fn move_bounds(&mut self, edit: &Edited, gaps: &[usize], hint: Option<usize>) {
+        let Range { start, end } = edit.lines;
+        let owner = if start == end {
+            self.owner_of_new(start, gaps, hint)
         } else {
             (0..self.chunks.len())
-                .find(|chunk| self.bounds[*chunk] <= from && from < self.bounds[*chunk + 1])
+                .find(|chunk| (self.bounds[*chunk]..self.bounds[*chunk + 1]).contains(&start))
         };
         let Some(owner) = owner else {
             return;
         };
-        let delta = signed(added) - signed(to - from);
+        let delta = signed(edit.added) - signed(edit.lines.len());
         for bound in &mut self.bounds[owner + 1..] {
-            *bound = if *bound >= to {
+            *bound = if *bound >= end {
                 bound.saturating_add_signed(delta)
             } else {
-                from + added
+                start + edit.added
             };
         }
     }
 
-    /// The chunk that owns a line of the result box, for the caret.
-    pub fn chunk_of_row(&self, row: usize, with_base: bool) -> Option<usize> {
-        let mut at = 0;
-        (0..self.chunks.len()).find(|chunk| {
-            at += self.height(*chunk, with_base);
-            row < at
-        })
+    /// The chunk that has a line of the result, for the caret.
+    pub fn chunk_of_line(&self, line: usize) -> Option<usize> {
+        (0..self.chunks.len()).find(|chunk| self.result_range(*chunk).contains(&line))
     }
 
     /// The result file's text.
@@ -865,38 +914,64 @@ mod tests {
     #[test]
     fn typing_in_the_result_keeps_the_chunks_in_place() {
         let mut merge = merge("a\nL\nc\nd\ne\nf\ng\n", "a\nR\nc\nd\ne\nf\ng\n");
-        let filler = '\u{200b}';
         // A new line before the conflict and one inside it.
-        let shown = merge.display(false, filler);
-        assert_eq!(shown, "a\nb\nc\nd\ne\nf\ng");
-        merge.edit("zero\na\nb\nc\nd\ne\nf\ng", filler, Some(0));
+        merge.edit("zero\na\nb\nc\nd\ne\nf\ng\n", Some(0));
         assert_eq!(merge.result_chunk(1), ["b"]);
         merge.apply(1, Side::Incoming);
         assert_eq!(merge.text(), "zero\na\nR\nc\nd\ne\nf\ng\n");
         // Editing the taken lines makes the chunk edited, still resolved.
-        let shown = merge.display(false, filler).replace('R', "my own");
-        merge.edit(&shown, filler, Some(1));
+        let typed = merge.text().replace('R', "my own");
+        merge.edit(&typed, Some(1));
         assert_eq!(merge.state(1), State::Edited);
         assert_eq!(merge.unresolved_count(), 0);
         assert_eq!(merge.text(), "zero\na\nmy own\nc\nd\ne\nf\ng\n");
     }
 
     #[test]
-    fn a_line_typed_on_a_filler_row_joins_the_chunk_of_that_row() {
-        // The incoming side adds two lines: the result has gaps opposite them.
-        let mut merge = merge("a\nb\nc\nd\ne\nf\ng\n", "a\nb\nx\ny\nc\nd\ne\nf\ng\n");
-        let filler = '\u{200b}';
-        let incoming = merge
-            .chunks()
-            .iter()
-            .position(|chunk| chunk.kind == Kind::Incoming)
-            .unwrap_or_default();
-        assert_eq!(merge.height(incoming, false), 2);
-        let shown = merge.display(false, filler);
-        let typed = shown.replacen(filler, "typed", 1);
-        merge.edit(&typed, filler, Some(incoming));
-        assert_eq!(merge.result_chunk(incoming), ["typed"]);
-        assert_eq!(merge.state(incoming), State::Edited);
+    fn a_line_typed_between_chunks_joins_the_one_with_the_caret() {
+        let local = "a\nL\nc\nd\ne\nf\ng\n";
+        for (caret, taken) in [(1, vec!["b", "new"]), (2, vec!["b"])] {
+            let mut merge = merge(local, BASE);
+            merge.edit("a\nb\nnew\nc\nd\ne\nf\ng\n", Some(caret));
+            assert_eq!(merge.result_chunk(1), taken);
+        }
+    }
+
+    #[test]
+    fn a_conflict_without_lines_is_settled_by_typing_where_it_is() {
+        let mut merge = merge("a\nb\nL\nc\nd\ne\nf\ng\n", "a\nb\nR\nc\nd\ne\nf\ng\n");
+        assert_eq!(merge.result_chunk(1), [""; 0]);
+        // The caret was on the line above, where there is one.
+        merge.edit("a\nb\nmine\nc\nd\ne\nf\ng\n", Some(0));
+        assert_eq!(merge.result_chunk(1), ["mine"]);
+        assert_eq!(merge.unresolved_count(), 0);
+        merge.edit(BASE, Some(1));
+        assert_eq!(merge.unresolved_count(), 1);
+    }
+
+    #[test]
+    fn a_text_that_comes_back_has_its_chunks_back() {
+        // The incoming side adds a line, which nothing in the result tells from others.
+        let mut merge = merge(BASE, "a\nb\nx\nc\nd\ne\nf\ng\n");
+        merge.remember();
+        merge.apply(1, Side::Incoming);
+        merge.remember();
+        let applied = merge.text();
+        merge.edit(BASE, Some(0));
+        assert_eq!(merge.state(1), State::Open);
+        merge.edit(&applied, Some(0));
+        assert_eq!(merge.state(1), State::Incoming);
+    }
+
+    #[test]
+    fn the_result_is_exactly_the_text_that_was_typed() {
+        let mut merge = merge(BASE, BASE);
+        for text in ["a", "a\n", "a\n\n", "\n", "", "\n\nb"] {
+            merge.edit(text, None);
+            assert_eq!(merge.text(), text);
+        }
+        merge.accept(Side::Local);
+        assert_eq!(merge.text(), BASE);
     }
 
     #[test]
@@ -913,10 +988,16 @@ mod tests {
     }
 
     #[test]
-    fn rows_pad_the_shorter_columns() {
-        let merge = merge("a\nb\nc\nd\ne\nf\ng\n", "a\nb\nx\ny\nc\nd\ne\nf\ng\n");
-        assert_eq!(merge.rows(false).len(), 9);
-        assert_eq!(merge.first_rows(false)[0], 0);
-        assert_eq!(merge.chunk_of_row(2, false), Some(1));
+    fn rows_tell_which_columns_have_a_line() {
+        let merge = merge(BASE, "a\nb\nx\ny\nc\nd\ne\nf\ng\n");
+        let rows: Vec<_> = merge.rows(false).collect();
+        // Seven lines, two that only the incoming side has, and the end.
+        assert_eq!(rows.len(), 10);
+        assert_eq!(rows[1], [false, true, true, true]);
+        assert_eq!(rows[2], [false, false, false, true]);
+        assert_eq!(merge.rows(true).next(), Some([true; 4]));
+        assert_eq!(merge.first_row(2, false), 4);
+        assert_eq!(merge.chunk_of_line(1), Some(0));
+        assert_eq!(merge.chunk_of_line(2), Some(2));
     }
 }

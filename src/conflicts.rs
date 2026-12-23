@@ -7,11 +7,12 @@ use crate::git::operation::{self, Conflict, Conflicted};
 use crate::merge::{Merge, Side, Which};
 use crate::{App, Context, Path, PathBuf, git, name, read_text, tools, workspace};
 
+mod columns;
 mod deletion;
 mod editor;
 
+use columns::Editor;
 use deletion::Deletion;
-use editor::Editor;
 
 /// A piece of a file with conflict markers: text both sides agree on, or a conflict.
 #[derive(Clone, Debug, PartialEq)]
@@ -153,8 +154,8 @@ impl View {
         if let Body::Text(editor) = &mut self.body {
             let chunks: Vec<usize> = editor.merge.conflicts().map(|(chunk, _)| chunk).collect();
             for chunk in chunks {
-                editor.merge.apply(chunk, Side::Incoming);
-                editor.merge.apply(chunk, Side::Local);
+                editor.change(|merge| merge.apply(chunk, Side::Incoming));
+                editor.change(|merge| merge.apply(chunk, Side::Local));
             }
         }
     }
@@ -271,7 +272,7 @@ impl App {
                 let mode = self.git.view.look.whitespace;
                 let mut merge = Merge::new(&base, &local, &incoming, mode);
                 merge.set_final_newline(local.ends_with('\n') || incoming.ends_with('\n'));
-                Body::Text(Box::new(Editor::new(merge)))
+                Body::Text(Box::new(Editor::new(merge, path)))
             }
         };
         let mut view = View {
@@ -467,7 +468,7 @@ If you can, run a build or the tests to check the result."
             file,
         };
         let mut clicks = Vec::new();
-        window.show(ctx, |ui| view.draw(ui, &info, &mut clicks));
+        window.show(ctx, |ui| view.draw(self, ui, &info, &mut clicks));
         self.conflict = Some(view);
         for click in &clicks {
             self.conflict_click(click, ctx);
@@ -485,27 +486,27 @@ If you can, run a build or the tests to check the result."
         match *click {
             Click::Apply(chunk, side) => {
                 if let Some(editor) = editor {
-                    editor.merge.apply(chunk, side);
+                    editor.change(|merge| merge.apply(chunk, side));
                 }
             }
             Click::Revert(chunk, side) => {
                 if let Some(editor) = editor {
-                    editor.merge.revert(chunk, side);
+                    editor.change(|merge| merge.revert(chunk, side));
                 }
             }
             Click::ApplyPlain(which) => {
                 if let Some(editor) = editor {
-                    editor.merge.apply_plain(which);
+                    editor.change(|merge| merge.apply_plain(which));
                 }
             }
             Click::Accept(side) => {
                 if let Some(editor) = editor {
-                    editor.merge.accept(side);
+                    editor.change(|merge| merge.accept(side));
                 }
             }
             Click::Whitespace(mode) => {
                 if let Some(editor) = editor {
-                    editor.merge.set_mode(mode);
+                    editor.change(|merge| merge.set_mode(mode));
                     editor.current = 0;
                     editor.first_open();
                 }
@@ -513,7 +514,7 @@ If you can, run a build or the tests to check the result."
             }
             Click::ToggleBase => {
                 if let Some(editor) = editor {
-                    editor.show_base = !editor.show_base;
+                    editor.toggle_base();
                 }
             }
             Click::Step(by) => {
@@ -632,10 +633,10 @@ If you can, run a build or the tests to check the result."
 }
 
 impl View {
-    fn draw(&mut self, ui: &mut egui::Ui, info: &Info, clicks: &mut Vec<Click>) {
+    fn draw(&mut self, app: &mut App, ui: &mut egui::Ui, info: &Info, clicks: &mut Vec<Click>) {
         match &mut self.body {
             Body::Text(editor) => {
-                editor::draw(ui, editor, &self.path, &self.labels, info, clicks);
+                editor::draw(app, ui, editor, &self.path, &self.labels, info, clicks);
             }
             Body::Deletion(deletion) => {
                 deletion::draw(
