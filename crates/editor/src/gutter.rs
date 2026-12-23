@@ -12,14 +12,14 @@ mod decoration;
 mod rows;
 
 pub use columns::{BUTTONS_WIDTH, Column, ColumnId, Columns, FOLDS_WIDTH, LINE_MARK, Side};
-pub use decoration::{Decoration, Extent, Fill, TextArea};
+pub use decoration::{Decoration, EDGE, Extent, Fill, TextArea};
 pub use rows::LineRows;
 
 use std::ops::Range;
 
 use egui::{
-    Align2, Color32, CursorIcon, FontId, Id, Pos2, Rangef, Rect, Response, Sense, Shape, Stroke,
-    StrokeKind, Ui, Vec2, pos2, vec2,
+    Align2, Color32, CursorIcon, FontId, Id, Pos2, Rangef, Rect, Response, Role, Sense, Shape,
+    Stroke, StrokeKind, Ui, Vec2, WidgetInfo, pos2, vec2,
 };
 
 /// The width of an annotation's stripe.
@@ -53,6 +53,8 @@ pub struct Colors {
     pub success: Color32,
     pub warning: Color32,
     pub error: Color32,
+    /// What is written on a mark filled with its color.
+    pub on_mark: Color32,
     /// The background and the border of a mark drawn as a button.
     pub button: Color32,
     pub button_border: Color32,
@@ -103,6 +105,8 @@ pub enum Place {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Icon {
     Glyph(&'static str),
+    /// A glyph on a rounded label filled with the mark's color.
+    Label(&'static str),
     Dot,
 }
 
@@ -194,6 +198,8 @@ impl Event {
 /// The line the caret is on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CaretLine {
+    /// The text has no caret, such as one that is only read.
+    None,
     /// Only its number stands out.
     Plain(usize),
     /// A bar marks it too.
@@ -201,9 +207,10 @@ pub enum CaretLine {
 }
 
 impl CaretLine {
-    fn line(self) -> usize {
+    fn line(self) -> Option<usize> {
         match self {
-            Self::Plain(line) | Self::Barred(line) => line,
+            Self::None => None,
+            Self::Plain(line) | Self::Barred(line) => Some(line),
         }
     }
 }
@@ -244,7 +251,9 @@ impl Gutter<'_> {
         self.paint_arrows(ui, rect, &response);
         self.paint_marks(ui, rect);
         self.show_tooltip(rect, &response);
-        let clicked = self.clicked(rect, &response);
+        let clicked = self
+            .column_marks(ui, rect)
+            .or_else(|| self.clicked(rect, &response));
         let annotated = self.show_annotations(ui, self.across(rect, 0.0..annotations));
         clicked.or(annotated)
     }
@@ -314,7 +323,7 @@ impl Gutter<'_> {
                 align,
                 self.lines.number(line),
                 self.style.font.clone(),
-                if line == self.caret.line() {
+                if Some(line) == self.caret.line() {
                     self.style.colors.accent
                 } else {
                     self.style.colors.muted
@@ -364,8 +373,53 @@ impl Gutter<'_> {
         }
     }
 
-    fn paint_marks(&self, ui: &Ui, rect: Rect) {
+    /// The marks in view that have a column of their own are buttons, which a screen reader
+    /// finds by their tooltip; the one that was clicked.
+    fn column_marks(&self, ui: &Ui, rect: Rect) -> Option<Event> {
+        let visible = self.visible(ui);
+        let mut clicked = None;
         for mark in self.marks {
+            let (Place::Column(id), Some(action)) = (mark.place, mark.action) else {
+                continue;
+            };
+            let Some(span) = self.columns.marks_span(id) else {
+                continue;
+            };
+            if !visible.contains(&mark.line) {
+                continue;
+            }
+            let middle = self.center(mark.line);
+            let half = self.style.row_height / 2.0;
+            let area = self
+                .across(rect, span)
+                .intersect(Rect::everything_below(middle - half))
+                .intersect(Rect::everything_above(middle + half));
+            let name = self.id.with(("mark", action, mark.line));
+            let response = ui
+                .interact(area, name, Sense::click())
+                .on_hover_cursor(CursorIcon::PointingHand);
+            let label = mark.tooltip.clone().unwrap_or_default();
+            response.widget_info(|| WidgetInfo::labeled(Role::Button, true, &label));
+            if response.clicked() {
+                clicked = Some(Event::Action {
+                    line: mark.line,
+                    action,
+                });
+            }
+            if !label.is_empty() {
+                response.on_hover_text(label);
+            }
+        }
+        clicked
+    }
+
+    fn paint_marks(&self, ui: &Ui, rect: Rect) {
+        let visible = self.visible(ui);
+        for mark in self
+            .marks
+            .iter()
+            .filter(|mark| visible.contains(&mark.line))
+        {
             if let Some(offset) = self.columns.center(mark.place) {
                 let center = pos2(self.x(rect, offset), self.center(mark.line));
                 self.paint_mark(ui, mark, center);
@@ -389,6 +443,14 @@ impl Gutter<'_> {
             Icon::Dot => {
                 ui.painter()
                     .circle_filled(center, self.style.row_height * 0.22, color);
+            }
+            Icon::Label(glyph) => {
+                let size = vec2(26.0, self.style.row_height - 4.0);
+                ui.painter()
+                    .rect_filled(Rect::from_center_size(center, size), 4, color);
+                let font = FontId::proportional(self.style.font.size);
+                ui.painter()
+                    .text(center, Align2::CENTER_CENTER, glyph, font, colors.on_mark);
             }
             Icon::Glyph(glyph) => {
                 let scale = match mark.place {
@@ -499,6 +561,7 @@ mod tests {
                 success: gray(40),
                 warning: gray(50),
                 error: gray(60),
+                on_mark: gray(65),
                 button: gray(70),
                 button_border: gray(80),
                 separator: gray(90),
@@ -531,6 +594,7 @@ mod tests {
     struct Harness {
         ctx: Context,
         columns: Columns,
+        place: Place,
         time: f64,
     }
 
@@ -540,6 +604,7 @@ mod tests {
             Self {
                 ctx: Context::default(),
                 columns: Columns::new(side, columns).with_annotations(50.0),
+                place: Place::Edge,
                 time: 0.0,
             }
         }
@@ -560,7 +625,7 @@ mod tests {
                 line: 1,
                 icon: Icon::Glyph("x"),
                 role: ColorRole::Success,
-                place: Place::Edge,
+                place: self.place,
                 tooltip: None,
                 action: Some(RUN),
             }];
@@ -656,6 +721,30 @@ mod tests {
             harness.click(width - 20.0, 5.0),
             Some(Event::Annotation { line: 0 })
         );
+    }
+
+    #[test]
+    fn a_mark_in_its_own_column_is_a_button_on_its_line_only() {
+        const TAKES: ColumnId = ColumnId("takes");
+        let mut harness = Harness::new(Side::Right);
+        harness.place = Place::Column(TAKES);
+        harness.columns = Columns::new(
+            Side::Right,
+            vec![
+                Column::Marks {
+                    id: TAKES,
+                    width: 30.0,
+                },
+                Column::Numbers { width: 40.0 },
+            ],
+        );
+        let run = Event::Action {
+            line: 1,
+            action: RUN,
+        };
+        assert_eq!(harness.click(55.0, 25.0), Some(run));
+        assert_eq!(harness.click(55.0, 5.0), Some(Event::Line { line: 0 }));
+        assert_eq!(harness.click(20.0, 25.0), Some(Event::Line { line: 1 }));
     }
 
     #[test]

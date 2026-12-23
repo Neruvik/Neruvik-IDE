@@ -1,25 +1,15 @@
-//! The comparison tab's toolbar, the two columns and the choosers of a side.
+//! The comparison tab: its toolbar, the names above the sides and the choosers of a side.
 
-use super::{Alignment, Cached, Compare, Match, Side, Version, align, gaps, line_starts};
+use super::{Compare, Side, Version};
 use crate::carets::Caret;
 use crate::diff_view::bars::{menu_row, whitespace_picker};
-use crate::diff_view::{Colors, Icon, pill, pill_width};
+use crate::diff_view::{Icon, pill, pill_width};
 use crate::ui::editor::{
-    Edit, Highlight, Look, Margin, Place, Ready, Source, TEXT_INSET, carried, refresh_folds,
-    set_editor_selection, view_id,
+    Edit, Place, Ready, carried, outline_match, refresh_folds, set_editor_selection, view_id,
 };
 use crate::undo::Snapshot;
 use crate::{App, Context, FontId, RichText, Stroke, Ui, chrome, git, pal};
 use egui::{Align2, Rect, Sense, pos2, vec2};
-use neruvik_editor::gutter::{Decoration, Extent, Fill, LineRows, TextArea};
-use neruvik_editor::spacing::{Gap, Spacing};
-use std::hash::{Hash, Hasher};
-use std::ops::Range;
-
-const ROW: f32 = 20.0;
-const GUTTER: f32 = 116.0;
-/// Points between the edge of a side and its text.
-const TEXT_LEFT: f32 = 10.0;
 
 /// The branch or commit list opened from a side's menu.
 pub(super) struct Chooser {
@@ -154,9 +144,8 @@ impl App {
         }
         let text = super::take_left(&compare.texts[0], &compare.texts[1], block);
         // Undoing it puts the caret where the change comes back.
-        let start = cached.starts[1]
-            .get(block.right.start)
-            .copied()
+        let start = cached
+            .line_start(Side::Right, block.right.start)
             .unwrap_or_else(|| tab.text.chars().count());
         let before = Snapshot::new(&tab.text, &[Caret::at(start)]);
         let cursor = carried(tab.view.cursor, &tab.text, &text);
@@ -480,7 +469,6 @@ fn counter(ui: &mut Ui, compare: &Compare, right: &mut f32, top: f32, outcome: &
 
 fn labels(ui: &mut Ui, compare: &Compare, dirty: bool) {
     let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 24.0), Sense::hover());
-    let half = (rect.width() - GUTTER) / 2.0;
     let pieces = [
         (
             rect.left() + 14.0,
@@ -488,7 +476,7 @@ fn labels(ui: &mut Ui, compare: &Compare, dirty: bool) {
             compare.left.note(),
         ),
         (
-            rect.left() + half + GUTTER + 10.0,
+            rect.center().x + 24.0,
             compare.right.name(&compare.head),
             if compare.editable() && dirty {
                 format!("{} \u{b7} {}", compare.right.note(), t!("compare.unsaved"))
@@ -517,107 +505,6 @@ fn labels(ui: &mut Ui, compare: &Compare, dirty: bool) {
     }
 }
 
-fn ensure_alignment(compare: &mut Compare) {
-    let mut hasher = std::collections::hash_map::DefaultHasher::new();
-    compare.texts[0].hash(&mut hasher);
-    compare.texts[1].hash(&mut hasher);
-    let key = (hasher.finish(), 0, compare.whitespace, 0);
-    if compare.cache.as_ref().is_some_and(|cache| cache.key == key) {
-        return;
-    }
-    let alignment = align(&compare.texts[0], &compare.texts[1], compare.whitespace);
-    compare.current = compare
-        .current
-        .min(alignment.blocks.len().saturating_sub(1));
-    compare.cache = Some(Cached {
-        key,
-        gaps: [Side::Left, Side::Right].map(|side| gaps(&alignment, side, ROW)),
-        starts: [0, 1].map(|side| line_starts(&compare.texts[side])),
-        alignment,
-    });
-}
-
-fn fill(kind: Match, side: Side, colors: &Colors) -> Option<egui::Color32> {
-    match (kind, side) {
-        (Match::Same, _) => None,
-        (Match::Changed, _) => Some(colors.changed),
-        (Match::Removed, Side::Left) | (Match::Added, Side::Right) => {
-            Some(if kind == Match::Added {
-                colors.added
-            } else {
-                colors.removed
-            })
-        }
-        _ => Some(colors.filler),
-    }
-}
-
-/// A side that is only read: its colored text and the layout with the gaps.
-#[derive(Default)]
-pub(super) struct Pane {
-    highlight: Highlight,
-    spacing: Spacing,
-}
-
-impl Pane {
-    /// Draws the text in `area`, over the marks of its changed words.
-    fn paint(
-        &mut self,
-        ui: &Ui,
-        area: Rect,
-        (text, source): (&str, &Source<'_>),
-        gaps: &[Gap],
-        words: &[Decoration],
-    ) {
-        let galley = self.highlight.galley(ui, text, source);
-        let galley = self.spacing.apply(&galley, gaps);
-        let origin = pos2(area.left() + TEXT_LEFT, area.top());
-        let painter = ui.painter().with_clip_rect(area.intersect(ui.clip_rect()));
-        let style = crate::gutter::style(source.font.clone(), ROW);
-        let lines = TextArea {
-            galley: &galley,
-            origin,
-            rows: &LineRows::new(&galley, ROW),
-            band: area.x_range(),
-        };
-        for word in words {
-            painter.add(word.shape(&style, &lines));
-        }
-        painter.galley(origin, galley, pal().ink);
-    }
-}
-
-/// The marks behind the changed words of the rows in view.
-fn word_marks(
-    cached: &Cached,
-    side: Side,
-    text: &str,
-    rows: Range<usize>,
-    color: egui::Color32,
-) -> Vec<Decoration> {
-    let starts = &cached.starts[side as usize];
-    let lines: Vec<&str> = text.split('\n').collect();
-    let mut marks = Vec::new();
-    for row in &cached.alignment.rows[rows] {
-        let Some(line) = row.line(side) else {
-            continue;
-        };
-        for word in row.words(side) {
-            let (Some(before), Some(marked)) =
-                (lines[line].get(..word.start), lines[line].get(word.clone()))
-            else {
-                continue;
-            };
-            let start = starts[line] + before.chars().count();
-            marks.push(Decoration {
-                extent: Extent::Text(start..start + marked.chars().count()),
-                fill: Fill::Solid(color),
-            });
-        }
-    }
-    marks
-}
-
 impl App {
     /// Draws the comparison; what was done in the editor of the right side, when there is one.
     fn draw_compare(
@@ -635,219 +522,16 @@ impl App {
             ui.label(RichText::new(error).color(pal().error));
             return None;
         }
-        ensure_alignment(compare);
-        let cached = compare.cache.take()?;
-        let mut scroll = egui::ScrollArea::vertical()
-            .id_salt("compare-scroll")
-            .auto_shrink([false, false]);
-        if let Some(block) = compare.jump.take()
-            && let Some(block) = cached.alignment.blocks.get(block)
+        if self.find.open && ready.is_some() {
+            self.find_bar(ui);
+        }
+        let done = self.compared_sides(ui, compare, ready);
+        outcome.take = done.take;
+        if let Some((index, _)) = ready
+            && self.find.open
         {
-            scroll =
-                scroll.vertical_scroll_offset((block.first_row as f32 * ROW - 2.0 * ROW).max(0.0));
+            outline_match(ui, &self.tabs[*index], &self.find.text);
         }
-        let edit = scroll
-            .show(ui, |ui| {
-                self.compared_sides(ui, compare, &cached, ready, outcome)
-            })
-            .inner;
-        compare.cache = Some(cached);
-        edit
+        done.edit
     }
-
-    fn compared_sides(
-        &mut self,
-        ui: &mut Ui,
-        compare: &mut Compare,
-        cached: &Cached,
-        ready: Option<&(usize, Ready)>,
-        outcome: &mut Outcome,
-    ) -> Option<Edit> {
-        let alignment = &cached.alignment;
-        let total = alignment.rows.len() as f32 * ROW;
-        let (rect, _) =
-            ui.allocate_exact_size(vec2(ui.available_width(), total.max(ROW)), Sense::hover());
-        let half = (rect.width() - GUTTER) / 2.0;
-        let left = Rect::from_min_size(rect.min, vec2(half, rect.height()));
-        let gutter =
-            Rect::from_min_size(pos2(left.right(), rect.top()), vec2(GUTTER, rect.height()));
-        let right =
-            Rect::from_min_size(pos2(gutter.right(), rect.top()), vec2(half, rect.height()));
-        let clip = ui.clip_rect();
-        let first = row_at((clip.top() - rect.top()) / ROW).min(alignment.rows.len());
-        let last =
-            row_at(((clip.bottom() - rect.top()) / ROW).ceil()).clamp(first, alignment.rows.len());
-        let colors = Colors::compare();
-        let marks = [
-            (Side::Left, colors.word_removed),
-            (Side::Right, colors.word_added),
-        ]
-        .map(|(side, color)| {
-            let text = &compare.texts[side as usize];
-            word_marks(cached, side, text, first..last, color)
-        });
-        let ctx = PaintCtx {
-            colors,
-            alignment,
-            current: compare.current,
-        };
-        for index in first..last {
-            paint_row(ui, &ctx, index, [left, gutter, right]);
-        }
-        outcome.take = arrows(
-            ui,
-            &ctx,
-            first..last,
-            gutter,
-            rect.top(),
-            compare.editable(),
-        );
-        let font = FontId::monospace(13.0);
-        let source = self.code_source(&compare.path, &font, ROW);
-        let texts = &compare.texts;
-        let [left_pane, right_pane] = &mut compare.panes;
-        left_pane.paint(ui, left, (&texts[0], &source), &cached.gaps[0], &marks[0]);
-        let Some((index, ready)) = ready else {
-            right_pane.paint(ui, right, (&texts[1], &source), &cached.gaps[1], &marks[1]);
-            return None;
-        };
-        let look = Look {
-            font,
-            row_height: ROW,
-            margin: Margin::None,
-            current_line: false,
-            wrap: false,
-            gaps: &cached.gaps[1],
-            decorations: &marks[1],
-        };
-        let start = right.min + vec2(TEXT_LEFT, 0.0) - TEXT_INSET;
-        let mut child =
-            ui.new_child(egui::UiBuilder::new().max_rect(Rect::from_min_max(start, right.max)));
-        child.set_clip_rect(right.intersect(clip));
-        Some(
-            child
-                .horizontal_top(|ui| self.draw_editor(ui, *index, ready, &look))
-                .inner,
-        )
-    }
-}
-
-struct PaintCtx<'a> {
-    colors: Colors,
-    alignment: &'a Alignment,
-    current: usize,
-}
-
-fn paint_row(ui: &Ui, ctx: &PaintCtx<'_>, index: usize, [left, gutter, right]: [Rect; 3]) {
-    let row = &ctx.alignment.rows[index];
-    let y = left.top() + index as f32 * ROW;
-    let band = |area: Rect| Rect::from_min_size(pos2(area.left(), y), vec2(area.width(), ROW));
-    let (lfill, rfill) = (
-        fill(row.kind, Side::Left, &ctx.colors),
-        fill(row.kind, Side::Right, &ctx.colors),
-    );
-    if let Some(color) = lfill {
-        ui.painter().rect_filled(band(left), 0.0, color);
-    }
-    if let Some(color) = rfill {
-        ui.painter().rect_filled(band(right), 0.0, color);
-    }
-    if row.block == Some(ctx.current) && row.block.is_some() {
-        let accent = pal().accent;
-        let tint = egui::Color32::from_rgba_unmultiplied(accent.r(), accent.g(), accent.b(), 22);
-        for area in [left, gutter, right] {
-            ui.painter().rect_filled(band(area), 0.0, tint);
-        }
-        ui.painter().rect_filled(
-            Rect::from_min_size(pos2(left.left(), y), vec2(3.0, ROW)),
-            0.0,
-            accent,
-        );
-    }
-    let half = gutter.width() / 2.0;
-    let g = band(gutter);
-    if let Some(color) = lfill {
-        ui.painter()
-            .rect_filled(Rect::from_min_size(g.min, vec2(half, ROW)), 0.0, color);
-    }
-    if let Some(color) = rfill {
-        ui.painter().rect_filled(
-            Rect::from_min_size(pos2(g.left() + half, g.top()), vec2(half, ROW)),
-            0.0,
-            color,
-        );
-    }
-    if let Some(at) = row.left {
-        number(ui, g.left() + 42.0, g.center().y, at + 1);
-    }
-    if let Some(at) = row.right {
-        number(ui, g.right() - 12.0, g.center().y, at + 1);
-    }
-}
-
-fn number(ui: &Ui, right: f32, y: f32, value: usize) {
-    ui.painter().text(
-        pos2(right, y),
-        Align2::RIGHT_CENTER,
-        value,
-        FontId::monospace(12.0),
-        pal().muted,
-    );
-}
-
-/// The » buttons of the blocks in view. Gives the block whose button was pressed.
-fn arrows(
-    ui: &mut Ui,
-    ctx: &PaintCtx<'_>,
-    rows: std::ops::Range<usize>,
-    gutter: Rect,
-    top: f32,
-    editable: bool,
-) -> Option<usize> {
-    if !editable {
-        return None;
-    }
-    let mut taken = None;
-    for (index, block) in ctx.alignment.blocks.iter().enumerate() {
-        if !rows.contains(&block.first_row) || block.left.is_empty() {
-            continue;
-        }
-        let y = top + block.first_row as f32 * ROW;
-        let rect = Rect::from_center_size(pos2(gutter.center().x, y + ROW / 2.0), vec2(26.0, 16.0));
-        let response = ui.interact(
-            rect,
-            ui.make_persistent_id(("compare-take", index)),
-            Sense::click(),
-        );
-        response.widget_info(|| {
-            egui::WidgetInfo::labeled(egui::Role::Button, true, t!("compare.take").to_string())
-        });
-        let fill = if response.hovered() {
-            pal().accent.gamma_multiply(0.85)
-        } else {
-            pal().accent
-        };
-        ui.painter().rect_filled(rect, 4, fill);
-        ui.painter().text(
-            rect.center(),
-            Align2::CENTER_CENTER,
-            "\u{bb}",
-            FontId::proportional(13.0),
-            pal().on_accent,
-        );
-        if response.clicked() {
-            taken = Some(index);
-        }
-    }
-    taken
-}
-
-/// The row a distance in rows from the top falls in, 0 above the top.
-#[expect(
-    clippy::cast_possible_truncation,
-    clippy::cast_sign_loss,
-    reason = "a row number of a visible part of a list"
-)]
-fn row_at(rows: f32) -> usize {
-    rows.floor().max(0.0) as usize
 }

@@ -6,11 +6,17 @@ use egui::{Color32, Galley, Pos2, Rangef, Rect, Shape, pos2, text::CharIndex};
 
 use super::{ColorRole, LineRows, Style};
 
+/// How thick the edge of [`Extent::Above`] is.
+pub const EDGE: f32 = 2.0;
+
 /// What a decoration marks.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Extent {
     /// A line of the shown text, counted from zero, across the gutter and the text.
     Line(usize),
+    /// The edge above a line, where lines of another text are missing. One past the last line
+    /// is the end of the text.
+    Above(usize),
     /// Characters of the shown text.
     Text(Range<usize>),
 }
@@ -53,6 +59,11 @@ impl Decoration {
             Extent::Line(line) => {
                 let (top, bottom) = area.rows.span(*line);
                 let y = Rangef::new(area.origin.y + top, area.origin.y + bottom);
+                Shape::rect_filled(Rect::from_x_y_ranges(area.band, y), 0.0, color)
+            }
+            Extent::Above(line) => {
+                let y = area.origin.y + area.rows.span(*line).0;
+                let y = Rangef::new(y - EDGE / 2.0, y + EDGE / 2.0);
                 Shape::rect_filled(Rect::from_x_y_ranges(area.band, y), 0.0, color)
             }
             Extent::Text(range) => Shape::Vec(
@@ -147,6 +158,29 @@ mod tests {
         let bottom = 100.0 + galley.rows[1].rect().bottom();
         assert_eq!(shape.rect.y_range(), Rangef::new(100.0, bottom));
         assert_eq!(shape.fill, style().colors.current_line);
+    }
+
+    #[test]
+    fn an_edge_is_a_thin_band_between_two_lines_or_after_the_last() {
+        let (galley, _) = galley("a\nb", 80.0);
+        let rows = LineRows::new(&galley, 10.0);
+        let area = TextArea {
+            galley: &galley,
+            origin: pos2(50.0, 100.0),
+            rows: &rows,
+            band: Rangef::new(10.0, 300.0),
+        };
+        for (line, y) in [(1, rows.span(1).0), (2, rows.span(1).1)] {
+            let decoration = Decoration {
+                extent: Extent::Above(line),
+                fill: Fill::CurrentLine,
+            };
+            let Shape::Rect(shape) = decoration.shape(&style(), &area) else {
+                panic!("an edge is one rectangle");
+            };
+            assert!((shape.rect.center().y - 100.0 - y).abs() < 0.01);
+            assert!((shape.rect.height() - EDGE).abs() < 0.01);
+        }
     }
 
     #[test]

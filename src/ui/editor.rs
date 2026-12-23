@@ -4,9 +4,9 @@ mod view_state;
 pub use view::Layout;
 use view::{
     DiagnosticMark, DisplayLines, EditorMenuAction, EditorView, Menu, Scroll, blame_column,
-    diagnostic_lines, outline_match,
+    diagnostic_lines,
 };
-pub(crate) use view::{Edit, Look, Margin, TEXT_INSET};
+pub(crate) use view::{Edit, Look, Margin, TEXT_TOP, outline_match};
 use view_state::Arrival;
 pub(crate) use view_state::{Place, ViewState, carried};
 
@@ -255,7 +255,6 @@ impl App {
             },
             current_line: self.preferences.highlight_current_line,
             wrap: self.preferences.wrap,
-            gaps: &[],
             decorations: &[],
         };
         let mut edit = Edit::default();
@@ -356,7 +355,7 @@ impl App {
         look: &Look<'_>,
     ) -> Edit {
         let tab = &mut self.tabs[index];
-        let blame = blame_column(&self.blame, tab).filter(|_| look.margin != Margin::None);
+        let blame = blame_column(&self.blame, tab).filter(|_| look.margin != Margin::Lines);
         let blocks = tab.view.folds.blocks(&tab.text);
         let syntax_set = file_syntax_set(&self.syntax, &tab.relative);
         let view = EditorView {
@@ -1105,7 +1104,7 @@ impl App {
         request
     }
 
-    fn find_bar(&mut self, ui: &mut Ui) {
+    pub(crate) fn find_bar(&mut self, ui: &mut Ui) {
         Frame::new().inner_margin(8.0).show(ui, |ui| {
             ui.horizontal(|ui| {
                 let input = ui.add(

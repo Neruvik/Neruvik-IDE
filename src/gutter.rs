@@ -63,6 +63,7 @@ pub(crate) fn style(font: FontId, row_height: f32) -> Style {
             success: palette.green,
             warning: palette.amber,
             error: palette.error,
+            on_mark: palette.on_accent,
             button: palette.card,
             button_border: palette.line,
             separator: palette.soft_line,

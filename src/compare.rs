@@ -5,9 +5,10 @@
 use crate::diff_view::Whitespace;
 use crate::diff_view::model::changed_words;
 use crate::{App, Path, PathBuf, git, proposal, tools};
-use neruvik_editor::spacing::Gap;
 use std::ops::Range;
 
+mod scroll;
+mod sides;
 mod view;
 
 /// One side of the comparison.
@@ -109,6 +110,15 @@ pub struct Block {
     /// The lines each side has in the block.
     pub left: Range<usize>,
     pub right: Range<usize>,
+}
+
+impl Block {
+    fn lines(&self, side: Side) -> &Range<usize> {
+        match side {
+            Side::Left => &self.left,
+            Side::Right => &self.right,
+        }
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -241,29 +251,14 @@ fn flush(
     came.clear();
 }
 
-/// The room that lines `side` up with the other one: a row of `height` for each line it lacks.
-fn gaps(alignment: &Alignment, side: Side, height: f32) -> Vec<Gap> {
-    let mut gaps: Vec<Gap> = Vec::new();
-    let mut line = 0;
-    for row in &alignment.rows {
-        match (row.line(side), gaps.last_mut()) {
-            (Some(at), _) => line = at + 1,
-            (None, Some(gap)) if gap.line == line => gap.height += height,
-            (None, _) => gaps.push(Gap { line, height }),
-        }
-    }
-    gaps
-}
-
-/// Where each line of `text` starts, in characters.
-fn line_starts(text: &str) -> Vec<usize> {
-    text.split('\n')
-        .scan(0, |next, line| {
-            let start = *next;
-            *next += line.chars().count() + 1;
-            Some(start)
-        })
-        .collect()
+/// The row a distance in rows from the top falls in, 0 above the top.
+#[expect(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    reason = "a row number of a visible part of a list"
+)]
+fn row_at(rows: f32) -> usize {
+    rows.floor().max(0.0) as usize
 }
 
 /// Replace the right side's lines of a block with the left side's.
@@ -291,19 +286,15 @@ pub struct Compare {
     /// The right side is in an editor: it is the working copy and the file is open.
     editing: bool,
     /// What the sides that are only read keep between frames.
-    panes: [view::Pane; 2],
-    cache: Option<Cached>,
+    panes: [sides::Pane; 2],
+    cache: Option<sides::Cached>,
+    /// What the last frame showed, to stay there when the texts change.
+    seen: Option<sides::Seen>,
+    /// Where to scroll in the next frame.
+    scroll_to: Option<f32>,
     chooser: Option<view::Chooser>,
     branches: Vec<String>,
     commits: Vec<(String, String)>,
-}
-
-struct Cached {
-    key: (u64, usize, Whitespace, usize),
-    alignment: Alignment,
-    /// Of the left and the right side.
-    gaps: [Vec<Gap>; 2],
-    starts: [Vec<usize>; 2],
 }
 
 impl Compare {
@@ -495,26 +486,5 @@ mod tests {
         assert_eq!(take_left(left, right, block), "a\nb\nc");
         let removed = align("a\nb\nc", "a\nc", Whitespace::Keep);
         assert_eq!(take_left("a\nb\nc", "a\nc", &removed.blocks[0]), "a\nb\nc");
-    }
-
-    #[test]
-    fn a_side_leaves_room_for_the_lines_it_lacks() {
-        let alignment = align("a\nb\nc\nd", "x\na\nd\ny\nz", Whitespace::Keep);
-        let gap = |line, height| Gap { line, height };
-        assert_eq!(
-            gaps(&alignment, Side::Right, 10.0),
-            [gap(2, 20.0)],
-            "{alignment:?}"
-        );
-        assert_eq!(
-            gaps(&alignment, Side::Left, 10.0),
-            [gap(0, 10.0), gap(4, 20.0)],
-            "{alignment:?}"
-        );
-    }
-
-    #[test]
-    fn lines_start_at_characters_not_bytes() {
-        assert_eq!(line_starts("\u{17c}\u{f3}\n\nb"), [0, 3, 4]);
     }
 }

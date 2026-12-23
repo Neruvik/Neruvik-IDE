@@ -2,7 +2,7 @@
 //! drawn for a frame. What was done in it comes back as an [`Edit`] for the app to act on.
 
 use super::super::highlight::{Highlight, Source};
-use super::{ViewState, editor_selection, refresh_folds, set_editor_selection, widget_selection};
+use super::{editor_selection, refresh_folds, set_editor_selection, widget_selection};
 use crate::folding::{Block, Kind, Projection};
 use crate::foldview::{Command as FoldCommand, Settled};
 use crate::{
@@ -14,7 +14,6 @@ use neruvik_editor::gutter::{
     self, Annotation, CaretLine, Cell, ColorRole, Column, Columns, Decoration, Extent, Fill, Fold,
     Gutter, LineRows, Mark, Place, Side,
 };
-use neruvik_editor::spacing::{Gap, Spacing, shifted};
 use std::sync::Arc;
 
 /// Where the code editor scrolls this frame.
@@ -96,7 +95,7 @@ impl Layout {
 
 /// Outline the match at the caret. While Find has the focus, the editor draws no caret or
 /// selection that would show it.
-pub(super) fn outline_match(ui: &Ui, tab: &Document, query: &str) {
+pub(crate) fn outline_match(ui: &Ui, tab: &Document, query: &str) {
     let found = !query.is_empty()
         && tab.text[crate::byte_at(&tab.text, tab.view.cursor)..].starts_with(query);
     if let Some(layout) = Layout::load(ui.ctx()).filter(|_| found) {
@@ -121,8 +120,8 @@ pub(crate) enum Margin {
     Numbers,
     /// Marks and fold arrows without the line numbers.
     Marks,
-    /// None: what surrounds the view draws its own.
-    None,
+    /// Only the line numbers, on the background of the text.
+    Lines,
 }
 
 /// How a view of a document looks and what is laid around its text.
@@ -135,8 +134,6 @@ pub(crate) struct Look<'a> {
     pub(crate) current_line: bool,
     /// Long lines continue on the next row instead of running off the right edge.
     pub(crate) wrap: bool,
-    /// Empty room between lines of the shown text.
-    pub(crate) gaps: &'a [Gap],
     /// Backgrounds behind the shown text.
     pub(crate) decorations: &'a [Decoration],
 }
@@ -151,8 +148,8 @@ pub(super) struct Menu {
     pub(super) folds: bool,
 }
 
-/// Where the text starts from the top left corner of a view without a gutter.
-pub(crate) const TEXT_INSET: egui::Vec2 = egui::vec2(6.0, 2.0);
+/// How far below the top of a view its first line starts.
+pub(crate) const TEXT_TOP: f32 = 2.0;
 
 /// What the editor needs to draw one view of a document, borrowed from the app for a frame.
 pub(super) struct EditorView<'app> {
@@ -376,39 +373,14 @@ pub(crate) struct Edit {
     pub(super) changes: Vec<crate::folding::Change>,
 }
 
-/// The gaps between the lines of a text, and what tells how an edit moves them.
-#[derive(Default)]
-struct Room<'a> {
-    gaps: &'a [Gap],
-    /// The line the caret is on.
-    line: usize,
-    /// The line breaks of the text the gaps are for.
-    breaks: usize,
-}
-
-impl Room<'_> {
-    /// `galley`, the layout of `text`, with the gaps. Until they are worked out for what was
-    /// just typed, those below the caret stay with their lines.
-    fn apply(
-        &self,
-        spacing: &mut Spacing,
-        galley: &Arc<egui::Galley>,
-        text: &str,
-    ) -> Arc<egui::Galley> {
-        if self.gaps.is_empty() {
-            return Arc::clone(galley);
-        }
-        let added = text.matches('\n').count().cast_signed() - self.breaks.cast_signed();
-        spacing.apply(galley, &shifted(self.gaps, self.line, added))
-    }
-}
-
 impl EditorView<'_> {
     fn gutter_columns(&self) -> Columns {
         let numbers = match self.look.margin {
             Margin::Numbers => true,
             Margin::Marks => false,
-            Margin::None => return Columns::new(Side::Left, Vec::new()),
+            Margin::Lines => {
+                return Columns::new(Side::Left, vec![line_column(true, self.look.font.size)]);
+            }
         };
         let mut columns = vec![line_column(numbers, self.look.font.size)];
         // Without numbers there is room for the buttons beside the breakpoints.
@@ -585,7 +557,10 @@ impl EditorView<'_> {
             origin,
             egui::vec2(columns.width(), output.galley.size().y + 8.0),
         );
-        let style = crate::gutter::style(self.look.font.clone(), self.look.row_height);
+        let mut style = crate::gutter::style(self.look.font.clone(), self.look.row_height);
+        if self.look.margin == Margin::Lines {
+            style.colors.separator = Color32::TRANSPARENT;
+        }
         let area = gutter::TextArea {
             galley: &output.galley,
             origin: output.galley_pos,
@@ -608,9 +583,6 @@ impl EditorView<'_> {
         if self.scroll == Scroll::Line {
             let top = output.galley_pos.y + rows.span(active_line).0;
             self.center_row(ui, egui::pos2(output.galley_pos.x, top));
-        }
-        if self.look.margin == Margin::None {
-            return None;
         }
         Gutter {
             id: self.id,
@@ -745,20 +717,6 @@ impl EditorView<'_> {
         Some(pair)
     }
 
-    /// The room between the lines, for the text before the text edit changes it.
-    fn room(&self, tab: &Document, cursor_line: Option<usize>) -> Room<'_> {
-        let gaps = self.look.gaps;
-        if gaps.is_empty() {
-            return Room::default();
-        }
-        Room {
-            gaps,
-            line: cursor_line
-                .unwrap_or_else(|| language::position(&tab.text, tab.view.cursor).line),
-            breaks: tab.text.matches('\n').count(),
-        }
-    }
-
     fn badge_galley(&self, ui: &Ui, hidden: usize) -> Arc<egui::Galley> {
         ui.fonts_mut(|fonts| {
             fonts.layout_no_wrap(
@@ -822,10 +780,7 @@ impl EditorView<'_> {
         ui.add_space(columns.width());
         let active_row = ui.painter().add(egui::Shape::Noop);
         ui.add_space(2.0);
-        let room = self.room(tab, cursor_line);
-        let ViewState {
-            highlight, spacing, ..
-        } = &mut tab.view;
+        let highlight = &mut tab.view.highlight;
         let gaps = self.badge_gaps(ui, fold.map(|fold| fold.projection));
         let source = Source {
             syntax: self.syntax,
@@ -842,11 +797,9 @@ impl EditorView<'_> {
                 wrap: if wrap { wrap_width } else { f32::INFINITY },
                 ..source
             };
-            let galley =
-                highlight
-                    .get_or_insert_with(Highlight::default)
-                    .galley(ui, text.as_str(), &source);
-            room.apply(spacing, &galley, text.as_str())
+            highlight
+                .get_or_insert_with(Highlight::default)
+                .galley(ui, text.as_str(), &source)
         };
         let mut pointer = self.pointer(ui, &tab.relative, carets, fold);
         let selection = widget_selection(ui.ctx(), self.id);
