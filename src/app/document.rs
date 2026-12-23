@@ -132,6 +132,7 @@ mod tests {
     use super::*;
     use crate::App;
     use egui::Context;
+    #[cfg(unix)]
     use std::path::PathBuf;
 
     #[test]
