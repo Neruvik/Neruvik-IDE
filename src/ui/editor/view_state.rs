@@ -25,6 +25,8 @@ pub(crate) struct ViewState {
     /// What is folded, and the text the view shows for it.
     pub(crate) folds: FoldView,
     pub(crate) highlight: Option<Highlight>,
+    /// The comparison whose unchanged lines are folded in this view.
+    pub(crate) folded_for: Option<u64>,
     aside: Option<Box<Aside>>,
 }
 

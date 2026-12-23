@@ -3,7 +3,7 @@
 use super::sides::{Button, Shown, Sides, TAKE};
 use super::{Compare, Side, Version};
 use crate::carets::Caret;
-use crate::diff_view::bars::{menu_row, whitespace_picker};
+use crate::diff_view::bars::{self, menu_row, whitespace_picker};
 use crate::diff_view::{Icon, pill, pill_width};
 use crate::ui::editor::{
     Edit, Place, Ready, carried, outline_match, refresh_folds, set_editor_selection, view_id,
@@ -271,7 +271,7 @@ fn toolbar(ui: &mut Ui, compare: &mut Compare, stageable: bool, outcome: &mut Ou
     counter(ui, compare, &mut right, top, outcome);
     // What is left of the bar is shared by the two version menus and the whitespace menu.
     let start = bar.left() + 14.0;
-    let room = (right - start - 16.0 - 26.0 - 3.0 * 8.0).max(150.0);
+    let room = (right - start - 16.0 - 26.0 - 3.0 * 8.0 - bars::COLLAPSE).max(150.0);
     let each = (room / 3.0).clamp(60.0, 260.0);
     let mut x = start;
     for side in [Side::Left, Side::Right] {
@@ -303,6 +303,10 @@ fn toolbar(ui: &mut Ui, compare: &mut Compare, stageable: bool, outcome: &mut Ou
         outcome.mode = Some(mode);
     }
     x += each.min(190.0) + 8.0;
+    let mut collapse = compare.sides.collapses();
+    let used = bars::collapse_toggle(ui, pos2(x, top), right - x - 16.0, &mut collapse);
+    compare.sides.set_collapse(collapse);
+    x += used + 8.0;
     if compare.editable() {
         let room = right - x - 16.0;
         if room > 160.0 {

@@ -6,7 +6,7 @@ use view::{
     DiagnosticMark, DisplayLines, EditorMenuAction, EditorView, Menu, Scroll, blame_column,
     diagnostic_lines,
 };
-pub(crate) use view::{Edit, Look, Margin, TEXT_TOP, draw_blanks, outline_match, paint_blanks};
+pub(crate) use view::{Edit, Look, Margin, TEXT_TOP, outline_match};
 use view_state::Arrival;
 pub(crate) use view_state::{Place, ViewState, carried};
 
@@ -261,6 +261,7 @@ impl App {
             current_line: self.preferences.highlight_current_line,
             wrap: self.preferences.wrap,
             decorations: &[],
+            blanks: false,
         };
         let mut edit = Edit::default();
         ui.scope(|ui| {
@@ -360,7 +361,8 @@ impl App {
         look: &Look<'_>,
     ) -> Edit {
         let tab = &mut self.tabs[index];
-        let blame = blame_column(&self.blame, tab).filter(|_| look.margin != Margin::Lines);
+        let blame =
+            blame_column(&self.blame, tab).filter(|_| !matches!(look.margin, Margin::Beside(..)));
         let blocks = tab.view.folds.blocks(&tab.text);
         let syntax_set = file_syntax_set(&self.syntax, &tab.relative);
         let view = EditorView {
@@ -378,11 +380,58 @@ impl App {
             scroll: ready.scroll,
             indented: ready.indented,
             ghost: ready.ghost.as_deref(),
+            read_only: false,
         };
         let edit = view.show_folded(ui, tab, &mut self.carets);
         settle_history(ui.ctx(), ready.id, tab, &self.carets, edit.selection);
         if edit.changed {
             tab.changes += 1;
+        }
+        edit
+    }
+
+    /// Draws a document that is only read, from the top left corner of `ui`, which lays out
+    /// from left to right. Its text can be selected and copied.
+    pub(crate) fn draw_reader(
+        &self,
+        ui: &mut Ui,
+        id: egui::Id,
+        tab: &mut Document,
+        marks: &[Mark],
+        look: &Look<'_>,
+    ) -> Edit {
+        let syntax_set = file_syntax_set(&self.syntax, &tab.relative);
+        let view = EditorView {
+            diagnostics: &[],
+            marks,
+            blame: None,
+            blocks: &[],
+            id,
+            syntax: syntax_for(syntax_set, &tab.relative),
+            syntax_set,
+            theme: &self.themes.themes[CODE_THEME],
+            look,
+            menu: Menu::default(),
+            jump_bracket: false,
+            scroll: Scroll::Stay,
+            indented: false,
+            ghost: None,
+            read_only: true,
+        };
+        // The text edit would copy the text on screen, without the lines in folds.
+        let copies = ui.memory(|memory| memory.has_focus(id))
+            && ui.input_mut(|input| {
+                let before = input.events.len();
+                input
+                    .events
+                    .retain(|event| !matches!(event, egui::Event::Copy | egui::Event::Cut));
+                input.events.len() != before
+            });
+        let edit = view.show_folded(ui, tab, &mut Carets::default());
+        if let Some((anchor, head)) = edit.selection.filter(|(a, b)| copies && a != b) {
+            let (start, end) = (anchor.min(head), anchor.max(head));
+            let copied = tab.text.chars().skip(start).take(end - start).collect();
+            ui.ctx().copy_text(copied);
         }
         edit
     }
@@ -432,25 +481,6 @@ impl App {
             Some(tools::Tool::Compare) => self.compared_tab().is_some(),
             Some(tools::Tool::Diff) => self.diff_edits(),
             Some(_) => false,
-        }
-    }
-
-    /// How code of the file at `path` is colored outside of an editor.
-    pub(crate) fn code_source<'a>(
-        &'a self,
-        path: &Path,
-        font: &'a FontId,
-        row_height: f32,
-    ) -> Source<'a> {
-        let syntax_set = file_syntax_set(&self.syntax, path);
-        Source {
-            syntax: syntax_for(syntax_set, path),
-            syntax_set,
-            theme: &self.themes.themes[CODE_THEME],
-            font,
-            row_height,
-            gaps: &[],
-            wrap: f32::INFINITY,
         }
     }
 
@@ -1583,6 +1613,20 @@ pub(crate) fn refresh_folds(ctx: &Context, id: egui::Id, tab: &mut Document) {
     if let Some(shift) = tab.view.folds.refresh(&tab.text) {
         carry_selection(ctx, id, tab, &shift);
     }
+}
+
+/// Folds exactly these lines of a document in this view. A caret inside them goes to the line
+/// before.
+pub(crate) fn fold_only(
+    ctx: &Context,
+    id: egui::Id,
+    tab: &mut Document,
+    wanted: &[crate::folding::Block],
+) {
+    tab.view.folds.fold_only(&tab.text, wanted);
+    refresh_folds(ctx, id, tab);
+    let shown = tab.view.folds.to_display(tab.view.cursor);
+    tab.view.cursor = tab.view.folds.to_real(shown);
 }
 
 /// Carries the editor's selection over to the display text after `shift`.

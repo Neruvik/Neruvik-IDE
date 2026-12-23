@@ -69,11 +69,6 @@ impl Layout {
         self.galley.text()
     }
 
-    /// Where the longest line ends on screen.
-    pub(crate) fn right(&self) -> f32 {
-        self.origin.x + self.galley.size().x
-    }
-
     /// Outline the characters between two offsets of [`Self::text`] on one line.
     fn outline(&self, ui: &Ui, range: std::ops::Range<usize>) {
         let at = |offset| {
@@ -113,7 +108,7 @@ pub(crate) fn outline_match(ui: &Ui, tab: &Document, query: &str) {
 }
 
 /// Draws the spaces and tabs of the rows in view of a laid-out text.
-pub(crate) fn paint_blanks(painter: &egui::Painter, galley: &egui::Galley, origin: egui::Pos2) {
+fn paint_blanks(painter: &egui::Painter, galley: &egui::Galley, origin: egui::Pos2) {
     let clip = painter.clip_rect();
     for row in &galley.rows {
         let area = row.rect().translate(origin.to_vec2());
@@ -141,14 +136,6 @@ pub(crate) fn paint_blanks(painter: &egui::Painter, galley: &egui::Galley, origi
     }
 }
 
-/// Draws the spaces and tabs of the editor that was drawn last.
-pub(crate) fn draw_blanks(ui: &Ui) {
-    if let Some(layout) = Layout::load(ui.ctx()) {
-        let painter = ui.painter().with_clip_rect(layout.clip);
-        paint_blanks(&painter, &layout.galley, layout.origin);
-    }
-}
-
 /// The tab's folds while the text edit holds the display text instead of the real one.
 #[derive(Clone, Copy)]
 pub(super) struct Folded<'a> {
@@ -157,13 +144,14 @@ pub(super) struct Folded<'a> {
 }
 
 /// The gutter beside the text of a view.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Margin {
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum Margin<'a> {
     Numbers,
     /// Marks and fold arrows without the line numbers.
     Marks,
-    /// Only the line numbers, on the background of the text.
-    Lines,
+    /// These columns in a place of their own on screen, which the text does not scroll
+    /// under. Decorated lines reach across it.
+    Beside(&'a Columns, egui::Rect),
 }
 
 /// How a view of a document looks and what is laid around its text.
@@ -171,13 +159,15 @@ pub(crate) enum Margin {
 pub(crate) struct Look<'a> {
     pub(crate) font: FontId,
     pub(crate) row_height: f32,
-    pub(crate) margin: Margin,
+    pub(crate) margin: Margin<'a>,
     /// A band behind the caret's line.
     pub(crate) current_line: bool,
     /// Long lines continue on the next row instead of running off the right edge.
     pub(crate) wrap: bool,
     /// Backgrounds behind the shown text.
     pub(crate) decorations: &'a [Decoration],
+    /// Spaces and tabs are drawn.
+    pub(crate) blanks: bool,
 }
 
 /// What the context menu offers besides the entries of every file.
@@ -215,6 +205,8 @@ pub(super) struct EditorView<'app> {
     pub(super) blame: Option<BlameColumn<'app>>,
     /// The blocks of the real text that can be folded.
     pub(super) blocks: &'app [Block],
+    /// The text can be selected and copied but not changed.
+    pub(super) read_only: bool,
 }
 
 /// The gutter's blame column.
@@ -405,14 +397,17 @@ pub(crate) struct Edit {
     pub(super) request: Option<Operation>,
     pub(super) menu_action: Option<EditorMenuAction>,
     /// What was clicked in the gutter, on a line of the real text.
-    pub(super) gutter: Option<gutter::Event>,
+    pub(crate) gutter: Option<gutter::Event>,
     /// The primary selection after the text edit ran: anchor and head.
     pub(super) selection: Option<(usize, usize)>,
     /// A fold's marker was clicked: the fold to open.
-    pub(super) unfold: Option<usize>,
+    pub(crate) unfold: Option<usize>,
     pub(super) fold_command: Option<FoldCommand>,
     /// The text edit's changes of its text, in order.
     pub(super) changes: Vec<crate::folding::Change>,
+    /// The width of the longest line.
+    pub(crate) width: f32,
+    pub(crate) response: Option<egui::Response>,
 }
 
 impl EditorView<'_> {
@@ -420,9 +415,7 @@ impl EditorView<'_> {
         let numbers = match self.look.margin {
             Margin::Numbers => true,
             Margin::Marks => false,
-            Margin::Lines => {
-                return Columns::new(Side::Left, vec![line_column(true, self.look.font.size)]);
-            }
+            Margin::Beside(columns, _) => return columns.clone(),
         };
         let mut columns = vec![line_column(numbers, self.look.font.size)];
         // Without numbers there is room for the buttons beside the breakpoints.
@@ -590,38 +583,55 @@ impl EditorView<'_> {
         &self,
         ui: &mut Ui,
         columns: &Columns,
-        (origin, band): (egui::Pos2, egui::layers::ShapeIdx),
+        (origin, [band, words]): (egui::Pos2, [egui::layers::ShapeIdx; 2]),
         output: &crate::text_edit::TextEditOutput,
         rows: &LineRows,
         (active_line, fold): (usize, Option<Folded<'_>>),
     ) -> Option<gutter::Event> {
-        let rect = egui::Rect::from_min_size(
+        let mut style = crate::gutter::style(self.look.font.clone(), self.look.row_height);
+        let mut beside = None;
+        let mut rect = egui::Rect::from_min_size(
             origin,
             egui::vec2(columns.width(), output.galley.size().y + 8.0),
         );
-        let mut style = crate::gutter::style(self.look.font.clone(), self.look.row_height);
-        if self.look.margin == Margin::Lines {
+        let mut lines = egui::Rangef::new(rect.left(), ui.clip_rect().right());
+        if let Margin::Beside(_, place) = self.look.margin {
             style.colors.separator = Color32::TRANSPARENT;
+            rect = place;
+            lines = place.union(ui.clip_rect()).x_range();
+            let mut child = ui.new_child(egui::UiBuilder::new().max_rect(place));
+            child.set_clip_rect(place);
+            beside = Some(child);
         }
         let area = gutter::TextArea {
             galley: &output.galley,
             origin: output.galley_pos,
             rows,
-            band: egui::Rangef::new(rect.left(), ui.clip_rect().right()),
+            band: lines,
         };
         let current_line = self.look.current_line.then_some(Decoration {
             extent: Extent::Line(active_line),
             fill: Fill::CurrentLine,
         });
-        let shapes: Vec<_> = current_line
+        let (inside, across): (Vec<_>, Vec<_>) = current_line
             .iter()
             .chain(self.look.decorations)
-            .map(|decoration| decoration.shape(&style, &area))
-            .collect();
-        match <[_; 1]>::try_from(shapes) {
-            Ok([shape]) => ui.painter().set(band, shape),
-            Err(shapes) => ui.painter().set(band, egui::Shape::Vec(shapes)),
-        }
+            .partition(|decoration| matches!(decoration.extent, Extent::Text(_)));
+        let shape = |decorations: Vec<&Decoration>| -> egui::Shape {
+            let mut shapes = decorations.iter().map(|one| one.shape(&style, &area));
+            match (shapes.next(), shapes.next()) {
+                (Some(only), None) => only,
+                (first, second) => {
+                    egui::Shape::Vec(first.into_iter().chain(second).chain(shapes).collect())
+                }
+            }
+        };
+        let clip = ui.clip_rect();
+        let wide = egui::Rect::from_x_y_ranges(lines, clip.y_range());
+        let mut painter = ui.painter().clone();
+        painter.set_clip_rect(wide);
+        painter.set(band, shape(across));
+        ui.painter().set(words, shape(inside));
         if self.scroll == Scroll::Line {
             let top = output.galley_pos.y + rows.span(active_line).0;
             self.center_row(ui, egui::pos2(output.galley_pos.x, top));
@@ -636,7 +646,9 @@ impl EditorView<'_> {
                 blocks: self.blocks,
                 blame: self.blame.and_then(|column| column.lines),
             },
-            caret: if self.look.current_line {
+            caret: if self.read_only {
+                CaretLine::None
+            } else if self.look.current_line {
                 CaretLine::Barred(active_line)
             } else {
                 CaretLine::Plain(active_line)
@@ -644,7 +656,7 @@ impl EditorView<'_> {
             rows,
             text_top: output.galley_pos.y,
         }
-        .show(ui, rect)
+        .show(beside.as_mut().unwrap_or(ui), rect)
     }
 
     /// Takes the caret and selection from the text edit, and draws the suggestion after
@@ -801,7 +813,7 @@ impl EditorView<'_> {
             mac: ui.ctx().os() == egui::os::OperatingSystem::Mac,
             row_height: self.look.row_height,
             char_width: ui.fonts_mut(|fonts| fonts.glyph_width(&self.look.font, ' ')),
-            php: crate::phpdoc::is_php(path),
+            php: !self.read_only && crate::phpdoc::is_php(path),
             expanded: std::cell::Cell::default(),
         }
     }
@@ -819,8 +831,12 @@ impl EditorView<'_> {
         // The gutter is as tall as the text, which is known only once the text is laid out.
         let gutter_origin = ui.cursor().min;
         let columns = self.gutter_columns();
-        ui.add_space(columns.width());
-        let active_row = ui.painter().add(egui::Shape::Noop);
+        let margin = match self.look.margin {
+            Margin::Beside(..) => 0.0,
+            Margin::Numbers | Margin::Marks => columns.width(),
+        };
+        ui.add_space(margin);
+        let behind = [(); 2].map(|()| ui.painter().add(egui::Shape::Noop));
         ui.add_space(2.0);
         let highlight = &mut tab.view.highlight;
         let gaps = self.badge_gaps(ui, fold.map(|fold| fold.projection));
@@ -845,19 +861,28 @@ impl EditorView<'_> {
         };
         let mut pointer = self.pointer(ui, &tab.relative, carets, fold);
         let selection = widget_selection(ui.ctx(), self.id);
-        let mut recorder = crate::foldview::Recorder::new(&mut tab.text, selection);
+        let mut recorder = if self.read_only {
+            crate::foldview::Recorder::read_only(&mut tab.text)
+        } else {
+            crate::foldview::Recorder::new(&mut tab.text, selection)
+        };
         let output = crate::text_edit::TextEdit::multiline(&mut recorder)
             .id(self.id)
             .code_editor()
             .desired_rows(1)
-            .desired_width((width - columns.width() - 3.0).max(100.0))
+            .desired_width((width - margin - 3.0).max(100.0))
             .font(self.look.font.clone())
             .frame(egui::Frame::NONE.inner_margin(egui::Margin::symmetric(4, 2)))
             .layouter(&mut layout)
             .extension(&mut pointer)
             .show(ui);
         let changes = recorder.into_changes();
-        Layout::of(&output).store(ui.ctx());
+        if !self.read_only {
+            Layout::of(&output).store(ui.ctx());
+        }
+        if self.look.blanks {
+            paint_blanks(ui.painter(), &output.galley, output.galley_pos);
+        }
         if let Some(before) = pointer.expanded.take() {
             tab.undo.checkpoint(&before);
         }
@@ -882,7 +907,7 @@ impl EditorView<'_> {
         let gutter = self.paint_gutter(
             ui,
             &columns,
-            (gutter_origin, active_row),
+            (gutter_origin, behind),
             &output,
             &rows,
             (active_line, fold),
@@ -892,6 +917,8 @@ impl EditorView<'_> {
             gutter,
             unfold: fold.and_then(|fold| self.paint_badges(ui, &output, fold.projection, &rows)),
             changes,
+            width: output.galley.size().x,
+            response: Some(output.response.response.clone()),
             ..Edit::default()
         };
         self.follow_caret(ui, &output, tab, &mut edit);
@@ -913,6 +940,20 @@ impl EditorView<'_> {
                 fold.map(|fold| fold.projection),
             );
         }
+        if !self.read_only {
+            self.take_requests(ui, &output, carets, &mut edit);
+        }
+        edit
+    }
+
+    /// What a click with the command key and the context menu ask for.
+    fn take_requests(
+        &self,
+        ui: &Ui,
+        output: &crate::text_edit::TextEditOutput,
+        carets: &Carets,
+        edit: &mut Edit,
+    ) {
         let modifiers = ui.input(|input| input.modifiers);
         if !edit.changed
             && !carets.is_multi()
@@ -924,8 +965,7 @@ impl EditorView<'_> {
         }
         output
             .response
-            .context_menu(|ui| editor_menu(ui, self.menu, &mut edit));
-        edit
+            .context_menu(|ui| editor_menu(ui, self.menu, edit));
     }
 }
 

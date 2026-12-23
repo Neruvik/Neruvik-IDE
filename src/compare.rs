@@ -7,6 +7,7 @@ use crate::diff_view::model::changed_words;
 use crate::{App, Path, PathBuf, git, proposal, tools};
 use std::ops::Range;
 
+mod folds;
 mod scroll;
 pub(crate) mod sides;
 mod view;
@@ -413,7 +414,11 @@ impl App {
             if *version == Version::Work
                 && let Some(tab) = self.tabs.iter().find(|tab| tab.relative == compare.path)
             {
-                compare.sides.set_text(side, &tab.text);
+                if side == Side::Right {
+                    compare.sides.follow_text(&tab.text);
+                } else {
+                    compare.sides.set_text(side, &tab.text);
+                }
             }
         }
     }

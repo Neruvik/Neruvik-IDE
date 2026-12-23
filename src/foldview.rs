@@ -73,6 +73,8 @@ pub struct Recorder<'a> {
     changes: Vec<Change>,
     /// The text edit's selection when the frame began, if it selects something.
     selection: Option<Range<usize>>,
+    /// The text can be selected and copied but not changed.
+    read_only: bool,
 }
 
 impl<'a> Recorder<'a> {
@@ -83,6 +85,15 @@ impl<'a> Recorder<'a> {
             text,
             changes: Vec::new(),
             selection: selection.filter(|selection| !selection.is_empty()),
+            read_only: false,
+        }
+    }
+
+    /// Refuses every change of `text`.
+    pub fn read_only(text: &'a mut String) -> Self {
+        Self {
+            read_only: true,
+            ..Self::new(text, None)
         }
     }
 
@@ -102,7 +113,7 @@ impl<'a> Recorder<'a> {
 
 impl TextBuffer for Recorder<'_> {
     fn is_mutable(&self) -> bool {
-        true
+        !self.read_only
     }
 
     fn as_str(&self) -> &str {
@@ -110,6 +121,9 @@ impl TextBuffer for Recorder<'_> {
     }
 
     fn insert_text(&mut self, text: &str, char_index: CharIndex) -> usize {
+        if self.read_only {
+            return 0;
+        }
         let char_index = char_index.0;
         let inserted = self.text.insert_text(text, CharIndex(char_index));
         if inserted == 0 {
@@ -140,7 +154,7 @@ impl TextBuffer for Recorder<'_> {
     }
 
     fn delete_char_range(&mut self, char_range: Range<CharIndex>) {
-        if char_range.is_empty() {
+        if char_range.is_empty() || self.read_only {
             return;
         }
         self.changes.push(Change {
@@ -156,16 +170,25 @@ impl TextBuffer for Recorder<'_> {
     }
 
     fn clear(&mut self) {
+        if self.read_only {
+            return;
+        }
         self.replaced_all(String::new());
         self.text.clear();
     }
 
     fn replace_with(&mut self, text: &str) {
+        if self.read_only {
+            return;
+        }
         self.replaced_all(text.to_owned());
         self.text.replace_with(text);
     }
 
     fn take(&mut self) -> String {
+        if self.read_only {
+            return self.text.clone();
+        }
         self.replaced_all(String::new());
         self.text.take()
     }
@@ -343,6 +366,25 @@ impl FoldView {
     /// Opens the fold with this index of the projection.
     pub fn unfold_index(&mut self, index: usize) -> bool {
         self.folds.unfold_index(index)
+    }
+
+    /// Folds exactly these blocks, whatever was folded before.
+    pub fn fold_only(&mut self, text: &str, wanted: &[Block]) {
+        self.folds.unfold_all();
+        self.folds.fold_all(text, &Lines::new(text), wanted);
+    }
+
+    /// The header and the last line of every fold of `text`.
+    pub fn folded(&self, text: &str) -> Vec<(usize, usize)> {
+        if self.folds.is_empty() {
+            return Vec::new();
+        }
+        self.folds.spans(&Lines::new(text))
+    }
+
+    /// Changes whenever a fold did.
+    pub fn generation(&self) -> u64 {
+        self.folds.generation()
     }
 
     /// Runs a folding command for the caret on `line`; true when a fold changed. The

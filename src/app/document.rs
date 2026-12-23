@@ -1,9 +1,47 @@
 //! An open document: its caret, its text on disk and its line endings.
 
-use crate::{Document, PendingJump, language};
-use std::{fs, io, path::Path};
+use crate::{Document, PendingJump, autosave, language, ui, undo};
+use std::{
+    cell::Cell,
+    fs, io,
+    path::{Path, PathBuf},
+};
 
 impl Document {
+    /// A file as it was read: `text` is `disk` with `\n` line endings.
+    pub(crate) fn new(relative: PathBuf, text: String, disk: String, crlf: bool) -> Self {
+        Self {
+            relative,
+            viewed: 0,
+            text: text.clone(),
+            saved: text,
+            disk,
+            disk_generation: 0,
+            changes: 0,
+            view: ui::editor::ViewState::default(),
+            cached_position: Cell::default(),
+            cached_line_count: Cell::default(),
+            pending_jump: None,
+            formatted_cursor: None,
+            crlf,
+            undo: undo::Undo::default(),
+            auto_save: autosave::State::default(),
+            pending_save: None,
+            pending_write: None,
+            server_edit_requires_save: false,
+        }
+    }
+
+    /// A version of a file that is only shown, such as the committed one.
+    pub(crate) fn reading(relative: &Path, text: &str) -> Self {
+        Self::new(
+            relative.to_path_buf(),
+            text.to_owned(),
+            String::new(),
+            false,
+        )
+    }
+
     /// LSP coordinates in the real document, before projecting folded lines.
     pub(crate) fn cursor_position(&self) -> language::Position {
         if let Some((revision, cursor, position)) = self.cached_position.get()

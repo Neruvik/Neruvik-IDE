@@ -50,10 +50,14 @@ impl App {
         let same = old.is_some_and(|old| old.shows_same(diff));
         let last = self.git.view.arrive == Some(true);
         let kept = self.git.view.sides.take().filter(|_| same);
+        // An open file is ahead of what git read of it.
+        let open = same && self.diff_document().is_some();
         self.git.view.sides = diff.texts.as_deref().map(|texts| match kept {
             Some(mut sides) => {
                 sides.set_text(Side::Left, &texts[0]);
-                sides.set_text(Side::Right, &texts[1]);
+                if !open {
+                    sides.set_text(Side::Right, &texts[1]);
+                }
                 sides
             }
             None => Sides::new(texts.clone(), last),
@@ -177,8 +181,9 @@ impl App {
         let look = self.git.view.look;
         sides.set_whitespace(look.whitespace);
         sides.show_blanks(look.show_chars);
+        sides.set_collapse(!look.whole);
         if let Some(index) = index {
-            sides.set_text(Side::Right, &self.tabs[index].text);
+            sides.follow_text(&self.tabs[index].text);
         }
         let shown = Shown {
             path: &path,

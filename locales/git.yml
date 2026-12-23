@@ -857,6 +857,12 @@ diff.undo_move:
 diff.move_change:
   en: "Move this change to the working directory"
   pl: "Przenieś tę zmianę do katalogu roboczego"
+diff.collapse:
+  en: "Collapse unchanged"
+  pl: "Zwiń niezmienione"
+diff.collapse_hint:
+  en: "Fold long runs of lines that are the same on both sides"
+  pl: "Zwija długie fragmenty, które są takie same po obu stronach"
 diff.revert_change:
   en: "Revert this change"
   pl: "Cofnij tę zmianę"

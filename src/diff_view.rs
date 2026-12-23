@@ -32,6 +32,8 @@ pub struct Look {
     pub layout: Layout,
     pub whitespace: Whitespace,
     pub show_chars: bool,
+    /// Side by side shows every line, rather than folding long runs of unchanged ones.
+    pub whole: bool,
 }
 
 /// What the person can do with the diff in front of them.

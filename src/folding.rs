@@ -357,6 +357,14 @@ impl Folds {
         self.generation += 1;
     }
 
+    /// The header and the last line of every fold.
+    pub fn spans(&self, lines: &Lines) -> Vec<(usize, usize)> {
+        self.list
+            .iter()
+            .map(|fold| (lines.line(fold.start), lines.line(fold.end)))
+            .collect()
+    }
+
     /// Whether the block under `header` is folded.
     pub fn is_folded(&self, lines: &Lines, header: usize) -> bool {
         header < lines.count()

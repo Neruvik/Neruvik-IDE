@@ -21,7 +21,7 @@ pub(super) struct Sync {
 }
 
 impl Sync {
-    pub(super) fn new(rows: &[Pair], row_height: f32) -> Self {
+    pub(super) fn new<'a>(rows: impl IntoIterator<Item = &'a Pair>, row_height: f32) -> Self {
         let mut lines = [0, 0];
         let mut above = vec![lines];
         for row in rows {
