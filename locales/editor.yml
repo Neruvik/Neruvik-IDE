@@ -500,6 +500,15 @@ editor.toolbar.preview_beside:
 editor.toolbar.preview_beside.tooltip:
   en: "Show the Markdown rendered in a pane beside its text"
   pl: "Pokaż wyrenderowany Markdown w panelu obok tekstu"
+editor.preview.heading_link:
+  en: "Links to headings are not supported in the preview yet"
+  pl: "Linki do nagłówków nie są jeszcze obsługiwane w podglądzie"
+editor.preview.unsupported_link:
+  en: "The preview cannot open this link: %{link}"
+  pl: "Podgląd nie może otworzyć tego linku: %{link}"
+editor.preview.copy_code:
+  en: "Copy the code"
+  pl: "Kopiuj kod"
 editor.preview.empty:
   en: "Nothing to preview yet."
   pl: "Nie ma jeszcze nic do podglądu."

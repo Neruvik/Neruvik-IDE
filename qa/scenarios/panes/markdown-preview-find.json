@@ -1,0 +1,16 @@
+{
+  "name": "Find in a Markdown preview goes to the text",
+  "feature": "editing.markdown-preview",
+  "fixture": "rust-basic",
+  "files": {"notes.md": "# Notes\n\nsome words\n"},
+  "modes": ["headless"],
+  "steps": [
+    {"open": "notes.md"},
+    {"click": "Preview"},
+    {"expect": {"visible": "some words"}},
+    {"keys": "Mod+F"},
+    {"type": "words"},
+    {"keys": "Enter"},
+    {"expect": {"cursor": [3, 6], "dirty": false}}
+  ]
+}

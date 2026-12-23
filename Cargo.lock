@@ -3169,6 +3169,7 @@ dependencies = [
  "neruvik-plugin-api",
  "neruvik-plugin-host",
  "p12-keystore",
+ "percent-encoding",
  "portable-pty",
  "pulldown-cmark",
  "raw-window-handle",

@@ -239,7 +239,7 @@ impl App {
             self.open_map();
         }
         match action {
-            Some(TreeAction::Open(path)) => self.open_tab(&path),
+            Some(TreeAction::Open(path)) => self.open_to_read(&path),
             Some(TreeAction::Search(folder)) => self.open_folder_search(ctx, folder),
             Some(TreeAction::Menu(action)) => self.tree_action(action, ctx),
             None => {}
@@ -466,7 +466,7 @@ impl App {
     pub(super) fn perform_search(&mut self, item: SearchItem, ctx: &Context) {
         self.palette.open = false;
         match item {
-            SearchItem::File(path) => self.open_tab(&path),
+            SearchItem::File(path) => self.open_to_read(&path),
             SearchItem::OpenProject => self.pick_project(ctx),
             SearchItem::NewScratch => self.scratch.open = true,
             SearchItem::Scratches | SearchItem::Plugins => {
