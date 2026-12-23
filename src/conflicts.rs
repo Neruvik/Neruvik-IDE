@@ -603,7 +603,7 @@ If you can, run a build or the tests to check the result."
             view.labels.incoming
         );
         let diff = git::texts_diff(&view.path, &title, &base, &side);
-        self.git.set_diff(diff);
+        self.set_diff(diff);
         self.show_tool(tools::Tool::Diff);
     }
 

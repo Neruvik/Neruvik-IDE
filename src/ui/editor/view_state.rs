@@ -9,7 +9,7 @@ pub(crate) enum Place {
     /// The document's own tab.
     #[default]
     Tab,
-    /// The working copy's side of a comparison.
+    /// The working copy's side of a comparison or of the diff tab.
     Compare,
 }
 
@@ -25,6 +25,8 @@ pub(crate) struct ViewState {
     /// What is folded, and the text the view shows for it.
     pub(crate) folds: FoldView,
     pub(crate) highlight: Option<Highlight>,
+    /// The comparison whose unchanged lines are folded in this view.
+    pub(crate) folded_for: Option<u64>,
     aside: Option<Box<Aside>>,
 }
 

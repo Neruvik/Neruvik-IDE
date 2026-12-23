@@ -32,6 +32,8 @@ pub struct Look {
     pub layout: Layout,
     pub whitespace: Whitespace,
     pub show_chars: bool,
+    /// Side by side shows every line, rather than folding long runs of unchanged ones.
+    pub whole: bool,
 }
 
 /// What the person can do with the diff in front of them.
@@ -119,6 +121,8 @@ pub struct State {
     /// The entries on screen in the last frame, to jump only when the target is out of view.
     visible: std::ops::Range<usize>,
     built: Option<Built>,
+    /// The two whole texts of the side-by-side view, when the diff has them.
+    pub(crate) sides: Option<crate::compare::sides::Sides>,
 }
 
 enum Entry {
@@ -166,6 +170,12 @@ impl State {
 
     /// Jump to the next (`1`) or previous (`-1`) change.
     pub fn step(&mut self, by: isize) {
+        if self.two_views()
+            && let Some(sides) = &mut self.sides
+        {
+            sides.step(by);
+            return;
+        }
         let total = self.built.as_ref().map_or(0, |built| built.changes.len());
         if total == 0 {
             return;
@@ -186,12 +196,27 @@ impl State {
         self.jump = (!shown).then_some(next);
     }
 
+    /// Whether the diff is shown as two whole texts rather than as its hunks.
+    pub(crate) fn two_views(&self) -> bool {
+        self.whole().is_some()
+    }
+
+    fn whole(&self) -> Option<&crate::compare::sides::Sides> {
+        self.sides
+            .as_ref()
+            .filter(|_| self.look.layout == Layout::Split)
+    }
+
     pub fn change_count(&self) -> usize {
+        if let Some(sides) = self.whole() {
+            return sides.change_count();
+        }
         self.built.as_ref().map_or(0, |built| built.changes.len())
     }
 
     pub fn current_change(&self) -> usize {
-        self.current
+        self.whole()
+            .map_or(self.current, crate::compare::sides::Sides::current_change)
     }
 
     fn build(&mut self, diff: &Diff) {
@@ -268,6 +293,15 @@ impl State {
             self.jump = Some(self.current);
         }
         self.built = Some(built);
+    }
+
+    /// Draw what is above the two texts of the side-by-side view.
+    pub(crate) fn bars(&mut self, ui: &mut Ui, diff: &Diff, caps: Caps) -> Vec<Event> {
+        let mut events = Vec::new();
+        bars::title(ui, diff, caps, 0, &mut events);
+        bars::options(ui, self, caps, &mut events);
+        bars::side_labels(ui, diff);
+        events
     }
 
     /// Draw the diff tab's content and report what was asked of it.

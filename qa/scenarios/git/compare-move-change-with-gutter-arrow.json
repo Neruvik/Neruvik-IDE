@@ -46,9 +46,8 @@
     },
     {
       "expect": {
-        "files": {
-          "notes.txt": "one\ntwo\nthree\nfour\nfive\n"
-        }
+        "text": "one\ntwo\nthree\nfour\nfive\n",
+        "dirty": true
       }
     }
   ]

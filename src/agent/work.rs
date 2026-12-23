@@ -296,7 +296,7 @@ impl App {
         match reply {
             WorkJob::Snapshot { result, start } => self.finish_snapshot(result, *start, ctx),
             WorkJob::Diff(Ok(diff)) => {
-                self.git.set_diff(diff);
+                self.set_diff(diff);
                 self.show_tool(tools::Tool::Diff);
             }
             WorkJob::Diff(Err(error)) => self.status = error,

@@ -1006,14 +1006,16 @@ impl App {
         if self.tool.is_some_and(|tool| {
             !matches!(
                 tool,
-                tools::Tool::Elasticsearch | tools::Tool::Settings | tools::Tool::Compare
+                tools::Tool::Elasticsearch
+                    | tools::Tool::Settings
+                    | tools::Tool::Compare
+                    | tools::Tool::Diff
             )
         }) && self.tool_rect.is_none()
             && !(self.dock.is_some() && self.dock_max)
         {
             ctx.request_repaint();
         }
-        self.diff_window(ctx);
         self.compare_window(ctx);
         self.stash_branch_window(ctx);
         self.rewrite_window(ctx);

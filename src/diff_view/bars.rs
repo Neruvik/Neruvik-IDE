@@ -190,24 +190,20 @@ pub(super) fn options(ui: &mut Ui, state: &mut State, caps: Caps, events: &mut V
             }
         }
     }
-    let room = (right - x - 12.0).max(60.0);
+    let whole_room = right - x - 12.0;
+    let taken = if state.two_views() { COLLAPSE } else { 0.0 };
+    let room = (whole_room - taken).max(60.0);
     whitespace(ui, state, pos2(x, top), room, events);
-    if state.look.layout == Layout::Split
+    let used = picker_width(ui, state.look.whitespace, room) + 10.0;
+    let beside = pos2(x + used, top);
+    if state.two_views() {
+        let mut collapse = !state.look.whole;
+        collapse_toggle(ui, beside, whole_room - used, &mut collapse);
+        state.look.whole = !collapse;
+    } else if state.look.layout == Layout::Split
         && let Some(kind) = caps.move_changes
     {
-        let label = format!(
-            "{} {}",
-            t!("diff.ws.label"),
-            mode_label(state.look.whitespace)
-        );
-        let width = ui
-            .painter()
-            .layout_no_wrap(label, FontId::proportional(12.5), pal().ink)
-            .size()
-            .x
-            + 52.0;
-        let used = width.max(150.0).min(room) + 10.0;
-        arrow_hint(ui, pos2(x + used, top), room - used, kind);
+        arrow_hint(ui, beside, room - used, kind);
     }
     if state.look != looked {
         events.push(Event::Look { keep: None });
@@ -331,6 +327,68 @@ pub(crate) fn menu_row(ui: &mut Ui, title: &str, hint: &str, selected: bool) -> 
     response.clicked()
 }
 
+fn whitespace_label(mode: Whitespace) -> String {
+    format!("{} {}", t!("diff.ws.label"), mode_label(mode))
+}
+
+/// How wide the whitespace button is when it has this much room.
+fn picker_width(ui: &Ui, mode: Whitespace, room: f32) -> f32 {
+    let font = FontId::proportional(12.5);
+    let label = ui
+        .painter()
+        .layout_no_wrap(whitespace_label(mode), font, pal().ink);
+    (label.size().x + 52.0).max(150.0).min(room)
+}
+
+/// How much room the switch of [`collapse_toggle`] needs with a gap before it.
+pub(crate) const COLLAPSE: f32 = 40.0;
+
+/// The switch that folds long runs of unchanged lines, with only an icon when there is no room
+/// for its label; how wide it is.
+pub(crate) fn collapse_toggle(ui: &mut Ui, at: egui::Pos2, room: f32, on: &mut bool) -> f32 {
+    let label = t!("diff.collapse");
+    let font = FontId::proportional(12.5);
+    let ink = if *on { pal().active_ink } else { pal().muted };
+    let text = ui.painter().layout_no_wrap(label.to_string(), font, ink);
+    let labelled = text.size().x + 24.0 <= room;
+    let width = if labelled { text.size().x + 24.0 } else { 30.0 };
+    let rect = Rect::from_min_size(at, vec2(width, 30.0));
+    let response = ui.interact(rect, ui.make_persistent_id("diff-collapse"), Sense::click());
+    response.widget_info(|| {
+        egui::WidgetInfo::selected(egui::Role::Button, true, *on, label.to_string())
+    });
+    let fill = match (*on, response.hovered()) {
+        (true, _) => pal().active,
+        (false, true) => pal().hover,
+        (false, false) => pal().card,
+    };
+    let border = Stroke::new(1.0_f32, pal().line);
+    ui.painter()
+        .rect(rect, 8, fill, border, egui::StrokeKind::Inside);
+    if labelled {
+        ui.painter()
+            .galley(rect.center() - text.size() / 2.0, text, ink);
+    } else {
+        // Two arrows that meet.
+        for down in [-1.0, 1.0] {
+            let tip = rect.center() + vec2(0.0, 2.0 * down);
+            let wings = [-4.0, 4.0].map(|x| tip + vec2(x, 4.0 * down));
+            let arrow = vec![wings[0], tip, wings[1]];
+            ui.painter()
+                .add(egui::Shape::line(arrow, Stroke::new(1.5_f32, ink)));
+        }
+    }
+    let hint = if labelled {
+        t!("diff.collapse_hint").into_owned()
+    } else {
+        format!("{label}: {}", t!("diff.collapse_hint"))
+    };
+    if response.on_hover_text(hint).clicked() {
+        *on = !*on;
+    }
+    width
+}
+
 /// The whitespace button and its menu. Gives the new "remember for this project" choice when it
 /// was toggled. `chars` and `keep` are left out where the menu does not offer them.
 pub(crate) fn whitespace_picker(
@@ -341,14 +399,8 @@ pub(crate) fn whitespace_picker(
     chars: Option<&mut bool>,
     keep: Option<&mut bool>,
 ) -> Option<bool> {
-    let label = format!("{} {}", t!("diff.ws.label"), mode_label(*mode));
-    let width = ui
-        .painter()
-        .layout_no_wrap(label.clone(), FontId::proportional(12.5), pal().ink)
-        .size()
-        .x
-        + 52.0;
-    let rect = Rect::from_min_size(at, vec2(width.max(150.0).min(room), 30.0));
+    let label = whitespace_label(*mode);
+    let rect = Rect::from_min_size(at, vec2(picker_width(ui, *mode, room), 30.0));
     let mut ui = ui.new_child(egui::UiBuilder::new().max_rect(rect));
     let mut keep_change = None;
     chrome::picker(

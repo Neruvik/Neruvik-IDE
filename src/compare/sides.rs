@@ -1,17 +1,19 @@
 //! The two texts of a comparison, each with its own gutter, and what connects their changes.
 
+use super::folds::{Hidden, View};
 use super::scroll::Sync;
-use super::{Alignment, Block, Compare, Match, Side, align, row_at};
+use super::{Alignment, Block, Match, Side, align, row_at};
 use crate::diff_view::Colors;
 use crate::diff_view::Whitespace;
-use crate::ui::editor::{Edit, Highlight, Look, Margin, Ready, Source, TEXT_TOP};
-use crate::{App, Color32, FontId, Stroke, Ui, pal};
-use egui::{Id, Rect, ScrollArea, Shape, pos2, vec2};
+use crate::ui::editor::{Edit, Look, Margin, Ready, TEXT_TOP, carried, fold_lines, view_id};
+use crate::{App, Color32, Context, Document, FontId, Path, Stroke, Ui, Workspace, pal};
+use egui::{Id, Rect, Role, ScrollArea, Shape, Vec2, WidgetInfo, pos2, vec2};
 use neruvik_editor::gutter::{
-    self, ActionId, CaretLine, ColorRole, Column, ColumnId, Columns, Decoration, EDGE, Event,
-    Extent, Fill, Gutter, Icon, LineRows, Mark, TextArea,
+    self, ActionId, ColorRole, Column, ColumnId, Columns, Decoration, EDGE, Event, Extent, Fill,
+    Icon, Mark,
 };
 use std::ops::Range;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 const ROW: f32 = 20.0;
 /// The room between the sides, where a change of one meets that of the other.
@@ -19,28 +21,221 @@ const LINK: f32 = 28.0;
 /// Points between a side's text and what is left of it.
 const TEXT_LEFT: f32 = 6.0;
 const NUMBERS: f32 = 42.0;
-const ARROWS: f32 = 32.0;
+const BUTTONS: f32 = 32.0;
+/// Room after the longest line when the texts are scrolled to their right end.
+const TEXT_RIGHT: f32 = 40.0;
 
-/// The arrows that move a change to the other side.
-const TAKES: ColumnId = ColumnId("compare.take");
-/// Moves the change that starts at the line to the working copy.
-const TAKE: ActionId = ActionId("compare.take");
+/// Moves the left side's lines of a change to the right side.
+pub(crate) const TAKE: ActionId = ActionId("compare.take");
+
+/// A button beside every change, in a column of its own between the two texts.
+#[derive(Clone, Debug)]
+pub(crate) struct Button {
+    pub(crate) action: ActionId,
+    pub(crate) glyph: &'static str,
+    pub(crate) role: ColorRole,
+    pub(crate) tooltip: String,
+    /// Also beside changes that only add lines, which the left side has nothing of.
+    pub(crate) additions: bool,
+    /// Its column keeps its room while the button cannot be used.
+    pub(crate) enabled: bool,
+}
+
+impl Button {
+    fn column(&self) -> ColumnId {
+        ColumnId(self.action.0)
+    }
+
+    fn is_beside(&self, block: &Block) -> bool {
+        self.enabled && (self.additions || !block.left.is_empty())
+    }
+}
+
+/// Two texts next to each other that scroll together, with their changes joined.
+pub(crate) struct Sides {
+    /// Tells the folds these sides made in the editor from those of another comparison.
+    serial: u64,
+    texts: [String; 2],
+    whitespace: Whitespace,
+    /// Spaces and tabs are drawn.
+    blanks: bool,
+    /// The change the counter is at.
+    current: usize,
+    jump: Option<usize>,
+    /// The documents of the sides that are only read.
+    readers: [Option<Document>; 2],
+    cache: Option<Cached>,
+    /// The texts that changed since `cache` was made.
+    stale: [bool; 2],
+    /// Long runs of unchanged lines are folded.
+    collapse: bool,
+    /// The runs are to be found again, rather than followed as they are.
+    refold: bool,
+    hidden: Vec<Hidden>,
+    /// Where runs were that were opened, in characters of the right text: they stay open.
+    opened: Vec<usize>,
+    /// Grows whenever other lines are to be folded.
+    version: u64,
+    /// The version each side has folded, and the state its folds were in then.
+    folded: [Option<(u64, u64)>; 2],
+    /// What the last frame showed, to stay there when the texts change.
+    seen: Option<Seen>,
+    /// Where to scroll in the next frame.
+    scroll_to: Option<f32>,
+    /// How far both texts are scrolled to the right, and how far they can be.
+    across: f32,
+    reach: f32,
+}
+
+impl Default for Sides {
+    fn default() -> Self {
+        static SERIAL: AtomicU64 = AtomicU64::new(1);
+        Self {
+            serial: SERIAL.fetch_add(1, Ordering::Relaxed),
+            texts: Default::default(),
+            whitespace: Whitespace::default(),
+            blanks: false,
+            current: 0,
+            jump: None,
+            readers: [None, None],
+            cache: None,
+            stale: [false; 2],
+            collapse: false,
+            refold: true,
+            hidden: Vec::new(),
+            opened: Vec::new(),
+            version: 0,
+            folded: [None; 2],
+            seen: None,
+            scroll_to: None,
+            across: 0.0,
+            reach: 0.0,
+        }
+    }
+}
+
+impl Sides {
+    /// The texts, shown from their first change, or from the last one.
+    pub(crate) fn new(texts: [String; 2], last: bool) -> Self {
+        let first = if last { usize::MAX } else { 0 };
+        Self {
+            texts,
+            current: first,
+            jump: Some(first),
+            scroll_to: Some(0.0),
+            ..Self::default()
+        }
+    }
+
+    pub(crate) fn text(&self, side: Side) -> &str {
+        &self.texts[side as usize]
+    }
+
+    /// Shows `text` on a side; the view stays where it is.
+    pub(crate) fn set_text(&mut self, side: Side, text: &str) {
+        self.refold |= self.change_text(side, text);
+    }
+
+    /// Shows what was typed on the right side. What is folded stays folded and nothing else
+    /// folds, so that no line disappears while it is worked on.
+    pub(crate) fn follow_text(&mut self, text: &str) {
+        self.change_text(Side::Right, text);
+    }
+
+    fn change_text(&mut self, side: Side, text: &str) -> bool {
+        let shown = &mut self.texts[side as usize];
+        if shown == text {
+            return false;
+        }
+        if side == Side::Right {
+            let places = self.hidden.iter_mut().map(|hidden| &mut hidden.at);
+            for at in places.chain(&mut self.opened) {
+                *at = carried(*at, shown, text);
+            }
+        }
+        text.clone_into(shown);
+        self.stale[side as usize] = true;
+        true
+    }
+
+    pub(crate) fn collapses(&self) -> bool {
+        self.collapse
+    }
+
+    /// Folds long runs of unchanged lines, or shows every line.
+    pub(crate) fn set_collapse(&mut self, collapse: bool) {
+        if self.collapse != collapse {
+            self.collapse = collapse;
+            self.refold = true;
+            self.opened.clear();
+        }
+    }
+
+    pub(crate) fn whitespace(&self) -> Whitespace {
+        self.whitespace
+    }
+
+    pub(crate) fn set_whitespace(&mut self, whitespace: Whitespace) {
+        self.refold |= self.whitespace != whitespace;
+        self.whitespace = whitespace;
+    }
+
+    pub(crate) fn show_blanks(&mut self, blanks: bool) {
+        self.blanks = blanks;
+    }
+
+    pub(crate) fn change_count(&self) -> usize {
+        self.cache
+            .as_ref()
+            .map_or(0, |cached| cached.alignment.blocks.len())
+    }
+
+    pub(crate) fn current_change(&self) -> usize {
+        self.current
+    }
+
+    /// Goes to a change `by` places away, if there is any.
+    pub(crate) fn step(&mut self, by: isize) {
+        if let Some(last) = self.change_count().checked_sub(1) {
+            self.current = self.current.saturating_add_signed(by).min(last);
+            self.jump = Some(self.current);
+        }
+    }
+
+    pub(crate) fn jump_to_first(&mut self) {
+        self.jump = Some(0);
+    }
+
+    /// A change and the character of the right text it starts at.
+    pub(crate) fn change(&self, index: usize) -> Option<(&Block, usize)> {
+        let cached = self.cache.as_ref()?;
+        let block = cached.alignment.blocks.get(index)?;
+        let start = cached
+            .line_start(Side::Right, block.right.start)
+            .unwrap_or_else(|| self.texts[1].chars().count());
+        Some((block, start))
+    }
+}
 
 /// What is worked out from the two texts.
-pub(super) struct Cached {
+struct Cached {
     whitespace: Whitespace,
-    pub(super) alignment: Alignment,
-    sync: Sync,
+    alignment: Alignment,
+    /// Every line of both texts.
     lines: [Vec<Line>; 2],
+    /// What is left of them on screen.
+    view: View,
+    sync: Sync,
 }
 
 /// A line of one side.
-struct Line {
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct Line {
     /// Its row in the alignment.
-    row: usize,
+    pub(super) row: usize,
     /// Where it starts in the text, in bytes and in characters.
     byte: usize,
-    char: usize,
+    pub(super) char: usize,
 }
 
 impl Cached {
@@ -64,54 +259,184 @@ impl Cached {
                 })
                 .collect()
         });
-        Self {
+        let mut cached = Self {
             whitespace,
-            sync: Sync::new(&alignment.rows, ROW),
+            view: View::default(),
+            sync: Sync::default(),
             lines,
             alignment,
-        }
+        };
+        cached.hide(&[]);
+        cached
+    }
+
+    /// Leaves these runs of lines out of what is on screen.
+    fn hide(&mut self, hidden: &[Hidden]) {
+        self.view = View::new(&self.alignment, &self.lines, hidden);
+        self.sync = Sync::new(self.view.rows(&self.alignment), ROW);
+    }
+
+    /// The line of the right text this far down on screen.
+    fn right_line_at(&self, offset: f32) -> usize {
+        self.view.real_line(Side::Right, row_at(offset / ROW))
     }
 
     /// Where a line of a side starts, in characters.
-    pub(super) fn line_start(&self, side: Side, line: usize) -> Option<usize> {
+    fn line_start(&self, side: Side, line: usize) -> Option<usize> {
         self.lines[side as usize].get(line).map(|line| line.char)
     }
 }
 
 /// What the comparison showed in the last frame.
 #[derive(Clone, Copy, Debug)]
-pub(super) struct Seen {
+struct Seen {
     scroll: f32,
     view: f32,
     /// How far the right side was scrolled.
     right: f32,
 }
 
-impl Compare {
-    /// Lines the texts up again after they changed. The right side, which may be edited, stays
-    /// where it is on screen.
-    fn ensure_alignment(&mut self) {
-        if self
+impl Sides {
+    /// Lines the texts up again after they changed, and folds what is to be folded. The right
+    /// side, which may be edited, stays where it is on screen. `keep` are places in the right
+    /// text that are not to be folded.
+    fn ensure_alignment(&mut self, keep: &[usize]) {
+        let known = self
             .cache
             .as_ref()
-            .is_some_and(|cached| cached.whitespace == self.whitespace)
-        {
+            .filter(|cached| self.stale == [false; 2] && cached.whitespace == self.whitespace);
+        if known.is_some() && !self.refold {
             return;
         }
-        let cached = Cached::new(&self.texts, self.whitespace);
-        self.current = self
-            .current
-            .min(cached.alignment.blocks.len().saturating_sub(1));
+        let same_text = self.stale == [false; 2];
+        // The line at the top stays there when lines above it fold or open.
+        let top = self.seen.and_then(|seen| {
+            let cached = self.cache.as_ref().filter(|_| !self.stale[1])?;
+            Some((cached.right_line_at(seen.right), seen.right % ROW))
+        });
+        let mut cached = match self.cache.take() {
+            Some(cached) if same_text && cached.whitespace == self.whitespace => cached,
+            _ => Cached::new(&self.texts, self.whitespace),
+        };
+        self.stale = [false; 2];
+        self.hidden = if !self.collapse {
+            Vec::new()
+        } else if std::mem::take(&mut self.refold) {
+            super::folds::unchanged(&cached.alignment, &cached.lines, &self.opened, keep)
+        } else {
+            super::folds::still_unchanged(&self.hidden, &cached.alignment, &cached.lines)
+        };
+        self.refold = false;
+        cached.hide(&self.hidden);
+        self.version += 1;
+        let last = cached.alignment.blocks.len().saturating_sub(1);
+        self.current = self.current.min(last);
+        self.jump = self.jump.map(|jump| jump.min(last));
         if let Some(seen) = self.seen {
-            self.scroll_to = Some(cached.sync.scroll_for(
-                Side::Right,
-                seen.right,
-                seen.scroll,
-                seen.view,
-            ));
+            let right = top.map_or(seen.right, |(line, into)| {
+                cached.view.display_line(Side::Right, line) as f32 * ROW + into
+            });
+            let scroll = cached
+                .sync
+                .scroll_for(Side::Right, right, seen.scroll, seen.view);
+            self.scroll_to = Some(scroll);
         }
         self.cache = Some(cached);
     }
+
+    /// Opens a folded run on both sides, for good.
+    fn open(&mut self, index: usize) {
+        if index < self.hidden.len() {
+            self.opened.push(self.hidden.remove(index).at);
+            self.refresh_view();
+        }
+    }
+
+    /// Shows the lines again after `hidden` changed.
+    fn refresh_view(&mut self) {
+        let top = self
+            .seen
+            .zip(self.cache.as_ref())
+            .map(|(seen, cached)| (seen, cached.right_line_at(seen.right), seen.right % ROW));
+        let Some(cached) = &mut self.cache else {
+            return;
+        };
+        cached.hide(&self.hidden);
+        self.version += 1;
+        if let Some((seen, line, into)) = top {
+            let right = cached.view.display_line(Side::Right, line) as f32 * ROW + into;
+            let scroll = cached
+                .sync
+                .scroll_for(Side::Right, right, seen.scroll, seen.view);
+            self.scroll_to = Some(scroll);
+        }
+    }
+
+    /// Takes over the runs the editor opened on its own: for a jump into one, or for an edit
+    /// at its edge.
+    fn follow_folds(&mut self, tab: &Document) {
+        let folds = &tab.view.folds;
+        if tab.view.folded_for != Some(self.serial)
+            || (!self.stale[1]
+                && self.folded[1].is_some_and(|(_, state)| state == folds.generation()))
+        {
+            return;
+        }
+        let lines = crate::carets::Lines::new(&tab.text);
+        let folded: Vec<Hidden> = folds
+            .folded(&tab.text)
+            .into_iter()
+            .map(|(first, last)| Hidden::new(first, last, lines.start(first)))
+            .collect();
+        let gone = self.hidden.iter().filter(|old| {
+            let line = lines.line(old.at.min(lines.end(lines.count() - 1)));
+            !folded.iter().any(|new| new.holds(line))
+        });
+        let gone: Vec<usize> = gone.map(|old| old.at).collect();
+        self.opened.extend(gone);
+        if self.hidden != folded {
+            self.hidden = folded;
+            if self.stale == [false; 2] {
+                self.refresh_view();
+            }
+        }
+    }
+
+    /// Folds the runs on a side, unless its document has them folded already.
+    fn fold_document(
+        &mut self,
+        ctx: &Context,
+        cached: &Cached,
+        (side, id): (Side, Id),
+        tab: &mut Document,
+    ) {
+        let state = |tab: &Document| Some((self.version, tab.view.folds.generation()));
+        if tab.view.folded_for == Some(self.serial) && self.folded[side as usize] == state(tab) {
+            return;
+        }
+        let wanted = super::folds::spans(&self.hidden, side, &cached.alignment, &cached.lines);
+        if wanted != tab.view.folds.folded(&tab.text) {
+            fold_lines(ctx, id, tab, &wanted);
+        }
+        tab.view.folded_for = Some(self.serial);
+        self.folded[side as usize] = state(tab);
+    }
+
+    /// The document of a side that is only read, with its runs folded.
+    fn reader(&mut self, ctx: &Context, cached: &Cached, side: Side, path: &Path) -> Document {
+        let text = &self.texts[side as usize];
+        let mut reader = self.readers[side as usize]
+            .take()
+            .filter(|reader| reader.text == *text && reader.relative == path)
+            .unwrap_or_else(|| Document::reading(path, text));
+        self.fold_document(ctx, cached, (side, reader_id(side)), &mut reader);
+        reader
+    }
+}
+
+/// The id of the text of a side that is only read.
+fn reader_id(side: Side) -> Id {
+    Id::unique(("compare-reader", side as usize))
 }
 
 /// The lines of a side in a part of its text this far down and this high.
@@ -141,6 +466,11 @@ fn block_fill(block: &Block, colors: &Colors) -> Color32 {
     }
 }
 
+/// The background of the line that stands for folded lines, from edge to edge.
+fn marker_fill() -> Color32 {
+    pal().soft_line
+}
+
 fn current_tint() -> Color32 {
     let accent = pal().accent;
     Color32::from_rgba_unmultiplied(accent.r(), accent.g(), accent.b(), 22)
@@ -165,7 +495,11 @@ fn decorations(
     };
     let mut marks = Vec::new();
     for at in lines.clone() {
-        let line = &cached.lines[side as usize][at];
+        if cached.view.is_marker(side, at) {
+            marks.push(solid(Extent::Line(at), marker_fill()));
+            continue;
+        }
+        let (line, start) = cached.view.line(side, at);
         let row = &cached.alignment.rows[line.row];
         if let Some(color) = line_fill(row.kind, colors) {
             marks.push(solid(Extent::Line(at), color));
@@ -179,12 +513,12 @@ fn decorations(
             else {
                 continue;
             };
-            let start = line.char + before.chars().count();
+            let start = start + before.chars().count();
             let end = start + marked.chars().count();
             marks.push(solid(Extent::Text(start..end), word_color));
         }
     }
-    for block in &cached.alignment.blocks {
+    for block in cached.view.blocks() {
         let missing = block.lines(side);
         if missing.is_empty() && (lines.start..=lines.end).contains(&missing.start) {
             marks.push(solid(
@@ -196,119 +530,54 @@ fn decorations(
     marks
 }
 
-/// The arrows beside the changes of the left side that can be moved to the right one.
-fn take_marks(alignment: &Alignment) -> Vec<Mark> {
-    alignment
-        .blocks
+/// The line of the left side that the buttons of a change are beside: its first one, or the one
+/// after the place where the left side lacks lines.
+fn button_line(block: &Block, count: usize) -> usize {
+    block.left.start.min(count.saturating_sub(1))
+}
+
+/// The buttons beside the changes; `count` is how many lines the left side has.
+fn button_marks(blocks: &[Block], buttons: &[Button], count: usize) -> Vec<Mark> {
+    let marks = buttons.iter().flat_map(|button| {
+        blocks
+            .iter()
+            .filter(|block| button.is_beside(block))
+            .map(|block| Mark {
+                line: button_line(block, count),
+                icon: Icon::Label(button.glyph),
+                role: button.role,
+                place: gutter::Place::Column(button.column()),
+                tooltip: Some(button.tooltip.clone()),
+                action: Some(button.action),
+            })
+    });
+    marks.collect()
+}
+
+/// The change whose button was clicked, with what the button does.
+fn pressed(
+    event: Event,
+    blocks: &[Block],
+    buttons: &[Button],
+    count: usize,
+) -> Option<(ActionId, usize)> {
+    let Event::Action { line, action } = event else {
+        return None;
+    };
+    let button = buttons.iter().find(|button| button.action == action)?;
+    let block = blocks
         .iter()
-        .filter(|block| !block.left.is_empty())
-        .map(|block| Mark {
-            line: block.left.start,
-            icon: Icon::Label("\u{bb}"),
-            role: ColorRole::Accent,
-            place: gutter::Place::Column(TAKES),
-            tooltip: Some(t!("compare.take").into_owned()),
-            action: Some(TAKE),
-        })
-        .collect()
+        .position(|block| button.is_beside(block) && button_line(block, count) == line)?;
+    Some((action, block))
 }
 
-/// The lines of a text that is only read.
-struct Plain;
-
-impl gutter::Lines for Plain {}
-
-/// A side that is only read, with its colored text.
-#[derive(Default)]
-pub(super) struct Pane {
-    highlight: Highlight,
-}
-
-/// Where and with what a side that is only read is drawn.
-struct Reading<'a> {
-    side: Side,
-    area: Rect,
-    offset: f32,
-    marks: &'a [Mark],
-    decorations: &'a [Decoration],
-}
-
-impl Pane {
-    /// Draws the text with its gutter, which stands at the middle of the comparison; what was
-    /// clicked in the gutter.
-    fn show(
-        &mut self,
-        ui: &mut Ui,
-        reading: &Reading<'_>,
-        text: &str,
-        source: &Source<'_>,
-    ) -> Option<Event> {
-        let area = reading.area;
-        let numbers = Column::Numbers { width: NUMBERS };
-        let columns = match reading.side {
-            Side::Left => Columns::new(
-                gutter::Side::Right,
-                vec![
-                    Column::Marks {
-                        id: TAKES,
-                        width: ARROWS,
-                    },
-                    numbers,
-                ],
-            ),
-            Side::Right => Columns::new(gutter::Side::Left, vec![numbers]),
-        };
-        let mut beside = area;
-        let mut code = area;
-        match reading.side {
-            Side::Left => {
-                code.max.x -= columns.width();
-                beside.min.x = code.max.x;
-            }
-            Side::Right => {
-                code.min.x += columns.width();
-                beside.max.x = code.min.x;
-            }
-        }
-        let mut ui = ui.new_child(egui::UiBuilder::new().max_rect(area));
-        ui.set_clip_rect(area.intersect(ui.clip_rect()));
-        let galley = self.highlight.galley(&ui, text, source);
-        let origin = pos2(code.left() + TEXT_LEFT, area.top() - reading.offset);
-        let rows = LineRows::new(&galley, ROW);
-        let mut style = crate::gutter::style(source.font.clone(), ROW);
-        style.colors.separator = Color32::TRANSPARENT;
-        let lines = TextArea {
-            galley: &galley,
-            origin,
-            rows: &rows,
-            band: area.x_range(),
-        };
-        for decoration in reading.decorations {
-            ui.painter().add(decoration.shape(&style, &lines));
-        }
-        ui.painter()
-            .with_clip_rect(code.intersect(ui.clip_rect()))
-            .galley(origin, galley, pal().ink);
-        Gutter {
-            id: Id::unique(("compare-gutter", reading.side as usize)),
-            columns: &columns,
-            style: &style,
-            marks: reading.marks,
-            lines: &Plain,
-            caret: CaretLine::None,
-            rows: &rows,
-            text_top: origin.y,
-        }
-        .show(&mut ui, beside)
-    }
-}
-
-/// Joins the lines of each change in view on the left with those on the right.
+/// Joins the lines of each change in view on the left with those on the right, and the lines
+/// that stand for the same folded ones.
 fn connect(
     ui: &Ui,
     area: Rect,
     offsets: [f32; 2],
-    blocks: &[Block],
+    view: &View,
     (current, colors): (usize, &Colors),
 ) {
     let painter = ui.painter().with_clip_rect(area.intersect(ui.clip_rect()));
@@ -321,20 +590,27 @@ fn connect(
             (y(lines.start), y(lines.end))
         }
     };
-    for (index, block) in blocks.iter().enumerate() {
-        let (left, right) = (
-            span(&block.left, offsets[0]),
-            span(&block.right, offsets[1]),
-        );
-        if left.0.min(right.0) > area.bottom() || left.1.max(right.1) < area.top() {
-            continue;
+    let band = |left: &Range<usize>, right: &Range<usize>| {
+        let (left, right) = (span(left, offsets[0]), span(right, offsets[1]));
+        let seen = left.0.min(right.0) <= area.bottom() && left.1.max(right.1) >= area.top();
+        seen.then(|| {
+            vec![
+                pos2(area.left(), left.0),
+                pos2(area.right(), right.0),
+                pos2(area.right(), right.1),
+                pos2(area.left(), left.1),
+            ]
+        })
+    };
+    for (left, right) in view.markers() {
+        if let Some(points) = band(&(left..left + 1), &(right..right + 1)) {
+            painter.add(Shape::convex_polygon(points, marker_fill(), Stroke::NONE));
         }
-        let points = vec![
-            pos2(area.left(), left.0),
-            pos2(area.right(), right.0),
-            pos2(area.right(), right.1),
-            pos2(area.left(), left.1),
-        ];
+    }
+    for (index, block) in view.blocks().iter().enumerate() {
+        let Some(points) = band(&block.left, &block.right) else {
+            continue;
+        };
         let fill = block_fill(block, colors);
         painter.add(Shape::convex_polygon(points.clone(), fill, Stroke::NONE));
         if index == current {
@@ -345,175 +621,315 @@ fn connect(
 
 /// What was done in the two texts during a frame.
 #[derive(Default)]
-pub(super) struct Done {
-    /// The change whose arrow was pressed.
-    pub(super) take: Option<usize>,
+pub(crate) struct Done {
+    /// The button that was clicked and the change it is beside.
+    pub(crate) pressed: Option<(ActionId, usize)>,
     /// What was done in the editor of the right side, when there is one.
-    pub(super) edit: Option<Edit>,
+    pub(crate) edit: Option<Edit>,
+    /// The character that was clicked in a right side that can be opened for editing.
+    pub(crate) open_at: Option<usize>,
+}
+
+/// What two texts are shown with.
+#[derive(Clone, Copy)]
+pub(crate) struct Shown<'a> {
+    /// The file they are versions of.
+    pub(crate) path: &'a Path,
+    pub(crate) buttons: &'a [Button],
+    /// The editor of the right side, when it is edited.
+    pub(crate) ready: Option<&'a (usize, Ready)>,
+    /// The right side is only read, but a click in it asks to edit it there.
+    pub(crate) can_open: bool,
 }
 
 impl App {
     /// The two texts in the rest of `ui`, scrolling together.
-    pub(super) fn compared_sides(
-        &mut self,
-        ui: &mut Ui,
-        compare: &mut Compare,
-        ready: Option<&(usize, Ready)>,
-    ) -> Done {
-        compare.ensure_alignment();
-        let Some(cached) = compare.cache.take() else {
+    pub(crate) fn show_sides(&mut self, ui: &mut Ui, sides: &mut Sides, shown: Shown<'_>) -> Done {
+        self.fold_sides(ui.ctx(), sides, shown);
+        let Some(cached) = sides.cache.take() else {
             return Done::default();
         };
         let view = ui.available_height();
+        if ui.rect_contains_pointer(ui.available_rect_before_wrap()) {
+            sides.across -= ui.input(|input| input.smooth_scroll_delta.x);
+        }
+        sides.across = sides.across.clamp(0.0, sides.reach);
         let mut scroll = ScrollArea::vertical()
             .id_salt("compare-scroll")
             .auto_shrink([false, false]);
-        let wanted = compare.scroll_to.take();
-        let jump = compare
+        let wanted = sides.scroll_to.take();
+        let jump = sides
             .jump
             .take()
-            .and_then(|block| cached.alignment.blocks.get(block))
+            .and_then(|block| cached.view.blocks().get(block))
             .map(|block| cached.sync.scroll_to_row(block.first_row, view));
         if let Some(offset) = jump.or(wanted) {
             scroll = scroll.vertical_scroll_offset(offset);
         }
-        let done = scroll
+        let (done, unfold) = scroll
             .show_viewport(ui, |ui, viewport| {
                 ui.set_height(cached.sync.height().max(ROW));
                 let area = Rect::from_min_size(
                     ui.max_rect().min + vec2(0.0, viewport.top()),
                     vec2(ui.available_width(), viewport.height()),
                 );
-                self.sides_at(ui, compare, &cached, (area, viewport.top()), ready)
+                self.sides_at(ui, sides, &cached, (area, viewport.top()), shown)
             })
             .inner;
-        compare.cache = Some(cached);
+        sides.cache = Some(cached);
+        if let Some(index) = unfold {
+            sides.open(index);
+            ui.ctx().request_repaint();
+        }
         done
     }
 
-    /// The two texts in `area`, with the comparison scrolled this far.
+    /// Lines the texts up and folds the same runs of unchanged lines on both sides.
+    fn fold_sides(&mut self, ctx: &Context, sides: &mut Sides, shown: Shown<'_>) {
+        let Some((index, _)) = shown.ready else {
+            sides.ensure_alignment(&[]);
+            return;
+        };
+        let tab = &mut self.tabs[*index];
+        sides.follow_folds(tab);
+        let id = view_id(self.workspace.as_ref().map(Workspace::root), tab);
+        let mut keep = Vec::new();
+        if ctx.memory(|memory| memory.has_focus(id)) {
+            keep.push(tab.view.cursor);
+            keep.extend(self.carets.list().iter().map(|caret| caret.head));
+        }
+        sides.ensure_alignment(&keep);
+        if let Some(cached) = sides.cache.take() {
+            sides.fold_document(ctx, &cached, (Side::Right, id), tab);
+            sides.cache = Some(cached);
+        }
+    }
+
+    /// The two texts in `area`, with the comparison scrolled this far; what was done in them,
+    /// and the folded run whose marker was clicked.
     fn sides_at(
         &mut self,
         ui: &mut Ui,
-        compare: &mut Compare,
+        sides: &mut Sides,
         cached: &Cached,
         (area, scroll): (Rect, f32),
-        ready: Option<&(usize, Ready)>,
-    ) -> Done {
+        shown: Shown<'_>,
+    ) -> (Done, Option<usize>) {
         let view = area.height();
         let half = ((area.width() - LINK) / 2.0).max(0.0);
         let left = Rect::from_min_size(area.min, vec2(half, view));
         let link = Rect::from_min_size(left.right_top(), vec2(LINK, view));
         let right = Rect::from_min_max(link.right_top(), area.max);
         let offsets = [Side::Left, Side::Right].map(|side| cached.sync.offset(side, scroll, view));
-        compare.seen = Some(Seen {
+        sides.seen = Some(Seen {
             scroll,
             view,
             right: offsets[1],
         });
         let colors = Colors::compare();
-        let shown = (compare.current, &colors);
-        let marks = [Side::Left, Side::Right].map(|side| {
-            let index = side as usize;
-            let lines = lines_in(offsets[index], view, cached.lines[index].len());
-            decorations(cached, side, &compare.texts[index], lines, shown)
-        });
-        let blocks = &cached.alignment.blocks;
-        connect(ui, link, offsets, blocks, shown);
-        let arrows = if compare.editable() {
-            take_marks(&cached.alignment)
-        } else {
-            Vec::new()
-        };
+        let current = (sides.current, &colors);
+        connect(ui, link, offsets, &cached.view, current);
 
-        let font = FontId::monospace(13.0);
-        let source = self.code_source(&compare.path, &font, ROW);
-        let [left_pane, right_pane] = &mut compare.panes;
-        let reading = Reading {
-            side: Side::Left,
-            area: left,
-            offset: offsets[0],
-            marks: &arrows,
-            decorations: &marks[0],
-        };
-        let take = match left_pane.show(ui, &reading, &compare.texts[0], &source) {
-            Some(Event::Action { line, action: TAKE }) => blocks
-                .iter()
-                .position(|block| !block.left.is_empty() && block.left.start == line),
-            _ => None,
-        };
-        let Some((index, ready)) = ready else {
-            let reading = Reading {
-                side: Side::Right,
-                area: right,
-                offset: offsets[1],
-                marks: &[],
-                decorations: &marks[1],
+        let count = cached.view.line_count(Side::Left);
+        let marks = button_marks(cached.view.blocks(), shown.buttons, count);
+        let mut done = Done::default();
+        let mut unfold = None;
+        let mut reach: f32 = 0.0;
+        for (side, area) in [(Side::Left, left), (Side::Right, right)] {
+            let offset = offsets[side as usize];
+            let lines = lines_in(offset, view, cached.view.line_count(side));
+            let decorations =
+                decorations(cached, side, &sides.texts[side as usize], lines, current);
+            let part = Part {
+                side,
+                area,
+                offset: vec2(sides.across, offset),
+                room: vec2(sides.reach, cached.sync.height()),
+                buttons: shown.buttons,
+                marks: &marks,
+                decorations: &decorations,
+                blanks: sides.blanks,
             };
-            right_pane.show(ui, &reading, &compare.texts[1], &source);
-            return Done { take, edit: None };
-        };
-        let look = Look {
-            font,
-            row_height: ROW,
-            margin: Margin::Lines,
-            current_line: false,
-            wrap: false,
-            decorations: &marks[1],
-        };
-        let (edit, moved) = self.edited_side(ui, right, offsets[1], (*index, ready), &look);
-        if (moved - offsets[1]).abs() > 0.5 {
-            // The editor brought its caret into view: the comparison goes there with it.
-            compare.scroll_to = Some(cached.sync.scroll_for(Side::Right, moved, scroll, view));
-            if let Some(seen) = &mut compare.seen {
-                // Texts that changed as well are lined up around the caret.
-                seen.right = moved;
+            let ready = shown.ready.filter(|_| side == Side::Right);
+            let drawn = if let Some((index, ready)) = ready {
+                self.draw_part(ui, &part, |app, ui, look| {
+                    app.draw_editor(ui, *index, ready, look)
+                })
+            } else {
+                let mut reader = sides.reader(ui.ctx(), cached, side, shown.path);
+                let drawn = self.draw_part(ui, &part, |app, ui, look| {
+                    let marks = if side == Side::Left { part.marks } else { &[] };
+                    app.draw_reader(ui, reader_id(side), &mut reader, marks, look)
+                });
+                if side == Side::Right && shown.can_open {
+                    done.open_at = open_click(&drawn, &reader);
+                }
+                sides.readers[side as usize] = Some(reader);
+                drawn
+            };
+            reach = reach.max(drawn.reach);
+            unfold = unfold.or(drawn.edit.unfold);
+            if side == Side::Left {
+                let blocks = &cached.alignment.blocks;
+                let count = cached.lines[0].len();
+                done.pressed = drawn
+                    .edit
+                    .gutter
+                    .and_then(|event| pressed(event, blocks, shown.buttons, count));
             }
-            ui.ctx().request_repaint();
+            sides.follow_caret(ui.ctx(), cached, &part, drawn.moved);
+            if ready.is_some() {
+                done.edit = Some(drawn.edit);
+            }
         }
-        Done {
-            take,
-            edit: Some(edit),
-        }
+        sides.reach = reach.max(0.0);
+        (done, unfold)
     }
 
-    /// The working copy in its editor, scrolled this far; what was done in it, and where the
-    /// editor wants to be scrolled to.
-    fn edited_side(
+    /// One text with its gutter at the middle of the comparison.
+    fn draw_part(
         &mut self,
         ui: &mut Ui,
-        area: Rect,
-        offset: f32,
-        (index, ready): (usize, &Ready),
-        look: &Look<'_>,
-    ) -> (Edit, f32) {
-        let start = area.min - vec2(0.0, TEXT_TOP);
+        part: &Part<'_>,
+        draw: impl FnOnce(&mut Self, &mut Ui, &Look<'_>) -> Edit,
+    ) -> Drawn {
+        let (columns, code, beside) = part.layout();
+        let mut ui = ui.new_child(egui::UiBuilder::new().max_rect(part.area));
+        ui.set_clip_rect(part.area.intersect(ui.clip_rect()));
+        let look = Look {
+            font: FontId::monospace(13.0),
+            row_height: ROW,
+            margin: Margin::Beside(&columns, beside.intersect(ui.clip_rect())),
+            current_line: false,
+            wrap: false,
+            decorations: part.decorations,
+            blanks: part.blanks,
+        };
+        let start = code.min - vec2(0.0, TEXT_TOP);
         let mut child =
-            ui.new_child(egui::UiBuilder::new().max_rect(Rect::from_min_max(start, area.max)));
-        child.set_clip_rect(area.intersect(ui.clip_rect()));
-        let output = ScrollArea::vertical()
-            .id_salt("compare-editor")
+            ui.new_child(egui::UiBuilder::new().max_rect(Rect::from_min_max(start, code.max)));
+        child.set_clip_rect(code.intersect(ui.clip_rect()));
+        let output = ScrollArea::both()
+            .id_salt(("compare-text", part.side as usize))
             .auto_shrink([false, false])
             .animated(false)
             .scroll_source(egui::scroll_area::ScrollSource::NONE)
             .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
-            .vertical_scroll_offset(offset)
+            .scroll_offset(part.offset)
             .show(&mut child, |ui| {
                 // Past its end the text goes on being scrolled along with the other side.
-                ui.set_min_height(offset + area.height() + TEXT_TOP);
-                ui.horizontal_top(|ui| self.draw_editor(ui, index, ready, look))
-                    .inner
+                // The room is the same in every frame, or the scroll area springs back.
+                ui.set_min_size(code.size() + part.room + vec2(0.0, TEXT_TOP));
+                ui.horizontal_top(|ui| draw(self, ui, &look)).inner
             });
-        (output.inner, output.state.clamped_offset().y)
+        let edit = output.inner;
+        Drawn {
+            reach: edit.width + TEXT_LEFT + TEXT_RIGHT - code.width(),
+            moved: output.state.clamped_offset(),
+            edit,
+        }
+    }
+}
+
+/// One of the two texts, and where it is drawn.
+struct Part<'a> {
+    side: Side,
+    area: Rect,
+    /// How far the text is scrolled.
+    offset: Vec2,
+    /// How far it can be scrolled, at least.
+    room: Vec2,
+    /// The columns of the buttons, which only the left side has.
+    buttons: &'a [Button],
+    marks: &'a [Mark],
+    decorations: &'a [Decoration],
+    blanks: bool,
+}
+
+/// What came of drawing one text.
+struct Drawn {
+    edit: Edit,
+    /// Where the text wants to be scrolled to.
+    moved: Vec2,
+    /// How much wider the text is than its room.
+    reach: f32,
+}
+
+impl Part<'_> {
+    /// The columns of the gutter, and the places of the text and of the gutter.
+    fn layout(&self) -> (Columns, Rect, Rect) {
+        let numbers = Column::Numbers { width: NUMBERS };
+        let (mut code, mut beside) = (self.area, self.area);
+        let columns = match self.side {
+            Side::Left => {
+                let buttons = self.buttons.iter().map(|button| Column::Marks {
+                    id: button.column(),
+                    width: BUTTONS,
+                });
+                Columns::new(gutter::Side::Right, buttons.chain([numbers]).collect())
+            }
+            Side::Right => Columns::new(gutter::Side::Left, vec![numbers]),
+        };
+        match self.side {
+            Side::Left => {
+                code.max.x = (code.max.x - columns.width()).max(code.min.x);
+                beside.min.x = code.max.x;
+            }
+            Side::Right => {
+                code.min.x = (code.min.x + columns.width()).min(code.max.x);
+                beside.max.x = code.min.x;
+            }
+        }
+        (columns, code, beside)
+    }
+}
+
+/// The character of a text that is only read where a click asks to edit it.
+fn open_click(drawn: &Drawn, reader: &Document) -> Option<usize> {
+    let response = drawn.edit.response.as_ref()?;
+    let label = t!("compare.edit");
+    response.widget_info(|| WidgetInfo::labeled(Role::Button, true, &label));
+    let clicked = response.clicked() && drawn.edit.unfold.is_none();
+    clicked.then_some(reader.view.cursor)
+}
+
+impl Sides {
+    /// Scrolls to where a text went to show its caret, together with the other one.
+    fn follow_caret(&mut self, ctx: &Context, cached: &Cached, part: &Part<'_>, moved: Vec2) {
+        let offset = part.offset;
+        if (moved.x - offset.x).abs() > 0.5 {
+            self.across = moved.x;
+            self.reach = self.reach.max(moved.x);
+            ctx.request_repaint();
+        }
+        let Some(seen) = self.seen.filter(|_| (moved.y - offset.y).abs() > 0.5) else {
+            return;
+        };
+        let scroll = cached
+            .sync
+            .scroll_for(part.side, moved.y, seen.scroll, seen.view);
+        self.scroll_to = Some(scroll);
+        // Texts that changed as well are lined up around the caret.
+        self.seen = Some(Seen {
+            right: cached.sync.offset(Side::Right, scroll, seen.view),
+            ..seen
+        });
+        ctx.request_repaint();
     }
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
-    use crate::{Path, RunUiQuiet, compare::Compare, tools, ui::editor::Layout};
+    use crate::{RunUiQuiet, compare::Compare, tools, ui::editor::Layout};
     use egui::{Context, Event as Input, Key, Modifiers, Pos2, Rect};
     use std::{fs, io};
+
+    /// Two texts lined up, and all of their lines.
+    pub(in crate::compare) fn whole(left: &str, right: &str) -> (Alignment, [Vec<Line>; 2]) {
+        let cached = Cached::new(&[left.to_owned(), right.to_owned()], Whitespace::Keep);
+        (cached.alignment, cached.lines)
+    }
 
     /// The app comparing a file with another text, driven frame by frame.
     struct Harness {
@@ -534,7 +950,7 @@ mod tests {
             app.open_project(project.path(), &ctx);
             app.open_tab(path);
             let mut compare = Compare::new(path.to_path_buf(), "abc".into());
-            compare.texts = [left.to_owned(), right.to_owned()];
+            compare.sides.texts = [left.to_owned(), right.to_owned()];
             app.compare = Some(compare);
             app.show_tool(tools::Tool::Compare);
             let mut harness = Self {
@@ -586,13 +1002,13 @@ mod tests {
         }
 
         fn seen(&self) -> Seen {
-            self.compare().seen.expect("a frame was drawn")
+            self.compare().sides.seen.expect("a frame was drawn")
         }
 
         /// How far below the top of the sides a line of the right one is, by the editor that
         /// drew it.
         fn right_line(&self, line: usize) -> f32 {
-            let text = &self.compare().texts[1];
+            let text = &self.compare().sides.texts[1];
             let start: usize = text
                 .split('\n')
                 .take(line)
@@ -604,7 +1020,7 @@ mod tests {
 
         fn scroll_to(&mut self, scroll: f32) {
             if let Some(compare) = &mut self.app.compare {
-                compare.scroll_to = Some(scroll);
+                compare.sides.scroll_to = Some(scroll);
             }
             self.settle();
         }
@@ -628,11 +1044,11 @@ mod tests {
     fn the_counter_brings_a_change_to_the_same_height_on_both_sides() -> io::Result<()> {
         let mut harness = long_deletion()?;
         if let Some(compare) = &mut harness.app.compare {
-            compare.jump = Some(0);
+            compare.sides.jump_to_first();
         }
         harness.settle();
         let seen = harness.seen();
-        let cached = harness.compare().cache.as_ref().expect("aligned");
+        let cached = harness.compare().sides.cache.as_ref().expect("aligned");
         let left = 50.0 * ROW - cached.sync.offset(Side::Left, seen.scroll, seen.view);
         assert!((left - harness.right_line(50)).abs() < 1.0);
         assert!((left - seen.view / 3.0).abs() < 1.0, "{left}");
@@ -704,6 +1120,39 @@ mod tests {
     }
 
     #[test]
+    fn long_lines_scroll_to_the_right_on_both_sides() -> io::Result<()> {
+        let long = "word ".repeat(80);
+        let mut harness = Harness::new(&format!("{long}{long}\n"), &format!("{long}\n"))?;
+        let wheel = |x| Input::MouseWheel {
+            unit: egui::MouseWheelUnit::Point,
+            delta: vec2(x, 0.0),
+            source: egui::MouseWheelSource::Unknown,
+            phase: egui::TouchPhase::Move,
+            modifiers: Modifiers::NONE,
+        };
+        let line_left = |harness: &Harness| {
+            let layout = Layout::load(&harness.ctx).expect("the editor was drawn");
+            layout.position(0).x
+        };
+        let start = line_left(&harness);
+        harness.frame(vec![Input::PointerMoved(egui::pos2(300.0, 400.0))]);
+        harness.frame(vec![wheel(-300.0)]);
+        harness.settle();
+        let across = harness.compare().sides.across;
+        assert!(across > 100.0, "{across}");
+        assert!((start - line_left(&harness) - across).abs() < 1.0);
+        harness.frame(vec![wheel(-9000.0)]);
+        harness.settle();
+        let sides = &harness.compare().sides;
+        assert!((sides.across - sides.reach).abs() < 1.0, "stops at the end");
+        let reach = sides.reach;
+        harness.settle();
+        let sides = &harness.compare().sides;
+        assert!((sides.across - reach).abs() < 1.0, "and stays there");
+        Ok(())
+    }
+
+    #[test]
     fn lines_know_where_they_start_in_bytes_and_characters() {
         let texts = ["\u{17c}\u{f3}\n\nb".to_owned(), "b".to_owned()];
         let cached = Cached::new(&texts, Whitespace::Keep);
@@ -737,6 +1186,202 @@ mod tests {
                 fill: Fill::Solid(colors.removed)
             }]
         );
-        assert_eq!(take_marks(&cached.alignment)[0].line, 1);
+    }
+
+    #[test]
+    fn buttons_are_beside_changes_and_know_which_one_they_are_for() {
+        let texts = ["a\nb\nc".to_owned(), "a\nc\nd".to_owned()];
+        let blocks = Cached::new(&texts, Whitespace::Keep).alignment.blocks;
+        let button = |additions, enabled| Button {
+            action: TAKE,
+            glyph: "\u{bb}",
+            role: ColorRole::Accent,
+            tooltip: String::new(),
+            additions,
+            enabled,
+        };
+        let lines = |button: Button| -> Vec<usize> {
+            let marks = button_marks(&blocks, &[button], 3);
+            marks.iter().map(|mark| mark.line).collect()
+        };
+        assert_eq!(lines(button(false, true)), [1]);
+        // The line added at the end is offered beside the last one of the left side.
+        assert_eq!(lines(button(true, true)), [1, 2]);
+        assert_eq!(lines(button(true, false)), [0; 0]);
+        let click = Event::Action {
+            line: 2,
+            action: TAKE,
+        };
+        let hit = |button| pressed(click, &blocks, &[button], 3);
+        assert_eq!(hit(button(true, true)), Some((TAKE, 1)));
+        assert_eq!(hit(button(false, true)), None);
+    }
+
+    /// A hundred lines with one changed in the middle, its unchanged ones folded.
+    fn folded() -> io::Result<Harness> {
+        let (before, after) = (lines(0..50, "a"), lines(51..100, "a"));
+        let mut harness = Harness::new(
+            &format!("{before}old\n{after}"),
+            &format!("{before}new\n{after}"),
+        )?;
+        if let Some(compare) = &mut harness.app.compare {
+            compare.sides.set_collapse(true);
+        }
+        harness.settle();
+        Ok(harness)
+    }
+
+    /// The text on screen on the left and on the right.
+    fn on_screen(harness: &Harness) -> [String; 2] {
+        let left = harness.compare().sides.readers[0].as_ref().expect("drawn");
+        let right = &harness.app.tabs[0];
+        [left, right].map(|tab| {
+            let shown = tab.view.folds.display_text();
+            shown.unwrap_or(&tab.text).to_owned()
+        })
+    }
+
+    fn hidden(harness: &Harness) -> usize {
+        harness.compare().sides.hidden.len()
+    }
+
+    #[test]
+    fn unchanged_lines_fold_on_both_sides() -> io::Result<()> {
+        let harness = folded()?;
+        let around = |middle: &str| {
+            // The caret is on the first line. An empty line stands for each run.
+            let before = "a 0\na 1\na 2\na 3\n\na 47\na 48\na 49";
+            format!("{before}\n{middle}\na 51\na 52\na 53\n\n")
+        };
+        assert_eq!(on_screen(&harness), [around("old"), around("new")]);
+        let cached = harness.compare().sides.cache.as_ref().expect("aligned");
+        let block = &cached.view.blocks()[0];
+        assert_eq!((block.left.clone(), block.right.clone()), (8..9, 8..9));
+        assert_eq!(
+            cached.alignment.blocks[0].right,
+            50..51,
+            "in the whole text"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn a_run_opens_on_both_sides_and_stays_open() -> io::Result<()> {
+        let mut harness = folded()?;
+        if let Some(compare) = &mut harness.app.compare {
+            compare.sides.open(0);
+        }
+        harness.settle();
+        assert_eq!(hidden(&harness), 1);
+        for text in on_screen(&harness) {
+            assert!(
+                text.contains("a 20\n") && !text.contains("a 70\n"),
+                "{text}"
+            );
+        }
+        // The left side changes, as it does when a change is staged.
+        if let Some(compare) = &mut harness.app.compare {
+            let left = format!("first\n{}", compare.sides.text(Side::Left));
+            compare.sides.set_text(Side::Left, &left);
+        }
+        harness.settle();
+        assert_eq!(hidden(&harness), 1);
+        assert!(on_screen(&harness)[1].contains("a 20\n"));
+        Ok(())
+    }
+
+    #[test]
+    fn a_jump_into_folded_lines_opens_them_on_both_sides() -> io::Result<()> {
+        let mut harness = folded()?;
+        let start = line_start(&harness, 80);
+        harness.app.tabs[0].jump_to(start);
+        harness.app.focus_editor = true;
+        harness.settle();
+        assert_eq!(harness.app.tabs[0].cursor_position().line, 80);
+        for text in on_screen(&harness) {
+            assert!(
+                text.contains("a 80\n") && !text.contains("a 20\n"),
+                "{text}"
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn typing_folds_nothing_else_and_keeps_what_is_folded() -> io::Result<()> {
+        let mut harness = folded()?;
+        let start = line_start(&harness, 50);
+        harness.app.tabs[0].jump_to(start);
+        harness.app.focus_editor = true;
+        harness.settle();
+        harness.frame(vec![Input::Text("X".into())]);
+        harness.settle();
+        assert!(harness.app.tabs[0].text.contains("\nXnew\na 51\n"));
+        assert_eq!(hidden(&harness), 2);
+        assert!(on_screen(&harness)[1].contains("a 49\nXnew\na 51\n"));
+        // The change goes away, but its line stays where it is worked on.
+        let left = harness.compare().sides.text(Side::Left).to_owned();
+        harness.app.apply_formatted_text(0, left);
+        harness.settle();
+        assert_eq!(on_screen(&harness)[0], on_screen(&harness)[1]);
+        assert!(on_screen(&harness)[1].contains("a 49\nold\na 51\n"));
+        Ok(())
+    }
+
+    #[test]
+    fn a_text_that_is_only_read_copies_its_folded_lines_and_takes_no_input() -> io::Result<()> {
+        let mut harness = folded()?;
+        harness
+            .ctx
+            .memory_mut(|memory| memory.request_focus(reader_id(Side::Left)));
+        harness.settle();
+        let select_all = Input::Key {
+            key: Key::A,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: Modifiers::COMMAND,
+        };
+        let input = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1200.0, 800.0))),
+            time: Some(harness.time + 0.05),
+            events: vec![select_all, Input::Copy],
+            ..egui::RawInput::default()
+        };
+        let app = &mut harness.app;
+        let output = harness.ctx.run_ui_quiet(input, |ui| app.workbench(ui));
+        let left = harness.compare().sides.text(Side::Left).to_owned();
+        let copied: Vec<_> = output
+            .platform_output
+            .commands
+            .iter()
+            .filter_map(|command| match command {
+                egui::OutputCommand::CopyText(text) => Some(text.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(copied, [left.as_str()]);
+        harness.frame(vec![Input::Text("X".into()), Input::Paste("Y".into())]);
+        harness.key(Key::Backspace);
+        let reader = harness.compare().sides.readers[0].as_ref().expect("drawn");
+        assert_eq!(reader.text, left);
+        assert!(!harness.app.tabs[0].dirty());
+        Ok(())
+    }
+
+    #[test]
+    fn typing_on_the_line_of_a_run_opens_it_and_edits_there() -> io::Result<()> {
+        let mut harness = folded()?;
+        harness.app.focus_editor = true;
+        harness.settle();
+        for _ in 0..4 {
+            harness.key(Key::ArrowDown);
+        }
+        assert_eq!(hidden(&harness), 2, "the caret alone opens nothing");
+        harness.frame(vec![Input::Text("X".into())]);
+        harness.settle();
+        assert!(harness.app.tabs[0].text.contains("a 3\nXa 4\na 5\n"));
+        assert_eq!(hidden(&harness), 1);
+        Ok(())
     }
 }

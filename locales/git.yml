@@ -833,6 +833,9 @@ diff.next:
 diff.previous:
   en: "Previous %{what}"
   pl: "Poprzedni %{what}"
+compare.edit:
+  en: "Edit the working copy"
+  pl: "Edytuj kopię roboczą"
 compare.take:
   en: "Move change to working copy"
   pl: "Przenieś zmianę do kopii roboczej"
@@ -854,6 +857,27 @@ diff.undo_move:
 diff.move_change:
   en: "Move this change to the working directory"
   pl: "Przenieś tę zmianę do katalogu roboczego"
+diff.collapse:
+  en: "Collapse unchanged"
+  pl: "Zwiń niezmienione"
+diff.collapse_hint:
+  en: "Fold long runs of lines that are the same on both sides"
+  pl: "Zwija długie fragmenty, które są takie same po obu stronach"
+diff.revert_change:
+  en: "Revert this change"
+  pl: "Cofnij tę zmianę"
+diff.stage_change:
+  en: "Stage this change"
+  pl: "Dodaj tę zmianę do indeksu"
+diff.unstage_change:
+  en: "Unstage this change"
+  pl: "Usuń tę zmianę z indeksu"
+diff.index_changed:
+  en: "The staged file changed in the meantime. Try again."
+  pl: "Plik w indeksie zmienił się w międzyczasie. Spróbuj ponownie."
+diff.index_not_text:
+  en: "The staged file is not UTF-8 text, so single changes cannot be staged."
+  pl: "Plik w indeksie nie jest tekstem UTF-8, więc nie można dodawać pojedynczych zmian."
 diff.apply_change:
   en: "Apply this change to the working directory"
   pl: "Zastosuj tę zmianę w katalogu roboczym"

@@ -142,13 +142,99 @@ pub fn apply_hunk(root: &Path, patch: &str, action: HunkAction) -> Result<(), St
     apply_patch(root, patch, &args)
 }
 
+/// Lines of a file in the index and what replaces them.
+#[derive(Clone, Debug)]
+pub struct IndexEdit {
+    /// The whole staged text the lines were counted in, with `\n` line endings.
+    pub expected: String,
+    pub lines: std::ops::Range<usize>,
+    pub with: Vec<String>,
+}
+
+/// Replace lines of a file in the index and nothing else: the other lines keep their endings,
+/// and the working directory is not touched. Refused when the staged text is not the expected
+/// one.
+pub fn edit_index(root: &Path, path: &Path, edit: &IndexEdit) -> Result<(), String> {
+    let mut entry = git(root);
+    entry
+        .args(["ls-files", "-s", "-z", "--full-name", "--"])
+        .arg(path);
+    // `<mode> <object> <stage>\t<path from the top of the repository>`
+    let entry = run(entry, &[])?;
+    let entry = String::from_utf8(entry).map_err(|error| error.to_string())?;
+    let changed = || t!("diff.index_changed").into_owned();
+    let (fields, name) = entry
+        .trim_end_matches('\0')
+        .split_once('\t')
+        .ok_or_else(changed)?;
+    let mut fields = fields.split(' ');
+    let (Some(mode), Some(object), Some("0")) = (fields.next(), fields.next(), fields.next())
+    else {
+        return Err(changed());
+    };
+    let mut blob = git(root);
+    blob.args(["cat-file", "blob", object]);
+    let staged = String::from_utf8(run(blob, &[])?)
+        .map_err(|_error| t!("diff.index_not_text").into_owned())?;
+    let text = replace_lines(&staged, edit).ok_or_else(changed)?;
+    let mut write = git(root);
+    write.args(["hash-object", "-w", "--stdin"]);
+    let object = pipe(write, &text)?;
+    let object = String::from_utf8_lossy(&object).trim().to_owned();
+    let mut update = git(root);
+    update
+        .args(["update-index", "--cacheinfo"])
+        .arg(format!("{mode},{object},{name}"));
+    run(update, &[]).map(drop)
+}
+
+/// `staged` with the lines of `edit` replaced, or nothing when it is not the text they were
+/// counted in. New lines end like the first line of the text does.
+fn replace_lines(staged: &str, edit: &IndexEdit) -> Option<String> {
+    if staged.replace("\r\n", "\n") != edit.expected {
+        return None;
+    }
+    let raw: Vec<&str> = staged.split('\n').collect();
+    let end = match raw.as_slice() {
+        [first, _, ..] if first.ends_with('\r') => "\r",
+        _ => "",
+    };
+    let before = raw.get(..edit.lines.start)?;
+    let after = raw.get(edit.lines.end..)?;
+    let last = raw.len() - 1;
+    // The last line has no ending of its own, so it gets one when others follow it now.
+    let kept = |from: usize, lines: &[&str]| -> Vec<String> {
+        let line = |(at, line): (usize, &&str)| match from + at {
+            at if at == last => format!("{line}{end}"),
+            _ => (*line).to_owned(),
+        };
+        lines.iter().enumerate().map(line).collect()
+    };
+    let mut lines = kept(0, before);
+    lines.extend(edit.with.iter().map(|line| format!("{line}{end}")));
+    lines.extend(kept(edit.lines.end, after));
+    // A text of no lines is an empty one.
+    if let Some(line) = lines.last_mut()
+        && line.ends_with('\r')
+    {
+        line.pop();
+    }
+    Some(lines.join("\n"))
+}
+
 fn apply_patch(root: &Path, patch: &str, args: &[String]) -> Result<(), String> {
-    use std::io::Write as _;
     let mut command = git(root);
     command
         .args(["apply", "--whitespace=nowarn"])
         .args(args)
-        .arg("-")
+        .arg("-");
+    pipe(command, patch).map(drop)
+}
+
+/// Run a git command with `input` on its standard input, and give what it printed.
+fn pipe(mut command: std::process::Command, input: &str) -> Result<Vec<u8>, String> {
+    use std::io::Write as _;
+    command
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
@@ -157,14 +243,14 @@ fn apply_patch(root: &Path, patch: &str, args: &[String]) -> Result<(), String> 
         .map_err(|error| t!("git.error.spawn", error = error).into_owned())?;
     if let Some(mut stdin) = child.stdin.take() {
         stdin
-            .write_all(patch.as_bytes())
+            .write_all(input.as_bytes())
             .map_err(|error| error.to_string())?;
     }
     let output = child
         .wait_with_output()
         .map_err(|error| error.to_string())?;
     if output.status.success() {
-        Ok(())
+        Ok(output.stdout)
     } else {
         Err(String::from_utf8_lossy(&output.stderr).trim().to_owned())
     }
@@ -232,6 +318,50 @@ mod tests {
         assert!(text.contains("line 2\n") && text.contains("line 29 changed"));
         assert!(apply_hunk(&root, &first, HunkAction::Revert).is_err());
         Ok(())
+    }
+
+    #[test]
+    fn lines_are_replaced_in_the_index_and_nowhere_else() -> io::Result<()> {
+        let temp = tempfile::tempdir()?;
+        let repo = temp.path();
+        init_repo(repo, &[]);
+        let root = repo.join("app");
+        fs::create_dir(&root)?;
+        fs::write(root.join("a.txt"), "one\ntwo\nthree\n")?;
+        git_in(repo, &["add", "-A"]);
+        git_in(repo, &["commit", "-q", "-m", "init"]);
+        fs::write(root.join("a.txt"), "ONE\ntwo\nTHREE\n")?;
+        let edit = IndexEdit {
+            expected: "one\ntwo\nthree\n".into(),
+            lines: 2..3,
+            with: vec!["THREE".into()],
+        };
+        edit_index(&root, Path::new("a.txt"), &edit).unwrap();
+        let staged = git_output(&root, &["show", ":./a.txt"]);
+        assert_eq!(staged, "one\ntwo\nTHREE\n");
+        assert_eq!(fs::read_to_string(root.join("a.txt"))?, "ONE\ntwo\nTHREE\n");
+        // The staged text is another one now.
+        assert!(edit_index(&root, Path::new("a.txt"), &edit).is_err());
+        assert!(edit_index(&root, Path::new("none.txt"), &edit).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn replaced_lines_end_like_the_rest_of_the_text() {
+        let replaced = |staged: &str, lines, with: &[&str]| {
+            let edit = IndexEdit {
+                expected: staged.replace("\r\n", "\n"),
+                lines,
+                with: with.iter().map(|line| (*line).to_owned()).collect(),
+            };
+            replace_lines(staged, &edit).unwrap()
+        };
+        assert_eq!(replaced("a\r\nb\r\n", 1..2, &["B"]), "a\r\nB\r\n");
+        assert_eq!(replaced("a\r\nb", 2..2, &["c"]), "a\r\nb\r\nc");
+        assert_eq!(replaced("a\r\nb", 1..2, &[]), "a");
+        assert_eq!(replaced("a\nb", 1..2, &["b", ""]), "a\nb\n");
+        assert_eq!(replaced("a\r\nb\nc\r\n", 2..3, &["C"]), "a\r\nb\nC\r\n");
+        assert_eq!(replaced("a", 0..1, &[]), "");
     }
 
     #[test]

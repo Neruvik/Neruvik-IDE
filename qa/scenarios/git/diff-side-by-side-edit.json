@@ -1,0 +1,47 @@
+{
+  "fixture": "rust-basic",
+  "git": true,
+  "files": {
+    ".gitignore": ".neruvik/\n"
+  },
+  "modes": [
+    "headless"
+  ],
+  "preferences": {
+    "diff": {
+      "layout": "split",
+      "whitespace": "keep",
+      "show_chars": false
+    }
+  },
+  "name": "Click the working copy of a side-by-side diff to edit it there",
+  "feature": "git.diff",
+  "steps": [
+    {
+      "write_file": {
+        "path": "src/lib.rs",
+        "text": "pub fn greet(name: &str) -> String {\n    format!(\"Hi, {name}!\")\n}\n"
+      }
+    },
+    {
+      "diff": "src/lib.rs"
+    },
+    {
+      "expect": {
+        "visible": "Edit the working copy"
+      }
+    },
+    {
+      "click": "Edit the working copy"
+    },
+    {
+      "type": "x"
+    },
+    {
+      "expect": {
+        "dirty": true,
+        "hidden": "Edit the working copy"
+      }
+    }
+  ]
+}

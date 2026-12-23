@@ -1,10 +1,10 @@
 //! The tabs of open files: loading, selecting, moving and closing them.
 
 use crate::{
-    App, Closing, Document, Location, MAX_FILE, Operation, autosave, language, open_problem,
-    split_line_endings, ui, undo,
+    App, Closing, Document, Location, MAX_FILE, Operation, language, open_problem,
+    split_line_endings,
 };
-use std::{cell::Cell, fs, io, path::Path};
+use std::{fs, io, path::Path};
 
 impl App {
     pub(crate) fn load_tab(&mut self, path: &Path) -> bool {
@@ -53,26 +53,7 @@ impl App {
                 ));
             }
             let index = self.tabs.len();
-            self.tabs.push(Document {
-                relative,
-                viewed: 0,
-                text: text.clone(),
-                saved: text,
-                disk,
-                disk_generation: 0,
-                changes: 0,
-                view: ui::editor::ViewState::default(),
-                cached_position: Cell::default(),
-                cached_line_count: Cell::default(),
-                pending_jump: None,
-                formatted_cursor: None,
-                crlf,
-                undo: undo::Undo::default(),
-                auto_save: autosave::State::default(),
-                pending_save: None,
-                pending_write: None,
-                server_edit_requires_save: false,
-            });
+            self.tabs.push(Document::new(relative, text, disk, crlf));
             Ok(index)
         })();
         match result {

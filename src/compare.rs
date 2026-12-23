@@ -7,8 +7,9 @@ use crate::diff_view::model::changed_words;
 use crate::{App, Path, PathBuf, git, proposal, tools};
 use std::ops::Range;
 
+mod folds;
 mod scroll;
-mod sides;
+pub(crate) mod sides;
 mod view;
 
 /// One side of the comparison.
@@ -276,22 +277,12 @@ pub struct Compare {
     pub path: PathBuf,
     pub left: Version,
     pub right: Version,
-    texts: [String; 2],
+    sides: sides::Sides,
     /// Short hash of HEAD, for the names.
     head: String,
     pub error: Option<String>,
-    pub whitespace: Whitespace,
-    current: usize,
-    jump: Option<usize>,
     /// The right side is in an editor: it is the working copy and the file is open.
     editing: bool,
-    /// What the sides that are only read keep between frames.
-    panes: [sides::Pane; 2],
-    cache: Option<sides::Cached>,
-    /// What the last frame showed, to stay there when the texts change.
-    seen: Option<sides::Seen>,
-    /// Where to scroll in the next frame.
-    scroll_to: Option<f32>,
     chooser: Option<view::Chooser>,
     branches: Vec<String>,
     commits: Vec<(String, String)>,
@@ -310,12 +301,6 @@ impl Compare {
     /// Whether changes can be moved to the right side and typed into it.
     fn editable(&self) -> bool {
         self.editing
-    }
-
-    pub fn change_count(&self) -> usize {
-        self.cache
-            .as_ref()
-            .map_or(0, |cache| cache.alignment.blocks.len())
     }
 }
 
@@ -336,13 +321,11 @@ impl App {
             .iter()
             .map(|row| (row.commit.hash.clone(), row.commit.subject.clone()))
             .collect();
-        if let Some(look) = self.workspace.as_ref().and_then(|w| w.settings.diff) {
-            compare.whitespace = look.whitespace;
-        } else {
-            compare.whitespace = self.preferences.diff.whitespace;
-        }
+        let project = self.workspace.as_ref().and_then(|w| w.settings.diff);
+        let look = project.unwrap_or(self.preferences.diff);
+        compare.sides.set_whitespace(look.whitespace);
         compare.left = left;
-        compare.jump = Some(0);
+        compare.sides.jump_to_first();
         self.compare = Some(compare);
         self.load_compare(None);
         self.show_tool(tools::Tool::Compare);
@@ -373,8 +356,13 @@ impl App {
             return;
         }
         let path = compare.path.clone();
+        self.open_behind(&path);
+    }
+
+    /// Opens a file in a tab while the tool in front stays there.
+    pub(super) fn open_behind(&mut self, path: &Path) {
         let tool = self.tool;
-        if self.load_tab(&path) {
+        if self.load_tab(path) {
             self.persist_session();
         }
         self.tool = tool;
@@ -390,7 +378,7 @@ impl App {
             return;
         };
         compare.error = None;
-        for (index, which) in [(0, Side::Left), (1, Side::Right)] {
+        for which in [Side::Left, Side::Right] {
             if side.is_some_and(|only| only != which) {
                 continue;
             }
@@ -401,7 +389,7 @@ impl App {
             };
             if let Some(spec) = version.spec() {
                 match git::version_text(&root, &compare.path, &spec) {
-                    Ok(text) => compare.texts[index] = text,
+                    Ok(text) => compare.sides.set_text(which, &text),
                     Err(error) => compare.error = Some(error),
                 }
             } else {
@@ -411,10 +399,10 @@ impl App {
                     .find(|tab| tab.relative == compare.path)
                     .map(|tab| tab.text.clone())
                     .or_else(|| std::fs::read_to_string(root.join(&compare.path)).ok());
-                compare.texts[index] = text.unwrap_or_default().replace("\r\n", "\n");
+                let text = text.unwrap_or_default().replace("\r\n", "\n");
+                compare.sides.set_text(which, &text);
             }
         }
-        compare.cache = None;
     }
 
     /// The text of the open file, for the comparison to follow edits made in the editor.
@@ -422,13 +410,15 @@ impl App {
         let Some(compare) = &mut self.compare else {
             return;
         };
-        for (index, version) in [(0, &compare.left), (1, &compare.right)] {
+        for (side, version) in [(Side::Left, &compare.left), (Side::Right, &compare.right)] {
             if *version == Version::Work
                 && let Some(tab) = self.tabs.iter().find(|tab| tab.relative == compare.path)
-                && compare.texts[index] != tab.text
             {
-                compare.texts[index].clone_from(&tab.text);
-                compare.cache = None;
+                if side == Side::Right {
+                    compare.sides.follow_text(&tab.text);
+                } else {
+                    compare.sides.set_text(side, &tab.text);
+                }
             }
         }
     }

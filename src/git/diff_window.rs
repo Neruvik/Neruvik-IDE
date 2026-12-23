@@ -1,28 +1,25 @@
-//! The diff and hunk windows, and moving changes from a diff into the working directory.
+//! The diff tab, the hunk window, and moving changes from a diff into the working directory.
 
 use super::{
-    Action, App, Change, Context, HunkAction, Moved, Place, RichText, Source, diff_view, pal,
-    stash, tools, workspace,
+    Action, App, Change, Context, HunkAction, Moved, Place, RichText, Source, Ui, diff_view, pal,
+    stash, workspace,
 };
 
 impl App {
-    pub(crate) fn diff_window(&mut self, ctx: &Context) {
-        let Some(window) = self.tool_window_with(tools::Tool::Diff, 0.0) else {
-            return;
-        };
-        if self.git.diff.is_none() {
-            return;
-        }
+    /// The diff in the editor area.
+    pub(crate) fn diff_ui(&mut self, ui: &mut Ui, ctx: &Context) {
         self.init_diff_look();
         self.git.view.look.layout = self.preferences.diff.layout;
+        self.follow_document(ctx);
+        if self.git.view.two_views() {
+            self.diff_sides_ui(ui, ctx);
+            return;
+        }
         let caps = self.diff_caps();
-        let mut events = Vec::new();
-        window.show(ctx, |ui| {
-            if let Some(diff) = &self.git.diff {
-                events = self.git.view.show(ui, diff, caps);
-            }
-        });
-        self.diff_events(events, ctx);
+        if let Some(diff) = &self.git.diff {
+            let events = self.git.view.show(ui, diff, caps);
+            self.diff_events(events, ctx);
+        }
     }
 
     /// Take the look from the project when it keeps one, and from the preferences otherwise.
@@ -55,7 +52,7 @@ impl App {
     }
 
     /// What the open diff lets the person do with its hunks and its file.
-    fn diff_caps(&self) -> diff_view::Caps {
+    pub(super) fn diff_caps(&self) -> diff_view::Caps {
         if let Some(diff) = self
             .git
             .diff
@@ -70,9 +67,10 @@ impl App {
             };
         }
         let Some((change, place, unsaved)) = self.git.diff.as_ref().and_then(|diff| {
-            diff.origin
-                .as_ref()
-                .map(|(change, place)| (change.clone(), *place, diff.unsaved))
+            diff.origin.as_ref().map(|(change, place)| {
+                let unsaved = diff.unsaved || self.diff_unsaved();
+                (change.clone(), *place, unsaved)
+            })
         }) else {
             return diff_view::Caps {
                 move_changes: self.move_kind(),
@@ -106,7 +104,7 @@ impl App {
         }
     }
 
-    fn diff_events(&mut self, events: Vec<diff_view::Event>, ctx: &Context) {
+    pub(super) fn diff_events(&mut self, events: Vec<diff_view::Event>, ctx: &Context) {
         use diff_view::Event;
         for event in events {
             if let Event::Look { keep } = event {
@@ -412,18 +410,14 @@ mod tests {
         // Like the diff of two branches: it does not come from a change of the working tree.
         let diff = texts_diff(std::path::Path::new("a.txt"), "base", "one\n", "two\n");
         assert!(diff.origin.is_none());
-        app.git.set_diff(diff);
-        app.show_tool(tools::Tool::Diff);
+        app.set_diff(diff);
+        app.show_tool(crate::tools::Tool::Diff);
         for layout in [Layout::Split, Layout::Inline] {
             app.git.view.look.layout = layout;
             app.diff_events(vec![Event::Look { keep: None }], &ctx);
             // The next frame draws what the preferences say.
-            app.tool_rect = Some(egui::Rect::from_min_size(
-                egui::Pos2::ZERO,
-                egui::vec2(800.0, 600.0),
-            ));
             ctx.run_ui_quiet(egui::RawInput::default(), |ui| {
-                app.diff_window(&ui.ctx().clone());
+                app.diff_ui(ui, &ui.ctx().clone());
             });
             assert_eq!(app.git.view.look.layout, layout);
         }

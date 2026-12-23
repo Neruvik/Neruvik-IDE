@@ -425,6 +425,12 @@ impl App {
                 diff.sides = Some(sides);
                 diff.labels = Some(labels);
                 diff.unsaved = unsaved.is_some();
+                diff.texts = crate::git::diff::compared_texts(
+                    &root,
+                    (&from, &to),
+                    &change,
+                    unsaved.as_deref(),
+                );
                 diff.source = Some(Box::new(crate::git::Source::Compare {
                     from: from.clone(),
                     to: to.clone(),
@@ -436,6 +442,7 @@ impl App {
             ctx.request_repaint();
         });
         self.git.diff_job = Some(receiver);
+        self.git.diff_quiet = false;
     }
 }
 

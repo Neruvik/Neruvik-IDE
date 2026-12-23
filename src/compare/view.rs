@@ -1,8 +1,9 @@
 //! The comparison tab: its toolbar, the names above the sides and the choosers of a side.
 
+use super::sides::{Button, Shown, Sides, TAKE};
 use super::{Compare, Side, Version};
 use crate::carets::Caret;
-use crate::diff_view::bars::{menu_row, whitespace_picker};
+use crate::diff_view::bars::{self, menu_row, whitespace_picker};
 use crate::diff_view::{Icon, pill, pill_width};
 use crate::ui::editor::{
     Edit, Place, Ready, carried, outline_match, refresh_folds, set_editor_selection, view_id,
@@ -10,6 +11,7 @@ use crate::ui::editor::{
 use crate::undo::Snapshot;
 use crate::{App, Context, FontId, RichText, Stroke, Ui, chrome, git, pal};
 use egui::{Align2, Rect, Sense, pos2, vec2};
+use neruvik_editor::gutter::ColorRole;
 
 /// The branch or commit list opened from a side's menu.
 pub(super) struct Chooser {
@@ -35,12 +37,7 @@ impl App {
     /// The comparison in the editor area.
     pub(crate) fn compare_ui(&mut self, ui: &mut Ui, ctx: &Context) {
         let index = self.compared_tab();
-        if let Some(index) = index.filter(|_| self.active != index) {
-            // What acts on the active document acts on the one that is edited here.
-            self.active = Some(index);
-            self.reset_suggestions();
-        }
-        let ready = index.map(|index| (index, self.prepare_editor(ctx, index, Place::Compare)));
+        let ready = index.map(|index| (index, self.prepare_compared(ctx, index)));
         self.sync_compare();
         let Some(mut compare) = self.compare.take() else {
             return;
@@ -72,13 +69,22 @@ impl App {
         self.finish_compare(outcome, ctx);
     }
 
+    /// Makes the document of a tab ready to be edited on the right side of a comparison.
+    pub(crate) fn prepare_compared(&mut self, ctx: &Context, index: usize) -> Ready {
+        if self.active != Some(index) {
+            // What acts on the active document acts on the one that is edited here.
+            self.active = Some(index);
+            self.reset_suggestions();
+        }
+        self.prepare_editor(ctx, index, Place::Compare)
+    }
+
     fn finish_compare(&mut self, outcome: Outcome, ctx: &Context) {
         let Some(compare) = &mut self.compare else {
             return;
         };
         if let Some(mode) = outcome.mode {
-            compare.whitespace = mode;
-            compare.cache = None;
+            compare.sides.set_whitespace(mode);
             self.preferences.diff.whitespace = mode;
         }
         if let Some((side, commits)) = outcome.open {
@@ -89,11 +95,7 @@ impl App {
             });
         }
         if let Some(step) = outcome.step {
-            let total = compare.change_count();
-            if total > 0 {
-                compare.current = compare.current.saturating_add_signed(step).min(total - 1);
-                compare.jump = Some(compare.current);
-            }
+            compare.sides.step(step);
         }
         let path = compare.path.clone();
         if outcome.swap {
@@ -109,8 +111,12 @@ impl App {
             }
             self.load_compare(Some(side));
         }
-        if let Some(block) = outcome.take {
-            self.take_block(block, ctx);
+        if let Some(block) = outcome.take
+            && let Some(index) = self.compared_tab()
+            && let Some(compare) = self.compare.take()
+        {
+            self.take_change(&compare.sides, index, block, ctx);
+            self.compare = Some(compare);
         }
         if outcome.stage {
             let change = git::Change {
@@ -125,28 +131,25 @@ impl App {
         }
     }
 
-    /// Replaces the lines of a change in the working copy with those of the left side, as one
-    /// step to undo.
-    fn take_block(&mut self, block: usize, ctx: &Context) {
-        let (Some(index), Some(compare)) = (self.compared_tab(), &self.compare) else {
-            return;
-        };
-        let Some(cached) = &compare.cache else {
-            return;
-        };
-        let Some(block) = cached.alignment.blocks.get(block) else {
+    /// Replaces the lines of a change in the working copy, which is open in this tab and shown
+    /// on the right, with those of the left side, as one step to undo.
+    pub(crate) fn take_change(
+        &mut self,
+        sides: &Sides,
+        index: usize,
+        change: usize,
+        ctx: &Context,
+    ) {
+        let Some((block, start)) = sides.change(change) else {
             return;
         };
         let tab = &self.tabs[index];
-        if compare.texts[1] != tab.text {
+        if sides.text(Side::Right) != tab.text {
             // Typed in this very frame: the change is not where it was.
             return;
         }
-        let text = super::take_left(&compare.texts[0], &compare.texts[1], block);
+        let text = super::take_left(sides.text(Side::Left), &tab.text, block);
         // Undoing it puts the caret where the change comes back.
-        let start = cached
-            .line_start(Side::Right, block.right.start)
-            .unwrap_or_else(|| tab.text.chars().count());
         let before = Snapshot::new(&tab.text, &[Caret::at(start)]);
         let cursor = carried(tab.view.cursor, &tab.text, &text);
         self.apply_formatted_text(index, text);
@@ -268,7 +271,7 @@ fn toolbar(ui: &mut Ui, compare: &mut Compare, stageable: bool, outcome: &mut Ou
     counter(ui, compare, &mut right, top, outcome);
     // What is left of the bar is shared by the two version menus and the whitespace menu.
     let start = bar.left() + 14.0;
-    let room = (right - start - 16.0 - 26.0 - 3.0 * 8.0).max(150.0);
+    let room = (right - start - 16.0 - 26.0 - 3.0 * 8.0 - bars::COLLAPSE).max(150.0);
     let each = (room / 3.0).clamp(60.0, 260.0);
     let mut x = start;
     for side in [Side::Left, Side::Right] {
@@ -294,12 +297,16 @@ fn toolbar(ui: &mut Ui, compare: &mut Compare, stageable: bool, outcome: &mut Ou
         }
         x = version_picker(ui, compare, side, x, top, each, outcome) + 8.0;
     }
-    let mut mode = compare.whitespace;
+    let mut mode = compare.sides.whitespace();
     whitespace_picker(ui, pos2(x, top), each, &mut mode, None, None);
-    if mode != compare.whitespace {
+    if mode != compare.sides.whitespace() {
         outcome.mode = Some(mode);
     }
     x += each.min(190.0) + 8.0;
+    let mut collapse = compare.sides.collapses();
+    let used = bars::collapse_toggle(ui, pos2(x, top), right - x - 16.0, &mut collapse);
+    compare.sides.set_collapse(collapse);
+    x += used + 8.0;
     if compare.editable() {
         let room = right - x - 16.0;
         if room > 160.0 {
@@ -405,18 +412,15 @@ fn version_picker(
 }
 
 fn counter(ui: &mut Ui, compare: &Compare, right: &mut f32, top: f32, outcome: &mut Outcome) {
-    let total = compare.change_count();
+    let total = compare.sides.change_count();
+    let current = compare.sides.current_change();
     if total == 0 {
         return;
     }
     for (direction, up) in [(1_isize, false), (-1, true)] {
         let rect = Rect::from_min_size(pos2(*right - 30.0, top), vec2(30.0, 30.0));
         *right -= 36.0;
-        let enabled = if up {
-            compare.current > 0
-        } else {
-            compare.current + 1 < total
-        };
+        let enabled = if up { current > 0 } else { current + 1 < total };
         let response = ui.interact(
             rect,
             ui.make_persistent_id(("compare-step", up)),
@@ -455,7 +459,7 @@ fn counter(ui: &mut Ui, compare: &Compare, right: &mut f32, top: f32, outcome: &
             outcome.step = Some(direction);
         }
     }
-    let label = format!("{} {} / {total}", t!("diff.change"), compare.current + 1);
+    let label = format!("{} {} / {total}", t!("diff.change"), current + 1);
     let galley = ui
         .painter()
         .layout_no_wrap(label, FontId::proportional(12.5), pal().muted);
@@ -525,8 +529,22 @@ impl App {
         if self.find.open && ready.is_some() {
             self.find_bar(ui);
         }
-        let done = self.compared_sides(ui, compare, ready);
-        outcome.take = done.take;
+        let take = Button {
+            action: TAKE,
+            glyph: "\u{bb}",
+            role: ColorRole::Accent,
+            tooltip: t!("compare.take").into_owned(),
+            additions: false,
+            enabled: compare.editable(),
+        };
+        let shown = Shown {
+            path: &compare.path,
+            buttons: &[take],
+            ready,
+            can_open: false,
+        };
+        let done = self.show_sides(ui, &mut compare.sides, shown);
+        outcome.take = done.pressed.map(|(_, change)| change);
         if let Some((index, _)) = ready
             && self.find.open
         {
