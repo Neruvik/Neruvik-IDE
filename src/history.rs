@@ -955,7 +955,7 @@ impl App {
                     .and_then(|row| row.stat.as_ref())
                     .map_or_else(|| file.clone(), |stat| stat.path.clone());
                 if matches!(click, DetailClick::FileRevision) {
-                    self.open_compare(&at, crate::compare::Version::Commit(hash.to_owned()), ctx);
+                    self.open_compare(&at, crate::compare::Version::Commit(hash.to_owned()));
                     return;
                 }
                 let change = Change {

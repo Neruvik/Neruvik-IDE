@@ -316,7 +316,7 @@ impl App {
         let tab = self.tabs.get(self.active?)?;
         let cursor = tab
             .pending_destination()
-            .map_or(tab.cursor, |jump| jump.end);
+            .map_or(tab.view.cursor, |jump| jump.end);
         Some((tab.relative.clone(), cursor))
     }
 
@@ -422,9 +422,9 @@ impl App {
         if self.git.rewrite.is_some() {
             return false;
         }
-        let id = ui::editor::editor_id(
+        let id = ui::editor::view_id(
             self.workspace.as_ref().map(Workspace::root),
-            &self.tabs[index].relative,
+            &self.tabs[index],
         );
         if !ctx.memory(|memory| memory.has_focus(id)) {
             return false;
@@ -449,8 +449,8 @@ impl App {
             return false;
         };
         let tab = &mut self.tabs[index];
-        let (anchor, head) =
-            ui::editor::editor_selection(ctx, id, &tab.view).unwrap_or((tab.cursor, tab.cursor));
+        let (anchor, head) = ui::editor::editor_selection(ctx, id, &tab.view.folds)
+            .unwrap_or((tab.view.cursor, tab.view.cursor));
         let edit = match action {
             LineAction::Comment => {
                 if let Some(prefix) = comment_prefix(&tab.relative) {
@@ -470,11 +470,11 @@ impl App {
         };
         tab.text = edit.text;
         tab.changes += 1;
-        tab.cursor = edit.head;
+        tab.view.cursor = edit.head;
         ui::editor::refresh_folds(ctx, id, tab);
         // The folds followed the text; the caret of the edit may be in one now.
         ui::editor::reveal_offsets(ctx, id, tab, &[edit.anchor, edit.head]);
-        ui::editor::set_editor_selection(ctx, id, &tab.view, edit.anchor, edit.head);
+        ui::editor::set_editor_selection(ctx, id, &tab.view.folds, edit.anchor, edit.head);
         true
     }
 
@@ -501,7 +501,7 @@ impl App {
             self.status = t!("editing.status.rename_needs_server").into_owned();
             return;
         }
-        self.rename.text = word_at(&tab.text, tab.cursor);
+        self.rename.text = word_at(&tab.text, tab.view.cursor);
         if self.rename.text.is_empty() {
             self.status = t!("editing.status.rename_needs_cursor").into_owned();
             return;
@@ -732,7 +732,7 @@ impl App {
                 if text != tab.text {
                     tab.text = text;
                     tab.changes += 1;
-                    tab.highlight = None;
+                    tab.view.highlight = None;
                     tab.server_edit_requires_save |= origin == EditOrigin::Server;
                 }
             } else {
@@ -754,7 +754,7 @@ impl App {
         if let Some(index) = self.active {
             let tab = &mut self.tabs[index];
             if tab.pending_destination().is_none() {
-                tab.jump_to(tab.cursor.min(tab.text.chars().count()));
+                tab.jump_to(tab.view.cursor.min(tab.text.chars().count()));
             }
         }
         self.git.wanted = true;

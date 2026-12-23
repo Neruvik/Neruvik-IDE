@@ -1,8 +1,19 @@
+mod view;
+mod view_state;
+
+pub use view::Layout;
+use view::{
+    DiagnosticMark, DisplayLines, EditorMenuAction, EditorView, Menu, Scroll, blame_column,
+    diagnostic_lines, outline_match,
+};
+pub(crate) use view::{Edit, Look, Margin, TEXT_INSET};
+use view_state::Arrival;
+pub(crate) use view_state::{Place, ViewState, carried};
+
 use super::highlight::MapRun;
 pub(crate) use super::highlight::{Highlight, Source};
 use crate::chrome::{paint_clipped, paint_icon, whole};
-use crate::folding::{Block, Kind, Projection};
-use crate::foldview::{Command as FoldCommand, FoldView, Settled};
+use crate::foldview::{Command as FoldCommand, FoldView};
 use crate::undo::Snapshot;
 use crate::{
     App, CCursor, CCursorRange, Color32, Context, Document, Duration, FontId, Frame, Instant, Key,
@@ -10,18 +21,13 @@ use crate::{
     carets::{Caret, Carets},
     chrome, language, name, pal, preferences, search, suggest, tools,
 };
-use egui::text::CharIndex;
-use neruvik_editor::gutter::{
-    self, Annotation, CaretLine, Cell, ColorRole, Column, Columns, Decoration, Extent, Fill, Fold,
-    Gutter, Icon, LineRows, Mark, Place, Side,
-};
-use std::sync::Arc;
+use neruvik_editor::gutter::{self, ColorRole, Icon, Mark};
 
 impl App {
     pub(crate) fn selected_text(&self, ctx: &Context) -> Option<String> {
         let tab = self.active.and_then(|index| self.tabs.get(index))?;
-        let id = editor_id(self.workspace.as_ref().map(Workspace::root), &tab.relative);
-        let (anchor, head) = editor_selection(ctx, id, &tab.view)?;
+        let id = view_id(self.workspace.as_ref().map(Workspace::root), tab);
+        let (anchor, head) = editor_selection(ctx, id, &tab.view.folds)?;
         let (a, b) = (anchor.min(head), anchor.max(head));
         (a != b).then(|| tab.text.chars().skip(a).take(b - a).collect())
     }
@@ -60,6 +66,11 @@ impl App {
                 if self.tool == Some(tools::Tool::HttpHistory) {
                     self.tool_rect = None;
                     self.http_history_ui(ui, ctx);
+                    return;
+                }
+                if self.tool == Some(tools::Tool::Compare) {
+                    self.tool_rect = None;
+                    self.compare_ui(ui, ctx);
                     return;
                 }
                 if self.tool == Some(tools::Tool::HttpCompare) {
@@ -227,51 +238,103 @@ impl App {
         ui: &mut Ui,
         ctx: &Context,
         index: usize,
-        mut request: Option<Operation>,
+        request: Option<Operation>,
     ) {
-        let id = editor_id(
-            self.workspace.as_ref().map(Workspace::root),
-            &self.tabs[index].relative,
-        );
-        refresh_folds(ctx, id, &mut self.tabs[index]);
+        let ready = self.prepare_editor(ctx, index, Place::Tab);
+        let show_map = self.preferences.minimap && ui.available_width() > 425.0;
+        let minimap = show_map.then(|| minimap_rect(ui));
+        let editor_right = minimap.map_or(ui.max_rect().right(), |rect| rect.left());
+        let editor_top = ui.cursor().left_top();
+        let look = Look {
+            font: FontId::monospace(self.preferences.font_size),
+            row_height: self.preferences.row_height(),
+            margin: if self.preferences.line_numbers {
+                Margin::Numbers
+            } else {
+                Margin::Marks
+            },
+            current_line: self.preferences.highlight_current_line,
+            wrap: self.preferences.wrap,
+            gaps: &[],
+            decorations: &[],
+        };
+        let mut edit = Edit::default();
+        ui.scope(|ui| {
+            ui.set_max_width((editor_right - ui.cursor().left()).max(100.0));
+            egui::ScrollArea::both()
+                .id_salt(ready.id)
+                .auto_shrink([false, false])
+                .show(ui, |ui| {
+                    ui.add_space(12.0);
+                    ui.horizontal_top(|ui| edit = self.draw_editor(ui, index, &ready, &look));
+                });
+        });
+        if let Some(rect) = minimap {
+            self.minimap(ui, rect, index);
+        }
+        edit.request = edit.request.or(request);
+        self.finish_editor(ctx, index, &ready, &edit, editor_top);
+    }
+
+    /// The map of the tab's text; a click goes to the line there.
+    fn minimap(&mut self, ui: &mut Ui, rect: egui::Rect, index: usize) {
+        let tab = &mut self.tabs[index];
+        let rows = tab
+            .view
+            .highlight
+            .as_ref()
+            .map_or(&[][..], |highlight| highlight.rows.as_slice());
+        let lines = DisplayLines(tab.view.folds.projection());
+        let current = lines.display(tab.cursor_position().line);
+        let total = lines.count().unwrap_or_else(|| tab.line_count());
+        if let Some(line) = minimap_view(ui, rect, rows, total, current) {
+            tab.jump_to(language::offset(
+                &tab.text,
+                language::Position {
+                    line: lines.real(line),
+                    character: 0,
+                },
+            ));
+            self.focus_editor = true;
+            ui.ctx().request_repaint();
+        }
+    }
+
+    /// The first part of a frame of the document's view in `place`: jumps and the keys that
+    /// come before the text edit. Follow with [`Self::draw_editor`] and
+    /// [`Self::finish_editor`].
+    pub(crate) fn prepare_editor(&mut self, ctx: &Context, index: usize, place: Place) -> Ready {
+        let tab = &mut self.tabs[index];
+        let arrival = tab.view.show_in(place, &tab.text);
+        let id = view_id(self.workspace.as_ref().map(Workspace::root), tab);
+        refresh_folds(ctx, id, tab);
+        if arrival == Arrival::Moved {
+            let cursor = tab.view.cursor;
+            reveal_offsets(ctx, id, tab, &[cursor]);
+            set_editor_selection(ctx, id, &tab.view.folds, cursor, cursor);
+        }
         let jumped = self.take_jump(ctx, id, index);
         if std::mem::take(&mut self.focus_editor) {
             ctx.memory_mut(|mem| mem.request_focus(id));
         }
         let carets = self.caret_input(ctx, id, index, jumped);
         let indented = carets.changed || self.tab_key(ctx, id, index);
-        let ghost = self.ghost_text(index).map(str::to_owned);
-        let show_map = self.preferences.minimap && ui.available_width() > 425.0;
-        let minimap = show_map.then(|| minimap_rect(ui));
-        let editor_right = minimap.map_or(ui.max_rect().right(), |rect| rect.left());
-        let editor_top = ui.cursor().left_top();
-        let marks = self.gutter_marks(&self.tabs[index]);
-        let diagnostics = self.editor_diagnostics(&self.tabs[index]);
-        let jump_bracket = Self::bracket_jump_requested(ctx, id);
-        let trace = self.can_trace(index);
-        let http = crate::http::is_http_file(&self.tabs[index].relative);
-        let tab = &mut self.tabs[index];
-        let blame = blame_column(&self.blame, tab);
-        let blocks = tab.view.blocks(&tab.text);
-        let previous_cursor = tab.cursor;
-        let syntax_set = file_syntax_set(&self.syntax, &tab.relative);
-        let view = CodeView {
-            diagnostics: &diagnostics,
-            marks: &marks,
-            blame,
-            blocks: &blocks,
+        let tab = &self.tabs[index];
+        Ready {
             id,
-            syntax: syntax_for(syntax_set, &tab.relative),
-            syntax_set,
-            theme: &self.themes.themes["base16-ocean.dark"],
-            font: FontId::monospace(self.preferences.font_size),
-            row_height: self.preferences.row_height(),
-            line_numbers: self.preferences.line_numbers,
-            highlight_current_line: self.preferences.highlight_current_line,
-            wrap: self.preferences.wrap,
-            trace,
-            http,
-            jump_bracket,
+            ghost: self.ghost_text(index).map(str::to_owned),
+            marks: match place {
+                Place::Tab => self.gutter_marks(tab),
+                Place::Compare => Vec::new(),
+            },
+            diagnostics: self.editor_diagnostics(tab),
+            jump_bracket: Self::bracket_jump_requested(ctx, id),
+            menu: Menu {
+                trace: self.can_trace(index),
+                http: crate::http::is_http_file(&tab.relative),
+                folds: place == Place::Tab,
+            },
+            previous_cursor: tab.view.cursor,
             scroll: if jumped {
                 Scroll::Line
             } else if carets.reveal {
@@ -280,65 +343,109 @@ impl App {
                 Scroll::Stay
             },
             indented,
-            ghost: ghost.as_deref(),
+        }
+    }
+
+    /// Draws the view [`Self::prepare_editor`] made ready, from the top left corner of `ui`,
+    /// which lays out from left to right.
+    pub(crate) fn draw_editor(
+        &mut self,
+        ui: &mut Ui,
+        index: usize,
+        ready: &Ready,
+        look: &Look<'_>,
+    ) -> Edit {
+        let tab = &mut self.tabs[index];
+        let blame = blame_column(&self.blame, tab).filter(|_| look.margin != Margin::None);
+        let blocks = tab.view.folds.blocks(&tab.text);
+        let syntax_set = file_syntax_set(&self.syntax, &tab.relative);
+        let view = EditorView {
+            diagnostics: &ready.diagnostics,
+            marks: &ready.marks,
+            blame,
+            blocks: &blocks,
+            id: ready.id,
+            syntax: syntax_for(syntax_set, &tab.relative),
+            syntax_set,
+            theme: &self.themes.themes[CODE_THEME],
+            look,
+            menu: ready.menu,
+            jump_bracket: ready.jump_bracket,
+            scroll: ready.scroll,
+            indented: ready.indented,
+            ghost: ready.ghost.as_deref(),
         };
-        let mut edit = Edit::default();
-        ui.scope(|ui| {
-            ui.set_max_width((editor_right - ui.cursor().left()).max(100.0));
-            egui::ScrollArea::both()
-                .id_salt(id)
-                .auto_shrink([false, false])
-                .show(ui, |ui| {
-                    ui.add_space(12.0);
-                    ui.horizontal_top(|ui| edit = view.show_folded(ui, tab, &mut self.carets));
-                });
-        });
-        request = edit.request.or(request);
-        settle_history(ctx, id, tab, &self.carets, edit.selection);
+        let edit = view.show_folded(ui, tab, &mut self.carets);
+        settle_history(ui.ctx(), ready.id, tab, &self.carets, edit.selection);
         if edit.changed {
             tab.changes += 1;
         }
-        if let Some(rect) = minimap {
-            let rows = tab
-                .highlight
-                .as_ref()
-                .map_or(&[][..], |highlight| highlight.rows.as_slice());
-            let lines = DisplayLines(tab.view.projection());
-            let current = lines.display(tab.cursor_position().line);
-            let total = lines.count().unwrap_or_else(|| tab.line_count());
-            if let Some(line) = minimap_view(ui, rect, rows, total, current) {
-                tab.jump_to(language::offset(
-                    &tab.text,
-                    language::Position {
-                        line: lines.real(line),
-                        character: 0,
-                    },
-                ));
-                self.focus_editor = true;
-                ctx.request_repaint();
-            }
-        }
+        edit
+    }
+
+    /// Does what was asked for in the view while it was drawn, and shows what belongs at its
+    /// caret, or at `corner` while that is out of view.
+    pub(crate) fn finish_editor(
+        &mut self,
+        ctx: &Context,
+        index: usize,
+        ready: &Ready,
+        edit: &Edit,
+        corner: egui::Pos2,
+    ) {
+        let moved =
+            ready.scroll == Scroll::Line || ready.previous_cursor != self.tabs[index].view.cursor;
         if edit.changed {
             self.editor_changed(ctx);
-        } else if jumped || previous_cursor != tab.cursor || request.is_some() {
+        } else if moved || edit.request.is_some() {
             self.reset_suggestions();
         }
-        if let Some(operation) = request {
+        if let Some(operation) = edit.request {
             self.request(operation, ctx, false);
         }
         match edit.menu_action {
             Some(EditorMenuAction::Reload) => return self.revert(),
             action => self.editor_menu_action(action, ctx),
         }
-        self.apply_folding(ctx, id, index, &edit);
-        self.ask_for_folding(ctx, index);
-        self.gutter_clicked(ctx, (id, index), &edit);
+        if self.tabs[index].view.place == Place::Tab {
+            self.apply_folding(ctx, ready.id, index, edit);
+            self.ask_for_folding(ctx, index);
+            self.gutter_clicked(ctx, (ready.id, index), edit);
+        }
         if self.references.is_some() {
-            let anchor = edit.caret.unwrap_or(editor_top + egui::vec2(36.0, 0.0));
+            let anchor = edit.caret.unwrap_or(corner + egui::vec2(36.0, 0.0));
             self.references_popup(ctx, anchor);
         } else if let Some(caret) = edit.caret.filter(|_| !self.carets.is_multi()) {
             self.language_popup(ctx, caret);
             self.code_actions_popup(ctx, caret);
+        }
+    }
+
+    /// Whether the active document's editor is on screen, in its tab or in a comparison.
+    pub(crate) fn editor_shown(&self) -> bool {
+        match self.tool {
+            None => true,
+            Some(tools::Tool::Compare) => self.compared_tab().is_some(),
+            Some(_) => false,
+        }
+    }
+
+    /// How code of the file at `path` is colored outside of an editor.
+    pub(crate) fn code_source<'a>(
+        &'a self,
+        path: &Path,
+        font: &'a FontId,
+        row_height: f32,
+    ) -> Source<'a> {
+        let syntax_set = file_syntax_set(&self.syntax, path);
+        Source {
+            syntax: syntax_for(syntax_set, path),
+            syntax_set,
+            theme: &self.themes.themes[CODE_THEME],
+            font,
+            row_height,
+            gaps: &[],
+            wrap: f32::INFINITY,
         }
     }
 
@@ -415,7 +522,7 @@ impl App {
                 || request.sent.elapsed() < FOLDING_PATIENCE
         });
         let pending = self.wake_for_folding(ctx);
-        let view = &mut self.tabs[index].view;
+        let view = &mut self.tabs[index].view.folds;
         if pending || !view.report_pending() {
             return;
         }
@@ -425,7 +532,7 @@ impl App {
             ctx.request_repaint_after(rest.saturating_sub(idle));
             return;
         }
-        let wait = self.tabs[index].view.ask_wait();
+        let wait = self.tabs[index].view.folds.ask_wait();
         if !wait.is_zero() {
             // Asked a moment ago, for example before an error came back: wake up when
             // it may be asked again, if a server is there to ask.
@@ -434,7 +541,7 @@ impl App {
             }
             return;
         }
-        if self.tabs[index].view.ask_due() {
+        if self.tabs[index].view.folds.ask_due() {
             self.request(Operation::FoldingRange, ctx, true);
             // The request just sent may stay unanswered: wake up when it expires.
             self.wake_for_folding(ctx);
@@ -446,10 +553,10 @@ impl App {
         let tab = &mut self.tabs[index];
         let mut changed = false;
         if let Some(gutter::Event::Fold { line }) = edit.gutter {
-            changed |= tab.view.toggle(&tab.text, line);
+            changed |= tab.view.folds.toggle(&tab.text, line);
         }
         if let Some(fold) = edit.unfold {
-            changed |= tab.view.unfold_index(fold);
+            changed |= tab.view.folds.unfold_index(fold);
         }
         if let Some(command) = edit.fold_command {
             changed |= self.run_fold_command(index, command);
@@ -466,7 +573,7 @@ impl App {
         let tab = &self.tabs[index];
         let path = tab.relative.clone();
         let breakpoints = self.debugger.lines(&path);
-        let hidden = tab.view.projection().is_some_and(|projection| {
+        let hidden = tab.view.folds.projection().is_some_and(|projection| {
             let row = projection.display_line(line);
             breakpoints
                 .iter()
@@ -474,7 +581,7 @@ impl App {
         });
         if hidden && !breakpoints.contains(&line) {
             let tab = &mut self.tabs[index];
-            if tab.view.toggle(&tab.text, line) {
+            if tab.view.folds.toggle(&tab.text, line) {
                 self.settle_folds(ctx, id, index);
                 return;
             }
@@ -485,7 +592,7 @@ impl App {
     fn run_fold_command(&mut self, index: usize, command: FoldCommand) -> bool {
         let tab = &mut self.tabs[index];
         let line = tab.cursor_position().line;
-        tab.view.run(&tab.text, line, command)
+        tab.view.folds.run(&tab.text, line, command)
     }
 
     /// Folds or opens at the caret (⌘/Ctrl −, + and with Shift all of them).
@@ -493,9 +600,9 @@ impl App {
         let Some(index) = self.active.filter(|_| self.tool.is_none()) else {
             return;
         };
-        let id = editor_id(
+        let id = view_id(
             self.workspace.as_ref().map(Workspace::root),
-            &self.tabs[index].relative,
+            &self.tabs[index],
         );
         if self.run_fold_command(index, command) {
             self.settle_folds(ctx, id, index);
@@ -515,7 +622,10 @@ impl App {
             .collect();
         let tab = &mut self.tabs[index];
         refresh_folds(ctx, id, tab);
-        tab.cursor = tab.view.to_real(tab.view.to_display(tab.cursor));
+        tab.view.cursor = tab
+            .view
+            .folds
+            .to_real(tab.view.folds.to_display(tab.view.cursor));
         reveal_offsets(ctx, id, tab, &ends);
         ctx.request_repaint();
     }
@@ -523,12 +633,12 @@ impl App {
     /// The gutter's marks on the lines of the display text: a test's mark is only there
     /// while its line is, a breakpoint folds into the header of the block that hides it.
     fn gutter_marks(&self, tab: &Document) -> Vec<Mark> {
-        let lines = DisplayLines(tab.view.projection());
+        let lines = DisplayLines(tab.view.folds.projection());
         let beside_number = |line, icon, role| Mark {
             line: lines.display(line),
             icon,
             role,
-            place: Place::Line,
+            place: gutter::Place::Line,
             tooltip: None,
             action: None,
         };
@@ -566,8 +676,8 @@ impl App {
         };
         refresh_folds(ctx, id, tab);
         reveal_offsets(ctx, id, tab, &[start, end]);
-        set_editor_selection(ctx, id, &tab.view, start, end);
-        tab.cursor = end;
+        set_editor_selection(ctx, id, &tab.view.folds, start, end);
+        tab.view.cursor = end;
         true
     }
 
@@ -580,7 +690,7 @@ impl App {
         match self.active.map(|index| &self.tabs[index]) {
             Some(tab) if self.preferences.suggestions => {
                 self.suggest
-                    .edited(ghost, &tab.relative, &tab.text, tab.cursor);
+                    .edited(ghost, &tab.relative, &tab.text, tab.view.cursor);
             }
             _ => self.suggest.dismiss(),
         }
@@ -607,14 +717,14 @@ impl App {
     ) -> CaretFrame {
         let tab = &mut self.tabs[index];
         let carets = &mut self.carets;
-        if carets.owner.as_deref() != Some(tab.relative.as_path()) {
+        if carets.owner != Some(id) {
             // Events held back from another document's frame are that document's: an
             // undo or a cut there must not run here.
             carets.later.clear();
         }
-        if jumped || carets.owner.as_deref() != Some(tab.relative.as_path()) {
+        if jumped || carets.owner != Some(id) {
             carets.reset();
-            carets.owner = Some(tab.relative.clone());
+            carets.owner = Some(id);
         }
         carets.forget_if_edited(&tab.text);
         let mac = ctx.os() == egui::os::OperatingSystem::Mac;
@@ -642,11 +752,12 @@ impl App {
         }
         carets.visible = tab
             .view
+            .folds
             .projection()
             .map(|projection| projection.visible_lines().to_vec());
         if !carets.is_multi() {
-            let (anchor, head) =
-                editor_selection(ctx, id, &tab.view).unwrap_or((tab.cursor, tab.cursor));
+            let (anchor, head) = editor_selection(ctx, id, &tab.view.folds)
+                .unwrap_or((tab.view.cursor, tab.view.cursor));
             carets.sync(anchor, head);
         }
         tab.undo.feed(now, &Snapshot::new(&tab.text, carets.list()));
@@ -680,7 +791,7 @@ impl App {
             let exact = carets
                 .edits
                 .take()
-                .and_then(|edits| tab.view.follow_edits(&edits, &tab.text));
+                .and_then(|edits| tab.view.folds.follow_edits(&edits, &tab.text));
             match exact {
                 Some(shift) => carry_selection(ctx, id, tab, &shift),
                 None => refresh_folds(ctx, id, tab),
@@ -693,8 +804,8 @@ impl App {
             reveal_offsets(ctx, id, tab, &ends);
         }
         if let Some(primary) = carets.primary().filter(|_| outcome.moved) {
-            set_editor_selection(ctx, id, &tab.view, primary.anchor, primary.head);
-            tab.cursor = primary.head;
+            set_editor_selection(ctx, id, &tab.view.folds, primary.anchor, primary.head);
+            tab.view.cursor = primary.head;
         }
         CaretFrame {
             changed: outcome.changed,
@@ -735,14 +846,17 @@ impl App {
         let tab = &self.tabs[index];
         if !self.preferences.suggestions
             || !self.suggest.has_ghost()
-            || self.tool.is_some()
+            || !self.editor_shown()
             || self.carets.is_multi()
             || !self.completion.items.is_empty()
         {
             return None;
         }
-        self.suggest
-            .ghost(&suggest::Key::new(&tab.relative, &tab.text, tab.cursor))
+        self.suggest.ghost(&suggest::Key::new(
+            &tab.relative,
+            &tab.text,
+            tab.view.cursor,
+        ))
     }
 
     /// Tab accepts a suggestion, or else indents; true if it changed the text.
@@ -755,7 +869,7 @@ impl App {
         if self.ghost_text(index).is_none() || !ctx.memory(|memory| memory.has_focus(id)) {
             return false;
         }
-        let single = editor_selection(ctx, id, &self.tabs[index].view)
+        let single = editor_selection(ctx, id, &self.tabs[index].view.folds)
             .is_none_or(|(anchor, head)| anchor == head);
         if !single {
             return false;
@@ -775,19 +889,19 @@ impl App {
             return false;
         }
         let tab = &mut self.tabs[index];
-        let key = suggest::Key::new(&tab.relative, &tab.text, tab.cursor);
+        let key = suggest::Key::new(&tab.relative, &tab.text, tab.view.cursor);
         let Some(insert) = self.suggest.accept(&key) else {
             return false;
         };
         let byte = tab
             .text
             .char_indices()
-            .nth(tab.cursor)
+            .nth(tab.view.cursor)
             .map_or(tab.text.len(), |(byte, _)| byte);
         tab.text.insert_str(byte, &insert);
-        tab.cursor += insert.chars().count();
+        tab.view.cursor += insert.chars().count();
         refresh_folds(ctx, id, tab);
-        set_editor_selection(ctx, id, &tab.view, tab.cursor, tab.cursor);
+        set_editor_selection(ctx, id, &tab.view.folds, tab.view.cursor, tab.view.cursor);
         true
     }
 
@@ -796,7 +910,7 @@ impl App {
         if !ctx.memory(|memory| memory.has_focus(id)) {
             return false;
         }
-        let single = editor_selection(ctx, id, &self.tabs[index].view)
+        let single = editor_selection(ctx, id, &self.tabs[index].view.folds)
             .is_none_or(|(anchor, head)| anchor == head);
         if !single || !ctx.input_mut(|input| input.consume_key(egui::Modifiers::NONE, Key::Tab)) {
             return false;
@@ -804,19 +918,19 @@ impl App {
         let tab = &mut self.tabs[index];
         let insert = preferences::indentation(
             &tab.text,
-            tab.cursor,
+            tab.view.cursor,
             self.preferences.indent,
             preferences::uses_tabs(&tab.text),
         );
         let byte = tab
             .text
             .char_indices()
-            .nth(tab.cursor)
+            .nth(tab.view.cursor)
             .map_or(tab.text.len(), |(byte, _)| byte);
         tab.text.insert_str(byte, &insert);
-        tab.cursor += insert.chars().count();
+        tab.view.cursor += insert.chars().count();
         refresh_folds(ctx, id, tab);
-        set_editor_selection(ctx, id, &tab.view, tab.cursor, tab.cursor);
+        set_editor_selection(ctx, id, &tab.view.folds, tab.view.cursor, tab.view.cursor);
         true
     }
 
@@ -977,7 +1091,7 @@ impl App {
             Some(ToolbarAction::Blame) => self.toggle_blame(),
             Some(ToolbarAction::Compare) => {
                 let path = self.tabs[index].relative.clone();
-                self.open_compare(&path, crate::compare::Version::Head, ui.ctx());
+                self.open_compare(&path, crate::compare::Version::Head);
             }
             Some(ToolbarAction::FileHistory) => {
                 let path = self.tabs[index].relative.clone();
@@ -1216,6 +1330,15 @@ pub(crate) fn editor_id(root: Option<&Path>, path: &Path) -> egui::Id {
     egui::Id::unique(("document", root, path))
 }
 
+/// The id of the document's editor in the place it is shown in.
+pub(crate) fn view_id(root: Option<&Path>, tab: &Document) -> egui::Id {
+    let id = editor_id(root, &tab.relative);
+    match tab.view.place {
+        Place::Tab => id,
+        Place::Compare => id.with("compare"),
+    }
+}
+
 fn completion_row(
     ui: &mut Ui,
     suggestion: &crate::completion::Item,
@@ -1345,6 +1468,23 @@ struct TabActions {
     reorder: Option<(usize, usize)>,
 }
 
+/// The colors of code, which the app's palette then adapts.
+const CODE_THEME: &str = "base16-ocean.dark";
+
+/// A view of a document before it is drawn: what the frame's input did, and what to show.
+pub(crate) struct Ready {
+    id: egui::Id,
+    scroll: Scroll,
+    /// The text changed already, by indentation or the carets.
+    indented: bool,
+    jump_bracket: bool,
+    menu: Menu,
+    ghost: Option<String>,
+    marks: Vec<Mark>,
+    diagnostics: Vec<DiagnosticMark>,
+    previous_cursor: usize,
+}
+
 /// What the carets did with the frame's input before the text edit ran.
 #[derive(Default)]
 struct CaretFrame {
@@ -1353,901 +1493,8 @@ struct CaretFrame {
     reveal: bool,
 }
 
-/// Where the code editor scrolls this frame.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Scroll {
-    Stay,
-    /// The cursor was moved by a jump: its line comes to the middle.
-    Line,
-    /// A caret was added out of view: the primary caret comes into view.
-    Caret,
-}
-
 /// A server that has not answered a folding request in this time is not going to: ask again.
 const FOLDING_PATIENCE: Duration = Duration::from_secs(10);
-
-/// Space on each side of a fold's marker text.
-const BADGE_PADDING: f32 = 6.0;
-
-/// `… 3 lines`: what a fold hides.
-fn lines_label(hidden: usize) -> String {
-    crate::i18n::plural("editor.fold.hidden_lines", hidden)
-}
-
-/// Where the active editor's text was drawn in the last frame, so QA scenarios can point
-/// at it.
-#[derive(Clone)]
-pub struct Layout {
-    origin: egui::Pos2,
-    clip: egui::Rect,
-    galley: Arc<egui::Galley>,
-}
-
-impl Layout {
-    fn of(output: &crate::text_edit::TextEditOutput) -> Self {
-        Self {
-            origin: output.galley_pos,
-            clip: output.text_clip_rect,
-            galley: Arc::clone(&output.galley),
-        }
-    }
-
-    fn id() -> egui::Id {
-        egui::Id::unique("editor-layout")
-    }
-
-    fn store(self, ctx: &Context) {
-        ctx.data_mut(|data| data.insert_temp(Self::id(), self));
-    }
-
-    pub fn load(ctx: &Context) -> Option<Self> {
-        ctx.data(|data| data.get_temp(Self::id()))
-    }
-
-    /// The text as drawn, without the lines hidden in folds.
-    pub fn text(&self) -> &str {
-        self.galley.text()
-    }
-
-    /// Outline the characters between two offsets of [`Self::text`] on one line.
-    fn outline(&self, ui: &Ui, range: std::ops::Range<usize>) {
-        let at = |offset| {
-            self.galley
-                .pos_from_cursor(CCursor::new(offset))
-                .translate(self.origin.to_vec2())
-        };
-        ui.painter().with_clip_rect(self.clip).rect_stroke(
-            at(range.start).union(at(range.end)),
-            2.0,
-            Stroke::new(1.0_f32, pal().accent),
-            egui::StrokeKind::Outside,
-        );
-    }
-
-    /// The screen position of the character at this offset of [`Self::text`].
-    pub fn position(&self, offset: usize) -> egui::Pos2 {
-        self.galley
-            .pos_from_cursor(CCursor::new(offset))
-            .translate(self.origin.to_vec2())
-            .center()
-    }
-}
-
-/// Outline the match at the caret. While Find has the focus, the editor draws no caret or
-/// selection that would show it.
-fn outline_match(ui: &Ui, tab: &Document, query: &str) {
-    let found =
-        !query.is_empty() && tab.text[crate::byte_at(&tab.text, tab.cursor)..].starts_with(query);
-    if let Some(layout) = Layout::load(ui.ctx()).filter(|_| found) {
-        let end = tab.cursor + query.chars().count();
-        layout.outline(
-            ui,
-            tab.view.to_display(tab.cursor)..tab.view.to_display(end),
-        );
-    }
-}
-
-/// The tab's folds while the text edit holds the display text instead of the real one.
-#[derive(Clone, Copy)]
-struct Folded<'a> {
-    projection: &'a Projection,
-    real: &'a str,
-}
-
-/// What the code editor needs to draw one tab, borrowed from the app for a frame.
-#[expect(
-    clippy::struct_excessive_bools,
-    reason = "independent per-frame switches of the editor"
-)]
-struct CodeView<'app> {
-    diagnostics: &'app [DiagnosticMark],
-    id: egui::Id,
-    syntax: &'app syntect::parsing::SyntaxReference,
-    syntax_set: &'app SyntaxSet,
-    theme: &'app syntect::highlighting::Theme,
-    font: FontId,
-    row_height: f32,
-    line_numbers: bool,
-    highlight_current_line: bool,
-    /// Long lines continue on the next row instead of running off the right edge.
-    wrap: bool,
-    /// The file is a `.http` file, whose menu has the request actions.
-    http: bool,
-    /// The file's server can answer a trace.
-    trace: bool,
-    /// The jump to the matching bracket was asked for this frame.
-    jump_bracket: bool,
-    scroll: Scroll,
-    /// The text changed before the frame, by indentation, a line edit or the carets.
-    indented: bool,
-    /// The suggestion to draw after the caret, in gray.
-    ghost: Option<&'app str>,
-    /// The gutter's marks, on lines of the display text.
-    marks: &'app [Mark],
-    /// The blame column left of the line numbers, when it is on.
-    blame: Option<BlameColumn<'app>>,
-    /// The blocks of the real text that can be folded.
-    blocks: &'app [Block],
-}
-
-/// The gutter's blame column.
-#[derive(Clone, Copy)]
-struct BlameColumn<'app> {
-    /// The commit of each line; none while the text has unsaved changes or git has not answered.
-    lines: Option<&'app crate::blame::Blame>,
-}
-
-/// The blame column of a tab, when the toggle is on. Lines of unsaved text no longer match
-/// what git saw, so the column stays empty until the next save.
-fn blame_column<'a>(state: &'a crate::blame::State, tab: &Document) -> Option<BlameColumn<'a>> {
-    state.on.then(|| BlameColumn {
-        lines: state.for_file(&tab.relative).filter(|_| !tab.dirty()),
-    })
-}
-
-/// The width of the blame column: the author, how long ago, and the commit's subject.
-const BLAME_WIDTH: f32 = 270.0;
-const BLAME_AUTHOR: f32 = 64.0;
-const BLAME_AGE: f32 = 44.0;
-
-/// The width of the column of the line numbers, or of the marks alone. Without numbers a
-/// breakpoint's dot still gets as much room on each side.
-fn line_column(line_numbers: bool, font_size: f32) -> Column {
-    if line_numbers {
-        Column::Numbers {
-            width: (font_size * 3.8).round() + 8.0 - gutter::FOLDS_WIDTH,
-        }
-    } else {
-        Column::Strip {
-            width: gutter::LINE_MARK * 2.0,
-        }
-    }
-}
-
-/// What the lines of a tab show in the gutter.
-struct TabLines<'a> {
-    fold: Option<&'a Projection>,
-    /// The blocks of the real text that can be folded, by their first line.
-    blocks: &'a [Block],
-    blame: Option<&'a crate::blame::Blame>,
-}
-
-impl TabLines<'_> {
-    fn real(&self, line: usize) -> usize {
-        DisplayLines(self.fold).real(line)
-    }
-}
-
-impl gutter::Lines for TabLines<'_> {
-    fn number(&self, line: usize) -> usize {
-        self.real(line) + 1
-    }
-
-    fn fold(&self, line: usize) -> Option<Fold> {
-        // A closed fold keeps its arrow even when the blocks found now leave it out.
-        let closed = self
-            .fold
-            .is_some_and(|projection| projection.badges().iter().any(|badge| badge.line == line));
-        if closed {
-            return Some(Fold::Closed);
-        }
-        self.blocks
-            .binary_search_by_key(&self.real(line), |block| block.header)
-            .is_ok()
-            .then_some(Fold::Open)
-    }
-
-    /// A stripe in the commit's color on each line, and on the first line of a run the
-    /// author, the age and the subject.
-    fn annotation(&self, line: usize) -> Option<Annotation> {
-        let blame = self.blame?;
-        let real = self.real(line);
-        let commit = blame.commit(real)?;
-        Some(Annotation {
-            stripe: blame_color(commit),
-            cells: if blame.starts_run(real) {
-                blame_cells(commit)
-            } else {
-                Vec::new()
-            },
-        })
-    }
-
-    fn annotation_card(&self, ui: &mut Ui, line: usize) {
-        if let Some(commit) = self.blame.and_then(|blame| blame.commit(self.real(line))) {
-            blame_card(ui, commit);
-        }
-    }
-}
-
-#[derive(Clone, Copy)]
-enum EditorMenuAction {
-    InlineAgent,
-    Save,
-    Reload,
-    RunRequest,
-    RunAll,
-    CopyCurl,
-    ClearCookies,
-    ClearHistory,
-    GetToken,
-    RefreshToken,
-    History,
-}
-
-/// What happened in the code editor during a frame.
-#[derive(Default)]
-struct Edit {
-    changed: bool,
-    caret: Option<egui::Pos2>,
-    request: Option<Operation>,
-    menu_action: Option<EditorMenuAction>,
-    /// What was clicked in the gutter, on a line of the real text.
-    gutter: Option<gutter::Event>,
-    /// The primary selection after the text edit ran: anchor and head.
-    selection: Option<(usize, usize)>,
-    /// A fold's marker was clicked: the fold to open.
-    unfold: Option<usize>,
-    fold_command: Option<FoldCommand>,
-    /// The text edit's changes of its text, in order.
-    changes: Vec<crate::folding::Change>,
-}
-
-impl CodeView<'_> {
-    fn gutter_columns(&self) -> Columns {
-        let mut columns = vec![line_column(self.line_numbers, self.font.size)];
-        // Without numbers there is room for the buttons beside the breakpoints.
-        if self.line_numbers && self.marks.iter().any(|mark| mark.place == Place::Button) {
-            columns.push(Column::Buttons);
-        }
-        columns.push(Column::Folds);
-        let columns = Columns::new(Side::Left, columns);
-        if self.blame.is_some() {
-            columns.with_annotations(BLAME_WIDTH)
-        } else {
-            columns
-        }
-    }
-
-    /// Draws the tab. While something is folded, the text edit gets the display text in
-    /// the tab's place, and its edit is carried over to the real text afterwards.
-    fn show_folded(&self, ui: &mut Ui, tab: &mut Document, carets: &mut Carets) -> Edit {
-        let ctx = ui.ctx().clone();
-        // Whatever changed the text since the frame began (a completion, a code action)
-        // must not leave the display text behind: its edit would land in the wrong place.
-        refresh_folds(&ctx, self.id, tab);
-        // Cache only real coordinates, before swapping in the projected text.
-        let cursor_line = (!self.indented).then(|| tab.cursor_position().line);
-        let Some(display) = tab.view.display_text().map(str::to_owned) else {
-            return self.show(ui, tab, carets, cursor_line, None);
-        };
-        let mut view = std::mem::take(&mut tab.view);
-        let real = std::mem::replace(&mut tab.text, display);
-        let cursor = tab.cursor;
-        let selection = editor_selection(&ctx, self.id, &view);
-        tab.cursor = view.to_display(cursor);
-        let Some(projection) = view.projection() else {
-            unreachable!("the display text came from it");
-        };
-        let mut edit = self.show(
-            ui,
-            tab,
-            carets,
-            cursor_line,
-            Some(Folded {
-                projection,
-                real: &real,
-            }),
-        );
-        edit.gutter = edit
-            .gutter
-            .map(|event| event.map_line(|line| projection.real_line(line)));
-        let shown = std::mem::replace(&mut tab.text, real);
-        let widget = (tab.cursor, edit.selection);
-        let settled = view.settle(&mut tab.text, &edit.changes, &shown);
-        let unfolded = matches!(settled, Settled::Unfolded { .. });
-        let to_real = |display: usize| match &settled {
-            Settled::Edited(held) => held.to_real(display),
-            _ => view.to_real(display),
-        };
-        if let Settled::Unfolded { edited, at } = settled {
-            // The change is dropped; the cursor stays where it was, or where the dropped
-            // change was when earlier ones went through.
-            if edited {
-                tab.cursor = at;
-                edit.selection = Some((at, at));
-            } else {
-                tab.cursor = cursor;
-                edit.selection = selection;
-            }
-            edit.changed = edited || self.indented;
-            ui.ctx().request_repaint();
-        } else {
-            tab.cursor = to_real(widget.0);
-            edit.selection = widget.1.map(|(anchor, head)| match &settled {
-                Settled::Edited(held) => held.selection_to_real(anchor, head),
-                _ => view.selection_to_real(anchor, head),
-            });
-        }
-        let restore = if unfolded {
-            edit.selection.or(Some((cursor, cursor)))
-        } else {
-            edit.selection
-                .filter(|_| matches!(settled, Settled::Edited(_)))
-        };
-        tab.view = view;
-        if let Some((anchor, head)) = restore {
-            set_editor_selection(&ctx, self.id, &tab.view, anchor, head);
-        }
-        edit
-    }
-
-    /// Scrolls so that the row at `at` comes to the middle.
-    fn center_row(&self, ui: &Ui, at: egui::Pos2) {
-        ui.scroll_to_rect(
-            egui::Rect::from_min_size(at, egui::vec2(1.0, self.row_height)),
-            Some(egui::Align::Center),
-        );
-    }
-
-    /// The markers `… N linii` of the folds, on the lines they fold; the fold whose marker
-    /// was clicked.
-    fn paint_badges(
-        &self,
-        ui: &Ui,
-        output: &crate::text_edit::TextEditOutput,
-        projection: &Projection,
-        rows: &LineRows,
-    ) -> Option<usize> {
-        let mut clicked = None;
-        // Cursor lookup scans the galley from the first row. Skip offscreen folds
-        // before that lookup, using the same wrapped lines as the gutter.
-        let clip = ui.clip_rect();
-        let top = output.galley_pos.y;
-        let visible = rows.visible(clip.top() - top, clip.bottom() - top);
-        for badge in projection.badges() {
-            if !visible.contains(&badge.line) {
-                continue;
-            }
-            let caret = output
-                .galley
-                .pos_from_cursor(CCursor::new(badge.at))
-                .translate(output.galley_pos.to_vec2());
-            let label = self.badge_galley(ui, badge.hidden);
-            let left = match badge.kind {
-                // The layout left a gap before the closing bracket; the marker fills it.
-                Kind::Closed => caret.left() - label.size().x - BADGE_PADDING * 2.0 + 2.0,
-                Kind::Plain => caret.left() + 8.0,
-            };
-            let rect = egui::Rect::from_min_size(
-                egui::pos2(left, caret.top() + 2.0),
-                egui::vec2(
-                    label.size().x + BADGE_PADDING * 2.0 - 4.0,
-                    self.row_height - 4.0,
-                ),
-            );
-            let response = ui.interact(
-                rect,
-                egui::Id::unique((self.id, "fold-badge", badge.fold)),
-                egui::Sense::click(),
-            );
-            let fill = if response.hovered() {
-                pal().soft_line.gamma_multiply(1.6)
-            } else {
-                pal().soft_line
-            };
-            ui.painter().rect_filled(rect, 3.0, fill);
-            ui.painter().galley(
-                egui::pos2(
-                    rect.left() + BADGE_PADDING - 2.0,
-                    rect.center().y - label.size().y / 2.0,
-                ),
-                label,
-                pal().muted,
-            );
-            if response.hovered() {
-                ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-            }
-            if response.clicked() {
-                clicked = Some(badge.fold);
-            }
-        }
-        clicked
-    }
-
-    /// The gutter beside the laid-out text, and the band behind the caret's line, in the
-    /// place reserved for it as `band`; what was clicked, on a line of the shown text.
-    fn paint_gutter(
-        &self,
-        ui: &mut Ui,
-        columns: &Columns,
-        (origin, band): (egui::Pos2, egui::layers::ShapeIdx),
-        output: &crate::text_edit::TextEditOutput,
-        rows: &LineRows,
-        (active_line, fold): (usize, Option<Folded<'_>>),
-    ) -> Option<gutter::Event> {
-        let rect = egui::Rect::from_min_size(
-            origin,
-            egui::vec2(columns.width(), output.galley.size().y + 8.0),
-        );
-        let style = crate::gutter::style(self.font.clone(), self.row_height);
-        if self.highlight_current_line {
-            let decoration = Decoration {
-                extent: Extent::Line(active_line),
-                fill: Fill::CurrentLine,
-            };
-            let area = gutter::TextArea {
-                galley: &output.galley,
-                origin: output.galley_pos,
-                rows,
-                band: egui::Rangef::new(rect.left(), ui.clip_rect().right()),
-            };
-            ui.painter().set(band, decoration.shape(&style, &area));
-        }
-        let event = Gutter {
-            id: self.id,
-            columns,
-            style: &style,
-            marks: self.marks,
-            lines: &TabLines {
-                fold: fold.map(|fold| fold.projection),
-                blocks: self.blocks,
-                blame: self.blame.and_then(|column| column.lines),
-            },
-            caret: if self.highlight_current_line {
-                CaretLine::Barred(active_line)
-            } else {
-                CaretLine::Plain(active_line)
-            },
-            rows,
-            text_top: output.galley_pos.y,
-        }
-        .show(ui, rect);
-        if self.scroll == Scroll::Line {
-            let top = output.galley_pos.y + rows.span(active_line).0;
-            self.center_row(ui, egui::pos2(output.galley_pos.x, top));
-        }
-        event
-    }
-
-    /// Takes the caret and selection from the text edit, and draws the suggestion after
-    /// a visible caret.
-    fn follow_caret(
-        &self,
-        ui: &Ui,
-        output: &crate::text_edit::TextEditOutput,
-        tab: &mut Document,
-        edit: &mut Edit,
-    ) {
-        let Some(cursor) = output.cursor_range else {
-            return;
-        };
-        tab.cursor = cursor.primary.index.0;
-        edit.selection = Some((cursor.secondary.index.0, tab.cursor));
-        let scene = output
-            .galley
-            .pos_from_cursor(cursor.primary)
-            .translate(output.galley_pos.to_vec2());
-        if ui.clip_rect().intersects(scene.expand(1.0)) {
-            edit.caret = Some(scene.left_bottom());
-            if let Some(ghost) = self.ghost.filter(|_| output.response.has_focus()) {
-                self.paint_ghost(ui, ghost, scene, output.galley_pos.x);
-            }
-        }
-    }
-
-    /// Draws a suggestion in gray: its first line after the caret, the others on the rows
-    /// below, over the code there, which a backdrop hides while the suggestion shows.
-    fn paint_ghost(&self, ui: &Ui, ghost: &str, caret: egui::Rect, text_left: f32) {
-        let painter = ui.painter();
-        let color = pal().muted.gamma_multiply(0.85);
-        for (row, line) in ghost.split('\n').enumerate() {
-            let left = if row == 0 { caret.left() } else { text_left };
-            #[expect(
-                clippy::cast_precision_loss,
-                reason = "a suggestion has at most a few lines"
-            )]
-            let top = caret.top() + self.row_height * row as f32;
-            let galley = painter.layout_no_wrap(line.to_owned(), self.font.clone(), color);
-            if row > 0 {
-                let backdrop = egui::Rect::from_min_size(
-                    egui::pos2(left, top),
-                    egui::vec2(
-                        (ui.clip_rect().right() - left).max(galley.size().x),
-                        self.row_height,
-                    ),
-                );
-                painter.rect_filled(backdrop, 0.0, pal().base);
-            }
-            let y = top + (self.row_height - galley.size().y) / 2.0;
-            painter.galley(egui::pos2(left, y), galley, color);
-        }
-    }
-
-    /// Puts the caret at `target` and scrolls it into view.
-    fn move_caret(&self, ui: &Ui, output: &crate::text_edit::TextEditOutput, target: usize) {
-        let mut state =
-            crate::text_edit::TextEditState::load(ui.ctx(), self.id).unwrap_or_default();
-        state
-            .cursor
-            .set_char_range(Some(CCursorRange::one(CCursor::new(target))));
-        state.store(ui.ctx(), self.id);
-        let caret = output
-            .galley
-            .pos_from_cursor(CCursor::new(target))
-            .translate(output.galley_pos.to_vec2());
-        ui.scroll_to_rect(caret.expand2(egui::vec2(0.0, self.row_height)), None);
-        ui.ctx().request_repaint();
-    }
-
-    /// Outlines the bracket at the caret and the one it pairs with; the pair, if any.
-    fn paint_brackets(
-        ui: &Ui,
-        output: &crate::text_edit::TextEditOutput,
-        highlight: Option<&mut Highlight>,
-    ) -> Option<crate::brackets::Pair> {
-        let cursor = output.cursor_range.filter(|cursor| {
-            output.response.has_focus() && cursor.primary.index == cursor.secondary.index
-        })?;
-        let pair = highlight?.bracket_pair(cursor.primary.index.0)?;
-        for offset in [pair.at, pair.mate] {
-            let at = output.galley.layout_from_cursor(CCursor {
-                index: CharIndex(offset),
-                prefer_next_row: true,
-            });
-            let Some(row) = output.galley.rows.get(at.row) else {
-                continue;
-            };
-            let area = egui::Rect::from_min_max(
-                egui::pos2(
-                    output.galley_pos.x + row.x_offset(at.column),
-                    output.galley_pos.y + row.rect().top(),
-                ),
-                egui::pos2(
-                    output.galley_pos.x + row.x_offset(at.column.saturating_add(1)),
-                    output.galley_pos.y + row.rect().bottom(),
-                ),
-            );
-            if ui.clip_rect().intersects(area) {
-                ui.painter()
-                    .rect_filled(area, 2.0, pal().accent.gamma_multiply(0.22));
-                ui.painter().rect_stroke(
-                    area,
-                    2.0,
-                    Stroke::new(1.0_f32, pal().accent.gamma_multiply(0.8)),
-                    egui::StrokeKind::Inside,
-                );
-            }
-        }
-        Some(pair)
-    }
-
-    fn badge_galley(&self, ui: &Ui, hidden: usize) -> Arc<egui::Galley> {
-        ui.fonts_mut(|fonts| {
-            fonts.layout_no_wrap(
-                lines_label(hidden),
-                FontId::proportional(self.font.size * 0.8),
-                pal().muted,
-            )
-        })
-    }
-
-    /// Where the layout leaves room for the marker of each closed fold.
-    fn badge_gaps(&self, ui: &Ui, projection: Option<&Projection>) -> Vec<(usize, f32)> {
-        projection.map_or_else(Vec::new, |projection| {
-            let mut widths = std::collections::BTreeMap::new();
-            projection
-                .badges()
-                .iter()
-                .filter(|badge| badge.kind == Kind::Closed)
-                .map(|badge| {
-                    let width = *widths
-                        .entry(badge.hidden)
-                        .or_insert_with(|| self.badge_galley(ui, badge.hidden).size().x);
-                    (badge.at, width + BADGE_PADDING * 2.0)
-                })
-                .collect()
-        })
-    }
-
-    /// What the text edit asks about pointer gestures, extra carets and Enter.
-    fn pointer<'a>(
-        &self,
-        ui: &Ui,
-        path: &Path,
-        carets: &'a mut Carets,
-        fold: Option<Folded<'a>>,
-    ) -> crate::carets::Pointer<'a> {
-        crate::carets::Pointer {
-            fold: fold.map(|fold| (fold.projection, fold.real)),
-            carets,
-            mac: ui.ctx().os() == egui::os::OperatingSystem::Mac,
-            row_height: self.row_height,
-            char_width: ui.fonts_mut(|fonts| fonts.glyph_width(&self.font, ' ')),
-            php: crate::phpdoc::is_php(path),
-            expanded: std::cell::Cell::default(),
-        }
-    }
-
-    fn show(
-        &self,
-        ui: &mut Ui,
-        tab: &mut Document,
-        carets: &mut Carets,
-        cursor_line: Option<usize>,
-        fold: Option<Folded<'_>>,
-    ) -> Edit {
-        let row_height = self.row_height;
-        let width = ui.available_width();
-        // The gutter is as tall as the text, which is known only once the text is laid out.
-        let gutter_origin = ui.cursor().min;
-        let columns = self.gutter_columns();
-        ui.add_space(columns.width());
-        let active_row = ui.painter().add(egui::Shape::Noop);
-        ui.add_space(2.0);
-        let highlight = &mut tab.highlight;
-        let gaps = self.badge_gaps(ui, fold.map(|fold| fold.projection));
-        let source = Source {
-            syntax: self.syntax,
-            syntax_set: self.syntax_set,
-            theme: self.theme,
-            font: &self.font,
-            row_height,
-            gaps: &gaps,
-            wrap: f32::INFINITY,
-        };
-        let wrap = self.wrap;
-        let mut layout = |ui: &Ui, text: &dyn egui::TextBuffer, wrap_width: f32| {
-            let source = Source {
-                wrap: if wrap { wrap_width } else { f32::INFINITY },
-                ..source
-            };
-            highlight
-                .get_or_insert_with(Highlight::default)
-                .galley(ui, text.as_str(), &source)
-        };
-        let mut pointer = self.pointer(ui, &tab.relative, carets, fold);
-        let selection = widget_selection(ui.ctx(), self.id);
-        let mut recorder = crate::foldview::Recorder::new(&mut tab.text, selection);
-        let output = crate::text_edit::TextEdit::multiline(&mut recorder)
-            .id(self.id)
-            .code_editor()
-            .desired_rows(1)
-            .desired_width((width - columns.width() - 3.0).max(100.0))
-            .font(self.font.clone())
-            .frame(egui::Frame::NONE.inner_margin(egui::Margin::symmetric(4, 2)))
-            .layouter(&mut layout)
-            .extension(&mut pointer)
-            .show(ui);
-        let changes = recorder.into_changes();
-        Layout::of(&output).store(ui.ctx());
-        if let Some(before) = pointer.expanded.take() {
-            tab.undo.checkpoint(&before);
-        }
-        let reveal = (self.scroll == Scroll::Caret).then_some(row_height);
-        let real = fold.map_or(tab.text.as_str(), |fold| fold.real);
-        follow_carets(
-            ui,
-            carets,
-            &output,
-            (fold.map(|fold| fold.projection), real),
-            reveal,
-        );
-        // A widget edit precedes the revision bump. Measure the temporary text only
-        // in that frame and never store its display coordinates in the document.
-        let active_line = cursor_line
-            .filter(|_| !output.response.changed())
-            .map_or_else(
-                || language::position(&tab.text, tab.cursor).line,
-                |line| DisplayLines(fold.map(|f| f.projection)).display(line),
-            );
-        let rows = LineRows::new(&output.galley, row_height);
-        let gutter = self.paint_gutter(
-            ui,
-            &columns,
-            (gutter_origin, active_row),
-            &output,
-            &rows,
-            (active_line, fold),
-        );
-        let mut edit = Edit {
-            changed: output.response.changed() || self.indented,
-            gutter,
-            unfold: fold.and_then(|fold| self.paint_badges(ui, &output, fold.projection, &rows)),
-            changes,
-            ..Edit::default()
-        };
-        self.follow_caret(ui, &output, tab, &mut edit);
-        let pair = Self::paint_brackets(ui, &output, tab.highlight.as_mut());
-        if let Some(target) = pair
-            .filter(|_| self.jump_bracket && !carets.is_multi())
-            .map(bracket_target)
-        {
-            App::take_bracket_jump(ui.ctx());
-            tab.cursor = target;
-            edit.selection = Some((target, target));
-            self.move_caret(ui, &output, target);
-        }
-        if !edit.changed {
-            paint_diagnostics(
-                ui,
-                &output,
-                self.diagnostics,
-                fold.map(|fold| fold.projection),
-            );
-        }
-        let modifiers = ui.input(|input| input.modifiers);
-        if !edit.changed
-            && !carets.is_multi()
-            && !modifiers.alt
-            && modifiers.command
-            && output.response.clicked()
-        {
-            edit.request = Some(Operation::References);
-        }
-        output
-            .response
-            .context_menu(|ui| editor_menu(ui, self.trace, self.http, &mut edit));
-        edit
-    }
-}
-
-/// Where the caret goes to reach the other bracket of `pair`: after a closing bracket,
-/// before an opening one, so that asking again goes back.
-fn bracket_target(pair: crate::brackets::Pair) -> usize {
-    if pair.mate > pair.at {
-        pair.mate + 1
-    } else {
-        pair.mate
-    }
-}
-
-struct DiagnosticMark {
-    range: std::ops::Range<usize>,
-    label: String,
-    color: Color32,
-}
-
-fn diagnostic_lines(text: &str) -> Vec<(usize, &str)> {
-    let mut start = 0;
-    text.split('\n')
-        .map(|line| {
-            let entry = (start, line);
-            start += line.chars().count() + 1;
-            entry
-        })
-        .collect()
-}
-
-impl DiagnosticMark {
-    fn from_diagnostic(
-        diagnostic: crate::diagnostics::Diagnostic<'_>,
-        lines: &[(usize, &str)],
-    ) -> Option<Self> {
-        let range = diagnostic.range()?;
-        let offset = |position: language::Position| {
-            let &(start, line) = lines.get(position.line)?;
-            Some(
-                start
-                    + language::offset(
-                        line,
-                        language::Position {
-                            line: 0,
-                            character: position.character,
-                        },
-                    ),
-            )
-        };
-        let start = offset(range.start)?;
-        let end = offset(range.end)?;
-        if end < start {
-            return None;
-        }
-        let color = match diagnostic.value["severity"].as_u64() {
-            Some(1) | None => pal().error,
-            Some(2) => pal().amber,
-            _ => pal().accent,
-        };
-        Some(Self {
-            range: start..end,
-            label: diagnostic.label(),
-            color,
-        })
-    }
-}
-
-/// Draw diagnostics over the laid-out buffer without taking input from the text widget.
-fn paint_diagnostics(
-    ui: &Ui,
-    output: &crate::text_edit::TextEditOutput,
-    diagnostics: &[DiagnosticMark],
-    fold: Option<&Projection>,
-) {
-    if diagnostics.is_empty() || output.galley.rows.is_empty() {
-        return;
-    }
-    let mut hovered = Vec::new();
-    let pointer = output.response.hover_pos();
-    for diagnostic in diagnostics {
-        let project = |offset| fold.map_or(offset, |projection| projection.to_display(offset));
-        let start = project(diagnostic.range.start);
-        let end = project(diagnostic.range.end);
-        if start == end && !diagnostic.range.is_empty() {
-            continue;
-        }
-        let first = output.galley.layout_from_cursor(CCursor {
-            index: CharIndex(start),
-            prefer_next_row: true,
-        });
-        let last = output.galley.layout_from_cursor(CCursor {
-            index: CharIndex(end),
-            prefer_next_row: start == end,
-        });
-        if first.row > last.row {
-            continue;
-        }
-        let mut hit = false;
-        for row_index in first.row..=last.row {
-            let row = &output.galley.rows[row_index];
-            let left_column = if row_index == first.row {
-                first.column
-            } else {
-                CharIndex::ZERO
-            };
-            let right_column = if row_index == last.row {
-                last.column
-            } else {
-                CharIndex(row.glyphs.len())
-            };
-            // A range ending at the start of the next row does not cover that row.
-            if left_column == right_column && first.row != last.row {
-                continue;
-            }
-            let left = output.galley_pos.x + row.x_offset(left_column);
-            let right = (output.galley_pos.x + row.x_offset(right_column)).max(left + 3.0);
-            let area = egui::Rect::from_min_max(
-                egui::pos2(left, output.galley_pos.y + row.rect().top()),
-                egui::pos2(right, output.galley_pos.y + row.rect().bottom()),
-            );
-            if ui.clip_rect().intersects(area) {
-                let y = area.bottom() - 1.0;
-                ui.painter()
-                    .hline(area.x_range(), y, Stroke::new(1.0_f32, diagnostic.color));
-                hit |= pointer.is_some_and(|pointer| area.contains(pointer));
-            }
-        }
-        if hit {
-            hovered.push(diagnostic.label.as_str());
-        }
-    }
-    if !hovered.is_empty() {
-        output
-            .response
-            .response
-            .clone()
-            .on_hover_text(hovered.join("\n"));
-    }
-}
 
 /// The strip for the minimap at the right edge of the space left.
 fn minimap_rect(ui: &Ui) -> egui::Rect {
@@ -2256,118 +1503,6 @@ fn minimap_rect(ui: &Ui) -> egui::Rect {
         egui::pos2(rect.right() - 62.0, rect.top()),
         rect.right_bottom(),
     )
-}
-
-/// The editor's context menu for language, folding, agent and file actions. The call
-/// hierarchy is left out where a `trace` cannot work.
-fn editor_menu(ui: &mut Ui, trace: bool, http: bool, edit: &mut Edit) {
-    for (operation, title) in [
-        (Operation::Complete, t!("editor.menu.completions")),
-        (Operation::References, t!("editor.menu.usages")),
-        (Operation::Definition, t!("editor.menu.definition")),
-        (Operation::Implementation, t!("editor.menu.implementation")),
-        (Operation::Hover, t!("editor.menu.hover")),
-        (Operation::CallHierarchy, t!("editor.menu.call_hierarchy")),
-        (Operation::CodeActions, t!("editor.menu.quick_fixes")),
-        (Operation::Format, t!("editor.menu.format")),
-    ] {
-        if operation == Operation::CallHierarchy && !trace {
-            continue;
-        }
-        if ui.button(title).clicked() {
-            edit.request = Some(operation);
-            ui.close();
-        }
-    }
-    ui.separator();
-    for (command, title) in [
-        (FoldCommand::Collapse, "editor.menu.fold.collapse"),
-        (FoldCommand::Expand, "editor.menu.fold.expand"),
-        (FoldCommand::CollapseAll, "editor.menu.fold.collapse_all"),
-        (FoldCommand::ExpandAll, "editor.menu.fold.expand_all"),
-    ] {
-        if ui.button(t!(title)).clicked() {
-            edit.fold_command = Some(command);
-            ui.close();
-        }
-    }
-    if http {
-        ui.separator();
-        for (action, title) in [
-            (EditorMenuAction::RunRequest, t!("editor.menu.http.run")),
-            (EditorMenuAction::RunAll, t!("http.bar.run_all")),
-            (EditorMenuAction::CopyCurl, t!("editor.menu.http.copy_curl")),
-            (EditorMenuAction::ClearCookies, t!("http.cookies.clear")),
-            (EditorMenuAction::History, t!("http.history.open")),
-            (EditorMenuAction::ClearHistory, t!("http.history.clear")),
-            (EditorMenuAction::GetToken, t!("http.menu.get_token")),
-            (
-                EditorMenuAction::RefreshToken,
-                t!("http.menu.refresh_token"),
-            ),
-        ] {
-            if ui.button(title).clicked() {
-                edit.menu_action = Some(action);
-                ui.close();
-            }
-        }
-    }
-    ui.separator();
-    for (action, title) in [
-        (
-            EditorMenuAction::InlineAgent,
-            t!("editor.menu.inline_agent"),
-        ),
-        (EditorMenuAction::Save, t!("editor.menu.save_file")),
-        (EditorMenuAction::Reload, t!("editor.menu.reload_file")),
-    ] {
-        if ui.button(title).clicked() {
-            edit.menu_action = Some(action);
-            ui.close();
-        }
-    }
-}
-
-/// After the text edit ran: a plain click leaves one caret, Alt shows the column cursor,
-/// and `reveal` (a row height) scrolls to the primary caret.
-fn follow_carets(
-    ui: &Ui,
-    carets: &mut Carets,
-    output: &crate::text_edit::TextEditOutput,
-    (fold, text): (Option<&Projection>, &str),
-    reveal: Option<f32>,
-) {
-    if let Some(range) = output.cursor_range {
-        let (anchor, head) = (range.secondary.index.0, range.primary.index.0);
-        let (anchor, head) = fold.map_or((anchor, head), |projection| {
-            projection.selection_to_real(anchor, head)
-        });
-        if carets.is_multi()
-            && !carets.dragging()
-            && carets
-                .primary()
-                .is_some_and(|primary| (primary.anchor, primary.head) != (anchor, head))
-        {
-            carets.sync(anchor, head);
-        }
-    }
-    if !ui.input(|input| input.pointer.any_down()) {
-        carets.end_gesture();
-    }
-    let modifiers = ui.input(|input| input.modifiers);
-    if output.response.hovered() && ((modifiers.alt && !modifiers.shift) || carets.column) {
-        ui.ctx().set_cursor_icon(egui::CursorIcon::Crosshair);
-    }
-    if let (Some(primary), Some(row_height)) = (carets.primary(), reveal) {
-        let place = output
-            .galley
-            .pos_from_cursor(CCursor::new(fold.map_or(primary.head, |projection| {
-                projection.to_display(primary.head)
-            })))
-            .translate(output.galley_pos.to_vec2());
-        ui.scroll_to_rect(place.expand(row_height), None);
-    }
-    carets.saw(text);
 }
 
 /// Ends the frame's part of the history: the document keeps it, so the text edit's own
@@ -2396,31 +1531,6 @@ fn settle_history(
     };
     let time = ctx.input(|input| input.time);
     tab.undo.feed(time, &Snapshot::new(&tab.text, &state));
-}
-
-/// Lines of the real text and of the display text, which leaves out the folded ones.
-struct DisplayLines<'a>(Option<&'a Projection>);
-
-impl DisplayLines<'_> {
-    /// The display line of a real one; a hidden line gives its fold's header.
-    fn display(&self, line: usize) -> usize {
-        self.0
-            .map_or(line, |projection| projection.display_line(line))
-    }
-
-    /// The display line of a real one, unless the line is hidden.
-    fn visible(&self, line: usize) -> Option<usize> {
-        let shown = self.display(line);
-        (self.real(shown) == line).then_some(shown)
-    }
-
-    fn real(&self, line: usize) -> usize {
-        self.0.map_or(line, |projection| projection.real_line(line))
-    }
-
-    fn count(&self) -> Option<usize> {
-        self.0.map(Projection::line_count)
-    }
 }
 
 /// The selection the text edit with this id holds, in its own text: what typing or
@@ -2465,7 +1575,7 @@ pub(crate) fn set_editor_selection(
 /// Brings the document's folds up to date with its text, and the editor's selection with
 /// the display text that results.
 pub(crate) fn refresh_folds(ctx: &Context, id: egui::Id, tab: &mut Document) {
-    if let Some(shift) = tab.view.refresh(&tab.text) {
+    if let Some(shift) = tab.view.folds.refresh(&tab.text) {
         carry_selection(ctx, id, tab, &shift);
     }
 }
@@ -2478,6 +1588,7 @@ fn carry_selection(ctx: &Context, id: egui::Id, tab: &Document, shift: &crate::f
     if let Some(range) = state.cursor.char_range() {
         let (anchor, head) =
             tab.view
+                .folds
                 .shifted_selection(shift, range.secondary.index.0, range.primary.index.0);
         state.cursor.set_char_range(Some(CCursorRange::two(
             CCursor::new(anchor),
@@ -2491,7 +1602,7 @@ fn carry_selection(ctx: &Context, id: egui::Id, tab: &Document, shift: &crate::f
 pub(crate) fn reveal_offsets(ctx: &Context, id: egui::Id, tab: &mut Document, offsets: &[usize]) {
     let mut opened = false;
     for &offset in offsets {
-        opened |= tab.view.unfold_at(offset);
+        opened |= tab.view.folds.unfold_at(offset);
     }
     if opened {
         refresh_folds(ctx, id, tab);
@@ -2787,78 +1898,6 @@ fn toolbar_text(ui: &mut Ui, label: &str, hint: &str) -> bool {
     .clicked()
 }
 
-/// The stripe color of a commit: the same commit always has the same hue.
-fn blame_color(commit: &crate::blame::Commit) -> Color32 {
-    if commit.uncommitted() {
-        return pal().amber;
-    }
-    let hash = commit.hash.bytes().fold(2_166_136_261_u32, |hash, byte| {
-        (hash ^ u32::from(byte)).wrapping_mul(16_777_619)
-    });
-    #[expect(
-        clippy::cast_precision_loss,
-        reason = "a hue out of 360 values is exact in f32"
-    )]
-    let hue = (hash % 360) as f32 / 360.0;
-    egui::ecolor::Hsva::new(hue, 0.5, 0.85, 1.0).into()
-}
-
-/// Author, age and subject of a commit, each in its own part of the blame column.
-fn blame_cells(commit: &crate::blame::Commit) -> Vec<Cell> {
-    const AUTHOR: f32 = 8.0;
-    const AGE: f32 = AUTHOR + BLAME_AUTHOR + 6.0;
-    const SUBJECT: f32 = AGE + BLAME_AGE;
-    let author = |text| Cell {
-        span: AUTHOR..AGE - 6.0,
-        text,
-        role: ColorRole::Ink,
-    };
-    if commit.uncommitted() {
-        return vec![author(t!("blame.uncommitted").into_owned())];
-    }
-    vec![
-        author(commit.author.clone()),
-        Cell {
-            span: AGE..SUBJECT - 4.0,
-            text: crate::git::ago(commit.time),
-            role: ColorRole::Muted,
-        },
-        Cell {
-            span: SUBJECT..BLAME_WIDTH - 8.0,
-            text: commit.summary.clone(),
-            role: ColorRole::Muted,
-        },
-    ]
-}
-
-/// The card of a commit, shown while the pointer rests on its lines.
-fn blame_card(ui: &mut Ui, commit: &crate::blame::Commit) {
-    if commit.uncommitted() {
-        ui.label(RichText::new(t!("blame.uncommitted.card")).color(pal().muted));
-        return;
-    }
-    ui.horizontal(|ui| {
-        ui.label(
-            RichText::new(commit.initials())
-                .strong()
-                .color(pal().accent),
-        );
-        ui.label(RichText::new(&commit.author).strong());
-        ui.label(RichText::new(crate::commit::date(commit.time)).color(pal().muted));
-        ui.label(
-            RichText::new(commit.short())
-                .monospace()
-                .color(pal().accent),
-        );
-    });
-    ui.label(RichText::new(&commit.summary).strong());
-    ui.label(
-        RichText::new(t!("blame.card.hint"))
-            .small()
-            .color(pal().muted),
-    );
-}
-
 /// The toolbar's Blame toggle: a button that is highlighted while the annotations are on.
 fn blame_toggle(ui: &mut Ui, on: bool) -> bool {
     let (ink, fill) = if on {
@@ -2982,18 +2021,18 @@ mod completion_tests {
         app.open_tab(first);
         app.open_tab(second);
         app.select(0);
-        app.tabs[0].cursor = 8;
-        app.tabs[1].cursor = 2;
+        app.tabs[0].view.cursor = 8;
+        app.tabs[1].view.cursor = 2;
 
         app.apply_formatted_text(0, "first document\n".into());
         app.select(1);
         assert!(!app.take_jump(&ctx, editor_id(Some(&root), second), 1));
-        assert_eq!(app.tabs[1].cursor, 2);
+        assert_eq!(app.tabs[1].view.cursor, 2);
 
         app.select(0);
         let id = editor_id(Some(&root), first);
         assert!(app.take_jump(&ctx, id, 0));
-        assert_eq!(app.tabs[0].cursor, 8);
+        assert_eq!(app.tabs[0].view.cursor, 8);
         let state = crate::text_edit::TextEditState::load(&ctx, id).expect("editor cursor");
         assert_eq!(
             state.cursor.char_range(),
@@ -3012,7 +2051,7 @@ mod completion_tests {
         app.recent_path = None;
         app.open_project(project.path(), &ctx);
         app.open_tab(Path::new("main.rs"));
-        app.tabs[0].cursor = 2;
+        app.tabs[0].view.cursor = 2;
         app.completion.items = (0..12)
             .map(|index| {
                 crate::completion::Item::Server(
@@ -3071,7 +2110,7 @@ mod completion_tests {
         app.recent_path = None;
         app.open_project(project.path(), &ctx);
         app.open_tab(path);
-        app.tabs[0].cursor = text.chars().count();
+        app.tabs[0].view.cursor = text.chars().count();
         app.request_syntax_completion();
         let labels: Vec<_> = app
             .completion
@@ -3088,7 +2127,7 @@ mod completion_tests {
 
         // A variable after `{{`, closing the braces.
         app.tabs[0].text.push_str("{{ho");
-        app.tabs[0].cursor = app.tabs[0].text.chars().count();
+        app.tabs[0].view.cursor = app.tabs[0].text.chars().count();
         app.request_syntax_completion();
         assert_eq!(app.completion.items[0].presentation().0, "host");
         app.insert_completion(0);
@@ -3284,7 +2323,7 @@ mod completion_tests {
         app.recent_path = None;
         app.open_project(project.path(), &ctx);
         app.open_tab(path);
-        app.tabs[0].cursor = 4;
+        app.tabs[0].view.cursor = 4;
         app.request_syntax_completion();
 
         let server = "typescript-language-server";
@@ -3294,7 +2333,7 @@ mod completion_tests {
             operation: Operation::Complete,
             path: path.to_path_buf(),
             changes: app.tabs[0].changes,
-            cursor: app.tabs[0].cursor,
+            cursor: app.tabs[0].view.cursor,
             sent: Instant::now(),
         });
         app.reply(
@@ -3394,6 +2433,7 @@ mod tab_tests {
 
 #[cfg(test)]
 mod caret_tests {
+    use super::view::line_column;
     use super::*;
     use crate::RunUiQuiet as _;
     use egui::{Event, Modifiers, PointerButton, Pos2};
@@ -3466,7 +2506,7 @@ mod caret_tests {
             // Frames slower than the editor's rest, as under a loaded test run, already
             // asked for folding ranges; tests start from a text nobody asked about.
             for tab in &mut harness.app.tabs {
-                tab.view.forget_reports();
+                tab.view.folds.forget_reports();
             }
             Ok(harness)
         }
@@ -3547,8 +2587,8 @@ mod caret_tests {
 
     /// The width of the gutter of a file without buttons or blame.
     fn gutter_width(line_numbers: bool, font_size: f32) -> f32 {
-        let columns = vec![line_column(line_numbers, font_size), Column::Folds];
-        Columns::new(Side::Left, columns).width()
+        let columns = vec![line_column(line_numbers, font_size), gutter::Column::Folds];
+        gutter::Columns::new(gutter::Side::Left, columns).width()
     }
 
     fn key(key: Key, modifiers: Modifiers) -> Event {
@@ -3634,7 +2674,7 @@ mod caret_tests {
             assert_eq!(crate::ui::statusbar::language_name(&tab.relative), language);
             let set = file_syntax_set(&harness.app.syntax, &tab.relative);
             assert_eq!(syntax_for(set, &tab.relative).name, language);
-            let runs = &tab.highlight.as_ref().expect("highlighted tab").rows[0];
+            let runs = &tab.view.highlight.as_ref().expect("highlighted tab").rows[0];
             assert!(
                 runs.windows(2).any(|pair| pair[0].color != pair[1].color),
                 "{file}"
@@ -3676,7 +2716,7 @@ mod caret_tests {
                 );
                 harness.frame_focused(vec![], Modifiers::NONE, false);
                 assert!(!harness.app.goto.open);
-                assert_eq!(harness.app.tabs[0].cursor, 6, "{os:?} {shortcut:?}");
+                assert_eq!(harness.app.tabs[0].view.cursor, 6, "{os:?} {shortcut:?}");
                 assert_eq!(harness.text(), "first\nneedle");
             }
         }
@@ -3962,7 +3002,8 @@ mod caret_tests {
         let mut harness = Harness::new("ab\ncd\n", egui::os::OperatingSystem::Nix)?;
         let command = Modifiers::COMMAND | Modifiers::CTRL;
         let none = Modifiers::NONE;
-        let state = |harness: &Harness| (harness.text().to_owned(), harness.app.tabs[0].cursor);
+        let state =
+            |harness: &Harness| (harness.text().to_owned(), harness.app.tabs[0].view.cursor);
         let press = |harness: &mut Harness, key_: Key, modifiers: Modifiers| {
             harness.frame(vec![key(key_, modifiers)], modifiers);
             harness.frame(vec![], none);
@@ -4070,14 +3111,18 @@ mod caret_tests {
     fn folded(text: &str) -> io::Result<Harness> {
         let mut harness = Harness::new(text, egui::os::OperatingSystem::Nix)?;
         let tab = &mut harness.app.tabs[0];
-        assert!(tab.view.toggle(&tab.text, 0));
+        assert!(tab.view.folds.toggle(&tab.text, 0));
         harness.frame(vec![], Modifiers::NONE);
         harness.frame(vec![], Modifiers::NONE);
         Ok(harness)
     }
 
     fn display(harness: &Harness) -> Option<String> {
-        harness.app.tabs[0].view.display_text().map(str::to_owned)
+        harness.app.tabs[0]
+            .view
+            .folds
+            .display_text()
+            .map(str::to_owned)
     }
 
     fn jump(harness: &mut Harness, from: usize, to: usize) {
@@ -4103,7 +3148,7 @@ mod caret_tests {
             jump(&mut harness, start, end);
             harness.frame(vec![key(Key::Enter, Modifiers::NONE)], Modifiers::NONE);
             assert_eq!(harness.text(), expected);
-            assert_eq!(harness.app.tabs[0].cursor, cursor);
+            assert_eq!(harness.app.tabs[0].view.cursor, cursor);
         }
         Ok(())
     }
@@ -4130,7 +3175,10 @@ mod caret_tests {
         enter(&mut harness);
         let written = "<?php\n/**\n * \n *\n * @param mixed $id\n * @return mixed\n */\nfunction load($id) {\n    return $id;\n}\n";
         assert_eq!(harness.text(), written);
-        assert_eq!(harness.app.tabs[0].cursor, offset_of(written, "\n *\n"));
+        assert_eq!(
+            harness.app.tabs[0].view.cursor,
+            offset_of(written, "\n *\n")
+        );
         type_text(&mut harness, "Loads.");
         assert!(harness.text().starts_with("<?php\n/**\n * Loads.\n *\n"));
         // Enter inside the block continues it.
@@ -4158,7 +3206,7 @@ mod caret_tests {
             harness.text(),
             "<?php\n/**\nfunction load($id) {\n    return $id;\n}\n"
         );
-        assert_eq!(harness.app.tabs[0].cursor, 9);
+        assert_eq!(harness.app.tabs[0].view.cursor, 9);
         Ok(())
     }
 
@@ -4191,7 +3239,10 @@ mod caret_tests {
         enter(&mut harness);
         let written = "<?php\nclass A\n{\n    /**\n     * \n     *\n     * @param mixed $id\n     * @return void\n     */\n    public function load($id) {}\n}\n";
         assert_eq!(harness.text(), written);
-        assert_eq!(harness.app.tabs[0].cursor, offset_of(written, "\n     *\n"));
+        assert_eq!(
+            harness.app.tabs[0].view.cursor,
+            offset_of(written, "\n     *\n")
+        );
         // One undo puts `/**` back where it was typed.
         let undo = Modifiers::COMMAND | Modifiers::CTRL;
         harness.frame(vec![key(Key::Z, undo)], undo);
@@ -4199,7 +3250,7 @@ mod caret_tests {
             harness.text(),
             "<?php\nclass A\n{\n/**\n    public function load($id) {}\n}\n"
         );
-        assert_eq!(harness.app.tabs[0].cursor, 19);
+        assert_eq!(harness.app.tabs[0].view.cursor, 19);
         Ok(())
     }
 
@@ -4207,7 +3258,7 @@ mod caret_tests {
     fn a_block_is_written_from_a_folded_declaration() -> io::Result<()> {
         let mut harness = php("<?php\n/**\nfunction f($a) {\n    return $a;\n}\n$x;\n")?;
         let tab = &mut harness.app.tabs[0];
-        assert!(tab.view.toggle(&tab.text, 2));
+        assert!(tab.view.folds.toggle(&tab.text, 2));
         harness.frame(vec![], Modifiers::NONE);
         harness.frame(vec![], Modifiers::NONE);
         jump(&mut harness, 9, 9);
@@ -4215,7 +3266,10 @@ mod caret_tests {
         enter(&mut harness);
         let written = "<?php\n/**\n * \n *\n * @param mixed $a\n * @return mixed\n */\nfunction f($a) {\n    return $a;\n}\n$x;\n";
         assert_eq!(harness.text(), written);
-        assert_eq!(harness.app.tabs[0].cursor, offset_of(written, "\n *\n"));
+        assert_eq!(
+            harness.app.tabs[0].view.cursor,
+            offset_of(written, "\n *\n")
+        );
         assert!(display(&harness).is_some_and(|shown| !shown.contains("return $a")));
         Ok(())
     }
@@ -4577,7 +3631,7 @@ mod caret_tests {
         harness.app.select(0);
         harness.app.dock_max = false;
         harness.frame(vec![], Modifiers::NONE);
-        assert_eq!(harness.app.tabs[0].cursor, 0);
+        assert_eq!(harness.app.tabs[0].view.cursor, 0);
         assert_eq!(
             harness.app.tabs[target].pending_destination(),
             Some(&(5..5))
@@ -4585,7 +3639,7 @@ mod caret_tests {
 
         harness.app.select(target);
         harness.frame_focused(vec![], Modifiers::NONE, false);
-        assert_eq!(harness.app.tabs[target].cursor, 5);
+        assert_eq!(harness.app.tabs[target].view.cursor, 5);
         assert!(harness.app.tabs[target].pending_jump.is_none());
         Ok(())
     }
@@ -4609,7 +3663,7 @@ mod caret_tests {
         harness.app.dock_max = false;
         harness.frame(vec![], Modifiers::NONE);
         assert_eq!(harness.app.active, Some(0));
-        assert_eq!(harness.app.tabs[0].cursor, 4);
+        assert_eq!(harness.app.tabs[0].view.cursor, 4);
         Ok(())
     }
 
@@ -4631,7 +3685,7 @@ mod caret_tests {
         assert!(tab.pending_destination().is_none());
         harness.app.dock_max = false;
         harness.frame(vec![], Modifiers::NONE);
-        assert_eq!(harness.app.tabs[0].cursor, 0);
+        assert_eq!(harness.app.tabs[0].view.cursor, 0);
         assert!(harness.app.tabs[0].pending_jump.is_none());
         Ok(())
     }
@@ -4676,7 +3730,7 @@ mod caret_tests {
             .expect("same-text workspace edit");
         harness.app.dock_max = false;
         harness.frame(vec![], Modifiers::NONE);
-        assert_eq!(harness.app.tabs[0].cursor, 4);
+        assert_eq!(harness.app.tabs[0].view.cursor, 4);
         assert_eq!(
             harness.app.selected_text(&harness.ctx).as_deref(),
             Some("irs")
@@ -4695,7 +3749,7 @@ mod caret_tests {
         assert_eq!(tab.cached_position.get(), Some((tab.changes, 3, position)));
         assert_eq!(tab.cached_line_count.get(), Some((tab.changes, 3)));
 
-        tab.cursor = 2;
+        tab.view.cursor = 2;
         assert_eq!(tab.cursor_position().character, 0);
         assert_eq!(tab.line_count(), 3);
         // Keep both the cursor and the byte length fixed across a real reload.
@@ -4724,11 +3778,11 @@ mod caret_tests {
             display(&harness).as_deref(),
             Some("fn a() {}\nfn b() {\n    10\n}\n")
         );
-        assert_eq!(harness.app.tabs[0].cursor, one + 1);
+        assert_eq!(harness.app.tabs[0].view.cursor, one + 1);
         let tab = &harness.app.tabs[0];
         assert_eq!(tab.cursor_position().line, 5);
         assert_eq!(tab.line_count(), 8);
-        let shown = DisplayLines(tab.view.projection());
+        let shown = DisplayLines(tab.view.folds.projection());
         assert_eq!(shown.display(tab.cursor_position().line), 2);
         assert_eq!(shown.count(), Some(5));
         Ok(())
@@ -4743,7 +3797,7 @@ mod caret_tests {
         harness.frame(vec![], Modifiers::NONE);
         assert_eq!(harness.text(), BRACES.replacen("fn a() {", "fn a() {x", 1));
         assert!(display(&harness).is_some(), "still folded");
-        assert_eq!(harness.app.tabs[0].cursor, end + 1);
+        assert_eq!(harness.app.tabs[0].view.cursor, end + 1);
         harness.frame(vec![key(Key::Enter, Modifiers::NONE)], Modifiers::NONE);
         harness.frame(vec![], Modifiers::NONE);
         assert_eq!(harness.text().matches("let x = 1;").count(), 1);
@@ -4756,7 +3810,7 @@ mod caret_tests {
     fn enter_after_a_folded_closer_uses_its_real_line_indentation() -> io::Result<()> {
         let text = "  fn a() {\n    x();\n}\nnext\n";
         let mut harness = Harness::new(text, egui::os::OperatingSystem::Nix)?;
-        let view = &mut harness.app.tabs[0].view;
+        let view = &mut harness.app.tabs[0].view.folds;
         view.report(text, crate::folding::from_ranges(text, &[(0, 2)]));
         assert!(view.toggle(text, 0));
         harness.frame(vec![], Modifiers::NONE);
@@ -4765,7 +3819,7 @@ mod caret_tests {
         jump(&mut harness, after_closer, after_closer);
         harness.frame(vec![key(Key::Enter, Modifiers::NONE)], Modifiers::NONE);
         assert_eq!(harness.text(), "  fn a() {\n    x();\n}\n\nnext\n");
-        assert_eq!(harness.app.tabs[0].cursor, after_closer + 1);
+        assert_eq!(harness.app.tabs[0].view.cursor, after_closer + 1);
         assert!(display(&harness).is_some());
         Ok(())
     }
@@ -4804,9 +3858,13 @@ mod caret_tests {
         let hidden = offset_of(BRACES, "let y");
         jump(&mut harness, hidden, hidden + 3);
         assert!(display(&harness).is_none());
-        assert_eq!(harness.app.tabs[0].cursor, hidden + 3);
+        assert_eq!(harness.app.tabs[0].view.cursor, hidden + 3);
         assert_eq!(
-            super::editor_selection(&harness.ctx, harness.editor, &harness.app.tabs[0].view),
+            super::editor_selection(
+                &harness.ctx,
+                harness.editor,
+                &harness.app.tabs[0].view.folds
+            ),
             Some((hidden, hidden + 3))
         );
         Ok(())
@@ -4836,7 +3894,7 @@ mod caret_tests {
         let text = "foo\nfn a() {\n    bar\n}\nfoo\n";
         let mut harness = Harness::new(text, egui::os::OperatingSystem::Nix)?;
         let tab = &mut harness.app.tabs[0];
-        assert!(tab.view.toggle(&tab.text, 1));
+        assert!(tab.view.folds.toggle(&tab.text, 1));
         harness.frame(vec![], Modifiers::NONE);
         let alt = Modifiers::ALT;
         for _ in 0..2 {
@@ -4866,7 +3924,10 @@ mod caret_tests {
         let second = origin + egui::vec2(harness.char_width() * 3.2, row);
         harness.click(second, Modifiers::NONE);
         harness.frame(vec![], Modifiers::NONE);
-        assert_eq!(harness.app.tabs[0].cursor, offset_of(BRACES, "fn b") + 3);
+        assert_eq!(
+            harness.app.tabs[0].view.cursor,
+            offset_of(BRACES, "fn b") + 3
+        );
         // Alt+Shift adds a caret there, and the first one stays where it was.
         let first = origin + egui::vec2(harness.char_width() * 2.2, 0.0);
         harness.click(first, Modifiers::NONE);
@@ -4960,7 +4021,10 @@ mod caret_tests {
             Some("fn a() {}\nfn b() {\n    1\n}\n")
         );
         // The caret that was inside went to the end of the header.
-        assert_eq!(harness.app.tabs[0].cursor, offset_of(BRACES, "{\n") + 1);
+        assert_eq!(
+            harness.app.tabs[0].view.cursor,
+            offset_of(BRACES, "{\n") + 1
+        );
         harness.frame(vec![key(Key::Plus, command)], command);
         harness.frame(vec![], Modifiers::NONE);
         assert!(display(&harness).is_none());
@@ -5009,7 +4073,7 @@ mod caret_tests {
         let text = "foo\nfn a() {\n    foo\n}\n";
         let mut harness = Harness::new(text, egui::os::OperatingSystem::Nix)?;
         let tab = &mut harness.app.tabs[0];
-        assert!(tab.view.toggle(&tab.text, 1));
+        assert!(tab.view.folds.toggle(&tab.text, 1));
         harness.frame(vec![], Modifiers::NONE);
         let alt = Modifiers::ALT;
         for _ in 0..2 {
@@ -5032,7 +4096,7 @@ mod caret_tests {
         let text = "fn a() {\n    x();\n}\nfn b() {\n    y();\n}\n";
         let mut harness = Harness::new(text, egui::os::OperatingSystem::Nix)?;
         let tab = &mut harness.app.tabs[0];
-        assert!(tab.view.run(&tab.text, 0, FoldCommand::CollapseAll));
+        assert!(tab.view.folds.run(&tab.text, 0, FoldCommand::CollapseAll));
         harness.frame(vec![], Modifiers::NONE);
         harness.frame(vec![], Modifiers::NONE);
         assert_eq!(display(&harness).as_deref(), Some("fn a() {}\nfn b() {}\n"));
@@ -5076,7 +4140,11 @@ mod caret_tests {
             );
             harness.frame(vec![], Modifiers::NONE);
             assert_eq!(
-                super::editor_selection(&harness.ctx, harness.editor, &harness.app.tabs[0].view),
+                super::editor_selection(
+                    &harness.ctx,
+                    harness.editor,
+                    &harness.app.tabs[0].view.folds
+                ),
                 Some((close, close + 1)),
                 "{event:?}: the selection is the bracket"
             );
@@ -5106,7 +4174,11 @@ mod caret_tests {
         harness.frame(vec![], Modifiers::NONE);
         assert!(display(&harness).is_none(), "unfolded");
         assert_eq!(
-            super::editor_selection(&harness.ctx, harness.editor, &harness.app.tabs[0].view),
+            super::editor_selection(
+                &harness.ctx,
+                harness.editor,
+                &harness.app.tabs[0].view.folds
+            ),
             Some((close, close + 1))
         );
         harness.frame(vec![Event::Cut], Modifiers::NONE);
@@ -5122,7 +4194,7 @@ mod caret_tests {
         let mut harness = folded(BRACES)?;
         let tab = &mut harness.app.tabs[0];
         let report = crate::folding::from_ranges(&tab.text, &[(4, 6)]);
-        tab.view.report(&tab.text, report);
+        tab.view.folds.report(&tab.text, report);
         harness.frame(vec![], Modifiers::NONE);
         harness.step = 0.05;
         let (origin, _) = harness.origin();
@@ -5166,7 +4238,7 @@ mod caret_tests {
         let set = file_syntax_set(&harness.app.syntax, &tab.relative);
         assert_eq!(syntax_for(set, &tab.relative).name, "HTTP Request");
         let colors = |row: usize| -> Vec<_> {
-            let runs = &tab.highlight.as_ref().expect("highlighted tab").rows[row];
+            let runs = &tab.view.highlight.as_ref().expect("highlighted tab").rows[row];
             runs.iter().map(|run| run.color).collect()
         };
         // The separator, the method and URL, and a header are not all one color.
@@ -5355,15 +4427,21 @@ mod caret_tests {
         harness.app.tabs[0].jump_to(1);
         harness.frame(vec![], Modifiers::NONE);
         harness.frame(vec![], Modifiers::NONE);
-        assert_eq!(harness.app.tabs[0].cursor, 1);
+        assert_eq!(harness.app.tabs[0].view.cursor, 1);
         let code = Modifiers::COMMAND | Modifiers::SHIFT;
         jump_keys(&mut harness, Key::Backslash, code);
-        assert_eq!(harness.app.tabs[0].cursor, 9, "after the closing bracket");
+        assert_eq!(
+            harness.app.tabs[0].view.cursor, 9,
+            "after the closing bracket"
+        );
         jump_keys(&mut harness, Key::Backslash, code);
-        assert_eq!(harness.app.tabs[0].cursor, 1, "back before the opening one");
+        assert_eq!(
+            harness.app.tabs[0].view.cursor, 1,
+            "back before the opening one"
+        );
         let idea = Modifiers::CTRL | Modifiers::SHIFT;
         jump_keys(&mut harness, Key::M, idea);
-        assert_eq!(harness.app.tabs[0].cursor, 9);
+        assert_eq!(harness.app.tabs[0].view.cursor, 9);
         Ok(())
     }
 
@@ -5379,7 +4457,7 @@ mod caret_tests {
             Key::Backslash,
             Modifiers::COMMAND | Modifiers::SHIFT,
         );
-        assert_eq!(harness.app.tabs[0].cursor, 3);
+        assert_eq!(harness.app.tabs[0].view.cursor, 3);
         Ok(())
     }
 
@@ -5390,7 +4468,7 @@ mod caret_tests {
         let mut harness = Harness::new(BRACES, egui::os::OperatingSystem::Nix)?;
         harness.app.toggle_breakpoint(Path::new("main.rs"), 1);
         let tab = &mut harness.app.tabs[0];
-        assert!(tab.view.toggle(&tab.text, 0));
+        assert!(tab.view.folds.toggle(&tab.text, 0));
         harness.frame(vec![], Modifiers::NONE);
         harness.frame(vec![], Modifiers::NONE);
         harness.step = 0.05;
@@ -5440,12 +4518,12 @@ mod caret_tests {
         let text = "p\nq\nfn a() {\n    x();\n}\nr\n";
         let mut harness = Harness::new(text, egui::os::OperatingSystem::Nix)?;
         let tab = &mut harness.app.tabs[0];
-        assert!(tab.view.toggle(&tab.text, 2));
+        assert!(tab.view.folds.toggle(&tab.text, 2));
         harness.frame(vec![], Modifiers::NONE);
         jump(&mut harness, 0, 0);
         assert!(harness.app.carets.toggle_caret(2));
         // The added caret is the primary one, and the text edit shows it, as after a click.
-        let view = &harness.app.tabs[0].view;
+        let view = &harness.app.tabs[0].view.folds;
         super::set_editor_selection(&harness.ctx, harness.editor, view, 2, 2);
         harness.app.carets.saw(text);
         // A line break at both carets moves the fold two lines down; the caret on `q`
@@ -5508,7 +4586,7 @@ mod caret_tests {
         let command = Modifiers::COMMAND | Modifiers::CTRL;
         let mut harness = Harness::new(text, egui::os::OperatingSystem::Nix)?;
         let tab = &mut harness.app.tabs[0];
-        assert!(tab.view.run(&tab.text, 0, FoldCommand::CollapseAll));
+        assert!(tab.view.folds.run(&tab.text, 0, FoldCommand::CollapseAll));
         harness.frame(vec![], Modifiers::NONE);
         jump(&mut harness, 0, 0);
         harness.frame(vec![key(Key::Equals, command)], command);
@@ -5519,7 +4597,7 @@ mod caret_tests {
         );
         let shifted = command | Modifiers::SHIFT;
         let tab = &mut harness.app.tabs[0];
-        assert!(tab.view.run(&tab.text, 0, FoldCommand::CollapseAll));
+        assert!(tab.view.folds.run(&tab.text, 0, FoldCommand::CollapseAll));
         harness.frame(vec![key(Key::Plus, shifted)], shifted);
         harness.frame(vec![], Modifiers::NONE);
         assert!(display(&harness).is_none(), "all open");
@@ -5533,7 +4611,7 @@ mod caret_tests {
         let text = "before\nfn f() {\n    body();\n}\nafter\n";
         let mut harness = Harness::new(text, egui::os::OperatingSystem::Nix)?;
         let tab = &mut harness.app.tabs[0];
-        assert!(tab.view.toggle(&tab.text, 1));
+        assert!(tab.view.folds.toggle(&tab.text, 1));
         harness.frame(vec![], Modifiers::NONE);
         let header = offset_of(text, "fn f");
         jump(&mut harness, header, header);
@@ -5705,7 +4783,7 @@ mod caret_tests {
             let step = if from_right { 159 - step } else { step };
             let x = origin.x + step as f32 * 2.0;
             harness.click(egui::pos2(x, origin.y), Modifiers::NONE);
-            if display(&harness).is_some() && harness.app.tabs[0].cursor == real {
+            if display(&harness).is_some() && harness.app.tabs[0].view.cursor == real {
                 return Ok(Some(x));
             }
         }
@@ -5811,12 +4889,12 @@ mod caret_tests {
         let text = format!("top\n{text}end");
         let mut harness = Harness::new(&text, egui::os::OperatingSystem::Nix)?;
         let tab = &mut harness.app.tabs[0];
-        assert!(tab.view.run(&tab.text, 0, FoldCommand::CollapseAll));
+        assert!(tab.view.folds.run(&tab.text, 0, FoldCommand::CollapseAll));
         harness.frame(vec![], Modifiers::NONE);
         jump(&mut harness, 0, 0);
         let end = text.chars().count();
         assert!(harness.app.carets.toggle_caret(end));
-        let view = &harness.app.tabs[0].view;
+        let view = &harness.app.tabs[0].view.folds;
         super::set_editor_selection(&harness.ctx, harness.editor, view, end, end);
         harness.app.carets.saw(&text);
         let started = Instant::now();
@@ -5838,7 +4916,7 @@ mod caret_tests {
         let close = offset_of(BRACES, "}\nfn b");
         let mut harness = Harness::new(BRACES, egui::os::OperatingSystem::Mac)?;
         let tab = &mut harness.app.tabs[0];
-        assert!(tab.view.toggle(&tab.text, 0));
+        assert!(tab.view.folds.toggle(&tab.text, 0));
         harness.frame(vec![], Modifiers::NONE);
         jump(&mut harness, close, close + 1);
         harness.frame(
@@ -5861,15 +4939,18 @@ mod caret_tests {
     fn a_folding_error_is_asked_again() -> io::Result<()> {
         let mut harness = Harness::new(BRACES, egui::os::OperatingSystem::Nix)?;
         let tab = &mut harness.app.tabs[0];
-        tab.view.blocks(&tab.text);
-        assert!(tab.view.report_pending());
+        tab.view.folds.blocks(&tab.text);
+        assert!(tab.view.folds.report_pending());
         let request = folding_request("rust", Instant::now());
         let error = serde_json::json!({"id": 7, "error": {"code": -32801, "message": "busy"}});
         harness.app.folding_arrived(&request, &error);
-        assert!(harness.app.tabs[0].view.report_pending(), "still to ask");
+        assert!(
+            harness.app.tabs[0].view.folds.report_pending(),
+            "still to ask"
+        );
         let empty = serde_json::json!({"id": 7, "result": []});
         harness.app.folding_arrived(&request, &empty);
-        assert!(!harness.app.tabs[0].view.report_pending(), "answered");
+        assert!(!harness.app.tabs[0].view.folds.report_pending(), "answered");
         Ok(())
     }
 
@@ -5929,7 +5010,7 @@ mod caret_tests {
         client.capabilities = serde_json::json!({"foldingRangeProvider": true});
         app.clients.insert("rust".to_owned(), client);
         let tab = &mut app.tabs[0];
-        tab.view.blocks(&tab.text);
+        tab.view.folds.blocks(&tab.text);
         app.completion.last_edit = Instant::now()
             .checked_sub(Duration::from_secs(5))
             .expect("five seconds ago");
@@ -6010,12 +5091,12 @@ mod caret_tests {
     fn changing_the_servers_forgets_their_folding_ranges() -> io::Result<()> {
         let mut harness = Harness::new(BRACES, egui::os::OperatingSystem::Nix)?;
         let tab = &mut harness.app.tabs[0];
-        tab.view.blocks(&tab.text);
+        tab.view.folds.blocks(&tab.text);
         let ranges = crate::folding::from_ranges(&tab.text, &[(4, 6)]);
-        tab.view.report(&tab.text, ranges);
-        assert!(!tab.view.report_pending());
+        tab.view.folds.report(&tab.text, ranges);
+        assert!(!tab.view.folds.report_pending());
         harness.app.servers_changed();
-        assert!(harness.app.tabs[0].view.report_pending());
+        assert!(harness.app.tabs[0].view.folds.report_pending());
         Ok(())
     }
 
@@ -6025,7 +5106,7 @@ mod caret_tests {
     fn a_reply_from_another_server_does_not_settle_a_request() -> io::Result<()> {
         let mut harness = Harness::new(BRACES, egui::os::OperatingSystem::Nix)?;
         let tab = &mut harness.app.tabs[0];
-        tab.view.blocks(&tab.text);
+        tab.view.folds.blocks(&tab.text);
         harness
             .app
             .requests
@@ -6033,10 +5114,10 @@ mod caret_tests {
         let reply = serde_json::json!({"id": 7, "result": [{"startLine": 4, "endLine": 6}]});
         harness.app.reply("other", 7, &reply);
         assert!(folding_pending(&harness), "still waiting for rust");
-        assert!(harness.app.tabs[0].view.report_pending());
+        assert!(harness.app.tabs[0].view.folds.report_pending());
         harness.app.reply("rust", 7, &reply);
         assert!(!folding_pending(&harness));
-        assert!(!harness.app.tabs[0].view.report_pending());
+        assert!(!harness.app.tabs[0].view.folds.report_pending());
         Ok(())
     }
 
@@ -6089,8 +5170,8 @@ mod caret_tests {
             .checked_sub(Duration::from_secs(5))
             .expect("a moment ago");
         let tab = &mut alone.app.tabs[0];
-        tab.view.blocks(&tab.text);
-        assert!(tab.view.ask_due());
+        tab.view.folds.blocks(&tab.text);
+        assert!(tab.view.folds.ask_due());
         assert_eq!(
             folding_wake(&mut alone.app),
             Duration::MAX,
@@ -6098,9 +5179,9 @@ mod caret_tests {
         );
         let mut harness = with_silent_server()?;
         let tab = &mut harness.app.tabs[0];
-        tab.view.blocks(&tab.text);
-        assert!(tab.view.ask_due(), "asked now");
-        assert!(tab.view.report_pending());
+        tab.view.folds.blocks(&tab.text);
+        assert!(tab.view.folds.ask_due(), "asked now");
+        assert!(tab.view.folds.report_pending());
         let delay = folding_wake(&mut harness.app);
         assert!(delay <= Duration::from_secs(3), "{delay:?}");
         assert!(delay > Duration::from_secs(2), "{delay:?}");

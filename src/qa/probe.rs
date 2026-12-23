@@ -42,7 +42,7 @@ pub struct Tab {
 impl State {
     pub fn of(app: &App, ctx: &egui::Context) -> Self {
         let active = app.active.and_then(|index| app.tabs.get(index));
-        let position = active.map(|tab| position(&tab.text, tab.cursor));
+        let position = active.map(|tab| position(&tab.text, tab.view.cursor));
         Self {
             active: active.map(|tab| slashed(&tab.relative)),
             tabs: app

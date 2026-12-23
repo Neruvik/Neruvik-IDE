@@ -1251,7 +1251,7 @@ pub fn completions(app: &App, tab: &Document) -> Vec<Local> {
         .filter(|(_, value)| value.source != Source::File)
         .map(|(name, value)| (name, describe(&value)))
         .collect();
-    super::suggestions(&tab.text, tab.cursor, &environment)
+    super::suggestions(&tab.text, tab.view.cursor, &environment)
         .into_iter()
         .map(|suggestion| Local {
             kind: match suggestion.kind {

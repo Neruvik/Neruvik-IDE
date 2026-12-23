@@ -1,6 +1,4 @@
-use crate::{
-    App, Closing, Context, Duration, Instant, preferences::AutoSave, ui::editor::editor_id,
-};
+use crate::{App, Closing, Context, Duration, Instant, preferences::AutoSave, ui::editor::view_id};
 
 const DELAY: Duration = Duration::from_secs(1);
 
@@ -52,11 +50,11 @@ impl App {
             return;
         }
         let focused_tab = self.active.filter(|&index| {
-            self.tool.is_none()
+            self.editor_shown()
                 && ctx.input(|input| input.focused)
                 && ctx.memory(|memory| {
                     let root = self.workspace.as_ref().map(crate::Workspace::root);
-                    memory.has_focus(editor_id(root, &self.tabs[index].relative))
+                    memory.has_focus(view_id(root, &self.tabs[index]))
                 })
         });
         let mode = self.preferences.auto_save;

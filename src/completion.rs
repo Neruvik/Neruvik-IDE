@@ -37,7 +37,7 @@ fn phpdoc(_: &crate::App, tab: &Document) -> Vec<Local> {
     if tab.relative.extension().is_none_or(|ext| ext != "php") {
         return Vec::new();
     }
-    phpdoc_tags(&tab.text, tab.cursor)
+    phpdoc_tags(&tab.text, tab.view.cursor)
 }
 
 /// Only complete a tag at the start of a `PHPDoc` line, including an inline opening.
@@ -216,7 +216,7 @@ impl Syntax {
             ],
             _ => return None,
         };
-        let cursor = byte_at(&tab.text, tab.cursor);
+        let cursor = byte_at(&tab.text, tab.view.cursor);
         let line = tab.text[..cursor].rsplit('\n').next()?;
         let prefix = line.trim_start_matches([' ', '\t']);
         let declaration = declarations
@@ -225,10 +225,10 @@ impl Syntax {
         if !tab.text[cursor..].split('\n').next()?.trim().is_empty() {
             return None;
         }
-        let start = tab.cursor - prefix.len();
-        if tab.highlight.as_ref().is_some_and(|highlight| {
-            let displayed = tab.view.display_text().unwrap_or(&tab.text);
-            highlight.in_comment_or_string(displayed, tab.view.to_display(start))
+        let start = tab.view.cursor - prefix.len();
+        if tab.view.highlight.as_ref().is_some_and(|highlight| {
+            let displayed = tab.view.folds.display_text().unwrap_or(&tab.text);
+            highlight.in_comment_or_string(displayed, tab.view.folds.to_display(start))
         }) {
             return None;
         }
@@ -241,7 +241,7 @@ impl Syntax {
     fn apply(&self, tab: &mut Document) -> Range<usize> {
         tab.text
             .replace_range(self.prefix.clone(), self.declaration.text);
-        let start = tab.cursor - self.prefix.len() + self.declaration.keyword.len() + 1;
+        let start = tab.view.cursor - self.prefix.len() + self.declaration.keyword.len() + 1;
         start..start + "name".len()
     }
 }
@@ -252,7 +252,8 @@ impl App {
         self.active
             .map(|index| &self.tabs[index])
             .is_some_and(|tab| {
-                phpdoc::is_php(&tab.relative) && phpdoc::silences_completion(&tab.text, tab.cursor)
+                phpdoc::is_php(&tab.relative)
+                    && phpdoc::silences_completion(&tab.text, tab.view.cursor)
             })
     }
 
@@ -320,7 +321,8 @@ impl App {
                 .active
                 .map(|index| &self.tabs[index])
                 .is_some_and(|tab| {
-                    phpdoc::is_php(&tab.relative) && phpdoc::writes_block(&tab.text, tab.cursor)
+                    phpdoc::is_php(&tab.relative)
+                        && phpdoc::writes_block(&tab.text, tab.view.cursor)
                 })
     }
 }
@@ -348,7 +350,7 @@ fn typed_length(before: &str, replacement: &str) -> usize {
 }
 
 fn apply_server(tab: &mut Document, item: &Value) -> usize {
-    let cursor = byte_at(&tab.text, tab.cursor);
+    let cursor = byte_at(&tab.text, tab.view.cursor);
     let edit = &item["textEdit"];
     let range = |value: &Value| {
         language::Range::deserialize(value).ok().map(|range| {
@@ -364,8 +366,8 @@ fn apply_server(tab: &mut Document, item: &Value) -> usize {
         .or_else(|| item["label"].as_str())
         .unwrap_or_default();
     let fallback = (
-        tab.cursor - typed_length(&tab.text[..cursor], replacement),
-        tab.cursor,
+        tab.view.cursor - typed_length(&tab.text[..cursor], replacement),
+        tab.view.cursor,
     );
     let primary = range(&edit["range"])
         .or_else(|| range(&edit["replace"]))

@@ -589,7 +589,7 @@ impl App {
             return;
         }
         let selection = self.selected_text(ctx);
-        let sql = selection.unwrap_or_else(|| statement_at(&tab.text, tab.cursor));
+        let sql = selection.unwrap_or_else(|| statement_at(&tab.text, tab.view.cursor));
         self.dock = Some(Dock::Sql);
         if sql.trim().is_empty() {
             self.db

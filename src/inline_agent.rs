@@ -86,15 +86,12 @@ impl App {
             return;
         }
         let tab = &self.tabs[index];
-        let id = ui::editor::editor_id(
-            self.workspace.as_ref().map(crate::Workspace::root),
-            &tab.relative,
-        );
-        let range =
-            ui::editor::editor_selection(ctx, id, &tab.view).map(|(a, b)| (a.min(b), a.max(b)));
+        let id = ui::editor::view_id(self.workspace.as_ref().map(crate::Workspace::root), tab);
+        let range = ui::editor::editor_selection(ctx, id, &tab.view.folds)
+            .map(|(a, b)| (a.min(b), a.max(b)));
         let (start, end) = match range {
             Some((a, b)) if a != b => (a, b),
-            _ => line_at(&tab.text, tab.cursor),
+            _ => line_at(&tab.text, tab.view.cursor),
         };
         self.inline = Inline {
             open: true,
@@ -240,9 +237,9 @@ impl App {
         let end = crate::byte_at(&tab.text, self.inline.end);
         tab.text.replace_range(start..end, &new);
         tab.changes += 1;
-        tab.highlight = None;
-        tab.cursor = self.inline.start + new.chars().count();
-        tab.jump_to(tab.cursor);
+        tab.view.highlight = None;
+        tab.view.cursor = self.inline.start + new.chars().count();
+        tab.jump_to(tab.view.cursor);
         self.status = t!("inline_agent.status.changed", name = name(&tab.relative)).into_owned();
         self.inline.open = false;
         self.inline.prompt.clear();
@@ -433,7 +430,7 @@ mod live {
         app.recent_path = None;
         app.open_project(root, &ctx);
         app.open_tab(Path::new("calc.py"));
-        app.tabs[0].cursor = 20;
+        app.tabs[0].view.cursor = 20;
         app.open_inline(&ctx);
         assert_eq!(app.inline.original, "    return a - b\n");
         app.inline.prompt = "popraw błąd: funkcja ma dodawać".into();

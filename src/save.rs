@@ -125,13 +125,6 @@ impl App {
         }
     }
 
-    /// Save the open tab of a project file, as Save does for the tab in front.
-    pub(super) fn save_file(&mut self, path: &std::path::Path, ctx: &Context) {
-        if let Some(index) = self.tabs.iter().position(|tab| tab.relative == path) {
-            self.save_tab(index, ctx, SaveTrigger::Manual);
-        }
-    }
-
     pub(super) fn save_automatically(&mut self, index: usize, ctx: &Context) {
         self.save_tab(index, ctx, SaveTrigger::Automatic);
     }

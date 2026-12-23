@@ -78,7 +78,7 @@ fn rust_analyzer_formats_on_save_and_offers_fixes() -> io::Result<()> {
 
     // Ctrl+. on the variable offers to write its type out.
     let text = app.tabs[0].text.clone();
-    app.tabs[0].cursor = text[..text.find("value").unwrap_or(0)].chars().count() + 1;
+    app.tabs[0].view.cursor = text[..text.find("value").unwrap_or(0)].chars().count() + 1;
     let mut asked: Option<Instant> = None;
     let found = until(&mut app, &ctx, |app| {
         let waiting = app

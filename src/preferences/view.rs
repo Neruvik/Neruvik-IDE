@@ -248,7 +248,7 @@ impl App {
         }
         if self.preferences != *before {
             for tab in &mut self.tabs {
-                tab.highlight = None;
+                tab.view.highlight = None;
             }
             self.save_preferences();
         }

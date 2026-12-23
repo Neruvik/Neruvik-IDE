@@ -12,7 +12,6 @@ use egui::{Event, Galley, Key, Modifiers, PointerButton, Response, Ui, Vec2};
 use std::cell::Cell;
 use std::hash::{Hash, Hasher};
 use std::ops::Range;
-use std::path::PathBuf;
 
 /// A caret with an optional selection, as character offsets into the text.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -441,8 +440,8 @@ pub struct Carets {
     /// Occurrences started from a bare caret match whole words only.
     whole_words: bool,
     gesture: Option<(Gesture, Vec<Caret>)>,
-    /// The file the carets belong to.
-    pub owner: Option<PathBuf>,
+    /// The editor the carets belong to.
+    pub owner: Option<egui::Id>,
     pub tap: DoubleTap,
     /// Hash of the text the carets were last placed in, while there are several.
     seen: Option<u64>,

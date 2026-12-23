@@ -215,7 +215,7 @@ impl App {
                     path: tab.relative.clone(),
                     text: tab.text.clone(),
                     base: tab.saved.clone(),
-                    cursor: tab.cursor,
+                    cursor: tab.view.cursor,
                 })
                 .collect(),
         };
@@ -267,7 +267,7 @@ impl App {
                     {
                         tab.text = text;
                         tab.changes += 1;
-                        tab.highlight = None;
+                        tab.view.highlight = None;
                     }
                     (path, opened, cursor)
                 }
@@ -281,7 +281,7 @@ impl App {
             }
             if let Some(index) = self.active.filter(|_| opened) {
                 let tab = &mut self.tabs[index];
-                tab.cursor = cursor.min(tab.text.chars().count());
+                tab.view.cursor = cursor.min(tab.text.chars().count());
                 if active.as_ref() == Some(&path) {
                     focus = Some(index);
                 }
@@ -290,7 +290,7 @@ impl App {
         if let Some(index) = focus {
             self.select(index);
             let tab = &mut self.tabs[index];
-            tab.jump_to(tab.cursor);
+            tab.jump_to(tab.view.cursor);
             self.focus_editor = true;
         }
         self.persist_session();
