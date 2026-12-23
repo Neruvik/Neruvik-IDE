@@ -252,7 +252,7 @@ impl App {
         }
         if self.preferences != *before {
             for tab in &mut self.tabs {
-                tab.view.highlight = None;
+                tab.view.forget_colors();
             }
             self.save_preferences();
         }

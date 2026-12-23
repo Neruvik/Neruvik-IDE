@@ -71,11 +71,8 @@ impl App {
 
     /// Makes the document of a tab ready to be edited on the right side of a comparison.
     pub(crate) fn prepare_compared(&mut self, ctx: &Context, index: usize) -> Ready {
-        if self.active != Some(index) {
-            // What acts on the active document acts on the one that is edited here.
-            self.active = Some(index);
-            self.reset_suggestions();
-        }
+        // What acts on the active document acts on the one that is edited here.
+        self.activate(index);
         self.prepare_editor(ctx, index, Place::Compare)
     }
 

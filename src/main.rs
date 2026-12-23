@@ -237,6 +237,8 @@ struct Request {
     server: String,
     operation: Operation,
     path: PathBuf,
+    /// The view of the document it was sent for.
+    place: ui::editor::Place,
     changes: u64,
     cursor: usize,
     sent: Instant,
@@ -270,6 +272,7 @@ enum Closing {
 
 /// Code completion: the suggestions shown, the selected one, and typing that asks for
 /// them after a pause.
+#[derive(Default)]
 struct Completion {
     items: Vec<completion::Item>,
     index: usize,
@@ -280,21 +283,6 @@ struct Completion {
     scroll_to_selection: bool,
     /// Ask for suggestions once typing pauses.
     auto: bool,
-    last_edit: Instant,
-}
-
-impl Default for Completion {
-    fn default() -> Self {
-        Self {
-            items: Vec::new(),
-            index: 0,
-            server: String::new(),
-            documented: None,
-            scroll_to_selection: false,
-            auto: false,
-            last_edit: Instant::now(),
-        }
-    }
 }
 
 #[expect(
@@ -308,7 +296,8 @@ struct App {
     goto: ui::LineDialog,
     rename: ui::LineDialog,
     scratch: ui::LineDialog,
-    completion: Completion,
+    /// When an editor's text last changed by the keyboard or the mouse.
+    last_edit: Instant,
     shell: pty::Shell,
     /// The agent's tokens and cost today in the open project.
     usage_today: usage::Usage,
@@ -419,10 +408,11 @@ struct App {
     references: Option<ui::references::Peek>,
     diagnostics: diagnostics::LanguageServers,
     extensions: extension_host::Extensions,
-    /// The documentation the last hover request brought.
-    hover: Option<Vec<documentation::Part>>,
     markdown: egui_commonmark::CommonMarkCache,
     focus_editor: bool,
+    /// The egui pass in which the editor that commands act on was last prepared: another
+    /// one prepared in the same pass is on screen beside it.
+    front_pass: Option<u64>,
     custom_lsp: bool,
     syntax: SyntaxSet,
     themes: ThemeSet,
@@ -431,8 +421,6 @@ struct App {
     run_editor: Option<runs::Editor>,
     shift_tap: Option<Instant>,
     shift_down: bool,
-    /// The carets of the active editor while there are several, and their gestures.
-    carets: carets::Carets,
     elastic: elasticsearch::Panel,
     elastic_host: neruvik_plugin_host::Host,
     #[cfg(feature = "marketplace")]
@@ -502,7 +490,7 @@ impl App {
             goto: ui::LineDialog::default(),
             rename: ui::LineDialog::default(),
             scratch: ui::LineDialog::with_text("scratch.rs"),
-            completion: Completion::default(),
+            last_edit: Instant::now(),
             shell: pty::Shell::default(),
             usage_today: usage::Usage::default(),
             recipe_library: recipes::Library::default(),
@@ -590,9 +578,9 @@ impl App {
             references: None,
             diagnostics: diagnostics::LanguageServers::default(),
             extensions: extension_host::Extensions::default(),
-            hover: None,
             markdown: egui_commonmark::CommonMarkCache::default(),
             focus_editor: false,
+            front_pass: None,
             custom_lsp: false,
             syntax: SyntaxSet::load_defaults_newlines(),
             themes: ThemeSet::load_defaults(),
@@ -602,7 +590,6 @@ impl App {
             run_editor: None,
             shift_tap: None,
             shift_down: false,
-            carets: carets::Carets::default(),
             elastic: elasticsearch::Panel::default(),
             elastic_host,
             #[cfg(feature = "marketplace")]
@@ -702,6 +689,29 @@ impl App {
         }
     }
 
+    /// The view that the keyboard and the commands act on, if a file is open.
+    fn editor_view(&self) -> Option<&ui::editor::ViewState> {
+        Some(&self.tabs.get(self.active?)?.view)
+    }
+
+    fn editor_view_mut(&mut self) -> Option<&mut ui::editor::ViewState> {
+        Some(&mut self.tabs.get_mut(self.active?)?.view)
+    }
+
+    /// Makes the document of another tab the active one. The view left behind keeps its
+    /// caret and folds; what was in progress in it ends.
+    fn activate(&mut self, index: usize) {
+        if self.active == Some(index) {
+            return;
+        }
+        let keys = self.editor_view_mut().map(ui::editor::ViewState::leave);
+        self.active = Some(index);
+        if let (Some(keys), Some(view)) = (keys, self.editor_view_mut()) {
+            view.carets.take_keys(keys);
+        }
+        self.reset_suggestions();
+    }
+
     fn reset_suggestions(&mut self) {
         self.reset_popups();
         self.suggest.dismiss();
@@ -711,15 +721,19 @@ impl App {
     fn reset_popups(&mut self) {
         self.dismiss_references();
         self.clear_completions();
-        self.hover = None;
+        if let Some(view) = self.editor_view_mut() {
+            view.hover = None;
+        }
         self.queued = None;
         self.code_actions = code_actions::CodeActions::default();
     }
 
     fn clear_completions(&mut self) {
-        self.completion.items.clear();
-        self.completion.documented = None;
-        self.completion.auto = false;
+        if let Some(view) = self.editor_view_mut() {
+            view.completion.items.clear();
+            view.completion.documented = None;
+            view.completion.auto = false;
+        }
         self.requests
             .retain(|request| request.operation != Operation::Complete);
     }
@@ -743,19 +757,7 @@ impl App {
         self.poll_extensions(ctx);
         #[cfg(feature = "marketplace")]
         self.poll_marketplace(ctx);
-        if self.completion.auto && !self.carets.is_multi() {
-            let delay = Duration::from_millis(300);
-            if self.completion.last_edit.elapsed() >= delay {
-                self.completion.auto = false;
-                if !self.completion_is_silenced() {
-                    self.request(Operation::Complete, ctx, true);
-                }
-            } else {
-                ctx.request_repaint_after(
-                    delay.saturating_sub(self.completion.last_edit.elapsed()),
-                );
-            }
-        }
+        self.complete_after_pause(ctx);
         let running = self.execution.active.is_some();
         self.execution.poll();
         self.git.wanted |= running && self.execution.active.is_none();
@@ -781,6 +783,26 @@ impl App {
         self.poll_suggest(ctx);
         self.poll_tests(ctx);
         self.poll_debugger(ctx);
+    }
+
+    /// Asks for suggestions once typing has paused.
+    fn complete_after_pause(&mut self, ctx: &Context) {
+        let delay = Duration::from_millis(300);
+        let idle = self.last_edit.elapsed();
+        let Some(view) = self
+            .editor_view_mut()
+            .filter(|view| view.completion.auto && !view.carets.is_multi())
+        else {
+            return;
+        };
+        if idle < delay {
+            ctx.request_repaint_after(delay.saturating_sub(idle));
+            return;
+        }
+        view.completion.auto = false;
+        if !self.completion_is_silenced() {
+            self.request(Operation::Complete, ctx, true);
+        }
     }
 
     /// Feed the agent's output to its turn and finish the turn when the CLI exits.
@@ -826,10 +848,14 @@ impl App {
     }
 
     fn insert_completion(&mut self, index: usize) {
-        let (Some(item), Some(active)) = (self.completion.items.get(index), self.active) else {
+        let Some(tab) = self.active.map(|active| &mut self.tabs[active]) else {
             return;
         };
-        let tab = &mut self.tabs[active];
+        if index >= tab.view.completion.items.len() {
+            return;
+        }
+        // The rest of the list goes with it, below.
+        let item = tab.view.completion.items.swap_remove(index);
         let selection = item.apply(tab);
         tab.changes += 1;
         tab.queue_jump(selection);

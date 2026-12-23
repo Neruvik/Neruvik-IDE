@@ -259,8 +259,11 @@ impl App {
 
     /// Gets the documentation of the selected suggestion, from the item or its server.
     pub(super) fn document_selected(&mut self) {
-        let index = self.completion.index;
-        let documented = self.completion.documented.as_ref();
+        let Some(completion) = self.editor_view().map(|view| &view.completion) else {
+            return;
+        };
+        let index = completion.index;
+        let documented = completion.documented.as_ref();
         if documented.is_some_and(|documented| documented.index == index) {
             return;
         }
@@ -269,19 +272,22 @@ impl App {
             asked: None,
             parts: Vec::new(),
         };
-        if let Some(Item::Server(item)) = self.completion.items.get(index) {
+        if let Some(Item::Server(item)) = completion.items.get(index) {
             documented.parts = item_parts(item);
             if documented.parts.is_empty() {
                 let item = item.clone();
                 documented.asked = self.resolve(&item);
             }
         }
-        self.completion.documented = Some(documented);
+        if let Some(view) = self.editor_view_mut() {
+            view.completion.documented = Some(documented);
+        }
     }
 
     /// Asks the items' server for what it left out of `item`, when it can tell.
     fn resolve(&mut self, item: &Value) -> Option<u64> {
-        let client = self.clients.get_mut(&self.completion.server)?;
+        let server = &self.tabs[self.active?].view.completion.server;
+        let client = self.clients.get_mut(server)?;
         if client.capabilities["completionProvider"]["resolveProvider"] != true {
             return None;
         }
@@ -298,24 +304,26 @@ impl App {
     /// Takes the reply about the suggestion still selected in the same list; false for any
     /// other message.
     pub(super) fn item_resolved(&mut self, server: &str, id: u64, message: &Value) -> bool {
-        if self.completion.server != server {
-            return false;
-        }
-        let documented = self.completion.documented.as_mut();
+        let documented = self
+            .editor_view_mut()
+            .map(|view| &mut view.completion)
+            .filter(|completion| completion.server == server)
+            .and_then(|completion| completion.documented.as_mut());
         let Some(documented) = documented.filter(|documented| documented.asked == Some(id)) else {
             return false;
         };
         documented.asked = None;
+        documented.parts = item_parts(&message["result"]);
         if let Some(error) = message.get("error") {
             self.status = server_error(error);
         }
-        documented.parts = item_parts(&message["result"]);
         true
     }
 
     /// Whether Enter would write a whole doc block where the caret is.
     pub(super) fn enter_writes_block(&self, ctx: &egui::Context) -> bool {
-        !self.carets.is_multi()
+        self.editor_view()
+            .is_some_and(|view| !view.carets.is_multi())
             && self.selected_text(ctx).is_none()
             && self
                 .active

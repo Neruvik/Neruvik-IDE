@@ -58,11 +58,7 @@ impl State {
             cursor_line: active
                 .zip(position)
                 .and_then(|(tab, [line, _])| tab.text.split('\n').nth(line - 1).map(str::to_owned)),
-            carets: if app.carets.is_multi() {
-                app.carets.len()
-            } else {
-                usize::from(active.is_some())
-            },
+            carets: active.map_or(0, |tab| tab.view.carets.len().max(1)),
             status: app.status.clone(),
             shown: active
                 .and_then(|_| Layout::load(ctx))

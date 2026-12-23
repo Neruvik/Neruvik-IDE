@@ -522,7 +522,10 @@ impl crate::App {
         self.suggest.watch(ctx);
         let over = usage::over_budget(&self.usage_today, budget).is_some();
         // Only for the file editor on screen, with no list over it.
-        let covered = !self.editor_shown() || !self.completion.items.is_empty();
+        let covered = !self.editor_shown()
+            || self
+                .editor_view()
+                .is_some_and(|view| !view.completion.items.is_empty());
         if over || covered {
             self.suggest.hold();
         } else {
@@ -546,7 +549,7 @@ impl crate::App {
         let Some(tab) = self.active.map(|index| &self.tabs[index]) else {
             return;
         };
-        if self.carets.is_multi() || tab.external() || covered {
+        if tab.view.carets.is_multi() || tab.external() || covered {
             return;
         }
         self.suggest

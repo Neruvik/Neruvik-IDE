@@ -468,13 +468,24 @@ mod tests {
         assert!(app.finish_formatted_save("other-server", 1, &message, &ctx));
         assert!(app.tabs[0].pending_save.is_some());
         assert!(app.tabs[0].pending_write.is_none());
-        app.completion.items.push(crate::completion::Item::Server(
-            json!({"label": "active suggestion"}),
-        ));
+        app.editor_view_mut()
+            .expect("a file is open")
+            .completion
+            .items
+            .push(crate::completion::Item::Server(
+                json!({"label": "active suggestion"}),
+            ));
         assert!(app.finish_formatted_save("rust-analyzer", 1, &message, &ctx));
         wait_for_writes(&mut app, &ctx);
         assert_eq!(std::fs::read_to_string(&first)?, "fn a() {}");
-        assert_eq!(app.completion.items.len(), 1);
+        assert_eq!(
+            app.editor_view_mut()
+                .expect("a file is open")
+                .completion
+                .items
+                .len(),
+            1
+        );
         assert_eq!(app.tabs[0].text, "fn a() {}");
         assert!(!app.tabs[0].dirty());
         assert_eq!(app.tabs[1].text, "fn b() {}");
@@ -551,7 +562,9 @@ mod tests {
         app.open_project(&root, &ctx);
         app.open_tab(&file);
         app.preferences.auto_save = AutoSave::AfterDelay;
-        app.completion
+        app.editor_view_mut()
+            .expect("a file is open")
+            .completion
             .items
             .push(crate::completion::Item::Server(json!({"label": "stale"})));
         app.save_now(
@@ -563,7 +576,13 @@ mod tests {
         );
         wait_for_writes(&mut app, &ctx);
         assert_eq!(app.tabs[0].text, "formatted");
-        assert!(app.completion.items.is_empty());
+        assert!(
+            app.editor_view_mut()
+                .expect("a file is open")
+                .completion
+                .items
+                .is_empty()
+        );
 
         app.tabs[0].text.push('!');
         app.tabs[0].changes += 1;

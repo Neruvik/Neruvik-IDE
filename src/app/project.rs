@@ -1,10 +1,10 @@
 //! Opening, indexing, closing and restoring a project, and the list of recent ones.
 
 use crate::{
-    App, Closing, Completion, Dock, Document, Execution, Project, Session, Settings, Stream, Tree,
-    Workspace, agent, database, elastic_workspace, elasticsearch, execution, extension_host, git,
-    http, recipes, review, runs, search, specs, tasks, testing, trace, trust, usage, welcome,
-    workspace, worktree,
+    App, Closing, Dock, Document, Execution, Project, Session, Settings, Stream, Tree, Workspace,
+    agent, database, elastic_workspace, elasticsearch, execution, extension_host, git, http,
+    recipes, review, runs, search, specs, tasks, testing, trace, trust, usage, welcome, workspace,
+    worktree,
 };
 use egui::Context;
 use std::{
@@ -183,7 +183,7 @@ impl App {
         self.diagnostics.clear();
         self.usages.clear();
         self.references = None;
-        self.completion = Completion::default();
+        self.last_edit = std::time::Instant::now();
         self.execution = Execution::default();
         self.agent_job = None;
         self.command_line.clear();
