@@ -20,6 +20,7 @@ use std::{
 
 /// How long before it runs out a token counts as expired.
 const MARGIN: u64 = 30;
+const TOKEN_LIMIT: u64 = 1024 * 1024;
 
 /// A token as it is kept.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -45,6 +46,7 @@ impl Token {
 
 /// What a flow may use: the log, a way to open a browser, and how long to wait for a person.
 pub struct Flow<'a> {
+    pub transport: Option<&'a neruvik_plugin_host::Client>,
     pub log: &'a Log,
     pub browser: &'a (dyn Fn(&str) + Send + Sync),
     /// The longest a person is waited for.
@@ -185,11 +187,75 @@ fn refreshed(config: &Config, refresh: &str, flow: &Flow<'_>) -> Result<Token, S
     )
 }
 
-fn client() -> Result<reqwest::blocking::Client, String> {
-    reqwest::blocking::Client::builder()
-        .timeout(Duration::from_secs(30))
-        .build()
-        .map_err(|error| error.to_string())
+fn post_form(
+    flow: &Flow<'_>,
+    url: &str,
+    values: &[(String, String)],
+    basic: Option<(&str, &str)>,
+) -> Result<(reqwest::StatusCode, String), String> {
+    let Some(client) = flow.transport else {
+        #[cfg(test)]
+        {
+            let client = reqwest::blocking::Client::builder()
+                .timeout(Duration::from_secs(30))
+                .build()
+                .map_err(|error| error.to_string())?;
+            let mut request = client.post(url).header("Accept", "application/json");
+            if let Some((user, password)) = basic {
+                request = request.basic_auth(user, Some(password));
+            }
+            let response = request
+                .form(values)
+                .send()
+                .map_err(|error| error.to_string())?;
+            return Ok((
+                response.status(),
+                response.text().map_err(|error| error.to_string())?,
+            ));
+        }
+        #[cfg(not(test))]
+        return Err(t!("http.error.plugin_missing").into_owned());
+    };
+    let form = url::form_urlencoded::Serializer::new(String::new())
+        .extend_pairs(values)
+        .finish();
+    let mut headers = vec![
+        ("Accept".into(), "application/json".into()),
+        (
+            "Content-Type".into(),
+            "application/x-www-form-urlencoded".into(),
+        ),
+    ];
+    if let Some((user, password)) = basic {
+        let encoded =
+            base64::engine::general_purpose::STANDARD.encode(format!("{user}:{password}"));
+        headers.push(("Authorization".into(), format!("Basic {encoded}")));
+    }
+    let request = crate::http::syntax::Request {
+        method: "POST".into(),
+        url: url.into(),
+        body: form.into_bytes(),
+        directives: crate::http::syntax::Directives {
+            timeout: Some(Duration::from_secs(30)),
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let (head, body) = crate::http::plugin::open(
+        client.clone(),
+        &request,
+        &crate::http::send::Transport::default(),
+        headers,
+    )?;
+    let status = reqwest::StatusCode::from_u16(head.status).map_err(|error| error.to_string())?;
+    let mut text = Vec::new();
+    body.take(TOKEN_LIMIT + 1)
+        .read_to_end(&mut text)
+        .map_err(|error| error.to_string())?;
+    if text.len() as u64 > TOKEN_LIMIT {
+        return Err(t!("http.error.plugin_io").into_owned());
+    }
+    Ok((status, String::from_utf8_lossy(&text).into_owned()))
 }
 
 /// `POST /path · 200 OK`.
@@ -216,13 +282,11 @@ fn post_token(
         .map(|(name, value)| (name.to_owned(), value))
         .collect();
     form.extend(config.token_params.iter().cloned());
-    let mut request = client()?
-        .post(&config.token_url)
-        .header("Accept", "application/json");
+    let mut basic = None;
     let mut note = String::new();
     if !config.client_id.is_empty() {
         if config.client_auth == ClientAuth::Basic && !config.client_secret.is_empty() {
-            request = request.basic_auth(&config.client_id, Some(&config.client_secret));
+            basic = Some((config.client_id.as_str(), config.client_secret.as_str()));
             note = "  ·  Authorization: Basic ***".to_owned();
         } else {
             form.push(("client_id".into(), config.client_id.clone()));
@@ -232,7 +296,7 @@ fn post_token(
             }
         }
     }
-    let response = request.form(&form).send().map_err(|error| {
+    let (status, text) = post_form(flow, &config.token_url, &form, basic).map_err(|error| {
         let message = t!(
             "http.auth.error.request",
             url = config.token_url,
@@ -242,8 +306,6 @@ fn post_token(
         flow.log.add(false, title, &message);
         message
     })?;
-    let status = response.status();
-    let text = response.text().map_err(|error| error.to_string())?;
     let detail = format!("{}{note}", exchange_note("POST", &config.token_url, status));
     let parsed = parse_token(&text, status.is_success(), (flow.now)());
     flow.log.add(parsed.is_ok(), title, &detail);
@@ -552,21 +614,14 @@ fn device(config: &Config, flow: &Flow<'_>) -> Result<Token, String> {
         form.push(("scope".into(), config.scope.clone()));
     }
     form.extend(config.auth_params.iter().cloned());
-    let response = client()?
-        .post(&config.device_url)
-        .header("Accept", "application/json")
-        .form(&form)
-        .send()
-        .map_err(|error| {
-            t!(
-                "http.auth.error.request",
-                url = config.device_url,
-                error = error
-            )
-            .into_owned()
-        })?;
-    let status = response.status();
-    let text = response.text().map_err(|error| error.to_string())?;
+    let (status, text) = post_form(flow, &config.device_url, &form, None).map_err(|error| {
+        t!(
+            "http.auth.error.request",
+            url = config.device_url,
+            error = error
+        )
+        .into_owned()
+    })?;
     let json: serde_json::Value = serde_json::from_str(&text).map_err(|_| {
         t!(
             "http.auth.error.not_json",
@@ -622,6 +677,7 @@ fn device(config: &Config, flow: &Flow<'_>) -> Result<Token, String> {
         }
         std::thread::sleep(interval);
         let silent = Flow {
+            transport: flow.transport,
             log: &Log::default(),
             browser: flow.browser,
             wait: flow.wait,

@@ -116,7 +116,11 @@ impl App {
                     Sidebar::Project => self.project_tree(ui, ctx),
                     Sidebar::Git => self.git_panel(ui, ctx),
                     Sidebar::Specs => self.specs_panel(ui, ctx),
-                    Sidebar::Plugins => self.plugin_panel(ui),
+                    Sidebar::Plugins => {
+                        egui::ScrollArea::vertical()
+                            .id_salt("project-plugins")
+                            .show(ui, |ui| self.plugin_panel(ui));
+                    }
                     Sidebar::Scratches => self.scratch_panel(ui),
                     Sidebar::Reviews => self.reviews_panel(ui, ctx),
                     Sidebar::Databases => self.database_panel(ui, ctx),
@@ -165,7 +169,8 @@ impl App {
         let mut map = false;
         let mut elastic = false;
         ui.horizontal_wrapped(|ui| {
-            elastic = ui.button("Elasticsearch").clicked();
+            elastic =
+                self.preferences.elasticsearch_enabled && ui.button("Elasticsearch").clicked();
             map = ui
                 .button(t!("sidebar.project.map"))
                 .on_hover_text(t!("sidebar.project.map_tooltip"))
@@ -204,19 +209,11 @@ impl App {
                     &mut targets,
                     &mut self.tree_state,
                 );
-                // The empty space under the rows opens the menu of the project itself.
-                let rest = ui.allocate_response(ui.available_size(), egui::Sense::click_and_drag());
-                let dropped = tree_menu::drag_and_drop(ui, &rest, None, Some(Path::new("")));
-                let menu = tree_menu::Target {
-                    path: Path::new(""),
-                    directory: true,
-                    excluded: false,
-                    can_paste: self.tree_state.clipboard.is_some(),
-                    shortcuts: &self.shortcut_registry,
-                };
-                let mut chosen = None;
-                rest.context_menu(|ui| chosen = tree_menu::context_menu(ui, &menu));
-                shown.or(chosen.or(dropped).map(TreeAction::Menu))
+                shown.or(Self::project_tree_background(
+                    ui,
+                    self.tree_state.clipboard.is_some(),
+                    &self.shortcut_registry,
+                ))
             });
         let action = tree.inner;
         tree_menu::drag_label(ctx);
@@ -246,6 +243,27 @@ impl App {
             Some(TreeAction::Menu(action)) => self.tree_action(action, ctx),
             None => {}
         }
+    }
+
+    fn project_tree_background(
+        ui: &mut Ui,
+        can_paste: bool,
+        shortcuts: &crate::shortcuts::Registry,
+    ) -> Option<TreeAction> {
+        // The empty space under the rows opens the menu of the project itself.
+        let rest = ui.allocate_response(ui.available_size(), egui::Sense::click_and_drag());
+        let root = Path::new("");
+        let dropped = tree_menu::drag_and_drop(ui, &rest, None, Some(root));
+        let menu = tree_menu::Target {
+            path: root,
+            directory: true,
+            excluded: false,
+            can_paste,
+            shortcuts,
+        };
+        let mut chosen = None;
+        rest.context_menu(|ui| chosen = tree_menu::context_menu(ui, &menu));
+        chosen.or(dropped).map(TreeAction::Menu)
     }
 
     fn scratch_panel(&mut self, ui: &mut Ui) {
@@ -482,6 +500,14 @@ impl App {
 
     fn plugin_panel(&mut self, ui: &mut Ui) {
         self.sidebar_header(ui, &t!("sidebar.plugins.title"));
+        let enabled = self.preferences.elasticsearch_enabled;
+        self.elastic_plugin_ui(ui);
+        if enabled != self.preferences.elasticsearch_enabled {
+            self.save_preferences();
+        }
+        #[cfg(feature = "marketplace")]
+        self.marketplace_panel(ui);
+        ui.separator();
         let Some(workspace) = &mut self.workspace else {
             ui.label(t!("sidebar.plugins.open_folder"));
             return;
@@ -490,35 +516,57 @@ impl App {
             && ui
                 .checkbox(&mut self.custom_lsp, t!("sidebar.plugins.allow_lsp"))
                 .changed();
-        let mut changed = false;
-        for (plugin, _) in &workspace.plugins {
+        let disabled = &mut workspace.settings.disabled_plugins;
+        let languages_changed = language_plugins(ui, disabled);
+        let http = neruvik_http::transport::PLUGIN_ID;
+        let mut http_enabled = !disabled.iter().any(|id| id == http);
+        let mut changed = ui
+            .checkbox(&mut http_enabled, t!("sidebar.plugins.http"))
+            .changed();
+        if changed {
+            if http_enabled {
+                disabled.retain(|id| id != http);
+            } else {
+                disabled.push(http.into());
+            }
+            self.http_host.set_enabled(http_enabled);
+        }
+
+        for plugin in &workspace.plugins {
             let mut enabled = !workspace
                 .settings
                 .disabled_plugins
                 .iter()
-                .any(|id| id == plugin.id);
-            if ui.checkbox(&mut enabled, plugin.name).changed() {
+                .any(|id| id == plugin.kind.id());
+            if ui.checkbox(&mut enabled, plugin.kind.name()).changed() {
                 if enabled {
                     workspace
                         .settings
                         .disabled_plugins
-                        .retain(|id| id != plugin.id);
+                        .retain(|id| id != plugin.kind.id());
                 } else {
-                    workspace.settings.disabled_plugins.push(plugin.id.into());
+                    workspace
+                        .settings
+                        .disabled_plugins
+                        .push(plugin.kind.id().into());
                 }
                 changed = true;
             }
         }
-        if workspace.plugins.is_empty() {
+        if workspace.framework_probe.is_some() {
+            ui.spinner();
+        } else if workspace.plugins.is_empty() {
             ui.label(t!("sidebar.plugins.none_detected"));
         }
-        if changed {
-            if let Err(error) = workspace::write_json(
+        if (changed || languages_changed)
+            && let Err(error) = workspace::write_json(
                 &workspace.root().join(".neruvik/config.json"),
                 &workspace.settings,
-            ) {
-                self.status = error.to_string();
-            }
+            )
+        {
+            self.status = error.to_string();
+        }
+        if changed {
             workspace.runs =
                 runs::configurations(workspace.root(), &workspace.plugins, &workspace.settings);
             self.task = 0;
@@ -528,6 +576,22 @@ impl App {
         }
         self.extension_panel(ui);
     }
+}
+
+fn language_plugins(ui: &mut Ui, disabled: &mut Vec<String>) -> bool {
+    let mut changed = false;
+    for plugin in crate::native_plugins::languages::bundled() {
+        let mut enabled = !disabled.contains(&plugin.id);
+        if ui.checkbox(&mut enabled, t!(&plugin.name_key)).changed() {
+            if enabled {
+                disabled.retain(|id| id != &plugin.id);
+            } else {
+                disabled.push(plugin.id.clone());
+            }
+            changed = true;
+        }
+    }
+    changed
 }
 
 /// The files whose path contains `query` (already lowercase), at most 100: names that

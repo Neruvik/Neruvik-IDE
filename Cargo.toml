@@ -10,16 +10,19 @@ members = ["crates/*"]
 resolver = "3"
 
 [features]
-default = ["eframe/default", "mysql", "postgres", "sqlite", "http-scripts"]
+default = ["eframe/default", "mysql", "postgres", "sqlite", "http-scripts", "marketplace"]
 minimal = ["eframe/glow"]
-mysql = ["neruvik-database/mysql"]
-postgres = ["neruvik-database/postgres"]
-sqlite = ["neruvik-database/sqlite", "dep:rusqlite"]
-http-scripts = ["dep:rquickjs", "dep:sxd-document", "dep:sxd-xpath", "dep:hmac", "dep:sha1"]
+mysql = []
+postgres = []
+sqlite = []
+http-scripts = []
+marketplace = ["dep:ring", "dep:rusqlite", "dep:semver"]
 
 [dependencies]
-neruvik-elastic = { path = "crates/elastic" }
+neruvik-plugin-api = { path = "crates/plugin-api" }
+neruvik-plugin-host = { path = "crates/plugin-host" }
 neruvik-database = { path = "crates/database" }
+neruvik-framework = { path = "crates/framework" }
 neruvik-http = { path = "crates/http" }
 neruvik-editor = { path = "crates/editor" }
 neruvik-locales = { path = "crates/locales" }
@@ -49,16 +52,13 @@ arboard = { version = "3", default-features = false, features = ["image-data"] }
 base64 = "0.23"
 rust-i18n = "4"
 sys-locale = "0.3"
+ring = { version = "0.17", optional = true }
+semver = { version = "1", features = ["serde"], optional = true }
 rusqlite = { version = "0.43", features = ["bundled", "hooks"], optional = true }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 webpki-roots = "1"
 zip = { version = "9.9", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 trash = "5"
-rquickjs = { version = "0.15", features = ["loader"], optional = true }
-hmac = { version = "0.13", optional = true }
-sxd-document = { version = "0.3", optional = true }
-sxd-xpath = { version = "0.4", optional = true }
-sha1 = { version = "0.11", optional = true }
 getrandom = "0.3"
 tungstenite = { version = "0.30.0", default-features = false, features = ["handshake"] }
 
@@ -121,6 +121,15 @@ strip = true
 [profile.dev]
 debug = "line-tables-only"
 
+# Keep line tables in Neruvik's workspace crates and reduce the amount of
+# third-party debug data the linker has to read on each editor rebuild.
+[profile.dev.package."*"]
+debug = false
+
+# Use fewer codegen units for the app's incremental development build.
+[profile.dev.package.neruvik]
+codegen-units = 64
+
 # Keep drawing and syntax highlighting responsive. Avoid optimizing unrelated
 # dependencies, including proc macros, in every local build.
 [profile.dev.package.egui]
@@ -140,4 +149,7 @@ opt-level = 2
 opt-level = 2
 
 [dev-dependencies]
+neruvik-database = { path = "crates/database", features = ["sqlite"] }
+rusqlite = { version = "0.43", features = ["bundled", "hooks"] }
+neruvik-http-script = { path = "crates/http-script" }
 egui_kittest = "0.38"

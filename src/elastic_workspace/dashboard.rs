@@ -1,10 +1,14 @@
 use super::{
     card, copyable_text, field, health_color, indices,
     layout::{ROW_HEIGHT, TableColumn, badge, cell, column, grid, tab},
+    plugin_view::Region,
     section_title, shards_view,
 };
 use crate::{elasticsearch, pal};
 use egui::{Align2, Color32, Context, FontId, Pos2, RichText, Sense, Shape, Stroke, Ui};
+use neruvik_plugin_api::elastic::{OVERVIEW_PLAN, OverviewPlan};
+use neruvik_plugin_api::ui::Event;
+use neruvik_plugin_host::{Effect, RequestOptions};
 use serde::Deserialize;
 use serde_json::Value;
 use std::borrow::Cow;
@@ -15,27 +19,10 @@ use std::time::{Duration, Instant};
 
 const SAMPLE_INTERVAL: Duration = Duration::from_secs(30);
 const MAX_AGE: Duration = Duration::from_mins(30);
-const HEALTH_PATH: &str = "/_cluster/health";
-const SHARDS_PATH: &str =
-    "/_cat/shards?format=json&h=index,shard,prirep,state,docs,store,node,unassigned.reason";
-const STATS_PATH: &str = concat!(
-    "/_nodes/stats/os,jvm,fs,indices/shard_stats?filter_path=",
-    "nodes.*.name,nodes.*.roles,nodes.*.os.cpu.percent,nodes.*.os.mem.used_percent,",
-    "nodes.*.jvm.mem.heap_used_percent,nodes.*.jvm.mem.heap_used_in_bytes,nodes.*.jvm.mem.heap_max_in_bytes,",
-    "nodes.*.fs.total.total_in_bytes,",
-    "nodes.*.fs.total.available_in_bytes,nodes.*.indices.shard_stats.total_count,_nodes"
-);
-const STATS_FALLBACK: &str = concat!(
-    "/_nodes/stats/os,jvm,fs?filter_path=",
-    "nodes.*.name,nodes.*.roles,nodes.*.os.cpu.percent,nodes.*.os.mem.used_percent,",
-    "nodes.*.jvm.mem.heap_used_percent,nodes.*.jvm.mem.heap_used_in_bytes,nodes.*.jvm.mem.heap_max_in_bytes,",
-    "nodes.*.fs.total.total_in_bytes,",
-    "nodes.*.fs.total.available_in_bytes,_nodes"
-);
-
 #[derive(Default)]
 pub(super) struct Dashboard {
     health: Value,
+    health_path: String,
     indices: Value,
     shards: Value,
     index_error: Option<String>,
@@ -66,8 +53,20 @@ enum OverviewTab {
     Nodes,
 }
 
+impl OverviewTab {
+    fn from_id(id: &str) -> Option<Self> {
+        match id {
+            "matrix" => Some(Self::Matrix),
+            "list" => Some(Self::List),
+            "nodes" => Some(Self::Nodes),
+            _ => None,
+        }
+    }
+}
+
 struct Reading {
     health: Result<Value, String>,
+    health_path: String,
     indices: Result<Value, String>,
     shards: Result<Value, String>,
     version: Option<String>,
@@ -136,6 +135,7 @@ impl Dashboard {
     pub(super) fn start(
         &mut self,
         ctx: &Context,
+        client: elasticsearch::Client,
         config: elasticsearch::Config,
         root: PathBuf,
         environment: String,
@@ -151,6 +151,7 @@ impl Dashboard {
         let ctx = ctx.clone();
         std::thread::spawn(move || {
             let result = read_cluster(
+                &client,
                 &config,
                 &root,
                 &environment,
@@ -181,6 +182,7 @@ impl Dashboard {
             }
         };
         self.without_shard_stats = reading.without_shard_stats;
+        self.health_path = reading.health_path;
         self.version = reading.version.or(self.version.take());
         match reading.health {
             Ok(health) => {
@@ -230,38 +232,79 @@ impl Dashboard {
             .unwrap_or("Elasticsearch")
     }
 
-    pub(super) fn show(&mut self, ui: &mut Ui, config: &elasticsearch::Config) -> DashboardAction {
-        let mut action = self.heading(ui);
-        self.health_ui(ui);
-        if self.overview_tab == OverviewTab::Nodes {
-            self.node_table(ui, true);
-            self.trends_header(ui);
-            self.trends(ui);
-        } else {
-            let cards = if ui.available_width() >= 840.0 {
-                let width = ui.available_width() - ui.spacing().item_spacing.x;
-                let left = width * 0.53;
-                ui.horizontal_top(|ui| {
-                    let cards = column(ui, left, |ui| self.index_table(ui));
-                    column(ui, width - left, |ui| self.node_table(ui, false));
-                    cards
-                })
-                .inner
-            } else {
-                let cards = self.index_table(ui);
-                self.node_table(ui, false);
-                cards
-            };
-            (action.index, action.indices) = cards;
+    pub(super) fn show_region(
+        &mut self,
+        ui: &mut Ui,
+        config: &elasticsearch::Config,
+        source: &str,
+        region: &Region<'_>,
+    ) -> Option<Event> {
+        match source {
+            "heading" | "summary" => {
+                let action = self.heading(ui, region);
+                // Older workers group the cluster title and health in one region.
+                if source == "summary" {
+                    self.health_ui(ui);
+                }
+                action.or_else(|| self.ready().then(|| region.event("refresh", [])).flatten())
+            }
+            "health" => {
+                self.health_ui(ui);
+                None
+            }
+            "inventory" | "tables" => {
+                let action = self.tables(ui, region);
+                if source == "tables" {
+                    self.show_trends(ui);
+                }
+                action
+            }
+            "trends" => {
+                self.show_trends(ui);
+                None
+            }
+            "shards" => {
+                self.shard_panel(ui, region);
+                None
+            }
+            "response" => {
+                self.response(ui, config, region);
+                None
+            }
+            _ => None,
         }
-        self.shard_panel(ui);
-        self.response(ui, config);
-        action
     }
 
-    fn heading(&self, ui: &mut Ui) -> DashboardAction {
+    fn tables(&mut self, ui: &mut Ui, region: &Region<'_>) -> Option<Event> {
+        if self.overview_tab == OverviewTab::Nodes {
+            self.node_table(ui, true);
+            return None;
+        }
+        if ui.available_width() >= 840.0 {
+            let width = ui.available_width() - ui.spacing().item_spacing.x;
+            let left = width * 0.53;
+            ui.horizontal_top(|ui| {
+                let action = column(ui, left, |ui| self.index_table(ui, region));
+                column(ui, width - left, |ui| self.node_table(ui, false));
+                action
+            })
+            .inner
+        } else {
+            let action = self.index_table(ui, region);
+            self.node_table(ui, false);
+            action
+        }
+    }
+
+    fn show_trends(&mut self, ui: &mut Ui) {
+        if self.overview_tab == OverviewTab::Nodes {
+            self.trends_header(ui);
+            self.trends(ui);
+        }
+    }
+
+    fn heading(&self, ui: &mut Ui, region: &Region<'_>) -> Option<Event> {
         ui.horizontal_wrapped(|ui| {
-            let mut action = DashboardAction::default();
             ui.label(
                 RichText::new(t!("es_dashboard.cluster"))
                     .size(19.0)
@@ -287,21 +330,21 @@ impl Dashboard {
                     .color(pal().muted),
                 );
             }
-            action.refresh = ui
-                .add_enabled(
-                    self.job.is_none(),
-                    crate::theme::compact(t!("es_dashboard.refresh")),
-                )
-                .clicked();
-            action.diagnostics = ui
-                .add(crate::theme::compact(t!("es.nav.diagnostics")))
-                .clicked();
-            action
+            for (id, label) in region.buttons() {
+                let available = id != "refresh" || self.job.is_none();
+                if ui
+                    .add_enabled(available && region.enabled, crate::theme::compact(label))
+                    .clicked()
+                {
+                    return region.event(id, []);
+                }
+            }
+            None
         })
         .inner
     }
 
-    fn index_table(&mut self, ui: &mut Ui) -> (Option<String>, bool) {
+    fn index_table(&mut self, ui: &mut Ui, region: &Region<'_>) -> Option<Event> {
         card(ui, |ui| {
             ui.set_min_height(192.0);
             let rows = self.indices.as_array().map_or(&[][..], Vec::as_slice);
@@ -350,13 +393,38 @@ impl Dashboard {
                 })
                 .take(5)
                 .collect();
-            let index = index_preview(ui, &preview);
-            let all = ui.link(t!("es_dashboard.all_indices")).clicked();
-            (index, all)
+            let index = ui
+                .add_enabled_ui(
+                    region.enabled && region.label("select-index").is_some(),
+                    |ui| index_preview(ui, &preview),
+                )
+                .inner;
+            if let Some(label) = region.label("indices")
+                && ui
+                    .add_enabled(region.enabled, egui::Link::new(label))
+                    .clicked()
+            {
+                return region.event("indices", []);
+            }
+            index.and_then(|index| region.event("select-index", [("index", index)]))
         })
     }
 
-    fn shard_panel(&mut self, ui: &mut Ui) {
+    fn shard_panel(&mut self, ui: &mut Ui, region: &Region<'_>) {
+        let declared = region.tabs();
+        if !declared.is_empty()
+            && !declared
+                .iter()
+                .any(|tab| OverviewTab::from_id(&tab.id) == Some(self.overview_tab))
+        {
+            let Some(first) = declared
+                .iter()
+                .find_map(|tab| OverviewTab::from_id(&tab.id))
+            else {
+                return;
+            };
+            self.overview_tab = first;
+        }
         let width = ui.available_width();
         match self.overview_tab {
             OverviewTab::Matrix if width >= 660.0 => {
@@ -364,14 +432,16 @@ impl Dashboard {
                 let chart_width = (width * 0.29).clamp(194.0, 340.0);
                 ui.horizontal_top(|ui| {
                     column(ui, chart_width, |ui| shard_distribution(ui, &self.shards));
-                    column(ui, width - gap - chart_width, |ui| self.shard_card(ui));
+                    column(ui, width - gap - chart_width, |ui| {
+                        self.shard_card(ui, region);
+                    });
                 });
             }
             OverviewTab::Nodes => {
-                ui.horizontal_wrapped(|ui| self.shard_tabs(ui));
+                ui.horizontal_wrapped(|ui| self.shard_tabs(ui, region));
             }
             _ => {
-                self.shard_card(ui);
+                self.shard_card(ui, region);
                 if self.overview_tab == OverviewTab::Matrix {
                     shard_distribution(ui, &self.shards);
                 }
@@ -379,23 +449,36 @@ impl Dashboard {
         }
     }
 
-    fn shard_tabs(&mut self, ui: &mut Ui) {
-        for (page, label) in [
-            (OverviewTab::Matrix, t!("es_dashboard.matrix")),
-            (OverviewTab::List, t!("es_dashboard.list")),
-            (OverviewTab::Nodes, t!("es_dashboard.nodes")),
-        ] {
-            if tab(ui, &label, self.overview_tab == page).clicked() {
+    fn shard_tabs(&mut self, ui: &mut Ui, region: &Region<'_>) {
+        let declared = region.tabs();
+        let legacy = declared.is_empty().then(|| {
+            [
+                (OverviewTab::Matrix, t!("es_dashboard.matrix")),
+                (OverviewTab::List, t!("es_dashboard.list")),
+                (OverviewTab::Nodes, t!("es_dashboard.nodes")),
+            ]
+        });
+        for (page, label) in declared
+            .iter()
+            .filter_map(|tab| Some((OverviewTab::from_id(&tab.id)?, tab.label.as_str())))
+            .chain(
+                legacy
+                    .iter()
+                    .flatten()
+                    .map(|(page, label)| (*page, label.as_ref())),
+            )
+        {
+            if tab(ui, label, self.overview_tab == page).clicked() {
                 self.overview_tab = page;
             }
         }
     }
 
-    fn shard_card(&mut self, ui: &mut Ui) {
+    fn shard_card(&mut self, ui: &mut Ui, region: &Region<'_>) {
         card(ui, |ui| {
             ui.horizontal_wrapped(|ui| {
                 ui.label(RichText::new(t!("es.indices.allocation")).strong());
-                self.shard_tabs(ui);
+                self.shard_tabs(ui, region);
             });
             if let Some(error) = &self.shard_error {
                 ui.colored_label(pal().error, error);
@@ -408,15 +491,40 @@ impl Dashboard {
         });
     }
 
-    fn response(&mut self, ui: &mut Ui, config: &elasticsearch::Config) {
+    fn response(&mut self, ui: &mut Ui, config: &elasticsearch::Config, region: &Region<'_>) {
+        let tabs = || {
+            region
+                .tabs()
+                .iter()
+                .filter_map(|tab| match tab.id.as_str() {
+                    "json" => Some((false, tab.label.as_str())),
+                    "curl" => Some((true, tab.label.as_str())),
+                    _ => None,
+                })
+                .chain(
+                    region
+                        .tabs()
+                        .is_empty()
+                        .then_some([(false, "JSON"), (true, "cURL")])
+                        .into_iter()
+                        .flatten(),
+                )
+        };
+        if !tabs().any(|(curl, _)| curl == self.response_curl) {
+            let Some((first, _)) = tabs().next() else {
+                return;
+            };
+            self.response_curl = first;
+        }
         egui::CollapsingHeader::new(t!("es_dashboard.raw_response")).show(ui, |ui| {
             ui.horizontal(|ui| {
-                ui.selectable_value(&mut self.response_curl, false, "JSON");
-                ui.selectable_value(&mut self.response_curl, true, "cURL");
+                for (curl, label) in tabs() {
+                    ui.selectable_value(&mut self.response_curl, curl, label);
+                }
             });
             if self.response_curl {
                 if let Ok(command) =
-                    elasticsearch::curl(config, &reqwest::Method::GET, HEALTH_PATH, "")
+                    elasticsearch::curl(config, &reqwest::Method::GET, &self.health_path, "")
                 {
                     copyable_text(ui, "es-health-curl", &command);
                 }
@@ -911,18 +1019,14 @@ impl Dashboard {
     }
 
     pub(super) fn repaint_after(&self, ctx: &Context) {
-        if let Some(next) = self.next_sample.filter(|_| self.job.is_none()) {
-            ctx.request_repaint_after(next.saturating_duration_since(Instant::now()));
+        if let Some(delay) = self
+            .next_sample
+            .filter(|_| self.job.is_none())
+            .and_then(|next| next.checked_duration_since(Instant::now()))
+        {
+            ctx.request_repaint_after(delay);
         }
     }
-}
-
-#[derive(Default)]
-pub(super) struct DashboardAction {
-    pub(super) refresh: bool,
-    pub(super) diagnostics: bool,
-    pub(super) index: Option<String>,
-    pub(super) indices: bool,
 }
 
 fn index_status(status: Option<&str>) -> Cow<'static, str> {
@@ -1182,17 +1286,35 @@ fn draw_grid(painter: &egui::Painter, plot: egui::Rect, minutes: u16) {
 }
 
 fn read_cluster(
+    client: &elasticsearch::Client,
     config: &elasticsearch::Config,
     root: &std::path::Path,
     environment: &str,
     include_version: bool,
     mut without_shard_stats: bool,
 ) -> Result<Reading, String> {
+    let plan: OverviewPlan = client
+        .invoke(
+            OVERVIEW_PLAN,
+            &(),
+            RequestOptions {
+                locale: &rust_i18n::locale(),
+                effect: Effect::ReadOnly,
+                timeout: Duration::from_secs(5),
+            },
+        )
+        .map_err(elasticsearch::plugin_error)?;
     let secret = elasticsearch::read_secret(config, root, environment)?;
     let get = |path| -> Result<Value, (u16, String)> {
-        let (code, response) =
-            elasticsearch::request(config, secret.as_deref(), reqwest::Method::GET, path, "")
-                .map_err(|error| (0, error))?;
+        let (code, response) = elasticsearch::request(
+            client,
+            config,
+            secret.as_deref(),
+            &reqwest::Method::GET,
+            path,
+            "",
+        )
+        .map_err(|error| (0, error))?;
         if !(200..300).contains(&code) {
             return Err((code, format!("HTTP {code}")));
         }
@@ -1203,17 +1325,17 @@ fn read_cluster(
             )
         })
     };
-    let health = match get(HEALTH_PATH) {
+    let health = match get(&plan.health) {
         Err((0, error)) => return Err(error),
         result => result.map_err(|(_, error)| error),
     };
     let stats = if without_shard_stats {
-        get(STATS_FALLBACK)
+        get(&plan.stats_without_shards)
     } else {
-        match get(STATS_PATH) {
+        match get(&plan.stats) {
             Err((400, _)) => {
                 without_shard_stats = true;
-                get(STATS_FALLBACK)
+                get(&plan.stats_without_shards)
             }
             result => result,
         }
@@ -1221,15 +1343,16 @@ fn read_cluster(
     let stats = stats.map_err(|(_, error)| error).and_then(parse_stats);
     let version = (include_version && health.is_ok())
         .then(|| {
-            get("/?filter_path=version.number").ok()?.get("version")?["number"]
+            get(&plan.version).ok()?.get("version")?["number"]
                 .as_str()
                 .map(str::to_owned)
         })
         .flatten();
-    let indices = get(indices::LIST_PATH).map_err(|(_, error)| error);
-    let shards = get(SHARDS_PATH).map_err(|(_, error)| error);
+    let indices = get(&plan.indices).map_err(|(_, error)| error);
+    let shards = get(&plan.shards).map_err(|(_, error)| error);
     Ok(Reading {
         health,
+        health_path: plan.health,
         indices,
         shards,
         version,
@@ -1306,8 +1429,15 @@ mod tests {
                 .map_err(|error| error.to_string())?,
             ..Default::default()
         };
-        let reading =
-            super::read_cluster(&config, std::path::Path::new("."), "Local", true, false)?;
+        let host = crate::elasticsearch::test_host();
+        let reading = super::read_cluster(
+            &host.client(),
+            &config,
+            std::path::Path::new("."),
+            "Local",
+            true,
+            false,
+        )?;
         assert!(reading.version.is_some());
         assert!(
             reading.health?["number_of_nodes"]

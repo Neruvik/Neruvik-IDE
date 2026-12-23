@@ -1,0 +1,16 @@
+_version: 2
+native_plugin.manifest.invalid:
+  en: "The plugin manifest contains an invalid declaration."
+  pl: "Manifest wtyczki zawiera nieprawidłową deklarację."
+native_plugin.manifest.permission:
+  en: "The plugin requests a permission that its registration does not allow."
+  pl: "Wtyczka żąda uprawnienia, którego nie dopuszcza jej rejestracja."
+native_plugin.manifest.missing_dependency:
+  en: "A required plugin is missing from the trusted installation."
+  pl: "W zaufanej instalacji brakuje wymaganej wtyczki."
+native_plugin.manifest.dependency_version:
+  en: "A required plugin has an incompatible version."
+  pl: "Wymagana wtyczka ma niezgodną wersję."
+native_plugin.manifest.dependency_cycle:
+  en: "The plugin dependencies form a cycle."
+  pl: "Zależności wtyczki tworzą cykl."

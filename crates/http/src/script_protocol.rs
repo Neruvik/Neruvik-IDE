@@ -5,6 +5,9 @@
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
+/// Prefix for one report written by the script worker.
+pub const REPORT_MARKER: &str = "@@neruvik-http-script@@ ";
+
 /// Which of the two scripts of a request runs.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Phase {

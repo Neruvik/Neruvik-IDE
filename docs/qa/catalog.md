@@ -15,7 +15,7 @@ Coverage values:
 | `editing.undo` | Undo and redo | `undo.rs`, `ui/editor.rs` | `editing/redo-typing`, `editing/undo-typing` | covered |
 | `editing.clipboard` | Copy, cut and paste | `ui/editor.rs`, `carets.rs` | `editing/copy-and-paste-line`, `editing/cut-and-paste-line` | partial |
 | `editing.line-commands` | Duplicate, move and delete lines | `editing.rs` | `editing/delete-line`, `editing/duplicate-line`, `editing/move-line-down` | covered |
-| `editing.comments` | Toggle line comments | `editing.rs` | `editing/toggle-line-comment`, `editing/uncomment-line` | covered |
+| `editing.comments` | Toggle line comments, including Dockerfile support from the project plugin | `editing.rs`, `native_plugins/languages.rs` | `editing/toggle-line-comment`, `editing/uncomment-line`, `editing/dockerfile-comments`, `editing/dockerfile-plugin-switch` | covered |
 | `editing.multi-cursor` | Alt+Shift+click, Alt+drag, Alt+J | `carets.rs`, `ui/editor.rs` | `editing/click-adds-caret`, `editing/column-selection`, `editing/select-next-occurrence` | partial |
 | `editing.folding` | Fold and unfold code | `folding.rs`, `foldview.rs`, `ui/line_rows.rs` | `editing/fold-all-keeps-text-on-save`, `editing/fold-and-unfold` | covered |
 | `editing.brackets` | Bracket matching and line wrapping | `brackets.rs`, `ui/editor.rs` | | none |
@@ -62,7 +62,7 @@ Coverage values:
 | `agent.permission` | Allow or deny what the agent wants to run | `permission.rs`, `guard.rs` | `agent/allow-command`, `agent/deny-command` | partial |
 | `agent.tasks` | Parallel tasks in worktrees | `tasks.rs`, `worktree.rs`, `ui/tasks_panel.rs` | | manual (agent CLI) |
 | `agent.recipes` | Prompt recipes | `recipes.rs` | | none |
-| `data.database` | Database queries | `database.rs`, `database/` | | manual (database clients) |
+| `data.database` | Database queries | `database.rs`, `database/` | `data/database-plugin` | partial (SQLite plugin) |
 | `data.http` | HTTP client for `.http` files: environments, `.env` files, captures | `http/` | `data/send-http-request`, `data/http-problems`, `editing/http-capture-directive` | partial |
 | `data.http-run` | Run all requests of a file, `run`/`import` lines, `# @foreach` | `http/runner.rs`, `http/plan.rs` | `data/http-run-all`, `data/http-run-stops-at-connection-error` | partial |
 | `data.http-convert` | Paste cURL, multipart and form bodies, formatting | `http/curl.rs`, `http/body.rs`, `http/format.rs` | `editing/http-paste-curl`, `editing/http-format-multipart` | partial |
@@ -73,8 +73,14 @@ Coverage values:
 | `data.http-graphql` | `GRAPHQL` requests: a query with JSON variables sent as a POST, the errors of the response, `GQL` in the history | `http/graphql.rs`, `http/resolve.rs`, `http/view.rs` | `data/http-graphql` | partial |
 | `data.http-stream` | Server-sent event streams: detected from the response, followed live with a Stop button, the empty state, Run all not following them, `SSE` in the history | `http/sse.rs`, `http/live.rs`, `http/send.rs`, `http/stream_view.rs` | `data/http-stream`, `data/http-stream-empty`, `data/http-stream-run-all` | partial: the order of the events, the history entry and handlers run in unit tests against a local server |
 | `data.http-websocket` | WebSocket sessions: messages in order with times, `=== wait-for-server`, sending a typed message, closing and reconnecting, the connection error state, Run all skipping the request, `WS` in the history with its Messages and Headers tabs | `http/websocket.rs`, `http/ws_connect.rs`, `http/ws_session.rs`, `http/socket_view.rs`, `http/live.rs` | `data/http-websocket`, `data/http-websocket-error`, `data/http-websocket-history`, `data/http-websocket-run-all` | partial: the exchange with a local server, close from the window and from the server, a refused connection, a broken one, binary frames, wss with the project's certificates, the proxy errors and the history entry run in unit tests |
-| `data.elasticsearch` | Elasticsearch views | `elasticsearch.rs`, `elastic_workspace/` | `data/elasticsearch-overview`, `data/elasticsearch-operations`, `data/elasticsearch-details`, `data/elasticsearch-response`, `data/elasticsearch-diagnostics`, `data/elasticsearch-hits`, `data/elasticsearch-error`, `data/elasticsearch-completion` | partial |
+| `data.elasticsearch` | Elasticsearch views, including the index filter and detail tab across a worker restart | `elasticsearch.rs`, `elastic_workspace/` | `data/elasticsearch-overview`, `data/elasticsearch-operations`, `data/elasticsearch-details`, `data/elasticsearch-response`, `data/elasticsearch-diagnostics`, `data/elasticsearch-hits`, `data/elasticsearch-error`, `data/elasticsearch-completion`, `data/elasticsearch-plugin`, `data/elasticsearch-plugin-rest`, `data/elasticsearch-plugin-workspace`, `data/elasticsearch-workspace-restart` | partial |
 | `extensions` | VS Code extensions | `extension_host.rs`, `extension_host/` | | manual (Node.js) |
+| `extensions.marketplace` | Browse a signed local catalog and search without a network | `marketplace/` | `data/plugin-marketplace` | headless |
+| `extensions.native-manifest` | Explain why the native host rejected a manifest before startup | `native_plugins.rs`, `crates/plugin-host/` | `data/native-plugin-manifest` | headless |
+| `extensions.native-registration` | Install a signed SDK package and require separate startup approval while ignoring a project launcher | `marketplace/`, `crates/plugin-host/` | `data/native-plugin-registration` | headless |
+| `extensions.marketplace-sqlite`, `extensions.marketplace-postgres`, `extensions.marketplace-mysql` | Install and activate each signed engine, connect to a saved source, query, disable, then reactivate and query the same source | `marketplace/`, `database.rs` | `data/marketplace-database-sqlite`, `data/marketplace-database-postgres`, `data/marketplace-database-mysql` | headless, PostgreSQL and MySQL need local servers |
+| `data.elasticsearch` (Analysis) | Run Profile and Explain through the worker and keep the query draft through restart | `elastic_workspace/analysis.rs`, `crates/elastic/` | `data/elasticsearch-analysis-restart` | headless |
+| `extensions.sdk-counter` | Install the signed Counter, preserve a local draft through successive patches, close and reopen its panel, then restart the worker | `marketplace/`, `plugin_ui/`, `crates/plugin-sdk/examples/counter.rs` | `data/sdk-counter-marketplace` | headless |
 
 ## Known issues found by QA
 

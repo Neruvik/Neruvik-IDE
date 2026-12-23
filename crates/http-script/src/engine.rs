@@ -1,17 +1,17 @@
 //! The JavaScript engine (QuickJS): runs one [`Job`] and returns what it did.
 //!
 //! The engine has no file system, no network and no clock of its own beyond what
-//! [`super::prelude`] hands to the script. Everything a script may read is in the job, and
+//! the JavaScript prelude hands to the script. Everything a script may read is in the job, and
 //! everything it changed comes back in the report. The time, the memory and the total delay
 //! are limited. This is meant to run in the worker process, which adds its own limits on top
 //! (see `worker`), but nothing here depends on that.
 
-use super::{
-    modules,
-    protocol::{Failure, Job, Level, Log, Report, Stop},
-};
-use crate::http::{capture, vars};
 use base64::Engine as _;
+use neruvik_http::{
+    jsonpath, script_modules as modules, script_protocol,
+    script_protocol::{Failure, Job, Level, Log, Report, Stop},
+    variables,
+};
 use rquickjs::{
     Context, Ctx, Error, Exception, Function, Module, Object, Promise, Runtime, Value,
     context::EvalOptions,
@@ -143,9 +143,9 @@ fn stopped(failure: Failure, job: &Job, shared: &Shared) -> Failure {
 fn fill(report: &mut Report, output: &str) {
     #[derive(serde::Deserialize)]
     struct Output {
-        variables: super::protocol::Changes,
-        globals: super::protocol::Changes,
-        tests: Vec<super::protocol::TestResult>,
+        variables: script_protocol::Changes,
+        globals: script_protocol::Changes,
+        tests: Vec<script_protocol::TestResult>,
     }
     if let Ok(output) = serde_json::from_str::<Output>(output) {
         report.variables = output.variables;
@@ -395,7 +395,7 @@ fn natives<'js>(ctx: &Ctx<'js>, host: &Object<'js>) -> rquickjs::Result<()> {
     host.set(
         "dynamic",
         Function::new(ctx.clone(), |ctx: Ctx<'js>, name: String| {
-            vars::dynamic(&name).map_err(|error| throw(&ctx, &error))
+            variables::dynamic(&name).map_err(|error| throw(&ctx, &error))
         })?,
     )?;
     host.set(
@@ -403,7 +403,7 @@ fn natives<'js>(ctx: &Ctx<'js>, host: &Object<'js>) -> rquickjs::Result<()> {
         Function::new(ctx.clone(), |ctx: Ctx<'js>, json: String, path: String| {
             let value: serde_json::Value = serde_json::from_str(&json)
                 .map_err(|error| throw(&ctx, &format!("not JSON: {error}")))?;
-            let found = capture::follow(&value, &path).map_err(|error| throw(&ctx, &error))?;
+            let found = jsonpath::follow(&value, &path).map_err(|error| throw(&ctx, &error))?;
             Ok::<_, Error>(found.map(ToString::to_string))
         })?,
     )?;

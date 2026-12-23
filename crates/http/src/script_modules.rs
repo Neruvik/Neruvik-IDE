@@ -17,14 +17,12 @@ static REEXPORT: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r#"(?m)^\s*export\b[^'";=(]*?\bfrom\s*['"]([^'"]+)['"]"#)
         .unwrap_or_else(|_| unreachable!("the pattern is fixed and valid"))
 });
-#[cfg(any(test, feature = "http-scripts"))]
 static MODULE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r#"(?m)^\s*(?:import\s*[\w{*"']|export\s)"#)
         .unwrap_or_else(|_| unreachable!("the pattern is fixed and valid"))
 });
 
 /// Whether `source` uses `import` or `export`, which makes it a module rather than plain code.
-#[cfg(any(test, feature = "http-scripts"))]
 pub fn is_module(source: &str) -> bool {
     MODULE.is_match(source)
 }
@@ -98,6 +96,9 @@ pub fn collect(root: &Path, entry: &str, source: &str) -> Result<BTreeMap<String
 }
 
 /// The text of the project file `name`, which must lie inside `root`.
+///
+/// # Errors
+/// Returns an error when the script is outside the project, missing, unreadable, or too large.
 pub fn read(root: &Path, name: &str) -> Result<String, String> {
     let path = root.join(name);
     let inside = dunce::canonicalize(&path)

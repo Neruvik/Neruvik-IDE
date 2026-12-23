@@ -24,7 +24,7 @@ impl Test {
         self.result = Some(result);
     }
 
-    fn start(&mut self, ctx: &Context, panel: &Panel, root: &Path) {
+    fn start(&mut self, ctx: &Context, client: elasticsearch::Client, panel: &Panel, root: &Path) {
         let config = panel.draft.clone();
         let secret = panel.secret.clone();
         let environment = panel.environment.clone();
@@ -38,9 +38,10 @@ impl Test {
                 validate(&config)?;
                 let secret = proposed_secret(&config, &root, &environment, &secret)?;
                 elasticsearch::request_with_headers(
+                    &client,
                     &config,
                     secret.as_deref(),
-                    reqwest::Method::GET,
+                    &reqwest::Method::GET,
                     "/",
                     "",
                 )
@@ -232,7 +233,7 @@ impl App {
                     return;
                 }
                 let mut connection = std::mem::take(&mut panel.connection);
-                connection.start(ctx, panel, workspace.root());
+                connection.start(ctx, self.elastic_host.client(), panel, workspace.root());
                 panel.connection = connection;
             }
             Some(Action::Save) => match self.save_elastic_connection() {

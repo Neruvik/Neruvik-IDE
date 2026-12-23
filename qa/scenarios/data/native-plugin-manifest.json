@@ -1,0 +1,12 @@
+{
+  "name": "Show why a native plugin manifest was rejected",
+  "feature": "extensions.native-manifest",
+  "fixture": "rust-basic",
+  "modes": ["headless"],
+  "steps": [
+    {"keys": "Mod+P"},
+    {"type": "Project Plugins"},
+    {"click": "Project Plugins"},
+    {"expect": {"visible": "The plugin requests a permission that its registration does not allow."}}
+  ]
+}

@@ -1,27 +1,18 @@
-//! The script worker: the same program as the editor, started with [`FLAG`], that does
-//! nothing but run [`Job`]s. It has no window, shares no memory with the editor, and ends on
+//! The script worker runs [`Job`]s in a dedicated executable. It has no window, shares no memory with the editor, and ends on
 //! its own when it has nothing to do or when the editor goes away.
 //!
 //! The editor writes one JSON [`Job`] per line to its standard input and reads one JSON
-//! [`Report`] per line, behind [`MARK`], from its standard output. A line without the mark is
+//! [`Report`] per line, behind [`REPORT_MARKER`], from its standard output. A line without the mark is
 //! noise and ignored.
 
-use super::{
-    engine,
-    protocol::{Failure, Job, Report},
-};
+use crate::engine;
+use neruvik_http::script_protocol::{Failure, Job, REPORT_MARKER, Report};
 use std::{
     io::{BufRead as _, Write as _},
     panic::{AssertUnwindSafe, catch_unwind},
     sync::mpsc,
     time::Duration,
 };
-
-/// The command-line flag that makes the program a worker.
-pub const FLAG: &str = "--http-script-worker";
-
-/// What starts every line of a report.
-pub const MARK: &str = "@@neruvik-http-script@@ ";
 
 /// How long a worker waits for a job before it ends. The editor starts a new one when needed.
 const IDLE: Duration = Duration::from_secs(60);
@@ -47,7 +38,7 @@ pub fn main() -> i32 {
             Err(error) => failed(&format!("the job could not be read: {error}")),
         };
         let text = serde_json::to_string(&report).unwrap_or_default();
-        if writeln!(out, "{MARK}{text}")
+        if writeln!(out, "{REPORT_MARKER}{text}")
             .and_then(|()| out.flush())
             .is_err()
         {

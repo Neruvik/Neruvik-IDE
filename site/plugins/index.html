@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Native plugins · Neruvik IDE</title>
+  <link rel="alternate" hreflang="pl" href="../pl/plugins/">
+  <link rel="stylesheet" href="../style.css">
+</head>
+<body>
+  <header class="nav">
+    <a class="brand" href="../">Neruvik IDE</a>
+    <a href="../pl/plugins/" hreflang="pl" lang="pl">Polski</a>
+  </header>
+  <main class="section plugin-guide">
+    <h1>Native plugins</h1>
+    <p>Native plugins are Rust executables. The IDE starts them on demand, sends framed JSON-RPC requests over standard input, and renders declarative views with egui. Elasticsearch, HTTP Client, the three database engines, and framework discovery use native workers.</p>
+    <p><a href="marketplace.html">Browse and configure the Plugin Marketplace</a></p>
+    <h2>Run the SDK examples</h2>
+    <p>From the Neruvik checkout with Rust 1.100 or newer, build the headless Echo worker and the Counter panel. The smoke check starts both processes, initializes them over stdio, exercises their methods, and shuts them down.</p>
+    <pre><code>cargo build --locked -p neruvik-plugin-sdk --examples
+python3 scripts/check-plugin-examples.py target/debug/examples</code></pre>
+    <h2>Start from the Cargo template</h2>
+    <p>Save <a href="Cargo.toml.txt" download="Cargo.toml">Cargo.toml</a> and <a href="main.rs.txt" download="main.rs">the Echo source as main.rs</a> beside your Neruvik checkout. The manifest uses a relative path to the SDK, so name the checkout <code>Neruvik-IDE</code> or adjust the dependency path.</p>
+    <pre><code>Neruvik-IDE/
+my-plugin/
+  Cargo.toml
+  src/main.rs</code></pre>
+    <p>From the parent directory, build the template and run its wire test. Echo accepts a JSON string on <code>example/echo</code> and returns it as the result.</p>
+    <pre><code>cp Neruvik-IDE/Cargo.lock my-plugin/Cargo.lock
+cargo build --manifest-path my-plugin/Cargo.toml
+python3 Neruvik-IDE/scripts/check-plugin-examples.py my-plugin/target/debug --template</code></pre>
+    <p>Replace <code>my-plugin/src/main.rs</code> with <a href="counter.rs.txt" download="main.rs">the Counter source</a>, then rebuild the same executable and verify its panel protocol.</p>
+    <pre><code>cargo build --manifest-path my-plugin/Cargo.toml
+python3 Neruvik-IDE/scripts/check-plugin-examples.py my-plugin/target/debug --template-counter</code></pre>
+    <h2 id="install-counter">Install Counter from a signed local catalog</h2>
+    <p>From the Neruvik checkout, build the Marketplace-enabled IDE and package the Counter executable you just built. The packaging script needs Python 3 and OpenSSL 3 or later on PATH. It creates a new catalog directory and a temporary signing key for this example.</p>
+    <pre><code>cargo build --locked -p neruvik
+python3 scripts/package-sdk-counter.py ../my-plugin/target/debug/my-neruvik-plugin target/counter-catalog</code></pre>
+    <p>On Windows append <code>.exe</code> to the input binary. You can also package the workspace example at <code>target/debug/examples/counter</code> after building it. The script prints the absolute path to <code>catalog.json</code> and the public key. Each run needs a fresh output directory.</p>
+    <p>The helper produces the <code>example.counter</code> release. When adapting the template, keep your worker's ID and capabilities in sync with its signed release. The <a href="marketplace.html">catalog guide</a> describes the fields for publishing your own package.</p>
+    <p>Launch <code>target/debug/neruvik</code> (or <code>target/debug/neruvik.exe</code>) and open a project. To isolate the tutorial from your usual settings, set <code>NERUVIK_CONFIG_DIR</code> to a fresh directory before launch.</p>
+    <ol>
+      <li>In <strong>Project Plugins → Catalog sources</strong>, choose <strong>Local file or directory</strong>. Enter a source name, the printed catalog path and its public key, then select <strong>Add source</strong>.</li>
+      <li>Find <strong>SDK Counter</strong> and click <strong>Install</strong>. Select <strong>Allow and run</strong>, then <strong>Open plugin panel</strong>.</li>
+      <li>Type in <strong>Counter draft</strong> and click <strong>Count 0</strong>. Check <strong>Count 1</strong> and the submitted text. Click again and check that the draft survives the replacement. <strong>Close plugin panel</strong> releases the view. Reopen it to see the running worker's count. <strong>Stop plugin</strong> ends the worker, so after <strong>Allow and run</strong> the count starts at zero.</li>
+    </ol>
+    <h2>Connect a worker to the SDK and the host</h2>
+    <p><code>runtime::serve</code> handles initialization and shutdown. Implement <code>Plugin::request</code> for your own methods. Send JSON-RPC messages over stdio with a <code>Content-Length</code> header counting UTF-8 bytes and a blank line. Keep stdout reserved for frames. The host checks the worker ID, protocol version and capabilities during <code>initialize</code>, then requests <code>shutdown</code> and sends <code>exit</code> when stopping.</p>
+    <p>For a panel, advertise <code>neruvik.ui.v1</code> and use the plugin ID as its view ID. Build the view with <code>Panel</code> and dispatch <code>ui.mount</code>, <code>ui.event</code> and <code>ui.unmount</code> to the corresponding <code>Views</code> helpers. An event identifies the button, mount revision and fields at the time of the click. A replacement patch moves the mount to a newer revision. Keep IDs and control types stable for inputs that should keep their local drafts.</p>
+    <h2>Rebuild the Elasticsearch panel</h2>
+    <ol>
+      <li>Build and stage the worker with <code>cargo build --locked -p neruvik-elastic</code> and <code>sh scripts/stage-elastic-plugin.sh target/debug</code>.</li>
+      <li>Run the IDE from that directory, select an Elasticsearch connection, and open the REST panel. Leave a draft in the request editor.</li>
+      <li>Stop the worker from Project Plugins, edit a result tab or an action in <code>crates/elastic/src/panel.rs</code>, and rebuild only the worker. Use Restart in Project Plugins. The host remounts the view and retains local fields whose IDs and control types still match.</li>
+    </ol>
+    <p>Changes to the egui renderer, wire types, or host still require an IDE rebuild. The <a href="https://github.com/Neruvik/Neruvik-IDE/blob/main/docs/plugins/rest-panel.md">REST panel guide</a> describes how to record the IDE and worker PIDs, hashes, and the changed result.</p>
+    <h2>Trust, packaging and diagnostics</h2>
+    <p>A native worker runs with local user permissions. Use a trusted distribution. The host checks a bundled worker's identity, protocol version and declared capabilities before sending work. The manifest and worker live alongside the IDE executable in a ZIP or unpacked build and in <code>usr/bin</code> in an extracted AppImage. A macOS app bundle stores the worker in <code>Contents/MacOS</code> and the manifest in <code>Contents/Resources</code>.</p>
+    <p>Project Plugins shows worker startup, running state and failures. For a missing or incompatible worker, stage the matching binary and manifest. For a catalog or installation error, verify the source key, platform, architecture, artifact hash and the worker's declared identity. Native stderr is drained and discarded. Use the local wire test to debug a worker you develop.</p>
+    <p>When migrating an embedded integration, keep rendering, saved settings and keyring access in the IDE. Move the request implementation into a worker, send only the selected connection and required secret, and choose a trusted registration for the package. If a write loses its reply, check the server before retrying.</p>
+    <ul>
+      <li><a href="https://github.com/Neruvik/Neruvik-IDE/blob/main/docs/native-plugin-protocol.md">Protocol and frame examples</a></li>
+      <li><a href="https://github.com/Neruvik/Neruvik-IDE/blob/main/crates/plugin-sdk/src/lib.rs">Rust SDK reference</a></li>
+      <li><a href="https://github.com/Neruvik/Neruvik-IDE/blob/main/docs/builds.md">Builds, supported packages and verification</a></li>
+    </ul>
+  </main>
+</body>
+</html>

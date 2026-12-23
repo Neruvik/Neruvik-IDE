@@ -1,0 +1,22 @@
+{
+  "name": "Approve and start a signed SDK plugin with a new ID",
+  "feature": "extensions.native-registration",
+  "fixture": "rust-basic",
+  "modes": ["headless"],
+  "files": {
+    ".neruvik/config.json": "{\"native_plugins\":{\"example.echo\":{\"executable\":\"./project-worker\",\"launcher\":\"./project-worker\"}}}",
+    "project-worker": "This project file must never be selected as the launcher."
+  },
+  "steps": [
+    {"keys": "Mod+P"},
+    {"type": "Project Plugins"},
+    {"click": "Project Plugins"},
+    {"expect": {"visible": "SDK Echo Fixture"}},
+    {"click": "Install"},
+    {"expect": {"visible": "Allow and run", "hidden": "Native plugin is running."}},
+    {"click": "Allow and run"},
+    {"expect": {"visible": "Native plugin is running."}},
+    {"click": "Stop plugin"},
+    {"expect": {"visible": "Allow and run", "hidden": "Native plugin is running."}}
+  ]
+}

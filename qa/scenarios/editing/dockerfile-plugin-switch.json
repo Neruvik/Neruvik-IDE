@@ -1,0 +1,26 @@
+{
+  "name": "The project Dockerfile plugin can disable and restore the comment shortcut",
+  "feature": "editing.comments",
+  "fixture": "rust-basic",
+  "modes": ["headless"],
+  "files": {
+    "dev.Dockerfile": "FROM alpine:3.22\n",
+    ".neruvik/config.json": "{\"disabled_plugins\":[\"neruvik.dockerfile\"]}"
+  },
+  "steps": [
+    {"open": "dev.Dockerfile"},
+    {"keys": "Mod+Slash"},
+    {"expect": {"text": "FROM alpine:3.22\n", "status_contains": "this file type has no line comment"}},
+    {"keys": "Mod+P"},
+    {"type": "Project Plugins"},
+    {"click": "Project Plugins"},
+    {"click": "Dockerfile editing"},
+    {"click_text": {"at": [1, 1]}},
+    {"keys": "Mod+Slash"},
+    {"expect": {"text": "# FROM alpine:3.22\n"}},
+    {"click": "Dockerfile editing"},
+    {"click_text": {"at": [1, 1]}},
+    {"keys": "Mod+Slash"},
+    {"expect": {"text": "# FROM alpine:3.22\n", "status_contains": "this file type has no line comment"}}
+  ]
+}

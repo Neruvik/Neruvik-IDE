@@ -1,6 +1,4 @@
-use super::{
-    App, BTreeMap, Context, Job, Path, PathBuf, RichText, Ui, caption, pal, tools, workspace,
-};
+use super::{App, BTreeMap, Context, Job, Path, RichText, Ui, caption, pal, tools, workspace};
 use workspace::RunConfig;
 
 /// The name a template is shown and saved under; only the blank one is translated.
@@ -69,7 +67,7 @@ pub fn from_task(root: &Path, task: &workspace::Task) -> RunConfig {
 
 pub fn configurations(
     root: &Path,
-    plugins: &[(&'static workspace::Plugin, PathBuf)],
+    plugins: &[neruvik_framework::Detected],
     settings: &workspace::Settings,
 ) -> Vec<RunConfig> {
     if settings.run_configurations.is_empty() {

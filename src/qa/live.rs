@@ -204,6 +204,8 @@ fn start(file: &Path, ctx: &Context) -> Result<Option<Current>, String> {
     ctx.memory_mut(|memory| *memory = egui::Memory::default());
     let mut app = App::new(ctx, None);
     app.preferences = preferences;
+    app.elastic_host
+        .set_enabled(app.preferences.elasticsearch_enabled);
     app.language_servers = !scenario.language_servers.is_empty();
     theme::apply(ctx, &app.preferences.theme);
     // A deleted file goes to a folder of the project, not into the person's own trash.

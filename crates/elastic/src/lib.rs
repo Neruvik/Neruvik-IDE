@@ -1,211 +1,65 @@
 // Use the shared catalog with rust-i18n's default (unminified) keys.
 use neruvik_locales::_rust_i18n_try_translate;
 use rust_i18n::_tr as _rust_i18n_t;
-#[macro_use]
-extern crate rust_i18n;
+use rust_i18n::t;
 
-use serde::{Deserialize, Serialize};
+use neruvik_plugin_api::elastic::{
+    Auth, Config, HttpResponse, check_transport, endpoint, request_body,
+};
 use serde_json::Value;
-use std::borrow::Cow;
 use std::io::Read;
-use std::{path::Path, time::Duration};
-
-pub mod worker;
+use std::time::Duration;
 
 const MAX_RESPONSE: u64 = 2 * 1024 * 1024;
 
-#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
-#[serde(default)]
-pub struct Config {
-    pub url: String,
-    pub username: String,
-    pub auth: Auth,
-    /// Loaded from local trust decisions, never from a checkout.
-    #[serde(skip)]
-    pub ca_file: String,
-}
-
-#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq)]
-#[serde(rename_all = "snake_case")]
-pub enum Auth {
-    #[default]
-    None,
-    Basic,
-    ApiKey,
-}
-
 /// # Errors
-/// Rejects invalid base URLs and paths that could escape the configured endpoint.
-pub fn endpoint(base: &str, path: &str) -> Result<url::Url, String> {
-    let mut url = url::Url::parse(base.trim())
-        .map_err(|_| t!("elasticsearch.error.invalid_url").into_owned())?;
-    if !matches!(url.scheme(), "http" | "https")
-        || url.host_str().is_none()
-        || !url.username().is_empty()
-        || url.password().is_some()
-        || url.query().is_some()
-        || url.fragment().is_some()
-    {
-        return Err(t!("elasticsearch.error.url_shape").into_owned());
-    }
-    if !path.starts_with('/') || path.starts_with("//") || path.contains('#') || path.contains('\\')
-    {
-        return Err(t!("elasticsearch.error.path_slash").into_owned());
-    }
-    let prefix = url.path().trim_end_matches('/').to_owned();
-    let (path, query) = path
-        .split_once('?')
-        .map_or((path, None), |(p, q)| (p, Some(q)));
-    if path
-        .split('/')
-        .any(|part| matches!(part, "." | "..") || part.to_ascii_lowercase().contains("%2e"))
-    {
-        return Err(t!("elasticsearch.error.path_segment").into_owned());
-    }
-    url.set_path(&format!("{prefix}{path}"));
-    url.set_query(query);
-    Ok(url)
-}
-
-/// # Errors
-/// Rejects unsupported methods and malformed or multiple queries.
-pub fn parse_query(text: &str) -> Result<(reqwest::Method, String, String), String> {
-    let mut lines = text.lines();
-    let header = lines
-        .by_ref()
-        .map(str::trim)
-        .find(|line| !line.is_empty() && !line.starts_with('#'))
-        .ok_or_else(|| t!("elasticsearch.error.query_example").into_owned())?;
-    let mut parts = header.split_whitespace();
-    let method = match parts.next().unwrap_or_default() {
-        "GET" => reqwest::Method::GET,
-        "POST" => reqwest::Method::POST,
-        "PUT" => reqwest::Method::PUT,
-        "DELETE" => reqwest::Method::DELETE,
-        "HEAD" => reqwest::Method::HEAD,
-        _ => return Err(t!("elasticsearch.error.methods").into_owned()),
-    };
-    let path = parts
-        .next()
-        .ok_or_else(|| t!("elasticsearch.error.no_path").into_owned())?;
-    if parts.next().is_some() {
-        return Err(t!("elasticsearch.error.first_line").into_owned());
-    }
-    let body = lines.collect::<Vec<_>>().join("\n");
-    if body
-        .lines()
-        .any(|line| line.trim_start().starts_with("###"))
-    {
-        return Err(t!("elasticsearch.error.one_query").into_owned());
-    }
-    Ok((method, path.to_owned(), body))
-}
-/// Fails when credentials would travel over plain HTTP to a non-loopback host.
-/// # Errors
-/// Rejects plaintext HTTP outside the loopback interface.
-pub fn check_transport(url: &url::Url) -> Result<(), String> {
-    let loopback = match url.host() {
-        Some(url::Host::Domain(name)) => name.eq_ignore_ascii_case("localhost"),
-        Some(url::Host::Ipv4(ip)) => ip.is_loopback(),
-        Some(url::Host::Ipv6(ip)) => ip.is_loopback(),
-        None => false,
-    };
-    if url.scheme() == "http" && !loopback {
-        return Err(t!("elasticsearch.error.plain_http").into_owned());
-    }
-    Ok(())
-}
-
-impl Config {
-    /// # Errors
-    /// Rejects relative paths and certificates configured for plaintext HTTP.
-    pub fn ca_path(&self, url: &url::Url) -> Result<Option<&str>, String> {
-        let path = self.ca_file.trim();
-        if path.is_empty() {
-            return Ok(None);
+/// Fails when the trusted certificates cannot be loaded or the client cannot be built.
+fn client(config: &Config, url: &url::Url) -> Result<reqwest::blocking::Client, String> {
+    let mut builder = reqwest::blocking::Client::builder()
+        .timeout(Duration::from_secs(30))
+        .retry(reqwest::retry::never())
+        .redirect(reqwest::redirect::Policy::none());
+    if let Some(path) = config.ca_path(url)? {
+        let pem = std::fs::read(path).map_err(|error| {
+            t!("es.connection.ca_read", path = path, error = error).into_owned()
+        })?;
+        let certificates = reqwest::Certificate::from_pem_bundle(&pem).map_err(|error| {
+            t!("es.connection.ca_invalid", path = path, error = error).into_owned()
+        })?;
+        if certificates.is_empty() {
+            return Err(t!("es.connection.ca_empty", path = path).into_owned());
         }
-        if url.scheme() != "https" || !Path::new(path).is_absolute() {
-            return Err(t!("es.connection.ca_path").into_owned());
+        for certificate in certificates {
+            builder = builder.add_root_certificate(certificate);
         }
-        Ok(Some(path))
     }
+    builder
+        .build()
+        .map_err(|error| t!("elasticsearch.error.client", error = error).into_owned())
+}
 
-    /// # Errors
-    /// Fails when the trusted certificates cannot be loaded or the client cannot be built.
-    pub fn client(&self, url: &url::Url) -> Result<reqwest::blocking::Client, String> {
-        let mut builder = reqwest::blocking::Client::builder()
-            .timeout(Duration::from_secs(30))
-            .redirect(reqwest::redirect::Policy::none());
-        if let Some(path) = self.ca_path(url)? {
-            let pem = std::fs::read(path).map_err(|error| {
-                t!("es.connection.ca_read", path = path, error = error).into_owned()
-            })?;
-            let certificates = reqwest::Certificate::from_pem_bundle(&pem).map_err(|error| {
-                t!("es.connection.ca_invalid", path = path, error = error).into_owned()
-            })?;
-            if certificates.is_empty() {
-                return Err(t!("es.connection.ca_empty", path = path).into_owned());
-            }
-            for certificate in certificates {
-                builder = builder.add_root_certificate(certificate);
-            }
+#[derive(Debug)]
+pub struct ExecutionError {
+    pub message: String,
+    pub dispatched: bool,
+}
+
+impl From<String> for ExecutionError {
+    fn from(message: String) -> Self {
+        Self {
+            message,
+            dispatched: false,
         }
-        builder
-            .build()
-            .map_err(|error| t!("elasticsearch.error.client", error = error).into_owned())
     }
 }
 
-/// # Errors
-/// Propagates validation, transport and response errors.
-pub fn request(
-    config: &Config,
-    secret: Option<&str>,
-    method: reqwest::Method,
-    path: &str,
-    body: &str,
-) -> Result<(u16, String), String> {
-    let response = request_with_headers(config, secret, method, path, body)?;
-    Ok((response.code, response.body))
-}
-
-#[derive(Serialize, Deserialize)]
-pub struct HttpResponse {
-    pub code: u16,
-    pub body: String,
-    pub headers: Vec<(String, String)>,
-}
-
-impl HttpResponse {
-    pub fn success(&self) -> bool {
-        (200..300).contains(&self.code)
+impl std::fmt::Display for ExecutionError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(&self.message)
     }
 }
 
-/// # Errors
-/// A failed worker request is never replayed, even for an unavailable worker.
-pub fn request_with_headers(
-    config: &Config,
-    secret: Option<&str>,
-    method: reqwest::Method,
-    path: &str,
-    body: &str,
-) -> Result<HttpResponse, String> {
-    #[cfg(debug_assertions)]
-    if std::env::var_os("NERUVIK_ELASTIC_WORKER").as_deref() == Some(std::ffi::OsStr::new("1")) {
-        let request = worker::Request::new(config, secret, &method, path, body);
-        let reply = std::env::current_exe()
-            .and_then(|exe| {
-                let binary =
-                    exe.with_file_name(format!("neruvik-elastic{}", std::env::consts::EXE_SUFFIX));
-                request.send(&binary)
-            })
-            .map_err(|error| t!("elasticsearch.error.worker", error = error).into_owned())?;
-        let worker::Reply::V1(result) = reply;
-        return result;
-    }
-    execute(config, secret, method, path, body)
-}
+impl std::error::Error for ExecutionError {}
 
 /// # Errors
 /// Returns the validation, transport or response error for this single request.
@@ -215,12 +69,12 @@ pub fn execute(
     method: reqwest::Method,
     path: &str,
     body: &str,
-) -> Result<HttpResponse, String> {
+) -> Result<HttpResponse, ExecutionError> {
     let url = endpoint(&config.url, path)?;
     if config.auth != Auth::None {
         check_transport(&url)?;
     }
-    let client = config.client(&url)?;
+    let client = client(config, &url)?;
     let payload = request_body(url.path(), body);
     let mut request = client
         .request(method, url)
@@ -240,9 +94,14 @@ pub fn execute(
             .header(reqwest::header::CONTENT_TYPE, content_type)
             .body(body.into_owned());
     }
-    let response = request
-        .send()
-        .map_err(|e| t!("elasticsearch.error.connection", error = e.without_url()).into_owned())?;
+    let response = request.send().map_err(|error| ExecutionError {
+        message: t!(
+            "elasticsearch.error.connection",
+            error = error.without_url()
+        )
+        .into_owned(),
+        dispatched: true,
+    })?;
     let code = response.status().as_u16();
     let headers = response
         .headers()
@@ -261,9 +120,15 @@ pub fn execute(
     response
         .take(MAX_RESPONSE + 1)
         .read_to_end(&mut bytes)
-        .map_err(|e| t!("elasticsearch.error.read", error = e).into_owned())?;
+        .map_err(|error| ExecutionError {
+            message: t!("elasticsearch.error.read", error = error).into_owned(),
+            dispatched: true,
+        })?;
     if bytes.len() as u64 > MAX_RESPONSE {
-        return Err(t!("elasticsearch.error.too_large").into_owned());
+        return Err(ExecutionError {
+            message: t!("elasticsearch.error.too_large").into_owned(),
+            dispatched: true,
+        });
     }
     let text = String::from_utf8_lossy(&bytes).into_owned();
     let formatted = serde_json::from_str::<Value>(&text)
@@ -277,20 +142,109 @@ pub fn execute(
     })
 }
 
-pub fn request_body<'a>(path: &str, body: &'a str) -> Option<(&'static str, Cow<'a, str>)> {
-    if body.trim().is_empty() {
-        return None;
+#[cfg(test)]
+mod tests {
+    use super::{Config, client, endpoint};
+    use std::io;
+
+    #[test]
+    fn an_invalid_ca_fails_before_sending_a_request() -> io::Result<()> {
+        let dir = tempfile::tempdir()?;
+        let file = dir.path().join("ca.pem");
+        let mut config = Config {
+            ca_file: file.display().to_string(),
+            ..Config::default()
+        };
+        let https = endpoint("https://example.test", "/").unwrap();
+        assert!(client(&config, &https).is_err());
+        std::fs::write(&file, "not a certificate")?;
+        assert!(client(&config, &https).is_err());
+        assert!(client(&config, &endpoint("http://localhost", "/").unwrap()).is_err());
+        config.ca_file = "relative.pem".into();
+        assert!(client(&config, &https).is_err());
+        Ok(())
     }
-    let ndjson = ["/_bulk", "/_msearch", "/_msearch/template"]
-        .iter()
-        .any(|suffix| path.trim_end_matches('/').ends_with(suffix));
-    if !ndjson {
-        return Some(("application/json", Cow::Borrowed(body)));
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn https_needs_the_selected_root() -> Result<(), Box<dyn std::error::Error>> {
+        use super::execute;
+        use rustls::pki_types::{CertificateDer, PrivateKeyDer, pem::PemObject};
+        use std::time::Duration;
+        use std::{
+            io::{Read, Write},
+            net::TcpListener,
+        };
+        let dir = tempfile::tempdir()?;
+        // Generate a short-lived self-signed server certificate. No test key lives in the repo.
+        let generated = std::process::Command::new("openssl")
+            .current_dir(dir.path())
+            .args([
+                "req",
+                "-x509",
+                "-newkey",
+                "ec",
+                "-pkeyopt",
+                "ec_paramgen_curve:prime256v1",
+                "-nodes",
+                "-days",
+                "1",
+                "-keyout",
+                "key.pem",
+                "-out",
+                "server.pem",
+                "-subj",
+                "/CN=localhost",
+                "-addext",
+                "subjectAltName=IP:127.0.0.1",
+                "-addext",
+                "basicConstraints=critical,CA:FALSE",
+            ])
+            .output()?;
+        assert!(
+            generated.status.success(),
+            "{}",
+            String::from_utf8_lossy(&generated.stderr)
+        );
+        let certificate = dir.path().join("server.pem");
+        let server = rustls::ServerConfig::builder_with_provider(
+            rustls::crypto::ring::default_provider().into(),
+        )
+        .with_safe_default_protocol_versions()?
+        .with_no_client_auth()
+        .with_single_cert(
+            vec![CertificateDer::from_pem_file(&certificate)?],
+            PrivateKeyDer::from_pem_file(dir.path().join("key.pem"))?,
+        )?;
+        let listener = TcpListener::bind("127.0.0.1:0")?;
+        let mut config = Config {
+            url: format!("https://{}", listener.local_addr()?),
+            ..Config::default()
+        };
+        let worker = std::thread::spawn(move || -> io::Result<()> {
+            let server = std::sync::Arc::new(server);
+            for _ in 0..2 {
+                let (socket, _) = listener.accept()?;
+                socket.set_read_timeout(Some(Duration::from_secs(5)))?;
+                let connection = rustls::ServerConnection::new(std::sync::Arc::clone(&server))
+                    .map_err(io::Error::other)?;
+                let mut stream = rustls::StreamOwned::new(connection, socket);
+                let mut header = [0; 4];
+                if stream.read_exact(&mut header).is_ok() {
+                    assert_eq!(&header, b"GET ");
+                    stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n{}")?;
+                    stream.flush()?;
+                }
+            }
+            Ok(())
+        });
+        assert!(execute(&config, None, reqwest::Method::GET, "/", "").is_err());
+        config.ca_file = certificate.display().to_string();
+        assert_eq!(
+            execute(&config, None, reqwest::Method::GET, "/", "")?.code,
+            200
+        );
+        worker.join().unwrap()?;
+        Ok(())
     }
-    let body = if body.ends_with('\n') {
-        Cow::Borrowed(body)
-    } else {
-        Cow::Owned(format!("{body}\n"))
-    };
-    Some(("application/x-ndjson", body))
 }

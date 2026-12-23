@@ -53,14 +53,24 @@ jobs:
         with:
           shared-key: qa
           save-if: ${{ github.ref == 'refs/heads/main' }}
-      - name: Build
-        run: cargo build --locked --all-targets
+      - name: Build and stage the Elasticsearch worker
+        shell: bash
+        run: |
+          cargo build --locked --all-targets -p neruvik
+          cargo build --locked --all-targets -p neruvik-elastic -p neruvik-http-script -p neruvik-database -p neruvik-http -p neruvik-framework --features neruvik-database/workers,neruvik-http/worker,neruvik-framework/worker
+          cargo build --locked -p neruvik-plugin-sdk --example counter
+          sh scripts/stage-elastic-plugin.sh target/debug
+          sh scripts/stage-optional-plugins.sh target/debug
       - name: Headless scenarios, three runs
         shell: bash
         run: |
           mkdir -p qa-out
           for run in 1 2 3; do
-            NERUVIK_QA_REPORT="qa-out/headless-$run.json" \
+            NERUVIK_QA_ELASTIC_PLUGIN_DIR="$PWD/target/debug" \
+              NERUVIK_QA_DATABASE_PLUGIN_DIR="$PWD/target/debug" \
+              NERUVIK_QA_HTTP_PLUGIN_DIR="$PWD/target/debug" \
+              NERUVIK_QA_FRAMEWORK_PLUGIN_DIR="$PWD/target/debug" \
+              NERUVIK_QA_REPORT="qa-out/headless-$run.json" \
               cargo test --locked --bin neruvik qa_scenarios || true
           done
       - name: Software OpenGL for Windows

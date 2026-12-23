@@ -1,0 +1,7 @@
+{
+  "id": "neruvik.dockerfile",
+  "name_key": "sidebar.plugins.dockerfile",
+  "filenames": ["Dockerfile"],
+  "extensions": ["dockerfile"],
+  "line_comment": "#"
+}

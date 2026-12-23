@@ -1,4 +1,7 @@
 _version: 2
+database.error.engine_disabled:
+  en: "The %{driver} engine is disabled."
+  pl: "Silnik %{driver} jest wyłączony."
 database.error.driver_disabled:
   en: "This build does not include the %{driver} driver."
   pl: "Ta kompilacja nie zawiera sterownika %{driver}."
@@ -485,3 +488,16 @@ http.secret.failed:
 http.secret.saved:
   en: "Saved %{name} in the system keychain"
   pl: "Zapisano %{name} w systemowym magazynie kluczy"
+
+database.error.plugin_missing:
+  en: "The database plugin is missing or incompatible. Install a matching engine."
+  pl: "Brak zgodnej wtyczki bazy danych. Zainstaluj pasujący silnik."
+database.error.plugin_oversized:
+  en: "The database request or result exceeded the plugin's message limit."
+  pl: "Żądanie lub wynik bazy danych przekroczył limit rozmiaru komunikatu wtyczki."
+database.error.plugin_unknown:
+  en: "The database plugin lost the reply. Check the transaction before retrying."
+  pl: "Wtyczka bazy danych utraciła odpowiedź. Przed ponowieniem sprawdź stan transakcji."
+database.error.plugin_io:
+  en: "The connection to the database plugin was interrupted."
+  pl: "Połączenie z wtyczką bazy danych zostało przerwane."

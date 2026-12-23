@@ -208,7 +208,7 @@ fn install(scenario_file: &Path, dir: &Path, name: &str) -> Result<PathBuf, Stri
 }
 
 /// The compiled `qa/fakes/program.rs`, built once for each version of its source.
-fn compiled(scenario_file: &Path) -> Result<PathBuf, String> {
+pub(super) fn compiled(scenario_file: &Path) -> Result<PathBuf, String> {
     let source = scenario_file
         .ancestors()
         .skip(1)

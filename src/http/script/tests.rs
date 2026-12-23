@@ -1,8 +1,8 @@
 use super::{
-    engine::{execute, locate},
     protocol::{Assertion, Job, Limits, Phase, ResponseData, Stop},
     *,
 };
+use neruvik_http_script::{execute, locate, worker_main};
 use std::{fs, io};
 
 /// The entry point the tests use to start a worker: the test runner starts itself with this

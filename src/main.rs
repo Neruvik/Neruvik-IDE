@@ -19,6 +19,8 @@ mod completion;
 mod conflicts;
 mod credentials;
 mod database;
+#[cfg(feature = "marketplace")]
+mod marketplace;
 use neruvik_editor::dataflow;
 mod debugger;
 mod diagnostics;
@@ -51,9 +53,11 @@ mod make;
 mod map;
 mod map_graph;
 mod merge;
+mod native_plugins;
 mod open_problem;
 mod permission;
 mod phpdoc;
+mod plugin_ui;
 mod preferences;
 mod problems;
 mod proposal;
@@ -104,7 +108,7 @@ use std::{
 };
 use syntect::{highlighting::ThemeSet, parsing::SyntaxSet, util::LinesWithEndings};
 use theme::pal;
-use workspace::{Job, JobEvent, JobResult, Plugin, RunConfig, Session, Settings};
+use workspace::{Job, JobEvent, JobResult, RunConfig, Session, Settings};
 
 const MAX_FILE: u64 = 512 * 1024;
 /// How many times quiet requests start a server again after it stopped on its own.
@@ -379,7 +383,9 @@ struct Workspace {
     trust: trust::Project,
     /// The project has its own Claude settings, skipped until it is trusted.
     claude_settings: bool,
-    plugins: Vec<(&'static Plugin, PathBuf)>,
+    plugins: Vec<neruvik_framework::Detected>,
+    framework_probe: Option<Receiver<Vec<neruvik_framework::Detected>>>,
+    restore_framework_run: Option<String>,
     runs: Vec<RunConfig>,
 }
 impl Workspace {
@@ -856,6 +862,8 @@ struct App {
     proposal_checked: Option<Instant>,
     trace: trace::Trace,
     http: http::Panel,
+    http_host: neruvik_plugin_host::Host,
+    framework_host: neruvik_plugin_host::Host,
     reviews: review::Panel,
     db: database::Panel,
     runtimes: HashMap<&'static str, Option<String>>,
@@ -893,6 +901,9 @@ struct App {
     /// The carets of the active editor while there are several, and their gestures.
     carets: carets::Carets,
     elastic: elasticsearch::Panel,
+    elastic_host: neruvik_plugin_host::Host,
+    #[cfg(feature = "marketplace")]
+    marketplace: marketplace::Marketplace,
     elastic_workspace: elastic_workspace::Panel,
     git: git::Panel,
     compare: Option<compare::Compare>,
@@ -931,13 +942,34 @@ fn server_error(error: &Value) -> String {
 }
 
 impl App {
+    fn new(ctx: &Context, initial: Option<PathBuf>) -> Self {
+        Self::with_preferences_path(ctx, initial, preferences::path())
+    }
+
     #[expect(
         clippy::too_many_lines,
         reason = "one line for each field of the application state"
     )]
-    fn new(ctx: &Context, initial: Option<PathBuf>) -> Self {
+    fn with_preferences_path(
+        ctx: &Context,
+        initial: Option<PathBuf>,
+        preferences_path: Option<PathBuf>,
+    ) -> Self {
         let recent_path = workspace::recent_path();
-        let preferences_path = preferences::path();
+        let preferences = preferences::Preferences::load(preferences_path.as_deref());
+        let elastic_host = native_plugins::bundled(
+            neruvik_plugin_host::BundledPlugin::elastic(),
+            preferences.elasticsearch_enabled,
+        );
+        #[cfg(feature = "marketplace")]
+        let marketplace = marketplace::Marketplace::new(
+            if cfg!(test) {
+                None
+            } else {
+                preferences_path.as_deref()
+            },
+            ctx,
+        );
         let mut app = Self {
             palette: ui::Palette::default(),
             find: ui::LineDialog::default(),
@@ -988,7 +1020,7 @@ impl App {
             command_line: String::new(),
             command_history: execution::History::default(),
             make: None,
-            preferences: preferences::Preferences::load(preferences_path.as_deref()),
+            preferences,
             preferences_path,
             preferences_open: false,
             preferences_page: preferences::Page::default(),
@@ -1011,6 +1043,8 @@ impl App {
             proposal_checked: None,
             trace: trace::Trace::default(),
             http: http::Panel::default(),
+            http_host: http::transport_host(),
+            framework_host: workspace::framework_host(),
             reviews: review::Panel::default(),
             db: database::Panel::default(),
             runtimes: HashMap::new(),
@@ -1044,6 +1078,9 @@ impl App {
             shift_down: false,
             carets: carets::Carets::default(),
             elastic: elasticsearch::Panel::default(),
+            elastic_host,
+            #[cfg(feature = "marketplace")]
+            marketplace,
             elastic_workspace: elastic_workspace::Panel::default(),
             git: git::Panel::default(),
             compare: None,
@@ -1078,6 +1115,33 @@ impl App {
         }
     }
 
+    fn poll_frameworks(&mut self) {
+        let Some(workspace) = &mut self.workspace else {
+            return;
+        };
+        let Some(probe) = &workspace.framework_probe else {
+            return;
+        };
+        let found = match probe.try_recv() {
+            Ok(found) => found,
+            Err(TryRecvError::Disconnected) => Vec::new(),
+            Err(TryRecvError::Empty) => return,
+        };
+        workspace.framework_probe = None;
+        let selected = workspace.restore_framework_run.take().or_else(|| {
+            workspace
+                .runs
+                .get(self.task)
+                .map(|config| config.name.clone())
+        });
+        workspace.plugins = found;
+        workspace.runs =
+            runs::configurations(workspace.root(), &workspace.plugins, &workspace.settings);
+        self.task = selected
+            .and_then(|name| workspace.runs.iter().position(|config| config.name == name))
+            .unwrap_or(0);
+    }
+
     fn reset_project(&mut self) {
         if matches!(self.closing, Closing::Files { .. }) {
             self.closing = Closing::No;
@@ -1086,6 +1150,8 @@ impl App {
         self.tabs.clear();
         self.active = None;
         self.clients.clear();
+        #[cfg(feature = "marketplace")]
+        self.reset_marketplace_project();
         self.extensions = extension_host::Extensions::default();
         self.failed_servers.clear();
         self.server_crashes.clear();
@@ -1112,6 +1178,7 @@ impl App {
         self.task = 0;
         self.search = search::Panel::default();
         self.run_editor = None;
+        self.elastic_host.close_project();
         self.elastic = elasticsearch::Panel::default();
         self.elastic_workspace = elastic_workspace::Panel::default();
         self.git = git::Panel::default();
@@ -1119,6 +1186,8 @@ impl App {
         self.views = agent::Views::default();
         self.specs = specs::Panel::new();
         self.reviews = review::Panel::default();
+        self.http_host.close_project();
+        self.framework_host.close_project();
         self.http = http::Panel::default();
         self.db.reset();
         self.trace = trace::Trace::default();
@@ -1156,6 +1225,37 @@ impl App {
             let path = only.clone();
             self.open_project(&path, ctx);
         }
+    }
+
+    fn configure_optional_integrations(&mut self, settings: &Settings) {
+        let disabled = &settings.disabled_plugins;
+        self.http_host.set_enabled(
+            !disabled
+                .iter()
+                .any(|id| id == neruvik_http::transport::PLUGIN_ID),
+        );
+        for kind in neruvik_database::Kind::ENGINES {
+            self.db.enable_engine(
+                kind,
+                database::plugin::enabled(kind)
+                    && !disabled.iter().any(|id| id == kind.plugin_id()),
+            );
+        }
+    }
+
+    fn start_framework_discovery(
+        &self,
+        root: &Path,
+        ctx: &Context,
+    ) -> Receiver<Vec<neruvik_framework::Detected>> {
+        let (sender, receiver) = mpsc::channel();
+        let client = self.framework_host.client();
+        let (probe_root, repaint) = (root.to_path_buf(), ctx.clone());
+        std::thread::spawn(move || {
+            let _ = sender.send(workspace::discover_frameworks(&client, &probe_root));
+            repaint.request_repaint();
+        });
+        receiver
     }
 
     fn open_project(&mut self, path: &Path, ctx: &Context) {
@@ -1196,6 +1296,7 @@ impl App {
             }
         };
         self.reset_project();
+        self.configure_optional_integrations(&settings);
         self.dock = Some(Dock::Process(Stream::Terminal));
         self.status = match moved {
             None => String::new(),
@@ -1206,16 +1307,18 @@ impl App {
         self.usage_today = usage::load_today(&root);
         self.tasks = tasks::Board::load(&root);
         self.tests = testing::Explorer::default();
-        let plugins = workspace::plugins(&root);
+        let framework_probe = self.start_framework_discovery(&root, ctx);
         self.extensions = extension_host::Extensions::load(&root);
-        let runs = runs::configurations(&root, &plugins, &settings);
+        let runs = runs::configurations(&root, &[], &settings);
         let trust = trust::load(trust::path().as_deref(), &root);
         let mut opened = Workspace {
             project,
             settings,
             trust,
             claude_settings: trust::has_claude_settings(&root),
-            plugins,
+            plugins: Vec::new(),
+            framework_probe: Some(framework_probe),
+            restore_framework_run: session.run.clone(),
             runs,
             files: Vec::new(),
             tree: Tree::default(),
@@ -1695,6 +1798,7 @@ impl App {
         self.poll_http(ctx);
         self.refresh_problems();
         self.poll_database();
+        self.poll_frameworks();
         self.poll_runtimes(ctx);
         self.poll_reviews(ctx);
         self.poll_indexing(ctx);
@@ -1703,6 +1807,8 @@ impl App {
         self.poll_blame(ctx);
         self.poll_language_servers(ctx);
         self.poll_extensions(ctx);
+        #[cfg(feature = "marketplace")]
+        self.poll_marketplace(ctx);
         if self.completion.auto && !self.carets.is_multi() {
             let delay = Duration::from_millis(300);
             if self.completion.last_edit.elapsed() >= delay {
@@ -2530,6 +2636,7 @@ impl eframe::App for App {
 impl App {
     /// Stop the extension host and the language servers.
     fn shutdown(&mut self) {
+        self.elastic_host.stop();
         self.extensions.stop();
         language::stop_all(self.clients.drain().map(|(_, client)| client));
     }
@@ -2632,14 +2739,6 @@ impl App {
 }
 
 fn main() -> eframe::Result {
-    #[cfg(feature = "http-scripts")]
-    // The script worker is this same program without a window; it must be told apart first.
-    if std::env::args_os()
-        .nth(1)
-        .is_some_and(|flag| flag == http::script::FLAG)
-    {
-        std::process::exit(http::script::worker_main());
-    }
     if let Some(scripts) = qa::live::scripts_from_args(std::env::args_os()) {
         return qa::live::run(scripts);
     }

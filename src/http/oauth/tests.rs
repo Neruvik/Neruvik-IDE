@@ -195,6 +195,7 @@ fn flow<'a>(
     now: &'a (dyn Fn() -> u64 + Send + Sync),
 ) -> Flow<'a> {
     Flow {
+        transport: None,
         log,
         browser,
         wait: Duration::from_secs(20),

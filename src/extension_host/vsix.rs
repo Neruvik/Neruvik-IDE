@@ -10,12 +10,16 @@ const MAX_PACKAGE_BYTES: u64 = 256 * 1024 * 1024;
 const MAX_MANIFEST_BYTES: u64 = 1024 * 1024;
 const MAX_FILES: usize = 20_000;
 
-#[derive(Debug)]
-pub(super) struct Extension {
+#[derive(Clone, Debug)]
+pub(crate) struct Extension {
     pub id: String,
     pub name: String,
     pub root: PathBuf,
     pub entry: PathBuf,
+    #[cfg(all(feature = "marketplace", test))]
+    pub(super) version: Option<String>,
+    #[cfg(all(feature = "marketplace", not(test)))]
+    version: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -23,6 +27,8 @@ pub(super) struct Extension {
 struct Manifest {
     publisher: String,
     name: String,
+    #[cfg(feature = "marketplace")]
+    version: Option<String>,
     display_name: Option<String>,
     main: Option<String>,
     #[serde(default)]
@@ -113,6 +119,8 @@ impl Extension {
             name: manifest.display_name.unwrap_or(manifest.name),
             root,
             entry,
+            #[cfg(feature = "marketplace")]
+            version: manifest.version,
         })
     }
 }
@@ -208,6 +216,28 @@ pub(super) fn install(project: &Path, path: &Path) -> io::Result<Extension> {
         entry,
         ..extension
     })
+}
+
+/// Extracts an already verified VSIX for explicit execution in this project.
+///
+/// # Errors
+/// Returns an error if extraction fails or the manifest does not match the catalog.
+#[cfg(feature = "marketplace")]
+pub(crate) fn stage_marketplace(
+    file: File,
+    directory: &Path,
+    id: &str,
+    version: &str,
+) -> io::Result<Extension> {
+    if file.metadata()?.len() > MAX_PACKAGE_BYTES {
+        return Err(size_limit());
+    }
+    unpack(ZipArchive::new(file).map_err(|_| invalid())?, directory)?;
+    let extension = Extension::read(&directory.join("extension"))?;
+    if extension.id != id || extension.version.as_deref() != Some(version) {
+        return Err(invalid());
+    }
+    Ok(extension)
 }
 
 fn installed_directory(project: &Path) -> io::Result<PathBuf> {

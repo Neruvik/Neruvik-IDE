@@ -93,6 +93,11 @@ impl App {
                                 rail_separator(ui, icons_only);
                             }
                             for (action, icon, label, selected) in buttons {
+                                if *action == RailAction::Elastic
+                                    && !self.preferences.elasticsearch_enabled
+                                {
+                                    continue;
+                                }
                                 let dot = *action == RailAction::Side(Sidebar::Git) && changes;
                                 if rail_button(
                                     ui,

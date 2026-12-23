@@ -1,0 +1,299 @@
+# Native integration plugin protocol
+
+The bundled `neruvik.elasticsearch` integration illustrates the native plugin protocol. The IDE
+renders views and owns project settings, credential storage and process lifetime. The worker
+supplies view definitions and performs requests to the configured Elasticsearch server.
+
+## Installation and trust
+
+Each host instance supervises one registry entry with its own status, generation, and pending
+calls. The distribution registers an expected identity and executable basename using
+`neruvik_plugin_host::BundledPlugin`. For Elasticsearch the IDE resolves `neruvik-elastic.json` in the executable directory of the running IDE. A macOS app bundle looks in `Contents/Resources` first and uses the executable directory when the manifest is absent there. The only approved launcher for this ID is `neruvik-elastic` or `neruvik-elastic.exe` on Windows. The manifest and launcher must be regular files that resolve inside their respective directories. The host checks both on every launch. The fixed slot prevents duplicate registrations. Additional manifests and paths in project settings, the current directory and PATH are outside discovery.
+
+```json
+{
+  "id": "neruvik.elasticsearch",
+  "name": "Elasticsearch",
+  "version": "0.1.0",
+  "protocol_version": 1,
+  "capabilities": ["elasticsearch/execute","neruvik.ui.v1","neruvik.elastic-workspace.v2"],
+  "executable": "neruvik-elastic"
+}
+```
+
+Version identifies the installed worker release. Protocol version and capabilities must match the host and be confirmed by the worker before the host sends a request. Native workers run with the local user's permissions. Install them only in a directory you trust and control.
+
+### Marketplace registration
+
+The Marketplace can register third-party SDK plugin IDs from a subscribed,
+signature-verified catalog. A native release binds its publisher and ID to the
+source, version, OS, architecture, protocol, declarations and executable hash.
+The `neruvik.` namespace stays reserved for IDE integrations. Third-party
+releases support the current wire protocol, the `neruvik.ui.v1` declaration
+and custom method declarations prefixed by `publisher/` (for example,
+`example/echo`). Each method name uses letters, digits, dots, underscores or
+hyphens. The generic slot currently grants no IDE permissions and has no
+registered dependency peers.
+
+**Install** verifies the artifact and checks the staged manifest before saving
+the registration in the user profile for the open project. The signed release
+supplies the manifest data. The IDE stages the executable in a private slot
+under its own Marketplace directory with a fixed launcher name. Project
+configuration supplies neither an installation root nor a launcher.
+**Allow and run** approves startup separately for that installation and
+verifies the package again. The host checks the worker identity at the
+handshake. After startup, **Open plugin panel** mounts the default view of a
+third-party worker that declares `neruvik.ui.v1`. Its view ID is the plugin ID
+and can contain up to 96 bytes. The Marketplace renders text fields, selectors
+and buttons, and forwards explicit button events with the mounted revision.
+**Close plugin panel** releases that revision and leaves the worker running.
+Named regions, integration output tabs and host actions are reserved for bundled
+integrations. Closing the project or choosing **Stop plugin** stops the worker.
+
+### Permissions and dependencies
+
+The Rust SDK exports `Manifest`, `Permission`, and `Dependency`. A manifest can
+add the following fields. Existing manifests that omit them are read as empty
+lists.
+
+```json
+{
+  "permissions": ["network"],
+  "dependencies": [{"id": "neruvik.elasticsearch", "version": "^0.1"}]
+}
+```
+
+Protocol 1 recognizes `network`, `workspace_read`, `workspace_write`, and
+`connection_credentials`. The latter covers credentials selected by the IDE for
+an approved connection. A trusted registration defines which permissions its
+worker may declare. These fields describe approved access. Native processes
+continue to run as the local OS user.
+
+A dependency requires a trusted native installation with the declared ID and a
+package version matching the SemVer requirement. Bundled workers can reference
+registered workers in the same distribution directory. The host checks the
+entire required graph before starting the requesting worker, including every
+manifest's registration and launcher. It rejects duplicate declarations, missing
+or incompatible dependencies and dependency cycles. Dependencies are validated
+as installations. Their processes still start on demand through their own
+hosts.
+
+A signed native marketplace release can carry the same optional fields. Staging
+copies them into its runtime manifest. The marketplace currently stages each
+worker in an isolated installation slot, so a required peer in a separate
+installation is unavailable to that worker.
+
+The child environment is cleared. On Windows it receives the operating system locations `SystemRoot` and `WINDIR` when available. Worker stderr is drained and discarded. Diagnostics report fixed transport or installation errors. Stdin carries only the selected connection and its required secret. Anonymous requests omit the secret. The IDE resolves stored credentials against their saved origin and keeps local CA trust separate from the project JSON. The worker validates the endpoint and CA and disables redirects and automatic HTTP retries. See [local builds](builds.md) for installation and recovery.
+
+## Transport
+
+Use JSON-RPC 2.0 over stdin and stdout. Stdout carries protocol messages exclusively. Keep the streams open for the process lifetime. As in the [VSIX transport](extension-host-protocol.md), prepend a single `Content-Length` header and a blank line. The length counts UTF-8 bytes. Native workers run directly, without Node.js, and omit the VSIX project URI. The native host shares the framing convention and shutdown sequence with the VSIX host. It uses separate process code so it can bound the header and request queues, keep credentials out of stderr logs, and require a successful handshake before accepting work.
+
+The following notification is 62 bytes. Each header line ends with CRLF, including the blank line before the body.
+
+```text
+Content-Length: 62
+
+{"jsonrpc":"2.0","method":"$/cancelRequest","params":{"id":3}}
+```
+
+The header is limited to 128 bytes and the JSON body to 32 MiB. Elasticsearch HTTP responses retain the existing 2 MiB raw response limit. Requests retain NDJSON bulk encoding, including the terminating newline. Four calls can be in flight per worker. Excess requests return a busy error. Reply IDs let the host handle out-of-order results. Unknown IDs and replies to expired calls are discarded.
+
+## Methods and errors
+
+| Method | Parameters | Result |
+| --- | --- | --- |
+| `initialize` | `id`, `protocol_version`, `capabilities`, `locale` | Identity object with `id`, `protocol_version`, `capabilities` |
+| `elasticsearch/execute` | `config` with `url`, `username`, `auth` (`none`, `basic`, `api_key`), `trusted_ca`, optional `secret`, `method`, `path`, `body` | `code` (HTTP status), `body` (text), `headers` (list of name/value pairs) |
+| `$/cancelRequest` | `id` of the in-flight call | Notification |
+| `shutdown` | Omitted | `null` |
+| `exit` | Omitted | Notification |
+
+A successful protocol result can carry any Elasticsearch HTTP status, including 4xx or 5xx.
+
+```json
+{"jsonrpc":"2.0","id":3,"result":{"code":403,"body":"{\"error\":\"forbidden\"}","headers":[["content-type","application/json"]]}}
+```
+
+| Error code | Meaning |
+| --- | --- |
+| `-32600` | Invalid call for the current state |
+| `-32601` | Unknown method |
+| `-32602` | Invalid parameters |
+| `-32001` | Incompatible protocol or capabilities |
+| `-32002` | Elasticsearch validation, transport or response error |
+| `-32003` | Worker at capacity |
+| `-32004` | Worker has not initialized or is shutting down |
+| `-32005` | A potentially mutating request was dispatched without a confirmed result |
+
+Malformed framing or undecodable messages terminate the session. A future capability may negotiate notifications such as `$/progress`, with `params.id` equal to the originating request ID and a `params.value` payload. Protocol 1 Elasticsearch workers do not emit progress or stream messages.
+
+## Example session
+
+Each JSON line below is one message body. Frame each body separately as shown under Transport. The host reserves IDs 1 and 2 for initialization and shutdown. Execution IDs start at 3.
+
+The host sends the expected identity and locale. The worker confirms its identity before it receives any connection details.
+
+```json
+{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"id":"neruvik.elasticsearch","protocol_version":1,"capabilities":["elasticsearch/execute","neruvik.ui.v1","neruvik.elastic-workspace.v2"],"locale":"en"}}
+```
+
+```json
+{"jsonrpc":"2.0","id":1,"result":{"id":"neruvik.elasticsearch","protocol_version":1,"capabilities":["elasticsearch/execute","neruvik.ui.v1","neruvik.elastic-workspace.v2"]}}
+```
+
+The host requests cluster health anonymously. The empty `trusted_ca` selects the default trust configuration. Both `trusted_ca` and the optional `secret` belong directly in `params`, alongside `config`.
+
+```json
+{"jsonrpc":"2.0","id":3,"method":"elasticsearch/execute","params":{"config":{"url":"http://127.0.0.1:9200","username":"","auth":"none"},"trusted_ca":"","method":"GET","path":"/_cluster/health","body":""}}
+```
+
+The worker returns the HTTP body as text and pretty-prints this JSON response. If the call times out instead, the host sends the cancellation notification shown above for ID 3.
+
+```json
+{"jsonrpc":"2.0","id":3,"result":{"code":200,"body":"{\n  \"status\": \"green\"\n}","headers":[["content-type","application/json"]]}}
+```
+
+A malformed execution request, for example one missing `method` inside `params`, receives a JSON-RPC error with the same request ID.
+
+```json
+{"jsonrpc":"2.0","id":4,"method":"elasticsearch/execute","params":{}}
+```
+
+```json
+{"jsonrpc":"2.0","id":4,"error":{"code":-32602,"message":"Invalid Elasticsearch request"}}
+```
+
+Finally the host requests shutdown, receives the acknowledgment and sends the exit notification. The worker exits without replying to the notification.
+
+```json
+{"jsonrpc":"2.0","id":2,"method":"shutdown"}
+```
+
+```json
+{"jsonrpc":"2.0","id":2,"result":null}
+```
+
+```json
+{"jsonrpc":"2.0","method":"exit"}
+```
+
+## Process lifetime
+
+The host launches at most one Elasticsearch worker per IDE instance, on demand. Startup has a five-second handshake deadline. Each call builds its HTTP client from the selected origin, authentication and TLS settings. The HTTP client bounds execution to 30 seconds and the host bounds the request exchange to 40 seconds. On timeout, the host stops waiting, sends a cancellation notification and discards late results. The blocking HTTP call can continue until its network deadline. Cancellation cannot confirm a rollback on the server.
+
+Stop, restart, disable, project close and exit invalidate outstanding calls. The supervisor gives the worker 500 ms to acknowledge `shutdown`, sends `exit`, then allows up to 500 ms for the process to exit before killing and reaping it. Closing during startup can terminate the child before a handshake completes. No generation can settle requests issued to another. Recovery from a failed process requires an explicit restart. If a potentially mutating request loses its reply, the error tells the user to check the cluster before retrying.
+
+## Declarative UI v1
+
+The Elasticsearch worker advertises `neruvik.ui.v1` in its manifest and
+initialize response. The capability is required when pairing the worker with an
+IDE that renders the new console. Match the binary and manifest with the IDE release.
+
+| Method | Parameters | Result |
+| --- | --- | --- |
+| `ui.mount` | `view`, `locale` | Snapshot with `id`, positive `revision`, `sections`, and `outputs` |
+| `ui.event` | `view`, `revision`, `action`, `fields` | Patch with `view`, `base_revision`, optional `replacement`, and optional `action` |
+| `ui.unmount` | `view`, `revision` | `null` |
+
+The renderer owns edits and egui widget state. Use stable IDs across worker
+replacements and assign a new ID when the purpose or type of an input changes.
+A replacement snapshot needs a higher revision within the same process. The host
+checks IDs, sizes, and the base revision before accepting the replacement or
+executing an intent. Edits stay local until an action captures them. Results
+received from an old process generation are discarded. The SDK's `Views`
+tracks active snapshots and their locales and only accepts events for declared
+buttons on a mounted revision. A stale event returns `-32006`. The host
+requests a fresh snapshot and waits for a new action. Unmount releases the
+referenced snapshot, including when a panel is closed while a reply is pending.
+
+The renderer supports titled sections, single-line inputs, multiline editors,
+selects, buttons, and tabs for named text results. For Elasticsearch REST, sources
+are `body`, `curl`, and `headers`. The plugin can add, rename, and reorder these
+tabs in its own build. The host supplies the actual response data.
+
+The REST form sends the typed intents `elasticsearch_request` and
+`save_elasticsearch_query`. The IDE validates the query again and selects the
+connection from the active workspace before executing. It handles credential
+lookup and local storage. Neither the UI snapshot nor the click event includes
+credentials, trusted CA paths, or project paths.
+
+See the [SDK guide](plugins/rest-panel.md) for a runnable example and a reload
+procedure.
+
+The Elasticsearch worker also advertises `neruvik.elastic-workspace.v2`. Its
+`elastic.navigation` view supplies the workspace tabs and returns
+`open_elasticsearch_page` intents. Its `elastic.diagnostics` view supplies the
+available checks and returns an `elasticsearch_diagnostic` intent with a
+relative resource and the response type. The IDE requests that resource with
+GET over the selected connection and renders the output. Settings remain
+reachable if the worker fails to start.
+
+The worker also mounts `elastic.overview`, `elastic.indices`, and `elastic.analysis`.
+Their sections order named `region` controls and declare the available actions.
+A region's `source` selects a native renderer that the IDE and worker agree on.
+The renderer supplies charts, tables, dialogs, and JSON editors and retains
+filter text, focus, selection, and drafts locally. A `tabs` control carries
+ordered IDs and localized labels for renderer content. The worker can rename,
+reorder, and remove supported regions, tabs, and action bindings.
+
+Overview declares the heading, health, inventory, trends, shard views and raw
+response as separate regions. The worker orders the shard and response tabs.
+Indices declares the list toolbar, the detail tabs and the available index
+operations. The `manage_index` intent selects the local operations dialog for
+the current index. The editor keeps filters, selection and the selected detail
+tab across a worker restart. It validates the current selection and still asks
+for confirmation before closing or deleting an index.
+
+Analysis declares the query display tabs, Profile action, result tabs and
+Explain region. The IDE retains the draft and widget selection across mounts.
+Explain uses the query clause from the last successful profile request and
+the selected hit, including its routing when supplied.
+
+Workspace events return an `elasticsearch_workspace` intent. Index intents
+define the read requests, follow-up reads, and maintenance requests. Analysis
+intents prepare the profile and explain requests. For overview sampling
+`elasticsearch/overviewPlan` accepts null parameters and returns the health,
+indices, shards, version, stats, and fallback stats paths. The IDE uses the
+active connection for these requests and retains responsibility for destructive
+action confirmation, credential lookup, and result rendering.
+
+## Rust SDK
+
+Use `neruvik_plugin_sdk::runtime::serve` to implement the initialize, cancel,
+shutdown, and exit lifecycle. A plugin implements `Plugin::request` for its
+own methods and may reply from a background thread. Only write protocol replies
+to stdout. Use `Panel` for declarative UI snapshots. Route the public `ui`
+methods to `Views::mount_request`, `Views::event_request`, and
+`Views::unmount_request` to validate requests and write their protocol replies.
+The [Counter example](../crates/plugin-sdk/examples/counter.rs) shows a
+third-party panel changing its view after an action and retaining a draft
+across replacements. See the [English](../site/plugins/index.html)
+and [Polish](../site/pl/plugins/index.html) guides for examples and the Cargo template.
+
+## Optional integrations
+
+The HTTP Client distribution contains `neruvik-http-client` and the separate
+script worker. The HTTP transport uses `http/open` for the status and headers,
+`http/read` for bounded body chunks, and `http/close` to cancel and release a
+response. Ordinary body reads coalesce incoming packets. SSE reads return bytes
+as they arrive. A slow stream has its own task and the worker continues to
+accept other requests. The same worker provides the WebSocket handshake and
+frame I/O through `http/websocket/*`. The IDE keeps history, the cookie jar,
+OAuth callbacks, the keyring, and the script trust decision.
+
+SQLite, PostgreSQL, and MySQL have separately registered executables
+`neruvik-sqlite`, `neruvik-postgres`, and `neruvik-mysql`. One process for each
+active engine owns its connections. `database/connect` creates a source
+session. `database/query` and `database/more` read a single result incrementally.
+`database/stop` closes the result and `database/cancel` interrupts its named
+operation. `database/close` releases the connection. SQL statements and
+transactions use the same connection until it is closed or retired. If a
+worker loses a reply, the host surfaces the outcome as unknown and does not
+resend SQL. Saved sources and keyring lookups are in the IDE. A signed native
+catalog can install each engine by its own ID and manifest capability
+`neruvik.database.v1`.
+
+`neruvik-framework` handles `framework/discover` for Symfony and Vercube and
+provides their task definitions. The IDE honors project plugin settings and
+continues to launch chosen tasks through its existing task runner.

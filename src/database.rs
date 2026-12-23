@@ -1,9 +1,11 @@
 use neruvik_database::driver;
+#[cfg(all(test, feature = "sqlite"))]
 use neruvik_database::open;
 #[cfg(all(test, feature = "sqlite"))]
 use neruvik_database::sqlite;
 pub use neruvik_database::{Kind, Source, Tls};
 mod csv;
+pub(super) mod plugin;
 mod result;
 mod worker;
 
@@ -218,6 +220,7 @@ pub struct Panel {
     selected: Option<String>,
     tables: BTreeMap<String, Vec<TableName>>,
     notices: Notices,
+    engines: plugin::Hosts,
     versions: BTreeMap<String, String>,
     draft: Source,
     secret: String,
@@ -225,13 +228,18 @@ pub struct Panel {
 }
 
 impl Panel {
+    fn engine_enabled(&self, kind: Kind) -> bool {
+        self.engines.host(kind).status() != neruvik_plugin_host::Status::Disabled
+    }
+
     /// Starts the panel over for another project. Workers of the old panel shut down as
     /// it is dropped and may report a failed shutdown afterwards, so the new panel
     /// keeps the channel those reports go to.
     pub fn reset(&mut self) {
-        let notices = std::mem::take(&mut self.notices);
-        *self = Self::default();
-        self.notices = notices;
+        let mut next = Self::default();
+        std::mem::swap(&mut self.notices, &mut next.notices);
+        let old = std::mem::replace(self, next);
+        std::thread::spawn(move || drop(old));
     }
 }
 
@@ -269,8 +277,11 @@ impl Panel {
         self.links.entry(key.to_owned()).or_insert_with(|| {
             let (root, environment, settings) =
                 (root.to_path_buf(), environment.to_owned(), source.clone());
+            let host = self.engines.host(source.kind);
+            let enabled = host.status() != neruvik_plugin_host::Status::Disabled;
+            let client = host.client();
             let connect = Box::new(move || {
-                open(&root, &settings, || {
+                plugin::open(&client, &root, &settings, enabled, || {
                     password(&root, &environment, &settings.name)
                 })
             });
@@ -278,6 +289,37 @@ impl Panel {
             let worker = worker::spawn(connect, move || wake.request_repaint());
             Self::attach(&self.notices.sender, key, source, worker, ctx)
         })
+    }
+
+    #[cfg(feature = "marketplace")]
+    pub(super) fn replace_engine(
+        &mut self,
+        kind: Kind,
+        host: neruvik_plugin_host::Host,
+    ) -> neruvik_plugin_host::Host {
+        self.unlink_engine(kind);
+        self.engines.replace(kind, host)
+    }
+
+    pub(super) fn enable_engine(&mut self, kind: Kind, enabled: bool) {
+        if self.engine_enabled(kind) != enabled {
+            self.unlink_engine(kind);
+            self.engines.host_mut(kind).set_enabled(enabled);
+        }
+    }
+
+    fn unlink_engine(&mut self, kind: Kind) {
+        let keys: Vec<_> = self
+            .links
+            .iter()
+            .filter(|(_, link)| link.source.kind == kind)
+            .map(|(key, link)| (key.clone(), link.source.name.clone()))
+            .collect();
+        for (key, name) in keys {
+            self.unlink(&key);
+            self.versions.remove(&name);
+            self.tables.remove(&name);
+        }
     }
 
     /// Wraps a worker in its link. The worker is gone when a shutdown fails to
@@ -603,6 +645,16 @@ impl App {
             self.sidebar_open = true;
             return;
         };
+        if !self.db.engine_enabled(source.kind) {
+            self.db.show_error(
+                t!(
+                    "database.error.engine_disabled",
+                    driver = source.kind.title()
+                )
+                .into_owned(),
+            );
+            return;
+        }
         let summary = format!(
             "{} · {}",
             source.name,
@@ -649,10 +701,14 @@ impl App {
 
     pub(super) fn sql_bar(&mut self, ui: &mut Ui, ctx: &Context) {
         let sources = self.database_sources();
+        let selected = self.selected_source();
+        let can_run = selected
+            .as_ref()
+            .is_none_or(|source| self.db.engine_enabled(source.kind));
         let (mut run, mut cancel) = (false, false);
         ui.horizontal(|ui| {
             ui.label(format!("SQL · {}", self.environment));
-            let current = self.selected_source().map_or_else(
+            let current = selected.map_or_else(
                 || t!("database.sql.no_source").into_owned(),
                 |source| source.name,
             );
@@ -660,6 +716,9 @@ impl App {
                 .selected_text(current)
                 .show_ui(ui, |ui| {
                     for source in &sources {
+                        if !self.db.engine_enabled(source.kind) {
+                            continue;
+                        }
                         if ui
                             .selectable_label(
                                 self.db.selected.as_ref() == Some(&source.name),
@@ -673,7 +732,7 @@ impl App {
                 });
             run = ui
                 .add_enabled(
-                    self.db.pending.is_none(),
+                    can_run && self.db.pending.is_none(),
                     crate::theme::primary(egui::Button::new(t!("database.sql.run"))),
                 )
                 .on_hover_text(t!("database.sql.run.tooltip"))
@@ -874,17 +933,26 @@ impl Panel {
     /// A data source with its kind and version, and its tables once listed.
     fn source_row(&self, ui: &mut Ui, source: &Source) -> Option<Action> {
         let mut action = None;
+        let enabled = self.engine_enabled(source.kind);
         ui.horizontal(|ui| {
             if ui
-                .link(RichText::new(&source.name).strong().color(pal().ink))
+                .add_enabled(
+                    enabled,
+                    egui::Link::new(RichText::new(&source.name).strong().color(pal().ink)),
+                )
                 .on_hover_text(t!("database.source.tables.tooltip"))
                 .clicked()
             {
                 action = Some(Action::Tables(source.clone()));
             }
-            let kind = match self.versions.get(&source.name) {
-                Some(version) => format!("{} {version}", source.kind.title()),
-                None => source.kind.title().to_owned(),
+            let kind = match (enabled, self.versions.get(&source.name)) {
+                (false, _) => t!(
+                    "database.error.engine_disabled",
+                    driver = source.kind.title()
+                )
+                .into_owned(),
+                (true, Some(version)) => format!("{} {version}", source.kind.title()),
+                (true, None) => source.kind.title().to_owned(),
             };
             ui.label(RichText::new(kind).size(11.5).color(pal().muted));
             if ui
@@ -894,7 +962,13 @@ impl Panel {
                 action = Some(Action::Edit(source.clone()));
             }
         });
-        for table in self.tables.get(&source.name).into_iter().flatten() {
+        for table in self
+            .tables
+            .get(&source.name)
+            .filter(|_| enabled)
+            .into_iter()
+            .flatten()
+        {
             ui.horizontal(|ui| {
                 ui.add_space(12.0);
                 if ui
@@ -911,6 +985,7 @@ impl Panel {
 
     /// The fields of the source being edited: a file for SQLite, a server otherwise.
     fn source_form(&mut self, ui: &mut Ui) {
+        let engines = &self.engines;
         let draft = &mut self.draft;
         egui::Grid::new("db-form")
             .num_columns(2)
@@ -924,7 +999,12 @@ impl Panel {
                     .selected_text(draft.kind.title())
                     .show_ui(ui, |ui| {
                         for kind in [Kind::Postgres, Kind::Mysql, Kind::Sqlite] {
-                            ui.selectable_value(&mut draft.kind, kind, kind.title());
+                            if kind == draft.kind
+                                || engines.host(kind).status()
+                                    != neruvik_plugin_host::Status::Disabled
+                            {
+                                ui.selectable_value(&mut draft.kind, kind, kind.title());
+                            }
                         }
                     });
                 ui.end_row();
@@ -1008,6 +1088,37 @@ mod tests {
             std::thread::sleep(Duration::from_millis(10));
             app.poll_database();
         }
+    }
+
+    #[test]
+    fn native_sqlite_keeps_a_transaction_with_its_source() -> std::io::Result<()> {
+        let temp = tempfile::tempdir()?;
+        let ctx = Context::default();
+        let (mut app, first, second) = app_with_two_sources(temp.path(), &ctx);
+        query(&mut app, &ctx, &first, "CREATE TABLE items (value TEXT)");
+        query(
+            &mut app,
+            &ctx,
+            &first,
+            "BEGIN; INSERT INTO items VALUES ('private')",
+        );
+        let read = |app: &mut App, source: &Source| {
+            query(app, &ctx, source, "SELECT value FROM items");
+            app.db
+                .result
+                .as_ref()
+                .expect("query ended")
+                .as_ref()
+                .expect("query succeeded")
+                .table
+                .rows
+                .clone()
+        };
+        assert_eq!(read(&mut app, &first), vec![vec![Some("private".into())]]);
+        assert_eq!(read(&mut app, &second), Vec::<driver::Row>::new());
+        query(&mut app, &ctx, &first, "ROLLBACK");
+        assert_eq!(read(&mut app, &first), Vec::<driver::Row>::new());
+        Ok(())
     }
 
     /// PR #45 review: a worker dropped by a project reset, whose statement the server
@@ -1369,7 +1480,8 @@ mod disabled_tests {
                 serde_json::from_str::<Source>(&saved).expect("restore"),
                 source
             );
-            let error = open(Path::new("."), &source, || {
+            let host = plugin::bundled(kind);
+            let error = plugin::open(&host.client(), Path::new("."), &source, false, || {
                 panic!("disabled drivers must not read secrets")
             })
             .err()

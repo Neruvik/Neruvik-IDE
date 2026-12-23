@@ -4,6 +4,7 @@
     "nav.features": "Funkcje",
     "nav.languages": "Języki",
     "nav.config": "Konfiguracja",
+    "nav.plugins": "SDK wtyczek",
     "nav.download": "Pobierz",
     "hero.version": "Wersja 0.1",
     "hero.tagline": "Natywne IDE.<br>Od pierwszej linii do zielonych testów.",

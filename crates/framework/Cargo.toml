@@ -1,0 +1,26 @@
+[package]
+name = "neruvik-framework"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.100"
+license = "MIT"
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+neruvik-plugin-api = { path = "../plugin-api" }
+neruvik-plugin-sdk = { path = "../plugin-sdk", optional = true }
+neruvik-locales = { path = "../locales", optional = true }
+rust-i18n = { version = "4", optional = true }
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", optional = true }
+
+[features]
+worker = ["dep:neruvik-plugin-sdk", "dep:neruvik-locales", "dep:rust-i18n", "dep:serde_json"]
+
+[[bin]]
+name = "neruvik-framework"
+path = "src/main.rs"
+required-features = ["worker"]

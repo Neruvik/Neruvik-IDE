@@ -2,14 +2,22 @@ name: Pages
 on:
   push:
     branches: [main]
-    paths: [site/**, .github/workflows/pages.yml]
+    paths: &plugin_docs_paths
+      - site/**
+      - crates/plugin-sdk/**
+      - crates/plugin-api/**
+      - scripts/check-plugin-*.py
+      - Cargo.lock
+      - .github/workflows/pages.yml
+  pull_request:
+    paths: *plugin_docs_paths
   workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: pages
+  group: pages-${{ github.event_name == 'pull_request' && github.ref || 'deploy' }}
   cancel-in-progress: false
 
 jobs:
@@ -18,16 +26,41 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - id: pages
+        if: github.event_name != 'pull_request'
         uses: actions/configure-pages@v6
       - name: Build the Polish page with absolute URLs
         env:
           SITE_URL: ${{ steps.pages.outputs.base_url }}
         run: node site/build-pl.mjs
       - name: Stage the published files
-        run: rsync -a --exclude build-pl.mjs --exclude pl.json site/ _site/
-      - uses: actions/upload-pages-artifact@v5
+        run: |
+          rsync -a --exclude build-pl.mjs --exclude pl.json site/ _site/
+          cp crates/plugin-sdk/examples/echo.rs _site/plugins/main.rs.txt
+          cp crates/plugin-sdk/examples/counter.rs _site/plugins/counter.rs.txt
+      - name: Check both plugin guides and build the SDK examples
+        run: |
+          python3 scripts/check-plugin-guides.py _site
+          rustup toolchain install stable --profile minimal
+          cargo build --locked -p neruvik-plugin-sdk --examples
+          python3 scripts/check-plugin-examples.py target/debug/examples
+      - name: Build the downloadable template
+        run: |
+          template_root="$(mktemp -d "$RUNNER_TEMP/neruvik-sdk.XXXXXX")"
+          ln -s "$PWD" "$template_root/Neruvik-IDE"
+          mkdir -p "$template_root/my-plugin/src"
+          cp _site/plugins/Cargo.toml.txt "$template_root/my-plugin/Cargo.toml"
+          cp _site/plugins/main.rs.txt "$template_root/my-plugin/src/main.rs"
+          cp Cargo.lock "$template_root/my-plugin/Cargo.lock"
+          cargo build --offline --manifest-path "$template_root/my-plugin/Cargo.toml"
+          python3 scripts/check-plugin-examples.py "$template_root/my-plugin/target/debug" --template
+          cp _site/plugins/counter.rs.txt "$template_root/my-plugin/src/main.rs"
+          cargo build --offline --manifest-path "$template_root/my-plugin/Cargo.toml"
+          python3 scripts/check-plugin-examples.py "$template_root/my-plugin/target/debug" --template-counter
+      - if: github.event_name != 'pull_request'
+        uses: actions/upload-pages-artifact@v5
 
   deploy:
+    if: github.event_name != 'pull_request'
     needs: build
     runs-on: ubuntu-latest
     permissions:

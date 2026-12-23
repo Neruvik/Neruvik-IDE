@@ -1,0 +1,42 @@
+{
+  "name": "Disable and restart the Elasticsearch plugin",
+  "feature": "data.elasticsearch",
+  "fixture": "rust-basic",
+  "preferences": {
+    "elasticsearch_enabled": false
+  },
+  "files": {
+    "health.es": "GET /_cluster/health",
+    ".neruvik/config.json": "{\"elasticsearch\": {\"Local\": {\"url\": \"${HTTP}\"}}}"
+  },
+  "http": {
+    "GET /_cluster/health": {
+      "body": {
+        "cluster_name": "runtime-plugin-qa",
+        "status": "green"
+      }
+    }
+  },
+  "modes": ["headless"],
+  "steps": [
+    {"open": "health.es"},
+    {"expect": {"hidden": "Elastic"}},
+    {"keys": "Mod+P"},
+    {"type": "Project Plugins"},
+    {"click": "Project Plugins"},
+    {"expect": {"visible": "Elasticsearch is disabled. Enable it in Plugins."}},
+    {"click": "Enable Elasticsearch"},
+    {"expect": {"visible": "Idle"}},
+    {"click": "Run ⌘/Ctrl+Enter"},
+    {"expect": {"visible": "Running"}},
+    {"click": "Stop"},
+    {"expect": {"visible": "Elasticsearch is stopped. Select Restart in Plugins to resume."}},
+    {"click": "Restart"},
+    {"expect": {"visible": "Idle"}},
+    {"click": "Run ⌘/Ctrl+Enter"},
+    {"expect": {"visible": "Running"}},
+    {"click": "Enable Elasticsearch"},
+    {"expect": {"hidden": "Elastic"}},
+    {"expect": {"visible": "Elasticsearch is disabled. Enable it in Plugins."}}
+  ]
+}

@@ -1,0 +1,21 @@
+{
+  "name": "Edit and save a Dockerfile after toggling comments on the selected lines",
+  "feature": "editing.comments",
+  "fixture": "rust-basic",
+  "files": {
+    "Dockerfile": "FROM alpine:3.22\nRUN echo ready\n"
+  },
+  "steps": [
+    {"open": "Dockerfile"},
+    {"expect": {"active": "Dockerfile", "text": "FROM alpine:3.22\nRUN echo ready\n"}},
+    {"drag_text": {"from": [1, 1], "to": [2, 5]}},
+    {"keys": "Mod+Slash"},
+    {"expect": {"text": "# FROM alpine:3.22\n# RUN echo ready\n"}},
+    {"keys": "Mod+Slash"},
+    {"expect": {"text": "FROM alpine:3.22\nRUN echo ready\n"}},
+    {"caret": [2, 1]},
+    {"paste": "ENV QA=1\n"},
+    {"keys": "Mod+S"},
+    {"expect": {"dirty": false, "files": {"Dockerfile": "FROM alpine:3.22\nENV QA=1\nRUN echo ready\n"}}}
+  ]
+}

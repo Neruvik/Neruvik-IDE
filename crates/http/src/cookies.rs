@@ -1,7 +1,5 @@
 //! The cookie jar of a project: cookies received from responses, kept in
 //! `.neruvik/http/cookies.json` and sent back to the hosts they belong to.
-//!
-//! Nothing here touches the editor, so the module can move into a plugin.
 
 use super::clock;
 use reqwest::header::HeaderValue;
@@ -156,6 +154,19 @@ impl Jar {
         }
     }
 
+    pub fn snapshot(&self) -> Vec<Cookie> {
+        self.state().cookies.clone()
+    }
+
+    pub fn from_snapshot(cookies: Vec<Cookie>) -> Self {
+        Self {
+            state: Mutex::new(State {
+                cookies,
+                changed: false,
+            }),
+        }
+    }
+
     fn state(&self) -> std::sync::MutexGuard<'_, State> {
         self.state
             .lock()
@@ -291,7 +302,7 @@ impl reqwest::cookie::CookieStore for Jar {
 
 /// The place of the jar of the project at `root`.
 pub fn path(root: &Path) -> PathBuf {
-    root.join(neruvik::DATA_DIR).join(FILE)
+    root.join(".neruvik").join(FILE)
 }
 
 #[cfg(test)]

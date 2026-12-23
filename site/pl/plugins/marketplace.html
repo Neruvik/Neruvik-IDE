@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="pl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Katalog wtyczek · Neruvik IDE</title>
+  <link rel="alternate" hreflang="en" href="../../plugins/marketplace.html">
+  <link rel="stylesheet" href="../../style.css">
+</head>
+<body>
+  <header class="nav">
+    <a class="brand" href="./">SDK wtyczek</a>
+    <a href="../../plugins/marketplace.html" hreflang="en" lang="en">English</a>
+  </header>
+  <main class="section plugin-guide">
+    <h1>Katalog wtyczek</h1>
+    <p>W pełnej wersji IDE otwórz panel <strong>Wtyczki projektu</strong>. Katalog odczytuje ostatnie zweryfikowane dane z SQLite w katalogu ustawień użytkownika. Możesz szukać według nazwy wtyczki, wydawcy, identyfikatora lub źródła. Filtry <strong>Zainstalowane</strong> i <strong>Dostępne aktualizacje</strong> dotyczą otwartego projektu.</p>
+    <h2>Dodaj źródło katalogu</h2>
+    <ol>
+      <li>Rozwiń <strong>Źródła katalogu</strong>. Podaj nazwę i wybierz typ źródła.</li>
+      <li>Dla źródła lokalnego podaj bezwzględną ścieżkę do pliku katalogu albo katalogu z plikiem <code>catalog.json</code>. Dla rejestru lub źródła GitHub podaj bezpośredni adres HTTPS przygotowanego katalogu. Typy GitHub opisują subskrypcję organizacji, użytkownika lub repozytorium.</li>
+      <li>Wklej 32-bajtowy klucz publiczny Ed25519 operatora katalogu, zapisany w standardowym Base64. Pobierz klucz z kanału, któremu już ufasz.</li>
+      <li>Dla prywatnego źródła HTTPS zaznacz <strong>Katalog prywatny</strong> i podaj token. Neruvik zapisze go w systemowym magazynie haseł i przekaże wyłącznie do skonfigurowanego hosta i portu. W przypadku <code>api.github.com</code> użyj adresu pliku z interfejsu Contents.</li>
+    </ol>
+    <p>Gdy katalog wymaga odświeżenia, robi to w tle przy starcie, a domyślny odstęp wynosi sześć godzin. Możesz zmienić odstęp lub użyć przycisku <strong>Odśwież katalogi</strong>. Po nieudanej synchronizacji dostępna pozostaje ostatnia zweryfikowana wersja. Adres HTTPS musi zwracać plik bezpośrednio.</p>
+    <h2>Instalacja, uruchamianie i aktualizacja</h2>
+    <p>Otwórz projekt i wybierz <strong>Zainstaluj</strong> przy zgodnym wydaniu. Neruvik weryfikuje podpis źródła i skrót SHA-256 paczki. Użyj <strong>Zezwól i uruchom</strong>, aby wyrazić zgodę na uruchomienie w tej sesji. Wtyczki działają z uprawnieniami użytkownika.</p>
+    <p>Przycisk <strong>Zaktualizuj do</strong> instaluje nowszą wersję z tego samego źródła i od tego samego wydawcy. Użyj <strong>Przywróć poprzednią wersję</strong>, aby cofnąć ostatnią instalację, albo <strong>Usuń wtyczkę</strong>, aby usunąć instalację projektu. Wspólny bufor pobranych paczek działa offline. Pole wyboru określa, czy wtyczkę można uruchomić w tym projekcie.</p>
+    <p>Wśród natywnych paczek są wtyczki zewnętrzne oparte na SDK oraz zarejestrowane integracje Elasticsearch, SQLite, PostgreSQL i MySQL. Wtyczka SDK może udostępnić metodę bez interfejsu, np. <code>example/echo</code>, albo panel przez <code>neruvik.ui.v1</code>. Po zatrzymaniu uruchomionej integracji IDE wraca do workera z dystrybucji, jeśli jest dostępny. Po wyłączeniu silnika bazy zapisane źródła są niedostępne dla połączeń do czasu ponownego włączenia. Paczki VSIX korzystają z adaptera diagnostyki JavaScript w formacie CommonJS.</p>
+    <p><a href="./#install-counter">Wypróbuj podpisaną paczkę Counter</a>, aby sprawdzić instalację, uruchomienie, montowanie panelu i zatrzymanie workera.</p>
+    <h2>Format katalogu</h2>
+    <p>Zewnętrzny plik JSON zawiera pola <code>payload</code> i <code>signature</code>. Zapisz bajty UTF-8 katalogu jako <code>payload</code> w Base64. Podpisz te same bajty kluczem Ed25519 i zapisz podpis w Base64. Przechowuj klucz prywatny w systemie do podpisywania.</p>
+    <p>Dane katalogu zawierają <code>schema</code> o wartości 1, rosnący dodatni numer <code>revision</code> i tablicę <code>releases</code>. Każde wydanie ma <code>id</code> z prefiksem wydawcy, pola <code>publisher</code>, <code>name</code>, <code>summary</code>, wersję SemVer <code>version</code>, <code>format</code> (<code>vsix</code> lub <code>native</code>), <code>artifact</code> oraz <code>sha256</code> zapisane małymi cyframi szesnastkowymi. Paczki lokalne mają ścieżki względne, a zdalne bezpośrednie adresy HTTPS.</p>
+    <p>Wydanie natywne musi mieć pola <code>platform</code>, <code>arch</code>, <code>protocol_version</code> i <code>capabilities</code> zgodne z IDE i uruchamianym workerem. Artefakt to sam plik wykonywalny. Marketplace przygotowuje go w prywatnym katalogu instalacji i tworzy manifest na podstawie podpisanego wydania. Dla VSIX podaj pustą listę możliwości albo <code>javascript.diagnostics</code>. Identyfikator i wersja w manifeście VSIX muszą zgadzać się z podpisanym wydaniem.</p>
+    <h2>Uprawnienia i zależności</h2>
+    <p>Wydanie natywne może deklarować <code>permissions</code> i <code>dependencies</code>. Rejestracje hosta zatwierdzają deklaracje, takie jak <code>network</code>, <code>workspace_read</code>, <code>workspace_write</code> i <code>connection_credentials</code>, dla odpowiednich integracji. Ogólna rejestracja dla zewnętrznych wtyczek SDK przyjmuje puste listy uprawnień i zależności. Workery działają z uprawnieniami użytkownika systemu.</p>
+    <p>Dla własnej wtyczki użyj identyfikatora takiego jak <code>example.echo</code>, a metody publikuj z prefiksem wydawcy, np. <code>example/echo</code>. Przestrzeń nazw <code>neruvik.</code> jest zarezerwowana dla integracji IDE. Pola manifestu, weryfikację zależności i przykłady komunikatów opisuje <a href="https://github.com/Neruvik/Neruvik-IDE/blob/main/docs/native-plugin-protocol.md">protokół natywny</a>.</p>
+  </main>
+</body>
+</html>

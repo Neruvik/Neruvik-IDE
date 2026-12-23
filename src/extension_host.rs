@@ -1,4 +1,4 @@
-mod vsix;
+pub(super) mod vsix;
 
 use crate::{App, Document, diagnostics::Diagnostic, language, workspace};
 use egui::{Context, Ui};
@@ -70,7 +70,12 @@ impl OpenDocument {
 }
 
 impl Host {
-    fn start(project: &Path, extension: &Extension, ctx: &Context) -> io::Result<Self> {
+    fn start(
+        project: &Path,
+        extension: &Extension,
+        installation: Option<tempfile::TempDir>,
+        ctx: &Context,
+    ) -> io::Result<Self> {
         let project_uri = language::uri(project)?;
         let log = log_path(project, &extension.id);
         let mut command = workspace::tool("node");
@@ -98,6 +103,9 @@ impl Host {
                 error
             }
         })?;
+        if let Some(directory) = installation {
+            client.retain_installation(directory);
+        }
         client.send(json!({"id":1,"method":"initialize","params":{
             "protocolVersion":PROTOCOL_VERSION,"projectUri":project_uri
         }}))?;
@@ -381,6 +389,22 @@ impl Extensions {
         self.host = None;
     }
 
+    pub fn activate(
+        &mut self,
+        project: &Path,
+        extension: &Extension,
+        installation: Option<tempfile::TempDir>,
+        ctx: &Context,
+    ) -> Result<(), String> {
+        self.stop();
+        self.host = Some(
+            Host::start(project, extension, installation, ctx).map_err(|error| {
+                host_error(&extension.id, &error, &log_path(project, &extension.id))
+            })?,
+        );
+        Ok(())
+    }
+
     fn install(&mut self, project: &Path, ctx: &Context) {
         let Some(package) = rfd::FileDialog::new()
             .add_filter("VSIX", &["vsix"])
@@ -420,6 +444,16 @@ impl Extensions {
     }
 }
 
+fn host_error(id: &str, error: &io::Error, log: &Path) -> String {
+    t!(
+        "extension.error.host",
+        name = id,
+        error = error,
+        log = log.display()
+    )
+    .into_owned()
+}
+
 impl App {
     pub(super) fn poll_extensions(&mut self, ctx: &Context) {
         let Some(project) = self.workspace.as_ref().map(crate::Workspace::root) else {
@@ -432,19 +466,19 @@ impl App {
             && let Err(error) =
                 host.poll(project, &self.tabs, &mut self.extensions.next_document, ctx)
         {
-            self.status = t!(
-                "extension.error.host",
-                name = host.extension_id,
-                error = error,
-                log = host.log.display()
-            )
-            .into_owned();
+            self.status = host_error(&host.extension_id, &error, &host.log);
+            #[cfg(feature = "marketplace")]
+            self.marketplace.report_vsix_failure(&self.status);
             self.extensions.stop();
         }
     }
 
     pub(super) fn extension_panel(&mut self, ui: &mut Ui) {
-        let Some(project) = self.workspace.as_ref().map(crate::Workspace::root) else {
+        let Some(project) = self
+            .workspace
+            .as_ref()
+            .map(|workspace| workspace.root().to_owned())
+        else {
             return;
         };
         ui.separator();
@@ -456,7 +490,7 @@ impl App {
             )
             .clicked()
         {
-            self.extensions.install(project, ui.ctx());
+            self.extensions.install(&project, ui.ctx());
         }
         if self.extensions.installing.is_some() {
             ui.spinner();
@@ -480,21 +514,18 @@ impl App {
             }
         }
         if let Some((index, active)) = toggled {
-            self.extensions.stop();
+            #[cfg(feature = "marketplace")]
+            self.stop_marketplace_vsix();
             if active {
-                let extension = &self.extensions.installed[index];
-                match Host::start(project, extension, ui.ctx()) {
-                    Ok(host) => self.extensions.host = Some(host),
-                    Err(error) => {
-                        self.status = t!(
-                            "extension.error.host",
-                            name = extension.id,
-                            error = error,
-                            log = log_path(project, &extension.id).display()
-                        )
-                        .into_owned();
-                    }
+                let extension = self.extensions.installed[index].clone();
+                if let Err(message) = self
+                    .extensions
+                    .activate(&project, &extension, None, ui.ctx())
+                {
+                    self.status = message;
                 }
+            } else {
+                self.extensions.stop();
             }
             ui.ctx().request_repaint();
         }
@@ -612,8 +643,12 @@ exports.activate = ({subscriptions}) => {
             name: "Fixture".into(),
             root: root.clone(),
             entry,
+            #[cfg(feature = "marketplace")]
+            version: None,
         };
-        app.extensions.host = Some(Host::start(&root, &extension, &ctx)?);
+        app.extensions
+            .activate(&root, &extension, None, &ctx)
+            .map_err(io::Error::other)?;
         let uri = language::uri(&root.join(source))?;
         app.server_message(
             "language-server",
@@ -674,6 +709,61 @@ exports.activate = ({subscriptions}) => {
             app.status
         );
         language::stop_all(std::iter::empty());
+        Ok(())
+    }
+
+    #[cfg(feature = "marketplace")]
+    #[test]
+    fn staged_vsix_can_read_its_files_during_deactivation() -> io::Result<()> {
+        use std::io::{Seek, Write};
+        use zip::{ZipWriter, write::SimpleFileOptions};
+
+        if workspace::locate("node").is_none() {
+            return Ok(());
+        }
+        let _host_test = language::one_at_a_time();
+        let project = tempfile::tempdir()?;
+        let root = dunce::canonicalize(project.path())?;
+        fs::write(root.join("index.js"), "one")?;
+        fs::write(root.join("notes.txt"), "notes")?;
+        let mut archive = ZipWriter::new(tempfile::tempfile()?);
+        let options = SimpleFileOptions::default();
+        archive.start_file("extension/package.json", options)?;
+        archive.write_all(
+            br#"{
+            "publisher":"example","name":"lint","version":"1.0.0",
+            "main":"index.cjs","activationEvents":["onLanguage:javascript"]
+        }"#,
+        )?;
+        archive.start_file("extension/index.cjs", options)?;
+        archive.write_all(FIXTURE.as_bytes())?;
+        archive.write_all(
+            br"
+exports.deactivate = () => {
+    const fs = require('node:fs');
+    fs.writeFileSync('deactivated', fs.readFileSync(__filename).length > 0 ? 'yes' : 'no');
+};
+",
+        )?;
+        let mut archive = archive.finish()?;
+        archive.rewind()?;
+        let installation = tempfile::tempdir()?;
+        let staged = installation.path().to_path_buf();
+        let extension = vsix::stage_marketplace(archive, &staged, "example.lint", "1.0.0")?;
+        let ctx = Context::default();
+        let mut app = App::new(&ctx, None);
+        app.open_project(&root, &ctx);
+        app.open_tab(Path::new("notes.txt"));
+        app.open_tab(Path::new("index.js"));
+        app.extensions
+            .activate(&root, &extension, Some(installation), &ctx)
+            .map_err(io::Error::other)?;
+        wait_for(&mut app, &ctx, |app| app.problem_counts() == (2, 0));
+        app.extensions.stop();
+        assert_eq!(app.problem_counts(), (0, 0));
+        language::stop_all(std::iter::empty());
+        assert_eq!(fs::read_to_string(root.join("deactivated"))?, "yes");
+        assert!(!staged.exists());
         Ok(())
     }
 }

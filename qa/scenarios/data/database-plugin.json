@@ -1,0 +1,16 @@
+{
+  "name": "Run a SQLite query through the packaged database engine",
+  "feature": "data.database",
+  "fixture": "rust-basic",
+  "files": {
+    ".neruvik/config.json": "{\"databases\":{\"Local\":[{\"name\":\"SQLite test\",\"kind\":\"sqlite\",\"path\":\"workspace.db\"}]}}",
+    "query.sql": "SELECT 'worker result' AS result;"
+  },
+  "modes": ["headless"],
+  "steps": [
+    {"open": "query.sql"},
+    {"caret": [1, 1]},
+    {"keys": "Mod+Enter"},
+    {"expect": {"visible": "worker result"}}
+  ]
+}

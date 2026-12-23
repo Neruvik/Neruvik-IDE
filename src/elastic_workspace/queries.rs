@@ -1010,12 +1010,14 @@ impl App {
                     );
                     if matches!(run, Run::Profile) {
                         self.select_elastic_page(Page::Analysis, ctx);
-                        self.elastic_workspace.analysis.set_search(
+                        self.elastic_workspace.analysis.queue_profile(
                             call.1.trim_matches('/').trim_end_matches("/_search"),
                             &call.2,
+                            call.0,
                         );
+                    } else {
+                        self.run_elastic_query(ctx, call);
                     }
-                    self.run_elastic_query(ctx, call);
                 }
                 Err(error) => panel.queries.fail(error),
             }
@@ -1041,15 +1043,6 @@ impl App {
             self.elastic_workspace.query_call = None;
         }
     }
-}
-
-pub(super) fn profile_call(target: &str, body: &str) -> Result<Call, String> {
-    Draft {
-        target: target.into(),
-        body: body.into(),
-        ..Draft::default()
-    }
-    .request(Run::Profile)
 }
 
 pub(super) fn query_clause(sent: &Value) -> Value {

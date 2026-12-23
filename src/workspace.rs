@@ -1,5 +1,5 @@
+use neruvik_framework::Detected;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
-use serde_json::Value;
 use std::cell::RefCell;
 use std::{
     collections::{BTreeMap, HashMap},
@@ -291,103 +291,43 @@ impl Task {
     }
 }
 
-pub struct Plugin {
-    pub id: &'static str,
-    pub name: &'static str,
-    pub detect: fn(&Path) -> bool,
-    pub tasks: fn(&Path) -> Vec<Task>,
-}
-const PLUGINS: &[Plugin] = &[
-    Plugin {
-        id: "symfony",
-        name: "Symfony",
-        detect: |root| {
-            let composer = manifest(root, "composer.json");
-            root.join("bin/console").is_file()
-                && ["require", "require-dev"].iter().any(|section| {
-                    composer[section]
-                        .as_object()
-                        .is_some_and(|deps| deps.keys().any(|key| key.starts_with("symfony/")))
-                })
-        },
-        tasks: |root| {
-            vec![
-                Task::new(
-                    "Symfony · Routing",
-                    root,
-                    &["php", "bin/console", "debug:router", "--no-ansi"],
-                ),
-                Task::new(
-                    t!("workspace.symfony_container"),
-                    root,
-                    &["php", "bin/console", "debug:container", "--no-ansi"],
-                ),
-            ]
-        },
-    },
-    Plugin {
-        id: "vercube",
-        name: "Vercube",
-        detect: |root| {
-            let package = manifest(root, "package.json");
-            ["dependencies", "devDependencies"]
-                .iter()
-                .any(|section| package[section]["@vercube/core"].is_string())
-        },
-        tasks: |root| {
-            let mut tasks = Vec::new();
-            let package = manifest(root, "package.json");
-            let manager = ["pnpm", "yarn", "bun", "npm"]
-                .into_iter()
-                .find(|name| {
-                    package["packageManager"]
-                        .as_str()
-                        .is_some_and(|value| value.starts_with(&format!("{name}@")))
-                })
-                .unwrap_or_else(|| {
-                    if root.join("pnpm-lock.yaml").is_file() {
-                        "pnpm"
-                    } else {
-                        "npm"
-                    }
-                });
-            for script in ["dev", "build", "test"] {
-                if package["scripts"][script].is_string() {
-                    tasks.push(Task::new(
-                        format!("Vercube · {script}"),
-                        root,
-                        &[manager, "run", script],
-                    ));
-                }
-            }
-            tasks
-        },
-    },
-];
-
-fn manifest(root: &Path, name: &str) -> Value {
-    fs::read(root.join(name))
-        .ok()
-        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-        .unwrap_or_default()
+pub fn framework_host() -> neruvik_plugin_host::Host {
+    let plugin = crate::native_plugins::framework_registration();
+    #[cfg(test)]
+    if let Some(directory) = std::env::var_os("NERUVIK_QA_FRAMEWORK_PLUGIN_DIR") {
+        return neruvik_plugin_host::Host::installed_bundled_at(plugin, directory.into());
+    }
+    crate::native_plugins::bundled(plugin, true)
 }
 
-pub fn plugins(root: &Path) -> Vec<(&'static Plugin, PathBuf)> {
-    let mut matches = Vec::new();
-    for plugin in PLUGINS {
-        if (plugin.detect)(root) {
-            matches.push((plugin, root.to_path_buf()));
-        } else if plugin.id == "vercube" {
-            let api = root.join("apps/api");
-            if (plugin.detect)(&api) {
-                matches.push((plugin, api));
+pub fn discover_frameworks(client: &neruvik_plugin_host::Client, root: &Path) -> Vec<Detected> {
+    use neruvik_plugin_host::{Effect, RequestOptions};
+    for _ in 0..20 {
+        match client.invoke(
+            neruvik_framework::DISCOVER,
+            &root,
+            RequestOptions {
+                locale: &rust_i18n::locale(),
+                timeout: std::time::Duration::from_secs(5),
+                effect: Effect::ReadOnly,
+            },
+        ) {
+            Ok(found) => return found,
+            Err(neruvik_plugin_host::Error::Stopping) => {
+                std::thread::sleep(std::time::Duration::from_millis(100));
             }
+            Err(_) => break,
         }
     }
-    matches
+    Vec::new()
 }
 
-pub fn tasks(root: &Path, frameworks: &[(&Plugin, PathBuf)], settings: &Settings) -> Vec<Task> {
+#[cfg(test)]
+fn plugins(root: &Path) -> Vec<Detected> {
+    discover_frameworks(&framework_host().client(), root)
+}
+
+pub fn tasks(root: &Path, frameworks: &[Detected], settings: &Settings) -> Vec<Task> {
     let mut tasks = Vec::new();
     if root.join("Cargo.toml").is_file() {
         tasks.push(Task::new(
@@ -409,9 +349,18 @@ pub fn tasks(root: &Path, frameworks: &[(&Plugin, PathBuf)], settings: &Settings
     if root.join("Makefile").is_file() {
         tasks.push(Task::new(t!("workspace.make_default"), root, &["make"]));
     }
-    for (plugin, dir) in frameworks {
-        if !settings.disabled_plugins.iter().any(|id| id == plugin.id) {
-            tasks.extend((plugin.tasks)(dir));
+    for plugin in frameworks {
+        if !settings
+            .disabled_plugins
+            .iter()
+            .any(|id| id == plugin.kind.id())
+        {
+            let directory = root.join(&plugin.directory);
+            tasks.extend(plugin.tasks.iter().map(|task| Task {
+                label: task.label.clone(),
+                directory: directory.clone(),
+                args: task.args.iter().map(OsString::from).collect(),
+            }));
         }
     }
     tasks

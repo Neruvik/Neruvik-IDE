@@ -33,9 +33,6 @@ pub const MAX_TRANSCRIPT: usize = 2 * 1024 * 1024;
 /// The most bytes of one payload the history keeps; the rest is cut and counted.
 pub const MAX_PAYLOAD: usize = 256 * 1024;
 
-/// The largest message the client accepts; a larger one closes the connection.
-pub const MAX_MESSAGE: usize = 16 * 1024 * 1024;
-
 /// How many characters of a message a row shows.
 const PREVIEW_CHARS: usize = 400;
 

@@ -22,13 +22,42 @@ const CLICK_TIMEOUT: f64 = 3.0;
 /// Run one scenario file, or return `None` when it does not run headless.
 pub fn run(file: &Path) -> Result<Option<Report>, String> {
     let scenario = Scenario::load(file)?;
+    #[cfg(feature = "marketplace")]
+    let mut scenario = scenario;
     if !cfg!(feature = "http-scripts") && scenario.feature == "data.http-scripts" {
+        return Ok(None);
+    }
+    if !cfg!(feature = "sqlite") && scenario.feature == "data.database" {
+        return Ok(None);
+    }
+    let uses_marketplace = matches!(
+        scenario.feature.as_str(),
+        "extensions.marketplace" | "extensions.native-registration" | "extensions.sdk-counter"
+    ) || marketplace_database(&scenario.feature).is_some();
+    if !cfg!(feature = "marketplace") && uses_marketplace {
         return Ok(None);
     }
     if !scenario.modes.contains(&Mode::Headless) {
         return Ok(None);
     }
+    #[cfg(feature = "marketplace")]
+    if let Some(kind) = marketplace_database(&scenario.feature)
+        && !prepare_marketplace_database(&mut scenario, kind)?
+    {
+        return Ok(None);
+    }
     let project = runner::prepare_project(file, &scenario)?;
+    #[cfg(feature = "marketplace")]
+    if marketplace_database(&scenario.feature) == Some(neruvik_database::Kind::Sqlite) {
+        rusqlite::Connection::open(project.root.join(".neruvik/marketplace-qa.db"))
+            .and_then(|db| db.execute_batch("CREATE TABLE marketplace_qa (id INTEGER)"))
+            .map_err(|error| error.to_string())?;
+    }
+    #[cfg(feature = "marketplace")]
+    let marketplace_profile = uses_marketplace
+        .then(tempfile::tempdir)
+        .transpose()
+        .map_err(|error| error.to_string())?;
     let os = scenario.os.map_or_else(simulated_os, Into::into);
 
     let mut harness = Harness::builder()
@@ -48,18 +77,38 @@ pub fn run(file: &Path) -> Result<Option<Report>, String> {
     // system's fonts have in a real window, so draw a box as the app does.
     ctx.set_missing_glyph_policy(egui::epaint::text::MissingGlyphPolicy::Tofu);
     let preferences = runner::preferences(&scenario)?;
-    *harness.state_mut() = Some(isolated_app(&ctx, &project.root, &scenario, preferences));
+    let installation = (scenario.feature == "extensions.native-manifest")
+        .then(rejected_plugin_installation)
+        .transpose()
+        .map_err(|error| error.to_string())?;
+    let trusted_root = installation.as_ref().map(tempfile::TempDir::path);
+    let app = isolated_app(&ctx, &project.root, &scenario, preferences, trusted_root);
+    #[cfg(feature = "marketplace")]
+    let app = if let Some(profile) = marketplace_profile.as_ref() {
+        with_marketplace(app, &ctx, profile.path(), file, &mut scenario)?
+    } else {
+        app
+    };
+    *harness.state_mut() = Some(app);
 
     let shown = file
         .strip_prefix(env!("CARGO_MANIFEST_DIR"))
         .unwrap_or(file);
-    let mut runner = Runner::new(
+    let runner = Runner::new(
         scenario,
         shown.to_path_buf(),
         Mode::Headless,
         os,
         project.root,
     );
+    Ok(Some(run_frames(&mut harness, &ctx, runner)))
+}
+
+fn run_frames(
+    harness: &mut Harness<'_, Option<App>>,
+    ctx: &egui::Context,
+    mut runner: Runner,
+) -> Report {
     let start = Instant::now();
     // The label of the widget to click once it is on screen, and since when.
     let mut clicking: Option<(String, f64, PointerButton)> = None;
@@ -73,7 +122,7 @@ pub fn run(file: &Path) -> Result<Option<Report>, String> {
             runner.fail(
                 format!("ran longer than {SCENARIO_LIMIT:?}"),
                 Some(app),
-                &ctx,
+                ctx,
             );
             break;
         }
@@ -83,7 +132,7 @@ pub fn run(file: &Path) -> Result<Option<Report>, String> {
         let input = if clicking.is_some() {
             Input::Nothing
         } else {
-            runner.before_frame(app, &ctx, now)
+            runner.before_frame(app, ctx, now)
         };
         match input {
             Input::Nothing => {}
@@ -100,10 +149,10 @@ pub fn run(file: &Path) -> Result<Option<Report>, String> {
             }
         }
         if let Some((label, since, button)) = &clicking {
-            match click(&harness, label, *button, &mut seen_at) {
+            match click(harness, label, *button, &mut seen_at) {
                 Ok(true) => (clicking, seen_at) = (None, None),
                 Err(problem) if now - since >= CLICK_TIMEOUT => {
-                    runner.fail_click(problem, harness.state().as_ref(), &ctx);
+                    runner.fail_click(problem, harness.state().as_ref(), ctx);
                     break;
                 }
                 Ok(false) | Err(_) => {}
@@ -119,9 +168,9 @@ pub fn run(file: &Path) -> Result<Option<Report>, String> {
                 runner.set_clipboard(text.clone());
             }
         }
-        let visible = |label: &str| named(&harness, label).next().is_some();
+        let visible = |label: &str| named(harness, label).next().is_some();
         if let Some(app) = harness.state().as_ref() {
-            runner.after_frame(app, &ctx, start.elapsed().as_secs_f64(), Some(&visible));
+            runner.after_frame(app, ctx, start.elapsed().as_secs_f64(), Some(&visible));
         }
         // Saving, searching and reloading happen on worker threads: give them time.
         std::thread::sleep(Duration::from_millis(1));
@@ -135,7 +184,7 @@ pub fn run(file: &Path) -> Result<Option<Report>, String> {
     if let Some(app) = harness.state_mut().as_mut() {
         app.shutdown();
     }
-    Ok(Some(runner.report()))
+    runner.report()
 }
 
 /// What a person would call this widget: its label, the hint of an empty text field, or
@@ -224,17 +273,135 @@ fn isolated_app(
     root: &Path,
     scenario: &Scenario,
     preferences: preferences::Preferences,
+    trusted_root: Option<&Path>,
 ) -> App {
     let mut app = App::new(ctx, None);
     app.recent_path = None;
     app.preferences_path = None;
     app.preferences = preferences;
+    let elastic_root = trusted_root
+        .map(Path::to_owned)
+        .or_else(|| std::env::var_os("NERUVIK_QA_ELASTIC_PLUGIN_DIR").map(PathBuf::from));
+    if let Some(directory) = elastic_root {
+        app.elastic_host = neruvik_plugin_host::Host::installed_at(directory);
+    }
+    app.elastic_host
+        .set_enabled(app.preferences.elasticsearch_enabled);
     app.language_servers = !scenario.language_servers.is_empty();
     // A deleted file goes to a folder of the project, not into the person's own trash.
     app.tree_state.disposal =
         crate::tree_ops::Disposal::Folder(root.join(".neruvik").join("trash"));
     app.open_project(root, ctx);
     app
+}
+
+fn rejected_plugin_installation() -> std::io::Result<tempfile::TempDir> {
+    use neruvik_plugin_api::{Identity, Manifest, Permission};
+    let directory = tempfile::tempdir()?;
+    let identity = Identity::elastic();
+    let manifest = Manifest {
+        id: identity.id,
+        name: "Elasticsearch".into(),
+        version: "1.0.0".into(),
+        protocol_version: identity.protocol_version,
+        capabilities: identity.capabilities,
+        executable: format!("neruvik-elastic{}", std::env::consts::EXE_SUFFIX),
+        permissions: vec![Permission::WorkspaceWrite],
+        dependencies: vec![],
+    };
+    std::fs::write(directory.path().join(&manifest.executable), [])?;
+    std::fs::write(
+        directory.path().join("neruvik-elastic.json"),
+        serde_json::to_vec(&manifest)?,
+    )?;
+    Ok(directory)
+}
+
+fn marketplace_database(feature: &str) -> Option<neruvik_database::Kind> {
+    use neruvik_database::Kind;
+    match feature {
+        "extensions.marketplace-sqlite" => Some(Kind::Sqlite),
+        "extensions.marketplace-postgres" => Some(Kind::Postgres),
+        "extensions.marketplace-mysql" => Some(Kind::Mysql),
+        _ => None,
+    }
+}
+
+#[cfg(feature = "marketplace")]
+fn prepare_marketplace_database(
+    scenario: &mut Scenario,
+    kind: neruvik_database::Kind,
+) -> Result<bool, String> {
+    use neruvik_database::Kind;
+    let port_variable = match kind {
+        Kind::Sqlite => None,
+        Kind::Postgres => Some("NERUVIK_QA_MARKETPLACE_POSTGRES_PORT"),
+        Kind::Mysql => Some("NERUVIK_QA_MARKETPLACE_MYSQL_PORT"),
+    };
+    let settings = std::path::PathBuf::from(".neruvik/config.json");
+    if let Some(variable) = port_variable {
+        let Some(port) = std::env::var_os(variable) else {
+            return Ok(false);
+        };
+        let port = port
+            .to_str()
+            .and_then(|port| port.parse::<std::num::NonZeroU16>().ok())
+            .ok_or_else(|| format!("{variable} must be a local TCP port"))?;
+        let config = scenario
+            .files
+            .get_mut(&settings)
+            .ok_or("Missing saved data source in the Marketplace database scenario")?;
+        *config = config.replace("${DB_PORT}", &port.to_string());
+    }
+    let config = scenario
+        .files
+        .get(&settings)
+        .ok_or("Missing saved data source in the Marketplace database scenario")?;
+    scenario
+        .steps
+        .push(scenario::Step::Expect(Box::new(scenario::Expect {
+            files: [(settings, config.clone())].into(),
+            ..scenario::Expect::default()
+        })));
+    Ok(true)
+}
+
+#[cfg(feature = "marketplace")]
+fn with_marketplace(
+    mut app: App,
+    ctx: &egui::Context,
+    profile: &Path,
+    file: &Path,
+    scenario: &mut Scenario,
+) -> Result<App, String> {
+    match scenario.feature.as_str() {
+        "extensions.native-registration" => {
+            let binary = super::fakes::compiled(file)?;
+            crate::marketplace::tests::seed_sdk_ui(profile, &binary)?;
+        }
+        "extensions.sdk-counter" => {
+            let (catalog, key) = crate::marketplace::tests::counter_catalog(profile)?;
+            for step in &mut scenario.steps {
+                if let scenario::Step::Paste(text) = step {
+                    match text.as_str() {
+                        "${COUNTER_CATALOG}" => *text = catalog.display().to_string(),
+                        "${COUNTER_PUBLIC_KEY}" => text.clone_from(&key),
+                        _ => {}
+                    }
+                }
+            }
+        }
+        feature => {
+            if let Some(kind) = marketplace_database(feature) {
+                crate::marketplace::tests::seed_database_ui(profile, kind)?;
+            } else {
+                crate::marketplace::tests::seed_ui(profile)?;
+            }
+        }
+    }
+    app.marketplace =
+        crate::marketplace::Marketplace::new(Some(&profile.join("preferences.json")), ctx);
+    Ok(app)
 }
 
 /// The scenario folder of the repository.
