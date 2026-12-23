@@ -281,6 +281,8 @@ pub struct Panel {
     compare_to: stash::Rev,
     compare_untracked: bool,
     compare_files: Option<Result<stash::Listing, String>>,
+    /// The files have to be listed again. Those listed before stay on screen until then.
+    compare_stale: bool,
     compare_infos: std::collections::HashMap<String, stash::RevInfo>,
     /// What is typed in the filter of a revision picker.
     compare_filter: String,
@@ -622,10 +624,12 @@ impl App {
             let pushed = std::mem::take(&mut self.git.pushing);
             let committed = matches!(done, Some(Done::Commit | Done::CommitPush));
             let error = self.route_remote_result(pushed, committed, error, log);
-            self.git.stashes = stashes;
+            if self.git.stashes != stashes {
+                self.git.stashes = stashes;
+                self.git.stash_files.clear();
+            }
             self.git.branch_tab.listed(listed);
-            self.git.stash_files.clear();
-            self.git.compare_files = None;
+            self.git.compare_stale = true;
             self.git.stash_open = self
                 .git
                 .stash_open
@@ -910,6 +914,26 @@ mod tests {
         }
         let status = app.git.status.as_ref().expect("a status");
         assert_eq!(status.staged.len(), 1);
+        Ok(())
+    }
+
+    #[test]
+    fn compared_files_stay_listed_while_the_status_is_read_again() -> io::Result<()> {
+        let dir = tempfile::tempdir()?;
+        init_repo(dir.path(), &[]);
+        let ctx = Context::default();
+        let mut app = App::new(&ctx, None);
+        app.recent_path = None;
+        app.open_project(dir.path(), &ctx);
+        app.git.compare_files = Some(Ok(stash::Listing::default()));
+        app.run_git(Action::Refresh, &ctx);
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while app.git.job.is_some() && Instant::now() < deadline {
+            app.poll_git(&ctx);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(app.git.compare_files.is_some(), "a click still finds them");
+        assert!(app.git.compare_stale, "and they are listed again");
         Ok(())
     }
 
