@@ -76,7 +76,7 @@ Protocol initialization succeeded. Opening the JavaScript fixture made the host 
 
 A separate IPC probe forked the bundled `server/out/eslintServer.js` with `--node-ipc` from the same fixture. It sent `initialize` with `workspace.configuration: true`, `textDocument.diagnostic: {}`, and the fixture as its workspace folder. The server advertised `diagnosticProvider.identifier: "eslint"` and `workspaceDiagnostics: false`. After `initialized` and `textDocument/didOpen` with `const unused = 1;`, the probe sent `textDocument/diagnostic` with the file URI and identifier `eslint`. The server requested `workspace/configuration` with that file as `scopeUri` and an empty section.
 
-With the `[null]` reply returned by [Neruvik's native LSP handler](../src/main.rs), the pull failed with `Cannot read properties of null (reading 'workingDirectory')`. A fresh session succeeded with the reply below. Use the absolute fixture directory URI for `FIXTURE_URI`.
+With the `[null]` reply returned by [Neruvik's native LSP handler](../src/app/lsp.rs), the pull failed with `Cannot read properties of null (reading 'workingDirectory')`. A fresh session succeeded with the reply below. Use the absolute fixture directory URI for `FIXTURE_URI`.
 
 ```json
 [
