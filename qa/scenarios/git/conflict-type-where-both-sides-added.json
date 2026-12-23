@@ -95,7 +95,7 @@
       "click": "Result"
     },
     {
-      "keys": "Mod+Home End"
+      "keys": "ArrowUp ArrowUp ArrowUp End"
     },
     {
       "type": "\nmine"

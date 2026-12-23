@@ -106,7 +106,7 @@
       "click": "Result"
     },
     {
-      "keys": "Mod+End"
+      "keys": "ArrowDown ArrowDown ArrowDown ArrowDown ArrowDown ArrowDown ArrowDown ArrowDown End"
     },
     {
       "type": "end"
