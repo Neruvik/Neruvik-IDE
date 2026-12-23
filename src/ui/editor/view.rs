@@ -205,8 +205,18 @@ pub(super) struct EditorView<'app> {
     pub(super) blame: Option<BlameColumn<'app>>,
     /// The blocks of the real text that can be folded.
     pub(super) blocks: &'app [Block],
+    pub(super) access: Access,
+}
+
+/// What can be done in a view.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Access {
+    /// The view that commands act on.
+    Front,
+    /// Another view on screen: it is edited once it takes the keyboard.
+    Beside,
     /// The text can be selected and copied but not changed.
-    pub(super) read_only: bool,
+    Read,
 }
 
 /// The gutter's blame column.
@@ -413,6 +423,18 @@ pub(crate) struct Edit {
     /// The width of the longest line.
     pub(crate) width: f32,
     pub(crate) response: Option<egui::Response>,
+}
+
+impl Edit {
+    /// Whether something was done in the view that is for the app to act on.
+    pub(super) fn asks(&self) -> bool {
+        self.changed
+            || self.request.is_some()
+            || self.menu_action.is_some()
+            || self.gutter.is_some()
+            || self.unfold.is_some()
+            || self.fold_command.is_some()
+    }
 }
 
 impl EditorView<'_> {
@@ -663,7 +685,7 @@ impl EditorView<'_> {
                 blocks: self.blocks,
                 blame: self.blame.and_then(|column| column.lines),
             },
-            caret: if self.read_only {
+            caret: if self.access == Access::Read {
                 CaretLine::None
             } else if self.look.current_line {
                 CaretLine::Barred(active_line)
@@ -830,7 +852,7 @@ impl EditorView<'_> {
             mac: ui.ctx().os() == egui::os::OperatingSystem::Mac,
             row_height: self.look.row_height,
             char_width: ui.fonts_mut(|fonts| fonts.glyph_width(&self.look.font, ' ')),
-            php: !self.read_only && crate::phpdoc::is_php(path),
+            php: self.access != Access::Read && crate::phpdoc::is_php(path),
             expanded: std::cell::Cell::default(),
         }
     }
@@ -878,7 +900,7 @@ impl EditorView<'_> {
         };
         let mut pointer = self.pointer(ui, &tab.relative, carets, fold);
         let selection = widget_selection(ui.ctx(), self.id);
-        let mut recorder = if self.read_only {
+        let mut recorder = if self.access == Access::Read {
             crate::foldview::Recorder::read_only(&mut tab.text)
         } else {
             crate::foldview::Recorder::new(&mut tab.text, selection)
@@ -894,7 +916,7 @@ impl EditorView<'_> {
             .extension(&mut pointer)
             .show(ui);
         let changes = recorder.into_changes();
-        if !self.read_only {
+        if self.access == Access::Front {
             Layout::of(&output).store(ui.ctx());
         }
         if self.look.blanks {
@@ -957,7 +979,7 @@ impl EditorView<'_> {
                 fold.map(|fold| fold.projection),
             );
         }
-        if !self.read_only {
+        if self.access != Access::Read {
             self.take_requests(ui, &output, carets, &mut edit);
         }
         edit

@@ -696,7 +696,7 @@ impl App {
         let mut keep = Vec::new();
         if ctx.memory(|memory| memory.has_focus(id)) {
             keep.push(tab.view.cursor);
-            keep.extend(self.carets.list().iter().map(|caret| caret.head));
+            keep.extend(tab.view.carets.list().iter().map(|caret| caret.head));
         }
         sides.ensure_alignment(&keep);
         if let Some(cached) = sides.cache.take() {

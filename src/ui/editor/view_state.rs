@@ -1,6 +1,10 @@
 //! What one view of a document keeps for itself, apart from the text it shows.
 
 use super::Highlight;
+use crate::Completion;
+use crate::carets::{Carets, Keys};
+use crate::documentation::Part;
+use crate::folding::Block;
 use crate::foldview::FoldView;
 
 /// Where a view of a document is shown.
@@ -13,34 +17,43 @@ pub(crate) enum Place {
     Compare,
 }
 
-/// The caret, the folds and the colored text of one view of a document.
+/// What one view of a document keeps: the carets, the folds, the colored text and the lists
+/// open at the caret.
 ///
-/// A document is shown in one place at a time. [`Self::show_in`] puts the state of the place
-/// it was in aside, so that each place keeps its own caret and folds.
+/// The document's current view is the one that is drawn or that commands act on; the others
+/// are kept aside. [`Self::show_in`] makes another one current, so that each place keeps its
+/// own caret and folds.
 #[derive(Default)]
 pub(crate) struct ViewState {
     pub(crate) place: Place,
     /// The primary caret, in characters of the real text.
     pub(crate) cursor: usize,
+    /// All the carets while there are several, and their gestures.
+    pub(crate) carets: Carets,
     /// What is folded, and the text the view shows for it.
     pub(crate) folds: FoldView,
     pub(crate) highlight: Option<Highlight>,
     /// The comparison whose unchanged lines are folded in this view.
     pub(crate) folded_for: Option<u64>,
-    aside: Option<Box<Aside>>,
+    /// The suggestions listed at the caret.
+    pub(crate) completion: Completion,
+    /// The documentation the last hover request brought.
+    pub(crate) hover: Option<Vec<Part>>,
+    /// The views in other places; those have none of their own.
+    aside: Vec<Self>,
+    /// The text when the view was put aside.
+    seen: String,
 }
 
-/// The state of the place the document is not shown in, and the text it was last for.
-struct Aside {
-    view: ViewState,
-    text: String,
-}
-
-/// Whether the document came from another place.
+/// How a view became the current one.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Arrival {
     Stayed,
-    Moved,
+    New,
+    /// The view was aside, and the text is the same as then.
+    Back,
+    /// The view was aside, and the text was edited since.
+    Edited,
 }
 
 impl ViewState {
@@ -51,31 +64,92 @@ impl ViewState {
         if self.place == place {
             return Arrival::Stayed;
         }
-        let next = match self.aside.take() {
-            Some(aside) => {
-                let mut view = aside.view;
-                view.cursor = carried(view.cursor, &aside.text, text);
-                view
+        let mut aside = std::mem::take(&mut self.aside);
+        let found = aside.iter().position(|view| view.place == place);
+        let (mut next, arrival) = if let Some(index) = found {
+            let mut view = aside.swap_remove(index);
+            if view.seen == text {
+                (view, Arrival::Back)
+            } else {
+                view.cursor = carried(view.cursor, &view.seen, text);
+                // The lists were for the text before.
+                view.close_lists();
+                (view, Arrival::Edited)
             }
-            None => Self {
+        } else {
+            let mut view = Self {
                 place,
                 cursor: self.cursor,
                 ..Self::default()
-            },
+            };
+            view.carets.take_keys(self.carets.keys());
+            (view, Arrival::New)
         };
-        let view = std::mem::replace(self, next);
-        self.aside = Some(Box::new(Aside {
-            view,
-            text: text.to_owned(),
-        }));
-        Arrival::Moved
+        if self.seen != text {
+            text.clone_into(&mut self.seen);
+        }
+        std::mem::swap(self, &mut next);
+        aside.push(next);
+        self.aside = aside;
+        arrival
+    }
+
+    /// Ends what was in progress in this view when commands go on to another one: extra
+    /// carets, input held for its next frame, and the lists at the caret. The state of
+    /// the carets' keys goes on to the other view.
+    pub(crate) fn leave(&mut self) -> Keys {
+        self.carets.reset();
+        self.carets.later.clear();
+        self.close_lists();
+        self.carets.keys()
+    }
+
+    /// Leaves this view if the document is about to be shown in `place` instead.
+    pub(super) fn leave_for(&mut self, place: Place) {
+        if self.place == place {
+            return;
+        }
+        let keys = self.leave();
+        if let Some(next) = self.aside_in(place) {
+            next.carets.take_keys(keys);
+        }
+    }
+
+    /// Leaves the view kept aside for `place`; as [`Self::leave`].
+    pub(super) fn leave_aside(&mut self, place: Place) -> Option<Keys> {
+        self.aside_in(place).map(Self::leave)
+    }
+
+    fn aside_in(&mut self, place: Place) -> Option<&mut Self> {
+        self.aside.iter_mut().find(|view| view.place == place)
+    }
+
+    fn close_lists(&mut self) {
+        self.completion = Completion::default();
+        self.hover = None;
+    }
+
+    /// Takes the blocks a server reported for `text` to fold, in every place.
+    pub(crate) fn report(&mut self, text: &str, blocks: &[Block]) {
+        for view in &mut self.aside {
+            view.folds.report(text, blocks.to_vec());
+        }
+        self.folds.report(text, blocks.to_vec());
     }
 
     /// Forgets what a server reported to fold, in every place.
     pub(crate) fn forget_reports(&mut self) {
         self.folds.forget_reports();
-        if let Some(aside) = &mut self.aside {
-            aside.view.folds.forget_reports();
+        for view in &mut self.aside {
+            view.folds.forget_reports();
+        }
+    }
+
+    /// Colors the text anew in every place.
+    pub(crate) fn forget_colors(&mut self) {
+        self.highlight = None;
+        for view in &mut self.aside {
+            view.highlight = None;
         }
     }
 }
@@ -128,11 +202,13 @@ mod tests {
             ..ViewState::default()
         };
         assert_eq!(view.show_in(Place::Tab, "abcd"), Arrival::Stayed);
-        assert_eq!(view.show_in(Place::Compare, "abcd"), Arrival::Moved);
+        assert_eq!(view.show_in(Place::Compare, "abcd"), Arrival::New);
         assert_eq!(view.cursor, 3, "a new place starts at the same caret");
         view.cursor = 0;
-        view.show_in(Place::Tab, "XXabcd");
+        assert_eq!(view.show_in(Place::Tab, "XXabcd"), Arrival::Edited);
         assert_eq!(view.cursor, 5, "the caret stays with its text");
+        assert_eq!(view.show_in(Place::Compare, "XXabcd"), Arrival::Back);
+        assert_eq!(view.show_in(Place::Tab, "XXabcd"), Arrival::Back);
         view.show_in(Place::Compare, "XXabcd");
         assert_eq!((view.place, view.cursor), (Place::Compare, 0));
     }

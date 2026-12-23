@@ -65,10 +65,10 @@ impl App {
                             status_text(ui, if tab.crlf { "CRLF" } else { "LF" });
                             status_text(ui, "UTF-8");
                             status_text(ui, &format!("{}:{}", line + 1, character + 1));
-                            if self.carets.is_multi() {
-                                status_text(ui, &caret_count(self.carets.len()));
+                            if tab.view.carets.is_multi() {
+                                status_text(ui, &caret_count(tab.view.carets.len()));
                             }
-                            if self.carets.column {
+                            if tab.view.carets.column {
                                 status_text(ui, &t!("statusbar.column_mode"));
                             }
                         }

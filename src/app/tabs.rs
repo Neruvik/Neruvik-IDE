@@ -83,8 +83,7 @@ impl App {
             tab.viewed = self.view_clock;
         }
         if self.active != Some(index) {
-            self.active = Some(index);
-            self.reset_suggestions();
+            self.activate(index);
             self.focus_editor = true;
         }
     }
@@ -201,6 +200,9 @@ impl App {
     }
 
     pub(crate) fn remove_file_tab(&mut self, index: usize) {
+        let keys = (self.active == Some(index))
+            .then(|| self.editor_view().map(|view| view.carets.keys()))
+            .flatten();
         let tab = self.tabs.remove(index);
         self.extensions.close(&tab.relative);
         // Its folding ranges would come for a text a tab opened again may not have.
@@ -224,6 +226,9 @@ impl App {
                 Some(active.min(self.tabs.len() - 1))
             }
         });
+        if let (Some(keys), Some(view)) = (keys, self.editor_view_mut()) {
+            view.carets.take_keys(keys);
+        }
     }
 
     pub(crate) fn revert(&mut self) {

@@ -196,7 +196,9 @@ impl App {
             .filter(|_| self.editor_shown() && claimed.is_empty())
             && self.line_shortcuts(ctx, index)
         {
-            self.carets.collapse();
+            if let Some(view) = self.editor_view_mut() {
+                view.carets.collapse();
+            }
             self.editor_changed(ctx);
         }
         // The shell owns Ctrl keys and Escape; on macOS the Command shortcuts still work.
@@ -217,7 +219,10 @@ impl App {
             }
         }
         self.double_shift(ctx);
-        if self.editor_focused(ctx) && !self.completion.items.is_empty() {
+        let listed = self
+            .editor_view()
+            .is_some_and(|view| !view.completion.items.is_empty());
+        if listed && self.editor_focused(ctx) {
             self.completion_keys(ctx);
         }
         self.code_action_keys(ctx);
@@ -229,7 +234,7 @@ impl App {
             return Vec::new();
         }
         let mac = ctx.os() == egui::os::OperatingSystem::Mac;
-        let armed = self.carets.tap.armed;
+        let armed = self.editor_view().is_some_and(|view| view.carets.tap.armed);
         ctx.input(|input| {
             input
                 .events
@@ -341,7 +346,9 @@ impl App {
             Key::F12 if modifiers.shift => self.request(Operation::References, ctx, false),
             Key::F12 => self.request(Operation::Definition, ctx, false),
             Key::Escape => {
-                self.carets.collapse();
+                if let Some(view) = self.editor_view_mut() {
+                    view.carets.collapse();
+                }
                 self.palette.open = false;
                 self.search.open = false;
                 self.scratch.open = false;
@@ -373,7 +380,6 @@ impl App {
 
     /// Arrows move through the completion list; Tab or Enter inserts the selected one.
     fn completion_keys(&mut self, ctx: &Context) {
-        let count = self.completion.items.len();
         // Enter that writes a doc block belongs to the editor, not to the list.
         let writes_block =
             ctx.input(|input| input.key_pressed(Key::Enter)) && self.enter_writes_block(ctx);
@@ -381,19 +387,24 @@ impl App {
             self.clear_completions();
             return;
         }
+        let Some(completion) = self.editor_view_mut().map(|view| &mut view.completion) else {
+            return;
+        };
+        let count = completion.items.len();
         if ctx.input_mut(|input| input.consume_key(egui::Modifiers::NONE, Key::ArrowDown)) {
-            self.completion.index = (self.completion.index + 1) % count;
-            self.completion.scroll_to_selection = true;
+            completion.index = (completion.index + 1) % count;
+            completion.scroll_to_selection = true;
         }
         if ctx.input_mut(|input| input.consume_key(egui::Modifiers::NONE, Key::ArrowUp)) {
-            self.completion.index = (self.completion.index + count - 1) % count;
-            self.completion.scroll_to_selection = true;
+            completion.index = (completion.index + count - 1) % count;
+            completion.scroll_to_selection = true;
         }
         if ctx.input_mut(|input| {
             input.consume_key(egui::Modifiers::NONE, Key::Tab)
                 || input.consume_key(egui::Modifiers::NONE, Key::Enter)
         }) {
-            self.insert_completion(self.completion.index);
+            let index = completion.index;
+            self.insert_completion(index);
         }
     }
 }

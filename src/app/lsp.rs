@@ -344,7 +344,13 @@ impl App {
 
     pub(crate) fn request(&mut self, operation: Operation, ctx: &Context, quiet: bool) {
         match operation {
-            Operation::Complete if self.carets.is_multi() => return,
+            Operation::Complete
+                if self
+                    .editor_view()
+                    .is_some_and(|view| view.carets.is_multi()) =>
+            {
+                return;
+            }
             Operation::Complete => self.request_syntax_completion(),
             Operation::Format if self.active.is_some_and(|index| self.format_locally(index)) => {
                 return;
@@ -357,17 +363,18 @@ impl App {
 
     pub(crate) fn request_syntax_completion(&mut self) {
         self.clear_completions();
-        self.completion.index = 0;
-        self.completion.scroll_to_selection = true;
-        if let Some(syntax) = self
-            .active
-            .and_then(|index| completion::Syntax::at_caret(&self.tabs[index]))
-        {
-            self.completion.items.push(completion::Item::Syntax(syntax));
-        }
-        if let Some(tab) = self.active.and_then(|index| self.tabs.get(index)) {
-            let local = completion::local_items(self, tab);
-            self.completion.items.extend(local);
+        let Some(tab) = self.active.and_then(|index| self.tabs.get(index)) else {
+            return;
+        };
+        let mut items: Vec<_> = completion::Syntax::at_caret(tab)
+            .map(completion::Item::Syntax)
+            .into_iter()
+            .collect();
+        items.extend(completion::local_items(self, tab));
+        if let Some(view) = self.editor_view_mut() {
+            view.completion.index = 0;
+            view.completion.scroll_to_selection = true;
+            view.completion.items = items;
         }
     }
 
@@ -392,7 +399,7 @@ impl App {
             return;
         };
         let tab = &self.tabs[index];
-        let show_local = operation == Operation::Complete && !self.completion.items.is_empty();
+        let show_local = operation == Operation::Complete && !tab.view.completion.items.is_empty();
         let Some((lang, default)) = request_language(tab, quiet || show_local, &mut self.status)
         else {
             return;
@@ -492,6 +499,7 @@ impl App {
                     server: key.clone(),
                     operation,
                     path: tab.relative.clone(),
+                    place: tab.view.place,
                     changes: tab.changes,
                     cursor: tab.view.cursor,
                     sent: Instant::now(),
@@ -561,8 +569,7 @@ impl App {
                 });
         // An answer without ranges still ends the asking for this text.
         tab.view
-            .folds
-            .report(&tab.text, folding::from_ranges(&tab.text, &ranges));
+            .report(&tab.text, &folding::from_ranges(&tab.text, &ranges));
     }
 
     pub(crate) fn response(&mut self, request: &Request, message: &Value) {
@@ -570,10 +577,11 @@ impl App {
             self.folding_arrived(request, message);
             return;
         }
-        let Some(tab) = self.active.map(|index| &self.tabs[index]) else {
+        let Some(tab) = self.active.map(|index| &mut self.tabs[index]) else {
             return;
         };
         if request.path != tab.relative
+            || request.place != tab.view.place
             || request.changes != tab.changes
             || request.cursor != tab.view.cursor
         {
@@ -588,16 +596,17 @@ impl App {
         match request.operation {
             Operation::Complete => {
                 if let Some(items) = result.as_array().or_else(|| result["items"].as_array()) {
-                    self.completion.server.clone_from(&request.server);
-                    let remaining = 50_usize.saturating_sub(self.completion.items.len());
-                    self.completion.items.extend(
+                    let completion = &mut tab.view.completion;
+                    completion.server.clone_from(&request.server);
+                    let remaining = 50_usize.saturating_sub(completion.items.len());
+                    completion.items.extend(
                         items
                             .iter()
                             .take(remaining)
                             .cloned()
                             .map(completion::Item::Server),
                     );
-                    self.completion.scroll_to_selection = true;
+                    completion.scroll_to_selection = true;
                 }
             }
             Operation::References => self.receive_locations(ui::references::Kind::Usages, result),
@@ -624,7 +633,7 @@ impl App {
             Operation::FoldingRange => {}
             Operation::Hover => {
                 let parts = documentation::hover_parts(&result["contents"]);
-                self.hover = (!parts.is_empty()).then_some(parts);
+                tab.view.hover = (!parts.is_empty()).then_some(parts);
             }
         }
     }
@@ -704,6 +713,7 @@ mod tests {
                 server: server.into(),
                 operation: Operation::Definition,
                 path: PathBuf::from("main.rs"),
+                place: crate::ui::editor::Place::Tab,
                 changes: 0,
                 cursor: 0,
                 sent: Instant::now(),
@@ -783,6 +793,7 @@ mod tests {
             server: "go".into(),
             operation: Operation::CallHierarchy,
             path: PathBuf::from("main.go"),
+            place: crate::ui::editor::Place::Tab,
             changes: 0,
             cursor: 0,
             sent: Instant::now(),
@@ -965,7 +976,8 @@ mod tests {
         ctx: &Context,
         wanted: impl Fn(&completion::Item) -> bool,
     ) {
-        editor.completion.index = editor
+        editor.tabs[0].view.completion.index = editor.tabs[0]
+            .view
             .completion
             .items
             .iter()
@@ -975,7 +987,7 @@ mod tests {
         let deadline = Instant::now() + Duration::from_secs(15);
         while Instant::now() < deadline {
             editor.poll(ctx);
-            let documented = editor.completion.documented.as_ref();
+            let documented = editor.tabs[0].view.completion.documented.as_ref();
             if documented.is_some_and(|documented| documented.parts.iter().any(counts_the_matches))
             {
                 return;
@@ -1043,11 +1055,16 @@ mod tests {
         editor.tabs[0].view.cursor = PHP_ACTION.find("find").expect("method name in fixture") + 2;
         let is_find = |item: &completion::Item| item.presentation().0.starts_with("find");
         wait_for_php(&mut editor, &ctx, Operation::Complete, |editor| {
-            editor.completion.items.iter().any(is_find)
+            editor.tabs[0].view.completion.items.iter().any(is_find)
         });
         expect_documentation(&mut editor, &ctx, is_find);
         wait_for_php(&mut editor, &ctx, Operation::Hover, |editor| {
-            editor.hover.iter().flatten().any(counts_the_matches)
+            editor.tabs[0]
+                .view
+                .hover
+                .iter()
+                .flatten()
+                .any(counts_the_matches)
         });
         wait_for_php(&mut editor, &ctx, Operation::Definition, |editor| {
             editor

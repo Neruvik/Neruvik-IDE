@@ -3,7 +3,7 @@ mod view_state;
 
 pub use view::Layout;
 use view::{
-    DiagnosticMark, DisplayLines, EditorMenuAction, EditorView, Menu, Scroll, blame_column,
+    Access, DiagnosticMark, DisplayLines, EditorMenuAction, EditorView, Menu, Scroll, blame_column,
     diagnostic_lines,
 };
 pub(crate) use view::{Edit, Look, Margin, TEXT_TOP, outline_match};
@@ -305,21 +305,42 @@ impl App {
         }
     }
 
-    /// The first part of a frame of the document's view in `place`: jumps and the keys that
-    /// come before the text edit. Follow with [`Self::draw_editor`] and
-    /// [`Self::finish_editor`].
-    pub(crate) fn prepare_editor(&mut self, ctx: &Context, index: usize, place: Place) -> Ready {
+    /// Makes `place` the document's current view, with its caret and folds brought up to date
+    /// with the text; the id of its editor.
+    fn enter_view(&mut self, ctx: &Context, index: usize, place: Place, beside: bool) -> egui::Id {
+        let root = self.workspace.as_ref().map(Workspace::root);
         let tab = &mut self.tabs[index];
         let arrival = tab.view.show_in(place, &tab.text);
-        let id = view_id(self.workspace.as_ref().map(Workspace::root), tab);
+        let id = view_id(root, tab);
         refresh_folds(ctx, id, tab);
-        if arrival == Arrival::Moved {
+        // A view that was on screen all along keeps its selection while the text is the same.
+        let kept = arrival == Arrival::Stayed || (beside && arrival == Arrival::Back);
+        if !kept {
             let cursor = tab.view.cursor;
             reveal_offsets(ctx, id, tab, &[cursor]);
             set_editor_selection(ctx, id, &tab.view.folds, cursor, cursor);
         }
-        let jumped = self.take_jump(ctx, id, index);
-        if std::mem::take(&mut self.focus_editor) {
+        id
+    }
+
+    /// The first part of a frame of the document's view in `place`: jumps and the keys that
+    /// come before the text edit. Follow with [`Self::draw_editor`] and
+    /// [`Self::finish_editor`].
+    ///
+    /// Several views can be drawn in a frame, of one document or of several, each from this
+    /// to `finish_editor` before the next begins. The first is the one that commands act on:
+    /// the current view of the active document. Another one becomes it by taking the keyboard.
+    pub(crate) fn prepare_editor(&mut self, ctx: &Context, index: usize, place: Place) -> Ready {
+        let pass = ctx.cumulative_pass_nr();
+        let beside = (self.front_pass == Some(pass)).then(|| self.tabs[index].view.place);
+        if beside.is_none() {
+            self.front_pass = Some(pass);
+            self.tabs[index].view.leave_for(place);
+        }
+        let id = self.enter_view(ctx, index, place, beside.is_some());
+        // A jump and the focus are for the view that commands act on.
+        let jumped = beside.is_none() && self.take_jump(ctx, id, index);
+        if beside.is_none() && std::mem::take(&mut self.focus_editor) {
             ctx.memory_mut(|mem| mem.request_focus(id));
         }
         let carets = self.caret_input(ctx, id, index, jumped);
@@ -327,7 +348,11 @@ impl App {
         let tab = &self.tabs[index];
         Ready {
             id,
-            ghost: self.ghost_text(index).map(str::to_owned),
+            beside,
+            ghost: self
+                .ghost_text(index)
+                .filter(|_| beside.is_none())
+                .map(str::to_owned),
             marks: match place {
                 Place::Tab => self.gutter_marks(tab),
                 Place::Compare => Vec::new(),
@@ -380,10 +405,16 @@ impl App {
             scroll: ready.scroll,
             indented: ready.indented,
             ghost: ready.ghost.as_deref(),
-            read_only: false,
+            access: if ready.beside.is_some() {
+                Access::Beside
+            } else {
+                Access::Front
+            },
         };
-        let edit = view.show_folded(ui, tab, &mut self.carets);
-        settle_history(ui.ctx(), ready.id, tab, &self.carets, edit.selection);
+        let mut carets = std::mem::take(&mut tab.view.carets);
+        let edit = view.show_folded(ui, tab, &mut carets);
+        settle_history(ui.ctx(), ready.id, tab, &carets, edit.selection);
+        tab.view.carets = carets;
         if edit.changed {
             tab.changes += 1;
         }
@@ -416,7 +447,7 @@ impl App {
             scroll: Scroll::Stay,
             indented: false,
             ghost: None,
-            read_only: true,
+            access: Access::Read,
         };
         // The text edit would copy the text on screen, without the lines in folds.
         let copies = ui.memory(|memory| memory.has_focus(id))
@@ -446,6 +477,19 @@ impl App {
         edit: &Edit,
         corner: egui::Pos2,
     ) {
+        if let Some(front) = ready.beside {
+            let asked = edit.asks();
+            if asked {
+                ctx.memory_mut(|memory| memory.request_focus(ready.id));
+            }
+            if !asked && !ctx.memory(|memory| memory.has_focus(ready.id)) {
+                self.enter_view(ctx, index, front, true);
+                return;
+            }
+            self.bring_to_front(index, front);
+            // The next frame draws it as the one that commands act on.
+            ctx.request_repaint();
+        }
         let moved =
             ready.scroll == Scroll::Line || ready.previous_cursor != self.tabs[index].view.cursor;
         if edit.changed {
@@ -468,9 +512,26 @@ impl App {
         if self.references.is_some() {
             let anchor = edit.caret.unwrap_or(corner + egui::vec2(36.0, 0.0));
             self.references_popup(ctx, anchor);
-        } else if let Some(caret) = edit.caret.filter(|_| !self.carets.is_multi()) {
-            self.language_popup(ctx, caret);
+        } else if let Some(caret) = edit
+            .caret
+            .filter(|_| !self.tabs[index].view.carets.is_multi())
+        {
+            self.language_popup(ctx, index, caret);
             self.code_actions_popup(ctx, caret);
+        }
+    }
+
+    /// Makes the current view of a tab, drawn beside the view in `front` or beside another
+    /// document, the one that commands act on.
+    fn bring_to_front(&mut self, index: usize, front: Place) {
+        if self.active == Some(index) {
+            let view = &mut self.tabs[index].view;
+            if let Some(keys) = view.leave_aside(front) {
+                view.carets.take_keys(keys);
+            }
+            self.reset_suggestions();
+        } else {
+            self.activate(index);
         }
     }
 
@@ -562,7 +623,7 @@ impl App {
             return;
         }
         let rest = Duration::from_millis(600);
-        let idle = self.completion.last_edit.elapsed();
+        let idle = self.last_edit.elapsed();
         if idle < rest {
             ctx.request_repaint_after(rest.saturating_sub(idle));
             return;
@@ -648,14 +709,14 @@ impl App {
     /// that was inside a block that folded goes to the end of its header, and carets that
     /// would stay hidden open their folds again.
     fn settle_folds(&mut self, ctx: &Context, id: egui::Id, index: usize) {
-        let ends: Vec<usize> = self
-            .carets
+        let tab = &mut self.tabs[index];
+        let carets = &tab.view.carets;
+        let ends: Vec<usize> = carets
             .list()
             .iter()
             .flat_map(|caret| [caret.anchor, caret.head])
-            .filter(|_| self.carets.is_multi())
+            .filter(|_| carets.is_multi())
             .collect();
-        let tab = &mut self.tabs[index];
         refresh_folds(ctx, id, tab);
         tab.view.cursor = tab
             .view
@@ -718,9 +779,7 @@ impl App {
 
     pub(super) fn editor_changed(&mut self, ctx: &Context) {
         self.reset_popups();
-        self.completion.last_edit = Instant::now();
-        // Completion would only reach the primary caret.
-        self.completion.auto = !self.carets.is_multi();
+        self.last_edit = Instant::now();
         let ghost = self.suggest.take_ghost();
         match self.active.map(|index| &self.tabs[index]) {
             Some(tab) if self.preferences.suggestions => {
@@ -731,8 +790,10 @@ impl App {
         }
         // Typing along a suggestion, the completion list would cover it and take Tab;
         // after Tab inserted one, a list over the new code only gets in the way.
-        if self.suggest.take_accepted() || self.suggest.has_ghost() {
-            self.completion.auto = false;
+        let suggested = self.suggest.take_accepted() || self.suggest.has_ghost();
+        if let Some(view) = self.editor_view_mut() {
+            // Completion would only reach the primary caret.
+            view.completion.auto = !suggested && !view.carets.is_multi();
         }
         ctx.request_repaint_after(Duration::from_millis(300));
         if self.extensions.active() {
@@ -751,101 +812,11 @@ impl App {
         jumped: bool,
     ) -> CaretFrame {
         let tab = &mut self.tabs[index];
-        let carets = &mut self.carets;
-        if carets.owner != Some(id) {
-            // Events held back from another document's frame are that document's: an
-            // undo or a cut there must not run here.
-            carets.later.clear();
-        }
-        if jumped || carets.owner != Some(id) {
-            carets.reset();
-            carets.owner = Some(id);
-        }
-        carets.forget_if_edited(&tab.text);
-        let mac = ctx.os() == egui::os::OperatingSystem::Mac;
-        let (held, alone, other, now) = ctx.input(|input| {
-            let m = input.modifiers;
-            // PhpStorm clones carets after a double press of ⌥ on macOS and Ctrl elsewhere.
-            let (held, alone) = if mac {
-                (m.alt, !m.ctrl && !m.shift && !m.mac_cmd)
-            } else {
-                (m.ctrl, !m.alt && !m.shift)
-            };
-            let other = input.events.iter().any(|event| {
-                matches!(
-                    event,
-                    egui::Event::Key { .. }
-                        | egui::Event::Text(_)
-                        | egui::Event::PointerButton { .. }
-                )
-            });
-            (held, alone, other, input.time)
-        });
-        carets.tap.update(held, alone, other, now);
-        if !ctx.memory(|memory| memory.has_focus(id)) {
-            return CaretFrame::default();
-        }
-        carets.visible = tab
-            .view
-            .folds
-            .projection()
-            .map(|projection| projection.visible_lines().to_vec());
-        if !carets.is_multi() {
-            let (anchor, head) = editor_selection(ctx, id, &tab.view.folds)
-                .unwrap_or((tab.view.cursor, tab.view.cursor));
-            carets.sync(anchor, head);
-        }
-        tab.undo.feed(now, &Snapshot::new(&tab.text, carets.list()));
-        let mut events = std::mem::take(&mut carets.later);
-        events.extend(ctx.input_mut(|input| std::mem::take(&mut input.events)));
-        let outcome = carets.handle(
-            &mut tab.text,
-            events,
-            mac,
-            self.preferences.indent,
-            &mut tab.undo,
-        );
-        let mut rest = outcome.rest;
-        let mut later = outcome.later;
-        if crate::phpdoc::is_php(&tab.relative) {
-            // What was held by the carets came after all of `rest`.
-            later.splice(0..0, hold_after_enter(&mut rest));
-        }
-        ctx.input_mut(|input| input.events = rest);
-        if !later.is_empty() {
-            carets.later = later;
-            ctx.request_repaint();
-        }
-
-        if let Some(copied) = outcome.copy {
-            ctx.copy_text(copied);
-        }
-        if outcome.changed || outcome.moved {
-            // The carets edited the real text: the folds follow it, exactly when the
-            // carets know their edits, and open where a caret now is inside one.
-            let exact = carets
-                .edits
-                .take()
-                .and_then(|edits| tab.view.folds.follow_edits(&edits, &tab.text));
-            match exact {
-                Some(shift) => carry_selection(ctx, id, tab, &shift),
-                None => refresh_folds(ctx, id, tab),
-            }
-            let ends: Vec<usize> = carets
-                .list()
-                .iter()
-                .flat_map(|caret| [caret.anchor, caret.head])
-                .collect();
-            reveal_offsets(ctx, id, tab, &ends);
-        }
-        if let Some(primary) = carets.primary().filter(|_| outcome.moved) {
-            set_editor_selection(ctx, id, &tab.view.folds, primary.anchor, primary.head);
-            tab.view.cursor = primary.head;
-        }
-        CaretFrame {
-            changed: outcome.changed,
-            reveal: outcome.reveal,
-        }
+        // The carets change the document they are kept in.
+        let mut carets = std::mem::take(&mut tab.view.carets);
+        let frame = carets_take_input(ctx, id, tab, &mut carets, (jumped, self.preferences.indent));
+        tab.view.carets = carets;
+        frame
     }
 
     /// Whether the keys for the jump to the matching bracket were pressed in the editor:
@@ -882,8 +853,8 @@ impl App {
         if !self.preferences.suggestions
             || !self.suggest.has_ghost()
             || !self.editor_shown()
-            || self.carets.is_multi()
-            || !self.completion.items.is_empty()
+            || tab.view.carets.is_multi()
+            || !tab.view.completion.items.is_empty()
         {
             return None;
         }
@@ -1164,11 +1135,12 @@ impl App {
         });
     }
 
-    fn language_popup(&mut self, ctx: &Context, caret: egui::Pos2) {
-        if self.completion.items.is_empty() && self.hover.is_none() {
-            return;
-        }
-        if self.completion.items.is_empty() {
+    fn language_popup(&mut self, ctx: &Context, index: usize, caret: egui::Pos2) {
+        let view = &self.tabs[index].view;
+        if view.completion.items.is_empty() {
+            let Some(parts) = &view.hover else {
+                return;
+            };
             let mut visible = true;
             egui::Window::new(t!("editor.docs.title"))
                 .open(&mut visible)
@@ -1181,9 +1153,7 @@ impl App {
                     egui::ScrollArea::vertical()
                         .max_height(240.0)
                         .show(ui, |ui| {
-                            if let Some(parts) = &self.hover {
-                                crate::documentation::show(ui, &mut self.markdown, parts);
-                            }
+                            crate::documentation::show(ui, &mut self.markdown, parts);
                         });
                 });
             if !visible {
@@ -1193,7 +1163,8 @@ impl App {
         }
 
         self.document_selected();
-        let scroll_to_selection = std::mem::take(&mut self.completion.scroll_to_selection);
+        let completion = &mut self.tabs[index].view.completion;
+        let scroll_to_selection = std::mem::take(&mut completion.scroll_to_selection);
         let width = 380.0_f32.min((ctx.content_rect().width() - 24.0).max(100.0));
         // Without room for both side by side the documentation goes below the list.
         let beside = ctx.content_rect().width() >= width + DOCS_WIDTH + 48.0;
@@ -1208,20 +1179,19 @@ impl App {
             .frame(popup_frame())
             .show(ctx, |ui| {
                 ui.spacing_mut().item_spacing.y = 2.0;
-                let documented = self
-                    .completion
+                let documented = completion
                     .documented
                     .as_ref()
                     .filter(|documented| !documented.parts.is_empty());
                 let mut list = |ui: &mut Ui| {
                     ui.set_width(width);
-                    choose = completion_list(ui, &self.completion, scroll_to_selection);
+                    choose = completion_list(ui, completion, scroll_to_selection);
                 };
                 let mut docs = |ui: &mut Ui, width: f32| {
                     if let Some(documented) = documented {
                         ui.set_width(width);
                         egui::ScrollArea::vertical()
-                            .id_salt(("completion-docs", self.completion.index))
+                            .id_salt(("completion-docs", completion.index))
                             .max_height(262.0)
                             .auto_shrink([false, true])
                             .show(ui, |ui| {
@@ -1509,6 +1479,9 @@ const CODE_THEME: &str = "base16-ocean.dark";
 /// A view of a document before it is drawn: what the frame's input did, and what to show.
 pub(crate) struct Ready {
     id: egui::Id,
+    /// The view is drawn beside the one that commands act on: the place its document was
+    /// shown in before, to go back to.
+    beside: Option<Place>,
     scroll: Scroll,
     /// The text changed already, by indentation or the carets.
     indented: bool,
@@ -1526,6 +1499,102 @@ struct CaretFrame {
     changed: bool,
     /// Scroll to the primary caret, e.g. a new occurrence or a cloned caret.
     reveal: bool,
+}
+
+/// What the carets of a view do with the frame's input, as [`App::caret_input`] says.
+fn carets_take_input(
+    ctx: &Context,
+    id: egui::Id,
+    tab: &mut Document,
+    carets: &mut Carets,
+    (jumped, indent): (bool, usize),
+) -> CaretFrame {
+    if carets.owner != Some(id) {
+        // Events held back from another document's frame are that document's: an
+        // undo or a cut there must not run here.
+        carets.later.clear();
+    }
+    if jumped || carets.owner != Some(id) {
+        carets.reset();
+        carets.owner = Some(id);
+    }
+    carets.forget_if_edited(&tab.text);
+    let mac = ctx.os() == egui::os::OperatingSystem::Mac;
+    let (held, alone, other, now) = ctx.input(|input| {
+        let m = input.modifiers;
+        // PhpStorm clones carets after a double press of ⌥ on macOS and Ctrl elsewhere.
+        let (held, alone) = if mac {
+            (m.alt, !m.ctrl && !m.shift && !m.mac_cmd)
+        } else {
+            (m.ctrl, !m.alt && !m.shift)
+        };
+        let other = input.events.iter().any(|event| {
+            matches!(
+                event,
+                egui::Event::Key { .. } | egui::Event::Text(_) | egui::Event::PointerButton { .. }
+            )
+        });
+        (held, alone, other, input.time)
+    });
+    carets.tap.update(held, alone, other, now);
+    if !ctx.memory(|memory| memory.has_focus(id)) {
+        return CaretFrame::default();
+    }
+    carets.visible = tab
+        .view
+        .folds
+        .projection()
+        .map(|projection| projection.visible_lines().to_vec());
+    if !carets.is_multi() {
+        let (anchor, head) = editor_selection(ctx, id, &tab.view.folds)
+            .unwrap_or((tab.view.cursor, tab.view.cursor));
+        carets.sync(anchor, head);
+    }
+    tab.undo.feed(now, &Snapshot::new(&tab.text, carets.list()));
+    let mut events = std::mem::take(&mut carets.later);
+    events.extend(ctx.input_mut(|input| std::mem::take(&mut input.events)));
+    let outcome = carets.handle(&mut tab.text, events, mac, indent, &mut tab.undo);
+    let mut rest = outcome.rest;
+    let mut later = outcome.later;
+    if crate::phpdoc::is_php(&tab.relative) {
+        // What was held by the carets came after all of `rest`.
+        later.splice(0..0, hold_after_enter(&mut rest));
+    }
+    ctx.input_mut(|input| input.events = rest);
+    if !later.is_empty() {
+        carets.later = later;
+        ctx.request_repaint();
+    }
+
+    if let Some(copied) = outcome.copy {
+        ctx.copy_text(copied);
+    }
+    if outcome.changed || outcome.moved {
+        // The carets edited the real text: the folds follow it, exactly when the
+        // carets know their edits, and open where a caret now is inside one.
+        let exact = carets
+            .edits
+            .take()
+            .and_then(|edits| tab.view.folds.follow_edits(&edits, &tab.text));
+        match exact {
+            Some(shift) => carry_selection(ctx, id, tab, &shift),
+            None => refresh_folds(ctx, id, tab),
+        }
+        let ends: Vec<usize> = carets
+            .list()
+            .iter()
+            .flat_map(|caret| [caret.anchor, caret.head])
+            .collect();
+        reveal_offsets(ctx, id, tab, &ends);
+    }
+    if let Some(primary) = carets.primary().filter(|_| outcome.moved) {
+        set_editor_selection(ctx, id, &tab.view.folds, primary.anchor, primary.head);
+        tab.view.cursor = primary.head;
+    }
+    CaretFrame {
+        changed: outcome.changed,
+        reveal: outcome.reveal,
+    }
 }
 
 /// A server that has not answered a folding request in this time is not going to: ask again.
@@ -2096,7 +2165,7 @@ mod completion_tests {
         app.open_project(project.path(), &ctx);
         app.open_tab(Path::new("main.rs"));
         app.tabs[0].view.cursor = 2;
-        app.completion.items = (0..12)
+        app.tabs[0].view.completion.items = (0..12)
             .map(|index| {
                 crate::completion::Item::Server(
                     json!({"label": format!("symbol{index}"), "kind": 3}),
@@ -2127,18 +2196,18 @@ mod completion_tests {
                 let ctx = &ui.ctx().clone();
                 ctx.memory_mut(|memory| memory.request_focus(editor));
                 app.shortcuts(ctx);
-                app.language_popup(ctx, egui::pos2(200.0, 200.0));
+                app.language_popup(ctx, 0, egui::pos2(200.0, 200.0));
             });
             if key == Key::ArrowUp {
-                assert_eq!(app.completion.index, 11);
+                assert_eq!(app.tabs[0].view.completion.index, 11);
             }
         }
 
         assert_eq!(app.tabs[0].text, "symbol11");
         assert!(
-            app.completion.items.is_empty(),
+            app.tabs[0].view.completion.items.is_empty(),
             "{:?}",
-            app.completion.items
+            app.tabs[0].view.completion.items
         );
         Ok(())
     }
@@ -2156,7 +2225,8 @@ mod completion_tests {
         app.open_tab(path);
         app.tabs[0].view.cursor = text.chars().count();
         app.request_syntax_completion();
-        let labels: Vec<_> = app
+        let labels: Vec<_> = app.tabs[0]
+            .view
             .completion
             .items
             .iter()
@@ -2173,7 +2243,10 @@ mod completion_tests {
         app.tabs[0].text.push_str("{{ho");
         app.tabs[0].view.cursor = app.tabs[0].text.chars().count();
         app.request_syntax_completion();
-        assert_eq!(app.completion.items[0].presentation().0, "host");
+        assert_eq!(
+            app.tabs[0].view.completion.items[0].presentation().0,
+            "host"
+        );
         app.insert_completion(0);
         assert!(
             app.tabs[0].text.ends_with("QUERY {{host}}"),
@@ -2376,6 +2449,7 @@ mod completion_tests {
             server: server.into(),
             operation: Operation::Complete,
             path: path.to_path_buf(),
+            place: Place::Tab,
             changes: app.tabs[0].changes,
             cursor: app.tabs[0].view.cursor,
             sent: Instant::now(),
@@ -2385,7 +2459,8 @@ mod completion_tests {
             1,
             &json!({"result": {"items": [{"label": "fullName"}]}}),
         );
-        let labels: Vec<_> = app
+        let labels: Vec<_> = app.tabs[0]
+            .view
             .completion
             .items
             .iter()
@@ -2666,12 +2741,12 @@ mod caret_tests {
         let cursor = offset_of(source, "\n}\n");
         jump(&mut harness, cursor, cursor);
         type_text(&mut harness, "le");
-        harness.app.completion.last_edit = Instant::now()
+        harness.app.last_edit = Instant::now()
             .checked_sub(Duration::from_millis(300))
             .expect("the editor's idle period");
         harness.app.poll(&harness.ctx);
 
-        let [item] = harness.app.completion.items.as_slice() else {
+        let [item] = harness.app.tabs[0].view.completion.items.as_slice() else {
             panic!("expected one declaration for the `le` prefix");
         };
         assert_eq!(item.presentation().0, "let");
@@ -2700,7 +2775,7 @@ mod caret_tests {
         jump(&mut harness, cursor, cursor);
         type_text(&mut harness, "f");
         harness.app.request_syntax_completion();
-        assert!(harness.app.completion.items.is_empty());
+        assert!(harness.app.tabs[0].view.completion.items.is_empty());
         Ok(())
     }
 
@@ -2924,7 +2999,7 @@ mod caret_tests {
         for _ in 0..3 {
             harness.frame(vec![key(Key::J, alt), Event::Text("j".into())], alt);
         }
-        assert_eq!(harness.app.carets.len(), 3);
+        assert_eq!(harness.app.tabs[0].view.carets.len(), 3);
         type_text(&mut harness, "x");
         assert_eq!(harness.text(), "x bar\nx baz\nx\n");
         harness.frame(vec![key(Key::ArrowLeft, Modifiers::NONE)], Modifiers::NONE);
@@ -2932,7 +3007,7 @@ mod caret_tests {
         assert_eq!(harness.text(), "!x bar\n!x baz\n!x\n");
         harness.frame(vec![key(Key::Escape, Modifiers::NONE)], Modifiers::NONE);
         harness.frame(vec![], Modifiers::NONE);
-        assert!(!harness.app.carets.is_multi());
+        assert!(!harness.app.tabs[0].view.carets.is_multi());
         type_text(&mut harness, "?");
         assert_eq!(harness.text(), "!x bar\n!x baz\n!?x\n");
         Ok(())
@@ -2946,23 +3021,23 @@ mod caret_tests {
         let add = Modifiers::ALT | Modifiers::SHIFT;
         // Alt+Shift+click on the only caret keeps it single.
         harness.click(start, add);
-        assert_eq!(harness.app.carets.len(), 1);
+        assert_eq!(harness.app.tabs[0].view.carets.len(), 1);
         // With the caret on the last line, Alt+Shift+click adds one on the first.
         harness.app.tabs[0].jump_to(14);
         harness.frame(vec![], none);
         harness.click(start, add);
-        assert_eq!(harness.app.carets.len(), 2);
+        assert_eq!(harness.app.tabs[0].view.carets.len(), 2);
         harness.frame(vec![], none);
         type_text(&mut harness, "#");
         assert_eq!(harness.text(), "#ab bar\ncd baz\n#ef\n");
         // A plain click leaves a single caret.
         let second = start + egui::vec2(0.0, row);
         harness.click(second, none);
-        assert!(!harness.app.carets.is_multi());
+        assert!(!harness.app.tabs[0].view.carets.is_multi());
         // Alt+drag selects a column through three lines.
         let corner = start + egui::vec2(harness.char_width() * 2.0, row * 2.0);
         harness.drag(PointerButton::Primary, start, corner, Modifiers::ALT);
-        assert_eq!(harness.app.carets.len(), 3);
+        assert_eq!(harness.app.tabs[0].view.carets.len(), 3);
         harness.frame(vec![], none);
         harness.frame(vec![key(Key::Delete, none)], none);
         assert_eq!(harness.text(), "b bar\n baz\nf\n");
@@ -2971,12 +3046,12 @@ mod caret_tests {
         harness.frame(vec![key(Key::Z, undo)], undo);
         harness.frame(vec![], none);
         assert_eq!(harness.text(), "#ab bar\ncd baz\n#ef\n");
-        assert_eq!(harness.app.carets.len(), 3);
+        assert_eq!(harness.app.tabs[0].view.carets.len(), 3);
         // A plain click, then a middle-button drag selects a column too.
         harness.click(second, none);
-        assert!(!harness.app.carets.is_multi());
+        assert!(!harness.app.tabs[0].view.carets.is_multi());
         harness.drag(PointerButton::Middle, start, corner, none);
-        assert_eq!(harness.app.carets.len(), 3);
+        assert_eq!(harness.app.tabs[0].view.carets.len(), 3);
         Ok(())
     }
 
@@ -2987,7 +3062,7 @@ mod caret_tests {
         // Ctrl+Alt+Shift+J would also match ⌘/Ctrl+J, which toggles the bottom panel.
         let all = Modifiers::COMMAND | Modifiers::CTRL | Modifiers::ALT | Modifiers::SHIFT;
         harness.frame(vec![key(Key::J, all)], all);
-        assert_eq!(harness.app.carets.len(), 3);
+        assert_eq!(harness.app.tabs[0].view.carets.len(), 3);
         assert!(harness.app.dock == dock, "the bottom panel toggled");
 
         // ⌃G on macOS is the next occurrence, not go to line.
@@ -2995,7 +3070,7 @@ mod caret_tests {
         for _ in 0..2 {
             mac.frame(vec![key(Key::G, Modifiers::CTRL)], Modifiers::CTRL);
         }
-        assert_eq!(mac.app.carets.len(), 2);
+        assert_eq!(mac.app.tabs[0].view.carets.len(), 2);
         assert!(!mac.app.goto.open);
 
         // ⌥ pressed twice and held clones the caret with ↓ instead of moving the line.
@@ -3010,7 +3085,7 @@ mod caret_tests {
             mac.frame(vec![], modifiers);
         }
         mac.frame(vec![key(Key::ArrowDown, Modifiers::ALT)], Modifiers::ALT);
-        assert_eq!(mac.app.carets.len(), 2);
+        assert_eq!(mac.app.tabs[0].view.carets.len(), 2);
         assert_eq!(mac.text(), "ab\ncd\nef\n");
         Ok(())
     }
@@ -3020,20 +3095,20 @@ mod caret_tests {
         let mut harness = Harness::new("foo\nfoo\nfoo\n", egui::os::OperatingSystem::Nix)?;
         let all = Modifiers::COMMAND | Modifiers::CTRL | Modifiers::ALT | Modifiers::SHIFT;
         harness.frame(vec![key(Key::J, all)], all);
-        assert_eq!(harness.app.carets.len(), 3);
+        assert_eq!(harness.app.tabs[0].view.carets.len(), 3);
         // ⌘/Ctrl+D duplicates the primary caret's line only.
         let command = Modifiers::COMMAND | Modifiers::CTRL;
         harness.frame(vec![key(Key::D, command)], command);
         harness.frame(vec![], Modifiers::NONE);
-        assert!(!harness.app.carets.is_multi());
+        assert!(!harness.app.tabs[0].view.carets.is_multi());
         assert_eq!(harness.text().lines().count(), 4);
 
         harness.frame(vec![key(Key::J, all)], all);
-        assert_eq!(harness.app.carets.len(), 4);
+        assert_eq!(harness.app.tabs[0].view.carets.len(), 4);
         // Formatting or the agent rewrites the text behind the carets.
         harness.app.tabs[0].text = "fn main() {}\n".into();
         harness.frame(vec![], Modifiers::NONE);
-        assert!(!harness.app.carets.is_multi());
+        assert!(!harness.app.tabs[0].view.carets.is_multi());
         type_text(&mut harness, "x");
         assert_eq!(harness.text().matches('x').count(), 1);
         Ok(())
@@ -3341,7 +3416,7 @@ mod caret_tests {
         let (first, second) = (at(1.0), at(2.0));
         harness.click(first, Modifiers::NONE);
         harness.click(second, Modifiers::ALT | Modifiers::SHIFT);
-        assert_eq!(harness.app.carets.len(), 2);
+        assert_eq!(harness.app.tabs[0].view.carets.len(), 2);
         harness.frame(vec![], Modifiers::NONE);
         enter(&mut harness);
         assert_eq!(harness.text(), "<?php\n/**\n\n/**\n\n");
@@ -3357,11 +3432,11 @@ mod caret_tests {
         let mut harness = php(LOAD)?;
         jump(&mut harness, 6, 6);
         type_text(&mut harness, "/**");
-        harness.app.completion.items = vec![suggestion("private")];
+        harness.app.tabs[0].view.completion.items = vec![suggestion("private")];
         enter(&mut harness);
         assert!(harness.text().starts_with("<?php\n/**\n * \n *\n * @param"));
         assert!(!harness.text().contains("private"));
-        assert!(harness.app.completion.items.is_empty());
+        assert!(harness.app.tabs[0].view.completion.items.is_empty());
         Ok(())
     }
 
@@ -3383,7 +3458,7 @@ mod caret_tests {
             let mut harness = php(&text)?;
             let at = offset_of(&text, "\n */");
             jump(&mut harness, at, at);
-            harness.app.completion.items = vec![suggestion(label)];
+            harness.app.tabs[0].view.completion.items = vec![suggestion(label)];
             harness.app.insert_completion(0);
             assert_eq!(harness.text(), format!("<?php\n/**\n * {expected}\n */\n"));
         }
@@ -3412,7 +3487,7 @@ mod caret_tests {
             harness.app.clients.insert("phpactor".into(), client);
             jump(&mut harness, 6, 6);
             type_text(&mut harness, typed);
-            harness.app.completion.last_edit = Instant::now()
+            harness.app.last_edit = Instant::now()
                 .checked_sub(Duration::from_millis(300))
                 .expect("the editor's idle period");
             harness.app.poll(&harness.ctx);
@@ -3438,14 +3513,14 @@ mod caret_tests {
         client.capabilities =
             serde_json::json!({"completionProvider": {"resolveProvider": resolves}});
         harness.app.clients.insert("phpactor".into(), client);
-        harness.app.completion.server = "phpactor".into();
-        harness.app.completion.items = vec![suggestion("first"), suggestion("second")];
+        harness.app.tabs[0].view.completion.server = "phpactor".into();
+        harness.app.tabs[0].view.completion.items = vec![suggestion("first"), suggestion("second")];
         Ok(harness)
     }
 
     #[cfg(unix)]
     fn documented(harness: &Harness) -> Vec<crate::documentation::Part> {
-        let documented = harness.app.completion.documented.as_ref();
+        let documented = harness.app.tabs[0].view.completion.documented.as_ref();
         documented.map_or_else(Vec::new, |documented| documented.parts.clone())
     }
 
@@ -3475,7 +3550,7 @@ mod caret_tests {
         assert_eq!(next_id(&harness), first + 1, "and not again");
 
         // The selection moves on before the answer.
-        harness.app.completion.index = 1;
+        harness.app.tabs[0].view.completion.index = 1;
         harness.app.document_selected();
         assert!(
             !harness
@@ -3499,7 +3574,7 @@ mod caret_tests {
         );
 
         // A closed list takes no answer, and accepting does not wait for one.
-        harness.app.completion.index = 0;
+        harness.app.tabs[0].view.completion.index = 0;
         harness.app.document_selected();
         harness.app.insert_completion(0);
         assert!(harness.text().contains("first"));
@@ -3508,7 +3583,7 @@ mod caret_tests {
                 .app
                 .item_resolved("phpactor", first + 2, &reply("too late"))
         );
-        assert!(harness.app.completion.documented.is_none());
+        assert!(harness.app.tabs[0].view.completion.documented.is_none());
         Ok(())
     }
 
@@ -3522,10 +3597,11 @@ mod caret_tests {
         assert_eq!(next_id(&harness), first);
         assert_eq!(documented(&harness), []);
         // What an item carries itself is shown.
-        harness.app.completion.documented = None;
-        harness.app.completion.items = vec![crate::completion::Item::Server(serde_json::json!({
-            "label": "a", "detail": "a(): int", "documentation": "Counts."
-        }))];
+        harness.app.tabs[0].view.completion.documented = None;
+        harness.app.tabs[0].view.completion.items =
+            vec![crate::completion::Item::Server(serde_json::json!({
+                "label": "a", "detail": "a(): int", "documentation": "Counts."
+            }))];
         harness.app.document_selected();
         assert_eq!(
             documented(&harness),
@@ -3626,9 +3702,9 @@ mod caret_tests {
         let mut harness = php("<?php\n")?;
         let long = "word ".repeat(200);
         let markdown = format!("### Title\n\n{long}\n\n```php\n{long}\n```\n\n- **$a**: {long}");
-        harness.app.hover = Some(crate::documentation::hover_parts(&serde_json::json!(
-            markdown
-        )));
+        harness.app.tabs[0].view.hover = Some(crate::documentation::hover_parts(
+            &serde_json::json!(markdown),
+        ));
         for _ in 0..5 {
             harness.frame(vec![], Modifiers::NONE);
         }
@@ -3948,16 +4024,16 @@ mod caret_tests {
             harness.frame(vec![], Modifiers::NONE);
         }
         assert!(
-            harness.app.carets.is_multi(),
+            harness.app.tabs[0].view.carets.is_multi(),
             "{:?}",
-            harness.app.carets.list()
+            harness.app.tabs[0].view.carets.list()
         );
         type_text(&mut harness, "!");
         harness.frame(vec![], Modifiers::NONE);
         // The typed text replaced both selected words, the one hidden-text-free line apart.
         assert_eq!(harness.text(), "!\nfn a() {\n    bar\n}\n!\n");
         assert!(display(&harness).is_some(), "still folded");
-        assert!(harness.app.carets.is_multi());
+        assert!(harness.app.tabs[0].view.carets.is_multi());
         Ok(())
     }
 
@@ -3978,7 +4054,13 @@ mod caret_tests {
         let add = Modifiers::ALT | Modifiers::SHIFT;
         harness.click(second, add);
         harness.frame(vec![], Modifiers::NONE);
-        let heads: Vec<usize> = harness.app.carets.list().iter().map(|c| c.head).collect();
+        let heads: Vec<usize> = harness.app.tabs[0]
+            .view
+            .carets
+            .list()
+            .iter()
+            .map(|c| c.head)
+            .collect();
         assert_eq!(heads, [2, offset_of(BRACES, "fn b") + 3]);
         type_text(&mut harness, "_");
         harness.frame(vec![], Modifiers::NONE);
@@ -4124,7 +4206,7 @@ mod caret_tests {
             harness.frame(vec![key(Key::J, alt), Event::Text("j".into())], alt);
         }
         harness.frame(vec![], Modifiers::NONE);
-        assert_eq!(harness.app.carets.len(), 2);
+        assert_eq!(harness.app.tabs[0].view.carets.len(), 2);
         assert!(
             display(&harness).is_none(),
             "the hidden occurrence is shown"
@@ -4418,8 +4500,8 @@ mod caret_tests {
         let end = start + egui::vec2(harness.char_width(), row);
         harness.drag(PointerButton::Primary, start, end, Modifiers::ALT);
         let first = long.chars().count() + 1;
-        let mut heads: Vec<(usize, usize)> = harness
-            .app
+        let mut heads: Vec<(usize, usize)> = harness.app.tabs[0]
+            .view
             .carets
             .list()
             .iter()
@@ -4565,11 +4647,11 @@ mod caret_tests {
         assert!(tab.view.folds.toggle(&tab.text, 2));
         harness.frame(vec![], Modifiers::NONE);
         jump(&mut harness, 0, 0);
-        assert!(harness.app.carets.toggle_caret(2));
+        assert!(harness.app.tabs[0].view.carets.toggle_caret(2));
         // The added caret is the primary one, and the text edit shows it, as after a click.
         let view = &harness.app.tabs[0].view.folds;
         super::set_editor_selection(&harness.ctx, harness.editor, view, 2, 2);
-        harness.app.carets.saw(text);
+        harness.app.tabs[0].view.carets.saw(text);
         // A line break at both carets moves the fold two lines down; the caret on `q`
         // then steps down to the header, which is on display, not into the body.
         harness.frame(
@@ -4585,7 +4667,13 @@ mod caret_tests {
         assert_eq!(harness.text(), "\np\n\nq\nfn a() {\n    x();\n}\nr\n");
         assert!(display(&harness).is_some(), "still folded");
         let header = offset_of(harness.text(), "fn a");
-        let heads: Vec<usize> = harness.app.carets.list().iter().map(|c| c.head).collect();
+        let heads: Vec<usize> = harness.app.tabs[0]
+            .view
+            .carets
+            .list()
+            .iter()
+            .map(|c| c.head)
+            .collect();
         assert!(heads.contains(&header), "{heads:?}");
         Ok(())
     }
@@ -4674,6 +4762,7 @@ mod caret_tests {
             id: 7,
             operation: Operation::FoldingRange,
             path: Path::new("main.rs").to_path_buf(),
+            place: Place::Tab,
             changes: 0,
             cursor: 0,
             server: server.to_owned(),
@@ -4906,6 +4995,40 @@ mod caret_tests {
             harness.app.tabs[b].text, typed,
             "b's own history is untouched"
         );
+        harness.app.select(0);
+        harness.editor = editor_id(Some(&root), Path::new("main.rs"));
+        for _ in 0..3 {
+            harness.frame(vec![], Modifiers::NONE);
+        }
+        assert_eq!(harness.text(), "xa\n", "nor does it run on the way back");
+        Ok(())
+    }
+
+    /// Ctrl+Tab ends with Ctrl still down: letting go of it and pressing it once more is not
+    /// the double press that clones carets.
+    #[test]
+    fn a_key_held_through_a_switch_of_tabs_is_one_press() -> io::Result<()> {
+        let mut harness = Harness::new("a\n", egui::os::OperatingSystem::Nix)?;
+        let root = harness.project.path().to_path_buf();
+        fs::write(root.join("b.rs"), "b\n")?;
+        harness.app.open_tab(Path::new("b.rs"));
+        harness.app.select(0);
+        harness.frame(vec![], Modifiers::NONE);
+        let ctrl = Modifiers::COMMAND | Modifiers::CTRL;
+        harness.frame(vec![], ctrl);
+        harness.frame(vec![key(Key::Tab, ctrl)], ctrl);
+        harness.step = 0.05;
+        assert_eq!(harness.app.active, Some(1), "Ctrl+Tab switched");
+        let shown = harness.app.workspace.as_ref().map(Workspace::root);
+        harness.editor = editor_id(shown, Path::new("b.rs"));
+        for modifiers in [ctrl, Modifiers::NONE, ctrl] {
+            harness.frame(vec![], modifiers);
+        }
+        assert!(!harness.app.tabs[1].view.carets.tap.armed);
+        for modifiers in [Modifiers::NONE, ctrl] {
+            harness.frame(vec![], modifiers);
+        }
+        assert!(harness.app.tabs[1].view.carets.tap.armed, "a double press");
         Ok(())
     }
 
@@ -4937,10 +5060,10 @@ mod caret_tests {
         harness.frame(vec![], Modifiers::NONE);
         jump(&mut harness, 0, 0);
         let end = text.chars().count();
-        assert!(harness.app.carets.toggle_caret(end));
+        assert!(harness.app.tabs[0].view.carets.toggle_caret(end));
         let view = &harness.app.tabs[0].view.folds;
         super::set_editor_selection(&harness.ctx, harness.editor, view, end, end);
-        harness.app.carets.saw(&text);
+        harness.app.tabs[0].view.carets.saw(&text);
         let started = Instant::now();
         harness.frame(vec![Event::Paste("\n".into())], Modifiers::NONE);
         let took = started.elapsed();
@@ -5055,7 +5178,7 @@ mod caret_tests {
         app.clients.insert("rust".to_owned(), client);
         let tab = &mut app.tabs[0];
         tab.view.folds.blocks(&tab.text);
-        app.completion.last_edit = Instant::now()
+        app.last_edit = Instant::now()
             .checked_sub(Duration::from_secs(5))
             .expect("five seconds ago");
         assert!(!folding_pending_in(app), "nothing is waiting yet");
@@ -5182,7 +5305,7 @@ mod caret_tests {
     #[cfg(unix)]
     fn with_silent_server() -> io::Result<Harness> {
         let mut harness = Harness::new(BRACES, egui::os::OperatingSystem::Nix)?;
-        harness.app.completion.last_edit = Instant::now()
+        harness.app.last_edit = Instant::now()
             .checked_sub(Duration::from_secs(5))
             .expect("a moment ago");
         let root = harness
@@ -5210,7 +5333,7 @@ mod caret_tests {
     #[test]
     fn a_folding_retry_wakes_the_app_when_it_is_due() -> io::Result<()> {
         let mut alone = Harness::new(BRACES, egui::os::OperatingSystem::Nix)?;
-        alone.app.completion.last_edit = Instant::now()
+        alone.app.last_edit = Instant::now()
             .checked_sub(Duration::from_secs(5))
             .expect("a moment ago");
         let tab = &mut alone.app.tabs[0];
@@ -5268,4 +5391,318 @@ fn drag_tabs(
     }
     ui.ctx().request_repaint();
     None
+}
+
+/// One document in two views in the same frame.
+#[cfg(test)]
+mod beside_tests {
+    use super::*;
+    use crate::RunUiQuiet as _;
+    use egui::{Event, Modifiers, PointerButton, Pos2};
+    use std::{fs, io};
+
+    const PLACES: [Place; 2] = [Place::Tab, Place::Compare];
+    const TEXT: &str = "fn a() {\n    let x = 1;\n    let y = 2;\n}\nlast\n";
+
+    struct Pair {
+        ctx: Context,
+        app: App,
+        time: f64,
+        _project: tempfile::TempDir,
+    }
+
+    impl Pair {
+        /// The document in its tab, which has the keyboard, and beside it in a comparison.
+        fn new(text: &str) -> io::Result<Self> {
+            let project = tempfile::tempdir()?;
+            fs::write(project.path().join("main.rs"), text)?;
+            let ctx = Context::default();
+            ctx.set_os(egui::os::OperatingSystem::Nix);
+            let mut app = App::new(&ctx, None);
+            app.recent_path = None;
+            app.language_servers = false;
+            app.open_project(project.path(), &ctx);
+            app.open_tab(Path::new("main.rs"));
+            app.tabs[0].jump_to(0);
+            let mut pair = Self {
+                ctx,
+                app,
+                time: 0.0,
+                _project: project,
+            };
+            pair.frame(vec![]);
+            pair.frame(vec![]);
+            assert_eq!(pair.front(), Place::Tab);
+            Ok(pair)
+        }
+
+        fn front(&self) -> Place {
+            self.app.tabs[0].view.place
+        }
+
+        fn id(&self, place: Place) -> egui::Id {
+            let root = self.app.workspace.as_ref().map(Workspace::root);
+            let id = editor_id(root, Path::new("main.rs"));
+            match place {
+                Place::Tab => id,
+                Place::Compare => id.with("compare"),
+            }
+        }
+
+        fn frame(&mut self, events: Vec<Event>) {
+            self.frame_with(events, Modifiers::NONE);
+        }
+
+        /// Draws the view that commands act on first, as `prepare_editor` asks.
+        fn frame_with(&mut self, events: Vec<Event>, modifiers: Modifiers) {
+            self.time += 1.0;
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    Pos2::ZERO,
+                    egui::vec2(1200.0, 800.0),
+                )),
+                time: Some(self.time),
+                events: std::iter::once(Event::ModifiersChanged(modifiers))
+                    .chain(events)
+                    .collect(),
+                ..Default::default()
+            };
+            let front = self.front();
+            let app = &mut self.app;
+            let _ = self.ctx.run_ui_quiet(input, |ui| {
+                let ctx = &ui.ctx().clone();
+                app.shortcuts(ctx);
+                let (left, right) = ui.max_rect().split_left_right_at_fraction(0.5);
+                let look = Look {
+                    font: FontId::monospace(13.0),
+                    row_height: 20.0,
+                    margin: Margin::Numbers,
+                    current_line: true,
+                    wrap: false,
+                    decorations: &[],
+                    blanks: false,
+                };
+                let other = PLACES.into_iter().filter(|place| *place != front);
+                for place in std::iter::once(front).chain(other) {
+                    let area = if place == Place::Tab { left } else { right };
+                    let layout = egui::Layout::left_to_right(egui::Align::Min);
+                    let mut part =
+                        ui.new_child(egui::UiBuilder::new().max_rect(area).layout(layout));
+                    part.set_clip_rect(area);
+                    let ready = app.prepare_editor(ctx, 0, place);
+                    let edit = app.draw_editor(&mut part, 0, &ready, &look);
+                    app.finish_editor(ctx, 0, &ready, &edit, area.min);
+                }
+            });
+        }
+
+        fn click(&mut self, place: Place, line: u8, button: PointerButton) {
+            let rect = self
+                .ctx
+                .read_response(self.id(place))
+                .expect("a drawn view")
+                .rect;
+            let pos = rect.left_top() + egui::vec2(5.0, 12.0 + 20.0 * f32::from(line));
+            self.click_at(pos, button);
+        }
+
+        fn click_at(&mut self, pos: Pos2, button: PointerButton) {
+            self.frame(vec![Event::PointerMoved(pos)]);
+            for pressed in [true, false] {
+                // Held for longer, it would not be a click.
+                self.time -= 0.9;
+                self.frame(vec![Event::PointerButton {
+                    pos,
+                    button,
+                    pressed,
+                    modifiers: Modifiers::NONE,
+                }]);
+            }
+        }
+
+        /// The selection of a view, in the real text.
+        fn selection(&mut self, place: Place) -> (usize, usize) {
+            let id = self.id(place);
+            let front = self.front();
+            let tab = &mut self.app.tabs[0];
+            tab.view.show_in(place, &tab.text);
+            let selection = editor_selection(&self.ctx, id, &tab.view.folds);
+            tab.view.show_in(front, &tab.text);
+            selection.expect("a selection")
+        }
+
+        fn select(&mut self, place: Place, anchor: usize, head: usize) {
+            assert_eq!(self.front(), place);
+            let id = self.id(place);
+            let tab = &mut self.app.tabs[0];
+            set_editor_selection(&self.ctx, id, &tab.view.folds, anchor, head);
+            tab.view.cursor = head;
+            self.frame(vec![]);
+        }
+    }
+
+    fn typed(text: &str) -> Vec<Event> {
+        vec![Event::Text(text.into())]
+    }
+
+    #[test]
+    fn a_click_gives_commands_to_the_view_it_is_in() -> io::Result<()> {
+        let mut pair = Pair::new(TEXT)?;
+        pair.click(Place::Compare, 4, PointerButton::Primary);
+        assert_eq!(pair.front(), Place::Compare);
+        let last = TEXT.find("last").expect("the last line");
+        assert_eq!(pair.selection(Place::Compare), (last, last));
+        assert_eq!(pair.selection(Place::Tab), (0, 0));
+        pair.frame(typed("X"));
+        assert_eq!(pair.app.tabs[0].text, TEXT.replace("last", "Xlast"));
+        pair.click(Place::Tab, 0, PointerButton::Primary);
+        assert_eq!(pair.front(), Place::Tab);
+        pair.frame(typed("Y"));
+        assert!(pair.app.tabs[0].text.starts_with("Yfn a()"));
+        assert_eq!(pair.selection(Place::Compare), (last + 2, last + 2));
+        Ok(())
+    }
+
+    #[test]
+    fn a_caret_stays_with_its_text_while_the_other_view_is_edited() -> io::Result<()> {
+        let mut pair = Pair::new(TEXT)?;
+        let last = TEXT.find("last").expect("the last line");
+        pair.select(Place::Tab, last, last + 4);
+        assert_eq!(pair.selection(Place::Tab), (last, last + 4));
+        pair.click(Place::Compare, 0, PointerButton::Primary);
+        for _ in 0..3 {
+            pair.frame(vec![]);
+            // A text edit without the keyboard keeps the caret of its selection.
+            assert_eq!(pair.selection(Place::Tab), (last + 4, last + 4));
+        }
+        pair.frame(typed("ab"));
+        pair.frame(vec![]);
+        assert_eq!(pair.selection(Place::Tab), (last + 6, last + 6));
+        assert_eq!(pair.selection(Place::Compare), (2, 2));
+        Ok(())
+    }
+
+    #[test]
+    fn folds_belong_to_one_view_and_follow_the_edits_of_the_other() -> io::Result<()> {
+        let mut pair = Pair::new(&format!("// top\n{TEXT}"))?;
+        let tab = &mut pair.app.tabs[0];
+        assert!(tab.view.folds.toggle(&tab.text, 1));
+        let last = tab.text.find("last").expect("the last line");
+        pair.frame(vec![]);
+        pair.select(Place::Tab, last, last);
+        pair.click(Place::Compare, 0, PointerButton::Primary);
+        assert_eq!(pair.app.tabs[0].view.folds.display_text(), None);
+        pair.frame(vec![Event::Paste("// new\n".into())]);
+        pair.frame(vec![]);
+        assert_eq!(pair.selection(Place::Tab), (last + 7, last + 7));
+        pair.click(Place::Tab, 0, PointerButton::Primary);
+        let tab = &pair.app.tabs[0];
+        assert!(tab.text.starts_with("// new\n// top\n"), "{}", tab.text);
+        assert_eq!(tab.view.folds.folded(&tab.text), [(2, 5)]);
+        Ok(())
+    }
+
+    #[test]
+    fn a_click_in_the_gutter_gives_commands_to_its_view() -> io::Result<()> {
+        let mut pair = Pair::new(TEXT)?;
+        pair.click(Place::Compare, 4, PointerButton::Primary);
+        let rect = pair.ctx.read_response(pair.id(Place::Tab));
+        let text = rect.expect("a drawn view").rect;
+        // The arrow of the fold on the first line, left of the text.
+        let pos = text.left_top() + egui::vec2(-2.0 - gutter::FOLDS_WIDTH / 2.0, 12.0);
+        pair.click_at(pos, PointerButton::Primary);
+        assert_eq!(pair.front(), Place::Tab);
+        let tab = &pair.app.tabs[0];
+        assert_eq!(tab.view.folds.folded(&tab.text), [(0, 3)]);
+        Ok(())
+    }
+
+    #[test]
+    fn undo_takes_back_what_was_typed_in_the_other_view() -> io::Result<()> {
+        let mut pair = Pair::new(TEXT)?;
+        for _ in 0..2 {
+            pair.frame(vec![]);
+        }
+        pair.frame(typed("Q"));
+        for _ in 0..3 {
+            pair.frame(vec![]);
+        }
+        pair.click(Place::Compare, 4, PointerButton::Primary);
+        let command = Modifiers::COMMAND | Modifiers::CTRL;
+        for _ in 0..4 {
+            if pair.app.tabs[0].text == TEXT {
+                break;
+            }
+            let undo = Event::Key {
+                key: Key::Z,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: command,
+            };
+            pair.frame_with(vec![undo], command);
+            pair.frame(vec![]);
+        }
+        assert_eq!(pair.app.tabs[0].text, TEXT);
+        assert_eq!(pair.front(), Place::Compare);
+        Ok(())
+    }
+
+    #[test]
+    fn a_jump_and_the_focus_go_to_the_view_commands_act_on() -> io::Result<()> {
+        let mut pair = Pair::new(TEXT)?;
+        pair.click(Place::Compare, 1, PointerButton::Primary);
+        pair.app.tabs[0].jump_to(3);
+        pair.app.focus_editor = true;
+        pair.frame(vec![]);
+        assert_eq!(pair.front(), Place::Compare);
+        assert_eq!(pair.selection(Place::Compare), (3, 3));
+        assert_eq!(pair.selection(Place::Tab), (0, 0));
+        let focused = pair.id(Place::Compare);
+        assert!(pair.ctx.memory(|memory| memory.has_focus(focused)));
+        Ok(())
+    }
+
+    #[test]
+    fn suggestions_and_extra_carets_end_with_the_turn_of_their_view() -> io::Result<()> {
+        let mut pair = Pair::new(TEXT)?;
+        let item = crate::completion::Item::Server(serde_json::json!({"label": "listed"}));
+        pair.app.tabs[0].view.completion.items = vec![item];
+        assert!(pair.app.tabs[0].view.carets.toggle_caret(3));
+        pair.frame(vec![]);
+        let view = &pair.app.tabs[0].view;
+        assert_eq!(
+            view.completion.items.len(),
+            1,
+            "drawing both keeps the list"
+        );
+        pair.click(Place::Compare, 4, PointerButton::Primary);
+        assert!(pair.app.tabs[0].view.completion.items.is_empty());
+        pair.click(Place::Tab, 4, PointerButton::Primary);
+        let view = &pair.app.tabs[0].view;
+        assert!(view.completion.items.is_empty());
+        assert!(!view.carets.is_multi());
+        Ok(())
+    }
+
+    #[test]
+    fn a_reply_is_only_for_the_view_that_asked() -> io::Result<()> {
+        let mut pair = Pair::new(TEXT)?;
+        let request = |place| crate::Request {
+            id: 1,
+            server: "rust".into(),
+            operation: Operation::Complete,
+            path: "main.rs".into(),
+            place,
+            changes: 0,
+            cursor: 0,
+            sent: Instant::now(),
+        };
+        let reply = serde_json::json!({"result": [{"label": "one"}]});
+        pair.app.response(&request(Place::Compare), &reply);
+        assert!(pair.app.tabs[0].view.completion.items.is_empty());
+        pair.app.response(&request(Place::Tab), &reply);
+        assert_eq!(pair.app.tabs[0].view.completion.items.len(), 1);
+        Ok(())
+    }
 }

@@ -371,7 +371,7 @@ fn arrow_motion(key: Key) -> Motion {
 
 /// Detects a double press of the clone modifier that is then held
 /// (⌥ on macOS, Ctrl elsewhere), as in PhpStorm.
-#[derive(Default)]
+#[derive(Default, Clone, Copy)]
 pub struct DoubleTap {
     last: Option<f64>,
     down: bool,
@@ -430,6 +430,14 @@ pub struct Outcome {
     pub reveal: bool,
 }
 
+/// The state of the carets' keys. It is the keyboard's rather than a view's, and goes with it
+/// from one view to another.
+#[derive(Clone, Copy, Default)]
+pub struct Keys {
+    column: bool,
+    tap: DoubleTap,
+}
+
 #[derive(Default)]
 pub struct Carets {
     /// In the order they were added; the last one is the primary caret.
@@ -474,6 +482,18 @@ impl Carets {
 
     pub fn dragging(&self) -> bool {
         self.gesture.is_some()
+    }
+
+    pub fn keys(&self) -> Keys {
+        Keys {
+            column: self.column,
+            tap: self.tap,
+        }
+    }
+
+    pub fn take_keys(&mut self, keys: Keys) {
+        self.column = keys.column;
+        self.tap = keys.tap;
     }
 
     /// Forget all carets, for example after switching files.
