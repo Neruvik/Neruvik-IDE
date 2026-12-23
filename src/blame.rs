@@ -7,7 +7,7 @@
 
 use std::{collections::HashMap, path::PathBuf, sync::mpsc};
 
-use crate::{App, Context, git, tools};
+use crate::{App, Context, Document, git, tools};
 
 /// A commit that changed lines of the file.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -102,19 +102,18 @@ impl Blame {
     }
 }
 
-/// What the gutter shows for the file of the active tab.
+/// What the gutter shows for the files in front of the panes.
 #[derive(Default)]
 pub struct State {
     /// The toggle: annotations are shown and kept up to date.
     pub on: bool,
-    loaded: Option<Loaded>,
+    loaded: HashMap<PathBuf, Loaded>,
     job: Option<Job>,
     /// The file and version git could not blame, so that it is not asked again every frame.
-    failed: Option<(PathBuf, (u64, u64))>,
+    failed: HashMap<PathBuf, (u64, u64)>,
 }
 
 struct Loaded {
-    path: PathBuf,
     /// The tab's text and file generation the blame was taken for.
     version: (u64, u64),
     blame: Blame,
@@ -129,10 +128,15 @@ struct Job {
 impl State {
     /// The blame to draw for a file, when it is current.
     pub fn for_file(&self, path: &std::path::Path) -> Option<&Blame> {
+        self.loaded.get(path).map(|loaded| &loaded.blame)
+    }
+
+    /// Whether git was asked about this version of a file already, whatever it answered.
+    fn settled(&self, path: &std::path::Path, version: (u64, u64)) -> bool {
         self.loaded
-            .as_ref()
-            .filter(|loaded| loaded.path == path)
-            .map(|loaded| &loaded.blame)
+            .get(path)
+            .is_some_and(|loaded| loaded.version == version)
+            || self.failed.get(path) == Some(&version)
     }
 }
 
@@ -141,13 +145,13 @@ impl App {
     pub(super) fn toggle_blame(&mut self) {
         self.blame.on = !self.blame.on;
         if !self.blame.on {
-            self.blame.loaded = None;
+            self.blame.loaded.clear();
             self.blame.job = None;
         }
     }
 
-    /// Keep the blame of the active file current: start the worker when the file is clean and
-    /// has none for its text, and store what it found.
+    /// Keep the blame of the files in front of the panes current: start the worker when one is
+    /// clean and has none for its text, the active one first, and store what it found.
     pub(super) fn poll_blame(&mut self, ctx: &Context) {
         if !self.blame.on {
             return;
@@ -159,15 +163,11 @@ impl App {
                     self.blame.job = None;
                     match result {
                         Ok(blame) => {
-                            self.blame.loaded = Some(Loaded {
-                                path,
-                                version,
-                                blame,
-                            });
+                            self.blame.loaded.insert(path, Loaded { version, blame });
                         }
                         Err(error) => {
-                            self.blame.failed = Some((path, version));
-                            self.blame.loaded = None;
+                            self.blame.loaded.remove(&path);
+                            self.blame.failed.insert(path, version);
                             self.status = t!("blame.error", error = error).into_owned();
                         }
                     }
@@ -176,26 +176,26 @@ impl App {
                 Err(mpsc::TryRecvError::Disconnected) => self.blame.job = None,
             }
         }
-        let (Some(root), Some(tab)) = (
-            self.workspace.as_ref().map(|w| w.root().to_path_buf()),
-            self.active.and_then(|index| self.tabs.get(index)),
-        ) else {
+        let Some(root) = self.workspace.as_ref().map(|w| w.root().to_path_buf()) else {
             return;
         };
-        if tab.dirty() || tab.external() || self.git.status.is_none() {
+        if self.git.status.is_none() {
             return;
         }
-        let version = (tab.changes, tab.disk_generation);
-        if self
-            .blame
-            .loaded
-            .as_ref()
-            .is_some_and(|loaded| loaded.path == tab.relative && loaded.version == version)
-            || self.blame.failed == Some((tab.relative.clone(), version))
-        {
+        let active = self.active.and_then(|index| self.tabs.get(index));
+        let panes = &self.panes;
+        let beside = self.tabs.iter().filter(|tab| panes.shows(&tab.relative));
+        let shown: Vec<_> = active.into_iter().chain(beside).collect();
+        let is_shown = |path: &PathBuf| shown.iter().any(|tab| tab.relative == *path);
+        self.blame.loaded.retain(|path, _| is_shown(path));
+        self.blame.failed.retain(|path, _| is_shown(path));
+        let version = |tab: &Document| (tab.changes, tab.disk_generation);
+        let Some(tab) = shown.into_iter().find(|tab| {
+            !tab.dirty() && !tab.external() && !self.blame.settled(&tab.relative, version(tab))
+        }) else {
             return;
-        }
-        let path = tab.relative.clone();
+        };
+        let (path, version) = (tab.relative.clone(), version(tab));
         let (sender, receiver) = mpsc::channel();
         let (worker_path, ctx) = (path.clone(), ctx.clone());
         std::thread::spawn(move || {

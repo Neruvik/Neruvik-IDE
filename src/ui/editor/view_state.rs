@@ -6,15 +6,21 @@ use crate::carets::{Carets, Keys};
 use crate::documentation::Part;
 use crate::folding::Block;
 use crate::foldview::FoldView;
+use crate::panes::PaneId;
 
 /// Where a view of a document is shown.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Place {
-    /// The document's own tab.
-    #[default]
-    Tab,
+    /// The document's tab in a pane.
+    Tab(PaneId),
     /// The working copy's side of a comparison or of the diff tab.
     Compare,
+}
+
+impl Default for Place {
+    fn default() -> Self {
+        Self::Tab(PaneId::FIRST)
+    }
 }
 
 /// What one view of a document keeps: the carets, the folds, the colored text and the lists
@@ -120,6 +126,11 @@ impl ViewState {
         self.aside_in(place).map(Self::leave)
     }
 
+    /// Drops the views kept aside for places that are gone.
+    pub(crate) fn keep_places(&mut self, kept: impl Fn(Place) -> bool) {
+        self.aside.retain(|view| kept(view.place));
+    }
+
     fn aside_in(&mut self, place: Place) -> Option<&mut Self> {
         self.aside.iter_mut().find(|view| view.place == place)
     }
@@ -201,14 +212,14 @@ mod tests {
             cursor: 3,
             ..ViewState::default()
         };
-        assert_eq!(view.show_in(Place::Tab, "abcd"), Arrival::Stayed);
+        assert_eq!(view.show_in(Place::default(), "abcd"), Arrival::Stayed);
         assert_eq!(view.show_in(Place::Compare, "abcd"), Arrival::New);
         assert_eq!(view.cursor, 3, "a new place starts at the same caret");
         view.cursor = 0;
-        assert_eq!(view.show_in(Place::Tab, "XXabcd"), Arrival::Edited);
+        assert_eq!(view.show_in(Place::default(), "XXabcd"), Arrival::Edited);
         assert_eq!(view.cursor, 5, "the caret stays with its text");
         assert_eq!(view.show_in(Place::Compare, "XXabcd"), Arrival::Back);
-        assert_eq!(view.show_in(Place::Tab, "XXabcd"), Arrival::Back);
+        assert_eq!(view.show_in(Place::default(), "XXabcd"), Arrival::Back);
         view.show_in(Place::Compare, "XXabcd");
         assert_eq!((view.place, view.cursor), (Place::Compare, 0));
     }

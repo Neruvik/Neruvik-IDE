@@ -488,3 +488,15 @@ editor.toolbar.blame:
 editor.toolbar.blame.tooltip:
   en: "Show who last changed each line (git blame)"
   pl: "Pokaż, kto ostatnio zmienił każdą linię (git blame)"
+panes.split_right:
+  en: "Split Right"
+  pl: "Podziel w prawo"
+panes.split_down:
+  en: "Split Down"
+  pl: "Podziel w dół"
+panes.close:
+  en: "Close Pane"
+  pl: "Zamknij panel"
+panes.no_room:
+  en: "There is no room to split this pane."
+  pl: "Za mało miejsca, aby podzielić ten panel."

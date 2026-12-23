@@ -185,6 +185,15 @@ prefs.shortcut.apply_fix:
 prefs.shortcut.find_next:
   en: "Find next in the file search field"
   pl: "Znajdź następne wystąpienie w polu wyszukiwania w pliku"
+prefs.shortcut.split_right:
+  en: "Split the editor to the right"
+  pl: "Podziel edytor w prawo"
+prefs.shortcut.split_down:
+  en: "Split the editor down"
+  pl: "Podziel edytor w dół"
+prefs.shortcut.next_pane:
+  en: "Next / previous editor pane"
+  pl: "Następny / poprzedni panel edytora"
 prefs.shortcut.select_all:
   en: "Select all"
   pl: "Zaznacz wszystko"

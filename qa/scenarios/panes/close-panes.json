@@ -1,0 +1,19 @@
+{
+  "name": "Closing a pane keeps its files, and its last tab closes it",
+  "feature": "editing.panes",
+  "fixture": "rust-basic",
+  "modes": ["headless"],
+  "steps": [
+    {"open": "src/lib.rs"},
+    {"click": "Split Down"},
+    {"open": "src/main.rs"},
+    {"expect": {"panes": ["src/lib.rs", "src/main.rs"]}},
+    {"click": "Close Pane"},
+    {"expect": {"panes": ["src/lib.rs"], "tabs": ["src/lib.rs", "src/main.rs"], "hidden": "Close Pane"}},
+    {"click": "Split Right"},
+    {"type": "unsaved"},
+    {"expect": {"panes": ["src/lib.rs", "src/lib.rs"], "dirty": true}},
+    {"keys": "Mod+W"},
+    {"expect": {"panes": ["src/lib.rs"], "tabs": ["src/lib.rs", "src/main.rs"], "text_contains": "unsaved", "dirty": true}}
+  ]
+}

@@ -75,7 +75,12 @@ impl App {
         }
     }
 
+    /// Brings a tab to the front of the pane with the focus.
     pub(crate) fn select(&mut self, index: usize) {
+        self.sync_panes();
+        if let Some(tab) = self.tabs.get(index) {
+            self.panes.show(&tab.relative);
+        }
         self.open_problem = None;
         self.tool = None;
         self.view_clock += 1;
@@ -89,7 +94,7 @@ impl App {
     }
 
     /// Closes the tabs over the limit, the one switched to longest ago first. Tabs with
-    /// unsaved changes and the tab in front stay, so nothing is lost.
+    /// unsaved changes and the tab in front of each pane stay, so nothing is lost.
     fn close_excess_tabs(&mut self) {
         if self.closing != Closing::No {
             return;
@@ -101,6 +106,7 @@ impl App {
                 .enumerate()
                 .filter(|&(index, tab)| {
                     self.active != Some(index)
+                        && !self.panes.shows(&tab.relative)
                         && !tab.dirty()
                         && !tab.saving()
                         && tab.pending_save.is_none()
@@ -140,7 +146,15 @@ impl App {
         }
     }
 
+    /// Closes a tab of the pane with the focus. A file that another pane has too stays
+    /// open there.
     pub(crate) fn close_tab(&mut self, index: usize) {
+        self.sync_panes();
+        let pane = self.panes.focused();
+        if self.closing == Closing::No && self.panes.elsewhere(pane, &self.tabs[index].relative) {
+            self.leave_pane(pane, index);
+            return;
+        }
         self.close_files(index..index + 1);
     }
 
@@ -164,7 +178,12 @@ impl App {
                     .map(|tab| (tab.relative.clone(), tab.changes))
                     .collect(),
             };
-            self.select(range.start + first);
+            // Ask about it where it is, and not in a new tab of another pane.
+            let index = range.start + first;
+            if let Some(pane) = self.panes.home(&self.tabs[index].relative) {
+                self.focus_pane(pane);
+            }
+            self.select(index);
             return;
         }
         self.remove_files(range);
@@ -200,9 +219,12 @@ impl App {
     }
 
     pub(crate) fn remove_file_tab(&mut self, index: usize) {
-        let keys = (self.active == Some(index))
+        self.sync_panes();
+        let front = self.active == Some(index);
+        let keys = front
             .then(|| self.editor_view().map(|view| view.carets.keys()))
             .flatten();
+        self.leave_all_panes(index);
         let tab = self.tabs.remove(index);
         self.extensions.close(&tab.relative);
         // Its folding ranges would come for a text a tab opened again may not have.
@@ -218,12 +240,12 @@ impl App {
             }
         }
         self.active = self.active.and_then(|active| {
-            if self.tabs.is_empty() {
-                None
+            if front {
+                self.panes.front().and_then(|path| self.tab_of(path))
             } else if active > index {
                 Some(active - 1)
             } else {
-                Some(active.min(self.tabs.len() - 1))
+                Some(active)
             }
         });
         if let (Some(keys), Some(view)) = (keys, self.editor_view_mut()) {

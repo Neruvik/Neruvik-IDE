@@ -1,0 +1,19 @@
+{
+  "name": "A file split to the right is one text with two carets",
+  "feature": "editing.panes",
+  "fixture": "rust-basic",
+  "steps": [
+    {"open": "src/lib.rs"},
+    {"caret": [1, 1]},
+    {"keys": "Mod+Backslash"},
+    {"expect": {"panes": ["src/lib.rs", "src/lib.rs"], "tabs": ["src/lib.rs"], "cursor": [1, 1]}},
+    {"type": "// new\n"},
+    {"expect": {"line": [1, "// new"], "cursor": [2, 1], "dirty": true}},
+    {"keys": "F6"},
+    {"expect": {"cursor": [1, 1], "line": [1, "// new"], "shown_contains": "// new"}},
+    {"type": "// top\n"},
+    {"expect": {"line": [1, "// top"], "cursor": [2, 1]}},
+    {"keys": "Shift+F6"},
+    {"expect": {"cursor": [3, 1], "line": [2, "// new"]}}
+  ]
+}

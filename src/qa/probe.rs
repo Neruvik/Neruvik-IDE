@@ -14,6 +14,8 @@ use crate::ui::editor::Layout;
 pub struct State {
     pub active: Option<String>,
     pub tabs: Vec<Tab>,
+    /// The file in front of each pane.
+    pub panes: Vec<String>,
     /// The active tab's text, with `\n` line ends.
     #[serde(skip)]
     pub text: String,
@@ -52,6 +54,12 @@ impl State {
                     path: slashed(&tab.relative),
                     dirty: tab.dirty(),
                 })
+                .collect(),
+            panes: app
+                .panes
+                .all()
+                .iter()
+                .filter_map(|pane| pane.front().map(slashed))
                 .collect(),
             text: active.map_or_else(String::new, |tab| tab.text.clone()),
             cursor: position,
@@ -98,6 +106,11 @@ impl State {
             let open: Vec<&str> = self.tabs.iter().map(|tab| tab.path.as_str()).collect();
             check(open == *tabs, &|| {
                 format!("tabs are {open:?}, expected {tabs:?}")
+            });
+        }
+        if let Some(panes) = &expect.panes {
+            check(self.panes == *panes, &|| {
+                format!("panes show {:?}, expected {panes:?}", self.panes)
             });
         }
         if let Some(text) = &expect.text {

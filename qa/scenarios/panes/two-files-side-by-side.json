@@ -1,0 +1,21 @@
+{
+  "name": "Two files are open side by side and commands follow the focus",
+  "feature": "editing.panes",
+  "fixture": "rust-basic",
+  "steps": [
+    {"open": "src/lib.rs"},
+    {"keys": "Mod+Backslash"},
+    {"open": "src/main.rs"},
+    {"expect": {"panes": ["src/lib.rs", "src/main.rs"], "active": "src/main.rs"}},
+    {"keys": "Mod+Alt+Backslash"},
+    {"expect": {"panes": ["src/lib.rs", "src/main.rs", "src/main.rs"]}},
+    {"keys": "F6"},
+    {"expect": {"active": "src/lib.rs"}},
+    {"caret": [1, 1]},
+    {"type": "// lib\n"},
+    {"keys": "Mod+S"},
+    {"expect": {"line": [1, "// lib"], "dirty": false}},
+    {"keys": "Shift+F6"},
+    {"expect": {"active": "src/main.rs", "text_lacks": "// lib"}}
+  ]
+}

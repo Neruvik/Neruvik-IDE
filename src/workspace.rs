@@ -71,6 +71,9 @@ impl Settings {
 pub struct Session {
     pub tabs: Vec<PathBuf>,
     pub active: Option<PathBuf>,
+    /// The panes, when the editor is split.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) panes: Option<crate::panes::Layout>,
     pub environment: Option<String>,
     /// The environment picked above each `.http` file.
     pub http_environments: BTreeMap<PathBuf, crate::http::Choice>,

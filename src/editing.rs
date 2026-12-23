@@ -349,7 +349,8 @@ impl App {
     }
 
     fn slots(&self) -> Vec<Slot> {
-        (0..self.tabs.len())
+        self.strip(self.panes.focused())
+            .into_iter()
             .map(Slot::File)
             .chain(self.tools.iter().copied().map(Slot::Tool))
             .collect()

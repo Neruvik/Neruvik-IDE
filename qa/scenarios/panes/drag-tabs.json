@@ -1,0 +1,14 @@
+{
+  "name": "A dragged tab splits a pane at its side, or moves to another pane",
+  "feature": "editing.panes",
+  "fixture": "rust-basic",
+  "steps": [
+    {"open": "src/lib.rs"},
+    {"open": "src/main.rs"},
+    {"expect": {"panes": ["src/main.rs"]}},
+    {"drag_tab": {"file": "src/lib.rs", "side": "left"}},
+    {"expect": {"panes": ["src/lib.rs", "src/main.rs"], "active": "src/lib.rs"}},
+    {"drag_tab": {"file": "src/lib.rs", "pane": 2}},
+    {"expect": {"panes": ["src/lib.rs"], "tabs": ["src/lib.rs", "src/main.rs"], "active": "src/lib.rs"}}
+  ]
+}

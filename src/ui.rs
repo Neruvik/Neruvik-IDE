@@ -9,6 +9,7 @@ mod highlight;
 pub(crate) use highlight::colored_lines;
 pub(crate) mod commit_menu;
 pub(crate) mod menu_icons;
+mod panes;
 mod problem_card;
 mod problem_rows;
 mod rail;
@@ -25,6 +26,7 @@ use super::{
     preferences,
 };
 
+use crate::panes::Direction;
 use editor::view_id;
 
 /// The palette that searches files and actions (⌘/Ctrl+K or P).
@@ -214,6 +216,10 @@ impl App {
             if matches!(key, Key::Minus | Key::Plus | Key::Equals) && !editor {
                 continue;
             }
+            // egui would match them with Shift too, which jumps to the matching bracket.
+            if key == Key::Backslash && ctx.input(|input| input.modifiers.shift) {
+                continue;
+            }
             if ctx.input_mut(|input| input.consume_key(modifiers, key)) {
                 self.shortcut(modifiers, key, ctx);
             }
@@ -311,7 +317,7 @@ impl App {
                     ctx.memory_mut(|memory| memory.request_focus(egui::Id::unique("neruvik-find")));
                 }
             }
-            Key::W => self.close_current(),
+            Key::W | Key::Backslash | Key::F6 => self.pane_shortcut(modifiers, key),
             Key::Tab => self.cycle_tab(if modifiers.shift { -1 } else { 1 }),
             Key::OpenBracket | Key::OpenCurlyBracket if modifiers.shift => self.cycle_tab(-1),
             Key::CloseBracket | Key::CloseCurlyBracket if modifiers.shift => self.cycle_tab(1),
@@ -365,6 +371,16 @@ impl App {
                 self.reset_suggestions();
             }
             _ => {}
+        }
+    }
+
+    /// Closes the tab in front, splits its pane, or moves the focus to another pane.
+    fn pane_shortcut(&mut self, modifiers: egui::Modifiers, key: Key) {
+        match key {
+            Key::W => self.close_current(),
+            Key::F6 => self.step_pane(!modifiers.shift),
+            _ if modifiers.alt => self.split_pane(Direction::Down),
+            _ => self.split_pane(Direction::Right),
         }
     }
 
@@ -429,6 +445,10 @@ fn shortcut_keys() -> Vec<(egui::Modifiers, Key)> {
         (command_shift, Key::F),
         (M::COMMAND, Key::F),
         (M::COMMAND, Key::W),
+        (M::COMMAND | M::ALT, Key::Backslash),
+        (M::COMMAND, Key::Backslash),
+        (M::SHIFT, Key::F6),
+        (M::NONE, Key::F6),
         (M::CTRL | M::SHIFT, Key::Tab),
         (M::CTRL, Key::Tab),
         (command_shift, Key::OpenBracket),

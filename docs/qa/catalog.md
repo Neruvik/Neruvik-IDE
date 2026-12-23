@@ -18,6 +18,7 @@ Coverage values:
 | `editing.comments` | Toggle line comments, including Dockerfile support from the project plugin | `editing.rs`, `native_plugins/languages.rs` | `editing/toggle-line-comment`, `editing/uncomment-line`, `editing/dockerfile-comments`, `editing/dockerfile-plugin-switch` | covered |
 | `editing.multi-cursor` | Alt+Shift+click, Alt+drag, Alt+J | `carets.rs`, `ui/editor.rs` | `editing/click-adds-caret`, `editing/column-selection`, `editing/select-next-occurrence` | partial |
 | `editing.folding` | Fold and unfold code | `folding.rs`, `foldview.rs`, `ui/line_rows.rs` | `editing/fold-all-keeps-text-on-save`, `editing/fold-and-unfold` | covered |
+| `editing.panes` | Split the editor right or down, drag tabs between panes and to their sides, move between panes, close them | `panes.rs`, `app/panes.rs`, `ui/panes.rs` | `panes/close-panes`, `panes/drag-tabs`, `panes/split-edits-one-file`, `panes/two-files-side-by-side` | covered |
 | `editing.brackets` | Bracket matching and line wrapping | `brackets.rs`, `ui/editor.rs` | | none |
 | `editing.completion` | Completion while typing or Ctrl+Space | `language.rs`, `ui/editor.rs` | `language/complete-word`, `language/phpdoc` | partial |
 | `editing.suggestions` | Code suggested by Claude Code while typing, Tab to accept | `suggest.rs`, `ui/editor.rs` | `editing/suggest-while-typing` | partial |

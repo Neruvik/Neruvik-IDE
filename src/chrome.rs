@@ -241,7 +241,7 @@ pub fn tab_with_badge(
             .galley(pill.center() - badge.size() / 2.0, badge, badge_ink);
     }
     if active {
-        underline(ui, rect, 9.0);
+        underline(ui, rect, 9.0, pal().accent);
     }
     if icons_only {
         response.on_hover_text(title)
@@ -299,14 +299,14 @@ pub fn tab_button(
     response.on_hover_text(label)
 }
 
-pub fn underline(ui: &Ui, rect: egui::Rect, inset: f32) {
+pub fn underline(ui: &Ui, rect: egui::Rect, inset: f32, color: Color32) {
     ui.painter().rect_filled(
         egui::Rect::from_min_max(
             egui::pos2(rect.left() + inset, rect.bottom() - 2.0),
             egui::pos2(rect.right() - inset, rect.bottom()),
         ),
         2.0,
-        pal().accent,
+        color,
     );
 }
 
