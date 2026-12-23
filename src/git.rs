@@ -11,6 +11,7 @@ mod panel;
 pub(crate) use panel::ago;
 mod commands;
 mod diff;
+mod diff_sides;
 mod diff_window;
 pub mod operation;
 mod push;
@@ -33,8 +34,8 @@ pub use diff::{Diff, Moved, Source, patch_diff, texts_diff, unsaved_diff};
 use remote::Failure;
 pub use remote::{PullStrategy, PushOptions};
 pub use snapshot::{
-    HunkAction, apply_hunk, restore_snapshot, revert_patch, snapshot, snapshot_changes,
-    snapshot_diff, snapshot_patch,
+    HunkAction, IndexEdit, apply_hunk, edit_index, restore_snapshot, revert_patch, snapshot,
+    snapshot_changes, snapshot_diff, snapshot_patch,
 };
 pub use status::{Change, Place, Status, status};
 
@@ -121,6 +122,11 @@ enum Action {
     Hunk {
         patch: String,
         action: HunkAction,
+    },
+    /// Replace lines of a file in the index, to stage or unstage one change.
+    Index {
+        path: PathBuf,
+        edit: IndexEdit,
     },
     /// Continue, skip or abort the merge, rebase, cherry-pick or revert that stopped.
     Operation(operation::Kind, operation::Step),
@@ -235,6 +241,9 @@ pub struct Panel {
     /// What hooks printed, shown until dismissed.
     hook_output: Option<String>,
     diff_job: Option<Receiver<Result<Diff, String>>>,
+    /// The running `diff_job` reads the open diff again, so its tab does not come to the front.
+    diff_quiet: bool,
+    followed: Option<diff_sides::Followed>,
     side_job: Option<Receiver<Side>>,
     pub wanted: bool,
     focused: bool,
@@ -309,16 +318,6 @@ impl Panel {
         self.status
             .as_ref()
             .is_some_and(|status| status.operation.is_some())
-    }
-
-    /// Show `diff` in the diff tab, staying at the same change when it is the same file again.
-    pub fn set_diff(&mut self, diff: Diff) {
-        let same = self
-            .diff
-            .as_ref()
-            .is_some_and(|old| old.path.is_some() && old.path == diff.path);
-        self.view.opened(same);
-        self.diff = Some(diff);
     }
 }
 
@@ -412,6 +411,7 @@ impl App {
                     operation::run_step(&root, *kind, *step),
                     Some(Done::Operation),
                 ),
+                Action::Index { path, edit } => (edit_index(&root, path, edit), None),
                 Action::Hunk { patch, action } => (apply_hunk(&root, patch, *action), None),
                 Action::Move {
                     patch,
@@ -435,6 +435,18 @@ impl App {
             ctx.request_repaint();
         });
         self.git.job = Some(receiver);
+    }
+
+    /// Show `diff` in the diff tab, staying at the same change when it is the same file again.
+    pub(crate) fn set_diff(&mut self, diff: Diff) {
+        self.line_up_diff(&diff);
+        let same = self
+            .git
+            .diff
+            .as_ref()
+            .is_some_and(|old| old.path.is_some() && old.path == diff.path);
+        self.git.view.opened(same);
+        self.git.diff = Some(diff);
     }
 
     fn open_diff(&mut self, change: &Change, place: Place, ctx: &Context) {
@@ -462,8 +474,10 @@ impl App {
         std::thread::spawn(move || {
             let head = self::head(&root).unwrap_or_default();
             if let Some(text) = unsaved {
-                let result = unsaved_diff(&root, &change.path, place, &text)
-                    .map(|diff| diff.with_origin(&change, place, true, &head));
+                let result = unsaved_diff(&root, &change.path, place, &text).map(|diff| {
+                    diff.with_origin(&change, place, true, &head)
+                        .with_unsaved_texts(&root, &text)
+                });
                 let _ = sender.send(result);
                 ctx.request_repaint();
                 return;
@@ -489,6 +503,7 @@ impl App {
             ctx.request_repaint();
         });
         self.git.diff_job = Some(receiver);
+        self.git.diff_quiet = false;
     }
 
     /// Open the Git panel and a file's diff, once the status has said how the file changed.
@@ -660,8 +675,13 @@ impl App {
             self.git.diff_job = None;
             match result {
                 Ok(diff) => {
-                    self.git.set_diff(diff);
-                    self.show_tool(tools::Tool::Diff);
+                    // A diff that was closed while it was read again stays closed.
+                    if !self.git.diff_quiet {
+                        self.show_tool(tools::Tool::Diff);
+                        self.set_diff(diff);
+                    } else if self.git.diff.is_some() {
+                        self.set_diff(diff);
+                    }
                 }
                 Err(error) => self.status = format!("Git: {error}"),
             }

@@ -69,6 +69,11 @@ impl Layout {
         self.galley.text()
     }
 
+    /// Where the longest line ends on screen.
+    pub(crate) fn right(&self) -> f32 {
+        self.origin.x + self.galley.size().x
+    }
+
     /// Outline the characters between two offsets of [`Self::text`] on one line.
     fn outline(&self, ui: &Ui, range: std::ops::Range<usize>) {
         let at = |offset| {
@@ -104,6 +109,43 @@ pub(crate) fn outline_match(ui: &Ui, tab: &Document, query: &str) {
             ui,
             tab.view.folds.to_display(tab.view.cursor)..tab.view.folds.to_display(end),
         );
+    }
+}
+
+/// Draws the spaces and tabs of the rows in view of a laid-out text.
+pub(crate) fn paint_blanks(painter: &egui::Painter, galley: &egui::Galley, origin: egui::Pos2) {
+    let clip = painter.clip_rect();
+    for row in &galley.rows {
+        let area = row.rect().translate(origin.to_vec2());
+        if area.bottom() < clip.top() {
+            continue;
+        }
+        if area.top() > clip.bottom() {
+            break;
+        }
+        for (column, glyph) in row.glyphs.iter().enumerate() {
+            let sign = match glyph.chr {
+                ' ' => "\u{b7}",
+                '\t' => "\u{2192}",
+                _ => continue,
+            };
+            let left = origin.x + row.pos.x + row.x_offset(CharIndex(column));
+            painter.text(
+                egui::pos2(left, area.center().y),
+                egui::Align2::LEFT_CENTER,
+                sign,
+                FontId::monospace(13.0),
+                pal().muted,
+            );
+        }
+    }
+}
+
+/// Draws the spaces and tabs of the editor that was drawn last.
+pub(crate) fn draw_blanks(ui: &Ui) {
+    if let Some(layout) = Layout::load(ui.ctx()) {
+        let painter = ui.painter().with_clip_rect(layout.clip);
+        paint_blanks(&painter, &layout.galley, layout.origin);
     }
 }
 

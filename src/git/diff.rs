@@ -1,12 +1,72 @@
 //! A diff ready to be shown, and where its two sides come from.
 
 use super::{
-    Change, HunkAction, Path, PathBuf, Place, base_text, diff, diff_view, proposal, stash,
+    Change, HunkAction, Path, PathBuf, Place, base_text, diff, diff_view, fs, proposal, stash,
+    version_text,
 };
+use crate::MAX_FILE;
 
 /// A patch made elsewhere, such as a task's branch, ready for the diff view.
 pub fn patch_diff(title: &str, patch: &str) -> Diff {
     Diff::from_lines(None, title, patch.lines())
+}
+
+/// One of the two whole texts the side-by-side view shows.
+pub(super) enum Text<'a> {
+    /// The file in a version `git show` takes before a colon; the index is an empty one.
+    Version(&'a str, &'a Path),
+    /// The file in the working directory.
+    Work(&'a Path),
+    /// The unsaved text of an open tab.
+    Unsaved(&'a str),
+    /// The file is not on this side.
+    Missing,
+}
+
+impl Text<'_> {
+    /// The text with `\n` line endings, unless it is too large or not text.
+    fn read(&self, root: &Path) -> Option<String> {
+        let text = match self {
+            Self::Version(spec, path) => version_text(root, path, spec).ok()?,
+            Self::Work(path) => {
+                let file = root.join(path);
+                let metadata = fs::symlink_metadata(&file).ok()?;
+                if !metadata.is_file() || metadata.len() > MAX_FILE {
+                    return None;
+                }
+                fs::read_to_string(file).ok()?.replace("\r\n", "\n")
+            }
+            Self::Unsaved(text) => (*text).to_owned(),
+            Self::Missing => String::new(),
+        };
+        // Bytes that are not UTF-8 come from git as replacement characters.
+        let shown = text.len() as u64 <= MAX_FILE && !text.contains(['\0', '\u{fffd}']);
+        shown.then_some(text)
+    }
+}
+
+/// Both sides of a change, when the side-by-side view can show them whole.
+fn change_texts(
+    root: &Path,
+    change: &Change,
+    place: Place,
+    unsaved: Option<&str>,
+) -> Option<Box<[String; 2]>> {
+    if !matches!(change.mark, 'M' | 'A' | 'D' | 'R' | 'C' | '?') {
+        return None;
+    }
+    let before = change.original.as_deref().unwrap_or(&change.path);
+    let left = match place {
+        Place::Work => Text::Version("", before),
+        Place::Staged | Place::Head => Text::Version("HEAD", before),
+    };
+    let right = match (place, unsaved) {
+        _ if change.mark == 'D' => Text::Missing,
+        (Place::Staged, _) => Text::Version("", &change.path),
+        (_, Some(text)) => Text::Unsaved(text),
+        (_, None) => Text::Work(&change.path),
+    };
+    Some(Box::new([left.read(root)?, right.read(root)?]))
 }
 
 /// The diff of one change, ready for the diff tab.
@@ -22,7 +82,10 @@ pub(super) fn shown_diff(
         t!("git.diff.file")
     };
     diff(root, change, place).map(|text| {
-        Diff::new(change.path.clone(), &title, &text).with_origin(change, place, false, head)
+        let mut diff =
+            Diff::new(change.path.clone(), &title, &text).with_origin(change, place, false, head);
+        diff.texts = change_texts(root, change, place, None);
+        diff
     })
 }
 
@@ -70,6 +133,8 @@ pub struct Diff {
     pub labels: Option<((String, String), (String, String))>,
     /// The two sides of a comparison, shown as "base → other" before the file's name.
     pub sides: Option<(String, String)>,
+    /// The two sides as whole texts, for the side-by-side view; without them it shows the hunks.
+    pub(super) texts: Option<Box<[String; 2]>>,
     /// What the diff shows, when its changes can be moved into the working directory.
     pub source: Option<Box<Source>>,
 }
@@ -142,8 +207,18 @@ impl Diff {
             unsaved: false,
             labels: None,
             sides: None,
+            texts: None,
             source: None,
         }
+    }
+
+    /// Adds the whole texts of a change from the unsaved text of its tab.
+    pub(super) fn with_unsaved_texts(mut self, root: &Path, text: &str) -> Self {
+        self.texts = self
+            .origin
+            .as_ref()
+            .and_then(|(change, place)| change_texts(root, change, *place, Some(text)));
+        self
     }
 
     /// The hunks of every file, in the order the diff view numbers them.
@@ -189,6 +264,30 @@ impl Diff {
         self.unsaved = unsaved;
         self
     }
+}
+
+/// Both sides of a file in a comparison, when the side-by-side view can show them whole. A
+/// change that would have to be typed into the left side, or that adds or deletes the file in
+/// the working directory, is moved as a patch, from the view of the hunks.
+pub(super) fn compared_texts(
+    root: &Path,
+    (from, to): (&stash::Rev, &stash::Rev),
+    change: &Change,
+    unsaved: Option<&str>,
+) -> Option<Box<[String; 2]>> {
+    use stash::Rev;
+    let before = change.original.as_deref().unwrap_or(&change.path);
+    let (left, right) = match (from, to, change.mark) {
+        (Rev::Ref(from), Rev::Work, 'M' | 'R' | 'C') => (
+            Text::Version(from, before),
+            unsaved.map_or(Text::Work(&change.path), Text::Unsaved),
+        ),
+        (Rev::Ref(from), Rev::Ref(to), 'M' | 'A' | 'D' | 'R' | 'C') => {
+            (Text::Version(from, before), Text::Version(to, &change.path))
+        }
+        _ => return None,
+    };
+    Some(Box::new([left.read(root)?, right.read(root)?]))
 }
 
 #[cfg(test)]

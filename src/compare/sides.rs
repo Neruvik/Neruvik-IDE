@@ -1,12 +1,14 @@
 //! The two texts of a comparison, each with its own gutter, and what connects their changes.
 
 use super::scroll::Sync;
-use super::{Alignment, Block, Compare, Match, Side, align, row_at};
+use super::{Alignment, Block, Match, Side, align, row_at};
 use crate::diff_view::Colors;
 use crate::diff_view::Whitespace;
-use crate::ui::editor::{Edit, Highlight, Look, Margin, Ready, Source, TEXT_TOP};
-use crate::{App, Color32, FontId, Stroke, Ui, pal};
-use egui::{Id, Rect, ScrollArea, Shape, pos2, vec2};
+use crate::ui::editor::{
+    Edit, Highlight, Layout, Look, Margin, Ready, Source, TEXT_TOP, draw_blanks, paint_blanks,
+};
+use crate::{App, Color32, FontId, Path, Stroke, Ui, pal};
+use egui::{CursorIcon, Id, Rect, Role, ScrollArea, Sense, Shape, Vec2, WidgetInfo, pos2, vec2};
 use neruvik_editor::gutter::{
     self, ActionId, CaretLine, ColorRole, Column, ColumnId, Columns, Decoration, EDGE, Event,
     Extent, Fill, Gutter, Icon, LineRows, Mark, TextArea,
@@ -19,17 +21,133 @@ const LINK: f32 = 28.0;
 /// Points between a side's text and what is left of it.
 const TEXT_LEFT: f32 = 6.0;
 const NUMBERS: f32 = 42.0;
-const ARROWS: f32 = 32.0;
+const BUTTONS: f32 = 32.0;
+/// Room after the longest line when the texts are scrolled to their right end.
+const TEXT_RIGHT: f32 = 40.0;
 
-/// The arrows that move a change to the other side.
-const TAKES: ColumnId = ColumnId("compare.take");
-/// Moves the change that starts at the line to the working copy.
-const TAKE: ActionId = ActionId("compare.take");
+/// Moves the left side's lines of a change to the right side.
+pub(crate) const TAKE: ActionId = ActionId("compare.take");
+
+/// A button beside every change, in a column of its own between the two texts.
+#[derive(Clone, Debug)]
+pub(crate) struct Button {
+    pub(crate) action: ActionId,
+    pub(crate) glyph: &'static str,
+    pub(crate) role: ColorRole,
+    pub(crate) tooltip: String,
+    /// Also beside changes that only add lines, which the left side has nothing of.
+    pub(crate) additions: bool,
+    /// Its column keeps its room while the button cannot be used.
+    pub(crate) enabled: bool,
+}
+
+impl Button {
+    fn column(&self) -> ColumnId {
+        ColumnId(self.action.0)
+    }
+
+    fn is_beside(&self, block: &Block) -> bool {
+        self.enabled && (self.additions || !block.left.is_empty())
+    }
+}
+
+/// Two texts next to each other that scroll together, with their changes joined.
+#[derive(Default)]
+pub(crate) struct Sides {
+    texts: [String; 2],
+    whitespace: Whitespace,
+    /// Spaces and tabs are drawn.
+    blanks: bool,
+    /// The change the counter is at.
+    current: usize,
+    jump: Option<usize>,
+    /// What the sides that are only read keep between frames.
+    panes: [Pane; 2],
+    cache: Option<Cached>,
+    /// What the last frame showed, to stay there when the texts change.
+    seen: Option<Seen>,
+    /// Where to scroll in the next frame.
+    scroll_to: Option<f32>,
+    /// How far both texts are scrolled to the right, and how far they can be.
+    across: f32,
+    reach: f32,
+}
+
+impl Sides {
+    /// The texts, shown from their first change, or from the last one.
+    pub(crate) fn new(texts: [String; 2], last: bool) -> Self {
+        let first = if last { usize::MAX } else { 0 };
+        Self {
+            texts,
+            current: first,
+            jump: Some(first),
+            scroll_to: Some(0.0),
+            ..Self::default()
+        }
+    }
+
+    pub(crate) fn text(&self, side: Side) -> &str {
+        &self.texts[side as usize]
+    }
+
+    /// Shows `text` on a side; the view stays where it is.
+    pub(crate) fn set_text(&mut self, side: Side, text: &str) {
+        let shown = &mut self.texts[side as usize];
+        if shown != text {
+            text.clone_into(shown);
+            self.cache = None;
+        }
+    }
+
+    pub(crate) fn whitespace(&self) -> Whitespace {
+        self.whitespace
+    }
+
+    pub(crate) fn set_whitespace(&mut self, whitespace: Whitespace) {
+        self.whitespace = whitespace;
+    }
+
+    pub(crate) fn show_blanks(&mut self, blanks: bool) {
+        self.blanks = blanks;
+    }
+
+    pub(crate) fn change_count(&self) -> usize {
+        self.cache
+            .as_ref()
+            .map_or(0, |cached| cached.alignment.blocks.len())
+    }
+
+    pub(crate) fn current_change(&self) -> usize {
+        self.current
+    }
+
+    /// Goes to a change `by` places away, if there is any.
+    pub(crate) fn step(&mut self, by: isize) {
+        if let Some(last) = self.change_count().checked_sub(1) {
+            self.current = self.current.saturating_add_signed(by).min(last);
+            self.jump = Some(self.current);
+        }
+    }
+
+    pub(crate) fn jump_to_first(&mut self) {
+        self.jump = Some(0);
+    }
+
+    /// A change and the character of the right text it starts at.
+    pub(crate) fn change(&self, index: usize) -> Option<(&Block, usize)> {
+        let cached = self.cache.as_ref()?;
+        let block = cached.alignment.blocks.get(index)?;
+        let start = cached
+            .line_start(Side::Right, block.right.start)
+            .unwrap_or_else(|| self.texts[1].chars().count());
+        Some((block, start))
+    }
+}
 
 /// What is worked out from the two texts.
-pub(super) struct Cached {
+struct Cached {
     whitespace: Whitespace,
-    pub(super) alignment: Alignment,
+    alignment: Alignment,
     sync: Sync,
     lines: [Vec<Line>; 2],
 }
@@ -73,21 +191,21 @@ impl Cached {
     }
 
     /// Where a line of a side starts, in characters.
-    pub(super) fn line_start(&self, side: Side, line: usize) -> Option<usize> {
+    fn line_start(&self, side: Side, line: usize) -> Option<usize> {
         self.lines[side as usize].get(line).map(|line| line.char)
     }
 }
 
 /// What the comparison showed in the last frame.
 #[derive(Clone, Copy, Debug)]
-pub(super) struct Seen {
+struct Seen {
     scroll: f32,
     view: f32,
     /// How far the right side was scrolled.
     right: f32,
 }
 
-impl Compare {
+impl Sides {
     /// Lines the texts up again after they changed. The right side, which may be edited, stays
     /// where it is on screen.
     fn ensure_alignment(&mut self) {
@@ -99,9 +217,9 @@ impl Compare {
             return;
         }
         let cached = Cached::new(&self.texts, self.whitespace);
-        self.current = self
-            .current
-            .min(cached.alignment.blocks.len().saturating_sub(1));
+        let last = cached.alignment.blocks.len().saturating_sub(1);
+        self.current = self.current.min(last);
+        self.jump = self.jump.map(|jump| jump.min(last));
         if let Some(seen) = self.seen {
             self.scroll_to = Some(cached.sync.scroll_for(
                 Side::Right,
@@ -196,21 +314,45 @@ fn decorations(
     marks
 }
 
-/// The arrows beside the changes of the left side that can be moved to the right one.
-fn take_marks(alignment: &Alignment) -> Vec<Mark> {
-    alignment
-        .blocks
+/// The line of the left side that the buttons of a change are beside: its first one, or the one
+/// after the place where the left side lacks lines.
+fn button_line(block: &Block, count: usize) -> usize {
+    block.left.start.min(count.saturating_sub(1))
+}
+
+/// The buttons beside the changes; `count` is how many lines the left side has.
+fn button_marks(blocks: &[Block], buttons: &[Button], count: usize) -> Vec<Mark> {
+    let marks = buttons.iter().flat_map(|button| {
+        blocks
+            .iter()
+            .filter(|block| button.is_beside(block))
+            .map(|block| Mark {
+                line: button_line(block, count),
+                icon: Icon::Label(button.glyph),
+                role: button.role,
+                place: gutter::Place::Column(button.column()),
+                tooltip: Some(button.tooltip.clone()),
+                action: Some(button.action),
+            })
+    });
+    marks.collect()
+}
+
+/// The change whose button was clicked, with what the button does.
+fn pressed(
+    event: Event,
+    blocks: &[Block],
+    buttons: &[Button],
+    count: usize,
+) -> Option<(ActionId, usize)> {
+    let Event::Action { line, action } = event else {
+        return None;
+    };
+    let button = buttons.iter().find(|button| button.action == action)?;
+    let block = blocks
         .iter()
-        .filter(|block| !block.left.is_empty())
-        .map(|block| Mark {
-            line: block.left.start,
-            icon: Icon::Label("\u{bb}"),
-            role: ColorRole::Accent,
-            place: gutter::Place::Column(TAKES),
-            tooltip: Some(t!("compare.take").into_owned()),
-            action: Some(TAKE),
-        })
-        .collect()
+        .position(|block| button.is_beside(block) && button_line(block, count) == line)?;
+    Some((action, block))
 }
 
 /// The lines of a text that is only read.
@@ -220,7 +362,7 @@ impl gutter::Lines for Plain {}
 
 /// A side that is only read, with its colored text.
 #[derive(Default)]
-pub(super) struct Pane {
+struct Pane {
     highlight: Highlight,
 }
 
@@ -229,32 +371,50 @@ struct Reading<'a> {
     side: Side,
     area: Rect,
     offset: f32,
+    /// How far the text is scrolled to the right.
+    across: f32,
+    /// The columns of the buttons, which only the left side has.
+    buttons: &'a [Button],
     marks: &'a [Mark],
     decorations: &'a [Decoration],
+    blanks: bool,
+    /// What a click in the text does, when it does something.
+    click: Option<&'a str>,
+}
+
+/// What came of a side that is only read.
+#[derive(Default)]
+struct Read {
+    event: Option<Event>,
+    /// The character of the text that was clicked.
+    clicked: Option<usize>,
+    /// How much wider the text is than its room.
+    reach: f32,
 }
 
 impl Pane {
-    /// Draws the text with its gutter, which stands at the middle of the comparison; what was
-    /// clicked in the gutter.
+    /// Draws the text with its gutter, which stands at the middle of the comparison.
     fn show(
         &mut self,
         ui: &mut Ui,
         reading: &Reading<'_>,
         text: &str,
         source: &Source<'_>,
-    ) -> Option<Event> {
+    ) -> Read {
         let area = reading.area;
         let numbers = Column::Numbers { width: NUMBERS };
         let columns = match reading.side {
             Side::Left => Columns::new(
                 gutter::Side::Right,
-                vec![
-                    Column::Marks {
-                        id: TAKES,
-                        width: ARROWS,
-                    },
-                    numbers,
-                ],
+                reading
+                    .buttons
+                    .iter()
+                    .map(|button| Column::Marks {
+                        id: button.column(),
+                        width: BUTTONS,
+                    })
+                    .chain([numbers])
+                    .collect(),
             ),
             Side::Right => Columns::new(gutter::Side::Left, vec![numbers]),
         };
@@ -273,7 +433,10 @@ impl Pane {
         let mut ui = ui.new_child(egui::UiBuilder::new().max_rect(area));
         ui.set_clip_rect(area.intersect(ui.clip_rect()));
         let galley = self.highlight.galley(&ui, text, source);
-        let origin = pos2(code.left() + TEXT_LEFT, area.top() - reading.offset);
+        let origin = pos2(
+            code.left() + TEXT_LEFT - reading.across,
+            area.top() - reading.offset,
+        );
         let rows = LineRows::new(&galley, ROW);
         let mut style = crate::gutter::style(source.font.clone(), ROW);
         style.colors.separator = Color32::TRANSPARENT;
@@ -283,13 +446,31 @@ impl Pane {
             rows: &rows,
             band: area.x_range(),
         };
+        let inside = ui.painter().with_clip_rect(code.intersect(ui.clip_rect()));
         for decoration in reading.decorations {
-            ui.painter().add(decoration.shape(&style, &lines));
+            // Words scrolled to the side stay out of the gutter, which whole lines cross.
+            let painter = match decoration.extent {
+                Extent::Text(_) => &inside,
+                Extent::Line(_) | Extent::Above(_) => ui.painter(),
+            };
+            painter.add(decoration.shape(&style, &lines));
         }
-        ui.painter()
-            .with_clip_rect(code.intersect(ui.clip_rect()))
-            .galley(origin, galley, pal().ink);
-        Gutter {
+        inside.galley(origin, std::sync::Arc::clone(&galley), pal().ink);
+        if reading.blanks {
+            paint_blanks(&inside, &galley, origin);
+        }
+        let clicked = reading.click.and_then(|label| {
+            let name = Id::unique(("compare-text", reading.side as usize));
+            let response = ui
+                .interact(code, name, Sense::click())
+                .on_hover_cursor(CursorIcon::Text);
+            response.widget_info(|| WidgetInfo::labeled(Role::Button, true, label));
+            let at = response.interact_pointer_pos().unwrap_or(code.min);
+            response
+                .clicked()
+                .then(|| galley.cursor_from_pos(at - origin).index.0)
+        });
+        let event = Gutter {
             id: Id::unique(("compare-gutter", reading.side as usize)),
             columns: &columns,
             style: &style,
@@ -299,7 +480,12 @@ impl Pane {
             rows: &rows,
             text_top: origin.y,
         }
-        .show(&mut ui, beside)
+        .show(&mut ui, beside);
+        Read {
+            event,
+            clicked,
+            reach: galley.size().x + TEXT_LEFT + TEXT_RIGHT - code.width(),
+        }
     }
 }
 
@@ -345,31 +531,44 @@ fn connect(
 
 /// What was done in the two texts during a frame.
 #[derive(Default)]
-pub(super) struct Done {
-    /// The change whose arrow was pressed.
-    pub(super) take: Option<usize>,
+pub(crate) struct Done {
+    /// The button that was clicked and the change it is beside.
+    pub(crate) pressed: Option<(ActionId, usize)>,
     /// What was done in the editor of the right side, when there is one.
-    pub(super) edit: Option<Edit>,
+    pub(crate) edit: Option<Edit>,
+    /// The character that was clicked in a right side that can be opened for editing.
+    pub(crate) open_at: Option<usize>,
+}
+
+/// What two texts are shown with.
+#[derive(Clone, Copy)]
+pub(crate) struct Shown<'a> {
+    /// The file they are versions of.
+    pub(crate) path: &'a Path,
+    pub(crate) buttons: &'a [Button],
+    /// The editor of the right side, when it is edited.
+    pub(crate) ready: Option<&'a (usize, Ready)>,
+    /// The right side is only read, but a click in it asks to edit it there.
+    pub(crate) can_open: bool,
 }
 
 impl App {
     /// The two texts in the rest of `ui`, scrolling together.
-    pub(super) fn compared_sides(
-        &mut self,
-        ui: &mut Ui,
-        compare: &mut Compare,
-        ready: Option<&(usize, Ready)>,
-    ) -> Done {
-        compare.ensure_alignment();
-        let Some(cached) = compare.cache.take() else {
+    pub(crate) fn show_sides(&mut self, ui: &mut Ui, sides: &mut Sides, shown: Shown<'_>) -> Done {
+        sides.ensure_alignment();
+        let Some(cached) = sides.cache.take() else {
             return Done::default();
         };
         let view = ui.available_height();
+        if ui.rect_contains_pointer(ui.available_rect_before_wrap()) {
+            sides.across -= ui.input(|input| input.smooth_scroll_delta.x);
+        }
+        sides.across = sides.across.clamp(0.0, sides.reach);
         let mut scroll = ScrollArea::vertical()
             .id_salt("compare-scroll")
             .auto_shrink([false, false]);
-        let wanted = compare.scroll_to.take();
-        let jump = compare
+        let wanted = sides.scroll_to.take();
+        let jump = sides
             .jump
             .take()
             .and_then(|block| cached.alignment.blocks.get(block))
@@ -384,10 +583,10 @@ impl App {
                     ui.max_rect().min + vec2(0.0, viewport.top()),
                     vec2(ui.available_width(), viewport.height()),
                 );
-                self.sides_at(ui, compare, &cached, (area, viewport.top()), ready)
+                self.sides_at(ui, sides, &cached, (area, viewport.top()), shown)
             })
             .inner;
-        compare.cache = Some(cached);
+        sides.cache = Some(cached);
         done
     }
 
@@ -395,10 +594,10 @@ impl App {
     fn sides_at(
         &mut self,
         ui: &mut Ui,
-        compare: &mut Compare,
+        sides: &mut Sides,
         cached: &Cached,
         (area, scroll): (Rect, f32),
-        ready: Option<&(usize, Ready)>,
+        shown: Shown<'_>,
     ) -> Done {
         let view = area.height();
         let half = ((area.width() - LINK) / 2.0).max(0.0);
@@ -406,52 +605,60 @@ impl App {
         let link = Rect::from_min_size(left.right_top(), vec2(LINK, view));
         let right = Rect::from_min_max(link.right_top(), area.max);
         let offsets = [Side::Left, Side::Right].map(|side| cached.sync.offset(side, scroll, view));
-        compare.seen = Some(Seen {
+        sides.seen = Some(Seen {
             scroll,
             view,
             right: offsets[1],
         });
         let colors = Colors::compare();
-        let shown = (compare.current, &colors);
-        let marks = [Side::Left, Side::Right].map(|side| {
+        let current = (sides.current, &colors);
+        let decorations = [Side::Left, Side::Right].map(|side| {
             let index = side as usize;
             let lines = lines_in(offsets[index], view, cached.lines[index].len());
-            decorations(cached, side, &compare.texts[index], lines, shown)
+            decorations(cached, side, &sides.texts[index], lines, current)
         });
         let blocks = &cached.alignment.blocks;
-        connect(ui, link, offsets, blocks, shown);
-        let arrows = if compare.editable() {
-            take_marks(&cached.alignment)
-        } else {
-            Vec::new()
-        };
+        connect(ui, link, offsets, blocks, current);
 
         let font = FontId::monospace(13.0);
-        let source = self.code_source(&compare.path, &font, ROW);
-        let [left_pane, right_pane] = &mut compare.panes;
+        let source = self.code_source(shown.path, &font, ROW);
+        let count = cached.lines[0].len();
+        let marks = button_marks(blocks, shown.buttons, count);
         let reading = Reading {
             side: Side::Left,
             area: left,
             offset: offsets[0],
-            marks: &arrows,
-            decorations: &marks[0],
+            across: sides.across,
+            buttons: shown.buttons,
+            marks: &marks,
+            decorations: &decorations[0],
+            blanks: sides.blanks,
+            click: None,
         };
-        let take = match left_pane.show(ui, &reading, &compare.texts[0], &source) {
-            Some(Event::Action { line, action: TAKE }) => blocks
-                .iter()
-                .position(|block| !block.left.is_empty() && block.left.start == line),
-            _ => None,
+        let [left_pane, right_pane] = &mut sides.panes;
+        let read = left_pane.show(ui, &reading, &sides.texts[0], &source);
+        let mut done = Done {
+            pressed: read
+                .event
+                .and_then(|event| pressed(event, blocks, shown.buttons, count)),
+            ..Done::default()
         };
-        let Some((index, ready)) = ready else {
+        let Some((index, ready)) = shown.ready else {
+            let label = shown.can_open.then(|| t!("compare.edit"));
             let reading = Reading {
                 side: Side::Right,
                 area: right,
                 offset: offsets[1],
+                buttons: &[],
                 marks: &[],
-                decorations: &marks[1],
+                decorations: &decorations[1],
+                click: label.as_deref(),
+                ..reading
             };
-            right_pane.show(ui, &reading, &compare.texts[1], &source);
-            return Done { take, edit: None };
+            let other = right_pane.show(ui, &reading, &sides.texts[1], &source);
+            done.open_at = other.clicked;
+            sides.reach = read.reach.max(other.reach).max(0.0);
+            return done;
         };
         let look = Look {
             font,
@@ -459,59 +666,73 @@ impl App {
             margin: Margin::Lines,
             current_line: false,
             wrap: false,
-            decorations: &marks[1],
+            decorations: &decorations[1],
         };
-        let (edit, moved) = self.edited_side(ui, right, offsets[1], (*index, ready), &look);
-        if (moved - offsets[1]).abs() > 0.5 {
+        let offset = vec2(sides.across, offsets[1]);
+        let room = right.width() + sides.reach;
+        let (edit, moved, reach) =
+            self.edited_side(ui, right, (offset, room), (*index, ready), &look);
+        if sides.blanks {
+            draw_blanks(ui);
+        }
+        sides.reach = read.reach.max(reach).max(0.0);
+        if (moved.x - offset.x).abs() > 0.5 {
+            sides.across = moved.x;
+            sides.reach = sides.reach.max(moved.x);
+            ui.ctx().request_repaint();
+        }
+        if (moved.y - offset.y).abs() > 0.5 {
             // The editor brought its caret into view: the comparison goes there with it.
-            compare.scroll_to = Some(cached.sync.scroll_for(Side::Right, moved, scroll, view));
-            if let Some(seen) = &mut compare.seen {
+            sides.scroll_to = Some(cached.sync.scroll_for(Side::Right, moved.y, scroll, view));
+            if let Some(seen) = &mut sides.seen {
                 // Texts that changed as well are lined up around the caret.
-                seen.right = moved;
+                seen.right = moved.y;
             }
             ui.ctx().request_repaint();
         }
-        Done {
-            take,
-            edit: Some(edit),
-        }
+        done.edit = Some(edit);
+        done
     }
 
-    /// The working copy in its editor, scrolled this far; what was done in it, and where the
-    /// editor wants to be scrolled to.
+    /// The working copy in its editor, scrolled this far in a room this wide; what was done in it, where the editor
+    /// wants to be scrolled to, and how much wider it is than its room.
     fn edited_side(
         &mut self,
         ui: &mut Ui,
         area: Rect,
-        offset: f32,
+        (offset, room): (Vec2, f32),
         (index, ready): (usize, &Ready),
         look: &Look<'_>,
-    ) -> (Edit, f32) {
+    ) -> (Edit, Vec2, f32) {
         let start = area.min - vec2(0.0, TEXT_TOP);
         let mut child =
             ui.new_child(egui::UiBuilder::new().max_rect(Rect::from_min_max(start, area.max)));
         child.set_clip_rect(area.intersect(ui.clip_rect()));
-        let output = ScrollArea::vertical()
+        let output = ScrollArea::both()
             .id_salt("compare-editor")
             .auto_shrink([false, false])
             .animated(false)
             .scroll_source(egui::scroll_area::ScrollSource::NONE)
             .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
-            .vertical_scroll_offset(offset)
+            .scroll_offset(offset)
             .show(&mut child, |ui| {
                 // Past its end the text goes on being scrolled along with the other side.
-                ui.set_min_height(offset + area.height() + TEXT_TOP);
+                ui.set_min_height(offset.y + area.height() + TEXT_TOP);
+                // The same width in every frame, or the scroll area springs back.
+                ui.set_min_width(room);
                 ui.horizontal_top(|ui| self.draw_editor(ui, index, ready, look))
                     .inner
             });
-        (output.inner, output.state.clamped_offset().y)
+        let text_right = Layout::load(ui.ctx()).map_or(area.right(), |layout| layout.right());
+        let reach = text_right + offset.x + TEXT_RIGHT - area.right();
+        (output.inner, output.state.clamped_offset(), reach)
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Path, RunUiQuiet, compare::Compare, tools, ui::editor::Layout};
+    use crate::{RunUiQuiet, compare::Compare, tools};
     use egui::{Context, Event as Input, Key, Modifiers, Pos2, Rect};
     use std::{fs, io};
 
@@ -534,7 +755,7 @@ mod tests {
             app.open_project(project.path(), &ctx);
             app.open_tab(path);
             let mut compare = Compare::new(path.to_path_buf(), "abc".into());
-            compare.texts = [left.to_owned(), right.to_owned()];
+            compare.sides.texts = [left.to_owned(), right.to_owned()];
             app.compare = Some(compare);
             app.show_tool(tools::Tool::Compare);
             let mut harness = Self {
@@ -586,13 +807,13 @@ mod tests {
         }
 
         fn seen(&self) -> Seen {
-            self.compare().seen.expect("a frame was drawn")
+            self.compare().sides.seen.expect("a frame was drawn")
         }
 
         /// How far below the top of the sides a line of the right one is, by the editor that
         /// drew it.
         fn right_line(&self, line: usize) -> f32 {
-            let text = &self.compare().texts[1];
+            let text = &self.compare().sides.texts[1];
             let start: usize = text
                 .split('\n')
                 .take(line)
@@ -604,7 +825,7 @@ mod tests {
 
         fn scroll_to(&mut self, scroll: f32) {
             if let Some(compare) = &mut self.app.compare {
-                compare.scroll_to = Some(scroll);
+                compare.sides.scroll_to = Some(scroll);
             }
             self.settle();
         }
@@ -628,11 +849,11 @@ mod tests {
     fn the_counter_brings_a_change_to_the_same_height_on_both_sides() -> io::Result<()> {
         let mut harness = long_deletion()?;
         if let Some(compare) = &mut harness.app.compare {
-            compare.jump = Some(0);
+            compare.sides.jump_to_first();
         }
         harness.settle();
         let seen = harness.seen();
-        let cached = harness.compare().cache.as_ref().expect("aligned");
+        let cached = harness.compare().sides.cache.as_ref().expect("aligned");
         let left = 50.0 * ROW - cached.sync.offset(Side::Left, seen.scroll, seen.view);
         assert!((left - harness.right_line(50)).abs() < 1.0);
         assert!((left - seen.view / 3.0).abs() < 1.0, "{left}");
@@ -704,6 +925,39 @@ mod tests {
     }
 
     #[test]
+    fn long_lines_scroll_to_the_right_on_both_sides() -> io::Result<()> {
+        let long = "word ".repeat(80);
+        let mut harness = Harness::new(&format!("{long}{long}\n"), &format!("{long}\n"))?;
+        let wheel = |x| Input::MouseWheel {
+            unit: egui::MouseWheelUnit::Point,
+            delta: vec2(x, 0.0),
+            source: egui::MouseWheelSource::Unknown,
+            phase: egui::TouchPhase::Move,
+            modifiers: Modifiers::NONE,
+        };
+        let line_left = |harness: &Harness| {
+            let layout = Layout::load(&harness.ctx).expect("the editor was drawn");
+            layout.position(0).x
+        };
+        let start = line_left(&harness);
+        harness.frame(vec![Input::PointerMoved(egui::pos2(300.0, 400.0))]);
+        harness.frame(vec![wheel(-300.0)]);
+        harness.settle();
+        let across = harness.compare().sides.across;
+        assert!(across > 100.0, "{across}");
+        assert!((start - line_left(&harness) - across).abs() < 1.0);
+        harness.frame(vec![wheel(-9000.0)]);
+        harness.settle();
+        let sides = &harness.compare().sides;
+        assert!((sides.across - sides.reach).abs() < 1.0, "stops at the end");
+        let reach = sides.reach;
+        harness.settle();
+        let sides = &harness.compare().sides;
+        assert!((sides.across - reach).abs() < 1.0, "and stays there");
+        Ok(())
+    }
+
+    #[test]
     fn lines_know_where_they_start_in_bytes_and_characters() {
         let texts = ["\u{17c}\u{f3}\n\nb".to_owned(), "b".to_owned()];
         let cached = Cached::new(&texts, Whitespace::Keep);
@@ -737,6 +991,34 @@ mod tests {
                 fill: Fill::Solid(colors.removed)
             }]
         );
-        assert_eq!(take_marks(&cached.alignment)[0].line, 1);
+    }
+
+    #[test]
+    fn buttons_are_beside_changes_and_know_which_one_they_are_for() {
+        let texts = ["a\nb\nc".to_owned(), "a\nc\nd".to_owned()];
+        let blocks = Cached::new(&texts, Whitespace::Keep).alignment.blocks;
+        let button = |additions, enabled| Button {
+            action: TAKE,
+            glyph: "\u{bb}",
+            role: ColorRole::Accent,
+            tooltip: String::new(),
+            additions,
+            enabled,
+        };
+        let lines = |button: Button| -> Vec<usize> {
+            let marks = button_marks(&blocks, &[button], 3);
+            marks.iter().map(|mark| mark.line).collect()
+        };
+        assert_eq!(lines(button(false, true)), [1]);
+        // The line added at the end is offered beside the last one of the left side.
+        assert_eq!(lines(button(true, true)), [1, 2]);
+        assert_eq!(lines(button(true, false)), [0; 0]);
+        let click = Event::Action {
+            line: 2,
+            action: TAKE,
+        };
+        let hit = |button| pressed(click, &blocks, &[button], 3);
+        assert_eq!(hit(button(true, true)), Some((TAKE, 1)));
+        assert_eq!(hit(button(false, true)), None);
     }
 }

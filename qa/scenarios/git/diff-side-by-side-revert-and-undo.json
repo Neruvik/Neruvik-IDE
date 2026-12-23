@@ -1,0 +1,53 @@
+{
+  "fixture": "rust-basic",
+  "git": true,
+  "files": {
+    ".gitignore": ".neruvik/\n"
+  },
+  "modes": [
+    "headless"
+  ],
+  "preferences": {
+    "diff": {
+      "layout": "split",
+      "whitespace": "keep",
+      "show_chars": false
+    }
+  },
+  "name": "Revert one change side by side in the file's editor and undo it",
+  "feature": "git.diff",
+  "steps": [
+    {
+      "write_file": {
+        "path": "src/lib.rs",
+        "text": "pub fn greet(name: &str) -> String {\n    format!(\"Hi, {name}!\")\n}\n"
+      }
+    },
+    {
+      "diff": "src/lib.rs"
+    },
+    {
+      "expect": {
+        "visible": "Revert this change"
+      }
+    },
+    {
+      "click": "Revert this change"
+    },
+    {
+      "expect": {
+        "text": "pub fn greet(name: &str) -> String {\n    format!(\"Hello, {name}!\")\n}\n",
+        "dirty": true
+      }
+    },
+    {
+      "keys": "Mod+Z"
+    },
+    {
+      "expect": {
+        "text": "pub fn greet(name: &str) -> String {\n    format!(\"Hi, {name}!\")\n}\n",
+        "dirty": false
+      }
+    }
+  ]
+}

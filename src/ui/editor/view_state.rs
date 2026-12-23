@@ -9,7 +9,7 @@ pub(crate) enum Place {
     /// The document's own tab.
     #[default]
     Tab,
-    /// The working copy's side of a comparison.
+    /// The working copy's side of a comparison or of the diff tab.
     Compare,
 }
 

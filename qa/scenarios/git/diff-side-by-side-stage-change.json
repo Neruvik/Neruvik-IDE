@@ -1,0 +1,70 @@
+{
+  "fixture": "rust-basic",
+  "git": true,
+  "files": {
+    ".gitignore": ".neruvik/\n"
+  },
+  "modes": [
+    "headless"
+  ],
+  "preferences": {
+    "diff": {
+      "layout": "split",
+      "whitespace": "keep",
+      "show_chars": false
+    }
+  },
+  "name": "Stage one change with the button beside it, side by side",
+  "feature": "git.diff",
+  "steps": [
+    {
+      "write_file": {
+        "path": "src/lib.rs",
+        "text": "pub fn greet(name: &str) -> String {\n    format!(\"Hi, {name}!\")\n}\n"
+      }
+    },
+    {
+      "diff": "src/lib.rs"
+    },
+    {
+      "expect": {
+        "visible": "Stage this change"
+      }
+    },
+    {
+      "click": "Stage this change"
+    },
+    {
+      "expect": {
+        "git": {
+          "staged": [
+            "src/lib.rs"
+          ],
+          "unstaged": [],
+          "untracked": [],
+          "conflicted": []
+        }
+      }
+    },
+    {
+      "expect": {
+        "visible": "Unstage this change"
+      }
+    },
+    {
+      "click": "Unstage this change"
+    },
+    {
+      "expect": {
+        "git": {
+          "staged": [],
+          "unstaged": [
+            "src/lib.rs"
+          ],
+          "untracked": [],
+          "conflicted": []
+        }
+      }
+    }
+  ]
+}

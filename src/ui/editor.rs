@@ -6,7 +6,7 @@ use view::{
     DiagnosticMark, DisplayLines, EditorMenuAction, EditorView, Menu, Scroll, blame_column,
     diagnostic_lines,
 };
-pub(crate) use view::{Edit, Look, Margin, TEXT_TOP, outline_match};
+pub(crate) use view::{Edit, Look, Margin, TEXT_TOP, draw_blanks, outline_match, paint_blanks};
 use view_state::Arrival;
 pub(crate) use view_state::{Place, ViewState, carried};
 
@@ -71,6 +71,11 @@ impl App {
                 if self.tool == Some(tools::Tool::Compare) {
                     self.tool_rect = None;
                     self.compare_ui(ui, ctx);
+                    return;
+                }
+                if self.tool == Some(tools::Tool::Diff) && self.git.diff.is_some() {
+                    self.tool_rect = None;
+                    self.diff_ui(ui, ctx);
                     return;
                 }
                 if self.tool == Some(tools::Tool::HttpCompare) {
@@ -425,6 +430,7 @@ impl App {
         match self.tool {
             None => true,
             Some(tools::Tool::Compare) => self.compared_tab().is_some(),
+            Some(tools::Tool::Diff) => self.diff_edits(),
             Some(_) => false,
         }
     }

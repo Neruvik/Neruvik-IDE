@@ -1530,6 +1530,7 @@ impl App {
             ctx.request_repaint();
         });
         self.git.diff_job = Some(receiver);
+        self.git.diff_quiet = false;
     }
 
     fn request_stash_files(&mut self, index: usize, ctx: &Context) {
