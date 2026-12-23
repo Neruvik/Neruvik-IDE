@@ -1,0 +1,125 @@
+{
+  "name": "Settle a conflict of added lines by typing where they go",
+  "feature": "git.conflicts",
+  "fixture": "rust-basic",
+  "git": true,
+  "files": {
+    "a.txt": "a\nb\n",
+    ".gitignore": ".neruvik/\n"
+  },
+  "modes": [
+    "headless"
+  ],
+  "setup": [
+    {
+      "git": [
+        "checkout",
+        "--quiet",
+        "-b",
+        "other"
+      ]
+    },
+    {
+      "write_file": {
+        "path": "a.txt",
+        "text": "a\nfeature\nb\n"
+      }
+    },
+    {
+      "git": [
+        "add",
+        "--all"
+      ]
+    },
+    {
+      "git": [
+        "commit",
+        "--quiet",
+        "--message=theirs"
+      ]
+    },
+    {
+      "git": [
+        "checkout",
+        "--quiet",
+        "main"
+      ]
+    },
+    {
+      "write_file": {
+        "path": "a.txt",
+        "text": "a\nmain\nb\n"
+      }
+    },
+    {
+      "git": [
+        "add",
+        "--all"
+      ]
+    },
+    {
+      "git": [
+        "commit",
+        "--quiet",
+        "--message=mine"
+      ]
+    },
+    {
+      "git": [
+        "!",
+        "merge",
+        "other"
+      ]
+    }
+  ],
+  "steps": [
+    {
+      "expect": {
+        "git": {
+          "conflicted": [
+            "a.txt"
+          ]
+        }
+      }
+    },
+    {
+      "keys": "Mod+J"
+    },
+    {
+      "click": "Git"
+    },
+    {
+      "click": "a.txt"
+    },
+    {
+      "click": "Result"
+    },
+    {
+      "keys": "Mod+Home End"
+    },
+    {
+      "type": "\nmine"
+    },
+    {
+      "expect": {
+        "hidden": "Take back change 1 from the left"
+      }
+    },
+    {
+      "click": "Apply"
+    },
+    {
+      "expect": {
+        "files": {
+          "a.txt": "a\nmine\nb\n"
+        },
+        "git": {
+          "conflicted": [],
+          "staged": [
+            "a.txt"
+          ]
+        }
+      }
+    }
+  ]
+}

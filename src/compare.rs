@@ -8,7 +8,8 @@ use crate::{App, Path, PathBuf, git, proposal, tools};
 use std::ops::Range;
 
 mod folds;
-mod scroll;
+pub(crate) mod part;
+pub(crate) mod scroll;
 pub(crate) mod sides;
 mod view;
 
@@ -89,6 +90,11 @@ pub struct Pair {
 }
 
 impl Pair {
+    /// Whether each side has a line in this row.
+    fn sides(&self) -> [bool; 2] {
+        [self.left.is_some(), self.right.is_some()]
+    }
+
     fn line(&self, side: Side) -> Option<usize> {
         match side {
             Side::Left => self.left,

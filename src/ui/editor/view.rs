@@ -215,6 +215,8 @@ pub(super) enum Access {
     Front,
     /// Another view on screen: it is edited once it takes the keyboard.
     Beside,
+    /// A document that no tab has: it is edited, but nothing is asked about its file.
+    Apart,
     /// The text can be selected and copied but not changed.
     Read,
 }
@@ -979,7 +981,7 @@ impl EditorView<'_> {
                 fold.map(|fold| fold.projection),
             );
         }
-        if self.access != Access::Read {
+        if matches!(self.access, Access::Front | Access::Beside) {
             self.take_requests(ui, &output, carets, &mut edit);
         }
         edit

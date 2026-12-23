@@ -1,90 +1,20 @@
-//! The 3-way merge editor: Local, Result and Incoming side by side, a gutter with `»` and `«`
-//! next to every change, and the result as a text box the person can type in.
+//! The 3-way merge editor: its bars around the texts of [`columns`](super::columns).
 
+use super::columns::{self, Editor};
 use super::{Click, Info, Labels, shorten};
+use crate::diff_view::Icon;
 use crate::diff_view::bars::{counter, whitespace_picker};
-use crate::diff_view::{Icon, double_chevron};
-use crate::merge::{Kind, Look, Merge, Side, Which};
-use crate::{Color32, FontId, Path, Stroke, Ui, pal};
-use egui::text::{LayoutJob, TextFormat};
+use crate::merge::{Column, Look, Side, Which};
+use crate::{App, Color32, FontId, Path, Stroke, Ui, pal};
 use egui::{Align2, Rect, Sense, pos2, vec2};
 
-/// Rows are this tall, in points.
-const ROW: f32 = 20.0;
-/// The strip beside a side's text where its arrows are.
-const GUTTER: f32 = 34.0;
 const BAR: f32 = 44.0;
 const OPTIONS: f32 = 42.0;
 const HEADERS: f32 = 44.0;
 const FOOTER: f32 = 54.0;
 
-/// The filler line of the result box: a zero-width space that is dropped again from what is
-/// typed, so a gap opposite another column's line can be a line of the text box.
-pub(super) const FILLER: char = '\u{200b}';
-
-/// The merge editor of one file.
-pub struct Editor {
-    pub(super) merge: Merge,
-    pub(super) show_base: bool,
-    /// Which conflict the counter is at.
-    pub(super) current: usize,
-    /// A row to scroll to.
-    pub(super) jump: Option<usize>,
-    /// The chunk the caret was in, to tell whose a line typed between two chunks is.
-    caret_chunk: Option<usize>,
-}
-
-impl Editor {
-    pub fn new(merge: Merge) -> Self {
-        let mut editor = Self {
-            merge,
-            show_base: false,
-            current: 0,
-            jump: None,
-            caret_chunk: None,
-        };
-        editor.jump = editor.target_row();
-        editor
-    }
-
-    /// The row of the conflict the counter is at, or of the first change when there are none.
-    fn target_row(&self) -> Option<usize> {
-        let firsts = self.merge.first_rows(self.show_base);
-        let chunk = self
-            .merge
-            .conflicts()
-            .nth(self.current)
-            .map(|(chunk, _)| chunk)
-            .or_else(|| {
-                self.merge
-                    .chunks()
-                    .iter()
-                    .position(|chunk| chunk.kind != Kind::Equal)
-            })?;
-        firsts.get(chunk).map(|row| row.saturating_sub(2))
-    }
-
-    /// Step to the next or previous conflict, which `by` is `1` or `-1` places away.
-    pub(super) fn step(&mut self, by: isize) {
-        let count = self.merge.conflict_count();
-        if count == 0 {
-            return;
-        }
-        self.current = self
-            .current
-            .saturating_add_signed(by)
-            .min(count.saturating_sub(1));
-        self.jump = self.target_row();
-    }
-
-    /// The first conflict that is still open.
-    pub(super) fn first_open(&mut self) {
-        if let Some(at) = self.merge.conflicts().position(|(_, open)| open) {
-            self.current = at;
-        }
-        self.jump = self.target_row();
-    }
-}
+/// The least height of the texts.
+const LEAST: f32 = 20.0;
 
 fn tint(color: Color32, opacity: f32) -> Color32 {
     color.gamma_multiply(opacity)
@@ -102,6 +32,7 @@ pub(super) fn look_color(look: Look) -> Color32 {
 
 /// The whole editor: file bar, options, column titles, rows and the footer.
 pub(super) fn draw(
+    app: &mut App,
     ui: &mut Ui,
     editor: &mut Editor,
     path: &Path,
@@ -114,8 +45,8 @@ pub(super) fn draw(
     separator(ui);
     headers(ui, editor, path, labels);
     separator(ui);
-    let height = (ui.available_height() - FOOTER - 1.0).max(ROW);
-    body(ui, editor, height, clicks);
+    let height = (ui.available_height() - FOOTER - 1.0).max(LEAST);
+    app.merge_columns(ui, editor, height, clicks);
     separator(ui);
     footer(ui, editor, clicks);
 }
@@ -464,71 +395,33 @@ fn legend(ui: &Ui, rect: Rect) {
     }
 }
 
-/// The three column areas of the body: the optional base, then local, result and incoming.
-struct Columns {
-    base: Option<Rect>,
-    local: Rect,
-    result: Rect,
-    incoming: Rect,
-}
-
-fn columns(area: Rect, show_base: bool) -> Columns {
-    // The result is a little narrower than the sides, which hold their arrows too.
-    let (side, middle) = (1.115_f32, 1.0_f32);
-    let total = if show_base {
-        side * 2.0 + middle + 0.9
-    } else {
-        side * 2.0 + middle
-    };
-    let unit = area.width() / total;
-    let mut at = area.left();
-    let mut next = |weight: f32| {
-        let rect = Rect::from_min_size(pos2(at, area.top()), vec2(unit * weight, area.height()));
-        at += unit * weight;
-        rect
-    };
-    let base = show_base.then(|| next(0.9));
-    Columns {
-        base,
-        local: next(side),
-        result: next(middle),
-        incoming: next(side),
-    }
-}
-
 fn headers(ui: &mut Ui, editor: &Editor, path: &Path, labels: &Labels) {
     let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), HEADERS), Sense::hover());
-    let cols = columns(rect, editor.show_base);
-    if let Some(base) = cols.base {
-        header(
-            ui,
-            base,
-            pal().muted,
-            &t!("conflicts.base"),
-            &t!("conflicts.note.base"),
-        );
+    for (column, area) in columns::areas(rect, editor.show_base) {
+        let (dot, title, note) = match column {
+            Column::Base => (
+                pal().muted,
+                t!("conflicts.base").into_owned(),
+                t!("conflicts.note.base").into_owned(),
+            ),
+            Column::Local => (
+                pal().accent,
+                Labels::title(&t!("conflicts.local"), &labels.local),
+                Labels::note(&labels.local_hash),
+            ),
+            Column::Result => (
+                pal().green,
+                t!("conflicts.result").into_owned(),
+                t!("conflicts.note.result", name = crate::name(path)).into_owned(),
+            ),
+            Column::Incoming => (
+                pal().purple,
+                Labels::title(&t!("conflicts.incoming"), &labels.incoming),
+                Labels::note(&labels.incoming_hash),
+            ),
+        };
+        header(ui, area, dot, &title, &note);
     }
-    header(
-        ui,
-        cols.local,
-        pal().accent,
-        &Labels::title(&t!("conflicts.local"), &labels.local),
-        &Labels::note(&labels.local_hash),
-    );
-    header(
-        ui,
-        cols.result,
-        pal().green,
-        &t!("conflicts.result"),
-        &t!("conflicts.note.result", name = crate::name(path)),
-    );
-    header(
-        ui,
-        cols.incoming,
-        pal().purple,
-        &Labels::title(&t!("conflicts.incoming"), &labels.incoming),
-        &Labels::note(&labels.incoming_hash),
-    );
 }
 
 fn header(ui: &Ui, area: Rect, dot: Color32, title: &str, note: &str) {
@@ -551,253 +444,6 @@ fn header(ui: &Ui, area: Rect, dot: Color32, title: &str, note: &str) {
         FontId::proportional(11.5),
         pal().muted,
     );
-}
-
-fn body(ui: &mut Ui, editor: &mut Editor, height: f32, clicks: &mut Vec<Click>) {
-    let rows = editor.merge.rows(editor.show_base);
-    let firsts = editor.merge.first_rows(editor.show_base);
-    let mut scroll = egui::ScrollArea::vertical()
-        .id_salt("conflict-rows")
-        .max_height(height)
-        .min_scrolled_height(height)
-        .auto_shrink([false, false]);
-    if let Some(row) = editor.jump.take() {
-        scroll = scroll.vertical_scroll_offset(row as f32 * ROW);
-    }
-    scroll.show(ui, |ui| {
-        let total = rows.len().max(1) as f32 * ROW;
-        let (rect, _) = ui.allocate_exact_size(
-            vec2(ui.available_width(), total.max(height)),
-            Sense::hover(),
-        );
-        let cols = columns(rect, editor.show_base);
-        let clip = ui.clip_rect();
-        let first = row_at((clip.top() - rect.top()) / ROW);
-        let last = row_at(((clip.bottom() - rect.top()) / ROW).ceil()).min(rows.len());
-        for (index, row) in rows.iter().enumerate().take(last).skip(first) {
-            paint_row(ui, &editor.merge, &cols, *row, index, rect.top());
-        }
-        arrows(ui, editor, &cols, &firsts, rect.top(), clicks);
-        result_box(ui, editor, &cols, rows.len(), rect.top());
-    });
-}
-
-#[expect(
-    clippy::cast_possible_truncation,
-    clippy::cast_sign_loss,
-    reason = "a row number of a visible part of a list"
-)]
-fn row_at(rows: f32) -> usize {
-    rows.floor().max(0.0) as usize
-}
-
-fn paint_row(
-    ui: &Ui,
-    merge: &Merge,
-    cols: &Columns,
-    row: crate::merge::Row,
-    index: usize,
-    top: f32,
-) {
-    let y = top + index as f32 * ROW;
-    let band = |area: Rect| Rect::from_min_size(pos2(area.left(), y), vec2(area.width(), ROW));
-    let chunk = row.chunk;
-    if let Some(base) = cols.base {
-        cell(
-            ui,
-            band(base),
-            merge.base_chunk(chunk).get(row.offset),
-            None,
-            0.0,
-            0.0,
-        );
-    }
-    for (side, area, left_pad, right_pad) in [
-        (Side::Local, cols.local, 0.0, GUTTER),
-        (Side::Incoming, cols.incoming, GUTTER, 0.0),
-    ] {
-        let lines = merge.side_chunk(chunk, side);
-        let line = lines.get(row.offset);
-        let look = merge.look(chunk, side);
-        let fill = look.filter(|look| line.is_some() || *look == Look::Conflict);
-        cell(ui, band(area), line, fill, left_pad, right_pad);
-    }
-    let result = merge.result_chunk(chunk);
-    let fill = merge
-        .result_look(chunk)
-        .filter(|look| row.offset < result.len() || *look == Look::Conflict);
-    if let Some(look) = fill {
-        ui.painter()
-            .rect_filled(band(cols.result), 0.0, look_color(look));
-    }
-}
-
-fn cell(
-    ui: &Ui,
-    area: Rect,
-    line: Option<&String>,
-    fill: Option<Look>,
-    left_pad: f32,
-    right_pad: f32,
-) {
-    if let Some(look) = fill {
-        ui.painter().rect_filled(area, 0.0, look_color(look));
-    }
-    let Some(line) = line else {
-        return;
-    };
-    let text = Rect::from_min_max(
-        pos2(area.left() + left_pad + 8.0, area.top()),
-        pos2(area.right() - right_pad, area.bottom()),
-    );
-    let galley = ui
-        .painter()
-        .layout_no_wrap(line.clone(), FontId::monospace(12.0), pal().ink);
-    ui.painter().with_clip_rect(text).galley(
-        pos2(text.left(), area.center().y - galley.size().y / 2.0),
-        galley,
-        pal().ink,
-    );
-}
-
-/// The `»` and `«` buttons beside every change in view.
-fn arrows(
-    ui: &mut Ui,
-    editor: &Editor,
-    cols: &Columns,
-    firsts: &[usize],
-    top: f32,
-    clicks: &mut Vec<Click>,
-) {
-    let clip = ui.clip_rect();
-    let mut ordinal = 0;
-    for (chunk, first) in firsts.iter().enumerate() {
-        if editor.merge.chunks()[chunk].kind == Kind::Equal {
-            continue;
-        }
-        ordinal += 1;
-        let y = top + *first as f32 * ROW + ROW / 2.0;
-        if y < clip.top() - ROW || y > clip.bottom() + ROW {
-            continue;
-        }
-        for (side, area) in [(Side::Local, cols.local), (Side::Incoming, cols.incoming)] {
-            if !editor.merge.changes(chunk, side) {
-                continue;
-            }
-            let apply = editor.merge.can_apply(chunk, side);
-            if !apply && !editor.merge.is_applied(chunk, side) {
-                continue;
-            }
-            let x = match side {
-                Side::Local => area.right() - GUTTER / 2.0,
-                Side::Incoming => area.left() + GUTTER / 2.0,
-            };
-            if arrow(ui, pos2(x, y), side, apply, ordinal, chunk) {
-                clicks.push(if apply {
-                    Click::Apply(chunk, side)
-                } else {
-                    Click::Revert(chunk, side)
-                });
-            }
-        }
-    }
-}
-
-/// One arrow button: `»` from the left, `«` from the right, or a cross to take it back.
-fn arrow(
-    ui: &mut Ui,
-    at: egui::Pos2,
-    side: Side,
-    apply: bool,
-    ordinal: usize,
-    chunk: usize,
-) -> bool {
-    let rect = Rect::from_center_size(at, vec2(26.0, 16.0));
-    let response = ui.interact(
-        rect,
-        ui.make_persistent_id(("conflict-arrow", chunk, side as u8)),
-        Sense::click(),
-    );
-    let name = match (apply, side) {
-        (true, Side::Local) => t!("conflicts.arrow.left", n = ordinal),
-        (true, Side::Incoming) => t!("conflicts.arrow.right", n = ordinal),
-        (false, Side::Local) => t!("conflicts.arrow.undo_left", n = ordinal),
-        (false, Side::Incoming) => t!("conflicts.arrow.undo_right", n = ordinal),
-    };
-    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, name.to_string()));
-    let ink = if apply { pal().ink } else { pal().muted };
-    let fill = if response.hovered() {
-        pal().hover
-    } else {
-        pal().base
-    };
-    ui.painter().rect(
-        rect,
-        4,
-        fill,
-        Stroke::new(1.0_f32, ink.gamma_multiply(0.8)),
-        egui::StrokeKind::Inside,
-    );
-    let stroke = Stroke::new(1.3_f32, ink);
-    if apply {
-        double_chevron(ui.painter(), at, side == Side::Local, stroke);
-    } else {
-        let c = at;
-        ui.painter()
-            .line_segment([c + vec2(-3.0, -3.0), c + vec2(3.0, 3.0)], stroke);
-        ui.painter()
-            .line_segment([c + vec2(-3.0, 3.0), c + vec2(3.0, -3.0)], stroke);
-    }
-    response.on_hover_text(name).clicked()
-}
-
-/// The result column as a text box. Typing changes the result.
-fn result_box(ui: &mut Ui, editor: &mut Editor, cols: &Columns, rows: usize, top: f32) {
-    let area = cols.result;
-    let shown_before = editor.merge.display(editor.show_base, FILLER);
-    let mut shown = shown_before.clone();
-    let id = ui.make_persistent_id("conflict-result");
-    let mut layouter = |ui: &Ui, text: &dyn egui::TextBuffer, _wrap: f32| {
-        let mut job = LayoutJob::default();
-        let mut format = TextFormat::simple(FontId::monospace(12.0), pal().ink);
-        format.line_height = Some(ROW);
-        job.append(text.as_str(), 0.0, format);
-        job.wrap.max_width = f32::INFINITY;
-        ui.fonts_mut(|fonts| fonts.layout_job(job))
-    };
-    let rect = Rect::from_min_size(
-        pos2(area.left() + 8.0, top),
-        vec2(area.width() - 8.0, rows.max(1) as f32 * ROW),
-    );
-    let mut child = ui.new_child(egui::UiBuilder::new().max_rect(rect));
-    child.set_clip_rect(area.intersect(ui.clip_rect()));
-    let output = egui::TextEdit::multiline(&mut shown)
-        .id(id)
-        .frame(egui::Frame::NONE)
-        .margin(egui::Margin::ZERO)
-        .desired_width(rect.width())
-        .desired_rows(rows.max(1))
-        .layouter(&mut layouter)
-        .show(&mut child);
-    output.response.widget_info(|| {
-        egui::WidgetInfo::labeled(
-            egui::Role::MultilineTextInput,
-            true,
-            t!("conflicts.result").to_string(),
-        )
-    });
-    if shown != shown_before {
-        let caret = editor.caret_chunk;
-        editor.merge.edit(&shown, FILLER, caret);
-    }
-    if let Some(range) = output.cursor_range {
-        let upto: String = shown
-            .chars()
-            .take(usize::from(range.primary.index))
-            .collect();
-        let row = upto.matches('\n').count();
-        editor.caret_chunk = editor.merge.chunk_of_row(row, editor.show_base);
-    }
 }
 
 fn footer(ui: &mut Ui, editor: &Editor, clicks: &mut Vec<Click>) {
